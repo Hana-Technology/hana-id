@@ -25412,7 +25412,9 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   `home-shell.spec.ts` "an email account at 320 px" (and 390): the who line was measured before its fonts were in
   (63 px in a fallback face, the page keeps 60): fonts and the bar settled first. `apps/e2e`'s own unit tests: 30 s /
   60 s limits like apps/api's (they start Workers in-process and make RSA keys; a `beforeAll` and the issuer test
-  timed out at 10 s and 5 s at load averages of 40–70 once the API's suite ran from the start).
+  timed out at 10 s and 5 s at load averages of 40–70 once the API's suite ran from the start). And one that was not
+  timing: `apps/admin` `routes.test.ts` "GET /api/orgs/:org…" looked for `hash|token` anywhere in the answer's text,
+  and a random user id spelled it (`usr_33eMbhAsh3…`): it now looks at the field names.
 - **Measured after** (`hana-id-review-files/verify-speed/timings-after.md`, every run listed there; all under the
   same outside load, load averages 30–100): `--full` 11m33s, passing, against about 30 minutes for the old layout under
   that load (16m11s to Playwright's start, then 14m27s of Playwright) and 23–26 minutes quiet; the default tier with

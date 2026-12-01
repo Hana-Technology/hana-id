@@ -25243,12 +25243,13 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
 - Address impact: **none.** Limiter admission rules only; nothing touches the contract, a key, a path or an address
   derivation.
 
-### D939. What the 2026-12-01 deploy preparation found: RUSTSEC-2026-0620 (curve25519-dalek's AVX-512 backend) triaged until 2026-12-31, host and test builds only; the admin ledger tests that failed on the 1st of a month get last month's partition; the per-app User IDs e2e test gets a scope per browser; the runbooks name the 13 pending migrations and an older API's refusal to resume a partner suspension
-- Date 2026-12-01 · Status: **built** (branch `chore/deploy-prep-1201`, from `next` @ `1c85a86f`, not merged, not
-  deployed); **to confirm (the Tech Lead)** in its PR · Relates to D451, D454 (the dependency audit and its triage
+### D939. What the 2026-12-01 deploy preparation found: RUSTSEC-2026-0620 (curve25519-dalek's AVX-512 backend) triaged until 2026-12-31, host and test builds only; the admin ledger tests that failed on the 1st of a month get last month's partition; the per-app User IDs e2e test gets a scope per browser, and Home's two real-sign-in device tests a Google account each; the runbooks name the 13 pending migrations and an older API's refusal to resume a partner suspension
+- Date 2026-12-01 · Status: **built** (branch `chore/deploy-prep-1201`, PR 166, from `next` @ `1c85a86f`, not merged,
+  not deployed); **settled by the Tech Lead 2026-12-01**: the advisory triage accepted ("reviewed, not applicable"),
+  and the real scratch-copy rehearsal on Cloudflare (D916, the deploy list's B4) chosen over the local one alone · Relates to D451, D454 (the dependency audit and its triage
   rule), D924 (the deploy preparation) · Built: `scripts/dep-audit-allow.json`, `docs/security.md` (OPER-9);
   `apps/admin/test-ops/fakes.ts` (`partitionMonth`), `test-ops/daily.test.ts`, `test-ops/settlement.test.ts`;
-  `apps/e2e/tests/app-user-ids.spec.ts`; `docs/operations.md` ("Platform app operations" rollback, "Ledger rebuild"),
+  `apps/e2e/tests/app-user-ids.spec.ts`, `tests/home-devices.spec.ts` (`ownAccount`); `docs/operations.md` ("Platform app operations" rollback, "Ledger rebuild"),
   `docs/go-live-after-freeze.md` (phase 2's lists, 1.5, phase 3's rollback row)
 - **What happened.** The 2026-12-01 preparation of the sandbox-dev deploy ran `pnpm verify --full --base origin/develop`
   on `next` @ `1c85a86f`. Its dependency advisories step failed in 9 s, before anything else ran: RUSTSEC-2026-0620,
@@ -25286,8 +25287,30 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   product's. **Decision:** a scope per project (`p6addr` on Chromium, `p6addr<browser>` on the others), as
   `home-devices.spec.ts` already does; the pinned addresses (captured on `p6addr` before per-app IDs) are checked on
   Chromium's run, the others hold every app's addresses to their first sign-in. Rerun of both files on all three
-  browsers: 18 passed. In the same run `home-devices.spec.ts:194` (WebKit, "signing a device out … within about a
-  minute") failed once on a 10 s wait and passed on the rerun: a timing flake on a loaded machine, unchanged.
+  browsers: 18 passed.
+- **The fourth failure, the same kind: Home's device list across browsers.** `home-devices.spec.ts:194` (WebKit,
+  "signing a device out in Hana Home ends an open tab … within about a minute, by itself") failed in all three
+  three-browser runs (`.home-device` count 0 in the group `homeoutwebkit`, 10 s) and passed alone, with only its own
+  file on three browsers and in the WebKit project alone. **Not a timing flake and not the limiter's clock**: the e2e
+  API's `RATE_LIMITER` is `allowAllLimiter` (`apps/e2e/src/server/workers.ts`: `reserveFresh` always `'ok'`, no stored
+  clock), the read answered `200` (an expired Home sign-in is `401 home_identity_expired`), and the specs' simulated
+  clocks (`page.clock`, `context.clock`) are browser-side only. **Root cause:** `GET /v1/home/devices` lists the
+  account's scopes `HOME_DEVICES_PAGE` (10) at a time in `scope_id` order, with "Show more" for the rest (`docs/hana-home-spec.md` "Home: list and revoke";
+  the page), and both device tests signed in with the Google stub's default first account, which the whole suite uses
+  on dozens of scopes in all three browsers. The failing run's trace shows the first page's groups (`e2e`, `e2elive`,
+  `hochmx48dv3s`, `hofimx48hnhf`, `homechromium`, `homedevwebkit`, `homefirefox`: the other browsers' scopes sorting
+  before it) and the "Show more" button: `homeoutwebkit` was on page 2. Alone, fewer scopes sort before it.
+  `homedev…` (`:108`) fits today only because it sorts earlier. **Decision:** each of the two tests signs in with a
+  Google account of its own (`ownAccount`, as `home-export.spec.ts`'s `freshAccounts`), so its scope is that
+  account's only one; the paging itself is product behaviour, unchanged and covered by the "every screen" test's routed
+  pages. **Production: not affected** (a person with more than ten scopes gets "Show more", as designed). Scanned for
+  the same sharing: the other tests that read Home's lists with the default account route those answers (`home.spec.ts`,
+  `home-devices.spec.ts` "every screen"), or read a list ordered by recency (`hand-browser.spec.ts`'s "Your wallets",
+  the 30 most recent, Chromium only, skipped in `verify`), or look up the wallet directory by address (per scope);
+  `app-user-ids` is fixed above. On the production analogue the coordinator asked about: Home's single-use counter
+  (`reserveFresh` on the `home-key:<hash>` object, D935) is per Home key, the caller is the Worker's own `Date.now()`,
+  and the object takes a caller's time at most 5 s ahead of its own, so `home_identity_expired` can come at most 5 s
+  before a sign-in's real end, never from another user or test.
 - **The runbooks.** `go-live-after-freeze.md` phase 2 still listed the seven API migrations of 2026-11-25 and the
   console's 0004 ("anything else: stop"); it now lists the thirteen (0022 to 0028, 0030 to 0035) and the console's
   0004 to 0007, and says the API's and the console's `deploy` refuse until they are in; 1.5's "6–10 minutes" is about

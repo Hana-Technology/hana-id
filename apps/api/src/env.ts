@@ -208,4 +208,10 @@ export interface Env {
   IDENTITY_SESSION_LIMIT: RateLimit;
   /** POST /v1/identity/token's per-account-root flood limit (identity/limits.ts, D176). */
   IDENTITY_ROOT_LIMIT: RateLimit;
+  /**
+   * The platform API's per-IP flood brake, every `/v1/platform…` request before anything else (platform/ip-limit.ts,
+   * D943), and the self-revoke's own allowance once the brake refuses one.
+   */
+  PLATFORM_IP_LIMIT: RateLimit;
+  PLATFORM_REVOKE_IP_LIMIT: RateLimit;
 }

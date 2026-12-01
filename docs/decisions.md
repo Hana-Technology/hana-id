@@ -25414,7 +25414,12 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   60 s limits like apps/api's (they start Workers in-process and make RSA keys; a `beforeAll` and the issuer test
   timed out at 10 s and 5 s at load averages of 40–70 once the API's suite ran from the start). And one that was not
   timing: `apps/admin` `routes.test.ts` "GET /api/orgs/:org…" looked for `hash|token` anywhere in the answer's text,
-  and a random user id spelled it (`usr_33eMbhAsh3…`): it now looks at the field names.
+  and a random user id spelled it (`usr_33eMbhAsh3…`): it now looks at the field names. Found failing on the base of
+  this branch under the same load (the old layout): `platform-ops.test.ts` "the key expiring between the plan read and
+  the batch" made its key 2.5 s from expiry before the rest of its setup, so a slow setup let it expire before the
+  request (404, not the batch's 409): the setup first, then the key with 6 s to spare. `platform-limits.test.ts`
+  "with 5 other orgs…" ran past its own 180 s there once; left as it is (thousands of real requests; it passed in
+  every run of this branch).
 - **Measured after** (`hana-id-review-files/verify-speed/timings-after.md`, every run listed there; all under the
   same outside load, load averages 30–100): `--full` 11m33s, passing, against about 30 minutes for the old layout under
   that load (16m11s to Playwright's start, then 14m27s of Playwright) and 23–26 minutes quiet; the default tier with

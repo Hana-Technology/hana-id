@@ -8,7 +8,7 @@
 // and the client's DER conversion gives the vectors' raw signatures. Its numbers are the code's.
 import { PLATFORM_BODY_MAX, PLATFORM_CLOCK_SKEW_MS, PLATFORM_OPS_LIMITS, PLATFORM_REQUEST_LIMITS, jwkThumbprint } from '@hana-id/console-core';
 import { env } from 'cloudflare:workers';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import vectors from '../../../packages/console-core/test/platform-request-vectors.json' with { type: 'json' };
 import guide from '../../../docs/platform-guide.md?raw';
 import sample from '../../../examples/platform-signer/platform-client.ts?raw';
@@ -68,6 +68,9 @@ async function network(bindings?: Partial<typeof env>) {
     privateKey,
     now: () => clock.now,
     fetch: async (url, init) => {
+      // As real fetch: an attempt whose signal has already fired never goes out (so a client that made one limit for
+      // all its attempts fails here).
+      if (init?.signal?.aborted) throw init.signal.reason;
       const req = new Request(url as string, init);
       req.headers.set('cf-connecting-ip', ip);
       const limit = init?.signal ? timeouts.get(init.signal) : undefined;
@@ -121,6 +124,9 @@ async function network(bindings?: Partial<typeof env>) {
   };
   return { k, site, cfg, clock, sent, stalls, limits, timeoutsFromStall, dropAnswers: (n: number) => (dropNext = n), stallAnswers: (n: number) => (stallNext = n) };
 }
+
+// The `AbortSignal.timeout` stand-in (`timeoutsFromStall`) goes even when a test times out before its `finally`.
+afterEach(() => vi.restoreAllMocks());
 
 describe('docs/platform-guide.md', () => {
   it('quotes the reference client exactly', () => {

@@ -125,8 +125,8 @@ with a long address, at 390 and 320 px, and both again with the address's font (
 end by the API's 401 on a search (the who line keeps its height when the address is masked, each of its lines 20 px
 whatever face draws the address, D944), a sign-in again by code in the bar (its controls reachable at 390 × 844,
 320 × 568, 640 × 360 and 320 × 300; a toast stays in the window at 320 × 568 and 640 × 360), then the notice; the
-page's clock only moves forward. The page has one `header`, no `nav`, and a skip link that moves focus to `main#app` without changing the
-page's address.
+page's clock only moves forward. The page has one `header`, no `nav`, and a skip link that moves focus to `main#app`
+without changing the page's address.
 
 A wallet used on more apps than one answer carries (D922): `tests/home.spec.ts` "more apps than the list carries" routes
 a list of 10 of 24 apps with `appsTotal`, checks the row's "and 14 more apps", the wallet page's line and "Show all apps"

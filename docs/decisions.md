@@ -25630,7 +25630,7 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   The failure (`post-deploy-1201`'s verify, base 4710, Chromium): "Expected: 42, Received: 40" at
   `expect(m.whoEnded).toBe(m.whoSignedIn)`; D942's was 63 against 60 at 320 px. The address in the bar is a `strong`
   (IBM Plex Sans 600) inside a line of IBM Plex Sans 400 with `line-height: 20px`. When the address is drawn in a
-  fallback face (its font not loaded, failed, or a character the page's font lacks), its 20 px inline box sits on that
+  fallback face (seen with its font late or failed to load), its 20 px inline box sits on that
   face's baseline, not the line's, and each line it is on becomes 21 px or more. The page keeps, at the end, the lines
   the line took times 20 px (`replaceWho`, `.home-who-lines-N`): 40 for 42, 60 for 63, so **the bar shrank by 2–3 px
   when the sign-in ended**, the move D888 says must not happen. Evidence: with the 600 face's request aborted
@@ -25640,8 +25640,10 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   same way (42/40, 63/60; others measured 40 and 60, the lines' rounding depending on where they sat): so D942's wait
   for `document.fonts.ready` could not help. In the failing run every request went through Playwright's routing (the test
   routes the API), the stack under load. **Fix:** `.home-who .mail-address { line-height: 0 }`: the address's box no
-  taller than the line's, so every line is the line's own 20 px whatever face draws it (the glyphs and their baseline
-  unchanged; checked in Chromium, Firefox and WebKit). The kept-lines rule is then exact; no change to `replaceWho`. A
+  taller than the line's, so every line is the line's own 20 px whatever face draws it (checked in Chromium, Firefox and
+  WebKit). With the font loaded nothing moves; with it missing, the address's second and later lines sit 1–2 px
+  higher than before, the intended change. In review, a Thai, Arabic or CJK address with Plex loaded was not seen to grow a line
+  in Chromium. The kept-lines rule is then exact; no change to `replaceWho`. A
   first attempt kept the measured height in px instead; dropped, since a fallback-drawn line's height also moved
   20↔21 px with its position on the page (the sign-in again came back 2 px taller). **Test:** two more cases of the
   same test, 390 and 320 px with the 600 face's request aborted (asserting it is `error`), and every case asserts each
@@ -25679,7 +25681,8 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   (12 burners, load averages to 128); the app-cache test 40/40; "the policy editor" 50/50 (16 burners, to 79) and 30/30
   (64 burners, ~100), the console's whole web suite 40/40 (8 burners) and 20/20 (48 burners, ~100); the API's platform,
   vault, identity, app-cache and guide files together (15 files, 526 tests) 3/3 runs (load 42–119, stopped there);
-  Home's email cases 20/20 (Chromium, 5 workers). After: "a stalled answer" 40/40 (12 burners, load averages to 125); the app-cache test 40/40 (beside it);
+  Home's email cases 20/20 (Chromium, 5 workers). After: "a stalled answer" 40/40 (12 burners, load averages to
+  125); the app-cache test 40/40 (beside it);
   "the policy editor" 30/30 (64 burners, ~130) and the web suite 20/20 (16 burners, ~75); Home's four email cases
   40/40 (Chromium, 8 workers, 12 burners), with the font delayed 500 ms and 3 s 10/10 each, and 16/16 in Firefox and
   WebKit.

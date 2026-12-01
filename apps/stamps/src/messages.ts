@@ -24,7 +24,11 @@ export const SIGNED_OUT_MESSAGE = 'You were signed out on this device (from Pass
  * (relayer, gas, block, faucet, storage balance): the code a support person needs is `Error code (for support)`.
  */
 const REPORT = 'If it keeps happening, tell the Journear team.';
-const NOT_SET_UP = 'Your NEAR account isn’t set up yet. Nothing was lost. Try again: the site sets it up first.';
+/**
+ * D941: the vault waits up to 10 s for a new account to be set up before it refuses, so this is said only when that
+ * wasn't enough (or the account was never set up): the next click reads afresh and sets it up if needed.
+ */
+const NOT_SET_UP = 'Your account is still being set up. Nothing was lost. Wait a few seconds, then try again.';
 const NUMBER_USED = 'This request was already used, perhaps in another tab. Nothing was lost. Try again.';
 const NOT_YET = 'Journear couldn’t accept this request yet. Nothing was sent. Wait a few seconds and try again.';
 const TEST_SITE_ONLY = 'Journear stopped this request: on a test site, free requests can only use a program on NEAR’s test network. Nothing was sent.';
@@ -101,7 +105,7 @@ export function plainMessage(e: unknown, action: StampsAction): string {
     case 'near_page_rpc_failed':
       return 'This page couldn’t reach NEAR. Nothing was lost. Check your connection and try again.';
     case 'near_account_pending':
-      return 'Journear is still creating your NEAR account. Nothing was lost. Wait a few seconds and try again.';
+      return NOT_SET_UP;
     case 'near_nonce_wait':
       return 'NEAR isn’t ready for this request yet. Nothing was sent. Wait a few seconds and try again.';
     case 'near_send_failed':

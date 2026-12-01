@@ -6,8 +6,8 @@
 // deployed one (src/build.ts STAMPS_CONFIG), so its app has a fixed key (STAMPS_PK).
 import { type Page, type TestInfo } from '@playwright/test';
 import { REVIEWED_STAMP_TITLES, type ReviewedStampId } from '@hana-id/core';
-import { routeNearRelayer } from '../src/near-relay.ts';
-import { E2E_STAMPS, ISSUER_URL, NEAR_RPC, NEAR_RPC_FALLBACK, STAMPS_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
+import { type NearRelayEvent, routeNearRelayer } from '../src/near-relay.ts';
+import { API_URL, E2E_STAMPS, ISSUER_URL, NEAR_RPC, NEAR_RPC_FALLBACK, STAMPS_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
 import { expectPlainWindow } from './plain-checks.ts';
 import { STAMPS_APP, approve, clickClosing, clickUntilTaken, expect, newApp, test } from './fixtures.ts';
 
@@ -332,4 +332,88 @@ test('the Signature stamp’s second step after its window was closed in between
   expect(relayer.stamps.map((a) => a.stamp)).toEqual(['arrival', 'signature']);
   expect(relayer.problems).toEqual([]);
 
+});
+
+// ---- D941: a brand-new account's first stamp takes one click ----
+
+/** Screens for review (light theme, desktop and phone) when HANA_SHOTS_DIR is set: `stamps-first-click-<name>-<vp>.png`. */
+const SHOTS = process.env.HANA_SHOTS_DIR;
+const VIEWPORTS = { desktop: { width: 1280, height: 900 }, phone: { width: 390, height: 844 } } as const;
+
+async function shots(page: Page, name: string, id: string, browserName: string): Promise<void> {
+  if (!SHOTS || browserName !== 'chromium') return;
+  await page.emulateMedia({ colorScheme: 'light' });
+  for (const [vp, size] of Object.entries(VIEWPORTS)) {
+    await page.setViewportSize(size);
+    await stampEl(page, id).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${SHOTS}/stamps-first-click-${name}-${vp}.png`, animations: 'disabled' });
+  }
+  await page.setViewportSize(VIEWPORTS.desktop);
+}
+
+/**
+ * The account's new key stays invisible at final finality for these long after its creation, on the env's rpc and its
+ * rpcFallback (the mocked chain, `/__e2e/near-final-lag`), as on testnet; optimistic reads see it at once.
+ */
+async function finalLag(account: string, primaryMs: number, fallbackMs: number): Promise<void> {
+  const res = await fetch(`${API_URL}/__e2e/near-final-lag`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ account, primaryMs, fallbackMs }) });
+  expect(res.status).toBe(200);
+}
+
+test('D941: a brand-new account’s first stamp takes one click while NEAR catches up: “Setting up your account…”, then the approval', async ({ page, browserName }, info) => {
+  test.setTimeout(120_000);
+  await newApp(STAMPS_APP);
+  const events: NearRelayEvent[] = [];
+  const relayer = await routeNearRelayer(page, ['stamps'], { onEvent: (e) => events.push(e) });
+  await page.setViewportSize(VIEWPORTS.desktop);
+  await page.goto(`${STAMPS_ORIGIN}/`);
+  const account = await signIn(page, info);
+  // The fallback provider shows the new key at final finality 5 s after its creation, the primary 2 s after: before
+  // D941 the vault refused the first request (near_key_unknown) and the person had to click again.
+  await finalLag(account, 2_000, 5_000);
+  const popup = page.waitForEvent('popup', { timeout: 8_000 });
+  await stampEl(page, 'arrival').locator('[data-action="collect"]').click();
+  const window = await popup;
+  await expect(stampEl(page, 'arrival')).toContainText('Setting up your account… this takes a few seconds the first time.');
+  await expect(window.getByText('Loading the request…')).toBeVisible();
+  await shots(page, 'progress', 'arrival', browserName);
+  if (SHOTS && browserName === 'chromium') await window.screenshot({ path: `${SHOTS}/stamps-first-click-progress-window.png` });
+  // The approval shows once the key is final on both providers (the vault's bounded wait), in the window opened by the click.
+  await expectReviewedStamp(window, 'arrival');
+  await approve(window);
+  await expect(stampEl(page, 'arrival')).toHaveAttribute('data-status', 'collected', { timeout: 30_000 });
+  await expect(page.locator('[data-role="notice"]')).toContainText('Arrival stamped on NEAR’s test network.');
+  await shots(page, 'done', 'arrival', browserName);
+  // One click: one activation, one relayed stamp, nothing refused.
+  expect(events.filter((e) => e.kind === 'activated')).toHaveLength(1);
+  expect(relayer.stamps.map((a) => a.stamp)).toEqual(['arrival']);
+  expect(relayer.problems).toEqual([]);
+});
+
+test('D941: a new account NEAR still doesn’t show after the bounded wait: the plain message, and the next click works', async ({ page, browserName }, info) => {
+  test.setTimeout(120_000);
+  await newApp(STAMPS_APP);
+  const relayer = await routeNearRelayer(page, ['stamps']);
+  await page.setViewportSize(VIEWPORTS.desktop);
+  await page.goto(`${STAMPS_ORIGIN}/`);
+  const account = await signIn(page, info);
+  // Longer than the vault's 10 s wait on the fallback.
+  await finalLag(account, 0, 16_000);
+  const started = Date.now();
+  await stampEl(page, 'arrival').locator('[data-action="collect"]').click();
+  await expect(stampEl(page, 'arrival')).toHaveAttribute('data-status', 'failed', { timeout: 30_000 });
+  // Bounded: refused after the vault's 10 s, never longer than a few seconds past it.
+  expect(Date.now() - started).toBeGreaterThanOrEqual(9_000);
+  expect(Date.now() - started).toBeLessThan(25_000);
+  await expect(stampEl(page, 'arrival')).toContainText('Your account is still being set up. Nothing was lost. Wait a few seconds, then try again.');
+  await expect(stampEl(page, 'arrival')).not.toContainText(/testnet|NEAR account/u);
+  await shots(page, 'error', 'arrival', browserName);
+  expect(relayer.stamps).toEqual([]);
+  // Past the lag: one more click collects it (the account was created once).
+  await expect.poll(() => Date.now() - started, { timeout: 20_000, intervals: [1_000] }).toBeGreaterThan(16_500);
+  const window = await collectWith(page, 'arrival', null);
+  await expect(stampEl(page, 'arrival')).toHaveAttribute('data-status', 'collected', { timeout: 30_000 });
+  expect(window).toBeTruthy();
+  expect(relayer.stamps.map((a) => a.stamp)).toEqual(['arrival']);
+  expect(relayer.problems).toEqual([]);
 });

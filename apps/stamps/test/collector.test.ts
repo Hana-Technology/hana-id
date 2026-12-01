@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { base64Decode, decodeNearDelegateAction, decodeNearTransaction } from '@hana-id/core';
 import { type CollectorDeps, PREP_MAX_AGE_MS, STAGES, createCollector, newRpc, sendOwnFare } from '../src/collector.ts';
+import { SETTLING_HINT_MS } from '../../demo/src/near.ts';
 import { plainMessage } from '../src/messages.ts';
 import { CONFIG, NEAR_ACCOUNT, STAMPS } from './fixtures.ts';
 import { FakeChain, SIG64, TX_HASH, fakeNear, hanaError } from './fakes.ts';
@@ -94,6 +95,76 @@ describe('relayed stamps (arrival, sponsored, postcard, layover)', () => {
     const r2 = await s.collector.collect({ accountId: NEAR_ACCOUNT, stamp: 'sponsored' }, s.stage);
     expect(r2).toMatchObject({ status: 'done', created: false });
     expect(s.near.activate).toHaveBeenCalledTimes(1);
+  });
+
+  describe('D941: the first stamp right after the account is created needs one click', () => {
+    /** signDelegateAction held open, as the vault holds it while the new key settles (up to 10 s) before the approval. */
+    function holdSigning(s: ReturnType<typeof setup>) {
+      const real = s.near.signDelegateAction.getMockImplementation()!;
+      let release!: () => void;
+      const settled = new Promise<void>((r) => (release = r));
+      s.near.signDelegateAction.mockImplementationOnce(async (p) => {
+        await settled;
+        return real(p);
+      });
+      return release;
+    }
+
+    it('says “Setting up your account…” while the account settles; one activation, one approval, one relay', async () => {
+      const s = setup({ key: null });
+      const release = holdSigning(s);
+      const p = s.collector.collect({ accountId: NEAR_ACCOUNT, stamp: 'arrival' }, s.stage);
+      // The window opened in the click (no fresh read yet).
+      expect(s.client.prepareApproval).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(s.near.signDelegateAction).toHaveBeenCalledTimes(1));
+      expect(s.stages).toEqual([STAGES.reading, STAGES.activating, STAGES.settling]);
+      release();
+      expect(await p).toEqual({ status: 'done', txHash: TX_HASH, created: true });
+      expect(s.stages.at(-1)).toBe(STAGES.relaying);
+      expect(s.near.activate).toHaveBeenCalledTimes(1);
+      expect(s.near.signDelegateAction).toHaveBeenCalledTimes(1);
+      expect(s.near.relay).toHaveBeenCalledTimes(1);
+      expect(s.chain.stamps.passports.get(NEAR_ACCOUNT)?.map((x) => x.stamp)).toEqual(['arrival']);
+      // The next stamp is an ordinary one: no settling line.
+      s.stages.length = 0;
+      await s.collector.collect({ accountId: NEAR_ACCOUNT, stamp: 'sponsored' }, s.stage);
+      expect(s.stages).toEqual([STAGES.approving, STAGES.relaying]);
+    });
+
+    it('activated in the background (pointer over the stamp) and clicked at once: the click signs synchronously, with the settling line', async () => {
+      const s = setup({ key: null });
+      s.collector.prepare(NEAR_ACCOUNT, true);
+      await vi.waitFor(() => expect(s.collector.latest(NEAR_ACCOUNT)?.key ?? null).not.toBeNull());
+      const p = s.collector.collect({ accountId: NEAR_ACCOUNT, stamp: 'arrival' }, s.stage);
+      expect(s.near.signDelegateAction).toHaveBeenCalledTimes(1);
+      expect(s.client.prepareApproval).not.toHaveBeenCalled();
+      expect(s.stages[0]).toBe(STAGES.settling);
+      expect(await p).toMatchObject({ status: 'done', created: true });
+      expect(s.near.activate).toHaveBeenCalledTimes(1);
+      expect(s.near.relay).toHaveBeenCalledTimes(1);
+    });
+
+    it('the settling line is for the first SETTLING_HINT_MS only', async () => {
+      const s = setup({ key: null });
+      s.collector.prepare(NEAR_ACCOUNT, true);
+      await vi.waitFor(() => expect(s.collector.latest(NEAR_ACCOUNT)?.key ?? null).not.toBeNull());
+      s.advance(SETTLING_HINT_MS);
+      await s.collector.collect({ accountId: NEAR_ACCOUNT, stamp: 'arrival' }, s.stage);
+      expect(s.stages).not.toContain(STAGES.settling);
+    });
+
+    it('still not set up after the vault’s wait (near_key_unknown): the plain message, nothing relayed; the next click reads afresh and works', async () => {
+      const s = setup({ key: null });
+      s.near.signDelegateAction.mockRejectedValueOnce(hanaError(4100, { reason: 'near_key_unknown', chain: 'near' }));
+      const e = await s.collector.collect({ accountId: NEAR_ACCOUNT, stamp: 'arrival' }, s.stage).catch((x: unknown) => x);
+      expect(plainMessage(e, 'collect')).toBe('Your account is still being set up. Nothing was lost. Wait a few seconds, then try again.');
+      expect(s.near.relay).not.toHaveBeenCalled();
+      // The read the page held is dropped and read again: the click's read, then one more after the refusal.
+      await vi.waitFor(() => expect(s.chain.count((c) => c.params.request_type === 'view_access_key')).toBe(2));
+      expect(await s.collector.collect({ accountId: NEAR_ACCOUNT, stamp: 'arrival' }, s.stage)).toMatchObject({ status: 'done', created: true });
+      expect(s.near.activate).toHaveBeenCalledTimes(1);
+      expect(s.near.relay).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('retries activate and relay while the API answers near_account_unrecorded (409), then succeeds', async () => {

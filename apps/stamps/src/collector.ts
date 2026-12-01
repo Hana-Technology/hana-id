@@ -15,6 +15,9 @@
 // - own_fare: `hana.near.signTransaction` of an ordinary `collect` transaction, sent with the RPC's `send_tx`: the
 //   user's own testnet NEAR pays the fee.
 //
+// D941: right after this page created the account, the vault waits (up to 10 s) for the new key to settle on NEAR before
+// the approval shows; the stamp says "Setting up your account…" meanwhile, so one click is enough.
+//
 // The popup rule (docs/integration.md section 8, D751): the click must reach the first signing call before any await.
 // Everything a request needs from NEAR (the account's existence, the key's nonce, the latest final block, the balance)
 // is read before the click, in the background (`prepare`); a click with a fresh read signs synchronously. Without one,
@@ -23,7 +26,7 @@
 // needs the read, which it starts in the click.
 import type { ApprovalTicket, HanaClient, NearActivateResult } from '@hana-id/web';
 import { base64Encode } from '@hana-id/core';
-import { type AccessKeyState, NearRpc, delegateNonce, transactionNonce } from '../../demo/src/near.ts';
+import { type AccessKeyState, NearRpc, SETTLING_HINT_MS, delegateNonce, transactionNonce } from '../../demo/src/near.ts';
 import type { StampsConfig } from './config.ts';
 import { errorInfo, pageError, relayTransaction } from './messages.ts';
 import { type CollectArgs, OWN_FARE_MIN_YOCTO, type SignatureProof, type StampId, checkNote, collectArgs, collectDelegate, collectTransaction, contractErrorCode, isImplicitAccount, signatureMessage } from './stamps.ts';
@@ -37,7 +40,7 @@ export const PREP_MAX_AGE_MS = 60_000;
 export const UNRECORDED_WAIT_MS = 20_000;
 const UNRECORDED_REASON = 'near_account_unrecorded';
 /** Refusals that mean the last read of the key or the height is behind (the vault's and the relayer's). */
-const STALE_READ_REASONS: ReadonlySet<string> = new Set(['near_delegate_nonce_used', 'near_delegate_nonce_stale', 'near_delegate_nonce_too_large', 'near_delegate_expiry', 'delegate_nonce_used', 'delegate_nonce_too_large', 'delegate_expired', 'block_height_too_far']);
+const STALE_READ_REASONS: ReadonlySet<string> = new Set(['near_delegate_nonce_used', 'near_delegate_nonce_stale', 'near_delegate_nonce_too_large', 'near_delegate_expiry', 'delegate_nonce_used', 'delegate_nonce_too_large', 'delegate_expired', 'block_height_too_far', 'near_key_unknown', 'account_not_activated']);
 const BUSY_RETRIES = 2;
 const ACTIVATION_TRIES = 10;
 /** At most one background preparation start per this long (focus and pointer moves come in bursts). */
@@ -46,7 +49,9 @@ export const BACKGROUND_GAP_MS = 5_000;
 /** What the UI shows while a stamp is being collected. */
 export const STAGES = {
   reading: 'Reading your NEAR account…',
-  activating: 'Preparing your NEAR account…',
+  activating: 'Setting up your account… this takes a few seconds the first time.',
+  /** D941: the first request right after this page created the account (the approval shows once it is set up). */
+  settling: 'Setting up your account… this takes a few seconds the first time. Then approve it in the Journear Passport window.',
   signMessage: 'Approval 1 of 2: sign the message…',
   sendProof: 'Approval 2 of 2: send it to the stamps program…',
   approving: 'Waiting for your approval in the Journear Passport window…',
@@ -161,6 +166,8 @@ export function createCollector(deps: CollectorDeps): Collector {
   let reading: { accountId: string; promise: Promise<Prep> } | null = null;
   const activating = new Map<string, Promise<NearActivateResult>>();
   const justCreated = new Set<string>();
+  /** When this page's activation created each account (D941's settling line). */
+  const createdAt = new Map<string, number>();
   /** The signature stamp's signed NEP-413 proof per account, kept until the stamp is collected (D807). */
   const proofs = new Map<string, SignatureProof>();
   /** The highest nonce this page signed per account, so a second request before the next read still goes up. */
@@ -212,7 +219,10 @@ export function createCollector(deps: CollectorDeps): Collector {
     if (!p) {
       p = whileUnrecorded(() => c.near.activate()).then(
         (r) => {
-          if (r.created) justCreated.add(accountId);
+          if (r.created) {
+            justCreated.add(accountId);
+            createdAt.set(accountId, clock());
+          }
           return r;
         },
         (e: unknown) => {
@@ -253,7 +263,9 @@ export function createCollector(deps: CollectorDeps): Collector {
   async function signAndRelay(accountId: string, args: CollectArgs, r: Prep, stage: (text: string) => void, approving: string = STAGES.approving): Promise<string> {
     const nonce = delegateNonce({ keyNonce: r.key!.nonce, blockHeight: r.height, lastSigned: lastNonce.get(accountId) });
     const delegateAction = collectDelegate({ accountId, contract, args, tgas, nonce, blockHeight: r.height });
-    stage(approving);
+    // D941: just created by this page: the approval shows once the new account is set up everywhere (a few seconds).
+    const created = createdAt.get(accountId);
+    stage(approving === STAGES.approving && created !== undefined && clock() - created < SETTLING_HINT_MS ? STAGES.settling : approving);
     const { signedDelegateAction } = await c.near.signDelegateAction({ network: 'testnet', delegateAction });
     lastNonce.set(accountId, nonce);
     stage(STAGES.relaying);
@@ -370,6 +382,7 @@ export function createCollector(deps: CollectorDeps): Collector {
         const txHash = req.stamp === 'signature' ? await signature(req, stage) : await relayed(req, collectArgs(req.stamp, note !== undefined ? { note } : {}), stage);
         // The first stamp after this page's activation says so.
         const created = justCreated.delete(req.accountId);
+        createdAt.delete(req.accountId);
         if (req.stamp === 'signature') proofs.delete(req.accountId);
         return { status: 'done', txHash, created, ...(note !== undefined ? { note } : {}) };
       } catch (e) {
@@ -398,6 +411,7 @@ export function createCollector(deps: CollectorDeps): Collector {
       reading = null;
       activating.clear();
       justCreated.clear();
+      createdAt.clear();
       lastNonce.clear();
       proofs.clear();
       backgroundAt = -Infinity;

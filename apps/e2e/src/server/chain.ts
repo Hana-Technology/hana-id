@@ -301,6 +301,15 @@ export class Chain {
   readonly contractCode = new Map<string, { primary: string; fallback: string }>();
   /** The stamps site's contract (contracts/hana-stamps). */
   readonly stamps = new StampsContract(E2E_STAMPS);
+  /**
+   * D941: how long a new account's key stays invisible at `final` finality after its creation, per account, on the
+   * env's `rpc` (`primary`) and its `rpcFallback` (`fallback`), as testnet's providers lag optimistic finality by a block
+   * or two (and one provider another): optimistic reads see it at once. Set by tests before the account is created
+   * (`/__e2e/near-final-lag`); test only, never deployed.
+   */
+  readonly finalLag = new Map<string, { primaryMs: number; fallbackMs: number }>();
+  /** When each account was created here (the lag counts from it). */
+  private readonly createdAt = new Map<string, number>();
 
   /**
    * The test-only JSON-RPC methods (never on NEAR): what the relayer would do, for a test that mocks
@@ -325,7 +334,10 @@ export class Chain {
     }
     if (method === 'e2e_near_activate') {
       const created = !this.nearAccounts.has(account);
-      if (created) this.nearAccounts.set(account, (NEAR_HEIGHT - 1n) * 1_000_000n);
+      if (created) {
+        this.nearAccounts.set(account, (NEAR_HEIGHT - 1n) * 1_000_000n);
+        this.createdAt.set(account, Date.now());
+      }
       // The relayer's answer (apps/api's POST /v1/near/activate): the key's nonce and the height it was read at.
       return { created, accountId: account, accessKeyNonce: String(this.nearAccounts.get(account)), blockHeight: Number(NEAR_HEIGHT) };
     }
@@ -333,6 +345,14 @@ export class Chain {
     this.guestbook.push({ account_id: account, text, block_timestamp_ms: Date.now() });
     if (typeof p.nonce === 'string') this.nearAccounts.set(account, BigInt(p.nonce));
     return { index: this.guestbook.length - 1 };
+  }
+
+  /** D941: whether `account`'s creation is still within its final-finality lag on `endpoint` (a `final` read only). */
+  private notFinalYet(account: string, finality: unknown, endpoint: 'primary' | 'fallback'): boolean {
+    const lag = this.finalLag.get(account);
+    const at = this.createdAt.get(account);
+    if (finality !== 'final' || lag === undefined || at === undefined) return false;
+    return Date.now() - at < (endpoint === 'primary' ? lag.primaryMs : lag.fallbackMs);
   }
 
   /** NEAR JSON-RPC (only what the Hana pages, the API and the demo page call). */
@@ -353,7 +373,7 @@ export class Chain {
     }
     if (req?.method === 'query' && (req.params?.request_type === 'view_access_key' || req.params?.request_type === 'view_account')) {
       const nonce = this.nearAccounts.get(String(req.params.account_id));
-      if (nonce === undefined) return err('UNKNOWN_ACCOUNT');
+      if (nonce === undefined || this.notFinalYet(String(req.params.account_id), req.params.finality, endpoint)) return err('UNKNOWN_ACCOUNT');
       if (req.params.request_type === 'view_account') return ok({ amount: '0', locked: '0', storage_usage: 182, block_height: Number(NEAR_HEIGHT), block_hash: NEAR_BLOCK_HASH });
       return ok({ nonce: Number(nonce), permission: 'FullAccess', block_height: Number(NEAR_HEIGHT), block_hash: NEAR_BLOCK_HASH });
     }

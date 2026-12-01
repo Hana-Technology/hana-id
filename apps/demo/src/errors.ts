@@ -72,7 +72,8 @@ const CHECK_LIST = 'Check the guestbook list for your message before you try aga
  * plain words (no nonce, block, delegate, testnet), one sentence each so support can tell them apart.
  */
 const NEAR_VAULT_REASONS: Readonly<Record<string, string>> = {
-  near_key_unknown: `Your NEAR account isn’t set up yet, so nothing was signed. Click ${GASLESS} again: the demo sets up your account first.`,
+  // D941: said only after Journear Passport waited (up to 10 s) for a new account, or for one never set up.
+  near_key_unknown: `Your NEAR account is still being set up, so nothing was signed. Wait a few seconds, then click ${GASLESS} again.`,
   // The SDK's own sentence (userMessage), word for word.
   near_block_unknown: 'Journear Passport couldn’t check this request, so it wasn’t signed. Try again.',
   near_network_mismatch: `This request mixed up two NEAR networks, so Journear Passport stopped it. Nothing was signed. ${REPORT}`,
@@ -119,7 +120,7 @@ const RELAYER_REASONS: Readonly<Record<string, string>> = {
   bad_request: 'Journear couldn’t read this request. Nothing was sent. Try again.',
   mainnet_not_allowed: 'Journear pays only on NEAR’s test network, so it refused this request. Nothing was sent.',
   // Checked on chain before relaying.
-  account_not_activated: 'Your NEAR account isn’t set up yet. Nothing was sent. Try again: the demo sets it up first.',
+  account_not_activated: 'Your NEAR account is still being set up. Nothing was sent. Wait a few seconds, then try again.',
   access_key_missing: `Your NEAR account no longer holds the key Journear Passport made for it (was it changed in another wallet?), so it can’t be used here. Nothing was sent. ${REPORT}`,
   // Refused before sending (relay.ts: the sender's floor or the chain's nonce): another request took its place, and it
   // may be this text (near-card.ts reads the list before its one automatic retry).

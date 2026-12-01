@@ -86,11 +86,11 @@ test('screens of the NEAR card', async ({ page, browserName, google }) => {
   await shots(page, '02-signed-in', { full: true });
   await shots(page, '02-signed-in-card');
 
-  // A first write with the activation held: "Preparing your NEAR account…".
+  // A first write with the activation held: "Setting up your account…" (D941).
   await page.locator('#near-text').fill('gm from Journear Passport: my first NEAR transaction, and I hold zero NEAR');
   const approvalP = page.waitForEvent('popup');
   await page.getByRole('button', { name: 'Write to the guestbook (no NEAR needed)' }).click();
-  await expect(page.locator('#near-stage')).toHaveText('Preparing your NEAR account…');
+  await expect(page.locator('#near-stage')).toHaveText('Setting up your account… this takes a few seconds the first time.');
   const approval = await approvalP;
   await page.bringToFront();
   await shots(page, '03-stage-preparing');

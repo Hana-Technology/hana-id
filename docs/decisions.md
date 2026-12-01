@@ -25419,7 +25419,11 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   the batch" made its key 2.5 s from expiry before the rest of its setup, so a slow setup let it expire before the
   request (404, not the batch's 409): the setup first, then the key with 6 s to spare. `platform-limits.test.ts`
   "with 5 other orgs…" ran past its own 180 s there once; left as it is (thousands of real requests; it passed in
-  every run of this branch).
+  every run of this branch). Not fixed: `popup-close.spec.ts:123` (Chromium) "closed within 8 s on Google’s page…"
+  failed once, at a load average of 119 with two of this branch's verify runs side by side: the test closes the
+  window 2 s after Google's page in real time and expects it inside the vault's 8 s window, and the steps between took
+  over 6 s. Making it immune means pausing the clock in the vault's frame across the close: left for a change of its
+  own (To confirm, 7).
 - **Measured after** (`hana-id-review-files/verify-speed/timings-after.md`, every run listed there; all under the
   same outside load, load averages 30–100): `--full` 11m33s, passing, against about 30 minutes for the old layout under
   that load (16m11s to Playwright's start, then 14m27s of Playwright) and 23–26 minutes quiet; the default tier with
@@ -25452,4 +25456,6 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
      `approval.spec.ts`).
   5. No retry policy: none added; every failure stays a failure.
   6. The unit tests' total concurrency kept at 4 (the API's suite plus 3); not raised toward the core count.
+  7. Whether to make `popup-close.spec.ts`' quick-close cases independent of real time (seen failing once under extreme
+     load), as a change of its own.
 - Address impact: **none.** Tests, the local gate and docs; no contract, key, path or derivation change.

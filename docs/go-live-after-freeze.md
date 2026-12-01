@@ -10,8 +10,8 @@ migration, secret and alert name checked against the scripts and the runbook on 
 state. Phases 0.10 to 3 below are now the record of that deploy, kept as written (their commits, migration lists and
 expected outputs are that day's): don't follow them again for a later deploy; take the runbook's sections instead.
 Phase 0's other items (0.1 to 0.9) belong to phases 4 and 5 and are not recorded as done here. Phase 4 (gas
-sponsorship) and phase 5 (5.1 and 5.2 CI, 5.4 the email budget, 5.5 the hackathon docs, 5.6 the first week) are
-still current.
+sponsorship) and phase 5 (5.1 and 5.2 CI, 5.3's check after the deploy, 5.4 the email budget, 5.5 the hackathon docs,
+5.6 the first week) are still current.
 
 One ordered list for the first deploy of `next` to sandbox-dev after the hackathon freeze. It is written so you can
 follow it literally, one step at a time. For the reasons behind a step, follow its link into
@@ -1000,7 +1000,8 @@ To switch CI off again: `gh workflow disable CI -R Hana-Technology/hana-id`.
 
 ### 5.3 The NEAR relay's limits back to normal (D793): done with the deploy
 
-**Done 2026-12-01** with phase 3 (D940).
+The limits went out with phase 3 on 2026-12-01 (D940). **The check below is not recorded and still owed:** nobody
+has written down that the NEAR relay tile read On after the deploy or that the relay account held at least 10 NEAR.
 
 Decided 2026-11-23: not a separate step any more. 1.1a put the four `near.relay` values back on `next` and phase 3
 deployed them with the API. Check once, after phase 3: the admin portal's **System status** page, **NEAR relay** tile

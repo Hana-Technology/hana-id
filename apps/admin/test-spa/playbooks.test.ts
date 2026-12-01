@@ -76,6 +76,17 @@ describe('pending upgrades', () => {
     expect(commands).toEqual([pendingUpgrades.pendingUpgrades.upgrade.release.buildCommand, pendingUpgrades.pendingUpgrades.upgrade.release.diffCommand]);
     asText(page.text());
   });
+
+  it('the first published release (no diff command) shows its build command and says there is nothing to compare with', async () => {
+    const p = pendingUpgrades.pendingUpgrades;
+    const first = { pendingUpgrades: { ...p, upgrade: { ...p.upgrade, release: { ...p.upgrade.release, diffCommand: undefined } } } };
+    const page = boot('/security/upgrades', (c: Call): Answer => (c.path === '/api/governance/pending-upgrades' ? { body: first } : { status: 404, body: {} }));
+    await vi.waitFor(() => expect(page.text()).toContain('Contract upgrade'));
+    expect([...page.main().querySelectorAll('.command pre code')].map((c) => c.textContent)).toEqual([p.upgrade.release.buildCommand]);
+    expect(page.main().querySelector('p.muted')?.textContent).toBe('The first published release: no earlier release to compare with.');
+    expect(page.text()).not.toContain('What changed since the last release:');
+    asText(page.text());
+  });
 });
 
 describe('h()', () => {

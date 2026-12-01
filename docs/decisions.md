@@ -25386,20 +25386,19 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   checked). The residual stays documented. Docs changed: `security.md`, `architecture.md`, `integration.md`,
   `platform-guide.md` (its code block unchanged; it names no internal document).
 - **Follow-ups found on the day, and what this branch does.**
-  - (a) **The Home history test's own collision.** `home.spec.ts` "Back and Forward move between Home's views …"
-    now asserts the marker's exact shape (`home:` + 16 random characters + `:1`, which leaves room for nothing
-    else), looks for the long values (the Stellar and EVM addresses) in the whole marker and for the short ones
-    (`s1`, `Sodax`, `HANA-`) only outside the random part, and adds a stronger check: opening a different view
-    ("Devices and auto-approve") gives the very same marker, so the random part is the sign-in's, not the view's.
-    Passed 9 of 9 (three runs on each of the three browsers). Scanned every e2e spec for the same pattern (a short
-    literal asserted absent from text with a random part): no other case can collide. Checked and safe:
-    `demo.spec.ts:87` (`eyJ` in the diagnostics: its random parts are uppercase base32, hex and the Support ID's
-    alphabet, none can spell it), `stamps.spec.ts:94` (`\bevm\b` over the page's text and attributes: NEAR accounts
-    are hex), `home-sign-ins.spec.ts:251` (`@`), `identity.spec.ts:75` (`"d"`), `shared-wallet.spec.ts` and
-    `platform-screens.spec.ts` (words of 6 or more letters, about 1 in 10^9 a place).
+  - ) **The Home history test's own collision.** `home.spec.ts` "Back and Forward move between Home's views …" keeps
+    the marker's exact shape check (`home:` + 16 random characters + `:1`), which is the guarantee that no scope id,
+    name, address or Support ID is in it, and drops the loop of values looked for in it (they could only ever meet the
+    random part); it adds: opening a different view ("Devices and auto-approve") gives the very same marker, so the
+    random part is the sign-in's, not the view's. Passed 9 of 9 (three runs on each of the three browsers). Scanned
+    every e2e spec for the same pattern (a short literal asserted absent from text with a random part): no other case
+    can collide. Checked and safe: `demo.spec.ts:87` (`eyJ` in the diagnostics: its random parts are uppercase base32,
+    hex and the Support ID's alphabet, none can spell it), `stamps.spec.ts:94` (`\bevm\b` over the page's text and
+    attributes: NEAR accounts are hex), `home-sign-ins.spec.ts:251` (`@`), `identity.spec.ts:75` (`"d"`),
+    `shared-wallet.spec.ts` and `platform-screens.spec.ts` (words of 6 or more letters, about 1 in 10^9 a place).
   - (b) **The admin portal's "Alert kinds: ,[object HTMLElement], …".** `h()` flattened its children one level, and
     three places handed it arrays of arrays of elements, which the browser turned into text: the playbook page's
-    header (every playbook with alert kinds, 23 of them, "The watchdog is partly blind or mute" among them), the
+    header (every playbook with alert kinds: 29 of the 68, "The watchdog is partly blind or mute" among them), the
     Playbooks list's "Alert kinds" column, and the Pending upgrades page's release commands (the build and diff
     commands of a published release). Found by loading every page of the admin's local preview (121 pages) in
     Chromium with `h()` instrumented. Fixed both ways: `h()` flattens to any depth (the class of mistake can't
@@ -25415,8 +25414,12 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
     `sslmode=verify-full` for those three modes and leaves anything else alone: the same check pg makes today
     (certificate and host name), said explicitly, so it survives pg 9. The URL files and the URLs `usage-setup` writes
     (Hyperdrive reads them) keep `sslmode=require`; the Workers' connections go through Hyperdrive and are unchanged.
-    Tests: the mapping, node-postgres reading the same user, password (with escaped characters), host, port, database
-    and TLS settings from both URLs, and a child process per URL showing `require` warns and the rewritten URL doesn't.
+    A repeated `sslmode` counts by its last value, as pg reads it, and a rewrite leaves exactly one; `disable` last is
+    left alone, so TLS is never weakened. `redact` removes both forms of the URL (as on file and as handed to pg).
+    Tests: the mapping, both orders of a repeated `sslmode` (and pg's own TLS settings for each, before and after),
+    node-postgres reading the same user, password (with escaped characters), host, port, database and TLS settings
+    from both URLs, both forms redacted, and a process per URL showing `require` warns and the rewritten URL doesn't
+    (pg is only ever loaded in those processes, warnings off, so the test prints no warning).
   - **The watchdog's long-open "Alert channel not configured: slack" and the admin's "Check config: alert" line**
     (read from the code; no change). The `config` check reads `alert` on a run exactly when that run raises one of
     four condition kinds: `channel_not_configured` (one alert per channel: `pager`, `slack`, `email`, `heartbeat`; a
@@ -25429,7 +25432,9 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
     mute") clears both at the next run. Whether only that alert is open on sandbox-dev is for the admin portal's open
     alerts to show (not read here: no remote read).
 - **Still to do (not on this branch).** The go-live checklist's phase 4 (gas sponsorship) and phase 5: CI on (5.1,
-  5.2, the Tech Lead's choice), the email budget (5.4), the hackathon docs' refresh (5.5: the README's judge steps,
+  5.2, the Tech Lead's choice), 5.3's check after the deploy (the System status page's NEAR relay tile On, the relay
+  account holding at least 10 NEAR: not recorded, so still owed; the limits themselves went out with the deploy), the
+  email budget (5.4), the hackathon docs' refresh (5.5: the README's judge steps,
   `hackathon-demo-script.md`, `hackathon.md`, `hackathon-public-checklist.md` step 9, "Hosted stamps demo"'s asides),
   the first week's watching (5.6); the Cloudflare rate-limiting rule before any organisation's platform switch; the
   Firefox version's ESR check (above); the dependency triage expires 2026-12-31 (D939). The network's guide

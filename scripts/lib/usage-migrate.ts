@@ -170,15 +170,23 @@ export function verifyFullTls(url: string): string {
   } catch {
     return url;
   }
-  const mode = u.searchParams.get('sslmode');
+  // pg reads the query's pairs in order, so a repeated `sslmode` counts by its last value: judge that one, and leave
+  // exactly one `sslmode=verify-full` behind (`set` keeps the first's place and drops the rest). Anything else,
+  // `disable` last included, is returned untouched: this never changes what pg would do, only how it is said.
+  const mode = u.searchParams.getAll('sslmode').at(-1);
   if (mode !== 'require' && mode !== 'prefer' && mode !== 'verify-ca') return url;
   u.searchParams.set('sslmode', 'verify-full');
   return u.toString();
 }
 
-/** An error message with the URL and its password removed (a driver error may quote either). */
+/**
+ * An error message with the URL and its password removed (a driver error may quote either). Both forms of the URL go:
+ * as on file, and as node-postgres was handed it (`verifyFullTls`).
+ */
 export function redact(message: string, url: string): string {
   let out = message.split(url).join('<url>');
+  const handed = verifyFullTls(url);
+  if (handed !== url) out = out.split(handed).join('<url>');
   try {
     const { password } = new URL(url);
     if (password) out = out.split(decodeURIComponent(password)).join('<password>').split(password).join('<password>');

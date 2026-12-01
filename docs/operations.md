@@ -841,10 +841,11 @@ corepack pnpm --filter @hana-id/scripts usage-migrate sandbox-dev --yes   # appl
   never prints the URL or its password.
 - The scripts' own Postgres connections (`usage-migrate`, `usage-setup`, `ledger-check`, `uid-erase`, `admin …
   support:lookup`) hand node-postgres the URL with `sslmode=verify-full` where the file says `require`, `prefer` or
-  `verify-ca` (`verifyFullTls`, D940): pg 8 already checks the certificate and the host name for those, and printed
-  "SECURITY WARNING: The SSL modes 'prefer', 'require', and 'verify-ca' are treated as aliases for 'verify-full'" on
-  each run (seen on 2026-12-01); saying it keeps that check when pg 9 gives `require` libpq's weaker meaning. The files
-  themselves, and the URLs `usage-setup` writes for Hyperdrive, keep `sslmode=require`.
+  `verify-ca` (`verifyFullTls`, D940; a repeated `sslmode` counts by its last value, as pg reads it, and is left as
+  one): pg 8 already checks the certificate and the host name for those, and printed "SECURITY WARNING: The SSL modes
+  'prefer', 'require', and 'verify-ca' are treated as aliases for 'verify-full'" on each run (seen on 2026-12-01);
+  saying it keeps that check when pg 9 gives `require` libpq's weaker meaning. The files themselves, and the URLs
+  `usage-setup` writes for Hyperdrive, keep `sslmode=require`.
 - Each file runs in its own transaction with its sha256 recorded in `hana_migrations.applied`, under an advisory lock.
   A file changed after it was applied, or an applied file the repo doesn't have, stops the run: add a new file instead.
 - The schema creates the roles `usage_writer` (the API) and `usage_admin` (the admin Worker) `NOLOGIN`, with no

@@ -399,6 +399,15 @@ export const nearLocalEnv = (env: Pick<HanaEnv, 'name' | 'vaultOrigin'>): boolea
 /** A test app's NEAR delegate action must expire within this many blocks of testnet's height (D726; core's rule). */
 export { NEAR_DELEGATE_MAX_BLOCKS } from '@hana-id/core';
 
+/**
+ * D941: the pauses between the final reads of a test app's delegate key while a new key settles (it shows at
+ * optimistic finality, or on one provider, but not yet at final on every provider: an account created a moment ago).
+ * 10 s in all, then the usual `near_key_unknown`. Short at first: the usual gap is a second or two, and the approval
+ * window opened in the click closes itself if no request reaches it within 8 s (auth/approve-page.ts
+ * ADOPT_TIMEOUT_MS). Only reads are repeated: nothing has been signed or sent yet.
+ */
+export const NEAR_KEY_SETTLE_PAUSES_MS: readonly number[] = [300, 500, 700, 1_000, 1_500, 2_000, 2_000, 2_000];
+
 /** A failed POST /v1/vault/shares is tried once more after this long (D79). */
 export const PERSIST_RETRY_MS = 1_000;
 /** A partner's `hana_account` calls within this long of a read share it (W-L4). */
@@ -3412,15 +3421,33 @@ export class Vault {
    * doesn't exist on mainnet. For a test app the reads must come from two independent providers outside local* envs
    * (`near_rpc_single_provider` otherwise).
    * RPC down: `api_unavailable` (fail closed).
+   *
+   * D941, a key that is still settling: `hana.near.activate()` answers once the account's creation has executed
+   * (optimistic finality), so a page that signs straight after it reaches here a block or two before the new key is
+   * final on both providers. When a final read misses the key but the key is on its way (another provider has it at
+   * final, or a read at optimistic finality shows it), the final reads are repeated after each of
+   * NEAR_KEY_SETTLE_PAUSES_MS (10 s in all) until every provider shows it; a key that shows nowhere is refused at once.
+   * Every check below still runs on final reads from every provider: the wait only decides when they are made. It
+   * comes after the approval window opened in the click (it shows "Loading the request…"), before anything is signed.
    */
   private async checkNearDelegate(delegateBytes: Uint8Array): Promise<void> {
     this.requireIndependentNear();
     const da = decodeNearDelegateAction(delegateBytes);
-    let keys: ({ nonce: bigint; blockHeight: bigint } | null)[];
-    try {
-      keys = await this.near!.accessKey(da.senderId, nearKeyString(da.publicKey), true);
-    } catch {
-      throw new VaultError('api_unavailable', `Journear couldn’t check this delegate action on NEAR ${this.env.network}, try again`, { reason: 'near_rpc_unavailable' });
+    const publicKey = nearKeyString(da.publicKey);
+    const read = async (): Promise<({ nonce: bigint; blockHeight: bigint } | null)[]> => {
+      try {
+        return await this.near!.accessKey(da.senderId, publicKey, true);
+      } catch {
+        throw new VaultError('api_unavailable', `Journear couldn’t check this delegate action on NEAR ${this.env.network}, try again`, { reason: 'near_rpc_unavailable' });
+      }
+    };
+    let keys = await read();
+    if (keys.some((k) => k === null) && (await this.nearKeySettling(da.senderId, publicKey, keys))) {
+      for (const pause of NEAR_KEY_SETTLE_PAUSES_MS) {
+        await sleep(this.timers, pause);
+        keys = await read();
+        if (keys.every((k) => k !== null)) break;
+      }
     }
     const refuse = (reason: string, message: string) => new VaultError(ErrorCode.unauthorized, `${message}. ${TEST_APP_NETWORK_RULE}`, { reason, chain: 'near' });
     for (const key of keys) {
@@ -3431,6 +3458,20 @@ export class Vault {
       if (da.maxBlockHeight <= key.blockHeight || da.maxBlockHeight > key.blockHeight + BigInt(NEAR_DELEGATE_MAX_BLOCKS)) {
         throw refuse('near_delegate_expiry', `This delegate action must expire within ${NEAR_DELEGATE_MAX_BLOCKS} blocks of ${this.env.network}'s current height`);
       }
+    }
+  }
+
+  /**
+   * D941: whether a key the final reads miss is on its way: a provider already shows it at final finality, or one read
+   * at optimistic finality (the env's providers in order) shows it. An optimistic read that fails says no (the key is
+   * then refused as before). Decides only whether to read again: never what is checked.
+   */
+  private async nearKeySettling(accountId: string, publicKey: string, finalKeys: readonly ({ nonce: bigint } | null)[]): Promise<boolean> {
+    if (finalKeys.some((k) => k !== null)) return true;
+    try {
+      return (await this.near!.accessKey(accountId, publicKey, false, 'optimistic')).some((k) => k !== null);
+    } catch {
+      return false;
     }
   }
 

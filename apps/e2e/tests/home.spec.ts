@@ -292,8 +292,14 @@ test('Back and Forward move between Home’s views at one address; Back from the
   expect(page.url()).toBe(url);
   expect(await page.evaluate(() => history.length)).toBe(entries + 1);
   const state = await page.evaluate(() => history.state as unknown);
+  // Exactly `home:`, the sign-in's 16 random characters and the step: nothing else fits in it. The random part can by
+  // chance spell a short value ("s1" about once in 270 runs; 2026-12-01: `XAs1a35QrHgmHpAI`), so short values are
+  // looked for everywhere but there, long ones everywhere; and the random part is the sign-in's, not the view's: a
+  // different view below gets the very same marker.
   expect(state).toMatch(/^home:[A-Za-z0-9_-]{16}:1$/u);
-  for (const word of ['s1', 'Sodax', G, EVM, 'HANA-']) expect(String(state)).not.toContain(word);
+  const marker = state as string;
+  for (const long of [G, EVM]) expect(marker).not.toContain(long);
+  for (const word of ['s1', 'Sodax', 'HANA-']) expect(marker.slice(0, 5) + marker.slice(21)).not.toContain(word);
 
   const sent = requests.length;
   await page.goBack();
@@ -311,6 +317,7 @@ test('Back and Forward move between Home’s views at one address; Back from the
   await page.locator('#home-open-devices').click();
   await expect(page.getByRole('heading', { level: 1, name: 'Devices and auto-approve' })).toBeFocused();
   await expect(page).toHaveTitle('Devices and auto-approve – Passport Home');
+  await expect.poll(() => page.evaluate(() => history.state as unknown)).toBe(marker);
   await page.getByRole('button', { name: 'Your wallets' }).click();
   await expect(page.locator('#home-open-devices')).toBeFocused();
   await expect.poll(() => page.evaluate(() => history.state as unknown)).toBeNull();

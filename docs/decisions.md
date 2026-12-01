@@ -25243,10 +25243,11 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
 - Address impact: **none.** Limiter admission rules only; nothing touches the contract, a key, a path or an address
   derivation.
 
-### D939. RUSTSEC-2026-0620 (curve25519-dalek's AVX-512 backend) triaged until 2026-12-31: host and test builds only, never compiled with that backend; found by the deploy preparation's `verify --full`
+### D939. Two things the deploy preparation's `verify --full` found on 2026-12-01: RUSTSEC-2026-0620 (curve25519-dalek's AVX-512 backend) triaged until 2026-12-31, host and test builds only; the admin ledger tests that failed on the 1st of a month get last month's partition
 - Date 2026-12-01 · Status: **built** (branch `chore/deploy-prep-1201`, from `next` @ `1c85a86f`, not merged, not
   deployed); **to confirm (the Tech Lead)** in its PR · Relates to D451, D454 (the dependency audit and its triage
-  rule), D924 (the deploy preparation) · Built: `scripts/dep-audit-allow.json`, `docs/security.md` (OPER-9)
+  rule), D924 (the deploy preparation) · Built: `scripts/dep-audit-allow.json`, `docs/security.md` (OPER-9);
+  `apps/admin/test-ops/fakes.ts` (`partitionMonth`), `test-ops/daily.test.ts`, `test-ops/settlement.test.ts`
 - **What happened.** The 2026-12-01 preparation of the sandbox-dev deploy ran `pnpm verify --full --base origin/develop`
   on `next` @ `1c85a86f`. Its dependency advisories step failed in 9 s, before anything else ran: RUSTSEC-2026-0620,
   published 2026-11-29, "Scalar Multiplication Arithmetic Bug in AVX-512 Backend", against curve25519-dalek 4.1.3 in
@@ -25263,6 +25264,18 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
 - **Decision.** Triage it like D451's host-only advisories, `reviewBy` 2026-12-31 (the same date as every other entry),
   rather than upgrade: the fix is only in curve25519-dalek 5.1.0, which ed25519-dalek 2 (near-crypto 0.34's) doesn't
   accept, so it waits for near-sdk.
+- **The second failure: a test that fails on the 1st.** With the advisory triaged, `verify --full` failed in the unit
+  tests: `apps/admin` `test-ops/daily.test.ts` "raises one alert per org and day over 5 % with at least 100 relayed
+  attempts; below either, nothing", `error: no partition of relation "events" found for row`. The ledger's migrations
+  create `usage.events` partitions from the current UTC month on (`usage.ensure_partitions`), and the test writes
+  events dated yesterday into a fresh ledger: on the 1st of any month yesterday is last month, which has no partition.
+  A test's date, not the product's: the deployed ledger has every month's partition since its first migration, so the
+  rejection check reads yesterday's events there. The nonce check in the same file (events an hour old) fails the same
+  way before 01:00 UTC on the 1st, and `settlement.test.ts` (events up to a minute old) in a month's first minute.
+- **Decision (the tests).** `ledgerDb` already takes extra months; `partitionMonth(t)` (fakes.ts) names one, and both
+  files pass the month of their oldest event (yesterday's; an hour ago). On any other day the month is the current one,
+  which `CREATE TABLE IF NOT EXISTS` leaves alone, as `support.test.ts` already does.
 - **Consequence for the deploy.** The commit to deploy is `next` with this branch merged (its tree), not `1c85a86f`:
-  no runtime code, migration, manifest or Worker changes; the Workers built from either are the same.
-- Address impact: **none.** A triage file and a doc; no contract, key, path or derivation change.
+  no runtime code, migration, manifest or Worker changes; the Workers built from either are the same. Without the
+  test fix, the go-live checklist's 1.5 (`verify --full`) fails on any 1st of a month.
+- Address impact: **none.** A triage file, tests and a doc; no contract, key, path or derivation change.

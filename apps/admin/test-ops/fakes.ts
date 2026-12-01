@@ -19,6 +19,14 @@ export const POOL_KEYS = [
 ];
 export const ALIAS = 'security@hana.example';
 
+/** `YYYY_MM` of `t` in UTC: a partition for `ledgerDb`. The migrations create partitions from the current UTC month on
+ * only, so a test that writes events dated before now passes the month of its earliest one (on the 1st of a month,
+ * an hour ago is last month: D939). */
+export const partitionMonth = (t: number): string => {
+  const d = new Date(t);
+  return `${d.getUTCFullYear()}_${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+};
+
 /** A fresh ledger with partitions for `months` ('YYYY_MM') besides the current ones, and its admin store. */
 export async function ledgerDb(months: string[] = []): Promise<{ db: TestDb; store: LedgerStore }> {
   const db = await freshDb();

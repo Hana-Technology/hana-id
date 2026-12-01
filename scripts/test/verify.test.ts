@@ -65,6 +65,7 @@ interface VerifyModule {
   runPortBase(value?: string, root?: string): number;
   browserLanes(base: number, browsers: string[]): Stack[];
   lanesSpan(lanes: Stack[]): string;
+  descendants(pid: number, table?: string): number[];
   checkLanePorts(lanes: Stack[], deps?: { isListening?: (port: number) => Promise<boolean>; health?: (apiPort: number) => Promise<boolean> }): Promise<string | null>;
 }
 type Update = { localRef: string; localSha: string; remoteRef: string; remoteSha: string };
@@ -591,12 +592,13 @@ describe("the Playwright stacks' ports (D942)", () => {
     expect(V.browserLanes(5130, ['chromium'])[0]!.ports.some((p) => V.browserLanes(5230, ['chromium'])[0]!.ports.includes(p))).toBe(false);
   });
 
-  it('checks before the run that every stack can have its ports: free, or a stack already up on exactly that base', async () => {
+  it('checks before the run that every port of every stack is free', async () => {
     const lanes = V.browserLanes(4830, V.BROWSERS);
     expect(await V.checkLanePorts(lanes, { isListening: async () => false, health: async () => false })).toBeNull();
-    // A stack already up on Firefox's base: Playwright reuses it and global-setup checks its fingerprint, as before.
+    // A stack already up on Firefox's own base (one a stopped run left behind): refused too, saying what it is.
     const upOn4890 = (p: number) => p >= 4890 && p <= 4940;
-    expect(await V.checkLanePorts(lanes, { isListening: async (p) => upOn4890(p), health: async (api) => api === 4920 })).toBeNull();
+    const left = await V.checkLanePorts(lanes, { isListening: async (p) => upOn4890(p), health: async (api) => api === 4920 });
+    expect(left).toMatch(/firefox's stack \(base 4890 … 4940\): ports 4890, .* in use \(an e2e stack is up on base 4890: stop it/u);
     // Another run's stack on an overlapping base (here 4910 … 4960): an error at once, naming the ports and the way out.
     const other = new Set(V.STACK_PORT_OFFSETS.map((o) => 4910 + o));
     const err = await V.checkLanePorts(lanes, { isListening: async (p) => other.has(p), health: async () => false });
@@ -605,6 +607,12 @@ describe("the Playwright stacks' ports (D942)", () => {
     expect(err).toContain('4830 … 5000');
     expect(err).toContain(`at least ${V.PORT_BASE_SPACING.full} apart`);
     expect(err).not.toContain('chromium');
+  });
+
+  it('finds every descendant of a process, also those in another process group (a stopped step leaves none behind)', () => {
+    const table = ['  1     0', ' 10     1', ' 11    10', ' 12    11', ' 13    10', ' 20     1', ' 21    20'].join('\n');
+    expect(V.descendants(10, table).sort((a, b) => a - b)).toEqual([11, 12, 13]);
+    expect(V.descendants(12, table)).toEqual([]);
   });
 
   it('sees a real listener on a stack port', async () => {

@@ -19,20 +19,24 @@
 //   --plan         print what would run and exit; with --json as JSON; with --files <path>... (only with --plan, the
 //                  rest of the arguments) for that list of changed files instead of the diff
 //
-// Phases run one after another; a phase's lanes run side by side, a lane's steps one after another (D423):
+// Phases run one after another; a phase's lanes run side by side, a lane's steps one after another, and a step may
+// wait for another lane's step (`after`) (D423, D942):
 //
 //   0  lockfile
-//   1  gitleaks | typecheck | contract (cargo test + wasm, then the reviewed NEAR rebuild in --full) | EVM delegate (forge)
-//      | dependency advisories (--full)
-//   2  unit tests | docs checks                          (alone: see below)
-//   3  sandbox e2e | anvil lane | SDK pack check         (local nodes beside a short build)
-//   4  Playwright                                        (alone: browsers beside 8 sandbox nodes made Firefox's
-//                                                         timing-sensitive specs time out, 2026-11-06)
+//   1  gitleaks | typecheck | contract (cargo test + wasm, then the reviewed NEAR rebuild in --full) | the sandbox
+//      suite's compile | EVM delegate (forge) | dependency advisories (--full)          (every heavy build is here)
+//   2  unit tests: @hana-id/api's suite | the rest, 3 at a time | docs checks           (alone: see below)
+//   3  sandbox e2e: tests/e2e.rs | tests/governance.rs | tests/stamps.rs, then the API's test:sandbox | the rest
+//      | anvil lane | SDK pack check | Playwright, a stack per browser, each after the pack check
+//
+// Playwright's stacks (D942): Chromium on the run's base (HANA_E2E_PORT_BASE, else the checkout's default); in --full
+// Firefox on base + 60 and WebKit on base + 120, each built into apps/e2e/.build/base-<base>/. A run uses base … base
+// + 50, or base … base + 170 in --full: every one of those ports is checked before anything runs, and a run on taken
+// ports stops at once. Runs side by side: bases 200 apart when any of them is --full, 100 otherwise.
 //
 // Each step's output goes to a log in the system temp dir; a failing step's tail is printed, its running siblings are
-// stopped and nothing after it starts. Unit tests run at pnpm's default of 4 packages at a time and never beside
-// another heavy step: the PGlite suites start a WASM Postgres per test file (30 s / 60 s timeouts, D140) and time out
-// on a loaded machine.
+// stopped and nothing after it starts. Unit tests run 4 packages at a time in all and never beside another heavy step:
+// the PGlite suites start a WASM Postgres per test file (30 s / 60 s timeouts, D140) and time out on a loaded machine.
 // No dependencies beyond Node's standard library.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -461,11 +465,11 @@ function listening(port) {
 }
 
 /**
- * Checks before the run that the browsers' stacks can have their ports. A lane is fine when none of its ports is
- * taken, or when its API port answers the stack's health check (a stack is already up on exactly that base: Playwright
- * reuses it outside CI, and tests/global-setup.ts refuses it unless it is this checkout's current code, as before).
- * Anything else on a lane's port (another run's stack on an overlapping base, an unrelated server) is an error now,
- * not a timeout or a wrong stack 15 minutes in.
+ * Checks before the run that the browsers' stacks can have their ports: every one must be free. Each run starts its
+ * own stacks: a stack already up, even this checkout's on exactly that base, is refused too (one left running by a
+ * stopped run kept its ports and health check but died at its next log line, its stdout gone, D942), and anything
+ * else (another run's stack on an overlapping base, the machine's own servers) is an error now, not a timeout or a
+ * wrong stack 15 minutes in.
  *
  * @returns {Promise<string | null>} the error, or null
  */
@@ -475,14 +479,14 @@ export async function checkLanePorts(lanes, { isListening = listening, health = 
     const busy = [];
     for (const p of l.ports) if (await isListening(p)) busy.push(p);
     if (busy.length === 0) continue;
-    if (await health(l.base + 30)) continue;
-    problems.push(`${l.browser}'s stack (base ${l.base} … ${l.base + STACK_SPAN - 1}): port${busy.length > 1 ? 's' : ''} ${busy.join(', ')} in use`);
+    const stack = await health(l.base + 30);
+    problems.push(`${l.browser}'s stack (base ${l.base} … ${l.base + STACK_SPAN - 1}): port${busy.length > 1 ? 's' : ''} ${busy.join(', ')} in use${stack ? ` (an e2e stack is up on base ${l.base}: stop it, \`node --import tsx src/server/main.ts\` in apps/e2e)` : ''}`);
   }
   if (problems.length === 0) return null;
   return [
     `the Playwright stacks' ports are taken: ${problems.join('; ')}.`,
     `This run's stacks use ${lanesSpan(lanes)} (${lanes.length} stack${lanes.length === 1 ? '' : 's'} ${LANE_STRIDE} apart, each base … base + ${STACK_SPAN - 1}).`,
-    'Another run, or a stack left running, is on them: stop it, or set HANA_E2E_PORT_BASE to a base whose range is free',
+    'Another run, a stack left running or another server is on them: stop it, or set HANA_E2E_PORT_BASE to a base whose range is free',
     `(runs side by side: bases at least ${PORT_BASE_SPACING.full} apart when any of them is --full, ${PORT_BASE_SPACING.default} for the default tier).`,
   ].join('\n');
 }
@@ -675,15 +679,39 @@ function runStep(s, logPath) {
   })();
   const stop = () => {
     stopped = true;
-    if (child?.pid) {
-      try {
-        process.kill(-child.pid, 'SIGTERM');
-      } catch {
-        // already gone
-      }
-    }
+    if (child?.pid) stopTree(child.pid);
   };
   return { done, stop };
+}
+
+/** Every descendant of `pid` (from one `ps` listing), children before their own children. */
+export function descendants(pid, table = spawnSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' }).stdout ?? '') {
+  const kids = new Map();
+  for (const line of table.split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s*$/u.exec(line);
+    if (m) kids.set(Number(m[2]), [...(kids.get(Number(m[2])) ?? []), Number(m[1])]);
+  }
+  const out = [];
+  const queue = [pid];
+  while (queue.length) for (const k of kids.get(queue.shift()) ?? []) (out.push(k), queue.push(k));
+  return out;
+}
+
+/**
+ * Stops a step's command and everything it started: its process group, and every descendant by pid, since some leave
+ * the group (Playwright starts its webServer, the e2e stack, in a group of its own). A stack left running after its
+ * Playwright run was stopped kept its ports, answered the health check, and died at its next log line (its stdout
+ * gone), failing the next run's tests (D942).
+ */
+function stopTree(pid) {
+  const all = descendants(pid);
+  for (const target of [-pid, ...all]) {
+    try {
+      process.kill(target, 'SIGTERM');
+    } catch {
+      // already gone
+    }
+  }
 }
 
 /** A phase's lanes, of its steps that run (not skipped), in plan order: [lane, steps][]. */

@@ -18,7 +18,7 @@ import { type NearAction, base64Encode, encodeNearDelegateAction, nearImplicitPu
 import { Account, Address, Networks, Operation, SorobanDataBuilder, TransactionBuilder, xdr } from '@stellar/stellar-base';
 import { API_URL, NEAR_RPC } from '../src/stack.ts';
 import { expectEvenDividers } from './divider-checks.ts';
-import { type App, clickLauncher, expect, fontsLoaded, login, newApp, openPartner, reject, runAction, test } from './fixtures.ts';
+import { type App, clickLauncher, closeAnswered, expect, fontsLoaded, login, newApp, openPartner, reject, runAction, test } from './fixtures.ts';
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
 const SIZES = { phone: { width: 390, height: 844 }, desktop: { width: 1280, height: 900 } } as const;
@@ -88,10 +88,10 @@ async function popupFor(page: Page, name: string, action: string, arg: string): 
   return popup;
 }
 
-/** Rejects and waits for the window to close by itself, so the next request opens its own (and reads afresh). */
+/** Rejects and closes the window (Close now), so the next request opens its own (and reads afresh). */
 async function finish(popup: Page): Promise<void> {
   await reject(popup);
-  await popup.waitForEvent('close', { timeout: 25_000 }).catch(() => undefined);
+  await closeAnswered(popup);
 }
 
 /** The window at a phone's and a desktop's width, light and dark: the divider checks each time, saved with HANA_SHOTS_DIR. */

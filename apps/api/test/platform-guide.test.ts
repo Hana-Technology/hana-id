@@ -54,6 +54,8 @@ async function network(bindings?: Partial<typeof env>) {
   const sent: Request[] = [];
   let dropNext = 0;
   let stallNext = 0;
+  /** Stalls that began with the headers sent (the case), and attempts that timed out before them (not the case). */
+  const stalls = { inBody: 0, early: 0 };
   const cfg: PlatformConfig = {
     apiBase: 'https://api.test',
     envName: env.ENV_NAME,
@@ -78,6 +80,14 @@ async function network(bindings?: Partial<typeof env>) {
         stallNext--;
         const signal = init?.signal;
         if (!signal) throw new Error('the client sent no signal');
+        // The case is a stall in the body's read: an attempt that already timed out on its way (a loaded machine) would
+        // never see the abort below and hang the test, so it fails at once, saying so, and is counted: the client
+        // retries it, so the test asserts there was none (`stalls.early`).
+        if (signal.aborted) {
+          stalls.early++;
+          throw new Error('the attempt timed out before its answer arrived: raise the test’s timeoutMs');
+        }
+        stalls.inBody++;
         const stalled = new ReadableStream<Uint8Array>({
           start(c) {
             signal.addEventListener('abort', () => c.error(signal.reason));
@@ -88,7 +98,7 @@ async function network(bindings?: Partial<typeof env>) {
       return res;
     },
   };
-  return { k, site, cfg, clock, sent, dropAnswers: (n: number) => (dropNext = n), stallAnswers: (n: number) => (stallNext = n) };
+  return { k, site, cfg, clock, sent, stalls, dropAnswers: (n: number) => (dropNext = n), stallAnswers: (n: number) => (stallNext = n) };
 }
 
 describe('docs/platform-guide.md', () => {
@@ -179,13 +189,19 @@ describe('docs/platform-guide.md', () => {
   it('a stalled answer: the attempt times out inside the body’s read, counts as no answer, and the retry is the replay', async () => {
     const n = await network();
     n.stallAnswers(1);
-    const r = await callPlatform(n.cfg, { method: 'POST', path: '/v1/platform/apps', body: { scopeId: n.k.scope, name: 'Partner C Swaps' }, idempotencyKey: newIdempotencyKey() }, { timeoutMs: 300 });
+    // Each attempt's limit: long enough for the answer's headers on a loaded machine (the API's work happens before
+    // them), so the stall, not the work, is what times out (D942: 300 ms timed the work out under pnpm verify).
+    const timeoutMs = 3_000;
+    const r = await callPlatform(n.cfg, { method: 'POST', path: '/v1/platform/apps', body: { scopeId: n.k.scope, name: 'Partner C Swaps' }, idempotencyKey: newIdempotencyKey() }, { timeoutMs });
     expect([r.status, r.body.replayed]).toEqual([200, true]);
     expect(n.sent).toHaveLength(2);
     expect(n.sent[0]!.headers.get('journear-nonce')).not.toBe(n.sent[1]!.headers.get('journear-nonce'));
+    // The first attempt really stalled in its body (not timed out before its answer, which the client would also retry).
+    expect(n.stalls).toEqual({ inBody: 1, early: 0 });
     // With one attempt only, the timeout is the caller's error.
     n.stallAnswers(1);
-    await expect(callPlatform(n.cfg, { method: 'GET', path: '/v1/platform/credential' }, { timeoutMs: 300, attempts: 1 })).rejects.toThrow();
+    await expect(callPlatform(n.cfg, { method: 'GET', path: '/v1/platform/credential' }, { timeoutMs, attempts: 1 })).rejects.toThrow();
+    expect(n.stalls).toEqual({ inBody: 2, early: 0 });
   });
 
   it('the per-IP flood brake’s 429 (`platform:ip:requests`, D943): the client waits out its retry-after, 10 s, and signs again', async () => {

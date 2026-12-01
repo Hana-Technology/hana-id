@@ -6,12 +6,16 @@
 // First: this checkout's port base (src/port-env.ts) before src/stack.ts reads it.
 import './src/port-env.ts';
 import { defineConfig, devices } from '@playwright/test';
-import { API_URL } from './src/stack.ts';
+import { API_URL, portBase } from './src/stack.ts';
 
 const CI = Boolean(process.env.CI);
 
 export default defineConfig({
   testDir: 'tests',
+  // A folder per port base (D942): Playwright empties its output folder when a run starts and each worker's
+  // `.playwright-artifacts-<n>` when it ends, so runs side by side in one checkout (`pnpm verify --full`: a stack per
+  // browser) must not share one, or each deletes the others' traces mid-test (ENOENT, a failed test).
+  outputDir: `test-results/base-${portBase()}`,
   fullyParallel: true,
   forbidOnly: CI,
   // A retry keeps the failing attempt's trace, but a test that only passed on retry still fails the run: several cases
@@ -45,7 +49,9 @@ export default defineConfig({
   webServer: {
     command: 'node --import tsx src/server/main.ts',
     url: `${API_URL}/__e2e/health`,
-    reuseExistingServer: !CI,
+    // `pnpm verify` sets HANA_E2E_NO_REUSE (D942): its stacks are always its own, so a server that took a stack's ports
+    // after verify checked them fails the run at the stack's start instead of being tested in its place.
+    reuseExistingServer: !CI && !process.env.HANA_E2E_NO_REUSE,
     timeout: 120_000,
     stdout: 'pipe',
   },

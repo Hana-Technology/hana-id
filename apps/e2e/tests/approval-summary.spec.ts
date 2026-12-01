@@ -23,7 +23,7 @@ import { Account, Address, Asset, Keypair, Networks, Operation, StrKey, Transact
 import { type EvmSponsorSubject, SPONSOR_DELEGATES, encodeSponsorSubject } from '@hana-id/core/evm-sponsor';
 import { e2eRelayer } from '../src/relayer-key.ts';
 import { E2E_STAMPS, EVM_CHAIN_ID, LIVE_PARTNER_ORIGIN, LIVE_VAULT_ORIGIN, NEAR_RPC, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
-import { approve, clickLauncher, expect, fontsLoaded, login, newApp, newLiveApp, okValue, openPartner, runAction, test } from './fixtures.ts';
+import { approve, clickLauncher, closeAnswered, expect, fontsLoaded, login, newApp, newLiveApp, okValue, openPartner, runAction, test } from './fixtures.ts';
 import { expectEvenDividers } from './divider-checks.ts';
 import { expectPlainWindow } from './plain-checks.ts';
 
@@ -297,11 +297,11 @@ async function nearRpc(method: string, params: Record<string, unknown>): Promise
   await fetch(NEAR_RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
 }
 
-/** Approves `popup` and waits for the result, so the next case starts with no window open. */
+/** Approves `popup`, waits for the result and closes the window (Close now), so the next case starts with none open. */
 async function done(page: Page, popup: Page, name: string): Promise<void> {
   await approve(popup);
   await okValue(page, name);
-  await popup.waitForEvent('close', { timeout: 20_000 }).catch(() => undefined);
+  await closeAnswered(popup);
 }
 
 test('D884: a relayed NEAR call’s free fee is only in the details, naming the app; a NEAR transfer’s fee, which the user pays, is in the main view', async ({ page }) => {

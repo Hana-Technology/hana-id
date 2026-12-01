@@ -9,6 +9,7 @@ import { nearRelayVar, parseNearRelayConfig } from '../../src/near/relay-config.
 import { parseRelayerKeys } from '../../src/relayer-config.ts';
 import { IDENTITY_PER_ROOT_MINUTE, IDENTITY_PER_SESSION_MINUTE } from '../../src/identity/limits.ts';
 import { SHARE_PER_MINUTE, STATUS_PER_IP_MINUTE, STATUS_PER_SHARE_MINUTE, VAULT_PER_IP_MINUTE } from '../../src/vault/limits.ts';
+import { PLATFORM_IP_PERIOD_S, PLATFORM_IP_REQUESTS, PLATFORM_IP_REVOKES } from '../../src/platform/ip-limit.ts';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { IDENTITY_SECRET_FILES, identityIssuerFor, p256Thumbprint, type Manifest } from '@hana-id/env';
 import { CUSTOM_DOMAIN, customDomainManifest } from '../../../../packages/env/src/custom-domain.fixture.ts';
@@ -299,7 +300,7 @@ describe('wrangler.jsonc', () => {
     ]);
   });
 
-  it('binds the vault’s per-IP and per-share and the identity token’s per-session Rate Limiting bindings, distinct namespaces (D95)', () => {
+  it('binds the vault’s per-IP and per-share, the identity token’s and the platform API’s Rate Limiting bindings, distinct namespaces (D95, D943)', () => {
     const config = wranglerConfig(manifest, LOCAL_D1_ID) as { ratelimits: { name: string; namespace_id: string; simple: { limit: number; period: number } }[] };
     expect(config.ratelimits).toEqual([
       { name: 'VAULT_IP_LIMIT', namespace_id: '95001', simple: { limit: 60, period: 60 } },
@@ -309,8 +310,17 @@ describe('wrangler.jsonc', () => {
       { name: 'VAULT_STATUS_SHARE_LIMIT', namespace_id: '95006', simple: { limit: 30, period: 60 } },
       { name: 'IDENTITY_SESSION_LIMIT', namespace_id: '95003', simple: { limit: 10, period: 60 } },
       { name: 'IDENTITY_ROOT_LIMIT', namespace_id: '95004', simple: { limit: 30, period: 60 } },
+      // D943: the platform API's flood brake (the zone rule's 100 per 10 s per IP) and the self-revoke's allowance.
+      { name: 'PLATFORM_IP_LIMIT', namespace_id: '95007', simple: { limit: 100, period: 10 } },
+      { name: 'PLATFORM_REVOKE_IP_LIMIT', namespace_id: '95008', simple: { limit: 20, period: 10 } },
     ]);
-    expect(config.ratelimits.map((r) => r.simple.limit)).toEqual([VAULT_PER_IP_MINUTE, SHARE_PER_MINUTE, STATUS_PER_IP_MINUTE, STATUS_PER_SHARE_MINUTE, IDENTITY_PER_SESSION_MINUTE, IDENTITY_PER_ROOT_MINUTE]);
+    expect(config.ratelimits.map((r) => r.simple.limit)).toEqual([VAULT_PER_IP_MINUTE, SHARE_PER_MINUTE, STATUS_PER_IP_MINUTE, STATUS_PER_SHARE_MINUTE, IDENTITY_PER_SESSION_MINUTE, IDENTITY_PER_ROOT_MINUTE, PLATFORM_IP_REQUESTS, PLATFORM_IP_REVOKES]);
+    expect(PLATFORM_IP_PERIOD_S).toBe(10);
+    // Every env's manifest in envs/ gets them as written (the tests' config is checked below).
+    for (const name of readdirSync(join(repoRoot, 'envs')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -'.json'.length))) {
+      const { usage: _u, ...m } = loadEnv(name);
+      expect((wranglerConfig(m as Manifest, LOCAL_D1_ID) as { ratelimits: unknown }).ratelimits, name).toEqual(config.ratelimits);
+    }
     expect(new Set(config.ratelimits.map((r) => r.namespace_id)).size).toBe(config.ratelimits.length);
     for (const r of config.ratelimits) {
       // Cloudflare's rules: a positive integer namespace id (a string), a period of 10 or 60 s.

@@ -2,6 +2,14 @@
 // A7 `platform_calls`, L7; findings M2, M3, M4, L1, L2, L5, L8). Every `/v1/platform…` request goes through these
 // checks in this order, failing closed:
 //
+//   0. Per IP, every request (D943): the flood brake, a Workers Rate Limiting binding (`PLATFORM_IP_LIMIT`, 100 per
+//      10 s per IP subject, per Cloudflare location, approximate: platform/ip-limit.ts), asked before anything else is
+//      done for the request (no body read, no D1 read, no Durable Object, no signature work), from the IP and the path
+//      alone, so its answer says nothing about any key. Past it: 429 `platform:ip:requests`, `retry-after: 10`; a
+//      self-revoke's path asks its own small allowance first (`PLATFORM_REVOKE_IP_LIMIT`, 20 per 10 s per IP subject).
+//      A missing or malformed `cf-connecting-ip` (`other:*`) counts in one shared `other` window. A binding missing
+//      or throwing: 503 rate_limiter_unavailable, except on the self-revoke's path, which still asks its allowance
+//      (so 20 per 10 s stays its bound) and, if that fails too, goes on to the checks below (they still bound it).
 //   1. Per IP, requests not admitted: a `hit` on `platform:ip:<subject>` (30 a minute, not pinned; IPv4 by address,
 //      IPv6 by /48), given back once the request is admitted (after 8), so only failures and refusals use it. When that
 //      window is full: a key id not on the isolate's list of announced keys (known-keys.ts) gets the one 401 at once,
@@ -80,6 +88,7 @@ import { KEY_IN_FORCE } from './keys.ts';
 import { type KnownKey, type KnownKeys, alertedThisMinute, knownKeyIds, noteAlerted } from './known-keys.ts';
 import { PlatformRefusal } from './refusal.ts';
 import { type RouteAnswer, matchRoute } from './routes.ts';
+import { PLATFORM_IP_PERIOD_S, brakeSubject, platformIpKey, platformRevokeIpKey } from './ip-limit.ts';
 
 export const PLATFORM_PREFIX = '/v1/platform';
 /** Whether the router hands a path to the platform API (anything under the prefix, so a malformed one is its 400). */
@@ -220,6 +229,33 @@ const limited = (limit: string, retryAfterS: number, error = 'Too many requests:
   refusal('rate_limited', error, { limit, retryAfterS }, { 'retry-after': String(retryAfterS) });
 const unavailable = (): Outcome => refusal('rate_limiter_unavailable', 'Our rate limiter is unavailable just now: try again shortly');
 
+/** The flood brake's refusal (check 0): the same answer for every request it refuses, whatever it names. */
+export const FLOOD_LIMIT = 'platform:ip:requests';
+export const FLOOD_MESSAGE = `Too many requests from this address: try again in ${PLATFORM_IP_PERIOD_S} seconds`;
+
+/**
+ * Check 0 (D943): the per-IP flood brake on its binding, then, for the self-revoke's path only, when the brake refused
+ * or couldn't answer, that path's own allowance. `failed`: a binding was missing or its call threw. `down`: no binding
+ * answered for this request (the self-revoke's path then goes on to the later checks).
+ */
+async function floodBrake(env: Env, subject: string, revokePath: boolean): Promise<{ result: 'ok' | 'limited' | 'down'; failed: boolean }> {
+  const s = brakeSubject(subject);
+  let brake: boolean | null;
+  try {
+    brake = (await env.PLATFORM_IP_LIMIT.limit({ key: platformIpKey(env.ENV_NAME, s) })).success;
+  } catch {
+    brake = null;
+  }
+  if (brake === true) return { result: 'ok', failed: false };
+  if (!revokePath) return brake === false ? { result: 'limited', failed: false } : { result: 'down', failed: true };
+  try {
+    const room = (await env.PLATFORM_REVOKE_IP_LIMIT.limit({ key: platformRevokeIpKey(env.ENV_NAME, s) })).success;
+    return { result: room ? 'ok' : 'limited', failed: brake === null };
+  } catch {
+    return { result: 'down', failed: true };
+  }
+}
+
 /** A stored point as a WebCrypto key, or null when it isn't exactly 65 bytes of a P-256 point (F7). */
 async function importPoint(raw: Uint8Array): Promise<CryptoKey | null> {
   if (raw.length !== 65 || raw[0] !== 4) return null;
@@ -317,7 +353,7 @@ function jsonObject(body: Uint8Array): Record<string, unknown> | undefined {
 
 const NOT_AN_OBJECT = 'The body must be a JSON object (send {} when there is nothing to say)';
 
-/** The platform API: checks 1 to 8, then the route, then its record. `now` is injectable for the tests' clocks. */
+/** The platform API: checks 0 to 8, then the route, then its record. `now` is injectable for the tests' clocks. */
 export async function handlePlatform(request: Request, url: URL, env: Env, requestId: string, ctx: ExecutionContext, injectedNow?: number): Promise<Response> {
   const method = request.method;
   const path = url.pathname;
@@ -357,6 +393,12 @@ export async function handlePlatform(request: Request, url: URL, env: Env, reque
     );
     return answer(o, requestId);
   };
+
+  // 0. The flood brake (D943), first of all: one binding call, nothing read, nothing charged, nothing verified.
+  const brake = await floodBrake(env, subject, revokePath);
+  if (brake.failed) log({ event: 'platform', requestId, outcome: 'error', code: 'flood_brake_failed', ...(prefix ? { ipPrefix: prefix } : {}) }, 'error');
+  if (brake.result === 'limited') return finish(limited(FLOOD_LIMIT, PLATFORM_IP_PERIOD_S, FLOOD_MESSAGE));
+  if (brake.result === 'down' && !revokePath) return finish(unavailable());
 
   // The isolate's list of announced keys (F2, F5, N1): asked at most once a request.
   let known: KnownKeys | null = null;

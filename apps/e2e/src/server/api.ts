@@ -254,6 +254,8 @@ export class MockApi {
       VAULT_STATUS_SHARE_LIMIT: allowAllRateLimit,
       IDENTITY_SESSION_LIMIT: allowAllRateLimit,
       IDENTITY_ROOT_LIMIT: allowAllRateLimit,
+      PLATFORM_IP_LIMIT: allowAllRateLimit,
+      PLATFORM_REVOKE_IP_LIMIT: allowAllRateLimit,
       ...identityBindings(serves.apiUrl),
       // The wallet directory's user ids (D312): a throwaway uid key, as usage-setup sets it on a real env.
       USER_ID_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'),

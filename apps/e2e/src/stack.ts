@@ -236,7 +236,12 @@ export const DEMO_PK = 'pk_test_DemoE2eDemoE2eDemoE2e';
 /** The stamps site's app key, baked in at build time as the deployed site's is (POST /__e2e/apps creates it once). */
 export const STAMPS_PK = 'pk_test_StampsE2eStampsE2eStamps';
 
-/** Where src/build.ts writes the bundles, and the servers read them. */
-export const BUILD_DIR = new URL('../.build/', import.meta.url);
+/**
+ * Where src/build.ts writes the bundles, and the servers read them: a folder per port base (`.build/base-<base>/`),
+ * since the bundles inline this run's origins. Stacks on different bases in one checkout (`pnpm verify --full` runs
+ * one per browser, D942) then never build over each other's bundles. The relayer key (src/relayer-key.ts) stays in
+ * `.build/`, shared: each stack's chain is its own.
+ */
+export const BUILD_DIR = new URL(`../.build/base-${PORTS.partner}/`, import.meta.url);
 /** The partner console's SPA build (src/build.ts, D899): the lanes serve it (src/server/lane-console.ts). */
 export const CONSOLE_DIR = new URL('console/', BUILD_DIR);

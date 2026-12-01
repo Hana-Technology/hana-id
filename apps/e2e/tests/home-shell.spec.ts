@@ -16,7 +16,7 @@
 // - "one header, no nav, a skip link": the landmarks, and the skip link moving focus without changing the address.
 import type { BrowserContext, Page, TestInfo } from '@playwright/test';
 import { API_URL, AUTH_ORIGIN, GOOGLE_CLIENT_ID, ISSUER_URL } from '../src/stack.ts';
-import { chooseAccount, clickAction, clickClosing, clickUntilTaken, expect, login, newApp, okValue, openPartner, test, waitPersisted } from './fixtures.ts';
+import { chooseAccount, clickAction, clickClosing, clickUntilTaken, expect, fontsLoaded, login, newApp, okValue, openPartner, test, waitPersisted } from './fixtures.ts';
 import { HOME_CORS, homeTab, routeApps, signIn } from './home-steps.ts';
 
 const MIN = 60_000;
@@ -335,6 +335,10 @@ for (const size of [
     await home.fill('#home-email-code', await codeFor(to, sent));
     await home.locator('#home-email-verify').click();
     await expect(home.locator('#home-who')).toHaveText(`Signed in as ${to}`);
+    // Measured once the address's fonts are in and the bar has settled: drawn in a fallback face, its three lines were
+    // 63 px, not the 60 the page keeps after the end (D942: failed so under load at 320 and 390 px).
+    await fontsLoaded(home);
+    await settled(home);
     const who = () => box(home, '#home-who');
     const bar = () => box(home, 'header');
     const m: Record<string, unknown> = { whoSignedIn: (await who()).height, barSignedIn: (await bar()).height };

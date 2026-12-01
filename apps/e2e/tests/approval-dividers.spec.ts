@@ -16,7 +16,7 @@ import { Account, Address, Asset, Keypair, Networks, Operation, StrKey, Transact
 import { e2eRelayer } from '../src/relayer-key.ts';
 import { E2E_STAMPS, EVM_CHAIN_ID, NEAR_RPC, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
 import { expectEvenDividers } from './divider-checks.ts';
-import { approve, clickLauncher, expect, fontsLoaded, login, newApp, okValue, openPartner, runAction, test } from './fixtures.ts';
+import { approve, clickLauncher, closeAnswered, expect, fontsLoaded, login, newApp, okValue, openPartner, runAction, test } from './fixtures.ts';
 
 const SIZES = { phone: { width: 390, height: 844 }, popup: { width: 420, height: 680 } } as const;
 const UNLISTED = '0x1111111111111111111111111111111111111111';
@@ -57,10 +57,11 @@ async function popupFor(page: Page, name: string, action: string, ...args: unkno
   return popup;
 }
 
+/** Approves, waits for the result, and closes the window (Close now), so the next request opens its own. */
 async function done(page: Page, popup: Page, name: string, label: 'Approve' | 'Allow' = 'Approve'): Promise<void> {
   await approve(popup, label);
   await okValue(page, name);
-  await popup.waitForEvent('close', { timeout: 20_000 }).catch(() => undefined);
+  await closeAnswered(popup);
 }
 
 /** Posts a sponsored EVM request to the window as its vault would (approval-plain-shots.spec.ts): the real screen. */

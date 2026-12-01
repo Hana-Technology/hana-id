@@ -238,7 +238,9 @@ describe('the limits and the volume alert (counted before the read)', () => {
     for (let i = 0; i < LINK_MEMBER_PER_HOUR; i++) expect(await admit(fresh, other, T + 2000 + i)).toBe('ok');
     expect(await admit(fresh, other, T + 3000)).toBe('rate_limited');
     expect(await admit(`usr_${uid()}`, org, T + DAY)).toBe('ok');
-  });
+    // About 1 060 look-ups through the limiter objects and D1, one after another: real work that outran the suite's 30 s
+    // on a loaded machine (D942), not a wait.
+  }, 120_000);
 
   it(`the alert: one event per member past ${LINK_ALERT_MEMBER_PER_HOUR} in a clock hour (under no org, naming the member and the org that crossed it), one per org past ${LINK_ALERT_ORG_PER_DAY} in a UTC day and ${LINK_ALERT_ORG_PER_WEEK} in a week; only the crossing writes; never a refusal`, async () => {
     const org = newOrg();

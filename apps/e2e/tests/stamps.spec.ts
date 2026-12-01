@@ -400,7 +400,9 @@ test('D941: a new account NEAR shows only after the click’s window closed itse
   await page.goto(`${STAMPS_ORIGIN}/`);
   const account = await signIn(page, info);
   // Past the 8 s a window opened in the click waits for a request, inside the vault's 10 s wait.
-  await finalLag(account, 0, 8_600);
+  // 9 s: the vault's read at about 8 s misses it and the one before its deadline (about 9.5 s) sees it, so the
+  // request arrives after the window closed whichever way a loaded machine shifts the reads.
+  await finalLag(account, 0, 9_000);
   const popup = page.waitForEvent('popup', { timeout: 8_000 });
   await stampEl(page, 'arrival').locator('[data-action="collect"]').click();
   const first = await popup;

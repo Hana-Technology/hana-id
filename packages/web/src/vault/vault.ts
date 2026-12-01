@@ -413,6 +413,8 @@ export const NEAR_KEY_SETTLE_MS = 10_000;
 export const NEAR_KEY_SETTLE_READ_MS = 3_000;
 /** D941: a pause that would run into the deadline is shortened to leave this long for its read (else none is made). */
 export const NEAR_KEY_SETTLE_LAST_READ_MS = 500;
+/** D941: a read with less time than this left is not made (the wait ends). */
+export const NEAR_KEY_SETTLE_MIN_READ_MS = 100;
 
 /** A failed POST /v1/vault/shares is tried once more after this long (D79). */
 export const PERSIST_RETRY_MS = 1_000;
@@ -3301,7 +3303,7 @@ export class Vault {
       if (this.live() !== s) throw sessionEnded(s);
     }
     if (this.testApp && request.method === 'near_signDelegateAction') {
-      await this.checkNearDelegate(subject.bytes, () => this.live() === s);
+      await this.checkNearDelegate(subject.bytes, s);
       if (this.live() !== s) throw sessionEnded(s);
     }
     // A mainnet demo request always gets the approval popup and its banner: never auto-approved.
@@ -3435,12 +3437,14 @@ export class Vault {
    * NEAR_KEY_SETTLE_PAUSES_MS until every provider shows it. The wait has one deadline, NEAR_KEY_SETTLE_MS after it
    * starts on perfNow: no pause or read starts past it (the last pause is shortened to leave
    * NEAR_KEY_SETTLE_LAST_READ_MS for its read), each read during it gets min(time left, NEAR_KEY_SETTLE_READ_MS)
-   * (a slow provider can't stretch it; a read that fails is `api_unavailable`, as any), and it stops when the session
-   * ends (`live`). A key that shows nowhere is refused at once. Every check below still runs on final reads from every
+   * (a slow provider can't stretch it; a read that fails with its full time is `api_unavailable`, as any, while one the
+   * deadline cut short ends the wait with the last answers: `near_key_unknown`), and it stops when the session ends
+   * (signed out, never a pass). A key that shows nowhere is refused at once. Every check below still runs on final reads from every
    * provider: the wait only decides when they are made. It comes after the approval window opened in the click (it
    * shows "Loading the request…"), before anything is signed.
    */
-  private async checkNearDelegate(delegateBytes: Uint8Array, live: () => boolean = () => true): Promise<void> {
+  private async checkNearDelegate(delegateBytes: Uint8Array, s: Session): Promise<void> {
+    const live = () => this.live() === s;
     this.requireIndependentNear();
     const da = decodeNearDelegateAction(delegateBytes);
     const publicKey = nearKeyString(da.publicKey);
@@ -3458,16 +3462,22 @@ export class Vault {
       if (await this.nearKeySettling(da.senderId, publicKey, keys, budget())) {
         for (const step of NEAR_KEY_SETTLE_PAUSES_MS) {
           const pause = Math.min(step, deadline - this.perfNow() - NEAR_KEY_SETTLE_LAST_READ_MS);
-          if (!live() || pause < 0) break;
+          if (!live() || !(pause >= 0)) break;
           await sleep(this.timers, pause);
           const ms = budget();
-          if (!live() || ms <= 0) break;
-          keys = await read(ms);
+          if (!live() || !(ms >= NEAR_KEY_SETTLE_MIN_READ_MS)) break;
+          try {
+            keys = await read(ms);
+          } catch (e) {
+            // Cut short by the deadline: the wait ends with the last answers (a key still missing: near_key_unknown).
+            if (ms < NEAR_KEY_SETTLE_READ_MS) break;
+            throw e;
+          }
           if (keys.every((k) => k !== null)) break;
         }
       }
-      // The session ended while waiting: the caller refuses the request as signed out.
-      if (!live()) return;
+      // The session ended while waiting: refused as signed out here (never a return without the checks below).
+      if (!live()) throw sessionEnded(s);
     }
     const refuse = (reason: string, message: string) => new VaultError(ErrorCode.unauthorized, `${message}. ${TEST_APP_NETWORK_RULE}`, { reason, chain: 'near' });
     for (const key of keys) {
@@ -3489,7 +3499,7 @@ export class Vault {
    */
   private async nearKeySettling(accountId: string, publicKey: string, finalKeys: readonly ({ nonce: bigint } | null)[], budgetMs: number): Promise<boolean> {
     if (finalKeys.some((k) => k !== null)) return true;
-    if (budgetMs <= 0) return false;
+    if (!(budgetMs > 0)) return false;
     try {
       return (await this.near!.accessKey(accountId, publicKey, false, 'optimistic', Math.max(1, Math.floor(budgetMs / 2)))).some((k) => k !== null);
     } catch {

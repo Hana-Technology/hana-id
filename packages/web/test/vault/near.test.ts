@@ -297,7 +297,58 @@ describe('near_signDelegateAction', () => {
       expect(s.t.launcher.label).toBeNull();
     });
 
-    it('a provider that stops answering mid-wait: that read gets only the time left (not the 8 s default), then api_unavailable', async () => {
+    it('a provider that stops answering with the full 3 s left: that read gets 3 s (not the 8 s default), then api_unavailable', async () => {
+      const s = await session();
+      withKey(s);
+      let n = 0;
+      let hungAt = 0;
+      s.t.browser.backend.rpcLies.set(RPC_FALLBACK, (b) => {
+        if (b.params.request_type !== 'view_access_key' || b.params.finality !== 'final') return undefined;
+        n += 1;
+        if (n === 1) {
+          s.t.browser.backend.rpcHang.add(RPC_FALLBACK);
+          hungAt = Date.now();
+        }
+        return UNKNOWN;
+      });
+      const reply = await s.t.request('near_signDelegateAction', { network: 'testnet', delegateAction: base64Encode(delegateBytes(s)) });
+      expect(reply.error).toMatchObject({ code: 'api_unavailable', data: { reason: 'near_rpc_unavailable' } });
+      const waited = Date.now() - hungAt;
+      expect(waited).toBeGreaterThanOrEqual(2_500);
+      expect(waited).toBeLessThan(4_500);
+    }, 15_000);
+
+    it('the optimistic read gets half its budget per provider: a primary that hangs on it, the fallback asked within ~1.5 s', async () => {
+      const s = await session();
+      withKey(s);
+      const started = Date.now();
+      let fallbackAskedAt = 0;
+      let primaryMisses = 2;
+      s.t.browser.backend.rpcLies.set(ENV.rpc, (b) => {
+        if (b.params.request_type !== 'view_access_key' || b.params.finality !== 'final') return undefined;
+        if (primaryMisses-- <= 0) return undefined;
+        // After its first final answer the primary hangs (the optimistic read is the next thing asked of it).
+        if (primaryMisses === 1) s.t.browser.backend.rpcHang.add(ENV.rpc);
+        return UNKNOWN;
+      });
+      let fallbackMisses = 2;
+      s.t.browser.backend.rpcLies.set(RPC_FALLBACK, (b) => {
+        if (b.params.request_type !== 'view_access_key') return undefined;
+        if (b.params.finality === 'optimistic') {
+          fallbackAskedAt = Date.now();
+          s.t.browser.backend.rpcHang.delete(ENV.rpc);
+          return undefined;
+        }
+        return fallbackMisses-- > 0 ? UNKNOWN : undefined;
+      });
+      const { reply } = await approved(s, 'near_signDelegateAction', { network: 'testnet', delegateAction: base64Encode(delegateBytes(s)) });
+      expect(reply.error).toBeUndefined();
+      // Half of min(10 s, 3 s) on the primary, then the fallback: not the whole 3 s, nor the 8 s default.
+      expect(fallbackAskedAt - started).toBeGreaterThanOrEqual(1_200);
+      expect(fallbackAskedAt - started).toBeLessThan(2_400);
+    }, 15_000);
+
+    it('a provider that stops answering when the deadline is near: that read gets only the time left (not the 8 s default), then near_key_unknown (not api_unavailable)', async () => {
       const s = await session({ fakePerf: true });
       withKey(s);
       let n = 0;
@@ -314,7 +365,8 @@ describe('near_signDelegateAction', () => {
         return UNKNOWN;
       });
       const reply = await s.t.request('near_signDelegateAction', { network: 'testnet', delegateAction: base64Encode(delegateBytes(s)) });
-      expect(reply.error).toMatchObject({ code: 'api_unavailable', data: { reason: 'near_rpc_unavailable' } });
+      // Cut short by the deadline: the account is still being set up, not "couldn't reach NEAR".
+      expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'near_key_unknown' } });
       // The hanging read was aborted after about the 2 s left (real time here), well before the 8 s default.
       const waited = Date.now() - hungAt;
       expect(waited).toBeGreaterThanOrEqual(1_500);

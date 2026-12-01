@@ -1215,7 +1215,8 @@ shows it, `nearKeySettling`), the final reads are repeated after `NEAR_KEY_SETTL
 2, 2, 2 s; at most 8) until both show it, else `near_key_unknown`. The wait has one deadline, 10 s after it starts
 (`NEAR_KEY_SETTLE_MS`, on the vault's monotonic clock): no pause or read starts past it, the last pause is shortened
 to leave 0.5 s for its read, every read during it gets min(time left, 3 s) (a slow provider can't stretch it; a read
-that fails is `api_unavailable`), and it stops when the session ends. A key that shows nowhere is refused at once. Only
+that fails with its full 3 s is `api_unavailable`, one the deadline cut short ends the wait as `near_key_unknown`), and
+it stops when the session ends (refused as signed out). A key that shows nowhere is refused at once. Only
 reads repeat, after the window opened in the click ("Loading the request…") and before anything is signed; every check
 still runs on the final reads. A transaction relaying a delegate action is refused
 (`near_relayed_delegate`: its signer prepays the delegate's deposits). The popup

@@ -25371,8 +25371,11 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   more): the wait ends `NEAR_KEY_SETTLE_MS` (10 s) after it starts, on the vault's monotonic clock (`perfNow`); no
   pause or read starts past it, the last pause is shortened to leave `NEAR_KEY_SETTLE_LAST_READ_MS` (0.5 s) for its
   read, the optimistic read and every re-read get min(time left, `NEAR_KEY_SETTLE_READ_MS` = 3 s) (the optimistic
-  one half of that per provider, as it may ask both in turn), a read that fails is `api_unavailable` as any, and the
-  wait stops when the session ends (the request then ends signed out). The first final read, before the wait, keeps
+  one half of that per provider, as it may ask both in turn), no read is made with under 0.1 s left, a read that fails
+  with its full 3 s is `api_unavailable` as any while one the deadline cut short ends the wait with the last answers
+  (`near_key_unknown`, "still being set up", not "couldn't reach NEAR": it only picks which refusal, never a pass), and
+  the wait stops when the session ends (`checkNearDelegate` itself refuses as signed out, never returning without its
+  checks). The first final read, before the wait, keeps
   its usual timeout, as before D941. Then the unchanged checks (nonce used, stale, too large; expiry) run on those final reads. A key
   that shows nowhere (the account was never activated), or an optimistic read that fails, is refused at once, as
   before: no delay for an integrator that forgot `activate()`. The wait comes after the approval window opened in the
@@ -25417,8 +25420,8 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   5. Whether to build the follow-up in residual (e): a keep-alive from the vault to the window opened in the click
      while it checks a request, so that window doesn't close itself after 8 s.
 - Not done (PR 169's review, N1): one shared wait per account and key for concurrent `near_signDelegateAction`
-  requests. Each request waits on its own (at most 1 + 9 final read pairs and one optimistic read, all within its
-  10 s); a page that sends several at once already costs reads per request, and sharing would add state for little.
+  requests. Each request waits on its own (one final read pair before the wait, then at most 8 more and one optimistic
+  read within its 10 s); a page that sends several at once already costs reads per request, and sharing would add state for little.
 - **Residual risks.** (a) A provider more than 10 s behind still gives the old refusal (now plainly worded; the next
   click works). (b) A live app's delegate action isn't checked by the vault (D726), so it never waited and never
   failed this way; its relay reads optimistic like the activation. (c) Load-balanced providers (rpc.testnet.near.org)
@@ -25429,7 +25432,7 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   window first and then reads and activates (the relay waits for the creating transfer, a few seconds), and this wait
   comes on top: on a slow day the total can pass 8 s. The request then waits behind the vault's "Review in Journear
   Passport" launcher and the stamps site's slot offers Continue (D807): one more click, not an error (e2e: a lag of
-  8.6 s, Continue, one stamp, one activation). Usually the pointer over the stamp has already activated the account
+  9 s, Continue, one stamp, one activation). Usually the pointer over the stamp has already activated the account
   (D751), and the wait's short first pauses keep it near the real gap. Not changed here (it is the approval window's
   protocol).
 - Address impact: **none.** No key, path or derivation changes; no wallet address changes. No contract change.

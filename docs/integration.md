@@ -1539,7 +1539,10 @@ button.addEventListener('click', () => {
    ([below](#near-relay)). You can sign the first delegate action straight after `activate()` resolves: the new account
    takes a block or two to show everywhere on NEAR, and Journear Passport waits for it (up to about 10 seconds, with
    "Loading the request…" in its window, before anything is signed) instead of refusing. Tell the user meanwhile, for
-   example "Setting up your account… this takes a few seconds the first time."
+   example "Setting up your account… this takes a few seconds the first time." A window opened with `prepareApproval`
+   before activating closes itself if no request reaches it within 8 seconds; activation plus this wait can pass that
+   on a slow day, and the request then waits behind the "Review in Journear Passport" button: one more click for the
+   user, not an error.
 2. **Right after a login**, Journear Passport may not have recorded the user's NEAR account yet (it does so in the background,
    usually within a second, at most about 15 s). Until then `activate` and `relay` reject with `4100`, `data.reason:
    'near_account_unrecorded'` and `data.retryable: true`: retry for about 20 s, as `whileUnrecorded` does.

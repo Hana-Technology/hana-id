@@ -26,7 +26,7 @@ import {
   verifyWalletRecordSession,
 } from '@hana-id/core';
 import { NEAR_RECORD_CONFLICT_DEFER_MS, NEAR_RECORD_DEFER_MS, nearRecordedKey, openRecordStore, recordKey } from '../../src/vault/record.ts';
-import { NEAR_DELEGATE_MAX_BLOCKS, NEAR_KEY_SETTLE_PAUSES_MS, nearLocalEnv } from '../../src/vault/vault.ts';
+import { NEAR_DELEGATE_MAX_BLOCKS, NEAR_KEY_SETTLE_MS, NEAR_KEY_SETTLE_PAUSES_MS, NEAR_KEY_SETTLE_READ_MS, nearLocalEnv } from '../../src/vault/vault.ts';
 import { NEAR_RELAYED_DELEGATE_RULE } from '../../src/vault/signing.ts';
 import { APP_ID, Browser, ENV, type Google, RPC_FALLBACK, SCOPE, type Tab, answer, google, login, makeConfig, openApproval, readyTab, waitLauncher } from './harness.ts';
 
@@ -267,9 +267,76 @@ describe('near_signDelegateAction', () => {
     }
     const keyReads = (s: NearSession, finality: 'final' | 'optimistic') => s.t.browser.backend.rpcCalls.filter((c) => c.params.request_type === 'view_access_key' && c.params.finality === finality);
 
-    it('the bound is 10 s in all, in growing pauses', () => {
-      expect(NEAR_KEY_SETTLE_PAUSES_MS.reduce((a, b) => a + b, 0)).toBe(10_000);
+    it('the bound: one 10 s deadline, at most 8 re-reads after growing pauses, each read at most 3 s', () => {
+      expect(NEAR_KEY_SETTLE_MS).toBe(10_000);
+      expect(NEAR_KEY_SETTLE_READ_MS).toBe(3_000);
+      expect(NEAR_KEY_SETTLE_PAUSES_MS).toHaveLength(8);
+      expect(NEAR_KEY_SETTLE_PAUSES_MS.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(NEAR_KEY_SETTLE_MS);
       expect([...NEAR_KEY_SETTLE_PAUSES_MS].sort((a, b) => a - b)).toEqual([...NEAR_KEY_SETTLE_PAUSES_MS]);
+    });
+
+    it('a slow provider can’t stretch the wait: no read starts past the 10 s deadline (the vault’s monotonic clock)', async () => {
+      const s = await session({ fakePerf: true });
+      withKey(s);
+      // The fallback answers each final read 2.9 s late (on the vault's clock), never with the key: the primary has it.
+      const starts: number[] = [];
+      s.t.browser.backend.rpcLies.set(RPC_FALLBACK, (b) => {
+        if (b.params.request_type !== 'view_access_key' || b.params.finality !== 'final') return undefined;
+        starts.push(s.t.browser.timers.perf);
+        s.t.browser.timers.perf += 2_900;
+        return UNKNOWN;
+      });
+      const reply = await s.t.request('near_signDelegateAction', { network: 'testnet', delegateAction: base64Encode(delegateBytes(s)) });
+      expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'near_key_unknown' } });
+      // The wait starts after the first read: every re-read starts before its deadline, so far fewer than 8 of them.
+      const waitStart = starts[0]! + 2_900;
+      const reReads = starts.slice(1);
+      expect(reReads.length).toBeGreaterThan(0);
+      expect(reReads.length).toBeLessThan(NEAR_KEY_SETTLE_PAUSES_MS.length);
+      for (const t of reReads) expect(t).toBeLessThan(waitStart + NEAR_KEY_SETTLE_MS);
+      expect(s.t.launcher.label).toBeNull();
+    });
+
+    it('a provider that stops answering mid-wait: that read gets only the time left (not the 8 s default), then api_unavailable', async () => {
+      const s = await session({ fakePerf: true });
+      withKey(s);
+      let n = 0;
+      let hungAt = 0;
+      s.t.browser.backend.rpcLies.set(RPC_FALLBACK, (b) => {
+        if (b.params.request_type !== 'view_access_key' || b.params.finality !== 'final') return undefined;
+        n += 1;
+        // The second read takes 8 s on the vault's clock: 2 s of the wait are left; the next read never answers.
+        if (n === 2) {
+          s.t.browser.timers.perf += 8_000;
+          s.t.browser.backend.rpcHang.add(RPC_FALLBACK);
+          hungAt = Date.now();
+        }
+        return UNKNOWN;
+      });
+      const reply = await s.t.request('near_signDelegateAction', { network: 'testnet', delegateAction: base64Encode(delegateBytes(s)) });
+      expect(reply.error).toMatchObject({ code: 'api_unavailable', data: { reason: 'near_rpc_unavailable' } });
+      // The hanging read was aborted after about the 2 s left (real time here), well before the 8 s default.
+      const waited = Date.now() - hungAt;
+      expect(waited).toBeGreaterThanOrEqual(1_500);
+      expect(waited).toBeLessThan(2_900);
+      expect(s.t.launcher.label).toBeNull();
+    });
+
+    it('the session ending mid-wait stops it: no more reads, the request ends signed out, no popup', async () => {
+      const s = await session();
+      withKey(s);
+      let n = 0;
+      s.t.browser.backend.rpcLies.set(RPC_FALLBACK, (b) => {
+        if (b.params.request_type !== 'view_access_key' || b.params.finality !== 'final') return undefined;
+        n += 1;
+        if (n === 1) void s.t.request('hana_logout');
+        return UNKNOWN;
+      });
+      const reply = await s.t.request('near_signDelegateAction', { network: 'testnet', delegateAction: base64Encode(delegateBytes(s)) });
+      expect(reply.error).toMatchObject({ code: 4900 });
+      // Fewer than the 9 reads a full wait makes: it stopped once the sign-out landed.
+      expect(n).toBeLessThan(1 + NEAR_KEY_SETTLE_PAUSES_MS.length);
+      expect(s.t.launcher.label).toBeNull();
     });
 
     it('waits until both providers show the key at final, then opens the approval and signs once', async () => {

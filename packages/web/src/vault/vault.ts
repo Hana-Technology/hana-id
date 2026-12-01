@@ -401,12 +401,18 @@ export { NEAR_DELEGATE_MAX_BLOCKS } from '@hana-id/core';
 
 /**
  * D941: the pauses between the final reads of a test app's delegate key while a new key settles (it shows at
- * optimistic finality, or on one provider, but not yet at final on every provider: an account created a moment ago).
- * 10 s in all, then the usual `near_key_unknown`. Short at first: the usual gap is a second or two, and the approval
- * window opened in the click closes itself if no request reaches it within 8 s (auth/approve-page.ts
- * ADOPT_TIMEOUT_MS). Only reads are repeated: nothing has been signed or sent yet.
+ * optimistic finality, or on one provider, but not yet at final on every provider: an account created a moment ago),
+ * at most 8 re-reads. Short at first: the usual gap is a second or two, and the approval window opened in the click
+ * closes itself if no request reaches it within 8 s (auth/approve-page.ts ADOPT_TIMEOUT_MS). Only reads are repeated:
+ * nothing has been signed or sent yet.
  */
 export const NEAR_KEY_SETTLE_PAUSES_MS: readonly number[] = [300, 500, 700, 1_000, 1_500, 2_000, 2_000, 2_000];
+/** D941: the wait ends this long after it starts (the vault's monotonic clock), pauses and reads together. */
+export const NEAR_KEY_SETTLE_MS = 10_000;
+/** D941: each read during the wait gets at most this long (and never past the wait's end). */
+export const NEAR_KEY_SETTLE_READ_MS = 3_000;
+/** D941: a pause that would run into the deadline is shortened to leave this long for its read (else none is made). */
+export const NEAR_KEY_SETTLE_LAST_READ_MS = 500;
 
 /** A failed POST /v1/vault/shares is tried once more after this long (D79). */
 export const PERSIST_RETRY_MS = 1_000;
@@ -3295,7 +3301,7 @@ export class Vault {
       if (this.live() !== s) throw sessionEnded(s);
     }
     if (this.testApp && request.method === 'near_signDelegateAction') {
-      await this.checkNearDelegate(subject.bytes);
+      await this.checkNearDelegate(subject.bytes, () => this.live() === s);
       if (this.live() !== s) throw sessionEnded(s);
     }
     // A mainnet demo request always gets the approval popup and its banner: never auto-approved.
@@ -3426,28 +3432,42 @@ export class Vault {
    * (optimistic finality), so a page that signs straight after it reaches here a block or two before the new key is
    * final on both providers. When a final read misses the key but the key is on its way (another provider has it at
    * final, or a read at optimistic finality shows it), the final reads are repeated after each of
-   * NEAR_KEY_SETTLE_PAUSES_MS (10 s in all) until every provider shows it; a key that shows nowhere is refused at once.
-   * Every check below still runs on final reads from every provider: the wait only decides when they are made. It
-   * comes after the approval window opened in the click (it shows "Loading the request…"), before anything is signed.
+   * NEAR_KEY_SETTLE_PAUSES_MS until every provider shows it. The wait has one deadline, NEAR_KEY_SETTLE_MS after it
+   * starts on perfNow: no pause or read starts past it (the last pause is shortened to leave
+   * NEAR_KEY_SETTLE_LAST_READ_MS for its read), each read during it gets min(time left, NEAR_KEY_SETTLE_READ_MS)
+   * (a slow provider can't stretch it; a read that fails is `api_unavailable`, as any), and it stops when the session
+   * ends (`live`). A key that shows nowhere is refused at once. Every check below still runs on final reads from every
+   * provider: the wait only decides when they are made. It comes after the approval window opened in the click (it
+   * shows "Loading the request…"), before anything is signed.
    */
-  private async checkNearDelegate(delegateBytes: Uint8Array): Promise<void> {
+  private async checkNearDelegate(delegateBytes: Uint8Array, live: () => boolean = () => true): Promise<void> {
     this.requireIndependentNear();
     const da = decodeNearDelegateAction(delegateBytes);
     const publicKey = nearKeyString(da.publicKey);
-    const read = async (): Promise<({ nonce: bigint; blockHeight: bigint } | null)[]> => {
+    const read = async (timeoutMs?: number): Promise<({ nonce: bigint; blockHeight: bigint } | null)[]> => {
       try {
-        return await this.near!.accessKey(da.senderId, publicKey, true);
+        return await this.near!.accessKey(da.senderId, publicKey, true, 'final', timeoutMs);
       } catch {
         throw new VaultError('api_unavailable', `Journear couldn’t check this delegate action on NEAR ${this.env.network}, try again`, { reason: 'near_rpc_unavailable' });
       }
     };
     let keys = await read();
-    if (keys.some((k) => k === null) && (await this.nearKeySettling(da.senderId, publicKey, keys))) {
-      for (const pause of NEAR_KEY_SETTLE_PAUSES_MS) {
-        await sleep(this.timers, pause);
-        keys = await read();
-        if (keys.every((k) => k !== null)) break;
+    if (keys.some((k) => k === null)) {
+      const deadline = this.perfNow() + NEAR_KEY_SETTLE_MS;
+      const budget = () => Math.min(deadline - this.perfNow(), NEAR_KEY_SETTLE_READ_MS);
+      if (await this.nearKeySettling(da.senderId, publicKey, keys, budget())) {
+        for (const step of NEAR_KEY_SETTLE_PAUSES_MS) {
+          const pause = Math.min(step, deadline - this.perfNow() - NEAR_KEY_SETTLE_LAST_READ_MS);
+          if (!live() || pause < 0) break;
+          await sleep(this.timers, pause);
+          const ms = budget();
+          if (!live() || ms <= 0) break;
+          keys = await read(ms);
+          if (keys.every((k) => k !== null)) break;
+        }
       }
+      // The session ended while waiting: the caller refuses the request as signed out.
+      if (!live()) return;
     }
     const refuse = (reason: string, message: string) => new VaultError(ErrorCode.unauthorized, `${message}. ${TEST_APP_NETWORK_RULE}`, { reason, chain: 'near' });
     for (const key of keys) {
@@ -3464,12 +3484,14 @@ export class Vault {
   /**
    * D941: whether a key the final reads miss is on its way: a provider already shows it at final finality, or one read
    * at optimistic finality (the env's providers in order) shows it. An optimistic read that fails says no (the key is
-   * then refused as before). Decides only whether to read again: never what is checked.
+   * then refused as before). Decides only whether to read again: never what is checked. Within `budgetMs` in all (half
+   * for each of the two providers it may ask in turn).
    */
-  private async nearKeySettling(accountId: string, publicKey: string, finalKeys: readonly ({ nonce: bigint } | null)[]): Promise<boolean> {
+  private async nearKeySettling(accountId: string, publicKey: string, finalKeys: readonly ({ nonce: bigint } | null)[], budgetMs: number): Promise<boolean> {
     if (finalKeys.some((k) => k !== null)) return true;
+    if (budgetMs <= 0) return false;
     try {
-      return (await this.near!.accessKey(accountId, publicKey, false, 'optimistic')).some((k) => k !== null);
+      return (await this.near!.accessKey(accountId, publicKey, false, 'optimistic', Math.max(1, Math.floor(budgetMs / 2)))).some((k) => k !== null);
     } catch {
       return false;
     }

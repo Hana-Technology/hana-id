@@ -25331,7 +25331,8 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   under "To confirm" are **to confirm (the Tech Lead)** · Relates to D726 and D729 (the test-app delegate check: final
   finality, both providers), D750 (`hana.near.activate()`), D751 (its answer serves as the read), D800, D801 (the stamps
   collector and messages), D853 (plain words), D889 (the demo's NEAR words) · Built: `packages/web/src/vault/vault.ts`
-  (`checkNearDelegate`, `nearKeySettling`, `NEAR_KEY_SETTLE_PAUSES_MS`), `vault/near.ts` (`accessKey`'s `finality`);
+  (`checkNearDelegate`, `nearKeySettling`, `NEAR_KEY_SETTLE_PAUSES_MS`, `NEAR_KEY_SETTLE_MS`, `NEAR_KEY_SETTLE_READ_MS`,
+  `NEAR_KEY_SETTLE_LAST_READ_MS`), `vault/near.ts` (`accessKey`'s `finality` and `timeoutMs`);
   `apps/demo/src/near.ts` (`SETTLING_HINT_MS`), `src/near-card.ts` (`STAGES.activating`, `STAGES.settling`),
   `src/errors.ts`; `apps/stamps/src/collector.ts` (`STAGES`, the stale-read reasons), `src/messages.ts`;
   `apps/e2e/src/server/chain.ts` (`finalLag`), `src/server/api.ts` (`/__e2e/near-final-lag`); tests
@@ -25357,16 +25358,22 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   own pre-check (`account_not_activated`) reads optimistic, consistent with the activation; the request never got that
   far (the vault refused before the popup content). (4) no nonce or key read is cached from before the activation: the
   activation's answer replaces the read. **Reproduced** in the e2e stack: the mocked chain now models the lag
-  (`finalLag`: the new key invisible at final for 2 s on the primary and 5 s on the fallback); with the wait taken out
+  (`finalLag`: the new key invisible at final for 1.5 s on the primary and 3 s on the fallback); with the wait taken out
   (`NEAR_KEY_SETTLE_PAUSES_MS = []`), the new stamps e2e test's first click ends in the failed slot ("Your account is
   still being set up…"); with it, one click collects Arrival.
 - **Decision: the fix sits in the vault, the layer every integrator's request passes.** In `checkNearDelegate`, when a
   final read misses the key but the key is on its way (another provider already shows it at final, or one read at
   optimistic finality through the env's providers in order shows it), the final reads of both providers are repeated
-  after each of `NEAR_KEY_SETTLE_PAUSES_MS` = 0.3, 0.5, 0.7, 1, 1.5, 2, 2, 2 s (10 s in all, 8 re-reads, never more;
-  short at first, since the usual gap is a second or two and the window opened in the click closes itself after 8 s
-  with no request), until
-  both show the key; then the unchanged checks (nonce used, stale, too large; expiry) run on those final reads. A key
+  after each of `NEAR_KEY_SETTLE_PAUSES_MS` = 0.3, 0.5, 0.7, 1, 1.5, 2, 2, 2 s (at most 8 re-reads; short at first,
+  since the usual gap is a second or two and the window opened in the click closes itself after 8 s with no request),
+  until both show the key. **The bound is one wall-clock deadline** (after PR 169's review: the pauses alone were
+  10 s, but each read could take the default 8 s, so a slow or hostile provider could hold a request for 80 s or
+  more): the wait ends `NEAR_KEY_SETTLE_MS` (10 s) after it starts, on the vault's monotonic clock (`perfNow`); no
+  pause or read starts past it, the last pause is shortened to leave `NEAR_KEY_SETTLE_LAST_READ_MS` (0.5 s) for its
+  read, the optimistic read and every re-read get min(time left, `NEAR_KEY_SETTLE_READ_MS` = 3 s) (the optimistic
+  one half of that per provider, as it may ask both in turn), a read that fails is `api_unavailable` as any, and the
+  wait stops when the session ends (the request then ends signed out). The first final read, before the wait, keeps
+  its usual timeout, as before D941. Then the unchanged checks (nonce used, stale, too large; expiry) run on those final reads. A key
   that shows nowhere (the account was never activated), or an optimistic read that fails, is refused at once, as
   before: no delay for an integrator that forgot `activate()`. The wait comes after the approval window opened in the
   click (the SDK opens it synchronously, or `prepareApproval` did) and shows "Loading the request…"; nothing is awaited
@@ -25374,12 +25381,14 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   that signs straight after `activate()` now works in one click.
 - **What the person sees.** The stamps site: "Setting up your account… this takes a few seconds the first time." while
   activating (was "Preparing your NEAR account…"); for the first request within `SETTLING_HINT_MS` (30 s) of this
-  page's activation, "Setting up your account… this takes a few seconds the first time. Then approve it in the
+  page's activation, "Setting up your account… this takes a few seconds the first time. Then approve the stamp in the
   Journear Passport window."; then the approval, then "Sending it for free…". Only if the vault's 10 s pass:
   "Your account is still being set up. Nothing was lost. Wait a few seconds, then try again." (no "NEAR account", no
   "testnet"; also for the relay's `account_not_activated` and the page's own `near_account_pending`), and both codes
-  now drop the page's read, so the next click reads afresh. The hosted demo's NEAR card: the same two progress lines,
-  and "Your NEAR account is still being set up, so nothing was signed. Wait a few seconds, then click “Write to the
+  now drop the page's read, so the next click reads afresh. A retry after `delegate_nonce_used` keeps its own line
+  ("That request’s number was already used…", on the demo "Another request took this one’s place…") through the
+  second approval, never the settling line. The hosted demo's NEAR card: the same two progress lines ("Then approve
+  your message in the Journear Passport window."), and "Your NEAR account is still being set up, so nothing was signed. Wait a few seconds, then click “Write to the
   guestbook (no NEAR needed)” again." / "… Nothing was sent. Wait a few seconds, then try again." (its card names NEAR
   throughout, D889). Screens: `hana-id-review-files/stamps-first-click/` (progress, error and done, desktop and phone,
   light; and the approval window while it waits).
@@ -25397,15 +25406,19 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   provider (D726/D729's binding to testnet rests on final reads from both); (d) waiting on every missing key (a page
   that never activated would wait 10 s for its error).
 - **To confirm (the Tech Lead):**
-  1. The bound: 10 s in all (8 re-reads, after 0.3, 0.5, 0.7, 1, 1.5, 2, 2, 2 s), after which `near_key_unknown` as before.
+  1. The bound: one 10 s deadline from the start of the wait (at most 8 re-reads, after 0.3, 0.5, 0.7, 1, 1.5, 2, 2, 2 s,
+     each read at most 3 s), after which `near_key_unknown` as before.
      The gap measured above is a few blocks (a second or two); 10 s leaves room for a provider that falls further behind.
-  2. The wording: "Setting up your account… this takes a few seconds the first time." (and "Then approve it in the
+  2. The wording: "Setting up your account… this takes a few seconds the first time." (and "Then approve the stamp in the
      Journear Passport window." on the first request), and "Your account is still being set up. Nothing was lost. Wait a
      few seconds, then try again." on the stamps site; the demo keeps "NEAR account".
   3. The approval window shows its existing "Loading the request…" during the wait (no new text in the window).
   4. `docs/integration.md` tells partners they can sign straight after `activate()` and suggests the same progress line.
   5. Whether to build the follow-up in residual (e): a keep-alive from the vault to the window opened in the click
      while it checks a request, so that window doesn't close itself after 8 s.
+- Not done (PR 169's review, N1): one shared wait per account and key for concurrent `near_signDelegateAction`
+  requests. Each request waits on its own (at most 1 + 9 final read pairs and one optimistic read, all within its
+  10 s); a page that sends several at once already costs reads per request, and sharing would add state for little.
 - **Residual risks.** (a) A provider more than 10 s behind still gives the old refusal (now plainly worded; the next
   click works). (b) A live app's delegate action isn't checked by the vault (D726), so it never waited and never
   failed this way; its relay reads optimistic like the activation. (c) Load-balanced providers (rpc.testnet.near.org)
@@ -25415,7 +25428,8 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   opening (`ADOPT_TIMEOUT_MS`, paired with the vault's `LATE_CLOSE_MS`). When the click had no fresh read, it opens the
   window first and then reads and activates (the relay waits for the creating transfer, a few seconds), and this wait
   comes on top: on a slow day the total can pass 8 s. The request then waits behind the vault's "Review in Journear
-  Passport" launcher and the stamps site's slot offers Continue (D807): one more click, not an error. Usually the
-  pointer over the stamp has already activated the account (D751), and the wait's short first pauses keep it near the
-  real gap. Not changed here (it is the approval window's protocol).
+  Passport" launcher and the stamps site's slot offers Continue (D807): one more click, not an error (e2e: a lag of
+  8.6 s, Continue, one stamp, one activation). Usually the pointer over the stamp has already activated the account
+  (D751), and the wait's short first pauses keep it near the real gap. Not changed here (it is the approval window's
+  protocol).
 - Address impact: **none.** No key, path or derivation changes; no wallet address changes. No contract change.

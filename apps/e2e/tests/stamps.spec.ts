@@ -369,9 +369,10 @@ test('D941: a brand-new account’s first stamp takes one click while NEAR catch
   await page.setViewportSize(VIEWPORTS.desktop);
   await page.goto(`${STAMPS_ORIGIN}/`);
   const account = await signIn(page, info);
-  // The fallback provider shows the new key at final finality 5 s after its creation, the primary 2 s after: before
-  // D941 the vault refused the first request (near_key_unknown) and the person had to click again.
-  await finalLag(account, 2_000, 5_000);
+  // The fallback provider shows the new key at final finality 3 s after its creation, the primary 1.5 s after (well
+  // inside the 8 s the click's window waits for a request): before D941 the vault refused the first request
+  // (near_key_unknown) and the person had to click again.
+  await finalLag(account, 1_500, 3_000);
   const popup = page.waitForEvent('popup', { timeout: 8_000 });
   await stampEl(page, 'arrival').locator('[data-action="collect"]').click();
   const window = await popup;
@@ -391,6 +392,42 @@ test('D941: a brand-new account’s first stamp takes one click while NEAR catch
   expect(relayer.problems).toEqual([]);
 });
 
+test('D941: a new account NEAR shows only after the click’s window closed itself (8 s): Continue in the slot, one stamp, one activation', async ({ page }, info) => {
+  test.setTimeout(120_000);
+  await newApp(STAMPS_APP);
+  const events: NearRelayEvent[] = [];
+  const relayer = await routeNearRelayer(page, ['stamps'], { onEvent: (e) => events.push(e) });
+  await page.goto(`${STAMPS_ORIGIN}/`);
+  const account = await signIn(page, info);
+  // Past the 8 s a window opened in the click waits for a request, inside the vault's 10 s wait.
+  await finalLag(account, 0, 8_600);
+  const popup = page.waitForEvent('popup', { timeout: 8_000 });
+  await stampEl(page, 'arrival').locator('[data-action="collect"]').click();
+  const first = await popup;
+  await expect(stampEl(page, 'arrival')).toContainText('Setting up your account… this takes a few seconds the first time.');
+  // The window closes itself at 8 s; the request then waits behind the vault's launcher, and the slot offers Continue.
+  await expect
+    .poll(
+      async () => {
+        for (const p of page.context().pages()) if (p !== page && p !== first && !p.isClosed()) await p.close();
+        return stampEl(page, 'arrival').getAttribute('data-status');
+      },
+      { timeout: 25_000 },
+    )
+    .toBe('continue');
+  expect(first.isClosed()).toBe(true);
+  const nextP = page.waitForEvent('popup', { timeout: 8_000 });
+  await stampEl(page, 'arrival').locator('[data-action="collect"]', { hasText: 'Continue' }).click();
+  const next = await nextP;
+  await expectReviewedStamp(next, 'arrival');
+  await approve(next);
+  await expect(stampEl(page, 'arrival')).toHaveAttribute('data-status', 'collected', { timeout: 30_000 });
+  // One more click, no error: one activation, one relayed stamp.
+  expect(events.filter((e) => e.kind === 'activated')).toHaveLength(1);
+  expect(relayer.stamps.map((a) => a.stamp)).toEqual(['arrival']);
+  expect(relayer.problems).toEqual([]);
+});
+
 test('D941: a new account NEAR still doesn’t show after the bounded wait: the plain message, and the next click works', async ({ page, browserName }, info) => {
   test.setTimeout(120_000);
   await newApp(STAMPS_APP);
@@ -403,8 +440,8 @@ test('D941: a new account NEAR still doesn’t show after the bounded wait: the 
   const started = Date.now();
   await stampEl(page, 'arrival').locator('[data-action="collect"]').click();
   await expect(stampEl(page, 'arrival')).toHaveAttribute('data-status', 'failed', { timeout: 30_000 });
-  // Bounded: refused after the vault's 10 s, never longer than a few seconds past it.
-  expect(Date.now() - started).toBeGreaterThanOrEqual(9_000);
+  // Bounded: refused at the vault's 10 s deadline (from the start of its wait), never long past it.
+  expect(Date.now() - started).toBeGreaterThanOrEqual(8_000);
   expect(Date.now() - started).toBeLessThan(25_000);
   await expect(stampEl(page, 'arrival')).toContainText('Your account is still being set up. Nothing was lost. Wait a few seconds, then try again.');
   await expect(stampEl(page, 'arrival')).not.toContainText(/testnet|NEAR account/u);

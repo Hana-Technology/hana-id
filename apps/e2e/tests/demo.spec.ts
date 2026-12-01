@@ -125,7 +125,7 @@ test('the demo writes to the NEAR guestbook with zero NEAR: activate, approve th
   // The click opened the approval itself: no "Review in Journear Passport" button.
   await expect(page.frameLocator(VAULT_FRAME).getByRole('button', { name: 'Review in Journear Passport' })).toHaveCount(0);
   // D941: the first write right after this page created the account says it is being set up, then to approve it.
-  await expect(page.locator('#near-stage')).toHaveText('Setting up your account… this takes a few seconds the first time. Then approve it in the Journear Passport window.');
+  await expect(page.locator('#near-stage')).toHaveText('Setting up your account… this takes a few seconds the first time. Then approve your message in the Journear Passport window.');
   // D808: the plain summary leads; the request's kind heading is in the details.
   // D885: the demo guestbook's write is a reviewed call: plain words, the contract named as checked by Journear.
   await expect(approval.locator('h2.summary-headline')).toHaveText(/wants to add a message to the demo guestbook$/u);

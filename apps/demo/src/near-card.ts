@@ -80,7 +80,7 @@ export const STAGES = {
   reading: 'Reading your NEAR account…',
   activating: 'Setting up your account… this takes a few seconds the first time.',
   /** D941: the first write right after this page created the account (the approval shows once it is set up). */
-  settling: 'Setting up your account… this takes a few seconds the first time. Then approve it in the Journear Passport window.',
+  settling: 'Setting up your account… this takes a few seconds the first time. Then approve your message in the Journear Passport window.',
   approving: 'Waiting for your approval in the Journear Passport window…',
   relaying: 'Sending it. Journear pays the network fee…',
   retrying: 'Another request took this one’s place. The demo is preparing a new one: approve it once more in the Journear Passport window…',
@@ -440,12 +440,13 @@ export function startNearCard(deps: NearCardDeps): NearCard {
             }
           }
           /** Builds, signs (the approval window) and relays one delegate action from `r`. */
-          const signAndRelay = async (r: Prep): Promise<string> => {
+          const signAndRelay = async (r: Prep, retry = false): Promise<string> => {
             const nonce = delegateNonce({ keyNonce: r.key!.nonce, blockHeight: r.height, lastSigned: lastNonce.get(accountId) });
             const delegateAction = addMessageDelegate({ accountId, guestbook, text: check.text, nonce, blockHeight: r.height });
             // D941: just created by this page: the approval shows once the new account is set up (a few seconds).
             const created = createdAt.get(accountId);
-            stage(created !== undefined && clock() - created < SETTLING_HINT_MS ? STAGES.settling : STAGES.approving);
+            // A retry keeps its own line through the second approval (never the settling line).
+            stage(retry ? STAGES.retrying : created !== undefined && clock() - created < SETTLING_HINT_MS ? STAGES.settling : STAGES.approving);
             const signing = c.near.signDelegateAction({ network: 'testnet', delegateAction });
             const { signedDelegateAction } = await signing;
             lastNonce.set(accountId, nonce);
@@ -485,7 +486,7 @@ export function startNearCard(deps: NearCardDeps): NearCard {
             }
             relayStarted = false;
             stage(STAGES.retrying);
-            transactionHash = await signAndRelay(await refresh(accountId));
+            transactionHash = await signAndRelay(await refresh(accountId), true);
           }
           stage(null);
           // The first write after this page's activation (in the click or in the background) says so.

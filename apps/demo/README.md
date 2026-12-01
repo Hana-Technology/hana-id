@@ -34,7 +34,7 @@ email* (most reviewers use it: Google sign-in is limited to the Google client's 
     account isn't in the wallet directory yet), a `DelegateAction` calling `add_message({ text })` with 10 Tgas and
     no deposit, expiring 600 blocks after the latest final block, `hana.near.signDelegateAction` and
     `hana.near.relay`. Each stage is shown ("Setting up your account… this takes a few seconds the first time.", the
-    first write right after the page created the account also "Then approve it in the Journear Passport window." while
+    first write right after the page created the account also "Then approve your message in the Journear Passport window." while
     Journear Passport waits up to 10 s for the new account to show on NEAR (D941), "Waiting for your approval in the
     Journear Passport window…", "Sending it. Journear pays the network fee…"), then the result with the transaction's
     link. A relay that timed out with its transaction sent (the SDK's `data.transactionHash`) is no error: "Sent, still

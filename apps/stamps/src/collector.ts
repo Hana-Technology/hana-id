@@ -51,7 +51,7 @@ export const STAGES = {
   reading: 'Reading your NEAR account…',
   activating: 'Setting up your account… this takes a few seconds the first time.',
   /** D941: the first request right after this page created the account (the approval shows once it is set up). */
-  settling: 'Setting up your account… this takes a few seconds the first time. Then approve it in the Journear Passport window.',
+  settling: 'Setting up your account… this takes a few seconds the first time. Then approve the stamp in the Journear Passport window.',
   signMessage: 'Approval 1 of 2: sign the message…',
   sendProof: 'Approval 2 of 2: send it to the stamps program…',
   approving: 'Waiting for your approval in the Journear Passport window…',
@@ -282,7 +282,8 @@ export function createCollector(deps: CollectorDeps): Collector {
       const held = isObj(e) && isObj(e.data) && typeof e.data.accessKeyNonce === 'string' && /^\d{1,20}$/u.test(e.data.accessKeyNonce) ? BigInt(e.data.accessKeyNonce) : null;
       if (held !== null && held > (lastNonce.get(accountId) ?? 0n)) lastNonce.set(accountId, held);
       stage(STAGES.retrying);
-      return signAndRelay(accountId, args, await refresh(accountId), stage, approving);
+      // The retry line stays up through the second approval (never the settling line).
+      return signAndRelay(accountId, args, await refresh(accountId), stage, STAGES.retrying);
     }
   }
 

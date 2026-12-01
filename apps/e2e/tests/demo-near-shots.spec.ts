@@ -96,7 +96,7 @@ test('screens of the NEAR card', async ({ page, browserName, google }) => {
   await shots(page, '03-stage-preparing');
   activation.open();
   // D941: the first write right after this page created the account.
-  await expect(page.locator('#near-stage')).toHaveText('Setting up your account… this takes a few seconds the first time. Then approve it in the Journear Passport window.');
+  await expect(page.locator('#near-stage')).toHaveText('Setting up your account… this takes a few seconds the first time. Then approve your message in the Journear Passport window.');
   await shots(page, '04-stage-approving');
   // D808: the plain summary leads; the request's kind heading is in the details.
   // D885: the demo guestbook's write is a reviewed call: plain words, the contract named as checked by Journear.

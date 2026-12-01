@@ -809,7 +809,7 @@ describe('the NEAR card', () => {
     activation.resolve({ created: true });
     await settle();
     expect(fake.near.signDelegateAction).toHaveBeenCalledTimes(1);
-    expect($('near-stage').textContent).toBe('Setting up your account… this takes a few seconds the first time. Then approve it in the Journear Passport window.');
+    expect($('near-stage').textContent).toBe('Setting up your account… this takes a few seconds the first time. Then approve your message in the Journear Passport window.');
     signing.resolve();
     await settle();
     // The key's nonce is far below testnet's window: the nonce is the floor, (height − 100) × 10^6 (core’s nearDelegateNonce).
@@ -938,6 +938,33 @@ describe('the NEAR card', () => {
     await settle();
     expect(fake.near.signDelegateAction).toHaveBeenCalledTimes(2);
     expect($('near-done-text').textContent).toBe('Written to the guestbook on NEAR’s test network. Journear paid the network fee, so it cost you nothing.');
+  });
+
+  it('D941: a new account’s retry after delegate_nonce_used keeps the retry line through the second approval (not the settling line)', async () => {
+    boot();
+    rpc.key = null;
+    await loginFlow();
+    await settle();
+    rpc.messages = [];
+    fake.near.activate.mockImplementationOnce(async () => {
+      rpc.key = { nonce: 199_999_999_000_000 };
+      return { created: true };
+    });
+    fake.near.relay.mockRejectedValueOnce(hanaError(4100, { status: 409, reason: 'delegate_nonce_used', accessKeyNonce: '199999999000007' }));
+    const realSign = fake.near.signDelegateAction.getMockImplementation()!;
+    const second = deferred<void>();
+    fake.near.signDelegateAction.mockImplementationOnce(realSign).mockImplementationOnce(async (p: Parameters<typeof realSign>[0]) => {
+      await second.promise;
+      return realSign(p);
+    });
+    type('first words');
+    click('near-write-button');
+    await settle();
+    expect(fake.near.signDelegateAction).toHaveBeenCalledTimes(2);
+    expect($('near-stage').textContent).toBe('Another request took this one’s place. The demo is preparing a new one: approve it once more in the Journear Passport window…');
+    second.resolve();
+    await settle();
+    expect($('near-done-text').textContent).toContain('Written to the guestbook');
   });
 
   it.each([

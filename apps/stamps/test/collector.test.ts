@@ -165,6 +165,17 @@ describe('relayed stamps (arrival, sponsored, postcard, layover)', () => {
       expect(s.near.activate).toHaveBeenCalledTimes(1);
       expect(s.near.relay).toHaveBeenCalledTimes(1);
     });
+
+    it('a retry after delegate_nonce_used keeps its own line through the second approval, never the settling line', async () => {
+      const s = setup({ key: null });
+      const relay = s.near.relay.getMockImplementation()!;
+      s.near.relay.mockRejectedValueOnce(hanaError(4100, { status: 409, reason: 'delegate_nonce_used', accessKeyNonce: '199999999000777' })).mockImplementation(relay);
+      expect(await s.collector.collect({ accountId: NEAR_ACCOUNT, stamp: 'arrival' }, s.stage)).toMatchObject({ status: 'done', created: true });
+      expect(s.near.signDelegateAction).toHaveBeenCalledTimes(2);
+      const retry = s.stages.indexOf(STAGES.retrying);
+      expect(retry).toBeGreaterThan(s.stages.indexOf(STAGES.settling));
+      expect(s.stages.slice(retry)).toEqual([STAGES.retrying, STAGES.retrying, STAGES.relaying]);
+    });
   });
 
   it('retries activate and relay while the API answers near_account_unrecorded (409), then succeeds', async () => {

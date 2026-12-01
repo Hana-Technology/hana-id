@@ -12,7 +12,8 @@ its off switches, about 13 a minute; the removal limit's per-organisation floor;
 outside it with limits of their own; each key's reserve for off switches; the body sent at once; a `stale_request`
 after a delay); 2026-11-26 again for the toggle off and on (section 10: one EIP-6963 entry per page); 2026-11-26 again
 for section 8's database budget for everything else (the partner portal's traffic no longer uses it, so its refusal
-names one limit fewer).
+names one limit fewer); 2026-12-01 for the limit on requests per IP address (sections 8, 11 and 13: 100 in 10
+seconds, every request counted, `platform:ip:requests`).
 
 > **Not available yet.** The platform API is built and tested, but it is **not deployed** in any environment and
 > **not switched on** for any organisation. Journear switches it on per organisation. The API's address and the
@@ -955,6 +956,7 @@ All limits are provisional and kept low while you have few partners. Journear ca
 | Requests per platform key | 60 requests a minute and 2,000 a UTC day | `429`, `platform:key:req:minute`, `platform:key:req:day` |
 | Off switches per platform key, once its requests are used up | 10 more a minute and 100 more a UTC day, for off switches only | `429`, `platform:key:kill:minute`, `platform:key:kill:day` |
 | Fresh nonces per key | 300 a minute | `429`, `platform:nonce` |
+| Requests per IP address | 100 in 10 seconds, every request counted, whatever its answer (an IPv6 /48 counts as one address); a rough limit, counted separately in each of Cloudflare's locations; past it, 20 more self-revokes in those 10 seconds | `429`, `platform:ip:requests`, `retry-after: 10` |
 | Failed requests per IP address | 30 failed requests a minute (an IPv6 /48 counts as one address); successes don't count | `429`, `platform:ip` |
 | App creations per organisation | 2 an hour and 5 a UTC day | `429`, `platform:creations:hour`, `platform:creations:day` |
 | Web addresses asked for, per organisation (each address counts) | 20 an hour and 30 a UTC day | `429`, `platform:proposals:hour`, `platform:proposals:day` |
@@ -1102,12 +1104,14 @@ ours, as closing the tab would. Suspending the partner's app is what ends its si
 
 ## 11. Running it in production
 
-- **A dedicated egress IP address.** Journear limits failed requests per IP address, and an edge rule blocks any
-  address that sends more than 100 requests in 10 seconds (for 10 seconds). If your backend reaches the internet from
-  a shared address (a cloud NAT used by others, or Cloudflare Workers, where every Worker reaches us from one shared
-  address), anyone else on that address can fill those limits and lock your requests out, your self-revoke
-  included. Send platform calls from a fixed address of your own. Your owners and Journear can always stop a key in
-  the portals, whatever happens at the network level.
+- **A dedicated egress IP address.** Journear limits requests per IP address: 100 in 10 seconds, every request
+  counted, and 30 failed requests a minute ([section 8](#8-limits-refusals-and-the-off-switches)). These limits belong
+  to the address, not to your key. If your backend reaches the internet from a shared address (a cloud NAT used by
+  others, or Cloudflare Workers, where every Worker reaches us from one shared address), you share those 100 requests
+  with everyone else on that address: anyone there can use them up and lock your requests out, for 10 seconds at a
+  time, your self-revoke included (it has 20 more of its own, which they can use up too). Send platform calls from a
+  fixed address of your own. Your owners and Journear can always stop a key in the portals, whatever happens at the
+  network level.
 - **Key storage.** The private key lives in a KMS, an HSM or your secret manager, readable by the backend only. Never
   in a browser, your SDK, a partner's page, a repository, a log or a ticket, and never sent to Journear. Import it
   once at start-up as non-exportable (the reference client does). One key pair per environment.
@@ -1177,6 +1181,7 @@ is live.
 | `key_limit` | 409 | The app has 5 unrevoked publishable keys | Revoke one first |
 | `no_security_contact` | 409 | Your organisation has no security contact | Ask Journear |
 | `rate_limited` | 429 | A limit of [section 8](#8-limits-refusals-and-the-off-switches); `limit` says which | Wait `retry-after` |
+| `rate_limited` with `platform:ip:requests` | 429 | More than 100 requests in 10 seconds came from your IP address (yours, or anyone's sharing it) | Wait `retry-after` (10 seconds); look for a loop; call from an address of your own ([section 11](#11-running-it-in-production)) |
 | `rate_limited` with `platform:breaker_org` or `platform:breaker_global` | 429 | Too many web addresses removed this hour (yours, or, past your first 5, across every organisation) | Stop and talk to Journear; suspending the app still works |
 | `rate_limited` with `platform:suspensions:hour` | 429 | Your organisation suspended apps 60 times this hour | Wait `retry-after`; owners can still stop things in the partner portal |
 | `rate_limited` with `platform:key-revokes:hour` | 429 | Your organisation revoked 20 publishable keys this hour | Suspend the app instead (it stops at once), and revoke the rest after `retry-after`; owners can still revoke keys in the partner portal |

@@ -81,7 +81,10 @@ describe('orgs, contacts, members, invites, grants', () => {
     expect(d.securityContacts).toEqual(['sec@partner.example']);
     expect(d.apps.map((a) => a.id)).toEqual([app.id]);
     expect(d.flags).toEqual({ noSecurityContacts: false, ownersNotContacts: [owner.email] });
-    expect(JSON.stringify(d)).not.toMatch(/hash|token/iu);
+    // No hash or token field anywhere in the answer. The field names, not the whole text: the random ids in it can
+    // spell "hash" (usr_33eMbhAsh3…, D942: failed so once).
+    const keys = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap(keys) : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => [k, ...keys(x)]) : []);
+    expect(keys(d).filter((k) => /hash|token/iu.test(k))).toEqual([]);
     const members = await json<{ grants: unknown[] }>(await adminRequest(`/api/orgs/${app.org}/members`));
     expect(members.grants).toHaveLength(1);
     const grantId = (members.grants[0] as { id: string }).id;

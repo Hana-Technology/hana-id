@@ -326,7 +326,7 @@ doesn't have (D924): take 2.5 and run 2.7 from this checkout, at this commit.
 corepack pnpm verify --full
 ```
 
-It takes about 25 to 35 minutes (Playwright on three browsers and the sandbox tests are most of it). You see: a summary table at the end with every step passed and no failure. If one fails:
+It takes about 10 to 15 minutes (D942: the unit tests, then the sandbox tests beside Playwright, one stack per browser, are most of it). If it stops at once saying the Playwright stacks' ports are taken, stop what holds them (a stack left running) or set `HANA_E2E_PORT_BASE` to a base whose next 171 ports are free, and run it again. You see: a summary table at the end with every step passed and no failure. If one fails:
 stop; the assistant reruns a suspected flaky test alone and says so. Nothing deploys on a failure.
 
 ### 1.6 Write down what runs now (the rollback point)

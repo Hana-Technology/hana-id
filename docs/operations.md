@@ -8071,14 +8071,17 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     `wasm32-unknown-unknown` (the contract and sandbox e2e), Foundry 1.5.1 (`forge`, the EVM delegate; optional:
     without it the step is skipped and the summary says so; its Solidity dependencies come with `pnpm install`), Playwright's browsers (`pnpm --filter @hana-id/e2e
     e2e:install`), the npm registry (the pack check). macOS WebKit is not Linux WebKit: D381's bug would pass here.
-  - Timings on the dev Mac (16 cores, idle, warm caches), every package and job selected (as for a change to the
-    verify files): `--quick` about 1 min (55–70 s: typecheck 12 s, unit tests 43–50 s, gitleaks and the docs checks a
-    few seconds); `--full` about 6 min (5m53s and 6m18s on 2026-11-06, D423; 21–22 min before it): phases 0–2 about
-    1 min, then the sandbox e2e 5 min (4m59s–5m05s; 18–19 min one test at a time) beside the pack check (10 s) then
-    Playwright on all three browsers (1m43s). The default tier with a Rust change is bound by the sandbox e2e the
-    same way (about 6 min); without one it is about 2 min (Playwright on Chromium 32 s). The contract takes a few
-    seconds once built (about 2.5 min for `cargo test` and 1.5 min for the wasm from cold, beside the typecheck). On
-    a machine under heavy load `--quick` took 4 min, and workerd tests timed out.
+  - Timings on the dev Mac (16 cores), every package and job selected (as for a change to the verify files), measured
+    2026-12-01 under other agents' load (load averages 30–100; quiet-machine runs will be shorter) (D942):
+    `--full` 11m33s (from 23–26 min on the Tech Lead's runs, about 30 min under the same load): phases 0–1 about 30 s
+    warm (the contract and the sandbox suite's compile 1.5 min each from cold, side by side), the unit tests 3–4.5 min
+    (the API's suite is the long pole: 2m56s–4m36s under load, about 2.3 min quiet), then the sandbox suite's lanes
+    (tests/e2e.rs 2m36s, the stamps tests then the API's 2m39s, governance 2m30s–5m51s: its upgrade test slows most
+    when the machine is short of CPU) beside Playwright, each browser on its own stack with 5 workers (Chromium 4m49s,
+    WebKit 4m50s, Firefox 6m24s); peak memory of the run about 27 GB. The default tier with every job (`verify --base
+    origin/next` on this branch) 8m29s (from 7m45s–8m20s quiet; Chromium alone 2m27s on 8 workers). `--quick` is
+    the unit tests plus about 30 s. The contract takes a few seconds once built. A test that times out while the
+    machine is busy is the machine: rerun when it's idle and say so.
 - **Before a merge into `develop` or `next`, and before a deploy** (D413, with CI on or off, D857): run `pnpm verify` on the merged result before pushing `develop` (in the `develop` checkout after the local
   merge, or on the feature branch after merging current `origin/develop` into it), and `pnpm verify --full` on the
   commit to be deployed before any deploy. Nothing merges or deploys on a failure: fix it on the branch and run again.

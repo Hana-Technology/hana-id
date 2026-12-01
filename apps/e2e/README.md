@@ -121,10 +121,11 @@ sits 16 px under the stuck bar when the sign-in's notice comes: it moves down by
 On the phones Continue keeps its place in the window. The end keeps the warning's height; Continue is off again after
 each change and after signing in again, then can be armed; the heading, Back, Continue and a Copy button focused by Tab
 (Option+Tab in WebKit) are each the element at their own centre; a failed copy's line moves nothing. An email account
-with a long address, at 390 and 320 px: the end by the API's 401 on a search (the who line keeps its height when the
-address is masked), a sign-in again by code in the bar (its controls reachable at 390 × 844, 320 × 568, 640 × 360 and
-320 × 300; a toast stays in the window at 320 × 568 and 640 × 360), then the notice; the page's clock only moves
-forward. The page has one `header`, no `nav`, and a skip link that moves focus to `main#app` without changing the
+with a long address, at 390 and 320 px, and both again with the address's font (IBM Plex Sans 600) failing to load: the
+end by the API's 401 on a search (the who line keeps its height when the address is masked, each of its lines 20 px
+whatever face draws the address, D944), a sign-in again by code in the bar (its controls reachable at 390 × 844,
+320 × 568, 640 × 360 and 320 × 300; a toast stays in the window at 320 × 568 and 640 × 360), then the notice; the
+page's clock only moves forward. The page has one `header`, no `nav`, and a skip link that moves focus to `main#app` without changing the
 page's address.
 
 A wallet used on more apps than one answer carries (D922): `tests/home.spec.ts` "more apps than the list carries" routes

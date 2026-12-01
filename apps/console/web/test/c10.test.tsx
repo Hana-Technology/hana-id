@@ -8,7 +8,7 @@
 import { validateAutoApprovePolicy } from '@hana-id/core/policy';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { BrowserRouter } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { policyJson } from '../../../../packages/core/test/policy-fixtures.ts';
 import { nav, resetSession } from '../src/api.ts';
 import { App } from '../src/App.tsx';
@@ -16,6 +16,15 @@ import { App } from '../src/App.tsx';
 type Answer = { status?: number; body: unknown };
 let routes: Record<string, Answer | ((init?: RequestInit) => Answer)>;
 let calls: { url: string; init?: RequestInit }[];
+
+// The consent preview is a chunk of its own, loaded the first time a preview is drawn (src/pages/Consent.tsx, `lazy`).
+// Here that first load is Vite transforming its graph (the popup's renderConsent and decoders, the popup's stylesheet):
+// about 0.2 s on a quiet machine, 0.6–0.8 s at a load average near 30, all inside the policy editor test's 1 s wait for
+// the preview, which it outran once under pnpm verify (D944). Loaded once before the tests, so that wait times the
+// check and the drawing, its subject.
+beforeAll(async () => {
+  await import('../src/pages/ConsentView.tsx');
+});
 
 beforeEach(() => {
   resetSession();

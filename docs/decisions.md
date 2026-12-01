@@ -25242,3 +25242,27 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   database-budget row and its "Last verified"; its drift test pins the row).
 - Address impact: **none.** Limiter admission rules only; nothing touches the contract, a key, a path or an address
   derivation.
+
+### D939. RUSTSEC-2026-0620 (curve25519-dalek's AVX-512 backend) triaged until 2026-12-31: host and test builds only, never compiled with that backend; found by the deploy preparation's `verify --full`
+- Date 2026-12-01 · Status: **built** (branch `chore/deploy-prep-1201`, from `next` @ `1c85a86f`, not merged, not
+  deployed); **to confirm (the Tech Lead)** in its PR · Relates to D451, D454 (the dependency audit and its triage
+  rule), D924 (the deploy preparation) · Built: `scripts/dep-audit-allow.json`, `docs/security.md` (OPER-9)
+- **What happened.** The 2026-12-01 preparation of the sandbox-dev deploy ran `pnpm verify --full --base origin/develop`
+  on `next` @ `1c85a86f`. Its dependency advisories step failed in 9 s, before anything else ran: RUSTSEC-2026-0620,
+  published 2026-11-29, "Scalar Multiplication Arithmetic Bug in AVX-512 Backend", against curve25519-dalek 4.1.3 in
+  four lockfiles (`hana-signer`, `integration-tests`, `hana-guestbook`, `hana-stamps`). Nothing in the repository
+  changed; the advisory database did. Without an entry, the go-live checklist's 1.5 fails on the day.
+- **Why it can't be reached here.** (1) The crate comes in through near-sdk → near-crypto → ed25519-dalek 2.2.0 (and
+  near-vm-runner): `cargo tree --locked --target wasm32-unknown-unknown -e normal -i curve25519-dalek` prints nothing
+  for the three contracts, so it is in no contract wasm; it runs only in host unit tests and the sandbox tests. (2) The
+  advisory names x86_64 only, and for 4.0.0 to 4.1.3 the AVX-512 backend is compiled only by a nightly rustc (then
+  picked at run time on a CPU with `avx512ifma` and `avx512vl`). Every crate pins a stable toolchain
+  (`rust-toolchain.toml`: 1.85.1; `integration-tests` 1.94.1), and nothing sets `curve25519_dalek_backend`,
+  `target-cpu` or `RUSTFLAGS` (grep of `contracts/`, `scripts/`, `.github/`). (3) Even there the worst case it names
+  for ed25519-dalek is a valid signature reading as invalid, in a test.
+- **Decision.** Triage it like D451's host-only advisories, `reviewBy` 2026-12-31 (the same date as every other entry),
+  rather than upgrade: the fix is only in curve25519-dalek 5.1.0, which ed25519-dalek 2 (near-crypto 0.34's) doesn't
+  accept, so it waits for near-sdk.
+- **Consequence for the deploy.** The commit to deploy is `next` with this branch merged (its tree), not `1c85a86f`:
+  no runtime code, migration, manifest or Worker changes; the Workers built from either are the same.
+- Address impact: **none.** A triage file and a doc; no contract, key, path or derivation change.

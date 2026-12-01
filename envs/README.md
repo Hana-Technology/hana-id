@@ -1,6 +1,7 @@
 # Environments
 
-One JSON manifest per environment, validated by `packages/env` (`manifestSchema`). Every NEAR account name, endpoint and
+One JSON manifest per environment, validated by `packages/env` (`manifestSchema`; a file with a key twice in one
+object is refused before that, since JSON keeps only the last and a reader may not see it, D904). Every NEAR account name, endpoint and
 Cloudflare resource name comes from here. Names in `sandbox-dev.json` are throwaway; wallets derived on them are
 disposable. Add an environment by copying `sandbox-dev.json`, changing `name` (must match the file name) and the accounts.
 
@@ -53,8 +54,19 @@ Batch C fields (`docs/batch-c-spec.md` "Manifest", `packages/env/src/dashboard.t
     `<team>.cloudflareaccess.com`, `accessAud` the Access application's 64-hex AUD tag (or `UNSET`), `staffEmails`
     the admin Worker's own lowercased allowlist behind the Access policy (D88), and the exact emails that policy
     includes: `access-setup <env>` creates the application and policies from this block, prints the team domain and
-    AUD tag (`--yes --write-manifest` writes both here) and `--check` reports drift (D409).
-  - `usage`: `{neonRegion: "aws-ap-southeast-2", writerHyperdrive, adminHyperdrive}` (D73).
+    AUD tag (`--yes --write-manifest` writes both here) and `--check` reports drift (D409). `opsEveryMinutes?` (D872):
+    how often the admin's 5-minute trigger opens the usage ledger for the security feed and the on-chain watcher, `5`
+    (the default: every run) or `15` (only the runs at `:00`, `:15`, `:30`, `:45`, beside the 15-minute ledger run, so
+    Neon's free plan is woken four times an hour instead of twelve); the blocking notices go every 5 minutes either
+    way, and a quarter hour that didn't run or failed is caught up once by the next run. `15` is refused on any network
+    but testnet, with no override, and without `usage.neonPlan` (the catch-up reads the record the plan's tracking
+    keeps). It becomes the admin's `OPS_EVERY_MINUTES` var
+    (absent at 5; the triggers are the same). sandbox-dev sets `15`.
+  - `usage`: `{neonRegion: "aws-ap-southeast-2", writerHyperdrive, adminHyperdrive, neonPlan?}` (D73). `neonPlan`
+    (D872): `{computeHoursPerMonth, computeUnits}`, for a Neon plan with a monthly compute allowance (the free plan:
+    sandbox-dev sets `100` and `0.25`): both the API and the admin get it as `NEON_PLAN`, note each ledger wake-up and
+    show "Neon compute this month" on System status with alerts at 70% and 90% (docs/operations.md "Neon compute on
+    the free plan"). Leave it out on a paid plan: nothing is noted or shown.
   - `email`: `{from, securityAlias}`: `from` is `Name <address>` or an address on the sending subdomain (D87), a sender
     SendGrid has verified for the admin Worker's key (D401), with no
     line break, quote or second address; `securityAlias` gets every blocking notice and direct alert.
@@ -157,7 +169,22 @@ polling) only when `rpc` errors or doesn't answer within 8 s; each read's answer
 into the pages and joins `rpc` in their CSP (`NEAR_RPC_FALLBACK` in the generated Worker configs), so a change needs
 `gen`, a page build and a redeploy of the API and both page Workers (`docs/decisions.md` D65). sandbox-dev uses
 `https://rpc.testnet.near.org` (primary `test.rpc.fastnear.com`; the fallback answered in ~3.5 s when probed, slow but
-fine for a fallback).
+fine for a fallback). Both are run by one operator, FastNear: a different domain is no proof of a different operator.
+
+`rpcOperator`, `rpcFallbackOperator` (optional on testnet, required on a production network; D903): who runs `rpc` and
+`rpcFallback`, the company or project operating each endpoint as its own terms name it ("FastNear"), not the domain;
+trimmed, 1 to 64 characters with a letter or digit and no control, bidi, zero-width or other invisible character. The pages' "both providers agree" checks (a member's path, D263; a
+test app's delegate action, D729; a partner label's NEAR code hash, D900) protect only when the two are run by
+different operators, so on any network but testnet the schema and `deploy-check` refuse a manifest without
+`rpcFallback`, without either operator, or with one operator for both (compared ignoring case, spaces and punctuation:
+"FastNear", "fast near" and "Fast-NEAR" are one). On testnet one operator behind both is accepted (the Tech Lead,
+2026-11-24) and the fields may be left out or name the same operator; sandbox-dev names none. `rpcFallbackOperator` is
+refused without `rpcFallback`. Nothing but the manifest's rules and `deploy-check` reads them, so a change needs no
+`gen` or redeploy. **Not in force until the schema admits another network:** `network` accepts only `testnet` today,
+so a production manifest is refused before this rule runs (it is tested on hand-built production manifests). **A
+declaration, not proof:** the names are compared as written, so "FastNear" and "FastNear Inc", "fastnear.com" or a
+name with a look-alike letter count as different operators; a reviewer reading the manifest is the check that they
+name who really runs each endpoint.
 
 `apiRpcFallbacks` (optional, D435): the API's own NEAR RPC fallbacks, 1 to 3 `https` URLs (http only for a loopback
 host in `local*` envs), distinct and none of them `rpc`. The API asks them in this order after `rpc` when an endpoint
@@ -168,6 +195,30 @@ build. Every provider listed is trusted like `rpc` for the API's views whenever 
 providers you would accept as `rpc`; keep provider API keys out of these URLs (the manifest is committed). sandbox-dev:
 `https://rpc.testnet.near.org`, then `https://near-testnet.drpc.org` (both answered `status` with `chain_id` testnet and
 the signer's `view_account` when added, 2026-11-06).
+
+`apiRpcFallbackOperators` (optional on testnet; on a production network required with `apiRpcFallbacks`; D903): who runs
+each `apiRpcFallbacks` URL, one name per URL in the same order. They may share an operator with `rpc` (the API only
+fails over to them and never compares two answers); refused without `apiRpcFallbacks` or with another count.
+
+`ckdNetworkKeySource` (written by `fetch-ckd-key`, D100): where the pinned `ckdNetworkKey` was read, `{blockHeight,
+blockHash, rpcs}`: the final block and the hosts (never URLs) of the sources that all returned the same block hash and
+key there, on at least three registrable domains. `fetch-ckd-key` pins only when every source answers and agrees, so a
+wrong pin needs every source to give the same wrong answer.
+
+`ckdSourceOperators` (optional on testnet, required on a production network; D904): who runs each host the CKD key is
+read from, an object from the host as `ckdNetworkKeySource.rpcs` records it (`"near-testnet.drpc.org"`) to the operator's
+name as its own terms give it (`"dRPC"`), with the same rules and comparison as `rpcOperator`. Keyed by host, not a list
+beside `rpcs`, because `fetch-ckd-key` rewrites the source whole on every pin: a host may be declared before it is first
+read, and the map stays as it is when the key is re-pinned. On any network but testnet the schema, `deploy-check` and
+`fetch-ckd-key` (before it reads anything) refuse a manifest whose pinned key has no recorded source, whose recorded
+hosts aren't all named, or whose hosts are run by fewer than three different operators. On testnet the field may be
+left out, name some hosts only, or name one operator for several; sandbox-dev names none (its three hosts are run by
+two operators: FastNear runs `test.rpc.fastnear.com` and `rpc.testnet.near.org`, dRPC runs `near-testnet.drpc.org`).
+On every network, a host named in two places (`rpc`'s, `rpcFallback`'s or an `apiRpcFallbacks` URL's host and a
+`ckdSourceOperators` key, or two of D903's fields) must name one operator in both (compared the same way), or the
+schema and `deploy-check` refuse it. Nothing but those three reads it, so a change needs no `gen` or redeploy. **Not in force until the schema admits
+another network**, as for `rpcOperator`; and **a declaration, not proof**: a reviewer reading the manifest is the
+check that each name is who really runs the host.
 
 `near` (optional, D740): NEAR as a wallet chain. `near.demoGuestbook` (optional) is the account of the hackathon demo
 contract `contracts/hana-guestbook`, which `deploy-guestbook <env>` deploys (`docs/operations.md` "Hackathon demo
@@ -182,6 +233,84 @@ which `deploy-stamps <env>` deploys (`docs/operations.md` "Hackathon demo stamps
 `near.relay.receivers`: most of its stamps are relayed meta transactions. sandbox-dev: `hana-id-stamps-dev1.testnet`.
 Changing it means new, empty passports (no upgrade path); the relay needs the API's `gen` and a redeploy to take a new
 receiver.
+
+`evm.sponsor` (optional, D834–D836; **not live**: no env sets it, and the API has no sponsored route yet). Core's
+pinned delegate table (`@hana-id/core/evm-sponsor`) has **no entry for Base Sepolia (84532) yet**, only the local
+chain 31337 (the delegate's deterministic deployment, which only `local*` envs may use), so today the API's `gen` and
+the page build refuse any non-local env that carries the block (until the delegate is deployed and pinned): don't add
+it to a manifest yet. EVM gas sponsorship, where Journear's own
+relayer submits a user's signed batch through the pinned EIP-7702 delegate and pays the network fee within daily
+budgets. Absent means the feature is off everywhere (fail closed). Testnet only.
+`packages/env/src/evm-sponsor.ts` holds the schema, its rules and its bounds; the API parses the generated var again
+with the same bounds (`apps/api/src/evm/sponsor-config.ts`) and treats anything it refuses as unconfigured.
+
+```json
+"evm": { "sponsor": {
+  "relayerAddress": "0x…",
+  "chains": { "84532": {
+    "rpc": "https://sepolia.base.org", "rpcFallback": "https://base-sepolia-rpc.publicnode.com",
+    "delegate": "0x…", "opStack": true,
+    "maxGasPerTx": 300000, "maxFeePerGasGwei": 1, "maxPriorityFeePerGasGwei": 0.01,
+    "maxCallsPerBatch": 4, "deadlineMaxS": 300, "minGas": 100000,
+    "dailyBudgetEth": 0.02, "appDailyBudgetEth": 0.01, "lowBalanceEth": 0.05,
+    "perUserPerDay": 30, "perAppPerDay": 2000, "sendsPerDay": 5000, "sendsPerMinute": 60,
+    "requireKnownAccount": true } },
+  "apps": { "app_…": { "84532": [ { "address": "0x…", "selectors": ["0x183ff085"], "exactCalldata": ["0x183ff085"],
+                                    "maxDataBytes": 4, "label": "Journear demo check-in" } ] } } } }
+```
+
+- Addresses (`relayerAddress`, `delegate`, each target's `address`) are written in their EIP-55 checksummed form (an
+  all-lowercase or mistyped one is refused), never the zero address; the relayer, the delegates and the targets are
+  all different.
+- `relayerAddress`: the relayer's EOA, which signs and pays for every sponsored transaction and is the `relayer` each
+  signed batch names. Its key is the API secret `EVM_RELAY_KEYS`: a JSON array of one `0x` + 64 lowercase hex key in
+  `.secrets/<env>/evm-relay-keys.json` (0600), made once by `scripts/evm-relay-keys.ts <env>` (which prints only the
+  address); `gen <env> --dev-vars` writes it to `.dev.vars` only when the key's address is `relayerAddress`. The
+  delegate itself is deployed by `scripts/deploy-evm-delegate.ts` (`docs/operations.md` "EVM sponsorship relay (not
+  live)", D849).
+- `chains`: 1 to 4, by decimal chain ID. Each must be one of core's `TEST_EVM_CHAINS`; the local dev chains 31337 and
+  1337 only in `local*` envs. `opStack` is true exactly for the OP Stack test chains (84532 Base Sepolia, 11155420 OP
+  Sepolia), which also charge an L1 data fee. `rpc` and `rpcFallback` (required outside `local*` envs: the vault signs a user's one-time setup only when both
+  answer and agree on the account, D855; optional in `local*` envs, where the setup may then rest on `rpc` alone) are
+  https URLs of DNS names (no IP
+  literal, no loopback or link-local `.local` host, a dot and no trailing dot) with no credentials, path, query or
+  fragment; a loopback host (http or https) only in `local*` envs; outside them the two are different providers
+  (registrable domains). **No API keys in manifest URLs**: the manifest is committed, so a keyed RPC goes in a secret
+  (`EVM_SPONSOR_RPC_<chainId>`: the one endpoint the relayer and the handlers read, and `rpc` then only receives
+  broadcasts; required for each sponsored chain outside `local*` envs, where the API keeps sponsorship off and
+  `deploy-check` fails without it; `rpcFallback` is never read, it only receives broadcasts, D851). `delegate` must be the delegate core pins for that chain
+  (`@hana-id/core/evm-sponsor` `SPONSOR_DELEGATES`), checked by both generators (their command lines pass core's table)
+  and again by the API at run time; a chain with no pinned delegate can't be sponsored, and an entry core marks as a
+  placeholder (`placeholder: true`, a test stand-in; core has none today, its 31337 entry being the delegate's
+  deterministic deployment) is accepted only in `local*` envs. Chain 31337 itself is allowed only in `local*` envs.
+- Limits per chain, every one required except `requireKnownAccount`, with hard bounds: `maxGasPerTx` (50 000 to
+  2 000 000), `minGas` (10 000 to 1 000 000, below `maxGasPerTx`), `maxFeePerGasGwei` (above 0, at most 100) and
+  `maxPriorityFeePerGasGwei` (0 to `maxFeePerGasGwei`), both to 1 wei, and the tip cap at least 0.000000003 (3 wei:
+  after the relayer's two × 1.125 fee bumps a send must still start with a tip of 1 wei); `maxCallsPerBatch` (1 to 8,
+  and `maxCallsPerBatch` × the largest target `maxDataBytes` on the chain at most 30 720 bytes, the relayer's calldata
+  limit for a batch's calls), `deadlineMaxS` (60 to 300: a user's action is cancelled at its deadline, so a short one
+  frees the relayer sooner); `dailyBudgetEth` and `appDailyBudgetEth` (above 0, at most 1, to 1 gwei; the app's below the env's) and
+  `lowBalanceEth` (at most 10); `perUserPerDay` (1 to 10 000), `perAppPerDay` (1 to 1 000 000, below `sendsPerDay`),
+  `sendsPerDay` (to 10 000 000), `sendsPerMinute` (to 100 000). One transaction's worst case, `maxGasPerTx` ×
+  `maxFeePerGasGwei`, must fit in `appDailyBudgetEth`. `requireKnownAccount` (default true): sponsor only accounts the
+  wallet directory holds for the app's users; `false` only in `local*` envs (the relayer would otherwise pay for
+  anyone holding a publishable key; D836 as amended). `autoRestart` (optional, default false, D890): a pause because the
+  relayer wallet ran out of money may end by itself after a refill, on the relayer's own checks; leave it off until the
+  six "Checks on Base Sepolia before switching on" (docs/go-live-after-freeze.md) are recorded; staff Resume always works.
+- `apps`: the staff-only allowlist (D835), at most 8 apps (`app_…` ids), each naming at least one configured chain
+  with 1 to 8 targets in all. A target is a contract `address`, its allowed function `selectors` (1 to 8 distinct,
+  `0x` + 8 lowercase hex), `maxDataBytes` (required, 4 to 8192: no sponsored call's data is longer), optional
+  `exactCalldata` (1 to 8 distinct entries, `0x` + lowercase hex, whole bytes, 4 to 2048 bytes, each starting with one
+  of `selectors` and no longer than `maxDataBytes`) and a staff-facing `label` (1 to 64 characters, no control or
+  formatting characters, no outer spaces). A selector with `exactCalldata` entries matches only a call whose data is
+  exactly one of them, so nothing can be appended at the sponsor's cost; use it for every function whose arguments
+  are fixed (the demo's `checkIn()` takes none: `["0x183ff085"]`). A selector without entries matches any data starting
+  with it, up to `maxDataBytes`. Calls carry no value: there is no field for one. An empty `apps` sponsors nothing.
+- `gen` writes the block as the API var `EVM_SPONSOR` and the page build puts `{ chainId: { delegate, relayer, rpc,
+  rpcFallback? } }` into the vault's envs (`HanaEnv.evmSponsor`; the vault reads the account's setup from those public
+  endpoints itself, D855, so `rpc` and `rpcFallback` must stay key-free and reachable from a browser, CORS included); a change needs `gen`, a page build and a redeploy of the API and the
+  pages. A `__proto__`, `constructor` or `prototype` key anywhere in the block
+  is refused.
 
 `vaultOrigin` and `authOrigin` (optional in the schema until every deployed env has them; `gen` refuses an env
 without them and the page build skips it): the origins of Hana's key vault page and of its login, approval and export pages. Set both or neither. Each is a bare origin

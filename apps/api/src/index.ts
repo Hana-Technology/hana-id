@@ -4,16 +4,24 @@ import { type AppEndpoint, APP_CONFIG_ENDPOINT, APP_ENDPOINTS, appPreflight, han
 import { GOVERNANCE_ENDPOINT, handleGovernance } from './governance-status.ts';
 import { json } from './http.ts';
 import { detectDrift } from './changes/drift.ts';
+import { labelsMaintenance } from './labels/cron.ts';
+import { platformKeysMaintenance } from './platform/cron.ts';
+import { handlePlatform, isPlatformPath } from './platform/request.ts';
+import { detectLabelDrift } from './labels/drift.ts';
 import { WALLET_RECORD_ENDPOINT, handleWalletRecord } from './directory/record.ts';
 import { MAINNET_DEMO_EVENTS_ENDPOINT, handleMainnetDemoEvent } from './mainnet-demo.ts';
 import { NEAR_ACTIVATE_ENDPOINT, NEAR_RELAY_ENDPOINT, handleNearActivate, handleNearRelay } from './near/relay.ts';
 import { checkNearRelayFunds } from './near/relay-funds.ts';
+import { nearBillingMaintenance } from './near/relay-billing.ts';
+import { EVM_SPONSOR_PREPARE_ENDPOINT, EVM_SPONSOR_SEND_ENDPOINT, EVM_SPONSOR_STATUS_ENDPOINT, checkEvmSponsorRelay, handleEvmSponsorPrepare, handleEvmSponsorSend } from './evm/sponsor.ts';
+import { handleEvmSponsorStatus } from './evm/sponsor-status.ts';
 import { guardedChangesMaintenance } from './guarded/cron.ts';
 import { HOME_APPS_ENDPOINT, handleHomeApps } from './home/apps.ts';
 import { HOME_CONFIG_ENDPOINT, handleHomeConfig } from './home/config.ts';
 import { HOME_DEVICES_ENDPOINT, handleHomeDevices } from './home/devices.ts';
 import { handleHomeRevoke, isHomeRevokeEndpoint } from './home/revoke.ts';
 import { HOME_LOGIN_ENDPOINT, handleHomeLogin } from './home/login.ts';
+import { HOME_LINK_CANCEL_ENDPOINT, handleHomeLinkCancel } from './home/link-cancel.ts';
 import { HOME_NAME_SHARING_ENDPOINT, HOME_PROFILE_ENDPOINT, handleHomeNameSharing, handleHomeProfileGet, handleHomeProfileSet } from './home/profile.ts';
 import { homePreflight } from './home/identity.ts';
 import { syncIssuerKeys } from './issuer-keys.ts';
@@ -36,6 +44,8 @@ import { SHARE_STATUS_ENDPOINT, handleShareStatus } from './vault/share-status.t
 import { BASE_CSP, handleVaultPage, isVaultPageRequest } from './vault/page.ts';
 
 export { LoginRelay } from './login-relay.ts';
+// The EVM relayer (D851): exported in every env, bound (with its migration) only where the manifest has evm.sponsor.
+export { EvmRelayer } from './evm-relayer.ts';
 // Batch C's RPC entrypoints (no route: bound by the console and the admin Worker only, docs/batch-c-spec.md "RPC"),
 // and the email issuer's read-only app lookups (no route: bound by the issuer only, D434).
 export { AdminRpc } from './rpc/admin.ts';
@@ -112,6 +122,9 @@ export default {
         if (request.method === 'OPTIONS') return openPreflight();
         return routeError(405, 'method_not_allowed', 'Method not allowed', requestId, { allow: 'GET' });
       }
+      // D927: a network's backend, signed with its platform key (docs/partner-platform-spec.md A3); never a browser (no
+      // CORS, a request with an Origin is refused). Every method and path under the prefix is the platform's to answer.
+      if (isPlatformPath(pathname)) return await handlePlatform(request, url, env, requestId, ctx);
       if (pathname === GOVERNANCE_ENDPOINT) {
         if (request.method === 'GET' || request.method === 'HEAD') return await handleGovernance(request, env, requestId);
         if (request.method === 'OPTIONS') return openPreflight();
@@ -182,8 +195,20 @@ export default {
       if (pathname === NEAR_RELAY_ENDPOINT || pathname === NEAR_ACTIVATE_ENDPOINT) {
         // The app gate (D735): the SDK from the partner's page, or the vault. A Hana wallet's NEAR meta transaction, or its account's activation.
         if (request.method === 'OPTIONS') return await appPreflight(request, env);
-        if (request.method === 'POST') return pathname === NEAR_RELAY_ENDPOINT ? await handleNearRelay(request, env, requestId) : await handleNearActivate(request, env, requestId);
+        if (request.method === 'POST') return pathname === NEAR_RELAY_ENDPOINT ? await handleNearRelay(request, env, requestId, ctx) : await handleNearActivate(request, env, requestId, ctx);
         return routeError(405, 'method_not_allowed', 'Method not allowed', requestId, { allow: 'POST, OPTIONS' });
+      }
+      if (pathname === EVM_SPONSOR_PREPARE_ENDPOINT || pathname === EVM_SPONSOR_SEND_ENDPOINT) {
+        // EVM gas sponsorship (D847): the app gate, the vault only (D832). 503 sponsorship_unconfigured without its config.
+        if (request.method === 'OPTIONS') return await appPreflight(request, env);
+        if (request.method === 'POST') return pathname === EVM_SPONSOR_SEND_ENDPOINT ? await handleEvmSponsorSend(request, env, requestId, ctx) : await handleEvmSponsorPrepare(request, env, requestId);
+        return routeError(405, 'method_not_allowed', 'Method not allowed', requestId, { allow: 'POST, OPTIONS' });
+      }
+      if (pathname === EVM_SPONSOR_STATUS_ENDPOINT) {
+        // EVM gas sponsorship's availability for the app (D847): the partner page or the vault, no chain read.
+        if (request.method === 'OPTIONS') return await appPreflight(request, env);
+        if (request.method === 'GET') return await handleEvmSponsorStatus(request, env, requestId);
+        return routeError(405, 'method_not_allowed', 'Method not allowed', requestId, { allow: 'GET, OPTIONS' });
       }
       if (pathname === HOME_CONFIG_ENDPOINT) {
         // Hana Home (docs/hana-home-spec.md): `AUTH_ORIGIN` only. No identity yet: the page calls it before a sign-in.
@@ -228,6 +253,12 @@ export default {
         if (request.method === 'POST') return await handleHomeLogin(request, env, requestId, ctx);
         return routeError(405, 'method_not_allowed', 'Method not allowed', requestId, { allow: 'POST, OPTIONS' });
       }
+      if (pathname === HOME_LINK_CANCEL_ENDPOINT) {
+        // Passport Home cancels a waiting link (D902): a Home identity and a fresh Google proof of the same account, no app gate.
+        if (request.method === 'OPTIONS') return homePreflight(request, env);
+        if (request.method === 'POST') return await handleHomeLinkCancel(request, env, requestId, ctx);
+        return routeError(405, 'method_not_allowed', 'Method not allowed', requestId, { allow: 'POST, OPTIONS' });
+      }
       if (IDENTITY_PUBLIC_ENDPOINTS.includes(pathname)) {
         if (request.method === 'GET' || request.method === 'HEAD') return handleIdentityPublic(request, env, pathname, requestId);
         if (request.method === 'OPTIONS') return openPreflight();
@@ -249,22 +280,39 @@ export default {
     // Independent jobs: one failing must not skip the other. The sync records the JWKS observation from its fetch.
     const jobs: Promise<unknown>[] = [syncIssuerKeys(env)];
     if (isHourlyRun(controller.scheduledTime)) {
-      jobs.push(vaultMaintenance(env), identityMaintenance(env), guardedChangesMaintenance(env), detectDrift(env));
+      jobs.push(vaultMaintenance(env), identityMaintenance(env), guardedChangesMaintenance(env), detectDrift(env), labelsMaintenance(env), detectLabelDrift(env));
       // Usage fails open: these log their own failures and never fail the run (the next hour tries again). Partitions
       // first, so the copy and the hour's events have their months. Pushed last: the destructuring below is positional.
       jobs.push(ensureUsagePartitions(env).then(() => Promise.all([syncIdentityUsage(env), syncEmailUsage(env)])));
       // Log their own failures too; also positional-last.
       jobs.push(checkOwnerPoolAllowance(env), checkNearRelayFunds(env));
     }
-    const [issuerKeys, vault, identity, guarded, drift] = await Promise.allSettled(jobs);
+    // Every run (EVM sponsorship, D848): the relayer's balance and stuck transactions; nothing without its config. Outside
+    // `jobs` (whose results are read by position) and never failing the run.
+    const evmRelayCheck = checkEvmSponsorRelay(env).catch(() => undefined);
+    // Every run (D863): the NEAR relay's billing records read at FINAL, copied to the usage ledger, lateness checked.
+    // Also outside `jobs`; never fails the run (nothing to do before migration 0023).
+    const nearBilling = nearBillingMaintenance(env).catch(() => undefined);
+    // D918: platform keys' activation, expiry and lapse (hourly). Outside `jobs` too; it logs its own failures and does
+    // nothing before migration 0028.
+    const platformKeys = isHourlyRun(controller.scheduledTime) ? platformKeysMaintenance(env).catch(() => log({ event: 'platform_keys_cron', outcome: 'error', code: 'internal' }, 'error')) : undefined;
+    const [issuerKeys, vault, identity, guarded, drift, labels, labelDrift] = await Promise.allSettled(jobs);
+    await evmRelayCheck;
+    await nearBilling;
+    await platformKeys;
     if (vault?.status === 'rejected') log({ event: 'vault_maintenance', outcome: 'error', code: 'internal' }, 'error');
     if (identity?.status === 'rejected') log({ event: 'identity_maintenance', outcome: 'error', code: 'internal' }, 'error');
     if (guarded?.status === 'rejected') log({ event: 'guarded_change_cron', outcome: 'error', code: 'internal' }, 'error');
     if (drift?.status === 'rejected') log({ event: 'drift_detection', outcome: 'error', code: 'internal' }, 'error');
+    // D894: partner labels' hourly job and drift check, logged and thrown as the guarded changes' are.
+    if (labels?.status === 'rejected') log({ event: 'labels_cron', outcome: 'error', code: 'internal' }, 'error');
+    if (labelDrift?.status === 'rejected') log({ event: 'label_drift_detection', outcome: 'error', code: 'internal' }, 'error');
     if (issuerKeys?.status === 'rejected') throw issuerKeys.reason;
     if (vault?.status === 'rejected') throw vault.reason;
     if (identity?.status === 'rejected') throw identity.reason;
     if (guarded?.status === 'rejected') throw guarded.reason;
     if (drift?.status === 'rejected') throw drift.reason;
+    if (labels?.status === 'rejected') throw labels.reason;
+    if (labelDrift?.status === 'rejected') throw labelDrift.reason;
   },
 } satisfies ExportedHandler<Env>;

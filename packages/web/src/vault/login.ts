@@ -60,7 +60,8 @@
 //     no watch for the rest of it (the 5-minute limit, and the post-cancel screen's own close report, D341, remain).
 //     No answer in time is taken as the close it most likely was: `login_cancelled` (`popup_closed`) as above.
 // 11. With the follow-up channel, the vault's last word to the popup: `done` (close, or link banners first: a pending
-//     method with Cancel, a method this login added, recent ones, from `get_account`), or `stop` with the error.
+//     method with Cancel, a method this login added, recent ones, and for the root older ones too, D875, from
+//     `get_account`), or `stop` with the error.
 //     A banner's Cancel or Remove is a fresh sign-in of this login's method over a `link_change` nonce, relayed as
 //     `cancel_link` / `unlink_identity` (POST /v1/link/cancel, /unlink).
 //
@@ -73,6 +74,7 @@ import {
   type AppConfig,
   type Bytes,
   logoUrlOn,
+  type OtherApps,
   type CkdResult,
   type EmailChainKey,
   type EmailSignerPolicy,
@@ -103,6 +105,7 @@ import {
   identityKey,
   identityKeyHex,
   isJsonFormToken,
+  isRecentLink,
   isServerTimings,
   judgeAutoLink,
   linkAccountNonce,
@@ -116,14 +119,18 @@ import {
   relayIdFor,
   sessionHashOf,
   sessionNonce,
+  sha256,
   signCreate,
   signDerive,
   signDeriveLinked,
   signRevoke,
   supportIdFrom,
+  toHex,
+  utf8,
   verifyEmailIdToken,
   verifyGoogleIdToken,
   zero,
+  type FrameSite,
 } from '@hana-id/core';
 import { type WalletAddresses, deriveWalletAddresses, extractPrk } from '@hana-id/core/derivation';
 import type { HanaEnv } from '../hana-env.ts';
@@ -133,6 +140,7 @@ import { VaultError, apiErrorToVault, sessionKeyError } from './errors.ts';
 import { type GoogleMatch, type IssuerApi, MatchBusy, type MatchRequest } from './issuer.ts';
 import { GOOGLE_CANCELLED_RELAY_ERROR, GOOGLE_EMAIL_FLOW, type GoogleEmailFlow } from '../auth/google.ts';
 import { type NearView, ckdResultOf } from './near.ts';
+import { readServedOtherApps, windowOtherApps } from './other-apps.ts';
 import { PathCheckError, confirmPath } from '../path-check.ts';
 import { type Clock, type Timers, type WindowMessageEvent, type WindowRef, realTimers, sleep } from './runtime.ts';
 
@@ -176,8 +184,8 @@ export const KEY_PENDING_MAX_WAIT_S = 30;
 export const KEY_PENDING_DEFAULT_WAIT_S = 30;
 /** After a login, how long the vault waits for a banner's Cancel or Remove in the popup. */
 export const AFTERWORD_MS = 5 * 60_000;
-/** An active sign-in method added this recently still gets a banner at login (spec "Notices"). */
-export const RECENT_LINK_MS = 7 * 24 * 3_600_000;
+/** An active sign-in method added this recently still gets a full banner at login (spec "Notices"; core relay.ts). */
+export { RECENT_LINK_MS } from '@hana-id/core';
 /** google-match answered 429 or 503: the longest one wait (its `retry-after`, else a backoff), and all waits together. */
 export const MATCH_RETRY_MAX_WAIT_MS = 20_000;
 export const MATCH_RETRY_BUDGET_MS = 45_000;
@@ -268,6 +276,10 @@ export interface LoginContext {
   appConfig(): Promise<AppConfig>;
   /** pk_test_ timings: the round trip of the GET /v1/app request that answered `app`, on the vault's clock. */
   appRtt?(app: AppConfig): number | undefined;
+  /** D912: what the vault knows of the other apps that use the wallet (its latest read, or its kept answer), or 'unknown'. */
+  otherApps?(): OtherApps | 'unknown';
+  /** P11 (D934): where the page asking sits, as the vault checked it at the hello (frame.ts); absent: top-level. */
+  frame?: FrameSite;
   /** window.parent (partner mode authenticates the popup by its opener). */
   parentWindow: unknown;
   progress(stage: LoginStage): void;
@@ -411,6 +423,12 @@ type AuthParams = {
   relayKey: Uint8Array;
   /** Batch C11: the app's logo, from this login's GET /v1/app, on the build's files origin (core logoUrlOn). */
   logoUrl?: string;
+  /** D912: the other apps that use this wallet, from this login's GET /v1/app (other-apps.ts); only when there is one. */
+  otherApps?: OtherApps;
+  /** D912: no answer at all about the other apps (other-apps.ts `windowOtherApps`). */
+  otherAppsUnknown?: true;
+  /** P11 (D934): where the page asking sits (frame.ts `frameSiteOf`), only when it is framed. */
+  frame?: FrameSite;
 };
 
 const fail = (code: ConstructorParameters<typeof VaultError>[0], message: string, data?: Record<string, unknown>) => new VaultError(code, message, data);
@@ -564,6 +582,8 @@ abstract class PopupTask<T> {
   protected readonly progressed = new Set<string>();
   /** The follow-up channel (a login that offers email). Survives the login for its banners (`afterword`). */
   protected follow: FollowChannel | null = null;
+  /** D865: google-match's answer for this login (its decision and whether Google hosts the address), if it gave one. */
+  protected matched: { decision: string; googleHosted: boolean } | null = null;
   /** When the vault took the request (perfNow), for the `vault` total. */
   readonly startedAt: number;
   // D347's watch on the popup's window.
@@ -905,7 +925,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         pk: config.publishableKey,
         appName: config.appName,
         ...logoOf(env, config.appId, app),
+        ...windowOtherApps(readServedOtherApps(app.otherApps) ?? ctx.otherApps?.() ?? null),
         parentOrigin: ctx.parentOrigin,
+        ...(ctx.frame ? { frame: ctx.frame } : {}),
         scopeId: config.scopeId,
         signer: env.signer,
         clientId: app.google.clientId,
@@ -931,7 +953,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         // the address: an env with an email issuer).
         ...(this.emailShareOffered ? { emailShare: true as const } : {}),
       };
-      if (followKey && emailOn) this.follow = new FollowChannel(ctx.api, ctx.timers, Uint8Array.from(relayKey), Uint8Array.from(followKey));
+      // Every login with the follow-up key has the channel (D865): an app without email login (record) too, since a
+      // member of an account another app of the scope linked must be asked before its wallet opens.
+      if (followKey) this.follow = new FollowChannel(ctx.api, ctx.timers, Uint8Array.from(relayKey), Uint8Array.from(followKey));
       mark('keygen');
 
       // Step 3: wait for the popup.
@@ -1000,7 +1024,11 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         path = loginPath(config.scopeId, judged.pathIdentity.provider as 'google' | 'email', judged.pathIdentity.sub, KEY_INDEX);
         linkedRef = judged.joiner;
       } else {
-        path = await this.ownPath(who.ref);
+        path = await this.ownPath(who.ref).catch((e: unknown) => {
+          throw this.linkWaiting(e, who);
+        });
+        // D865: an active member's own notice, before anything opens the shared wallet.
+        await this.memberNotice(who, path);
       }
       // D263: a silent change of the root this device last opened for this identity, other than a link activating
       // (own → member, confirmed on both providers above), is confirmed on both providers again.
@@ -1160,6 +1188,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     if (!match) throw fail('api_unavailable', 'Journear could not check this Google account against email sign-ins; try again', { reason: 'email_match_unavailable' });
     // D438: google-match's sealed address is the Google identity's: it goes with a session that identity opens.
     const sealed = match.sealedEmail;
+    this.matched = { decision: match.decision, googleHosted: match.googleHosted };
 
     if (match.decision === 'case_a') {
       if (match.emailToken) {
@@ -1501,6 +1530,84 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   }
 
   /**
+   * D865: a sign-in of an active member (it opens another identity's wallet, the account root's) asks the user first,
+   * through the follow-up channel: `member_link` names the root's method and since when; the popup answers `keep` (the
+   * login goes on; a device that kept this link answers at once) or `remove`: the login ends (`login_cancelled`,
+   * `data.reason: 'link_remove'`) and `MemberRemove` takes the channel for the removal's own proof, with its own wait.
+   * Nothing is asked of an identity on its own path, a login that just made its link (its banner says so), or a login
+   * without the channel. The root's own read can't be had: the notice is skipped (the login goes on as before).
+   */
+  private async memberNotice(who: Who, path: string): Promise<void> {
+    const follow = this.follow;
+    const root = pathOwner(path);
+    if (!follow || !root || sameRef(root, who.ref)) return;
+    const scopeId = this.ctx.config.scopeId;
+    let view: IdentityView;
+    try {
+      view = await this.identityOf(who.ref);
+    } catch {
+      this.check();
+      return;
+    }
+    if (view.status !== 'member' || !view.root || !sameRef(view.root, root) || view.effectiveAtMs === null) return;
+    const rootKey = identityKeyHex(scopeId, root.provider, root.sub);
+    const how = await this.memberLinkHow(who, root, view.key);
+    if (how === 'silent') return;
+    const linkId = toHex(sha256(utf8(`hana-id/member-link/v1|${rootKey}|${view.key}|${view.effectiveAtMs}`)));
+    const slot = await follow.notice({ t: 'member_link', method: who.ref.provider, rootProvider: root.provider, sinceMs: view.effectiveAtMs, linkId, how }, true);
+    const answer = await this.popupWait(() => follow.answer(slot, this.abortCtl.signal, () => this.abortError));
+    this.check();
+    if ('choice' in answer && answer.choice === 'keep') return;
+    if ('choice' in answer && answer.choice === 'remove') {
+      this.follow = null;
+      void new MemberRemove(this.ctx, follow, who).run().finally(() => follow.close());
+      throw fail('login_cancelled', 'The sign-in was stopped to remove this sign-in method from the wallet', { reason: 'link_remove' });
+    }
+    if ('error' in answer) throw this.emailAnswerError(answer.error);
+    throw fail('token_invalid', 'The sign-in answer was refused');
+  }
+
+  /**
+   * D865 (decided by the user): how the link was made, from what the chain and the issuer record, never from the
+   * partner. An email member joined by a choice in a sign-in window (case B's "Link and continue", or an app's
+   * add-a-sign-in): `chosen`. A Google member of an email account: `auto` (the contract's `Member.auto`, made by
+   * automatic linking, read with `get_account` on the vault's RPC) and google-match's answer for this very login (the
+   * issuer, from Google's own userinfo with this login's access token): `linked` (this Google account's verified address
+   * is in this account) and Google-hosted means the same person's Gmail or Workspace address joined silently (case A,
+   * D119): `silent`, no notice. `linked` and not hosted: case A after "Link and continue": `chosen`. `auto` false (an
+   * explicit link): `chosen`. Anything that can't be told (no google-match in this app, the issuer down, another
+   * answer, the account unreadable): `automatic`, shown with words that don't push removal.
+   */
+  private async memberLinkHow(who: Who, root: IdentityRef, memberKey: string): Promise<'chosen' | 'automatic' | 'silent'> {
+    if (who.ref.provider !== 'google' || root.provider !== EMAIL_PROVIDER) return 'chosen';
+    let auto: boolean | null = null;
+    try {
+      const account = await this.ctx.near.account(this.ctx.config.scopeId, who.ref.provider, who.ref.sub);
+      const m = account?.members.find((x) => x.key === memberKey);
+      auto = m ? m.auto : null;
+    } catch {
+      this.check();
+    }
+    if (auto === false) return 'chosen';
+    const match = this.matched;
+    if (auto === true && match?.decision === 'linked') return match.googleHosted ? 'silent' : 'chosen';
+    return 'automatic';
+  }
+
+  /**
+   * D864: an email sign-in refused because this email is itself a pending member (`link_pending`): the login still ends
+   * with that error, and the follow-up channel goes to `LinkWaiting` instead of carrying the plain `stop`, so the popup
+   * can offer to cancel the link. Any other error (or a Google sign-in) passes through unchanged. Returns `e`.
+   */
+  private linkWaiting(e: unknown, who: Who): unknown {
+    const follow = this.follow;
+    if (!follow || !(e instanceof VaultError) || e.code !== 'link_pending' || who.ref.provider !== EMAIL_PROVIDER || this.aborted) return e;
+    this.follow = null;
+    void new LinkWaiting(this.ctx, follow, who, stopNotice(e)).run().finally(() => follow.close());
+    return e;
+  }
+
+  /**
    * The registry's view of the app's scope (Q7): 'mismatch' when the Google client the API named belongs to another
    * scope (own client), or, in shared mode, the scope can't take shared logins or the client isn't one of the
    * contract's shared clients in force (sweep VAUL-4), else null. Throws when the RPC can't answer.
@@ -1647,7 +1754,9 @@ export class PendingLink extends PopupTask<MadeLink> {
         pk: config.publishableKey,
         appName: config.appName,
         ...logoOf(env, config.appId, app),
+        ...windowOtherApps(readServedOtherApps(app.otherApps) ?? ctx.otherApps?.() ?? null),
         parentOrigin: ctx.parentOrigin,
+        ...(ctx.frame ? { frame: ctx.frame } : {}),
         scopeId,
         signer: env.signer,
         clientId: app.google.clientId,
@@ -1824,9 +1933,12 @@ interface OfferedAction {
 
 /**
  * Step 11: the link banners of the logged-in wallet (spec "Notices"), from `get_account` on the vault's own RPC: a
- * pending method (Cancel, by any active identity), the method this login added, and methods added in the last 7 days
- * (Remove, by the root). A Cancel or Remove is proved by a fresh sign-in of this login's method over the
- * `link_change` nonce, then relayed.
+ * pending method (Cancel, by any active identity), the method this login added, methods added in the last 7 days
+ * (`RECENT_LINK_MS`; Remove, by the root), and for the root its older methods too (Remove, D875: the popup shows them
+ * quietly, until Done is pressed on them in that browser). A Cancel or Remove is proved by a fresh sign-in of this
+ * login's method over the `link_change` nonce, then relayed. The login has already returned: this runs beside it and
+ * never delays it. With an action offered it waits for the popup's answer at most AFTERWORD_MS; any answer that isn't
+ * a proof ends the wait at once (the popup's `{choice: 'keep'}` on Done, or when it closes showing nothing, D875).
  */
 class Afterword {
   private readonly signal = new AbortController();
@@ -1879,11 +1991,16 @@ class Afterword {
     const whoKey = identityKeyHex(scopeId, who.ref.provider, who.ref.sub);
     const whoIsRoot = account.root.provider === who.ref.provider && account.root.sub === who.ref.sub;
     const out: LinkBanner[] = [];
-    for (const m of account.members) {
+    // D875: an active member older than RECENT_LINK_MS is sent to the root only (its Remove, which the contract allows
+    // at any age), after every other banner, so the cap of 4 drops one of them first. The popup shows it as one quiet
+    // line, until Done is pressed on it in that browser (auth/email-page.ts). Nobody else is sent one: the contract
+    // would refuse their Remove.
+    const isFresh = (m: { provider: string }): boolean => this.linked?.provider === m.provider;
+    const older = (m: { active: boolean; provider: string; effectiveAtMs: number }): boolean => m.active && !isFresh(m) && !isRecentLink(m.effectiveAtMs, now);
+    const members = [...account.members.filter((m) => !older(m)), ...(whoIsRoot ? account.members.filter(older) : [])];
+    for (const m of members) {
       if (m.provider !== 'google' && m.provider !== 'email') continue;
-      const fresh = !!this.linked && this.linked.provider === m.provider;
-      const recent = m.active && m.effectiveAtMs > now - RECENT_LINK_MS;
-      if (m.active && !fresh && !recent) continue;
+      const fresh = isFresh(m);
       // The method this login used is named only when this login added it ("your Google sign-in now opens this wallet").
       const self = m.key === whoKey;
       if (self && !fresh) continue;
@@ -1914,7 +2031,7 @@ class Afterword {
     } catch {
       return null;
     }
-    const check = new TokenCheck(ctx, app, who.ref.provider === 'email' ? this.emailChain() : null, () => undefined);
+    const check = new TokenCheck(ctx, app, who.ref.provider === 'email' ? emailChainOf(ctx) : null, () => undefined);
     for (const a of offered) {
       try {
         const got = who.ref.provider === 'google' ? await check.google(token, a.nonce) : await check.email(token, a.nonce);
@@ -1925,13 +2042,284 @@ class Afterword {
     }
     return null;
   }
+}
 
-  private emailChain(): Promise<EmailChain | 'unchecked'> {
-    const { near, config } = this.ctx;
-    return Promise.all([near.scopeForClient(EMAIL_PROVIDER, `email:${config.scopeId}`), near.issuerKeys(EMAIL_PROVIDER), near.selfIssued(EMAIL_PROVIDER)]).then(
-      ([scope, keys, policy]) => ({ scope, keys: keys ?? [], policy }),
-      () => 'unchecked' as const,
-    );
+/** The scope's email client, the on-chain email keys and the signer policy, read now (an email proof's check). */
+function emailChainOf(ctx: LoginContext): Promise<EmailChain | 'unchecked'> {
+  const { near, config } = ctx;
+  return Promise.all([near.scopeForClient(EMAIL_PROVIDER, `email:${config.scopeId}`), near.issuerKeys(EMAIL_PROVIDER), near.selfIssued(EMAIL_PROVIDER)]).then(
+    ([scope, keys, policy]) => ({ scope, keys: keys ?? [], policy }),
+    () => 'unchecked' as const,
+  );
+}
+
+/** The cancel `LinkWaiting` offered: the nonce its proof must carry, and what it commits to. */
+interface WaitingOffer {
+  rootProvider: string;
+  effectiveAtMs: number;
+  memberKey: string;
+  rootKey: string;
+  epoch: number;
+  salt: Uint8Array;
+  nonce: string;
+}
+
+/** Where this email stands now: as offered (still pending, same root and epoch), or why the offer no longer holds. */
+type WaitingStanding = 'pending' | 'own' | 'member' | 'changed' | 'unknown';
+
+/**
+ * D864 (the email-side cancel D259 left for later): an email sign-in refused `link_pending` because this very email is
+ * a pending member of an account (case B when Google doesn't host the mailbox: someone signed in with a Google account
+ * and proved this address with one code). The person at the keyboard has just proved the mailbox with a fresh code, so
+ * the popup may show the link and offer to cancel it, as cancel_link already allows the pending identity itself to do
+ * (links.rs). The login's own token can't be that proof: its nonce commits to the login's session, and cancel_link
+ * needs a `link_change` nonce. So Cancel asks for one more code to the same address over the `link_change` nonce the
+ * vault computes here for this member only (fresh salt, the account's epoch from a fresh `get_identity`); the vault
+ * checks the proof against the chain's email keys and that its `sub` is this login's, re-reads the identity, and only
+ * then relays POST /v1/link/cancel (whose precheck and the contract check it all again). The popup then hears the
+ * outcome (`link_cancel`). Nothing is offered for any other identity; the login has already ended `link_pending`, so
+ * the partner sees exactly what it saw before. Waits for the popup at most AFTERWORD_MS.
+ */
+class LinkWaiting {
+  private readonly signal = new AbortController();
+
+  constructor(
+    private readonly ctx: LoginContext,
+    private readonly follow: FollowChannel,
+    private readonly who: Who,
+    /** The `stop` the popup gets when no cancel can be offered (the identity can't be read, or isn't pending). */
+    private readonly fallback: FollowNotice,
+  ) {}
+
+  async run(): Promise<void> {
+    const timer = this.ctx.timers.setTimeout(() => this.signal.abort(), AFTERWORD_MS);
+    let offer: WaitingOffer | null = null;
+    try {
+      offer = await this.offer().catch(() => null);
+      if (!offer) {
+        await this.follow.notice(this.fallback);
+        return;
+      }
+      const { ctx } = this;
+      const scopeId = ctx.config.scopeId;
+      const prove: FollowProve = {
+        method: 'email',
+        purpose: 'link_change',
+        commitment: { scopeId, action: 'cancel', rootIk: offer.rootKey, memberIk: offer.memberKey, epoch: offer.epoch, salt: Array.from(offer.salt) },
+      };
+      const slot = await this.follow.notice({ t: 'link_waiting', provider: offer.rootProvider, effectiveAtMs: offer.effectiveAtMs, prove });
+      // "Keep the link" (or a closed window) writes nothing: the wait ends at its limit.
+      const answer = await this.follow.answer(slot, this.signal.signal).catch(() => null);
+      if (!answer || !isRelayToken(answer) || answer.as !== 'proof') return;
+      if (!(await this.proves(answer.idToken, offer.nonce))) {
+        await this.follow.notice({ t: 'stop', code: 'token_invalid' });
+        return;
+      }
+      // The link may have moved on while the user typed the code: tell them, and relay nothing bound to fail.
+      const before = await this.standing(offer);
+      if (before !== 'pending') {
+        const moved: Record<Exclude<WaitingStanding, 'pending'>, FollowNotice> = {
+          own: { t: 'link_cancel', outcome: 'already_cancelled' },
+          member: { t: 'link_cancel', outcome: 'now_active' },
+          changed: { t: 'link_cancel', outcome: 'not_cancelled', code: 'stale_epoch' },
+          unknown: { t: 'link_cancel', outcome: 'unknown', code: 'near_unavailable' },
+        };
+        const slot = await this.follow.notice(moved[before]);
+        if (before === 'member') await this.removeInstead(slot);
+        return;
+      }
+      try {
+        await ctx.api.linkChange('cancel', { jwt: answer.idToken, memberKey: offer.memberKey, epoch: offer.epoch, salt: Array.from(offer.salt) });
+      } catch (e) {
+        const code = e instanceof ApiError && /^[a-z_]{1,64}$/u.test(e.code) ? (e.code === 'contract_rejected' ? 'link_refused' : e.code) : 'api_unavailable';
+        // A failure may still have landed (a lost answer), or the link activated meanwhile: the chain says which.
+        const after = await this.standing(offer);
+        const outcome = after === 'own' ? 'cancelled' : after === 'member' ? 'now_active' : after === 'unknown' ? 'unknown' : 'not_cancelled';
+        const slot = await this.follow.notice(outcome === 'cancelled' || outcome === 'now_active' ? { t: 'link_cancel', outcome } : { t: 'link_cancel', outcome, code });
+        if (outcome === 'now_active') await this.removeInstead(slot);
+        return;
+      }
+      await this.follow.notice({ t: 'link_cancel', outcome: 'cancelled' });
+    } finally {
+      this.ctx.timers.clearTimeout(timer);
+      if (offer) zero(offer.salt);
+    }
+  }
+
+  /**
+   * D865 (decided by the user): the waiting period ended while the user was cancelling, so this email is now an active
+   * member: the popup's "Remove this email" (after its confirmation) answers `{choice: 'remove'}`, and the member's own
+   * removal runs from here, with its own proof and checks (`MemberRemove`). Anything else ends the wait.
+   */
+  private async removeInstead(slot: number): Promise<void> {
+    const answer = await this.follow.answer(slot, this.signal.signal).catch(() => null);
+    if (!answer || !('choice' in answer) || answer.choice !== 'remove') return;
+    await new MemberRemove(this.ctx, this.follow, this.who).run();
+  }
+
+  /** The cancel for this email, from a fresh `get_identity` (its key checked against the one computed here). */
+  private async offer(): Promise<WaitingOffer | null> {
+    const { ctx, who } = this;
+    const scopeId = ctx.config.scopeId;
+    const view = await ctx.near.identity(scopeId, who.ref.provider, who.ref.sub);
+    const memberKey = identityKeyHex(scopeId, who.ref.provider, who.ref.sub);
+    if (view.key !== memberKey || view.status !== 'pending' || !view.root || view.effectiveAtMs === null) return null;
+    if (!PATH_PROVIDERS.includes(view.root.provider) || view.root.provider === who.ref.provider) return null;
+    const rootIk = identityKey(scopeId, view.root.provider, view.root.sub);
+    const salt = randomBytes(32);
+    const nonce = linkChangeNonce(ctx.env.signer, scopeId, 'cancel', rootIk, fromHex(memberKey), view.accountEpoch, salt);
+    return { rootProvider: view.root.provider, effectiveAtMs: view.effectiveAtMs, memberKey, rootKey: identityKeyHex(scopeId, view.root.provider, view.root.sub), epoch: view.accountEpoch, salt, nonce };
+  }
+
+  /** The proof is this email's, over exactly the offered nonce, signed by the chain's email keys. */
+  private async proves(token: string, nonce: string): Promise<boolean> {
+    let app: AppConfig;
+    try {
+      app = await this.ctx.appConfig();
+    } catch {
+      return false;
+    }
+    try {
+      const got = await new TokenCheck(this.ctx, app, emailChainOf(this.ctx), () => undefined).email(token, nonce);
+      return got.ref.sub === this.who.ref.sub;
+    } catch {
+      return false;
+    }
+  }
+
+  private async standing(offer: WaitingOffer): Promise<WaitingStanding> {
+    const { ctx, who } = this;
+    const scopeId = ctx.config.scopeId;
+    let view: IdentityView;
+    try {
+      view = await ctx.near.identity(scopeId, who.ref.provider, who.ref.sub);
+    } catch {
+      return 'unknown';
+    }
+    if (view.key !== offer.memberKey) return 'unknown';
+    if (view.status === 'own') return 'own';
+    const sameRoot = !!view.root && identityKeyHex(scopeId, view.root.provider, view.root.sub) === offer.rootKey;
+    if (view.status === 'member') return sameRoot ? 'member' : 'changed';
+    return sameRoot && view.accountEpoch === offer.epoch ? 'pending' : 'changed';
+  }
+}
+
+/** Where a removing member stands now: as offered (an active member of the same root at the same epoch), or not. */
+type MemberStanding = 'member' | 'own' | 'changed' | 'unknown';
+
+/**
+ * D865: an active member removes itself from the account (`unlink_identity` by the member itself, links.rs: no time
+ * limit, the pair remembered so automatic linking never re-adds it). The vault computes the `link_change` "unlink"
+ * nonce for this member only from a fresh `get_identity` (fresh salt, the account's epoch), asks the popup for a fresh
+ * sign-in of this method over it (`member_remove`: an email code, or Google with `login_hint`), checks the proof (the
+ * chain's keys, exactly that nonce, this login's `sub`), re-reads, relays POST /v1/link/unlink only while it is still
+ * that member at that epoch, and tells the popup the outcome (`member_removed`), from a read after the attempt. The
+ * login has already ended; this waits for the popup at most AFTERWORD_MS.
+ */
+class MemberRemove {
+  private readonly signal = new AbortController();
+
+  constructor(
+    private readonly ctx: LoginContext,
+    private readonly follow: FollowChannel,
+    private readonly who: Who,
+  ) {}
+
+  async run(): Promise<void> {
+    const timer = this.ctx.timers.setTimeout(() => this.signal.abort(), AFTERWORD_MS);
+    let salt: Uint8Array | null = null;
+    try {
+      const { ctx, who } = this;
+      const scopeId = ctx.config.scopeId;
+      const memberKey = identityKeyHex(scopeId, who.ref.provider, who.ref.sub);
+      let view: IdentityView;
+      try {
+        view = await ctx.near.identity(scopeId, who.ref.provider, who.ref.sub);
+      } catch {
+        await this.follow.notice({ t: 'member_removed', outcome: 'unknown', code: 'near_unavailable' });
+        return;
+      }
+      if (view.key !== memberKey || !view.root) {
+        await this.follow.notice(view.key === memberKey && view.status === 'own' ? { t: 'member_removed', outcome: 'already_removed' } : { t: 'member_removed', outcome: 'unknown', code: 'near_unavailable' });
+        return;
+      }
+      if (view.status !== 'member') {
+        await this.follow.notice({ t: 'member_removed', outcome: 'not_removed', code: 'link_pending' });
+        return;
+      }
+      const root = view.root;
+      const rootKey = identityKeyHex(scopeId, root.provider, root.sub);
+      const epoch = view.accountEpoch;
+      salt = randomBytes(32);
+      const nonce = linkChangeNonce(ctx.env.signer, scopeId, 'unlink', fromHex(rootKey), fromHex(memberKey), epoch, salt);
+      const prove: FollowProve =
+        who.ref.provider === 'google'
+          ? { method: 'google', nonce, loginHint: who.ref.sub }
+          : { method: 'email', purpose: 'link_change', commitment: { scopeId, action: 'unlink', rootIk: rootKey, memberIk: memberKey, epoch, salt: Array.from(salt) } };
+      const slot = await this.follow.notice({ t: 'member_remove', prove });
+      const answer = await this.follow.answer(slot, this.signal.signal).catch(() => null);
+      if (!answer || !isRelayToken(answer) || answer.as !== 'proof') return;
+      if (!(await this.proves(answer.idToken, nonce))) {
+        await this.follow.notice({ t: 'stop', code: 'token_invalid' });
+        return;
+      }
+      const before = await this.standing(rootKey, epoch);
+      if (before !== 'member') {
+        const moved: Record<Exclude<MemberStanding, 'member'>, FollowNotice> = {
+          own: { t: 'member_removed', outcome: 'already_removed' },
+          changed: { t: 'member_removed', outcome: 'not_removed', code: 'stale_epoch' },
+          unknown: { t: 'member_removed', outcome: 'unknown', code: 'near_unavailable' },
+        };
+        await this.follow.notice(moved[before]);
+        return;
+      }
+      try {
+        await ctx.api.linkChange('unlink', { jwt: answer.idToken, memberKey, epoch, salt: Array.from(salt) });
+      } catch (e) {
+        const code = e instanceof ApiError && /^[a-z_]{1,64}$/u.test(e.code) ? (e.code === 'contract_rejected' ? 'link_refused' : e.code) : 'api_unavailable';
+        // A failure may still have landed (a lost answer): the chain says which.
+        const after = await this.standing(rootKey, epoch);
+        await this.follow.notice(after === 'own' ? { t: 'member_removed', outcome: 'removed' } : { t: 'member_removed', outcome: after === 'unknown' ? 'unknown' : 'not_removed', code });
+        return;
+      }
+      await this.follow.notice({ t: 'member_removed', outcome: 'removed' });
+    } finally {
+      this.ctx.timers.clearTimeout(timer);
+      if (salt) zero(salt);
+    }
+  }
+
+  /** The proof is this sign-in's (Google or email), over exactly the offered nonce. */
+  private async proves(token: string, nonce: string): Promise<boolean> {
+    const { ctx, who } = this;
+    let app: AppConfig;
+    try {
+      app = await ctx.appConfig();
+    } catch {
+      return false;
+    }
+    try {
+      const check = new TokenCheck(ctx, app, who.ref.provider === 'email' ? emailChainOf(ctx) : null, () => undefined);
+      const got = who.ref.provider === 'google' ? await check.google(token, nonce) : await check.email(token, nonce);
+      return got.ref.provider === who.ref.provider && got.ref.sub === who.ref.sub;
+    } catch {
+      return false;
+    }
+  }
+
+  private async standing(rootKey: string, epoch: number): Promise<MemberStanding> {
+    const { ctx, who } = this;
+    const scopeId = ctx.config.scopeId;
+    let view: IdentityView;
+    try {
+      view = await ctx.near.identity(scopeId, who.ref.provider, who.ref.sub);
+    } catch {
+      return 'unknown';
+    }
+    if (view.key !== identityKeyHex(scopeId, who.ref.provider, who.ref.sub)) return 'unknown';
+    if (view.status === 'own') return 'own';
+    const sameRoot = !!view.root && identityKeyHex(scopeId, view.root.provider, view.root.sub) === rootKey;
+    return view.status === 'member' && sameRoot && view.accountEpoch === epoch ? 'member' : 'changed';
   }
 }
 

@@ -61,6 +61,11 @@ export const HANA_CALLERS: Readonly<Record<string, readonly HanaPage[]>> = {
   '/v1/app': ['vault', 'auth'],
   '/v1/near/relay': ['vault'],
   '/v1/near/activate': ['vault'],
+  // EVM gas sponsorship (D832): the vault prepares and submits, so the signatures never reach the partner page; the
+  // status is the vault's and the partner page's.
+  '/v1/evm/sponsor/prepare': ['vault'],
+  '/v1/evm/sponsor/send': ['vault'],
+  '/v1/evm/sponsor/status': ['vault'],
   '/v1/login': ['vault', 'auth'],
   '/v1/sessions': ['vault'],
   '/v1/derive': ['vault'],
@@ -72,8 +77,11 @@ export const HANA_CALLERS: Readonly<Record<string, readonly HanaPage[]>> = {
 };
 
 /** Endpoints partner pages may call with any key, in any env. */
-/** The NEAR relay (D735) is called by the SDK from the partner's page, and may be by the vault. */
-const PARTNER_ENDPOINTS: ReadonlySet<string> = new Set(['/v1/app', '/v1/near/relay', '/v1/near/activate']);
+/**
+ * The NEAR relay (D735) is called by the SDK from the partner's page, and may be by the vault. EVM sponsorship's status
+ * too (D847); its prepare and send never (D832).
+ */
+const PARTNER_ENDPOINTS: ReadonlySet<string> = new Set(['/v1/app', '/v1/near/relay', '/v1/near/activate', '/v1/evm/sponsor/status']);
 /** Endpoints partner pages may call only for test-scope apps in dev envs (`apps/smoke` until it moves to the vault). */
 const PARTNER_DEV_TEST_ENDPOINTS: ReadonlySet<string> = new Set(['/v1/sessions', '/v1/derive', '/v1/sessions/revoke']);
 
@@ -90,7 +98,7 @@ export interface Caller {
 /** Whether the request's Origin (and, from a Hana page, its parent origin) may call `endpoint` for `app`. */
 export function checkCaller(
   env: { ENV_NAME: string; VAULT_ORIGIN?: string; AUTH_ORIGIN?: string },
-  app: Pick<App, 'environment' | 'origins'>,
+  app: Pick<App, 'environment' | 'origins' | 'frameOnlyOrigins'>,
   endpoint: string,
   headers: Headers,
 ): Caller {
@@ -102,7 +110,10 @@ export function checkCaller(
     return { ok: originAllowed(app, parent, devEnv), cors: origin, page, parentOrigin: parent };
   }
   const allowed = originAllowed(app, origin, devEnv);
-  const permitted = PARTNER_ENDPOINTS.has(endpoint) || (PARTNER_DEV_TEST_ENDPOINTS.has(endpoint) && devEnv && isTestApp(app));
+  // D934: a frame-only origin can't prove to the API that it is framed, so it never calls the session endpoints itself
+  // (they would sign in without the vault, whose frame rule is the only check of where the page sits).
+  const frameOnly = origin !== null && app.frameOnlyOrigins.includes(origin);
+  const permitted = PARTNER_ENDPOINTS.has(endpoint) || (PARTNER_DEV_TEST_ENDPOINTS.has(endpoint) && devEnv && isTestApp(app) && !frameOnly);
   const ok = allowed && permitted;
   return { ok, cors: ok ? origin : null, page: null, parentOrigin: ok ? origin : null };
 }

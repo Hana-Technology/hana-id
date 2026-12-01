@@ -4,16 +4,19 @@
 //   purgeAudit      app_changes and guarded_changes rows older than 60 months, in batches
 //   deletedApps     the apps deleted 30 days ago or more (the ledger's app_users purge, usage.purge_app_users)
 //   purgeDirectory  the wallet directory (migration 0011) of every scope whose apps were all deleted 30 days ago or more,
-//                   and the email consents (migration 0014, D411) of every app deleted 30 days ago or more
+//                   and the email consents (migration 0014, D411), name shares (0021, D714) and per-app sign-in rows
+//                   (`end_user_apps`, 0030, D919) of every app deleted 30 days ago or more
+//   purgePlatformCalls platform_calls (migration 0032, D927) older than 13 months, and platform_requests (0033, D929)
+//                      older than 7 days, in batches
 //   purgeUserEvents user_events (migration 0013: key exports, mainnet demo signatures) older than 24 months, and those
 //                   of a scope left without apps (purgeDirectory's rule)
 //
 // Each clamps the caller's `before` to its own period in SQL (`unixepoch('now', …)`: the same clock as the
 // app_changes trigger), so even a compromised admin Worker can't purge rows D90 still keeps. Nothing here reads or
 // changes what derivation depends on: paths and identities are on chain; these rows are indexes and history.
-import { DELETED_APP_GRACE_MS, type ApiPurgeAuditResult, type DeletedAppsResult, type PurgeDirectoryResult, type PurgeUserEventsResult } from '@hana-id/console-core';
+import { DELETED_APP_GRACE_MS, type ApiPurgeAuditResult, type DeletedAppsResult, type PurgeDirectoryResult, type PurgePlatformCallsResult, type PurgeUserEventsResult } from '@hana-id/console-core';
 import type { HotDb } from './db.ts';
-import { DRIFT_LEDGER_KINDS } from './drift.ts';
+import { DRIFT_LEDGER_KINDS, SHARED_SCOPE_LEDGER_KIND } from './drift.ts';
 import { type Q, q, raw } from './sql.ts';
 
 const kinds = (list: readonly string[]): Q => raw(list.map((k) => `'${k.replace(/'/gu, "''")}'`).join(', '));
@@ -34,6 +37,9 @@ const DRIFT_ROW = q`(c.app_id IS NOT NULL
   AND (c.kind IN (${kinds(DRIFT_LEDGER_KINDS)})
        OR EXISTS (SELECT 1 FROM json_each(c.detail_json, '$.parts') p WHERE json_extract(p.value, '$.kind') IN (${kinds(DRIFT_LEDGER_KINDS)}))))`;
 
+/** D915: a scope's mark, which drift reads for as long as the scope exists: never purged. */
+const SCOPE_MARK_ROW = q`(c.kind = ${SHARED_SCOPE_LEDGER_KIND})`;
+
 /**
  * A guarded change past 60 months that nothing reads any more: closed (cancelled or ended) that long ago and no origin
  * row names it, or of an app deleted that long ago (drift skips deleted apps). Pending and active changes of a live app
@@ -44,10 +50,20 @@ const OLD_GUARDED = (cutoff: Q): Q => q`(
    AND NOT EXISTS (SELECT 1 FROM app_origins o WHERE o.change_id = g.id))
   OR EXISTS (SELECT 1 FROM apps a WHERE a.id = g.app_id AND a.deleted_at IS NOT NULL AND a.deleted_at < ${cutoff} AND g.proposed_at < ${cutoff}))`;
 
+/**
+ * D894 after review: a partner labels ledger row (`labels.*`, or a `change.*` row of kind `label_set`) is kept while
+ * its entry exists (entries are never purged): label drift reads the proposal, announcement, allow, block and removal
+ * rows of every entry, so purging them would report a false finding, or let a block or a removal be undone unseen.
+ * `label_changes` rows are not purged at all yet ("kept 60 months" is a floor): they are small, and a version in force
+ * must keep its text.
+ */
+const LABEL_ROW = q`((c.kind LIKE 'labels.%' OR (c.kind IN ('change.announced', 'change.cancelled') AND json_extract(c.detail_json, '$.kind') = 'label_set'))
+  AND EXISTS (SELECT 1 FROM partner_labels pl WHERE pl.id = json_extract(c.detail_json, '$.labelId')))`;
+
 export async function purgeAudit(db: HotDb, i: { before: number; limit: number }): Promise<ApiPurgeAuditResult> {
   const cutoff = auditCutoff(i.before);
   const [changes, guarded] = await db.batch([
-    q`DELETE FROM app_changes WHERE seq IN (SELECT c.seq FROM app_changes c WHERE c.at < ${cutoff} AND NOT ${DRIFT_ROW} ORDER BY c.seq LIMIT ${i.limit})`,
+    q`DELETE FROM app_changes WHERE seq IN (SELECT c.seq FROM app_changes c WHERE c.at < ${cutoff} AND NOT ${DRIFT_ROW} AND NOT ${LABEL_ROW} AND NOT ${SCOPE_MARK_ROW} ORDER BY c.seq LIMIT ${i.limit})`,
     q`DELETE FROM guarded_changes WHERE id IN (SELECT g.id FROM guarded_changes g WHERE ${OLD_GUARDED(cutoff)} ORDER BY g.proposed_at, g.id LIMIT ${i.limit})`,
   ]);
   return { appChanges: changes!.meta.changes ?? 0, guardedChanges: guarded!.meta.changes ?? 0 };
@@ -95,13 +111,19 @@ export async function purgeDirectory(db: HotDb, i: { before: number; limit: numb
   const consents = q`SELECT c.rowid FROM email_consents c JOIN apps a ON a.id = c.app_id WHERE a.deleted_at IS NOT NULL AND a.deleted_at <= ${cutoff} LIMIT ${i.limit}`;
   // D714: a deleted app's name shares, the same way (the names themselves are the users' own, kept in Home).
   const nameShares = q`SELECT n.rowid FROM name_shares n JOIN apps a ON a.id = n.app_id WHERE a.deleted_at IS NOT NULL AND a.deleted_at <= ${cutoff} LIMIT ${i.limit}`;
-  const [scopes, wallets, identities, users, emailConsents, names] = await db.batch([
+  // D919 (M8): a deleted app's rows of which apps a person signed in on (and that app's IDs), the same way, 30 days on;
+  // a dead scope's users take theirs with them (deleted with the page, before the users, so ON DELETE CASCADE has
+  // nothing left to do and the count is ours).
+  const userApps = q`SELECT e.rowid FROM end_user_apps e JOIN apps a ON a.id = e.app_id WHERE a.deleted_at IS NOT NULL AND a.deleted_at <= ${cutoff} LIMIT ${i.limit}`;
+  const [scopes, wallets, identities, pageApps, users, emailConsents, names, deletedApps] = await db.batch([
     q`SELECT COUNT(DISTINCT scope_id) AS n FROM end_users WHERE user_id IN (${page})`,
     q`DELETE FROM end_user_wallets WHERE user_id IN (${page})`,
     q`DELETE FROM end_user_identities WHERE user_id IN (${page})`,
+    q`DELETE FROM end_user_apps WHERE user_id IN (${page})`,
     q`DELETE FROM end_users WHERE user_id IN (${page})`,
     q`DELETE FROM email_consents WHERE rowid IN (${consents})`,
     q`DELETE FROM name_shares WHERE rowid IN (${nameShares})`,
+    q`DELETE FROM end_user_apps WHERE rowid IN (${userApps})`,
   ]);
   const n = (scopes!.results as { n: number }[] | undefined)?.[0]?.n ?? 0;
   return {
@@ -111,6 +133,7 @@ export async function purgeDirectory(db: HotDb, i: { before: number; limit: numb
     identities: identities!.meta.changes ?? 0,
     emailConsents: emailConsents!.meta.changes ?? 0,
     nameShares: names!.meta.changes ?? 0,
+    userApps: (pageApps!.meta.changes ?? 0) + (deletedApps!.meta.changes ?? 0),
   };
 }
 
@@ -142,6 +165,38 @@ export async function purgeUserEvents(db: HotDb, i: { before: number; deletedBef
     return { expired: expired!.meta.changes ?? 0, deadScopes: scopes!.meta.changes ?? 0 };
   } catch (err) {
     if (noUserEventsTable(err)) return { expired: 0, deadScopes: 0 };
+    throw err;
+  }
+}
+
+const noPlatformCallsTable = (err: unknown): boolean => /no such table: platform_calls\b/u.test(String((err as { message?: unknown } | null)?.message ?? ''));
+
+const noPlatformRequestsTable = (err: unknown): boolean => /no such table: platform_requests\b/u.test(String((err as { message?: unknown } | null)?.message ?? ''));
+
+/**
+ * D927: the platform API's call log older than min(before, 13 months ago by the database's clock), up to `limit` rows, oldest first (the table's
+ * delete trigger refuses younger rows whoever asks). An env without migration 0032 has nothing to purge: zero.
+ * D929: in the same batch, up to `limit` of the platform's idempotency records (`platform_requests`, migration 0033)
+ * older than 7 days by the database's clock (their delete trigger refuses younger ones; after 7 days the ledger's
+ * request id answers a reused Idempotency-Key). An env without 0033 purges the call log alone.
+ */
+export async function purgePlatformCalls(db: HotDb, i: { before: number; limit: number }): Promise<PurgePlatformCallsResult> {
+  // By the database's clock, as the delete trigger judges it (the user events' rule, above).
+  const cutoff = q`MIN(${i.before}, unixepoch('now', '-13 months') * 1000)`;
+  const calls = q`DELETE FROM platform_calls WHERE seq IN (SELECT c.seq FROM platform_calls c WHERE c.at < ${cutoff} ORDER BY c.seq LIMIT ${i.limit})`;
+  const requests = q`DELETE FROM platform_requests WHERE rowid IN (SELECT r.rowid FROM platform_requests r WHERE r.at < (unixepoch('now', '-7 days') * 1000) - 60000 ORDER BY r.at LIMIT ${i.limit})`;
+  try {
+    const [r, p] = await db.batch([calls, requests]);
+    return { platformCalls: r!.meta.changes ?? 0, platformRequests: p!.meta.changes ?? 0 };
+  } catch (err) {
+    if (noPlatformCallsTable(err)) return { platformCalls: 0, platformRequests: 0 };
+    if (!noPlatformRequestsTable(err)) throw err;
+  }
+  try {
+    const [r] = await db.batch([calls]);
+    return { platformCalls: r!.meta.changes ?? 0, platformRequests: 0 };
+  } catch (err) {
+    if (noPlatformCallsTable(err)) return { platformCalls: 0, platformRequests: 0 };
     throw err;
   }
 }

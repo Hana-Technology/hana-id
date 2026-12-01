@@ -12,7 +12,7 @@ import { purgeDirectory } from '../src/changes/retention.ts';
 import { HotDb } from '../src/changes/db.ts';
 import { EMAIL_CONSENT_ENDPOINTS, appIdentityEmail, consentAddress, emailKeys, emailMac, isFullAddressTerm, toConsentBody } from '../src/identity/email.ts';
 import { clearIdentitySignerCache } from '../src/identity/signer.ts';
-import { ORIGIN, type SeededApp, call, sessionKeyPair, uid } from './helpers.ts';
+import { ORIGIN, type SeededApp, call, sessionKeyPair, staleMarkers, uid } from './helpers.ts';
 import { mint, verifyToken } from './identity-helpers.ts';
 import { adminRpc, consoleRpc, member, newOrg, orgApp, rid, system } from './rpc-helpers.ts';
 import { type Share, createShare, setSettings, vaultHeaders, vaultSetup } from './vault-helpers.ts';
@@ -291,6 +291,15 @@ describe('the consent endpoints', () => {
     expect((await json(await consent(app, fresh.spk, EMAIL_CONSENT_ENDPOINTS.state))).code).toBe('session_ended');
   });
 
+  it('a proof whose marker\'s object is already past the proof window answers 400 stale_proof with serverTimeMs (D935: a stall after the check)', async () => {
+    const { app, spk } = await setup('at_login');
+    staleMarkers();
+    const r = await consent(app, spk, EMAIL_CONSENT_ENDPOINTS.state);
+    vi.restoreAllMocks();
+    const j = (await json(r)) as Record<string, unknown>;
+    expect([r.status, j.code, typeof j.serverTimeMs]).toEqual([400, 'stale_proof', 'number']);
+  });
+
   it('body shapes: exactly the fields of each endpoint', () => {
     const base = { sessionPublicKey: Array(32).fill(1), issuedAtMs: 1, nonce: Array(16).fill(2), signature: Array(64).fill(3) };
     expect(toConsentBody(EMAIL_CONSENT_ENDPOINTS.state, base)).not.toBeNull();
@@ -373,7 +382,7 @@ describe('ConsoleRpc: the Email column and the email search (D411, D315)', () =>
     const byId = new Map(list.users.map((u) => [u.userId, u]));
     expect(byId.get(a.userSub)!.email).toBe('Ada@Example.com');
     expect(byId.get(b.userSub)!.email).toBeNull();
-    expect(Object.keys(byId.get(a.userSub)!).sort()).toEqual(['accounts', 'createdAt', 'email', 'lastSeenAt', 'name', 'scopeId', 'supportId', 'userId', 'wallets']);
+    expect(Object.keys(byId.get(a.userSub)!).sort()).toEqual(['accounts', 'createdAt', 'email', 'lastSeenAt', 'name', 'scopeId', 'sharedScope', 'supportId', 'userId', 'wallets']);
     const got = (await consoleRpc().getUser({ ...asOrg, userId: a.userSub })) as unknown as { ok: true; user: Body };
     expect(got.user.emails).toEqual([{ appId: a.app.id, appName: `Test ${a.app.id}`, email: 'Ada@Example.com', sharedAt: expect.any(Number) }]);
     expect(((await consoleRpc().getUser({ ...asOrg, userId: b.userSub })) as unknown as { user: Body }).user.emails).toEqual([]);

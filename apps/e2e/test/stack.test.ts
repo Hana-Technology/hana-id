@@ -35,10 +35,15 @@ import { MockApi } from '../src/server/api.ts';
 import { type ApiModules, loadApiModules } from '../src/server/api-modules.ts';
 import { Chain, NEAR_BLOCK_HASH, NEAR_HEIGHT, mpcAnswer } from '../src/server/chain.ts';
 import { D1Shim } from '../src/server/d1.ts';
+import { newAccessKeys } from '../src/server/access.ts';
 import { LocalIssuer, newIssuerKey } from '../src/server/issuer.ts';
 import { serve, servedAt } from '../src/server/http.ts';
 import { MemoryNamespace, type MemoryStorage } from '../src/server/workers.ts';
+import { parseEvmSponsorConfig } from '../../api/src/evm/sponsor-config.ts';
+import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
+import { e2eRelayer } from '../src/relayer-key.ts';
 import {
+  ADMIN_LANES,
   API_URL,
   AUTH_ORIGIN,
   DEFAULT_PORT_BASE,
@@ -68,6 +73,9 @@ import {
   VAULT_ORIGIN,
   portBase,
   portsFrom,
+  ENV_NAME,
+  EVM_CHAIN_ID,
+  e2eEvmSponsorVar,
 } from '../src/stack.ts';
 
 let modules: ApiModules;
@@ -115,7 +123,7 @@ describe('the e2e env', () => {
     }
     expect(portBase('')).toBe(DEFAULT_PORT_BASE);
     expect(portBase('4510')).toBe(4510);
-    expect(portsFrom(4510)).toEqual({ partner: 4510, siteB: 4511, demo: 4512, stamps: 4513, vault: 4520, liveVault: 4521, auth: 4530, liveAuth: 4531, api: 4540, liveApi: 4541, issuer: 4542, near: 4550, nearFallback: 4551, evm: 4560 });
+    expect(portsFrom(4510)).toEqual({ partner: 4510, siteB: 4511, demo: 4512, stamps: 4513, vault: 4520, liveVault: 4521, auth: 4530, liveAuth: 4531, api: 4540, liveApi: 4541, issuer: 4542, admin: 4543, adminChromium: 4544, adminFirefox: 4545, adminWebkit: 4546, consoleChromium: 4547, consoleFirefox: 4548, consoleWebkit: 4549, consoleAuthChromium: 4552, consoleAuthFirefox: 4553, consoleAuthWebkit: 4554, near: 4550, nearFallback: 4551, evm: 4560 });
     for (const bad of ['80', '65500', '45.5', '4510x', '-1', ' 0x1000']) expect(() => portBase(bad)).toThrow(/HANA_E2E_PORT_BASE/u);
     // A base that puts a port on one browsers refuse (5010 + 50 = 5060, SIP) fails at once, not in the tests.
     expect(() => portBase('5010')).toThrow(/port 5060, which browsers refuse/u);
@@ -126,7 +134,9 @@ describe('the e2e env', () => {
     expect([PARTNER_ORIGIN, SITE_B_ORIGIN, VAULT_ORIGIN, AUTH_ORIGIN, API_URL].map((o) => Number(new URL(o).port))).toEqual([base, base + 1, base + 10, base + 20, base + 30]);
     expect(Number(new URL(DEMO_ORIGIN).port)).toBe(base + 2);
     expect(Number(new URL(STAMPS_ORIGIN).port)).toBe(base + 3);
-    expect(new Set(Object.values(PORTS)).size).toBe(14);
+    // The admin portal's lanes (D873): the hand-test lane, then one per browser project.
+    expect(Object.values(ADMIN_LANES).map((o) => Number(new URL(o).port))).toEqual([base + 33, base + 34, base + 35, base + 36]);
+    expect(new Set(Object.values(PORTS)).size).toBe(24);
   });
 
   it('gives live mode an env of its own whose every origin is https, not loopback, and routed to the stack', () => {
@@ -388,6 +398,29 @@ describe('the Hana API: apps/api’s Worker, /v1/login and /v1/derive mocked', (
     expect(await (await call(api, '/v1/app', { origin: VAULT_ORIGIN, parent: PARTNER_ORIGIN, pk: suspended })).json()).toMatchObject({ code: 'app_suspended' });
   });
 
+  it('D896: a label seeded for an app is served by GET /v1/app on the vault’s read only, to that app only, until removed', async () => {
+    const { api } = setup();
+    const { appId, pk } = api.createApp({ origins: [PARTNER_ORIGIN] });
+    const { pk: otherPk } = api.createApp({ origins: [PARTNER_ORIGIN] });
+    const text = JSON.stringify({ schema: 'journear-labels/1', context: { stellar: { networkPassphrase: 'Test SDF Network ; September 2015' } }, metadata: { addressBook: [{ account: 'GDGXQACKG7AOXXIO4JFXPVAOUHWB2VBNI62EQ6HHYWWVCRDQX3OEH5GS', name: 'Coffee Club till' }] }, display: { formats: { payment: { call: { memo: 'none' }, intent: { verb: 'pay', object: 'the coffee' }, sentence: ['verb', 'object'], fields: [] } } } });
+    const seeded = await call(api, '/__e2e/labels', { method: 'POST', body: { appId, text } });
+    expect(seeded.status).toBe(201);
+    const { labelId } = (await seeded.json()) as { labelId: string };
+    const served = (await (await call(api, '/v1/app', { origin: VAULT_ORIGIN, parent: PARTNER_ORIGIN, pk })).json()) as { partnerLabels?: { id: string; text: string; sha256: string }[] };
+    expect(served.partnerLabels).toEqual([expect.objectContaining({ id: labelId, text, version: 'journear-labels/1' })]);
+    expect(served.partnerLabels![0]!.sha256).toMatch(/^[0-9a-f]{64}$/u);
+    // Another app, and the partner page's own read: none.
+    expect(((await (await call(api, '/v1/app', { origin: VAULT_ORIGIN, parent: PARTNER_ORIGIN, pk: otherPk })).json()) as { partnerLabels?: unknown }).partnerLabels).toEqual([]);
+    expect(await (await call(api, '/v1/app', { origin: PARTNER_ORIGIN, pk })).json()).not.toHaveProperty('partnerLabels');
+    // A page can't reach the control (it always sends an Origin).
+    expect((await call(api, '/__e2e/labels', { method: 'POST', origin: PARTNER_ORIGIN, body: { appId, text } })).status).toBe(403);
+    // The vault's reads are logged by key (the partner page's own read isn't the vault's).
+    const reads = (await (await call(api, `/__e2e/app-reads?pk=${pk}`)).json()) as { reads: number[] };
+    expect(reads.reads).toHaveLength(1);
+    expect(await (await call(api, '/__e2e/labels/remove', { method: 'POST', body: { labelId } })).json()).toEqual({ removed: 1 });
+    expect(((await (await call(api, '/v1/app', { origin: VAULT_ORIGIN, parent: PARTNER_ORIGIN, pk })).json()) as { partnerLabels?: unknown }).partnerLabels).toEqual([]);
+  });
+
   it('gates the mocked /v1/login and /v1/derive with the Worker’s app gate', async () => {
     const { api } = setup();
     const { pk } = api.createApp({ origins: [PARTNER_ORIGIN] });
@@ -618,13 +651,151 @@ describe('in-memory Durable Objects', () => {
     await a.state.storage.deleteAll();
     expect(a.state.storage.kv.get('k')).toBeUndefined();
   });
+
+  it('an alarm past Node’s longest timer (a 30-day staff log) waits, instead of firing at once again and again (D866)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const ns = new MemoryNamespace(Counter, () => ({}));
+      const a = ns.get(ns.idFromName('long'));
+      const at = Date.now() + 30 * 86_400_000;
+      await a.state.storage.setAlarm(at);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(a.alarms).toBe(0);
+      expect(await a.state.storage.getAlarm()).toBe(at);
+      await vi.advanceTimersByTimeAsync(30 * 86_400_000);
+      expect(a.alarms).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  describe('soonAlarmMs: only a change from outside the handler fires soon (D882)', () => {
+    const SOON = 250;
+    /** As the EVM relayer: each run awaits (the network), then sets its own next alarm 15 s on. `gate` holds run 1. */
+    class SelfScheduler {
+      constructor(readonly state: { storage: MemoryStorage; id: string }) {}
+      alarms = 0;
+      gate: Promise<void> | null = null;
+      syncInside = false;
+      async alarm(): Promise<void> {
+        this.alarms += 1;
+        const gate = this.alarms === 1 ? this.gate : null;
+        await new Promise((r) => setTimeout(r, 10));
+        if (gate) await gate;
+        if (this.syncInside) await this.state.storage.sync();
+        await this.state.storage.setAlarm(Date.now() + 15_000);
+      }
+    }
+    const make = (name: string) => new MemoryNamespace(SelfScheduler, () => ({}), { soonAlarmMs: SOON }).get(name);
+    const fake = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+
+    it('an alarm the handler sets itself at +15 s fires once per 15 s, not every soonAlarmMs; the stored time is the one asked', async () => {
+      fake();
+      try {
+        const a = make('self');
+        await a.state.storage.setAlarm(Date.now() + 15_000);
+        await vi.advanceTimersByTimeAsync(SOON + 20);
+        expect(a.alarms).toBe(1);
+        const next = await a.state.storage.getAlarm();
+        expect(next! - Date.now()).toBeGreaterThan(14_900);
+        await vi.advanceTimersByTimeAsync(14_000);
+        expect(a.alarms).toBe(1);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(a.alarms).toBe(2);
+        // Each run takes 10 ms before it sets the next: runs at about 15.26 s, 30.27 s, 45.28 s, 60.29 s, 75.30 s.
+        await vi.advanceTimersByTimeAsync(60_100);
+        expect(a.alarms).toBe(6);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('one set from outside fires after soonAlarmMs; one asked for more than 15 s ahead keeps its time', async () => {
+      fake();
+      try {
+        const a = make('outside');
+        await a.state.storage.setAlarm(Date.now() + 15_000);
+        await vi.advanceTimersByTimeAsync(SOON - 1);
+        expect(a.alarms).toBe(0);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(a.alarms).toBe(1);
+        const b = make('later');
+        await b.state.storage.setAlarm(Date.now() + 20_000);
+        await vi.advanceTimersByTimeAsync(19_000);
+        expect(b.alarms).toBe(0);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(b.alarms).toBe(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a set from outside while a run awaits is outside (soon), and makes that run’s own next alarm soon once', async () => {
+      fake();
+      try {
+        const a = make('during');
+        let release!: () => void;
+        a.gate = new Promise<void>((r) => (release = r));
+        await a.state.storage.setAlarm(Date.now() + 1_000);
+        await vi.advanceTimersByTimeAsync(SOON + 20);
+        expect(a.alarms).toBe(1); // run 1 holds at its gate
+        // A request's set while run 1 awaits: not part of the run, so soon. Run 2 fires beside run 1.
+        await a.state.storage.setAlarm(Date.now() + 15_000);
+        await vi.advanceTimersByTimeAsync(SOON + 20);
+        expect(a.alarms).toBe(2);
+        // Run 2 asked for +15 s itself: nothing soon.
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(a.alarms).toBe(2);
+        // Run 1 goes on: its own set comes after the request's, so it is soon (once).
+        release();
+        await vi.advanceTimersByTimeAsync(SOON + 20);
+        expect(a.alarms).toBe(3);
+        // Run 3 saw no outside change: its +15 s stands.
+        await vi.advanceTimersByTimeAsync(14_000);
+        expect(a.alarms).toBe(3);
+        await vi.advanceTimersByTimeAsync(1_500);
+        expect(a.alarms).toBe(4);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('an outside sync() brings a pending soon alarm forward; the handler’s own sync and a direct alarm() call do not', async () => {
+      fake();
+      try {
+        const a = make('sync');
+        a.syncInside = true;
+        await a.state.storage.setAlarm(Date.now() + 15_000);
+        await vi.advanceTimersByTimeAsync(SOON + 20);
+        expect(a.alarms).toBe(1); // it synced inside, then set +15 s: no loop
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(a.alarms).toBe(1);
+        // A request leaves the pending alarm (10 s away) in place and confirms its writes, as the relayer's send does.
+        await a.state.storage.sync();
+        await vi.advanceTimersByTimeAsync(SOON);
+        expect(a.alarms).toBe(2);
+        // A lane's control runs the alarm directly: what it sets keeps its time.
+        const b = make('direct');
+        const direct = b.alarm();
+        await vi.advanceTimersByTimeAsync(20);
+        await direct;
+        expect(b.alarms).toBe(1);
+        await vi.advanceTimersByTimeAsync(14_000);
+        expect(b.alarms).toBe(1);
+        await vi.advanceTimersByTimeAsync(1_500);
+        expect(b.alarms).toBe(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
 });
 
 describe('the email issuer: apps/email-issuer’s Worker, its app lookups through the API’s IssuerRpc (D434)', () => {
   it('finds the stack’s apps on the API’s D1: an unknown key is invalid_key, a suspended app app_suspended', async () => {
     const d1 = new D1Shim();
     const api = new MockApi(d1, new Chain(), modules);
-    const issuer = await LocalIssuer.start(d1, newIssuerKey());
+    const issuer = await LocalIssuer.start(d1, newIssuerKey(), newAccessKeys());
     const start = async (pk: string) => {
       const res = await issuer.handler()(
         new Request(`${ISSUER_URL}/v1/email/start`, {
@@ -639,5 +810,27 @@ describe('the email issuer: apps/email-issuer’s Worker, its app lookups throug
     expect(await start('pk_test_1111111111111111111111111111111z')).toEqual([401, 'invalid_key']);
     const suspended = api.createApp({ origins: [PARTNER_ORIGIN], status: 'suspended', loginMethods: 'google,email' });
     expect(await start(suspended.pk)).toEqual([403, 'app_suspended']);
+  });
+});
+
+describe('gas sponsorship on the stack (the real routes and relayer, src/server/api.ts)', () => {
+  it('the API’s EVM_SPONSOR for one app is a manifest the Worker accepts in a local* env: one endpoint, the stack’s relayer', () => {
+    const relayer = e2eRelayer();
+    expect(relayer.address).toMatch(/^0x[0-9a-fA-F]{40}$/u);
+    // (partner.ts's MockEvm itself is not imported here: it loads build.ts, which sets the port base after stack.ts read it.)
+    const api = new MockApi(new D1Shim(), new Chain(), modules, { evm: { setDelegation: () => undefined } as never });
+    const { appId } = api.createApp({ origins: [PARTNER_ORIGIN] });
+    expect(appId).toMatch(/^app_[A-Za-z0-9]{1,64}$/u);
+    const parsed = parseEvmSponsorConfig(e2eEvmSponsorVar(relayer.address, [appId]), { network: 'testnet', envName: ENV_NAME, pinnedDelegates: SPONSOR_DELEGATES });
+    expect(parsed.status).toBe('configured');
+    const config = (parsed as { config: { relayerAddress: string; chains: Record<string, { rpcFallback: string | null }> } }).config;
+    expect(config.relayerAddress).toBe(relayer.address);
+    expect(config.chains[String(EVM_CHAIN_ID)]!.rpcFallback).toBeNull();
+    // The relayer object and its key are the default Worker's only; the key is in EVM_RELAY_KEYS, nowhere else.
+    expect(api.env.EVM_RELAYER).toBeDefined();
+    expect(api.env.EVM_RELAY_KEYS).toBe(relayer.keysVar);
+    const live = new MockApi(new D1Shim(), new Chain(), modules, { serves: { envName: LIVE_ENV_NAME, vaultOrigin: 'https://v.test', authOrigin: 'https://a.test', apiUrl: 'https://api.test' } });
+    expect(live.env.EVM_RELAYER).toBeUndefined();
+    expect(live.env.EVM_RELAY_KEYS).toBeUndefined();
   });
 });

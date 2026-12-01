@@ -23,7 +23,10 @@ const open = async (body: unknown, path = '/') => {
   await vi.waitFor(() => expect(s.main().querySelector('.verdict')).not.toBeNull());
   return s;
 };
-const tiles = (s: Awaited<ReturnType<typeof open>>) => [...s.main().querySelectorAll('.tile')].map((t) => ({ cls: t.className, chip: t.querySelector('.state-chip')!.textContent, name: t.querySelector('h3')!.textContent }));
+/** The state's own name by the tile's class (a tile may show its state in its own words, D843: `label`). */
+const STATE_OF: Record<string, string> = { ok: 'OK', warning: 'Warning', critical: 'Critical', unknown: 'Unknown', off: 'Not measured' };
+const tiles = (s: Awaited<ReturnType<typeof open>>) =>
+  [...s.main().querySelectorAll('.tile')].map((t) => ({ cls: t.className, chip: STATE_OF[t.className.split(' ')[1]!]!, label: t.querySelector('.state-chip')!.textContent, name: t.querySelector('h3')!.textContent }));
 
 describe('the landing page', () => {
   it('is the System status page at /, with Status first in the nav and marked current', async () => {
@@ -66,7 +69,7 @@ describe('the verdict', () => {
     expect(v.className).toBe('verdict ok');
     expect(v.getAttribute('role')).toBe('status');
     expect(v.querySelector('h2')!.textContent).toBe('All systems operational');
-    expect(v.textContent).toMatch(/Checked \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC · \d+ s ago · 37 of 37 checks passed/u);
+    expect(v.textContent).toMatch(/Checked \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC · \d+ s ago · 38 of 38 checks passed/u);
     expect(s.text()).not.toContain('Issues');
     for (const t of tiles(s)) expect(['OK', 'Not measured'], t.name!).toContain(t.chip);
     expect(s.text()).toContain('Not measured yet');

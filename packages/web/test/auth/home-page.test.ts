@@ -2,11 +2,11 @@
 // Hana Home (`/home`, docs/hana-home-spec.md): the page's states, the sign-in child and its opener checks, the signed API
 // call, partner strings as text only, the sign-in's end (detect, warn, lose nothing, never retry, memory only) and how
 // each API refusal reads.
-import { ApiError, type RelayPayload, type RelayReadResponse, decodeHomeIdentity, encryptRelayPayload, homeMessage, homeNonce, parseWindowMessage } from '@hana-id/core';
+import { ApiError, type RelayPayload, type RelayReadResponse, decodeHomeIdentity, encryptRelayPayload, homeMessage, homeNonce, identityKeyHex, parseWindowMessage } from '@hana-id/core';
 import { type Mock, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HOME_UNNAMED_APP, homeApi, homeAppName, parseHomeApps, parseHomeConfig } from '../../src/auth/home-api.ts';
-import { HOME_EXPIRY_WARN_MS, coverageText, HOME_LOGIN_LIMIT_MS, type HomePage, homeProblem, linkedAppId, startHomePage } from '../../src/auth/home-page.ts';
-import { CLIENT_ID, ENV, EVIL, FakeWindow, type RemoteWindow, type TokenSigner, asWindow, crossOriginWindow, pageText, remoteWindow, resetDom, tokenSigner } from './helpers.ts';
+import { HOME_EXPIRY_WARN_MS, HOME_TEXT, REWIND_GIVE_UP_MS, coverageText, HOME_LOGIN_LIMIT_MS, type HomePage, homeProblem, homeViewTitle, linkedAppId, startHomePage } from '../../src/auth/home-page.ts';
+import { CLIENT_ID, ENV, EVIL, FakeWindow, type RemoteWindow, type TokenSigner, asWindow, crossOriginWindow, flush, pageText, remoteWindow, resetDom, tokenSigner } from './helpers.ts';
 
 const FILES = 'https://files.hana.test';
 const HOME_ENV = { ...ENV, filesOrigin: FILES };
@@ -63,6 +63,9 @@ interface Harness {
   nameCalls(): Call[];
   /** What those calls answer. */
   nameAnswer: (url: URL, body: string | null) => Response | Promise<Response>;
+  /** Calls to `/v1/home/devices` ("Devices and auto-approve", home-devices.ts), and what they answer. */
+  deviceCalls(): Call[];
+  devicesAnswer: (url: URL) => Response | Promise<Response>;
   /** What the next `/v1/home/apps` calls answer, by the request's query. */
   answer: (url: URL) => Response | Promise<Response>;
   config: () => Response | Promise<Response>;
@@ -85,7 +88,8 @@ let now = T0;
 let signer: TokenSigner;
 let consoleSpies: ReturnType<typeof vi.spyOn>[] = [];
 
-function start(opts: { search?: string; isGesture?: boolean; framed?: boolean; opener?: RemoteWindow; clipboard?: null; config?: () => Response } = {}): Harness {
+function start(opts: { search?: string; isGesture?: boolean; framed?: boolean; opener?: RemoteWindow; clipboard?: null; config?: () => Response; view?: (signer: string, method: string, args: unknown) => Promise<unknown> } = {}): Harness {
+  const independentViews = opts.view ? (s: string) => ({ primary: (m: string, a: unknown) => opts.view!(s, `primary:${m}`, a), second: (m: string, a: unknown) => opts.view!(s, `second:${m}`, a) }) : noChain;
   const win = new FakeWindow('/home', opts.search ?? '');
   if (opts.framed) win.top = {};
   if (opts.opener) win.opener = asWindow(opts.opener);
@@ -103,6 +107,7 @@ function start(opts: { search?: string; isGesture?: boolean; framed?: boolean; o
     config: opts.config ?? ((): Response | Promise<Response> => json(200, { serverTimeMs: now, signer: ENV.signer, sharedGoogleClientId: CLIENT_ID, exitGoogleClientId: null })),
     clipboard: { writeText: vi.fn(async (_text: string) => {}) },
     nameAnswer: (): Response => json(200, { name: null, shares: [], more: false, app: null }),
+    devicesAnswer: (): Response => json(200, { scopes: [], nextCursor: null }),
   } as unknown as Harness;
   Object.defineProperty(h, 'child', { get: () => child });
   const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -112,10 +117,12 @@ function start(opts: { search?: string; isGesture?: boolean; framed?: boolean; o
     if (url.pathname === '/v1/home/config') return h.config();
     if (url.pathname === '/v1/home/apps') return h.answer(url);
     if (url.pathname === '/v1/home/profile' || url.pathname === '/v1/home/name-sharing') return h.nameAnswer(url, init?.body ? new TextDecoder().decode(init.body as Uint8Array) : null);
+    if (url.pathname === '/v1/home/devices') return h.devicesAnswer(url);
     throw new Error(`Unexpected fetch ${url.pathname}`);
   });
   h.appCalls = () => calls.filter((c) => c.url.pathname === '/v1/home/apps');
   h.nameCalls = () => calls.filter((c) => c.url.pathname === '/v1/home/profile' || c.url.pathname === '/v1/home/name-sharing');
+  h.deviceCalls = () => calls.filter((c) => c.url.pathname === '/v1/home/devices');
   h.page = startHomePage({
     win,
     env: HOME_ENV,
@@ -130,7 +137,8 @@ function start(opts: { search?: string; isGesture?: boolean; framed?: boolean; o
       },
     },
     // Listing and viewing read no chain: any NEAR read in these tests is a failure (opening a wallet is home-export.test.ts).
-    near: { getSession: noChain, txOutcome: noChain, view: noChain, independent: noChain },
+    // "Ways to sign in" reads its two views on both providers only when asked (`opts.view`, named `primary:` or `second:`).
+    near: { getSession: noChain, txOutcome: noChain, view: noChain, independent: independentViews },
     jwks: async (kid) => (kid === signer.jwk.kid ? signer.jwk : null),
     deviceNow: () => now,
     sleep: async () => {},
@@ -345,7 +353,8 @@ describe('sign-in', () => {
     const claims = JSON.parse(Buffer.from(header.jwt.split('.')[1] as string, 'base64url').toString()) as { nonce: string };
     expect(claims.nonce).toBe(homeNonce({ signer: ENV.signer, homePublicKey: header.key, expiresAtMs: header.expiresAtMs, salt: header.salt }));
     expect(pageText()).toContain('App s1');
-    expect(pageText()).toContain('Signed in with Google');
+    // Who is signed in is in the top bar, outside the page's content (D888).
+    expect(document.getElementById('home-account')?.textContent).toContain('Signed in with Google');
   });
 
   it.each([
@@ -464,17 +473,28 @@ describe('your apps', () => {
     const h = await ready();
     h.answer = LIST;
     await h.signIn();
-    const sections = [...document.querySelectorAll('#home-content h2')].map((x) => x.textContent);
-    expect(sections).toEqual(['Your apps', 'Devices and auto-approve', 'Your name', 'Find an app', 'Other apps that use Journear']);
-    const cards = [...document.querySelectorAll('.home-card')];
+    // D893: the view's h1 is "Your wallets"; "Your account" and "Other apps" follow it.
+    expect([...document.querySelectorAll('#app h1, #app h2, #app h3')].map((x) => `${x.tagName} ${x.textContent}`)).toEqual(['H1 Your wallets', 'H2 Your account', 'H2 Other apps']);
+    expect(document.title).toBe('Your wallets – Passport Home');
+    // The user's own wallets under "Your wallets", the others under "Other apps" (after the search).
+    expect([...document.querySelectorAll('#home-mine .home-row')].map((c) => c.getAttribute('data-scope'))).toEqual(['s1', 's2']);
+    expect([...document.querySelectorAll('#home-others .home-row')].map((c) => c.getAttribute('data-scope'))).toEqual(['s3', 's4', 's5', 's6']);
+    const cards = [...document.querySelectorAll('.home-row[data-scope]')];
     expect(cards.map((c) => c.getAttribute('data-scope'))).toEqual(['s1', 's2', 's3', 's4', 's5', 's6']);
-    const badgeOf = (id: string) => document.querySelector(`.home-card[data-scope="${id}"] .home-card-foot .badge`)?.textContent;
-    expect(badgeOf('s1')).toBe('Stays reachable');
-    expect(badgeOf('s2')).toBe('Stays reachable');
-    expect(badgeOf('s3')).toBe('Depends on the app');
-    expect(badgeOf('s4')).toBe('Out of reach');
+    // A row names every app that shares the wallet, with their state, and where the first runs (quieter, D893).
+    expect([...(cards[0]?.querySelectorAll('.home-row-name') ?? [])].map((x) => x.textContent)).toEqual(['Sodax', 'Sodax Earn']);
+    expect(cards[0]?.querySelector('.home-row-sub')?.textContent).toBe('https://app.example and 1 more website');
+    expect(cards[0]?.getAttribute('aria-label')).toBe('Sodax, Sodax Earn (Paused), Safe if the apps close');
+    expect(cards[5]?.getAttribute('aria-label')).toBe('Sandbox (Test app), Safe if the app closes');
+    // Every row has a tile: a neutral placeholder where the app has no logo.
+    expect(cards.every((c) => c.querySelector('.home-tile > svg.ic') !== null && c.querySelector('.home-tile')?.getAttribute('aria-hidden') === 'true')).toBe(true);
+    const badgeOf = (id: string) => document.querySelector(`.home-row[data-scope="${id}"] > .badge`)?.textContent;
+    expect(badgeOf('s1')).toBe('Safe if the apps close');
+    expect(badgeOf('s2')).toBe('Safe if the app closes');
+    expect(badgeOf('s3')).toBe('Needs the app');
+    expect(badgeOf('s4')).toBe('Can’t be opened here');
     // An app where the user has no wallet is never called theirs, or "available".
-    expect(badgeOf('s6')).toBe('Supported');
+    expect(badgeOf('s6')).toBe('Safe if the app closes');
     expect(badgeOf('s5')).toBe('Not checked yet');
     expect(cards[0]?.textContent).toContain('Sodax Earn');
     expect(cards[0]?.textContent).toContain('Paused');
@@ -502,25 +522,63 @@ describe('your apps', () => {
   it('says so when the account has no app yet, and still lets the user search', async () => {
     const h = await ready();
     await h.signIn();
-    expect(document.getElementById('home-empty')?.textContent).toContain('No apps yet for this Google account');
-    expect(document.querySelectorAll('.home-card')).toHaveLength(0);
+    expect(document.getElementById('home-empty')?.textContent).toBe('No wallets yetYou don’t have a wallet with this Google account yet. A wallet appears here after you sign in to an app with Journear.');
+    expect(document.querySelectorAll('.home-row[data-scope]')).toHaveLength(0);
     expect(document.getElementById('home-search')).not.toBeNull();
-    expect(document.getElementById('home-others-title')).toBeNull();
+    // D893: "Other apps" says it has none to list, in the same pattern.
+    expect(document.getElementById('home-others-empty')?.textContent).toBe('No other apps listedSome apps appear only when you search for their whole name.');
+    expect(document.getElementById('home-others-empty')?.classList.contains('jp-empty')).toBe(true);
+  });
+
+  it('D925: a wallet several partners’ apps share says the company behind them can see which they use, and labels its Support ID as Journear’s own', async () => {
+    const h = await ready();
+    h.answer = () => json(200, { scopes: [mine('s1', { apps: [app('Sodax'), app('Stamp Rally')], sharedScope: true }), mine('s2', { apps: [app('Old Exchange')] })], nextCursor: null });
+    await h.signIn();
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    expect(document.getElementById('home-shared-seen')?.textContent).toBe('The company behind these apps can see which of them you use with this wallet.');
+    const support = document.getElementById('home-support-id')!.closest('.home-support')!;
+    expect(support.querySelector('h2')?.textContent).toBe('Journear Support ID');
+    expect(document.getElementById('home-support-line')?.textContent).toBe('Give this only to Journear support, not to an app’s support team. If an app’s support team asks for your Support ID, give them the one that app shows you.');
+  });
+
+  it('D925 after PR 153’s review: a shared wallet with one app has no “which of them” line (its Support ID is still labelled)', async () => {
+    const h = await ready();
+    h.answer = () => json(200, { scopes: [mine('s1', { apps: [app('Sodax')], sharedScope: true })], nextCursor: null });
+    await h.signIn();
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    expect(document.getElementById('home-shared-seen')).toBeNull();
+    expect(document.getElementById('home-support-id')!.closest('.home-support')!.querySelector('h2')?.textContent).toBe('Journear Support ID');
+  });
+
+  it('D925: an ordinary wallet keeps the usual Support ID words and has no line about the company behind its apps', async () => {
+    const h = await ready();
+    h.answer = () => json(200, { scopes: [mine('s2', { apps: [app('Old Exchange')] })], nextCursor: null });
+    await h.signIn();
+    (document.querySelector('.home-row[data-scope="s2"]') as HTMLElement).click();
+    expect(document.getElementById('home-shared-seen')).toBeNull();
+    expect(document.getElementById('home-support-id')!.closest('.home-support')!.querySelector('h2')?.textContent).toBe('Support ID');
+    expect(document.getElementById('home-support-line')?.textContent).toBe('Give this to the app’s support team if you need help. It doesn’t reveal your email or your Google account.');
   });
 
   it('opens an app’s page: addresses, an explorer link for Stellar only, the Support ID, copy', async () => {
     const h = await ready();
     h.answer = LIST;
     await h.signIn();
-    (document.querySelector('.home-card[data-scope="s1"] .home-open') as HTMLElement).click();
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
     expect(h.page.openScope).toBe('s1');
-    expect(document.getElementById('home-app-title')?.textContent).toBe('App details');
-    expect(document.getElementById('home-app-label')?.textContent).toBe('Apps that share one wallet');
+    expect(h.page.view).toBe('wallet');
+    expect(document.getElementById('home-app-title')?.tagName).toBe('H1');
+    expect(document.getElementById('home-app-title')?.textContent).toBe('Wallet details');
+    expect(document.title).toBe('Wallet details – Passport Home');
+    expect(document.activeElement?.id).toBe('home-app-title');
+    expect(document.getElementById('home-app-label')?.textContent).toBe('Apps that use this wallet');
     expect([...document.querySelectorAll('.home-app-all .home-app-name strong')].map((x) => x.textContent)).toEqual(['Sodax', 'Sodax Earn']);
     expect(document.getElementById('home-address-stellar')?.textContent).toBe(G);
     expect(document.getElementById('home-address-evm')?.textContent).toBe(EVM);
     expect(document.getElementById('home-support-id')?.textContent).toBe('HANA-AB12-CD34');
-    expect(pageText()).toContain('Signing in to this wallet doesn’t depend on the app');
+    // PR 122's review: a wallet two apps use reads "these apps".
+    expect(pageText()).toContain('If these apps shut down, you can still sign in to this wallet through Journear.');
+    expect(document.querySelector('#home-coverage .sr-only')?.textContent).toBe('Does this wallet need these apps? No. ');
     const links = [...document.querySelectorAll('#app a')] as HTMLAnchorElement[];
     expect(links.map((a) => a.getAttribute('href'))).toEqual([`https://stellar.expert/explorer/testnet/account/${G}`]);
     expect(links[0]?.getAttribute('rel')).toBe('noopener noreferrer');
@@ -540,14 +598,17 @@ describe('your apps', () => {
 
     h.click('home-back');
     expect(h.page.openScope).toBeNull();
-    expect(document.querySelectorAll('.home-card')).toHaveLength(6);
+    expect(h.page.view).toBe('front');
+    expect(document.querySelectorAll('.home-row[data-scope]')).toHaveLength(6);
+    // Back on the front page, focus is on the row the user opened.
+    expect(document.activeElement?.getAttribute('data-scope')).toBe('s1');
   });
 
   it('D765: a copy the browser refuses stays on the page (the user must copy by hand), never as a toast; sign-out clears the toasts', async () => {
     const h = await ready();
     h.answer = LIST;
     await h.signIn();
-    (document.querySelector('.home-card[data-scope="s1"] .home-open') as HTMLElement).click();
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
     h.clipboard.writeText.mockRejectedValueOnce(new Error('denied'));
     h.click('home-copy-stellar');
     await h.page.idle();
@@ -582,8 +643,8 @@ describe('your apps', () => {
         nextCursor: null,
       });
     await h.signIn();
-    (document.querySelector('.home-card[data-scope="s1"] .home-open') as HTMLElement).click();
-    expect([...document.querySelectorAll('.home-address-label')].map((x) => x.textContent)).toEqual(['Stellar', 'EVM (Ethereum and similar networks)', 'NEAR']);
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    expect([...document.querySelectorAll('.home-address-label')].map((x) => x.textContent)).toEqual(['Stellar', 'Ethereum-style (Ethereum and similar networks)', 'NEAR']);
     expect(document.getElementById('home-address-near')?.textContent).toBe(NEAR);
     expect(document.getElementById('home-no-near')).toBeNull();
     const links = [...document.querySelectorAll('#app a')].map((a) => a.getAttribute('href'));
@@ -593,7 +654,7 @@ describe('your apps', () => {
     expect(h.clipboard.writeText).toHaveBeenCalledWith(NEAR);
     expect([...document.querySelectorAll('.home-toasts .jp-toast')].at(-1)?.textContent).toBe('Copied the NEAR account.');
     h.click('home-back');
-    (document.querySelector('.home-card[data-scope="s2"] .home-open') as HTMLElement).click();
+    (document.querySelector('.home-row[data-scope="s2"]') as HTMLElement).click();
     expect(document.getElementById('home-address-near')).toBeNull();
     expect(document.getElementById('home-no-near')?.textContent).toBe('No NEAR account on record here yet. It appears after you next sign in to this app, if the app uses NEAR.');
     expect(pageText()).not.toContain('alice.testnet');
@@ -603,15 +664,20 @@ describe('your apps', () => {
     const h = await ready();
     h.answer = LIST;
     await h.signIn();
-    (document.querySelector('.home-card[data-scope="s2"] .home-open') as HTMLElement).click();
-    expect(document.getElementById('home-app-title')?.textContent).toBe('App details');
-    expect(document.getElementById('home-app-label')?.textContent).toBe('App');
-    expect(document.querySelector('.home-app-all')?.textContent).toBe('Old ExchangeClosed');
+    (document.querySelector('.home-row[data-scope="s2"]') as HTMLElement).click();
+    expect(document.getElementById('home-app-title')?.textContent).toBe('Wallet details');
+    expect(document.getElementById('home-app-label')?.textContent).toBe('App that uses this wallet');
+    expect(document.querySelector('.home-app-all')?.textContent).toBe('App that uses this walletOld ExchangeClosed');
+    expect(document.querySelector('#home-coverage .sr-only')?.textContent).toBe('Does this wallet need the app? No. ');
     expect(document.getElementById('home-support-id')).toBeNull();
     expect(pageText()).not.toContain('Support ID');
-    expect(document.getElementById('home-no-address')?.textContent).toBe('Journear has no address on record for you in this app yet.');
+    expect(document.getElementById('home-no-address')?.textContent).toBe('Journear has no address on record for this wallet yet.');
     h.click('home-back');
-    (document.querySelector('.home-card[data-scope="s4"] .home-open') as HTMLElement).click();
+    (document.querySelector('.home-row[data-scope="s4"]') as HTMLElement).click();
+    // An app where the user has no wallet keeps "App details" and its label (D893: "wallet" only for the user's own).
+    expect(document.getElementById('home-app-title')?.textContent).toBe('App details');
+    expect(document.title).toBe('App details – Passport Home');
+    expect(document.getElementById('home-app-label')?.textContent).toBe('App');
     expect(document.getElementById('home-no-address')?.textContent).toBe('Journear has no wallet on record for this Google account in this app.');
     expect(pageText()).toContain('If the app still runs, use the app itself.');
   });
@@ -621,15 +687,15 @@ describe('your apps', () => {
     h.answer = () => json(200, { scopes: [mine('s1', { coverage: 'unknown' }), scope('s5', { coverage: 'unknown' })], nextCursor: null });
     await h.signIn();
     h.answer = (url) => json(200, { scopes: [url.searchParams.has('scopeId') ? mine('s1', { coverage: 'shared' }) : scope('s5', { coverage: 'none' })], nextCursor: null });
-    (document.querySelector('.home-card[data-scope="s1"] .home-open') as HTMLElement).click();
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
     await h.page.idle();
     expect(h.appCalls().at(-1)?.url.search).toBe('?scopeId=s1');
-    expect(document.querySelector('#home-coverage .badge')?.textContent).toBe('Stays reachable');
+    expect(document.querySelector('#home-coverage .badge')?.textContent).toBe('Safe if the app closes');
     h.click('home-back');
-    (document.querySelector('.home-card[data-scope="s5"] .home-open') as HTMLElement).click();
+    (document.querySelector('.home-row[data-scope="s5"]') as HTMLElement).click();
     await h.page.idle();
     expect(h.appCalls().at(-1)?.url.search).toBe('?appId=app_Apps5');
-    expect(document.querySelector('#home-coverage .badge')?.textContent).toBe('Out of reach');
+    expect(document.querySelector('#home-coverage .badge')?.textContent).toBe('Can’t be opened here');
     expect(h.appCalls()).toHaveLength(3);
   });
 
@@ -653,12 +719,14 @@ describe('your apps', () => {
     await h.page.idle();
     expect(h.appCalls().at(-1)?.url.search).toBe('?q=Quiet+Bank');
     expect(document.getElementById('home-results-title')?.textContent).toBe('Results for Quiet Bank');
-    expect(document.querySelector('#home-results .home-card')?.getAttribute('data-scope')).toBe('s9');
-    expect(document.getElementById('home-others-title')).toBeNull();
+    expect(document.querySelector('#home-results .home-row')?.getAttribute('data-scope')).toBe('s9');
+    // The results take the list's place under "Other apps" until cleared.
+    expect(document.getElementById('home-results')?.closest('#home-others')).not.toBeNull();
+    expect(document.getElementById('home-others-list')).toBeNull();
 
     h.click('home-search-clear');
     expect(document.getElementById('home-results')).toBeNull();
-    expect(document.getElementById('home-others-title')).not.toBeNull();
+    expect(document.getElementById('home-others-list')).not.toBeNull();
     expect((document.getElementById('home-search') as HTMLInputElement).value).toBe('');
   });
 
@@ -670,7 +738,7 @@ describe('your apps', () => {
     h.click('home-more');
     await h.page.idle();
     expect(h.appCalls().at(-1)?.url.search).toBe('?cursor=s6');
-    expect([...document.querySelectorAll('.home-card')].map((c) => c.getAttribute('data-scope'))).toEqual(['s1', 's2', 's3', 's4', 's5', 's6', 's7']);
+    expect([...document.querySelectorAll('.home-row[data-scope]')].map((c) => c.getAttribute('data-scope'))).toEqual(['s1', 's2', 's3', 's4', 's5', 's6', 's7']);
     expect(document.getElementById('home-more')).toBeNull();
     const counters = await Promise.all(h.appCalls().map(async (c) => (await verifiedHeader(c)).header.counter));
     expect(counters).toEqual([1, 2]);
@@ -685,13 +753,121 @@ describe('your apps', () => {
     expect(h.appCalls().map((c) => c.url.search)).toEqual(['', '?appId=app_quiet1']);
     // The partner's words are never the landing screen: the user's own apps come first, nothing is opened.
     expect(h.page.openScope).toBeNull();
-    expect([...document.querySelectorAll('#home-content h2')].map((x) => x.textContent)).toEqual(['Your apps', 'The app from your link', 'Devices and auto-approve', 'Your name', 'Find an app']);
+    expect([...document.querySelectorAll('#home-content h1, #home-content h2')].map((x) => x.textContent)).toEqual(['Your wallets', 'The app from your link', 'Your account', 'Other apps']);
     expect(document.querySelector('#home-linked .note')?.textContent).toContain('Journear has no wallet on record for this Google account in it.');
-    expect([...document.querySelectorAll('.home-card')].map((c) => c.getAttribute('data-scope'))).toEqual(['s1', 's8']);
-    expect(document.querySelector('#home-linked .home-card-foot .badge')?.textContent).toBe('Supported');
+    expect([...document.querySelectorAll('.home-row[data-scope]')].map((c) => c.getAttribute('data-scope'))).toEqual(['s1', 's8']);
+    expect(document.querySelector('#home-linked .home-row > .badge')?.textContent).toBe('Safe if the app closes');
     // The link's parameter is an app id, never anything of the user's; the page changed no URL.
     expect(h.win.replaced).toEqual([]);
     expect(h.win.location.assigned).toEqual([]);
+  });
+});
+
+describe('a wallet used on more apps than one answer carries (D922, PR 150’s review)', () => {
+  const many = (n: number, prefix = 'Partner', over: Record<string, unknown> = {}) => Array.from({ length: n }, (_, i) => app(`${prefix} ${String(i + 1).padStart(3, '0')}`, over));
+
+  it('the row says how many more; the wallet’s page says so and “Show all apps” asks for the full answer, then shows every app; the row still names 10', async () => {
+    const h = await ready();
+    h.answer = () => json(200, { scopes: [mine('s1', { apps: many(10), appsTotal: 25, appsOpen: 25 })], nextCursor: null });
+    await h.signIn();
+    const row = document.querySelector('.home-row[data-scope="s1"]') as HTMLElement;
+    expect(row.querySelectorAll('.home-row-name')).toHaveLength(10);
+    expect(row.querySelector('.home-row-more')?.textContent).toBe(' and 15 more apps');
+    expect(row.getAttribute('aria-label')).toMatch(/Partner 010, and 15 more apps, Safe if the apps close$/u);
+    row.click();
+    expect(document.querySelectorAll('.home-app-all .home-app')).toHaveLength(10);
+    expect(document.getElementById('home-more-apps')?.textContent).toBe('This wallet is also used on 15 more apps.');
+    // Journear's words sit under the partner's box, never inside it.
+    expect(document.querySelector('.home-app-all #home-more-apps')).toBeNull();
+    h.answer = (url) => json(200, { scopes: url.searchParams.get('scopeId') === 's1' && url.searchParams.get('all') === '1' ? [mine('s1', { apps: many(25), appsTotal: 25, appsOpen: 25 })] : [], nextCursor: null });
+    h.click('home-more-apps-button');
+    await h.page.idle();
+    expect((h.appCalls().at(-1) as Call).url.search).toBe('?scopeId=s1&all=1');
+    expect(document.querySelectorAll('.home-app-all .home-app')).toHaveLength(25);
+    expect(document.getElementById('home-more-apps')).toBeNull();
+    expect(document.getElementById('home-more-apps-button')).toBeNull();
+    // Focus on the first app it added.
+    expect(document.activeElement?.textContent).toContain('Partner 011');
+    // Back on the list, the row is the fresher copy, and still names 10 and counts the rest.
+    h.click('home-back');
+    const again = document.querySelector('.home-row[data-scope="s1"]') as HTMLElement;
+    expect(again.querySelectorAll('.home-row-name')).toHaveLength(10);
+    expect(again.querySelector('.home-row-more')?.textContent).toBe(' and 15 more apps');
+    expect(again.getAttribute('aria-label')).toMatch(/Partner 010, and 15 more apps, /u);
+  });
+
+  it('some of the apps not shown have closed: said so, for the user’s wallet and for an app where they have none', async () => {
+    const h = await ready();
+    h.answer = () =>
+      json(200, {
+        // 12 more apps; 3 of all 22 aren't open, 1 of them shown: 2 of the rest have closed.
+        scopes: [mine('s1', { apps: [...many(9), app('Gone', { status: 'deleted' })], appsTotal: 22, appsOpen: 19 }), scope('s3', { apps: many(10, 'Net'), appsTotal: 11, appsOpen: 10 }), mine('s4', { apps: many(10, 'Ok'), appsTotal: 11, appsOpen: 11 })],
+        nextCursor: null,
+      });
+    await h.signIn();
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    expect(document.getElementById('home-more-apps')?.textContent).toBe('This wallet is also used on 12 more apps, including some that have closed.');
+    h.click('home-back');
+    (document.querySelector('.home-row[data-scope="s3"]') as HTMLElement).click();
+    expect(document.getElementById('home-more-apps')?.textContent).toBe('1 more app is listed with this one, which has closed.');
+    h.click('home-back');
+    (document.querySelector('.home-row[data-scope="s4"]') as HTMLElement).click();
+    expect(document.getElementById('home-more-apps')?.textContent).toBe('This wallet is also used on 1 more app.');
+  });
+
+  it('an app where the user has no wallet: read by its app; past what the full answer carries, the page says the rest can’t be listed', async () => {
+    const h = await ready();
+    h.answer = () => json(200, { scopes: [scope('s3', { apps: many(10, 'Net'), appsTotal: 140, appsOpen: 140 })], nextCursor: null });
+    await h.signIn();
+    (document.querySelector('.home-row[data-scope="s3"]') as HTMLElement).click();
+    expect(document.getElementById('home-more-apps')?.textContent).toBe('130 more apps are listed with this one.');
+    h.answer = () => json(200, { scopes: [scope('s3', { apps: many(100, 'Net'), appsTotal: 140, appsOpen: 140 })], nextCursor: null });
+    h.click('home-more-apps-button');
+    await h.page.idle();
+    expect((h.appCalls().at(-1) as Call).url.search).toBe('?appId=app_Net001&all=1');
+    expect(document.querySelectorAll('.home-app-all .home-app')).toHaveLength(100);
+    expect(document.getElementById('home-more-apps')?.textContent).toBe('40 more apps are listed with this one. Passport Home can show only 100 apps here, so those 40 can’t be listed.');
+    expect(document.getElementById('home-more-apps-button')).toBeNull();
+  });
+
+  it('focus when the read fails (its notice shown) or adds nothing: back on “Show all apps”', async () => {
+    const h = await ready();
+    h.answer = () => json(200, { scopes: [mine('s1', { apps: many(10), appsTotal: 12, appsOpen: 12 })], nextCursor: null });
+    await h.signIn();
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    h.answer = () => refusal(503, 'home_directory_unavailable');
+    h.click('home-more-apps-button');
+    await h.page.idle();
+    expect(document.querySelectorAll('.home-app-all .home-app')).toHaveLength(10);
+    expect(document.activeElement?.id).toBe('home-more-apps-button');
+    expect(pageText()).toContain('Try again in a moment.');
+    // Adds nothing (the same 10 back): the button again.
+    h.answer = () => json(200, { scopes: [mine('s1', { apps: many(10), appsTotal: 12, appsOpen: 12 })], nextCursor: null });
+    h.click('home-more-apps-button');
+    await h.page.idle();
+    expect(document.activeElement?.id).toBe('home-more-apps-button');
+  });
+
+  it('every app shown, or an older API without the counts: no line, no button', async () => {
+    const h = await ready();
+    h.answer = () => json(200, { scopes: [mine('s1', { apps: many(3), appsTotal: 3, appsOpen: 3 }), mine('s2', { apps: many(2) })], nextCursor: null });
+    await h.signIn();
+    expect(document.querySelectorAll('.home-row-more')).toHaveLength(0);
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    expect(document.getElementById('home-more-apps')).toBeNull();
+    expect(document.getElementById('home-more-apps-button')).toBeNull();
+  });
+
+  it('the parser: a list answer keeps 10 apps a scope, the full answer 100, cut before parsing; a bad count is ignored', () => {
+    const body = (n: number, over: Record<string, unknown> = {}) => ({ scopes: [mine('s1', { apps: many(n), ...over })], nextCursor: null });
+    expect(parseHomeApps(body(30)).scopes[0]?.apps).toHaveLength(10);
+    expect(parseHomeApps(body(130), 100).scopes[0]?.apps).toHaveLength(100);
+    // Cut first: the 11th entry of a list answer isn't parsed, even if it is malformed in a way that would throw.
+    const odd = { scopes: [mine('s1', { apps: [...many(10), { get appId(): string { throw new Error('parsed'); } }] })], nextCursor: null };
+    expect(parseHomeApps(odd).scopes[0]?.apps).toHaveLength(10);
+    for (const appsTotal of [2, 2.5, '9', -1, 2_000_000]) expect(parseHomeApps(body(4, { appsTotal })).scopes[0]?.appsTotal, String(appsTotal)).toBe(4);
+    expect(parseHomeApps(body(4, { appsTotal: 9, appsOpen: 12 })).scopes[0]?.appsOpen).toBe(9);
+    expect(parseHomeApps(body(4, { appsTotal: 9 })).scopes[0]?.appsOpen).toBe(4);
   });
 });
 
@@ -729,10 +905,10 @@ describe('partner strings are text only', () => {
     };
     check();
     // The name shows exactly as sent, as characters.
-    expect(root.querySelector('.home-app-name strong')?.textContent).toBe(XSS);
+    expect(root.querySelector('.home-row-name')?.textContent).toBe(XSS);
     expect(root.textContent).toContain('https://ok.example');
     expect(root.textContent).not.toContain('javascript:');
-    (root.querySelector('.home-open') as HTMLElement).click();
+    (root.querySelector('.home-row[data-scope]') as HTMLElement).click();
     check();
     expect(root.querySelector('.home-app-all .home-app-name strong')?.textContent).toBe(XSS);
     // A malformed address or Support ID is left out, never shown.
@@ -755,8 +931,8 @@ describe('partner strings are text only', () => {
     await other.signIn();
     expect(other.page.openScope).toBeNull();
     expect(other.appCalls()).toHaveLength(1);
-    expect(document.querySelector('#home-linked .home-card')?.getAttribute('data-scope')).toBe('s3');
-    expect([...document.querySelectorAll('.home-card')].map((c) => c.getAttribute('data-scope'))).toEqual(['s1', 's3', 's4']);
+    expect(document.querySelector('#home-linked .home-row')?.getAttribute('data-scope')).toBe('s3');
+    expect([...document.querySelectorAll('.home-row[data-scope]')].map((c) => c.getAttribute('data-scope'))).toEqual(['s1', 's3', 's4']);
   });
 
   it.each([
@@ -776,9 +952,12 @@ describe('partner strings are text only', () => {
     h.answer = () => json(200, { scopes: [mine('s1', { apps: [{ ...app('x', { appId: 'app_x1' }), name }] })], nextCursor: null });
     await h.signIn();
     // The app stays listed (a user's wallet is never hidden by its app's name).
-    expect(document.querySelector('.home-app-name strong')?.textContent).toBe('Unnamed app');
-    const open = document.querySelector('.home-open') as HTMLElement;
-    expect(open.getAttribute('aria-label')).toBe('View Unnamed app');
+    expect(document.querySelector('.home-row-name')?.textContent).toBe('Unnamed app');
+    // The row is one button named by its own words (no label of the partner's beyond them).
+    const open = document.querySelector('.home-row[data-scope]') as HTMLElement;
+    expect(open.tagName).toBe('BUTTON');
+    expect(open.getAttribute('aria-label')).toBe('Unnamed app, Safe if the app closes');
+    expect(open.textContent).toContain('Unnamed app');
     open.click();
     expect(document.querySelector('.home-app-all strong')?.textContent).toBe('Unnamed app');
     if (typeof name === 'string' && name.trim() !== '') expect(document.documentElement.outerHTML).not.toContain(name.slice(0, 5) === 'xxxxx' ? 'x'.repeat(100) : name);
@@ -794,8 +973,8 @@ describe('partner strings are text only', () => {
     const h = await ready();
     h.answer = () => json(200, { scopes: [scope('s1', { apps: [app(long, { appId: 'app_x1' })] })], nextCursor: null });
     await h.signIn();
-    const open = document.querySelector('.home-open') as HTMLElement;
-    expect(open.getAttribute('aria-label')).toBe(`View ${shown}`);
+    const open = document.querySelector('.home-row[data-scope]') as HTMLElement;
+    expect(open.querySelector('.home-row-name')?.textContent).toBe(shown);
     open.click();
     expect(document.querySelector('.home-app-all strong')?.textContent).toBe(shown);
     expect(pageText()).not.toContain('before Friday');
@@ -806,10 +985,25 @@ describe('partner strings are text only', () => {
     const h = await ready();
     h.answer = () => json(200, { scopes: [scope('s1', { apps: [app(XSS, { appId: 'app_x1', status: 'deleted' })] })], nextCursor: null });
     await h.signIn();
-    const open = document.querySelector('.home-open') as HTMLElement;
-    expect(open.getAttribute('aria-label')).toBe(`View ${XSS}`);
+    const open = document.querySelector('.home-row[data-scope]') as HTMLElement;
+    expect(open.querySelector('.home-row-name')?.textContent).toBe(XSS);
     open.click();
-    expect([...document.querySelectorAll('#app h1, #app h2, #app h3')].map((x) => x.textContent)).toEqual(['Passport Home', 'App details', 'App', 'Would a wallet here depend on the app?', 'Your addresses', 'Devices and auto-approve', 'Your name', 'Move this wallet to another wallet app']);
+    // D893: the view's h1 is Journear's words ("App details" here: no wallet of the user's); the move flow's screens
+    // keep their h3 (home-export.ts unchanged).
+    // D895: the page's sections are in the tabs' panels: "Your addresses" (Addresses), then the tools (Security),
+    // then the move flow (Move wallet), now an h2 too; the apps and the coverage question are labels, not headings.
+    expect([...document.querySelectorAll('#app h1, #app h2, #app h3')].map((x) => `${x.tagName} ${x.textContent}`)).toEqual([
+      'H1 App details',
+      'H2 Your addresses',
+      'H2 Ways to sign in',
+      'H2 Devices and auto-approve',
+      // D901: one card for what the app gets, its two parts under it (the app is one: "this app").
+      'H2 What this app gets from you',
+      'H3 Your email',
+      'H3 Your name',
+      'H2 Move this wallet to another wallet app',
+    ]);
+    expect(document.title).toBe('App details – Passport Home');
     expect(document.querySelector('.home-app-all strong')?.textContent).toBe(XSS);
     expect(document.querySelector('#app script')).toBeNull();
     expect((window as unknown as Record<string, unknown>).__pwned).toBeUndefined();
@@ -838,7 +1032,1204 @@ describe('partner strings are text only', () => {
     expect(page.scopes[2]?.apps.map((a) => a.name)).toEqual(['ok', 'Unnamed app']);
     expect(() => parseHomeApps({ scopes: 'x' })).toThrow(ApiError);
     expect(() => parseHomeApps({ scopes: [], nextCursor: '<b>' })).toThrow(ApiError);
+    // D925: `sharedScope` only when the API says exactly true (an older API sends none).
+    const marks = parseHomeApps({ scopes: [mine('s1', { sharedScope: true }), mine('s2', { sharedScope: 'yes' }), mine('s3'), scope('s4', { sharedScope: true })], nextCursor: null });
+    // Someone else's listing never counts as marked, whatever the answer says.
+    expect(marks.scopes.map((x) => x.sharedScope)).toEqual([true, false, false, false]);
     expect(() => parseHomeConfig({ serverTimeMs: 1, signer: 'Not An Account', sharedGoogleClientId: null })).toThrow(ApiError);
+  });
+});
+
+describe('the views and their words (D893)', () => {
+  const LIST = () => json(200, { scopes: [mine('s1', { apps: [app('Sodax'), app('Sodax Earn')] }), scope('s3')], nextCursor: null });
+  const row = (id: string): HTMLElement => document.querySelector(`.home-row[data-scope="${id}"]`) as HTMLElement;
+
+  it('a row is one button: a click and the keyboard (a button’s Enter and Space are its click) open it; the badge and the names are in it', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    const r = row('s1');
+    expect(r.tagName).toBe('BUTTON');
+    expect(r.getAttribute('type')).toBe('button');
+    expect(r.closest('li')?.parentElement?.id).toBe('home-mine-list');
+    // Nothing else in the row can take focus or a click.
+    expect(r.querySelectorAll('button, a, input, [tabindex]')).toHaveLength(0);
+    expect(r.querySelector(':scope > .badge')?.textContent).toBe('Safe if the apps close');
+    // A screen reader names the row by the apps, with pauses, and its badge; where the first app runs is its
+    // description, not its name (PR 116's review).
+    expect(r.textContent).toBe('Sodax · Sodax Earnhttps://app.example and 1 more websiteSafe if the apps close');
+    expect(r.getAttribute('aria-label')).toBe('Sodax, Sodax Earn, Safe if the apps close');
+    expect(document.getElementById(r.getAttribute('aria-describedby') ?? '')?.textContent).toBe('https://app.example and 1 more website');
+    const account = document.getElementById('home-open-devices') as HTMLElement;
+    expect(account.getAttribute('aria-label')).toBeNull();
+    expect(document.getElementById(account.getAttribute('aria-describedby') ?? '')?.textContent).toBe(HOME_TEXT.devicesRow);
+    r.focus();
+    expect(document.activeElement).toBe(r);
+    r.click();
+    expect(h.page.view).toBe('wallet');
+    expect(h.page.openScope).toBe('s1');
+  });
+
+  it('the headings and the window’s title name the view; the product’s name is in the bar only', async () => {
+    const h = await ready();
+    expect(document.title).toBe('Passport Home');
+    h.answer = LIST;
+    await h.signIn();
+    const outline = (): string[] => [...document.querySelectorAll('#app h1, #app h2')].map((x) => `${x.tagName} ${x.textContent}`);
+    expect(outline()).toEqual(['H1 Your wallets', 'H2 Your account', 'H2 Other apps']);
+    expect(document.querySelectorAll('#app h1')).toHaveLength(1);
+    expect(document.title).toBe(homeViewTitle('Your wallets'));
+    expect(document.title).toBe('Your wallets – Passport Home');
+    expect(pageText()).not.toContain('Passport Home');
+    h.click('home-open-devices');
+    await h.page.idle();
+    expect(outline()[0]).toBe('H1 Devices and auto-approve');
+    expect(document.querySelectorAll('#app h1')).toHaveLength(1);
+    expect(document.title).toBe('Devices and auto-approve – Passport Home');
+    expect(document.activeElement?.id).toBe('home-devices-title');
+    h.click('home-back');
+    row('s1').click();
+    expect(document.querySelectorAll('#app h1')).toHaveLength(1);
+    expect(document.title).toBe('Wallet details – Passport Home');
+    h.click('home-back');
+    row('s3').click();
+    expect(document.title).toBe('App details – Passport Home');
+    // Signed out: the page's name again.
+    h.click('home-sign-out');
+    expect(document.title).toBe('Passport Home');
+    expect(document.getElementById('home-title')?.textContent).toBe('Passport Home');
+  });
+
+  it('the bar’s Sign out is named apart from “Sign out this device”', async () => {
+    const h = await ready();
+    await h.signIn();
+    const out = document.getElementById('home-sign-out') as HTMLElement;
+    expect(out.textContent).toBe('Sign out');
+    expect(out.getAttribute('aria-label')).toBe('Sign out of Passport Home');
+    expect(out.getAttribute('title')).toBe('Sign out of Passport Home');
+    expect(HOME_TEXT.signOutName).toBe('Sign out of Passport Home');
+  });
+
+  it('“Your account” has the two rows, each its own view; the all-wallets sections are no longer on the front page', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    expect([...document.querySelectorAll('#home-your-account .home-row')].map((r) => [r.id, r.querySelector('.home-row-title')?.textContent, r.querySelector('.home-row-sub')?.textContent])).toEqual([
+      ['home-open-devices', 'Devices and auto-approve', 'Where you’re signed in to your apps, and what may sign without asking'],
+      ['home-open-profile', 'Your name', 'A name for your apps, if you want one. No app gets it until you share it.'],
+    ]);
+    expect(document.getElementById('home-devices')).toBeNull();
+    expect(document.getElementById('home-profile')).toBeNull();
+    // Nothing is read until a row is pressed; the row reads once.
+    expect(h.deviceCalls()).toEqual([]);
+    h.click('home-open-devices');
+    expect(h.page.view).toBe('devices');
+    expect(document.getElementById('home-back')?.textContent).toBe('Your wallets');
+    await h.page.idle();
+    expect(h.deviceCalls()).toHaveLength(1);
+    expect(h.page.devices.front).toBe('ready');
+    h.click('home-back');
+    expect(document.activeElement?.id).toBe('home-open-devices');
+    h.click('home-open-devices');
+    await h.page.idle();
+    expect(h.deviceCalls()).toHaveLength(1);
+  });
+
+  it('each group’s loading, empty and failed states', async () => {
+    const h = await ready();
+    let answer: ((r: Response) => void) | null = null;
+    h.answer = () => new Promise<Response>((r) => (answer = r));
+    await h.signInStart();
+    await until(() => answer !== null, 'the list to be asked for');
+    expect(h.page.list).toBe('loading');
+    const loading = document.getElementById('home-loading');
+    expect(loading?.querySelector('[role="status"]')?.textContent).toBe('Loading your wallets…');
+    // Placeholder rows, hidden from screen readers, in "Your wallets" and "Other apps"; "Your account" is ready.
+    expect(loading?.querySelector('.home-rows')?.getAttribute('aria-hidden')).toBe('true');
+    expect(document.getElementById('home-others-loading')?.querySelector('.home-rows')?.getAttribute('aria-hidden')).toBe('true');
+    expect(document.getElementById('home-open-devices')).not.toBeNull();
+    // The search can be typed in while the list loads; the list's arrival keeps the field's focus and words.
+    const typing = document.getElementById('home-search') as HTMLInputElement;
+    typing.focus();
+    typing.value = 'Sod';
+    typing.dispatchEvent(new Event('input'));
+    (answer as unknown as (r: Response) => void)(json(200, { scopes: [], nextCursor: null }));
+    await h.page.idle();
+    expect(document.getElementById('home-search')).not.toBe(typing);
+    expect(document.activeElement?.id).toBe('home-search');
+    expect((document.getElementById('home-search') as HTMLInputElement).value).toBe('Sod');
+    (document.getElementById('home-search') as HTMLInputElement).value = '';
+    document.getElementById('home-search')?.dispatchEvent(new Event('input'));
+    expect(document.getElementById('home-empty')?.querySelector('strong')?.textContent).toBe('No wallets yet');
+    expect(document.getElementById('home-others-empty')?.querySelector('strong')?.textContent).toBe('No other apps listed');
+    // A search with no result says so in the same pattern.
+    const input = document.getElementById('home-search') as HTMLInputElement;
+    input.value = 'Nothing Here';
+    input.dispatchEvent(new Event('input'));
+    h.answer = () => json(200, { scopes: [], nextCursor: null });
+    h.click('home-search-go');
+    await h.page.idle();
+    expect(document.getElementById('home-no-results')?.textContent).toBe('No app found with that nameCheck the spelling, or type the app’s whole name.');
+    expect(document.getElementById('home-no-results')?.classList.contains('jp-empty')).toBe(true);
+    // A refusal of the search shows under the search, where the user acted, not at the top of the page.
+    h.answer = () => refusal(429, 'rate_limited');
+    h.click('home-search-go');
+    await h.page.idle();
+    expect(document.getElementById('home-problem')?.closest('#home-others')).not.toBeNull();
+    expect(document.getElementById('home-notice')?.previousElementSibling?.classList.contains('home-search-field')).toBe(true);
+  });
+
+  it('the old words are gone from every Home view, the new ones are there', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    const every: string[] = [pageText()];
+    row('s1').click();
+    every.push(pageText());
+    h.click('home-back');
+    row('s3').click();
+    every.push(pageText());
+    h.click('home-back');
+    h.click('home-open-devices');
+    await h.page.idle();
+    every.push(pageText());
+    h.click('home-back');
+    h.click('home-open-profile');
+    await h.page.idle();
+    every.push(pageText());
+    const all = every.join('\n');
+    for (const old of ['Your apps', 'Back to all apps', 'Find an app\n', 'App name', 'Other apps that use Journear', 'Nothing here yet', 'No apps yet for this', 'Journear has no address on record for you in this app yet.', 'The sign-ins that open your wallet in this app.', 'No device is signed in to this app with Journear', 'go back to all apps', 'open the app’s page from']) {
+      expect(all).not.toContain(old);
+    }
+    for (const now of ['Your wallets', 'Your account', 'Other apps', 'Find an app by name', 'Wallet details', 'App details', 'Apps that use this wallet', 'The sign-ins that open this wallet.', 'Where you’re signed in to this wallet']) expect(all).toContain(now);
+  });
+});
+
+describe('Back and Forward inside Home (D893)', () => {
+  const LIST = () => json(200, { scopes: [mine('s1'), mine('s2', { coverage: 'unknown' }), scope('s3')], nextCursor: null });
+  const MARK = /^home:[A-Za-z0-9_-]{16}:1$/u;
+  const row = (id: string): HTMLElement => document.querySelector(`.home-row[data-scope="${id}"]`) as HTMLElement;
+
+  it('opening a wallet adds one entry at the same address holding only an opaque marker; Back returns to the list, Forward to the wallet; neither reads', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    const hist = h.win.history;
+    expect(hist.scrollRestoration).toBe('manual');
+    expect(hist.entries).toHaveLength(1);
+    row('s1').click();
+    expect(h.page.view).toBe('wallet');
+    expect(hist.entries).toHaveLength(2);
+    expect(hist.pushState).toHaveBeenCalledTimes(1);
+    // No URL argument: the address never changes (D555), and nothing is assigned or replaced.
+    expect(hist.pushState.mock.calls[0]).toHaveLength(2);
+    expect(h.win.replaced).toEqual([]);
+    expect(h.win.location.assigned).toEqual([]);
+    // The marker: a random tag and the step's number; nothing of the person, the wallet or the app.
+    const state = hist.state as string;
+    expect(state).toMatch(MARK);
+    for (const word of ['s1', 'App s1', 'sub-1', 'app_', G, EVM, 'HANA-', 'google']) expect(state).not.toContain(word);
+    const calls = h.calls.length;
+
+    hist.back();
+    await flush();
+    expect(h.page.view).toBe('front');
+    expect(document.getElementById('home-title')?.textContent).toBe('Your wallets');
+    expect(document.title).toBe('Your wallets – Passport Home');
+    // Focus returns to the row the user opened.
+    expect(document.activeElement?.getAttribute('data-scope')).toBe('s1');
+
+    hist.forward();
+    await flush();
+    expect(h.page.view).toBe('wallet');
+    expect(h.page.openScope).toBe('s1');
+    expect(document.getElementById('home-address-stellar')?.textContent).toBe(G);
+    expect(document.activeElement?.id).toBe('home-app-title');
+    expect(hist.entries).toHaveLength(2);
+    expect(h.calls).toHaveLength(calls);
+
+    // An unchecked wallet is checked when the user opens it, never when Back or Forward shows it again.
+    hist.back();
+    await flush();
+    row('s2').click();
+    await h.page.idle();
+    expect(h.appCalls().at(-1)?.url.search).toBe('?scopeId=s2');
+    const after = h.calls.length;
+    hist.back();
+    await flush();
+    hist.forward();
+    await flush();
+    await h.page.idle();
+    expect(h.page.openScope).toBe('s2');
+    expect(h.calls).toHaveLength(after);
+
+    // Back to the list, then Back from the list leaves Home, as before.
+    hist.back();
+    await flush();
+    expect(hist.left).toBe(0);
+    hist.back();
+    expect(hist.left).toBe(1);
+  });
+
+  it('“Your wallets” goes back to the list’s own entry, so the list stays the first entry and Forward still reaches the view', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    const hist = h.win.history;
+    row('s1').click();
+    h.click('home-back');
+    expect(hist.go).toHaveBeenLastCalledWith(-1);
+    // The list is drawn at once; the browser's own popstate comes after and changes nothing.
+    expect(h.page.view).toBe('front');
+    await flush();
+    expect(h.page.view).toBe('front');
+    expect(hist.index).toBe(0);
+    expect(hist.entries).toHaveLength(2);
+    hist.forward();
+    await flush();
+    expect(h.page.openScope).toBe('s1');
+    // A view opened right after the way back, before the browser's popstate, waits for it and then takes the entry after
+    // the list's: still one entry past the list.
+    h.click('home-back');
+    row('s3').click();
+    expect(h.page.openScope).toBe('s3');
+    expect(document.getElementById('home-app-title')?.textContent).toBe('App details');
+    await flush();
+    expect(hist.index).toBe(1);
+    expect(hist.entries).toHaveLength(2);
+    expect(hist.state).toMatch(MARK);
+    hist.back();
+    await flush();
+    expect(h.page.view).toBe('front');
+    hist.forward();
+    await flush();
+    expect(h.page.openScope).toBe('s3');
+  });
+
+  it('the account views: Back returns to the list, Forward shows them again without a read; `?view=devices` opens Devices with one read and an entry', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    const hist = h.win.history;
+    h.click('home-open-devices');
+    await h.page.idle();
+    expect(h.deviceCalls()).toHaveLength(1);
+    expect(hist.state).toMatch(MARK);
+    hist.back();
+    await flush();
+    expect(h.page.view).toBe('front');
+    expect(document.activeElement?.id).toBe('home-open-devices');
+    hist.forward();
+    await flush();
+    await h.page.idle();
+    expect(h.page.view).toBe('devices');
+    expect(h.deviceCalls()).toHaveLength(1);
+
+    resetDom();
+    const l = await ready({ search: '?view=devices' });
+    l.answer = LIST;
+    await l.signIn();
+    expect(l.page.view).toBe('devices');
+    expect(l.deviceCalls()).toHaveLength(1);
+    expect(l.win.history.entries).toHaveLength(2);
+    expect(document.activeElement?.id).toBe('home-devices-title');
+    l.win.history.back();
+    await flush();
+    expect(l.page.view).toBe('front');
+    expect(l.page.list).toBe('ready');
+    // The link is the page's address: it never changed.
+    expect(l.win.replaced).toEqual([]);
+  });
+
+  it('after the sign-in ends, Back and Forward move between what is on screen and read nothing; after Sign out they show nothing of the account', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    const hist = h.win.history;
+    row('s1').click();
+    advance(15 * MIN);
+    expect(h.page.session).toBe('ended');
+    const calls = h.calls.length;
+    hist.back();
+    await flush();
+    expect(h.page.view).toBe('front');
+    expect(row('s1')).not.toBeNull();
+    hist.forward();
+    await flush();
+    expect(h.page.openScope).toBe('s1');
+    expect(h.calls).toHaveLength(calls);
+
+    // Sign out: everything goes, and the browser goes back to the page's first entry.
+    h.click('home-sign-out');
+    expect(hist.go).toHaveBeenLastCalledWith(-1);
+    await flush();
+    expect(hist.index).toBe(0);
+    expect(h.page.stage).toBe('signed_out');
+    for (const move of [() => hist.forward(), () => hist.back()]) {
+      move();
+      await flush();
+      expect(h.page.stage).toBe('signed_out');
+      expect(document.getElementById('home-sign-in')).not.toBeNull();
+      expect(document.querySelector('.home-row')).toBeNull();
+      expect(document.getElementById('home-address-stellar')).toBeNull();
+      expect(document.documentElement.outerHTML).not.toContain(G);
+    }
+    expect(h.calls).toHaveLength(calls);
+  });
+
+  it('another account’s sign-in: the entries left by the one before show nothing of it', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn('sub-1');
+    const hist = h.win.history;
+    row('s1').click();
+    advance(15 * MIN);
+    h.answer = () => json(200, { scopes: [mine('s9')], nextCursor: null });
+    await h.signIn('sub-2', 'home-sign-in-again');
+    expect(h.page.view).toBe('front');
+    expect(hist.go).toHaveBeenLastCalledWith(-1);
+    await flush();
+    expect(hist.index).toBe(0);
+    // Forward reaches the first account's entry: it shows this account's list, nothing of the other's wallet.
+    hist.forward();
+    await flush();
+    expect(h.page.view).toBe('front');
+    expect(row('s9')).not.toBeNull();
+    expect(document.querySelector('[data-scope="s1"]')).toBeNull();
+    expect(document.getElementById('home-address-stellar')).toBeNull();
+  });
+
+  it('a reload signs out (D553): the entries the page before left show the signed-out page, and after a sign-in only the list', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    row('s1').click();
+    const old = h.win.history.state;
+    expect(old).toMatch(MARK);
+    // The reloaded page: a new page on the same entries, with nothing in memory.
+    resetDom();
+    const r = start();
+    r.win.history.entries.push({ state: old });
+    r.win.history.index = 1;
+    await r.page.idle();
+    for (const move of [() => r.win.history.back(), () => r.win.history.forward()]) {
+      move();
+      await flush();
+      expect(r.page.stage).toBe('signed_out');
+    }
+    r.answer = LIST;
+    await r.signIn();
+    r.win.history.back();
+    await flush();
+    expect(r.page.view).toBe('front');
+    r.win.history.forward();
+    await flush();
+    // The old entry's tag isn't this sign-in's: it is the list, never the wallet it was.
+    expect(r.page.view).toBe('front');
+    expect(r.page.openScope).toBeNull();
+  });
+
+  it('a browser that refuses a new entry: the view still opens, and the way back draws the list without going back in history', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    const hist = h.win.history;
+    hist.pushState.mockImplementationOnce(() => {
+      throw new DOMException('Too many calls', 'SecurityError');
+    });
+    row('s1').click();
+    expect(h.page.view).toBe('wallet');
+    expect(hist.entries).toHaveLength(1);
+    h.click('home-back');
+    expect(hist.go).not.toHaveBeenCalled();
+    expect(h.page.view).toBe('front');
+  });
+
+  it('keeps nothing: no storage, and the history entries hold only the marker', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    row('s1').click();
+    h.click('home-back');
+    await flush();
+    h.click('home-open-profile');
+    await h.page.idle();
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+    expect(h.win.history.entries.map((e) => e.state)).toEqual([null, expect.stringMatching(MARK)]);
+    expect(h.win.history.pushState.mock.calls.every((c) => c.length === 2 && typeof c[0] === 'string' && MARK.test(c[0] as string))).toBe(true);
+  });
+});
+
+
+describe('PR 116’s review (D893)', () => {
+  const row = (id: string): HTMLElement => document.querySelector(`.home-row[data-scope="${id}"]`) as HTMLElement;
+
+  it('the link’s wallet never pulls the person out of a view they opened while the list loaded; it stays a row', async () => {
+    const h = await ready({ search: '?appId=app_mine1' });
+    let answer: ((r: Response) => void) | null = null;
+    h.answer = () => new Promise<Response>((r) => (answer = r));
+    await h.signInStart();
+    await until(() => answer !== null, 'the list to be asked for');
+    h.click('home-open-devices');
+    expect(h.page.view).toBe('devices');
+    (answer as unknown as (r: Response) => void)(json(200, { scopes: [mine('s1', { apps: [app('Mine', { appId: 'app_mine1' })] })], nextCursor: null }));
+    await h.page.idle();
+    expect(h.page.view).toBe('devices');
+    expect(h.win.history.entries).toHaveLength(2);
+    expect(h.win.history.state).toMatch(/^home:[A-Za-z0-9_-]{16}:1$/u);
+    h.win.history.back();
+    await flush();
+    expect(h.page.view).toBe('front');
+    expect(row('s1')).not.toBeNull();
+    // On the front page, the link's wallet opens as before (one entry over the list).
+    resetDom();
+    const f = await ready({ search: '?appId=app_mine1' });
+    f.answer = () => json(200, { scopes: [mine('s1', { apps: [app('Mine', { appId: 'app_mine1' })] })], nextCursor: null });
+    await f.signIn();
+    expect(f.page.openScope).toBe('s1');
+    expect(f.win.history.entries).toHaveLength(2);
+  });
+
+  it('an app where the person has no wallet keeps the app’s words in its tools: no wallet is called theirs', async () => {
+    const h = await ready();
+    h.answer = () => json(200, { scopes: [mine('s1'), scope('s3')], nextCursor: null });
+    await h.signIn();
+    row('s3').click();
+    expect(document.getElementById('home-app-title')?.textContent).toBe('App details');
+    expect(document.querySelector('#home-app-devices > p')?.textContent).toBe('Where you’re signed in to this app with Journear, and what those devices may sign without asking.');
+    // D901: the email, in its own card, says "this app" too.
+    expect(document.getElementById('home-app-email-summary')?.textContent).toBe('Whether you share your email address with this app.');
+    expect(document.querySelector('#home-sign-ins > p')?.textContent).toBe('The sign-ins that open a wallet in this app, if you have one.');
+    h.click('home-back');
+    row('s1').click();
+    expect(document.querySelector('#home-app-devices > p')?.textContent).toContain('signed in to this wallet');
+    expect(document.getElementById('home-app-email-summary')?.textContent).toBe('Whether you share your email address with this app.');
+    expect(document.querySelector('#home-sign-ins > p')?.textContent).toBe('The sign-ins that open this wallet.');
+  });
+
+  it('a view opened while the page’s own Back is on its way waits for it, however late: no flip back to the list', async () => {
+    const h = await ready();
+    h.answer = () => json(200, { scopes: [mine('s1'), scope('s3')], nextCursor: null });
+    await h.signIn();
+    const hist = h.win.history;
+    row('s1').click();
+    hist.hold = true;
+    h.click('home-back');
+    row('s3').click();
+    // The browser is slow: well past a second, the traversal hasn't landed (the browser is still on the wallet's entry)
+    // and no entry was added during it.
+    advance(5_000);
+    expect(hist.entries).toHaveLength(2);
+    expect(hist.index).toBe(1);
+    hist.hold = false;
+    hist.release();
+    await flush();
+    expect(h.page.openScope).toBe('s3');
+    expect(hist.index).toBe(1);
+    expect(hist.state).toMatch(/^home:[A-Za-z0-9_-]{16}:1$/u);
+    hist.back();
+    await flush();
+    expect(h.page.view).toBe('front');
+  });
+
+  it('a traversal that never lands: after 10 s the view keeps no entry, and a popstate that comes even later changes nothing', async () => {
+    const h = await ready();
+    h.answer = () => json(200, { scopes: [mine('s1'), scope('s3')], nextCursor: null });
+    await h.signIn();
+    const hist = h.win.history;
+    row('s1').click();
+    hist.hold = true;
+    h.click('home-back');
+    row('s3').click();
+    advance(11_000);
+    hist.hold = false;
+    hist.release();
+    await flush();
+    expect(h.page.openScope).toBe('s3');
+    expect(hist.index).toBe(0);
+  });
+});
+
+
+describe('a wallet’s tabs (D895)', () => {
+  const LIST = () => json(200, { scopes: [mine('s1'), scope('s3')], nextCursor: null });
+  const MARK = (n: number) => new RegExp(`^home:[A-Za-z0-9_-]{16}:${n}$`, 'u');
+  const tab = (which: string): HTMLElement => document.getElementById(`home-tab-${which}`) as HTMLElement;
+  const panel = (which: string): HTMLElement => document.getElementById(`home-panel-${which}`) as HTMLElement;
+  const key = (el: HTMLElement, k: string): void => {
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+  };
+
+  it('Addresses, Security and Move wallet as tabs: roles, names, one open, Addresses first', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    const list = document.querySelector('[role="tablist"]') as HTMLElement;
+    expect(list.getAttribute('aria-label')).toBe('This wallet');
+    expect([...list.querySelectorAll('[role="tab"]')].map((t) => [t.id, t.textContent, t.getAttribute('aria-selected'), t.getAttribute('tabindex'), t.getAttribute('aria-controls')])).toEqual([
+      ['home-tab-addresses', 'Addresses', 'true', '0', 'home-panel-addresses'],
+      ['home-tab-security', 'Security', 'false', '-1', 'home-panel-security'],
+      ['home-tab-move', 'Move wallet', 'false', '-1', 'home-panel-move'],
+    ]);
+    for (const which of ['addresses', 'security', 'move']) {
+      expect(panel(which).getAttribute('role')).toBe('tabpanel');
+      expect(panel(which).getAttribute('aria-labelledby')).toBe(`home-tab-${which}`);
+    }
+    expect([panel('addresses').hidden, panel('security').hidden, panel('move').hidden]).toEqual([false, true, true]);
+    expect(panel('addresses').contains(document.getElementById('home-address-stellar'))).toBe(true);
+    expect(panel('security').contains(document.getElementById('home-sign-ins'))).toBe(true);
+    expect(panel('move').contains(document.getElementById('home-export'))).toBe(true);
+    expect(h.page.tab).toBe('addresses');
+    // An app where the person has no wallet: the same tabs, its list named for the app.
+    h.click('home-back');
+    (document.querySelector('.home-row[data-scope="s3"]') as HTMLElement).click();
+    expect(document.querySelector('[role="tablist"]')?.getAttribute('aria-label')).toBe('This app');
+  });
+
+  it('the arrow keys, Home and End move between the tabs without opening one; Enter or Space (a click) opens it', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    tab('addresses').focus();
+    key(tab('addresses'), 'ArrowRight');
+    expect(document.activeElement?.id).toBe('home-tab-security');
+    expect(tab('security').getAttribute('tabindex')).toBe('0');
+    expect(tab('addresses').getAttribute('tabindex')).toBe('-1');
+    expect(h.page.tab).toBe('addresses');
+    key(tab('security'), 'End');
+    expect(document.activeElement?.id).toBe('home-tab-move');
+    key(tab('move'), 'ArrowRight');
+    expect(document.activeElement?.id).toBe('home-tab-addresses');
+    key(tab('addresses'), 'ArrowLeft');
+    expect(document.activeElement?.id).toBe('home-tab-move');
+    key(tab('move'), 'Home');
+    expect(document.activeElement?.id).toBe('home-tab-addresses');
+    expect(h.win.history.entries).toHaveLength(2);
+    // A button's Enter and Space are its click.
+    tab('security').click();
+    expect(h.page.tab).toBe('security');
+    expect(tab('security').getAttribute('aria-selected')).toBe('true');
+    expect(panel('security').hidden).toBe(false);
+    expect(panel('addresses').hidden).toBe(true);
+    expect(document.activeElement?.id).toBe('home-tab-security');
+  });
+
+  it('D901: only “Move wallet” adds a history entry; Addresses and Security replace what it shows; Back from “Move wallet” returns to the tab the person came from; nothing is read', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    const hist = h.win.history;
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    expect(hist.entries).toHaveLength(2);
+    expect(hist.state).toMatch(MARK(1));
+    // Addresses ↔ Security, as often as the person likes: the wallet's one entry, its marker unchanged.
+    for (let i = 0; i < 25; i++) {
+      tab('security').click();
+      tab('addresses').click();
+    }
+    tab('security').click();
+    expect(hist.entries).toHaveLength(2);
+    expect(hist.index).toBe(1);
+    expect(hist.state).toMatch(MARK(1));
+    expect(hist.pushState).toHaveBeenCalledTimes(1);
+    expect(hist.replaceState).not.toHaveBeenCalled();
+    const calls = h.calls.length;
+    // "Move wallet": one entry.
+    tab('move').click();
+    expect(hist.state).toMatch(MARK(2));
+    expect(hist.entries).toHaveLength(3);
+    // Back: the tab the person came from, with the focus on it.
+    hist.back();
+    await flush();
+    expect(h.page.tab).toBe('security');
+    expect(document.activeElement?.id).toBe('home-tab-security');
+    // Forward: "Move wallet" again.
+    hist.forward();
+    await flush();
+    expect(h.page.tab).toBe('move');
+    // Another tab from "Move wallet": the browser goes back to the entry it was entered from, which shows that tab; the
+    // page's own popstate changes nothing on screen.
+    tab('addresses').click();
+    expect(h.page.tab).toBe('addresses');
+    expect(hist.go).toHaveBeenLastCalledWith(-1);
+    await flush();
+    expect(hist.index).toBe(1);
+    expect(h.page.tab).toBe('addresses');
+    expect(document.activeElement?.id).toBe('home-tab-addresses');
+    // Forward reaches "Move wallet" again; Back from it, the tab chosen.
+    hist.forward();
+    await flush();
+    expect(h.page.tab).toBe('move');
+    hist.back();
+    await flush();
+    expect(h.page.tab).toBe('addresses');
+    // Back from a tab other than "Move wallet": the list.
+    hist.back();
+    await flush();
+    expect(h.page.view).toBe('front');
+    expect(hist.index).toBe(0);
+    hist.forward();
+    await flush();
+    expect(h.page.view).toBe('wallet');
+    expect(h.page.tab).toBe('addresses');
+    // Tab changes, Back and Forward read nothing.
+    expect(h.calls).toHaveLength(calls);
+    // "Move wallet" and another tab, back and forth: never more than the wallet's entry and "Move wallet"'s.
+    for (let i = 0; i < 10; i++) {
+      tab('move').click();
+      tab(i % 2 === 0 ? 'security' : 'addresses').click();
+      await flush();
+    }
+    expect(hist.entries.length).toBeLessThanOrEqual(3);
+    expect(hist.index).toBe(1);
+    // The same tab again adds nothing.
+    tab('addresses').click();
+    expect(hist.index).toBe(1);
+    // "Your wallets" goes back to the list's own entry.
+    h.click('home-back');
+    expect(hist.go).toHaveBeenLastCalledWith(-1);
+    await flush();
+    expect(h.page.view).toBe('front');
+    expect(hist.index).toBe(0);
+    // Opening the wallet again starts on Addresses.
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    expect(h.page.tab).toBe('addresses');
+  });
+
+  it('D901: “Your wallets” from “Move wallet” goes back past both entries; the entries hold only the marker', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    const hist = h.win.history;
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    tab('security').click();
+    tab('move').click();
+    expect(hist.entries).toHaveLength(3);
+    h.click('home-back');
+    expect(hist.go).toHaveBeenLastCalledWith(-2);
+    await flush();
+    expect(h.page.view).toBe('front');
+    expect(hist.index).toBe(0);
+    for (const e of hist.entries) expect(JSON.stringify(e.state ?? null)).toMatch(/^(null|"home:[A-Za-z0-9_-]{16}:[12]")$/u);
+  });
+
+  it('D901: tabs pressed while the page’s own Back is on its way: one entry for “Move wallet” at most, never the list’s replaced', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    const hist = h.win.history;
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    tab('move').click();
+    hist.hold = true;
+    // Leaving "Move wallet" asks the browser to go back; before it has, "Move wallet" again, then Security.
+    tab('addresses').click();
+    tab('move').click();
+    expect(h.page.tab).toBe('move');
+    hist.release();
+    await flush();
+    // "Move wallet"'s entry, added once the traversal is done.
+    expect(hist.index).toBe(2);
+    expect(hist.state).toMatch(MARK(2));
+    hist.hold = false;
+    hist.back();
+    await flush();
+    expect(h.page.tab).toBe('addresses');
+    // "Your wallets" while held, then a tab change on the list's way back can't replace the list's entry.
+    tab('move').click();
+    hist.hold = true;
+    h.click('home-back');
+    expect(h.page.view).toBe('front');
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    tab('security').click();
+    hist.release();
+    await flush();
+    hist.hold = false;
+    expect(h.page.tab).toBe('security');
+    expect(hist.index).toBe(1);
+    expect(hist.state).toMatch(MARK(1));
+    hist.back();
+    await flush();
+    expect(h.page.view).toBe('front');
+    hist.forward();
+    await flush();
+    expect(h.page.tab).toBe('security');
+  });
+
+  it('D901, PR 130’s review: a traversal that lands after the page stopped waiting leaves “Move wallet”, opened again meanwhile, on screen', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    const hist = h.win.history;
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    tab('move').click();
+    hist.hold = true;
+    tab('addresses').click();
+    tab('move').click();
+    h.click('home-export-open');
+    const state = h.page.moving.state;
+    expect(h.page.tab).toBe('move');
+    advance(REWIND_GIVE_UP_MS + 1000);
+    hist.hold = false;
+    hist.release();
+    await flush();
+    // The late landing on the entry "Move wallet" was entered from changes nothing on screen.
+    expect(h.page.tab).toBe('move');
+    expect(h.page.moving.state).toBe(state);
+    expect(document.getElementById('home-export-start')).not.toBeNull();
+    expect(hist.index).toBe(1);
+    // "Move wallet" kept no entry (the page stopped waiting): Back leaves the wallet's page.
+    hist.back();
+    await flush();
+    expect(h.page.view).toBe('front');
+  });
+
+  it('D901, PR 130’s review: “Your wallets” pressed before the browser has gone back from “Move wallet” waits for it, then goes on to the list: screen and entry agree', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    const hist = h.win.history;
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    tab('move').click();
+    hist.hold = true;
+    tab('addresses').click();
+    // Not landed yet: the browser is still on "Move wallet"'s entry.
+    expect(hist.state).toMatch(MARK(2));
+    h.click('home-back');
+    expect(h.page.view).toBe('front');
+    hist.hold = false;
+    hist.release();
+    await flush();
+    await flush();
+    expect(hist.index).toBe(0);
+    expect(h.page.view).toBe('front');
+    // Back from the list leaves Home; Forward shows the wallet (on the tab chosen) again.
+    hist.back();
+    await flush();
+    expect(hist.left).toBe(1);
+    hist.forward();
+    await flush();
+    expect(h.page.view).toBe('wallet');
+    expect(h.page.tab).toBe('addresses');
+  });
+
+  it('D901, PR 130’s review: a browser that can’t go back (`history.go` throws): “Move wallet” keeps one entry over the wallet’s, however often it is left and entered', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    const hist = h.win.history;
+    const realGo = hist.go.getMockImplementation()!;
+    hist.go.mockImplementation(() => {
+      throw new Error('refused');
+    });
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    for (let i = 0; i < 5; i++) {
+      tab('move').click();
+      expect(h.page.tab).toBe('move');
+      tab(i % 2 === 0 ? 'addresses' : 'security').click();
+      expect(h.page.tab).toBe(i % 2 === 0 ? 'addresses' : 'security');
+    }
+    expect(hist.entries).toHaveLength(3);
+    tab('move').click();
+    expect(hist.entries).toHaveLength(3);
+    expect(hist.index).toBe(2);
+    // The browser's own Back still works: from "Move wallet" to the wallet's entry, then the list.
+    hist.go.mockImplementation(realGo);
+    hist.back();
+    await flush();
+    expect(h.page.view).toBe('wallet');
+    expect(h.page.tab).not.toBe('move');
+    hist.back();
+    await flush();
+    expect(h.page.view).toBe('front');
+  });
+});
+
+describe('the phone’s “Sign in again” chip (D895, as revised after PR 122’s review)', () => {
+  const LIST = () => json(200, { scopes: [mine('s1'), scope('s3')], nextCursor: null });
+  const rect = (top: number, height: number, left = 0, width = 390): DOMRect => ({ top, bottom: top + height, left, right: left + width, width, height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+  const frame = (): Promise<void> => new Promise((r) => setImmediate(r));
+  const shown = (): boolean => document.getElementById('home-again-chip')?.hasAttribute('data-shown') === true;
+
+  it('shows once the notice offers "Sign in again" and is out of view, and stays: on the list, Addresses and Security, over controls too; room at the foot while it shows', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    const chip = document.getElementById('home-again-chip') as HTMLElement;
+    expect(chip.closest('#app')).toBeNull();
+    chip.getBoundingClientRect = () => rect(window.innerHeight - 60, 44, 120, 150);
+    const banner = document.getElementById('home-banner') as HTMLElement;
+    banner.getBoundingClientRect = () => rect(-200, 60);
+    expect(shown()).toBe(false);
+    expect(document.body.classList.contains('home-chip-on')).toBe(false);
+    advance(13 * MIN + 1000);
+    // The list, mid-page: shown, with room at the page's foot.
+    expect(shown()).toBe(true);
+    expect(document.body.classList.contains('home-chip-on')).toBe(true);
+    expect(document.documentElement.style.getPropertyValue('--home-chip-space')).toBe('76px');
+    // A control under it changes nothing: it stays (no flicker).
+    (document.querySelector('#app button') as HTMLElement).getBoundingClientRect = () => rect(790, 32, 140, 80);
+    window.dispatchEvent(new Event('scroll'));
+    await frame();
+    expect(shown()).toBe(true);
+    // A wallet's Addresses and Security.
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    expect(h.page.tab).toBe('addresses');
+    expect(shown()).toBe(true);
+    h.click('home-tab-security');
+    expect(shown()).toBe(true);
+    // The notice in view: gone, and so is the room.
+    banner.getBoundingClientRect = () => rect(70, 60);
+    window.dispatchEvent(new Event('scroll'));
+    await frame();
+    expect(shown()).toBe(false);
+    expect(document.body.classList.contains('home-chip-on')).toBe(false);
+    // Hidden, it takes no click or focus: `visibility: hidden` (home.css) unless data-shown; it is a real button only when shown.
+    expect(chip.getAttribute('data-shown')).toBeNull();
+  });
+
+  it('never on “Move wallet”, in any screen of the flow, even when the flow changes screen with no scroll', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    (document.getElementById('home-again-chip') as HTMLElement).getBoundingClientRect = () => rect(780, 44, 120, 150);
+    (document.getElementById('home-banner') as HTMLElement).getBoundingClientRect = () => rect(-200, 60);
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    h.click('home-tab-move');
+    advance(13 * MIN + 1000);
+    expect(document.getElementById('home-ending')).not.toBeNull();
+    expect(shown()).toBe(false);
+    h.click('home-export-open');
+    expect(shown()).toBe(false);
+    // Security: it shows; Forward to Move wallet (D901: Security went back to the entry before it): it goes, with no
+    // scroll event.
+    h.click('home-tab-security');
+    expect(shown()).toBe(true);
+    await flush();
+    h.win.history.forward();
+    await flush();
+    expect(h.page.tab).toBe('move');
+    expect(shown()).toBe(false);
+  });
+
+  it('pressed: up to the notice, focus on its "Sign in again"; it leaves nothing; signed out it goes', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    (document.getElementById('home-again-chip') as HTMLElement).getBoundingClientRect = () => rect(780, 44, 120, 150);
+    (document.getElementById('home-banner') as HTMLElement).getBoundingClientRect = () => rect(-200, 60);
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    h.click('home-tab-security');
+    advance(13 * MIN + 1000);
+    const chip = document.getElementById('home-again-chip') as HTMLElement;
+    expect(chip.textContent).toContain('Sign in again');
+    expect(document.getElementById(chip.getAttribute('aria-describedby') ?? '')?.textContent?.trim()).toBe('Your sign-in to Passport Home ends soon.');
+    const scrolled = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    chip.click();
+    expect(scrolled).toHaveBeenCalledWith(0, 0);
+    expect(document.activeElement?.id).toBe('home-sign-in-again');
+    expect(h.page.view).toBe('wallet');
+    expect(h.page.tab).toBe('security');
+    advance(2 * MIN + 1000);
+    expect(document.getElementById('home-again-chip-why')?.textContent?.trim()).toBe('Your sign-in to Passport Home has ended.');
+    h.click('home-sign-out');
+    expect(shown()).toBe(false);
+    expect(document.body.classList.contains('home-chip-on')).toBe(false);
+  });
+});
+
+describe('PR 122’s review: Back between tabs and the tab stop', () => {
+  const LIST = () => json(200, { scopes: [mine('s1')], nextCursor: null });
+  const rect = (top: number, height: number): DOMRect => ({ top, bottom: top + height, left: 0, right: 390, width: 390, height, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+
+  it('Back or Forward to a tab with the tab list above the window brings it back into view (smooth only without reduced motion)', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    // D901: only "Move wallet" has an entry of its own over the wallet's.
+    document.getElementById('home-tab-move')?.click();
+    const scrolled = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 900 });
+    // Every redraw makes a new list: wherever it is drawn, it is 400 px above the window's top.
+    const orig = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      return this.classList.contains('home-tabs') ? rect(-400, 48) : orig.call(this);
+    };
+    h.win.history.back();
+    await flush();
+    expect(h.page.tab).toBe('addresses');
+    expect(scrolled).toHaveBeenLastCalledWith({ top: 492, behavior: 'smooth' });
+    expect(document.activeElement?.id).toBe('home-tab-addresses');
+    // Reduced motion: no smooth scroll.
+    const realMatch = window.matchMedia;
+    window.matchMedia = ((q: string) => ({ matches: q.includes('reduce'), media: q, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+    h.win.history.forward();
+    await flush();
+    expect(h.page.tab).toBe('move');
+    expect(scrolled).toHaveBeenLastCalledWith({ top: 492, behavior: 'auto' });
+    // A tab opened by a click doesn't scroll (the person is at the tabs), nor does the page's own Back it starts.
+    scrolled.mockClear();
+    document.getElementById('home-tab-addresses')?.click();
+    await flush();
+    expect(scrolled).not.toHaveBeenCalled();
+    HTMLElement.prototype.getBoundingClientRect = orig;
+    window.matchMedia = realMatch;
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 });
+  });
+
+  it('focus leaving the tab list puts the tab stop back on the open tab', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    const tab = (w: string) => document.getElementById(`home-tab-${w}`) as HTMLElement;
+    tab('addresses').focus();
+    tab('addresses').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    expect(tab('security').getAttribute('tabindex')).toBe('0');
+    expect(tab('addresses').getAttribute('tabindex')).toBe('-1');
+    // Focus moves within the list: nothing resets.
+    tab('security').dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: tab('move') }));
+    expect(tab('security').getAttribute('tabindex')).toBe('0');
+    // Focus leaves the list: the open tab (Addresses) is the stop again.
+    tab('security').dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: document.getElementById('home-back') }));
+    expect(tab('addresses').getAttribute('tabindex')).toBe('0');
+    expect(tab('security').getAttribute('tabindex')).toBe('-1');
+    expect(tab('move').getAttribute('tabindex')).toBe('-1');
+  });
+});
+
+describe('D897: the Security tab’s reads, and the badges of a shared wallet', () => {
+  const LIST = () => json(200, { scopes: [mine('s1', { apps: [app('Sodax'), app('Sodax Earn')] }), mine('s2')], nextCursor: null });
+
+  it('opening Security reads the wallet’s devices once; Back and Forward to it read nothing; another visit reads again', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    h.devicesAnswer = () => json(200, { scopes: [{ scopeId: 's1', apps: [{ appId: 'app_Sodax', name: 'Sodax', status: 'active' }], devices: [], consents: [], email: [], more: false, canStop: true }], nextCursor: null });
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    expect(h.deviceCalls()).toHaveLength(0);
+    h.click('home-tab-security');
+    await h.page.idle();
+    expect(h.deviceCalls().map((c) => c.url.search)).toEqual(['?scopeId=s1']);
+    expect(document.getElementById('home-app-devices-summary')?.textContent).toBe('Not signed in to this wallet anywhere right now.');
+    // The other sections read nothing until asked.
+    expect(h.nameCalls()).toHaveLength(0);
+    h.click('home-tab-addresses');
+    h.click('home-tab-security');
+    await h.page.idle();
+    h.win.history.back();
+    await flush();
+    h.win.history.forward();
+    await flush();
+    await h.page.idle();
+    expect(h.page.tab).toBe('security');
+    expect(h.deviceCalls()).toHaveLength(1);
+    h.click('home-back');
+    await flush();
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    h.click('home-tab-security');
+    await h.page.idle();
+    expect(h.deviceCalls()).toHaveLength(2);
+  });
+
+  it('a wallet two apps share reads "the apps" in its badge and its answer; one app keeps "the app"', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    expect(document.querySelector('.home-row[data-scope="s1"] > .badge')?.textContent).toBe('Safe if the apps close');
+    expect(document.querySelector('.home-row[data-scope="s2"] > .badge')?.textContent).toBe('Safe if the app closes');
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    expect(document.querySelector('#home-coverage .badge')?.textContent).toBe('Safe if the apps close');
+    // The answer's "No." is read with the question, before the badge; not shown.
+    expect(document.querySelector('#home-coverage > .sr-only')?.textContent).toBe('Does this wallet need these apps? No. ');
+    expect(document.querySelector('#home-coverage .home-coverage-text')?.textContent).toBe('If these apps shut down, you can still sign in to this wallet through Journear.');
+    expect([...document.querySelector('#home-coverage')!.children].map((c) => c.className.split(' ')[0])).toEqual(['sr-only', 'badge', 'home-coverage-text']);
+    expect(coverageText('partner_client', true, false, 2).badge).toBe('Needs the apps');
+    expect(coverageText('partner_client', true, false, 1).badge).toBe('Needs the app');
+  });
+});
+
+describe('D901: one card for what the apps get from the person', () => {
+  const LIST = () => json(200, { scopes: [mine('s1', { apps: [app('Sodax'), app('Sodax Earn')] }), mine('s2')], nextCursor: null });
+  const headings = (): string[] => [...document.querySelectorAll('#home-panel-security h1, #home-panel-security h2, #home-panel-security h3')].map((x) => `${x.tagName} ${x.textContent}`);
+
+  it('Security’s order: Ways to sign in, Devices and auto-approve, then the card with the email and the name; its title plural for a shared wallet, singular for one app', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    h.click('home-tab-security');
+    expect(headings()).toEqual(['H2 Ways to sign in', 'H2 Devices and auto-approve', 'H2 What these apps get from you', 'H3 Your email', 'H3 Your name']);
+    const card = document.getElementById('home-app-gets') as HTMLElement;
+    expect(card.tagName).toBe('SECTION');
+    expect(card.getAttribute('aria-labelledby')).toBe('home-app-gets-title');
+    expect(document.getElementById('home-app-gets-summary')?.textContent).toBe('Your email and your name, if you chose to share them.');
+    // Each part is a section named by its own heading.
+    expect(document.getElementById('home-app-email')?.getAttribute('aria-labelledby')).toBe('home-app-email-title');
+    expect(document.getElementById('home-app-profile')?.getAttribute('aria-labelledby')).toBe('home-app-profile-title');
+    // The devices' line no longer speaks of the email.
+    expect(document.getElementById('home-app-devices-summary')?.textContent).toBe('Where you’re signed in to this wallet, and what those devices may sign without asking.');
+    h.click('home-back');
+    await flush();
+    (document.querySelector('.home-row[data-scope="s2"]') as HTMLElement).click();
+    h.click('home-tab-security');
+    expect(headings()).toContain('H2 What this app gets from you');
+    expect(HOME_TEXT.getsTitle(1)).toBe('What this app gets from you');
+    expect(HOME_TEXT.getsTitle(2)).toBe('What these apps get from you');
+  });
+
+  it('the Security tab’s one read gives the email part its line; its rows wait for “Show email sharing”, which reads nothing more while fresh; the name reads only on its own button', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    h.devicesAnswer = () =>
+      json(200, {
+        scopes: [{ scopeId: 's1', apps: [{ appId: 'app_Sodax', name: 'Sodax', status: 'active' }, { appId: 'app_SodaxEarn', name: 'Sodax Earn', status: 'active' }], devices: [], consents: [], email: [{ appId: 'app_Sodax', addresses: ['ada@example.com'] }], more: false, canStop: true }],
+        nextCursor: null,
+      });
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    h.click('home-tab-security');
+    await h.page.idle();
+    expect(h.deviceCalls()).toHaveLength(1);
+    expect(document.getElementById('home-app-devices-summary')?.textContent).toBe('Not signed in to this wallet anywhere right now.');
+    expect(document.getElementById('home-app-email-summary')?.textContent).toBe('Your email is shared with Sodax.');
+    expect(document.getElementById('home-app-email-summary')?.hasAttribute('data-read')).toBe(true);
+    // Not the address until asked.
+    expect(pageText()).not.toContain('ada@example.com');
+    h.click('home-app-email-show');
+    await h.page.idle();
+    expect(h.deviceCalls()).toHaveLength(1);
+    expect(document.querySelector('#home-app-email .home-email')?.textContent).toContain('ada@example.com');
+    expect(document.getElementById('home-stop-email-app-s1-app_Sodax')?.textContent).toBe('Stop sharing email');
+    expect(document.activeElement?.id).toBe('home-app-email-title');
+    // The devices' cards still wait for their own button; the email rows are not in the devices section.
+    expect(h.page.devices.app).toBe('ready');
+    expect(document.getElementById('home-app-devices-show')).not.toBeNull();
+    expect(document.querySelector('#home-app-devices .home-email')).toBeNull();
+    expect(h.nameCalls()).toHaveLength(0);
+    // Leaving the page drops it: next time the email part starts closed again.
+    h.click('home-back');
+    await flush();
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    h.click('home-tab-security');
+    await h.page.idle();
+    expect(document.querySelector('#home-app-email .home-email')).toBeNull();
+    expect(document.getElementById('home-app-email-show')).not.toBeNull();
+  });
+});
+
+describe('the shell (D888)', () => {
+  const LIST = () => json(200, { scopes: [mine('s1'), scope('s3')], nextCursor: null });
+
+  it('one header outside the page’s content: who is signed in and Sign out in it while signed in (no nav: it holds no navigation), nothing of them after sign-out', async () => {
+    const h = await ready();
+    const headers = document.querySelectorAll('header');
+    expect(headers).toHaveLength(1);
+    expect(headers[0]?.closest('#app')).toBeNull();
+    // Signed out: the bar has no account part and no notice.
+    const account = document.getElementById('home-account') as HTMLElement;
+    expect(account.closest('header')).toBe(headers[0]);
+    expect(account.textContent).toBe('');
+    expect(document.getElementById('home-banner')?.textContent).toBe('');
+    h.answer = LIST;
+    await h.signIn();
+    expect(document.querySelector('nav')).toBeNull();
+    expect(account.querySelector('#home-who')?.textContent).toBe('Signed in with Google');
+    expect(account.querySelector('#home-sign-out')).not.toBeNull();
+    // The page's content has its heading, no second header, and none of the bar's parts.
+    expect(document.querySelector('#app header, #app #home-who, #app #home-sign-out, #app #home-banner')).toBeNull();
+    expect(document.getElementById('home-title')?.closest('#app')).not.toBeNull();
+    h.click('home-sign-out');
+    expect(account.textContent).toBe('');
+    expect(document.getElementById('home-who')).toBeNull();
+    expect(document.querySelectorAll('header')).toHaveLength(1);
+  });
+
+  it('the notice is a row of the bar: it sits after who is signed in, inside the header, never over the page', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    const header = document.querySelector('header') as HTMLElement;
+    const notice = document.getElementById('home-banner')?.parentElement as HTMLElement;
+    expect(notice.parentElement).toBe(header);
+    expect(notice.previousElementSibling?.id).toBe('home-account');
+    expect(notice.nextElementSibling).toBeNull();
+  });
+
+  it('a sign-in again that fails is said in the bar’s notice, where it was started, not at the top of the page', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    advance(15 * MIN);
+    // The browser blocks the window.
+    h.win.openResult = null;
+    h.click('home-sign-in-again');
+    expect(h.page.errorCode).toBe('popup_blocked');
+    expect(document.getElementById('home-notice')?.textContent).toBe('');
+    const failed = document.getElementById('home-renew-problem') as HTMLElement;
+    expect(failed.closest('#home-banner')).not.toBeNull();
+    expect(failed.textContent).toContain('Your browser blocked the sign-in window.');
+    // The ended notice and its Sign in again stay under it.
+    expect(document.getElementById('home-ended')).not.toBeNull();
+    // Dismiss takes it away; a new attempt clears it too.
+    (failed.querySelector('button.link') as HTMLElement).click();
+    expect(document.getElementById('home-renew-problem')).toBeNull();
+    expect(h.page.errorCode).toBeNull();
+  });
+
+  it('the notice is in the bar, a live region kept for the page’s life; it never touches the page’s content', async () => {
+    const h = await ready();
+    const banner = document.getElementById('home-banner');
+    expect(banner?.getAttribute('aria-live')).toBe('polite');
+    expect(banner?.closest('header')).not.toBeNull();
+    h.answer = LIST;
+    await h.signIn();
+    const app = document.getElementById('app')?.innerHTML;
+    advance(15 * MIN - HOME_EXPIRY_WARN_MS);
+    expect(document.getElementById('home-ending')?.closest('#home-banner')).toBe(banner);
+    advance(HOME_EXPIRY_WARN_MS);
+    expect(document.getElementById('home-ended')?.closest('#home-banner')).toBe(banner);
+    expect(document.getElementById('app')?.innerHTML).toBe(app);
+    // The same element throughout: a live region that is there before it speaks.
+    expect(document.getElementById('home-banner')).toBe(banner);
+  });
+
+  it('a skip link before the bar moves focus into the page and never follows its #app', async () => {
+    await ready();
+    const skip = document.body.firstElementChild as HTMLAnchorElement;
+    expect(skip.tagName).toBe('A');
+    expect(skip.textContent).toBe('Skip to content');
+    expect(skip.getAttribute('href')).toBe('#app');
+    expect(skip.nextElementSibling?.tagName).toBe('HEADER');
+    const main = document.getElementById('app') as HTMLElement;
+    expect(main.getAttribute('tabindex')).toBe('-1');
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+    skip.dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(main);
+  });
+
+  it('D895: the copy line takes no space until a copy fails (Copy and the guarded buttons are on different tabs now)', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    const line = document.getElementById('home-copied') as HTMLElement;
+    const box = line.parentElement as HTMLElement;
+    expect(box.classList.contains('reserved')).toBe(false);
+    expect(box.classList.contains('home-copied-box')).toBe(true);
+    expect(box.querySelectorAll(':scope > .sizer')).toHaveLength(0);
+    expect(line.getAttribute('role')).toBe('status');
+    expect(line.textContent).toBe('');
+    // The addresses and the Support ID sit side by side where there is room; the per-app tools come after the line.
+    expect(document.querySelector('.home-app-split > .home-app-addresses + .home-support')).not.toBeNull();
+    expect(box.nextElementSibling).toBeNull();
+    // D895: the line is in the Addresses tab's panel; the tools are in Security's, after it.
+    expect(document.getElementById('home-panel-addresses')?.contains(box)).toBe(true);
+    expect(document.getElementById('home-panel-security')?.contains(document.getElementById('home-app-extras'))).toBe(true);
   });
 });
 
@@ -849,7 +2240,7 @@ describe('the sign-in’s end', () => {
     const h = await ready();
     h.answer = LIST;
     await h.signIn();
-    (document.querySelector('.home-card[data-scope="s1"] .home-open') as HTMLElement).click();
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
     const before = document.getElementById('home-content')?.innerHTML;
     advance(15 * MIN - HOME_EXPIRY_WARN_MS - 1000);
     expect(h.page.session).toBe('active');
@@ -876,7 +2267,7 @@ describe('the sign-in’s end', () => {
     await h.page.idle();
     expect(h.appCalls()).toHaveLength(1);
     expect(h.page.requests).toBe(1);
-    expect([...document.querySelectorAll('.home-card')].map((c) => c.getAttribute('data-scope'))).toEqual(['s1', 's3']);
+    expect([...document.querySelectorAll('.home-row[data-scope]')].map((c) => c.getAttribute('data-scope'))).toEqual(['s1', 's3']);
   });
 
   it('notices the end when the page is shown again after its timers slept', async () => {
@@ -899,7 +2290,7 @@ describe('the sign-in’s end', () => {
     await h.page.idle();
     expect(h.page.session).toBe('ended');
     expect(h.appCalls()).toHaveLength(2);
-    expect([...document.querySelectorAll('.home-card')].map((c) => c.getAttribute('data-scope'))).toEqual(['s1', 's3']);
+    expect([...document.querySelectorAll('.home-row[data-scope]')].map((c) => c.getAttribute('data-scope'))).toEqual(['s1', 's3']);
     expect(document.getElementById('home-ended')).not.toBeNull();
     expect(document.getElementById('home-problem')).toBeNull();
     advance(30 * MIN);
@@ -912,7 +2303,7 @@ describe('the sign-in’s end', () => {
     h.answer = LIST;
     await h.signIn();
     const first = (await verifiedHeader(h.appCalls()[0] as Call)).header;
-    (document.querySelector('.home-card[data-scope="s1"] .home-open') as HTMLElement).click();
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
     advance(15 * MIN);
     expect(h.page.session).toBe('ended');
     const before = document.getElementById('home-content')?.innerHTML;
@@ -955,7 +2346,7 @@ describe('the sign-in’s end', () => {
     await h.signIn('sub-2', 'home-sign-in-again');
     expect(h.page.session).toBe('active');
     expect(h.appCalls()).toHaveLength(2);
-    expect([...document.querySelectorAll('.home-card')].map((c) => c.getAttribute('data-scope'))).toEqual(['s2']);
+    expect([...document.querySelectorAll('.home-row[data-scope]')].map((c) => c.getAttribute('data-scope'))).toEqual(['s2']);
     expect(pageText()).not.toContain('App s1');
   });
 
@@ -971,14 +2362,14 @@ describe('the sign-in’s end', () => {
     // Account B signs in while A's request is still on its way.
     h.answer = () => json(200, { scopes: [mine('s2', { apps: [app('B only')] })], nextCursor: null });
     await h.signInStart('sub-2', 'home-sign-in-again');
-    await until(() => document.querySelector('.home-card[data-scope="s2"]') !== null, 'account B’s list');
-    expect([...document.querySelectorAll('.home-card')].map((c) => c.getAttribute('data-scope'))).toEqual(['s2']);
+    await until(() => document.querySelector('.home-row[data-scope="s2"]') !== null, 'account B’s list');
+    expect([...document.querySelectorAll('.home-row[data-scope]')].map((c) => c.getAttribute('data-scope'))).toEqual(['s2']);
     release(json(200, { scopes: [mine('s7', { apps: [app('A secret app')], supportId: 'HANA-ZZZZ-ZZZZ' })], nextCursor: null }));
     await h.page.idle();
     await tick();
     expect(pageText()).not.toContain('A secret app');
     expect(document.documentElement.outerHTML).not.toContain('HANA-ZZZZ-ZZZZ');
-    expect([...document.querySelectorAll('.home-card')].map((c) => c.getAttribute('data-scope'))).toEqual(['s2']);
+    expect([...document.querySelectorAll('.home-row[data-scope]')].map((c) => c.getAttribute('data-scope'))).toEqual(['s2']);
     expect(h.page.errorCode).toBeNull();
   });
 
@@ -999,7 +2390,7 @@ describe('the sign-in’s end', () => {
     expect(h.page.errorCode).toBeNull();
     expect(document.getElementById('home-problem')).toBeNull();
     expect(pageText()).not.toContain('not reachable');
-    expect([...document.querySelectorAll('.home-card')]).toHaveLength(2);
+    expect([...document.querySelectorAll('.home-row[data-scope]')]).toHaveLength(2);
     expect(document.getElementById('home-more')?.hasAttribute('disabled')).toBe(false);
     advance(MIN);
     await h.page.idle();
@@ -1019,7 +2410,7 @@ describe('the sign-in’s end', () => {
     expect(h.page.session).toBe('ended');
     expect(h.page.errorCode).toBe('login_cancelled');
     expect(document.getElementById('home-ended')).not.toBeNull();
-    expect([...document.querySelectorAll('.home-card')]).toHaveLength(2);
+    expect([...document.querySelectorAll('.home-row[data-scope]')]).toHaveLength(2);
   });
 
   it('keeps the sign-in in memory only: no storage, no URL, no log', async () => {
@@ -1027,7 +2418,7 @@ describe('the sign-in’s end', () => {
     const h = await ready();
     h.answer = LIST;
     await h.signIn();
-    (document.querySelector('.home-card[data-scope="s1"] .home-open') as HTMLElement).click();
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
     advance(15 * MIN);
     await h.signIn('sub-1', 'home-sign-in-again');
     expect(setItem).not.toHaveBeenCalled();
@@ -1096,10 +2487,17 @@ describe('API refusals', () => {
     expect(h.page.stage).toBe('signed_in');
     expect(h.page.list).toBe('error');
     expect(h.page.errorCode).toBe('home_directory_unavailable');
-    const alert = document.getElementById('home-problem');
+    // D893: the group says what failed, with the refusal and "Try again" together, never a lone button.
+    const alert = document.getElementById('home-list-failed');
     expect(alert?.getAttribute('role')).toBe('alert');
+    expect(alert?.closest('#home-mine')).not.toBeNull();
+    expect(alert?.querySelector('strong')?.textContent).toBe('Your wallets didn’t load');
     expect(alert?.textContent).toContain('Passport Home is not reachable right now.');
-    expect([...(alert?.querySelectorAll('.code') ?? [])].map((x) => x.textContent)).toEqual(['Code: home_directory_unavailable', 'Request: req_9']);
+    expect([...(alert?.querySelectorAll('.code') ?? [])].map((x) => x.textContent)).toEqual(['Error code (for support): home_directory_unavailable', 'Request ID (for support): req_9']);
+    expect(document.getElementById('home-reload')?.closest('#home-list-failed')).toBe(alert);
+    // "Other apps" says its list didn't load either; the search still works.
+    expect(document.getElementById('home-others-failed')?.textContent).toBe('The list of other apps didn’t load either. You can still find an app by name.');
+    expect(document.getElementById('home-search')).not.toBeNull();
     expect(pageText()).not.toContain('D1 is down');
     advance(5 * MIN);
     await h.page.idle();
@@ -1120,7 +2518,7 @@ describe('API refusals', () => {
     h.click('home-more');
     await h.page.idle();
     expect(document.getElementById('home-problem')?.textContent).toContain('Too many requests.');
-    expect([...document.querySelectorAll('.home-card')]).toHaveLength(2);
+    expect([...document.querySelectorAll('.home-row[data-scope]')]).toHaveLength(2);
     expect(h.page.session).toBe('active');
     advance(2 * MIN);
     await h.page.idle();
@@ -1144,17 +2542,29 @@ describe('“Your name” on the page (home-profile.ts)', () => {
   const LIST = () => json(200, { scopes: [mine('s1')], nextCursor: null });
   const ADA = { givenName: 'Ada', familyName: 'Lovelace' };
 
-  it('sits on the front page after the devices, reads nothing at sign-in, and reads once on a click', async () => {
+  it('D893: its own view under “Your account”; nothing is read at sign-in, opening the view reads once', async () => {
     const h = await ready();
     h.answer = LIST;
     await h.signIn();
-    expect(document.getElementById('home-profile-show')).not.toBeNull();
+    expect(document.getElementById('home-profile')).toBeNull();
+    expect(document.getElementById('home-open-profile')?.closest('#home-your-account')).not.toBeNull();
     expect(h.nameCalls()).toEqual([]);
     h.nameAnswer = () => json(200, { name: ADA, shares: [], more: false, app: null });
-    h.click('home-profile-show');
+    h.click('home-open-profile');
+    expect(h.page.view).toBe('profile');
     await h.page.idle();
     expect(h.nameCalls().map((c) => c.url.pathname + c.url.search)).toEqual(['/v1/home/profile']);
     expect(h.page.profile.front).toBe('ready');
+    expect((document.getElementById('home-name-given') as HTMLInputElement).value).toBe('Ada');
+    expect([...document.querySelectorAll('#app h1, #app h2')].map((x) => `${x.tagName} ${x.textContent}`)).toEqual(['H1 Your name', 'H2 Apps you share your name with']);
+    expect(document.title).toBe('Your name – Passport Home');
+    expect(document.getElementById('home-back')?.textContent).toBe('Your wallets');
+    // Back on the front page and in again: what it shows stays, and nothing is read again.
+    h.click('home-back');
+    expect(document.activeElement?.id).toBe('home-open-profile');
+    h.click('home-open-profile');
+    await h.page.idle();
+    expect(h.nameCalls()).toHaveLength(1);
     expect((document.getElementById('home-name-given') as HTMLInputElement).value).toBe('Ada');
   });
 
@@ -1162,9 +2572,12 @@ describe('“Your name” on the page (home-profile.ts)', () => {
     const h = await ready();
     h.answer = LIST;
     await h.signIn();
-    (document.querySelector('.home-card[data-scope="s1"] .home-open') as HTMLElement).click();
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
     const extras = [...(document.getElementById('home-app-extras')?.children ?? [])].map((c) => c.id);
-    expect(extras.slice(0, 2)).toEqual(['home-app-devices', 'home-app-profile']);
+    // D895, D901: the Security tab holds the ways to sign in, the devices, then one card for what the apps get: the
+    // email, then the name (option A's a3).
+    expect(extras).toEqual(['home-sign-ins', 'home-app-devices', 'home-app-gets']);
+    expect([...(document.getElementById('home-app-gets')?.children ?? [])].map((c) => c.id)).toEqual(['home-app-gets-title', 'home-app-gets-summary', 'home-app-email', 'home-app-profile']);
     expect(h.nameCalls()).toEqual([]);
     h.nameAnswer = (url) => json(200, { name: ADA, shares: [], more: false, app: { appId: url.searchParams.get('appId'), shared: false } });
     h.click('home-app-profile-show');
@@ -1173,7 +2586,7 @@ describe('“Your name” on the page (home-profile.ts)', () => {
     expect(document.getElementById('home-app-name-share-app_Apps1')?.textContent).toBe('Share my name with App s1');
     // Leaving the page closes it: back on it, it reads again only when asked.
     h.click('home-back');
-    (document.querySelector('.home-card[data-scope="s1"] .home-open') as HTMLElement).click();
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
     expect(document.getElementById('home-app-profile-show')).not.toBeNull();
     expect(h.nameCalls()).toHaveLength(1);
   });
@@ -1183,7 +2596,7 @@ describe('“Your name” on the page (home-profile.ts)', () => {
     h.answer = LIST;
     await h.signIn();
     h.nameAnswer = () => json(200, { name: ADA, shares: [], more: false, app: null });
-    h.click('home-profile-show');
+    h.click('home-open-profile');
     await h.page.idle();
     advance(15 * MIN);
     expect(h.page.session).toBe('ended');
@@ -1199,7 +2612,7 @@ describe('“Your name” on the page (home-profile.ts)', () => {
     h.answer = LIST;
     await h.signIn();
     h.nameAnswer = () => json(200, { name: ADA, shares: [], more: false, app: null });
-    h.click('home-profile-show');
+    h.click('home-open-profile');
     await h.page.idle();
     const given = document.getElementById('home-name-given') as HTMLInputElement;
     given.value = 'Typed, never saved';
@@ -1208,9 +2621,52 @@ describe('“Your name” on the page (home-profile.ts)', () => {
     expect(document.documentElement.outerHTML).not.toContain('Lovelace');
     await h.signIn('sub-2');
     expect(h.page.profile.front).toBe('closed');
+    expect(h.page.view).toBe('front');
     expect(document.getElementById('home-name-given')).toBeNull();
-    expect(document.getElementById('home-profile-show')).not.toBeNull();
     expect(document.documentElement.outerHTML).not.toContain('Typed, never saved');
     expect(document.documentElement.outerHTML).not.toContain('Lovelace');
+  });
+});
+
+describe('“Ways to sign in” on the page (home-sign-ins.ts, D874)', () => {
+  it('sits on each app’s page, reads the chain only when asked, for the signed-in identity, and starts over for another account', async () => {
+    const views: { method: string; args: unknown }[] = [];
+    const h = await ready({
+      view: async (s, method, args) => {
+        expect(s).toBe(ENV.signer);
+        views.push({ method, args });
+        const a = args as { scope_id: string; provider: string; sub: string };
+        return method.endsWith(':get_identity') ? { key: identityKeyHex(a.scope_id, a.provider, a.sub), status: 'own', opened: true, root: null, effective_at_ms: null, account_epoch: 0 } : null;
+      },
+    });
+    h.answer = () => json(200, { scopes: [mine('s1')], nextCursor: null });
+    await h.signIn();
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    await h.page.idle();
+    expect(document.getElementById('home-sign-ins-title')?.textContent).toBe('Ways to sign in');
+    expect(views).toEqual([]);
+    expect(h.page.signIns.state).toBe('closed');
+    h.click('home-sign-ins-show');
+    await h.page.idle();
+    const args = { scope_id: 's1', provider: 'google', sub: 'sub-1' };
+    expect(views).toEqual([
+      { method: 'primary:get_identity', args },
+      { method: 'primary:get_account', args },
+      { method: 'second:get_identity', args },
+      { method: 'second:get_account', args },
+    ]);
+    expect(h.page.signIns.state).toBe('ready');
+    expect(document.querySelector('#home-sign-ins-list > li')?.textContent).toContain('Your Google account');
+    // Back and in again: what was read is shown again, nothing is read.
+    h.click('home-back');
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    expect(h.page.signIns.state).toBe('ready');
+    expect(views).toHaveLength(4);
+    // Signed out, then another account: nothing of the first one's stays.
+    h.click('home-sign-out');
+    await h.signIn('sub-2');
+    (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
+    expect(h.page.signIns.state).toBe('closed');
+    expect(views).toHaveLength(4);
   });
 });

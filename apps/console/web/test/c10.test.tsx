@@ -83,10 +83,10 @@ describe('a fresh sign-in, end to end in the SPA', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/actions/act_1'));
     expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'origin.add', params: { appId: 'app_1', add: ['https://bücher.example'] }, returnTo: { page: 'origins', appId: 'app_1' } });
     expect(headerOf('/api/orgs/org_a/actions', 'x-hana-console')).toBe('1');
-    expect(await screen.findByText('Add origins')).toBeTruthy();
+    expect(await screen.findByText('Add web addresses')).toBeTruthy();
     expect(screen.getByText('IDN')).toBeTruthy();
     expect(screen.getByText('https://xn--bcher-kva.example')).toBeTruthy();
-    expect(screen.getByText(/internationalised \(punycode\) name/u)).toBeTruthy();
+    expect(screen.getByText(/international letters \(an internationalised, punycode name\)/u)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm with Google' }));
     await waitFor(() => expect(assign).toHaveBeenCalledWith('https://console-auth.test/start?f=xyz'));
   });
@@ -145,8 +145,14 @@ describe('a fresh sign-in, end to end in the SPA', () => {
     at('/orgs/org_a/apps/app_1/signing');
     fireEvent.change(await screen.findByLabelText(/Policy \(JSON/u), { target: { value: JSON.stringify(policyJson()) } });
     fireEvent.click(screen.getByRole('button', { name: 'Check and preview' }));
-    expect(await screen.findByText('Allow automatic signing?')).toBeTruthy();
-    expect(screen.getByText('“Swaps on Example”')).toBeTruthy();
+    // The consent screen is drawn in the preview's shadow root, with the popup's stylesheet (D899).
+    const consent = await waitFor(() => {
+      const root = (document.querySelector('.consent-preview .window-host') as HTMLElement | null)?.shadowRoot;
+      expect(root?.textContent).toContain('Allow automatic approvals?');
+      return root!;
+    });
+    expect(consent.textContent).toContain('“Swaps on Example”');
+    expect(consent.querySelector('.consent-frame .example-mark')?.textContent).toBe('Example: not a real request');
     expect(bodyOf('/api/orgs/org_a/apps/app_1/policy/check')).toEqual({ policy: policyJson() });
     fireEvent.click(screen.getByRole('button', { name: /Propose this policy/u }));
     await waitFor(() => expect(window.location.pathname).toBe('/actions/act_3'));
@@ -164,7 +170,48 @@ describe('a fresh sign-in, end to end in the SPA', () => {
     expect(alert.textContent).toContain('The policy has problems');
     expect(within(alert).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['label: required', 'v: must be 1']);
     expect(alert.textContent).toContain('policy_invalid');
-    expect(screen.queryByText('Allow automatic signing?')).toBeNull();
+    expect(document.querySelector('.consent-preview')).toBeNull();
+  });
+});
+
+describe('an app that shares a wallet (D915)', () => {
+  const shared = (extra: Record<string, unknown> = {}) => ({ ...APP, sharedScope: true, createdByKind: 'hana', sharedWallet: true, ...extra });
+
+  it('Signing shows that auto-approve is off and no policy editor, even for an on-chain owner; raw signing is unchanged', async () => {
+    signedIn();
+    routes['/api/orgs/org_a/apps/app_1'] = { body: { app: shared() } };
+    at('/orgs/org_a/apps/app_1/signing');
+    expect(await screen.findByText(/Auto-approve is off for apps that share a wallet\. This app uses the same wallet as other apps/u)).toBeTruthy();
+    expect(screen.queryByLabelText(/Policy \(JSON/u)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Check and preview' })).toBeNull();
+    // Raw signing waits for the scope's on-chain owners to be read, as before.
+    expect(await screen.findByRole('button', { name: /Turn raw signing on/u })).toBeTruthy();
+    expect(screen.queryByLabelText(/Policy \(JSON/u)).toBeNull();
+  });
+
+  it('a platform-created app on an unmarked scope gets the same; a policy found there can still be removed', async () => {
+    signedIn();
+    routes['/api/orgs/org_a/apps/app_1'] = { body: { app: shared({ sharedScope: false, createdByKind: 'platform', settings: { ...APP.settings, policy: { policyId: 'p'.repeat(64), label: 'Found', json: {} } } }) } };
+    at('/orgs/org_a/apps/app_1/signing');
+    expect(await screen.findByText(/Auto-approve is off for apps that share a wallet/u)).toBeTruthy();
+    expect(screen.queryByLabelText(/Policy \(JSON/u)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Remove the policy' })).toBeTruthy();
+  });
+
+  it('the overview says it is off and doesn’t suggest a policy; an app that doesn’t share one still does', async () => {
+    signedIn();
+    routes['/api/orgs/org_a/apps/app_1'] = { body: { app: shared() } };
+    at('/orgs/org_a/apps/app_1');
+    expect(await screen.findByText('Off for apps that share a wallet: users approve every request')).toBeTruthy();
+    expect(screen.queryByText(/an auto-approve policy \(/u)).toBeNull();
+    cleanup();
+    routes['/api/orgs/org_a/apps/app_1'] = { body: { app: { ...APP, sharedScope: false, createdByKind: 'hana', sharedWallet: false } } };
+    at('/orgs/org_a/apps/app_1');
+    expect(await screen.findByText('None: users approve every request')).toBeTruthy();
+    expect(screen.getByText(/an auto-approve policy \(/u)).toBeTruthy();
+    cleanup();
+    at('/orgs/org_a/apps/app_1/signing');
+    expect(await screen.findByLabelText(/Policy \(JSON/u)).toBeTruthy();
   });
 });
 
@@ -230,14 +277,14 @@ describe('changes that need an on-chain owner of the scope (Origins, Signing)', 
     signedIn('owner', 'active', false);
     routes['/api/orgs/org_a/apps/app_1'] = { body: { app: { ...APP, settings: { ...APP.settings, policy: { policyId: 'p'.repeat(64), label: 'Swaps', json: {} } } } } };
     await sections('/origins');
-    const why = await screen.findByText(/Adding origins needs an on-chain owner of this app’s scope/u);
+    const why = await screen.findByText(/Adding web addresses needs an on-chain owner of this app’s scope/u);
     expect(why.textContent).toContain('your Google account isn’t one (its on-chain owner is boss@partner.example)');
     expect(why.textContent).toContain('An on-chain owner can add you on the scope page');
     expect(screen.getByRole('link', { name: 'scope page' }).getAttribute('href')).toBe('/orgs/org_a/scopes/s1');
     expect(screen.queryByPlaceholderText('https://app.example.com')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Review and confirm with Google' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Remove' })).toBeTruthy();
-    expect(screen.getByText(/An on-chain owner of the app’s scope adds|Allowed origins/u)).toBeTruthy();
+    expect(screen.getAllByText(/An on-chain owner of the app’s scope adds|^Web addresses \(origins\)$/u).length).toBeGreaterThan(0);
     cleanup();
     await sections('/signing');
     expect(await screen.findByText(/Setting a policy needs an on-chain owner/u)).toBeTruthy();
@@ -253,7 +300,7 @@ describe('changes that need an on-chain owner of the scope (Origins, Signing)', 
     signedIn('owner', 'active', false);
     routes['/api/orgs/org_a/scopes/s1'] = { body: scopeAnswer(false, [{ kind: 'near', accountId: 'hana-smoke.testnet' }, { kind: 'other_google' }]) };
     await sections('/origins');
-    const why = await screen.findByText(/Adding origins needs an on-chain owner/u);
+    const why = await screen.findByText(/Adding web addresses needs an on-chain owner/u);
     expect(why.textContent).toContain('its on-chain owners are the NEAR account hana-smoke.testnet, a Google account outside your organisation');
     expect(why.textContent).toContain('ask Journear to add you');
   });
@@ -261,7 +308,7 @@ describe('changes that need an on-chain owner of the scope (Origins, Signing)', 
   it('a viewer reads no scope and gets the viewer line; NEAR down shows the error with a retry, never the form', async () => {
     signedIn('viewer');
     await sections('/origins');
-    expect(screen.getByText('Only owners can add or remove origins.')).toBeTruthy();
+    expect(screen.getByText('Only owners can add or remove web addresses.')).toBeTruthy();
     cleanup();
     await sections('/signing');
     expect(screen.getByText('Only owners can set or remove the policy.')).toBeTruthy();
@@ -288,6 +335,18 @@ describe('the emailed cancel pages', () => {
     expect(bodyOf('/api/cancel')).toEqual({ changeId: 'gc_1', token });
     expect(headerOf('/api/cancel', 'x-hana-console')).toBe('1');
     expect(calls.every((c) => !c.url.includes(token))).toBe(true);
+  });
+
+  it('/cancel/lc_…: a change to request labels (D894) gets its own words and posts the same way; opening it sends nothing', async () => {
+    const token = 'L'.repeat(43);
+    routes['/api/cancel'] = { body: { id: 'lc_1', labelId: 'pl_1', state: 'cancelled' } };
+    at(`/cancel/lc_1#t=${token}`);
+    const button = await screen.findByRole('button', { name: 'Cancel this change to request labels' });
+    expect(screen.getByText(/request labels announced in the email/u)).toBeTruthy();
+    expect(calls).toEqual([]);
+    fireEvent.click(button);
+    await screen.findByRole('status');
+    expect(bodyOf('/api/cancel')).toEqual({ changeId: 'lc_1', token });
   });
 
   it('a used link (single use) or a wrong one says so', async () => {
@@ -519,5 +578,102 @@ describe('the Users screen (D310, D346)', () => {
     const dd = within(screen.getByRole('heading', { name: 'User' }).closest('section')!).getByText('(last name only)').closest('dd')!;
     expect(dd.textContent).toBe(`${markup} (last name only)`);
     expect(document.querySelector('img')).toBeNull();
+  });
+});
+
+describe('one person across the org’s apps (D925)', () => {
+  /** A label of the facts, its "(all your apps)" on a line of its own. */
+  const dt = (text: string) => (_: string, el: Element | null) => el?.tagName === 'DT' && el.textContent === text;
+  const PERSON = { userId: 'u1_AbCdEfGhIjKlMnOpQrStUv', supportId: 'HANA-ABCD-EFGH', scopeId: 's1', createdAt: 0, lastSeenAt: 0, accounts: [{ kind: 'google', status: 'active' }], wallets: [], email: null, name: null, sharedScope: true };
+  const LINK = {
+    userId: PERSON.userId,
+    supportId: PERSON.supportId,
+    scopeId: 's1',
+    match: { kind: 'supportId', of: 'app', appId: 'app_stamps' },
+    apps: [
+      { appId: 'app_stamps', appName: 'Stamp Rally', userId: 'u1_ZyXwVuTsRqPoNmLkJiHgFA', supportId: 'HANA-7Q2M-K4XP', firstSeenAt: Date.UTC(2026, 10, 20), lastSeenAt: Date.UTC(2026, 10, 24) },
+      { appId: 'app_coffee', appName: 'Coffee Club', userId: PERSON.userId, supportId: PERSON.supportId, firstSeenAt: Date.UTC(2026, 10, 1), lastSeenAt: Date.UTC(2026, 10, 2) },
+    ],
+    truncated: false,
+  };
+  const setUp = (role: 'owner' | 'viewer') => {
+    routes['/api/me'] = { body: { ...ME, features: { users: true } } };
+    routes['/api/orgs/org_a'] = { body: org(role) };
+    routes['/api/orgs/org_a/apps'] = { body: { apps: [{ ...APP, sharedScope: true }] } };
+    routes['/api/orgs/org_a/users'] = { body: { users: [PERSON] } };
+    routes[`/api/orgs/org_a/users/${PERSON.userId}`] = { body: { user: { ...PERSON, emails: [] } } };
+    routes['/api/orgs/org_a/users/link'] = () => ({ body: { link: LINK } });
+  };
+
+  it('the list and the detail label a shared wallet’s IDs as the person’s for all your apps', async () => {
+    setUp('viewer');
+    at('/orgs/org_a/users');
+    expect(await screen.findByText(PERSON.userId)).toBeTruthy();
+    expect(screen.getAllByText('all your apps')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: `Open ${PERSON.userId}` }));
+    expect(await screen.findByText(dt('User ID (all your apps)'))).toBeTruthy();
+    expect(screen.getByText(dt('Support ID (all your apps)'))).toBeTruthy();
+  });
+
+  it('a viewer: no search across apps, and the detail says only owners can see each app’s ID; nothing is asked of the server', async () => {
+    setUp('viewer');
+    at('/orgs/org_a/users');
+    fireEvent.click(await screen.findByRole('button', { name: `Open ${PERSON.userId}` }));
+    expect(await screen.findByText('Only owners can see this person’s ID on each of your apps.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Show their ID on each app' })).toBeNull();
+    expect(screen.queryByText('Find a person by an app’s ID')).toBeNull();
+    expect(calls.some((c) => c.url === '/api/orgs/org_a/users/link')).toBe(false);
+  });
+
+  it('an owner opens “This person on your apps”: one POST (purpose panel), each app’s IDs, the sharing rule beside them', async () => {
+    setUp('owner');
+    at('/orgs/org_a/users');
+    fireEvent.click(await screen.findByRole('button', { name: `Open ${PERSON.userId}` }));
+    // Nothing is looked up until the owner asks.
+    fireEvent.click(await screen.findByRole('button', { name: 'Show their ID on each app' }));
+    const section = (await screen.findByRole('heading', { name: 'This person on your apps' })).closest('section')!;
+    await waitFor(() => expect(within(section).getByText('u1_ZyXwVuTsRqPoNmLkJiHgFA')).toBeTruthy());
+    expect(bodyOf('/api/orgs/org_a/users/link')).toEqual({ query: PERSON.userId, purpose: 'panel' });
+    expect(within(section).getByText('HANA-7Q2M-K4XP')).toBeTruthy();
+    expect(within(section).getByText('Stamp Rally')).toBeTruthy();
+    expect(within(section).getByText('Never give one partner another partner’s ID for the same person. Each partner should only see its own.')).toBeTruthy();
+    expect(within(section).getByText('Only owners can see this. Each look-up is recorded in your Audit.')).toBeTruthy();
+  });
+
+  it('an owner finds a person by an app’s Support ID: one POST (purpose search), which code it is, and Open this person', async () => {
+    setUp('owner');
+    at('/orgs/org_a/users');
+    const box = await screen.findByLabelText('User ID or Support ID from one of your apps');
+    fireEvent.change(box, { target: { value: 'hana-7q2m-k4xp' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find' }));
+    expect(await screen.findByText('This is the Support ID Stamp Rally has for this person.')).toBeTruthy();
+    expect(bodyOf('/api/orgs/org_a/users/link')).toEqual({ query: 'hana-7q2m-k4xp', purpose: 'search' });
+    fireEvent.click(screen.getByRole('button', { name: 'Open this person' }));
+    expect(await screen.findByText(dt('User ID (all your apps)'))).toBeTruthy();
+  });
+
+  it('a refusal reads in plain words: not found, ambiguous, the limits', async () => {
+    setUp('owner');
+    let answer: { status: number; body: unknown } = { status: 404, body: { error: { code: 'not_found', message: 'Not found' } } };
+    routes['/api/orgs/org_a/users/link'] = () => answer;
+    at('/orgs/org_a/users');
+    const box = await screen.findByLabelText('User ID or Support ID from one of your apps');
+    fireEvent.change(box, { target: { value: 'HANA-ZZZZ-ZZZZ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find' }));
+    expect(await screen.findByText('Not found, or you aren’t a member of it.')).toBeTruthy();
+    answer = { status: 409, body: { error: { code: 'ambiguous', message: 'More than one person has this Support ID: ask for their User ID' } } };
+    fireEvent.click(screen.getByRole('button', { name: 'Find' }));
+    expect(await screen.findByText('More than one person has this Support ID. Ask for their User ID instead.')).toBeTruthy();
+  });
+
+  it('an org with no shared wallet: no search across apps, even for an owner', async () => {
+    setUp('owner');
+    routes['/api/orgs/org_a/apps'] = { body: { apps: [APP] } };
+    routes['/api/orgs/org_a/users'] = { body: { users: [{ ...PERSON, sharedScope: false }] } };
+    at('/orgs/org_a/users');
+    expect(await screen.findByText(PERSON.userId)).toBeTruthy();
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/orgs/org_a/apps')).toBe(true));
+    expect(screen.queryByText('Find a person by an app’s ID')).toBeNull();
+    expect(screen.queryByText('all your apps')).toBeNull();
   });
 });

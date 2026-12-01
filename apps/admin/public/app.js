@@ -82,10 +82,11 @@ const btn = (kind, opts = {}) => ['jp-btn', `jp-btn-${kind}`, opts.small ? 'jp-b
 const time = (ms) => (typeof ms === 'number' ? `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC` : '');
 /** A short span: `4 min`, `3 h 5 min`, `2 d 4 h`. */
 function span(ms) {
-  const abs = Math.abs(ms);
-  const days = Math.floor(abs / 86_400_000);
-  const hours = Math.floor((abs % 86_400_000) / 3_600_000);
-  const mins = Math.round((abs % 3_600_000) / 60_000);
+  // Rounded to the minute first, so 23 h 59 min 40 s reads "24 h 0 min", never "23 h 60 min".
+  const total = Math.round(Math.abs(ms) / 60_000);
+  const days = Math.floor(total / 1440);
+  const hours = Math.floor((total % 1440) / 60);
+  const mins = total % 60;
   return days ? `${days} d ${hours} h` : hours ? `${hours} h ${mins} min` : `${mins} min`;
 }
 /** `4 min ago` / `in 2 d 3 h`, from the reader's clock. */
@@ -411,6 +412,9 @@ const ERRORS = {
   // The gate of D242 (not member passkeys, which aren't built): one partner organisation until passkeys ship, off testnet (D698).
   passkeys_required: ['Only one partner organisation for now', 'Until partner passkeys ship, only one partner organisation can exist on this network (testnet has no such limit), and another partner organisation, or an open invite to create one, already exists. Revoke that invite under Pending invites if it was a mistake, or choose type Internal.'],
   org_frozen: ['This organisation is frozen', 'Unfreeze it first if the change should go ahead.'],
+  mirror_failed: ['Platform keys weren’t updated', 'The organisation’s own change went through. Press the button again; the hourly check repeats it too.'],
+  mirror_held: ['Platform keys stay stopped for now', 'They were stopped less than 10 minutes ago. The hourly check turns them back on; nothing else to do.'],
+  console_freeze_failed: ['The organisation wasn’t frozen', 'Its platform keys were stopped anyway. Press Freeze again; if it stays unfrozen, the hourly check turns its platform keys back on.'],
   user_disabled: ['This user is disabled', 'Enable the user first if the change should go ahead.'],
   already_member: ['This person is already a member', 'Change their role in Members instead.'],
   invite_invalid: ['That invite can’t be used', 'It was revoked, accepted or has expired. Send a new invite.'],
@@ -429,6 +433,9 @@ const ERRORS = {
   already_acknowledged: ['Someone already acknowledged this alert', 'Reload the page to see who.'],
   directory_unavailable: ['The user directory isn’t available', 'The email issuer is missing in this environment or didn’t answer. Try again in a minute.'],
   directory_refused: ['The user directory refused your staff identity', 'Its admin Access settings differ from this console’s (docs/operations.md "Users screen").'],
+  api_outdated: ['This page is newer than the API', 'Nothing was done. Deploy the API first, then this admin console, and try again.'],
+  console_outdated: ['This page is newer than the partner console’s Worker', 'Nothing was done: that Worker keeps the audit log. Deploy it first, then try again.'],
+  key_confirmation_required: ['Confirm what the engineer said first', 'Tick “An engineer has confirmed the key is safe or replaced” only when an engineer has told you so. Nothing was done.'],
 };
 
 /** An error as {title, detail, hint, code, status}: plain words first, the server's own text and the code underneath. */
@@ -1087,7 +1094,8 @@ function appState(a) {
   if (a.suspendedBy) return h('span', {}, badge('Suspended', 'bad'), h('span', { class: 'sub' }, `by ${suspendedBy(a.suspendedBy).join(', ')}`));
   return badge('Active', 'ok');
 }
-const ACTOR = { hana: `${BRAND.company} staff`, member: 'Member', system: 'System', link: 'Account link' };
+// D916: `platform` is an org's platform key (its pkc_… id shown beside it); nothing writes it yet.
+const ACTOR = { hana: `${BRAND.company} staff`, member: 'Member', system: 'System', link: 'Account link', platform: 'Platform key' };
 const actor = (kind, id) => h('span', {}, ACTOR[kind] || kind, id ? h('span', { class: 'sub' }, id) : '');
 const CHANGE_KIND = { origin_add: 'Add an origin', policy_set: 'Set an auto-approve policy', raw_sign_on: 'Turn raw signing on' };
 const CHANGE_STATUS = { pending: ['Pending', 'warning'], active: ['In force', 'ok'], cancelled: ['Cancelled', ''], ended: ['Ended', ''] };
@@ -1105,11 +1113,71 @@ const LOG_KIND = {
   'key.created': 'Key created',
   'key.revoked': 'Key revoked',
   'key.rotated': 'Key rotated',
-  'origin.proposed': 'Origin proposed',
-  'origin.removed': 'Origin removed',
+  'origin.proposed': 'Web address asked for',
+  'origin.removed': 'Web address removed',
+  'origin.frame_only': 'Web address set to work only inside your other pages',
   'org.security_contacts': 'Security contacts replaced',
   'scope.assigned': 'Scope moved to this organisation',
+  'scope.app_user_ids': 'Scope marked as a shared wallet',
+  'labels.proposed': 'Request labels proposed',
+  'labels.removed': 'Request labels removed',
+  'labels.activated': 'Request labels in force',
+  'labels.blocked': 'Request labels blocked by Journear',
+  'labels.allowed': 'Request labels allowed by Journear',
+  'labels.switched_off': 'Request labels switched off by Journear',
+  'labels.switched_on': 'Request labels switched back on by Journear',
+  'labels.review_on': 'Journear review of request labels turned on',
+  'labels.review_off': 'Journear review of request labels turned off',
 };
+/** D915: the words the API and the console use (`@hana-id/console-core` SHARED_WALLET_NO_AUTO_APPROVE; a test holds the copy). */
+const SHARED_WALLET_NO_AUTO_APPROVE = 'Auto-approve is off for apps that share a wallet';
+
+/**
+ * D915: the app's scope marked as shared by several partners' apps (one way), or the app created by the platform; and,
+ * for a test scope not marked yet, the one control that marks it, whose confirmation lists the scope's apps
+ * (`scopeApps`: their names, or null when they couldn't be read). Live scopes can't be marked for now (after PR 145's
+ * review; the API and the route refuse it too). Null for an API from before migration 0026.
+ */
+function sharedWalletRow(app, orgId, ro, scopeApps) {
+  if (app.sharedScope === undefined) return null;
+  const scope = app.scopeId;
+  const listed = scopeApps === null ? ' (Its apps couldn’t be read: check them on the organisation’s page first.)' : ` Its apps: ${scopeApps.join(', ')}.`;
+  const text = app.sharedScope
+    ? 'On: several partners’ apps share this scope’s wallet. Auto-approve is off for every app on it. This can’t be undone.'
+    : app.createdByKind === 'platform'
+      ? 'This scope isn’t marked as shared, but the platform created this app, so auto-approve is off for it.'
+      : app.environment === 'test'
+        ? 'Off: this scope isn’t marked as shared by several partners’ apps.'
+        : 'Off. Only a test scope can be marked as shared for now: a live shared scope needs its own security review first.';
+  const control =
+    ro || app.sharedScope || app.environment !== 'test'
+      ? ''
+      : actionButton(
+          'Mark the scope as shared',
+          () => api('POST', `/api/scopes/${encodeURIComponent(scope)}/app-user-ids`, { orgId }),
+          `Mark scope ${scope} as shared by several partners’ apps? Auto-approve is then off for every app on it, for good: this can’t be undone. It is refused while any app on the scope has an auto-approve policy in force or waiting.${listed}`,
+          true,
+          { done: 'The scope is marked as shared. Auto-approve is off for every app on it.' },
+        );
+  return settingRow('Shared wallet', text, control);
+}
+
+/**
+ * D919 (migration 0030): which User ID the app gives its users, fixed when it was created. 'app': its own, on a scope
+ * marked as shared (the Support ID lookup finds those too since D925); 'scope': the person's one User ID for the scope's
+ * apps, and on a marked scope the app was made before the mark. Null for an API from before 0030.
+ */
+function userIdsRow(app) {
+  if (app.userIds !== 'app' && app.userIds !== 'scope') return null;
+  const text =
+    app.userIds === 'app'
+      ? 'Its own: each person gets a User ID and Support ID on this app that no other app has. The Support ID lookup finds a person by either.'
+      : app.sharedScope
+        ? 'The scope’s: this app was made before the scope was marked as shared, so it keeps the User IDs it already had.'
+        : 'The scope’s: each person has the same User ID and Support ID on every app of this scope.';
+  return settingRow('User IDs', text, '');
+}
+
 const logKind = (k) => h('span', {}, LOG_KIND[k] || k, LOG_KIND[k] ? h('span', { class: 'sub' }, h('code', {}, k)) : '');
 
 // ---- navigation ----
@@ -1126,6 +1194,8 @@ const NAV_GROUPS = [
     items: [
       { path: '/security/monitoring', label: 'Security & monitoring' },
       { path: '/security', label: 'Feed and notices' },
+      { path: '/labels', label: 'Partner labels' },
+      { path: '/platform-queue', label: 'Platform queue' },
       { path: '/security/upgrades', label: 'Pending upgrades' },
       { path: '/security/playbooks', label: 'Playbooks' },
       { path: '/audit', label: 'Audit log' },
@@ -1640,6 +1710,292 @@ function contactsPanel(o, d) {
   );
 }
 
+// ---- platform keys (D918): a network's backend's keys, staff's register, approve, stop and cancel, and the switch ----
+
+const KEY_STATE = { awaiting_acceptance: ['Awaiting acceptance', 'warning'], waiting: ['Waiting', 'warning'], in_force: ['Working', 'ok'], cancelled: ['Cancelled', 'unknown'], revoked: ['Stopped', 'critical'], expired: ['Expired', 'unknown'] };
+
+/** The org's platform keys and the switch: GET /api/orgs/:org/platform. Turning the switch on names every key still working or waiting (the review, L5). */
+async function platformPanel(main, o) {
+  const id = encodeURIComponent(o.id);
+  const box = h('div', {}, loading());
+  main.append(panel('Platform keys', { anchor: 'platform', hint: 'Keys the organisation’s backend signs its platform requests with: it creates and manages test apps on its shared wallets with them. A staff-registered key works only once an owner of each scope accepts it, or a second staff member approves it.' }, box));
+  let d;
+  try {
+    d = await api('GET', `/api/orgs/${id}/platform`);
+  } catch (err) {
+    box.replaceChildren(errorBox(err));
+    return;
+  }
+  const live = d.keys.filter((k) => k.state === 'awaiting_acceptance' || k.state === 'waiting' || k.state === 'in_force');
+  const rows = d.keys.map((k) => {
+    const [label, tone] = KEY_STATE[k.state] || [k.state, 'neutral'];
+    const by = k.proposedByKind === 'hana' ? `Journear staff (${k.proposedByEmail || k.proposedBy})` : `member ${k.proposedBy}`;
+    const actions = [];
+    if (k.state === 'awaiting_acceptance' || k.state === 'waiting') actions.push(actionButton('Cancel', () => api('POST', `/api/orgs/${id}/platform-keys/${encodeURIComponent(k.id)}/cancel`, {}), `Cancel the key “${k.label}”? It never starts working.`, true, { done: 'Key cancelled.' }));
+    if (k.state === 'awaiting_acceptance' || k.state === 'waiting' || k.state === 'in_force') actions.push(actionButton('Stop', () => api('POST', `/api/orgs/${id}/platform-keys/${encodeURIComponent(k.id)}/revoke`, { reason: 'Stopped by Journear staff from the admin portal' }), `Stop the key “${k.label}” now? It stops at once for good, and web addresses it asked for that still wait are cancelled.`, true, { done: 'Key stopped.' }));
+    return tr(
+      h('span', {}, k.label, h('span', { class: 'sub' }, mono(k.id))),
+      h(
+        'span',
+        {},
+        badge(label, tone),
+        k.heldUntil
+          ? h('span', { class: 'sub' }, `held until ${time(k.heldUntil)}: the security contacts changed recently`)
+          : k.activeFrom && (k.state === 'waiting' || k.state === 'in_force')
+            ? h('span', { class: 'sub' }, `${k.state === 'waiting' ? 'from' : 'since'} ${time(k.activeFrom)}`)
+            : '',
+        k.state === 'in_force' || k.lastUsedAt ? h('span', { class: 'sub' }, k.lastUsedAt ? `last used ${time(k.lastUsedAt)}` : 'not used yet') : '',
+      ),
+      mono(k.thumbprint),
+      k.scopes.map((s) => mono(s)),
+      h('span', {}, by, h('span', { class: 'sub' }, time(k.proposedAt))),
+      h('div', { class: 'row' }, actions),
+    );
+  });
+  const switchBox = d.platform.enabled
+    ? actionButton('Switch platform keys off', () => api('POST', `/api/orgs/${id}/platform-switch`, { enabled: false, reason: 'Switched off by Journear staff from the admin portal' }), `Switch platform keys off for ${o.name}? Every key stops working at once, and its waiting keys and waiting web addresses are cancelled.`, true, { done: 'Platform keys are off for this organisation.' })
+    : d.platform.frozen
+      ? unavailable('Switch platform keys on', 'The organisation is frozen')
+      : actionButton(
+          'Switch platform keys on',
+          () => api('POST', `/api/orgs/${id}/platform-switch`, { enabled: true, reason: 'Switched on by Journear staff after reviewing every key', reviewedKeys: live.map((k) => k.id) }),
+          live.length ? `Turning them on, you confirm you reviewed every key still working or waiting: ${live.map((k) => `${k.label} (${k.id})`).join(', ')}. Stop any you don’t recognise first.` : `Switch platform keys on for ${o.name}? It has no key yet.`,
+          false,
+          { done: 'Platform keys are on for this organisation.' },
+        );
+  // A staff key waiting for its acceptance: a second staff member approves it here, with how they checked it.
+  const approvals = d.keys
+    .filter((k) => k.state === 'awaiting_acceptance')
+    .map((k) =>
+      h(
+        'div',
+        {},
+        h('h3', {}, `Approve “${k.label}”`),
+        me && me.email && k.proposedByEmail && me.email.toLowerCase() === k.proposedByEmail.toLowerCase()
+          ? unavailable('Approve', 'You registered it: a second staff member approves it')
+          : form(
+              [{ name: 'reason', label: 'How you checked it with the network', required: true, size: 'wide', help: 'At least 20 characters. You can’t approve a key you registered.' }],
+              'Approve',
+              (v) => api('POST', `/api/orgs/${id}/platform-keys/${encodeURIComponent(k.id)}/approve`, { reason: v.reason }),
+              { done: 'Key approved: it is announced, then waits 24 hours unless an owner confirms it.' },
+            ),
+      ),
+    );
+  box.replaceChildren(
+    h('p', {}, d.platform.enabled ? 'Platform keys are on for this organisation.' : 'Platform keys are off for this organisation: no key works.', d.platform.frozen ? ' The organisation is frozen: its keys don’t work until it is unfrozen.' : ''),
+    h('div', { class: 'row' }, switchBox),
+    // D930: the org's quotas (`platform_orgs`; raised by a reviewed D1 write, docs/operations.md "Platform API").
+    h('p', { class: 'hint' }, `Limits: at most ${d.platform.maxApps} apps made by its keys, ${d.platform.creationsPerDay} new apps a day, ${d.platform.proposalsPerDay} web addresses asked for a day. Raised by a reviewed database change (operations.md, “Platform API”).`),
+    table(['Key', 'State', 'Fingerprint', 'Scopes', 'Registered by', ''], rows, { empty: 'No platform key yet.' }),
+    ...approvals,
+    h('h3', {}, 'Register a key'),
+    form(
+      [
+        { name: 'label', label: 'Label', placeholder: 'Production backend', required: true },
+        { name: 'scopeIds', label: 'Scopes (one or two)', placeholder: 's1, s2', required: true },
+        { name: 'publicKey', label: 'Public key (PEM or JWK)', type: 'textarea', required: true, size: 'wide', help: 'The network’s ECDSA P-256 public key. Never a private key.' },
+        { name: 'reason', label: 'How you checked it with the network', required: true, size: 'wide', help: 'At least 20 characters: who read the fingerprint back to you, and how.' },
+      ],
+      'Register the key',
+      (v) => api('POST', `/api/orgs/${id}/platform-keys`, { label: v.label, scopeIds: lines(v.scopeIds), publicKey: v.publicKey, reason: v.reason }),
+      { done: 'Key registered: it waits for an owner of each scope to accept it, or a second staff member to approve it.' },
+    ),
+  );
+  if (d.keys.length) box.append(await platformActivity(o.id));
+}
+
+/** A platform call's outcome in words (D930). */
+const callOutcome = (c) => (c.status < 300 ? badge('Worked', 'ok') : c.status === 429 ? badge('Limit reached', 'warning') : badge('Refused', 'critical'));
+
+/**
+ * D930: the org's platform calls, newest first (GET /api/orgs/:org/platform-calls), 50 a page with Older: what the
+ * backend did with its keys, which key, the app, the outcome, the request id and the caller's network.
+ */
+async function platformActivity(orgId, before) {
+  const box = h('div', { class: 'platform-activity' }, h('h3', {}, 'Activity'));
+  let d;
+  try {
+    d = await api('GET', `/api/orgs/${encodeURIComponent(orgId)}/platform-calls${before ? `?before=${before}` : ''}`);
+  } catch (err) {
+    box.append(errorBox(err));
+    return box;
+  }
+  const rows = d.calls.map((c) =>
+    tr(
+      time(c.at),
+      h('span', {}, ROUTE_WORDS[`${c.method} ${c.route}`] || `${c.method} ${c.route}`, h('span', { class: 'sub' }, mono(`${c.method} ${c.route}`))),
+      c.appId ? link(`/orgs/${encodeURIComponent(orgId)}/apps/${encodeURIComponent(c.appId)}`, c.appId) : '',
+      mono(c.keyId),
+      h('span', {}, callOutcome(c), c.code ? h('span', { class: 'sub' }, mono(c.code)) : ''),
+      mono(c.ipPrefix || ''),
+      mono(c.requestId),
+    ),
+  );
+  box.append(table(['When', 'What', 'App', 'Key', 'Result', 'From', 'Request ID'], rows, { empty: 'No platform request yet.' }));
+  if (d.next) {
+    const more = h('button', { type: 'button', class: btn('secondary', { small: true }) }, 'Older');
+    more.addEventListener('click', async () => box.replaceWith(await platformActivity(orgId, d.next)));
+    box.append(h('div', { class: 'row' }, more));
+  }
+  return box;
+}
+
+/** The platform API's routes in words (console-core platform-words.ts keeps the same; test-spa holds them equal). */
+const ROUTE_WORDS = {
+  'GET /v1/platform/credential': 'Read its own key',
+  'POST /v1/platform/credential/revoke': 'Stop its own key',
+  'POST /v1/platform/apps': 'Create an app',
+  'GET /v1/platform/apps': 'List apps',
+  'GET /v1/platform/apps/:appId': 'Read an app',
+  'POST /v1/platform/apps/:appId/origins': 'Ask for web addresses',
+  'POST /v1/platform/apps/:appId/origins/remove': 'Remove web addresses',
+  'POST /v1/platform/changes/:changeId/cancel': 'Cancel a waiting web address',
+  'POST /v1/platform/apps/:appId/suspend': 'Suspend or resume an app',
+  'POST /v1/platform/apps/:appId/keys': 'Create a publishable key',
+  'POST /v1/platform/apps/:appId/keys/:keyId/revoke': 'Revoke a publishable key',
+};
+
+/**
+ * D930 (docs/partner-platform-spec.md A11): the platform queue. Every web address a platform key asked for that isn't
+ * working yet, and every platform key still waiting, across organisations, soonest first, so staff see each before it
+ * works. Cancelling a web address is on its app's page; a key's Stop and Cancel are on its organisation's page. D931
+ * (piece P10): the web addresses staff added to a platform-created app or a shared wallet that wait for a second person
+ * (another staff member confirms them here, with a reason; never the one who added them), and every web address a
+ * second person confirmed in the last 7 days, for review after the fact (suspend the app or remove it on its page).
+ */
+async function platformQueuePage(main) {
+  main.append(pageHead('Platform queue', { subtitle: 'What networks’ platform keys asked for that isn’t working yet: each web address waits at least 24 hours after its email, or less if an owner confirms it, and each key waits for its acceptance or its time. Below them, staff web addresses waiting for a second person, and what a second person confirmed in the last 7 days. Check each one; cancel or remove a web address on its app’s page, a key on its organisation’s page.' }));
+  const q = await api('GET', '/api/platform-queue');
+  const left = (at) => (typeof at === 'number' ? (at > Date.now() ? `in ${Math.max(1, Math.round((at - Date.now()) / 3_600_000))} h` : 'due now') : '');
+  const origins = q.origins.map((o) =>
+    tr(
+      h('span', {}, o.idn ? h('span', {}, o.display, ' ', badge('IDN', 'warning')) : o.display, o.idn ? h('span', { class: 'sub' }, mono(o.origin)) : '', frameOnlyMark(o)),
+      h('span', {}, link(`/orgs/${encodeURIComponent(o.orgId)}/apps/${encodeURIComponent(o.appId)}`, o.appName), h('span', { class: 'sub' }, mono(o.appId)), h('span', { class: 'sub' }, link(`/orgs/${encodeURIComponent(o.orgId)}#platform`, o.orgId))),
+      h('span', {}, o.keyLabel || '', h('span', { class: 'sub' }, mono(o.keyId))),
+      h('span', {}, o.notifiedAt ? h('span', {}, time(o.activeFrom), h('span', { class: 'sub' }, left(o.activeFrom))) : badge('Email not sent yet', 'warning'), h('span', { class: 'sub' }, `asked for ${time(o.proposedAt)}`)),
+    ),
+  );
+  main.append(
+    panel(
+      'Web addresses waiting',
+      { hint: 'Asked for by a platform key, not working yet. A web address comes into force by itself when its time comes, unless someone cancels it.' },
+      table(['Web address', 'App and organisation', 'Platform key', 'Works from'], origins, { empty: 'No web address waiting.' }),
+    ),
+  );
+  const keys = q.keys.map((k) => {
+    const [label, tone] = KEY_STATE[k.state] || [k.state, 'neutral'];
+    return tr(
+      h('span', {}, k.label, h('span', { class: 'sub' }, mono(k.id))),
+      link(`/orgs/${encodeURIComponent(k.orgId)}#platform`, k.orgId),
+      h('span', {}, badge(label, tone), k.heldUntil ? h('span', { class: 'sub' }, `held until ${time(k.heldUntil)}`) : k.activeFrom ? h('span', { class: 'sub' }, `from ${time(k.activeFrom)} (${left(k.activeFrom)})`) : ''),
+      k.proposedByKind === 'hana' ? `Journear staff (${k.proposedByEmail || k.proposedBy})` : `member ${k.proposedBy}`,
+      time(k.proposedAt),
+    );
+  });
+  main.append(panel('Platform keys waiting', { hint: 'Registered, not working yet: awaiting an owner’s acceptance, or announced and waiting for an owner’s confirmation or their time.' }, table(['Key', 'Organisation', 'State', 'Registered by', 'Registered'], keys, { empty: 'No platform key waiting.' })));
+  main.append(secondPersonPanel(q.secondPerson || [], left));
+  main.append(confirmedPanel(q.confirmed || []));
+}
+
+/**
+ * D934: a web address the app may use only inside its other web addresses (a network's widget), as a badge under the
+ * address; nothing for any other (a row the API sends without the field reads as usable anywhere).
+ */
+const FRAME_ONLY_WORDS = 'Only inside the app’s other web addresses';
+const frameOnlyMark = (o) => (o && o.frameOnly === true ? h('span', { class: 'sub' }, badge(FRAME_ONLY_WORDS, 'info long')) : '');
+
+/** A web address with its decoded form and the lookalike flag (the queue's way), and its frame-only mark (D934). */
+const queueOrigin = (o) => h('span', {}, o.idn ? h('span', {}, o.display, ' ', badge('IDN', 'warning')) : o.display, o.idn ? h('span', { class: 'sub' }, mono(o.origin)) : '', frameOnlyMark(o));
+const queueApp = (o) => h('span', {}, link(`/orgs/${encodeURIComponent(o.orgId)}/apps/${encodeURIComponent(o.appId)}`, o.appName), h('span', { class: 'sub' }, mono(o.appId)), h('span', { class: 'sub' }, link(`/orgs/${encodeURIComponent(o.orgId)}`, o.orgId)));
+/** A staff member by their Access identity, "(you)" when it is the one signed in. */
+const staffWho = (sub) => h('span', {}, `${BRAND.company} staff`, h('span', { class: 'sub' }, mono(sub)), me && me.sub === sub ? h('span', { class: 'sub' }, '(you)') : '');
+
+/** D931: the second staff member's reason, at least 20 characters (console-core STAFF_CONFIRM_REASON_MIN). */
+const STAFF_CONFIRM_REASON_MIN = 20;
+
+/** The Confirm action of one staff request on one app: a reason, then AdminRpc.confirmStaffOrigins over its web addresses. */
+function staffConfirmControl(group) {
+  const ready = group.filter((o) => typeof o.notifiedAt === 'number');
+  if (!ready.length) return h('span', { class: 'muted' }, 'Its email hasn’t gone out yet, so it can’t be confirmed yet.');
+  const first = ready[0];
+  const many = ready.length > 1;
+  const d = disclosure(
+    'Confirm…',
+    form(
+      [{ name: 'reason', type: 'textarea', label: 'Why you confirm it, and how you checked', placeholder: 'Checked with Aisyah (owner) on a call to her listed number that these are their sites', required: true, minlength: STAFF_CONFIRM_REASON_MIN, maxlength: 1000, size: 'wide', help: 'At least 20 characters. Kept in the audit log, with your name. The organisation’s members can read it in their activity log, so write nothing private.' }],
+      'Confirm',
+      (v) => api('POST', '/api/platform/confirm-staff-origins', { orgId: first.orgId, appId: first.appId, changeIds: ready.map((o) => o.changeId), reason: v.reason }),
+      {
+        confirm: `Confirm ${many ? `these ${ready.length} web addresses` : first.origin} for ${first.appName}? ${many ? 'They start' : 'It starts'} working at once. The organisation’s security contacts and owners are emailed, with a link to remove ${many ? 'each one' : 'it'}.`,
+        done: many ? 'Confirmed. The web addresses work now.' : 'Confirmed. The web address works now.',
+        vertical: true,
+      },
+    ),
+  );
+  d.button.classList.add('jp-btn-sm');
+  return h('div', { class: 'inline-action' }, d.button, d.box);
+}
+
+/** D931: staff web addresses on a platform-created app or a shared wallet waiting for a second person, one row per request and app. */
+function secondPersonPanel(rows, left) {
+  const groups = [];
+  for (const o of rows) {
+    const g = groups.find((x) => x[0].requestId === o.requestId && x[0].appId === o.appId);
+    if (g) g.push(o);
+    else groups.push([o]);
+  }
+  const trs = groups.map((g) => {
+    const o = g[0];
+    const sent = g.map((x) => x.notifiedAt).filter((x) => typeof x === 'number');
+    const from = g.map((x) => x.activeFrom).filter((x) => typeof x === 'number');
+    // Three columns, so the table fits its panel at desktop width: the Confirm… control under the web addresses, who
+    // added them under the app, and the two times together.
+    return tr(
+      h('div', { class: 'stack' }, ...g.map(queueOrigin), staffConfirmControl(g)),
+      h('div', { class: 'stack' }, queueApp(o), h('span', {}, 'Added by ', staffWho(o.proposedBy), h('span', { class: 'sub' }, time(o.proposedAt)))),
+      h(
+        'div',
+        { class: 'stack' },
+        sent.length ? h('span', {}, 'Email sent ', time(Math.min(...sent))) : badge('Email not sent yet', 'warning'),
+        from.length ? h('span', {}, 'Starts working if nobody confirms: ', time(Math.max(...from)), h('span', { class: 'sub' }, left(Math.max(...from)))) : '',
+      ),
+    );
+  });
+  return panel(
+    'Waiting for a second person',
+    { hint: 'Web addresses Journear staff added to a platform-created app or an app on a shared wallet. Each starts working 24 hours after its email unless a second person confirms it sooner: another staff member here, or an owner in the partner portal. The staff member who added it can’t confirm it.' },
+    table(['Web address', 'App, organisation and who added it', 'When'], trs, { empty: 'Nothing is waiting for a second person.' }),
+  );
+}
+
+/** After PR 159's second review: whether the organisation was told of a confirmation (its email, with the removal link). */
+function noticeState(o) {
+  if (o.notice === 'sent') return h('span', { class: 'sub' }, 'Organisation told');
+  if (o.notice === 'not_sent') return h('span', { class: 'sub' }, badge('Not told', 'bad'), ` the email failed ${o.noticeFailures} times`);
+  if (o.notice === 'retrying') return h('span', { class: 'sub' }, badge('Email retrying', 'warning'), ` failed ${o.noticeFailures} ${o.noticeFailures === 1 ? 'time' : 'times'} so far`);
+  return h('span', { class: 'sub' }, 'Email not sent yet');
+}
+
+/** D931: every web address a second person confirmed in the last 7 days, newest first: in force before staff see it here. */
+function confirmedPanel(rows) {
+  const asked = (o) => (o.proposedByKind === 'platform' ? actor('platform', o.proposedBy) : staffWho(o.proposedBy));
+  const by = (o) => (o.confirmedByKind === 'hana' ? staffWho(o.confirmedBy) : h('span', {}, 'An owner', h('span', { class: 'sub' }, mono(o.confirmedBy))));
+  const trs = rows.map((o) =>
+    tr(
+      queueOrigin(o),
+      queueApp(o),
+      asked(o),
+      h('span', {}, by(o), h('span', { class: 'sub' }, time(o.confirmedAt))),
+      h('span', {}, o.removed ? badge('Removed since', '') : badge('Working', 'ok'), noticeState(o)),
+    ),
+  );
+  return panel(
+    'Confirmed in the last 7 days',
+    { hint: 'They started working when they were confirmed. Review each one: if one looks wrong, open its app to suspend the app or remove the web address. “Email retrying” is tried again, at most an hour apart, for 7 days after the confirmation; “Not told” means the email to the organisation kept failing for 7 days: tell its owners yourself (docs/operations.md, notice_stuck).' },
+    table(['Web address', 'App and organisation', 'Asked for by', 'Confirmed by', 'Now'], trs, { empty: 'Nothing was confirmed in the last 7 days.' }),
+  );
+}
+
 function dangerPanel(o, legacy) {
   const id = encodeURIComponent(o.id);
   return panel(
@@ -1780,6 +2136,7 @@ async function orgPage(main, orgId) {
   if (d.flags.noSecurityContacts) main.append(note('warn', 'No security contact', 'This organisation can’t get apps until it has one, and its notices go to the Journear security alias only. Add one under Security contacts.'));
   if (d.flags.ownersNotContacts.length) main.append(note('warn', 'Owners who aren’t security contacts', `${d.flags.ownersNotContacts.join(', ')}: add them under Security contacts so they hear about changes to their apps.`));
   main.append(membersPanel(o, d), invitesPanel(d), grantsPanel(d), scopePanel(o, d), appsPanel(o, d), contactsPanel(o, d));
+  await platformPanel(main, o);
   await changesPanel(main, o.id);
   main.append(dangerPanel(o, false));
   return undefined;
@@ -1808,8 +2165,23 @@ function originsHelp(app) {
     ' A staff proposal always waits the full period after its email',
     loopback ? ' (only the partner’s own proposal of a localhost origin takes effect at once)' : '',
     ', and is refused for one waiting period after the scope moved to this organisation.',
+    fourEyes(app) ? ` ${FOUR_EYES_WAIT}` : '',
   ].join('');
 }
+
+/**
+ * D931 (four eyes): staff web addresses on an app the platform created, or on a shared wallet, wait for a second person:
+ * they start working 24 hours after their email unless another staff member (Platform queue) or an owner (partner
+ * portal) confirms them sooner.
+ */
+const fourEyes = (app) => app.createdByKind === 'platform' || app.sharedScope === true;
+const FOUR_EYES_WAIT = 'On this app a web address you add waits 24 hours after its email unless a second person confirms it: another staff member in the Platform queue, or an owner in the partner portal. You can’t confirm your own.';
+
+/**
+ * H3 (docs/partner-platform-spec.md A11; D930): the mainnet demo on an app that shares one wallet with other apps (its
+ * scope marked as shared, or the platform created it) asks staff to confirm this as well.
+ */
+const SHARED_WALLET_MAINNET_WARNING = 'This app shares one wallet with every app on its scope. Real money signed here comes from the same wallet as on the network’s other sites.';
 
 async function appPage(main, orgId, appId) {
   const { app } = await api('GET', `/api/apps/${encodeURIComponent(appId)}?org=${encodeURIComponent(orgId)}`);
@@ -1818,10 +2190,19 @@ async function appPage(main, orgId, appId) {
   main.append(
     pageHead(app.name, {
       crumbs: [{ href: '/orgs', text: 'Organisations' }, { href: `/orgs/${encodeURIComponent(orgId)}`, text: legacy ? 'Legacy apps' : orgId }],
-      meta: [envBadge(app.environment), appState(app), mono(app.id), h('span', {}, 'scope ', mono(app.scopeId))],
+      meta: [envBadge(app.environment), appState(app), app.createdByKind === 'platform' ? badge('Made by the platform', 'long') : '', mono(app.id), h('span', {}, 'scope ', mono(app.scopeId))],
     }),
   );
   if (app.deleted) main.append(note('warn', 'This app is deleted', 'Its keys are revoked. Nothing here can be changed.'));
+  // D930: an app a network's backend created with its platform key (docs/partner-platform-spec.md A11).
+  if (app.createdByKind === 'platform')
+    main.append(
+      note(
+        'info',
+        'Created by the platform',
+        `The organisation’s backend created this app with its platform key ${app.createdByKey || ''} and manages it: its web addresses (each waits at least 24 hours after its email), its suspension and its publishable keys. Journear’s suspension and deleting the app stay staff’s.`,
+      ),
+    );
 
   // Suspensions: one switch each for Hana, the organisation and the partner.
   const bits = [1, 2, 4].filter((b) => app.suspendedBy & b);
@@ -1832,7 +2213,7 @@ async function appPage(main, orgId, appId) {
       bits.length
         ? table(
             ['Suspended by', ''],
-            bits.map((b) => tr(SUSPENDERS.find(([x]) => x === b)[1].replace(/^the /u, '').replace(/^./u, (c) => c.toUpperCase()), actionButton(b === 4 ? 'Lift the partner’s suspension' : b === 2 ? 'Lift the organisation-wide suspension' : 'Lift Journear’s suspension', () => api('POST', `${base}/resume`, { bit: b }), b === 4 ? 'Lift the partner’s own suspension? Only do this when the partner asked for it.' : null, false, { done: 'Suspension lifted.' }))),
+            bits.map((b) => tr(h('span', {}, SUSPENDERS.find(([x]) => x === b)[1].replace(/^the /u, '').replace(/^./u, (c) => c.toUpperCase()), b === 4 && app.partnerBitBy ? h('span', { class: 'sub' }, app.partnerBitBy === 'platform' ? 'held by the organisation’s backend (its platform key), which may lift it' : 'held by an owner in the partner portal: the backend can’t lift it') : ''), actionButton(b === 4 ? 'Lift the partner’s suspension' : b === 2 ? 'Lift the organisation-wide suspension' : 'Lift Journear’s suspension', () => api('POST', `${base}/resume`, { bit: b }), b === 4 ? 'Lift the partner’s own suspension? Only do this when the partner asked for it.' : null, false, { done: 'Suspension lifted.' }))),
           )
         : h('p', {}, badge('Not suspended', 'ok'), ' Logins work.'),
     ),
@@ -1846,10 +2227,26 @@ async function appPage(main, orgId, appId) {
         ['Origin', 'Shown to users as', 'State', ''],
         app.origins.map((x) =>
           tr(
-            mono(x.origin),
+            h('span', {}, mono(x.origin), frameOnlyMark(x)),
             h('span', {}, x.display, x.idn ? [' ', badge('Lookalike check: international characters', 'warning')] : ''),
             x.activeFrom === null ? badge('Pending', 'warning') : h('span', {}, 'Active', h('span', { class: 'sub' }, `since ${time(x.activeFrom)}`)),
-            app.deleted ? '' : actionButton('Remove', () => api('POST', `${base}/origins/remove`, { orgId, remove: [x.origin], expectedVersion: app.originsVersion }), `Remove ${x.origin}? It stops working at once.`, true, { done: `${x.origin} was removed.` }),
+            app.deleted
+              ? ''
+              : h(
+                  'div',
+                  { class: 'cell-actions' },
+                  actionButton('Remove', () => api('POST', `${base}/origins/remove`, { orgId, remove: [x.origin], expectedVersion: app.originsVersion }), `Remove ${x.origin}? It stops working at once.`, true, { done: `${x.origin} was removed.` }),
+                  // D934: a tightening, at once; never the other way here (remove it and add it again, which waits).
+                  x.frameOnly === true || x.origin === 'http://localhost:*'
+                    ? ''
+                    : actionButton(
+                        'Make it frame-only',
+                        () => api('POST', `${base}/origins/frame-only`, { orgId, origins: [x.origin], expectedVersion: app.originsVersion }),
+                        `Make ${x.origin} work only inside this app’s other web addresses? It takes effect at once: a page that opens it on its own can’t use the wallet any more. To undo it, remove it and add it again, which waits as any new web address does.`,
+                        true,
+                        { done: `${x.origin} now works only inside this app’s other web addresses.` },
+                      ),
+                ),
           ),
         ),
         { empty: 'No origin yet: the app can’t be used from any page until one is added.' },
@@ -1861,10 +2258,16 @@ async function appPage(main, orgId, appId) {
             {},
             h('h3', {}, 'Propose origins'),
             form(
-              [{ name: 'add', label: 'Origins to add', placeholder: 'https://new.partner.example', required: true, size: 'wide', help: originsHelp(app) }],
+              [
+                { name: 'add', label: 'Origins to add', placeholder: 'https://new.partner.example', required: true, size: 'wide', help: originsHelp(app) },
+                // D934: for a network's widget: the vault then takes these only inside another of the app's web addresses.
+                { name: 'frameOnly', type: 'checkbox', label: 'Only inside the app’s other web addresses (a widget)' },
+              ],
               'Propose',
-              (v) => api('POST', `${base}/origins`, { orgId, add: lines(v.add), expectedVersion: app.originsVersion }),
-              { confirm: 'Propose these origins? The security contacts are emailed and they take effect after the delay.', done: 'Origins proposed. They take effect after the waiting period, once the email has gone out.' },
+              (v) => api('POST', `${base}/origins`, { orgId, add: lines(v.add), ...(v.frameOnly ? { frameOnly: lines(v.add) } : {}), expectedVersion: app.originsVersion }),
+              fourEyes(app)
+                ? { confirm: `Propose these origins? The security contacts and owners are emailed. ${FOUR_EYES_WAIT}`, done: 'Origins proposed. They wait for a second person, or 24 hours after their email.' }
+                : { confirm: 'Propose these origins? The security contacts are emailed and they take effect after the delay.', done: 'Origins proposed. They take effect after the waiting period, once the email has gone out.' },
             ),
           ),
     ),
@@ -1878,7 +2281,7 @@ async function appPage(main, orgId, appId) {
         ['Change', 'State', 'Proposed', 'Emailed', 'In force from', ''],
         app.changes.map((c) =>
           tr(
-            h('span', {}, CHANGE_KIND[c.kind] || c.kind, c.origin || c.policyId ? h('span', { class: 'sub' }, c.origin || c.policyId) : '', h('span', { class: 'sub' }, h('code', {}, c.id))),
+            h('span', {}, CHANGE_KIND[c.kind] || c.kind, c.origin || c.policyId ? h('span', { class: 'sub' }, c.origin || c.policyId) : '', frameOnlyMark(c), h('span', { class: 'sub' }, h('code', {}, c.id))),
             changeStatus(c.status),
             h('span', {}, time(c.proposedAt), h('span', { class: 'sub' }, `by ${ACTOR[c.proposedByKind] || c.proposedByKind} ${c.proposedBy}`)),
             c.notifiedAt ? when(c.notifiedAt) : h('span', { class: 'muted' }, 'not yet'),
@@ -1899,6 +2302,18 @@ async function appPage(main, orgId, appId) {
   );
 
   const policy = app.settings && app.settings.policy;
+  // D915: the names of the scope's apps, for the mark's confirmation (read only when the mark is offered).
+  let scopeApps = null;
+  if (app.sharedScope === false && app.environment === 'test' && !app.deleted) {
+    try {
+      const d = await api('GET', `/api/orgs/${encodeURIComponent(orgId)}`);
+      scopeApps = (d.apps || []).filter((a) => a.scopeId === app.scopeId && !a.deleted).map((a) => `${a.name} (${a.id})`);
+    } catch {
+      scopeApps = null;
+    }
+  }
+  // D915: an app on a shared scope, or one the platform created, never gets an auto-approve policy: no proposal form.
+  const sharedWallet = app.sharedWallet === true;
   const proposePolicy = disclosure(
     'Propose an auto-approve policy',
     h(
@@ -1942,14 +2357,16 @@ async function appPage(main, orgId, appId) {
       ? null
       : settingRow(
           'Mainnet demo',
-          app.settings.mainnetDemo ? 'On: signs on Base and Stellar’s public network, up to $9.99 per transaction, every request through the approval popup.' : 'Off: mainnets refused (D39).',
+          app.settings.mainnetDemo
+            ? `On: signs on Base and Stellar’s public network, up to $9.99 per transaction, every request through the approval popup.${app.sharedWallet ? ` ${SHARED_WALLET_MAINNET_WARNING}` : ''}`
+            : `Off: mainnets refused (D39).${app.sharedWallet ? ' This app shares one wallet with other apps: turning it on asks you to confirm that too.' : ''}`,
           !ro && app.environment === 'test'
             ? actionButton(
                 app.settings.mainnetDemo ? 'Turn the mainnet demo off' : 'Turn the mainnet demo on',
                 () => api('POST', `${base}/mainnet-demo`, { orgId, on: !app.settings.mainnetDemo, expectedVersion: app.settingsVersion }),
                 app.settings.mainnetDemo
                   ? 'Turn the mainnet demo off? Open wallets stop signing on mainnets within 10 s.'
-                  : 'Turn the mainnet demo on? This test app’s users can then sign real-funds transactions on Base and Stellar (up to $9.99 each) with testnet-MPC keys, which can be lost. It takes effect at once.',
+                  : `Turn the mainnet demo on? This test app’s users can then sign real-funds transactions on Base and Stellar (up to $9.99 each) with testnet-MPC keys, which can be lost. It takes effect at once.${app.sharedWallet ? ` ${SHARED_WALLET_MAINNET_WARNING}` : ''}`,
                 !app.settings.mainnetDemo,
                 { done: app.settings.mainnetDemo ? 'The mainnet demo is off.' : 'The mainnet demo is on.' },
               )
@@ -1957,12 +2374,18 @@ async function appPage(main, orgId, appId) {
         ),
     settingRow(
       'Auto-approve policy',
-      policy ? h('span', {}, `${policy.label || 'Unnamed policy'}: signs within its limits without asking, once each user consents.`, h('details', { class: 'raw' }, h('summary', {}, 'Show the policy'), h('pre', {}, JSON.stringify(policy, null, 2)))) : 'None: every signature asks the user.',
-      ro ? '' : h('div', { class: 'row' }, policy ? actionButton('Remove the policy', () => api('POST', `${base}/off`, { orgId, what: 'policy', expectedVersion: app.settingsVersion }), 'Remove the auto-approve policy? Auto-signing stops within 10 s.', true, { done: 'Policy removed.' }) : '', proposePolicy.button),
+      policy
+        ? h('span', {}, `${policy.label || 'Unnamed policy'}: signs within its limits without asking, once each user consents.`, h('details', { class: 'raw' }, h('summary', {}, 'Show the policy'), h('pre', {}, JSON.stringify(policy, null, 2))))
+        : sharedWallet
+          ? `${SHARED_WALLET_NO_AUTO_APPROVE}: every signature asks the user.`
+          : 'None: every signature asks the user.',
+      ro ? '' : h('div', { class: 'row' }, policy ? actionButton('Remove the policy', () => api('POST', `${base}/off`, { orgId, what: 'policy', expectedVersion: app.settingsVersion }), 'Remove the auto-approve policy? Auto-signing stops within 10 s.', true, { done: 'Policy removed.' }) : '', sharedWallet ? '' : proposePolicy.button),
     ),
+    sharedWalletRow(app, orgId, ro, scopeApps),
+    userIdsRow(app),
     settingRow('Other settings', h('details', { class: 'raw' }, h('summary', {}, 'Show all settings'), h('pre', {}, JSON.stringify(app.settings, null, 2))), ''),
   ];
-  main.append(panel('Signing settings', {}, h('div', { class: 'settings' }, rows.filter(Boolean)), ro ? '' : proposePolicy.box));
+  main.append(panel('Signing settings', {}, h('div', { class: 'settings' }, rows.filter(Boolean)), ro || sharedWallet ? '' : proposePolicy.box));
 
   const now = Date.now();
   main.append(
@@ -2013,8 +2436,40 @@ function expediteControl(c) {
 
 // ---- audit ----
 
+/**
+ * D925 after PR 153's review: a person's audit reference (`lr1_…`, from the Support ID lookup) filters the audit to the
+ * network owners' look-ups of them. It is held here, in memory only, and sent in a POST body: never in the address bar,
+ * the history, a link or the CSV's URL (as the Users screen's queries, D410).
+ */
+const auditState = { target: '' };
+
+/** The CSV of the filtered audit with the person's reference, fetched by POST and saved from memory. */
+async function downloadAuditCsv(query, target) {
+  for (;;) {
+    const res = await send('POST', `/api/audit.csv?${query}`, JSON.stringify({ target }));
+    if (res === EXPIRED) {
+      await session.waitForSignIn();
+      continue;
+    }
+    session.answered();
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      throw new ApiError(res.status, data?.error?.code || 'error', data?.error?.message || `HTTP ${res.status}`);
+    }
+    const url = URL.createObjectURL(await res.blob());
+    const a = h('a', { href: url, download: 'audit.csv' });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    return;
+  }
+}
+
 async function auditPage(main) {
   const params = new URLSearchParams(location.search);
+  // Never a person's reference from the URL (an old link's `target` is dropped).
+  params.delete('target');
   const keys = ['orgId', 'appId', 'actorKind', 'actorId', 'action'];
   const labels = { orgId: 'Organisation id', appId: 'App id', actorKind: 'Done by', actorId: 'Actor id or email', action: 'Action' };
   const filterForm = h(
@@ -2032,26 +2487,42 @@ async function auditPage(main) {
           const v = filterForm.elements[k].value;
           if (v) q.set(k, String(Date.parse(`${v}T00:00:00Z`)));
         }
+        auditState.target = filterForm.elements.target.value.trim();
         history.pushState(null, '', `/audit?${q}`);
         render();
       },
     },
     keys.map((k) =>
       k === 'actorKind'
-        ? field({ name: k, type: 'select', label: labels[k], optional: false, value: params.get(k) || '', options: [{ value: '', label: 'Anyone' }, { value: 'hana', label: `${BRAND.company} staff` }, { value: 'member', label: 'Members' }, { value: 'system', label: 'System' }, { value: 'link', label: 'Account link' }] })
+        ? field({ name: k, type: 'select', label: labels[k], optional: false, value: params.get(k) || '', options: [{ value: '', label: 'Anyone' }, { value: 'hana', label: `${BRAND.company} staff` }, { value: 'member', label: 'Members' }, { value: 'system', label: 'System' }, { value: 'link', label: 'Account link' }, { value: 'platform', label: ACTOR.platform }] })
         : field({ name: k, label: labels[k], optional: false, value: params.get(k) || '', placeholder: k === 'action' ? 'e.g. invite.issue' : k === 'orgId' ? 'org_…' : '' }),
     ),
+    field({ name: 'target', label: 'Person’s audit reference', optional: false, value: auditState.target, placeholder: 'lr1_…', help: 'From a Support ID lookup: the network owners’ look-ups of that person. Kept on this page only, never in the address.' }),
     field({ name: 'from', type: 'date', label: 'From', optional: false, size: 'narrow', value: params.get('from') ? new Date(Number(params.get('from'))).toISOString().slice(0, 10) : '' }),
     field({ name: 'to', type: 'date', label: 'To', optional: false, size: 'narrow', value: params.get('to') ? new Date(Number(params.get('to'))).toISOString().slice(0, 10) : '' }),
-    h('div', { class: 'form-actions' }, h('button', { type: 'submit', class: btn('primary') }, 'Filter'), [...params.keys()].length ? h('a', { href: '/audit', 'data-link': true, class: btn('ghost') }, 'Clear filters') : ''),
+    h(
+      'div',
+      { class: 'form-actions' },
+      h('button', { type: 'submit', class: btn('primary') }, 'Filter'),
+      [...params.keys()].length || auditState.target
+        ? h('a', { href: '/audit', 'data-link': true, class: btn('ghost'), onclick: () => (auditState.target = '') }, 'Clear filters')
+        : '',
+    ),
   );
   const csv = new URLSearchParams(params);
   csv.delete('cursor');
   main.append(
-    pageHead('Audit log', { subtitle: 'Who did what in the partner console and here, and every staff read of the user directory.', actions: [h('a', { href: `/api/audit.csv?${csv}`, download: true, class: btn('secondary') }, 'Download CSV')] }),
+    pageHead('Audit log', {
+      subtitle: 'Who did what in the partner console and here, and every staff read of the user directory.',
+      actions: [
+        auditState.target
+          ? h('button', { type: 'button', class: btn('secondary'), onclick: () => downloadAuditCsv(csv, auditState.target).catch((err) => main.prepend(errorBox(err))) }, 'Download CSV')
+          : h('a', { href: `/api/audit.csv?${csv}`, download: true, class: btn('secondary') }, 'Download CSV'),
+      ],
+    }),
     panel('Filter', { hint: 'The CSV has the console rows below and, with an organisation filter, its app changes too.' }, filterForm),
   );
-  const data = await api('GET', `/api/audit?${params}`);
+  const data = auditState.target ? await api('POST', `/api/audit?${params}`, { target: auditState.target }) : await api('GET', `/api/audit?${params}`);
   main.append(
     panel(
       'Console audit',
@@ -2126,10 +2597,17 @@ async function securityPage(main) {
           ),
       waiting ? '' : h('p', { class: 'hint' }, 'Everything has been emailed.'),
     ),
+    labelsWaitingPanel(d.labels),
     panel(
       'Security events not yet emailed',
       {},
-      d.unnotifiedEvents === null ? note('error', 'The API didn’t answer', 'Try again in a minute.') : table(['Detected', 'Kind', 'Organisation', 'App', 'Scope', 'Details'], d.unnotifiedEvents.map((e) => tr(when(e.detectedAt), h('span', {}, mono(e.kind), h('span', { class: 'sub' }, e.id)), mono(e.orgId || ''), mono(e.appId || ''), mono(e.scopeId || ''), detailPairs(e.detail))), { empty: 'None: every security event has been emailed.' }),
+      d.unnotifiedEvents === null
+        ? note('error', 'The API didn’t answer', 'Try again in a minute.')
+        : table(
+            ['Detected', 'What happened', 'Organisation', 'App', 'Scope', 'Details'],
+            d.unnotifiedEvents.map((e) => tr(when(e.detectedAt), h('span', {}, e.title || e.kind, h('span', { class: 'sub' }, h('code', {}, e.kind), ` · ${e.id}`), e.playbook ? h('span', { class: 'sub' }, 'What to do: ', playbookLink(e.playbook)) : ''), mono(e.orgId || ''), mono(e.appId || ''), mono(e.scopeId || ''), detailPairs(e.detail))),
+            { empty: 'None: every security event has been emailed.' },
+          ),
     ),
     panel(
       'Feeds',
@@ -2393,7 +2871,8 @@ async function monitoringPage(main) {
       ),
     );
   }
-  main.append(panel('Security events', {}, d.events.ok ? table(['Detected', 'Kind', 'Organisation', 'App', 'Scope', 'Emailed', 'Details'], d.events.events.map((e) => tr(when(e.detectedAt), h('span', {}, mono(e.kind), h('span', { class: 'sub' }, e.id)), mono(e.orgId || ''), mono(e.appId || ''), mono(e.scopeId || ''), e.notifiedAt ? time(e.notifiedAt) : badge('not yet', 'warning'), detailPairs(e.detail))), { empty: 'No security event.' }) : sourceError('The security events', d.events)));
+  // Each event in words with its playbook (the Worker's withWords), as Feed and notices shows them; the code small under it.
+  main.append(panel('Security events', {}, d.events.ok ? table(['Detected', 'What happened', 'Organisation', 'App', 'Scope', 'Emailed', 'Details'], d.events.events.map((e) => tr(when(e.detectedAt), h('span', {}, e.title || e.kind, h('span', { class: 'sub' }, h('code', {}, e.kind), ` · ${e.id}`), h('span', { class: 'sub' }, 'What to do: ', playbookLink(e.playbook))), mono(e.orgId || ''), mono(e.appId || ''), mono(e.scopeId || ''), e.notifiedAt ? time(e.notifiedAt) : badge('not yet', 'warning'), detailPairs(e.detail))), { empty: 'No security event.' }) : sourceError('The security events', d.events)));
 }
 
 /**
@@ -2447,8 +2926,13 @@ function startStatusTicker() {
     const spans = document.querySelectorAll('#app .ago[data-at]');
     if (!spans.length) return stopStatusTicker();
     for (const el of spans) el.textContent = `${el.getAttribute('data-prefix') || ''}${agoText(Number(el.getAttribute('data-at')))}`;
+    // D890: a Gas sponsorship tile's "this reading is old" note shows once its reading passes the page's limit.
+    for (const el of document.querySelectorAll('#app [data-stale-at]')) el.hidden = Date.now() < Number(el.getAttribute('data-stale-at'));
   }, 5_000);
 }
+
+/** D890: the next System status read skips the page's 30 s cache (the Gas sponsorship tile's "Check again"). */
+let statusFresh = false;
 
 /** Only the console's own paths are links (the answer is ours, but a path is checked before it becomes an href). */
 const pathLink = (l) => (l && typeof l.path === 'string' && /^\/[a-z0-9/_-]*$/u.test(l.path) ? link(l.path, l.label) : '');
@@ -2490,24 +2974,50 @@ function issueItem(i) {
       h('div', {}, h('dt', {}, 'Where'), h('dd', {}, i.componentName)),
     ),
     i.action ? h('p', { class: 'issue-action' }, richText(i.action)) : '',
+    Array.isArray(i.steps) && i.steps.length ? h('ol', { class: 'issue-steps' }, i.steps.map((x) => h('li', {}, richText(x)))) : '',
+    typeof i.code === 'string' && i.code ? engineerCode(i.code) : '',
     i.link || i.playbook ? h('p', { class: 'issue-links' }, pathLink(i.link), i.link && i.playbook ? ' · ' : '', i.playbook ? h('span', {}, 'Playbook: ', playbookLink(i.playbook)) : '') : '',
   );
 }
 
-function tileItem(t, checkedAt) {
+/** "Code for engineers: …": a technical code kept small, under the plain words (D853). */
+const engineerCode = (c) => h('p', { class: 'engineer-code' }, 'Code for engineers: ', h('code', {}, c));
+
+/** What is wrong in a sentence and what to do as numbered steps (Gas sponsorship, D843). */
+function explainBlock(e) {
+  if (!e || typeof e.why !== 'string') return '';
+  return h('div', { class: 'explain' }, h('p', { class: 'explain-why' }, e.why), Array.isArray(e.steps) && e.steps.length ? h('ol', { class: 'explain-steps' }, e.steps.map((x) => h('li', {}, richText(x)))) : '', typeof e.code === 'string' && e.code ? engineerCode(e.code) : '');
+}
+
+function tileItem(t, checkedAt, staleAfterMs = 15_000) {
   const s = tileState(t.state);
+  // A tile may name its state in its own plain words ("Paused: needs a person"); its colour is still the state's.
+  const chip = typeof t.stateLabel === 'string' && t.stateLabel ? { ...s, label: t.stateLabel } : s;
   return h(
     'li',
-    { class: `tile ${s.cls}` },
-    h('div', { class: 'tile-head' }, stateChip(s), h('h3', {}, t.name)),
+    { class: `tile ${s.cls}${t.explain ? ' wide' : ''}` },
+    h('div', { class: 'tile-head' }, stateChip(chip), h('h3', {}, t.name)),
     h('p', { class: 'tile-detail' }, t.detail),
+    explainBlock(t.explain),
     Array.isArray(t.lines) && t.lines.length
       ? h('ul', { class: 'tile-lines' }, t.lines.map((l) => {
           const ls = tileState(l.state);
-          return h('li', {}, stateChip(ls), h('span', { class: 'tile-line-label' }, l.label), h('span', {}, l.detail));
+          return h('li', {}, stateChip(typeof l.stateLabel === 'string' && l.stateLabel ? { ...ls, label: l.stateLabel } : ls), h('span', { class: 'tile-line-label' }, l.label), h('span', {}, l.detail));
         }))
       : '',
-    h('p', { class: 'tile-meta' }, liveAgo(checkedAt, 'checked '), t.link ? h('span', {}, ' · ', pathLink(t.link)) : ''),
+    // D890: the Gas sponsorship tile's own fresh read, and a note once its reading is old enough that money sent since may not show.
+    t.checkAgain ? h('p', { class: 'hint tile-stale', 'data-stale-at': String(checkedAt + staleAfterMs), hidden: Date.now() < checkedAt + staleAfterMs }, liveAgo(checkedAt, 'This reading is from '), '. Money sent since then shows after Check again.') : '',
+    h(
+      'p',
+      { class: 'tile-meta' },
+      liveAgo(checkedAt, 'checked '),
+      t.link ? h('span', {}, ' · ', pathLink(t.link)) : '',
+      t.checkAgain ? h('span', {}, ' · ', h('button', { type: 'button', class: `${btn('secondary')} tile-check`, onclick: () => {
+            statusFresh = true;
+            render();
+          },
+        }, 'Check again')) : '',
+    ),
   );
 }
 
@@ -2520,7 +3030,9 @@ function statusStats(d) {
 }
 
 async function statusPage(main) {
-  const d = await api('GET', '/api/status');
+  const fresh = statusFresh;
+  statusFresh = false;
+  const d = await api('GET', fresh ? '/api/status?fresh=1' : '/api/status');
   main.append(
     pageHead('System status', {
       subtitle: `Every part of ${d.env}: its Workers, the contract and the watchdog, funds, data, scheduled jobs and outside services. Read only; nothing here changes anything.`,
@@ -2529,19 +3041,576 @@ async function statusPage(main) {
     verdictBanner(d),
     statusStats(d),
   );
-  if (d.cached) main.append(h('p', { class: 'hint' }, `This is the read from ${agoText(d.checkedAt)}: the console reads every part at most every ${Math.round(d.cacheMs / 1000)} s, so a refresh costs nothing. Check again after that for a fresh read.`));
+  if (d.fresh && d.fresh.refused) main.append(h('p', { class: 'hint', role: 'status' }, `A fresh reading was taken ${agoText(d.checkedAt)}, so this is that one. The next fresh reading can be taken in ${Math.max(1, Math.ceil(d.fresh.retryInMs / 1000))} s.`));
+  else if (d.fresh) main.append(h('p', { class: 'hint', role: 'status' }, 'A fresh reading: every part was read again just now.'));
+  else if (d.cached) main.append(h('p', { class: 'hint' }, `This is the read from ${agoText(d.checkedAt)}: the console reads every part at most every ${Math.round(d.cacheMs / 1000)} s, so a refresh costs nothing. Check again after that for a fresh read, or press Check again on the Gas sponsorship tile for one now.`));
   if (d.issues.length) {
     main.append(panel('Issues', { hint: 'Critical first. Each says what it affects, since when, and what to do.' }, h('ol', { class: 'issues' }, d.issues.map(issueItem))));
   }
   for (const g of d.groups) {
     if (!g.tiles.length) continue;
     const bad = g.tiles.filter((t) => t.state === 'critical' || t.state === 'warning' || t.state === 'unknown').length;
-    main.append(panel(g.title, { hint: bad ? `${bad} of ${g.tiles.length} need${bad === 1 ? 's' : ''} a look.` : undefined }, h('ul', { class: 'tiles' }, g.tiles.map((t) => tileItem(t, d.checkedAt)))));
+    main.append(panel(g.title, { hint: bad ? `${bad} of ${g.tiles.length} need${bad === 1 ? 's' : ''} a look.` : undefined }, h('ul', { class: 'tiles' }, g.tiles.map((t) => tileItem(t, d.checkedAt, d.staleAfterMs)))));
   }
   if (d.notMeasured && d.notMeasured.length) {
     main.append(panel('Not measured yet', { hint: 'Nothing on this page measures these yet; they aren’t counted as issues. Each says why and how to check it meanwhile.' }, h('ul', { class: 'not-measured' }, d.notMeasured.map((n) => h('li', {}, h('strong', {}, n.what), h('span', {}, richText(n.why)))))));
   }
   startStatusTicker();
+}
+
+// ---- Gas sponsorship (D843; staff's name for it since D879): the EVM relayer, and the staff tools ----
+//
+// Everything on this page comes from the admin Worker in plain words (src/evm-relay.ts): the state, why and what to
+// do, the waiting transactions (block-explorer links built by the Worker for well-formed hashes only) and which tools
+// may apply now (a tool the relayer would certainly refuse isn't offered; it still checks every one). Each tool says
+// what it does and when to use it, takes a note, confirms with its consequence, and shows the relayer's answer. The
+// Worker records each use in the audit log before and after. Never a key, a raw transaction or a user's account.
+
+/** The last tool's answer, shown once at the top of the page after it re-reads. */
+let evmRelayLast = null;
+
+const NOTE_HELP = '10 to 300 characters, one line. Kept in the audit log and the relayer’s own log, with your name.';
+const noteField = (placeholder) => ({ name: 'note', label: 'Note: why you are doing this', placeholder, required: true, minlength: 10, maxlength: 300, size: 'wide', help: NOTE_HELP, invalid: 'Write at least 10 characters, on one line.' });
+const slotField = (opts) => ({ name: 'slot', type: 'number', label: opts.label || 'Slot number', required: true, min: opts.min ?? 0, max: opts.max, value: opts.value ?? '', size: 'narrow', help: opts.help });
+
+/** One tool's form: its fields, a confirmation naming the consequence, and the answer shown at the top after a re-read. */
+function evmToolForm(d, tool, label, fields, confirmText, opts = {}) {
+  return form(
+    fields,
+    label,
+    async (v) => {
+      const slot = opts.slot !== undefined ? opts.slot : v.slot !== undefined ? Number(v.slot) : undefined;
+      if (opts.keyConfirmation && v.keyConfirmed !== true) throw new ApiError(0, 'key_confirmation_required', '');
+      // The page's one-time token: the audit's key for this one use, so sending the same form twice does nothing twice.
+      const body = { token: d.token, tool, note: v.note, seen: d.seen, ...(slot !== undefined ? { slot } : {}), ...(opts.keyConfirmation ? { keyConfirmed: true } : {}) };
+      try {
+        return await api('POST', `/api/evm-relay/${d.chainId}/act`, body);
+      } catch (err) {
+        // The server answered (a stale page, a used token, an outage): this page's view and its one-time token may
+        // be out of date, so it is read again (a fresh view and token) before anything else is sent, with the answer
+        // shown at its top. Only a check in this page itself (nothing sent) stays on the form.
+        if (!(err instanceof ApiError) || err.status === 0) throw err;
+        const e = explain(err);
+        return { words: { tone: err.code === 'version_conflict' || err.code === 'already_applied' ? 'warn' : 'error', title: `${label}: ${e.title}`, text: `${e.hint || ''} The page has been read again.`.trim(), steps: [], code: err.code } };
+      }
+    },
+    {
+      confirm: typeof confirmText === 'function' ? (v) => confirmText(opts.slot !== undefined ? opts.slot : Number(v.slot)) : confirmText,
+      confirmLabel: label,
+      danger: !!opts.danger,
+      primary: !!opts.primary,
+      vertical: true,
+      after: async (out) => {
+        evmRelayLast = { chainId: d.chainId, words: out.words };
+        await render();
+      },
+    },
+  );
+}
+
+/** A part's chip, when it isn't fine. */
+const LINE_WORDS = { warning: 'Needs a look', critical: 'Problem', unknown: 'Can’t check' };
+const RECORD_TONE = { on_chain: 'ok', cancelling: 'warning', refused: 'bad', sent: 'info', not_taken: 'warning', used_elsewhere: 'bad' };
+
+function evmRecordsTable(d) {
+  const now = Date.now();
+  return table(
+    ['Slot', 'App', 'Waiting for', 'Where it stands', 'Transactions on the block explorer', ''],
+    d.records.map((r) => {
+      let cancel = r.noCancelBecause ? h('span', { class: 'hint' }, r.noCancelBecause) : '';
+      if (r.canCancel) {
+        const c = disclosure(
+          'Cancel…',
+          evmToolForm(d, 'cancel', `Cancel slot ${r.slot}`, [noteField('The user’s time limit passed long ago and it blocks the others')], (n) => `Cancel slot ${n}? The user’s action in this slot won’t happen, and that can’t be undone. The relayer sends a harmless empty transfer with a higher fee in its place; whichever copy the network takes first ends the slot.`, { slot: r.slot, danger: true }),
+          { small: true },
+        );
+        cancel = h('div', { class: 'inline-action' }, c.button, c.box);
+      }
+      return tr(
+        h('span', { class: 'nw' }, String(r.slot)),
+        r.app,
+        h('span', {}, roughly(Math.max(0, now - r.sentAt)), h('span', { class: 'sub' }, r.kind === 'action' ? `time limit ${time(r.deadlineAt)}` : '')),
+        h('span', {}, badge(r.stateText, RECORD_TONE[r.state] || ''), r.refusedCode ? h('span', { class: 'sub' }, 'Code for engineers: ', h('code', {}, r.refusedCode)) : ''),
+        h('ul', { class: 'copies' }, r.copies.map((c, i) => h('li', {}, c.url ? external(c.url, `${c.hash.slice(0, 10)}…${c.hash.slice(-6)}`) : mono(c.hash), h('span', { class: 'sub' }, c.kind === 'cancel' ? 'cancel' : i === 0 ? 'the user’s action' : `copy ${i + 1}, higher fee`)))),
+        cancel,
+      );
+    }),
+    { empty: 'Nothing is waiting: every transaction is on the network.' },
+  );
+}
+
+function evmToolsPanel(d) {
+  const t = d.tools;
+  if (t.noneBecause) return panel('Staff tools', {}, note('info', 'No tool is offered now', t.noneBecause));
+  const sections = [];
+  sections.push(
+    h(
+      'div',
+      { class: 'tool' },
+      h('h3', {}, 'Resume'),
+      h('p', {}, 'Starts gas sponsorship again. Use it once you have done what the box above says. The relayer checks the network first and says no if the numbers still disagree. It can’t tell whether its key is safe: if the box above says the key may be used by someone else, wait for the engineer.'),
+      t.restartsByItself
+        ? h('p', { class: 'hint' }, `You don’t need Resume for this pause: it restarts by itself within 2 minutes of the money arriving. ${t.resumeNeeds && t.resumeNeeds.met ? 'The wallet already has enough for Resume, if you want it to restart now.' : `Resume needs at least ${t.resumeNeeds ? t.resumeNeeds.amount : 'more money'} in the wallet first: before that it says no.`}`)
+        : '',
+      !t.resume
+        ? h('p', { class: 'hint' }, 'Not needed now: gas sponsorship isn’t paused.')
+        : t.resumeNeedsKeyConfirmation
+          ? [
+              note('error', 'Only after the engineer says so', 'The box above says the relayer’s key may be used by someone else. Resume only once an engineer has made the key safe or replaced it. Your confirmation is kept in the audit log.'),
+              evmToolForm(d, 'resume', 'Resume', [{ name: 'keyConfirmed', type: 'checkbox', label: 'An engineer has confirmed the key is safe or replaced' }, noteField('Ana (engineer) replaced the key at 14:20 UTC and moved the money out')], 'Resume gas sponsorship on the engineer’s word that the key is safe or replaced? The relayer checks the network first, but it can’t tell whether its key is safe.', { danger: true, keyConfirmation: true }),
+            ]
+          : evmToolForm(d, 'resume', 'Resume', [noteField('Sent 0.1 test ETH from the faucet; balance now 0.12')], 'Resume gas sponsorship? The relayer checks the network first, and says no if the problem is still there.', { primary: true }),
+    ),
+    h('div', { class: 'tool' }, h('h3', {}, 'Cancel a slot'), h('p', {}, 'Sends a harmless empty transfer in a slot’s place, so a stuck transaction stops holding up the ones behind it. The user’s action in that slot then doesn’t happen. It is offered only once a slot’s time limit has passed (or while the relayer is paused for a slot stuck past it). Press “Cancel…” on its row above.')),
+  );
+  const closable = d.records.filter((r) => r.canClose);
+  const advanced = h(
+    'details',
+    { class: 'advanced' },
+    h('summary', {}, 'Advanced: rarely needed'),
+    note('error', 'Only when someone else has used the relayer’s key', 'These three tools fix the relayer’s slot numbers after a transaction it didn’t send. Use them only when the box above tells you to, ideally with an engineer. The relayer still checks each one and says no if it isn’t safe.'),
+    h(
+      'div',
+      { class: 'tool' },
+      h('h3', {}, 'Fill a gap'),
+      h('p', {}, 'Puts a harmless empty transfer into an empty slot so the slots after it can go through. It costs a little ETH for gas, from the relayer wallet. Use it only when the relayer is paused because a slot is empty.'),
+      t.fill
+        ? evmToolForm(d, 'fill', 'Fill the gap', [slotField({ max: t.fill.max, value: t.fill.suggested ?? '', help: t.fill.suggested !== null ? `The empty slot the relayer found: ${t.fill.suggested}.` : 'The empty slot, from the box above.' }), noteField('Slot 41 is empty after a transaction we did not send')], (n) => `Fill slot ${n} with a harmless empty transfer? It costs a little ETH for gas, from the relayer wallet.`, { danger: true })
+        : h('p', { class: 'hint' }, 'Not possible now: the relayer has no earlier slot, or its key isn’t loaded.'),
+    ),
+    h(
+      'div',
+      { class: 'tool' },
+      h('h3', {}, 'Close as “used by something else”'),
+      h('p', {}, 'Writes off a slot that the network shows was used by a transaction Journear didn’t send. Use it only when the relayer is paused for that reason, after the engineer has handled the key.'),
+      h('p', {}, d.closeBilling),
+      closable.length
+        ? evmToolForm(d, 'close', 'Close the slot', [{ name: 'slot', type: 'select', label: 'Slot number', required: true, size: 'narrow', value: String(d.plain.explained && d.plain.code && /slot (\d+)/u.exec(d.plain.code) ? /slot (\d+)/u.exec(d.plain.code)[1] : closable[0].slot), options: closable.map((r) => ({ value: String(r.slot), label: `Slot ${r.slot}` })) }, noteField('The explorer shows slot 41 used by a transfer we did not send')], (n) => `Close slot ${n} as used by something else? ${d.closeBilling} This can’t be undone.`, { danger: true })
+        : h('p', { class: 'hint' }, 'Not possible now: no transaction is waiting.'),
+    ),
+    h(
+      'div',
+      { class: 'tool' },
+      h('h3', {}, 'Set the next slot number'),
+      h('p', {}, 'Moves the relayer’s next slot number up to the network’s own count for its wallet, after someone else used the key. It can only go up. Use it only when the relayer is paused because of transactions it didn’t send, after the engineer has handled the key.'),
+      t.adopt
+        ? [
+            h('p', {}, `The network says the next slot number is ${t.adopt.suggested}.`),
+            evmToolForm(d, 'adopt_nonce', 'Set the number', [slotField({ label: 'Next slot number', min: t.adopt.min, value: t.adopt.suggested ?? '', help: `The network’s own count for the relayer wallet (at least ${t.adopt.min}). The relayer checks it again and says no if it differs.` }), noteField('Engineer replaced the key; the network says the next slot is 45')], (n) => `Set the relayer’s next slot number to ${n}? It can never go back down.`, { danger: true }),
+          ]
+        : h('p', { class: 'hint' }, t.adoptBecause || 'Not possible now.'),
+    ),
+  );
+  return panel('Staff tools', { hint: 'Safest first. Each asks for a note and says what it will do before it does it.' }, h('div', { class: 'stack' }, sections, advanced));
+}
+
+async function evmRelayPage(main, chainId) {
+  const d = await api('GET', `/api/evm-relay/${chainId}`);
+  const p = d.plain;
+  const tone = p.severity === 'ok' ? 'ok' : p.severity === 'critical' ? 'critical' : p.severity === 'warning' ? 'warning' : 'unknown';
+  main.append(
+    pageHead(d.title, {
+      crumbs: [{ href: '/status', text: 'System status' }],
+      subtitle: `Journear pays users’ gas on ${d.chainName} through its relayer. This page shows what the relayer is doing, and the tools staff use when it needs a person.`,
+      actions: [h('button', { type: 'button', class: btn('secondary'), onclick: () => render() }, 'Check again')],
+    }),
+  );
+  if (evmRelayLast && evmRelayLast.chainId === chainId) {
+    const w = evmRelayLast.words;
+    evmRelayLast = null;
+    const steps = Array.isArray(w.steps) && w.steps.length ? [h('ol', { class: 'explain-steps' }, w.steps.map((x) => h('li', {}, richText(x))))] : [];
+    main.append(h('div', { class: 'act-result' }, note(w.tone, w.title, w.text, ...steps, ...(w.code ? [engineerCode(w.code)] : []))));
+  }
+  main.append(
+    panel(
+      'Now',
+      {},
+      h('div', { class: `evm-state ${tone}` }, stateChip({ ...tileState(tone), label: p.label }), h('p', { class: 'tile-detail' }, p.detail)),
+      explainBlock(p.explained ? { ...p.explained, code: p.code } : null),
+      facts(p.lines.map((l) => [l.label, l.label === 'Relayer wallet' ? h('span', {}, mono(l.detail), p.walletUrl ? [' ', external(p.walletUrl, 'Open on the block explorer')] : '') : h('span', {}, LINE_WORDS[l.state] ? [stateChip({ ...tileState(l.state), label: LINE_WORDS[l.state] }), ' '] : '', l.detail)])),
+      h('p', { class: 'hint' }, `Read ${time(d.readAt)}.`),
+    ),
+    panel('Waiting transactions', { hint: d.apps === 'recorded' ? 'Oldest slot first. A slot is the relayer’s transaction number: each one ends on the network, by the user’s action or by its cancel.' : 'Oldest slot first. Which app each one belongs to shows once the sponsorship’s send records exist in this environment.' }, evmRecordsTable(d)),
+    evmToolsPanel(d),
+    panel(
+      'Recent staff actions',
+      { hint: 'The relayer’s own log: who, when, what, the note and its answer. The audit log has each one too.' },
+      table(
+        ['When', 'Who', 'Tool', 'Slot', 'Note', 'Answer'],
+        d.staffLog.map((e) => tr(time(e.at), e.who, e.tool, e.slot === null ? '' : String(e.slot), e.note, e.done ? badge('Done', 'ok') : h('span', {}, badge('Refused', 'warning'), e.refused ? h('span', { class: 'sub' }, h('code', {}, e.refused)) : ''))),
+        { empty: 'No staff action yet.' },
+      ),
+    ),
+  );
+}
+
+// ---- Partner labels (D894; partners read "request labels"): the staff feed of label changes, Block and Allow, the switches ----
+//
+// Partners write the words the approval window shows for their apps' requests ("{App} says: …"). Every change appears
+// here for its whole wait: the organisation, the apps, what users would see (example values), what changes against what
+// users see now, and when it goes live. Nothing is needed for a change to go live; "Block this change" stops one, and
+// while staff review is switched on a change waits for "Allow". The partner's words are always written as text, never
+// as markup. Each tool sends the page's one-time token and what the page saw; the Worker records it in the audit log
+// before and after, and a change that moved since the page was read is refused (nothing done).
+
+/** The last tool's answer, shown once at the top of the page after it re-reads. */
+let labelsLast = null;
+
+const LABEL_WAITING = new Set(['proposed', 'announced', 'waiting_review']);
+const LABEL_STATE = {
+  proposed: ['Waiting for the notice email', 'warning'],
+  announced: ['Goes live at its time', 'info'],
+  waiting_review: ['Waiting for a staff Allow', 'warning'],
+  in_force: ['Live', 'ok'],
+  blocked: ['Blocked by staff', 'bad'],
+  cancelled: ['Cancelled by the partner', ''],
+  lapsed: ['Lapsed', ''],
+  replaced: ['Replaced by a newer change', ''],
+  removed: ['Removed by the partner', ''],
+};
+/** "in 3 h 5 min" from the reader's clock; "any moment now" once the time has passed. */
+const labelCountdown = (at) => (at - Date.now() > 0 ? `in ${roughly(at - Date.now())}` : 'any moment now');
+/** A change's state in words: the state, with its time where it has one. */
+function labelStateText(ch) {
+  if (ch.state === 'announced' && typeof ch.activeFrom === 'number') return `Goes live ${time(ch.activeFrom)} (${labelCountdown(ch.activeFrom)})${ch.reviewRequired && !ch.allowedAt ? ', once staff press Allow' : ''}`;
+  if (ch.state === 'waiting_review') return `Waiting for a staff Allow${typeof ch.lapsesAt === 'number' ? ` (lapses ${time(ch.lapsesAt)})` : ''}`;
+  if (ch.state === 'proposed') return `Waiting for the notice email${typeof ch.lapsesAt === 'number' ? ` (lapses ${time(ch.lapsesAt)} if it can’t be sent)` : ''}`;
+  // D894 after review: an older version that ended because its live successor was blocked (users then see the plain window).
+  if (ch.state === 'replaced' && ch.endReason === 'blocked_successor') return 'Ended when the newer version was blocked: neither shows';
+  if (ch.state === 'lapsed') return ch.endReason === 'not_reviewed' ? 'Lapsed: nobody allowed it in time' : ch.endReason === 'not_announced' ? 'Lapsed: the notice email couldn’t be sent in time' : 'Lapsed';
+  return (LABEL_STATE[ch.state] || [ch.state])[0];
+}
+const labelBadge = (ch) => badge(labelStateText(ch), (LABEL_STATE[ch.state] || [, ''])[1]);
+const OFF_WORDS = { entry: 'These labels are switched off', org: 'Switched off for this organisation', all: 'Every partner label is switched off' };
+const labelApps = (ch) => (ch.apps || []).map((a) => named(a.name || a.id, a.id));
+const orgOf = (orgNames, id) => named((orgNames && orgNames[id]) || id, orgNames && orgNames[id] ? id : null);
+
+/** What users would see (example values): each line, and its rows. The partner's words as text only. */
+function labelPreviewBlock(preview) {
+  if (!preview) return note('warn', 'The preview can’t be shown', 'The stored labels can’t be read as they are now. Ask an engineer to look.');
+  return h(
+    'div',
+    { class: 'label-preview' },
+    h('p', { class: 'hint' }, `${preview.context ? `${preview.context}. ` : ''}The values are made-up examples.`),
+    h(
+      'ul',
+      { class: 'label-lines' },
+      (preview.formats || []).map((f) => h('li', {}, h('p', { class: 'label-line' }, f.line), f.fields && f.fields.length ? h('dl', { class: 'label-rows' }, f.fields.flatMap((x) => [h('dt', {}, x.label), h('dd', {}, x.value)])) : '')),
+    ),
+    // Every listed account's name and account whole: the lines show one example account only.
+    Array.isArray(preview.accounts) && preview.accounts.length ? [h('p', { class: 'hint' }, 'The accounts and the names users can be shown for them:'), h('ul', { class: 'label-accounts' }, preview.accounts.map((a) => h('li', {}, a)))] : '',
+  );
+}
+
+const DIFF_WORDS = { added: ['New', 'info'], changed: ['Changed', 'warning'], removed: ['Removed', 'bad'], same: ['Unchanged', ''] };
+/** Compared with what users see now: each line added, changed (before and after), removed or unchanged. */
+function labelDiffBlock(diff) {
+  if (!Array.isArray(diff) || !diff.length) return h('p', { class: 'hint' }, 'Nothing to compare.');
+  return h(
+    'ul',
+    { class: 'label-diff' },
+    diff.map((d) =>
+      h(
+        'li',
+        { class: `diff-${d.change}` },
+        badge(...(DIFF_WORDS[d.change] || [d.change, ''])),
+        ' ',
+        d.change === 'changed' ? h('span', {}, h('span', { class: 'sub' }, 'Before: ', h('span', { class: 'diff-before' }, d.before || '')), h('span', { class: 'sub' }, 'Now: ', h('span', { class: 'diff-after' }, d.after || ''))) : h('span', {}, d.change === 'removed' ? d.before || '' : d.after || ''),
+      ),
+    ),
+  );
+}
+
+/** One change in the feed: its state, organisation and apps, the preview, the diff, and the link to its page. */
+function labelFeedItem(item, orgNames) {
+  const ch = item.change;
+  return h(
+    'li',
+    { class: 'label-item', 'data-change': ch.id },
+    h('div', { class: 'label-item-head' }, labelBadge(ch), ch.off ? badge(OFF_WORDS[ch.off] || 'Switched off', 'warning') : '', h('strong', {}, link(`/labels/${encodeURIComponent(ch.id)}`, `Open ${ch.id}`))),
+    facts([
+      ['Organisation', orgOf(orgNames, ch.orgId)],
+      ['Apps', h('span', {}, labelApps(ch))],
+      ['Proposed', when(ch.proposedAt)],
+      ch.reviewRequired ? ['Staff review', ch.allowedAt ? `Allowed ${time(ch.allowedAt)}` : 'Required: it waits for Allow'] : null,
+    ]),
+    h('h3', {}, 'What users would see (example values)'),
+    labelPreviewBlock(item.preview),
+    h('h3', {}, 'Compared with what users see now'),
+    labelDiffBlock(item.diff),
+  );
+}
+
+const LABEL_NOTE_INVALID = 'Write at least 10 characters, on one line.';
+/** The note of a tool: 10 to 300 characters, one line; `label` says who reads it. */
+const labelNoteField = (label, placeholder) => ({ name: 'note', label, placeholder, required: true, minlength: 10, maxlength: 300, size: 'wide', help: '10 to 300 characters, one line. Kept in the audit log, with your name.', invalid: LABEL_NOTE_INVALID });
+const PARTNER_NOTE = 'Why (the partner’s security contacts see this note; it is kept in the audit log)';
+const STAFF_NOTE = 'Why (kept in the audit log)';
+
+/** The answer of a tool the server refused: in words, with the server's own sentence, and the page read again. */
+function refusedWords(label, err) {
+  const e = explain(err);
+  return { tone: err.code === 'version_conflict' || err.code === 'already_applied' ? 'warn' : 'error', title: `${label}: ${e.title}`, text: `${err.message && err.message !== err.code ? err.message : e.hint || ''} The page has been read again.`.trim(), code: err.code };
+}
+
+/** One tool's form: it posts `body(values)` to `path`, then the page reads again with the answer at its top. */
+function labelToolForm(where, label, fields, path, body, confirmText, opts = {}) {
+  return form(
+    fields,
+    label,
+    async (v) => {
+      try {
+        return await api('POST', path, body(v));
+      } catch (err) {
+        // The server answered (a page that moved, a form already sent, an outage): this page and its one-time token
+        // may be out of date, so it is read again first. Only a check in this page itself (nothing sent) stays here.
+        if (!(err instanceof ApiError) || err.status === 0) throw err;
+        return { words: refusedWords(label, err) };
+      }
+    },
+    {
+      confirm: confirmText,
+      confirmLabel: label,
+      danger: !!opts.danger,
+      primary: !!opts.primary,
+      vertical: true,
+      after: async (out) => {
+        labelsLast = { where, words: out.words };
+        await render();
+      },
+    },
+  );
+}
+
+/** The last tool's answer, once, at the top of the page it was sent from. */
+function labelsLastNote(main, where) {
+  if (!labelsLast || labelsLast.where !== where) return;
+  const w = labelsLast.words || { tone: 'info', title: 'Done', text: '' };
+  labelsLast = null;
+  main.append(h('div', { class: 'act-result' }, note(w.tone, w.title, w.text, ...(w.code ? [engineerCode(w.code)] : []))));
+}
+
+/** A switch's form: what it does, the note, and its confirmation. */
+function switchForm(d, where, target, what, seenVersion, label, confirmText, noteLabel, opts = {}) {
+  return labelToolForm(where, label, [labelNoteField(noteLabel, opts.placeholder || 'Why, in one line')], '/api/labels/controls', (v) => ({ token: d.token, target, what, note: v.note, seenVersion }), confirmText, opts);
+}
+
+const byWhen = (who, at) => h('span', {}, typeof at === 'number' ? when(at) : '', who ? h('span', { class: 'sub' }, `by ${who}`) : '');
+
+/** The switches: every partner label (off / back on), review for everyone, the organisations with a switch, the sets switched off, and one organisation's. */
+function labelSwitchesPanel(d) {
+  const c = d.controls;
+  const all = c.all;
+  const where = '/labels';
+  const everyone = h(
+    'div',
+    { class: 'tool' },
+    h('h3', {}, 'Every partner label'),
+    h('p', {}, all.labelsOff ? h('span', {}, badge('Off', 'warning'), ' Users of every partner’s apps see the plain approval window, without the partner’s words.') : h('span', {}, badge('On', 'ok'), ' Partners’ words show in the approval window once each change passes its wait.')),
+    all.labelsOff && (all.updatedBy || all.updatedAt) ? h('p', { class: 'hint' }, 'Switched off ', byWhen(all.updatedBy, all.updatedAt), all.note ? [' · ', h('span', {}, `“${all.note}”`)] : '') : '',
+    all.labelsOff
+      ? switchForm(d, where, { kind: 'all' }, 'on', all.version, 'Turn every partner label back on', 'Turn every partner label back on? Versions that passed their wait show again, including any whose time came while switched off; a change still waiting keeps waiting.', STAFF_NOTE)
+      : switchForm(d, where, { kind: 'all' }, 'off', all.version, 'Switch every partner label off', 'Switch every partner label off? Users of every partner’s apps see the plain approval window, without the partner’s words, until staff turn them back on.', STAFF_NOTE, { danger: true }),
+  );
+  const review = h(
+    'div',
+    { class: 'tool' },
+    h('h3', {}, 'Staff review for everyone'),
+    h('p', {}, all.reviewRequired ? h('span', {}, badge('On', 'warning'), ' No change goes live until staff press Allow; one nobody allows lapses 7 days after its time.') : h('span', {}, badge('Off', ''), ' Changes go live at their time unless staff block them.')),
+    all.reviewRequired
+      ? switchForm(d, where, { kind: 'all' }, 'review_off', all.version, 'Turn review off for everyone', 'Turn staff review off for everyone? Changes waiting for an Allow go live at their time (or at once if it has passed), unless an organisation’s own review is on.', STAFF_NOTE)
+      : switchForm(d, where, { kind: 'all' }, 'review_on', all.version, 'Require review for everyone', 'Require staff review for every change? None goes live until staff press Allow, and one nobody allows lapses 7 days after its time.', STAFF_NOTE),
+  );
+  // Every org with a switch row comes back (its version is what the next switch needs); the table shows those with one on.
+  const orgRows = c.orgs.filter((o) => o.labelsOff || o.reviewRequired).map((o) => {
+    const actions = [];
+    if (o.labelsOff) {
+      const f = disclosure('Turn back on…', switchForm(d, where, { kind: 'org', orgId: o.orgId }, 'on', o.version, 'Turn back on', 'Turn this organisation’s partner labels back on? Versions that passed their wait show again, including any whose time came while switched off; a change still waiting keeps waiting.', PARTNER_NOTE), { small: true });
+      actions.push(h('div', { class: 'inline-action' }, f.button, f.box));
+    }
+    if (o.reviewRequired) {
+      const f = disclosure('Review off…', switchForm(d, where, { kind: 'org', orgId: o.orgId }, 'review_off', o.version, 'Turn review off', 'Turn staff review off for this organisation? Its changes waiting for an Allow go live at their time (or at once if it has passed).', PARTNER_NOTE), { small: true });
+      actions.push(h('div', { class: 'inline-action' }, f.button, f.box));
+    }
+    return tr(orgOf(d.orgNames, o.orgId), o.labelsOff ? badge('Off', 'warning') : badge('On', 'ok'), o.reviewRequired ? badge('Required', 'warning') : 'Not required', byWhen(o.updatedBy, o.updatedAt), o.note || '', h('div', { class: 'stack' }, actions));
+  });
+  const entryRows = c.entries.map((e) => {
+    const f = disclosure('Turn back on…', switchForm(d, where, { kind: 'entry', labelId: e.labelId }, 'on', e.version, 'Turn back on', 'Turn these labels back on? A version that passed its wait shows again, including one whose time came while switched off; a change still waiting keeps waiting.', PARTNER_NOTE), { small: true });
+    return tr(mono(e.labelId), orgOf(d.orgNames, e.orgId), byWhen(e.offBy, e.offAt), e.note || '', h('div', { class: 'inline-action' }, f.button, f.box));
+  });
+  const orgForm = (() => {
+    // One organisation's switch, by its id; the version is the one this page read for it (0 for one without a switch).
+    const fields = [
+      { name: 'orgId', label: 'Organisation id', required: true, placeholder: 'org_…', pattern: '^org_[A-Za-z0-9]{1,64}$', help: 'As on its Organisations page.', invalid: 'An organisation id starts with org_.' },
+      { name: 'what', type: 'select', label: 'Switch', required: true, options: [{ value: 'off', label: 'Switch its partner labels off' }, { value: 'on', label: 'Turn its partner labels back on' }, { value: 'review_on', label: 'Require staff review for its changes' }, { value: 'review_off', label: 'Stop requiring staff review' }], value: 'off' },
+      labelNoteField(PARTNER_NOTE, 'Why, in one line'),
+    ];
+    const CONFIRM = {
+      off: 'Switch this organisation’s partner labels off? Users of its apps see the plain approval window, without its words, until staff turn them back on.',
+      on: 'Turn this organisation’s partner labels back on? Versions that passed their wait show again, including any whose time came while switched off; a change still waiting keeps waiting.',
+      review_on: 'Require staff review for this organisation? None of its changes goes live until staff press Allow; one nobody allows lapses 7 days after its time.',
+      review_off: 'Stop requiring staff review for this organisation? Its changes waiting for an Allow go live at their time (or at once if it has passed).',
+    };
+    return h(
+      'div',
+      {},
+      form(
+        fields,
+        'Apply to this organisation',
+        async (v) => {
+          const known = c.orgs.find((o) => o.orgId === v.orgId);
+          try {
+            return await api('POST', '/api/labels/controls', { token: d.token, target: { kind: 'org', orgId: v.orgId }, what: v.what, note: v.note, seenVersion: known ? known.version : 0 });
+          } catch (err) {
+            if (!(err instanceof ApiError) || err.status === 0) throw err;
+            return { words: refusedWords('Apply to this organisation', err) };
+          }
+        },
+        { confirm: (v) => CONFIRM[v.what] || 'Apply this switch?', confirmLabel: 'Apply to this organisation', vertical: true, after: async (out) => ((labelsLast = { where, words: out.words }), render()) },
+      ),
+    );
+  })();
+  return panel(
+    'Switches',
+    { hint: 'Each switch acts at once and is recorded in the audit log with your note. Turning one back on never makes a waiting change go live sooner.' },
+    h('div', { class: 'stack' }, everyone, review),
+    h('h3', {}, 'Organisations with a switch'),
+    table(['Organisation', 'Partner labels', 'Staff review', 'Set', 'Note', ''], orgRows, { empty: 'No organisation has a switch set.' }),
+    h('h3', {}, 'Sets of labels switched off'),
+    table(['Labels', 'Organisation', 'Switched off', 'Note', ''], entryRows, { empty: 'None: no set of labels is switched off on its own.' }),
+    h('h3', {}, 'One organisation'),
+    orgForm,
+  );
+}
+
+/** "Partner label changes waiting" on Feed and notices: how many, and where they are. */
+function labelsWaitingPanel(l) {
+  if (l === undefined) return '';
+  return panel(
+    'Partner label changes waiting',
+    { hint: 'Partner labels are the words partners write for the approval window (partners call them request labels). Every change shows on Partner labels for its whole wait. Nothing is needed for one to go live; staff can block one.' },
+    l === null
+      ? note('warn', 'The API didn’t answer', 'The partner label changes can’t be counted right now. Open Partner labels to try again.')
+      : h('p', {}, l.waiting === 0 ? 'None waiting.' : `${l.waiting} waiting${l.awaitingAllow ? `, ${l.awaitingAllow} of them for a staff Allow` : ''}${l.notAnnounced ? `, ${l.notAnnounced} not yet emailed to the partner` : ''}.`, ' ', link('/labels', 'Open Partner labels')),
+  );
+}
+
+async function labelsPage(main) {
+  const d = await api('GET', '/api/labels');
+  main.append(
+    pageHead('Partner labels', {
+      subtitle: 'The words partners write for the approval window, shown to their users as “{App} says: …” (partners call them request labels). Every change waits its time after the partner’s security contacts are emailed. Nothing is needed for it to go live; block one that would mislead users.',
+      actions: [h('button', { type: 'button', class: btn('secondary'), onclick: () => render() }, 'Check again')],
+    }),
+  );
+  labelsLastNote(main, '/labels');
+  const waiting = d.items.filter((i) => LABEL_WAITING.has(i.change.state));
+  const decided = d.items.filter((i) => !LABEL_WAITING.has(i.change.state));
+  main.append(
+    panel('Waiting', { hint: 'Soonest live first. Open one to block it, or to allow it while staff review is on.' }, waiting.length ? h('ol', { class: 'label-feed' }, waiting.map((i) => labelFeedItem(i, d.orgNames))) : emptyState('No change is waiting', 'When a partner proposes request labels, the change shows here for its whole wait.')),
+    panel('Decided in the last 14 days', {}, decided.length ? h('ol', { class: 'label-feed' }, decided.map((i) => labelFeedItem(i, d.orgNames))) : emptyState('Nothing decided lately', '')),
+    labelSwitchesPanel(d),
+  );
+}
+
+async function labelPage(main, changeId) {
+  const d = await api('GET', `/api/labels/${encodeURIComponent(changeId)}`);
+  const item = d.item;
+  const ch = item.change;
+  const where = `/labels/${ch.id}`;
+  const seen = { labelsVersion: item.labelsVersion, state: ch.state };
+  main.append(
+    pageHead('Partner label change', {
+      crumbs: [{ href: '/labels', text: 'Partner labels' }],
+      subtitle: `${(ch.apps || []).map((a) => a.name || a.id).join(', ')} · ${d.orgName || ch.orgId}`,
+      actions: [h('button', { type: 'button', class: btn('secondary'), onclick: () => render() }, 'Check again')],
+    }),
+  );
+  labelsLastNote(main, where);
+  main.append(
+    panel(
+      'Now',
+      {},
+      h('p', {}, labelBadge(ch), ch.off ? [' ', badge(OFF_WORDS[ch.off] || 'Switched off', 'warning')] : ''),
+      facts([
+        ['Organisation', named(d.orgName || ch.orgId, d.orgName ? ch.orgId : null)],
+        ['Apps', h('span', {}, labelApps(ch))],
+        ['Environment', envBadge(ch.environment)],
+        ['Shown to users now', ch.served ? 'Yes' : 'No'],
+        ['Proposed', when(ch.proposedAt)],
+        ['Notice emailed', ch.notifiedAt ? when(ch.notifiedAt) : 'Not yet'],
+        typeof ch.activeFrom === 'number' ? [ch.activeFrom <= Date.now() ? 'Its time' : 'Goes live', when(ch.activeFrom)] : null,
+        typeof ch.lapsesAt === 'number' && LABEL_WAITING.has(ch.state) ? ['Lapses', when(ch.lapsesAt)] : null,
+        ['Staff review', ch.reviewRequired ? (ch.allowedAt ? `Allowed ${time(ch.allowedAt)}` : 'Required: it waits for Allow') : 'Not required'],
+        ch.blockedAt ? ['Blocked', h('span', {}, when(ch.blockedAt), ch.blockNote ? h('span', { class: 'sub' }, `“${ch.blockNote}”`) : '')] : null,
+        ['Change', mono(ch.id)],
+        ['Labels', mono(ch.labelId)],
+        ch.previousId ? ['Replaces', link(`/labels/${encodeURIComponent(ch.previousId)}`, ch.previousId)] : null,
+      ]),
+    ),
+    panel('What users would see (example values)', {}, labelPreviewBlock(item.preview)),
+    panel('Compared with what users see now', {}, labelDiffBlock(item.diff)),
+    labelToolsPanel(d, where, seen),
+  );
+}
+
+const BLOCKABLE = new Set(['proposed', 'announced', 'waiting_review', 'in_force']);
+function labelToolsPanel(d, where, seen) {
+  const ch = d.item.change;
+  const path = `/api/labels/${encodeURIComponent(ch.id)}/act`;
+  const tools = [];
+  const allowable = ch.reviewRequired && !ch.allowedAt && LABEL_WAITING.has(ch.state);
+  if (allowable)
+    tools.push(
+      h(
+        'div',
+        { class: 'tool' },
+        h('h3', {}, 'Allow'),
+        h('p', {}, 'Staff review is on for this organisation, so this change waits for an Allow. Allow it only when the words are honest about what the request does. Its own wait still applies.'),
+        labelToolForm(where, 'Allow', [labelNoteField(PARTNER_NOTE, 'Read the lines: they say what the call does')], path, (v) => ({ token: d.token, tool: 'allow', note: v.note, seen }), 'Allow this change? It goes live at its time, or at once if its time has passed.', { primary: true }),
+      ),
+    );
+  if (BLOCKABLE.has(ch.state))
+    tools.push(
+      h(
+        'div',
+        { class: 'tool' },
+        h('h3', {}, 'Block this change'),
+        h('p', {}, ch.state === 'in_force' ? 'Users see these words now. Blocking stops them at once, and the partner is told, with your note: their security contacts by email, and everyone in their organisation on the console’s Request labels tab for 14 days.' : 'Stops this change: users never see it, and the partner is told, with your note: their security contacts by email, and everyone in their organisation on the console’s Request labels tab for 14 days. Use it when the words would mislead users.'),
+        labelToolForm(
+          where,
+          'Block this change',
+          [labelNoteField('Why (everyone in the partner’s organisation can read this note; it is kept in the audit log)', 'The words say “collect a stamp” but the call moves money')],
+          path,
+          (v) => ({ token: d.token, tool: 'block', note: v.note, seen }),
+          ch.state === 'in_force' ? 'Block this change? Users stop seeing it at once, and the partner is told Journear blocked it.' : 'Block this change? Users will never see it, and the partner is told Journear blocked it.',
+          { danger: true },
+        ),
+      ),
+    );
+  // One set of labels' own kill switch (the entry, every version of it), with the entry's switch version this page read.
+  if (BLOCKABLE.has(ch.state) || ch.off === 'entry') {
+    const entryVersion = typeof d.item.entryVersion === 'number' ? d.item.entryVersion : 0;
+    tools.push(
+      ch.off === 'entry'
+        ? h(
+            'div',
+            { class: 'tool' },
+            h('h3', {}, 'Turn these labels back on'),
+            h('p', {}, 'Staff switched this set of labels off. Turning it back on shows the newest version that passed its wait, including one whose time came while it was off; a waiting change still waits.'),
+            switchForm(d, where, { kind: 'entry', labelId: ch.labelId }, 'on', entryVersion, 'Turn these labels back on', 'Turn these labels back on? A version that passed its wait shows again, including one whose time came while switched off; a change still waiting keeps waiting.', PARTNER_NOTE),
+          )
+        : h(
+            'div',
+            { class: 'tool' },
+            h('h3', {}, 'Switch these labels off'),
+            h('p', {}, 'Every version of this set of labels stops showing at once, now and later, until staff turn it back on. Use it to stop one partner’s words quickly without blocking a change.'),
+            switchForm(d, where, { kind: 'entry', labelId: ch.labelId }, 'off', entryVersion, 'Switch these labels off', 'Switch these labels off? Users of these apps see the plain approval window, without the partner’s words, until staff turn them back on.', PARTNER_NOTE, { danger: true }),
+          ),
+    );
+  }
+  if (!tools.length) tools.push(h('p', { class: 'hint' }, `Nothing to do: this change is ${labelStateText(ch).toLowerCase()}.`));
+  return panel('Staff tools', { hint: 'Each asks for a note and says what it will do before it does it. It is recorded in the audit log with your name.' }, h('div', { class: 'stack' }, tools));
 }
 
 async function upgradesPage(main) {
@@ -2893,6 +3962,7 @@ const RETENTION_LABELS = {
   directoryIdentities: 'wallet directory identities',
   emailConsentsPurged: 'email consents of deleted apps',
   nameSharesPurged: 'name shares of deleted apps',
+  userAppsPurged: 'shared-wallet app sign-ins of deleted apps',
   userEventsExpired: 'key exports and mainnet demo signatures (24 months)',
   userEventsDeadScopes: 'key exports and mainnet demo signatures of scopes left without apps',
   appChangesDeleted: 'app_changes (60 months)',
@@ -3492,12 +4562,28 @@ function emailCell(key, e) {
 
 const outcomeBadge = (o) => (o === 'ok' ? badge('ok', 'info') : o === 'rejected' ? badge('rejected', 'warning') : badge(o, 'critical'));
 
+/**
+ * D925: which of the person's codes the lookup matched, in words: the scope's (every app of before, and every app on a
+ * scope not marked as shared), or one app's own (an app made after its scope was marked). Null for an internal id.
+ */
+function matchedByText(by, appLabel) {
+  if (!by) return null;
+  if (by.of === 'app') return h('span', {}, 'This app’s own code: ', appLabel(by.appId));
+  return 'The scope’s code (the person’s one ID for every app made before the scope was marked)';
+}
+
 function supportMatchBlock(m, k, n, activity, ledger, emails, days) {
   const u = m.user;
   const appName = new Map(m.apps.map((a) => [a.appId, a.name]));
   const appLabel = (id) => (id ? named(appName.get(id) || 'unknown app', id) : '');
+  const by = matchedByText(m.matchedBy, appLabel);
+  const userApps = m.userApps || [];
   const parts = [
     facts([
+      ...(by ? [['Matched', by]] : []),
+      // D925 after PR 153's review: the network owners' look-ups of this person are the audit rows with this target. Not a
+      // link: nothing that names a person goes into a URL (D410); staff type it into the Audit log's filter.
+      ...(m.linkAuditRef ? [['Audit reference', h('span', {}, mono(m.linkAuditRef), h('span', { class: 'sub' }, 'The network owners’ look-ups of this person: filter the Audit log by it.'))]] : []),
       ['User ID', mono(u.userId)],
       ['Support ID', mono(u.supportId)],
       // The account's name: its root's, else the first identity's that has one (each identity's is in the table below).
@@ -3533,6 +4619,14 @@ function supportMatchBlock(m, k, n, activity, ledger, emails, days) {
     // D755: NEAR is recorded only from a session of an SDK of 0.4.0 or later; say so rather than leave a gap.
     u.wallets.length && !u.wallets.some((w) => w.chain === 'near') ? h('p', { class: 'hint' }, 'No NEAR account yet: it is recorded at the user’s next sign-in through an app on SDK 0.4.0 or later.') : '',
     ...userEventsBlock(u),
+    // D925: on a scope marked as shared, the apps the person signed in on, each with the User ID and Support ID it gives them.
+    ...(userApps.length
+      ? [
+          h('h3', {}, 'This person on each app'),
+          h('p', { class: 'hint' }, 'The User ID and Support ID each app of this shared scope gives the person. Never give one partner another partner’s ID for the same person.'),
+          table(['App', 'User ID', 'Support ID', 'First sign-in', 'Last sign-in'], userApps.map((a) => tr(appLabel(a.appId), mono(a.userId), mono(a.supportId), time(a.firstSeenAt), time(a.lastSeenAt)))),
+        ]
+      : []),
     h('h3', {}, 'Apps of the scope'),
     table(['App', 'Organisation', 'Environment', 'Persistence', 'Deleted'], m.apps.map((a) => tr(named(a.name, a.appId), mono(a.orgId), a.environment ? envBadge(a.environment) : 'unknown', a.persistence, a.deletedAt ? time(a.deletedAt) : ''))),
     h('h3', {}, 'Vault shares that haven’t expired'),
@@ -3571,7 +4665,21 @@ function supportResult(out, v, askedIds) {
         'Matches',
         {},
         note('info', '', `${v.matches.length}${v.truncated ? '+' : ''} users share this Support ID (40 bits collide rarely). Tell them apart by the app and the time the partner names.`),
-        table(['#', 'User ID', 'Scope', 'Organisation', 'Apps', 'Last seen'], v.matches.map((m, k) => tr(String(k + 1), h('code', {}, m.user.userId), mono(m.user.scopeId), mono(m.user.orgId || ''), m.apps.map((a) => a.name).join(', '), time(m.user.lastSeenAt)))),
+        table(
+          ['#', 'User ID', 'Scope', 'Organisation', 'Matched', 'Apps', 'Last seen'],
+          v.matches.map((m, k) =>
+            tr(
+              String(k + 1),
+              h('code', {}, m.user.userId),
+              mono(m.user.scopeId),
+              mono(m.user.orgId || ''),
+              // D925: whose code it is (the scope's, or one app's own).
+              m.matchedBy && m.matchedBy.of === 'app' ? (m.apps.find((a) => a.appId === m.matchedBy.appId) || { name: m.matchedBy.appId }).name : 'the scope',
+              m.apps.map((a) => a.name).join(', '),
+              time(m.user.lastSeenAt),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -3664,7 +4772,7 @@ async function supportPage(main) {
         await run();
       },
     },
-    label('Support ID, User ID or internal id', h('input', { name: 'query', required: true, maxlength: 64, placeholder: 'HANA-XXXX-XXXX, u1_… or hu_…', value: f.query, autocomplete: 'off' }), 'From the partner’s escalation. For a wallet address or a sub, search Users first.'),
+    label('Support ID, User ID or internal id', h('input', { name: 'query', required: true, maxlength: 64, placeholder: 'HANA-XXXX-XXXX, u1_… or hu_…', value: f.query, autocomplete: 'off' }), 'From the partner’s escalation or the user: the scope’s code or one app’s own (each app of a shared scope has its own). For a wallet address or a sub, search Users first.'),
     label('Support reference', h('input', { name: 'ticket', required: true, maxlength: 64, pattern: SUPPORT_TICKET_PATTERN, value: f.ticket, placeholder: 'ZD-4127', autocomplete: 'off' }), `${TICKET_HELP} The lookup is recorded before anything is read.`, { invalid: TICKET_INVALID }),
     label('Days back', h('input', { name: 'days', type: 'number', min: 1, max: 731, value: f.days }), '1 to 731.', { size: 'narrow' }),
     label('Request IDs from the escalation', h('textarea', { name: 'requestIds', placeholder: 'req_… one per line' }, f.requestIds), 'Up to 20, one per line. They come from the SDK’s errors and the demo’s diagnostics.', { size: 'wide', optional: true }),
@@ -3740,6 +4848,10 @@ async function render() {
     else if (path === '/security/upgrades') await upgradesPage(main);
     else if (path === '/security/playbooks') await playbooksPage(main);
     else if ((m = /^\/security\/playbooks\/([a-z0-9-]{1,64})$/u.exec(path))) await playbookPage(main, m[1]);
+    else if ((m = /^\/gas-sponsorship\/([1-9][0-9]{0,15})$/u.exec(path))) await evmRelayPage(main, Number(m[1]));
+    else if (path === '/labels') await labelsPage(main);
+    else if (path === '/platform-queue') await platformQueuePage(main);
+    else if ((m = /^\/labels\/(lc_[A-Za-z0-9]{1,64})$/u.exec(path))) await labelPage(main, m[1]);
     else if (path === '/reports') await reportsPage(main);
     else if (path === '/statements') await statementsPage(main);
     else if (path === '/rates') await ratesPage(main);

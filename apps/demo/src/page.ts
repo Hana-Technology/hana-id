@@ -4,10 +4,12 @@
 // persistence, the signatures the user approves and, for pk_test_ apps, the login's per-stage timings.
 //
 // The client is injected (startDemo), so the tests drive the page against a fake one.
+import { evmChainInfo } from '@hana-id/core';
 import type { HanaAddresses, HanaClient, HanaConfig, HanaStatus } from '@hana-id/web';
 import type { DemoConfig } from './config.ts';
 import { type ErrorRecord, type LoginTiming, diagnosticsJson } from './diagnostics.ts';
 import { type DemoAction, errorInfo, isSignedOut, plainMessage } from './errors.ts';
+import { type GasFreeCard, startGasFreeCard } from './gas-free-card.ts';
 import { type NearCard, startNearCard } from './near-card.ts';
 import type { FetchLike } from './near.ts';
 import { TEST_MESSAGE, shorten, testEvmTransaction, utf8Hex } from './requests.ts';
@@ -37,6 +39,7 @@ export type DemoClient = Pick<
   | 'stellar'
   | 'ethereum'
   | 'near'
+  | 'evm'
   | 'prepareApproval'
 >;
 
@@ -78,11 +81,14 @@ export function signInMs(stages: Readonly<Record<string, number>>): number | und
   return EMAIL_SIGN_IN_STAGES.reduce((sum, k) => sum + (stages[k] ?? 0), 0);
 }
 
+/** D889: Stellar's test network on a label, as the approval window names it ("Stellar (test network)" there). */
+export const STELLAR_NETWORK_LABEL = 'Stellar test network';
+
 const PROGRESS: Record<string, string> = {
   popup_connected: 'The Journear sign-in window is open.',
   google: 'Choose your Google account in the sign-in window…',
   token: 'Google sign-in done. Checking it…',
-  chain: 'Creating your wallet key on NEAR testnet (a few seconds)…',
+  chain: 'Creating your wallet key on NEAR’s test network (a few seconds)…',
   key_pending: 'Google just rotated its signing key; Journear Passport is activating it. Retrying in up to 30 seconds…',
   done: 'Done.',
 };
@@ -187,11 +193,11 @@ export function statusText(c: Pick<DemoClient, 'status' | 'expiresAtMs' | 'persi
     case 'logging_in':
       return 'Signing in…';
     case 'logged_out':
-      return 'Logged out.';
+      return 'Signed out.';
     case 'error':
       return 'The Journear vault reported an error. Reload the page.';
     case 'logged_in': {
-      const parts = ['Logged in'];
+      const parts = ['Signed in'];
       if (c.expiresAtMs !== null) {
         const t = new Date(c.expiresAtMs);
         parts.push(`session ends by ${t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} (${untilText(c.expiresAtMs - nowMs)}), or sooner if idle`);
@@ -213,6 +219,7 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
 
   let client: DemoClient | null = null;
   let nearCard: NearCard | null = null;
+  let gasFreeCard: GasFreeCard | null = null;
   let progress = '';
   let pending = false;
   let unlockMs: number | null = null;
@@ -250,7 +257,8 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
   }
 
   function clearError(): void {
-    for (const id of ['error', 'near-error']) alertText(id, null);
+    // The gas-free card's box exists only once the card has been shown.
+    for (const id of ['error', 'near-error', 'gas-free-error']) if (document.getElementById(id)) alertText(id, null);
   }
 
   /** The page's info alert: what lasts while its state does (the launcher's hint, a session that ended). */
@@ -301,6 +309,7 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     if (!loggedIn) renderIdentity(null);
     for (const id of ['logout', 'revoke', 'sign-personal', 'sign-stellar', 'sign-evm-tx', 'export-stellar', 'export-evm', 'export-near', 'identity-token', 'email-share']) disable(id, pending || !loggedIn);
     nearCard?.render(loggedIn, pending);
+    gasFreeCard?.render(loggedIn, pending);
   }
 
   /** The decoded token (display only) and the verify snippet, or nothing. */
@@ -368,9 +377,12 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
 
   // ---- client ----
 
-  el('env-badge').textContent = `${config.environment} · testnet`;
+  // D889: networks named as the approval window names them ("Base Sepolia (test network)"); an EVM chain Journear
+  // doesn't know keeps the manifest's name.
+  const evmNetworkLabel = evmChainInfo(config.evm.id)?.label ?? config.evm.name;
+  el('env-badge').textContent = `${config.environment} · test network`;
   el('footer-env').textContent = `Environment ${config.environment} · app ${config.publishableKey.slice(0, 12)}… · @hana-id/web ${deps.sdkVersion} · EVM: ${config.evm.name} (${config.evm.id}) · NEAR: testnet${config.near.guestbook ? `, guestbook ${config.near.guestbook}` : ''}`;
-  el('evm-label').textContent = `EVM (${config.evm.name})`;
+  el('evm-label').textContent = `EVM · ${evmNetworkLabel}`;
   el('sign-evm-tx').textContent = `Sign a test transaction (${config.evm.name})`;
   const evmLink = el('evm-link');
   if (config.evm.explorer) evmLink.textContent = `View on ${new URL(config.evm.explorer).hostname} ↗`;
@@ -416,7 +428,7 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     }
   });
   c.on('sessionExpired', () => {
-    notice('Your session ended. Log in again.');
+    notice('Your session ended. Sign in again.');
     render();
   });
   c.on('disconnect', ({ code, reason }) => {
@@ -491,7 +503,7 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
   }
 
   type SignChain = 'stellar' | 'evm';
-  const CHAIN_NAME: Record<SignChain, string> = { stellar: 'Stellar testnet', evm: config.evm.name };
+  const CHAIN_NAME: Record<SignChain, string> = { stellar: STELLAR_NETWORK_LABEL, evm: evmNetworkLabel };
 
   /** A signing result, newest first: what was signed and the signature, or why not (result.ts). */
   function result(chain: SignChain, label: string, fact: ResultFact | null, failure: string | null): void {
@@ -518,7 +530,7 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     run('logout', async () => {
       await c.logout();
       el('results').replaceChildren();
-      toast('success', 'Logged out', 'On this device, in every tab of this site.');
+      toast('success', 'Signed out', 'On this device, in every tab of this site.');
     }),
   );
   el('revoke').addEventListener('click', () =>
@@ -615,6 +627,9 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     showError,
     plainMessage,
   });
+
+  // D867: only for an env whose manifest has an `evm.sponsor` block; otherwise null and nothing is added to the page.
+  gasFreeCard = startGasFreeCard({ config, client: c, after: el('wallet'), run, clock });
 
   // The status line's "in N min" stays current.
   setInterval(render, 30_000);

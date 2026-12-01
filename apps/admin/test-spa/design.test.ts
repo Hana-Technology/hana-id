@@ -38,6 +38,7 @@ function orgsApi(write: (c: Call) => Answer = () => ({ body: { ok: true } }), op
     if (c.path === '/api/orgs' || c.path.startsWith('/api/orgs?')) return { body: { orgs: ORGS, next: opts.next } };
     if (c.path === '/api/invites/new-orgs') return { body: { invites: [], truncated: false } };
     if (c.path.startsWith('/api/apps/app_pay')) return { body: { app: APP_DETAIL } };
+    if (/^\/api\/orgs\/[^/]+\/platform$/u.test(c.path)) return { body: { keys: [], platform: { orgId: 'org', enabled: false, frozen: false, maxApps: 10, creationsPerDay: 5, proposalsPerDay: 30, setBy: null, setAt: null } } };
     const m = /^\/api\/orgs\/([^/]+)(\/changes)?$/u.exec(c.path);
     if (m && m[2]) return { body: { changes: [] } };
     if (m && m[1] === 'org_lumen') return { body: LUMEN };
@@ -279,6 +280,20 @@ describe('settings rows, tables, the pager', () => {
     expect(rows.map((r) => r.querySelector('b')!.textContent)).toEqual(['Raw signing', 'Auto-approve policy', 'Other settings']);
     expect(rows[0]!.querySelector('small')!.textContent).toMatch(/^Off: /u);
     expect(rows[1]!.querySelector('button')!.textContent).toBe('Propose an auto-approve policy');
+  });
+
+  it('at phone width each settings row stacks, its buttons below its text; a row without a control keeps its text full width (D922)', async () => {
+    const s = boot('/orgs/org_lumen/apps/app_pay', orgsApi());
+    await vi.waitFor(() => expect(s.text()).toContain('Signing settings'));
+    const rows = [...s.main().querySelectorAll('.settings .jp-setting')];
+    // The rule that keeps a control its size picks the control, never a row's only (text) column.
+    const keepsSize = '.settings .jp-setting > :last-child:not(:first-child)';
+    expect(rows.map((r) => r.lastElementChild!.matches(keepsSize))).toEqual([false, true, false]);
+    expect(rows[2]!.children).toHaveLength(1);
+    const css = readFileSync(new URL('../public/app.css', import.meta.url), 'utf8');
+    expect(css).not.toMatch(/\.settings \.jp-setting > :last-child \{/u);
+    const narrow = /@media \(max-width: 760px\) \{\n  \.settings \.jp-setting \{ flex-direction: column; align-items: stretch;[^}]*\}\n  \.settings \.jp-setting > :last-child:not\(:first-child\) \{ display: flex; flex-wrap: wrap;[^}]*\}\n  \.settings \.jp-setting \.jp-btn \{ white-space: normal;/u;
+    expect(css).toMatch(narrow);
   });
 
   it('numbers are right-aligned under a right-aligned header; the brand’s table keeps its header in view', async () => {

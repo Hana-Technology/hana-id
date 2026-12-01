@@ -22,7 +22,39 @@ The left nav groups the screens by task (D420):
 | Overview | **Status** (D425): the landing page (`/`), every part of the env at a glance, below |
 | Partners | **Organisations**: the list, "Invite a new partner" (a new organisation's first owner) and **Pending invites** (below); an organisation's members, invites, owner grants, "Register a scope for this organisation" (below), apps ("Create an app", "Move a legacy scope here"), security contacts, recent app changes and its danger zone (freeze, suspend every app); an app's suspension switches, allowed origins, guarded changes, signing settings, publishable keys and danger zone. **Legacy apps** (`org_legacy`) has its own page: its scopes, each with "Move to an organisation" |
 | Support | **Users** (C8b), **Support ID lookup** (C15) |
-| Security | **Security & monitoring**, **Feed and notices**, **Pending upgrades**, **Playbooks** (C14), **Audit log** (the console's rows, an org's app changes, the issuer's directory reads) |
+
+An organisation's page also has a **Platform keys** panel (D918): the org's platform keys (state, fingerprint, scopes,
+who registered them), **Register the key** (the fingerprint read back with the network: the reason says how; the key
+then waits for an owner's acceptance or a second staff member's **Approve**, never yours), **Stop** and **Cancel**, and
+the platform switch (**Switch platform keys on** names every key working or waiting as the review; off at once). The
+5-minute run sends the platform key notices (announcement, confirmation, stop, expiry warnings) to the security alias,
+the org's security contacts and its owners, and once an hour checks the freeze mirror (`src/platform.ts`). D930: the
+panel also shows the org's limits, each key's last use and the **Activity** (each call: what, app, key, result, the
+caller's network, request id; Older); **Platform queue** (Security) lists every waiting platform web address and key
+across orgs; an app the platform made says so ("Made by the platform", its key) and who holds its partner suspension,
+and its mainnet demo switch adds the shared wallet's warning to its confirmation (H3). The change notices send one email
+per platform request, each web address with its own cancel link, with the real wait and no waiver. D931: those emails also
+go to every owner of the org, with "or sooner if an owner of your organisation confirms them" and a **Check and confirm in
+the partner portal** link (it only opens the console's page); staff web addresses on a platform-created app or a
+shared wallet go the same way, grouped per request ("New web address(es) added by Journear staff for {app}", waiting
+24 hours unless a second person confirms them); the confirmation's notice (`runConfirmationNotices`, purpose
+`origin_confirmed`) goes to the alias, the contacts and the owners with one removal link per web address (7 days),
+armed before the first send (a delivered link works while another recipient refuses), acked after every send, a
+failed run retried later (at most an hour apart) until 7 days after the confirmation, `notice_stuck` logged from 24
+failures and `notice_not_sent` once the 7 days end; staff are "Journear staff" in these emails. D934 (piece P12): a web
+address the app may use only inside its other web addresses (a network's widget) shows "Only inside the app's other web
+addresses" on the app page's Allowed origins, its guarded change and the Platform queue; the staff **Propose origins**
+form has a tick box, "Only inside the app's other web addresses (a widget)", which marks every address of that request
+(`POST /api/apps/:app/origins` with `frameOnly` → `AdminRpc.addOrigins`, each still guarded as any add); every other
+address (not the `http://localhost:*` wildcard) offers **Make it frame-only**, a tightening at once behind a
+confirmation (`POST /api/apps/:app/origins/frame-only` → `AdminRpc.frameOnlyOrigins`); the way back is a removal and a
+new add, which waits. The change notice, the platform's and the four-eyes request emails and the confirmation's notice
+add one row under such an address, "Where it works: Only inside the app's other web addresses (for example a widget in an
+iframe). Opened on its own, the wallet won't load there."; every other email is byte for byte as before. The **Platform queue** adds "Waiting for a second person" (a second staff member's **Confirm…**
+with a reason of at least 20 characters, `POST /api/platform/confirm-staff-origins` → `AdminRpc.confirmStaffOrigins`,
+the Access identity as the actor; never the proposer) and "Confirmed in the last 7 days" (who asked, who confirmed and
+when, working or removed since).
+| Security | **Security & monitoring**, **Feed and notices**, **Partner labels** (D894, below), **Platform queue** (D930), **Pending upgrades**, **Playbooks** (C14), **Audit log** (the console's rows, an org's app changes, the issuer's directory reads) |
 | Email login | **Email issuer**: the window's totals in a stats strip, then tokens, mail with bounce and complaint rates, refusals by limit, alert occurrences per app and day, and the signer policy against the pins (batch 10's KMS figures say so). **Account links**: the totals in a stats strip, links per app and day, today against the 7-day median (build plan batch 9, D446, D448). Both pick their window (7, 14 or 31 days) with a segmented control (D765) |
 | Money | **Reports**, **Statements**, **Rates** (C12) |
 | System | **Retention** (C13) |
@@ -114,11 +146,16 @@ user's key exports (`key_exported`, recorded by the API at the export window's s
 signatures (reported by the vault, bound to the user's session), from `user_events`, at most 20 of each kind, kept 24
 months (the Retention screen's monthly job; an erasure removes them at once; D433), so an empty list says "in the last 24
 months". The app page's **Signing settings** card has the
-mainnet demo switch in a dev testnet env, for a test app only (`POST /api/apps/:app/mainnet-demo`).
+mainnet demo switch in a dev testnet env, for a test app only (`POST /api/apps/:app/mainnet-demo`). Its rows put the
+buttons beside the text on a wide screen and below it at phone width (760 px and under; D922); the page's tables
+(Allowed origins, Guarded changes, Publishable keys) scroll sideways inside their card instead.
 
 **Support ID lookup (C15; D394–D396, D399).** A Support ID, User ID or internal id, a support reference (required),
 optional request IDs (≤ 20) and a window (1–731 days, 30 by default) → `POST /api/support/lookup`: every user the code
-names (a collision lists each, `truncated` past 10), their ids, identities with each one's address from the issuer's
+names, by the scope's code or since D925 one app's own on a shared wallet (a collision lists each, `truncated` past 10;
+each match says "Matched: This app’s own code: {app}" or "The scope’s code", and "This person on each app" lists each
+app's User ID and Support ID with the sharing rule, and since PR 153's review the person's "Audit reference", which
+the Audit log's "Person’s audit reference" filter takes to list the network owners' look-ups of them), their ids, identities with each one's address from the issuer's
 directory (read as `support_lookup` under the same ticket; unverified Google claims marked), wallets, the scope's apps,
 the vault shares not yet expired, the apps' changes, the ok ledger events, and the request IDs' events with their
 errors; "ledger unavailable" with its reason when the ledger can't be read. Reached from the nav, from the Users search
@@ -139,7 +176,7 @@ warnings, unknown and not measured (D765). Then the **issues**, critical first: 
 what it affects (logins, the partner console, alerts, billing…), since when (from the source when it has a time: an
 alert's, a proposal's, a cron's last run plus one interval, the oldest waiting notice; else **first seen** by this
 isolate), which component, what to do, and the screen or playbook that resolves it. Then one **tile** per component,
-grouped (Workers; Contract and watchdog; Relayer funds; Data; Scheduled jobs; External services; Free-tier
+grouped (Workers; Contract and watchdog; Relayer funds; Data; Partners; Scheduled jobs; External services; Free-tier
 headroom): **OK** (green), **Warning** (amber), **Critical** (red), **Unknown** (grey, dashed: a check that should have
 answered and didn't; always behind an issue, never green) or **Not measured** (outlined: nothing measures it yet, or the
 piece isn't part of this env; not an issue), each with a line of detail (latency, build id, counts, ages) and "checked
@@ -158,26 +195,31 @@ its own; when a source fails, the tiles it feeds are Unknown and the failure is 
 | | Watchdog checks | its `GET /status` | heartbeat off or failing; a channel off; an open warning alert; a check `error` | an open critical alert (marked "not acknowledged: re-sent every 15 min" until it is) |
 | Relayer funds | Relayer balance, session pool keys, owner pool keys | the watchdog's last relayer reading (`relayer_funds`, its own warn/critical lines) and the API's pool keys (`systemStatus`) | below warn; the reading older than 30 min; no owner-pool key; an API owner-pool key not on the account | below critical; the account missing; no session-pool key; an API session-pool key not on the account (its relays fail) |
 | | NEAR relay (D784–D786; lines Balance, Today's spend, Keys) | `AdminRpc.systemStatus`'s `nearRelay`, read live by the API: the relay account's available balance and full-access keys, the API's relay keys (compared by public key in the API), the env budget's spend this UTC day | the balance below `near.relay.lowBalanceNear`; spend from 80% of `dailyBudgetNear`; `NEAR_RELAY_KEYS` not set (the off switch); the reading older than 30 min; the account or spend unreadable, a balance or line that doesn't parse, or an API before this field (Unknown, with an issue) | the balance below a fifth of `lowBalanceNear`; the account missing; the budget used up; an API relay key not a full-access key on the account (counted from the API's list as sent, malformed entries included); keys or config the API refuses. No `near.relay` (or empty `receivers`, or not testnet): Not measured, "Off", no issue |
+| | Gas sponsorship (Base Sepolia) (D843, named so for staff by D879; one per sponsored chain; lines Relayer wallet, Money in the wallet, Spent today, Waiting to go through, Account helper program, Send problems a backup server reported, Last staff action or Last restart, Restarts by itself; its own Check again, D890) | `AdminRpc.systemStatus`'s `evmRelay`, read live by the API only with `evm.sponsor`: the relayer object's staff status, its wallet's balance, the pinned delegate's code hash; judged in plain words by `src/evm-relay.ts` (a state label, why in a sentence, numbered steps, the code for engineers apart; the page `/gas-sponsorship/<chainId>` has the staff tools) | **Low on money** (under `lowBalanceEth`); today's spend from 80% of `dailyBudgetEth`; a transaction waiting over 10 min; the key not loaded ("Not set up", the off switch); a part unreadable ("Can't check right now", Unknown) | **Paused: needs a person** (any halt, why and what to do per reason), **Paused: needs money** (a pause for money that restarts by itself once refilled, D890; amber **Restarting by itself** once the money is there); the wallet under one transaction's worst cost; the budget used up; the key or the block refused; the account helper program missing or not the checked version. No `evm.sponsor`: one grey "Not set up" tile, no issue, nothing read |
 | Data | Hot D1 (API), console D1, email issuer D1 | `AdminRpc.systemStatus`, `StaffRpc.health`, `DirectoryRpc.health`: one timed `SELECT 1` each | slower than 1 s; the Worker didn't answer its status call (Unknown, with an issue: often a Worker deployed before D425) | the query failed |
-| | Usage ledger (Neon) | one Hyperdrive connection: `ops.state`, `partitionsAhead`, the settlement backlog | not bound; fewer than 2 partitions ahead; settlement's oldest event older than 2 h | unreachable; 0 partitions ahead |
+| | Usage ledger (Neon) | one Hyperdrive connection: `ops.state`, `partitionsAhead`, the settlement backlog; with `usage.neonPlan` (D872) none: the 15-minute run's `ledger.health` and the crons' records from `systemStatus`'s `neon` | not bound; fewer than 2 partitions ahead; settlement's oldest event older than 2 h; (`neonPlan`) no report yet or older than 35 min (Unknown) | unreachable (at the last 15-minute run with `neonPlan`); 0 partitions ahead |
 | | R2: statements, exports, logos | a `get` of a key nothing writes (Class B; the console's `StaffRpc.health` reads LOGOS) | the read threw | — |
-| Scheduled jobs | API every 15 min (Google key sync), admin every 5 min, admin every 15 min, console hourly, watchdog every 5 min | the run each records: `issuer_key_sync_runs`, `ops.state` `cron.last_run` and `ledger_cron.last_run` (new, D425), the console's `cron_runs` (console migration 0003, D425), the watchdog's `last_run` and silence rule | later than 2 intervals + 5 min; the last run `skipped`/`error` or a step failed; the console's table missing (migration 0003 not applied); no run recorded (Unknown) | later than 6 intervals (30 min for the 5-minute admin cron, 90 min for the 15-minute ones, 6 h hourly); the watchdog silent (no run in 2 intervals) |
+| Partners | Partner labels (D894; lines: each switch that is off, Off, who and when; Staff review when it is on) | `AdminRpc.labelControls` | a switch off: **Switched off for everyone**, **Switched off for N organisations**, **N sets switched off**, with one issue ("Partner labels are switched off …": "Users of those apps see the plain approval window, without the partner’s words. To turn a switch back on, open Partner labels.", linking `/labels`); the read failed, or an API without the method ("the API deployed here is older than this page": Unknown, with an issue) | — (OK: **No switch is off**, with "Staff review required for every change" or "for N organisations" when on) |
+| Scheduled jobs | API every 15 min (Google key sync), admin every 5 min (with `admin.opsEveryMinutes` 15: "notices; feed and watcher every 15 min", judged on 15 min, D872), admin every 15 min, console hourly, watchdog every 5 min | the run each records: `issuer_key_sync_runs`, `ops.state` `cron.last_run` and `ledger_cron.last_run` (new, D425), the console's `cron_runs` (console migration 0003, D425), the watchdog's `last_run` and silence rule | later than 2 intervals + 5 min; the last run `skipped`/`error` or a step failed; the console's table missing (migration 0003 not applied); no run recorded (Unknown) | later than 6 intervals (30 min for the 5-minute admin cron, 90 min for the 15-minute ones, 6 h hourly); the watchdog silent (no run in 2 intervals) |
 | External services | Google signing keys (JWKS) | the API's own fetch (`issuers[].jwksKids` in the snapshot) and the watchdog's `jwks_fetch` check | the watchdog's check failed | the API can't fetch them |
 | | NEAR RPC (one tile, one line per endpoint: Primary, Backup 1…, labels only, no URL) | one `block` (`finality: final`) on every endpoint the API can use (`rpc`, `apiRpcFallbacks`, else `rpcFallback`), and on `rpcFallback` when that list doesn't include it (line "Vault's fallback") | an endpoint slower than 2 s or 2–10 min behind; a backup down or stuck; the primary down while a backup serves | none of the API's endpoints answers; the one serving the API over 10 min behind (an answer isn't failed over, D435); `rpc` and `rpcFallback` both down (the vault and the watchdog have only those) |
 | | Email (SendGrid) | the blocking notices waiting (`systemStatus`, `StaffRpc.health`), the last 5-minute run's failed sends, `EMAIL_API_KEY` | a send not accepted; the oldest notice waiting over 15 min | over 1 h; no key (said once, on this Worker's tile) |
 | Free-tier headroom (D417) | Cron triggers on this account | `ACCOUNT_CRONS` (`gen` counts the manifest's cron Workers on the API's account) against the Free plan's 5 | not counted (an older config: Unknown) | over 5 (at 5 it is green: "full: nothing else with a cron may be added") |
 | | Admin crons' call budget | each last run's `calls` against its 40 (D380) | 38 or more | — |
+| | Neon compute this month (D872) | `systemStatus`'s `neon`: the month's wake-ups as the API noted them, estimated compute-hours = awake hours × `computeUnits`, against `computeHoursPerMonth` ("About N of 100 compute-hours used this month (estimate) · W wake-ups · on course for about P · starts again on 1 Mmm") | from 70%; all month when counting began more than 48 h into the month ("Counted since <date>: about N compute-hours since then. Neon's own figure for the month is higher: check Neon's console.", no projection or share) | from 90%; Not measured without `usage.neonPlan`; Unknown with an older API, an API without `NEON_PLAN` or its D1 failing |
 | | Requests, D1, Hyperdrive, R2 and SendGrid against free limits | — | Not measured: Cloudflare's GraphQL Analytics needs an API token this Worker doesn't hold, SendGrid's stats a key beyond Mail Send (`docs/mainnet-readiness.md` 5.12) | |
 
-**Budget per page load** (Workers Free: 50 subrequests, 10 ms CPU): a cold read makes **20** outbound calls on
-sandbox-dev, at most **22** with the most endpoints the manifest allows (1 watchdog `/status`; 3 RPCs:
-`AdminRpc.systemStatus`, `StaffRpc.health`, `DirectoryRpc.health`; 10 public build reads; one NEAR `block` per
-endpoint, 3 on sandbox-dev and at most 5; 1 Hyperdrive connection; 2 R2 reads), plus the Access check's certs fetch on
-a cold isolate (cached ≤ 10 min): **23** at most, and 3 of the 32 Worker invocations a request may make. The answer is kept in the isolate for **30 s**
+**Budget per page load** (Workers Free: 50 subrequests, 10 ms CPU): a cold read makes **21** outbound calls on
+sandbox-dev, at most **23** with the most endpoints the manifest allows (1 watchdog `/status`; 4 RPCs:
+`AdminRpc.systemStatus`, `AdminRpc.labelControls` (the Partner labels tile, D894), `StaffRpc.health`,
+`DirectoryRpc.health`; 10 public build reads; one NEAR `block` per
+endpoint, 3 on sandbox-dev and at most 5; 1 Hyperdrive connection, none with `usage.neonPlan` (D872); 2 R2 reads), plus the Access check's certs fetch on
+a cold isolate (cached ≤ 10 min): **24** at most, and 4 of the 32 Worker invocations a request may make. The answer is kept in the isolate for **30 s**
 and concurrent misses share one read, so a refresh, a second tab or the other staff member costs **0** calls within that
 window (the page says when it shows a kept read). `test/status.test.ts` counts a cold and a warm load from outside (the
-stubs) and inside (the answer's `calls`). The admin's crons gain no call: the 15-minute run writes its record on its
-open connection (a query, D380; `test-ops/budget.test.ts`). The NEAR relay tile adds no call here: its facts come in
+stubs) and inside (the answer's `calls`). The admin's crons gain no call for it: the 15-minute run writes its record on its
+open connection (a query, D380; `test-ops/budget.test.ts`); with `usage.neonPlan` each run that opened the ledger
+hands its record (and the 15-minute run the ledger's health) to the API in its one `AdminRpc.neonWake` call (D872). The NEAR relay tile adds no call here: its facts come in
 `systemStatus`, whose API invocation makes two NEAR reads and one RateLimiter read for it when a relay config is set
 (`apps/api/test/near-relay-status.test.ts`).
 
@@ -195,7 +237,94 @@ the console's own paths.
 migration 0003 missing), `critical` (the API answering 503, every NEAR RPC endpoint down, an unacknowledged critical alert),
 `mixed-build` (the page Workers and bundles on the previous build), `watchdog-down`, and the NEAR relay's
 `relay-low` (1.4 NEAR, under its 2 NEAR line), `relay-budget` (86% of the day's budget), `relay-key-missing` (one of
-two keys not on the account), `relay-off` (no relay in the env) and `relay-stale` (a 40-minute-old reading).
+two keys not on the account), `relay-off` (no relay in the env) and `relay-stale` (a 40-minute-old reading), and gas
+sponsorship's `fees-working`, `fees-paused-money` (out of money, before the refill: it restarts by itself, D890),
+`fees-money-arrived` (the money there: restarting by itself), `fees-money-held` (the money there, its second network
+server unreachable on two checks in a row: named, Resume), `fees-auto-restarted` (working again, restarted by
+itself 4 s ago), `fees-money-limit` and `fees-money-limit-refilled` (3 restarts by itself already today: a person
+presses Resume), `fees-paused-money-leak`, `fees-paused-key` (the key used elsewhere) and `fees-low` (every other
+scenario: Not set up); their "Gas sponsorship" page (`/gas-sponsorship/84532`) and its tools
+answer through the Worker's own routes over the same fake views, and a done Resume there switches the page to working.
+The Partner labels tile (D894): `labels-off` (one organisation's switched off and one set on its own: amber, with its
+issue) and `labels-review` (review required for every change: OK, with the line); every other scenario: no switch off.
+
+## Partner labels (D894)
+
+Partners write the words the approval window shows for their apps' requests ("{App} says: collect the stamp “Fare
+paid”"; partners call them **request labels**, staff **partner labels**). An on-chain owner proposes a set in the
+console; it is a guarded change: the admin's 5-minute job emails the org's security contacts and the alias, and the
+change goes live `appChangeDelayMs` after that email. **Every change shows here for its whole wait. Nothing is needed
+for it to go live**; staff stop one that would mislead users (the Tech Lead's "go with 1": a staff veto, not a staff
+approval), unless the required-review switch is on.
+
+**The screen** (nav **Security → Partner labels**, `/labels`; `GET /api/labels`: `AdminRpc.labelQueue`, the orgs'
+names from one `StaffRpc.listOrgs`, and a one-time token). **Waiting** first, soonest live first, each in words:
+**Waiting for the notice email** (lapses 7 days after the proposal if it can't be sent), **Goes live {time} (in
+{countdown})** (", once staff press Allow" while review holds it), **Waiting for a staff Allow (lapses {time})**; then
+**Decided in the last 14 days**: **Live**, **Blocked by staff**, **Cancelled by the partner** (in the console or by the
+emailed link), **Lapsed** (never emailed in time, or nobody allowed it in time), **Replaced by a newer change**,
+**Removed by the partner**. Each change: the organisation (its name, the id under it), the apps, when it was proposed,
+whether review holds it, **What users would see (example values)** (each line and its rows, from the API's own
+parser), **Compared with what users see now** (each line new, changed with before and after, removed or unchanged,
+what the document describes first), and a link to its page `/labels/<lc_ id>` (`GET /api/labels/:changeId`:
+`AdminRpc.labelDetail` and a token), which adds when the notice went out, its time, when it lapses, whether users see
+it now, a block's note, and the tools. The partner's words are always written as text (never markup; a test feeds the
+page markup and finds text).
+
+**The tools** (`POST /api/labels/:changeId/act` `{token, tool, note, seen}`, `seen` = the change's `labelsVersion` and
+state as the page read them):
+
+- **Block this change** (any change waiting or in force; a note of 10 to 300 characters, "Why (the partner is sent this
+  note; it is kept in the audit log)"; confirmed in the page: "Block this change? Users will never see it, and the
+  partner is told Journear blocked it.", or for one in force "Block this change? Users stop seeing it at once, and the
+  partner is told Journear blocked it."). It never takes effect, or stops being served at once.
+- **Allow** (only while review is required and the change hasn't been allowed; a note; "Allow this change? It goes live
+  at its time, or at once if its time has passed."). The page's one primary action when it is offered.
+
+**The switches** (`POST /api/labels/controls` `{token, target, what, note, seenVersion}`; target `{kind: 'all'}`,
+`{kind: 'org', orgId}` or `{kind: 'entry', labelId}`; what `off`, `on`, `review_on`, `review_off`, review never for one
+entry): **Every partner label** (Switch off / Turn back on), **Staff review for everyone** (Require / Turn off),
+**Organisations with a switch** (their state, who set it and when, the note; "Turn back on…" and "Review off…"), **Sets
+of labels switched off** ("Turn back on…") and **One organisation** (an org id and the switch). "Back on" only serves
+versions that already passed their wait; nothing makes a change go live sooner. An org's or a set's switch is in the
+org's `app_changes` (so the partner's activity digest has it, with the note); every switch is in the API's
+`label_control_log`.
+
+**Each tool**, as the Gas sponsorship tools (`src/partner-labels.ts`): checked here with console-core's own schema
+(`labelStaffActInput`, `labelControlInput`: a bad token, tool, note, `seen` or an extra field is refused before
+anything is recorded); then the API is asked for `labelControls` (an older API: "This page is newer than the API…",
+nothing recorded or done); then the audit row `labels.staff_action` (org-less; the target the change id, `all`, the
+org id or the entry id; details `{tool, target, note}`), keyed by the page's one-time token `lblact_…`, so a re-sent
+form is `already_applied` ("This form was already sent once. Reload the page to see what happened, then act again if
+it is still needed."); no row, no action (the console down, refusing, or older: "deploy it first"); then the API; then
+`labels.staff_result` (`done`, `unchanged`, `stale_page`, `rpc_<code>`, `unknown`). A change that moved: "This change
+moved since you opened the page (someone may have acted, or it went live). Nothing was done. Reload the page and look
+again." (a switch: "This switch moved since you opened the page (someone else may have changed it). …"). An answer that
+never came: "The API didn’t answer, so it isn’t clear whether this was done. Reload the page and look before you try
+again." Nothing is retried. After any answer the page reads again (a fresh view and token) with the answer on top.
+
+**The notice** (`label_pending`, `src/notices.ts` `runLabelNotices`, after the change notices in the 5-minute run, each
+step on its own): `AdminRpc.labelNotices` → one message to the alias and each security contact → `AdminRpc.ackLabelNotice`
+with sha256 of the cancel link's token, only after every send was accepted (the change's clock starts at the ack). The
+link is the console's cancel page, `/cancel/<lc_ id>#t=<HMAC(CANCEL_LINK_KEY, "hana-id/cancel-link/v1" ‖ id)>`, as a
+guarded change's. The same budget rules (a notice is started only with room for every email and its ack). The mail
+(the designed partner notice, D699/D765; subject "Request labels proposed for {first app}"): who proposed it and what
+it is, that it goes live {the wait in words} after the email unless someone cancels it and that Journear may block it,
+the apps, organisation, scope, what it describes and the change id, **What users would see (example values):** each
+line and its rows ("label: value"), **What changes:** the lines that aren't unchanged ("Added: …", "Changed: … → …",
+"Removed: …"), and one button, **Cancel this change**. Every partner text is one line and unlinked. The feed leaves
+`labels.proposed` (and its `change.announced`) out of the digest: the notice covers them.
+
+**The blocked mail** (`labels_blocked`, from the feed's walk of `app_changes`, like the login-methods mail: its cursor,
+budget and retries): a `labels.blocked` row gets a mail of its own to the alias and the org's contacts, subject
+"Journear blocked a change to request labels for {app}": "Journear blocked a change to the request labels of {apps}
+({change id}). Your users will never see it." (or, blocked while in force, "Your users no longer see it, from now."),
+"Journear’s note: “{note}”", and "To ask why, reply to this email or write to your Journear contact. To try again,
+change the labels in the console; the new change waits {the wait} again." The app names come from
+`AdminRpc.labelDetail` (one call; unreadable: "your app"). The row is left out of the digest.
+
+**Feed and notices** has a short **Partner label changes waiting** section: how many, how many wait for a staff Allow,
+how many aren't emailed yet, and the link (from `AdminRpc.labelQueue` in `GET /api/security`'s `labels`).
 
 ## UI principles
 
@@ -335,7 +464,10 @@ the warning at once and the expired banner 4 minutes later; `0.4` the expired ba
 `test-spa/preview-data.ts`: fake organisations (Legacy apps with its scopes, pending invites to new organisations in each state (D696), partners with members, invites and
 grants, a frozen one, one without a security contact, and for the scope-registration panel Orbit Labs (an owner invite
 not accepted) and Corvid Pay (two owners, one in the grant period, an open owner invite, no app)), apps, users, a Support ID lookup, the feed, monitoring,
-upgrades, the real playbooks, reports, statements, rates and retention. Writes succeed, except the refusals the real
+upgrades, the real playbooks, reports, statements, rates and retention. The Partner labels screen (`/labels`, D894)
+answers from `test-spa/preview-labels.ts` through the Worker's own routes: a change in each state (announced, held for
+review, waiting for its notice, live, blocked, cancelled) and the switches; Block, Allow and the switches change that
+set in memory, and `/preview/labels/reset` puts it back. Writes succeed, except the refusals the real
 services give for `org_legacy`. It binds to the loopback address, has no Access, secret or network, and is not part
 of the Worker (wrangler serves `public/` alone; a source check keeps `public/` to the SPA's three files and the brand
 fonts, D426).
@@ -351,14 +483,16 @@ fonts, D426).
 | `src/support.ts` | the Support ID lookup (C15): the audit row, `AdminRpc.supportLookup`, the ledger part, the email join (D399) |
 | `src/near.ts` | read-only NEAR views: `get_scope`, `tx`, `view_access_key`, `get_identity`, `get_account` |
 | `src/notices.ts`, `src/feed.ts`, `src/watcher.ts`, `src/cron.ts`, `src/mail.ts` | the 5-minute cron's jobs and the call budget (D380) |
+| `src/neon.ts` | Neon's free plan (D872): the feed and watcher interval (`OPS_EVERY_MINUTES`), the wake-up reports to the API (`NEON_PLAN`) |
 | `src/ledger*.ts`, `src/settlement.ts`, `src/statement*.ts`, `src/rates.ts`, `src/report-routes.ts`, `src/alerts.ts` | C12's ledger work and routes |
 | `src/monitoring*.ts`, `src/watchdog.ts`, `src/playbooks.ts`, `src/plain.ts` | C14's Security & monitoring |
+| `src/partner-labels.ts` | Partner labels (D894): the screen's routes, its tools and switches (the audit rows before and after), their words |
 | `src/status.ts`, `src/status-probes.ts` | the System status page (D425): the sources, every check, the verdict, the 30 s cache; the counted build and NEAR reads |
 | `src/retention*.ts` | C13's monthly job and screen |
 | `src/email/` | the `EmailSender` (SendGrid, `sendgridSender`) and every message; `src/mail.ts` `sendToAll` skips a message this isolate saw accepted (SendGrid has no idempotency key, D401). `render.ts` writes a text part and plain HTML; a message that passes `design` (today only the partner invite, `inviteLink`, D672) gets the shared designed layout from `@hana-id/brand/email` instead, built from the same blocks, its link a button with the URL again as text, its paragraphs written so clients don't link a name, and the logo from `FILES_ORIGIN` (D685, D687). The operational mails stay plain (D674) |
 | `public/` | the SPA (no build, text only: a source check forbids HTML sinks and browser dialogs) and `fonts/`, the brand's fonts and licences (copied from `packages/brand`, D426, D765) |
 | `scripts/sync-brand.ts` | copies `packages/brand`'s fonts, tokens, components and white lockup into `public/` (`sync-brand`) |
-| `test-spa/` | the SPA's DOM tests (`boot.ts` runs `public/app.js` in happy-dom) and the local preview (`preview.ts`, `preview-data.ts`, `preview-status.ts`: the status page's scenarios over the real `buildStatus`, typechecked with `test-ops/`) |
+| `test-spa/` | the SPA's DOM tests (`boot.ts` runs `public/app.js` in happy-dom) and the local preview (`preview.ts`, `preview-data.ts`, `preview-status.ts`: the status page's scenarios over the real `buildStatus`; `preview-labels.ts`: the Partner labels set over the real routes; both typechecked with `test-ops/`) |
 | `scripts/gen-wrangler.ts` | `wrangler.jsonc` from the manifest's dashboard blocks (`ISSUER` when the env has an email issuer) |
 
 ## Commands
@@ -380,9 +514,18 @@ lookup screen and the Users screen's ways into it (`support.test.ts`), the UI pr
 the sign-in's end: the Access redirect, Try again, the warning (`session.test.ts`), the System status page over each
 preview scenario's real answer (`status.test.ts`), and the design system's patterns: the names, one primary per view,
 danger only in a confirmation, toasts, fields checked when left, the save bar, setting rows, tables, the pager and
-crumbs (`design.test.ts`); the status route's checks, call count and cache are `test/status.test.ts`.
+crumbs (`design.test.ts`); Security & monitoring's security events in words (`monitoring-events.test.ts`, D873); the
+status route's checks, call count and cache are `test/status.test.ts`.
 
-Last verified: 2026-11-12 (branch `feat/admin-near-relay-tile`, not merged, not deployed, after its security review: the NEAR relay row's Unknown for an unparsable balance, a malformed missing key counted); 2026-11-12 (branch `feat/admin-near-relay-tile`, not merged, not deployed: the NEAR relay tile in the checks table, the budget's note, the preview's relay scenarios, D784–D786); 2026-11-12 (branch `feat/journear-new-mark`, not merged, not deployed: the new mark in the nav's white lockup, synced by `sync-brand`, outlined, D789); 2026-11-12 (branch `feat/journear-design-admin`, not merged, not deployed: the SPA on the Journear Passport design system and names, "Design", `sync-brand` with `components.css` and the lockup, `test-spa/design.test.ts`, the usage report's columns lined up with their headers, D765); 2026-11-12 (branch `feat/journear-design-email`, not merged, not deployed: the mails' names and the subject prefix, the Journear look from `@hana-id/brand/email`, D765); 2026-11-11 (branch `feat/designed-digests`, not merged, not deployed: the feed's digests designed, the `rows` block and `rowTime`, D704; after review: the row count, the HTML budget, `cut`, the error-level log; the rows in plain words); 2026-11-11 (branch `feat/admin-pending-invites`, not merged, not deployed: the Organisations page's "Pending invites" panel, `GET /api/invites/new-orgs`, `test-spa/pending-invites.test.ts`, D696; after the dry run: "Create an app" refreshes the Apps table in place, the Invites panel's Revoke on open invites only, `passkeys_required`'s words, readable times in email sentences, `test-spa/onboarding.test.ts`, D697; the gate's words for a network that keeps it, D698; the designed partner security notices, D699, D700); 2026-11-10 (branch `feat/html-emails`, not merged, not deployed: the invite's logo and unlinked paragraphs, D685, D687); 2026-11-10 (branch `feat/html-emails`, not merged, not deployed: the invite's designed HTML part, D672, D674); 2026-11-10 (branch `feat/partner-onboarding`, not merged, not deployed: "Register a scope for this organisation", the staff "Propose origins" help, `ux.test.ts`'s `scope:register` rule changed, D651, D652); 2026-11-10 (branch `fix/testing-1110`, not merged, not deployed: an alert's "Details and deliveries" shows the latest result per channel above the last 20 rows, D570); 2026-11-09 (branch `feat/email-login-9`, not merged: the Email login screens, D446, D448); 2026-11-09 (branch `chore/status-access-followups`: System status's NEAR RPC tile, one line per endpoint the API can use, the calls per load and the preview's `critical`, D435's note; the Access session's length, D437); 2026-11-06 (branch `feat/user-events-retention`: the Users detail and Support ID lookup's events kept 24 months and their empty state, the Retention screen's user events rows, D433); 2026-11-06 (branch `feat/hana-brand`: "Brand", the SPA in Hana's brand, `public/fonts`, `sync-brand`, the amended source check, D426); 2026-11-06 (branch `feat/admin-system-status`: the System status page, its checks, budget and preview scenarios, D425); 2026-11-06 (branch `fix/session-expiry-ux`: the sign-in's end said as such, Try again, the warning
+**In browsers, against real services (D873):** the local e2e stack runs this Worker and SPA (`apps/e2e`,
+`tests/admin-portal.spec.ts`, Chromium, Firefox and WebKit) behind a stand-in for Cloudflare Access whose tokens this
+Worker's own `src/access.ts` verifies (no test hook here: a source test in `apps/e2e/test/admin-lane.test.ts` holds
+it), bound to the real `AdminRpc` (with the real EVM relayer), `StaffRpc`, the issuer's `DirectoryRpc` and a PGlite
+ledger. To click through it by hand: `docs/operations.md` "Trying the staff admin portal by hand on the local stack".
+A visit with no Access token at all shows the expired-sign-in banner over a page that stays "Loading…": unreachable
+behind real Access, which answers before the page (seen only on the local stack, D873; left as it is).
+
+Last verified: 2026-11-26 (branch `feat/widget-frames`, not merged, not deployed: frame-only web addresses on the app page, the add form's tick box, Make it frame-only and its route, the queue's mark, the emails' "Where it works" row, D934); 2026-11-26 (branch `feat/owner-confirmation`, after PR 159's third review: the confirmation notice retried for 7 days, `notice_not_sent`, the queue's notice states, D931); 2026-11-26 (branch `feat/owner-confirmation`, not merged, not deployed: the owners and the Confirm link in the change emails, the four-eyes staff emails, the confirmation's notice, the Platform queue's two new sections and the staff confirm route, D931); 2026-11-25 (branch `feat/platform-screens`, not merged, not deployed: the platform's panel, Activity and Platform queue, the app's platform marks, the mainnet demo's shared-wallet warning, one email per platform request, the preview's platform data, D930); 2026-11-25 (branch `feat/app-user-linking`, not merged, not deployed: the Support ID lookup's per-app codes, "Matched" and "This person on each app", the User IDs row's words, D925); 2026-11-25 (branch `feat/platform-keys`, from `next`, not merged, not deployed: the org page's Platform keys panel, the platform key notices and the freeze mirror's check, the preview's `/api/orgs/:org/platform`, D918); 2026-11-25 (branch `chore/tidy-1125`, from `next`, not merged, not deployed: the Signing settings rows stacked at phone width, `design.test.ts`, D922); 2026-11-23 (branch `feat/partner-labels-storage`, not merged, not deployed: "Partner labels", D894: the screen, its tools and switches, the label notice, the blocked mail, the System status tile, the Feed and notices count, the preview set); 2026-11-23 (branch `feat/evm-relayer-auto-resume`, from `next`, not merged, not deployed: the Gas sponsorship tile's pause for money that restarts by itself, its Check again (`GET /api/status?fresh=1`, at most once per 10 s), the old-reading note, the preview's new scenarios, D890); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, from `next`, not merged, not deployed: the System status row and the preview's "Gas sponsorship" page at `/gas-sponsorship/84532`, D879); 2026-11-19 (branch `test/e2e-admin-portal`, not merged, not deployed: Security & monitoring's security events in words with their playbooks; the waiting-transactions row of a slot used by someone else's transaction; the portal in the local e2e stack, D873); 2026-11-19 (branch `fix/neon-compute-wakeups`, after review: the partial-month tile; from `next`, not merged, not deployed: the Neon compute tile, the ledger and 5-minute tiles with `usage.neonPlan` and `admin.opsEveryMinutes`, the page's Hyperdrive call, D872); 2026-11-18 (branch `feat/admin-evm-sponsor`, from `next`, not merged, not deployed: the Free network fees tile in the checks table and the preview's fee scenarios, D843); 2026-11-12 (branch `feat/admin-near-relay-tile`, not merged, not deployed, after its security review: the NEAR relay row's Unknown for an unparsable balance, a malformed missing key counted); 2026-11-12 (branch `feat/admin-near-relay-tile`, not merged, not deployed: the NEAR relay tile in the checks table, the budget's note, the preview's relay scenarios, D784–D786); 2026-11-12 (branch `feat/journear-new-mark`, not merged, not deployed: the new mark in the nav's white lockup, synced by `sync-brand`, outlined, D789); 2026-11-12 (branch `feat/journear-design-admin`, not merged, not deployed: the SPA on the Journear Passport design system and names, "Design", `sync-brand` with `components.css` and the lockup, `test-spa/design.test.ts`, the usage report's columns lined up with their headers, D765); 2026-11-12 (branch `feat/journear-design-email`, not merged, not deployed: the mails' names and the subject prefix, the Journear look from `@hana-id/brand/email`, D765); 2026-11-11 (branch `feat/designed-digests`, not merged, not deployed: the feed's digests designed, the `rows` block and `rowTime`, D704; after review: the row count, the HTML budget, `cut`, the error-level log; the rows in plain words); 2026-11-11 (branch `feat/admin-pending-invites`, not merged, not deployed: the Organisations page's "Pending invites" panel, `GET /api/invites/new-orgs`, `test-spa/pending-invites.test.ts`, D696; after the dry run: "Create an app" refreshes the Apps table in place, the Invites panel's Revoke on open invites only, `passkeys_required`'s words, readable times in email sentences, `test-spa/onboarding.test.ts`, D697; the gate's words for a network that keeps it, D698; the designed partner security notices, D699, D700); 2026-11-10 (branch `feat/html-emails`, not merged, not deployed: the invite's logo and unlinked paragraphs, D685, D687); 2026-11-10 (branch `feat/html-emails`, not merged, not deployed: the invite's designed HTML part, D672, D674); 2026-11-10 (branch `feat/partner-onboarding`, not merged, not deployed: "Register a scope for this organisation", the staff "Propose origins" help, `ux.test.ts`'s `scope:register` rule changed, D651, D652); 2026-11-10 (branch `fix/testing-1110`, not merged, not deployed: an alert's "Details and deliveries" shows the latest result per channel above the last 20 rows, D570); 2026-11-09 (branch `feat/email-login-9`, not merged: the Email login screens, D446, D448); 2026-11-09 (branch `chore/status-access-followups`: System status's NEAR RPC tile, one line per endpoint the API can use, the calls per load and the preview's `critical`, D435's note; the Access session's length, D437); 2026-11-06 (branch `feat/user-events-retention`: the Users detail and Support ID lookup's events kept 24 months and their empty state, the Retention screen's user events rows, D433); 2026-11-06 (branch `feat/hana-brand`: "Brand", the SPA in Hana's brand, `public/fonts`, `sync-brand`, the amended source check, D426); 2026-11-06 (branch `feat/admin-system-status`: the System status page, its checks, budget and preview scenarios, D425); 2026-11-06 (branch `fix/session-expiry-ux`: the sign-in's end said as such, Try again, the warning
 before `exp`, `GET /api/me` `accessExp`, `/signed-in`, the preview's `PREVIEW_SESSION_MIN`, `session.test.ts`, D424);
 2026-11-06 (branch `feat/admin-ux-redesign`: the grouped nav and screens, "UI principles", the local preview, `ux.test.ts`, D420); 2026-11-05 (branch `feat/sandbox-dev-dashboard-blocks`: email through SendGrid, D401); 2026-11-05 (branch `feat/deploy-check-all-workers`: `run deploy`, stamped with the build id, read by `deploy-check` from the deployed version, D406); 2026-11-05 (branch `feat/batch-c-15-screen`: the Support ID lookup screen, `src/support.ts`'s email join,
 the SPA tests, D399); 2026-11-05 (branch `feat/batch-c-8b`: written with the Users screen, D388–D392).

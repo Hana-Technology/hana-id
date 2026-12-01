@@ -193,8 +193,8 @@ export from Passport Home. Use email sign-in, as in A.
    "NEAR transaction (add_message on the guestbook): signed, not sent" with the signed transaction and its hash; it is
    sent (and linked) only when the account holds at least 0.01 NEAR for the fee.
 7. Optional, the user's exit: open Passport Home, <https://hana-id-auth-sandbox-dev.tingtc.workers.dev/home>, click
-   **Continue with email** and sign in with the same address. Under **Your apps**, click **View** on "Smoke B (shared
-   only)" (the demo's app). See: "Your addresses" with the NEAR account. Under **Move this wallet to another wallet
+   **Continue with email** and sign in with the same address. Under **Your wallets**, click the row of "Smoke B (shared
+   only)" (the demo's app). See: "Your addresses" with the NEAR account. Open the **Move wallet** tab; under **Move this wallet to another wallet
    app**, click **Show how to move it**, then **Continue with a code**; after the code, the steps Verify, Understand,
    Export: "Your wallet is open", click **NEAR key**, read "Before you move a NEAR account", type `EXPORT`, click
    **Continue**, tick the box and click **Show key**. **Lock now** erases it. It is a testnet key: never fund it on
@@ -358,7 +358,7 @@ Rust through `rustup` (`contracts/hana-signer/rust-toolchain.toml` pins 1.85.1 w
     admin's NEAR relay tile and SDK 0.4.1.
   - 2026-11-13: the passport stamps: the `hana-stamps` contract and `deploy-stamps` (D794–D797), the NEAR-only site
     `apps/stamps` with its e2e spec and real-node test (D798–D802, D805–D807) and its booklet art drawn in code
-    (D803, D804); the contract deployed, hand-checked by the founder and locked on testnet the same day, the site
+    (D803, D804); the contract deployed, hand-checked by the Tech Lead and locked on testnet the same day, the site
     deployed with its app Stamp Trail; sandbox-dev's limits for the judging week (D793); the licences and this
     write-up (D745–D749).
 - The work after the baseline, as the rules ask (Q-003: tags `pre-hackathon` on the first commit and
@@ -540,7 +540,8 @@ pnpm -r test
 cd contracts/hana-signer && cargo test
 ```
 
-CI is off while only testnet runs (D387): `pnpm verify` is the local gate (`docs/operations.md` "CI and git", D413).
+CI was turned off on 2026-11-05 (D387) and is ready to switch on at no cost while the repository is public (D857); the
+Tech Lead switches it on. Either way `pnpm verify` is the gate before a merge (`docs/operations.md` "CI and git", D413).
 `pnpm verify --quick` while working; `pnpm verify` before every merge into `develop`; `pnpm verify --full` before a
 deploy. `pnpm verify:install-hook` (optional) makes a push to `develop` or `main` run `--quick` first.
 
@@ -730,7 +731,9 @@ Reads `state` from the MPC contract (`manifest.mpc`) at one final block from at 
 (`rpc`, `rpcFallback`, each `--rpc <https url>`, then built-in public endpoints), takes the BLS12-381 G2 public key of
 `ckdDomainId`, and refuses unless every provider reports the same block hash and key. It writes the key to
 `ckdNetworkKey` and the block and provider hosts to `ckdNetworkKeySource` in `envs/<env>.json`, leaving the rest of
-the file as it was (D100). Clients pin this key. If it ever changes, every derived key changes with it.
+the file as it was (D100). On a production network it first refuses, before reading anything, unless the manifest's
+`ckdSourceOperators` names who runs every host it will read and they are three different operators (D904; testnet
+asks nothing). Clients pin this key. If it ever changes, every derived key changes with it.
 
 ### admin
 

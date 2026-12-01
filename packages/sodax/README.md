@@ -13,7 +13,7 @@ The packages aren't on a registry yet. Journear sends you the tarballs with thei
 install them together:
 
 ```sh
-npm install ./hana-id-core-0.4.1.tgz ./hana-id-web-0.4.1.tgz ./hana-id-sodax-0.4.1.tgz @sodax/types@2.2.0
+npm install ./hana-id-core-0.5.0.tgz ./hana-id-web-0.5.0.tgz ./hana-id-sodax-0.5.0.tgz @sodax/types@2.2.0
 ```
 
 Peer dependency: `@sodax/types` `^2.2.0` (tested with 2.2.0). Install the version your `@sodax/sdk` depends on
@@ -54,6 +54,8 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 84532, rpcUrl: 'http
   (`restoreFootprint`, a re-sign, a trustline); the Journear Passport approval popup stays open 15 s after each answer, so they show
   in the same window and need an Approve each. Sodax swaps can't be
   auto-approved yet.
+- The adapters' errors are `ProviderRpcError`s (numeric `code`, Journear Passport's string code in `data.code`): show
+  `error.userMessage` to your user (0.5.0). Sodax transactions never use gas sponsorship: the user pays the network fee.
 
 ## What you can test with a test key
 

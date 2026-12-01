@@ -11,7 +11,7 @@ import { CRON_LAST_RUN } from '../src/cron.ts';
 import { LEDGER_LAST_RUN } from '../src/ledger-cron.ts';
 import { type LedgerStore, ledgerSource } from '../src/ledger.ts';
 import { probeTiming } from '../src/status-probes.ts';
-import { STATUS_CACHE_MS, type StatusAnswer, type Tile, buildStatus, resetStatusCache, statusRoute } from '../src/status.ts';
+import { FRESH_MIN_MS, STALE_AFTER_MS, STATUS_CACHE_MS, type StatusAnswer, type Tile, buildStatus, resetStatusCache, statusRoute } from '../src/status.ts';
 import { MAX_NEAR_BACKUPS, nearEndpoints } from '../src/status-probes.ts';
 import { ADMIN, CERTS_URL, RPC, STAFF_EMAIL, STAFF_SUB, WATCHDOG, WATCHDOG_TOKEN, accessSigner, adminRequest, envWith, json, overrideBinding, staffJwt } from './helpers.ts';
 import { resetAccessVerifier } from '../src/access.ts';
@@ -36,6 +36,8 @@ interface World {
   api: Record<string, unknown> | (() => unknown);
   console: Record<string, unknown> | (() => unknown);
   issuer: Record<string, unknown> | (() => unknown);
+  /** D894: AdminRpc.labelControls's answer (partner-labels.test.ts tests the tile's states). */
+  labels: Record<string, unknown> | (() => unknown);
   builds: Record<string, string | null>;
   /** Per URL: an answer instead of the healthy one. */
   http: Map<string, () => Response | Promise<Response>>;
@@ -127,6 +129,7 @@ const apiAnswer = (over: Record<string, unknown> = {}) => ({
   ],
   governance: { ok: true, snapshot: snapshot() },
   nearRelay: nearRelay(),
+  evmRelay: { state: 'absent', chains: [] },
   ...over,
 });
 
@@ -157,6 +160,7 @@ function healthyWorld(): World {
     api: apiAnswer(),
     console: consoleAnswer(),
     issuer: issuerAnswer(),
+    labels: { ok: true, controls: { all: { labelsOff: false, reviewRequired: false, version: 0, updatedAt: null, updatedBy: null, note: null }, orgs: [], entries: [] } },
     builds: Object.fromEntries(Object.keys(BUILD_URLS).map((k) => [k, BUILD])),
     http: new Map(),
     near: { primary: NOW - 1000, fallback: NOW - 1000, backup: NOW - 1000 },
@@ -218,7 +222,7 @@ function worldEnv(): typeof env {
     NEAR_RPC_FALLBACK: FALLBACK,
     NEAR_RPC_FALLBACKS: JSON.stringify([FALLBACK, BACKUP]),
     USAGE_DB: { connectionString: 'postgresql://stub' } as unknown as Hyperdrive,
-    API: overrideBinding(env.API, { systemStatus: () => answerOf(world.api) }),
+    API: overrideBinding(env.API, { systemStatus: () => answerOf(world.api), labelControls: () => answerOf(world.labels) }),
     CONSOLE: overrideBinding(env.CONSOLE, { health: () => answerOf(world.console) }),
     ISSUER: overrideBinding(env.ISSUER!, { health: () => answerOf(world.issuer) }),
     STATEMENTS: countedBucket(env.STATEMENTS),
@@ -266,7 +270,10 @@ describe('all green', () => {
     expect(a.issues).toEqual([]);
     expect(a.verdict).toEqual({ state: 'ok', title: 'All systems operational', critical: 0, warning: 0 });
     const notOk = tiles(a).filter((t) => t.state !== 'ok');
-    expect(notOk.map((t) => [t.id, t.state])).toEqual([['usage-limits', 'not_measured']]);
+    // Gas sponsorship isn't set up in this env (no `evmRelay` in the API's answer): grey, never an issue (D843); nor is
+    // a Neon plan with a monthly allowance (no NEON_PLAN, D872).
+    expect(notOk.map((t) => [t.id, t.state])).toEqual([['evm-relay', 'not_measured'], ['neon-compute', 'not_measured'], ['usage-limits', 'not_measured']]);
+    expect(tile(a, 'evm-relay')).toMatchObject({ name: 'Gas sponsorship', stateLabel: 'Not set up' });
     expect(a.builds).toMatchObject({ majority: BUILD, mixed: false });
     expect(tile(a, 'builds').detail).toContain(`All 12 stamped pieces on ${BUILD}`);
     expect(tile(a, 'cron-triggers').detail).toContain('5 of 5 (full');
@@ -918,17 +925,17 @@ describe('the subrequest budget and the cache (Workers Free: 50 a request)', () 
     for (const u of ['https://b.test.invalid', 'https://c.test.invalid']) world.http.set(u, () => nearBlock(NOW - 1000));
     const a = await read();
     expect(a.calls.byKind.fetch).toBe(10 + 5); // the build reads and the NEAR reads
-    expect(a.calls.total).toBe(22);
+    expect(a.calls.total).toBe(23);
     expect(a.calls.total + 1).toBeLessThanOrEqual(25);
   });
 
-  it('a cold load makes 20 outbound calls (sandbox-dev’s three NEAR endpoints), counted the same inside and out; a warm one none, for 30 s', async () => {
+  it('a cold load makes 21 outbound calls (sandbox-dev’s three NEAR endpoints; the partner labels’ switches, D894), counted the same inside and out; a warm one none, for 30 s', async () => {
     const req = new Request(`${ADMIN}/api/status`, { headers: { 'cf-access-jwt-assertion': await staffJwt() } });
     const res = await statusRoute(worldEnv(), staff, req, NOW);
     const a = await json<StatusAnswer & { cached: boolean }>(res);
     const outside = counts.fetch + counts.rpc + counts.hyperdrive + counts.r2;
-    expect({ ...counts }).toEqual({ fetch: 14, rpc: 3, hyperdrive: 1, r2: 2 });
-    expect(a.calls).toEqual({ total: 20, byKind: { watchdog: 1, rpc: 3, fetch: 13, hyperdrive: 1, r2: 2 } });
+    expect({ ...counts }).toEqual({ fetch: 14, rpc: 4, hyperdrive: 1, r2: 2 });
+    expect(a.calls).toEqual({ total: 21, byKind: { watchdog: 1, rpc: 4, fetch: 13, hyperdrive: 1, r2: 2 } });
     expect(outside).toBe(a.calls.total);
     // With the Access certs fetch of a cold isolate (before the route), far under 50; and 3 Worker invocations of 32.
     expect(a.calls.total + 1).toBeLessThanOrEqual(25);
@@ -943,11 +950,32 @@ describe('the subrequest budget and the cache (Workers Free: 50 a request)', () 
     expect(counts.fetch + counts.rpc + counts.hyperdrive + counts.r2).toBe(2 * outside);
   });
 
+  it('D890: “Check again” on the Gas sponsorship tile (?fresh=1) reads everything again past the 30 s cache, at most once per 10 s', async () => {
+    const plain = new Request(`${ADMIN}/api/status`);
+    const fresh = new Request(`${ADMIN}/api/status?fresh=1`);
+    const cold = await json<{ cached: boolean }>(await statusRoute(worldEnv(), staff, plain, NOW));
+    expect(cold.cached).toBe(false);
+    const one = counts.fetch + counts.rpc + counts.hyperdrive + counts.r2;
+    // Within 10 s of the last read: that read answers, saying so, and when the next fresh one may be taken.
+    const soon = await json<{ cached: boolean; fresh: { refused: boolean; retryInMs: number } }>(await statusRoute(worldEnv(), staff, fresh, NOW + FRESH_MIN_MS - 1));
+    expect(soon).toMatchObject({ cached: true, fresh: { refused: true, retryInMs: 1 } });
+    expect(counts.fetch + counts.rpc + counts.hyperdrive + counts.r2).toBe(one);
+    // 10 s on (still inside the 30 s cache): a fresh read of every part.
+    const got = await json<StatusAnswer & { cached: boolean; fresh: { refused: boolean } }>(await statusRoute(worldEnv(), staff, fresh, NOW + FRESH_MIN_MS));
+    expect(got).toMatchObject({ cached: false, checkedAt: NOW + FRESH_MIN_MS, fresh: { refused: false }, freshMinMs: FRESH_MIN_MS, staleAfterMs: STALE_AFTER_MS });
+    expect(counts.fetch + counts.rpc + counts.hyperdrive + counts.r2).toBe(2 * one);
+    // It is the cached read from then on (an ordinary load costs nothing).
+    expect((await json<{ cached: boolean; checkedAt: number }>(await statusRoute(worldEnv(), staff, plain, NOW + FRESH_MIN_MS + 1))).checkedAt).toBe(NOW + FRESH_MIN_MS);
+    // Hammering it: one fresh read per 10 s, however many presses.
+    for (let i = 1; i <= 9; i++) await statusRoute(worldEnv(), staff, fresh, NOW + FRESH_MIN_MS + i * 1_000);
+    expect(counts.fetch + counts.rpc + counts.hyperdrive + counts.r2).toBe(2 * one);
+  });
+
   it('concurrent cold requests share one read', async () => {
     const req = new Request(`${ADMIN}/api/status`);
     const [a, b, c] = await Promise.all([statusRoute(worldEnv(), staff, req, NOW), statusRoute(worldEnv(), staff, req, NOW), statusRoute(worldEnv(), staff, req, NOW)]);
     expect([a.status, b.status, c.status]).toEqual([200, 200, 200]);
-    expect(counts.rpc).toBe(3);
+    expect(counts.rpc).toBe(4);
     expect(counts.fetch).toBe(14);
   });
 });
@@ -977,5 +1005,283 @@ describe('the route', () => {
     // The test API's own NEAR RPC is an invalid host: its governance read fails, honestly unknown.
     expect(tile(a, 'contract').state).toBe('unknown');
     invariants(a);
+  });
+});
+
+describe('Gas sponsorship (D843)', () => {
+  const MILLI = 10n ** 15n;
+  const HASH = `0x${'ab'.repeat(32)}`;
+  const chain = (relayer: Record<string, unknown> = {}, over: Record<string, unknown> = {}) => ({
+    chainId: 84532,
+    readAt: NOW,
+    relayerAddress: '0x7aD3c18E50fB2a6D9e4C31b0F5A7E8c2d1B9f640',
+    key: 'ok',
+    readEndpoint: 'keyed',
+    lowBalanceWei: (50n * MILLI).toString(),
+    dailyBudgetWei: (20n * MILLI).toString(),
+    oneSendWorstWei: (6n * 10n ** 14n).toString(),
+    relayer: { ok: true, started: true, signerAddress: '0x7aD3c18E50fB2a6D9e4C31b0F5A7E8c2d1B9f640', halted: null, waiting: 0, awaitingConfirmation: 0, oldestWaitingMs: null, oldestNotTakenMs: null, nextSlot: 12, spentTodayWei: '0', unconfirmedRefusals: null, lastStaffSeq: 0, staffLog: [], ...relayer },
+    budget: { ok: true, spentWei: '0' },
+    balance: { ok: true, wei: (112n * MILLI).toString() },
+    helper: { address: '0xfC5e59d87a21045E5A480cFD75fcf1b010e8e4AA', pinnedCodeHash: HASH, ok: true, codeHash: HASH, matches: true },
+    ...over,
+  });
+
+  it('working: one tile per sponsored chain after the NEAR relay tile, in plain words, no issue', async () => {
+    world.api = apiAnswer({ evmRelay: { state: 'on', chains: [chain()] } });
+    const a = await read();
+    invariants(a);
+    const funds = a.groups.find((g) => g.id === 'funds')!.tiles.map((t) => t.id);
+    expect(funds.indexOf('evm-relay-84532')).toBe(funds.indexOf('near-relay') + 1);
+    expect(tile(a, 'evm-relay-84532')).toMatchObject({ state: 'ok', name: 'Gas sponsorship (Base Sepolia)', stateLabel: 'Working', link: { path: '/gas-sponsorship/84532', label: 'Gas sponsorship' } });
+    expect(issuesOf(a, 'evm-relay-84532')).toEqual([]);
+  });
+
+  it('paused: red, why in a sentence and numbered steps on the tile and its issue, the code for engineers apart, its playbook', async () => {
+    world.api = apiAnswer({ evmRelay: { state: 'on', chains: [chain({ halted: { reason: 'relayer_cannot_send', since: NOW - 600_000, slot: 42, code: 'insufficient_funds' } }, { balance: { ok: true, wei: '1000' } })] } });
+    const a = await read();
+    invariants(a);
+    const t = tile(a, 'evm-relay-84532');
+    // An API older than D890 (no autoRestart in the view): a person presses Resume.
+    const why = 'The relayer wallet is out of money, so gas sponsorship is paused for everyone. It can’t restart by itself this time: the API deployed here is older than this page and can’t do that.';
+    expect(t).toMatchObject({ state: 'critical', stateLabel: 'Paused: needs a person', checkAgain: true, explain: { why, code: 'relayer_cannot_send · insufficient_funds · slot 42' } });
+    expect(t.explain!.steps).toHaveLength(4);
+    // First: look for money that went out without Journear (a thief), before sending more.
+    expect(t.explain!.steps[0]).toMatch(/^Open the relayer wallet on Basescan .*If money went out in transfers nobody at Journear made, stop: tell an engineer now and don’t send money\.$/u);
+    // D890: one issue (the money asked for once), not a second "running low" beside it.
+    const issues = issuesOf(a, 'evm-relay-84532');
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ severity: 'critical', title: why, since: NOW - 600_000, sinceSource: 'source', code: 'relayer_cannot_send · insufficient_funds · slot 42', playbook: { id: 'evm-relay-paused' } });
+    expect(issues[0]!.steps).toEqual(t.explain!.steps);
+  });
+
+  it('D890: paused for money, restarting by itself once refilled: amber “Restarting by itself”; restarted: Working with its line', async () => {
+    const pause = { blocked: null, restartWei: (5021n * 10n ** 13n).toString(), resumeWei: '21000000000000', check: null };
+    const halted = { halted: { reason: 'relayer_cannot_send', since: NOW - 600_000, slot: 42, code: 'insufficient_funds' }, autoRestart: { limit: 3, today: 0, recent: [], pause } };
+    world.api = apiAnswer({ evmRelay: { state: 'on', chains: [chain(halted, { balance: { ok: true, wei: '1000' } })] } });
+    let a = await read();
+    invariants(a);
+    expect(tile(a, 'evm-relay-84532')).toMatchObject({ state: 'critical', stateLabel: 'Paused: needs money', checkAgain: true });
+    world.api = apiAnswer({ evmRelay: { state: 'on', chains: [chain(halted, { balance: { ok: true, wei: (10n ** 18n).toString() } })] } });
+    a = await read();
+    invariants(a);
+    expect(tile(a, 'evm-relay-84532')).toMatchObject({ state: 'warning', stateLabel: 'Restarting by itself' });
+    expect(issuesOf(a, 'evm-relay-84532')[0]).toMatchObject({ severity: 'warning', title: 'The relayer wallet has money again (1 test ETH). Gas sponsorship restarts by itself within 2 minutes.' });
+    const entry = { seq: 1, at: NOW - 4_000, who: 'relayer (automatic)', tool: 'resume', slot: null, note: 'Restarted by itself after a refill (D890).', done: true, refused: null, auto: true };
+    world.api = apiAnswer({ evmRelay: { state: 'on', chains: [chain({ staffLog: [entry], lastStaffSeq: 1, autoRestart: { limit: 3, today: 1, recent: [NOW - 4_000], pause: null } })] } });
+    a = await read();
+    const t = tile(a, 'evm-relay-84532');
+    expect(t).toMatchObject({ state: 'ok', stateLabel: 'Working' });
+    expect(t.lines).toContainEqual(expect.objectContaining({ label: 'Last restart', detail: 'Restarted by itself after a refill, 4 s ago (1 of 3 today)' }));
+  });
+
+  it('what it affects is scoped to its own network and to new actions, on the tile and on every issue (paused, low, budget; D879 review)', async () => {
+    const local = (over: Record<string, unknown>, relayer: Record<string, unknown> = {}) => ({ ...chain(relayer, over), chainId: 31337 });
+    const cases: [string, ReturnType<typeof chain>[]][] = [
+      ['paused', [chain({ halted: { reason: 'relayer_cannot_send', since: NOW - 600_000, slot: 42, code: 'insufficient_funds' } }, { balance: { ok: true, wei: '1000' } })]],
+      ['low', [chain({}, { balance: { ok: true, wei: (31n * MILLI).toString() } })]],
+      ['budget', [chain({}, { budget: { ok: true, spentWei: (17n * MILLI).toString() } })]],
+      ['two networks', [chain({}, { balance: { ok: true, wei: (31n * MILLI).toString() } }), local({ budget: { ok: true, spentWei: (20n * MILLI).toString() } })]],
+    ];
+    const want = (name: string) => `Users’ actions on ${name} whose gas Journear pays: while it is paused or switched off, no new action there gets its gas paid`;
+    for (const [what, chains] of cases) {
+      world.api = apiAnswer({ evmRelay: { state: 'on', chains } });
+      const a = await read();
+      for (const c of chains) {
+        const id = `evm-relay-${c.chainId}`;
+        const name = c.chainId === 84532 ? 'Base Sepolia' : 'the local test network';
+        expect(tile(a, id).affects, what).toBe(want(name));
+        const issues = issuesOf(a, id);
+        expect(issues.length, what).toBeGreaterThan(0);
+        for (const i of issues) expect(i.affects, `${what} ${i.title}`).toBe(want(name));
+      }
+    }
+    // No network known (not set up anywhere): the general line.
+    world.api = apiAnswer({ evmRelay: { state: 'bad_config', chains: [] } });
+    const a = await read();
+    expect(tile(a, 'evm-relay').affects).toBe('Users’ actions on EVM test networks whose gas Journear pays: while it is paused or switched off, no new action gets its gas paid');
+  });
+
+  it('low on money, the key used elsewhere, not set up, refused settings, an unreadable answer', async () => {
+    world.api = apiAnswer({ evmRelay: { state: 'on', chains: [chain({}, { balance: { ok: true, wei: (31n * MILLI).toString() } })] } });
+    let a = await read();
+    expect(tile(a, 'evm-relay-84532')).toMatchObject({ state: 'warning', stateLabel: 'Low on money' });
+    world.api = apiAnswer({ evmRelay: { state: 'on', chains: [chain({ halted: { reason: 'foreign_transactions', since: NOW - 60_000, slot: null, code: null } })] } });
+    a = await read();
+    expect(tile(a, 'evm-relay-84532')).toMatchObject({ state: 'critical', stateLabel: 'Paused: needs a person', explain: { code: 'foreign_transactions' } });
+    world.api = apiAnswer({ evmRelay: { state: 'on', chains: [chain({}, { key: 'missing' })] } });
+    a = await read();
+    expect(tile(a, 'evm-relay-84532')).toMatchObject({ state: 'warning', stateLabel: 'Not set up' });
+    world.api = apiAnswer({ evmRelay: { state: 'bad_config', chains: [] } });
+    a = await read();
+    expect(tile(a, 'evm-relay')).toMatchObject({ state: 'critical', stateLabel: 'Not set up' });
+    world.api = apiAnswer({ evmRelay: { state: 'on', chains: [{ chainId: 84532 }] } });
+    a = await read();
+    invariants(a);
+    expect(tile(a, 'evm-relay-84532').state).toBe('unknown');
+    // An API older than this console sends no `evmRelay`: amber, "deploy the API first", never grey "Not set up".
+    const { evmRelay: _e, ...old } = apiAnswer();
+    world.api = old;
+    a = await read();
+    expect(tile(a, 'evm-relay')).toMatchObject({ state: 'warning', stateLabel: 'Needs a look', detail: 'This page is newer than the API: deploy the API first.' });
+    world.api = apiAnswer({ evmRelay: { state: 'timeout', chains: [] } });
+    a = await read();
+    expect(tile(a, 'evm-relay')).toMatchObject({ state: 'unknown', stateLabel: 'Can’t check right now' });
+    // The trusted read endpoint missing outside local* envs: sponsorship is off, its own Not set up case with the upload step.
+    world.api = apiAnswer({ evmRelay: { state: 'on', chains: [chain({}, { readEndpoint: 'missing' })] } });
+    a = await read();
+    expect(tile(a, 'evm-relay-84532')).toMatchObject({ state: 'warning', stateLabel: 'Not set up', explain: { code: 'read_endpoint_missing' } });
+    expect(tile(a, 'evm-relay-84532').explain!.steps[1]).toMatch(/EVM_SPONSOR_RPC_84532/u);
+    // A worse second problem is said by the label too, not hidden behind "Working".
+    world.api = apiAnswer({ evmRelay: { state: 'on', chains: [chain({}, { budget: { ok: true, spentWei: (20n * MILLI).toString() } })] } });
+    a = await read();
+    expect(tile(a, 'evm-relay-84532')).toMatchObject({ state: 'critical', stateLabel: 'Needs a person' });
+  });
+});
+
+describe('Neon compute on the free plan (D872)', () => {
+  const PLAN = '{"computeHoursPerMonth":100,"computeUnits":0.25}';
+  const HOUR = 60 * MIN;
+  const month = () => new Date(NOW).toISOString().slice(0, 7);
+  /** The month's row with `awakeH` hours awake so far (closed), its open window just ended. */
+  const neon = (awakeH: number | null, over: Record<string, unknown> = {}) => ({
+    state: 'on',
+    plan: { computeHoursPerMonth: 100, computeUnits: 0.25 },
+    readAt: NOW,
+    month: month(),
+    row: awakeH === null ? null : { firstAt: Date.UTC(new Date(NOW).getUTCFullYear(), new Date(NOW).getUTCMonth(), 1, 0, 0, 2), closedMs: awakeH * HOUR, winStart: NOW - MIN, winEnd: NOW - MIN, windows: 340, alerted: 0, updatedAt: NOW - MIN },
+    runs: {
+      'cron.last_run': { value: JSON.stringify(fiveRun({ at: NOW - 4 * MIN })), updatedAt: NOW - 4 * MIN },
+      'ledger_cron.last_run': { value: JSON.stringify(fifteenRun({ at: NOW - 4 * MIN })), updatedAt: NOW - 4 * MIN },
+      'ledger.health': { value: JSON.stringify({ at: NOW - 4 * MIN, ok: true, partitionsAhead: 12, settlement: { pending: 2, oldestAt: NOW - 30 * MIN } }), updatedAt: NOW - 4 * MIN },
+    },
+    ...over,
+  });
+  const tracked = () => {
+    world.over = { NEON_PLAN: PLAN, OPS_EVERY_MINUTES: '15' };
+  };
+
+  it('without NEON_PLAN: not measured, and the page opens the ledger as before (one connection)', async () => {
+    const a = await read();
+    expect(tile(a, 'neon-compute')).toMatchObject({ state: 'not_measured', detail: 'Not tracked here: this env’s Neon plan has no monthly allowance in its manifest (usage.neonPlan)' });
+    expect(counts.hyperdrive).toBe(1);
+    expect(tile(a, 'cron-admin-5').name).toBe('Admin every 5 min (notices, feed, watcher)');
+  });
+
+  it('with it the page never opens the ledger: its tiles come from the crons’ report to the API', async () => {
+    tracked();
+    world.api = apiAnswer({ neon: neon(40) });
+    const a = await read();
+    invariants(a);
+    expect(counts.hyperdrive).toBe(0);
+    expect(a.calls.byKind.hyperdrive ?? 0).toBe(0);
+    expect(tile(a, 'ledger')).toMatchObject({ state: 'ok', detail: 'Reachable at the 15-minute run 4 min ago · 12 months ahead · 2 events to settle' });
+    // The 5-minute tile: its name says the feed and the watcher run every 15 minutes, its lateness is judged on 15.
+    expect(tile(a, 'cron-admin-5')).toMatchObject({ state: 'ok', name: 'Admin every 5 min (notices; feed and watcher every 15 min)' });
+    expect(tile(a, 'cron-admin-15').state).toBe('ok');
+    expect(tile(a, 'call-budget').detail).toBe('Last runs: 5-minute 5 and 15-minute 3 of 40 calls');
+    // 32 minutes since the feed and watcher ran: within 2 × 15 + 5 at 15 (red at 5: past 6 × 5).
+    const late = apiAnswer({ neon: neon(40, { runs: { ...neon(40).runs, 'cron.last_run': { value: JSON.stringify(fiveRun({ at: NOW - 32 * MIN })), updatedAt: NOW - 32 * MIN } } }) });
+    world.api = late;
+    expect(tile(await read(), 'cron-admin-5').state).toBe('ok');
+    world.over = { NEON_PLAN: PLAN };
+    expect(tile(await read(), 'cron-admin-5').state).toBe('critical');
+  });
+
+  it('the tile’s words: green below 70%, amber from 70%, red from 90%, each with the playbook', async () => {
+    tracked();
+    world.api = apiAnswer({ neon: neon(160) }); // 160 h awake × 0.25 CU = 40 compute-hours
+    let a = await read();
+    const t = tile(a, 'neon-compute');
+    expect(t.state).toBe('ok');
+    expect(t.name).toBe('Neon compute this month');
+    expect(t.detail).toMatch(/^About 40 of 100 compute-hours used this month \(estimate\) · 340 wake-ups · on course for about \d+ · starts again on 1 [A-Z][a-z]{2}$/u);
+    expect(t.affects).toBe('The usage database on Neon’s free plan: at 100% Neon pauses it until the 1st (usage records, the security feed and alerts stop; logins keep working)');
+    expect(issuesOf(a, 'neon-compute')).toEqual([]);
+    world.api = apiAnswer({ neon: neon(288) }); // 72 compute-hours
+    a = await read();
+    expect(tile(a, 'neon-compute').state).toBe('warning');
+    expect(issuesOf(a, 'neon-compute').map((i) => [i.severity, i.title, i.action, i.playbook?.id])).toEqual([
+      ['warning', 'The usage database has used about 72 of its 100 free compute-hours this month (estimate, 72%)', 'At 100% Neon pauses it until the 1st: logins keep working, but usage records, the security feed and the alerts stop. Check the real figure in Neon’s console, then follow the playbook.', 'neon-compute-high'],
+    ]);
+    world.api = apiAnswer({ neon: neon(364) }); // 91 compute-hours
+    a = await read();
+    expect(tile(a, 'neon-compute').state).toBe('critical');
+    expect(issuesOf(a, 'neon-compute')[0]!.title).toBe('The usage database has used about 91 of its 100 free compute-hours this month (estimate, 91%)');
+    // Small figures keep a decimal; no wake-up yet this month is 0.
+    world.api = apiAnswer({ neon: neon(17) });
+    expect(tile(await read(), 'neon-compute').detail).toMatch(/^About 4\.3 of 100 /u);
+    world.api = apiAnswer({ neon: neon(null) });
+    expect(tile(await read(), 'neon-compute').detail).toMatch(/^About 0 of 100 compute-hours used this month \(estimate\) · 0 wake-ups/u);
+  });
+
+  it('a month counted only from the deploy: amber, “Counted since”, no projection and no share of the allowance', async () => {
+    tracked();
+    // Counting began 49 hours into the month (past the 48 hours a whole month allows).
+    const first = Date.UTC(new Date(NOW).getUTCFullYear(), new Date(NOW).getUTCMonth(), 3, 1, 0);
+    const partial = neon(4, {});
+    (partial as { row: Record<string, unknown> }).row.firstAt = first;
+    world.api = apiAnswer({ neon: partial });
+    const a = await read();
+    invariants(a);
+    const since = new Date(first);
+    const day = `${since.getUTCDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][since.getUTCMonth()]}`;
+    const t = tile(a, 'neon-compute');
+    expect(t).toMatchObject({ state: 'warning', detail: `Counted since ${day}: about 1 compute-hours since then. Neon’s own figure for the month is higher: check Neon’s console.` });
+    expect(t.detail).not.toMatch(/of 100|on course/u);
+    expect(issuesOf(a, 'neon-compute').map((i) => [i.severity, i.title, i.playbook?.id])).toEqual([['warning', `This month’s Neon estimate only counts from ${day}: check Neon’s console for the month’s figure`, 'neon-compute-high']]);
+  });
+
+  it('a start within 48 hours of the 1st: the month counts whole, the hours before assumed awake, and the tile says so', async () => {
+    tracked();
+    const first = Date.UTC(new Date(NOW).getUTCFullYear(), new Date(NOW).getUTCMonth(), 1, 8, 0);
+    const n = neon(160); // 40 compute-hours counted
+    (n as { row: Record<string, unknown> }).row.firstAt = first;
+    world.api = apiAnswer({ neon: n });
+    const a = await read();
+    const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][new Date(first).getUTCMonth()];
+    // + 8 h assumed awake × 0.25 CU = 2 more: about 42.
+    expect(tile(a, 'neon-compute')).toMatchObject({ state: 'ok' });
+    expect(tile(a, 'neon-compute').detail).toMatch(new RegExp(`^About 42 of 100 compute-hours used this month \\(estimate\\) \\(counting began on 1 ${mon}; the hours before are assumed awake\\) · 340 wake-ups · on course for about \\d+ · starts again on 1 [A-Z][a-z]{2}$`, 'u'));
+    // Exactly 48 hours in: still whole; a start at 00:00 on the 1st says nothing about it.
+    (n as { row: Record<string, unknown> }).row.firstAt = Date.UTC(new Date(NOW).getUTCFullYear(), new Date(NOW).getUTCMonth(), 3, 0, 0);
+    expect(tile(await read(), 'neon-compute').detail).toContain('the hours before are assumed awake');
+    expect(tile(await read(), 'neon-compute').detail).not.toMatch(/^Counted since/u);
+    world.api = apiAnswer({ neon: neon(160) });
+    expect(tile(await read(), 'neon-compute').detail).not.toContain('assumed awake');
+  });
+
+  it('Neon down: the 15-minute tile says the run happened but couldn’t reach the database', async () => {
+    tracked();
+    world.api = apiAnswer({ neon: neon(10, { runs: { ...neon(10).runs, 'ledger.health': { value: JSON.stringify({ at: NOW - 2 * MIN, ok: false }), updatedAt: NOW - 2 * MIN } } }) });
+    const a = await read();
+    invariants(a);
+    expect(tile(a, 'cron-admin-15')).toMatchObject({ state: 'warning', detail: 'Last ran 2 min ago but couldn’t reach the usage database' });
+    expect(issuesOf(a, 'cron-admin-15')).toEqual([]);
+    expect(tile(a, 'ledger').state).toBe('critical');
+  });
+
+  it('unknown, never green: an older API, an API without the plan, a D1 failure, no report yet, a stale or failed report', async () => {
+    tracked();
+    // An API older than D872 sends no `neon` at all (apiAnswer() has none).
+    world.api = apiAnswer();
+    let a = await read();
+    invariants(a);
+    expect(tile(a, 'neon-compute')).toMatchObject({ state: 'unknown', detail: 'Unknown: the API doesn’t count it yet' });
+    expect(tile(a, 'ledger')).toMatchObject({ state: 'unknown' });
+    expect(counts.hyperdrive).toBe(0);
+    world.api = apiAnswer({ neon: { state: 'off' } });
+    expect(tile(await read(), 'neon-compute')).toMatchObject({ state: 'unknown', detail: 'Not tracked: the API has no Neon plan set (NEON_PLAN)' });
+    world.api = apiAnswer({ neon: { state: 'error' } });
+    expect(tile(await read(), 'neon-compute').state).toBe('unknown');
+    world.api = apiAnswer({ neon: neon(10, { runs: {} }) });
+    a = await read();
+    expect(tile(a, 'ledger')).toMatchObject({ state: 'unknown', detail: 'Not read from here (opening it would wake the database): no report from the 15-minute run yet' });
+    world.api = apiAnswer({ neon: neon(10, { runs: { 'ledger.health': { value: JSON.stringify({ at: NOW - 50 * MIN, ok: true, partitionsAhead: 12, settlement: null }), updatedAt: NOW - 50 * MIN } } }) });
+    expect(tile(await read(), 'ledger')).toMatchObject({ state: 'unknown', detail: 'Last checked 50 min ago by the 15-minute run' });
+    world.api = apiAnswer({ neon: neon(10, { runs: { 'ledger.health': { value: JSON.stringify({ at: NOW - 3 * MIN, ok: false }), updatedAt: NOW - 3 * MIN } } }) });
+    a = await read();
+    expect(tile(a, 'ledger')).toMatchObject({ state: 'critical', detail: 'Unreachable at the last 15-minute run' });
+    expect(issuesOf(a, 'ledger')[0]!.playbook?.id).toBe('neon-compute-high');
   });
 });

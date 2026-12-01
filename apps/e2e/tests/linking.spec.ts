@@ -6,9 +6,9 @@
 // address (links are per scope, and the stack's apps share scope `e2e`).
 import type { Page, TestInfo } from '@playwright/test';
 import type { GoogleStub } from '../src/google-stub.ts';
-import { ISSUER_URL, NEAR_RPC, NEAR_RPC_FALLBACK } from '../src/stack.ts';
+import { API_URL, ISSUER_URL, NEAR_RPC, NEAR_RPC_FALLBACK } from '../src/stack.ts';
 import { addressOfExport, base64Decode, fromUtf8 } from '@hana-id/core';
-import { AFTERWORD_MS, type App, LOGIN_PENDING_MS, chooseAccount, clickAction, clickClosing, clickLauncher, clickMayClose, clickUntilTaken, closeOf, errorOf, expect, guardedClick, newApp, okValue, openPartner, peek, responsive, runAction, status, test, vaultFrame, waitPersisted } from './fixtures.ts';
+import { AFTERWORD_MS, type App, LOGIN_PENDING_MS, chooseAccount, clickAction, clickClosing, clickLauncher, clickMayClose, clickUntilTaken, closeOf, errorOf, expect, guardedClick, newApp, okValue, openPartner, peek, responsive, runAction, seenText, status, test, vaultFrame, waitPersisted, actionUnderSentence } from './fixtures.ts';
 
 const MATCH = `${ISSUER_URL}/v1/email/google-match`;
 const RECORD = `${ISSUER_URL}/v1/email/google-record`;
@@ -111,11 +111,20 @@ test('case A, Google-hosted: an email wallet, then Google with that Gmail addres
   const popup = await googleStart(page, 'google');
   // No screen to decide on: the login opens the email wallet; the popup's banner says so.
   expect(await okValue(page, 'google')).toEqual(wallet);
-  await expect(popup.locator('#link-banners')).toContainText('Your Google sign-in now opens this wallet too');
+  // D881: what happened, which wallet and why, under a heading that says so (and the window's title is the screen's).
+  await expect(popup.locator('h1')).toHaveText('You can now sign in with Google too');
+  await expect(popup).toHaveTitle('You can now sign in with Google too');
+  await expect(popup.locator('#link-banners')).toContainText('You already have a wallet here, made when you signed in with your email address. Your Google account uses the same address, so signing in with Google now opens that same wallet.');
   await clickClosing(popup, '#banner-done');
   await expect.poll(() => linkEvents(page)).toContainEqual(expect.objectContaining({ provider: 'google', status: 'active' }));
   // A link notice went to the address.
   await expect.poll(async () => (await mails(to)).some((m) => m.kind === 'link_notice')).toBe(true);
+  // D865: the link was automatic for the same person's Gmail (on chain `auto`; google-match: linked, Google-hosted), so
+  // the next Google sign-in asks nothing and opens the wallet.
+  await logout(page, 'out2');
+  const again = await googleStart(page, 'again');
+  await closeOf(again);
+  expect(await okValue(page, 'again')).toEqual(wallet);
 });
 
 test('case A, not hosted: “Link and continue” sends a code to the address first, then opens the email wallet', async ({ page, google }, info) => {
@@ -132,14 +141,21 @@ test('case A, not hosted: “Link and continue” sends a code to the address fi
   await popup.click('#link-continue');
   await enterCode(popup, to, before);
   expect(await okValue(page, 'google')).toEqual(wallet);
-  await expect(popup.locator('#link-banners')).toContainText('Your Google sign-in now opens this wallet too');
+  // D881: the wallet named by the masked address the code screen showed.
+  await expect(popup.locator('#link-banners')).toContainText('made when you signed in with e…@mail-e2e.example.com. You confirmed that address with a code, so signing in with Google now opens that same wallet.');
   await clickClosing(popup, '#banner-done');
 
-  // Linked: the next Google login opens the email wallet with no screen at all.
+  // Linked: the next Google login opens the email wallet, after the member's own notice (D865: Keep it); a later one on
+  // this device with no screen at all.
   await logout(page, 'out2');
   const again = await googleStart(page, 'again');
-  await closeOf(again);
+  await expect(again.locator('h1')).toHaveText('This Google account now also opens another wallet');
+  await again.click('#member-dont-ask');
   expect(await okValue(page, 'again')).toEqual(wallet);
+  await logout(page, 'out3');
+  const third = await googleStart(page, 'third');
+  await closeOf(third);
+  expect(await okValue(page, 'third')).toEqual(wallet);
 });
 
 test('case A, not hosted: “Sign in with email” instead is an email login to that wallet, and links nothing', async ({ page, google }, info) => {
@@ -184,13 +200,21 @@ test('case B, Google-hosted: a Google wallet, then the same Gmail by email: “L
   await popup.waitForURL(/accounts\.google\.com/u);
   await popup.click('#account-0');
   expect(await okValue(page, 'email')).toEqual(wallet);
-  await expect(popup.locator('#link-banners')).toContainText('email sign-in now opens this wallet too');
+  await expect(popup.locator('h1')).toHaveText('You can now sign in with email too');
+  await expect(popup.locator('#link-banners')).toContainText('You already have a wallet here, made when you signed in with Google. You chose to link your email address, so signing in with it now opens the same wallet.');
   await clickClosing(popup, '#banner-done');
   await expect.poll(() => linkEvents(page)).toContainEqual(expect.objectContaining({ provider: 'email', status: 'active' }));
 
-  // From now on the email alone opens the Google wallet.
+  // From now on the email alone opens the Google wallet: after its own notice the first time on this device (D865).
   await logout(page, 'out2');
-  expect(await emailLogin(page, to, 'again')).toEqual(wallet);
+  const p2 = page.waitForEvent('popup');
+  await clickAction(page, 'again', 'loginWith', { method: 'email' });
+  const second = await p2;
+  await emailCode(second, to);
+  await second.click('#member-dont-ask');
+  expect(await okValue(page, 'again')).toEqual(wallet);
+  await logout(page, 'out3');
+  expect(await emailLogin(page, to, 'third')).toEqual(wallet);
 });
 
 test('case B, not hosted: the email joins pending 24 h; the partner sees it; it can’t log in yet; Cancel removes it', async ({ page, google }, info) => {
@@ -215,7 +239,12 @@ test('case B, not hosted: the email joins pending 24 h; the partner sees it; it 
   expect(await okValue(page, 'email')).toEqual(wallet);
   const banner = popup.locator('#link-banners li[data-status="pending"]');
   await expect(banner).toContainText('will be able to open this wallet from');
-  await expect(popup.locator('#banner-cancel-0')).toHaveText('Cancel this link');
+  // D887: a link this sign-in just made: the small outlined button alone (no question), under its sentence, its name
+  // its words and then whose link.
+  await expect(popup.locator('#banner-cancel-0')).toHaveAccessibleName('Cancel this link for the email address');
+  await expect.poll(() => seenText(banner.locator('.banner-action'))).toBe('Cancel this link');
+  await expect(popup.locator('#banner-cancel-0')).toHaveClass('jp-btn jp-btn-secondary jp-btn-sm');
+  await actionUnderSentence(popup, banner.locator('.banner-what'), popup.locator('#banner-cancel-0'));
   await expect.poll(() => linkEvents(page)).toContainEqual(expect.objectContaining({ provider: 'email', status: 'pending' }));
   const methods = (await runAccount(page, 'acct')) as { methods: { provider: string; status: string; effectiveAtMs: number | null; root: boolean }[] };
   expect(methods.methods).toEqual([
@@ -224,8 +253,13 @@ test('case B, not hosted: the email joins pending 24 h; the partner sees it; it 
   ]);
   expect(methods.methods[1]!.effectiveAtMs! - Date.now()).toBeGreaterThan(23 * 3_600_000);
 
-  // The banner's Cancel: a fresh Google sign-in of this account (the stub answers for it at once), then cancel_link.
-  await clickClosing(popup, '#banner-cancel-0');
+  // The banner's Cancel: a fresh Google sign-in of this account (the stub answers for it at once), then cancel_link;
+  // the window comes back from Google and says what became of it (D881).
+  await popup.click('#banner-cancel-0');
+  await expect(popup.locator('#link-change-result')).toHaveAttribute('data-outcome', 'done');
+  await expect(popup.locator('h1')).toHaveText('Link cancelled');
+  await expect(popup.locator('#link-change-what')).toHaveText('The email address is no longer being linked to this wallet, so it won’t open it.');
+  await clickClosing(popup, '#link-change-close');
   await expect.poll(() => linkEvents(page)).toContainEqual({ provider: 'email', status: 'removed', effectiveAtMs: null });
   expect(google.requests.filter((r) => r.ok && r.request.kind === 'proof').map((r) => r.ok && r.request.loginHint)).toEqual([sub]);
   expect(await runAccount(page, 'acct2')).toEqual({ methods: [{ provider: 'google', status: 'active', effectiveAtMs: null, root: true }] });
@@ -256,7 +290,244 @@ test('case B, not hosted: while the link is pending, an email login of that addr
   const second = await p2;
   await emailCode(second, to);
   expect((await errorOf(page, 'pending')).code).toBe('link_pending');
-  await expect(second.getByText(/It can open the wallet from/u)).toBeVisible();
+  // D864: the popup says the email waits to join a wallet, from when, and offers to cancel it.
+  await expect(second.locator('#link-waiting-what')).toContainText('The link starts working on');
+  await expect(second.locator('#link-cancel')).toHaveText('Cancel this link');
+});
+
+// D864: the email that waits to join a Google wallet (case B, not hosted) cancels the link from its own sign-in. The
+// person who holds the mailbox signs in with the email during the wait: the login still ends `link_pending`, and the
+// popup shows the waiting link with "Cancel this link" (one more code to the address, then cancel_link by the pending
+// identity itself) or "Keep the link". With HANA_SHOTS_DIR (Chromium) the screens are saved at phone width.
+const SHOTS = process.env.HANA_SHOTS_DIR;
+/** A phone's width; the popup's own height. */
+const PHONE = { width: 390, height: 760 };
+async function shot(popup: Page, name: string, browser: string): Promise<void> {
+  if (!SHOTS || browser !== 'chromium') return;
+  await popup.setViewportSize(PHONE);
+  await popup.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, animations: 'disabled' });
+}
+
+/**
+ * Case B, not hosted, up to the email login during the wait: a Google wallet, the email linked to it pending
+ * ("Link and continue"), logged out, then an email login of that address. Returns the popup on the waiting screen.
+ */
+async function waitingLink(page: Page, info: TestInfo, google: GoogleStub, tag: string): Promise<{ popup: Page; to: string; sub: string; wallet: { stellar: string; evm: string } }> {
+  const to = outside(info, tag);
+  const sub = newSub();
+  google.accounts = [{ sub, label: tag.toUpperCase(), email: to, emailVerified: true }];
+  await emailApp(page);
+  const first = await googleStart(page, 'google');
+  await closeOf(first);
+  const wallet = await okValue<{ stellar: string; evm: string }>(page, 'google');
+  await waitPersisted(page, wallet.evm);
+  await logout(page, 'out');
+  const linkP = page.waitForEvent('popup');
+  await clickAction(page, 'link', 'loginWith', { method: 'email' });
+  const linking = await linkP;
+  await emailCode(linking, to);
+  await linking.click('#email-link-google');
+  await linking.waitForURL(/accounts\.google\.com/u);
+  await linking.click('#account-0');
+  expect(await okValue(page, 'link')).toEqual(wallet);
+  await clickClosing(linking, '#banner-done');
+  await logout(page, 'out2');
+
+  const p2 = page.waitForEvent('popup');
+  await clickAction(page, 'pending', 'loginWith', { method: 'email' });
+  const popup = await p2;
+  await emailCode(popup, to);
+  // The partner sees exactly what it saw before D864.
+  expect((await errorOf(page, 'pending')).code).toBe('link_pending');
+  await expect(popup.locator('#link-waiting')).toBeVisible();
+  return { popup, to, sub, wallet };
+}
+
+/** The Google root's sign-in methods, read by a Google login (the stub's one account). */
+async function googleMethods(page: Page, name: string): Promise<unknown> {
+  await googleStart(page, name);
+  await okValue(page, name);
+  return runAccount(page, `${name}-acct`);
+}
+
+test('D864: the email’s own sign-in during the wait cancels the link; the email then never opens the Google wallet', async ({ page, google, requests, browserName }, info) => {
+  const { popup, to, wallet } = await waitingLink(page, info, google, 'lc');
+  await expect(popup.locator('h1')).toHaveText('A Google account is being linked to this email');
+  await expect(popup.locator('#link-waiting-what')).toContainText('The link starts working on');
+  await shot(popup, 'pending-screen', browserName);
+  const before = await codeCount(to);
+  await popup.click('#link-cancel');
+  // One more code, to the same address, for removing a sign-in method (its own subject).
+  await enterCode(popup, to, before);
+  expect((await mails(to)).filter((m) => m.kind === 'code').at(-1)?.subject).toMatch(/^Your code to remove a sign-in method/u);
+  await expect(popup.locator('#link-cancel-result')).toHaveAttribute('data-outcome', 'cancelled');
+  await expect(popup.locator('h1')).toHaveText('Link cancelled');
+  await expect(popup.locator('#link-cancel-what')).toContainText('Anyone signed in to that wallet will be asked to sign in again.');
+  await shot(popup, 'cancelled-confirmation', browserName);
+  // One cancel, from the vault (the stack's chain is shared by parallel tests: this context's requests only).
+  expect(requests.count(`${API_URL}/v1/link/cancel`)).toBe(1);
+  await clickClosing(popup, '#link-cancel-close');
+
+  // The Google wallet has no email member left, and nothing is waiting to activate.
+  expect(await googleMethods(page, 'g2')).toEqual({ methods: [{ provider: 'google', status: 'active', effectiveAtMs: null, root: true }] });
+  await logout(page, 'out3');
+  // Past where the waiting period would have ended: still nothing to activate, and an email login never opens it.
+  const sub = google.accounts[0]!.sub;
+  expect((await (await fetch(`${API_URL}/__e2e/links/expire`, { method: 'POST', body: JSON.stringify({ rootSub: sub }) })).json()) as unknown).toEqual({ moved: 0 });
+  const p3 = page.waitForEvent('popup');
+  await clickAction(page, 'after', 'loginWith', { method: 'email' });
+  const after = await p3;
+  await emailCode(after, to);
+  // The address still belongs to the Google wallet's account in the directory: the case-B choice again, never a login.
+  await expect(after.locator('#email-google')).toBeVisible();
+  expect(await peek(page, 'after')).toMatchObject({ state: 'pending' });
+  expect(await peek(page, 'after')).not.toMatchObject({ value: wallet });
+});
+
+test('D864: “Keep the link” closes the window and the link stays pending', async ({ page, google, requests }, info) => {
+  const { popup } = await waitingLink(page, info, google, 'lk');
+  await clickClosing(popup, '#link-keep');
+  const methods = (await googleMethods(page, 'g2')) as { methods: { provider: string; status: string }[] };
+  expect(methods.methods.map((m) => [m.provider, m.status])).toEqual([
+    ['google', 'active'],
+    ['email', 'pending'],
+  ]);
+  expect(requests.count(`${API_URL}/v1/link/cancel`)).toBe(0);
+});
+
+test('D864/D865: the waiting period ends before the code is typed: “can’t be cancelled any more”, nothing cancelled; Remove this email right there', async ({ page, google, requests, browserName }, info) => {
+  const { popup, to, sub } = await waitingLink(page, info, google, 'le');
+  const before = await codeCount(to);
+  await popup.click('#link-cancel');
+  await expect(popup.locator('#email-code')).toBeVisible();
+  expect((await (await fetch(`${API_URL}/__e2e/links/expire`, { method: 'POST', body: JSON.stringify({ rootSub: sub }) })).json()) as unknown).toEqual({ moved: 1 });
+  await enterCode(popup, to, before);
+  await expect(popup.locator('#link-cancel-result')).toHaveAttribute('data-outcome', 'now_active');
+  await expect(popup.locator('h1')).toHaveText('This link can’t be cancelled any more');
+  await expect(popup.locator('#link-cancel-what')).toHaveText('The waiting period has ended: this email and that Google account now open the same wallet.');
+  await expect(popup.locator('#link-cancel-advice')).toHaveText('If you didn’t set this up, don’t add money to it. Choose Remove this email below, and change your email password.');
+  await shot(popup, 'already-active', browserName);
+  expect(requests.count(`${API_URL}/v1/link/cancel`)).toBe(0);
+  // The member's own removal from here: its confirmation, one more code, unlink_identity.
+  await popup.click('#link-active-remove');
+  await expect(popup.locator('h1')).toHaveText('Remove this email from that wallet?');
+  const again = await codeCount(to);
+  await popup.click('#member-remove-confirm');
+  await enterCode(popup, to, again);
+  await expect(popup.locator('#member-removed')).toHaveAttribute('data-outcome', 'removed');
+  expect(requests.count(`${API_URL}/v1/link/unlink`)).toBe(1);
+});
+
+// D865: an email that is an active member of a Google wallet is asked, before its sign-in opens that wallet, whether
+// to keep the link or remove itself (unlink_identity by the member, one more code). With HANA_SHOTS_DIR (Chromium) the
+// screens are saved at phone width.
+
+/** Case B, Google-hosted: a Google wallet, the Gmail address linked to it at once ("Link and continue"), logged out. */
+async function activeMember(page: Page, info: TestInfo, google: GoogleStub, tag: string): Promise<{ to: string; wallet: { stellar: string; evm: string } }> {
+  const to = gmail(info, tag);
+  google.accounts = [{ sub: newSub(), label: tag.toUpperCase(), email: to, emailVerified: true }];
+  await emailApp(page);
+  const first = await googleStart(page, 'google');
+  await closeOf(first);
+  const wallet = await okValue<{ stellar: string; evm: string }>(page, 'google');
+  await waitPersisted(page, wallet.evm);
+  await logout(page, 'out');
+  const linkP = page.waitForEvent('popup');
+  await clickAction(page, 'link', 'loginWith', { method: 'email' });
+  const linking = await linkP;
+  await emailCode(linking, to);
+  await linking.click('#email-link-google');
+  await linking.waitForURL(/accounts\.google\.com/u);
+  await linking.click('#account-0');
+  expect(await okValue(page, 'link')).toEqual(wallet);
+  await clickClosing(linking, '#banner-done');
+  await logout(page, 'out2');
+  return { to, wallet };
+}
+
+/** An email login of `to` up to the member's own notice; the login waits on it. */
+async function toMemberNotice(page: Page, to: string, name: string): Promise<Page> {
+  const p = page.waitForEvent('popup');
+  await clickAction(page, name, 'loginWith', { method: 'email' });
+  const popup = await p;
+  await emailCode(popup, to);
+  await expect(popup.locator('#member-link')).toBeVisible();
+  expect(await peek(page, name)).toMatchObject({ state: 'pending' });
+  return popup;
+}
+
+test('D865: an active email member is asked first; Not now opens the shared wallet and asks again next time; Don’t ask again doesn’t', async ({ page, google, browserName }, info) => {
+  const { to, wallet } = await activeMember(page, info, google, 'mk');
+  const popup = await toMemberNotice(page, to, 'member');
+  await expect(popup.locator('h1')).toHaveText('This email now also opens another wallet');
+  await expect(popup.locator('#member-link-what')).toContainText('this email opens a wallet that a Google account also opens. Whoever holds that Google account can open it too.');
+  await expect(popup.locator('#member-dont-ask')).toHaveText('Don’t ask again on this device');
+  await shot(popup, 'member-notice', browserName);
+  await popup.click('#member-not-now');
+  expect(await okValue(page, 'member')).toEqual(wallet);
+  await logout(page, 'out3');
+  // Not now stored nothing: asked again.
+  const second = await toMemberNotice(page, to, 'member2');
+  await second.click('#member-dont-ask');
+  expect(await okValue(page, 'member2')).toEqual(wallet);
+  await logout(page, 'out4');
+  // The same device after "Don't ask again": no question, the shared wallet as before.
+  expect(await emailLogin(page, to, 'again')).toEqual(wallet);
+});
+
+test('D865: Remove (confirm, one more code): the email leaves the Google wallet; its next sign-in opens a new wallet of its own', async ({ page, google, requests, browserName }, info) => {
+  const { to, wallet } = await activeMember(page, info, google, 'mr');
+  const popup = await toMemberNotice(page, to, 'member');
+  await popup.click('#member-remove');
+  await expect(popup.locator('h1')).toHaveText('Remove this email from that wallet?');
+  await expect(popup.locator('#member-confirm-money')).toContainText('If you added money to that wallet, move it out first.');
+  await shot(popup, 'member-confirm', browserName);
+  const before = await codeCount(to);
+  await popup.click('#member-remove-confirm');
+  // The sign-in ends at once; the removal goes on in the window.
+  expect(await errorOf(page, 'member')).toEqual({ code: 'login_cancelled', reason: 'link_remove' });
+  await enterCode(popup, to, before);
+  expect((await mails(to)).filter((m) => m.kind === 'code').at(-1)?.subject).toMatch(/^Your code to remove a sign-in method/u);
+  await expect(popup.locator('#member-removed')).toHaveAttribute('data-outcome', 'removed');
+  await expect(popup.locator('h1')).toHaveText('This email was removed');
+  await shot(popup, 'member-removed', browserName);
+  expect(requests.count(`${API_URL}/v1/link/unlink`)).toBe(1);
+  await clickClosing(popup, '#member-removed-close');
+
+  // The email's next sign-in: no question, no case-B choice (the pair is unlinked), a new wallet of its own.
+  const own = await emailLogin(page, to, 'after');
+  expect(own.evm).not.toBe(wallet.evm);
+  await logout(page, 'out3');
+  // The Google wallet has no email any more.
+  await googleStart(page, 'g2');
+  expect(await okValue(page, 'g2')).toEqual(wallet);
+  expect(await runAccount(page, 'acct')).toEqual({ methods: [{ provider: 'google', status: 'active', effectiveAtMs: null, root: true }] });
+});
+
+test('D865: a link that became active after its waiting period, long ago, is still offered for removal (no window on a member’s own removal)', async ({ page, google }, info) => {
+  // Case B, not hosted: pending, then the waiting period ends (the stack's test hook).
+  const to = outside(info, 'mo');
+  const sub = newSub();
+  google.accounts = [{ sub, label: 'MO', email: to, emailVerified: true }];
+  await emailApp(page);
+  const first = await googleStart(page, 'google');
+  await closeOf(first);
+  const wallet = await okValue<{ stellar: string; evm: string }>(page, 'google');
+  await waitPersisted(page, wallet.evm);
+  await logout(page, 'out');
+  const linkP = page.waitForEvent('popup');
+  await clickAction(page, 'link', 'loginWith', { method: 'email' });
+  const linking = await linkP;
+  await emailCode(linking, to);
+  await linking.click('#email-link-google');
+  await linking.waitForURL(/accounts\.google\.com/u);
+  await linking.click('#account-0');
+  expect(await okValue(page, 'link')).toEqual(wallet);
+  await clickClosing(linking, '#banner-done');
+  await logout(page, 'out2');
+  expect((await (await fetch(`${API_URL}/__e2e/links/expire`, { method: 'POST', body: JSON.stringify({ rootSub: sub }) })).json()) as unknown).toEqual({ moved: 1 });
+  const popup = await toMemberNotice(page, to, 'member');
+  await expect(popup.locator('#member-remove')).toHaveText('Remove this email');
 });
 
 test('an email wallet’s key export: the export window’s child popup takes an email code, and the key is that wallet’s', async ({ page }, info) => {

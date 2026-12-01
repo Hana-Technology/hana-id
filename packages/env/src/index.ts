@@ -1,20 +1,51 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { duplicateJsonKey } from './json-duplicates.ts';
 import { type Manifest, manifestSchema } from './schema.ts';
 
-export { apiRpcFallbacksOf, DO_LOCATION_HINTS, endpointUrlProblem, MAX_API_RPC_FALLBACKS, type Manifest, manifestSchema, MIN_CKD_SOURCES, nearRelaySchema, nearSchema, PAGER_PROVIDERS } from './schema.ts';
+export { duplicateJsonKey } from './json-duplicates.ts';
+
+export { apiRpcFallbacksOf, ckdSourceOperatorProblems, DO_LOCATION_HINTS, endpointUrlProblem, MAX_API_RPC_FALLBACKS, MAX_CKD_SOURCE_OPERATORS, MAX_OPERATOR_NAME, type Manifest, manifestSchema, MIN_CKD_SOURCES, nearOperatorProblems, nearRelaySchema, operatorConflictProblems, nearSchema, operatorKey, PAGER_PROVIDERS, partnerLabelsProblem } from './schema.ts';
+export {
+  checksumEvmAddress,
+  EVM_SPONSOR_BOUNDS,
+  evmSchema,
+  evmSponsorChainSchema,
+  evmSponsorDelegateProblems,
+  evmSponsorPageChains,
+  evmSponsorProblems,
+  evmSponsorSchema,
+  evmSponsorTargetSchema,
+  FORBIDDEN_SPONSOR_KEYS,
+  isSponsorLoopbackHost,
+  sponsorCalldataProblem,
+  sponsorDecimalUnits,
+  sponsorRpcUrlProblem,
+  LOCAL_EVM_CHAIN_IDS,
+  OP_STACK_TEST_CHAIN_IDS,
+  SPONSOR_TEST_EVM_CHAIN_IDS,
+  type EvmSponsor,
+  type EvmSponsorChain,
+  type EvmSponsorProblem,
+  type PinnedSponsorDelegates,
+} from './evm-sponsor.ts';
 export {
   accessSessionDurationOf,
   accessSessionDurationProblem,
   appChangeDelayProblems,
   DASHBOARD_BLOCKS,
   DEFAULT_ACCESS_SESSION_DURATION,
+  DEFAULT_OPS_EVERY_MINUTES,
   emailFromProblem,
   hanaOwnOrigins,
   MAX_APP_CHANGE_DELAY_MS,
   MIN_APP_CHANGE_DELAY_MS,
   PRODUCTION_APP_CHANGE_DELAY_MS,
+  neonPlanSchema,
+  neonPlanVar,
+  opsEveryMinutesOf,
+  opsEveryMinutesProblem,
   usersScreenProblem,
 } from './dashboard.ts';
 export {
@@ -54,10 +85,25 @@ export function manifestPath(name: string): string {
   return join(repoRoot, 'envs', `${name}.json`);
 }
 
-/** Reads and validates envs/<name>.json. */
+/** Reads and validates envs/<name>.json (`parseManifest`). */
 export function loadEnv(name: string): Manifest {
-  const raw: unknown = JSON.parse(readFileSync(manifestPath(name), 'utf8'));
+  return parseManifest(name, readFileSync(manifestPath(name), 'utf8'));
+}
+
+/**
+ * D935: the env name the apps' fixed test manifests use (TEST_MANIFEST in each gen-wrangler), with which alone the API's
+ * rate limiter lifts its clamp on callers' times (`LIMITER_TRUST_CALLER_CLOCK`, set only by the API's vitest config).
+ * The schema accepts it (those test manifests are parsed by it in their own tests); a file in `envs/` may not use it.
+ */
+export const TEST_ENV_NAME = 'sandbox-test';
+
+/** Validates the text of envs/<name>.json: valid JSON with no key twice in one object (D904), then the schema. */
+export function parseManifest(name: string, text: string): Manifest {
+  const raw: unknown = JSON.parse(text);
+  const duplicate = duplicateJsonKey(text);
+  if (duplicate !== null) throw new Error(`envs/${name}.json has a key twice in one object (${duplicate}): JSON keeps only the last, which a reader of the file may not see`);
   const manifest = manifestSchema.parse(raw);
   if (manifest.name !== name) throw new Error(`Manifest ${name}.json declares name "${manifest.name}"`);
+  if (manifest.name === TEST_ENV_NAME) throw new Error(`envs/${name}.json: the name ${TEST_ENV_NAME} is reserved for the tests (the rate limiter's test-only clock); use another`);
   return manifest;
 }

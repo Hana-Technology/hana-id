@@ -39,4 +39,20 @@ export interface HanaEnv {
    * the dashboard blocks: no logo, and `img-src` stays 'self' data:.
    */
   readonly filesOrigin?: string;
+  /**
+   * EVM gas sponsorship, by decimal chain ID: the delegate contract the vault may authorize (EIP-7702) and the relayer
+   * every signed batch names, and the chain's public RPC endpoints (manifest `rpc`, `rpcFallback`: no keys), from which
+   * the vault reads the account's code and transaction count itself before it signs an authorization (a chain
+   * without `rpc` is not sponsored by the vault). Generated only after the delegate was checked against the pinned,
+   * reviewed delegates.
+   * Absent: no chain is sponsored in this env.
+   */
+  readonly evmSponsor?: Readonly<Record<string, { readonly delegate: string; readonly relayer: string; readonly rpc?: string; readonly rpcFallback?: string }>>;
+  /**
+   * Journear's reviewed NEAR contracts in this env, by contract: the manifest's `near.demoStamps` and
+   * `near.demoGuestbook`, generated only for an env where core records them as deployed from the reviewed source and
+   * locked (`REVIEWED_NEAR_DEPLOYS`). The approval window reads exactly their reviewed calls in plain words, naming
+   * the contract as checked by Journear. Absent: every NEAR call reads as any other.
+   */
+  readonly nearReviewed?: Readonly<{ readonly stamps?: string; readonly guestbook?: string }>;
 }

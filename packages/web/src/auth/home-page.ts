@@ -1,10 +1,25 @@
-// `GET {authOrigin}/home`: Hana Home. One Hana page where a user signs in with Google and sees the apps they use with
-// Hana, whether Hana can still open their wallet in each, their addresses there and their Support ID. Looking derives
-// no key and sends no chain transaction: the lists come from `GET /v1/home/apps`. On an app's page, a collapsed section
-// lets the user open that wallet and take its private key to another wallet app (home-export.ts): it does nothing until
-// the user expands it and signs in again, and nothing in the page's address can open or start it. "Devices and
-// auto-approve" (home-devices.ts) sits on the front page and on each app's page, above the move; "Your name"
-// (home-profile.ts) after it, where the user sets an optional first and last name and shares it per app (D714).
+// `GET {authOrigin}/home`: Passport Home (was Hana Home). One Journear page where a user signs in with Google or an
+// email code and sees their wallets in the apps they use with Journear, whether Journear can still open each, its
+// addresses and its Support ID. Looking derives no key and sends no chain transaction: the lists come from
+// `GET /v1/home/apps`.
+//
+// Its views (structure A, D888, D893), all at the one address `/home`:
+//   - "Your wallets", the front page: the user's wallets as rows (one per listing; a row names the apps that share the
+//     wallet), "Your account" (two rows: "Devices and auto-approve" and "Your name", each opening its own view), and
+//     "Other apps" last (find an app by name, and the apps where Journear has no wallet on record for the user);
+//   - a wallet's page, "Wallet details" ("App details" for an app where the user has no wallet): the apps, whether the
+//     wallet needs them, then three tabs (D895): Addresses (its addresses, its Support ID); Security: "Ways to sign in"
+//     (home-sign-ins.ts, D874), "Devices and auto-approve" (home-devices.ts) and one card, "What these apps get from
+//     you" (D901: the email sharing, from home-devices.ts, and "Your name", home-profile.ts, D714); and Move wallet, a
+//     collapsed section that lets the user open the wallet and take its private key to another wallet app
+//     (home-export.ts): it does nothing until the user expands it and signs in again, and nothing in the page's address
+//     can open or start it;
+//   - "Devices and auto-approve" and "Your name" for every wallet.
+// Each view's `h1` names it, and so does the window's title ("Your wallets – Passport Home"). The browser's Back and
+// Forward move between the front page and a view (D893): opening a view adds a history entry at the same address that
+// carries only an opaque marker (`HomeSteps`), so Back returns to "Your wallets" instead of leaving Home and its
+// sign-in; Back from the front page leaves Home as before. On a wallet's page only entering "Move wallet" adds an entry
+// (D901).
 //
 // Sign-in, with Google or an email code (`SIGN_IN_METHODS`). Google: a click opens a child `/login?mode=home` (as the
 // export window opens its own), which takes `hana:home-params` only from this page, goes to Google with a nonce that
@@ -23,6 +38,9 @@
 // - The identity (key, token, `sub`) is in memory only: never in storage, a URL, a message other than the one to the
 //   child (which carries the public key and the relay key, no token) or a log. So is an email sign-in's address: it is
 //   sent to the issuer only, and kept for the sign-in it was typed for (opening a wallet sends its code there).
+// - The page never changes its own address (D555). The history entries it adds (D893) hold one opaque string: a random
+//   tag made for the sign-in and the step's number. Which view a step shows, and for whom, is in this page's memory
+//   only, so a reload, a sign-out or another account leaves entries that show nothing.
 // - App names, origins and logos are partner-supplied. They reach the page only as text nodes, attribute values that
 //   aren't URLs, and a logo `<img>` pinned to this build's files origin (logo.ts). Nothing here builds markup from a
 //   string, and no partner string becomes a link.
@@ -33,21 +51,22 @@ import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
 import type { AuthApi } from './api.ts';
 import { ServerClock } from './clock.ts';
-import { type Child, type Dom, addressText, dom, maskedAddress } from './dom.ts';
+import { type Child, type Dom, addressText, dom, headingText, maskedAddress, originText, supportCode, supportRequest } from './dom.ts';
 import { sessionKeyText } from './errors.ts';
 import { googleKeys } from './google-keys.ts';
-import { HOME_APP_ID, HOME_SEARCH_MAX, HOME_SEARCH_MIN, type HomeAddress, type HomeApi, type HomeApp, type HomeAppsPage, type HomeAppsQuery, type HomeConfig, type HomeCoverage, type HomeIdentity, type HomeScope, newHomeIdentity } from './home-api.ts';
-import { type HomeDevices, startHomeDevices } from './home-devices.ts';
-import { type HomeProfileSection, startHomeProfile } from './home-profile.ts';
+import { HOME_APP_ID, HOME_MAX_APPS, HOME_MAX_SCOPE_APPS, HOME_SEARCH_MAX, HOME_SEARCH_MIN, type HomeAddress, type HomeApi, type HomeApp, type HomeAppsPage, type HomeAppsQuery, type HomeConfig, type HomeCoverage, type HomeIdentity, type HomeScope, newHomeIdentity } from './home-api.ts';
+import { HOME_DEVICES_TITLE, type HomeDevices, devicesLinked, startHomeDevices } from './home-devices.ts';
+import { HOME_NAME_TITLE, type HomeProfileSection, startHomeProfile } from './home-profile.ts';
+import { type HomeSignIns, startHomeSignIns } from './home-sign-ins.ts';
 import { EMAIL_SUB_RE, type HomeEmailApi, type HomeEmailStep, emailTokenClaims, homeEmailStep } from './home-email.ts';
 import { type HomeExport, type HomeExportState, homeExportRoute, startHomeExport } from './home-export.ts';
 import { type HomeProblem, homeProblem } from './home-problems.ts';
-import { type ExportClipboard, browserClipboard as exportClipboard, screenGuard } from './key-reveal.ts';
+import { type ExportClipboard, type ScreenGuard, browserClipboard as exportClipboard, screenGuard } from './key-reveal.ts';
 import type { NearReader } from './near-rpc.ts';
 import { appLogo } from './logo.ts';
 import { type GestureCheck, type PageWindow, isFramed, isUserGesture, randomName } from './page-window.ts';
 import { type Toaster, toaster } from './toast.ts';
-import { BTN, alert, icon } from './ui.ts';
+import { BTN, alert, icon, reservedLine } from './ui.ts';
 
 /** How long before the sign-in's end the page warns. */
 export const HOME_EXPIRY_WARN_MS = 2 * 60_000;
@@ -62,6 +81,119 @@ const RELAY_WAIT_S = 25;
 const CHILD_WATCH_MS = 500;
 /** How long "Copied" stays. */
 const COPIED_MS = 4000;
+/** A copy that didn't work: the browser has no Clipboard API, or refused the write. */
+const COPY_FAILED = Object.freeze({
+  none: (what: string): string => `This browser can’t copy for you. Select the ${what} and copy it yourself.`,
+  refused: (what: string): string => `This browser didn’t allow the copy. Select the ${what} and copy it yourself.`,
+});
+/** The sign-in's notice: two minutes before its end, and at the end (D553). */
+const ENDING_TEXT = (minutes: number): string => `Your sign-in to ${BRAND.home} ends in about ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}. Everything on screen stays. To load anything new after that, sign in again.`;
+const ENDED_TEXT = `Your sign-in to ${BRAND.home} has ended. Everything on screen stays. To load anything new, sign in again.`;
+/** The skip link's words (D888), the first thing Tab reaches on the page. */
+export const HOME_SKIP_TEXT = 'Skip to content';
+
+/**
+ * Passport Home's own words for its views (D893): "wallet" is the main noun where the user's wallet is meant; "app"
+ * stays where the partner's app is meant. In one place for the tests and the plain-words check.
+ */
+export const HOME_TEXT = Object.freeze({
+  signedOutAbout: `See your wallets in the apps you use with ${BRAND.company}, and their addresses, in one place.`,
+  walletsTitle: 'Your wallets',
+  walletsLede: `Your wallets in the apps you use with ${BRAND.company}. Apps that share a wallet are listed together. Open a wallet to see its addresses.`,
+  walletsLoading: 'Loading your wallets…',
+  walletsEmptyTitle: 'No wallets yet',
+  walletsEmpty: (account: string): string => `You don’t have a wallet with this ${account} yet. A wallet appears here after you sign in to an app with ${BRAND.company}.`,
+  walletsFailedTitle: 'Your wallets didn’t load',
+  walletsFailed: `${BRAND.home} couldn’t load your wallets. Try again in a moment.`,
+  retry: 'Try again',
+  linkedTitle: 'The app from your link',
+  accountTitle: 'Your account',
+  devicesRow: 'Where you’re signed in to your apps, and what may sign without asking',
+  nameRow: 'A name for your apps, if you want one. No app gets it until you share it.',
+  othersTitle: 'Other apps',
+  othersLede: `Apps that use ${BRAND.company}, where ${BRAND.company} has no wallet on record for you.`,
+  othersEmptyTitle: 'No other apps listed',
+  othersEmpty: 'Some apps appear only when you search for their whole name.',
+  othersFailed: 'The list of other apps didn’t load either. You can still find an app by name.',
+  searchLabel: 'Find an app by name',
+  searchHint: 'Some apps appear only when you type their whole name.',
+  noResultsTitle: 'No app found with that name',
+  noResults: 'Check the spelling, or type the app’s whole name.',
+  back: 'Your wallets',
+  /** After where an app runs, when its apps run on more websites (PR 116's review: "more" alone read as addresses). */
+  moreSites: (n: number): string => ` and ${n} more ${n === 1 ? 'website' : 'websites'}`,
+  walletTitle: 'Wallet details',
+  appTitle: 'App details',
+  walletApp: 'App that uses this wallet',
+  walletApps: 'Apps that use this wallet',
+  /**
+   * D922: a listing carries some of its apps (10 in the list, up to 100 on a wallet's page) and says how many more
+   * there are, so no app that uses the wallet is ever left out without a word. After the names in a row, and under the
+   * apps on the wallet's page, with the button that shows them.
+   */
+  moreApps: (n: number): string => ` and ${n} more ${n === 1 ? 'app' : 'apps'}`,
+  /**
+   * `closed`: some of the apps not shown have closed or are paused (D922's review: the approval window counts only the
+   * apps that can still ask, so Home says when its number includes others).
+   */
+  moreAppsLine: (n: number, mine: boolean, closed: boolean): string => {
+    const apps = `${n} more ${n === 1 ? 'app' : 'apps'}`;
+    const which = closed ? (n === 1 ? ', which has closed' : ', including some that have closed') : '';
+    return mine ? `This wallet is also used on ${apps}${which}.` : `${apps[0]!.toUpperCase()}${apps.slice(1)} ${n === 1 ? 'is' : 'are'} listed with this one${which}.`;
+  },
+  moreAppsButton: 'Show all apps',
+  moreAppsCap: (shown: number, left: number): string => `${BRAND.home} can show only ${shown} apps here, so ${left === 1 ? 'that one can’t' : `those ${left} can’t`} be listed.`,
+  noAddress: `${BRAND.company} has no address on record for this wallet yet.`,
+  /**
+   * D925 (D913 question 10): on a wallet several partners' apps share (a scope Journear marked), the organisation behind
+   * them can see which of them the person uses. Home doesn't hold that organisation's name, so it isn't named (to
+   * confirm, the Tech Lead).
+   */
+  sharedSeen: 'The company behind these apps can see which of them you use with this wallet.',
+  /** The Support ID box: the usual line, and on such a wallet, the code labelled as Journear's own (D925, to confirm). */
+  supportTitle: 'Support ID',
+  supportLine: 'Give this to the app’s support team if you need help. It doesn’t reveal your email or your Google account.',
+  supportSharedTitle: `${BRAND.company} Support ID`,
+  // PR 153's review: true as worded (the company behind these apps can read this code too, an app's support team
+  // shouldn't get it), and still plain.
+  supportSharedLine: `Give this only to ${BRAND.company} support, not to an app’s support team. If an app’s support team asks for your Support ID, give them the one that app shows you.`,
+  /** A wallet's tabs (D895), and what their list is called. */
+  tabs: Object.freeze({ addresses: 'Addresses', security: 'Security', move: 'Move wallet' }) as Readonly<Record<'addresses' | 'security' | 'move', string>>,
+  tabsWallet: 'This wallet',
+  tabsApp: 'This app',
+  /**
+   * D901: the Security tab's card that holds what the apps get (the email sharing and the name), option A's a3. Plural
+   * for a wallet two or more apps use; "this app" for one (the app is named in the page's head).
+   */
+  getsTitle: (apps: number): string => (apps > 1 ? 'What these apps get from you' : 'What this app gets from you'),
+  getsLine: 'Your email and your name, if you chose to share them.',
+  /** The phone's "Sign in again" chip (D895), and what it says to a screen reader beside its words. */
+  chip: 'Sign in again',
+  chipEnding: `Your sign-in to ${BRAND.home} ends soon.`,
+  chipEnded: `Your sign-in to ${BRAND.home} has ended.`,
+  /** The top bar's Sign out, as a screen reader and a tooltip name it: apart from "Sign out this device". */
+  signOutName: `Sign out of ${BRAND.home}`,
+});
+
+/** The window's title on a signed-in view (D893): the view's `h1`, then the page's name. */
+export const homeViewTitle = (heading: string): string => `${heading} – ${BRAND.home}`;
+
+/** How long the page waits for the popstate of its own `history.go` before it stops waiting (D893). */
+export const REWIND_GIVE_UP_MS = 10_000;
+
+/** The marker a history entry of Passport Home holds (D893): `home:`, the sign-in's random tag, `:`, the step. */
+const STEP_MARK = /^home:([A-Za-z0-9_-]{16}):([1-9][0-9]{0,2})$/u;
+
+/**
+ * The part of `window.history` the page uses for Back inside Home (D893). Every member is optional: without them (an
+ * old browser, a test window) Back leaves Home, as it did before.
+ */
+interface HomeHistory {
+  readonly state?: unknown;
+  scrollRestoration?: string;
+  pushState?(data: unknown, unused: string): void;
+  go?(delta: number): void;
+}
 
 /** The one Clipboard API call the page makes: it writes an address or a Support ID, it never reads. */
 export interface HomeClipboard {
@@ -108,6 +240,14 @@ export type HomeStage =
 /** The Home sign-in's own life, apart from what is on screen. */
 export type HomeSession = 'none' | 'active' | 'ending' | 'ended';
 
+/** Passport Home's views while signed in (D893): "Your wallets", a wallet's page, and the two "Your account" views. */
+export type HomeViewKind = 'front' | 'wallet' | 'devices' | 'profile';
+/** A view as the page remembers it (memory only): a wallet's view keeps the listing it was opened from. */
+type HomeView = { readonly kind: 'front' } | { readonly kind: 'wallet'; scope: HomeScope; readonly tab: HomeWalletTab } | { readonly kind: 'devices' } | { readonly kind: 'profile' };
+/** A wallet's page's three tabs (D895, structure A's step 3), in their order: Addresses first, open by default. */
+export const HOME_WALLET_TABS = ['addresses', 'security', 'move'] as const;
+export type HomeWalletTab = (typeof HOME_WALLET_TABS)[number];
+
 export type HomeListState = 'idle' | 'loading' | 'ready' | 'error';
 
 export interface HomePage {
@@ -116,8 +256,12 @@ export interface HomePage {
   /** A sign-in child is open while a list is on screen (signing in again). */
   readonly renewing: boolean;
   readonly list: HomeListState;
-  /** The listing whose page is open, or null on the front page. */
+  /** The listing whose page is open, or null on any other view. */
   readonly openScope: string | null;
+  /** The view on screen while signed in (D893): the front page, a wallet's (or an app's) page, or an account view. */
+  readonly view: HomeViewKind;
+  /** The wallet's page's tab on screen (D895), or null on any other view. */
+  readonly tab: HomeWalletTab | null;
   /** The code of the problem on screen, or null. */
   readonly errorCode: string | null;
   /** The sign-in child's window name, once opened. */
@@ -128,10 +272,12 @@ export interface HomePage {
   readonly requests: number;
   /** The "Move this wallet" section of the app page that is open (home-export.ts). */
   readonly moving: { readonly state: HomeExportState; readonly chain: 'stellar' | 'evm' | 'near' | null; readonly errorCode: string | null; readonly childName: string | null; readonly awaitingChild: boolean; readonly holdsSecret: boolean };
-  /** "Devices and auto-approve" (home-devices.ts), on the front page and each app's page. */
+  /** "Devices and auto-approve" (home-devices.ts), its own view and on each wallet's page. */
   readonly devices: Pick<HomeDevices, 'front' | 'app' | 'confirming' | 'errorCode' | 'requests'>;
-  /** "Your name" (home-profile.ts), on the front page and each app's page. */
+  /** "Your name" (home-profile.ts), its own view and on each wallet's page. */
   readonly profile: Pick<HomeProfileSection, 'front' | 'app' | 'confirming' | 'errorCode' | 'requests'>;
+  /** "Ways to sign in" (home-sign-ins.ts), on each app's page. */
+  readonly signIns: Pick<HomeSignIns, 'state' | 'reads' | 'errorCode'>;
   /** Resolves once nothing the page started is still running (tests). */
   idle(): Promise<void>;
 }
@@ -151,43 +297,62 @@ export interface CoverageText {
 type CoverageKind = 'yes' | 'maybe' | 'no' | 'unknown';
 const COVERAGE_KIND: Readonly<Record<HomeCoverage, CoverageKind>> = Object.freeze({ shared: 'yes', hana_client: 'yes', exit: 'yes', email: 'yes', partner_client: 'maybe', none: 'no', unknown: 'unknown' });
 
-const MINE_QUESTION = 'Does this wallet depend on the app?';
-const OTHER_QUESTION = 'Would a wallet here depend on the app?';
+const MINE_QUESTION = 'Does this wallet need the app?';
+const OTHER_QUESTION = 'Would a wallet here need the app?';
 /**
  * The words say only what is true today. For the user's own app: whether Hana's sign-in to the wallet depends on the
  * app. For any other app, where Hana knows of no wallet of theirs: the same, as an "if". Nothing here promises an
  * action the page doesn't offer.
  */
-const COVERAGE_WORDS: Readonly<Record<'mine' | 'other', Readonly<Record<CoverageKind, CoverageText>>>> = Object.freeze({
+const MINE_MANY_QUESTION = 'Does this wallet need these apps?';
+const COVERAGE_WORDS: Readonly<Record<'mine' | 'mineMany' | 'other', Readonly<Record<CoverageKind, CoverageText>>>> = Object.freeze({
+  // The user's wallet that two or more apps use (PR 122's review): the same answers, about "these apps".
+  mineMany: {
+    yes: { badge: 'Safe if the apps close', tone: 'ok', question: MINE_MANY_QUESTION, detail: 'No. If these apps shut down, you can still sign in to this wallet through Journear.' },
+    maybe: { badge: 'Needs the apps', tone: 'warn', question: MINE_MANY_QUESTION, detail: 'Yes. These apps run their own Google sign-in. If they shut down, you can no longer sign in to this wallet.' },
+    no: { badge: 'Can’t be opened here', tone: 'off', question: MINE_MANY_QUESTION, detail: 'Journear can no longer sign you in to this wallet: the sign-in these apps used is gone. If they still run, use them.' },
+    unknown: { badge: 'Not checked yet', tone: 'muted', question: MINE_MANY_QUESTION, detail: 'Journear hasn’t checked these apps yet.' },
+  },
   mine: {
-    yes: { badge: 'Stays reachable', tone: 'ok', question: MINE_QUESTION, detail: 'No. Signing in to this wallet doesn’t depend on the app: it would still work through Journear if the app stopped running.' },
-    maybe: { badge: 'Depends on the app', tone: 'warn', question: MINE_QUESTION, detail: 'Yes. This app uses its own Google sign-in, so signing in to this wallet works only while the app keeps that sign-in running.' },
-    no: { badge: 'Out of reach', tone: 'off', question: MINE_QUESTION, detail: 'Signing in to this wallet through Journear no longer works: the sign-in this app used is gone. If the app still runs, use the app itself.' },
+    yes: { badge: 'Safe if the app closes', tone: 'ok', question: MINE_QUESTION, detail: 'No. If this app shuts down, you can still sign in to this wallet through Journear.' },
+    maybe: { badge: 'Needs the app', tone: 'warn', question: MINE_QUESTION, detail: 'Yes. This app runs its own Google sign-in. If this app shuts down, you can no longer sign in to this wallet.' },
+    no: { badge: 'Can’t be opened here', tone: 'off', question: MINE_QUESTION, detail: 'Journear can no longer sign you in to this wallet: the sign-in this app used is gone. If the app still runs, use the app itself.' },
     unknown: { badge: 'Not checked yet', tone: 'muted', question: MINE_QUESTION, detail: 'Journear hasn’t checked this app yet.' },
   },
   other: {
-    yes: { badge: 'Supported', tone: 'ok', question: OTHER_QUESTION, detail: 'No. If you had a wallet in this app, signing in to it would still work through Journear if the app stopped running. Journear has no wallet on record for you here.' },
-    maybe: { badge: 'Depends on the app', tone: 'warn', question: OTHER_QUESTION, detail: 'Yes. This app uses its own Google sign-in, so signing in to a wallet here works only while the app keeps that sign-in running. Journear has no wallet on record for you here.' },
-    no: { badge: 'Out of reach', tone: 'off', question: OTHER_QUESTION, detail: 'Signing in to wallets in this app through Journear no longer works: the sign-in it used is gone. If the app still runs, use the app itself.' },
+    yes: { badge: 'Safe if the app closes', tone: 'ok', question: OTHER_QUESTION, detail: 'No. If you had a wallet in this app and the app shut down, you could still sign in to it through Journear. Journear has no wallet on record for you here.' },
+    maybe: { badge: 'Needs the app', tone: 'warn', question: OTHER_QUESTION, detail: 'Yes. This app runs its own Google sign-in. If it shuts down, nobody can sign in to a wallet here any more. Journear has no wallet on record for you here.' },
+    no: { badge: 'Can’t be opened here', tone: 'off', question: OTHER_QUESTION, detail: 'Journear can no longer sign anyone in to wallets in this app: the sign-in it used is gone. If the app still runs, use the app itself.' },
     unknown: { badge: 'Not checked yet', tone: 'muted', question: OTHER_QUESTION, detail: 'Journear hasn’t checked this app yet.' },
   },
 });
 
 /** What the sentence adds for the user's own wallet when this page can move it out. */
 const MOVE_WORDS: Readonly<Partial<Record<CoverageKind, string>>> = Object.freeze({
-  yes: ' You can also move it to another wallet app, further down this page.',
-  maybe: ' To stop depending on it, you can move the wallet to another wallet app, further down this page.',
+  yes: ' You can also move it to another wallet app, under “Move wallet”.',
+  maybe: ' To avoid that, you can move it to another wallet app, under “Move wallet”.',
 });
 
 /**
  * How a coverage reads to a user: the badge, and the question and sentence on the app's page. `canMove`: the page
  * offers "Move this wallet to another wallet app" for this app, so the sentence may say so; it never does otherwise.
  */
-export function coverageText(coverage: HomeCoverage, mine: boolean, canMove = false): CoverageText {
+export function coverageText(coverage: HomeCoverage, mine: boolean, canMove = false, apps = 1): CoverageText {
   const kind = COVERAGE_KIND[coverage];
-  const words = COVERAGE_WORDS[mine ? 'mine' : 'other'][kind];
+  const words = COVERAGE_WORDS[mine ? (apps > 1 ? 'mineMany' : 'mine') : 'other'][kind];
   const more = mine && canMove ? MOVE_WORDS[kind] : undefined;
   return more ? { ...words, detail: `${words.detail}${more}` } : words;
+}
+
+/**
+ * The coverage line (D897): the question and its "Yes." or "No." for screen readers only, then the badge and the
+ * sentence. Shown beside "Safe if the apps close", a bare "No." read as a contradiction; heard first, the question, its
+ * answer, the badge and the reason read in order.
+ */
+function coverageParts(d: Dom, cover: CoverageText, checking: boolean, badgeEl: HTMLElement): Child[] {
+  const m = checking ? null : /^(Yes|No)\. /u.exec(cover.detail);
+  const detail = checking ? 'Checking…' : m ? cover.detail.slice(m[0].length) : cover.detail;
+  return [d.h('span', { class: 'sr-only' }, `${cover.question} ${m ? m[0] : ''}`), badgeEl, d.h('span', { class: 'home-coverage-text' }, detail)];
 }
 
 export { type HomeProblem, homeProblem } from './home-problems.ts';
@@ -199,15 +364,15 @@ const STATUS_TEXT: Readonly<Record<HomeApp['status'], string | null>> = Object.f
 
 /** Where a Stellar account can be looked up, by the env's network. An EVM address is the same on every EVM chain, so it gets no single link. */
 const STELLAR_ACCOUNT_URL: Readonly<Record<HanaEnv['network'], { name: string; url: string }>> = Object.freeze({
-  testnet: { name: 'StellarExpert (testnet)', url: 'https://stellar.expert/explorer/testnet/account/' },
+  testnet: { name: 'StellarExpert (test network)', url: 'https://stellar.expert/explorer/testnet/account/' },
 });
 /** Where a NEAR account can be looked up, by the env's network (D755). */
 const NEAR_ACCOUNT_URL: Readonly<Record<HanaEnv['network'], { name: string; url: string }>> = Object.freeze({
-  testnet: { name: 'NearBlocks (testnet)', url: 'https://testnet.nearblocks.io/address/' },
+  testnet: { name: 'NearBlocks (test network)', url: 'https://testnet.nearblocks.io/address/' },
 });
 /** Each chain's label on an app's page, and its copy button's name. */
-const ADDRESS_LABEL = Object.freeze({ stellar: 'Stellar', evm: 'EVM (Ethereum and similar networks)', near: 'NEAR' });
-const ADDRESS_NAME = Object.freeze({ stellar: 'Stellar address', evm: 'EVM address', near: 'NEAR account' });
+const ADDRESS_LABEL = Object.freeze({ stellar: 'Stellar', evm: 'Ethereum-style (Ethereum and similar networks)', near: 'NEAR' });
+const ADDRESS_NAME = Object.freeze({ stellar: 'Stellar address', evm: 'Ethereum-style address', near: 'NEAR account' });
 
 function browserClipboard(): HomeClipboard | null {
   try {
@@ -225,6 +390,79 @@ export function linkedAppId(search: string): string | null {
   if (keys.length !== 1 || keys[0] !== 'appId') return null;
   const values = q.getAll('appId');
   return values.length === 1 && HOME_APP_ID.test(values[0] as string) ? (values[0] as string) : null;
+}
+
+/** The most lines the who line keeps when its words get shorter (home.css `.home-who-lines-N`). */
+const WHO_LINES_KEPT = 4;
+
+/** The top bar's parts the page fills: who is signed in and Sign out, and the sign-in's notice. */
+interface TopBar {
+  readonly header: HTMLElement;
+  readonly account: HTMLElement;
+  readonly notice: HTMLElement;
+}
+
+/**
+ * Passport Home's shell (D888). The top bar is the build's static `header.home-top` (the lockup; pageHtml), made here if
+ * the document has none. The page adds its two parts to it, outside `#app`: who is signed in with Sign out (filled while
+ * signed in), and the sign-in's notice (`#home-banner`, a live region kept for the page's life), a row of the bar
+ * itself, so the bar grows when it shows and covers nothing. Before the bar, a skip link that moves focus into `#app`
+ * without changing the page's address (D555).
+ */
+function topBar(d: Dom): TopBar {
+  const doc = d.doc;
+  const main = doc.getElementById('app');
+  let header = doc.querySelector<HTMLElement>('header.home-top');
+  if (!header) {
+    header = d.h('header', { class: 'home-top' });
+    if (main) main.before(header);
+    else doc.body.prepend(header);
+  }
+  const account = d.h('div', { class: 'home-top-account', attrs: { id: 'home-account' } });
+  // `home`: what the notice shows (the email code screens too) is styled as it is in the page.
+  const notice = d.h('div', { class: 'home-top-notice home' }, d.h('div', { attrs: { id: 'home-banner', 'aria-live': 'polite' } }));
+  header.append(account, notice);
+  if (main) {
+    main.setAttribute('tabindex', '-1');
+    const skip = d.h('a', { class: 'home-skip', attrs: { href: '#app' } }, HOME_SKIP_TEXT);
+    skip.addEventListener('click', (e) => {
+      // Focus only: the page never changes its own address (D555), so the link's `#app` is never followed.
+      e.preventDefault();
+      try {
+        main.focus();
+      } catch {
+        // Focus is a convenience.
+      }
+    });
+    header.before(skip);
+  }
+  return { header, account, notice };
+}
+
+type SizeWatch = { observe(el: Element): void; disconnect(): void };
+
+/**
+ * D888: watches elements' heights and calls `changed(el, height)` when one changes after it was first seen. Null in a
+ * browser without ResizeObserver: the page still works, and the guard still starts over on what the page itself
+ * changes (the notice, a refusal).
+ */
+function sizeWatch(changed: (el: Element, height: number, was: number | undefined, widthChanged: boolean) => void): SizeWatch | null {
+  const RO = (globalThis as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
+  if (typeof RO !== 'function') return null;
+  const seen = new WeakMap<Element, { h: number; w: number }>();
+  const ro = new RO((entries) => {
+    for (const entry of entries) {
+      const el = entry.target;
+      const r = el.getBoundingClientRect();
+      const h = Math.round(r.height);
+      const w = Math.round(r.width);
+      const was = seen.get(el);
+      seen.set(el, { h, w });
+      if (was?.h === h) continue;
+      changed(el, h, was?.h, was !== undefined && was.w !== w);
+    }
+  });
+  return { observe: (el) => ro.observe(el), disconnect: () => ro.disconnect() };
 }
 
 /** Who a sign-in is for: the method and that method's id for the person. Memory only. */
@@ -282,10 +520,18 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   /** The listing the page's link named, the user's own or not: its wallet is never moved out in this page load. */
   let linkScope: string | null = null;
   let list: HomeListState = 'idle';
-  let openScope: string | null = null;
+  /** The view on screen (D893). A wallet's view keeps the listing it opened, so Back and Forward can show it again. */
+  let viewing: HomeView = { kind: 'front' };
   let problem: HomeProblem | null = null;
+  /**
+   * Where a refusal of the page's own actions shows (D893): `top`, under the view's heading (the first list, a link, a
+   * wallet's "Check now"); `others`, under the search (a search, "Show more"), where the user acted.
+   */
+  let problemAt: 'top' | 'others' = 'top';
   /** Which action is loading, so only its button says so. */
-  let busy: 'more' | 'search' | 'check' | null = null;
+  let busy: 'more' | 'search' | 'check' | 'apps' | null = null;
+  /** `/home?view=devices` (D613): the devices view opens once after each new account's sign-in. */
+  const devicesLink = devicesLinked(win.location.search);
 
   // The sign-in in progress.
   let pending: PendingSignIn | null = null;
@@ -293,6 +539,8 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   let child: Window | null = null;
   let childName: string | null = null;
   let signInError: HomeProblem | null = null;
+  /** A sign-in again that didn't finish: said in the bar's notice, where it was started, not at the page's top. */
+  let renewProblem: HomeProblem | null = null;
   /** An email sign-in in progress: its code screens, where they draw, and the identity its code is for. */
   let emailStep: HomeEmailStep | null = null;
   let emailBox: HTMLElement | null = null;
@@ -310,6 +558,8 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
   /** Short outcomes (a copy that worked): the stack lives outside `#app`, which is redrawn. */
   const toasts: Toaster = toaster(d);
+  /** The top bar's own parts (D888): who is signed in with Sign out, and the sign-in's notice; outside `#app`. */
+  const bar = topBar(d);
 
   // ---- idle tracking (tests) ----
   let running = 0;
@@ -331,6 +581,236 @@ export function startHomePage(deps: HomePageDeps): HomePage {
 
   // ---- moving a wallet out (home-export.ts) ----
   const hasFocus = deps.hasFocus ?? (() => win.document.hasFocus());
+  const view = (): (Window & typeof globalThis) | null => win.document.defaultView;
+  /**
+   * The move flow's guarded buttons and where each was in the page (not the window: scrolling doesn't change it) when
+   * the guard last started over or saw an arming gesture. D888's catch-all: whatever moved one (an observed tool, an
+   * unobserved element, a scrollbar, WebKit's page move, the key's box growing), the next pointer move, press or key
+   * notices before the guard does and starts the guard over, so the press can't act on a button that moved under it.
+   */
+  const guardedButtons = new Set<HTMLButtonElement>();
+  const placed = new Map<HTMLButtonElement, string>();
+  const placeOf = (el: HTMLButtonElement): string | null => {
+    if (!el.isConnected) return null;
+    const r = el.getBoundingClientRect();
+    const v = view();
+    return `${Math.round(r.top + (v?.scrollY ?? 0))},${Math.round(r.left + (v?.scrollX ?? 0))}`;
+  };
+  const notePlaces = (): void => {
+    placed.clear();
+    for (const el of guardedButtons) {
+      const at = placeOf(el);
+      if (at !== null) placed.set(el, at);
+    }
+  };
+  /** Whether a guarded button is somewhere else in the page than when its place was last noted. */
+  const guardedMoved = (): boolean => {
+    for (const el of guardedButtons) {
+      const at = placeOf(el);
+      if (at === null) continue;
+      const was = placed.get(el);
+      if (was !== undefined && was !== at) return true;
+    }
+    return false;
+  };
+  // Registered before the guard's own listeners, and in the capture phase: the check runs first on every input.
+  const onInput = (): void => {
+    if (guardedButtons.size === 0) return;
+    if (guardedMoved()) rawGuard.rendered();
+    notePlaces();
+  };
+  for (const type of ['pointermove', 'pointerdown', 'keydown']) (win as unknown as { addEventListener(t: string, l: () => void, capture: boolean): void }).addEventListener(type, onInput, true);
+  const rawGuard = screenGuard({ win, isGesture, hasFocus, ...(deps.guardNow ? { now: deps.guardNow } : {}) });
+  /** The move flow's guard (Continue, Show key, Copy key): held here too, so a change of layout can start it over. */
+  const guard: ScreenGuard = {
+    button(el, ready) {
+      guardedButtons.add(el);
+      rawGuard.button(el, ready);
+    },
+    newScreen() {
+      guardedButtons.clear();
+      placed.clear();
+      rawGuard.newScreen();
+    },
+    rendered() {
+      rawGuard.rendered();
+      notePlaces();
+    },
+    sync: () => rawGuard.sync(),
+    click: (e) => rawGuard.click(e),
+    hint: () => rawGuard.hint(),
+  };
+  /**
+   * D888: anything that changes the layout around the page's content (the bar's height, its notice, the refusal at the
+   * top of the page) starts the guard over: a fresh wait and a new arming gesture before Continue, Show key or Copy key
+   * act, so a press aimed at what was under the pointer before the change can't turn into one of them. It acts only on
+   * the guarded buttons on screen; with none, it changes nothing.
+   */
+  const layoutChanged = (): void => guard.rendered();
+  const rootStyle = (name: string, value: string): void => {
+    try {
+      win.document.documentElement.style.setProperty(name, value);
+    } catch {
+      // The offsets are a convenience.
+    }
+  };
+  /** Where the bar's bottom is in the window now (0 once a bar that scrolls with the page is gone): a phone's toasts start below it. */
+  const noteBarBottom = (): void => rootStyle('--home-bar-bottom', `${Math.max(0, Math.round(bar.header.getBoundingClientRect().bottom))}px`);
+  const sticky = (): boolean => view()?.getComputedStyle(bar.header).position === 'sticky';
+  /** The page's scroll position as last seen, before any change of layout this frame. */
+  let lastScrollY = view()?.scrollY ?? 0;
+  /**
+   * D893 (a fix to D888's step 1, revised after PR 116's review): a change the page itself makes to the bar (its notice,
+   * who is signed in) is noted with the scroll position just before it and the bar's height just after. The browser's
+   * own scroll anchoring moves the page in the same frame and fires a scroll event BEFORE the resize observation; step 1
+   * read that event's position as the base, so it scrolled by the bar's change a second time wherever there was room
+   * below. Now, when the resize for that very change comes (the same height), the page scrolls by the bar's change only
+   * if the page hasn't moved at all since the change (WebKit, which doesn't anchor here); if it moved, by the browser's
+   * anchoring or by the person (a resize that comes late, under load), the page leaves the scroll as it is: it never
+   * undoes a scroll. A note the resize doesn't match (another height, or no resize at all) is never used.
+   */
+  let barChange: { y: number; height: number | null } | null = null;
+  /** The bar's height as the resize observer last reported it (null before its first report, or without one). */
+  let barSeen: number | null = null;
+  const noteBarChange = (): void => {
+    barChange = { y: view()?.scrollY ?? lastScrollY, height: null };
+  };
+  const barChanged = (): void => {
+    if (barChange === null) return;
+    let now: number | null = null;
+    try {
+      now = Math.round(bar.header.getBoundingClientRect().height);
+    } catch {
+      now = null;
+    }
+    // No resize will come for a change that left the height as last reported: nothing to note.
+    if (barSeen === null || now === null || now === barSeen) barChange = null;
+    else barChange.height = now;
+  };
+  const onScroll = (): void => {
+    lastScrollY = view()?.scrollY ?? 0;
+    noteBarBottom();
+    chipSoon();
+  };
+  // The bar's height: written to the root's --home-bar-h (through the CSSOM, which the CSP allows; no style attribute),
+  // which focus scrolling keeps clear of; a change starts the guard over.
+  sizeWatch((_, height, was, widthChanged) => {
+    barSeen = height;
+    const change = barChange;
+    barChange = null;
+    rootStyle('--home-bar-h', `${height}px`);
+    noteBarBottom();
+    if (was === undefined) return;
+    // A bar that scrolls with the page (a phone) grew or shrank above what the user is looking at: scroll by what the
+    // browser's own scroll anchoring didn't (all of it in WebKit, every iPhone, which reports the property but doesn't
+    // anchor here; nothing in Chromium and Firefox), before the next paint, so what is in view stays put. Never on a
+    // desktop: there the bar is stuck over the page, and content must move out from under it.
+    const v = view();
+    // The bar's width changed too: the window was resized and everything reflowed; not the bar changing above what is
+    // in view.
+    if (v && !widthChanged && !sticky()) {
+      if (change !== null && change.height === height) {
+        // The page's own change: only where nothing has moved the page since (see above).
+        if (change.y >= was && Math.abs(v.scrollY - change.y) < 1) v.scrollBy(0, height - was);
+      } else if (lastScrollY >= was) {
+        // A change the page didn't make (the email code screens in the bar): step 1's rule.
+        const missing = height - was - (v.scrollY - lastScrollY);
+        if (Math.abs(missing) >= 1) v.scrollBy(0, missing);
+      }
+    }
+    if (v) lastScrollY = v.scrollY;
+    layoutChanged();
+    updateChip();
+  })?.observe(bar.header);
+  view()?.addEventListener('scroll', onScroll, { passive: true });
+  view()?.addEventListener('resize', () => chipSoon(), { passive: true });
+
+  // ---- the phone's "Sign in again" chip (D895; decided by the Tech Lead 2026-11-23, D888's open list) ----
+  // On a phone or a tablet the bar scrolls away with the page, so someone scrolled down sees no sign that the sign-in
+  // is ending or has ended. The chip shows whenever: signed in, the bar's notice offers "Sign in again", the bar isn't
+  // stuck (a phone or a tablet), the notice is scrolled out of view, and the open view isn't a wallet's "Move wallet"
+  // tab. It then STAYS (no hiding over controls, no flicker); while it shows, the page gets room at its foot (the chip's
+  // height and 16 px) so the last control can always scroll clear of it. It never shows on "Move wallet", in any screen
+  // of the move flow, so it can never be near Continue, Show key or Copy key, by construction (the notice in the bar
+  // stays the way to sign in again there). It is a fixed button outside the page's content: hidden, it takes no click
+  // and no focus. Pressed, it takes the person up to the notice, with focus on its "Sign in again", and leaves nothing
+  // (an opened wallet stays). It is checked on every redraw of the page and the notice, every view or tab change, the
+  // bar's resize, and (once a frame) scroll and resize; when it shows or goes the move flow's guard starts over.
+  const chipWhy = d.h('span', { class: 'sr-only', attrs: { id: 'home-again-chip-why' } });
+  const chip = d.h('button', { class: `${BTN.primary} jp-btn-sm home-again-chip`, attrs: { type: 'button', id: 'home-again-chip', 'aria-describedby': 'home-again-chip-why' } }, icon(d, 'clock'), HOME_TEXT.chip, chipWhy);
+  chip.addEventListener('click', (e) => {
+    if (!isGesture(e)) return;
+    try {
+      view()?.scrollTo(0, 0);
+    } catch {
+      // Scrolling is a convenience.
+    }
+    try {
+      byId('home-sign-in-again')?.focus({ preventScroll: true });
+    } catch {
+      // Focus is a convenience.
+    }
+  });
+  let chipShown = false;
+  function updateChip(): void {
+    let show = false;
+    try {
+      const again = byId('home-sign-in-again');
+      const banner = byId('home-banner');
+      const onMove = viewing.kind === 'wallet' && viewing.tab === 'move';
+      show = stage === 'signed_in' && again !== null && banner !== null && chip.isConnected && !onMove && !sticky() && banner.getBoundingClientRect().bottom <= 0;
+    } catch {
+      show = false;
+    }
+    chipWhy.textContent = ` ${session === 'ended' ? HOME_TEXT.chipEnded : HOME_TEXT.chipEnding}`;
+    if (show === chipShown) return;
+    chipShown = show;
+    if (show) {
+      // The room at the page's foot: from the chip's top to the window's bottom, and 16 px more.
+      try {
+        const top = chip.getBoundingClientRect().top;
+        const h = view()?.innerHeight ?? 0;
+        if (h > 0 && top > 0 && top < h) rootStyle('--home-chip-space', `${Math.ceil(h - top) + 16}px`);
+      } catch {
+        // The CSS default holds.
+      }
+      chip.setAttribute('data-shown', '');
+      win.document.body?.classList.add('home-chip-on');
+    } else {
+      chip.removeAttribute('data-shown');
+      win.document.body?.classList.remove('home-chip-on');
+    }
+    layoutChanged();
+  }
+  let chipQueued = false;
+  /** On scroll and resize: once per frame. */
+  function chipSoon(): void {
+    const v = view();
+    if (chipQueued) return;
+    if (typeof v?.requestAnimationFrame !== 'function') return updateChip();
+    chipQueued = true;
+    v.requestAnimationFrame(() => {
+      chipQueued = false;
+      updateChip();
+    });
+  }
+  // On a wallet's page, everything above the move flow in the page (the way back, the details with a refusal under their
+  // heading, the other tools): a change in its height moves the guarded buttons, so it starts the guard over too. D893:
+  // not a list of selectors any more but every element before the move flow's section, at each level up to `main`, so
+  // a part added above it later (step 3's tabs) is watched too. The move flow's own section isn't watched: its screens
+  // start the guard themselves. The catch-all (`onInput`) still covers whatever this misses.
+  const above = sizeWatch((_, __, was) => {
+    if (was !== undefined) layoutChanged();
+  });
+  const watchAbove = (): void => {
+    if (!above) return;
+    above.disconnect();
+    const doc = win.document;
+    const main = doc.getElementById('app');
+    for (let el: Element | null = doc.getElementById('home-export'); el && el !== main && el !== doc.body; el = el.parentElement) {
+      for (let s = el.previousElementSibling; s; s = s.previousElementSibling) above.observe(s);
+    }
+  };
   const moving: HomeExport = startHomeExport({
     win,
     env,
@@ -342,7 +822,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     clock,
     sleep,
     isGesture,
-    guard: screenGuard({ win, isGesture, hasFocus, ...(deps.guardNow ? { now: deps.guardNow } : {}) }),
+    guard,
     clipboard: (): ExportClipboard | null => (deps.clipboard === undefined ? exportClipboard() : deps.clipboard),
     hasFocus,
     session: () => {
@@ -374,6 +854,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     onSignedOut: () => endSession(),
     track,
     appName: (appId) => allScopes().flatMap((s) => s.apps).find((a) => a.appId === appId)?.name ?? null,
+    now: () => clock.now(),
   });
 
   // ---- the user's name (home-profile.ts) ----
@@ -391,6 +872,38 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     now: () => clock.now(),
   });
 
+  // ---- the ways to sign in to each app's wallet (home-sign-ins.ts) ----
+  const signIns: HomeSignIns = startHomeSignIns({
+    win,
+    d,
+    near: deps.near,
+    signer: env.signer,
+    isGesture,
+    session: () => {
+      checkSession();
+      return identity && identity.usable && account ? { provider: account.provider, sub: account.sub, address: account.provider === 'email' ? emailAddress : null } : null;
+    },
+    ended: () => session === 'ended',
+    track,
+    now: () => clock.now(),
+    // D902: "Cancel this link" for a waiting sign-in of a wallet on the shared Google client, by a Google sign-in.
+    cancel: {
+      authOrigin: env.authOrigin,
+      sleep,
+      api,
+      relay: deps.relay,
+      jwks,
+      clock,
+      config: () => config,
+      signingIn: () => signingIn,
+      onSignedOut: () => endSession(),
+      session: () => {
+        checkSession();
+        return identity && identity.usable && account?.provider === 'google' ? { identity, sub: account.sub } : null;
+      },
+    },
+  });
+
   // ---- small view parts ----
   const byId = (id: string): HTMLElement | null => win.document.getElementById(id);
   const fill = (id: string, ...children: Child[]): void => {
@@ -398,6 +911,18 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     if (!el) return;
     el.replaceChildren();
     for (const c of children) if (c !== null && c !== undefined && c !== false) el.append(typeof c === 'string' ? win.document.createTextNode(c) : c);
+  };
+  /** A screen without a sign-in (signed out, loading, signing in, a refusal): the window's title is the page's name. */
+  const showGate = (...children: Child[]): void => {
+    d.show(...children);
+    setTitle(BRAND.home);
+  };
+  const setTitle = (title: string): void => {
+    try {
+      win.document.title = title;
+    } catch {
+      // The title is a convenience.
+    }
   };
   /**
    * A button that acts only on a real click. The design system's kinds: `primary` (one per view), else secondary;
@@ -431,8 +956,8 @@ export function startHomePage(deps: HomePageDeps): HomePage {
       'danger',
       { tag: 'div', class: 'home-problem', attrs: { role: 'alert', id } },
       d.h('p', {}, p.text),
-      d.h('p', { class: 'code muted' }, `Code: ${p.code}`),
-      p.requestId ? d.h('p', { class: 'code muted' }, `Request: ${p.requestId}`) : null,
+      d.h('p', { class: 'code muted' }, supportCode(p.code)),
+      p.requestId ? d.h('p', { class: 'code muted' }, supportRequest(p.requestId)) : null,
       onDismiss ? button('Dismiss', onDismiss, { class: 'link' }) : null,
     );
 
@@ -455,7 +980,8 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     identity = null;
     if (session === 'none') return;
     session = 'ended';
-    byId('home-who')?.replaceWith(whoText());
+    replaceWho();
+    signIns.sessionEnded();
     renderBanner();
   }
 
@@ -524,6 +1050,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   async function loadFirst(): Promise<void> {
     list = 'loading';
     problem = null;
+    problemAt = 'top';
     renderContent();
     const at = epoch;
     const page = await request({ kind: 'first' });
@@ -546,7 +1073,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
       const own = mine.find(hasLinked);
       if (own) {
         linkScope = own.scopeId;
-        openApp(own.scopeId);
+        openLinkedWallet(own.scopeId);
         return;
       }
       const known = listed.find(hasLinked);
@@ -562,7 +1089,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
       if (found?.mine) {
         mine = [found, ...mine.filter((s) => s.scopeId !== found.scopeId)];
         linkScope = found.scopeId;
-        openApp(found.scopeId);
+        openLinkedWallet(found.scopeId);
       } else if (found) {
         linked = found;
         renderContent();
@@ -577,6 +1104,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     if (!nextCursor || busy) return;
     busy = 'more';
     problem = null;
+    problemAt = 'others';
     renderContent();
     const at = epoch;
     const page = await request({ kind: 'cursor', cursor: nextCursor });
@@ -595,12 +1123,14 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     const term = searchDraft.trim();
     const length = [...term].length;
     if (length < HOME_SEARCH_MIN || length > HOME_SEARCH_MAX) {
+      problemAt = 'others';
       problem = { code: 'search_term', text: `Type ${HOME_SEARCH_MIN} to ${HOME_SEARCH_MAX} characters of the app’s name.`, requestId: null, signInAgain: false };
       renderContent();
       return;
     }
     busy = 'search';
     problem = null;
+    problemAt = 'others';
     renderContent();
     const at = epoch;
     const page = await request({ kind: 'search', term });
@@ -618,6 +1148,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     const query: HomeAppsQuery | null = scope.mine || !first ? { kind: 'scope', scopeId: scope.scopeId } : { kind: 'app', appId: first.appId };
     busy = 'check';
     problem = null;
+    problemAt = 'top';
     renderContent();
     const at = epoch;
     const page = await request(query);
@@ -628,26 +1159,398 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     renderContent();
   }
 
-  function openApp(scopeId: string): void {
-    const scope = findScope(scopeId);
-    if (!scope) return;
-    openScope = scopeId;
+  /**
+   * "Show all apps" (D922): reads the listing alone, which carries up to 100 of its apps instead of the list's 10. A
+   * user's own listing by its id, another by its app, as `checkScope`. Focus goes to the first app it added.
+   */
+  async function loadAllApps(scope: HomeScope): Promise<void> {
+    if (busy) return;
+    const first = scope.apps[0];
+    // `all`: the one read that carries every app (up to 100), with its own tighter limit at the API (D922's review).
+    const query: HomeAppsQuery = scope.mine || !first ? { kind: 'scope', scopeId: scope.scopeId, all: true } : { kind: 'app', appId: first.appId, all: true };
+    const before = scope.apps.length;
+    busy = 'apps';
     problem = null;
+    problemAt = 'top';
     renderContent();
-    focusHeading('home-app-title');
-    // Opening an app's page is the user asking about it: one read, when the list couldn't say.
-    if (scope.coverage === 'unknown' && session !== 'ended') track(checkScope(scope));
+    const at = epoch;
+    const page = await request(query);
+    if (at !== epoch) return;
+    busy = null;
+    const fresh = page?.scopes.find((s) => s.scopeId === scope.scopeId);
+    if (fresh) replaceScope(fresh);
+    renderContent();
+    try {
+      if (fresh && fresh.apps.length > before) {
+        // The first app it added.
+        const added = win.document.querySelectorAll<HTMLElement>('.home-app-all .home-app')[before];
+        added?.setAttribute('tabindex', '-1');
+        added?.focus();
+      } else {
+        // A read that failed (its notice is at the top) or added nothing: back on the button, or the line if it's gone.
+        (byId('home-more-apps-button') ?? byId('home-more-apps'))?.focus();
+      }
+    } catch {
+      // Focus is a convenience.
+    }
   }
 
-  function closeApp(): void {
-    // Leaving an app's page locks its wallet: nothing of it stays in the page. Its devices are read again next time.
-    moving.leave();
-    devices.leaveApp();
-    profile.leaveApp();
-    openScope = null;
+  // ---- the views, and Back and Forward inside Home (D893) ----
+  //
+  // The front page ("Your wallets") is the history entry the page was on when the user signed in; it is never added.
+  // Opening a view from it (a wallet, an app, "Devices and auto-approve", "Your name") adds one entry at the same
+  // address (`history.pushState` with no URL: D555's address never changes) holding only `home:{tag}:{step}`, where
+  // `tag` is 16 random characters made for this sign-in and `step` its number. Which view a step is lives here, in
+  // memory (`steps`), never in the entry. So:
+  //   - Back from a view returns to the front page; Forward shows the view again from memory (nothing is read: Back and
+  //     Forward never send a request); Back from the front page leaves Home, as before;
+  //   - "Your wallets" (the way back on a view) goes back to the front page's own entry (`history.go`), so the front
+  //     page stays the first entry and Back from it still leaves Home; Forward still reaches the view;
+  //   - a reload signs out (D553) and keeps no tag: the entries it leaves show the signed-out page; a sign-out or
+  //     another account gets a new tag (and the page goes back to its first entry), so an earlier account's entries
+  //     show nothing of it: an entry whose tag isn't this sign-in's is the front page; signed out, the page ignores them;
+  //   - on a wallet's page (D901), only entering "Move wallet" adds an entry; Addresses ↔ Security changes what the
+  //     current entry shows, and leaving "Move wallet" by another tab goes back to the entry it was entered from.
+  // Leaving a wallet's view, or its "Move wallet" tab, by any way (the way back, Back, another tab, Forward elsewhere)
+  // locks and erases a wallet opened in it (home-export.ts `leave`, D553, D895); Forward shows the move flow closed
+  // again, never a key.
+  const hist = (): HomeHistory | null => {
+    try {
+      return (win as { history?: HomeHistory }).history ?? null;
+    } catch {
+      return null;
+    }
+  };
+  /** This sign-in's random tag, the views by step (0 is the front page) and the step on screen. Memory only. */
+  let stepTag = '';
+  let steps: HomeView[] = [{ kind: 'front' }];
+  let step = 0;
+  /**
+   * The page asked the browser to go back (`history.go`): its popstate is the page's own, and a view opened meanwhile
+   * adds its entry only once that traversal is done (never during it, however long it takes under load: PR 116's
+   * review). A second way back asked for meanwhile (a tab off "Move wallet", then "Your wallets") waits for the first to
+   * land and then goes on from where the browser really is (PR 130's review: `history.state` changes only when a
+   * traversal lands, and two `go`s in flight are counted differently by different browsers). If no popstate has come
+   * after `REWIND_GIVE_UP_MS`, the page stops waiting: that view gets no entry (Back then leaves its page from it, as
+   * with a browser that refuses one), and a popstate that still comes for the page's own traversal, landing on the entry
+   * it was going to (`lateTarget`: the front page's, or since D901 the tab "Move wallet" was entered from), changes
+   * nothing on screen.
+   */
+  let rewinding = false;
+  let lateRewind = false;
+  /** The step the traversal the page stopped waiting for lands on (0: the front page's entry, which has no marker). */
+  let lateTarget = 0;
+  let rewindTimer: ReturnType<typeof setTimeout> | undefined;
+  let afterRewind: (() => void) | null = null;
+  /** A way back asked for while another was on its way: where to, and the sign-in's tag it was asked under. */
+  let chained: { to: number; tag: string } | null = null;
+  /** Where the front page was scrolled when a view opened over it, and the row that opened it: both come back with it. */
+  let frontScroll = 0;
+  let frontReturn: string | null = null;
+
+  const stepMark = (n: number): string => `home:${stepTag}:${n}`;
+  /** The step an entry's marker names, for this sign-in only (or `tag`'s); null for anything else (another sign-in's, none). */
+  const stepOf = (state: unknown, tag = stepTag): number | null => {
+    if (typeof state !== 'string') return null;
+    const m = STEP_MARK.exec(state);
+    return m && m[1] === tag ? Number(m[2]) : null;
+  };
+  /** The step of the entry the browser is on now, by its marker (null: not one of this sign-in's). */
+  const browserStep = (tag = stepTag): number | null => {
+    try {
+      return stepOf(hist()?.state ?? null, tag);
+    } catch {
+      return null;
+    }
+  };
+  /**
+   * Goes back to step `to`'s entry (the front page's by default), when the browser is on one of the page's own entries
+   * past it; true when it asked (or will ask, once a traversal on its way has landed). D901: leaving "Move wallet" by
+   * another tab goes back one step, to the tab it was entered from.
+   */
+  function rewind(to = 0, tag = stepTag): boolean {
+    const h = hist();
+    if (typeof h?.go !== 'function' || to < 0) return false;
+    if (rewinding) {
+      chained = { to, tag };
+      return true;
+    }
+    const at = browserStep(tag);
+    if (at === null || at <= to) return false;
+    rewinding = true;
+    lateRewind = false;
+    lateTarget = to;
+    clearTimeout(rewindTimer);
+    rewindTimer = setTimeout(() => {
+      rewinding = false;
+      afterRewind = null;
+      chained = null;
+      lateRewind = true;
+    }, REWIND_GIVE_UP_MS);
+    try {
+      h.go(to - at);
+      return true;
+    } catch {
+      endRewind();
+      return false;
+    }
+  }
+  function endRewind(): void {
+    rewinding = false;
+    clearTimeout(rewindTimer);
+    // A way back asked for while this one was on its way: on from where the browser landed (it waits again).
+    const then = chained;
+    chained = null;
+    if (then && rewind(then.to, then.tag)) return;
+    const next = afterRewind;
+    afterRewind = null;
+    next?.();
+  }
+  /** A new account's views (a sign-in, a sign-out): a new tag, and the browser back on the page's first entry. */
+  function newSteps(): void {
+    rewind();
+    stepTag = base64UrlEncode(randomBytes(12));
+    steps = [{ kind: 'front' }];
+    step = 0;
+    frontScroll = 0;
+    frontReturn = null;
+  }
+  /** Adds the history entry for a view just opened (after the page's own Back, if one is on its way). */
+  function addStep(v: HomeView): void {
+    const add = (): void => {
+      if (viewing !== v) return;
+      const h = hist();
+      if (typeof h?.pushState !== 'function') return;
+      try {
+        h.pushState(stepMark(step + 1), '');
+      } catch {
+        // A browser that refuses (too many entries at once): no entry, so Back leaves Home from here, as before.
+        return;
+      }
+      step += 1;
+      steps = [...steps.slice(0, step), v];
+    };
+    if (rewinding) afterRewind = add;
+    else add();
+  }
+
+  function onPopState(event: Event): void {
+    if (rewinding) return endRewind();
+    if (lateRewind) {
+      lateRewind = false;
+      // The page's own traversal, finished after the page stopped waiting: it lands on the entry it was going to (the
+      // front page's has no marker). What is on screen stays (PR 130's review: a late landing on the tab "Move wallet"
+      // was entered from flipped "Move wallet", opened again meanwhile, back to that tab).
+      const n = stepOf((event as { state?: unknown }).state ?? null);
+      if (n === (lateTarget === 0 ? null : lateTarget)) return;
+    }
+    // Signed out (or signing in): nothing of an account is shown, whatever the entry.
+    if (stage !== 'signed_in') return;
+    const n = stepOf((event as { state?: unknown }).state ?? null);
+    const target = n !== null && n < steps.length ? n : 0;
+    const next = steps[target] as HomeView;
+    step = target;
+    if (next === viewing || (next.kind === 'front' && viewing.kind === 'front')) return;
+    showView(next, 'history');
+  }
+
+  /** What leaving a view drops: a wallet's page locks its wallet and closes its tools; an account view closes a confirmation. */
+  function leaveView(v: HomeView): void {
+    if (v.kind === 'wallet') {
+      // Leaving a wallet's page locks its wallet: nothing of it stays in the page. Its devices are read again next time.
+      moving.leave();
+      devices.leaveApp();
+      signIns.leaveApp();
+      profile.leaveApp();
+    } else if (v.kind === 'devices') devices.leaveFront();
+    else if (v.kind === 'profile') profile.leaveFront();
+  }
+
+  const scrollTo = (y: number): void => {
+    try {
+      view()?.scrollTo(0, y);
+    } catch {
+      // Scrolling is a convenience.
+    }
+  };
+  const focusQuiet = (el: HTMLElement | null): boolean => {
+    if (!el) return false;
+    try {
+      el.focus({ preventScroll: true });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  /** The row the user opened a view with, on the front page now (a wallet's by its listing, an account row by its id). */
+  const returnRow = (): HTMLElement | null => {
+    const ret = frontReturn;
+    if (!ret) return null;
+    if (ret.startsWith('#')) return byId(ret.slice(1));
+    return Array.from(win.document.querySelectorAll<HTMLElement>('#home-content .home-row[data-scope]')).find((el) => el.getAttribute('data-scope') === ret) ?? null;
+  };
+
+  /**
+   * Shows a view. `open`: the user opened it (one read where the view needs it); `back`: the way back to the front page;
+   * `history`: Back or Forward (never a read). A view starts at its top with focus on its heading; the front page comes
+   * back where it was scrolled, with focus on the row the user opened (its heading when that row is gone).
+   */
+  function showView(next: HomeView, how: 'open' | 'back' | 'history' | 'tab'): void {
+    const was = viewing;
+    // Another tab of the same wallet's page (D895): the page stays, only the panel changes. Leaving "Move wallet" locks
+    // and erases a wallet opened there, exactly as leaving the page does; the other tabs keep what they show.
+    if (was.kind === 'wallet' && next.kind === 'wallet' && was.scope.scopeId === next.scope.scopeId) {
+      if (was.tab === 'move' && next.tab !== 'move') moving.leave();
+      viewing = next;
+      problem = null;
+      renderContent();
+      // Back or Forward from further down the page (PR 122's review): the tab list comes back into view, just below the
+      // bar where the bar is stuck, so the focus that lands on the tab is where the person can see it. Smooth only
+      // without reduced motion. A scroll isn't a change of the bar: the bar's scroll compensation isn't involved.
+      if (how === 'history') revealTabs();
+      focusQuiet(byId(`home-tab-${next.tab}`));
+      return;
+    }
+    if (was.kind === 'front') frontScroll = view()?.scrollY ?? 0;
+    if (was !== next) leaveView(was);
+    viewing = next;
     problem = null;
     renderContent();
-    focusHeading('home-title');
+    if (next.kind === 'front') {
+      if (!focusQuiet(returnRow())) focusQuiet(byId('home-title'));
+      scrollTo(frontScroll);
+    } else {
+      scrollTo(0);
+      focusHeading(next.kind === 'wallet' ? 'home-app-title' : next.kind === 'devices' ? 'home-devices-title' : 'home-profile-title');
+    }
+    if (how !== 'open') return;
+    // Opening a wallet's page is the user asking about it: one read, when the list couldn't say.
+    if (next.kind === 'wallet' && next.scope.coverage === 'unknown' && session !== 'ended') track(checkScope(next.scope));
+    // Opening an account view is the user asking to see it: one read, if it hasn't been read in this sign-in.
+    if (next.kind === 'devices') devices.openFront();
+    if (next.kind === 'profile') profile.openFront();
+  }
+
+  /** Opens a wallet's page (an app's, where the user has none) from the front page or the partner's link. */
+  function openWallet(scopeId: string): void {
+    const scope = findScope(scopeId);
+    if (!scope) return;
+    if (viewing.kind === 'front') frontReturn = scopeId;
+    const v: HomeView = { kind: 'wallet', scope, tab: 'addresses' };
+    showView(v, 'open');
+    addStep(v);
+  }
+
+  /** Scrolls the wallet's tab list into view below the bar, when it is above the window's top (or under a stuck bar). */
+  function revealTabs(): void {
+    const v = view();
+    const list = win.document.querySelector<HTMLElement>('#home-content .home-tabs');
+    if (!v || !list) return;
+    try {
+      const barBottom = sticky() ? bar.header.getBoundingClientRect().bottom : 0;
+      const top = list.getBoundingClientRect().top;
+      if (top >= barBottom) return;
+      const reduce = v.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+      v.scrollTo({ top: Math.max(0, v.scrollY + top - barBottom - 8), behavior: reduce ? 'auto' : 'smooth' });
+    } catch {
+      // Scrolling is a convenience.
+    }
+  }
+
+  /**
+   * A tab of the wallet's page on screen chosen (a click, or Enter or Space on it). D901 (the Tech Lead, 2026-11-24, in
+   * place of D895's entry per tab): only entering "Move wallet" adds a history entry, so Back from it returns to the tab
+   * the person came from. Addresses ↔ Security replaces what the current entry shows (its marker stays: nothing is
+   * written to the browser). Leaving "Move wallet" by another tab goes back to the entry it was entered from, which then
+   * shows the tab chosen, so toggling never piles up entries. Every way out of "Move wallet" locks an opened wallet
+   * (`showView`'s tab branch, `moving.leave()`), whatever happens to the entries.
+   */
+  function selectTab(tab: HomeWalletTab): void {
+    if (viewing.kind !== 'wallet' || viewing.tab === tab) return;
+    const was = viewing;
+    const v: HomeView & { kind: 'wallet' } = { kind: 'wallet', scope: viewing.scope, tab };
+    if (tab === 'move') {
+      // The entry above the wallet's own is "Move wallet"'s, still there because the browser couldn't go back from it
+      // (`leaveMoveStep`'s fallback, PR 130's review): "Move wallet" takes it again instead of adding one more.
+      const below = step >= 2 ? steps[step - 1] : undefined;
+      const cur = steps[step];
+      const slot = !rewinding && below?.kind === 'wallet' && below.scope.scopeId === v.scope.scopeId && cur?.kind === 'wallet' && cur.scope.scopeId === v.scope.scopeId;
+      showView(v, 'tab');
+      if (slot) {
+        const next = steps.slice();
+        next[step] = v;
+        steps = next;
+      } else addStep(v);
+    } else {
+      if (was.tab === 'move') leaveMoveStep(was, v);
+      else replaceStep(v);
+      showView(v, 'tab');
+    }
+    // D897: opening Security is the person asking about it: one read of this wallet's devices (never on Back or Forward,
+    // never a second time while the wallet's page is open), so its line can say where the wallet is signed in.
+    if (tab === 'security') devices.openApp();
+  }
+
+  /**
+   * D901: the wallet's entry on screen now shows `v` (memory only: the entry keeps its marker, nothing is written to the
+   * browser). The front page's step is never replaced: with no entry for this wallet (a browser that refused one),
+   * nothing changes; when the wallet's entry is still waiting for the page's own Back to finish, the entry it gets is
+   * `v`'s.
+   */
+  function replaceStep(v: HomeView & { kind: 'wallet' }): void {
+    const cur = step > 0 ? steps[step] : undefined;
+    if (cur?.kind === 'wallet' && cur.scope.scopeId === v.scope.scopeId) {
+      const next = steps.slice();
+      next[step] = v;
+      steps = next;
+    } else if (rewinding && afterRewind) addStep(v);
+  }
+
+  /**
+   * D901: leaving "Move wallet" for another tab. When "Move wallet" has its own entry over one of the same wallet's tabs,
+   * the browser goes back to that entry (`history.go(-1)`), which now shows `v`; Forward then reaches "Move wallet" again,
+   * collapsed, as after Back. Otherwise (no entry of its own, or the browser can't go back) "Move wallet"'s entry, if it
+   * has one, shows `v` instead, and stays "Move wallet"'s slot: entering "Move wallet" again takes it back rather than
+   * adding another (`selectTab`), so even then there is never more than one entry over the wallet's.
+   */
+  function leaveMoveStep(was: HomeView & { kind: 'wallet' }, v: HomeView & { kind: 'wallet' }): void {
+    const before = step >= 2 ? steps[step - 1] : undefined;
+    const sameWallet = before?.kind === 'wallet' && before.scope.scopeId === was.scope.scopeId;
+    if (steps[step] === was && sameWallet && rewind(step - 1)) {
+      step -= 1;
+      const next = steps.slice();
+      next[step] = v;
+      steps = next;
+      return;
+    }
+    replaceStep(v);
+  }
+
+  /**
+   * The partner's link named the user's own wallet: its page opens, but only while the front page is on screen (its
+   * view, at its own entry). "Your account" is usable before the list arrives, so the person may already have opened a
+   * view: the link never pulls them out of it, and the wallet stays a row of the list (D893, PR 116's review).
+   */
+  function openLinkedWallet(scopeId: string): void {
+    if (viewing.kind === 'front' && step === 0) openWallet(scopeId);
+    else renderContent();
+  }
+
+  /** Opens "Devices and auto-approve" or "Your name" from "Your account" (or `?view=devices`). */
+  function openAccount(kind: 'devices' | 'profile'): void {
+    if (viewing.kind === kind) return;
+    if (viewing.kind === 'front') frontReturn = kind === 'devices' ? '#home-open-devices' : '#home-open-profile';
+    const v: HomeView = { kind };
+    showView(v, 'open');
+    addStep(v);
+  }
+
+  /** "Your wallets", the way back on a view: the front page, and the browser back on its entry. */
+  function goFront(): void {
+    if (viewing.kind === 'front') return;
+    rewind();
+    step = 0;
+    showView(steps[0] as HomeView, 'back');
   }
 
   // ---- sign-in ----
@@ -688,9 +1591,8 @@ export function startHomePage(deps: HomePageDeps): HomePage {
       signInError = p;
       renderSignedOut();
     } else {
-      if (p) problem = p;
+      if (p) renewProblem = p;
       renderBanner();
-      renderNotice();
     }
   }
 
@@ -707,6 +1609,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     moving.yieldChild();
     signingIn = true;
     signInError = null;
+    renewProblem = null;
     childName = randomName('hana-home-login-');
     child = win.open(`${env.authOrigin}${HOME_LOGIN_CHILD}`, childName, 'popup,width=480,height=640');
     if (!child) {
@@ -716,14 +1619,14 @@ export function startHomePage(deps: HomePageDeps): HomePage {
         signInError = blocked;
         renderSignedOut();
       } else {
-        problem = blocked;
-        renderNotice();
+        renewProblem = blocked;
+        renderBanner();
       }
       return;
     }
     if (stage === 'signed_out') {
       stage = 'signing_in';
-      d.show(
+      showGate(
         d.h(
           'section',
           { class: 'panel home home-gate' },
@@ -803,6 +1706,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     moving.yieldChild();
     signingIn = true;
     signInError = null;
+    renewProblem = null;
     const renew = stage === 'signed_in';
     const fixed = renew && account?.provider === 'email' ? emailAddress : null;
     const box = d.h('div', { class: 'home-email-step', attrs: { id: 'home-email' } });
@@ -813,6 +1717,8 @@ export function startHomePage(deps: HomePageDeps): HomePage {
       isGesture,
       now: () => clock.now(),
       title: renew ? 'Sign in again' : 'Sign in with email',
+      // In the top bar, before the page's `h1`: the titles are no headings there (D888).
+      ...(renew ? { titleTag: 'p' as const } : {}),
       intro: renew ? 'Passport Home sends a new code to the email you signed in with.' : 'Use the email you sign in to your apps with. Journear sends a 6-digit code to it.',
       address: fixed,
       start: async (address) => {
@@ -837,7 +1743,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
       return;
     }
     stage = 'signing_in';
-    d.show(d.h('section', { class: 'panel home home-gate' }, d.h('h1', { attrs: { id: 'home-title', tabindex: '-1' } }, BRAND.home), box));
+    showGate(d.h('section', { class: 'panel home home-gate' }, d.h('h1', { attrs: { id: 'home-title', tabindex: '-1' } }, BRAND.home), box));
   }
 
   /** The code was right: the token must be the issuer's Home identity for this sign-in's key. */
@@ -851,7 +1757,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     // the env's issuer, an email `sub`, not expired.
     if (!made || !c || c.aud !== HOME_EMAIL_AUDIENCE || c.nonce !== made.nonce || (env.emailIss !== undefined && c.iss !== env.emailIss) || !EMAIL_SUB_RE.test(c.sub) || c.exp * 1000 <= clock.now()) {
       made?.end();
-      return signInFailed(plain('email_token_invalid', 'The email sign-in could not be checked. Try again.'));
+      return signInFailed(plain('email_token_invalid', 'Journear couldn’t check your email sign-in. Try again.'));
     }
     if (clock.now() >= made.expiresAtMs) {
       made.end();
@@ -875,6 +1781,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   function onMessage(event: Event): void {
     const e = event as MessageEvent;
     if (moving.onMessage(e)) return;
+    if (signIns.onMessage(e)) return;
     const p = pending;
     if (!p || p.helloAccepted || child === null || e.source !== child || e.origin !== env.authOrigin) return;
     if (!parseWindowMessage(e.data, ['hana:auth-hello'])) return;
@@ -906,7 +1813,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
       } catch (err) {
         if (pending !== p) return;
         // A slot that is gone or forbidden never recovers; anything else is the wait itself failing, so it goes on.
-        if (err instanceof ApiError && (err.status === 410 || err.status === 403)) return signInFailed(plain('token_invalid', 'Google’s answer could not be read. Try again.'));
+        if (err instanceof ApiError && (err.status === 410 || err.status === 403)) return signInFailed(plain('token_invalid', 'Journear couldn’t check your Google sign-in. Try again.'));
         await sleep(1000);
       }
     }
@@ -920,23 +1827,23 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     try {
       const payload = await decryptRelayPayload(p.relayKey, p.relayId, value);
       if ('error' in payload) {
-        failure = payload.error === 'access_denied' ? plain('login_cancelled', 'The sign-in was cancelled.') : plain('google_error', 'Google did not complete the sign-in. Try again.');
+        failure = payload.error === 'access_denied' ? plain('login_cancelled', 'The sign-in was cancelled.') : plain('google_error', 'Google didn’t finish the sign-in. Try again.');
       } else if (!isRelayToken(payload) || payload.accessToken !== undefined || payload.access !== undefined || payload.caseB !== undefined || payload.as !== undefined || isJsonFormToken(payload.idToken)) {
-        failure = plain('token_invalid', 'Google’s answer could not be verified. Try again.');
+        failure = plain('token_invalid', 'Journear couldn’t check your Google sign-in. Try again.');
       } else {
         const checked = await verifyGoogleIdToken(payload.idToken, { clientId: p.clientId, nonce: p.identity.nonce, nowMs: clock.now(), jwks }).catch(() => null);
-        if (checked === null) failure = plain('api_unavailable', 'Google’s keys could not be read. Try again.');
-        else if (!checked.ok) failure = checked.code === 'token_has_pii' ? plain('token_has_pii', 'Google returned more account details than Journear accepts, so the sign-in was stopped.') : plain('token_invalid', 'Google’s answer could not be verified. Try again.');
+        if (checked === null) failure = plain('api_unavailable', 'Journear couldn’t check your Google sign-in right now. Try again.');
+        else if (!checked.ok) failure = checked.code === 'token_has_pii' ? plain('token_has_pii', 'Google returned more account details than Journear accepts, so the sign-in was stopped.') : plain('token_invalid', 'Journear couldn’t check your Google sign-in. Try again.');
         else {
           token = payload.idToken;
           who = checked.token.sub;
         }
       }
     } catch {
-      failure = plain('token_invalid', 'Google’s answer could not be read. Try again.');
+      failure = plain('token_invalid', 'Journear couldn’t check your Google sign-in. Try again.');
     }
     if (pending !== p) return;
-    if (failure || token === null || who === null) return signInFailed(failure ?? plain('token_invalid', 'Google’s answer could not be verified. Try again.'));
+    if (failure || token === null || who === null) return signInFailed(failure ?? plain('token_invalid', 'Journear couldn’t check your Google sign-in. Try again.'));
     if (clock.now() >= p.identity.expiresAtMs) return signInFailed(plain('login_timeout', 'The sign-in took too long. Try again.'));
 
     p.identity.attach(token);
@@ -959,11 +1866,12 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     emailAddress = who.provider === 'email' ? address : null;
     session = 'active';
     signInError = null;
+    renewProblem = null;
     scheduleSession(next);
     if (same) {
       problem = null;
       // The same account: only the header's address can differ (the same mailbox, typed in another case).
-      byId('home-who')?.replaceWith(whoText());
+      replaceWho();
       renderBanner();
       renderNotice();
       checkSession();
@@ -975,11 +1883,14 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     renderShell();
     checkSession();
     track(loadFirst());
+    // `/home?view=devices` (D613): the user came to see their devices, so their view opens (one read) for each account.
+    if (devicesLink) openAccount('devices');
   }
 
   function clearScreen(): void {
     moving.leave();
     devices.reset();
+    signIns.reset();
     // The name and anything typed for it go with the account.
     profile.reset();
     opened.clear();
@@ -990,8 +1901,12 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     searchDraft = '';
     linked = null;
     list = 'idle';
-    openScope = null;
+    // The views and their history entries go with the account (D893): the browser goes back to the page's first entry,
+    // and entries left from this account show nothing of it.
+    newSteps();
+    viewing = steps[0] as HomeView;
     problem = null;
+    problemAt = 'top';
     busy = null;
   }
 
@@ -1008,11 +1923,17 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     account = null;
     emailAddress = null;
     session = 'none';
+    renewProblem = null;
     clearScreen();
     toasts.clear();
+    // The top bar's account and notice go with the sign-in.
+    bar.account.replaceChildren();
+    bar.account.className = 'home-top-account';
+    fill('home-banner');
     stage = 'signed_out';
     signInError = null;
     renderSignedOut();
+    updateChip();
   }
 
   // ---- screens ----
@@ -1032,12 +1953,12 @@ export function startHomePage(deps: HomePageDeps): HomePage {
       email ? provider('Continue with email', beginEmailSignIn, 'home-sign-in-email', !google, 'mail') : null,
     ].filter((b): b is HTMLButtonElement => b !== null);
     const how = google && email ? 'the Google account or the email' : email ? 'the email' : 'the Google account';
-    d.show(
+    showGate(
       d.h(
         'section',
         { class: 'panel home home-gate' },
         d.h('h1', { attrs: { id: 'home-title', tabindex: '-1' } }, BRAND.home),
-        d.h('p', {}, `See the apps you use with ${BRAND.company} and your wallet addresses in each of them, in one place.`),
+        d.h('p', {}, HOME_TEXT.signedOutAbout),
         d.h('p', { class: 'muted' }, `Sign in with ${how} you use in those apps. You stay signed in for a short time, and not after you close or reload this page.`),
         signInError ? problemView(signInError, 'home-sign-in-problem') : null,
         d.h('div', { class: 'providers' }, ...buttons),
@@ -1051,7 +1972,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   function renderUnavailable(p: HomeProblem): void {
     stage = 'unavailable';
     signInError = p;
-    d.show(
+    showGate(
       d.h(
         'section',
         { class: 'panel home home-gate' },
@@ -1063,7 +1984,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   }
 
   /**
-   * Who is signed in, in the header: an email account by the address it signed in with (the page's own memory of it,
+   * Who is signed in, in the top bar: an email account by the address it signed in with (the page's own memory of it,
    * `emailAddress`), a Google account by its method only (Home's Google sign-in asks for `openid` alone: the page never
    * learns the address).
    */
@@ -1075,64 +1996,106 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     return el;
   }
 
-  /** The signed-in page's frame: built once per sign-in, so a banner or a notice never rebuilds what the user is reading. */
+  /** The most lines the who line has taken in this sign-in's bar: it keeps at least that many. */
+  let keptLines = 0;
+  /**
+   * Puts the who line in again (the sign-in ended, or the same account signed in again). Its line keeps at least the
+   * lines it took (D888): a masked address is shorter, and the top bar's height must not change under the page.
+   */
+  function replaceWho(): void {
+    const old = byId('home-who');
+    if (!old) return;
+    noteBarChange();
+    // The line's box (a flex item, so one box however many lines it wraps to) over its line height.
+    let lines = 0;
+    try {
+      const lineHeight = Number.parseFloat(win.document.defaultView?.getComputedStyle(old).lineHeight ?? '');
+      if (lineHeight > 0) lines = Math.round(old.getBoundingClientRect().height / lineHeight);
+    } catch {
+      lines = 0;
+    }
+    if (lines > 1) {
+      keptLines = Math.max(lines, keptLines);
+      for (let n = 2; n <= WHO_LINES_KEPT; n += 1) bar.account.classList.remove(`home-who-lines-${n}`);
+      bar.account.classList.add(`home-who-lines-${Math.min(keptLines, WHO_LINES_KEPT)}`);
+    }
+    old.replaceWith(whoText());
+    barChanged();
+  }
+
+  /**
+   * The top bar's account part: who is signed in and Sign out (D888). A plain part of the header: it holds a status line
+   * and a button, no navigation, so it is no `nav`. Sign out reads "Sign out" and is named "Sign out of Passport Home"
+   * (its accessible name and its tooltip, D893), apart from "Sign out this device" under "Devices and auto-approve".
+   */
+  function renderAccount(): void {
+    keptLines = 0;
+    bar.account.className = 'home-top-account';
+    const out = button('Sign out', signOut, { id: 'home-sign-out', sm: true, ariaLabel: HOME_TEXT.signOutName });
+    out.setAttribute('title', HOME_TEXT.signOutName);
+    bar.account.replaceChildren(d.h('div', { class: 'home-account' }, d.h('p', { class: account?.provider === 'email' && emailAddress ? 'home-who home-who-email' : 'home-who' }, whoText(), out)));
+  }
+
+  /**
+   * The signed-in page's frame: built once per sign-in, so a banner or a notice never rebuilds what the user is reading.
+   * Who is signed in, Sign out and the sign-in's notice are in the top bar, outside it (D888). Each view brings its own
+   * `h1` (D893): the product's name is in the bar's lockup, not a heading on every view.
+   */
   function renderShell(): void {
-    d.show(
-      d.h(
-        'section',
-        { class: 'panel home' },
-        d.h(
-          'header',
-          { class: 'home-head' },
-          d.h('h1', { attrs: { id: 'home-title', tabindex: '-1' } }, BRAND.home),
-          d.h('p', { class: account?.provider === 'email' && emailAddress ? 'home-who home-who-email' : 'home-who' }, whoText(), button('Sign out', signOut, { id: 'home-sign-out', sm: true })),
-        ),
-        d.h('div', { attrs: { id: 'home-banner', 'aria-live': 'polite' } }),
-        d.h('div', { attrs: { id: 'home-notice' } }),
-        d.h('div', { attrs: { id: 'home-content' } }),
-      ),
-    );
+    d.show(d.h('section', { class: 'panel home' }, d.h('div', { attrs: { id: 'home-content' } })));
+    renderAccount();
     renderBanner();
     renderContent();
   }
 
   function renderBanner(): void {
     if (stage !== 'signed_in') return;
+    // Where the page was scrolled before the bar changes (a scroll event may not have come yet).
+    noteBarChange();
+    fill('home-banner', ...bannerParts());
+    barChanged();
+    layoutChanged();
+    updateChip();
+  }
+
+  /** What the bar's notice shows: a sign-in again that didn't finish, then the sign-in's own state. */
+  function bannerParts(): Child[] {
+    const failed = renewProblem
+      ? problemView(renewProblem, 'home-renew-problem', () => {
+          renewProblem = null;
+          renderBanner();
+        })
+      : null;
     if (signingIn && emailBox) {
       // Signing in again with email: the code screens, kept as they are while the banner is drawn again.
-      fill('home-banner', d.h('div', { class: 'home-banner home-banner-email jp-card' }, emailBox));
-      return;
+      return [d.h('div', { class: 'home-banner home-banner-email jp-card' }, emailBox)];
     }
     if (signingIn) {
-      fill('home-banner', alert(d, 'info', { tag: 'div', class: 'home-banner note' }, d.h('p', {}, 'Finish signing in with Google in the other window.'), button('Cancel', () => signInFailed(null), { id: 'home-cancel', sm: true })));
-      return;
+      return [alert(d, 'info', { tag: 'div', class: 'home-banner note' }, d.h('p', {}, 'Finish signing in with Google in the other window.'), button('Cancel', () => signInFailed(null), { id: 'home-cancel', sm: true }))];
     }
     // Sign in again with the method this account uses.
     const again = () => button('Sign in again', account?.provider === 'email' ? beginEmailSignIn : beginSignIn, { class: 'primary', id: 'home-sign-in-again', sm: true });
+    // The warning and the end keep the space of the longest of their sentences (ui.ts reservedLine), so the bar's
+    // height doesn't change when one becomes the other (D888).
+    const sessionLine = (text: string): HTMLElement => reservedLine(d, d.h('p', {}, text), 'home-banner-text', [ENDING_TEXT(2), ENDING_TEXT(1), ENDED_TEXT]).box;
     if (session === 'ending' && identity) {
       const minutes = Math.max(1, Math.ceil((identity.endsAtMs - clock.now()) / 60_000));
-      fill(
-        'home-banner',
-        alert(
-          d,
-          'warning',
-          { tag: 'div', class: 'home-banner note', attrs: { id: 'home-ending' } },
-          d.h('p', {}, `Your sign-in to ${BRAND.home} ends in about ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}. Everything on screen stays. To load anything new after that, sign in again.`),
-          again(),
-        ),
-      );
-    } else if (session === 'ended') {
-      fill(
-        'home-banner',
-        alert(d, 'warning', { tag: 'div', class: 'home-banner note', attrs: { id: 'home-ended' } }, d.h('p', {}, `Your sign-in to ${BRAND.home} has ended. Everything on screen stays. To load anything new, sign in again.`), again()),
-      );
-    } else {
-      fill('home-banner');
+      return [failed, alert(d, 'warning', { tag: 'div', class: 'home-banner note', attrs: { id: 'home-ending' } }, sessionLine(ENDING_TEXT(minutes)), again())];
     }
+    if (session === 'ended') {
+      return [failed, alert(d, 'warning', { tag: 'div', class: 'home-banner note', attrs: { id: 'home-ended' } }, sessionLine(ENDED_TEXT), again())];
+    }
+    return [failed];
   }
 
+  /** The refusal the top of the page shows now: a change of it moves the page, so it starts the guard over (D888). */
+  let noticeShown: HomeProblem | null = null;
   function renderNotice(): void {
     if (stage !== 'signed_in') return;
+    if (noticeShown !== problem) {
+      noticeShown = problem;
+      layoutChanged();
+    }
     fill(
       'home-notice',
       problem
@@ -1168,26 +2131,127 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     );
   }
 
+  /** Numbers the rows' descriptions so every id on the page is its own. */
+  let rowSeq = 0;
   const scopeTitle = (scope: HomeScope): string => scope.apps[0]?.name ?? 'An app that is no longer listed';
 
-  function scopeCard(scope: HomeScope): HTMLElement {
-    const cover = coverageText(scope.coverage, scope.mine);
-    return d.h(
-      'li',
-      { class: 'home-card jp-card', attrs: { 'data-scope': scope.scopeId } },
-      scope.apps.length > 0 ? d.h('div', { class: 'home-card-apps' }, ...scope.apps.map((a) => appLine(a, 1))) : d.h('p', { class: 'muted' }, scopeTitle(scope)),
-      d.h('div', { class: 'home-card-foot' }, badge(cover.badge, cover.tone), button('View', () => openApp(scope.scopeId), { class: 'home-open', ariaLabel: `View ${scopeTitle(scope)}`, sm: true })),
+  /**
+   * One wallet (or an app where the user has none) as one row (D893): ONE button, so a click, a tap, Enter and Space all
+   * open it. Its tile is the first app's logo over a neutral placeholder (a logo that is missing or fails to load leaves
+   * the placeholder); its title names every app that shares the wallet, with their state badges; under it, quieter, where
+   * the first app runs and how many more addresses there are; then the coverage badge, exactly as the cards had it. All
+   * of it partner-supplied text, except the badges.
+   */
+  function scopeRow(scope: HomeScope): HTMLElement {
+    // D897: a wallet two or more apps share reads "the apps" in its badge too.
+    const cover = coverageText(scope.coverage, scope.mine, false, scope.apps.length);
+    const origins = scope.apps.flatMap((a) => a.origins);
+    const first = origins[0];
+    // What a screen reader names the row (PR 116's review): the apps, each with its state, then the badge, in words with
+    // pauses ("Sodax, Sodax Earn (Paused), Safe if the app closes"); where the first app runs is the row's description,
+    // not its name. Journear's own words around the partner's names, set as an attribute value, never markup.
+    const stateWords = (a: HomeApp): string[] => [STATUS_TEXT[a.status], a.environment === 'test' ? 'Test app' : null].filter((w): w is string => w !== null);
+    // D922: a row names at most HOME_MAX_APPS apps (after "Show all apps" too), then counts the rest, never dropping one
+    // without a word.
+    const rowApps = scope.apps.slice(0, HOME_MAX_APPS);
+    const more = Math.max(scope.appsTotal, scope.apps.length) - rowApps.length;
+    const named = (rowApps.length > 0 ? rowApps.map((a) => (stateWords(a).length > 0 ? `${a.name} (${stateWords(a).join(', ')})` : a.name)).join(', ') : scopeTitle(scope)) + (more > 0 ? `,${HOME_TEXT.moreApps(more)}` : '');
+    const whereId = `home-row-where-${(rowSeq += 1)}`;
+    const title =
+      scope.apps.length > 0
+        ? [
+            ...rowApps.flatMap((a, i) => [i > 0 ? d.h('span', { class: 'home-row-sep', attrs: { 'aria-hidden': 'true' } }, ' · ') : null, d.h('span', { class: 'home-row-app' }, d.h('span', { class: 'home-row-name' }, a.name), ...appBadges(a))]),
+            more > 0 ? d.h('span', { class: 'home-row-more' }, HOME_TEXT.moreApps(more)) : null,
+          ]
+        : [scopeTitle(scope)];
+    const row = d.h(
+      'button',
+      { class: 'home-row', attrs: { type: 'button', 'data-scope': scope.scopeId, 'aria-label': `${named}, ${cover.badge}`, ...(first !== undefined ? { 'aria-describedby': whereId } : {}) } },
+      d.h('span', { class: 'home-tile', attrs: { 'aria-hidden': 'true' } }, icon(d, 'wallet'), scope.apps.map((a) => appLogo(d, env, a.logoUrl)).find((img) => img !== null) ?? null),
+      d.h(
+        'span',
+        { class: 'home-row-text' },
+        d.h('span', { class: 'home-row-title' }, ...title),
+        first !== undefined ? d.h('span', { class: 'home-row-sub', attrs: { id: whereId } }, originText(d, first), origins.length > 1 ? HOME_TEXT.moreSites(origins.length - 1) : null) : null,
+      ),
+      badge(cover.badge, cover.tone),
+      icon(d, 'chev-r', 'chev'),
     );
+    row.addEventListener('click', (e) => {
+      if (isGesture(e)) openWallet(scope.scopeId);
+    });
+    return d.h('li', {}, row);
   }
 
-  const cards = (rows: HomeScope[]): HTMLElement => d.h('ul', { class: 'home-cards' }, ...rows.map(scopeCard));
+  const rows = (scopes: HomeScope[], id?: string): HTMLElement => d.h('ul', { class: 'home-rows', ...(id ? { attrs: { id } } : {}) }, ...scopes.map(scopeRow));
+
+  /** A "Your account" row: one button that opens its view. */
+  function accountRow(id: string, ic: 'device' | 'person', title: string, sub: string, open: () => void): HTMLElement {
+    const row = d.h(
+      'button',
+      { class: 'home-row', attrs: { type: 'button', id, 'aria-describedby': `${id}-about` } },
+      d.h('span', { class: 'home-tile home-tile-own', attrs: { 'aria-hidden': 'true' } }, icon(d, ic)),
+      // Named by its title; its line is the description.
+      d.h('span', { class: 'home-row-text' }, d.h('span', { class: 'home-row-title' }, title), d.h('span', { class: 'home-row-sub', attrs: { id: `${id}-about`, 'aria-hidden': 'true' } }, sub)),
+      icon(d, 'chev-r', 'chev'),
+    );
+    row.addEventListener('click', (e) => {
+      if (isGesture(e)) open();
+    });
+    return d.h('li', {}, row);
+  }
+
+  /** A group's empty or failed state (the system's empty state): an icon, what is missing, why, and what to do. */
+  const stateBox = (id: string, ic: 'wallet' | 'search' | 'warn' | 'info', title: string, text: string, ...more: Child[]): HTMLElement =>
+    d.h('div', { class: 'jp-empty home-empty', attrs: { id } }, icon(d, ic), d.h('strong', {}, title), d.h('span', {}, text), ...more);
+
+  /** A list on its way: two placeholder rows (hidden from screen readers), and the words for them when there are some. */
+  const loadingRows = (id: string, words: string | null): HTMLElement =>
+    d.h(
+      'div',
+      { class: 'home-loading', attrs: { id } },
+      words ? d.h('p', { class: 'muted', attrs: { role: 'status' } }, words) : null,
+      d.h('ul', { class: 'home-rows home-rows-loading', attrs: { 'aria-hidden': 'true' } }, ...[0, 1].map(() => d.h('li', {}, d.h('span', { class: 'home-row home-row-skeleton' }, d.h('span', { class: 'home-tile' }), d.h('span', { class: 'home-row-text' }, d.h('span', { class: 'jp-skel home-skeleton-line' }), d.h('span', { class: 'jp-skel home-skeleton-line short' })))))),
+    );
+
+  /** The refusal's slot (`#home-notice`) where it belongs on this view; none where the refusal shows elsewhere. */
+  const noticeSlot = (at: 'top' | 'others'): HTMLElement | null => (problemAt === at ? d.h('div', { class: 'home-notice', attrs: { id: 'home-notice' } }) : null);
+
+  /** A view's way back to the front page (D893): "Your wallets", a quiet link-like button. */
+  const backLink = (): HTMLElement => button(HOME_TEXT.back, goFront, { class: 'home-back', id: 'home-back', kind: 'ghost', sm: true, icon: 'chev-l' });
 
   function renderContent(): void {
     if (stage !== 'signed_in') return;
-    renderNotice();
-    const open = openScope ? findScope(openScope) : null;
-    if (open) fill('home-content', ...appPage(open));
+    // What has focus in the page, so a redraw doesn't take it away (D893: the search can be typed in while the list
+    // loads, and the list's arrival redraws the page; a Copy pressed again after a check, …).
+    const doc = win.document;
+    const active = doc.activeElement as HTMLElement | null;
+    const keep = active && active.id && byId('home-content')?.contains(active) ? active.id : null;
+    const caret = active instanceof (doc.defaultView?.HTMLInputElement ?? HTMLInputElement) ? ([active.selectionStart, active.selectionEnd] as const) : null;
+    const v = viewing;
+    if (v.kind === 'wallet') {
+      // A fresher copy of the listing when the page has one (a "Check now"); else the one it was opened with.
+      v.scope = findScope(v.scope.scopeId) ?? v.scope;
+      fill('home-content', ...appPage(v.scope));
+    } else if (v.kind === 'devices') fill('home-content', backLink(), devices.frontView());
+    else if (v.kind === 'profile') fill('home-content', backLink(), profile.frontView());
     else fill('home-content', ...frontPage());
+    if (keep) {
+      const again = byId(keep);
+      if (again && doc.activeElement !== again && !again.hasAttribute('disabled') && focusQuiet(again) && caret && again instanceof (doc.defaultView?.HTMLInputElement ?? HTMLInputElement)) {
+        try {
+          again.setSelectionRange(caret[0], caret[1]);
+        } catch {
+          // Not every input has a caret.
+        }
+      }
+    }
+    renderNotice();
+    // The window's title follows the view's heading (D893): "Wallet details – Passport Home".
+    const h1 = byId('home-content')?.querySelector('h1') ?? null;
+    setTitle(h1 ? homeViewTitle(headingText(h1)) : BRAND.home);
+    watchAbove();
+    updateChip();
   }
 
   function frontPage(): Child[] {
@@ -1201,74 +2265,98 @@ export function startHomePage(deps: HomePageDeps): HomePage {
       if ((e as KeyboardEvent).key === 'Enter' && isGesture(e)) track(runSearch());
     });
     const others = listed.filter((s) => s.scopeId !== linked?.scopeId);
+    // The first list failed: the group says so, with the refusal and "Try again" together (never a lone button).
+    const failed = (): HTMLElement => {
+      const box = stateBox(
+        'home-list-failed',
+        'warn',
+        HOME_TEXT.walletsFailedTitle,
+        problem?.text ?? HOME_TEXT.walletsFailed,
+        problem ? d.h('span', { class: 'code muted' }, supportCode(problem.code)) : null,
+        problem?.requestId ? d.h('span', { class: 'code muted' }, supportRequest(problem.requestId)) : null,
+        d.h('span', { class: 'actions' }, button(HOME_TEXT.retry, () => track(loadFirst()), { class: 'primary', id: 'home-reload' })),
+      );
+      box.setAttribute('role', 'alert');
+      return box;
+    };
+    const othersList = (): Child[] => {
+      if (loading) return [loadingRows('home-others-loading', null)];
+      if (list === 'error') return [d.h('p', { class: 'muted', attrs: { id: 'home-others-failed' } }, HOME_TEXT.othersFailed)];
+      if (others.length === 0 && !nextCursor) return [stateBox('home-others-empty', 'info', HOME_TEXT.othersEmptyTitle, HOME_TEXT.othersEmpty)];
+      return [
+        others.length > 0 ? rows(others, 'home-others-list') : null,
+        nextCursor ? d.h('div', { class: 'actions start' }, button(busy === 'more' ? 'Loading…' : 'Show more', () => track(loadMore()), { id: 'home-more', disabled: busy !== null })) : null,
+      ];
+    };
     return [
-      d.h('h2', { attrs: { id: 'home-mine-title' } }, 'Your apps'),
-      loading
-        ? d.h('p', { class: 'muted', attrs: { role: 'status', id: 'home-loading' } }, 'Loading your apps…')
-        : list === 'error'
-          ? d.h('div', { class: 'actions start' }, button('Try again', () => track(loadFirst()), { class: 'primary', id: 'home-reload' }))
-          : mine.length > 0
-            ? cards(mine)
-            : empty('home-empty', 'Nothing here yet', `No apps yet for this ${accountName()}. An app appears here once you have signed in to it with ${BRAND.company}.`),
+      d.h(
+        'section',
+        { class: 'home-group', attrs: { id: 'home-mine', 'aria-labelledby': 'home-title' } },
+        d.h('div', { class: 'home-view-head' }, d.h('h1', { attrs: { id: 'home-title', tabindex: '-1' } }, HOME_TEXT.walletsTitle), d.h('p', { class: 'home-lede' }, HOME_TEXT.walletsLede)),
+        list === 'error' ? null : noticeSlot('top'),
+        loading
+          ? loadingRows('home-loading', HOME_TEXT.walletsLoading)
+          : list === 'error'
+            ? failed()
+            : mine.length > 0
+              ? rows(mine, 'home-mine-list')
+              : stateBox('home-empty', 'wallet', HOME_TEXT.walletsEmptyTitle, HOME_TEXT.walletsEmpty(accountName())),
+      ),
       list === 'ready' && linked && !mine.some((s) => s.scopeId === linked?.scopeId)
         ? d.h(
             'section',
-            { attrs: { id: 'home-linked', 'aria-labelledby': 'home-linked-title' } },
-            d.h('h2', { attrs: { id: 'home-linked-title' } }, 'The app from your link'),
+            { class: 'home-group', attrs: { id: 'home-linked', 'aria-labelledby': 'home-linked-title' } },
+            d.h('h2', { attrs: { id: 'home-linked-title' } }, HOME_TEXT.linkedTitle),
             alert(d, 'info', { class: 'note' }, `The link you opened is for the app below. ${BRAND.company} has no wallet on record for this ${accountName()} in it. Its name and address are the app’s own, not ${BRAND.company}’s.`),
-            cards([linked]),
+            rows([linked]),
           )
         : null,
-      list === 'ready' ? devices.frontView() : null,
-      list === 'ready' ? profile.frontView() : null,
-      list === 'ready'
-        ? d.h(
-            'section',
-            { class: 'home-find', attrs: { role: 'search', 'aria-labelledby': 'home-find-title' } },
-            d.h('h2', { attrs: { id: 'home-find-title' } }, 'Find an app'),
-            d.h(
-              'div',
-              { class: 'jp-field home-search-field' },
-              d.h('label', { class: 'jp-label', attrs: { for: 'home-search' } }, 'App name'),
-              input,
-              d.h('p', { class: 'jp-hint', attrs: { id: 'home-search-help' } }, 'Some apps appear only when you type their whole name.'),
-            ),
-            d.h(
-              'div',
-              { class: 'actions start' },
-              button(busy === 'search' ? 'Searching…' : 'Search', () => track(runSearch()), { id: 'home-search-go', disabled: busy !== null }),
-              search
-                ? button(
-                    'Clear',
-                    () => {
-                      search = null;
-                      searchDraft = '';
-                      problem = null;
-                      renderContent();
-                    },
-                    { id: 'home-search-clear' },
-                  )
-                : null,
-            ),
+      d.h(
+        'section',
+        { class: 'home-group', attrs: { id: 'home-your-account', 'aria-labelledby': 'home-account-title' } },
+        d.h('h2', { attrs: { id: 'home-account-title' } }, HOME_TEXT.accountTitle),
+        d.h('ul', { class: 'home-rows' }, accountRow('home-open-devices', 'device', HOME_DEVICES_TITLE, HOME_TEXT.devicesRow, () => openAccount('devices')), accountRow('home-open-profile', 'person', HOME_NAME_TITLE, HOME_TEXT.nameRow, () => openAccount('profile'))),
+      ),
+      d.h(
+        'section',
+        { class: 'home-group home-find', attrs: { id: 'home-others', 'aria-labelledby': 'home-others-title' } },
+        d.h('div', { class: 'home-view-head' }, d.h('h2', { attrs: { id: 'home-others-title' } }, HOME_TEXT.othersTitle), d.h('p', { class: 'home-lede' }, HOME_TEXT.othersLede)),
+        d.h(
+          'div',
+          { class: 'jp-field home-search-field', attrs: { role: 'search' } },
+          d.h('label', { class: 'jp-label', attrs: { for: 'home-search' } }, HOME_TEXT.searchLabel),
+          d.h(
+            'div',
+            { class: 'home-search-row' },
+            input,
+            button(busy === 'search' ? 'Searching…' : 'Search', () => track(runSearch()), { id: 'home-search-go', disabled: busy !== null, icon: 'search' }),
             search
-              ? d.h(
-                  'div',
-                  { attrs: { id: 'home-results' } },
-                  d.h('h3', { attrs: { id: 'home-results-title', tabindex: '-1' } }, 'Results for ', d.h('strong', {}, search.term)),
-                  search.results.length > 0 ? cards(search.results) : d.h('p', { class: 'muted', attrs: { id: 'home-no-results' } }, 'No app found with that name.'),
+              ? button(
+                  'Clear',
+                  () => {
+                    search = null;
+                    searchDraft = '';
+                    problem = null;
+                    renderContent();
+                  },
+                  { id: 'home-search-clear' },
                 )
               : null,
-          )
-        : null,
-      list === 'ready' && !search && others.length > 0
-        ? d.h(
-            'section',
-            { attrs: { 'aria-labelledby': 'home-others-title' } },
-            d.h('h2', { attrs: { id: 'home-others-title' } }, `Other apps that use ${BRAND.company}`),
-            cards(others),
-            nextCursor ? d.h('div', { class: 'actions start' }, button(busy === 'more' ? 'Loading…' : 'Show more', () => track(loadMore()), { id: 'home-more', disabled: busy !== null })) : null,
-          )
-        : null,
+          ),
+          d.h('p', { class: 'jp-hint', attrs: { id: 'home-search-help' } }, HOME_TEXT.searchHint),
+        ),
+        noticeSlot('others'),
+        ...(search
+          ? [
+              d.h(
+                'div',
+                { attrs: { id: 'home-results' } },
+                d.h('h3', { attrs: { id: 'home-results-title', tabindex: '-1' } }, 'Results for ', d.h('strong', {}, search.term)),
+                search.results.length > 0 ? rows(search.results, 'home-results-list') : stateBox('home-no-results', 'search', HOME_TEXT.noResultsTitle, HOME_TEXT.noResults),
+              ),
+            ]
+          : othersList()),
+      ),
     ];
   }
 
@@ -1279,7 +2367,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
       () => {
         const c = clipboard();
         // A copy that worked is a toast (nothing to do about it); one that didn't stays on the page, under the
-        // addresses, because the user has to copy by hand.
+        // addresses, because the user has to copy by hand. Its line keeps its space (D888): nothing below it moves.
         const failed = (text: string) => {
           copied = text;
           fill('home-copied', text);
@@ -1289,7 +2377,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
             fill('home-copied');
           }, COPIED_MS);
         };
-        if (!c) return failed(`This browser can’t copy for you. Select the ${what} and copy it yourself.`);
+        if (!c) return failed(COPY_FAILED.none(what));
         track(
           c.writeText(value).then(
             () => {
@@ -1298,7 +2386,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
               fill('home-copied');
               toasts.show({ tone: 'success', title: `Copied the ${what}.` });
             },
-            () => failed(`This browser didn’t allow the copy. Select the ${what} and copy it yourself.`),
+            () => failed(COPY_FAILED.refused(what)),
           ),
         );
       },
@@ -1306,12 +2394,29 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     );
   }
 
+  /**
+   * D922: under a listing's apps, how many more use it and the button that shows them (one read of the listing alone);
+   * once that read carried as many as one answer can, what the user can do instead. Nothing when every app is shown.
+   */
+  function moreApps(scope: HomeScope): Child[] {
+    const more = scope.appsTotal - scope.apps.length;
+    if (more <= 0) return [];
+    const capped = scope.apps.length >= HOME_MAX_SCOPE_APPS;
+    // Some of the apps not shown are closed or paused: what isn't open, less what is shown that isn't.
+    const closedLeft = scope.appsTotal - scope.appsOpen - scope.apps.filter((a) => a.status !== 'active').length;
+    return [
+      d.h('p', { class: 'home-more-apps', attrs: { id: 'home-more-apps', tabindex: '-1' } }, HOME_TEXT.moreAppsLine(more, scope.mine, closedLeft > 0), capped ? ` ${HOME_TEXT.moreAppsCap(scope.apps.length, more)}` : null),
+      capped ? null : d.h('div', { class: 'actions start' }, button(busy === 'apps' ? 'Loading…' : HOME_TEXT.moreAppsButton, () => track(loadAllApps(scope)), { id: 'home-more-apps-button', disabled: busy !== null })),
+    ];
+  }
+
   /** One listing's page: its apps, whether Hana can open the wallet, the addresses on record and the Support ID. */
   function appPage(scope: HomeScope): Child[] {
     // The app the page's link named, the user's own included: a link can come from anyone ("open this, press Move this
     // wallet, paste the key here"), so the page never offers to open that wallet in this page load.
     const fromLink = linked?.scopeId === scope.scopeId || linkScope === scope.scopeId;
-    const cover = coverageText(scope.coverage, scope.mine, typeof homeExportRoute(scope, config, fromLink, account?.provider ?? 'google', emailApi !== null) !== 'string');
+    // PR 122's review: no "move it … under “Move wallet”" in the line (the tab is right there); plural for a shared wallet.
+    const cover = coverageText(scope.coverage, scope.mine, false, scope.apps.length);
     const stellar = STELLAR_ACCOUNT_URL[env.network];
     const nearExplorer = NEAR_ACCOUNT_URL[env.network];
     // Addresses on record, or, where Hana has none, those of the wallet the user opened here in this page.
@@ -1324,14 +2429,11 @@ export function startHomePage(deps: HomePageDeps): HomePage {
         { class: 'home-address' },
         d.h('p', { class: 'home-address-label' }, ADDRESS_LABEL[a.chain]),
         d.h('p', { class: 'mono home-address-value', attrs: { id: `home-address-${a.chain}` } }, a.address),
-        d.h(
-          'p',
-          { class: 'home-address-actions' },
-          copyButton(name, a.address, `home-copy-${a.chain}`),
-          // The link is built from a fixed address of Hana's choosing and an address of the chain's own form.
-          a.chain === 'stellar' && stellar ? d.h('a', { class: 'explorer', attrs: { href: `${stellar.url}${encodeURIComponent(a.address)}`, target: '_blank', rel: 'noopener noreferrer' } }, `View on ${stellar.name}`, icon(d, 'ext')) : null,
-          a.chain === 'near' && nearExplorer ? d.h('a', { class: 'explorer', attrs: { href: `${nearExplorer.url}${encodeURIComponent(a.address)}`, target: '_blank', rel: 'noopener noreferrer' } }, `View on ${nearExplorer.name}`, icon(d, 'ext')) : null,
-        ),
+        // Copy at the right of the address (option A's a2); the explorer link on its own line under them.
+        d.h('p', { class: 'home-address-actions' }, copyButton(name, a.address, `home-copy-${a.chain}`)),
+        // The link is built from a fixed address of Hana's choosing and an address of the chain's own form.
+        a.chain === 'stellar' && stellar ? d.h('p', { class: 'home-address-more' }, d.h('a', { class: 'explorer', attrs: { href: `${stellar.url}${encodeURIComponent(a.address)}`, target: '_blank', rel: 'noopener noreferrer' } }, `View on ${stellar.name}`, icon(d, 'ext'))) : null,
+        a.chain === 'near' && nearExplorer ? d.h('p', { class: 'home-address-more' }, d.h('a', { class: 'explorer', attrs: { href: `${nearExplorer.url}${encodeURIComponent(a.address)}`, target: '_blank', rel: 'noopener noreferrer' } }, `View on ${nearExplorer.name}`, icon(d, 'ext'))) : null,
       );
     });
     // D755: NEAR is on record only once the user signed in to this app through an SDK of 0.4.0 or later; say so plainly.
@@ -1345,40 +2447,155 @@ export function startHomePage(deps: HomePageDeps): HomePage {
         ),
       );
     }
+    // The line a failed copy leaves (D895, PR 122's review: no reserved space any more). D888 kept its space so nothing
+    // moved under the move flow's guarded buttons; Copy and those buttons are on different tabs now, and the line sits
+    // at the foot of the addresses, where it moves nothing above it.
+    const copyLine = { box: d.h('div', { class: 'home-copied-box' }, d.h('p', { class: 'copy-status', attrs: { id: 'home-copied', role: 'status' } }, copied)) };
+    // The apps' label: for the user's wallet, the apps that use it (D893); for an app where Journear has no wallet of
+    // theirs, as before.
+    const appsLabel = scope.mine ? (scope.apps.length > 1 ? HOME_TEXT.walletApps : HOME_TEXT.walletApp) : scope.apps.length > 1 ? 'Apps that share one wallet' : 'App';
+    const tab = viewing.kind === 'wallet' ? viewing.tab : 'addresses';
+    const panel = (which: HomeWalletTab, ...children: Child[]): HTMLElement => {
+      const el = d.h('div', { class: 'home-tabpanel', attrs: { id: `home-panel-${which}`, role: 'tabpanel', 'aria-labelledby': `home-tab-${which}`, tabindex: '0' } }, ...children);
+      if (which !== tab) el.setAttribute('hidden', '');
+      return el;
+    };
     return [
-      button('Back to all apps', closeApp, { class: 'home-back', id: 'home-back', kind: 'ghost', sm: true }),
-      // The heading is Hana's own words, always. An app's name is the partner's: it is a labelled value in the box below
-      // ("App"), never the heading of a page on Hana's origin.
-      d.h('h2', { attrs: { id: 'home-app-title', tabindex: '-1' } }, 'App details'),
-      d.h('h3', { attrs: { id: 'home-app-label' } }, scope.apps.length > 1 ? 'Apps that share one wallet' : 'App'),
-      scope.apps.length > 0 ? d.h('div', { class: 'home-card-apps home-app-all', attrs: { 'aria-labelledby': 'home-app-label', role: 'group' } }, ...scope.apps.map((a) => appLine(a, 5))) : d.h('p', { class: 'muted' }, scopeTitle(scope)),
-      d.h('h3', {}, cover.question),
-      d.h('p', { attrs: { id: 'home-coverage' } }, badge(cover.badge, cover.tone), ' ', busy === 'check' ? 'Checking…' : cover.detail),
-      scope.coverage === 'unknown' && busy !== 'check' ? d.h('div', { class: 'actions start' }, button('Check now', () => track(checkScope(scope)), { id: 'home-check' })) : null,
-      d.h('h3', {}, 'Your addresses'),
-      addressRows.length > 0
-        ? d.h('div', { class: 'home-addresses' }, fromWallet.length > 0 ? d.h('p', { class: 'muted', attrs: { id: 'home-opened-note' } }, 'From the wallet you opened on this page. Journear had no address on record for you here.') : null, ...addressRows)
-        : d.h('p', { class: 'muted', attrs: { id: 'home-no-address' } }, scope.mine ? 'Journear has no address on record for you in this app yet.' : `Journear has no wallet on record for this ${accountName()} in this app.`),
-      scope.supportId
-        ? d.h(
+      backLink(),
+      d.h(
+        'section',
+        { class: 'home-app-details', attrs: { 'aria-labelledby': 'home-app-title' } },
+        // The heading is Journear's own words, always, and names the view (D893): "Wallet details" for the user's wallet,
+        // "App details" for an app where they have none. An app's name is the partner's: it is a labelled value in the
+        // box below, never the heading of a page on Journear's origin.
+        d.h('h1', { attrs: { id: 'home-app-title', tabindex: '-1' } }, scope.mine ? HOME_TEXT.walletTitle : HOME_TEXT.appTitle),
+        noticeSlot('top'),
+        // D895: the wallet's head, above its tabs (option A's a2): which apps use it, and whether it needs them. Labels,
+        // not headings: the tabs' panels hold the page's sections.
+        // The apps in their box, its label inside it (option A's a2).
+        d.h(
+          'div',
+          { class: 'home-card-apps home-app-all', attrs: { 'aria-labelledby': 'home-app-label', role: 'group' } },
+          d.h('p', { class: 'home-app-label', attrs: { id: 'home-app-label' } }, appsLabel),
+          // Each app with where it runs first ("and N more"), side by side where they fit (PR 122's review: a shorter head).
+          ...(scope.apps.length > 0 ? scope.apps.map((a) => appLine(a, 1)) : [d.h('p', { class: 'muted' }, scopeTitle(scope))]),
+        ),
+        // D922: Journear's words about the apps left out, under the partner's box, never inside it.
+        ...moreApps(scope),
+        // D925 (D913 question 10): on the person's wallet of a scope several partners' apps share.
+        // PR 153's review: only once two or more apps use the wallet ("which of them" means nothing with one).
+        scope.mine && scope.sharedScope && scope.appsTotal >= 2 ? d.h('p', { class: 'home-shared-seen', attrs: { id: 'home-shared-seen' } }, HOME_TEXT.sharedSeen) : null,
+        // Whether it needs them: the badge on its own line, then the answer; the question is read to a screen reader
+        // only (the answer starts "No." or "Yes.").
+        d.h('p', { attrs: { id: 'home-coverage' } }, ...coverageParts(d, cover, busy === 'check', badge(cover.badge, cover.tone))),
+        scope.coverage === 'unknown' && busy !== 'check' ? d.h('div', { class: 'actions start' }, button('Check now', () => track(checkScope(scope)), { id: 'home-check' })) : null,
+      ),
+      walletTabs(scope, tab),
+      panel(
+        'addresses',
+        // The addresses and the Support ID: side by side where there is room, one above the other on a phone.
+        d.h(
+          'div',
+          { class: 'home-app-split' },
+          d.h(
             'div',
-            { class: 'home-support' },
-            d.h('h3', {}, 'Support ID'),
-            d.h('p', {}, d.h('span', { class: 'mono', attrs: { id: 'home-support-id' } }, scope.supportId), ' ', copyButton('Support ID', scope.supportId, 'home-copy-support')),
-            d.h('p', { class: 'muted' }, 'Give this to the app’s support team if you need help. It doesn’t reveal your email or your Google account.'),
-          )
-        : null,
-      d.h('p', { class: 'copy-status', attrs: { id: 'home-copied', role: 'status' } }, copied),
-      // Where the per-app tools go: the devices signed in to it, the name it gets, and moving the wallet out (last, never
-      // featured).
-      d.h('div', { attrs: { id: 'home-app-extras' } }, devices.appView(scope), profile.appView(scope), moving.view(scope, fromLink)),
+            { class: 'home-app-addresses' },
+            d.h('h2', {}, 'Your addresses'),
+            addressRows.length > 0
+              ? d.h(
+                  'div',
+                  { class: 'home-addresses' },
+                  fromWallet.length > 0 ? d.h('p', { class: 'muted', attrs: { id: 'home-opened-note' } }, 'From the wallet you opened on this page. Journear had no address on record for you here.') : null,
+                  ...addressRows,
+                  // The copy line, at the card's foot (its space kept, so nothing anywhere moves when it speaks).
+                  copyLine.box,
+                )
+              : d.h('p', { class: 'muted', attrs: { id: 'home-no-address' } }, scope.mine ? HOME_TEXT.noAddress : `${BRAND.company} has no wallet on record for this ${accountName()} in this app.`),
+          ),
+          scope.supportId
+            ? d.h(
+                'div',
+                { class: 'home-support' },
+                // D925: on a wallet several partners' apps share, this is the person's code for the whole scope, which
+                // every app made before the mark and the scope's owner hold; read out to another app's support it would
+                // match them, so it is labelled as Journear's own.
+                d.h('h2', {}, scope.sharedScope ? HOME_TEXT.supportSharedTitle : HOME_TEXT.supportTitle),
+                d.h('p', {}, d.h('span', { class: 'mono', attrs: { id: 'home-support-id' } }, scope.supportId), ' ', copyButton('Support ID', scope.supportId, 'home-copy-support')),
+                d.h('p', { class: 'muted', attrs: { id: 'home-support-line' } }, scope.sharedScope ? HOME_TEXT.supportSharedLine : HOME_TEXT.supportLine),
+                // With no addresses, the copy line is the Support ID's.
+                addressRows.length === 0 ? copyLine.box : null,
+              )
+            : null,
+        ),
+      ),
+      // Security (D895, D897): who can open this wallet, where it is signed in, then (D901) one card for what its apps
+      // get from the person: the email sharing (read with the devices) and the name, each part with its own button.
+      panel(
+        'security',
+        d.h(
+          'div',
+          { class: 'home-tools', attrs: { id: 'home-app-extras' } },
+          signIns.appView(scope),
+          devices.appView(scope),
+          d.h(
+            'section',
+            { class: 'home-gets', attrs: { id: 'home-app-gets', 'aria-labelledby': 'home-app-gets-title' } },
+            d.h('h2', { attrs: { id: 'home-app-gets-title' } }, HOME_TEXT.getsTitle(scope.apps.length)),
+            d.h('p', { class: 'home-set-summary', attrs: { id: 'home-app-gets-summary' } }, HOME_TEXT.getsLine),
+            devices.emailView(scope),
+            profile.appView(scope),
+          ),
+        ),
+      ),
+      // Moving the wallet out, on a tab of its own (never featured: the last tab). Leaving the tab locks it.
+      panel('move', d.h('div', { class: 'home-tools' }, moving.view(scope, fromLink))),
     ];
+  }
+
+  /**
+   * The wallet's tabs (D895; WAI-ARIA tabs with manual activation): one tab stop, the arrow keys, Home and End move
+   * between the tabs, Enter or Space (a button's click) opens one. Opening is never automatic on an arrow key: opening
+   * "Move wallet" is a history entry (D901), and leaving it locks an opened wallet.
+   */
+  function walletTabs(scope: HomeScope, tab: HomeWalletTab): HTMLElement {
+    const icons: Readonly<Record<HomeWalletTab, Parameters<typeof icon>[1]>> = { addresses: 'wallet', security: 'shield', move: 'arrow' };
+    const tabs = HOME_WALLET_TABS.map((which) => {
+      const el = d.h(
+        'button',
+        { class: which === 'move' ? 'jp-tab home-tab home-tab-move' : 'jp-tab home-tab', attrs: { type: 'button', role: 'tab', id: `home-tab-${which}`, 'aria-selected': String(which === tab), 'aria-controls': `home-panel-${which}`, tabindex: which === tab ? '0' : '-1' } },
+        icon(d, icons[which]),
+        HOME_TEXT.tabs[which],
+      );
+      el.addEventListener('click', (e) => {
+        if (isGesture(e)) selectTab(which);
+      });
+      return el;
+    });
+    const list = d.h('div', { class: 'jp-tabs home-tabs', attrs: { role: 'tablist', 'aria-label': scope.mine ? HOME_TEXT.tabsWallet : HOME_TEXT.tabsApp } }, ...tabs);
+    list.addEventListener('keydown', (e) => {
+      const key = (e as KeyboardEvent).key;
+      const at = tabs.findIndex((t) => t === win.document.activeElement);
+      if (at < 0) return;
+      const to = key === 'ArrowRight' ? (at + 1) % tabs.length : key === 'ArrowLeft' ? (at + tabs.length - 1) % tabs.length : key === 'Home' ? 0 : key === 'End' ? tabs.length - 1 : -1;
+      if (to < 0) return;
+      e.preventDefault();
+      tabs.forEach((t, i) => t.setAttribute('tabindex', i === to ? '0' : '-1'));
+      focusQuiet(tabs[to] ?? null);
+    });
+    // Focus leaving the list (PR 122's review): the tab stop goes back to the open tab, so Shift+Tab (or Tab) back into
+    // the list lands on it, not on a tab the arrows only passed over.
+    list.addEventListener('focusout', (e) => {
+      const to = (e as FocusEvent).relatedTarget as Node | null;
+      if (to && list.contains(to)) return;
+      tabs.forEach((t) => t.setAttribute('tabindex', t.getAttribute('aria-selected') === 'true' ? '0' : '-1'));
+    });
+    return list;
   }
 
   // ---- start ----
   async function loadConfig(): Promise<void> {
     stage = 'loading';
-    d.show(d.h('section', { class: 'panel home home-gate' }, d.h('h1', { attrs: { id: 'home-title', tabindex: '-1' } }, BRAND.home), d.h('p', { class: 'muted', attrs: { role: 'status' } }, 'Loading…')));
+    showGate(d.h('section', { class: 'panel home home-gate' }, d.h('h1', { attrs: { id: 'home-title', tabindex: '-1' } }, BRAND.home), d.h('p', { class: 'muted', attrs: { role: 'status' } }, 'Loading…')));
     try {
       config = await api.config();
     } catch (err) {
@@ -1398,7 +2615,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   if (isFramed(win)) {
     stage = 'stopped';
     signInError = plain('config_mismatch', `${BRAND.home} can’t run inside another page.`);
-    d.show(d.h('section', { class: 'panel error', attrs: { role: 'alert' } }, d.h('h1', {}, `${BRAND.home} stopped`), d.h('p', {}, signInError.text)));
+    showGate(d.h('section', { class: 'panel error', attrs: { role: 'alert' } }, d.h('h1', {}, `${BRAND.home} stopped`), d.h('p', {}, signInError.text)));
   } else {
     // Whoever opened this window gets no handle on it from here on.
     try {
@@ -1407,7 +2624,15 @@ export function startHomePage(deps: HomePageDeps): HomePage {
       // A browser that refuses the write still gives the opener nothing: the page takes no message from it.
     }
     win.addEventListener('message', onMessage);
-    win.document.body?.append(toasts.root);
+    // D893: Back and Forward between Home's views; the page restores scroll and focus itself.
+    win.addEventListener('popstate', onPopState);
+    try {
+      const h = hist();
+      if (h && 'scrollRestoration' in h) h.scrollRestoration = 'manual';
+    } catch {
+      // Scroll restoration is a convenience.
+    }
+    win.document.body?.append(toasts.root, chip);
     // A timer can fire late after the device slept: look again whenever the page is shown or focused.
     for (const type of ['focus', 'pageshow', 'visibilitychange']) win.addEventListener(type, () => checkSession());
     track(loadConfig());
@@ -1427,10 +2652,16 @@ export function startHomePage(deps: HomePageDeps): HomePage {
       return list;
     },
     get openScope() {
-      return openScope;
+      return viewing.kind === 'wallet' ? viewing.scope.scopeId : null;
+    },
+    get view() {
+      return viewing.kind;
+    },
+    get tab() {
+      return viewing.kind === 'wallet' ? viewing.tab : null;
     },
     get errorCode() {
-      return (stage === 'signed_in' ? problem : signInError)?.code ?? null;
+      return (stage === 'signed_in' ? (problem ?? renewProblem) : signInError)?.code ?? null;
     },
     get childName() {
       return childName;
@@ -1444,6 +2675,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     moving,
     devices,
     profile,
+    signIns,
     idle,
   };
 }

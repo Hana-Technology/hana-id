@@ -7,6 +7,7 @@
 // SDK's version or later), which is what a partner sends Hana's support with the Support ID. It is read only in its
 // exact shape (core `isApiRequestId`); a value of any other shape is dropped here.
 import { ErrorCode, type HanaErrorCode, type ProtocolError, isApiRequestId } from '@hana-id/core';
+import { userMessageFor } from './user-messages.ts';
 
 /** JSON-RPC codes the client itself uses (EIP-1474): bad arguments, an internal fault, a rate limit. */
 export const RpcCode = {
@@ -29,6 +30,18 @@ function checkedData(data: unknown): unknown {
   return Object.keys(rest).length === 0 ? undefined : rest;
 }
 
+// D871.
+/**
+ * The errors of a sponsored EVM action (HanaSponsorError marks itself, and toProviderRpcError carries the mark to
+ * the EIP-1193 provider's error), so `userMessage` reads a reason name that the NEAR relay shares as the action's. A
+ * WeakSet, so the errors' own fields, equality and JSON stay as they are.
+ */
+const sponsoredErrors = new WeakSet<Error>();
+export const markSponsored = <E extends Error>(e: E): E => {
+  sponsoredErrors.add(e);
+  return e;
+};
+
 /** What `hana.*` methods reject with. `code` is the vault's code, or one of RpcCode for a client-side check. */
 export class HanaError extends Error {
   override readonly name = 'HanaError';
@@ -48,6 +61,16 @@ export class HanaError extends Error {
    */
   get requestId(): string | null {
     return requestIdIn(this.data);
+  }
+
+  /**
+   * A plain sentence to show the user ("You rejected this in Journear Passport, or closed it. Nothing was
+   * approved."), worked out from `code` and `data.reason` alone; `message` stays the developer's. A getter, so the
+   * error's own fields are as before.
+   */
+  get userMessage(): string {
+    // A plain HanaError's shared reason names are the NEAR relay's; a HanaSponsorError's, the sponsored action's.
+    return userMessageFor(this.code, this.data, sponsoredErrors.has(this) ? 'sponsored_action' : 'near_relay');
   }
 
   static from(e: ProtocolError): HanaError {
@@ -90,6 +113,17 @@ export class ProviderRpcError extends Error {
     this.code = code;
     if (data !== undefined) this.data = data;
   }
+
+  /**
+   * The plain sentence for the user, as on a HanaError: from the Journear Passport code in `data.code` (and its
+   * `data.data.reason`) when there is one, else from this numeric code and `data`.
+   */
+  get userMessage(): string {
+    const d = this.data as { code?: unknown; data?: unknown } | undefined;
+    // The provider's errors are EVM ones: a shared reason name reads as a sponsored action's (marked or not).
+    const source = sponsoredErrors.has(this) ? 'sponsored_action' : undefined;
+    return typeof d === 'object' && d !== null && typeof d.code === 'string' ? userMessageFor(d.code, d.data, source) : userMessageFor(this.code, this.data, source);
+  }
 }
 
 /**
@@ -110,6 +144,11 @@ const STRING_TO_NUMERIC: Partial<Record<string, number>> = {
 export function toProviderRpcError(e: unknown): ProviderRpcError {
   if (e instanceof ProviderRpcError) return e;
   const h = asHanaError(e);
+  const out = toProviderRpcErrorOf(h);
+  return sponsoredErrors.has(h) ? markSponsored(out) : out;
+}
+
+function toProviderRpcErrorOf(h: HanaError): ProviderRpcError {
   if (typeof h.code === 'number') return new ProviderRpcError(h.code, h.message, h.data);
   const requestId = h.requestId;
   const data = { code: h.code, ...(requestId === null ? {} : { requestId }), ...(h.data === undefined ? {} : { data: h.data }) };

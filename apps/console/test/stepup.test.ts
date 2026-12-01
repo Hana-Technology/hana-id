@@ -5,13 +5,13 @@
 // a digest for another action or session, a stale iat, a sub mismatch, reuse, an expired action, a revoked session
 // between creation and callback, a flow finished in another browser; console-only kinds consume, change and audit
 // atomically, and a lost race writes nothing.
-import { originChangeDigest, ownerActionNonce, nonceOf, stepUpDigest } from '@hana-id/console-core';
+import { SHARED_WALLET_NO_AUTO_APPROVE, hex, labelChangeDigest, originChangeDigest, ownerActionNonce, nonceOf, sha256, stepUpDigest, utf8 } from '@hana-id/console-core';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { actionOf, breathe, createAction, getAs, member, postAs, stepUp } from './c10.ts';
 import { installChain, oidc, setChain, setScope, uninstallChain } from './chain.ts';
 import { MockGoogle, account, signIn } from './google.ts';
-import { auditRows, db, seedHotApp, shiftClock } from './helpers.ts';
+import { auditRows, db, linkPair, post, seedHotApp, shiftClock, system } from './helpers.ts';
 
 /** An auto-approve policy the validator accepts (apps/api/test/vault-helpers.ts autoApprovePolicy's shape). */
 const policyJson = () => ({
@@ -79,6 +79,51 @@ describe('origin.add: build, confirm with Google, the API verifies and proposes'
     for (const t of google.issued) expect(dump).not.toContain(t);
   });
 
+  it('D934: frame-only adds: the v2 nonce over the marked ones; the API stores them frame-only; the review says which; the audit counts them', async () => {
+    const { m, app } = await ownerWithApp();
+    const a = await createAction(m, 'origin.add', { appId: app.id, add: ['https://shop.partner.example', 'https://Widget.Partner.example'], frameOnly: ['https://widget.partner.example/'] });
+    expect(a.decoded).toMatchObject({
+      add: [
+        { origin: 'https://shop.partner.example', display: 'https://shop.partner.example', idn: false },
+        { origin: 'https://widget.partner.example', display: 'https://widget.partner.example', idn: false, frameOnly: true },
+      ],
+    });
+    expect((a.decoded as { add: Record<string, unknown>[] }).add[0]).not.toHaveProperty('frameOnly');
+    const version = (await env.HOT_DB.prepare('SELECT origins_version AS v FROM apps WHERE id = ?').bind(app.id).first<number>('v'))!;
+    const v2 = nonceOf(await originChangeDigest({ signer: 'signer.test.near', appId: app.id, add: ['https://shop.partner.example', 'https://widget.partner.example'], remove: [], frameOnly: ['https://widget.partner.example'], originsVersion: version }));
+    const s = await stepUp(google, m, a.id);
+    expect(s.nonce).toBe(v2);
+    expect((await actionOf(m, a.id)).body).toMatchObject({ status: 'ok', kind: 'origin.add' });
+    expect((await env.HOT_DB.prepare('SELECT origin, frame_only FROM app_origins WHERE app_id = ? AND active_from IS NULL ORDER BY origin').bind(app.id).all()).results).toEqual([
+      { origin: 'https://shop.partner.example', frame_only: 0 },
+      { origin: 'https://widget.partner.example', frame_only: 1 },
+    ]);
+    expect((await auditRows("action = 'origin.proposed' AND org_id = ?", m.org)).map((x) => JSON.parse(x.details_json))).toEqual([{ version: version + 1, added: 2, removed: 0, frameOnly: 1 }]);
+  });
+
+  it('D934: without a frame-only mark the action and its nonce are the older ones (v1); a mark that isn’t an add, or the localhost wildcard, is refused before Google', async () => {
+    const { m, app } = await ownerWithApp();
+    const a = await createAction(m, 'origin.add', { appId: app.id, add: ['https://plain.partner.example'], frameOnly: [] });
+    expect((a.decoded as { add: Record<string, unknown>[] }).add[0]).not.toHaveProperty('frameOnly');
+    const stored = await db.prepare('SELECT action_json FROM pending_actions WHERE id = ?').bind(a.id).first<string>('action_json');
+    expect(JSON.parse(stored!)).not.toHaveProperty('frame_only');
+    const version = (await env.HOT_DB.prepare('SELECT origins_version AS v FROM apps WHERE id = ?').bind(app.id).first<number>('v'))!;
+    expect((await stepUp(google, m, a.id)).nonce).toBe(nonceOf(await originChangeDigest({ signer: 'signer.test.near', appId: app.id, add: ['https://plain.partner.example'], remove: [], originsVersion: version })));
+    for (const params of [
+      { appId: app.id, add: ['https://x.partner.example'], frameOnly: ['https://y.partner.example'] },
+      { appId: app.id, add: ['http://localhost:*'], frameOnly: ['http://localhost:*'] },
+      { appId: app.id, add: ['https://x.partner.example'], frameOnly: 'https://x.partner.example' },
+    ]) {
+      const r = await postAs(m, `/api/orgs/${m.org}/actions`, { kind: 'origin.add', params });
+      expect([r.status, (r.body as { error: { code: string } }).error.code], JSON.stringify(params)).toEqual([400, 'bad_request']);
+    }
+    // D934: adding only frame-only addresses while removing every one that works on its own page: refused before Google.
+    const own = (await env.HOT_DB.prepare('SELECT origin FROM app_origins WHERE app_id = ? AND frame_only = 0').bind(app.id).all<{ origin: string }>()).results.map((x) => x.origin);
+    expect(own.length).toBeGreaterThan(0);
+    const lone = await postAs(m, `/api/orgs/${m.org}/actions`, { kind: 'origin.add', params: { appId: app.id, add: ['https://w.partner.example'], remove: own, frameOnly: ['https://w.partner.example'] } });
+    expect([lone.status, (lone.body as { error: { code: string } }).error.code]).toEqual([409, 'conflict']);
+  });
+
   it('is single use: a second fresh sign-in for the same action is refused before Google', async () => {
     const { m, app } = await ownerWithApp();
     const a = await createAction(m, 'origin.add', { appId: app.id, add: ['https://one.partner.example'] });
@@ -140,6 +185,31 @@ describe('policy.set: validated in the console, the consent preview data, propos
     expect(r).toMatchObject({ status: 400, body: { error: { code: 'policy_invalid' } } });
     const c = await postAs(m, `/api/orgs/${m.org}/apps/${app.id}/policy/check`, { policy: { v: 2 } });
     expect(c.status).toBe(400);
+  });
+});
+
+describe('policy.set for an app that shares a wallet (D915)', () => {
+  it('refused before any sign-in on a marked scope and for a platform-created app, with the words; an unmarked app is unchanged', async () => {
+    const { m, app } = await ownerWithApp();
+    await env.HOT_DB.prepare('UPDATE scopes SET app_user_ids = 1 WHERE scope_id = ?').bind(app.scope).run();
+    const r = await postAs(m, `/api/orgs/${m.org}/actions`, { kind: 'policy.set', params: { appId: app.id, policy: policyJson() } });
+    expect(r).toMatchObject({ status: 400, body: { error: { code: 'policy_invalid', message: SHARED_WALLET_NO_AUTO_APPROVE } } });
+    // A platform-created app on another, unmarked scope of the org.
+    const other = await ownerWithApp();
+    const key = `pk_test_Platform${Date.now().toString(36)}abcdefgh`.slice(0, 33);
+    await env.HOT_DB.prepare("INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_by_kind) VALUES ('app_platformc10', 'Platform', ?, ?, ?, 'active', 'free', 'platform')").bind(other.app.scope, other.m.org, key).run();
+    const p = await postAs(other.m, `/api/orgs/${other.m.org}/actions`, { kind: 'policy.set', params: { appId: 'app_platformc10', policy: policyJson() } });
+    expect(p).toMatchObject({ status: 400, body: { error: { code: 'policy_invalid', message: SHARED_WALLET_NO_AUTO_APPROVE } } });
+    // The staff-created app beside it is unchanged: its action is created, waiting for the sign-in.
+    const ok = await postAs(other.m, `/api/orgs/${other.m.org}/actions`, { kind: 'policy.set', params: { appId: other.app.id, policy: policyJson() } });
+    expect(ok.status).toBe(200);
+    // And the API's own answer, should the sign-in still run on a scope marked after the action was made.
+    const late = await ownerWithApp();
+    const a = await createAction(late.m, 'policy.set', { appId: late.app.id, policy: policyJson() });
+    await env.HOT_DB.prepare('UPDATE scopes SET app_user_ids = 1 WHERE scope_id = ?').bind(late.app.scope).run();
+    await stepUp(google, late.m, a.id);
+    expect((await actionOf(late.m, a.id)).body).toMatchObject({ status: 'failed' });
+    expect(await hotChanges(late.app.id)).toEqual([]);
   });
 });
 
@@ -416,5 +486,68 @@ describe('clock', () => {
     expect(a.expiresAt - Date.now()).toBeLessThanOrEqual(5 * 60_000);
     shiftClock(5 * 60_000 + 1000);
     expect((await actionOf(m, a.id)).body.status).toBe('expired');
+  });
+});
+
+describe('labels.set and labels.remove (D894): the API previews, the nonce binds the document, the API verifies and proposes', () => {
+  const doc = JSON.stringify({
+    schema: 'journear-labels/1',
+    context: { near: { network: 'testnet', account: 'stepup-club.testnet', codeHash: 'GKot5hBsd81kMupNCXHaqbhv3huEbxAFMLnpcX2hniwn' } },
+    display: { formats: { join: { call: { args: {} }, intent: { verb: 'join', object: 'the club' }, sentence: ['verb', 'object'], fields: [] } } },
+  });
+
+  it('a proposal: the screen shows the preview; the nonce is the label-change layout at the scope’s version; the API proposes it', async () => {
+    const { m, app } = await ownerWithApp();
+    const a = await createAction(m, 'labels.set', { scopeId: app.scope, document: doc, appIds: [app.id] });
+    expect(a.decoded).toMatchObject({ scopeId: app.scope, labelId: null, appIds: [app.id], labelsVersion: 0, preview: { formats: [{ key: 'join', sentence: 'join the club' }] } });
+    const expected = nonceOf(await labelChangeDigest({ signer: 'signer.test.near', scopeId: app.scope, kind: 'labels_set', labelId: '', docSha256: hex(await sha256(utf8(doc))), appIds: [app.id], labelsVersion: 0 }));
+    const s = await stepUp(google, m, a.id);
+    expect(s.nonce).toBe(expected);
+    const out = await actionOf(m, a.id);
+    expect(out.body).toMatchObject({ status: 'ok', kind: 'labels.set', outcome: { status: 'ok', version: 1 } });
+    const rows = (await env.HOT_DB.prepare('SELECT label_id, status, doc_text FROM label_changes WHERE scope_id = ?').bind(app.scope).all<{ label_id: string; status: string; doc_text: string }>()).results;
+    expect(rows).toEqual([{ label_id: expect.stringMatching(/^pl_/u), status: 'pending', doc_text: doc }]);
+    expect(await auditRows("action = 'labels.proposed' AND org_id = ?", m.org)).toHaveLength(1);
+
+    // The removal: immediate, its own nonce, the same proof.
+    const r = await createAction(m, 'labels.remove', { scopeId: app.scope, labelId: rows[0]!.label_id });
+    expect(r.decoded).toMatchObject({ labelId: rows[0]!.label_id, labelsVersion: 1, immediate: true });
+    const s2 = await stepUp(google, m, r.id);
+    expect(s2.nonce).toBe(nonceOf(await labelChangeDigest({ signer: 'signer.test.near', scopeId: app.scope, kind: 'labels_remove', labelId: rows[0]!.label_id, appIds: [], labelsVersion: 1 })));
+    expect((await actionOf(m, r.id)).body).toMatchObject({ status: 'ok', kind: 'labels.remove' });
+    expect(await env.HOT_DB.prepare('SELECT removed_at IS NOT NULL AS removed FROM partner_labels WHERE id = ?').bind(rows[0]!.label_id).first('removed')).toBe(1);
+  });
+
+  it('the emailed link cancels a waiting label change through POST /api/cancel, audited with its entry and no app', async () => {
+    const { m, app } = await ownerWithApp();
+    const a = await createAction(m, 'labels.set', { scopeId: app.scope, document: doc, appIds: [app.id] });
+    await stepUp(google, m, a.id);
+    const out = (await actionOf(m, a.id)).body as unknown as { outcome: { changeId: string; labelId: string } };
+    const changeId = out.outcome.changeId;
+    const pair = await linkPair();
+    const ack = await env.API_ADMIN.ackLabelNotice({ ...system(), changeId, cancelTokenHash: pair.hashB64 });
+    expect(ack.ok, JSON.stringify(ack)).toBe(true);
+    // Another token is refused and audits nothing.
+    const other = await linkPair();
+    expect((await post('/api/cancel', { changeId, token: other.tokenB64 })).status).toBe(403);
+    const res = await post('/api/cancel', { changeId, token: pair.tokenB64 });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ id: changeId, labelId: out.outcome.labelId, state: 'cancelled' });
+    expect(await env.HOT_DB.prepare('SELECT status, end_reason FROM label_changes WHERE id = ?').bind(changeId).first()).toEqual({ status: 'cancelled', end_reason: 'link' });
+    const rows = await auditRows("action = 'change.link_cancel' AND target = ?", changeId);
+    expect(rows).toEqual([expect.objectContaining({ actor_kind: 'link', actor_id: changeId, target: changeId, outcome: 'ok', details_json: JSON.stringify({ labelId: out.outcome.labelId }) })]);
+    expect(await db.prepare("SELECT app_id FROM audit_log WHERE action = 'change.link_cancel' AND target = ?").bind(changeId).first('app_id')).toBeNull();
+    // Single use.
+    expect((await post('/api/cancel', { changeId, token: pair.tokenB64 })).status).toBe(409);
+  });
+
+  it('refuses at build time what the API refuses (the parser’s problems), and a non-owner at the API', async () => {
+    const { m, app } = await ownerWithApp();
+    const bad = await postAs(m, `/api/orgs/${m.org}/actions`, { kind: 'labels.set', params: { scopeId: app.scope, document: doc.replace('the club', 'the verified club'), appIds: [app.id] } });
+    expect(bad.body).toMatchObject({ error: { code: 'label_invalid' } });
+    const other = await ownerWithApp({ onChain: false });
+    const a = await createAction(other.m, 'labels.set', { scopeId: other.app.scope, document: doc, appIds: [other.app.id] });
+    await stepUp(google, other.m, a.id);
+    expect((await actionOf(other.m, a.id)).body).toMatchObject({ status: 'failed', outcome: { code: 'not_owner' } });
   });
 });

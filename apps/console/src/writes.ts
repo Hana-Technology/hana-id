@@ -26,12 +26,15 @@ import { revokeInvite } from './invites.ts';
 import { ipPrefix } from './ip.ts';
 import type { RequestInfo } from './links.ts';
 import { log } from './log.ts';
+import { NearUnavailable, viewContractCode } from './near.ts';
 import { logoRemoveRoute, logoUploadRoute } from './logo.ts';
 import { policyCheckRoute } from './policy.ts';
 import { pendingUpgradesRoute } from './governance.ts';
 import { ledgerCsvRoute, statementFileRoute, statementViewRoute, statementsRoute, usageRoute } from './reports.ts';
 import { helperRoute, scopeOfOrg, scopeRoute } from './scopes.ts';
-import { usersRoute, usersScreenOn } from './users.ts';
+import { linkRoute, usersRoute, usersScreenOn } from './users.ts';
+import { CHANGE_ID, confirmationRoute } from './confirmations.ts';
+import { PLATFORM_KEY_ID, activityRoute as platformActivityRoute, cancelRoute as cancelPlatformKeyRoute, keyRoute as platformKeyRoute, listRoute as platformKeysRoute, revokeRoute as revokePlatformKeyRoute } from './platform-keys.ts';
 
 export interface RouteCall {
   request: Request;
@@ -52,6 +55,8 @@ interface OrgRouteDef {
   frozenOk: boolean;
   /** Off routes are 404 (the Users screen behind its flag). */
   enabled?: (env: Env) => boolean;
+  /** A route that isn't `frozenOk` but records its own frozen refusal (it runs, and answers `org_frozen` itself). */
+  recordsFrozen?: boolean;
   run: (c: RouteCall) => Promise<Response>;
 }
 
@@ -84,6 +89,43 @@ async function answered<T extends object>(c: RouteCall, method: string, action: 
 }
 
 const appOf = (c: RouteCall): string => c.m[1]!;
+
+/**
+ * `GET /api/orgs/:org/scopes/:scope/labels` (D899): ConsoleRpc.listLabels as it answers (the entries, whether labels are
+ * on here, Journear's switch over the org's labels, whether Journear reviews changes) and `now`, the server's clock, so
+ * the page judges what is still waiting by it (D701).
+ */
+async function labelsRoute(c: RouteCall): Promise<Response> {
+  const scopeId = scopeIdInput.parse(c.m[1]);
+  const r = await c.env.API.listLabels({ ...ctxOf(c), orgId: c.caller.orgId, scopeId });
+  if (!r.ok) {
+    log({ event: 'console_rpc', method: 'listLabels', requestId: c.info.requestId, orgId: c.caller.orgId, outcome: 'rejected', code: r.code });
+    return errorResponse(r.code);
+  }
+  const { ok: _ok, ...answer } = r;
+  return json(200, { ...answer, now: Date.now() });
+}
+/** A NEAR account id (`isNearAccountId`'s rule: 2–64 characters, lowercase parts joined by dots). */
+const NEAR_ACCOUNT = /^(?=.{2,64}$)(([a-z\d]+[-_])*[a-z\d]+\.)*([a-z\d]+[-_])*[a-z\d]+$/u;
+
+/**
+ * `GET /api/orgs/:org/near-code/:account` (D900): the account's code as the console's own NEAR endpoint reads it now
+ * (final finality), for the Request labels form to show; the partner confirms it before it fills the code hash. Any
+ * member; nothing is stored, and nothing trusts the answer (the approval window's vault reads the code itself).
+ */
+async function nearCodeRoute(c: RouteCall): Promise<Response> {
+  const account = c.m[1]!;
+  if (!NEAR_ACCOUNT.test(account)) return errorResponse('bad_request', 'Expected a NEAR account id');
+  try {
+    const view = await viewContractCode(c.env, account);
+    return json(200, view === null ? { account, exists: false } : { account, exists: true, codeHash: view.codeHash, sharedCode: view.sharedCode });
+  } catch (err) {
+    if (!(err instanceof NearUnavailable)) throw err;
+    log({ event: 'near_code_unavailable', requestId: c.info.requestId, orgId: c.caller.orgId }, 'warn');
+    return errorResponse('near_unavailable', 'NEAR RPC is unavailable: try again');
+  }
+}
+
 const reportCaller = (c: RouteCall) => ({ orgId: c.caller.orgId, actor: actorOf(c.caller.session) });
 
 const ROUTES: OrgRouteDef[] = [
@@ -104,6 +146,19 @@ const ROUTES: OrgRouteDef[] = [
     },
   },
   {
+    // D934: a tightening, like a removal: immediate, no fresh sign-in, open while the org is frozen.
+    method: 'POST',
+    re: new RegExp(`^/apps/(${APP})/origins/frame-only$`, 'u'),
+    role: 'owner',
+    frozenOk: true,
+    run: async (c) => {
+      const b = await body(c, z.object({ origins: z.array(z.string().min(1).max(2048)).min(1).max(20), expectedVersion: version }).strict(), 'Expected {origins, expectedVersion}');
+      if (!b.ok) return b.res;
+      const r = await c.env.API.frameOnlyOrigins({ ...ctxOf(c), orgId: c.caller.orgId, appId: appOf(c), ...b.value });
+      return answered(c, 'frameOnlyOrigins', 'origin.frame_only', appOf(c), r, (x) => ({ version: x.version, origins: b.value.origins.length }), (x) => ({ version: x.version }));
+    },
+  },
+  {
     method: 'POST',
     re: new RegExp(`^/apps/(${APP})/off$`, 'u'),
     role: 'owner',
@@ -116,8 +171,9 @@ const ROUTES: OrgRouteDef[] = [
     },
   },
   {
+    // A guarded change (`gc_`) or a request labels version (`lc_`, D894, D899): cancelled at once, no fresh sign-in.
     method: 'POST',
-    re: /^\/changes\/(gc_[A-Za-z0-9]{1,64})\/cancel$/u,
+    re: /^\/changes\/((?:gc|lc)_[A-Za-z0-9]{1,64})\/cancel$/u,
     role: 'owner',
     frozenOk: true,
     run: async (c) => {
@@ -125,7 +181,8 @@ const ROUTES: OrgRouteDef[] = [
       if (!b.ok) return b.res;
       const changeId = changeIdInput.parse(c.m[1]);
       const r = await c.env.API.cancelChange({ ...ctxOf(c), orgId: c.caller.orgId, changeId });
-      return answered(c, 'cancelChange', 'change.cancelled', r.ok ? r.change.appId : null, r, () => ({}), (x) => x.change);
+      const appId = r.ok && 'appId' in r.change ? r.change.appId : null;
+      return answered(c, 'cancelChange', 'change.cancelled', appId, r, (): Record<string, string> => (changeId.startsWith('lc_') ? { changeId } : {}), (x) => x.change);
     },
   },
   {
@@ -137,7 +194,8 @@ const ROUTES: OrgRouteDef[] = [
       const b = await body(c, z.object({}).strict(), 'Expected {} (resuming is a fresh sign-in: the app.resume action)');
       if (!b.ok) return b.res;
       const r = await c.env.API.setSuspended({ ...ctxOf(c), orgId: c.caller.orgId, appId: appOf(c), suspended: true });
-      return answered(c, 'setSuspended', 'app.suspended', appOf(c), r, (x) => ({ suspendedBy: x.suspendedBy }), (x) => ({ suspendedBy: x.suspendedBy }));
+      // D930: a take-over of the backend's suspension keeps the action code, with `takenOver` in its details.
+      return answered(c, 'setSuspended', 'app.suspended', appOf(c), r, (x) => ({ suspendedBy: x.suspendedBy, ...(x.takenOver ? { takenOver: true } : {}) }), (x) => ({ suspendedBy: x.suspendedBy, ...(x.takenOver ? { takenOver: true } : {}) }));
     },
   },
   {
@@ -246,6 +304,21 @@ const ROUTES: OrgRouteDef[] = [
     },
   },
 
+  // ---- request labels (D899): a scope's entries, any member; proposing and removing are step-ups (actions.ts) ----
+  { method: 'GET', re: /^\/scopes\/(global|s[0-9a-z]{1,32})\/labels$/u, role: 'viewer', frozenOk: true, run: (c) => labelsRoute(c) },
+  { method: 'GET', re: /^\/near-code\/([a-z0-9._-]{2,64})$/u, role: 'viewer', frozenOk: true, run: (c) => nearCodeRoute(c) },
+
+  // ---- platform keys (D918): any member reads; an owner stops or cancels at once (kill switches, frozen orgs too);
+  // registering, accepting and confirming are step-ups (actions.ts) ----
+  { method: 'GET', re: /^\/platform-keys$/u, role: 'viewer', frozenOk: true, run: (c) => platformKeysRoute(c.env, c.info, c.caller) },
+  // D930: the org's platform calls, for any member (reads only, as the Audit).
+  { method: 'GET', re: /^\/platform-activity$/u, role: 'viewer', frozenOk: true, run: (c) => platformActivityRoute(c.env, c.info, c.caller, c.url) },
+  // D931: the confirmation page's view and this member's ability (any member: a viewer sees why there's no Confirm).
+  { method: 'GET', re: new RegExp(`^/confirmations/(${CHANGE_ID})$`, 'u'), role: 'viewer', frozenOk: true, run: (c) => confirmationRoute(c.env, c.info, c.caller, c.m[1]!) },
+  { method: 'GET', re: new RegExp(`^/platform-keys/(${PLATFORM_KEY_ID})$`, 'u'), role: 'viewer', frozenOk: true, run: (c) => platformKeyRoute(c.env, c.info, c.caller, c.m[1]!) },
+  { method: 'POST', re: new RegExp(`^/platform-keys/(${PLATFORM_KEY_ID})/revoke$`, 'u'), role: 'owner', frozenOk: true, run: (c) => revokePlatformKeyRoute(c.request, c.env, c.info, c.caller, c.m[1]!) },
+  { method: 'POST', re: new RegExp(`^/platform-keys/(${PLATFORM_KEY_ID})/cancel$`, 'u'), role: 'owner', frozenOk: true, run: (c) => cancelPlatformKeyRoute(c.request, c.env, c.info, c.caller, c.m[1]!) },
+
   // ---- on chain ----
   { method: 'GET', re: /^\/scopes\/(global|s[0-9a-z]{1,32})$/u, role: 'viewer', frozenOk: true, run: (c) => scopeRoute(c.env, ctxOf(c), c.caller.orgId, c.m[1]!, c.caller.session.sub) },
   { method: 'GET', re: /^\/scopes\/(global|s[0-9a-z]{1,32})\/client-proof-helper$/u, role: 'owner', frozenOk: true, run: (c) => helperRoute(c.env, ctxOf(c), c.caller.orgId, c.m[1]!, c.url) },
@@ -296,6 +369,17 @@ const ROUTES: OrgRouteDef[] = [
   // ---- end users (D310, behind USERS_SCREEN) ----
   { method: 'GET', re: /^\/users$/u, role: 'viewer', frozenOk: true, enabled: usersScreenOn, run: (c) => usersRoute(c.env, c.url, c.info, { ...ctxOf(c), orgId: c.caller.orgId }, undefined) },
   { method: 'GET', re: /^\/users\/([^/]{1,64})$/u, role: 'viewer', frozenOk: true, enabled: usersScreenOn, run: (c) => usersRoute(c.env, c.url, c.info, { ...ctxOf(c), orgId: c.caller.orgId }, c.m[1]) },
+  // D925: one person across the org's apps (owners only, D913 question 5). Not while frozen (PR 153's review: a freeze is
+  // staff's containment, and a look-up removes pseudonymity): the route records that refusal itself.
+  {
+    method: 'POST',
+    re: /^\/users\/link$/u,
+    role: 'owner',
+    frozenOk: false,
+    recordsFrozen: true,
+    enabled: usersScreenOn,
+    run: (c) => linkRoute(c.env, c.request, c.info, { ...ctxOf(c), orgId: c.caller.orgId }, writerOf(c), { hd: c.caller.session.hd, orgStatus: c.caller.orgStatus }),
+  },
 ];
 
 const ORG_PREFIX = /^\/api\/orgs\/(org_[A-Za-z0-9]{1,64})(\/.*)$/u;
@@ -311,7 +395,7 @@ export function writeRoutesFor(pathname: string, env: Env): { orgId: string; res
 /** Runs the matched route for a resolved caller, applying the role and frozen rules. */
 export async function runOrgRoute(def: OrgRouteDef, rest: string, request: Request, env: Env, info: RequestInfo, caller: OrgCaller): Promise<Response> {
   if (def.role === 'owner' && caller.role !== 'owner') return errorResponse('forbidden', 'Only an owner of the organisation can do this');
-  if (!def.frozenOk && caller.orgStatus !== 'active') return errorResponse('org_frozen', 'Journear has frozen this organisation: only cancels and kill switches work until it is unfrozen');
+  if (!def.frozenOk && caller.orgStatus !== 'active' && !def.recordsFrozen) return errorResponse('org_frozen', 'Journear has frozen this organisation: only cancels and kill switches work until it is unfrozen');
   const m = def.re.exec(rest)!;
   try {
     return await def.run({ request, url: new URL(request.url), env, info, caller, m });

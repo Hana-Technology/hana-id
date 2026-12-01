@@ -78,7 +78,8 @@ export function assertAppName(s: string): string {
   const name = s.normalize('NFC').trim();
   if (name.length < 1 || name.length > 100) throw new Error('App name must be 1..100 characters');
   if (UNSAFE_NAME_RE.test(name)) throw new Error('App name must not contain control, format (bidi, zero-width), separator or unassigned characters');
-  // D686 (as extended by D765): not like a web address, no "Hana", "Journear" or "Passport Home" (the API's rule,
+  // D686 (as extended by D765 and D891): not like a web address, no "Hana", "Journear" or "Passport Home", not
+  // "Passport" alone or as the wallet, no claim word beside sentence punctuation (the API's rule,
   // console-core appNameProblem).
   const problem = appNameProblem(name);
   if (problem) throw new Error(`App name: ${problem}`);
@@ -126,6 +127,33 @@ export interface ScopeRow {
 
 export function scopeSql(scopeId: string): string {
   return sql`SELECT scope_id, org_id, environment, first_session_at, created_at, assigned_at FROM scopes WHERE scope_id = ${scopeId}`;
+}
+
+/** D915: a scope's mark (migration 0026; ask SHARED_SCOPE_COLUMNS_SQL first). */
+export function scopeMarkSql(scopeId: string): string {
+  return sql`SELECT app_user_ids FROM scopes WHERE scope_id = ${scopeId}`;
+}
+
+/**
+ * D931 (four eyes, D917): whether a staff web address on this app waits for a second person (a platform-created app,
+ * or an app on a scope marked as shared): `four_eyes` 1. The CLI adds none there (the admin portal does, with the wait).
+ */
+export function fourEyesAppSql(appId: string): string {
+  return sql`SELECT (a.created_by_kind = 'platform' OR s.app_user_ids = 1) AS four_eyes FROM apps a JOIN scopes s ON s.scope_id = a.scope_id WHERE a.id = ${appId}`;
+}
+
+/** D931: whether a guarded change is a staff proposal under four eyes (migration 0034's `staff_origin_waits`; 0 without the table). */
+export function secondPersonChangeSql(changeId: string): string {
+  return `SELECT CASE WHEN EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'staff_origin_waits')
+                 THEN (SELECT COUNT(*) FROM pragma_table_info('staff_origin_waits')) ELSE 0 END AS has_table, ${sql`${changeId}`} AS id`;
+}
+export function staffWaitSql(changeId: string): string {
+  return sql`SELECT COUNT(*) AS n FROM staff_origin_waits WHERE change_id = ${changeId}`;
+}
+
+/** D919: an app's User ID mode (migration 0030; ask APP_USER_IDS_COLUMN_SQL first). */
+export function appUserIdsSql(appId: string): string {
+  return sql`SELECT user_ids FROM apps WHERE id = ${appId}`;
 }
 
 export function planExistsSql(plan: string): string {
@@ -288,14 +316,26 @@ export interface NewApp {
  * only on a scope this call creates, granted or not at the announcement), and the ledger. The 0006 triggers refuse
  * another org or environment for an existing scope. Nothing to guard: every row is new.
  */
-export function createAppWrite(app: NewApp, opts: { createScope: boolean; now: number; actor: CliActor; requestId: string }): HotWrite {
+export function createAppWrite(app: NewApp, opts: { createScope: boolean; now: number; actor: CliActor; requestId: string; sharedWallet?: boolean; userIds?: 'scope' | 'app' }): HotWrite {
   const { now, actor, requestId } = opts;
   const s: string[] = [];
-  if (opts.createScope) {
+  if (opts.createScope && opts.sharedWallet) {
+    // D915 after PR 145's review: the new scope marked as shared in its first row, with the mark's own ledger row.
+    s.push(
+      sql`INSERT INTO scopes (scope_id, org_id, environment, first_session_at, created_at, assigned_at, app_user_ids) VALUES (${app.scopeId}, ${app.orgId}, ${app.environment}, ${null}, ${now}, ${now}, ${1})`,
+      ledger({ at: now, orgId: app.orgId, appId: null, scopeId: app.scopeId, kind: 'scope.app_user_ids', detail: { appUserIds: 1, apps: [app.id], atCreate: true }, actor, requestId: `${requestId}:mark` }),
+    );
+  } else if (opts.createScope) {
     s.push(sql`INSERT INTO scopes (scope_id, org_id, environment, first_session_at, created_at, assigned_at) VALUES (${app.scopeId}, ${app.orgId}, ${app.environment}, ${null}, ${now}, ${now})`);
   }
   s.push(
-    sql`INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_at, origins_version) VALUES (${app.id}, ${app.name}, ${app.scopeId}, ${app.orgId}, ${app.publishableKey}, ${'active'}, ${app.plan}, ${now}, ${app.origins.length ? 1 : 0})`,
+    // D919 (migration 0030): the app's User ID mode from its scope's mark as the write sees it, as AdminRpc.createApp
+    // writes it: 'app' on a marked scope, 'scope' otherwise (0030's trigger refuses any other), and only while the mark
+    // is the one the plan read (`userIds`, which the ledger row records): a mark set in between inserts no app, and the
+    // key's insert then stops the write (`app_keys: no such app`). Before 0030 there is no column to write.
+    opts.userIds
+      ? sql`INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_at, origins_version, user_ids) SELECT ${app.id}, ${app.name}, ${app.scopeId}, ${app.orgId}, ${app.publishableKey}, ${'active'}, ${app.plan}, ${now}, ${app.origins.length ? 1 : 0}, CASE s.app_user_ids WHEN 1 THEN 'app' WHEN 0 THEN 'scope' END FROM scopes s WHERE s.scope_id = ${app.scopeId} AND s.app_user_ids = ${opts.userIds === 'app' ? 1 : 0}`
+      : sql`INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_at, origins_version) VALUES (${app.id}, ${app.name}, ${app.scopeId}, ${app.orgId}, ${app.publishableKey}, ${'active'}, ${app.plan}, ${now}, ${app.origins.length ? 1 : 0})`,
     sql`INSERT INTO app_keys (id, app_id, key, created_by, created_at) VALUES (${app.keyId}, ${app.id}, ${app.publishableKey}, ${actor.id}, ${now})`,
   );
   const waiver = opts.createScope ? 'no_session' : null;
@@ -312,7 +352,7 @@ export function createAppWrite(app: NewApp, opts: { createScope: boolean; now: n
       appId: app.id,
       scopeId: app.scopeId,
       kind: 'app.created',
-      detail: { name: app.name, plan: app.plan, environment: app.environment, keyId: app.keyId, scopeCreated: opts.createScope, waiver, origins: app.origins },
+      detail: { name: app.name, plan: app.plan, environment: app.environment, keyId: app.keyId, scopeCreated: opts.createScope, waiver, origins: app.origins, ...(opts.userIds ? { userIds: opts.userIds } : {}), ...(opts.sharedWallet ? { appUserIds: true } : {}) },
       actor,
       requestId,
     }),
@@ -414,6 +454,7 @@ function noSessionWaiver(t: string, now: number): string {
  * `active_from`, or the app's pending policy or raw signing with `*_effective_at = active_from` (a matured pending
  * value is first kept as the stored one, so the announcement never takes a policy or raw signing in force away). No
  * version bump (announcements never invalidate a step-up in flight). The CLI reads the change back for what it got.
+ * Never a platform proposal (D929): only the admin Worker announces those, with their platform wait.
  */
 export function announceWrite(change: ChangeRow, app: AppRef, delayMs: number, opts: { now: number; actor: CliActor; requestId: string }): HotWrite {
   const { now, actor, requestId } = opts;
@@ -426,7 +467,7 @@ export function announceWrite(change: ChangeRow, app: AppRef, delayMs: number, o
   const s = [
     `INSERT INTO app_changes (at, org_id, app_id, scope_id, kind, detail_json, actor_kind, actor_id, request_id)
      SELECT ${now}, ${sql`${app.org_id}, ${app.id}, ${app.scope_id}, ${'change.announced'}`}, ${detail}, 'hana', ${sql`${actor.id}, ${requestId}`}
-       FROM guarded_changes g WHERE ${sql`g.id = ${change.id}`} AND g.status = 'pending' AND g.notified_at IS NULL`,
+       FROM guarded_changes g WHERE ${sql`g.id = ${change.id}`} AND g.status = 'pending' AND g.notified_at IS NULL AND g.proposed_by_kind <> 'platform'`,
     `UPDATE guarded_changes SET notified_at = ${now},
             active_from = CASE WHEN ${waived('guarded_changes')} THEN ${now} ELSE ${now + delayMs} END,
             waiver = CASE WHEN ${waived('guarded_changes')} THEN 'no_session' END

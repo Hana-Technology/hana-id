@@ -2,10 +2,12 @@
 // passphrase, and which sign requests name a mainnet.
 import { describe, expect, it } from 'vitest';
 import {
+  EVM_NATIVE_DECIMALS,
   STELLAR_MAINNET_PASSPHRASE,
   KNOWN_EVM_MAINNETS,
   TEST_EVM_CHAINS,
   evmChainInfo,
+  evmNativeUnits,
   isTestEvmChain,
   isTestPublishableKey,
   isTestStellarNetwork,
@@ -72,15 +74,60 @@ describe('test apps and mainnet chains (D39)', () => {
 });
 
 describe('chain names and native coins, from Hana’s own tables', () => {
-  it('names test chains with "(testnet)" once, mainnets plainly, and gives each its native coin', () => {
-    expect(evmChainInfo(11155111)).toEqual({ label: 'Sepolia (testnet)', testnet: true, nativeSymbol: 'ETH' });
-    expect(evmChainInfo(84532)).toEqual({ label: 'Base Sepolia (testnet)', testnet: true, nativeSymbol: 'ETH' });
-    expect(evmChainInfo(57054)).toEqual({ label: 'Sonic Blaze testnet', testnet: true, nativeSymbol: 'S' });
-    expect(evmChainInfo(97)).toEqual({ label: 'BNB Smart Chain testnet', testnet: true, nativeSymbol: 'tBNB' });
-    expect(evmChainInfo(31337)).toEqual({ label: 'Local (Hardhat, Anvil)', testnet: true, nativeSymbol: 'ETH' });
-    expect(evmChainInfo(8453)).toEqual({ label: 'Base', testnet: false, nativeSymbol: 'ETH' });
-    expect(evmChainInfo(137)).toEqual({ label: 'Polygon', testnet: false, nativeSymbol: 'POL' });
+  it('names networks plainly: test chains "(test network)" once, mainnets "(real money)", never the number (D853); each with its native coin', () => {
+    expect(evmChainInfo(11155111)).toEqual({ label: 'Sepolia (test network)', name: 'Sepolia', testnet: true, nativeSymbol: 'ETH' });
+    expect(evmChainInfo(84532)).toEqual({ label: 'Base Sepolia (test network)', name: 'Base Sepolia', testnet: true, nativeSymbol: 'ETH' });
+    expect(evmChainInfo(57054)).toEqual({ label: 'Sonic Blaze (test network)', name: 'Sonic Blaze', testnet: true, nativeSymbol: 'S' });
+    expect(evmChainInfo(97)).toEqual({ label: 'BNB Smart Chain (test network)', name: 'BNB Smart Chain', testnet: true, nativeSymbol: 'tBNB' });
+    expect(evmChainInfo(31337)).toEqual({ label: 'Local test network', name: 'the local test network', testnet: true, nativeSymbol: 'ETH' });
+    expect(evmChainInfo(8453)).toEqual({ label: 'Base (real money)', name: 'Base', testnet: false, nativeSymbol: 'ETH' });
+    expect(evmChainInfo(137)).toEqual({ label: 'Polygon (real money)', name: 'Polygon', testnet: false, nativeSymbol: 'POL' });
+    for (const id of [...Object.keys(TEST_EVM_CHAINS), ...Object.keys(KNOWN_EVM_MAINNETS)]) expect(evmChainInfo(Number(id))?.label).not.toMatch(/testnet|\d{3,}/iu);
     expect(evmChainInfo(43113)?.nativeSymbol).toBe('AVAX');
+  });
+
+  it('names the six other EVM chains Sodax lists, each with its own coin, as real money (checked against each chain’s docs and chainlist.org)', () => {
+    const six: readonly [number, string, string][] = [
+      [999, 'HyperEVM', 'HYPE'],
+      [1890, 'LightLink', 'ETH'],
+      [151, 'Redbelly Network', 'RBNT'],
+      [8217, 'Kaia', 'KAIA'],
+      [295, 'Hedera', 'HBAR'],
+      [4663, 'Robinhood Chain', 'ETH'],
+    ];
+    for (const [id, name, nativeSymbol] of six) {
+      expect(KNOWN_EVM_MAINNETS[id], String(id)).toBe(name);
+      expect(evmChainInfo(id)).toEqual({ label: `${name} (real money)`, name, testnet: false, nativeSymbol });
+      // Naming a chain allows nothing: a test app still refuses it, and every request on it names a mainnet.
+      expect(isTestEvmChain(id)).toBe(false);
+      expect(mainnetOfRequest(req('eth_signTransaction', { tx: tx(id) }))).toEqual({ chain: 'evm', chainId: id });
+      expect(mainnetOfRequest(req('eth_signTypedData_v4', [EVM, typed({ name: 'X', chainId: id })]))).toEqual({ chain: 'evm', chainId: id });
+    }
+    expect(Object.keys(KNOWN_EVM_MAINNETS)).toHaveLength(14);
+    // Their test networks stay unnamed and refused: none is on the test list.
+    for (const id of [998, 1891, 153, 1001, 296, 46630]) {
+      expect(evmChainInfo(id), String(id)).toBeNull();
+      expect(isTestEvmChain(id)).toBe(false);
+    }
+    expect(Object.keys(TEST_EVM_CHAINS)).toHaveLength(13);
+  });
+
+  it('the unit a raw native amount is counted in (D922): weibars on Hedera and its test networks, wei everywhere else; 18 decimals on every chain', () => {
+    for (const id of [295, 296, 297]) expect(evmNativeUnits(id), String(id)).toEqual({ smallest: 'weibars', decimals: 18, gasPrice: null });
+    for (const id of [...Object.keys(TEST_EVM_CHAINS), ...Object.keys(KNOWN_EVM_MAINNETS)].map(Number).filter((id) => id !== 295)) {
+      expect(evmNativeUnits(id), String(id)).toEqual({ smallest: 'wei', decimals: 18, gasPrice: { name: 'gwei', decimals: 9 } });
+    }
+    // An unknown or malformed id: wei, as before.
+    for (const id of [987654321, 0, -1, 1.5, Number.NaN]) expect(evmNativeUnits(id).smallest).toBe('wei');
+    expect(EVM_NATIVE_DECIMALS).toBe(18);
+    // A unit isn't a name: Hedera's test networks stay unnamed.
+    expect(evmChainInfo(296)).toBeNull();
+  });
+
+  it('999 is never a test chain: a Wanchain test network still runs on it, but the same signature is good on HyperEVM', () => {
+    expect(Object.hasOwn(TEST_EVM_CHAINS, 999)).toBe(false);
+    expect(isTestEvmChain(999)).toBe(false);
+    expect(evmChainInfo(999)?.label).toBe('HyperEVM (real money)');
   });
 
   it('every listed chain has a label, and an unknown or malformed id has none', () => {

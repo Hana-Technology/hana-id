@@ -12,9 +12,11 @@
 //              scratch database (its name must contain "rehearsal"; --d1-id required), so `wrangler d1 migrations
 //              apply` and the admin CLI (its --d1-name) run on it exactly as they will on the env's database. Run gen
 //              again without it afterwards.
-// --usage-hyperdrive-id  The usage ledger writer's Hyperdrive config id (`usage-setup <env> hyperdrive` prints it;
-//              batch C4): binds USAGE_DB and turns usage capture on. Without the flag, the id already in wrangler.jsonc
-//              is kept only when that file was generated for the same Worker and D1 database; `off` drops it.
+// --usage-hyperdrive-id  The usage ledger writer's Hyperdrive config id (batch C4; `usage-setup <env> hyperdrive`
+//              creates the configs and prints it once; afterwards read it, read-only, from `wrangler hyperdrive list`:
+//              the row named usage.writerHyperdrive, never the admin's): binds USAGE_DB and turns usage capture on.
+//              Without the flag, the id already in wrangler.jsonc is kept for the same Worker on the env's own D1 or a
+//              rehearsal copy of it (D924); `off` drops it; an env with `usage` and no known id is refused.
 // --dev-vars   Also write apps/api/.dev.vars (0600, gitignored) from .secrets/<env>/relayer-keys.json (session pool,
 //              JSON array of ed25519 secret keys), .secrets/<env>/owner-relayer-keys.json (owner pool, same format),
 //              .secrets/<env>/home-relayer-keys.json (Home pool, same format, when it exists) and
@@ -22,16 +24,20 @@
 //              scripts/deploy-contract.ts, and the identity token's IDENTITY_SIGNING_KEY and
 //              IDENTITY_SUB_KEY from .secrets/<env>/identity-* (scripts/identity-key.ts), when they exist; the signing
 //              key must be the manifest's active key, and the offline standby is never written. A KMS env gets the
-//              sub key only (no AWS credentials in .dev.vars; a private signing key file there is refused). Never
-//              prints secrets.
+//              sub key only (no AWS credentials in .dev.vars; a private signing key file there is refused). With
+//              `evm.sponsor` in the manifest, also EVM_RELAY_KEYS from .secrets/<env>/evm-relay-keys.json (a JSON array
+//              of one 0x-hex secp256k1 key whose address is `evm.sponsor.relayerAddress`, D834). Never prints secrets.
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { IDENTITY_SECRET_FILES, identitySealKeyId, type Manifest, accountIdFields, apiRpcFallbacksOf, customDomainPlacement, emailIssuerUrl, hanaOwnOrigins, isLoopbackHost, loadEnv, p256Thumbprint, repoRoot } from '@hana-id/env';
+import { IDENTITY_SECRET_FILES, identitySealKeyId, type Manifest, type PinnedSponsorDelegates, accountIdFields, apiRpcFallbacksOf, customDomainPlacement, emailIssuerUrl, evmSponsorDelegateProblems, hanaOwnOrigins, isLocalEnv, isLoopbackHost, loadEnv, neonPlanVar, p256Thumbprint, repoRoot } from '@hana-id/env';
+import { secp256k1 } from '@noble/curves/secp256k1';
+import { keccak_256 } from '@noble/hashes/sha3';
 import { IDENTITY_RATE_LIMITS } from '../src/identity/limits.ts';
 import { VAULT_RATE_LIMITS } from '../src/vault/limits.ts';
 import { nearRelayVar } from '../src/near/relay-config.ts';
+import { checksumEvmAddress, evmSponsorVar, parseEvmSponsorConfig } from '../src/evm/sponsor-config.ts';
 import { workersDevHost, writePagesWranglerConfigs } from './pages-wrangler.ts';
 
 const apiDir = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -96,10 +102,58 @@ export function apiPlacement(m: Pick<Manifest, 'apiUrl' | 'cloudflare'>): Record
 }
 
 /**
+ * EVM gas sponsorship's var (D834; manifest `evm.sponsor`): EVM_SPONSOR, the block as the API's parser reads it. Empty
+ * without the block (sponsorship off). With it, `pinned` (core's reviewed delegate table) is required and every chain's
+ * `delegate` must be its entry, and the API's own parser must accept the var: a block the Worker would refuse fails
+ * here, not silently at run time. The relayer's key is the secret EVM_RELAY_KEYS, never a var.
+ */
+export function evmSponsorVars(m: Manifest, pinned: PinnedSponsorDelegates | undefined): Record<string, string> {
+  const sponsor = m.evm?.sponsor;
+  if (!sponsor) return {};
+  if (!pinned) throw new Error(`envs/${m.name}.json has evm.sponsor, but gen was given no pinned delegate table to check it against (D834)`);
+  const problems = evmSponsorDelegateProblems(sponsor, pinned, m.name);
+  if (problems.length) throw new Error(`envs/${m.name}.json evm.sponsor:\n${problems.join('\n')}`);
+  const value = evmSponsorVar(sponsor);
+  const setting = parseEvmSponsorConfig(value, { network: m.network, envName: m.name, pinnedDelegates: pinned });
+  if (setting.status !== 'configured') throw new Error(`envs/${m.name}.json evm.sponsor: the API would refuse it (${setting.problem ?? setting.reason})`);
+  return { EVM_SPONSOR: value };
+}
+
+/** The EVM relayer object's binding and the migration that creates its class (D851). */
+export const EVM_RELAYER_BINDING = Object.freeze({ name: 'EVM_RELAYER', class_name: 'EvmRelayer' });
+export const EVM_RELAYER_MIGRATION = Object.freeze({ tag: 'v3', new_sqlite_classes: Object.freeze(['EvmRelayer']) });
+
+/**
+ * The Durable Objects: every env's three, and the EVM relayer (D851) only in an env whose manifest has `evm.sponsor`.
+ * An env without the block gets exactly the bindings and migrations it had before (no v3), so its next deploy creates
+ * no class. With the block, `v3` creates `EvmRelayer` (SQLite-backed). Deployed migrations are append-only: once an
+ * env has deployed v3, keep `evm.sponsor` in its manifest (removing it would drop v3 from the list and the next deploy
+ * would fail); turn sponsorship off with the off switch instead (docs/operations.md "EVM sponsorship relay").
+ */
+export function durableObjectsConfig(withEvmRelayer: boolean): { durable_objects: { bindings: { name: string; class_name: string }[] }; migrations: { tag: string; new_sqlite_classes: string[] }[] } {
+  return {
+    durable_objects: {
+      bindings: [
+        { name: 'RELAYER_KEY', class_name: 'RelayerKey' },
+        { name: 'RATE_LIMITER', class_name: 'RateLimiter' },
+        { name: 'LOGIN_RELAY', class_name: 'LoginRelay' },
+        ...(withEvmRelayer ? [{ ...EVM_RELAYER_BINDING }] : []),
+      ],
+    },
+    migrations: [
+      { tag: 'v1', new_sqlite_classes: ['RelayerKey', 'RateLimiter'] },
+      { tag: 'v2', new_sqlite_classes: ['LoginRelay'] },
+      ...(withEvmRelayer ? [{ tag: EVM_RELAYER_MIGRATION.tag, new_sqlite_classes: [...EVM_RELAYER_MIGRATION.new_sqlite_classes] }] : []),
+    ],
+  };
+}
+
+/**
  * `usageHyperdriveId`: the usage ledger writer's Hyperdrive config (docs/batch-c-spec.md "Bindings"), bound as
  * `USAGE_DB`. Without it the Worker has no binding and capture is off (logins are unaffected either way).
+ * `sponsorDelegates`: the pinned delegate table `evm.sponsor` is checked against (evmSponsorVars).
  */
-export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriveId?: string } = {}): Record<string, unknown> {
+export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriveId?: string; sponsorDelegates?: PinnedSponsorDelegates } = {}): Record<string, unknown> {
   if (opts.usageHyperdriveId !== undefined && !HYPERDRIVE_ID_RE.test(opts.usageHyperdriveId)) throw new Error('A Hyperdrive id is 32 lowercase hex characters');
   // The API checks callers against both Hana origins (and the login relay serves only them).
   if (!m.vaultOrigin || !m.authOrigin) throw new Error(`envs/${m.name}.json needs vaultOrigin and authOrigin`);
@@ -146,6 +200,8 @@ export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriv
       // Hana's own org for the Home derives no partner pays for, only when the manifest names one.
       ...(m.hanaOrgId !== undefined ? { HANA_ORG_ID: m.hanaOrgId } : {}),
       NETWORK: m.network,
+      // D894: partner labels (proposals and their delivery in GET /v1/app), only when the manifest turns them on.
+      ...(m.partnerLabels?.enabled === true ? { PARTNER_LABELS: 'on' } : {}),
       REFUSED_ORIGINS: JSON.stringify(hanaOwnOrigins(m)),
       // The logo origin for `GET /v1/app`'s logoUrl (batch C11); only with the dashboard blocks.
       ...(m.files ? { FILES_ORIGIN: m.files.origin } : {}),
@@ -155,23 +211,19 @@ export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriv
       ...emailVars(m),
       // The NEAR meta-transaction relay (D733): its account, receivers and limits; its keys are the secret NEAR_RELAY_KEYS.
       ...(m.near?.relay ? { NEAR_RELAY: nearRelayVar(m.near.relay) } : {}),
+      // EVM gas sponsorship (D834): relayer, chains, limits and the staff-only allowlist; its key is the secret EVM_RELAY_KEYS.
+      ...evmSponsorVars(m, opts.sponsorDelegates),
+      // D872: the Neon plan's monthly compute allowance (a free plan), only when the manifest sets one: the API notes
+      // each ledger wake-up in D1 and raises `neon_compute_high` at 70% and 90% of the estimate.
+      ...(m.usage?.neonPlan ? { NEON_PLAN: neonPlanVar(m.usage.neonPlan) } : {}),
     },
     d1_databases: [{ binding: 'DB', database_name: m.cloudflare.d1Name, database_id: d1Id, migrations_dir: 'migrations' }],
     // The usage ledger's writer (role usage_writer, caching disabled on the config), batch C4; optional. `wrangler dev`
     // needs a local connection string for a Hyperdrive binding: an unroutable placeholder, so local capture fails open
     // (usage_write_failed in the dev log) and never reaches a real ledger.
     ...(opts.usageHyperdriveId ? { hyperdrive: [{ binding: 'USAGE_DB', id: opts.usageHyperdriveId, localConnectionString: LOCAL_USAGE_CONNECTION_STRING }] } : {}),
-    durable_objects: {
-      bindings: [
-        { name: 'RELAYER_KEY', class_name: 'RelayerKey' },
-        { name: 'RATE_LIMITER', class_name: 'RateLimiter' },
-        { name: 'LOGIN_RELAY', class_name: 'LoginRelay' },
-      ],
-    },
-    migrations: [
-      { tag: 'v1', new_sqlite_classes: ['RelayerKey', 'RateLimiter'] },
-      { tag: 'v2', new_sqlite_classes: ['LoginRelay'] },
-    ],
+    // The EVM relayer only with evm.sponsor (durableObjectsConfig).
+    ...durableObjectsConfig(m.evm?.sponsor !== undefined),
     // The vault's per-IP and per-share flood limits and the identity token's per-session one, counted where the
     // request runs with no network hop (D95).
     ratelimits: [...VAULT_RATE_LIMITS, ...IDENTITY_RATE_LIMITS].map((r) => ({ name: r.name, namespace_id: r.namespace_id, simple: { ...r.simple } })),
@@ -208,11 +260,15 @@ export const TEST_MANIFEST: Manifest = {
   cloudflare: { workerName: 'hana-id-api-test', d1Name: 'hana-id-test' },
 };
 
-/** The API tests' wrangler config: the generator's output for TEST_MANIFEST, with the local placeholder D1 id. */
+/**
+ * The API tests' wrangler config: the generator's output for TEST_MANIFEST, with the local placeholder D1 id, and the
+ * EVM relayer's binding and migration as an env with `evm.sponsor` gets them (TEST_MANIFEST has no block, so
+ * EVM_SPONSOR stays unset: test/evm-relayer.test.ts gives each object its own config).
+ */
 export function testWranglerConfig(): Record<string, unknown> {
   // Local only: no Custom Domain route for the placeholder apiUrl (vitest's workers pool never deploys).
   const { routes: _r, workers_dev: _w, preview_urls: _p, ...config } = wranglerConfig(TEST_MANIFEST, LOCAL_D1_ID);
-  return config;
+  return { ...config, ...durableObjectsConfig(true) };
 }
 
 /**
@@ -300,13 +356,41 @@ export function identityDevVarsLines(m: Pick<Manifest, 'name' | 'identityToken'>
   return lines;
 }
 
-export function devVarsContent(secrets: { relayerKeys?: unknown; ownerRelayerKeys?: unknown; homeRelayerKeys?: unknown; nearRelayKeys?: unknown; keysUpdaterKey?: string; identity?: string[] }): string {
+const EVM_KEY_RE = /^0x[0-9a-f]{64}$/u;
+
+/**
+ * The EVM relayer's .dev.vars line (D834): EVM_RELAY_KEYS, a JSON array of exactly one `0x` + 64 lowercase hex
+ * secp256k1 private key whose address is the manifest's `evm.sponsor.relayerAddress` (every signed batch names that
+ * one relayer). A key file for an env without `evm.sponsor`, or for another address, is refused. Messages never
+ * include the key.
+ */
+export function evmRelayKeysLine(m: Pick<Manifest, 'name' | 'evm'>, keys: unknown): string {
+  const file = 'evm-relay-keys.json';
+  const relayer = m.evm?.sponsor?.relayerAddress;
+  if (!relayer) throw new Error(`.secrets/${m.name}/${file} exists but envs/${m.name}.json has no evm.sponsor`);
+  if (!Array.isArray(keys) || keys.length !== 1 || typeof keys[0] !== 'string' || !EVM_KEY_RE.test(keys[0])) {
+    throw new Error(`${file} must be a JSON array of one 0x + 64 lowercase hex secp256k1 private key`);
+  }
+  const key = keys[0];
+  let address: string;
+  try {
+    address = checksumEvmAddress(`0x${Buffer.from(keccak_256(secp256k1.getPublicKey(Buffer.from(key.slice(2), 'hex'), false).subarray(1)).subarray(-20)).toString('hex')}`);
+  } catch {
+    throw new Error(`${file}: the key is not a valid secp256k1 private key`);
+  }
+  if (address !== relayer) throw new Error(`.secrets/${m.name}/${file}: the key's address is ${address}, not evm.sponsor.relayerAddress ${relayer}`);
+  return `EVM_RELAY_KEYS='${JSON.stringify([key])}'`;
+}
+
+export function devVarsContent(secrets: { relayerKeys?: unknown; ownerRelayerKeys?: unknown; homeRelayerKeys?: unknown; nearRelayKeys?: unknown; evmRelayKeysLine?: string; keysUpdaterKey?: string; identity?: string[] }): string {
   const lines: string[] = [];
   if (secrets.relayerKeys !== undefined) lines.push(poolLine('RELAYER_KEYS', 'relayer-keys.json', secrets.relayerKeys));
   if (secrets.ownerRelayerKeys !== undefined) lines.push(poolLine('OWNER_RELAYER_KEYS', 'owner-relayer-keys.json', secrets.ownerRelayerKeys));
   if (secrets.homeRelayerKeys !== undefined) lines.push(poolLine('HOME_RELAYER_KEYS', 'home-relayer-keys.json', secrets.homeRelayerKeys));
   // The NEAR relay's full-access keys (D734), when near-relay-keys made them for this env.
   if (secrets.nearRelayKeys !== undefined) lines.push(poolLine('NEAR_RELAY_KEYS', 'near-relay-keys.json', secrets.nearRelayKeys));
+  // The EVM relayer's key (D834), already checked against the manifest (evmRelayKeysLine).
+  if (secrets.evmRelayKeysLine !== undefined) lines.push(secrets.evmRelayKeysLine);
   if (secrets.keysUpdaterKey !== undefined) {
     if (!SECRET_KEY_RE.test(secrets.keysUpdaterKey)) throw new Error('keys-updater.json has no ed25519 private_key');
     lines.push(`KEYS_UPDATER_KEY=${secrets.keysUpdaterKey}`);
@@ -340,12 +424,14 @@ function readSecretTextIfExists(path: string): string | undefined {
 }
 
 /** Writes <apiDir>/.dev.vars (0600) from <root>/.secrets/<env>/. Returns the number of secrets; never their values. */
-export function writeDevVars(envName: string, root: string = repoRoot, dir: string = apiDir, manifest?: Pick<Manifest, 'name' | 'identityToken'>): { path: string; count: number } {
+export function writeDevVars(envName: string, root: string = repoRoot, dir: string = apiDir, manifest?: Pick<Manifest, 'name' | 'identityToken' | 'evm'>): { path: string; count: number } {
   const secrets = join(root, '.secrets', envName);
   const relayerKeys = readSecretJsonIfExists(join(secrets, 'relayer-keys.json'));
   const ownerRelayerKeys = readSecretJsonIfExists(join(secrets, 'owner-relayer-keys.json'));
   const homeRelayerKeys = readSecretJsonIfExists(join(secrets, 'home-relayer-keys.json'));
   const nearRelayKeys = readSecretJsonIfExists(join(secrets, 'near-relay-keys.json'));
+  const evmRelayKeys = readSecretJsonIfExists(join(secrets, 'evm-relay-keys.json'));
+  const evmLine = evmRelayKeys === undefined ? undefined : evmRelayKeysLine(manifest ?? { name: envName, evm: undefined }, evmRelayKeys);
   const updaterFile = join(secrets, 'keys-updater.json');
   let keysUpdaterKey: string | undefined;
   const updater = readSecretJsonIfExists(updaterFile) as { private_key?: unknown } | undefined;
@@ -359,21 +445,25 @@ export function writeDevVars(envName: string, root: string = repoRoot, dir: stri
     sealKey: readSecretTextIfExists(join(secrets, IDENTITY_SECRET_FILES.sealKey)),
     consentKey: readSecretTextIfExists(join(secrets, IDENTITY_SECRET_FILES.emailConsentKey)),
   });
-  const content = devVarsContent({ relayerKeys, ownerRelayerKeys, homeRelayerKeys, nearRelayKeys, keysUpdaterKey, identity });
+  const content = devVarsContent({ relayerKeys, ownerRelayerKeys, homeRelayerKeys, nearRelayKeys, evmRelayKeysLine: evmLine, keysUpdaterKey, identity });
   const path = join(dir, '.dev.vars');
   // A fresh 0600 file renamed over the old one: an existing world-readable .dev.vars never holds the new secrets.
   const tmp = `${path}.${randomBytes(6).toString('hex')}.tmp`;
   writeFileSync(tmp, content, { mode: 0o600, flag: 'wx' });
   chmodSync(tmp, 0o600);
   renameSync(tmp, path);
-  return { path, count: [relayerKeys, ownerRelayerKeys, homeRelayerKeys, nearRelayKeys, keysUpdaterKey].filter((v) => v !== undefined).length + identity.length };
+  return { path, count: [relayerKeys, ownerRelayerKeys, homeRelayerKeys, nearRelayKeys, evmLine, keysUpdaterKey].filter((v) => v !== undefined).length + identity.length };
 }
 
 /**
  * The usage writer's Hyperdrive id in an existing wrangler.jsonc, but only when it was generated for the same Worker
  * (`name`) and D1 database: an id left over from another environment must never bind this env's API to that ledger.
+ * `ownD1Name`: the env's own database when `m` points at a rehearsal copy (`gen --d1-name`), or the other way round.
+ * A config for the same Worker on the env's own database or on a rehearsal copy of it (a name containing
+ * "rehearsal") keeps its id both ways, so `gen <env> --d1-name <rehearsal> …` and then `gen <env> --d1-id <id>`
+ * (docs/operations.md "Ledger rebuild" step 1) leave usage capture as it was (D924).
  */
-export function existingUsageHyperdriveId(path: string, m: Pick<Manifest, 'cloudflare'>): string | null {
+export function existingUsageHyperdriveId(path: string, m: Pick<Manifest, 'cloudflare'>, ownD1Name: string = m.cloudflare.d1Name): string | null {
   if (!existsSync(path)) return null;
   const text = readFileSync(path, 'utf8');
   let config: { name?: unknown; d1_databases?: { database_name?: unknown }[]; hyperdrive?: { binding?: unknown; id?: unknown }[] };
@@ -382,26 +472,38 @@ export function existingUsageHyperdriveId(path: string, m: Pick<Manifest, 'cloud
   } catch {
     return null;
   }
-  if (config.name !== m.cloudflare.workerName || config.d1_databases?.[0]?.database_name !== m.cloudflare.d1Name) return null;
+  const db = config.d1_databases?.[0]?.database_name;
+  // The env's own database, the one this config points at, or a rehearsal copy (the Worker name is the env's either way).
+  const sameDatabase = db === m.cloudflare.d1Name || db === ownD1Name || (typeof db === 'string' && db.includes('rehearsal'));
+  if (config.name !== m.cloudflare.workerName || !sameDatabase) return null;
   const id = config.hyperdrive?.find((h) => h.binding === 'USAGE_DB')?.id;
   return typeof id === 'string' && HYPERDRIVE_ID_RE.test(id) ? id : null;
+}
+
+/** The usage Hyperdrive id a config gets: the flag's (`off`: none), else the existing file's (existingUsageHyperdriveId). */
+export function resolvedUsageHyperdriveId(path: string, m: Pick<Manifest, 'cloudflare'>, usageArg: string | undefined, ownD1Name?: string): string | null {
+  return usageArg === 'off' ? null : (usageArg ?? existingUsageHyperdriveId(path, m, ownD1Name));
 }
 
 /**
  * Writes <dir>/wrangler.jsonc for the env. `usageArg`: a Hyperdrive id, `off` (no binding), or undefined (keep the
  * existing file's, for the same Worker and database).
  */
-export function writeWranglerConfig(manifest: Manifest, d1Arg: string | undefined, dir: string = apiDir, usageArg?: string): { path: string; d1Id: string; usageHyperdriveId: string | null } {
+export function writeWranglerConfig(manifest: Manifest, d1Arg: string | undefined, dir: string = apiDir, usageArg?: string, sponsorDelegates?: PinnedSponsorDelegates, ownD1Name?: string): { path: string; d1Id: string; usageHyperdriveId: string | null } {
   const path = join(dir, 'wrangler.jsonc');
   const d1Id = d1Arg ?? existingD1Id(path, manifest.cloudflare.d1Name) ?? LOCAL_D1_ID;
-  const usageHyperdriveId = usageArg === 'off' ? null : (usageArg ?? existingUsageHyperdriveId(path, manifest));
+  const usageHyperdriveId = resolvedUsageHyperdriveId(path, manifest, usageArg, ownD1Name);
   const header = `// Generated by apps/api/scripts/gen-wrangler.ts from envs/${manifest.name}.json: edit the manifest, not this file.\n`;
-  writeFileSync(path, header + JSON.stringify(wranglerConfig(manifest, d1Id, { usageHyperdriveId: usageHyperdriveId ?? undefined }), null, 2) + '\n');
+  writeFileSync(path, header + JSON.stringify(wranglerConfig(manifest, d1Id, { usageHyperdriveId: usageHyperdriveId ?? undefined, ...(sponsorDelegates ? { sponsorDelegates } : {}) }), null, 2) + '\n');
   return { path, d1Id, usageHyperdriveId };
 }
 
-/** `root`/`dir` override the repo root (for .secrets/) and the output directory; `loadManifest` the manifest (tests). */
-export function main(argv: string[], opts: { root?: string; dir?: string; loadManifest?: (name: string) => Manifest } = {}): void {
+/**
+ * `root`/`dir` override the repo root (for .secrets/) and the output directory; `loadManifest` the manifest (tests);
+ * `sponsorDelegates` the pinned delegate table an `evm.sponsor` block is checked against (evmSponsorVars); the CLI
+ * (`cli`) passes core's SPONSOR_DELEGATES.
+ */
+export function main(argv: string[], opts: { root?: string; dir?: string; loadManifest?: (name: string) => Manifest; sponsorDelegates?: PinnedSponsorDelegates } = {}): void {
   const valueFlags = ['--d1-id', '--d1-name', '--usage-hyperdrive-id'];
   const envName = argv.find((a, i) => !a.startsWith('--') && !valueFlags.includes(argv[i - 1] ?? ''));
   if (!envName) {
@@ -411,7 +513,7 @@ export function main(argv: string[], opts: { root?: string; dir?: string; loadMa
   const usageFlag = argv.indexOf('--usage-hyperdrive-id');
   const usageArg = usageFlag >= 0 ? argv[usageFlag + 1] : undefined;
   if (usageFlag >= 0 && (!usageArg || (usageArg !== 'off' && !HYPERDRIVE_ID_RE.test(usageArg)))) {
-    throw new Error('--usage-hyperdrive-id needs the writer Hyperdrive config id (32 hex characters; `usage-setup <env> hyperdrive` prints it) or `off`');
+    throw new Error('--usage-hyperdrive-id needs the writer Hyperdrive config id (32 hex characters: the row named usage.writerHyperdrive in `corepack pnpm --dir apps/api exec wrangler hyperdrive list`) or `off`');
   }
   const idFlag = argv.indexOf('--d1-id');
   const d1Arg = idFlag >= 0 ? argv[idFlag + 1] : undefined;
@@ -425,10 +527,19 @@ export function main(argv: string[], opts: { root?: string; dir?: string; loadMa
   if (d1Name && !d1Arg) throw new Error("--d1-name needs --d1-id (the scratch database's uuid)");
   const loaded = (opts.loadManifest ?? loadEnv)(envName);
   const manifest: Manifest = d1Name ? { ...loaded, cloudflare: { ...loaded.cloudflare, d1Name } } : loaded;
+  // An env with a usage ledger (`usage` in its manifest) never gets a config without its USAGE_DB binding by accident
+  // (D924): with no id from the flag or the existing file, gen refuses unless told `off`, before writing anything.
+  const outDir = opts.dir ?? apiDir;
+  const usageHyperdriveId0 = resolvedUsageHyperdriveId(join(outDir, 'wrangler.jsonc'), manifest, usageArg, loaded.cloudflare.d1Name);
+  if (loaded.usage && !isLocalEnv(loaded.name) && usageHyperdriveId0 === null && usageArg !== 'off') {
+    throw new Error(
+      `envs/${loaded.name}.json has a usage ledger (usage.writerHyperdrive ${loaded.usage.writerHyperdrive}), but no writer Hyperdrive id is known for this config: pass --usage-hyperdrive-id <writer id>: the id of the config named ${loaded.usage.writerHyperdrive} (never ${loaded.usage.adminHyperdrive}) in \`corepack pnpm --dir apps/api exec wrangler hyperdrive list\` (read-only), or --usage-hyperdrive-id off to write it with usage capture off. Nothing written.`,
+    );
+  }
   if (d1Name) console.log(`The D1 binding points at the rehearsal database ${d1Name}: run gen ${loaded.name} again (with the env's own --d1-id) before any deploy or admin command on the env`);
   // The page Workers first: they refuse more envs (workers.dev outside dev envs), and a refusal then writes nothing.
   const pages = writePagesWranglerConfigs(manifest, COMPATIBILITY_DATE, opts.dir);
-  const { path, d1Id, usageHyperdriveId } = writeWranglerConfig(manifest, d1Arg, opts.dir, usageArg);
+  const { path, d1Id, usageHyperdriveId } = writeWranglerConfig(manifest, d1Arg, opts.dir, usageArg, opts.sponsorDelegates, loaded.cloudflare.d1Name);
   console.log(`wrote ${path} (env ${manifest.name}, worker ${manifest.cloudflare.workerName}${d1Id === LOCAL_D1_ID ? ', local D1 placeholder id' : ''})`);
   console.log(usageHyperdriveId ? `usage capture: on (USAGE_DB → Hyperdrive ${usageHyperdriveId})` : 'usage capture: off (no USAGE_DB binding; pass --usage-hyperdrive-id <id> to turn it on)');
   for (const p of pages) console.log(`wrote ${p}`);
@@ -439,4 +550,14 @@ export function main(argv: string[], opts: { root?: string; dir?: string; loadMa
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main(process.argv.slice(2));
+/**
+ * The command line: `main` with core's pinned delegate table (`@hana-id/core/evm-sponsor` SPONSOR_DELEGATES), loaded
+ * here rather than at module load because vitest.config.ts imports this file under Node's own type stripping, which
+ * core's sources don't support.
+ */
+export async function cli(argv: string[], opts: Omit<Parameters<typeof main>[1] & object, 'sponsorDelegates'> = {}): Promise<void> {
+  const { SPONSOR_DELEGATES } = await import('@hana-id/core/evm-sponsor');
+  main(argv, { ...opts, sponsorDelegates: SPONSOR_DELEGATES });
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await cli(process.argv.slice(2));

@@ -17,12 +17,14 @@
 //     AdminRpc.purgeDirectory                        the wallet directory of scopes left without apps (D363)
 //     AdminRpc.purgeUserEvents                       key exports and mainnet demo signatures past 24 months, and
 //                                                    those of scopes left without apps (readiness 7.17)
+//     AdminRpc.purgePlatformCalls                    the platform API's call log past 13 months (D927), and its
+//                                                    idempotency records past 7 days (D929)
 //     AdminRpc.purgeAudit, StaffRpc.purgeAudit       audit rows past 60 months, in batches (D364)
 //
 // Not here: the email issuer's directory and its staff audit, which this Worker has no binding to. They are the
 // operator's `admin <env> retention:issuer` (D365); the screen says so. Every number is a count; nothing here reads
 // a uid, a sub, an address or a wallet.
-import { RETENTION_BATCH, auditCutoff, deletedAppCutoff, userEventsCutoff } from '@hana-id/console-core';
+import { RETENTION_BATCH, auditCutoff, deletedAppCutoff, platformCallsCutoff, userEventsCutoff } from '@hana-id/console-core';
 import type { AdminRpcClient, Env, StaffRpcClient } from './env.ts';
 import { mailLabel } from './env.ts';
 import { retentionFailed } from './email/ledger-messages.ts';
@@ -91,7 +93,7 @@ export async function dueState(store: RetentionStore, now: number): Promise<DueS
 
 export interface RetentionDeps {
   store: RetentionStore;
-  api: Pick<AdminRpcClient, 'purgeAudit' | 'deletedApps' | 'purgeDirectory' | 'purgeUserEvents'>;
+  api: Pick<AdminRpcClient, 'purgeAudit' | 'deletedApps' | 'purgeDirectory' | 'purgeUserEvents' | 'purgePlatformCalls'>;
   console: Pick<StaffRpcClient, 'purgeAudit'>;
   budget: Budget;
   now: number;
@@ -202,7 +204,7 @@ export async function runRetention(d: RetentionDeps): Promise<RetentionSummary> 
   });
   await step('directory', async () => {
     for (;;) {
-      const r = await rpc<{ scopes: number; users: number; wallets: number; identities: number; emailConsents?: number; nameShares?: number }>('directory', () =>
+      const r = await rpc<{ scopes: number; users: number; wallets: number; identities: number; emailConsents?: number; nameShares?: number; userApps?: number }>('directory', () =>
         api.purgeDirectory({ ...systemCtx(), before: deletedAppCutoff(d.now), limit: RETENTION_BATCH }),
       );
       if (!r) return;
@@ -214,7 +216,10 @@ export async function runRetention(d: RetentionDeps): Promise<RetentionSummary> 
       add('emailConsentsPurged', r.emailConsents ?? 0);
       // D714: a deleted app's name shares, the same way (an API before migration 0021's build answers none).
       add('nameSharesPurged', r.nameShares ?? 0);
-      if (r.users < RETENTION_BATCH && (r.emailConsents ?? 0) < RETENTION_BATCH && (r.nameShares ?? 0) < RETENTION_BATCH) return;
+      // D919: a deleted app's rows of which apps of a shared scope a person used (an API before migration 0030's build
+      // answers none). Only the deleted apps' half can fill a page on its own; the users' half follows the user page.
+      add('userAppsPurged', r.userApps ?? 0);
+      if (r.users < RETENTION_BATCH && (r.emailConsents ?? 0) < RETENTION_BATCH && (r.nameShares ?? 0) < RETENTION_BATCH && (r.userApps ?? 0) < RETENTION_BATCH) return;
     }
   });
   await step('user_events', async () => {
@@ -226,6 +231,16 @@ export async function runRetention(d: RetentionDeps): Promise<RetentionSummary> 
       add('userEventsExpired', r.expired);
       add('userEventsDeadScopes', r.deadScopes);
       if (r.expired < RETENTION_BATCH && r.deadScopes < RETENTION_BATCH) return;
+    }
+  });
+  await step('platform_calls', async () => {
+    for (;;) {
+      const r = await rpc<{ platformCalls: number; platformRequests?: number }>('platform_calls', () => api.purgePlatformCalls({ ...systemCtx(), before: platformCallsCutoff(d.now), limit: RETENTION_BATCH }));
+      if (!r) return;
+      add('platformCallsDeleted', r.platformCalls);
+      // D929: the platform's idempotency records past 7 days go in the same call (an API without them answers none).
+      add('platformRequestsDeleted', r.platformRequests ?? 0);
+      if (r.platformCalls < RETENTION_BATCH && (r.platformRequests ?? 0) < RETENTION_BATCH) return;
     }
   });
   await step('api_audit', async () => {

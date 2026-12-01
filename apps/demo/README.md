@@ -12,16 +12,16 @@ it is Journear Passport's showcase of the SDK, so it wears the full design syste
 
 ## What the page does
 
-One page: a testnet banner (Stellar, EVM and NEAR test networks) and a short explainer that leads with *Log in with
+One page: a testnet banner (Stellar, EVM and NEAR test networks) and a short explainer that leads with *Sign in with
 email* (most reviewers use it: Google sign-in is limited to the Google client's listed testers), then
 
-- **Log in with email** (`hana.login({ method: 'email' })`, batch 8a): the Journear popup's email step (address, mailed
+- **Sign in with email** (`hana.login({ method: 'email' })`, batch 8a): the Journear popup's email step (address, mailed
   code). It works once the demo app's `login_methods` include email and its scope holds its email client
   (`docs/operations.md` "Email login demo on sandbox-dev (batch 8a)"); until then it says email isn't turned on.
-- **Log in with Google** (`hana.login({ method: 'google' })` in the click handler, so the popup skips its chooser once
-  email is on), with the login's progress, *Cancel sign-in*, *Log
-  out* and *Log out other devices* (`revokeOtherDevices`, which works within 5 minutes of a fresh login);
-- a **status line**: logged in or out, when the session ends and the app's persistence (`session`: survives reloads
+- **Sign in with Google** (`hana.login({ method: 'google' })` in the click handler, so the popup skips its chooser once
+  email is on), with the login's progress, *Cancel sign-in*, *Sign
+  out* and *Sign out other devices* (`revokeOtherDevices`, which works within 5 minutes of a fresh login);
+- a **status line**: signed in or out, when the session ends and the app's persistence (`session`: survives reloads
   and new tabs; `none`, or the browser's storage fallback);
 - the **Stellar and EVM addresses**, each with *Copy* and a testnet explorer link (StellarExpert testnet, Base
   Sepolia's Basescan);
@@ -34,7 +34,7 @@ email* (most reviewers use it: Google sign-in is limited to the Google client's 
     account isn't in the wallet directory yet), a `DelegateAction` calling `add_message({ text })` with 10 Tgas and
     no deposit, expiring 600 blocks after the latest final block, `hana.near.signDelegateAction` and
     `hana.near.relay`. Each stage is shown ("Preparing your NEAR account…", "Waiting for your approval in the Journear
-    window…", "Sending it through Journear’s relayer, which pays the fee…"), then the result with the transaction's
+    Passport window…", "Sending it. Journear pays the network fee…"), then the result with the transaction's
     link. A relay that timed out with its transaction sent (the SDK's `data.transactionHash`) is no error: "Sent, still
     confirming: view the transaction ↗" with the NearBlocks link, and the list is read again (D788). The message box is validated on blur (too long, or a broken character: the field turns invalid with the
     reason) and again on the click, never on each key; the count updates as you type;
@@ -48,8 +48,40 @@ email* (most reviewers use it: Google sign-in is limited to the Google client's 
     200 characters (D753). Refreshed after a write and with *Refresh*;
   - **Sign a message (NEP-413)** (this page's host as the recipient, a fresh 32-byte nonce) and **Sign a
     transaction**: a real `add_message` transaction, sent only when the account holds at least 0.01 NEAR; otherwise it
-    shows the signed transaction and its hash and says it wasn't sent for lack of NEAR for the fee (D754);
+    shows the signed transaction and its hash and says it wasn't sent for lack of NEAR for the fee (D754). The send
+    (`near.ts` `sendTx`) fails over to `rpcFallback` only when an endpoint gave no JSON-RPC answer, with the same signed
+    bytes, as the API's broadcast does (D435). After the approval the result says "signed, didn’t go through" only when
+    it definitely didn't run (an outcome with `Failure`, or an invalid transaction from the first endpoint before any
+    failover); anything else (TIMEOUT_ERROR, an error after a failover, no answer) is "signed, not confirmed": check the
+    guestbook list before trying again. Never "not signed" after an approval (D889);
+  - every refusal of the write is a plain sentence in the card's red box (`src/errors.ts`, D889): what happened, whether
+    anything was signed or sent, and what to do; an answer that may follow a send (busy, unavailable, NEAR's error, a
+    timeout, a request already sent, no answer at all) says to check the guestbook list before trying again, as the
+    SDK's `userMessage` does. A failure of the account's activation (before any approval) speaks of the account, never
+    of the message. After `delegate_nonce_used` (another request took this one's place) the card reads the guestbook
+    once before its one automatic second approval: this account's message with the same text already there, "Your
+    message is already in the guestbook." and no second approval; the list unreadable, no automatic retry. Networks are named as the approval window names them: "NEAR test network" on a label, "NEAR’s
+    test network" in a sentence (D889);
   - the borsh bytes come from `@hana-id/core/near`'s codec, the one the vault decodes with (no NEAR SDK in the page);
+- **Try an action with no network fee** (D867, `src/gas-free-card.ts`), right after the addresses, **only** where the
+  env sponsors it: one button, *Check in*, that runs Journear's demo check-in (`checkIn()` on the pinned `CheckIn`,
+  D854) through `hana.evm.sendSponsored`, the network fee paid by Journear. The card exists only when (1) the env's
+  manifest has an `evm.sponsor` block (its chain IDs are baked in as `evmSponsor`; no block, no key, and the card
+  module returns before touching the page or the SDK), (2) one of those chains is in `hana.evm.sponsoredChains` and has
+  a `DEMO_CHECK_IN` pin (from `@hana-id/core`: the chain and the address are never taken from the page, the URL or an
+  answer), and (3) signed in, `hana.evm.sponsorship(chain)` says available, or not available for a passing reason (the
+  day's budget used up, paused, not available for this account: the SDK's sentence in a blue note, the button off,
+  asked again when the user comes back after a minute). Otherwise there is no card at all. It sends exactly
+  `{ to: <pinned check-in>, data: '0x183ff085' }` (checked with `isDemoCheckInCall`), in the click. The stages: "Approve
+  the check-in in the Journear Passport window." and, once the user is back on the page, "If you approved it, your
+  check-in takes a few seconds. If not, go back to the Journear Passport window."; then "Done. You checked in. Journear
+  paid the network fee, so it cost you nothing." with *See it on the public record ↗* (`<explorer>/tx/<hash>`)
+  when the sponsored chain is the demo's own and has an explorer, and "You’ve checked in N times so far." read from
+  the program's `checkIns(address)` through the page's EVM provider (same condition: its RPC is already in the CSP),
+  read again 4 s after Done and on the next return to the page, never shown lower than before. The intro says the first
+  check-in also turns on free network fees for the account (the window's one-time setup).
+  Every refusal is the SDK's own `userMessage` (D861) in the card's red box (and in the diagnostics as `gasFree`); a
+  rejection in the window is a quiet line. sandbox-dev has no block today, so its demo has no card;
 - **Sign**: an EVM `personal_sign` message, a Stellar (SEP-53) message, and a Base Sepolia test transaction (a 0-value
   transfer to yourself, fully filled, `eth_signTransaction`). Each needs the user's Approve in the Journear popup, and
   nothing is ever broadcast, so no funds are needed;
@@ -86,7 +118,7 @@ components, light and dark by the system setting, laid out for desktop and phone
 
 - a top bar with the Journear lockup, the environment badge and, signed in, the **wallet pill** (the EVM address
   short; it links to the addresses);
-- one primary button per view (*Log in with email* signed out; *Write to the guestbook* signed in), secondary for the
+- one primary button per view (*Sign in with email* signed out; *Write to the guestbook* signed in), secondary for the
   others, ghost for inline ones (*Copy*, *Refresh*, *Cancel sign-in*);
 - addresses as mono key/value rows with a **chain badge** (Stellar testnet, the EVM chain, NEAR testnet);
 - signing results in the **confirm-and-sign** style read back (`src/result.ts`): the outcome first, then the facts
@@ -148,7 +180,8 @@ Chosen at build time from the shell (no `.env` files, so the build and the Worke
 The EVM chain is Base Sepolia (84532, `https://sepolia.base.org`) and Stellar is testnet (`src/config.ts`). NEAR
 comes from the manifest: `rpc` and `rpcFallback` (the card's reads), `apiUrl` (relay and activate) and
 `near.demoGuestbook` (a `.testnet` account; without it the card has no guestbook write or list); the explorer is
-NearBlocks testnet.
+NearBlocks testnet. The gas-free card's chains come from the manifest's `evm.sponsor.chains` keys (`evmSponsor`, only
+when the block exists, D867).
 
 ## Deploy
 
@@ -199,7 +232,7 @@ Both need `http://localhost:5174` on the app's origins (`app:origins:add … --o
 ## Tests
 
 ```sh
-corepack pnpm --filter @hana-id/demo test        # config, CSP, Worker headers, gen-wrangler, diagnostics redaction, errors, the page and its patterns (happy-dom), toasts, the brand
+corepack pnpm --filter @hana-id/demo test        # config, CSP, Worker headers, gen-wrangler, diagnostics redaction, errors, the page and its patterns (happy-dom), the gas-free card, toasts, the brand
 corepack pnpm --filter @hana-id/demo typecheck
 ```
 
@@ -210,9 +243,12 @@ guestbook end to end: the stack's mocked NEAR RPC serves `view_access_key`, `vie
 guestbook's `get_messages`, and `POST /v1/near/activate` and `/v1/near/relay` are mocked at the network layer (the
 stack runs no relay account). The mocks answer `409 near_account_unrecorded` until the stack's real wallet directory
 holds the user's NEAR account (the vault records it after login), and a second test clicks before the record lands
-and checks the card waits and retries. The approval popup shows "NEAR transaction, fee paid by a relayer" and the
-`add_message` call. What keeps the page and the API from drifting is `apps/api/test/near-demo-page.test.ts`: the
+and checks the card waits and retries. The approval popup leads with "… wants to add a message to the demo guestbook" and names the guestbook as
+checked by Journear (a reviewed call, D885), the call itself under Show details (D808). What keeps the page and the API from drifting is `apps/api/test/near-demo-page.test.ts`: the
 page's own builders and nonce (`src/near.ts`) and the SDK's own `activate` and `relay` requests, through the real
-routes with the fake NEAR RPC and sandbox-dev's 10 Tgas cap. Screens of the NEAR card (light and dark, desktop and phone, each stage):
+routes with the fake NEAR RPC and sandbox-dev's 10 Tgas cap. The gas-free card: `tests/demo-gas-free.spec.ts` (the
+first check-in with its setup note, the second without, the count, a rejection, the day's budget used up, paused, no
+card for an app that isn't sponsored; screens with `HANA_SHOTS_DIR`); by hand: `docs/operations.md` "Trying the
+gas-free check-in by hand on the local stack". Screens of the NEAR card (light and dark, desktop and phone, each stage):
 `HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/demo-near-shots.spec.ts` in
 `apps/e2e`.

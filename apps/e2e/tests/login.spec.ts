@@ -48,10 +48,11 @@ test('one click on the partner button plus the chooser logs in', async ({ page, 
   expect(requests.count(`${API_URL}/v1/login-relay/`)).toBeGreaterThanOrEqual(2);
   expect(requests.count(LOGIN_ENDPOINT)).toBe(1);
   expect(requests.count(`${API_URL}/v1/derive`)).toBe(0);
-  // A clean shared-mode login reads NEAR four times: the vault's registry check of its scope (Q7: get_scope) and of the
+  // A clean shared-mode login reads NEAR five times: the vault's registry check of its scope (Q7: get_scope) and of the
   // shared client (D117: get_config), in parallel; the path through `get_identity` (batch 7); and, after the login,
-  // the wallet's sign-in methods (`get_account`, for `linkChanged`). Re-syncs are only for failures.
-  expect(requests.count(NEAR_RPC)).toBe(4);
+  // the wallet's sign-in methods twice (`get_account`: for `linkChanged`, and since D865 for the popup's last word,
+  // which every login with the follow-up key now reads). Re-syncs are only for failures.
+  expect(requests.count(NEAR_RPC)).toBe(5);
 });
 
 test('D381: a session key WebCrypto refuses once (WebKit Linux’s Ed25519 OperationError) is asked for again: the popup stays and signs in', async ({ page }) => {
@@ -195,7 +196,7 @@ test.describe('partner COOP', () => {
     const popup = await popupP;
     expect(await errorCode(page, 'login')).toBe('coop_blocks_popup');
     // The popup, cut off from its opener, says why (unless the SDK already closed it).
-    if (!popup.isClosed()) await expect(popup.getByRole('heading')).toContainText(/COOP/u);
+    if (!popup.isClosed()) await expect(popup.getByRole('heading')).toContainText('This site’s settings block the Journear Passport window');
   });
 
   test('same-origin-allow-popups works', async ({ page }) => {
@@ -267,7 +268,7 @@ test('a Google ID token that carries the email is refused (token_has_pii): no /v
   await popup.click('#account-0');
   // The callback refuses the token before relaying it (D273): it relays only `{error: 'token_has_pii', claim}` and
   // stays open to say why.
-  await expect(popup.locator('body')).toContainText('Code: token_has_pii');
+  await expect(popup.locator('body')).toContainText('Error code (for support): token_has_pii');
 
   // The SDK's error, naming the first claim outside the allow-list (as the vault's own refusal does).
   const r = await settled(page, 'login');

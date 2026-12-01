@@ -39,7 +39,7 @@ import { HOME_EXPORT_NEAR_NOTES_TITLE, HOME_EXPORT_ABOUT, HOME_EXPORT_END_TEXT, 
 import { type HomePage, coverageText, startHomePage } from '../../src/auth/home-page.ts';
 import { EXPORT_CLIPBOARD_CLEAR_MS, EXPORT_CONFIRMATION, EXPORT_SHOW_MS, EXPORT_WARNING } from '../../src/auth/key-reveal.ts';
 import type { NearReader } from '../../src/auth/near-rpc.ts';
-import { CLIENT_ID, ENV, FakeWindow, type RemoteWindow, type TokenSigner, pageText, remoteWindow, resetDom, tokenSigner } from './helpers.ts';
+import { CLIENT_ID, ENV, FakeWindow, type RemoteWindow, type TokenSigner, flush, pageText, remoteWindow, resetDom, tokenSigner } from './helpers.ts';
 
 /**
  * The chain keys home-export.ts hands to `exportString` (each Show or Copy), kept by reference so a test can check the
@@ -365,8 +365,10 @@ function start(o: Opts = {}): H {
       await until(() => page.awaitingChild, 'the Home sign-in to be prepared');
       await answer({}, CLIENT_ID);
       await page.idle();
-      if (page.openScope === null) (document.querySelector('.home-open') as HTMLElement).click();
+      if (page.openScope === null) (document.querySelector('.home-row[data-scope]') as HTMLElement).click();
       expect(page.openScope).toBe(SCOPE);
+      // D895: the move flow is on the wallet's "Move wallet" tab.
+      document.getElementById('home-tab-move')?.click();
     },
     async begin(sub = SUB, claims = {}) {
       h.click('home-export-open');
@@ -403,8 +405,9 @@ function start(o: Opts = {}): H {
       h.submit('home-email-code');
       await until(() => page.stage === 'signed_in', 'the email sign-in');
       await page.idle();
-      if (page.openScope === null) (document.querySelector('.home-open') as HTMLElement).click();
+      if (page.openScope === null) (document.querySelector('.home-row[data-scope]') as HTMLElement).click();
       expect(page.openScope).toBe(SCOPE);
+      document.getElementById('home-tab-move')?.click();
     },
     async openByEmail() {
       // Read through a function: the state changes under the awaits below.
@@ -551,7 +554,7 @@ describe('golden: Hana Home opens the vault’s address', () => {
   it('says so when the address on record differs from the wallet’s own, and shows the wallet’s', async () => {
     const h = start({ scopes: [mineScope({ addresses: [{ chain: 'stellar', address: vector(ROOT).accounts[0]!.stellar.address }] })] });
     await h.unlock();
-    expect(document.getElementById('home-export-mismatch')?.textContent).toContain('different from this wallet’s');
+    expect(document.getElementById('home-export-mismatch')?.textContent).toContain('record shows a different address for this wallet');
     expect(document.getElementById('home-export-address-stellar')?.textContent).toBe(vector(OWN).accounts[0]!.stellar.address);
   });
 
@@ -571,7 +574,7 @@ describe('golden: Hana Home opens the vault’s address', () => {
     resetDom();
     const other = start({ scopes: [mineScope({ addresses: [...records, { chain: 'near', address: 'ab'.repeat(32) }] })] });
     await other.unlock();
-    expect(document.getElementById('home-export-mismatch')?.textContent).toContain('different from this wallet’s');
+    expect(document.getElementById('home-export-mismatch')?.textContent).toContain('record shows a different address for this wallet');
     // What is shown is the wallet's own NEAR account and key, never the record's.
     expect(document.getElementById('home-export-address-near')?.textContent).toBe(near);
     // The app's page above lists the record (the API's word); the section never shows it.
@@ -607,7 +610,7 @@ describe('golden: Hana Home opens the vault’s address', () => {
     await h.open();
     expect(h.page.moving.state).toBe('refused');
     expect(h.page.moving.errorCode).toBe('address_mismatch');
-    expect(document.getElementById('home-export-problem')?.textContent).toContain('is not the one Journear has on record for you in this app, so nothing is shown');
+    expect(document.getElementById('home-export-problem')?.textContent).toContain('Journear opened a different wallet from the one it has on record for you in this app, so it stopped. Nothing was shown or changed.');
     expect(h.page.moving.holdsSecret).toBe(false);
     expect(zeroed.has(vector(ROOT).prkHex)).toBe(true);
     expect(document.getElementById('home-export-addresses')).toBeNull();
@@ -680,7 +683,7 @@ describe('nothing starts from the page’s address', () => {
     expect(pageText()).not.toContain(EXPORT_WARNING);
     // Going back to the list and opening the same app again changes nothing, nor does signing in again.
     g.click('home-back');
-    (document.querySelector('.home-open') as HTMLElement).click();
+    (document.querySelector('.home-row[data-scope]') as HTMLElement).click();
     g.click('home-export-open');
     expect(document.getElementById('home-export-start')).toBeNull();
     expect(g.win.opened).toHaveLength(1);
@@ -832,7 +835,7 @@ describe('the two NEAR providers (a path that isn’t the identity’s own)', ()
     expect(h.page.moving.state).toBe('refused');
     expect(h.page.moving.errorCode).toBe(code);
     expect(document.getElementById('home-export-problem')?.textContent).toContain(words);
-    expect(document.getElementById('home-export-problem')?.textContent).toContain(`Code: ${code}`);
+    expect(document.getElementById('home-export-problem')?.textContent).toContain(`Error code (for support): ${code}`);
     expect(h.logins()).toEqual([]);
     expect(h.page.moving.holdsSecret).toBe(false);
   });
@@ -859,8 +862,8 @@ describe('refusals read as Hana’s own sentences', () => {
     [502, 'near_unavailable', 'Passport Home is not reachable right now. Nothing on screen was lost. Try again in a moment.'],
     [503, 'home_directory_unavailable', 'Passport Home is not reachable right now.'],
     [503, 'rate_limiter_unavailable', 'Passport Home is not reachable right now.'],
-    [422, 'ckd_failed', 'The key service didn’t produce the key this time. Nothing was shown. Sign in again to retry.'],
-    [400, 'nonce_mismatch', 'Google’s answer could not be verified. Sign in again to retry.'],
+    [422, 'ckd_failed', 'Journear couldn’t open your wallet this time. Nothing was shown. Sign in again to retry.'],
+    [400, 'nonce_mismatch', 'Journear couldn’t check your Google sign-in. Sign in again to retry.'],
     [400, 'some_new_code', 'Something went wrong. Try again.'],
   ])('%i %s', async (status, code, sentence) => {
     const h = start({ login: () => refusal(status, code) });
@@ -870,8 +873,8 @@ describe('refusals read as Hana’s own sentences', () => {
     expect(h.page.moving.errorCode).toBe(code);
     const text = document.getElementById('home-export-problem')?.textContent ?? '';
     expect(text).toContain(sentence);
-    expect(text).toContain(`Code: ${code}`);
-    expect(text).toContain('Request: req_9');
+    expect(text).toContain(`Error code (for support): ${code}`);
+    expect(text).toContain('Request ID (for support): req_9');
     expect(pageText()).not.toContain('internal words');
     // One request, never sent again by the page; nothing held; "Try again" goes back to the start, not to Google.
     expect(h.logins()).toHaveLength(1);
@@ -1052,6 +1055,159 @@ describe('the secret’s life', () => {
     expect(h.page.moving.state).toBe(state);
   });
 
+  it('D893: is erased on the browser’s Back, as on the way back; Forward shows the wallet’s page with the move closed, never the key', async () => {
+    const h = start();
+    await h.unlock();
+    const r = h.reveal('evm');
+    pressEl(h, r.toggle);
+    const key = vector(OWN).accounts[0]!.evm.export;
+    expect(r.secret.textContent).toBe(key);
+    h.win.history.back();
+    await flush();
+    // D895: "Move wallet" is a tab with its own entry: Back returns to Addresses, and leaving the tab locks the wallet.
+    expect(h.page.view).toBe('wallet');
+    expect(h.page.tab).toBe('addresses');
+    expect(h.page.moving.holdsSecret).toBe(false);
+    expect(zeroed.has(prkOf(OWN))).toBe(true);
+    expect(h.page.moving.state).toBe('closed');
+    expect(r.secret.textContent).toBe('••••••••');
+    expect(document.documentElement.outerHTML).not.toContain(key);
+    // Forward: the wallet's page again, from memory, with the move flow collapsed; nothing is derived or read.
+    h.win.history.forward();
+    await flush();
+    expect(h.page.view).toBe('wallet');
+    expect(h.page.tab).toBe('move');
+    expect(h.page.openScope).toBe(SCOPE);
+    expect(h.page.moving.state).toBe('closed');
+    expect(h.page.moving.holdsSecret).toBe(false);
+    expectCollapsed();
+    expect(document.documentElement.outerHTML).not.toContain(key);
+    // No timer of the old wallet is left to fire, and the history entries hold nothing of it.
+    advance(HOME_PRK_LIFETIME_MS + 1000);
+    expect(h.page.moving.state).toBe('closed');
+    for (const e of h.win.history.entries) expect(JSON.stringify(e.state ?? null)).toMatch(/^(null|"home:[A-Za-z0-9_-]{16}:[12]")$/u);
+  });
+
+  it('D893: the browser’s Back while the per-app sign-in is on its way drops it; an answer that comes after opens nothing', async () => {
+    let release: (r: Response) => void = () => {};
+    let pk1: string | null = null;
+    const h = start({
+      login: (body) => {
+        pk1 = body.pk1 as string;
+        return new Promise<Response>((r) => {
+          release = r;
+        });
+      },
+    });
+    await h.toApp();
+    await h.begin();
+    await until(() => pk1 !== null, 'the derive to be sent');
+    expect(h.page.moving.state).toBe('opening');
+    h.win.history.back();
+    await flush();
+    expect(h.page.tab).toBe('addresses');
+    const { response } = simulateMpc(pk1 as unknown as string, ckdAppId(HOME_ENV.signer, OWN), NET);
+    release(json(200, { result: response, session: { scope_id: SCOPE, expires_at_ms: T0 + 1, max_uses: 1, used: 1 }, nearTx: 'tx', requestId: 'req_1' }));
+    await h.page.idle();
+    expect(h.page.moving.holdsSecret).toBe(false);
+    expect(h.page.moving.state).toBe('closed');
+    // Forward after the answer: the page, collapsed, with nothing opened.
+    h.win.history.forward();
+    await flush();
+    expect(h.page.view).toBe('wallet');
+    expect(h.page.tab).toBe('move');
+    expect(h.page.moving.holdsSecret).toBe(false);
+    expectCollapsed();
+  });
+
+  it.each([
+    // D901: another tab sends the browser back to the entry "Move wallet" was entered from (its popstate is the page's own).
+    ['another tab (Addresses)', async (h: H) => {
+      h.click('home-tab-addresses');
+      await flush();
+    }],
+    ['another tab (Security)', async (h: H) => {
+      h.click('home-tab-security');
+      await flush();
+    }],
+    ['the browser’s Back', async (h: H) => {
+      h.win.history.back();
+      await flush();
+    }],
+    ['“Your wallets”', async (h: H) => {
+      h.click('home-back');
+      await flush();
+    }],
+    ['another tab, where the browser refused “Move wallet” its own entry', async (h: H) => {
+      h.click('home-tab-security');
+      await flush();
+    }],
+    // PR 130's review: the page can't send the browser back (`history.go` throws); the tab still opens, and locks.
+    ['another tab, where the browser can’t go back', async (h: H) => {
+      h.click('home-tab-addresses');
+      await flush();
+    }],
+  ] as const)('D895, D901: leaving “Move wallet” by %s erases the opened key, from the page and from memory', async (name, leave) => {
+    const h = start();
+    if (name.includes('refused')) {
+      // A browser that refuses the entry "Move wallet" would add (Safari's limit on calls): the tab still opens.
+      const real = h.win.history.pushState.getMockImplementation()!;
+      h.win.history.pushState.mockImplementation((data: unknown, unused: string, url?: string | null) => {
+        if (typeof data === 'string' && data.endsWith(':2')) throw new Error('refused');
+        return real(data, unused, url);
+      });
+    }
+    if (name.includes('can’t go back'))
+      h.win.history.go.mockImplementation(() => {
+        throw new Error('refused');
+      });
+    await h.unlock();
+    expect(h.page.tab).toBe('move');
+    const r = h.reveal('evm');
+    pressEl(h, r.toggle);
+    const key = vector(OWN).accounts[0]!.evm.export;
+    expect(r.secret.textContent).toBe(key);
+    await leave(h);
+    expect(h.page.tab).not.toBe('move');
+    expect(h.page.moving.holdsSecret).toBe(false);
+    expect(zeroed.has(prkOf(OWN))).toBe(true);
+    expect(h.page.moving.state).toBe('closed');
+    expect(r.secret.textContent).toBe('••••••••');
+    expect(document.documentElement.outerHTML).not.toContain(key);
+    expect(document.querySelector('#home-export .secret')).toBeNull();
+    if (name.startsWith('another tab (')) {
+      // D901: the tab chosen is on the entry "Move wallet" was entered from; Forward reaches "Move wallet" again,
+      // collapsed, never the key; Back from there returns to the tab chosen.
+      expect(h.win.history.index).toBe(1);
+      h.win.history.forward();
+      await flush();
+      expect(h.page.tab).toBe('move');
+      expect(h.page.moving.state).toBe('closed');
+      expect(h.page.moving.holdsSecret).toBe(false);
+      expectCollapsed();
+      expect(document.documentElement.outerHTML).not.toContain(key);
+      h.win.history.back();
+      await flush();
+      expect(h.page.tab).toBe(name.includes('Addresses') ? 'addresses' : 'security');
+    }
+    if (name.includes('can’t go back')) {
+      // "Move wallet"'s entry now shows Addresses; entering "Move wallet" again takes it back, adding nothing.
+      expect(h.win.history.entries).toHaveLength(3);
+      h.click('home-tab-move');
+      expect(h.win.history.entries).toHaveLength(3);
+      expect(h.page.moving.state).toBe('closed');
+      expectCollapsed();
+      expect(document.documentElement.outerHTML).not.toContain(key);
+    }
+    if (name.includes('refused')) {
+      // No entry of its own: nothing was added for "Move wallet" or the tab, and Back from the tab leaves the wallet.
+      expect(h.win.history.entries).toHaveLength(2);
+      h.win.history.back();
+      await flush();
+      expect(h.page.view).toBe('front');
+    }
+  });
+
   it('collapsed, the section has the devices section’s shape; Close collapses it and gives focus back to its button', async () => {
     const h = start();
     await h.toApp();
@@ -1073,7 +1229,7 @@ describe('the secret’s life', () => {
     const h = start();
     await h.unlock();
     h.click('home-back');
-    (document.querySelector('.home-open') as HTMLElement).click();
+    (document.querySelector('.home-row[data-scope]') as HTMLElement).click();
     expect(h.page.moving.state).toBe('closed');
     expectCollapsed();
   });
@@ -1128,6 +1284,297 @@ describe('the secret’s life', () => {
   });
 });
 
+/** A stand-in ResizeObserver: tests set an element's height and say it changed. */
+class FakeResizeObserver {
+  static all: FakeResizeObserver[] = [];
+  readonly targets = new Set<Element>();
+  constructor(private readonly cb: ResizeObserverCallback) {
+    FakeResizeObserver.all.push(this);
+  }
+  observe(el: Element): void {
+    this.targets.add(el);
+    this.cb([{ target: el } as ResizeObserverEntry], this as unknown as ResizeObserver);
+  }
+  unobserve(el: Element): void {
+    this.targets.delete(el);
+  }
+  disconnect(): void {
+    this.targets.clear();
+  }
+}
+
+/** `el` is now `height` px tall, and every observer watching it hears so. */
+function resize(el: Element, height: number): void {
+  el.getBoundingClientRect = () => ({ height, width: 0, top: 0, left: 0, right: 0, bottom: height, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+  for (const ro of FakeResizeObserver.all) if (ro.targets.has(el)) (ro as unknown as { cb: ResizeObserverCallback }).cb([{ target: el } as ResizeObserverEntry], ro as unknown as ResizeObserver);
+}
+
+describe('D888: a change of layout around the move flow starts the guard over', () => {
+  const realRO = (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+  beforeEach(() => {
+    FakeResizeObserver.all = [];
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = FakeResizeObserver;
+  });
+  afterEach(() => {
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = realRO;
+  });
+
+  /** The pointer moves (the guard arms) and nothing more. */
+  const arm = (h: H): void => {
+    pointerX += 7;
+    h.win.dispatch('pointermove', { pointerType: 'mouse', movementX: 3, movementY: 1, clientX: pointerX, clientY: 10 });
+  };
+  /** A press that lands where the pointer already is: no new movement before it. */
+  const land = (h: H, id: string): void => {
+    h.win.dispatch('pointerdown', { pointerType: 'mouse', clientX: pointerX, clientY: 10 });
+    document.getElementById(id)?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+  };
+  /** At Continue, the word typed and the guard armed. */
+  const armedAtContinue = (h: H): void => {
+    h.click('home-export-stellar');
+    h.type(EXPORT_CONFIRMATION);
+    arm(h);
+    expect((document.getElementById('home-export-continue') as HTMLButtonElement).disabled).toBe(false);
+  };
+
+  it('with nothing changed, a press after the arming acts (the baseline)', async () => {
+    const h = start();
+    await h.unlock();
+    armedAtContinue(h);
+    land(h, 'home-export-continue');
+    expect(h.page.moving.state).toBe('reveal');
+  });
+
+  it('the top bar’s height changes: Continue is off again and a press that lands does nothing; a new arming gesture works', async () => {
+    const h = start();
+    await h.unlock();
+    armedAtContinue(h);
+    resize(document.querySelector('header.home-top') as HTMLElement, 140);
+    expect((document.getElementById('home-export-continue') as HTMLButtonElement).disabled).toBe(true);
+    land(h, 'home-export-continue');
+    expect(h.page.moving.state).toBe('confirm');
+    h.press('home-export-continue');
+    expect(h.page.moving.state).toBe('reveal');
+    // The bar's height is written to the root, for focus scrolling and a phone's toasts.
+    expect(document.documentElement.style.getPropertyValue('--home-bar-h')).toBe('140px');
+  });
+
+  it('a part above the move flow changes height (D895: the wallet’s tabs, the head above them): the same', async () => {
+    const h = start();
+    await h.unlock();
+    armedAtContinue(h);
+    resize(document.querySelector('.home-tabs') as HTMLElement, 96);
+    land(h, 'home-export-continue');
+    expect(h.page.moving.state).toBe('confirm');
+    h.press('home-export-continue');
+    expect(h.page.moving.state).toBe('reveal');
+  });
+
+  it('D893: a resize of another height than the page’s change noted is handled by step 1’s rule, never with the note', async () => {
+    const h = start();
+    await h.unlock();
+    const header = document.querySelector('header.home-top') as HTMLElement;
+    resize(header, 125);
+    const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {});
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 600 });
+    window.dispatchEvent(new Event('scroll'));
+    header.getBoundingClientRect = () => ({ height: 281, width: 0, top: 0, left: 0, right: 0, bottom: 281, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    advance(13 * 60_000 + 1000);
+    // The browser anchored (+156) and reported it; the resize then reports another height (a font swap meanwhile).
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 756 });
+    window.dispatchEvent(new Event('scroll'));
+    resize(header, 290);
+    expect(scrollBy).toHaveBeenCalledWith(0, 165);
+  });
+
+  it('D893: everything above the move flow is watched, whatever it is (the way back, the details, a part added later)', async () => {
+    const h = start();
+    await h.unlock();
+    armedAtContinue(h);
+    resize(document.getElementById('home-back') as HTMLElement, 60);
+    land(h, 'home-export-continue');
+    expect(h.page.moving.state).toBe('confirm');
+    arm(h);
+    resize(document.querySelector('.home-app-details') as HTMLElement, 900);
+    land(h, 'home-export-continue');
+    expect(h.page.moving.state).toBe('confirm');
+    // The move flow's own section isn't watched (its screens start the guard themselves).
+    arm(h);
+    resize(document.getElementById('home-export') as HTMLElement, 700);
+    land(h, 'home-export-continue');
+    expect(h.page.moving.state).toBe('reveal');
+  });
+
+  it.each([
+    ['a browser that anchors (Chromium, Firefox): its own scroll event comes before the resize, and the page adds nothing', true, null],
+    ['a browser that doesn’t (WebKit): the page scrolls by the whole change', false, 156],
+    ['a person who scrolled before a late resize (PR 116’s review): the page never undoes their scroll', 'person', null],
+  ] as const)('D893: the notice grows a bar that scrolls with the page, with %s', async (_, anchors, scrolled) => {
+    const h = start();
+    await h.unlock();
+    const header = document.querySelector('header.home-top') as HTMLElement;
+    resize(header, 125);
+    const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {});
+    const scrollTo = (y: number): void => {
+      Object.defineProperty(window, 'scrollY', { configurable: true, value: y });
+      window.dispatchEvent(new Event('scroll'));
+    };
+    scrollTo(600);
+    // The notice comes; laid out, the bar is 281 px.
+    header.getBoundingClientRect = () => ({ height: 281, width: 0, top: 0, left: 0, right: 0, bottom: 281, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    advance(13 * 60_000 + 1000);
+    expect(document.getElementById('home-ending')).not.toBeNull();
+    if (anchors === true) scrollTo(756);
+    if (anchors === 'person') scrollTo(700);
+    resize(header, 281);
+    if (scrolled === null) expect(scrollBy).not.toHaveBeenCalled();
+    else expect(scrollBy).toHaveBeenCalledWith(0, scrolled);
+  });
+
+  /** Puts `el` at `top` in the window (with the page scrolled `scrollY`), as layout would. */
+  const placeAt = (el: Element, top: number, scrollY = 0): void => {
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: scrollY });
+    el.getBoundingClientRect = () => ({ top, left: 20, right: 120, bottom: top + 40, width: 100, height: 40, x: 20, y: top, toJSON: () => ({}) }) as DOMRect;
+  };
+  afterEach(() => {
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 });
+  });
+
+  it('the catch-all: Continue moved in the page by something nobody watches, between the arming and the press: the press does nothing; a fresh gesture works', async () => {
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = undefined;
+    const h = start();
+    await h.unlock();
+    const go = () => document.getElementById('home-export-continue') as HTMLButtonElement;
+    h.click('home-export-stellar');
+    placeAt(go(), 600);
+    h.type(EXPORT_CONFIRMATION);
+    arm(h);
+    expect(go().disabled).toBe(false);
+    // Something above it (no observer sees it) pushes it 50 px down.
+    placeAt(go(), 650);
+    land(h, 'home-export-continue');
+    expect(h.page.moving.state).toBe('confirm');
+    expect(go().disabled).toBe(true);
+    h.press('home-export-continue');
+    expect(h.page.moving.state).toBe('reveal');
+  });
+
+  it('the catch-all ignores plain scrolling: the same place in the page, another place in the window, and the press acts', async () => {
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = undefined;
+    const h = start();
+    await h.unlock();
+    const go = () => document.getElementById('home-export-continue') as HTMLButtonElement;
+    h.click('home-export-stellar');
+    placeAt(go(), 600, 0);
+    h.type(EXPORT_CONFIRMATION);
+    arm(h);
+    // The page scrolled 250 px: Continue is 250 px higher in the window, at the same place in the page.
+    placeAt(go(), 350, 250);
+    land(h, 'home-export-continue');
+    expect(h.page.moving.state).toBe('reveal');
+  });
+
+  it('a bar that scrolls with the page grows above what is in view: the page scrolls by what the browser’s anchoring didn’t; not when scrolled above the bar’s end, and never with a stuck bar', async () => {
+    const h = start();
+    await h.toApp();
+    const header = document.querySelector('header.home-top') as HTMLElement;
+    const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {});
+    /** The page scrolled to `y` (the browser says so with a scroll event). */
+    const scrolled = (y: number): void => {
+      Object.defineProperty(window, 'scrollY', { configurable: true, value: y });
+      window.dispatchEvent(new Event('scroll'));
+    };
+    scrolled(900);
+    resize(header, 100);
+    scrollBy.mockClear();
+    // No anchoring (WebKit): the page hasn't moved, so it scrolls by the bar's whole change.
+    resize(header, 140);
+    expect(scrollBy).toHaveBeenCalledWith(0, 40);
+    resize(header, 120);
+    expect(scrollBy).toHaveBeenLastCalledWith(0, -20);
+    // Anchoring that did its part (Chromium, Firefox): the browser already scrolled by the change; nothing more.
+    scrollBy.mockClear();
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 960 });
+    resize(header, 180);
+    expect(scrollBy).not.toHaveBeenCalled();
+    // Scrolled to the top: the bar is in view, nothing to keep in place.
+    scrolled(30);
+    resize(header, 200);
+    expect(scrollBy).not.toHaveBeenCalled();
+    // A stuck bar (a desktop): content must move out from under it.
+    scrolled(900);
+    const real = window.getComputedStyle;
+    window.getComputedStyle = ((el: Element) => (el === header ? ({ position: 'sticky' } as CSSStyleDeclaration) : real(el))) as typeof window.getComputedStyle;
+    try {
+      resize(header, 260);
+      expect(scrollBy).not.toHaveBeenCalled();
+    } finally {
+      window.getComputedStyle = real;
+    }
+    expect(h.page.stage).toBe('signed_in');
+  });
+
+  it('the warning and the end keep the same space in the bar (the longest of their sentences)', async () => {
+    const h = start();
+    await h.toApp();
+    advance(13 * 60_000);
+    const sizes = (id: string) => [...(document.getElementById(id)?.querySelectorAll('.home-banner-text > .sizer') ?? [])].map((x) => x.textContent);
+    const ending = sizes('home-ending');
+    expect(ending).toHaveLength(3);
+    advance(2 * 60_000);
+    expect(sizes('home-ended')).toEqual(ending);
+    expect(document.querySelector('#home-ended .home-banner-text > p')?.textContent).toBe('Your sign-in to Passport Home has ended. Everything on screen stays. To load anything new, sign in again.');
+  });
+
+  /** Signed in to Home with a Google token that ends in 2.5 minutes (its notice in 30 s), on the app's page. */
+  const toAppShort = async (h: H): Promise<void> => {
+    await h.page.idle();
+    h.click('home-sign-in');
+    await until(() => h.page.awaitingChild, 'the Home sign-in to be prepared');
+    await h.answer({ exp: Math.floor(now / 1000) + 150 }, CLIENT_ID);
+    await h.page.idle();
+    (document.querySelector('.home-row[data-scope]') as HTMLElement).click();
+  };
+
+  it('the sign-in’s notice appears while Show key is armed (no ResizeObserver: the page’s own trigger): a press that lands shows nothing', async () => {
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = undefined;
+    const h = start();
+    await toAppShort(h);
+    await h.open();
+    expect(h.page.moving.state).toBe('unlocked');
+    const { toggle, secret } = h.reveal('stellar');
+    arm(h);
+    expect(toggle.disabled).toBe(false);
+    expect(h.page.session).toBe('active');
+    advance(31_000);
+    expect(h.page.session).toBe('ending');
+    expect(document.getElementById('home-ending')).not.toBeNull();
+    expect(toggle.disabled).toBe(true);
+    h.win.dispatch('pointerdown', { pointerType: 'mouse', clientX: pointerX, clientY: 10 });
+    toggle.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    expect(secret.hasAttribute('data-shown')).toBe(false);
+    // A new arming gesture, then the press: it shows.
+    pressEl(h, toggle);
+    expect(secret.hasAttribute('data-shown')).toBe(true);
+  });
+
+  it('a sign-in again refused at once (the browser blocks its window) is said in the bar and starts it over', async () => {
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = undefined;
+    const h = start();
+    await toAppShort(h);
+    await h.open();
+    advance(31_000);
+    armedAtContinue(h);
+    h.win.openResult = null;
+    h.click('home-sign-in-again');
+    expect(document.getElementById('home-renew-problem')?.closest('#home-banner')).not.toBeNull();
+    land(h, 'home-export-continue');
+    expect(h.page.moving.state).toBe('confirm');
+    h.press('home-export-continue');
+    expect(h.page.moving.state).toBe('reveal');
+  });
+});
+
 describe('the guard and the auto-hide', () => {
   it('Continue needs the typed word and a guarded click; a click carried over does nothing', async () => {
     const h = start();
@@ -1137,7 +1584,13 @@ describe('the guard and the auto-hide', () => {
     expect(pageText()).toContain(EXPORT_WARNING);
     const go = document.getElementById('home-export-continue') as HTMLButtonElement;
     expect(go.disabled).toBe(true);
+    // D878: the line under Continue, empty until the word is typed, then what to do while the guard holds it.
+    const hint = () => document.querySelector('#home-export p.guard-hint') ?? document.querySelector('p.guard-hint');
+    expect(hint()?.closest('.guard-hint-box')?.previousElementSibling?.contains(go)).toBe(true);
+    expect(hint()?.textContent).toBe('');
     h.type(EXPORT_CONFIRMATION);
+    expect(go.disabled).toBe(true);
+    expect(hint()?.textContent).toBe('Continue turns on when you move your mouse.');
     // Typed, but no arming gesture yet: a click in place doesn't act.
     h.still('home-export-continue');
     expect(h.page.moving.state).toBe('confirm');
@@ -1260,11 +1713,11 @@ describe('the guard and the auto-hide', () => {
 describe('words and source', () => {
   it('the availability sentence mentions the move only where the page offers it', () => {
     expect(coverageText('shared', true, true).detail).toContain('You can also move it to another wallet app');
-    expect(coverageText('partner_client', true, true).detail).toContain('To stop depending on it, you can move the wallet');
+    expect(coverageText('partner_client', true, true).detail).toContain('To avoid that, you can move it to another wallet app, under “Move wallet”.');
     for (const [coverage, mine, canMove] of [['shared', true, false], ['exit', true, false], ['shared', false, true], ['none', true, true], ['unknown', true, true]] as const) {
       expect(coverageText(coverage, mine, canMove).detail, `${coverage} ${mine} ${canMove}`).not.toMatch(/move/u);
     }
-    expect(coverageText('shared', true, true).badge).toBe('Stays reachable');
+    expect(coverageText('shared', true, true).badge).toBe('Safe if the app closes');
   });
 
   it('the route: shared and the app’s own clients; never for a linked app that isn’t the user’s', () => {
@@ -1302,10 +1755,10 @@ describe('NEAR: the third key of the opened wallet (D779)', () => {
     const want = nearVector(OWN);
     expect(document.getElementById('home-export-address-near')?.textContent).toBe(want.accountId);
     // Stellar, EVM, then NEAR, as the app's page lists them.
-    expect([...document.querySelectorAll('#home-export-addresses .home-address-label')].map((x) => x.textContent)).toEqual(['Stellar', 'EVM (Ethereum and similar networks)', 'NEAR']);
+    expect([...document.querySelectorAll('#home-export-addresses .home-address-label')].map((x) => x.textContent)).toEqual(['Stellar', 'Ethereum-style (Ethereum and similar networks)', 'NEAR']);
     expect([...document.querySelectorAll('#home-export .actions button')].map((b) => [b.id, b.textContent])).toEqual([
       ['home-export-stellar', 'Stellar key'],
-      ['home-export-evm', 'EVM key'],
+      ['home-export-evm', 'Ethereum-style key'],
       ['home-export-near', 'NEAR key'],
       ['home-export-lock', 'Lock now'],
     ]);
@@ -1352,9 +1805,9 @@ describe('NEAR: the third key of the opened wallet (D779)', () => {
     expect(notes).toHaveLength(3);
     expect(notes[0]).toContain('This key is the NEAR account itself');
     expect(notes[0]).toContain('full control of the account');
-    expect(notes[1]).toContain('Choose NEAR testnet in the other wallet app');
+    expect(notes[1]).toContain('Choose NEAR’s test network (“testnet”) in the other wallet app');
     expect(notes[1]).toContain('doesn’t exist on NEAR yet');
-    expect(notes[2]).toContain('Journear pays NEAR fees only for a few calls it has approved');
+    expect(notes[2]).toContain('Journear pays NEAR network fees only for a few actions it has approved');
     expect(notes[2]).toContain('only in apps that use Journear Passport');
     expect(notes.join(' ')).not.toMatch(/\bHana\b/u);
     const h = start();
@@ -1776,7 +2229,7 @@ describe('H10: email users (D463)', () => {
     const addr = document.getElementById('home-who-address')!;
     expect(addr.textContent).toBe(hostile);
     expect(addr.querySelectorAll('*:not(wbr)')).toHaveLength(0);
-    expect(document.querySelector('.home-head img, .home-head a')).toBeNull();
+    expect(document.querySelector('#home-account img, #home-account a')).toBeNull();
     // auth.css isolates `.mail-address` (bidi), so the override can't reorder the text around it.
     expect(addr.className).toBe('mail-address');
   });

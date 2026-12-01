@@ -2,18 +2,33 @@
 // newest first, a page at a time. Rows of one request (the same request id) are shown together.
 import type { AuditAnswer, PartnerAuditEntry } from '@hana-id/console-core';
 // The subpath, not the package root: the SPA bundles only these functions, not the schemas.
-import { actionLabel, detailFields as coreDetailFields, detailValue as coreDetailValue } from '@hana-id/console-core/audit-words';
+import { actionLabel, detailFields as coreDetailFields, detailValue as coreDetailValue, entryLabel } from '@hana-id/console-core/audit-words';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ApiError, getJson } from '../api.ts';
 import { when } from '../lib.tsx';
 import { Badge, Empty, ErrorNote, Loading, PageHeader } from '../ui.tsx';
 
-function who(e: PartnerAuditEntry): string {
-  if (e.actorKind === 'hana') return 'Journear';
-  if (e.actorKind === 'system') return 'system';
-  if (e.actorKind === 'link') return 'emailed link';
-  return e.source === 'console' && e.actorEmail ? e.actorEmail : 'a member';
+/** Who did it, as the Who column says it. Exhaustive over the actor kinds, so a new kind can't show as "a member". */
+export function who(e: PartnerAuditEntry, keyLabels?: Record<string, string>): string {
+  switch (e.actorKind) {
+    case 'hana':
+      return 'Journear';
+    case 'system':
+      return 'system';
+    case 'link':
+      return 'emailed link';
+    // D916, D930: the org's own platform key (its backend through the platform API), by its label when known.
+    case 'platform':
+      return keyLabels?.[e.actorId] ? `your backend (platform key “${keyLabels[e.actorId]}”)` : `your backend (platform key ${e.actorId})`;
+    case 'member':
+      return e.source === 'console' && e.actorEmail ? e.actorEmail : 'a member';
+    default: {
+      // A kind this build doesn't know (a newer API's) reads as itself; the type check makes a new kind a compile error.
+      const unknown: never = e;
+      return String((unknown as { actorKind: string }).actorKind);
+    }
+  }
 }
 
 function what(e: PartnerAuditEntry): string {
@@ -41,6 +56,8 @@ export function Audit() {
   const { org } = useParams();
   const navigate = useNavigate();
   const [entries, setEntries] = useState<PartnerAuditEntry[]>([]);
+  const [keyLabels, setKeyLabels] = useState<Record<string, string>>({});
+  const [onlyBackend, setOnlyBackend] = useState(false);
   const [next, setNext] = useState<string | undefined>(undefined);
   const [error, setError] = useState<ApiError | undefined>(undefined);
   const [loading, setLoading] = useState(true);
@@ -50,6 +67,7 @@ export function Audit() {
     try {
       const page = await getJson<AuditAnswer>(`/api/orgs/${org}/audit${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
       setEntries((prev) => (cursor ? [...prev, ...page.entries] : page.entries));
+      if (page.keyLabels) setKeyLabels((prev) => ({ ...prev, ...page.keyLabels }));
       setNext(page.next);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) navigate('/signin', { replace: true });
@@ -83,6 +101,12 @@ export function Audit() {
     <>
       {head}
       {loading && entries.length === 0 && <Loading />}
+      {entries.some((e) => e.actorKind === 'platform') && (
+        <label className="jp-check audit-filter">
+          <input type="checkbox" checked={onlyBackend} onChange={(e) => setOnlyBackend(e.target.checked)} />
+          <span>Only what your backend did with its platform key</span>
+        </label>
+      )}
       <div className="jp-table-wrap tall">
       <table className="jp-table audit">
         <thead>
@@ -95,12 +119,15 @@ export function Audit() {
           </tr>
         </thead>
         <tbody>
-          {entries.map((e) => (
+          {entries.filter((e) => !onlyBackend || e.actorKind === 'platform').map((e) => (
             <tr key={`${e.source}:${e.seq}`} className={e.source === 'console' && e.outcome === 'failed' ? 'failed' : undefined}>
               <td>{when(e.at)}</td>
-              <td>{who(e)}</td>
               <td>
-                <span className="audit-what">{actionLabel(what(e))}</span>
+                {who(e, keyLabels)}
+                {e.actorKind === 'platform' && <div className="mono small muted">{e.actorId}</div>}
+              </td>
+              <td>
+                <span className="audit-what">{entryLabel(what(e), e.source === 'console' ? e.details : e.detail)}</span>
                 {e.source === 'console' && e.outcome === 'failed' && <Badge tone="danger">Failed</Badge>}
                 <div>
                   <code className="small muted">{what(e)}</code>

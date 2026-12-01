@@ -16,7 +16,7 @@ import type { BrowserContext, Page, Route, TestInfo } from '@playwright/test';
 import type { GoogleStub } from '../src/google-stub.ts';
 import { API_URL, AUTH_ORIGIN, GOOGLE_CLIENT_ID, ISSUER_URL, NEAR_RPC, NEAR_RPC_FALLBACK } from '../src/stack.ts';
 import { type RequestLog, chainView, chooseAccount, clickAction, clickClosing, clickMayClose, clickUntilTaken, closeOf, expect, guardedClick, login, newApp, okValue, openPartner, runAction, test, waitPersisted, walletDirectory } from './fixtures.ts';
-import { HOME_CORS, routeApps, shots, signIn } from './home-steps.ts';
+import { HOME_CORS, homeRow, homeTab, routeApps, shots, signIn } from './home-steps.ts';
 
 const HOME_LOGIN = `${API_URL}/v1/home/login`;
 const HIDDEN = '••••••••';
@@ -114,12 +114,14 @@ test('a wallet made by a partner login is opened in Passport Home and its Stella
   });
   await home.goto(`${AUTH_ORIGIN}/home`);
   await signIn(home);
-  await home.locator(`.home-card[data-scope="${scopeId}"]`).getByRole('button', { name: `View ${name}` }).click();
+  await home.locator(`.home-row[data-scope="${scopeId}"]`).click();
   const s = section(home);
   // Collapsed: the section's heading, its sentence and one button, as the devices section.
   await expect(s.title).toHaveText('Move this wallet to another wallet app');
   await expect(s.open).toHaveText('Show how to move it');
-  expect(await home.locator('#home-app-extras').evaluate((el) => el.parentElement?.lastElementChild === el && el.lastElementChild?.id === 'home-export')).toBe(true);
+  // D895: the move flow is on the wallet's last tab, "Move wallet", in its panel alone.
+  expect(await home.locator('#home-export').evaluate((el) => el.closest('[role="tabpanel"]')?.id)).toBe('home-panel-move');
+  await expect(home.getByRole('tab').last()).toHaveText('Move wallet');
   await expect(s.start).toHaveCount(0);
 
   // A link naming the app opens its page, and no more: still collapsed, no window opened, nothing sent.
@@ -127,6 +129,7 @@ test('a wallet made by a partner login is opened in Passport Home and its Stella
   popups = 0;
   await signIn(home);
   await expect(home.locator('#home-address-stellar')).toHaveText(wallet.stellar);
+  await homeTab(home, 'Move wallet');
   await expect(s.open).toBeVisible();
   await expect(s.root.locator('button')).toHaveCount(1);
   await home.waitForTimeout(1_000);
@@ -135,6 +138,7 @@ test('a wallet made by a partner login is opened in Passport Home and its Stella
   expect(homeLogins(requests)).toBe(0);
   // A link can come from anyone, so the wallet of the app it named isn't moved out in that page load, the user's own
   // included: the section says to come back without the link, and offers no sign-in.
+  await homeTab(home, 'Move wallet');
   await s.open.click();
   await expect(home.locator('#home-export-off')).toContainText('open Passport Home yourself, without the link');
   await expect(s.start).toHaveCount(0);
@@ -146,9 +150,10 @@ test('a wallet made by a partner login is opened in Passport Home and its Stella
   await home.goto(`${AUTH_ORIGIN}/home`);
   popups = 0;
   await signIn(home);
-  await home.locator(`.home-card[data-scope="${scopeId}"]`).getByRole('button', { name: `View ${name}` }).click();
+  await home.locator(`.home-row[data-scope="${scopeId}"]`).click();
 
   // Expanded: the warning, and still nothing sent until the click.
+  await homeTab(home, 'Move wallet');
   await s.open.click();
   await expect(s.title).toHaveText('Move this wallet to another wallet app');
   await expect(s.root.locator('.warn')).toContainText('Anyone with this key controls your funds');
@@ -204,6 +209,124 @@ test('a wallet made by a partner login is opened in Passport Home and its Stella
   // Nothing was stored, and nothing more was sent.
   expect(await home.evaluate(() => ({ session: sessionStorage.length, local: localStorage.length }))).toEqual({ session: 0, local: 0 });
   expect(homeLogins(requests)).toBe(1);
+});
+
+test('D893, D895: the browser’s Back out of an open wallet’s “Move wallet” locks it and erases the key; Forward shows the tab with the move closed, never the key', async ({ page, context, google, requests, browserName }) => {
+  test.setTimeout(120_000);
+  freshAccounts(google);
+  const scopeId = newScope(browserName);
+  const app = await newApp({ name: 'Back E2E App', scopeId });
+  await openPartner(page, app);
+  const wallet = await login(page);
+  await expect.poll(async () => (await walletDirectory(wallet.stellar)).length, { timeout: 15_000 }).toBe(1);
+  const home = await context.newPage();
+  await home.goto(`${AUTH_ORIGIN}/home`);
+  await signIn(home);
+  await home.locator(`.home-row[data-scope="${scopeId}"]`).click();
+  const s = section(home);
+  await homeTab(home, 'Move wallet');
+  await s.open.click();
+  await signInAgain(home);
+  await expect(s.title).toHaveText('Your wallet is open', { timeout: 20_000 });
+  await home.locator('#home-export-evm').click();
+  await confirm(home);
+  await home.locator('#home-export .reveal-ack input').check();
+  await guardedClick(home, 'Show key');
+  await expect(s.secret).toHaveText(EVM_KEY);
+  const key = (await s.secret.textContent()) ?? '';
+  expect(addressOfExport('evm', key)).toBe(wallet.evm);
+
+  // D895: Back leaves the "Move wallet" tab for Addresses, and leaving the tab locks the wallet: nothing of it stays.
+  await home.goBack();
+  await expect(home.getByRole('tab', { name: 'Addresses' })).toHaveAttribute('aria-selected', 'true');
+  await expect(home.getByRole('tab', { name: 'Addresses' })).toBeFocused();
+  await expect(s.secret).toHaveCount(0);
+  await expectNoKey(home, key);
+  // Forward: "Move wallet" again, the move collapsed; no key, no derive, nothing opened.
+  await home.goForward();
+  await expect(home.getByRole('tab', { name: 'Move wallet' })).toHaveAttribute('aria-selected', 'true');
+  await expect(s.open).toBeVisible();
+  await expect(s.title).toHaveText('Move this wallet to another wallet app');
+  await expect(s.secret).toHaveCount(0);
+  await expectNoKey(home, key);
+  expect(homeLogins(requests)).toBe(1);
+  // Opening it again needs a new sign-in, as after "Lock now". Back twice more: Addresses, then the list.
+  await s.open.click();
+  await expect(s.start).toHaveText('Sign in again to continue');
+  await home.goBack();
+  await home.goBack();
+  await expect(home.getByRole('heading', { level: 1, name: 'Your wallets' })).toBeVisible();
+  await expect(home.locator(`.home-row[data-scope="${scopeId}"]`)).toBeFocused();
+  await expectNoKey(home, key);
+  expect(await home.evaluate(() => ({ session: sessionStorage.length, local: localStorage.length, url: location.href, state: history.state as unknown }))).toEqual({ session: 0, local: 0, url: `${AUTH_ORIGIN}/home`, state: null });
+});
+
+test('D895, D901: leaving “Move wallet” by another tab or by “Your wallets” erases the opened key from the page; Forward back to it shows it collapsed', async ({ page, context, google, requests, browserName }) => {
+  test.setTimeout(180_000);
+  freshAccounts(google);
+  const scopeId = newScope(browserName);
+  const app = await newApp({ name: 'Tab Lock App', scopeId });
+  await openPartner(page, app);
+  const wallet = await login(page);
+  await expect.poll(async () => (await walletDirectory(wallet.stellar)).length, { timeout: 15_000 }).toBe(1);
+  const home = await context.newPage();
+  await home.goto(`${AUTH_ORIGIN}/home`);
+  await signIn(home);
+  const s = section(home);
+  /** On "Move wallet": a fresh sign-in, the EVM key shown; returns it. */
+  const showKey = async (): Promise<string> => {
+    await homeTab(home, 'Move wallet');
+    await s.open.click();
+    await signInAgain(home);
+    await expect(s.title).toHaveText('Your wallet is open', { timeout: 20_000 });
+    await home.locator('#home-export-evm').click();
+    await confirm(home);
+    await home.locator('#home-export .reveal-ack input').check();
+    await guardedClick(home, 'Show key');
+    await expect(s.secret).toHaveText(EVM_KEY);
+    return (await s.secret.textContent()) ?? '';
+  };
+  const gone = async (key: string): Promise<void> => {
+    await expect(s.secret).toHaveCount(0);
+    await expectNoKey(home, key);
+  };
+
+  // Another tab.
+  await home.locator(`.home-row[data-scope="${scopeId}"]`).click();
+  let key = await showKey();
+  await homeTab(home, 'Security');
+  await gone(key);
+  await homeTab(home, 'Move wallet');
+  await expect(s.open).toBeVisible();
+
+  // "Your wallets".
+  key = await showKey();
+  await home.getByRole('button', { name: 'Your wallets' }).click();
+  await expect(home.getByRole('heading', { level: 1, name: 'Your wallets' })).toBeVisible();
+  await gone(key);
+
+  // D901: Security, then "Move wallet" (the one entry), open it, then Addresses: the browser goes back to the entry
+  // "Move wallet" was entered from, which shows Addresses. Forward: "Move wallet" again, collapsed, no key. Back:
+  // Addresses; Back again: the list (Addresses and Security left no entry of their own).
+  await home.locator(`.home-row[data-scope="${scopeId}"]`).click();
+  await homeTab(home, 'Security');
+  key = await showKey();
+  expect(await home.evaluate(() => history.state as unknown)).toMatch(/^home:[A-Za-z0-9_-]{16}:2$/u);
+  await homeTab(home, 'Addresses');
+  await gone(key);
+  await expect.poll(() => home.evaluate(() => history.state as unknown)).toMatch(/^home:[A-Za-z0-9_-]{16}:1$/u);
+  await home.goForward();
+  await expect(home.getByRole('tab', { name: 'Move wallet' })).toHaveAttribute('aria-selected', 'true');
+  await expect(s.open).toBeVisible();
+  await gone(key);
+  await home.goBack();
+  await expect(home.getByRole('tab', { name: 'Addresses' })).toHaveAttribute('aria-selected', 'true');
+  await home.goBack();
+  await expect(home.getByRole('heading', { level: 1, name: 'Your wallets' })).toBeVisible();
+  await expectNoKey(home, key);
+  // Three opens, three derives; nothing kept anywhere.
+  expect(homeLogins(requests)).toBe(3);
+  expect(await home.evaluate(() => ({ session: sessionStorage.length, local: localStorage.length }))).toEqual({ session: 0, local: 0 });
 });
 
 // ---- a linked sign-in method ----
@@ -270,11 +393,12 @@ test('a linked sign-in method: Google, a member of an email wallet, opens that w
   });
   await home.goto(`${AUTH_ORIGIN}/home`);
   await signIn(home);
-  await home.getByLabel('App name').fill(name);
-  await home.getByLabel('App name').press('Enter');
-  await home.locator(`#home-results .home-card[data-scope="${scopeId}"]`).getByRole('button', { name: `View ${name}` }).click();
+  await home.getByLabel('Find an app by name').fill(name);
+  await home.getByLabel('Find an app by name').press('Enter');
+  await home.locator(`#home-results .home-row[data-scope="${scopeId}"]`).click();
   await expect(home.locator('#home-no-address')).toBeVisible();
   const s = section(home);
+  await homeTab(home, 'Move wallet');
   await s.open.click();
   await expect(s.root).toContainText('Journear has no wallet on record for you in this app. If you had one, sign in again and Passport Home will look for it.');
   await signInAgain(home);
@@ -283,7 +407,8 @@ test('a linked sign-in method: Google, a member of an email wallet, opens that w
   // The wallet is the account root's (the email wallet), not one of Google's own; the app's page now shows it too.
   await expect(home.locator('#home-export-address-stellar')).toHaveText(wallet.stellar);
   await expect(home.locator('#home-export-address-evm')).toHaveText(wallet.evm);
-  await expect(home.locator('#home-opened-note')).toBeVisible();
+  // On the Addresses tab (D895), out of sight while "Move wallet" is open: switching would lock the wallet.
+  await expect(home.locator('#home-opened-note')).toBeAttached();
   await expect(home.locator('#home-address-stellar')).toHaveText(wallet.stellar);
   expect(homeLogins(requests)).toBe(1);
   // Both providers answered the member's `get_identity` and the root's (the root is an email identity).
@@ -307,9 +432,9 @@ test('a linked sign-in method: Google, a member of an email wallet, opens that w
   // The derive recorded the member (the Worker's own directory write): Hana Home now lists the app as the user's own.
   await home.reload();
   await signIn(home);
-  const card = home.locator(`.home-card[data-scope="${scopeId}"]`);
+  const card = home.locator(`.home-row[data-scope="${scopeId}"]`);
   await expect(card).toBeVisible();
-  expect(await card.evaluate((el) => el.closest('ul')?.previousElementSibling?.textContent)).toBe('Your apps');
+  expect(await card.evaluate((el) => el.closest('section')?.id)).toBe('home-mine');
 });
 
 // ---- every screen ----
@@ -376,7 +501,8 @@ test('every screen of an opened wallet: opening, open, a wrong address on record
   const openApp = async (): Promise<void> => {
     await home.goto(`${AUTH_ORIGIN}/home`);
     await signIn(home);
-    await home.getByRole('button', { name: 'View Sodax', exact: true }).click();
+    await homeRow(home, 'Sodax').click();
+    await homeTab(home, 'Move wallet');
     await s.open.click();
   };
 
@@ -422,7 +548,7 @@ test('every screen of an opened wallet: opening, open, a wrong address on record
   await home.locator('#home-export-near').click();
   await expect(s.title).toHaveText('Your NEAR key');
   await expect(home.locator('#home-export-near-notes li')).toHaveCount(3);
-  await expect(home.locator('#home-export-near-notes')).toContainText('Choose NEAR testnet in the other wallet app');
+  await expect(home.locator('#home-export-near-notes')).toContainText('Choose NEAR’s test network (“testnet”) in the other wallet app');
   await expect(home.locator('#home-export-continue')).toBeDisabled();
   await shots(home, 'h8-13b-confirm-near', browserName);
   await confirm(home);
@@ -449,7 +575,7 @@ test('every screen of an opened wallet: opening, open, a wrong address on record
   await openApp();
   await signInAgain(home);
   await expect(s.title).toHaveText('Your wallet is open', { timeout: 20_000 });
-  await expect(home.locator('#home-export-mismatch')).toContainText('different from this wallet’s');
+  await expect(home.locator('#home-export-mismatch')).toContainText('record shows a different address for this wallet');
   await expect(home.locator('#home-export-address-evm')).toHaveText(wallet.evm);
   await shots(home, 'h8-12-wallet-open-address-mismatch', browserName);
 
@@ -483,7 +609,7 @@ const REFUSALS: readonly { status: number; code: string; says: string }[] = [
   { status: 409, code: 'link_pending', says: 'A sign-in method is still being added to this wallet.' },
   { status: 403, code: 'shared_login_disabled', says: 'Journear can’t open this wallet from here.' },
   { status: 502, code: 'near_unavailable', says: 'Passport Home is not reachable right now.' },
-  { status: 422, code: 'ckd_failed', says: 'The key service didn’t produce the key this time.' },
+  { status: 422, code: 'ckd_failed', says: 'Journear couldn’t open your wallet this time.' },
 ];
 
 test('every screen before a wallet opens: collapsed, the warning, where it can’t be offered, signing in, each refusal, NEAR providers that disagree', async ({ page, context, google, requests, browserName }) => {
@@ -518,11 +644,12 @@ test('every screen before a wallet opens: collapsed, the warning, where it can�
   await signIn(home);
   await expect(home.locator('#home-linked')).toBeVisible();
   const view = async (name: string): Promise<void> => {
-    await home.getByRole('button', { name: `View ${name}`, exact: true }).click();
-    await expect(home.getByRole('heading', { name: 'App details' })).toBeVisible();
+    await homeRow(home, name).click();
+    await expect(home.getByRole('heading', { level: 1, name: /^(Wallet|App) details$/u })).toBeVisible();
+    await homeTab(home, 'Move wallet');
     await expect(s.open).toBeVisible();
   };
-  const back = (): Promise<void> => home.getByRole('button', { name: 'Back to all apps' }).click();
+  const back = (): Promise<void> => home.getByRole('button', { name: 'Your wallets' }).click();
 
   // Where the move can't be offered: one sentence, and no way to start it.
   const off: readonly [string, string, string][] = [
@@ -530,15 +657,17 @@ test('every screen before a wallet opens: collapsed, the warning, where it can�
     ['Lumen Pay', 'h8-03-not-offered-exit-login', 'Journear can’t open this wallet from here.'],
     ['Atlas Markets', 'h8-04-not-offered-out-of-reach', 'Journear can’t open this wallet from here.'],
     ['Nova Earn', 'h8-05-not-offered-not-checked', 'Journear hasn’t checked this app yet.'],
-    ['Orbit Swap', 'h8-06-not-offered-app-from-link', 'You came to this app through a link'],
+    ['Orbit Swap', 'h8-06-not-offered-app-from-link', 'You came here through a link'],
   ];
   for (const [name, shot, says] of off) {
     await view(name);
+    await homeTab(home, 'Move wallet');
     await s.open.click();
     await expect(home.locator('#home-export-off')).toContainText(says);
     await expect(s.start).toHaveCount(0);
     await shots(home, shot, browserName);
     await home.locator('#home-export-close').click();
+    await homeTab(home, 'Move wallet');
     await expect(s.open).toBeVisible();
     await back();
   }
@@ -546,6 +675,7 @@ test('every screen before a wallet opens: collapsed, the warning, where it can�
   // The user's own app: collapsed, last on the page; then the warning.
   await view('Sodax');
   await shots(home, 'h8-01-entry-collapsed', browserName);
+  await homeTab(home, 'Move wallet');
   await s.open.click();
   await expect(s.start).toHaveText('Sign in again to continue');
   await shots(home, 'h8-02-intro-warning', browserName);
@@ -567,9 +697,9 @@ test('every screen before a wallet opens: collapsed, the warning, where it can�
     refusal = r;
     const before = homeLogins(requests);
     await signInAgain(home);
-    await expect(s.problem).toContainText(`Code: ${r.code}`, { timeout: 30_000 });
+    await expect(s.problem).toContainText(`Error code (for support): ${r.code}`, { timeout: 30_000 });
     await expect(s.problem).toContainText(r.says);
-    await expect(s.problem).toContainText('Request: req_shot');
+    await expect(s.problem).toContainText('Request ID (for support): req_shot');
     await expect(s.problem).not.toContainText('error');
     // Sent once: the page never repeats a derive.
     expect(homeLogins(requests)).toBe(before + 1);
@@ -582,9 +712,9 @@ test('every screen before a wallet opens: collapsed, the warning, where it can�
   refusal = null;
   const sent = homeLogins(requests);
   await signInAgain(home, 1);
-  await expect(s.problem).toContainText('Code: home_account_mismatch');
+  await expect(s.problem).toContainText('Error code (for support): home_account_mismatch');
   await expect(s.problem).toContainText('Sign in as the same account you used in Passport Home.');
-  await expect(s.problem).not.toContainText('Request:');
+  await expect(s.problem).not.toContainText('Request ID');
   await shots(home, 'h8-22-refused-other-google-account', browserName);
   await home.locator('#home-export-again').click();
 
@@ -605,16 +735,17 @@ test('every screen before a wallet opens: collapsed, the warning, where it can�
   });
   await home.route((url) => url.origin === new URL(NEAR_RPC_FALLBACK).origin, async (route) => (second === 'unreachable' && isIdentityRead(route) ? route.abort('connectionrefused') : route.fallback()));
   await signInAgain(home);
-  await expect(s.problem).toContainText('Code: path_disputed');
+  await expect(s.problem).toContainText('Error code (for support): path_disputed');
   await expect(s.problem).toContainText('checks disagree about which wallet this sign-in opens');
   await shots(home, 'h8-23-refused-near-providers-disagree', browserName);
   await home.locator('#home-export-again').click();
   second = 'unreachable';
   await signInAgain(home);
-  await expect(s.problem).toContainText('Code: path_unconfirmed');
+  await expect(s.problem).toContainText('Error code (for support): path_unconfirmed');
   await shots(home, 'h8-24-refused-near-path-unconfirmed', browserName);
   // Neither sent a derive.
   expect(homeLogins(requests)).toBe(sent);
   await home.locator('#home-export-close').click();
+  await homeTab(home, 'Move wallet');
   await expect(s.open).toBeVisible();
 });

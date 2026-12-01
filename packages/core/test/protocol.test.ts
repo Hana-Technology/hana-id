@@ -6,6 +6,10 @@ import { base64Encode, toHex } from '../src/bytes.ts';
 import { type ApprovalDigestInput, approvalContextString, approvalDigest } from '../src/approval.ts';
 import {
   APPROVAL_KIND,
+  APPROVAL_LABELS_MAX,
+  APPROVAL_LABELS_MAX_BYTES,
+  APPROVAL_MESSAGE_MAX_BYTES,
+  APPROVE_REQUEST_MAX_BYTES,
   APPROVAL_POPUP_METHODS,
   ErrorCode,
   MESSAGE_MAX_BYTES,
@@ -60,6 +64,7 @@ const VALID_PARAMS: Record<(typeof PORT_METHODS)[number], unknown> = {
   hana_linkAccount: { method: 'email' },
   hana_requestEmailSharing: { popupBlocked: true },
   ...NEAR_PARAMS,
+  evm_sendSponsored: { chainId: 84532, calls: [{ to: EVM, value: '0x0', data: '0x183ff085' }] },
 };
 
 describe('port requests', () => {
@@ -330,6 +335,20 @@ const VALID_WINDOW: Record<WindowMessageType, Record<string, unknown>> = {
     relayId: AUTH_PARAMS.relayId,
     relayKey: new Uint8Array(32),
   },
+  'hana:home-cancel-params': {
+    v: 1,
+    t: 'hana:home-cancel-params',
+    signer: 'hana-signer.testnet',
+    clientId: 'shared.apps.googleusercontent.com',
+    scopeId: 's1',
+    rootKey: 'a'.repeat(64),
+    memberKey: 'b'.repeat(64),
+    epoch: 3,
+    salt: new Uint8Array(32),
+    nonce: 'A'.repeat(43),
+    relayId: AUTH_PARAMS.relayId,
+    relayKey: new Uint8Array(32),
+  },
   'hana:auth-progress': { v: 1, t: 'hana:auth-progress', stage: 'email_code' },
   'hana:auth-progress-ack': { v: 1, t: 'hana:auth-progress-ack', stage: 'google' },
   'hana:approve-hello': { v: 1, t: 'hana:approve-hello' },
@@ -446,6 +465,25 @@ describe('window messages', () => {
     ['a Home key', { homePublicKey: new Uint8Array(32) }],
   ])('home-derive-params refuses %s', (_, change) => {
     expect(parseWindowMessage({ ...VALID_WINDOW['hana:home-derive-params'], ...change }, ['hana:home-derive-params'])).toBeNull();
+  });
+
+  // D902: Home's cancel of one waiting link: one scope, one root, one member, one epoch; the shared client only.
+  it.each([
+    ['an upper-case key', { memberKey: 'B'.repeat(64) }],
+    ['a short key', { rootKey: 'a'.repeat(63) }],
+    ['the root as the member', { memberKey: 'a'.repeat(64) }],
+    ['a negative epoch', { epoch: -1 }],
+    ['a fractional epoch', { epoch: 1.5 }],
+    ['an epoch as text', { epoch: '3' }],
+    ['a 3-byte salt', { salt: new Uint8Array(3) }],
+    ['a bad scope', { scopeId: 'S 1' }],
+    ['a short nonce', { nonce: 'n'.repeat(42) }],
+    ['the exit client', { exit: true }],
+    ['a session key', { sessionPublicKey: new Uint8Array(32) }],
+    ['an app name', { appName: 'Partner' }],
+    ['a login hint', { loginHint: '123' }],
+  ])('home-cancel-params refuses %s', (_, change) => {
+    expect(parseWindowMessage({ ...VALID_WINDOW['hana:home-cancel-params'], ...change }, ['hana:home-cancel-params'])).toBeNull();
   });
 
   // H10: either message may name Hana Home's exit client (`exit: true`, answered at /home/callback); nothing else.
@@ -587,6 +625,49 @@ describe('window messages', () => {
   it('consent-request carries a policy up to the 192 KiB approval cap', () => {
     const big = { ...VALID_WINDOW['hana:consent-request'], policy: { label: 'x'.repeat(20_000) } };
     expect(parseWindowMessage(big, ['hana:consent-request'])).not.toBeNull();
+  });
+
+  it('D896: approve-request takes optional partner label texts: 1 to 16 non-empty strings, at most 32 KiB together', () => {
+    const ok = (partnerLabels: unknown) => parseWindowMessage({ ...APPROVE_REQUEST, partnerLabels }, ['hana:approve-request']) !== null;
+    expect(ok(['{}'])).toBe(true);
+    expect(ok(Array.from({ length: APPROVAL_LABELS_MAX }, () => '{}'))).toBe(true);
+    expect(ok(['x'.repeat(APPROVAL_LABELS_MAX_BYTES)])).toBe(true);
+    for (const bad of [[], [''], [7], ['{}', null], 'x', {}, Array.from({ length: APPROVAL_LABELS_MAX + 1 }, () => '{}'), ['x'.repeat(APPROVAL_LABELS_MAX_BYTES + 1)], ['x'.repeat(APPROVAL_LABELS_MAX_BYTES / 2), 'x'.repeat(APPROVAL_LABELS_MAX_BYTES / 2 + 1)], ['é'.repeat(APPROVAL_LABELS_MAX_BYTES / 2 + 1)]]) {
+      expect(ok(bad), JSON.stringify(bad).slice(0, 40)).toBe(false);
+    }
+    // A request at the approval cap without labels is still taken with the most labels it can carry.
+    const big = { ...APPROVE_REQUEST, bytes: new Uint8Array(SIGN_MESSAGE_MAX_BYTES) };
+    expect(parseWindowMessage(big, ['hana:approve-request'])).not.toBeNull();
+    expect(parseWindowMessage({ ...big, partnerLabels: ['x'.repeat(APPROVAL_LABELS_MAX_BYTES)] }, ['hana:approve-request'])).not.toBeNull();
+    expect(APPROVE_REQUEST_MAX_BYTES).toBe(APPROVAL_MESSAGE_MAX_BYTES + APPROVAL_LABELS_MAX_BYTES + 1024);
+    // The consent request keeps its own cap.
+    expect(parseWindowMessage({ ...VALID_WINDOW['hana:consent-request'], partnerLabels: ['{}'] }, ['hana:consent-request'])).toBeNull();
+  });
+
+  it('D900: approve-request takes `partnerLabelFacts` only beside labels: {near: {account, codeHash}}, a canonical hash', () => {
+    const H = 'GKot5hBsd81kMupNCXHaqbhv3huEbxAFMLnpcX2hniwn';
+    const ok = (partnerLabelFacts: unknown, partnerLabels: unknown = ['{}']) => parseWindowMessage({ ...APPROVE_REQUEST, ...(partnerLabels ? { partnerLabels } : {}), partnerLabelFacts }, ['hana:approve-request']) !== null;
+    expect(ok({ near: { account: 'club.testnet', codeHash: H } })).toBe(true);
+    expect(ok({ near: { account: 'club.testnet', codeHash: H } }, null)).toBe(false);
+    for (const bad of [
+      {},
+      { near: { account: 'club.testnet' } },
+      { near: { account: 'club.testnet', codeHash: H, extra: 1 } },
+      { near: { account: 'club.testnet', codeHash: H }, soroban: {} },
+      { near: { account: 'Club.testnet', codeHash: H } },
+      { near: { account: 'club.testnet', codeHash: `${H}1` } },
+      { near: { account: 'club.testnet', codeHash: `1${H}` } },
+      { near: { account: 'club.testnet', codeHash: '0OIl' } },
+      { near: { account: 'club.testnet', codeHash: 7 } },
+      { near: [] },
+      'x',
+      null,
+    ]) {
+      expect(ok(bad), JSON.stringify(bad)).toBe(false);
+    }
+    // The largest request with the most labels still fits with the facts.
+    const big = { ...APPROVE_REQUEST, bytes: new Uint8Array(SIGN_MESSAGE_MAX_BYTES), partnerLabels: ['x'.repeat(APPROVAL_LABELS_MAX_BYTES)] };
+    expect(parseWindowMessage({ ...big, partnerLabelFacts: { near: { account: `${'a'.repeat(56)}.testnet`, codeHash: H } } }, ['hana:approve-request'])).not.toBeNull();
   });
 
   it('approve-request carries up to 192 KiB, other messages only 8 KiB', () => {

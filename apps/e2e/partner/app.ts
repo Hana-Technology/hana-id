@@ -199,6 +199,17 @@ const actions: Record<string, (...args: never[]) => Promise<unknown>> = {
     const r = await hana.stellar.signTransaction(paymentXdr(address));
     return { signerAddress: r.signerAddress, valid: stellarSignedBy(r.signedTxXdr, address) };
   },
+  /** A Stellar transaction the test built (its XDR), on `networkPassphrase` (testnet by default). */
+  stellarSignXdr: async (xdr: string, networkPassphrase?: string) => {
+    const r = await hana.stellar.signTransaction(xdr, networkPassphrase ? { networkPassphrase } : {});
+    return { signerAddress: r.signerAddress };
+  },
+  /** eth_signTypedData_v4 of typed data the test built (JSON text). */
+  ethSignTypedData: async (json: string) => ({ signature: await hana.ethereum.request({ method: 'eth_signTypedData_v4', params: [hana.addresses?.evm, json] }) }),
+  /** NEAR requests the test built: a borsh Transaction or DelegateAction (base64), a NEP-413 message. */
+  nearSignTx: (transaction: string) => hana.near.signTransaction({ network: 'testnet', transaction }),
+  nearSignDelegate: (delegateAction: string) => hana.near.signDelegateAction({ network: 'testnet', delegateAction }),
+  nearSignMessage: (message: string, recipient: string) => hana.near.signMessage({ message, recipient, nonce: new Uint8Array(32).fill(7) }),
   ethRequestAccounts: () => hana.ethereum.request({ method: 'eth_requestAccounts' }),
   /** eth_signTransaction of a fully filled transaction (no RPC fill); `valid`: signed by the Hana account. */
   ethSignTx: async (tx: Record<string, string>) => {
@@ -210,6 +221,12 @@ const actions: Record<string, (...args: never[]) => Promise<unknown>> = {
     const signature = (await hana.ethereum.request({ method: 'personal_sign', params: [toHex(message), address] })) as `0x${string}`;
     return { signature, valid: await verifyMessage({ address, message, signature }) };
   },
+  /** personal_sign of bytes the test gives as hex (bytes that aren't text: Journear shows them in their raw form). */
+  personalSignHex: async (hex: `0x${string}`) => {
+    const address = hana.addresses?.evm as `0x${string}`;
+    const signature = (await hana.ethereum.request({ method: 'personal_sign', params: [hex, address] })) as `0x${string}`;
+    return { signature, valid: await verifyMessage({ address, message: { raw: hex }, signature }) };
+  },
   viemSignMessage: async (message: string) => {
     const [account] = await wallet.requestAddresses();
     const signature = await wallet.signMessage({ account: account as `0x${string}`, message });
@@ -219,6 +236,18 @@ const actions: Record<string, (...args: never[]) => Promise<unknown>> = {
     const [account] = await wallet.requestAddresses();
     const hash = await wallet.sendTransaction({ account: account as `0x${string}`, to: '0x000000000000000000000000000000000000dEaD', value: 1000n, chain });
     return { account, hash };
+  },
+  /** Gas-free EVM actions (D838): `calls` as the test built them, on the mocked chain. */
+  sendSponsored: (calls: { to: string; data: string }[]) => hana.evm.sendSponsored({ chainId: EVM_CHAIN_ID, calls }),
+  sponsorship: () => hana.evm.sponsorship(EVM_CHAIN_ID),
+  sponsoredChains: async () => hana.evm.sponsoredChains,
+  /** The same through EIP-5792 with viem's own sendCalls, then its getCallsStatus. */
+  viemSendCalls: async (calls: { to: `0x${string}`; data: `0x${string}` }[]) => {
+    const [account] = await wallet.requestAddresses();
+    const { id } = await wallet.sendCalls({ account: account as `0x${string}`, chain, calls });
+    const capabilities = await wallet.getCapabilities({ account: account as `0x${string}` });
+    const status = await wallet.getCallsStatus({ id });
+    return { id, status: status.status, atomic: status.atomic, capabilities };
   },
   wagmiConnect: async () => {
     const r = await connect(wagmi, { connector: hanaConnector() });

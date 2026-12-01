@@ -3,7 +3,9 @@
 // escaped, kept out of the heading and written so clients don't link them; the env banner; tracking off on the wire;
 // the size.
 import { MAIL_LOGO_PATH } from '@hana-id/brand/mail-logo';
+import * as displaySafe from '@hana-id/core/display-safe';
 import { describe, expect, it } from 'vitest';
+import { isDisplaySafeLine } from '../src/bytes.ts';
 import type { Purpose } from '../src/commitment.ts';
 import { CODE_HEADINGS, codeMail, confirmMail, displayAppName, linkNoticeMail, mailEnvNotice, mailLook, unlockMail } from '../src/mail.ts';
 import { SendGridSender } from '../src/sendgrid.ts';
@@ -56,9 +58,10 @@ describe('code mails: the designed HTML part', () => {
       const bare = codeMail({ to: 'a@example.com', code: '550046', appName: 'Sodax Demo', authOrigin: AUTH, purpose });
       expect(bare.text).toBe(m.text);
       expect(bare.subject).toBe(m.subject);
-      expect(bare.html).not.toContain('Not production');
+      expect(bare.html).not.toContain('Test email');
       expect(imgs(bare.html)).toEqual([]);
-      expect(m.html).toContain('[SANDBOX] Not production: this email is from Journear Passport sandbox-dev (testnet), for testing.');
+      expect(m.html).toContain('Test email: this comes from a test version of Journear Passport. Don’t use it with real money.');
+      expect(m.html).not.toContain('[SANDBOX]');
       // Every line of the text part is in the HTML part, in the same order.
       const seen = visibleText(m.html);
       let at = 0;
@@ -136,7 +139,20 @@ describe('code mails: the designed HTML part', () => {
       expect(fake.subject).not.toBe(real.subject);
       expect(heading(fake.html)).not.toBe(heading(real.html));
     }
-    // "Passport" on its own is a name an app may have, shown quoted beside the service's own name.
+    // "Passport" as one word of another name is a name an app may have, shown quoted beside the service's own name;
+    // "Passport" itself or as the wallet (D891), or a claim word beside sentence punctuation, is not shown.
+    for (const appName of ['Passport', 'My Passport', 'Passport Wallet', 'Verified Passport', 'Passport | Acme', 'Acme. Verified', 'Acme Official', 'Acme ✅', 'ᴘassport']) expect(displayAppName(appName), appName).toBeNull();
+    expect(codeMail({ to: 'a@example.com', code: '550046', appName: 'Passport', authOrigin: AUTH, purpose: 'session' }).subject).toBe('Your sign-in code');
+    // A stored name the edition rule refuses now (the Tech Lead 2026-11-23, D891), such as "Passport Pro", keeps working but
+    // its code mails say "an app" and their subject names no app; the ordinary business words stay shown.
+    for (const appName of ['Passport Online', 'Mobile Passport', 'PassportCard', 'Acme Passport Plus', 'Passport Mini Golf', 'Acme Passport 2.0', 'Elite Passport Travel']) expect(displayAppName(appName), appName).toBe(appName);
+    // D903 (the Tech Lead 2026-11-24): Elite, Platinum, Deluxe and version numbers such as "2.0" or "V2" too.
+    for (const appName of ['Passport Pro', 'Passport Plus', 'Premium Passport', 'PassportLite', 'Passport Elite', 'Platinum Passport', 'Passport Deluxe', 'Passport 2.0', 'Passport V2']) {
+      expect(displayAppName(appName), appName).toBeNull();
+      const m = codeMail({ to: 'a@example.com', code: '550046', appName, authOrigin: AUTH, purpose: 'session' });
+      expect(m.subject, appName).toBe('Your sign-in code');
+      expect(m.text, appName).toContain('Your code to sign in to an app with Journear:');
+    }
     expect(displayAppName('Passport Travel')).toBe('Passport Travel');
     expect(codeMail({ to: 'a@example.com', code: '550046', appName: 'Passport Travel', authOrigin: AUTH, purpose: 'session' }).subject).toBe('Your sign-in code for Passport Travel');
   });
@@ -176,7 +192,8 @@ describe('code mails: the designed HTML part', () => {
   });
 
   it('the look: the env banner only for a known label on testnet; the logo only with a files origin', () => {
-    expect(mailEnvNotice({ ENV_NAME: 'sandbox-dev', ENV_LABEL: '[SANDBOX]', NEAR_NETWORK: 'testnet' })).toBe('[SANDBOX] Not production: this email is from Journear Passport sandbox-dev (testnet), for testing.');
+    expect(mailEnvNotice({ ENV_NAME: 'sandbox-dev', ENV_LABEL: '[SANDBOX]', NEAR_NETWORK: 'testnet' })).toBe('Test email: this comes from a test version of Journear Passport. Don’t use it with real money.');
+    expect(mailEnvNotice({ ENV_NAME: 'staging', ENV_LABEL: '[STAGING]', NEAR_NETWORK: 'testnet' })).toBe(mailEnvNotice({ ENV_NAME: 'sandbox-dev', ENV_LABEL: '[SANDBOX]', NEAR_NETWORK: 'testnet' }));
     expect(mailEnvNotice({ ENV_NAME: 'x', ENV_LABEL: '[SANDBOX]', NEAR_NETWORK: 'mainnet' })).toBe('');
     expect(mailEnvNotice({ ENV_NAME: 'x', ENV_LABEL: '<b>[PROD]</b>', NEAR_NETWORK: 'testnet' })).toBe('');
     expect(mailEnvNotice({ ENV_NAME: 'x', NEAR_NETWORK: 'testnet' })).toBe('');
@@ -209,8 +226,8 @@ describe('the names (D765)', () => {
   it('every subject, heading and preview line is in the new names; no part of any user mail says "Hana"', () => {
     const mails = [
       ...PURPOSES.map((purpose) => codeMail({ to: 'a@example.com', code: '550046', appName: 'Sodax Demo', authOrigin: AUTH, purpose, look: LOOK })),
-      linkNoticeMail({ to: 'a@example.com', appName: 'Sodax Demo', authOrigin: AUTH, pending: true, look: LOOK }),
-      linkNoticeMail({ to: 'a@example.com', appName: 'Sodax Demo', authOrigin: AUTH, pending: false, look: LOOK }),
+      linkNoticeMail({ to: 'a@example.com', appName: 'Sodax Demo', pending: true, look: LOOK }),
+      linkNoticeMail({ to: 'a@example.com', appName: 'Sodax Demo', pending: false, look: LOOK }),
       unlockMail({ to: 'a@example.com', token: 'tok_abc', authOrigin: AUTH, look: LOOK }),
       confirmMail({ to: 'a@example.com', token: 'tok_def', authOrigin: AUTH, look: LOOK }),
     ];
@@ -224,8 +241,8 @@ describe('the names (D765)', () => {
       ['Your code to open a wallet in Passport Home', 'Your code to open a wallet in Passport Home', 'Your code to open a wallet in Passport Home. It expires in 10 minutes.'],
       ['A sign-in method was added in Sodax Demo', 'A sign-in method was added', 'A sign-in method was added to a Journear wallet this email opens.'],
       ['A sign-in method was added in Sodax Demo', 'A sign-in method was added', 'A sign-in method was added to a Journear wallet this email opens.'],
-      ['Your Journear sign-in is unlocked', 'Your Journear sign-in is unlocked', 'Journear support unlocked sign-in with this email, as you asked.'],
-      ['Confirm to receive Journear sign-in codes again', 'Confirm to receive Journear sign-in codes again', 'Journear stopped sending sign-in codes to this email after a bounce or a spam report.'],
+      ['Unlock your Journear sign-in', 'Unlock your Journear sign-in', 'Sign-in with this email was paused after too many wrong codes. Here is a link to unlock it.'],
+      ['Confirm your email to get Journear sign-in codes again', 'Confirm your email to get Journear sign-in codes again', 'Journear stopped sending sign-in codes to this email. Confirm it to get them again.'],
     ]);
     for (const m of mails) {
       // The auth origin's host keeps "hana" (an env's Worker name, not words): checked without it.
@@ -239,14 +256,31 @@ describe('the names (D765)', () => {
 describe('notices: the designed HTML part', () => {
   const hrefs = (html: string): string[] => [...html.matchAll(/href="([^"]+)"/gu)].map((m) => m[1]!);
 
-  it('the link notice: one button to the cancel page on authOrigin, the URL also as text; the text part as before', () => {
-    const m = linkNoticeMail({ to: 'a@example.com', appName: 'Sodax Demo', authOrigin: `${AUTH}/`, pending: true, look: LOOK });
+  it('the link notice: no link (D862); "Not you?" says where to cancel (D864: this email’s own sign-in) or remove', () => {
+    const m = linkNoticeMail({ to: 'a@example.com', appName: 'Sodax Demo', pending: true, look: LOOK });
     expect(m.text).toMatchSnapshot('text');
     expect(m.html).toMatchSnapshot('html');
-    expect(hrefs(m.html)).toEqual([`${AUTH}/link/cancel`]);
-    expect(visibleText(m.html)).toContain(`${AUTH}/link/cancel`);
-    expect(heading(m.html)).toBe('A sign-in method was added');
-    expectOnlyTheLogo(m.html);
+    expect(hrefs(m.html)).toEqual([]);
+    expect(m.text).toBe(
+      [
+        'This email is being linked with a Google account, so both will open the same Journear wallet in “Sodax Demo”. The link starts working after a waiting period (24 hours; shorter in a test version), and it can be cancelled until then.',
+        '',
+        'Not you? Change your email password, then sign in to “Sodax Demo” with this email. During the waiting period you can cancel the link there. After it, the Journear Passport sign-in window lets you remove this email from that wallet. Don’t add money to that wallet.',
+        '',
+      ].join('\n'),
+    );
+    const active = linkNoticeMail({ to: 'a@example.com', appName: 'Sodax Demo', pending: false, look: LOOK });
+    expect(active.text).toContain('This email and a Google account now both open the same Journear wallet in “Sodax Demo”.');
+    expect(active.text).toContain('Not you? Then someone else may have been able to open this wallet. Change your email password, and your Google password if this is a Gmail or Google Workspace address. Sign in to “Sodax Demo” the way you first signed in to this wallet. The Journear Passport sign-in window usually shows the new sign-in with a button to remove it. If it doesn’t, “Ways to sign in” in Passport Home tells you how to remove it. Then move what’s in this wallet to a new one.');
+    // D875: Remove is no longer limited to 7 days, so the mail promises no deadline.
+    expect(active.text).not.toMatch(/7 days|seven days/iu);
+    for (const n of [m, active]) {
+      expect(heading(n.html)).toBe('A sign-in method was added');
+      expectOnlyTheLogo(n.html);
+      for (const line of n.text.split('\n').filter(Boolean)) expect(visibleText(n.html)).toContain(line);
+    }
+    // An app name that isn't display-safe is "an app" in the advice too.
+    expect(linkNoticeMail({ to: 'a@example.com', appName: 'evil.com', pending: true }).text).toContain('sign in to an app with this email. During the waiting period');
   });
 
   it('unlock and confirm: one button to their page with the token in the fragment', () => {
@@ -260,5 +294,13 @@ describe('notices: the designed HTML part', () => {
       expectOnlyTheLogo(m.html);
       for (const line of m.text.split('\n').filter(Boolean)) expect(visibleText(m.html)).toContain(line);
     }
+  });
+});
+
+describe('the display-safety rule (D904)', () => {
+  it('is @hana-id/core\'s shared rule itself, no longer a copy', () => {
+    expect(isDisplaySafeLine).toBe(displaySafe.isDisplaySafeLine);
+    for (const bad of ['Acme\u202ePay', 'Acme\u200bPay', 'Acme\u3164Pay', 'Acme\nPay', 'Acme\u{e0041}Pay']) expect(isDisplaySafeLine(bad), JSON.stringify(bad)).toBe(false);
+    expect(isDisplaySafeLine('Acme Café 日本')).toBe(true);
   });
 });

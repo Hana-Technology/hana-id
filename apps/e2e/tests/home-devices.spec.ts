@@ -11,9 +11,22 @@
 // - "every screen": the section's states over routed answers (the sign-in is still the real one). With HANA_SHOTS_DIR
 //   set (Chromium only) each screen is saved there at desktop and phone width, light and dark.
 import type { BrowserContext, Page } from '@playwright/test';
+import type { GoogleStub } from '../src/google-stub.ts';
 import { API_URL, AUTH_ORIGIN, EVM_CHAIN_ID } from '../src/stack.ts';
 import { approve, clickAction, closeOf, errorCode, errorOf, expect, login, newApp, okValue, openPartner, runAction, status, test, waitPersisted, waitReady, walletDirectory } from './fixtures.ts';
-import { HOME_CORS, routeApps, shots, signIn } from './home-steps.ts';
+import { HOME_CORS, homeTab, routeApps, shots, signIn } from './home-steps.ts';
+
+/**
+ * A Google account of the test's own for the stub's chooser (D939). "Devices and auto-approve" lists the account's
+ * scopes ten at a time in scope order (`HOME_DEVICES_PAGE`, then "Show more"), and the stub's default first account signs
+ * in on dozens of scopes across the suite and its three browser projects: in the full run, other specs' and browsers'
+ * scopes that sort before this test's (`homechromium`, `hoch…`, …) pushed `homeoutwebkit` onto the second page. With an
+ * account of its own, the test's scope is the account's only one.
+ */
+function ownAccount(google: GoogleStub, tag: string): void {
+  const sub = `1${Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => String(b % 10)).join('')}`;
+  google.accounts = [{ sub, label: `H9 ${tag}`, email: `e2eh9${tag}${crypto.randomUUID().slice(0, 8)}@gmail.com`, emailVerified: true }];
+}
 
 /** Where the screenshots go (Chromium only), as in home-steps.ts. */
 const SHOTS = process.env.HANA_SHOTS_DIR;
@@ -105,8 +118,9 @@ async function deposit(page: Page, name: string, nonce: number): Promise<Page> {
   return popupP;
 }
 
-test('stopping auto-approve in Hana Home stops auto-signing in the open partner tab within about 10 s; signing the device out ends it', async ({ page, context, browserName }) => {
+test('stopping auto-approve in Hana Home stops auto-signing in the open partner tab within about 10 s; signing the device out ends it', async ({ page, context, browserName, google }) => {
   test.setTimeout(240_000);
+  ownAccount(google, 'dev');
   const scopeId = `homedev${browserName}`;
   const app = await newApp({ name: 'Devices E2E', scopeId, settings: { autoApprovePolicy: AUTO_POLICY } });
   await openPartner(page, app);
@@ -130,9 +144,10 @@ test('stopping auto-approve in Hana Home stops auto-signing in the open partner 
   const home = await context.newPage();
   await home.goto(`${AUTH_ORIGIN}/home`);
   await signIn(home);
-  await expect(home.getByRole('heading', { name: 'Devices and auto-approve' })).toBeVisible();
+  // D893: "Devices and auto-approve" is a row under "Your account"; opening its view reads the devices once.
   const devicesRead = home.waitForResponse((r) => r.url() === `${API_URL}/v1/home/devices` && r.request().method() === 'GET');
-  await home.locator('#home-devices-show').click();
+  await home.locator('#home-open-devices').click();
+  await expect(home.getByRole('heading', { level: 1, name: 'Devices and auto-approve' })).toBeVisible();
   expect((await devicesRead).status()).toBe(200);
   const group = home.locator(`#home-devices .home-devices-group[data-scope="${scopeId}"]`);
   const item = group.locator('.home-device');
@@ -190,8 +205,9 @@ test('stopping auto-approve in Hana Home stops auto-signing in the open partner 
   expect(await status(page)).toBe('logged_out');
 });
 
-test('signing a device out in Hana Home ends an open tab of an app with no policy within about a minute, by itself', async ({ page, context, browserName }) => {
+test('signing a device out in Hana Home ends an open tab of an app with no policy within about a minute, by itself', async ({ page, context, browserName, google }) => {
   test.setTimeout(180_000);
+  ownAccount(google, 'out');
   const scopeId = `homeout${browserName}`;
   const app = await newApp({ name: 'Sign-out E2E', scopeId });
   // The vault's light share read (POST /v1/vault/share-status) against the real API: every answer it gets.
@@ -213,7 +229,7 @@ test('signing a device out in Hana Home ends an open tab of an app with no polic
   await home.goto(`${AUTH_ORIGIN}/home`);
   await signIn(home);
   const devicesRead = home.waitForResponse((r) => r.url() === `${API_URL}/v1/home/devices` && r.request().method() === 'GET');
-  await home.locator('#home-devices-show').click();
+  await home.locator('#home-open-devices').click();
   expect((await devicesRead).status()).toBe(200);
   const group = home.locator(`#home-devices .home-devices-group[data-scope="${scopeId}"]`);
   const item = group.locator('.home-device');
@@ -339,13 +355,16 @@ test('every screen: devices with their auto-approve and email sharing, each conf
   await context.clock.install();
   await page.goto(`${AUTH_ORIGIN}/home`);
   await signIn(page);
-  const section = page.locator('#home-devices');
-  await expect(section.getByRole('heading', { name: 'Devices and auto-approve' })).toBeVisible();
-  await section.scrollIntoViewIfNeeded();
+  // D893: on the front page, "Devices and auto-approve" is a row under "Your account"; its view is its own page.
+  await expect(page.locator('#home-open-devices')).toContainText('Devices and auto-approve');
+  await page.locator('#home-your-account').scrollIntoViewIfNeeded();
   await shots(page, 'h9-01-front-closed', browserName);
 
   // Several devices in two apps: labels, origins, times, a consent with the app's own words, an open tab, email shared.
-  await page.locator('#home-devices-show').click();
+  // Opening the view reads them (once).
+  await page.locator('#home-open-devices').click();
+  const section = page.locator('#home-devices');
+  await expect(section.getByRole('heading', { level: 1, name: 'Devices and auto-approve' })).toBeFocused();
   await expect(section.locator('.home-device')).toHaveCount(4);
   await expect(section.locator('.home-device-name strong')).toHaveText(['Chrome on macOS', 'Safari on iOS', 'A browser (not named)', 'A tab (may be closed)']);
   await expect(section.locator('.home-policy-label').first()).toHaveText('Swaps up to 50 USDC a day on Base, to Sodax’s own contracts');
@@ -391,43 +410,76 @@ test('every screen: devices with their auto-approve and email sharing, each conf
   await section.locator(`#home-stop-share-front-${ID(2)}`).click();
   await section.locator(`#home-stop-share-front-${ID(2)}-confirm-go`).click();
   await expect(section.locator('#home-devices-problem-front')).toContainText('Passport Home couldn’t find that device among yours');
-  await expect(section.locator('#home-devices-problem-front')).toContainText('Code: unknown_share');
+  await expect(section.locator('#home-devices-problem-front')).toContainText('Error code (for support): unknown_share');
   await shots(page, 'h9-08-stop-refused', browserName);
   stopAnswer = null;
 
-  // An app's page: its own devices, its email sharing on, and below them the move.
+  // A wallet's page: its own devices; its email sharing on, in "What these apps get from you" (D901).
   data = devicesFixture(now);
-  await page.getByRole('button', { name: 'View Sodax', exact: true }).click();
+  await page.getByRole('button', { name: 'Your wallets' }).click();
+  await page.locator('.home-row[data-scope="s1"]').click();
+  await homeTab(page, 'Security');
   await page.locator('#home-app-devices-show').click();
   const appSection = page.locator('#home-app-devices');
   await expect(appSection.locator('.home-device')).toHaveCount(3);
   await expect(appSection.locator('.home-device-app')).toHaveText(['Sodax', 'Sodax Earn', 'Sodax']);
+  await expect(appSection.locator('.home-email')).toHaveCount(0);
+  const card = page.locator('#home-app-gets');
+  await expect(card).toHaveAccessibleName('What these apps get from you');
+  await expect(page.locator('#home-app-email-summary')).toHaveText('Your email is shared with Sodax.');
+  await expect(card.locator('.home-email')).toHaveCount(0);
+  await page.locator('#home-app-email-show').click();
+  await expect(page.locator('#home-app-email-title')).toBeFocused();
+  await expect(card.locator('.home-email')).toContainText('ada.lovelace@example.com');
   await appSection.scrollIntoViewIfNeeded();
   await shots(page, 'h9-09-app-page-devices-email-on', browserName);
-  await page.getByRole('button', { name: 'Back to all apps' }).click();
+  // Its stop asks first, in the card; Cancel sends nothing; the stop's outcome is said there.
+  const emailStops = stops.length;
+  await page.locator('#home-stop-email-app-s1-app_sodax1').click();
+  await expect(card.locator('.home-confirm')).toContainText('Stop sharing your email with this app?');
+  await expect(page.locator('#home-stop-email-app-s1-app_sodax1-confirm-title')).toBeFocused();
+  await page.locator('#home-stop-email-app-s1-app_sodax1-confirm-cancel').click();
+  expect(stops.length).toBe(emailStops);
+  await page.locator('#home-stop-email-app-s1-app_sodax1').click();
+  await page.locator('#home-stop-email-app-s1-app_sodax1-confirm-go').click();
+  await expect(page.locator('#home-app-email-note')).toContainText('Your email is no longer shared with this app.');
+  await expect(page.locator('#home-app-email-note')).toBeFocused();
+  await expect(card.locator('.home-email')).toHaveCount(0);
+  await expect(page.locator('#home-app-email-summary')).toHaveText('You aren’t sharing your email address with these apps.');
+  expect(stops.slice(emailStops).map((x) => x.path)).toEqual(['/v1/home/email-sharing/revoke']);
+  expect(stops.slice(emailStops).map((x) => x.body)).toEqual([{ appId: 'app_sodax1' }]);
+  await card.scrollIntoViewIfNeeded();
+  await shots(page, 'h9-09b-app-page-email-stopped', browserName);
+  await page.getByRole('button', { name: 'Your wallets' }).click();
 
   // An app with email sharing off and only an open tab's auto-approve.
-  await page.getByRole('button', { name: 'View Lumen Pay', exact: true }).click();
+  await page.locator('.home-row[data-scope="s2"]').click();
+  await homeTab(page, 'Security');
   await page.locator('#home-app-devices-show').click();
-  await expect(page.locator('#home-email-none')).toHaveText('You aren’t sharing your email address with this app.');
+  await expect(page.locator('#home-app-email-summary')).toHaveText('You aren’t sharing your email address with this app.');
+  await expect(page.locator('#home-app-gets')).toHaveAccessibleName('What this app gets from you');
   await expect(page.locator('#home-app-devices')).toContainText('A tab (may be closed) on https://lumenpay.example');
   await page.locator('#home-app-devices').scrollIntoViewIfNeeded();
   await shots(page, 'h9-10-app-page-tab-consent-email-off', browserName);
-  await page.getByRole('button', { name: 'Back to all apps' }).click();
+  await page.getByRole('button', { name: 'Your wallets' }).click();
 
-  // Nothing signed in anywhere.
+  // Nothing signed in anywhere (the view again: what it showed stays until "Show again").
   mode = 'empty';
+  await page.locator('#home-open-devices').click();
   await page.locator('#home-devices-refresh').click();
   await expect(page.locator('#home-devices-empty')).toContainText('No device is signed in to your apps with Journear right now');
   await shots(page, 'h9-11-front-empty', browserName);
-  await page.getByRole('button', { name: 'View Lumen Pay', exact: true }).click();
+  await page.getByRole('button', { name: 'Your wallets' }).click();
+  await page.locator('.home-row[data-scope="s2"]').click();
+  await homeTab(page, 'Security');
   await page.locator('#home-app-devices-show').click();
-  await expect(page.locator('#home-app-devices-empty')).toBeVisible();
+  await expect(page.locator('#home-app-devices-empty')).toContainText('No device is signed in to this wallet right now.');
   await shots(page, 'h9-12-app-page-empty', browserName);
-  await page.getByRole('button', { name: 'Back to all apps' }).click();
+  await page.getByRole('button', { name: 'Your wallets' }).click();
 
   // A linked account Hana couldn't confirm on NEAR: the devices, no stop, no addresses, and why.
   mode = 'unconfirmed';
+  await page.locator('#home-open-devices').click();
   await page.locator('#home-devices-refresh').click();
   await expect(page.locator('#home-devices-unconfirmed-front-s1')).toContainText('couldn’t confirm that this sign-in');
   await expect(page.locator('#home-devices button[id^="home-stop-"]')).toHaveCount(0);
@@ -450,7 +502,7 @@ test('every screen: devices with their auto-approve and email sharing, each conf
   await shots(page, 'h9-14-signed-out-click', browserName);
 });
 
-test('`/home?view=devices` opens the devices section after sign-in, with one read', async ({ page, context }) => {
+test('`/home?view=devices` opens the devices view after sign-in, with one read; Back goes to “Your wallets” (D893)', async ({ page, context }) => {
   const reads: string[] = [];
   await routeApps(context, () => ({ status: 200, body: LIST }));
   await routeDevices(context, (_m, url) => {
@@ -462,4 +514,84 @@ test('`/home?view=devices` opens the devices section after sign-in, with one rea
   await expect(page.locator('#home-devices .home-device')).toHaveCount(3);
   expect(reads).toEqual(['']);
   await expect(page.locator('#home-devices-title')).toBeFocused();
+  await expect(page).toHaveTitle('Devices and auto-approve – Passport Home');
+  expect(page.url()).toBe(`${AUTH_ORIGIN}/home?view=devices`);
+  await page.goBack();
+  await expect(page.getByRole('heading', { level: 1, name: 'Your wallets' })).toBeVisible();
+  expect(page.url()).toBe(`${AUTH_ORIGIN}/home?view=devices`);
+  await page.goForward();
+  await expect(page.locator('#home-devices .home-device')).toHaveCount(3);
+  expect(reads).toEqual(['']);
+});
+
+test('the Security tab (D897): one read when it opens, each section’s line without a press, the devices on “Show devices” with no second read; the device card at 320 to 430 px', async ({ page, context }) => {
+  const reads: string[] = [];
+  const now = Date.now();
+  await routeApps(context, () => ({ status: 200, body: LIST }));
+  await routeDevices(context, (_m, url) => {
+    reads.push(url.search);
+    return { status: 200, body: { scopes: [devicesFixture(now).s1], nextCursor: null } };
+  });
+  await page.goto(`${AUTH_ORIGIN}/home`);
+  await signIn(page);
+  await page.locator('.home-row[data-scope="s1"]').click();
+  expect(reads).toEqual([]);
+  await homeTab(page, 'Security');
+  // The one read, by itself; the focus stays on the tab.
+  const line = page.locator('#home-app-devices-summary');
+  await expect(line).toHaveText('Signed in to this wallet in 3 places. 1 of them may sign without asking.');
+  // D901: which app gets the email is said in "What these apps get from you", from the same one read.
+  await expect(page.locator('#home-app-email-summary')).toHaveText('Your email is shared with Sodax.');
+  await expect(line).toBeVisible();
+  expect(reads).toEqual(['?scopeId=s1']);
+  await expect(page.getByRole('tab', { name: 'Security' })).toBeFocused();
+  await expect(page.locator('#home-sign-ins-summary')).toHaveText('The sign-ins that open this wallet.');
+  await expect(page.locator('#home-app-devices .home-device')).toHaveCount(0);
+  await page.locator('#home-app-devices-show').click();
+  await expect(page.locator('#home-app-devices .home-device')).toHaveCount(3);
+  await expect(page.locator('#home-app-devices-title')).toBeFocused();
+  expect(reads).toEqual(['?scopeId=s1']);
+  // A device: its name and site, short dates with the full ones for a screen reader and a tooltip, one line each.
+  const card = page.locator('#home-app-devices .home-device').first();
+  await expect(card.locator('.home-device-name')).toHaveText('Chrome on macOS on https://sodax.example');
+  await expect(card.locator('.home-device-facts > p')).toHaveCount(3);
+  await expect(card.locator('.home-device-facts > p').nth(2)).toContainText(/^Signs out by itself (today|tomorrow) at .+ if it isn’t used, and (today|tomorrow) at .+ at the latest\.$/u);
+  const time = card.locator('.home-device-facts time').first();
+  const full = await time.getAttribute('title');
+  expect(full && full.length > 10).toBe(true);
+  await expect(card.locator('.home-device-facts .home-when .sr-only').first()).toHaveText(full ?? '');
+  await expect(card.locator('.home-policy-label')).toHaveText('Swaps up to 50 USDC a day on Base, to Sodax’s own contracts');
+  for (const width of [320, 360, 390, 430]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${width}: no sideways scroll`).toBe(true);
+    // Each site on one line of its own (the fixtures' fit), each date unbroken, the app's words on their own line.
+    const lines = await page.evaluate(() =>
+      [...document.querySelectorAll('#home-app-devices .home-device-name > .origin, #home-app-devices .home-when > time')].map((el) => {
+        const r = el.getClientRects();
+        return { text: el.textContent, lines: new Set([...r].map((x) => Math.round(x.top))).size };
+      }),
+    );
+    expect(lines.filter((l) => l.lines !== 1), `${width}: broken over lines`).toEqual([]);
+    const words = await page.evaluate(() => {
+      const q = document.querySelector('#home-app-devices .home-policy-label') as HTMLElement;
+      const card = q.closest('.home-device') as HTMLElement;
+      const a = q.getBoundingClientRect();
+      const b = card.getBoundingClientRect();
+      return { display: getComputedStyle(q).display, inside: a.left >= b.left && a.right <= b.right };
+    });
+    expect(words, `${width}: the app’s words`).toEqual({ display: 'block', inside: true });
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // Back and Forward read nothing (D901: Security has no entry of its own, so Back goes to the list); the wallet opened
+  // again reads once more when Security opens.
+  await page.goBack();
+  await expect(page.getByRole('heading', { level: 1, name: 'Your wallets' })).toBeVisible();
+  await page.goForward();
+  await expect(page.getByRole('tab', { name: 'Security' })).toHaveAttribute('aria-selected', 'true');
+  expect(reads).toEqual(['?scopeId=s1']);
+  await page.locator('#home-back').click();
+  await page.locator('.home-row[data-scope="s1"]').click();
+  await homeTab(page, 'Security');
+  await expect(line).toBeVisible();
+  expect(reads).toEqual(['?scopeId=s1', '?scopeId=s1']);
 });

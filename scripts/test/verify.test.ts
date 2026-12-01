@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { repoRoot } from '@hana-id/env';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { testTempDir } from './temp.ts';
 
 type Pkg = { name: string; dir: string; deps: string[] };
 type Reads = Map<string, { code: Set<string>; test: Set<string> }>;
@@ -17,7 +18,7 @@ type Cmd = { cmd: string; args: string[]; cwd: string; env: Record<string, strin
 type Step = { id: string; title: string; phase: number; lane: string; run: Cmd[]; skip: string | null };
 type Result = { result: string; ms: number; start: number };
 type Run = { done: Promise<{ ok: boolean; ms: number; failed?: string; cwd?: string }>; stop: () => void };
-type Plan = { mode: string; selection: Selection; jobs: { rust: boolean; web: boolean }; steps: Step[] };
+type Plan = { mode: string; selection: Selection; jobs: { rust: boolean; web: boolean; evm: boolean }; steps: Step[] };
 type Mode = 'quick' | 'default' | 'full';
 interface VerifyModule {
   VERIFY_FILES: string[];
@@ -31,7 +32,10 @@ interface VerifyModule {
   scanReads(pkgs: Pkg[], root?: string): Reads;
   selectPackages(files: string[] | null, pkgs: Pkg[], reads: Reads): Selection;
   changedFiles(base: string, cwd?: string): { files: string[] | null; reason: string };
-  plan(o: { mode: Mode; files: string[] | null; pkgs: Pkg[]; reads: Reads; dirty?: boolean; cpus?: number }): Plan;
+  hasForge(): boolean;
+  hasAnvil(): boolean;
+  hasEvmDeps(root?: string): boolean;
+  plan(o: { mode: Mode; files: string[] | null; pkgs: Pkg[]; reads: Reads; dirty?: boolean; cpus?: number; forge?: boolean; evmDeps?: boolean; anvil?: boolean }): Plan;
   parseArgs(argv: string[]): { mode: Mode; all: boolean; base: string; plan: boolean; json: boolean; files: string[] | null };
   summaryTable(rows: string[][]): string;
   summaryRows(steps: Step[], results: Map<string, Result>, failed: object | null, wallMs: number): string[][];
@@ -41,6 +45,7 @@ interface VerifyModule {
     deps?: { run?: (s: Step, logPath: string) => Run; log?: (line: string) => void; logDir?: string },
   ): Promise<{ results: Map<string, Result>; failed: { s: Step } | null; ms: number }>;
   fmt(ms: number): string;
+  failureHint(stepId: string, log: string): string | null;
   SANDBOX_TEST_THREADS: number;
 }
 type Update = { localRef: string; localSha: string; remoteRef: string; remoteSha: string };
@@ -215,7 +220,8 @@ describe("package selection (this repo's workspace)", () => {
 describe('the plan', () => {
   const pkgs = V.workspacePackages();
   const reads = V.scanReads(pkgs);
-  const plan = (mode: Mode, files: string[] | null, dirty = false) => V.plan({ mode, files, pkgs, reads, dirty, cpus: 8 });
+  const plan = (mode: Mode, files: string[] | null, dirty = false, tools: { forge: boolean; evmDeps: boolean; anvil?: boolean } = { forge: true, evmDeps: true }) =>
+    V.plan({ mode, files, pkgs, reads, dirty, cpus: 8, anvil: true, ...tools });
   const step = (p: Plan, id: string) => {
     const s = p.steps.find((x) => x.id === id);
     if (!s) throw new Error(`no step ${id}`);
@@ -227,10 +233,10 @@ describe('the plan', () => {
   it('--quick: lockfile, gitleaks, typecheck, unit tests and docs checks, never the Rust, pack or browser jobs', () => {
     const p = plan('quick', ['packages/web/src/index.ts', 'contracts/hana-signer/src/lib.rs']);
     expect(ran(p)).toEqual(['install', 'secrets', 'typecheck', 'unit', 'docs']);
-    for (const id of ['contract', 'sandbox', 'pack', 'e2e']) expect(step(p, id).skip, id).toBe('not in --quick');
+    for (const id of ['contract', 'evm', 'sandbox', 'anvil', 'pack', 'e2e']) expect(step(p, id).skip, id).toBe('not in --quick');
   });
 
-  it('default: what a develop push ran, by CI’s rules (scripts/ci-changes.mjs)', () => {
+  it('default: what CI runs on a PR, by CI’s rules (scripts/ci-changes.mjs)', () => {
     const web = plan('default', ['packages/web/src/index.ts']);
     expect(ran(web)).toEqual(['install', 'secrets', 'typecheck', 'unit', 'docs', 'pack', 'e2e']);
     expect(step(web, 'e2e').run.map(line)).toEqual(['pnpm --filter @hana-id/e2e run e2e --forbid-only --project chromium']);
@@ -252,35 +258,76 @@ describe('the plan', () => {
 
     const docs = plan('default', ['docs/operations.md']);
     expect(ran(docs)).toEqual(['install', 'secrets', 'typecheck', 'unit', 'docs']);
+    expect(step(docs, 'evm').skip).toBe('no EVM delegate change');
+  });
+
+  it('the EVM delegate (D841): its change runs forge and the artifacts check, not the Rust lanes', () => {
+    const evm = plan('default', ['contracts/evm-delegate/src/HanaDelegateExecutor.sol']);
+    // The anvil lane deploys the delegate's artifacts, so it runs too (D868).
+    expect(ran(evm)).toEqual(['install', 'secrets', 'typecheck', 'evm', 'unit', 'docs', 'anvil']);
+    expect(step(evm, 'contract').skip).toBe('no Rust change');
+    expect(step(evm, 'evm').run.map((c) => [c.cwd, line(c)])).toEqual([
+      ['contracts/evm-delegate', 'forge fmt --check'],
+      ['contracts/evm-delegate', 'forge test'],
+      ['contracts/evm-delegate', 'node scripts/generate.mjs --check'],
+    ]);
+    // The lockfile pins its Solidity dependencies.
+    expect(ran(plan('default', ['pnpm-lock.yaml']))).toContain('evm');
+  });
+
+  it('the EVM delegate skips, saying why, without Foundry or before its dependencies are installed', () => {
+    const files = ['contracts/evm-delegate/src/HanaDelegateExecutor.sol'];
+    expect(step(plan('default', files, false, { forge: false, evmDeps: true }), 'evm').skip).toMatch(/^Foundry not installed \(no `forge` on PATH/u);
+    expect(step(plan('default', files, false, { forge: true, evmDeps: false }), 'evm').skip).toMatch(/Solidity dependencies are not installed \(run `corepack pnpm install`/u);
+    expect(step(plan('full', null, false, { forge: false, evmDeps: false }), 'evm').skip).toMatch(/^Foundry not installed/u);
+    expect(typeof V.hasForge()).toBe('boolean');
+    expect(V.hasEvmDeps('/nonexistent')).toBe(false);
+  });
+
+  it('the anvil lane (D868): a change to EVM sponsorship code runs it (anvil on PATH), required; anything else skips it, saying why', () => {
+    for (const f of ['apps/api/src/evm/sponsor.ts', 'apps/api/src/evm-relayer.ts', 'packages/core/src/evm-sponsor/tx.ts', 'contracts/evm-delegate/artifacts/HanaDelegateExecutor.json', 'apps/api/test-anvil/lane.ts', 'apps/api/migrations/0022_evm_sponsor.sql', 'scripts/test/anvil.ts']) {
+      const p = plan('default', [f]);
+      expect(ran(p), f).toContain('anvil');
+      expect(step(p, 'anvil').run.map((c) => [line(c), c.env])).toEqual([['pnpm --filter @hana-id/api run test:anvil', { HANA_ANVIL_REQUIRED: '1' }]]);
+    }
+    expect(step(plan('default', ['apps/api/src/gas.ts']), 'anvil').skip).toBe('no EVM sponsorship change');
+    expect(step(plan('default', ['docs/operations.md']), 'anvil').skip).toBe('no EVM sponsorship change');
+    expect(step(plan('default', ['apps/api/src/evm/sponsor.ts'], false, { forge: true, evmDeps: true, anvil: false }), 'anvil').skip).toMatch(/^anvil not installed \(no `anvil`\/`cast` on PATH/u);
+    expect(step(plan('full', ['docs/operations.md'], false, { forge: true, evmDeps: true, anvil: true }), 'anvil').skip).toBeNull();
+    expect(step(plan('full', null, false, { forge: true, evmDeps: true, anvil: false }), 'anvil').skip).toMatch(/^anvil not installed/u);
+    expect(typeof V.hasAnvil()).toBe('boolean');
   });
 
   it('a change to the verify or CI definitions runs every job', () => {
     for (const f of ['scripts/verify.mjs', '.githooks/pre-push', '.github/workflows/ci.yml']) {
       const p = plan('default', [f]);
-      expect(p.jobs, f).toEqual({ rust: true, web: true });
+      expect(p.jobs, f).toEqual({ rust: true, web: true, evm: true });
       expect(p.selection.all, f).toBe(true);
     }
   });
 
   it('--full: every package and job whatever changed, Playwright on all three browsers', () => {
     const p = plan('full', ['docs/operations.md']);
-    expect(ran(p)).toEqual(['install', 'secrets', 'typecheck', 'contract', 'audit', 'unit', 'docs', 'sandbox', 'pack', 'e2e']);
+    expect(ran(p)).toEqual(['install', 'secrets', 'typecheck', 'contract', 'reviewed-near', 'evm', 'audit', 'unit', 'docs', 'sandbox', 'anvil', 'pack', 'e2e']);
     expect(p.selection.all).toBe(true);
+    // D885: the reviewed NEAR rebuild, in the contract lane after its builds, only in --full.
+    expect(step(p, 'reviewed-near').run.map(line)).toEqual(['pnpm --filter @hana-id/scripts run reviewed-near-rebuild']);
+    expect(step(plan('default', ['contracts/hana-stamps/src/lib.rs']), 'reviewed-near').skip).toBe('only in --full');
     expect(step(p, 'typecheck').run.map(line)).toEqual(['pnpm -r --workspace-concurrency=4 --reporter=append-only typecheck']);
     expect(step(p, 'e2e').run.map(line)).toEqual(['pnpm --filter @hana-id/e2e run e2e --forbid-only --project chromium --project firefox --project webkit']);
   });
 
   it('cheapest first: lockfile; gitleaks + typecheck + contract; unit + docs; sandbox beside pack then browsers (D423)', () => {
     const p = plan('full', null);
-    expect(Object.fromEntries(p.steps.map((s) => [s.id, s.phase]))).toEqual({ install: 0, secrets: 1, typecheck: 1, contract: 1, audit: 1, unit: 2, docs: 2, sandbox: 3, pack: 3, e2e: 4 });
+    expect(Object.fromEntries(p.steps.map((s) => [s.id, s.phase]))).toEqual({ install: 0, secrets: 1, typecheck: 1, contract: 1, 'reviewed-near': 1, evm: 1, audit: 1, unit: 2, docs: 2, sandbox: 3, anvil: 3, pack: 3, e2e: 4 });
     const laneIds = (ph: number) => V.lanes(p.steps, ph).map(([lane, steps]) => [lane, steps.map((s) => s.id)]);
-    expect(laneIds(1)).toEqual([['secrets', ['secrets']], ['typecheck', ['typecheck']], ['contract', ['contract']], ['audit', ['audit']]]);
+    expect(laneIds(1)).toEqual([['secrets', ['secrets']], ['typecheck', ['typecheck']], ['contract', ['contract', 'reviewed-near']], ['evm', ['evm']], ['audit', ['audit']]]);
     // The pack check and Playwright one after the other (both build @hana-id/web), beside the sandbox nodes.
-    expect(laneIds(3)).toEqual([['sandbox', ['sandbox']], ['web', ['pack']]]);
+    expect(laneIds(3)).toEqual([['sandbox', ['sandbox']], ['anvil', ['anvil']], ['web', ['pack']]]);
     // Playwright alone, after the sandbox nodes are gone (Firefox timed out beside them, 2026-11-06).
     expect(laneIds(4)).toEqual([['e2e', ['e2e']]]);
     // The table lists the steps in the order they start.
-    expect(p.steps.map((s) => s.id)).toEqual(['install', 'secrets', 'typecheck', 'contract', 'audit', 'unit', 'docs', 'sandbox', 'pack', 'e2e']);
+    expect(p.steps.map((s) => s.id)).toEqual(['install', 'secrets', 'typecheck', 'contract', 'reviewed-near', 'evm', 'audit', 'unit', 'docs', 'sandbox', 'anvil', 'pack', 'e2e']);
   });
 
   it('the unit tests share their phase with the docs checks only, in every tier (D140: PGlite and workerd time out under load)', () => {
@@ -345,7 +392,7 @@ describe('.github/workflows/ci.yml: every job has its step, with the same comman
   const cmds = (...ids: string[]) => p.steps.filter((s) => ids.includes(s.id)).flatMap((s) => s.run.map((c) => [c.cmd, ...c.args].join(' ')));
 
   it('knows every CI job (a new job needs a verify step, or a reason here)', () => {
-    const covered: Record<string, string[]> = { audit: ['audit'], changes: [], secrets: ['secrets'], contract: ['contract'], typescript: ['install', 'typecheck', 'unit'], packages: ['pack'], playwright: ['e2e'], e2e: ['sandbox'] };
+    const covered: Record<string, string[]> = { audit: ['audit'], changes: [], secrets: ['secrets'], contract: ['contract'], evm: ['evm'], typescript: ['install', 'typecheck', 'unit', 'anvil'], packages: ['pack'], playwright: ['e2e'], e2e: ['sandbox'] };
     expect(jobs.sort()).toEqual(Object.keys(covered).sort());
   });
 
@@ -358,8 +405,27 @@ describe('.github/workflows/ci.yml: every job has its step, with the same comman
       expect(yml, c).toContain(`run: ${c}`);
     }
     expect(cmds('contract')).toEqual(['cargo test --locked', 'cargo near build non-reproducible-wasm', 'cargo test --locked', 'cargo near build non-reproducible-wasm', 'cargo test --locked', 'cargo near build non-reproducible-wasm']);
-    // CI's e2e job runs the first; the second (the API's meta-transaction tests on the same binary) is local only while CI is off (D387).
+    // CI's e2e job runs both, the second required (HANA_SANDBOX_REQUIRED, D857).
     expect(cmds('sandbox')).toEqual([`cargo test --locked -- --test-threads=${V.SANDBOX_TEST_THREADS}`, 'pnpm --filter @hana-id/api run test:sandbox']);
+    expect(yml).toContain('run: pnpm --filter @hana-id/api run test:sandbox');
+    expect(yml).toContain("HANA_SANDBOX_REQUIRED: '1'");
+    // The anvil lane (D868) in the TypeScript job, which has Foundry: required there, as verify runs it.
+    expect(cmds('anvil')).toEqual(['pnpm --filter @hana-id/api run test:anvil']);
+    expect(yml).toContain('run: pnpm --filter @hana-id/api run test:anvil');
+    expect(yml).toContain("HANA_ANVIL_REQUIRED: '1'");
+    // The EVM delegate job (D841, D857): the same three commands, in its directory.
+    expect(cmds('evm')).toEqual(['forge fmt --check', 'forge test', 'node scripts/generate.mjs --check']);
+    for (const c of cmds('evm')) expect(yml, c).toContain(`run: ${c}`);
+    expect(yml).toContain(`working-directory: ${p.steps.find((s) => s.id === 'evm')!.run[0]!.cwd}`);
+    // Foundry at the version the delegate's README documents, the release tarball checksum-verified, in both jobs.
+    const foundry = /Foundry (\d+\.\d+\.\d+)/u.exec(readFileSync(join(repoRoot, 'contracts', 'evm-delegate', 'README.md'), 'utf8'))?.[1];
+    expect(foundry).toBeDefined();
+    expect(yml.split(`FOUNDRY_VERSION: ${foundry}\n`)).toHaveLength(3);
+    expect(yml.match(/FOUNDRY_SHA256: [0-9a-f]{64}\n/gu)).toHaveLength(2);
+    expect(yml).not.toContain('foundry-toolchain');
+    // Playwright with --forbid-only, as verify's e2e step.
+    expect(cmds('e2e')[0]).toContain('--forbid-only');
+    expect(yml).toContain('pnpm run e2e --forbid-only');
     expect(cmds('pack')).toEqual(['pnpm run pack:check']);
     expect(p.steps.find((s) => s.id === 'contract')!.run.map((c) => c.cwd)).toEqual(['contracts/hana-signer', 'contracts/hana-signer', 'contracts/hana-guestbook', 'contracts/hana-guestbook', 'contracts/hana-stamps', 'contracts/hana-stamps']);
     // CI's contract job runs every crate too (D744, D796).
@@ -399,7 +465,51 @@ describe('the summary', () => {
   });
 });
 
+describe('a hint for a known failure', () => {
+  // The last lines of the sandbox lane's log when near-workspaces' build script could not download near-sandbox.
+  const downloadFailed = [
+    '   Compiling near-jsonrpc-client v0.22.0',
+    'error: failed to run custom build command for `near-workspaces v0.23.0`',
+    '',
+    'Caused by:',
+    "  process didn't exit successfully: `…/build-script-build` (exit status: 101)",
+    '  --- stdout',
+    '  cargo:rerun-if-env-changed=NEAR_SANDBOX_BIN_PATH',
+    '  --- stderr',
+    "  thread 'main' panicked at build.rs:7:39:",
+    '  Could not install sandbox: DownloadError("timeout")',
+  ].join('\n');
+
+  it('the sandbox lane, failing at the near-sandbox download: reuse a binary with NEAR_SANDBOX_BIN_PATH', () => {
+    const hint = V.failureHint('sandbox', downloadFailed);
+    expect(hint).toMatch(/^hint: .*NEAR_SANDBOX_BIN_PATH/u);
+    expect(hint).toContain('docs/operations.md');
+    expect(hint?.split('\n')).toHaveLength(1);
+  });
+
+  it('nothing for a failing sandbox test, or for another step', () => {
+    expect(V.failureHint('sandbox', "test guestbook_meta_tx ... FAILED\nthread 'guestbook_meta_tx' panicked at tests/guestbook.rs:90:5")).toBeNull();
+    expect(V.failureHint('contract', downloadFailed)).toBeNull();
+    expect(V.failureHint('sandbox', '')).toBeNull();
+  });
+});
+
 describe('the run: phases in order, lanes side by side, a lane one step at a time, stopping at the first failure', () => {
+  // On fake timers (setTimeout, setInterval and Date together): on real ones a loaded machine reordered the steps'
+  // ends and fired a 10 ms timer less than 10 ms after the Date.now() read before it (libuv times a timer from the
+  // loop's cached time), so these tests depended on the machine's load. Now every step ends at its exact time.
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  /** Runs the schedule to its end on the fake clock (2 s: past every fake step, well short of the 60 s heartbeat). */
+  const scheduled = async (...args: Parameters<VerifyModule['schedule']>) => {
+    const out = V.schedule(...args);
+    await vi.advanceTimersByTimeAsync(2_000);
+    return out;
+  };
   const st = (id: string, phase: number, lane = id, skip: string | null = null): Step => ({ id, title: `step ${id}`, phase, lane, run: [], skip });
   /** A stand-in for runStep: step `id` takes `ms[id]` ms (default 5) and fails when listed in `fail`; stop() ends it
    * at once, failed, as a killed command does. Records the start, end and stop events in order. */
@@ -429,27 +539,24 @@ describe('the run: phases in order, lanes side by side, a lane one step at a tim
   }
   const steps = [st('install', 0), st('unit', 1), st('docs', 1), st('sandbox', 2), st('pack', 2, 'web'), st('e2e', 2, 'web'), st('skipped', 2, 'web', 'not here')];
   // Never written (the fake runner ignores it), but a run's own directory, not the shared temp dir's fixed names.
-  const quiet = { log: () => {}, logDir: mkdtempSync(join(tmpdir(), 'hana-verify-test-')) };
+  const quiet = { log: () => {}, logDir: testTempDir('hana-verify-test-') };
 
   it('runs the lanes of a phase side by side and a lane in order; the next phase waits for every lane', async () => {
     const f = fake({ sandbox: 80, pack: 10, e2e: 10 });
-    const out = await V.schedule({ steps }, { ...quiet, run: f.run });
+    const out = await scheduled({ steps }, { ...quiet, run: f.run });
     expect(out.failed).toBeNull();
-    // The first two phases, then the third phase's two lanes starting together. How the lanes then interleave depends on
-    // real timers (on a loaded machine the 80 ms sandbox can end before the web lane's two 10 ms steps), so the rest is
-    // checked as what must hold: the web lane runs in order, and every step of the phase ends.
-    expect(f.events.slice(0, 8)).toEqual(['start install', 'end install', 'start unit', 'start docs', 'end unit', 'end docs', 'start sandbox', 'start pack']);
-    const rest = f.events.slice(8);
-    expect([...rest].sort()).toEqual(['end e2e', 'end pack', 'end sandbox', 'start e2e']);
-    expect(rest.filter((e) => e !== 'end sandbox')).toEqual(['end pack', 'start e2e', 'end e2e']);
+    // The first two phases, then the third phase's two lanes starting together; the web lane's two 10 ms steps run one
+    // after the other while the 80 ms sandbox runs beside them, and the phase ends with it.
+    expect(f.events).toEqual(['start install', 'end install', 'start unit', 'start docs', 'end unit', 'end docs', 'start sandbox', 'start pack', 'end pack', 'start e2e', 'end e2e', 'end sandbox']);
     expect([...out.results.keys()].sort()).toEqual(['docs', 'e2e', 'install', 'pack', 'sandbox', 'unit']);
     for (const r of out.results.values()) expect(r.result).toBe('pass');
-    expect(out.results.get('e2e')!.start).toBeGreaterThanOrEqual(out.results.get('pack')!.start + 10);
+    expect(Object.fromEntries([...out.results].map(([id, r]) => [id, r.start]))).toEqual({ install: 0, unit: 5, docs: 5, sandbox: 10, pack: 10, e2e: 20 });
+    expect(out.ms).toBe(90);
   });
 
   it('a failure stops the running siblings, starts nothing after it in their lanes, and runs no later phase', async () => {
     const f = fake({ sandbox: 5, pack: 1_000 }, ['sandbox']);
-    const out = await V.schedule({ steps: [...steps, st('later', 3)] }, { ...quiet, run: f.run });
+    const out = await scheduled({ steps: [...steps, st('later', 3)] }, { ...quiet, run: f.run });
     expect(out.failed?.s.id).toBe('sandbox');
     expect(f.events.slice(-3)).toEqual(['end sandbox', 'stop pack', 'end pack']);
     expect(out.results.get('sandbox')!.result).toBe('FAIL');
@@ -460,7 +567,7 @@ describe('the run: phases in order, lanes side by side, a lane one step at a tim
 
   it('a failure in an early phase starts nothing after it', async () => {
     const f = fake({ docs: 1_000 }, ['unit']);
-    const out = await V.schedule({ steps }, { ...quiet, run: f.run });
+    const out = await scheduled({ steps }, { ...quiet, run: f.run });
     expect(out.failed?.s.id).toBe('unit');
     expect(f.events.filter((e) => e.startsWith('start'))).toEqual(['start install', 'start unit', 'start docs']);
     expect(out.results.get('docs')!.result).toBe('stopped');

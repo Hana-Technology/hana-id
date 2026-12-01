@@ -15,6 +15,19 @@
 // with the test MPC, instead of signing a NEAR transaction. HOME_RELAYER_KEYS holds one throwaway key per stack, which
 // only routes (relayer-pool.ts claimKeyIndex) and never signs.
 //
+// POST /v1/home/link/cancel (Passport Home's cancel of a waiting link, D902) is NOT mocked either: the Worker's handler
+// runs whole (the Home gate, the proof's RS256 check and nonce, the shared client, the chain prechecks, the claims and
+// limits, the shares' revocation, the directory sync). The stand-in answers only its `cancel_link` on the `session` pool
+// (`relayCancel`), applied to the mocked chain; RELAYER_KEYS holds one throwaway key for that, which never signs, and
+// any other session-pool method still answers `relayer_unconfigured`, as before (those routes are mocked above).
+//
+// EVM gas sponsorship (/v1/evm/sponsor/*, D847, D851, D856) is the Worker's own: its routes, the session proof and the
+// real EvmRelayer object (EVM_RELAYER, in memory, its alarm run soon after a change), signing with the stack's relayer
+// key (src/relayer-key.ts) and broadcasting to the mocked EVM chain (partner.ts MockEvm), which mines each sponsored
+// transaction at once. Each request gets EVM_SPONSOR for its own app (a manifest lists at most 8): the hosted demo's
+// app (DEMO_PK) only the exact demo check-in (E2E_DEMO_SPONSOR_TARGETS), every other app the test targets. This file only
+// counts the routes' answers per app for the tests and can hold an app's sends; it never answers them.
+//
 // Control endpoints for the tests (`/__e2e/*`, no CORS, so no page can call them):
 //   POST /__e2e/apps                  {name?, scopeId?, origins, status?, settings?, publishableKey?, live?, loginMethods?, launched?} → {appId, pk}
 //                                     (with publishableKey: created once, then the same app is returned; live: a
@@ -25,6 +38,24 @@
 //   GET  /__e2e/chain[?sub=<sub>]     {relayed: [{method, tokens: [{provider, sub, claims}]}], sessions}: the transactions
 //                                     the relayer sent that carried a token (of `sub`), and the live sessions on its
 //                                     path; claim names only, never a token
+//   POST /__e2e/evm-sponsor           {appId, hold: true|false} holds the app's sends before the Worker until released;
+//                                     {account, delegation: none|journear|other} sets the account's code on the EVM chain
+//   GET  /__e2e/evm-sponsor?appId=    {prepares, sends, executed, proofRefusals}: the routes' answers for that app
+//   POST /__e2e/links/expire          {rootSub}: the waiting period of the pending members of that root's accounts ends
+//                                     now (D864's "too late" path) → {moved}
+//   POST /__e2e/links/age             {rootSub, ageMs}: every member of that root's accounts started opening the wallet
+//                                     ageMs ago (D875's older links) → {moved}
+//   POST /__e2e/labels                {appId, text} → {labelId, changeId}: a partner label document in force for that app
+//                                     now (D896), written straight to D1 as a version the guarded path took effect
+//                                     (status 'active', announced and due in the past). Not the product's path (that is
+//                                     the admin lanes', lane-labels.ts): the approval window's tests need a label that
+//                                     is served, not its lifecycle. PARTNER_LABELS is "on" in this Worker's env only.
+//   POST /__e2e/labels/remove         {labelId}: the entry is removed now (what an owner's removal does to delivery)
+//   POST /__e2e/near-code             {account, codeHash, fallbackCodeHash?}: the account's code on the mocked chain as
+//                                     `view_account` answers it on the env's rpc, and on its rpcFallback (the same unless
+//                                     given: D900's two providers agreeing or not); codeHash null forgets the account
+//   GET  /__e2e/app-reads?pk=<pk>     {reads: [ms…]}: when the vault's GET /v1/app reads of that app arrived (D896: a test
+//                                     waits for the vault's labels read to be older than its freshness window)
 //   GET  /__e2e/wallets?address=<a>   [{userId, supportCode, internalId, scopeId, wallets: [{chain, address}],
 //                                     identities: [{provider, sub, role, status}]}]: the wallet directory's users listing
 //                                     that address (migration 0011, written by the Worker's own POST /v1/wallets/record;
@@ -43,11 +74,13 @@ import {
 } from '@hana-id/core';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { base58 } from '@scure/base';
-import { API_URL, AUTH_ORIGIN, E2E_ENV, ENV_NAME, LIVE_SCOPE_ID, NEAR_RPC, VAULT_ORIGIN } from '../stack.ts';
+import { e2eRelayer } from '../relayer-key.ts';
+import { API_URL, AUTH_ORIGIN, DEMO_PK, E2E_DEMO_SPONSOR_TARGETS, E2E_ENV, E2E_SPONSOR_TARGETS, ENV_NAME, LIVE_SCOPE_ID, NEAR_RPC, VAULT_ORIGIN, e2eEvmSponsorVar } from '../stack.ts';
 import type { ApiApp, ApiCtx, ApiEnv, ApiModules } from './api-modules.ts';
 import { CHANGE_DELAY_MS, type Chain, type RelayedTx, mpcAnswer } from './chain.ts';
 import type { D1Shim } from './d1.ts';
 import { json } from './http.ts';
+import type { MockEvm } from './partner.ts';
 import { ExecContext, MemoryNamespace, allowAllLimiter, allowAllRateLimit } from './workers.ts';
 
 const KEY_INDEX_LIMIT = 0x8000_0000;
@@ -138,6 +171,17 @@ export interface AppSpec {
    * doesn't): Hana Home then lists the app to a user the wallet directory has no row for (GET /v1/home/apps, D462).
    */
   launched?: boolean;
+  /**
+   * Mark the app's scope as shared by several partners' apps first (`scopes.app_user_ids`, migration 0026; a test scope
+   * only; one way, as staff's mark: an existing scope's apps keep their User IDs). An app created on a marked scope gets
+   * its own User IDs (`apps.user_ids` 'app', migration 0030, D919), as the API's createApp writes it.
+   */
+  sharedScope?: boolean;
+  /**
+   * D934 (migration 0035): those of `origins` the app may use only inside a frame (`app_origins.frame_only`), as a
+   * guarded add marked frame-only leaves them once in force.
+   */
+  frameOnly?: string[];
 }
 
 export interface MockApiOptions {
@@ -154,7 +198,13 @@ export interface MockApiOptions {
   email?: { iss: string; publicKeys: unknown[] };
   /** The stack's Google signing key, for `GET /__e2e/google-key` (google-backend.ts; the tests' stub signs with it). */
   googleKey?: () => Promise<unknown>;
+  /** The mocked EVM chain (partner.ts): sponsorship's relayer broadcasts there; `/__e2e/evm-sponsor` sets accounts on it. */
+  evm?: MockEvm;
 }
+
+/** The session proof's refusals (D856), counted apart for the tests. */
+const PROOF_CODES = new Set(['missing_session_proof', 'bad_session_proof', 'stale_session_proof', 'invalid_session_signature', 'bad_wallet_proof', 'proof_replayed']);
+const SPONSOR_ROUTES = new Set(['/v1/evm/sponsor/prepare', '/v1/evm/sponsor/send', '/v1/evm/sponsor/status']);
 
 export class MockApi {
   /** The Worker's bindings. */
@@ -164,6 +214,10 @@ export class MockApi {
   private readonly fingerprint: string;
   private readonly control: boolean;
   private readonly googleKey: (() => Promise<unknown>) | null;
+  private readonly evm: MockEvm | null;
+  /** The sponsorship routes' answers per app, and the apps whose sends are held. */
+  private readonly sponsorLog = new Map<string, { prepares: number; sends: number; executed: number; proofRefusals: string[] }>();
+  private readonly held = new Map<string, { promise: Promise<void>; release: () => void }>();
 
   constructor(
     private readonly d1: D1Shim,
@@ -175,6 +229,8 @@ export class MockApi {
     this.control = opts.serves === undefined;
     this.googleKey = opts.googleKey ?? null;
     const serves = opts.serves ?? { envName: ENV_NAME, vaultOrigin: VAULT_ORIGIN, authOrigin: AUTH_ORIGIN, apiUrl: API_URL };
+    this.evm = opts.evm ?? null;
+    const relayer = e2eRelayer();
     const env: ApiEnv = {
       DB: d1,
       ENV_NAME: serves.envName,
@@ -198,14 +254,24 @@ export class MockApi {
       ...identityBindings(serves.apiUrl),
       // The wallet directory's user ids (D312): a throwaway uid key, as usage-setup sets it on a real env.
       USER_ID_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'),
+      // The mocked chain's sponsorship, no app yet (each request gets its own app's, sponsorRoute); the relayer object
+      // reads the chain's settings from it. Only the default Worker sponsors: live mode's has no relayer.
+      EVM_SPONSOR: e2eEvmSponsorVar(relayer.address),
+      ...(this.control && this.evm ? { EVM_RELAY_KEYS: relayer.keysVar } : {}),
       ...(opts.email ? { EMAIL_ISS: opts.email.iss, EMAIL_PUBLIC_KEYS: JSON.stringify(opts.email.publicKeys) } : {}),
+      // D896: partner labels served by GET /v1/app in the local stack (no checked-in manifest turns them on); an app
+      // has labels only when a test writes some (/__e2e/labels), so every other window is as before.
+      PARTNER_LABELS: 'on',
     };
     env.LOGIN_RELAY = new MemoryNamespace(api.LoginRelay, () => env);
+    if (this.control && this.evm) env.EVM_RELAYER = new MemoryNamespace(api.EvmRelayer, () => env, { soonAlarmMs: 250 });
     // The `home` pool (POST /v1/home/login, the Worker's own handler): one throwaway key, and the object that relays.
     env.HOME_RELAYER_KEYS = JSON.stringify([`ed25519:${base58.encode(crypto.getRandomValues(new Uint8Array(64)))}`]);
+    // The `session` pool, for the Worker's own POST /v1/home/link/cancel only (D902): one throwaway key.
+    env.RELAYER_KEYS = JSON.stringify([`ed25519:${base58.encode(crypto.getRandomValues(new Uint8Array(64)))}`]);
     env.RELAYER_KEY = {
       idFromName: (name: string): string => name,
-      get: (_id: string) => ({ relay: async (pool: unknown, _keyIndex: unknown, call: { method: string; args: Body }) => this.relayHome(pool, call) }),
+      get: (_id: string) => ({ relay: async (pool: unknown, _keyIndex: unknown, call: { method: string; args: Body }) => (pool === 'session' ? this.relayCancel(call) : this.relayHome(pool, call)) }),
     };
     this.env = env;
   }
@@ -220,19 +286,27 @@ export class MockApi {
       if (existing) return { appId: existing.id, pk: spec.publishableKey };
     }
     this.seq += 1;
-    const appId = `app_e2e_${this.seq}_${toHex(crypto.getRandomValues(new Uint8Array(4)))}`;
+    // `app_` and letters or digits only, as real app ids (the sponsorship manifest refuses any other key, D835).
+    const appId = `app_e2e${this.seq}x${toHex(crypto.getRandomValues(new Uint8Array(4)))}`;
     const pk = spec.publishableKey ?? `${spec.live ? 'pk_live_' : 'pk_test_'}${base58.encode(crypto.getRandomValues(new Uint8Array(16)))}`;
     const s = spec.settings ?? {};
     const scopeId = spec.scopeId ?? (spec.live ? LIVE_SCOPE_ID : 'e2e');
     const now = Date.now();
     // The hot DB after migration 0006: the scope row (one environment per scope; a key of the other one is refused by
     // its triggers), the app, its key in app_keys, and its origins in force (active_from 0, as migrated).
+    // Only when the scope has no row yet: an INSERT OR IGNORE of an unmarked row over a marked scope is refused by 0026's
+    // trigger (it runs before the conflict is resolved, so a mark can't be undone that way).
     this.d1.db
-      .prepare("INSERT OR IGNORE INTO scopes (scope_id, org_id, environment, first_session_at, created_at, assigned_at) VALUES (?, 'org_legacy', ?, ?, ?, ?)")
-      .run(scopeId, spec.live ? 'live' : 'test', now, now, now);
+      .prepare("INSERT INTO scopes (scope_id, org_id, environment, first_session_at, created_at, assigned_at, app_user_ids) SELECT ?, 'org_legacy', ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM scopes WHERE scope_id = ?)")
+      .run(scopeId, spec.live ? 'live' : 'test', now, now, now, spec.sharedScope ? 1 : 0, scopeId);
+    if (spec.sharedScope) this.d1.db.prepare('UPDATE scopes SET app_user_ids = 1 WHERE scope_id = ? AND app_user_ids = 0').run(scopeId);
+    // The User ID mode from the scope's mark, as the API's createApp writes it (D919): 'app' on a marked scope.
     this.d1.db
-      .prepare('INSERT INTO apps (id, name, scope_id, publishable_key, status, persistence, raw_sign, auto_approve_policy) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(appId, spec.name ?? 'E2E Partner', scopeId, pk, spec.status ?? 'active', s.persistence ?? 'session', s.rawSign ?? 'off', s.autoApprovePolicy ? JSON.stringify(s.autoApprovePolicy) : null);
+      .prepare(
+        `INSERT INTO apps (id, name, scope_id, publishable_key, status, persistence, raw_sign, auto_approve_policy, user_ids)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, CASE s.app_user_ids WHEN 1 THEN 'app' WHEN 0 THEN 'scope' END FROM scopes s WHERE s.scope_id = ?`,
+      )
+      .run(appId, spec.name ?? 'E2E Partner', scopeId, pk, spec.status ?? 'active', s.persistence ?? 'session', s.rawSign ?? 'off', s.autoApprovePolicy ? JSON.stringify(s.autoApprovePolicy) : null, scopeId);
     if (spec.status === 'suspended') this.d1.db.prepare('UPDATE apps SET suspended_by = 1 WHERE id = ?').run(appId);
     if (spec.loginMethods) this.d1.db.prepare('UPDATE apps SET login_methods = ? WHERE id = ?').run(spec.loginMethods, appId);
     if (spec.mainnetDemo) this.d1.db.prepare('UPDATE apps SET mainnet_demo = 1 WHERE id = ?').run(appId);
@@ -240,7 +314,40 @@ export class MockApi {
     this.d1.db.prepare("INSERT INTO app_keys (id, app_id, key, created_by, created_at) VALUES (?, ?, ?, 'e2e', ?)").run(`key_${appId}`, appId, pk, now);
     const insert = this.d1.db.prepare('INSERT INTO app_origins (app_id, origin, active_from) VALUES (?, ?, 0)');
     for (const o of spec.origins) insert.run(appId, o);
+    const frameOnly = this.d1.db.prepare('UPDATE app_origins SET frame_only = 1 WHERE app_id = ? AND origin = ?');
+    for (const o of spec.frameOnly ?? []) frameOnly.run(appId, o);
     return { appId, pk };
+  }
+
+  /**
+   * D896: a partner label document in force for `appId` now: a new entry of the app's org and scope and one version of
+   * it, as the guarded path leaves a version once it took effect (announced, its time passed, recorded active). The
+   * text is stored exactly as given, with its sha256 and size: the vault re-hashes and re-parses it, as for any.
+   */
+  seedLabel(appId: string, text: string): { labelId: string; changeId: string } {
+    const app = this.d1.db.prepare('SELECT org_id, scope_id FROM apps WHERE id = ?').get(appId) as { org_id: string; scope_id: string } | undefined;
+    if (!app) throw new HttpError(404, 'no_app');
+    const doc = JSON.parse(text) as { context?: Record<string, Record<string, string>> };
+    const c = doc.context ?? {};
+    const contextKey = c.near ? `near:${c.near.network}:${c.near.account}` : c.soroban ? `soroban:${c.soroban.networkPassphrase}:${c.soroban.contract}` : `stellar:${c.stellar?.networkPassphrase ?? ''}`;
+    const id = toHex(crypto.getRandomValues(new Uint8Array(8)));
+    const labelId = `pl_e2e${id}`;
+    const changeId = `lc_e2e${id}`;
+    const bytes = Buffer.from(text, 'utf8');
+    const now = Date.now();
+    this.d1.db.prepare("INSERT INTO partner_labels (id, org_id, scope_id, created_at, created_by) VALUES (?, ?, ?, ?, 'e2e')").run(labelId, app.org_id, app.scope_id, now);
+    this.d1.db
+      .prepare(
+        `INSERT INTO label_changes (id, label_id, org_id, scope_id, doc_text, doc_schema, doc_sha256, doc_bytes, context_key, apps_json, status, proposed_by, proposer_sub, proposed_at, notified_at, active_from, activated_recorded_at, request_id)
+         VALUES (?, ?, ?, ?, ?, 'journear-labels/1', ?, ?, ?, ?, 'active', 'e2e', 'e2e', ?, ?, ?, ?, ?)`,
+      )
+      .run(changeId, labelId, app.org_id, app.scope_id, text, createHash('sha256').update(bytes).digest('hex'), bytes.length, contextKey, JSON.stringify([appId]), now - 2_000, now - 1_500, now - 1_000, now - 1_000, `rq_e2e${id}`);
+    return { labelId, changeId };
+  }
+
+  /** D896: removes a seeded entry now (`removed_at`): GET /v1/app stops serving it at once. */
+  removeLabel(labelId: string): number {
+    return Number(this.d1.db.prepare("UPDATE partner_labels SET removed_at = ?, removed_by = 'e2e' WHERE id = ? AND removed_at IS NULL").run(Date.now(), labelId).changes);
   }
 
   /** Revokes every live share of the app (apps/api's vault_shares rows) and returns how many. */
@@ -261,11 +368,69 @@ export class MockApi {
 
   // ---- HTTP ----
 
+  /** D896: when each vault read of GET /v1/app arrived, by publishable key. */
+  private readonly appReads = new Map<string, number[]>();
+
   async handle(req: Request): Promise<Response> {
     const url = new URL(req.url);
+    if (url.pathname === '/v1/app' && req.method === 'GET' && req.headers.get('origin') === this.env.VAULT_ORIGIN) {
+      const pk = req.headers.get('x-hana-key') ?? '';
+      this.appReads.set(pk, [...(this.appReads.get(pk) ?? []), Date.now()].slice(-50));
+    }
     if (url.pathname.startsWith('/__e2e/')) return this.control ? this.controlEndpoint(req, url) : json(404, { error: 'not_found' });
     if (req.method === 'POST' && MOCKED.has(url.pathname)) return this.mocked(req, url.pathname);
+    if (SPONSOR_ROUTES.has(url.pathname)) return this.sponsorRoute(req, url);
     return this.api.worker.fetch(req, this.env, this.exec);
+  }
+
+  /** A sponsorship route, answered by the Worker with this app's EVM_SPONSOR; counted, and held while the test asks. */
+  private async sponsorRoute(req: Request, url: URL): Promise<Response> {
+    const key = req.headers.get('x-hana-key') ?? '';
+    const app = this.d1.db.prepare('SELECT app_id AS id FROM app_keys WHERE key = ?').get(key) as { id: string } | undefined;
+    // The hosted demo's app: the exact check-in only (its gas-free card, D867); every other app: the test targets.
+    const targets = key === DEMO_PK ? E2E_DEMO_SPONSOR_TARGETS : E2E_SPONSOR_TARGETS;
+    const env = app ? { ...this.env, EVM_SPONSOR: e2eEvmSponsorVar(e2eRelayer().address, [app.id], targets) } : this.env;
+    const route = url.pathname.slice('/v1/evm/sponsor/'.length);
+    if (!app || req.method !== 'POST') return this.api.worker.fetch(req, env, this.exec);
+    const log = this.logFor(app.id);
+    if (route === 'prepare') log.prepares += 1;
+    if (route === 'send') {
+      log.sends += 1;
+      await this.held.get(app.id)?.promise;
+    }
+    const res = await this.api.worker.fetch(req, env, this.exec);
+    const b = (await res.clone().json().catch(() => ({}))) as { code?: unknown; status?: unknown };
+    if (route === 'send' && res.status === 200 && b.status === 'executed') log.executed += 1;
+    if (typeof b.code === 'string' && PROOF_CODES.has(b.code)) log.proofRefusals.push(b.code);
+    return res;
+  }
+
+  private logFor(appId: string) {
+    let l = this.sponsorLog.get(appId);
+    if (!l) {
+      l = { prepares: 0, sends: 0, executed: 0, proofRefusals: [] };
+      this.sponsorLog.set(appId, l);
+    }
+    return l;
+  }
+
+  /** POST /__e2e/evm-sponsor and GET /__e2e/evm-sponsor?appId= (see the header). */
+  private async sponsorControl(req: Request, url: URL): Promise<Response> {
+    if (req.method === 'GET') return json(200, this.logFor(url.searchParams.get('appId') ?? ''));
+    const b = (await req.json()) as Body;
+    if (typeof b.hold === 'boolean' && typeof b.appId === 'string') {
+      const held = this.held.get(b.appId);
+      if (b.hold && !held) {
+        let release!: () => void;
+        const promise = new Promise<void>((r) => (release = r));
+        this.held.set(b.appId, { promise, release });
+      } else if (!b.hold && held) {
+        held.release();
+        this.held.delete(b.appId);
+      }
+    }
+    if (typeof b.account === 'string' && (b.delegation === 'none' || b.delegation === 'journear' || b.delegation === 'other')) this.evm?.setDelegation(b.account, b.delegation);
+    return json(200, { ok: true });
   }
 
   /** The mocked endpoints: the Worker's app gate (key, origin rule, CORS), then the mock. */
@@ -356,8 +521,8 @@ export class MockApi {
     const result = mpcAnswer(b.pk1, session.path);
     const nearTx = this.chain.newTxHash();
     this.chain.txs.set(nearTx, result);
-    // As the Worker's /v1/login (C15): the account root's Support ID, by the Worker's own code.
-    const supportId = await this.api.sessionSupportId(this.env, app.scope_id, pi);
+    // As the Worker's /v1/login (C15, D919): the Support ID this app gives the account root, by the Worker's own code.
+    const supportId = await this.api.sessionSupportId(this.env, app, pi);
     return this.api.done(ctx, 200, { result, session: { scope_id: session.scope_id, expires_at_ms: session.expires_at_ms, max_uses: session.max_uses, used: 1 }, nearTx, ...(supportId ? { supportId } : {}) });
   }
 
@@ -386,6 +551,29 @@ export class MockApi {
     const nearTx = this.chain.newTxHash();
     this.chain.txs.set(nearTx, result);
     return { ok: true, result, nearTx };
+  }
+
+  /**
+   * The RelayerKey object's `relay` for the `session` pool, `cancel_link` only (D902): the Worker's
+   * /v1/home/link/cancel verified the proof (RS256, its nonce over this root, member and epoch) and prechecked the
+   * contract's rules before it got here. Applied to the mocked chain as links.rs would: the epoch must be the account's
+   * and the member still pending, else the contract's panic (reverted). Anything else on this pool is answered as an
+   * unconfigured relayer, as before D902.
+   */
+  private relayCancel(call: { method: string; args: Body }): Body {
+    if (call.method !== 'cancel_link') return { ok: false, status: 503, code: 'relayer_unconfigured', error: 'The relayer is not configured' };
+    const a = call.args;
+    const who = tokenIdentity(a.jwt);
+    const panic = (error: string): Body => ({ ok: false, status: 422, code: 'contract_rejected', error, executor: E2E_ENV.signer, nearTx: this.chain.newTxHash() });
+    if (!who || typeof a.member_key !== 'string' || !isInt(a.epoch)) return panic('Malformed arguments');
+    this.chain.relayed.push({ method: 'cancel_link', tokens: [relayedToken(who)] });
+    const found = this.chain.accountOf(a.member_key);
+    if (!found) return panic('No such member');
+    if (found.account.epoch !== a.epoch) return panic('Wrong epoch');
+    const member = found.account.members.find((m) => m.key === a.member_key);
+    if (!member || this.chain.isActive(member)) return panic('No such member');
+    if (!this.chain.unlink(a.member_key, false)) return panic('No such member');
+    return { ok: true, result: null, nearTx: this.chain.newTxHash() };
   }
 
   private async derive(ctx: ApiCtx, b: Body): Promise<Response> {
@@ -443,6 +631,12 @@ export class MockApi {
     this.chain.relayed.push({ method: endpoint === '/v1/link/unlink' ? 'unlink_identity' : 'cancel_link', tokens: [relayedToken(t)] });
     const found = this.chain.accountOf(b.memberKey);
     if (!found || found.account.epoch !== b.epoch) throw new HttpError(422, 'contract_rejected', { reason: 'wrong_epoch' });
+    // cancel_link drops only a pending member; past its time it is active, and only unlink_identity removes it (as
+    // apps/api's precheck and links.rs refuse: no_such_member).
+    const member = found.account.members.find((m) => m.key === b.memberKey);
+    if (endpoint === '/v1/link/cancel' && member && this.chain.isActive(member)) throw new HttpError(422, 'link_refused', { reason: 'no_such_member' });
+    // unlink_identity drops only an active member (a pending one is cancelled instead).
+    if (endpoint === '/v1/link/unlink' && member && !this.chain.isActive(member)) throw new HttpError(422, 'link_refused', { reason: 'no_such_member' });
     if (!this.chain.unlink(b.memberKey, endpoint === '/v1/link/unlink')) throw new HttpError(422, 'contract_rejected', { reason: 'no_such_member' });
     return this.api.done(ctx, 200, { result: null, nearTx: this.chain.newTxHash() });
   }
@@ -465,6 +659,8 @@ export class MockApi {
     scopeId: string;
     wallets: { chain: string; address: string }[];
     identities: { provider: string; sub: string | null; role: string; status: string }[];
+    /** D919: the apps of a shared scope the user signed in on, with that app's User ID and Support code (`end_user_apps`). */
+    apps: { appId: string; appSub: string; supportCode: string }[];
   }[] {
     const users = this.d1.db.prepare('SELECT u.user_id, u.token_sub, u.support_code, u.scope_id FROM end_users u WHERE u.user_id IN (SELECT user_id FROM end_user_wallets WHERE address = ?) ORDER BY u.user_id').all(address);
     return users.map((u) => ({
@@ -480,6 +676,10 @@ export class MockApi {
         .prepare('SELECT provider, sub, role, status FROM end_user_identities WHERE user_id = ? ORDER BY role DESC, provider')
         .all(String(u.user_id))
         .map((i) => ({ provider: String(i.provider), sub: i.sub === null ? null : String(i.sub), role: String(i.role), status: String(i.status) })),
+      apps: this.d1.db
+        .prepare('SELECT app_id, app_sub, support_code FROM end_user_apps WHERE user_id = ? ORDER BY app_id')
+        .all(String(u.user_id))
+        .map((a) => ({ appId: String(a.app_id), appSub: String(a.app_sub), supportCode: String(a.support_code) })),
     }));
   }
 
@@ -492,8 +692,41 @@ export class MockApi {
     if (p === '/__e2e/health') return json(200, { ok: true, fingerprint: this.fingerprint });
     if (p === '/__e2e/google-key' && req.method === 'GET' && this.googleKey) return json(200, await this.googleKey());
     if (p === '/__e2e/chain' && req.method === 'GET') return json(200, this.chainView(url.searchParams.get('sub')));
+    if (p === '/__e2e/evm-sponsor') return this.sponsorControl(req, url);
     if (p === '/__e2e/wallets' && req.method === 'GET') return json(200, this.walletUsers(url.searchParams.get('address') ?? ''));
     if (p === '/__e2e/apps' && req.method === 'POST') return json(201, this.createApp((await req.json()) as AppSpec));
+    if (p === '/__e2e/labels' && req.method === 'POST') {
+      const { appId, text } = (await req.json()) as { appId?: unknown; text?: unknown };
+      if (typeof appId !== 'string' || typeof text !== 'string') return json(400, { error: 'bad_request' });
+      try {
+        return json(201, this.seedLabel(appId, text));
+      } catch (e) {
+        return e instanceof HttpError ? json(e.status, { error: e.code }) : json(400, { error: 'bad_label' });
+      }
+    }
+    if (p === '/__e2e/near-code' && req.method === 'POST') {
+      const { account, codeHash, fallbackCodeHash } = (await req.json()) as { account?: unknown; codeHash?: unknown; fallbackCodeHash?: unknown };
+      if (typeof account !== 'string' || !(codeHash === null || typeof codeHash === 'string') || !(fallbackCodeHash === undefined || typeof fallbackCodeHash === 'string')) return json(400, { error: 'bad_request' });
+      if (codeHash === null) this.chain.contractCode.delete(account);
+      else this.chain.contractCode.set(account, { primary: codeHash, fallback: fallbackCodeHash ?? codeHash });
+      return json(200, {});
+    }
+    if (p === '/__e2e/app-reads' && req.method === 'GET') return json(200, { reads: this.appReads.get(url.searchParams.get('pk') ?? '') ?? [] });
+    if (p === '/__e2e/labels/remove' && req.method === 'POST') {
+      const { labelId } = (await req.json()) as { labelId?: unknown };
+      if (typeof labelId !== 'string') return json(400, { error: 'bad_request' });
+      return json(200, { removed: this.removeLabel(labelId) });
+    }
+    if (p === '/__e2e/links/expire' && req.method === 'POST') {
+      const { rootSub } = (await req.json()) as { rootSub?: unknown };
+      if (typeof rootSub !== 'string') return json(400, { error: 'bad_request' });
+      return json(200, { moved: this.chain.expirePending(rootSub) });
+    }
+    if (p === '/__e2e/links/age' && req.method === 'POST') {
+      const { rootSub, ageMs } = (await req.json()) as { rootSub?: unknown; ageMs?: unknown };
+      if (typeof rootSub !== 'string' || !Number.isSafeInteger(ageMs) || (ageMs as number) < 0) return json(400, { error: 'bad_request' });
+      return json(200, { moved: this.chain.ageMembers(rootSub, ageMs as number) });
+    }
     const m = /^\/__e2e\/apps\/(pk_(?:test|live)_[1-9A-HJ-NP-Za-km-z]+)\/(revoke|shares)$/u.exec(p);
     if (m?.[2] === 'revoke' && req.method === 'POST') return json(200, { revoked: this.revokeApp(m[1] as string) });
     if (m?.[2] === 'shares' && req.method === 'GET') return json(200, this.shares(m[1] as string));

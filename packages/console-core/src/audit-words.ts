@@ -25,6 +25,10 @@ export const APP_CHANGE_KINDS = [
   'origin.activated',
   'origin.proposed',
   'origin.removed',
+  // D934: web addresses set to work only inside the app's other web addresses (a tightening, at once).
+  'origin.frame_only',
+  // D931: web addresses a second person confirmed (one row per confirmation, listing them).
+  'origin.confirmed',
   'policy.activated',
   'policy.ended',
   'policy.pending_dropped',
@@ -34,6 +38,8 @@ export const APP_CHANGE_KINDS = [
   'raw_sign.off',
   'raw_sign.proposed',
   'scope.assigned',
+  // D915: a scope marked as shared by several partners' apps (one way).
+  'scope.app_user_ids',
   'settings.changed',
   'suspension.set',
   'suspension.cleared',
@@ -41,6 +47,28 @@ export const APP_CHANGE_KINDS = [
   'suspension.org_cleared',
   'mainnet_demo.on',
   'mainnet_demo.off',
+  // D894: partner labels (their announcement and cancels are `change.announced` / `change.cancelled`, kind `label_set`).
+  'labels.proposed',
+  'labels.removed',
+  'labels.activated',
+  'labels.blocked',
+  'labels.allowed',
+  'labels.switched_off',
+  'labels.switched_on',
+  'labels.review_on',
+  'labels.review_off',
+  // D918: a platform key's life and the org's platform switch (org-level rows, no app). A key's waiting web addresses
+  // cancelled with it are one `change.cancelled` row (its `reason` says why).
+  'platform.key_proposed',
+  'platform.key_accepted',
+  'platform.key_announced',
+  'platform.key_confirmed',
+  'platform.key_cancelled',
+  'platform.key_active',
+  'platform.key_revoked',
+  'platform.key_expired',
+  'platform.org_switch',
+  'platform.org_frozen',
 ] as const;
 export type AppChangeKind = (typeof APP_CHANGE_KINDS)[number];
 
@@ -75,10 +103,13 @@ export const ACTION_TITLES: Readonly<Record<string, string>> = {
   'change.cancelled': 'Change cancelled',
   'change.expedited': 'Change put in force early',
   'change.link_cancel': 'Change cancelled from an emailed link',
-  'origin.proposed': 'Origin proposed',
-  'origin.activated': 'Origin in force',
-  'origin.removed': 'Origin removed',
-  'origins.removed': 'Origins removed',
+  'origin.proposed': 'Web address asked for',
+  'origin.confirmed': 'Web addresses confirmed',
+  'origin.activated': 'Web address working',
+  'origin.removed': 'Web address removed',
+  'origin.frame_only': 'Web address set to work only inside your other pages',
+  'origins.removed': 'Web addresses removed',
+  'origin.link_remove': 'Web address removed from an emailed link',
   'policy.proposed': 'Policy proposed',
   'policy.activated': 'Policy in force',
   'policy.ended': 'Policy ended',
@@ -87,6 +118,16 @@ export const ACTION_TITLES: Readonly<Record<string, string>> = {
   'raw_sign.proposed': 'Raw signing proposed',
   'raw_sign.activated': 'Raw signing in force',
   'raw_sign.off': 'Raw signing turned off',
+  // Request labels (D894; staff call them partner labels).
+  'labels.proposed': 'Request labels proposed',
+  'labels.removed': 'Request labels removed',
+  'labels.activated': 'Request labels in force',
+  'labels.blocked': 'Request labels blocked by Journear',
+  'labels.allowed': 'Request labels allowed by Journear',
+  'labels.switched_off': 'Request labels switched off by Journear',
+  'labels.switched_on': 'Request labels switched back on by Journear',
+  'labels.review_on': 'Journear review of request labels turned on',
+  'labels.review_off': 'Journear review of request labels turned off',
   // Keys.
   'key.created': 'Key created',
   'key.revoked': 'Key revoked',
@@ -97,6 +138,25 @@ export const ACTION_TITLES: Readonly<Record<string, string>> = {
   'org.frozen': 'Organisation frozen',
   'org.unfrozen': 'Organisation unfrozen',
   'scope.assigned': 'Scope moved to this organisation',
+  'scope.app_user_ids': 'Scope marked as a shared wallet',
+  // Platform keys (D918): a network's backend's keys, and Journear's switch for the organisation.
+  'platform.key_proposed': 'Platform key registered',
+  'platform.key_accepted': 'Platform key accepted',
+  'platform.key_announced': 'Platform key announced by email',
+  'platform.key_confirmed': 'Platform key confirmed',
+  'platform.key_cancelled': 'Platform key cancelled',
+  'platform.key_active': 'Platform key in force',
+  'platform.key_revoked': 'Platform key stopped',
+  'platform.key_expired': 'Platform key expired',
+  'platform.org_switch': 'Platform keys switched on or off by Journear',
+  'platform.org_frozen': 'Platform keys frozen with the organisation',
+  'platform_key.proposed': 'Platform key registered',
+  'platform_key.accepted': 'Platform key accepted',
+  'platform_key.confirmed': 'Platform key confirmed',
+  'platform_key.cancelled': 'Platform key cancelled',
+  'platform_key.revoked': 'Platform key stopped',
+  'platform_key.link_cancel': 'Platform key cancelled from an emailed link',
+  'platform_key.link_revoke': 'Platform key stopped from an emailed link',
   'migration.baseline': 'Migration baseline recorded',
   'owner_action.relayed': 'On-chain owner action sent',
   'owner_action.executed': 'On-chain owner action executed',
@@ -126,9 +186,23 @@ export const ACTION_TITLES: Readonly<Record<string, string>> = {
   'rate.overridden': 'Rate overridden',
   'support.lookup': 'Support ID looked up',
   'users.find': 'Wallet directory searched',
+  'users.link_view': 'Person looked up across your apps',
+  'evm_relay.staff_action': 'Gas sponsorship tool used',
+  'evm_relay.staff_result': 'Gas sponsorship tool result',
+  'labels.staff_action': 'Partner labels tool used',
+  'labels.staff_result': 'Partner labels tool result',
 };
 
 /** An action or change code in words: its title from `ACTION_TITLES`, else its own words (`some_new.kind` → "Some new kind"). */
+/**
+ * D930: a row's title with its details: an owner's take-over of the backend's suspension (`app.suspended` in the
+ * console's log, `suspension.set` in the API's, each with `takenOver`) keeps its code but reads as what it was.
+ */
+export function entryLabel(code: string, detail: Record<string, unknown> | undefined): string {
+  if ((code === 'app.suspended' || code === 'suspension.set') && detail?.takenOver === true) return 'Suspension taken over from your backend';
+  return actionLabel(code);
+}
+
 export function actionLabel(code: string): string {
   const title = Object.hasOwn(ACTION_TITLES, code) ? ACTION_TITLES[code] : undefined;
   if (title) return title;
@@ -145,6 +219,26 @@ export const SECURITY_EVENT_TITLES: Readonly<Record<(typeof SECURITY_EVENT_KINDS
   home_budget_high: 'Passport Home daily budget running high',
   near_relay_budget_high: 'NEAR relay daily budget running high',
   near_relay_balance_low: 'NEAR relay account running low',
+  evm_relay_budget_high: "Gas sponsorship: today's budget is nearly used up",
+  evm_relay_balance_low: 'Gas sponsorship: the relayer wallet is running low',
+  evm_relay_stuck: 'Gas sponsorship: paused or slow, needs a look',
+  evm_relay_receipt_odd: 'Gas sponsorship: a payment looked wrong and was counted at the most it could cost',
+  evm_billing_late: 'Gas sponsorship: a billing record is late',
+  near_billing_late: 'NEAR relay: a billing record is late',
+  neon_compute_high: 'The usage database’s free monthly allowance is running low',
+  evm_relay_nonce_taken: 'Gas sponsorship: a payment slot was used by another transaction',
+  evm_relay_closed_slot_mined: 'Gas sponsorship: a slot staff closed went through after all',
+  evm_relay_auto_resumed: 'Gas sponsorship: restarted by itself after the relayer wallet was refilled',
+  label_proposed: 'Request labels proposed: shown to users after the wait unless Journear blocks them',
+  label_blocked: 'Request labels blocked by Journear',
+  label_live: 'Request labels now shown to users',
+  // D916: written by the platform API and the linking view once they are built (docs/partner-platform-spec.md A5, B6).
+  platform_quota: 'Platform key: a limit was reached',
+  platform_auth_failures: 'Platform key: many failed requests in a minute',
+  link_lookup_volume: 'Many look-ups of one person across apps',
+  // D915's drift findings, kinds of their own since migration 0027 (D916): written by the hourly drift check.
+  shared_wallet_policy: 'Auto-approve found on an app that shares a wallet',
+  shared_scope_unmarked: 'A shared wallet’s mark was removed by hand',
 };
 
 /** A security event's kind in words; an unknown kind reads as its own words. */

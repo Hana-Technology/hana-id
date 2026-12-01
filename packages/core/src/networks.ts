@@ -35,7 +35,10 @@ export const TEST_EVM_CHAINS: Readonly<Record<number, string>> = Object.freeze({
 
 /**
  * EVM mainnets Hana can name, by chain ID. For display only: it allows nothing (a test app signs for none of them
- * outside the mainnet demo's own list).
+ * outside the mainnet demo's own list). It holds every EVM chain Sodax's SDK lists (@sodax/types 2.2.0), each checked
+ * against the chain's own docs and the public chain registries. 999 is HyperEVM in its docs and on chainlist.org, and
+ * a Wanchain test network that is still running in ethereum-lists: one number, so one signature is good on both, and
+ * "real money" is the safe name for it. 999 must never join TEST_EVM_CHAINS.
  */
 export const KNOWN_EVM_MAINNETS: Readonly<Record<number, string>> = Object.freeze({
   1: 'Ethereum',
@@ -43,12 +46,23 @@ export const KNOWN_EVM_MAINNETS: Readonly<Record<number, string>> = Object.freez
   56: 'BNB Smart Chain',
   137: 'Polygon',
   146: 'Sonic',
+  151: 'Redbelly Network',
+  295: 'Hedera',
+  999: 'HyperEVM',
+  1890: 'LightLink',
+  4663: 'Robinhood Chain',
+  8217: 'Kaia',
   8453: 'Base',
   42161: 'Arbitrum One',
   43114: 'Avalanche C-Chain',
 });
 
-/** The native coin's symbol on the chains Hana can name; every other named chain's is ETH. */
+/**
+ * The native coin's symbol on the chains Hana can name; every other named chain's is ETH (LightLink's and Robinhood
+ * Chain's too). On every named chain a transaction's value and fee count that coin in 18 decimals, Hedera included:
+ * its JSON-RPC relay takes HBAR in weibars (10^10 to a tinybar); HBAR's 8-decimal tinybars exist only inside
+ * programs, whose amounts Hana never shows as the coin.
+ */
 const EVM_NATIVE_SYMBOLS: Readonly<Record<number, string>> = Object.freeze({
   56: 'BNB',
   97: 'tBNB',
@@ -59,11 +73,60 @@ const EVM_NATIVE_SYMBOLS: Readonly<Record<number, string>> = Object.freeze({
   14601: 'S',
   43114: 'AVAX',
   43113: 'AVAX',
+  151: 'RBNT',
+  295: 'HBAR',
+  999: 'HYPE',
+  8217: 'KAIA',
 });
 
+/**
+ * How many decimals a transaction's value and fee count the native coin in, on every EVM chain (Hedera included, see
+ * above; an unknown chain too). Every surface that turns a raw native amount into the coin reads this.
+ */
+export const EVM_NATIVE_DECIMALS = 18;
+
+/**
+ * The name of the unit a raw native amount is counted in, where it isn't "wei" (D910, D922): Hedera's relay calls the
+ * 18-decimal unit of HBAR a weibar, on its mainnet (295) and on its test networks (296 testnet, 297 previewnet; the
+ * same relay, docs.hedera.com/evm/development/json-rpc). The test networks stay unnamed (a unit isn't a name: their
+ * coin still reads "this network's own coin"). Every chain not listed says "wei", an unknown one too.
+ */
+const EVM_SMALLEST_UNIT_NAMES: Readonly<Record<number, string>> = Object.freeze({
+  295: 'weibars',
+  296: 'weibars',
+  297: 'weibars',
+});
+
+export interface EvmNativeUnits {
+  /** What a raw native amount's number is counted in: "wei", or "weibars" on Hedera. */
+  readonly smallest: string;
+  /** Decimals from that unit to one coin: always EVM_NATIVE_DECIMALS. */
+  readonly decimals: number;
+  /**
+   * The unit a gas price is shown in, with its decimals from the smallest unit: "gwei" (9) where the smallest unit is
+   * wei. Null on a chain with its own unit name, which has no "gwei" to borrow: its gas price is shown as the value
+   * rows are, the coin and the raw number ("0.00000071 HBAR (710000000000 weibars)").
+   */
+  readonly gasPrice: { readonly name: string; readonly decimals: number } | null;
+}
+
+/** The units a raw native amount and a gas price are shown in on this chain (the approval window's details, the consent screen). */
+export function evmNativeUnits(chainId: number): EvmNativeUnits {
+  const named = Number.isSafeInteger(chainId) && Object.hasOwn(EVM_SMALLEST_UNIT_NAMES, chainId) ? (EVM_SMALLEST_UNIT_NAMES[chainId] as string) : null;
+  return named === null
+    ? { smallest: 'wei', decimals: EVM_NATIVE_DECIMALS, gasPrice: { name: 'gwei', decimals: 9 } }
+    : { smallest: named, decimals: EVM_NATIVE_DECIMALS, gasPrice: null };
+}
+
 export interface EvmChainInfo {
-  /** Hana's own name for the chain, with "(testnet)" unless the name already says so: "Sepolia (testnet)", "Base". */
+  /**
+   * Hana's own name for the network as a user reads it: "Base Sepolia (test network)", "Base (real money)",
+   * "Local test network" (one name for both local chains; which tool runs it is no help to a user). The chain's
+   * number is never in it (it lives in the folded details).
+   */
   readonly label: string;
+  /** The plain name alone, for a sentence: "Base Sepolia", "Sonic" (a "testnet" suffix dropped), "the local test network". */
+  readonly name: string;
   readonly testnet: boolean;
   /** The native coin's symbol: "ETH". */
   readonly nativeSymbol: string;
@@ -78,8 +141,10 @@ export function evmChainInfo(chainId: number): EvmChainInfo | null {
   const testnet = Object.hasOwn(TEST_EVM_CHAINS, chainId);
   const name = testnet ? TEST_EVM_CHAINS[chainId] : Object.hasOwn(KNOWN_EVM_MAINNETS, chainId) ? KNOWN_EVM_MAINNETS[chainId] : undefined;
   if (name === undefined) return null;
-  const label = testnet && !/testnet|^Local/iu.test(name) ? `${name} (testnet)` : name;
-  return { label, testnet, nativeSymbol: Object.hasOwn(EVM_NATIVE_SYMBOLS, chainId) ? (EVM_NATIVE_SYMBOLS[chainId] as string) : 'ETH' };
+  const local = name.startsWith('Local');
+  const plain = local ? 'the local test network' : name.replace(/\s+testnet$/iu, '');
+  const label = local ? 'Local test network' : testnet ? `${plain} (test network)` : `${plain} (real money)`;
+  return { label, name: plain, testnet, nativeSymbol: Object.hasOwn(EVM_NATIVE_SYMBOLS, chainId) ? (EVM_NATIVE_SYMBOLS[chainId] as string) : 'ETH' };
 }
 
 // The mainnet demo (D428): the mainnets a `pk_test_` app with Hana's demo on may sign for are Base (8453) and Stellar's
@@ -128,6 +193,8 @@ export function mainnetOfRequest(request: Extract<PortRequest, { method: SignMet
       const chainId = typedDataChainId(normalizeTypedData(request.params[1]));
       return chainId === null || isTestEvmChain(chainId) ? null : { chain: 'evm', chainId };
     }
+    case 'evm_sendSponsored':
+      return isTestEvmChain(request.params.chainId) ? null : { chain: 'evm', chainId: request.params.chainId };
     case 'near_signTransaction':
     case 'near_signDelegateAction':
       // The request names its network; NEAR's bytes don't (a testnet transaction is tied to testnet by its block hash,

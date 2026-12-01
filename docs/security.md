@@ -1,7 +1,7 @@
 # Security model
 
 Who is trusted for what, every key and secret, the invariants and where each is enforced, auto-approve rules, and
-known open issues. Last verified against code: 2026-11-13 (branch `chore/judging-week-limits`, not merged, not deployed: sandbox-dev's NEAR relay funding line, 18 NEAR, keep about 25; the mail-volume row's testnet-only `tighterLimits` (with the prefix day) and `appShares` (gated at run time), `config_ignored`, D793); 2026-11-13 (branch `merge/stamps-all`, not merged, not deployed: the stamps contract's deposit claim narrowed to `collect`, `sponsored` and a calling contract, 20 NEAR, the site's implicit-only feed, blank notes and Rust-trim check, D806); 2026-11-13 (branch `feat/stamps-site`, not merged, not deployed: the new "The passport stamps site": no keys on the page, untrusted chain data, validated routes, its CSP, D798–D802); 2026-11-13 (branch `feat/stamps-contract`, not merged, not deployed: "The passport stamps demo contract" (what it trusts, the signature stamp's on-chain NEP-413 check and its cross-language vector, untrusted notes, the storage an attacker can cost it), the stamps account key's row, the relay's second receiver, D794–D797); 2026-11-13 (branch `chore/pre-public-tidy`, not merged, not deployed: `.gitignore` ignores `security-sweep-*.md`, the sweep reports being kept outside the repo); 2026-11-12 (branch `feat/admin-near-relay-tile`, not merged, not deployed, after its security review: no relay secret in any log line of the status build (a test), the spend read's deadline, malformed answers never judged OK); 2026-11-12 (branch `feat/admin-near-relay-tile`, not merged, not deployed: the System status bullet: the NEAR relay tile's facts, public keys and amounts only, compared inside the API, D784–D786); 2026-11-12 (branch `feat/journear-new-mark`, not merged, not deployed: the auth pages ship no Archivo (the lockup is outlined) and the badge's mark, D789); 2026-11-12 (branch `feat/near-move-wallet`, not merged, not deployed, after its security review: "Hana Home's export" offers the NEAR key in the three-step flow and the rows that cover it, D779–D782; "Key export"'s audit sentence and the export's known limits say the `key_exported` row is best effort; new open issue (t), D781); 2026-11-12 (branch `feat/journear-design`, not merged, not deployed: the auth pages' fonts (Archivo and IBM Plex, three OFL files), the one `data:` URI, the footer badge in place of the Hana bar, the launcher's colours, the console stylesheet, the export's checkbox, the app-name rule with "Journear" and "Passport Home", the mail logo and its `alt`; D765); 2026-11-12 (branch `docs/profile-names-deployed`, docs only: "Profile names" live on sandbox-dev); 2026-11-11 (branch `feat/profile-names`, not merged, not deployed: the profile names' rows in the read-access table, the partners' and staff's directory reads, "Profile names" invariants, D714); 2026-11-12 (branch `docs/near-deployed`, docs only: the demo guestbook key's row, sandbox-dev's deleted on 2026-11-12 and the account read with no access key); 2026-11-11 (branch `feat/near-relayer`, not merged, not deployed, on `feat/near-directory` 9cb4cc68, after three security reviews (in-flight cap, per-app caps and budgets, the per-sender nonce floor): "The NEAR meta-transaction relay", the relay keys in "What a compromise gives" and the inventory, open issue (s), D730–D739); 2026-11-11 (branch `feat/near-directory`, after its security review: "Who sees what": the SDK gate is the vault's, NEAR's two rules, D762); 2026-11-11 (branch `feat/near-directory`, not merged, not deployed: "Who sees what" and the wallet record's invariant: the NEAR record, why it is no NEAR signature, partners see it under the rules of the other chains, the console's chain allowlist, D755–D758); 2026-11-11 (branch `feat/near-core`, not merged, not deployed: "Browser": NEAR requests, what their approval shows and refuses, the network checks and their limits, D720–D729; "Known open issues": the NEAR delegate-action replay window, narrowed to ~20,000 blocks after the security review (D729)); 2026-11-11 (branch `feat/near-guestbook`, not merged, not deployed: the demo guestbook account's key in the key inventory, D743); 2026-11-11 (branch `fix/console-email-login-flow`, not merged, not deployed: "Console Worker" → "Fresh sign-in": the action page's way back from an allowlist, built from ids, D711); 2026-11-11 (branch `feat/designed-digests`, not merged, not deployed: "Emails": the feed's digests designed, a row's invalid time flagged instead of thrown, the size residual, D704; after review: the HTML budget and row counts replace the residual, well-formed cuts; the rows in plain words; quoted values, unreadable details never stall a digest); 2026-11-11 (branch `fix/console-getting-started`, not merged, not deployed: the partner row of "Parties", the wallet directory's "Who sees what" and the console's "What partners see": a user's email once shared with one of the org's apps (D411), the Users screen per env, D702); 2026-11-11 (branch `feat/admin-pending-invites`, not merged, not deployed: "The passkey gate" lifted on testnet only, re-checked at acceptance off testnet, D698; "Emails": the designed partner notices, the hosted logo, unlinked text and its residual, D700); 2026-11-10 (branch `feat/signout-reach`, not merged, not deployed: "Hana Home's devices and stops": the minute share check in every app, the hidden-tab rule, the pre-signature check and its 3-minute grace, the backoff, the idle pace, the light share-status endpoint, the cached identity token's check, the review's correction and the technical holder, the cost, D680–D684, D690–D694; after the re-review: the endpoint's row (the id is the secret, Origin binds browsers only, the share's own origin), the 15 s timeouts); 2026-11-10 (branch `feat/html-emails`, not merged, not deployed: the security review's fixes, the mail logo and why it isn't a tracker, the app-name rule, D685–D688); 2026-11-10 (branch `feat/html-emails-ui`, not merged, not deployed: "Hana Home's email sign-in": the header masks the address once the sign-in has ended, D689); 2026-11-10 (branch `feat/html-emails`, not merged, not deployed: designed HTML parts for user mail and the partner invite, D670–D675; "Hana Home's email sign-in": the header shows the signed-in address, text only, from memory, D678); 2026-11-10 (branch `feat/hana-home-h11`, not merged, not deployed: "Hana Home's billing and the Home keys' visibility": the `home_login` event, the single payer rule, settlement's pool check, the Home keys in the nonce check; D585–D594; after the independent review: the partner's ledger rows and what the chain still shows (D595); the open item on a partner's Home line; capture off (D596); `hanaOrgId` (D597); pools and the check's share (D598); refusals are final (D599); D585–D599 confirmed by the user 2026-11-10, D605); 2026-11-10 (branch `feat/hana-home-h9`, not merged, not deployed: "Hana Home's devices and stops", D606–D615, and after its security review the member check, the open tab's end and the residual, D661–D665); 2026-11-10 (branch `feat/hana-home-h10`, not merged, not deployed: "Hana Home's email sign-in" and "Hana Home's exit-client sign-in": the issuer's typed nonces, the chain gate, no device ticket, `/home/callback`'s checks, D616–D627; after its security review, D628, D629, D666–D669); 2026-11-10 (branch `feat/hana-home-h3`, not merged, not deployed: "Hana Home's derive": the refusal when there is nothing to rescue, D544, D545); 2026-11-10 (branch `feat/hana-home-h8`, not merged, not deployed: "Hana Home's export": the shared reveal, the path on two providers, the secret's life, D575–D584; after its security review: the link rule, the address check on linked and recovered answers, `freeze`, the limits of the per-app sign-in, D600–D604); 2026-11-10 (branch `feat/hana-home-h7`, not merged, not deployed: "Hana Home's page": the opener checks of `/login?mode=home`, text-only partner strings, the sign-in's end, D550–D556; its security review's fixes, D557–D559); 2026-11-10 (branch `docs/tidy-deployed-1110`: the deploy notes in headings, the contract v3 list, (r) and the status line brought in line with sandbox-dev at `develop` 9b0ae580; the separate "Last verified" lines left by merges folded into this one, exact duplicates dropped; the "not merged, not deployed" notes in the older clauses are history); 2026-11-10 (branch `feat/hana-home-h5`, not merged, not deployed: a 410 on register for a session with no share, D537; which freshness checks age on one clock); 2026-11-09 (branch `feat/hana-home-h5`, not merged, not deployed: "Auto-approve consents on the server" and the policy rules: the vault's side, D530–D539, H5's security review); 2026-11-09 (branch `feat/hana-home-h3`, not merged, not deployed: "Hana Home's derive"); 2026-11-09 (branch `feat/hana-home-h2-h4`, not merged, not deployed: "Hana Home's app list": unlaunched apps hidden from strangers by `apps.first_login_at`, D462 amended); 2026-11-09 (branch `feat/hana-home-h2-h4`, not merged, not deployed: "Hana Home's app list" (the overlay's `active` rule, a quiet scope by `appId` only, the unreleased-app exposure, the coverage bound) and "Auto-approve consents on the server" (signature before the window, one chain read, the 20-row cap): security reviews of H2 and H4, D462, D500, D502, D510, D513); 2026-11-09 (branch `feat/hana-home-h2`, not merged, not deployed: "Hana Home identity" and "Hana Home's app list": H2 built, D500–D503); 2026-11-09 (branch `feat/hana-home-h4`, not merged, not deployed: "Auto-approve consents on the server": the consent endpoints' proofs and isolation, the status read, the device label, the prune, D510–D513); 2026-11-09 (branch `feat/hana-home-h6-2`, not merged, not deployed: "The exit client" and "Hana Home identity": H6's security review: the combined exit alarm and its limits, unreadable pins, the email Home audience on the exit list, D474, D493, D494); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: "The exit client": H6, the invariants, D468, D480–D494; the Home identity's conditions); 2026-11-09 for "The mainnet demo and key export" and issue (r) (branch `fix/demo-swap-hub-wallet`, not merged, not deployed: every Sodax deposit's spoke `to` and a swap's intent bound to the user's own addresses, the popup's swap and minimum lines, `mainnet_demo_wrong_destination`, D492); 2026-11-09 for "The mainnet demo and key export" and issue (r) (branch `feat/mainnet-demo-usdc-bridge-2`, not merged, not deployed: D476 after its security review, the bridge's hub wallet bound); 2026-11-09 (branch `feat/mainnet-demo-usdc-bridge`, not merged, not deployed: Sodax's USDC bridge in the mainnet demo, D476, a security review to follow); 2026-11-09 for "Hana Home identity" (branch `feat/hana-home-h1-2`, not merged: H1's security review, the conditions on later batches, D474 amended, D475); 2026-11-09 for "Hana Home identity" (branch `feat/hana-home-h1`, not merged: D473, D474); 2026-11-09 (branch `fix/approval-waiting-screen`, not merged: the approval popup's Close now, D471); 2026-11-09 (branch `fix/batch-9-review`, not merged: the alert mails' subject and per-kind cap, the webhook's one batch and dedupe, the login-methods notice; D444 and D446 amended); 2026-11-09 (branch `feat/email-login-9`, not merged: email login batch 9: the consoles' counts, `ConsoleIssuerRpc` and the partner client proof, D444–D448); 2026-11-09 for what the watchdog's status token can do (branch `feat/test-page-command`: the test page, D449, D450); 2026-11-09 for open issues (g) and (h), the nonce check and OPER-7 (branch `fix/before-mainnet-sweep-2`: the session routing's HMAC, the next-key failover, the one-transaction key swap, the nonce check's re-add baseline, the published-build check, D455–D457's notes); 2026-11-09 for open issues (g) and (h) and the sweep's OPER-4, OPER-7, OPER-8 and OPER-9 (branch `fix/before-mainnet-sweep`: one relay per signed request across isolates, the narrowed relayer allowlists, the publish workflow's environment, full-access keys and reproducible builds in deploy-contract, the sandbox binary's checksum and dependency advisories, D451–D457; not deployed); 2026-11-09 for the admin's Access session length and the System status page's RPC endpoints (branch `chore/status-access-followups`: 1 h fixed except a dev env on testnet, up to 8 h, D437; the page probes every endpoint the API can use by label, no URL in its answer, D435's note); 2026-11-06 for the watchdog's grace for a kid it hasn't seen (open issue (e)'s watchdog bullet; branch `fix/watchdog-new-key-grace`, D432); 2026-11-06 for the admin Worker's retention invariant (branch `feat/user-events-retention`: `user_events` 24 months by the database's clock, with its scope's directory, and erased by internal id and address, D433); 2026-11-06 for "Email issuer"'s first two invariants and the issuer Worker's compromise row (branch `feat/issuer-readonly-rpc`: the issuer binds no API D1 and reads apps through the API's read-only `IssuerRpc`, D434, replacing D251); 2026-11-06 for the NEAR RPC row of "Parties" (branch `feat/api-near-rpc-fallback`: the API's failover to `apiRpcFallbacks`, D435); 2026-11-06 for "The mainnet demo and key export (D428–D430)" and open issues (o)–(q) (branch `feat/mainnet-demo-key-export`: the demo's layers, its fail-closed valuation, the balance reads, the export's guard, auto-hide and `key_exported`); 2026-11-06 for the vault handshake bullet (branch `feat/partner-friction-fixes`: `no_answer`'s origin is the page's own, D427); 2026-11-06 for the auth pages' brand bullet (branch `feat/hana-brand`: Hana's fonts from the auth origin itself under the unchanged `font-src 'self'`, `font-display: optional`, the static Hana bar apart from the app's name, no font in the vault, D426); 2026-11-06 for the System status bullet of the admin Worker (branch `feat/admin-system-status`: read-only, its health RPCs authenticated as their entrypoints, no secret or user data in its answer, D425); 2026-11-06 for the session-expiry bullets of the console and admin Workers (branch `fix/session-expiry-ux`: `GET /api/me` answers only the session's or the Access token's end time, never a token; requests waiting for a new sign-in stay in the tab's memory, nothing in browser storage; the admin SPA's `redirect: 'manual'`; D424; no CSP, CSRF, cookie, session or Access change); 2026-11-06 for the console Worker's SPA bullet (branch `feat/console-ux-redesign`: no browser storage, the clipboard's public values, the dev-only preview harness, D421; no CSP, CSRF, session or step-up change); 2026-11-05 for "Email keys"' delivery (branch `fix/sendgrid-suppression`: 202 is accepted, not delivered; alerts and blocking notices bypass SendGrid's suppression lists, login mail keeps them; admin and watchdog on their own subusers, D401 as amended); 2026-11-05 for the email keys (branch `feat/sandbox-dev-dashboard-blocks`: SendGrid for the admin Worker and the watchdog, their keys' rows and blast radius, "Email keys", the admin Worker's residual, D401); 2026-11-05 for the staff directory reads and the ledger setup (branch `fix/security-review-1105`: a search by sub or full address and every wallet-directory find need a ticket, the find audited first as `users.find`; no sub in the admin SPA's URLs; the lookup's audit lists its request IDs; Hyperdrive configs created through Cloudflare's API, the role password never a process argument; a failed reset's roles set NOLOGIN; D410, D412); 2026-11-05 for (j)'s dev envs on Custom Domains and the account move's secrets handling (branch `feat/account-migration`: `env-secrets` uploads from `.secrets/` through stdin and never invents a missing key, `d1-move`'s 0600 exports, `gen`'s account check, D404); 2026-11-05 for the build id on every Worker (branch `feat/deploy-check-all-workers`: the public `/.well-known/hana-build` on the console, console-auth and files origins, none on the admin or the watchdog, read through wrangler, D406); 2026-11-05 for the Cloudflare API token of `access-setup` (branch `feat/access-setup`: its two permissions, its blast radius, deleted after use; the admin's Access application and staff policies made by the script, sandbox* Google exact emails only and kept on the Zero Trust free tier (D408); D409); 2026-11-05 for the ledger role passwords and the Neon API key (branch `fix/usage-setup-neon-api-passwords`: Neon generates the passwords, the project-scoped key revoked after use, D403); 2026-11-05 for the close watch's signals (branch `fix/popup-signal-before-navigate`: the vault's ack, a null-source signal never taken, D400); 2026-11-05 for the Support ID lookup's screen (branch `feat/batch-c-15-screen`: the email join through `DirectoryRpc.get` audited as `support_lookup` under the lookup's ticket, one ticket rule for both audits, D399); 2026-11-05 for the admin Users screen's read path (branch `feat/batch-c-8b`: `DirectoryRpc`'s invariants, its compromise row, the admin Worker's Users invariants, the audit and the row budget; D388–D392); 2026-11-05 for the popup close watch's deadline (branch `fix/popup-early-close-deadline`: a forged `google` delays a close by at most 90 s, D398); 2026-11-05 for the outside probe's schedule (branch `chore/ci-cost`: the probe turned off on testnet, D387); 2026-11-09 for email sharing with partners (branch `feat/email-sharing-2`: brought up to date with `develop` @ a3de75e, not merged; D438–D443, migration 0014); 2026-11-06 for email sharing with partners (branch `feat/email-sharing`, not merged: `IDENTITY_SEAL_KEY` and `EMAIL_CONSENT_KEY` in the inventory and the compromise table, the consent rows in the API D1 row, "Email sharing" invariants (the address never in the vault or the partner page, the preview on the auth origin only, consent bound through the session), D411, D438–D443); 2026-11-09 for CoinGecko within the mainnet demo's band, `COINGECKO_API_KEY` (branch `feat/mainnet-demo-live-prices`, D436); 2026-11-05 for the Support ID and its lookup (branch `feat/batch-c-15`:
+known open issues. Last verified against code: 2026-12-01 (branch `chore/deploy-prep-1201`, from `next`, not merged, not deployed: OPER-9's triage of RUSTSEC-2026-0620, curve25519-dalek's AVX-512 backend, D939); 2026-11-26 (branch `fix/separate-ordinary-buckets`, from `next`, not merged, not deployed: ordinary platform calls on the platform's own buckets only, never the console's, and the combined ordinary ceiling of 2 400 statements a minute, D938); 2026-11-26 (branch `fix/console-kill-limits`, after PR 164's review: a breaker call refused before its batch gets its slot back, so holding the 80 takes calls whose batch ran, D937); 2026-11-26 (branch `fix/console-kill-limits`, from `next`, not merged, not deployed: the console's kill switches in a budget class of their own with each org's floor through the global kill bucket, suspensions out of the console's breaker on the org's own 20 a clock hour, the console breaker's floor of 3 within a global overflow of 60 (a hard 80 an hour) and its trade-off, no token refunds, D937); 2026-11-26 (branch `fix/kill-switch-limits`, after PR 161's focused review: `reserveFresh`'s stale answers, `marked` probes, `sandbox-test` refused in `envs/`, the three points settled); 2026-11-26 (branch `fix/kill-switch-limits`, after PR 161's third review: the limiters' 5 s clamp on callers' times and its test-only lift, `notAfter` on markers, the stolen-key list with the cancels); 2026-11-26 (branch `fix/kill-switch-limits`, after PR 161's second full review: the platform's two budget classes, the kill bucket, no refunds, the cap of 20 organisations and the hard ceiling, the limiters' monotone clock, the body's 5 s and the clock read again, the stolen-key weakness accepted); 2026-11-26 (branch `fix/kill-switch-limits`, after the third review: slice-path kill switches charged to the platform's bucket down to −44 × N, the global bound 660 + 194 × N then 600 + 150 × N, ordinary calls' recovery time); 2026-11-26 (branch `fix/kill-switch-limits`, after the review of PR 161's fixes: each org's own kill-switch slice instead of a large first-come share, the hot-DB bound with its per-org term, no-ops' refunds capped and their spent part kept against the share); 2026-11-26 (branch `fix/kill-switch-limits`, after PR 161's review: a no-op's refund less what it ran, `breaker_global`'s wait, platform key revocations 20 an org a clock hour apart from suspensions, what a stolen platform key can do in an hour); 2026-11-26 (branch `fix/kill-switch-limits`, D935: no org's platform kill switches blockable by other orgs (the breaker's per-org floor of 5, suspend and publishable key revoke outside the breaker with 60 stops an org a clock hour, the platform's kill-switch reserve sized to a whole kill switch per org); each platform key's kill-switch reserve; the console's `revokeKey` outside the console's breaker, 20 an org a clock hour; the new worst cases); 2026-11-26 (branch `feat/widget-frames`, after PR 162's second review: what the one-usable-anywhere rule refuses and what it never does); 2026-11-26 (branch `feat/widget-frames`, after PR 162's review: the windows' neutral "Shown inside" line, the Firefox residual stated plainly, D934); 2026-11-26 (branch `feat/widget-frames`, D934: frame-only web addresses and where the page asking sits, in the vault bullets and the threat table); 2026-11-26 (branch `docs/platform-guide`, after PR 160's review: lone surrogates in the display-safety rule; a platform proposal past the waiting cap answered `429` before its batch; the nonce not reserved before the switch and freeze checks, to confirm, D932); 2026-11-26 (branch `feat/owner-confirmation`, after PR 159's third review: the confirmation notice retried until 7 days after the confirmation with `notice_not_sent`, a scope's id fixed and no delete with apps, the deploy wrapper's environment and config checks, the migration file's presence, D931); 2026-11-26 (branch `feat/owner-confirmation`, after PR 159's second review: the deploy wrapper's one resolved config and argument allowlist with the migration check inside it, the replacing-insert scope backstop, every notice failure counted and `notice_stuck` from the stored count, the queue's notice state, the staff-id wording, deleted apps skipped, D931); 2026-11-26 (branch `feat/owner-confirmation`, after PR 159's review: the scope mark refused while a staff web address waits, the pre-deploy migration check, the deploy wrapper's command-line vars, staff limits, the removal links armed before the first send and the notice's bounded retry, "Journear staff" in partner emails, D931); 2026-11-26 (branch `feat/owner-confirmation`, from `feat/platform-screens`, not merged, not deployed: "Owner confirmations and four eyes on shared wallets" (new), D931); 2026-11-25 (branch `feat/platform-screens`, after PR 158's review: "Platform screens"' lower-bound date and whole-request read, D930); 2026-11-25 (branch `feat/platform-screens`, from `next`, not merged, not deployed: "Platform screens" (new), D930); 2026-11-25 (branch `feat/platform-ops`, from `next`, not merged, not deployed: "Platform app operations" (new: the reach in every plan read and commit, the cancel's hold, the 24 h held by the database, who holds the partner bit, idempotency, quotas), "Platform API"' reach, D929; after PR 157's review: what the database holds of the wait and what code holds, key churn bounded, no other app's name or ledger sequence in an answer); 2026-11-25 (branch `feat/platform-auth`, after the second review of PR 156: "Platform API"' per-IP window and residual, timing and status, global bucket and kill switches, self-revoke, D927); 2026-11-25 (branch `feat/platform-auth`, after PR 156's review: "Platform API"' timing, per-IP window and true residual, nonce, global bucket, self-revoke and published keys, D927); 2026-11-26 (branch `docs/confirmations-1126`, docs only: an owner's stop never refused by the shared budget or breaker, and Home's "Journear Support ID" line, confirmed by the Tech Lead, D928; no other text changed); 2026-11-25 (branch `feat/platform-auth`, from `next`, not merged, not deployed: "Platform API" (new), "Platform keys"' first line, its reach and the mirror's remaining windows, D927); 2026-11-25 (branch `feat/app-user-linking`, after PR 153's review: "Linking one person across a network's apps" rewritten: frozen orgs, the flood limit and its rows, the unanswered row, the panel rule, the audit reference and erasure, the weekly alert, the cost cap, the guessing odds; Home's line, D925); 2026-11-25 (branch `feat/app-user-linking`, from `next`, not merged, not deployed: "Linking one person across a network's apps", Home's labelled Support ID, D925); 2026-11-25 (branch `feat/platform-keys`, after the second review of the fix commits: "Platform keys"' freeze mirror state machine, its invariants and remaining windows, the hold and its lapse, the stop failing open, the database's new rules, D918); 2026-11-25 (branch `feat/platform-keys`, after PR 149's review and its two automated findings: "Platform keys" (four eyes off testnet, the database's clock, no replace, the owner's stop's own limits, the freeze mirror's order and its remaining window, what the database holds), D918); 2026-11-25 (branch `feat/platform-keys`, from `next`, not merged, not deployed: the platform key row of the inventory and "Platform keys" under the API's invariants, D918); 2026-11-25 (branch `fix/deploy-readiness`: the NEAR relay account's 10 NEAR with D793's values after judging, D924); 2026-11-25 (branch `chore/tidy-1125`, after PR 150's review: the Home app list's row, the full answer's windows and the count's rule, D922); 2026-11-25 (branch `chore/tidy-1125`, from `next`, not merged, not deployed: "Hana Home's app list" says how many apps a scope has and shows them, D922); 2026-11-25 (branch `feat/app-user-ids`, after PR 148's review: "Per-app User IDs": the delete trigger, the scope rule on a replacing insert, the re-key, Home's code, D919); 2026-11-25 (branch `feat/app-user-ids`, from `next`, not merged, not deployed: "Per-app User IDs", the `IDENTITY_SUB_KEY` row, D919); 2026-11-25 (branch `feat/platform-actor`, after P0 merged: the shared-scope findings' own event kinds, 0027 keeping 0026's trigger, D916); 2026-11-25 (branch `feat/platform-actor`, after PR 143's review: `app_changes_no_replace`, D916); 2026-11-25 (branch `feat/platform-actor`, from `next`, not merged, not deployed: the ledger's actor and proposer kinds held by triggers since migration 0027, `platform` among them and nothing acting as it, D916); 2026-11-25 (branch `feat/shared-scope-rules`, after PR 145's review: "Auto-approve policies" → "Never on a shared wallet": no policy served to such an app, test scopes only, the triggers against a direct write, drift's ledger mark, D915); 2026-11-25 (branch `feat/shared-scope-rules`, from `next`, not merged, not deployed: the shared-scope rules, D915: "Auto-approve policies": none for an app that shares a wallet, where it is enforced and what drift flags); 2026-11-25 (branch `feat/shared-wallet-line`: the shared-wallet line's quotation marks inside each name's box, still text only, D912); 2026-11-24 (branch `feat/shared-wallet-line`, after PR 141's review: the shared-wallet line's invariants and residual corrected, D912); 2026-11-24 (branch `feat/shared-wallet-line`, from `next`, not merged, not deployed: the shared-wallet line's invariants under "Browser", D912); 2026-11-24 (branch `feat/payment-account-name`, from `next`, not merged, not deployed: a matching payment's sentence ends with the destination's address book name, D907; after PR 135's review: payment verbs, public-seed accounts refused, every account in previews and diffs); 2026-11-24 (branch `feat/key-source-operators-text-safety`, from `next`, not merged, not deployed, after PR 133's review: one host one operator, duplicate manifest keys refused, D904); 2026-11-24 (branch `feat/key-source-operators-text-safety`, from `next`, not merged, not deployed: the CKD key row's operator rule for production, the display-safety rule as one shared module, D904); 2026-11-24 (branch `feat/dev-wording-reduced-motion`, from `next`, not merged, not deployed: "a sponsored action" in the sponsored action's account read, D905); 2026-11-24 (branch `feat/home-cancel-waiting-sign-in`, from `next`, not merged, not deployed: "Passport Home's cancel of a waiting link", D902); 2026-11-24 (branch `feat/home-back-and-sharing-card`, from `next`, not merged, not deployed: leaving "Move wallet" by another tab goes back one history entry and still locks and erases an opened wallet; the email stop moved into its own card, D901); 2026-11-24 (branch `feat/labels-line-names-provider-rule`, from `next`, not merged, not deployed: one NEAR operator accepted on testnet, two different declared operators required on a production network, the partner box's new line, D903); 2026-11-23 (branch `feat/partner-labels-contracts`, from `next`, not merged, not deployed: partner labels for NEAR programs and Soroban contracts tied to their code, the vault's two-provider code-hash read, the Soroban footprint, the soft-verb rule at match time, D900); 2026-11-23 (branch `chore/cookie-advisory`, from `next`, not merged, not deployed: OPER-9: the audit covers five Cargo.lock files; RUSTSEC-2026-0594 fixed by cookie 0.18.3 in `integration-tests`); 2026-11-23 (branch `feat/partner-labels-console`, from `next`, not merged, not deployed: the console's Request labels tab, its read-only additions and what it tells partners, D899); 2026-11-23 (branch `feat/partner-labels-window`, from `next`, not merged, not deployed, after PR 123's two reviews: the box after every alert, red for five classic operation types to an unlisted account (and what isn't covered), the shared-deposit-address residual, the window's row names and lure words refused, fee bumps and muxed accounts, the corrected switch-off times; before it: partner labels in the approval window, their freshness and what a partner or a compromised API can make it say, D896); 2026-11-23 (branch `feat/home-step3-wallet-view`, from `next`, not merged, not deployed: leaving a wallet's Move wallet tab locks it; the phone's chip is never shown on Move wallet and starts the guard over when it shows or goes; the move flow's code unchanged but for its words and heading level, D895); 2026-11-23 (branch `feat/partner-labels-storage`, from `next`, not merged, not deployed: partner labels' storage, the guarded change, the staff veto and switches, drift, and the vault-only `GET /v1/app` delivery behind a manifest switch that is off everywhere; nothing rendered, D894); 2026-11-23 (branch `feat/home-step2-wallet-list`, from `next`, not merged, not deployed: Passport Home's views, Back and Forward inside Home at one address with an opaque history marker, D893); 2026-11-23 (branch `fix/app-name-passport-tiers`, from `next`, not merged, not deployed: the app-name guard also refuses an edition of the wallet, "Passport Pro", and no longer misses wallet words behind a trade mark or one character, "Passport Wallet™", D891's 2026-11-23 note); 2026-11-23 (branch `feat/partner-labels-core`, from `next`, not merged, not deployed: the partner-labels core, wired to nothing; no security property of a running surface changed, D892); 2026-11-23 (branch `fix/app-name-passport`, from `next`, not merged, not deployed: the app-name guard also refuses "Passport" alone or as the wallet, imitation letters, check marks, a listed claim word after sentence punctuation and a vouching word last, D891 after PR 112's review; no other security property changed); 2026-11-23 (branch `feat/home-shell-step1`, from `next`, not merged, not deployed: Passport Home's shell, D888); 2026-11-23 (branch `feat/evm-relayer-auto-resume`, from `next`, not merged, not deployed: "The EVM relayer object": the one halt that ends by itself, a pause for money after a refill, its checks (the counts explained by its own records, no code at its own address, the second endpoint's veto), bounds and residual, D890); 2026-11-19 (branch `feat/near-reviewed-calls`, from `next`, not merged, not deployed: Journear's reviewed NEAR calls read plainly, D885); 2026-11-19 (branch `feat/free-fee-in-details`, from `next`, not merged, not deployed: a free fee only in the folded details, naming the app as an attribution; a fee row in view means the user pays, D884; the no-network notes reworded and after the message, D886; no other security property changed); 2026-11-19 (branch `feat/link-notice-wording`, from `next`, not merged, not deployed: the banner change marker in the email context and the root's Remove confirmation, D881; no security property changed); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, from `next`, not merged, not deployed: the staff tools' page is "Gas sponsorship", D879; no security property changed); 2026-11-19 (branch `feat/unbroken-address-copy`, from `next`, not merged, not deployed, after PR 101's review: whole values in one piece and the account's Copy, D876; the line under a guarded button, guard first and the hint behind a try/catch, D878); 2026-11-19 (branch `feat/remove-added-sign-in-any-age`, from `next`, not merged, not deployed, after PR 100's review: the root's Remove at any age, D875, in "Passport Home's ways to sign in" and the member's removal note); 2026-11-19 (branch `feat/home-sign-in-list`, from `next`, not merged, not deployed, after its independent review: "Passport Home's ways to sign in": both providers must agree, bounded dates, a failed read never kept, the narrowed residual, D874 as amended); 2026-11-19 (branch `feat/home-sign-in-list`, from `next`, not merged, not deployed: the new "Passport Home's ways to sign in", read-only, D874); 2026-11-19 (branch `fix/neon-compute-wakeups`, after review: the real delay bounds (15 scopes a run), the cancel-after-email claim limited to production-length delays (not sandbox-dev's 60 s); from `next`, not merged, not deployed: the admin Worker's monitoring latency per env, `admin.opsEveryMinutes` testnet only, what stops if Neon's free allowance runs out, D872); 2026-11-18 (branch `fix/evm-sponsor-gas-limit-not-users-fault`, not merged, not deployed: a refusal over the gas Journear set is not counted against the user, D847); 2026-11-18 (branch `test/evm-sponsor-anvil-lane`, not merged, not deployed: a receipt's gas price bounded by the mined version's own max fee, D868); 2026-11-18 (branch `feat/admin-evm-sponsor`, from `next`, not merged, not deployed, after its re-check: the relayer’s leak mark and its own Resume refusal, what the tick and the token are; after its independent review: leak-type halts to an engineer first and Resume only on confirmation, the page token and the in-queue view check, the note validated in the console, Cancel only past a time limit, D843: "The EVM relayer object": who can use the staff tools through the admin portal, the audit rows, the replay and stale-page guards, what the pages show, D843); 2026-11-18 (branch `fix/evm-sponsor-consumed-elsewhere-not-charged`, from `next`, not merged, not deployed: after its review: the corrected path and the closed-slot watch; a slot used by something else is not charged and final, D869); 2026-11-18 (branch `feat/email-support-pages`, not merged, not deployed: the support links' invariants, the unlock and confirmation tokens' row, "Browser"'s support pages bullet, D866); 2026-11-18 (branch `fix/deploy-check-sponsor-rpc`, not merged, not deployed: the read endpoint's secret required and enforced outside `local*` envs, D851 as amended); 2026-11-18 (branch `feat/near-relay-billing`, with `next` @ 0a636344 merged: NEAR billing's daily check per key and what it can't see); 2026-11-18 (branch `feat/near-relay-billing`, after its independent review: the NEAR relay billing records as amended (D863)); 2026-11-18 (branch `feat/near-relay-billing`, not merged, not deployed: the NEAR relay's billing records, D863: `near_relay_billing` (0023), `usage.near_relayed_txs` (migrations-usage 0010), the cron's FINAL read and copy, `near_billing_late`); 2026-11-18 (branch `feat/evm-sponsor-api`, with `next` @ 0a636344 merged: the nonce floor only from the relayer's verdict at confirmed depth; a replay row has no billing record or correction); 2026-11-18 (branch `feat/evm-sponsor-api`, with `next` @ af938240 merged: "EVM gas sponsorship: the API's checks" with the session proof (D856), the relayer's funds and the per-app slot, rejected batches by cause, the authorization only with nothing in flight, success at head as an accepted risk); 2026-11-18 (branch `feat/evm-sponsor-api`: the simplified relayer's verdicts and pause (D851), the billing records (D852)); 2026-11-17 (branch `feat/evm-sponsor-api`, after its independent review: "EVM gas sponsorship: the API's checks": windows, prepare, settlement and the reconciler, bounded receipts, the floor, `requireKnownAccount` local only, open items before mainnet); 2026-11-17 (branch `feat/evm-sponsor-api`, not merged, not live: "EVM gas sponsorship: the API's checks", D832, D840, D847, D848); 2026-11-18 (branch `feat/link-member-banner`, not merged, not deployed: "Browser"'s bullet on an active member's own notice and its removal of itself, D865); 2026-11-18 (branch `fix/evm-relayer-unaccepted-first`, not merged, not deployed: no user can stall the relayer with an untaken first transaction, D851 item 18); 2026-11-18 (branch `fix/evm-relayer-account-next`, not merged, not deployed: the one-batch-per-account check on demand, D851 item 17); 2026-11-18 (branch `feat/link-cancel-by-email`, not merged, not deployed: "Browser"'s bullet on a pending link cancelled from the email's own sign-in, D864); 2026-11-18 (branch `feat/plain-approval-wording`, not merged, not deployed: the approval window's words in plain language under D853, D810's texts reworded; the relayed NEAR approval's fee row and amber acts-as-you line, D858; addresses short in sentences and whole once in their own rows, D859; the reviewed token list, D860); 2026-11-18 (branch `feat/plain-wording-other`, not merged, not deployed: "Browser"'s wording bullet: the SDK's `userMessage` from the code alone and the plain-words scans, D861); 2026-11-18 (branch `fix/evm-relayer-halt-narrowing`, not merged, not deployed: the relayer halts on a refusal only on the trusted endpoint's own word, D851 item 16); 2026-11-18 (branch `fix/evm-relayer-fee-refusals`, not merged, not deployed: the relayer's fee refusals are cause `pricing`, `fees_too_low`, D851 item 16); 2026-11-18 (branch `feat/evm-relayer-simple`, after its independent review: "The EVM relayer object": no user can halt it, a nonce never given up, finality needs the confirmed count, hashes only after final, D851); 2026-11-18 (branch `feat/evm-relayer-simple`, not merged, not deployed: the new "The EVM relayer object", the `EVM_RELAY_KEYS` rows, the new `EVM_SPONSOR_RPC_<chainId>` row, D851); 2026-11-18 (branch `feat/evm-sponsor-vault`, re-check of PR 76: the setup needs both endpoints, the account read's privacy row); 2026-11-18 (branch `feat/evm-demo-verified`, not merged, not deployed: the demo check-in on the verified list and its plain summary, the wording rule, D853, D854); 2026-11-18 (branch `feat/evm-sponsor-vault`, after its independent review: the vault's own read of the account, the cross-tab slot, the setup's failure text); 2026-11-18 (branch `feat/evm-sponsor-vault`, not merged, not deployed: "Sponsored EVM actions in the vault", D855, D856); 2026-11-17 (branch `feat/evm-sponsored-approval`, not merged, not deployed: the sponsored action's approval in "Browser" and "The EVM delegate contract", a Stellar own-key weight of 0 and any threshold change keep their bullets, strict NEAR standard arguments, the D833 guard enforced in the vault, the popup's deadline window, D810 and D814 amended, D831, D833, D839, D850); 2026-11-17 (branch `feat/approval-plain-summary`: a control bullet repeating its visible line is dropped); 2026-11-17 (branch `feat/approval-plain-summary`, review of 5ef13452: whole control keys and spenders); 2026-11-17 (branch `feat/approval-plain-summary`: D814's one box per colour, grouped lines, the amount rule); 2026-11-17 (branch `feat/approval-plain-summary`: details always folded, the risk lines and the trade-off, D810 amended by the user); 2026-11-17 (branch `feat/approval-plain-summary`, after its third security review: muxed accounts, the red fallback, the always-listed steps); 2026-11-17 (branch `feat/approval-plain-summary`, after its second security review: value steps, offer prices, a total summary, the page's screen order); 2026-11-17 (branch `feat/approval-plain-summary`, after its security review: the explainability rule, authorizations, offers, pools, caps, banners first); 2026-11-17 (branch `feat/approval-plain-summary`, from `next`, not merged, not deployed: "Browser"'s plain summary and the fold, D808–D813; the NEAR bullet's arguments in the details; the `approval.ts` line pointer); 2026-11-17 (branch `feat/evm-deploy-scripts`, not merged, not deployed: the EVM relayer key and the delegate's deployer key in "What a compromise gives" and the key inventory, D849); 2026-11-17 (branch `feat/evm-delegate-contract`, after its independent audit: "The EVM delegate contract": ERC-1271's compact form, no fallback's consequences, the duties left to others, D845); 2026-11-17 (branch `feat/evm-delegate-contract`, not merged, not deployed: the new "The EVM delegate contract", D841, D845); 2026-11-13 (branch `chore/judging-week-limits`, not merged, not deployed: sandbox-dev's NEAR relay funding line, 18 NEAR, keep about 25; the mail-volume row's testnet-only `tighterLimits` (with the prefix day) and `appShares` (gated at run time), `config_ignored`, D793); 2026-11-13 (branch `merge/stamps-all`, not merged, not deployed: the stamps contract's deposit claim narrowed to `collect`, `sponsored` and a calling contract, 20 NEAR, the site's implicit-only feed, blank notes and Rust-trim check, D806); 2026-11-13 (branch `feat/stamps-site`, not merged, not deployed: the new "The passport stamps site": no keys on the page, untrusted chain data, validated routes, its CSP, D798–D802); 2026-11-13 (branch `feat/stamps-contract`, not merged, not deployed: "The passport stamps demo contract" (what it trusts, the signature stamp's on-chain NEP-413 check and its cross-language vector, untrusted notes, the storage an attacker can cost it), the stamps account key's row, the relay's second receiver, D794–D797); 2026-11-13 (branch `chore/pre-public-tidy`, not merged, not deployed: `.gitignore` ignores `security-sweep-*.md`, the sweep reports being kept outside the repo); 2026-11-12 (branch `feat/admin-near-relay-tile`, not merged, not deployed, after its security review: no relay secret in any log line of the status build (a test), the spend read's deadline, malformed answers never judged OK); 2026-11-12 (branch `feat/admin-near-relay-tile`, not merged, not deployed: the System status bullet: the NEAR relay tile's facts, public keys and amounts only, compared inside the API, D784–D786); 2026-11-12 (branch `feat/journear-new-mark`, not merged, not deployed: the auth pages ship no Archivo (the lockup is outlined) and the badge's mark, D789); 2026-11-12 (branch `feat/near-move-wallet`, not merged, not deployed, after its security review: "Hana Home's export" offers the NEAR key in the three-step flow and the rows that cover it, D779–D782; "Key export"'s audit sentence and the export's known limits say the `key_exported` row is best effort; new open issue (t), D781); 2026-11-12 (branch `feat/journear-design`, not merged, not deployed: the auth pages' fonts (Archivo and IBM Plex, three OFL files), the one `data:` URI, the footer badge in place of the Hana bar, the launcher's colours, the console stylesheet, the export's checkbox, the app-name rule with "Journear" and "Passport Home", the mail logo and its `alt`; D765); 2026-11-12 (branch `docs/profile-names-deployed`, docs only: "Profile names" live on sandbox-dev); 2026-11-11 (branch `feat/profile-names`, not merged, not deployed: the profile names' rows in the read-access table, the partners' and staff's directory reads, "Profile names" invariants, D714); 2026-11-12 (branch `docs/near-deployed`, docs only: the demo guestbook key's row, sandbox-dev's deleted on 2026-11-12 and the account read with no access key); 2026-11-11 (branch `feat/near-relayer`, not merged, not deployed, on `feat/near-directory` 9cb4cc68, after three security reviews (in-flight cap, per-app caps and budgets, the per-sender nonce floor): "The NEAR meta-transaction relay", the relay keys in "What a compromise gives" and the inventory, open issue (s), D730–D739); 2026-11-11 (branch `feat/near-directory`, after its security review: "Who sees what": the SDK gate is the vault's, NEAR's two rules, D762); 2026-11-11 (branch `feat/near-directory`, not merged, not deployed: "Who sees what" and the wallet record's invariant: the NEAR record, why it is no NEAR signature, partners see it under the rules of the other chains, the console's chain allowlist, D755–D758); 2026-11-11 (branch `feat/near-core`, not merged, not deployed: "Browser": NEAR requests, what their approval shows and refuses, the network checks and their limits, D720–D729; "Known open issues": the NEAR delegate-action replay window, narrowed to ~20,000 blocks after the security review (D729)); 2026-11-11 (branch `feat/near-guestbook`, not merged, not deployed: the demo guestbook account's key in the key inventory, D743); 2026-11-11 (branch `fix/console-email-login-flow`, not merged, not deployed: "Console Worker" → "Fresh sign-in": the action page's way back from an allowlist, built from ids, D711); 2026-11-11 (branch `feat/designed-digests`, not merged, not deployed: "Emails": the feed's digests designed, a row's invalid time flagged instead of thrown, the size residual, D704; after review: the HTML budget and row counts replace the residual, well-formed cuts; the rows in plain words; quoted values, unreadable details never stall a digest); 2026-11-11 (branch `fix/console-getting-started`, not merged, not deployed: the partner row of "Parties", the wallet directory's "Who sees what" and the console's "What partners see": a user's email once shared with one of the org's apps (D411), the Users screen per env, D702); 2026-11-11 (branch `feat/admin-pending-invites`, not merged, not deployed: "The passkey gate" lifted on testnet only, re-checked at acceptance off testnet, D698; "Emails": the designed partner notices, the hosted logo, unlinked text and its residual, D700); 2026-11-10 (branch `feat/signout-reach`, not merged, not deployed: "Hana Home's devices and stops": the minute share check in every app, the hidden-tab rule, the pre-signature check and its 3-minute grace, the backoff, the idle pace, the light share-status endpoint, the cached identity token's check, the review's correction and the technical holder, the cost, D680–D684, D690–D694; after the re-review: the endpoint's row (the id is the secret, Origin binds browsers only, the share's own origin), the 15 s timeouts); 2026-11-10 (branch `feat/html-emails`, not merged, not deployed: the security review's fixes, the mail logo and why it isn't a tracker, the app-name rule, D685–D688); 2026-11-10 (branch `feat/html-emails-ui`, not merged, not deployed: "Hana Home's email sign-in": the header masks the address once the sign-in has ended, D689); 2026-11-10 (branch `feat/html-emails`, not merged, not deployed: designed HTML parts for user mail and the partner invite, D670–D675; "Hana Home's email sign-in": the header shows the signed-in address, text only, from memory, D678); 2026-11-10 (branch `feat/hana-home-h11`, not merged, not deployed: "Hana Home's billing and the Home keys' visibility": the `home_login` event, the single payer rule, settlement's pool check, the Home keys in the nonce check; D585–D594; after the independent review: the partner's ledger rows and what the chain still shows (D595); the open item on a partner's Home line; capture off (D596); `hanaOrgId` (D597); pools and the check's share (D598); refusals are final (D599); D585–D599 confirmed by the user 2026-11-10, D605); 2026-11-10 (branch `feat/hana-home-h9`, not merged, not deployed: "Hana Home's devices and stops", D606–D615, and after its security review the member check, the open tab's end and the residual, D661–D665); 2026-11-10 (branch `feat/hana-home-h10`, not merged, not deployed: "Hana Home's email sign-in" and "Hana Home's exit-client sign-in": the issuer's typed nonces, the chain gate, no device ticket, `/home/callback`'s checks, D616–D627; after its security review, D628, D629, D666–D669); 2026-11-10 (branch `feat/hana-home-h3`, not merged, not deployed: "Hana Home's derive": the refusal when there is nothing to rescue, D544, D545); 2026-11-10 (branch `feat/hana-home-h8`, not merged, not deployed: "Hana Home's export": the shared reveal, the path on two providers, the secret's life, D575–D584; after its security review: the link rule, the address check on linked and recovered answers, `freeze`, the limits of the per-app sign-in, D600–D604); 2026-11-10 (branch `feat/hana-home-h7`, not merged, not deployed: "Hana Home's page": the opener checks of `/login?mode=home`, text-only partner strings, the sign-in's end, D550–D556; its security review's fixes, D557–D559); 2026-11-10 (branch `docs/tidy-deployed-1110`: the deploy notes in headings, the contract v3 list, (r) and the status line brought in line with sandbox-dev at `develop` 9b0ae580; the separate "Last verified" lines left by merges folded into this one, exact duplicates dropped; the "not merged, not deployed" notes in the older clauses are history); 2026-11-10 (branch `feat/hana-home-h5`, not merged, not deployed: a 410 on register for a session with no share, D537; which freshness checks age on one clock); 2026-11-09 (branch `feat/hana-home-h5`, not merged, not deployed: "Auto-approve consents on the server" and the policy rules: the vault's side, D530–D539, H5's security review); 2026-11-09 (branch `feat/hana-home-h3`, not merged, not deployed: "Hana Home's derive"); 2026-11-09 (branch `feat/hana-home-h2-h4`, not merged, not deployed: "Hana Home's app list": unlaunched apps hidden from strangers by `apps.first_login_at`, D462 amended); 2026-11-09 (branch `feat/hana-home-h2-h4`, not merged, not deployed: "Hana Home's app list" (the overlay's `active` rule, a quiet scope by `appId` only, the unreleased-app exposure, the coverage bound) and "Auto-approve consents on the server" (signature before the window, one chain read, the 20-row cap): security reviews of H2 and H4, D462, D500, D502, D510, D513); 2026-11-09 (branch `feat/hana-home-h2`, not merged, not deployed: "Hana Home identity" and "Hana Home's app list": H2 built, D500–D503); 2026-11-09 (branch `feat/hana-home-h4`, not merged, not deployed: "Auto-approve consents on the server": the consent endpoints' proofs and isolation, the status read, the device label, the prune, D510–D513); 2026-11-09 (branch `feat/hana-home-h6-2`, not merged, not deployed: "The exit client" and "Hana Home identity": H6's security review: the combined exit alarm and its limits, unreadable pins, the email Home audience on the exit list, D474, D493, D494); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: "The exit client": H6, the invariants, D468, D480–D494; the Home identity's conditions); 2026-11-09 for "The mainnet demo and key export" and issue (r) (branch `fix/demo-swap-hub-wallet`, not merged, not deployed: every Sodax deposit's spoke `to` and a swap's intent bound to the user's own addresses, the popup's swap and minimum lines, `mainnet_demo_wrong_destination`, D492); 2026-11-09 for "The mainnet demo and key export" and issue (r) (branch `feat/mainnet-demo-usdc-bridge-2`, not merged, not deployed: D476 after its security review, the bridge's hub wallet bound); 2026-11-09 (branch `feat/mainnet-demo-usdc-bridge`, not merged, not deployed: Sodax's USDC bridge in the mainnet demo, D476, a security review to follow); 2026-11-09 for "Hana Home identity" (branch `feat/hana-home-h1-2`, not merged: H1's security review, the conditions on later batches, D474 amended, D475); 2026-11-09 for "Hana Home identity" (branch `feat/hana-home-h1`, not merged: D473, D474); 2026-11-09 (branch `fix/approval-waiting-screen`, not merged: the approval popup's Close now, D471); 2026-11-09 (branch `fix/batch-9-review`, not merged: the alert mails' subject and per-kind cap, the webhook's one batch and dedupe, the login-methods notice; D444 and D446 amended); 2026-11-09 (branch `feat/email-login-9`, not merged: email login batch 9: the consoles' counts, `ConsoleIssuerRpc` and the partner client proof, D444–D448); 2026-11-09 for what the watchdog's status token can do (branch `feat/test-page-command`: the test page, D449, D450); 2026-11-09 for open issues (g) and (h), the nonce check and OPER-7 (branch `fix/before-mainnet-sweep-2`: the session routing's HMAC, the next-key failover, the one-transaction key swap, the nonce check's re-add baseline, the published-build check, D455–D457's notes); 2026-11-09 for open issues (g) and (h) and the sweep's OPER-4, OPER-7, OPER-8 and OPER-9 (branch `fix/before-mainnet-sweep`: one relay per signed request across isolates, the narrowed relayer allowlists, the publish workflow's environment, full-access keys and reproducible builds in deploy-contract, the sandbox binary's checksum and dependency advisories, D451–D457; not deployed); 2026-11-09 for the admin's Access session length and the System status page's RPC endpoints (branch `chore/status-access-followups`: 1 h fixed except a dev env on testnet, up to 8 h, D437; the page probes every endpoint the API can use by label, no URL in its answer, D435's note); 2026-11-06 for the watchdog's grace for a kid it hasn't seen (open issue (e)'s watchdog bullet; branch `fix/watchdog-new-key-grace`, D432); 2026-11-06 for the admin Worker's retention invariant (branch `feat/user-events-retention`: `user_events` 24 months by the database's clock, with its scope's directory, and erased by internal id and address, D433); 2026-11-06 for "Email issuer"'s first two invariants and the issuer Worker's compromise row (branch `feat/issuer-readonly-rpc`: the issuer binds no API D1 and reads apps through the API's read-only `IssuerRpc`, D434, replacing D251); 2026-11-06 for the NEAR RPC row of "Parties" (branch `feat/api-near-rpc-fallback`: the API's failover to `apiRpcFallbacks`, D435); 2026-11-06 for "The mainnet demo and key export (D428–D430)" and open issues (o)–(q) (branch `feat/mainnet-demo-key-export`: the demo's layers, its fail-closed valuation, the balance reads, the export's guard, auto-hide and `key_exported`); 2026-11-06 for the vault handshake bullet (branch `feat/partner-friction-fixes`: `no_answer`'s origin is the page's own, D427); 2026-11-06 for the auth pages' brand bullet (branch `feat/hana-brand`: Hana's fonts from the auth origin itself under the unchanged `font-src 'self'`, `font-display: optional`, the static Hana bar apart from the app's name, no font in the vault, D426); 2026-11-06 for the System status bullet of the admin Worker (branch `feat/admin-system-status`: read-only, its health RPCs authenticated as their entrypoints, no secret or user data in its answer, D425); 2026-11-06 for the session-expiry bullets of the console and admin Workers (branch `fix/session-expiry-ux`: `GET /api/me` answers only the session's or the Access token's end time, never a token; requests waiting for a new sign-in stay in the tab's memory, nothing in browser storage; the admin SPA's `redirect: 'manual'`; D424; no CSP, CSRF, cookie, session or Access change); 2026-11-06 for the console Worker's SPA bullet (branch `feat/console-ux-redesign`: no browser storage, the clipboard's public values, the dev-only preview harness, D421; no CSP, CSRF, session or step-up change); 2026-11-05 for "Email keys"' delivery (branch `fix/sendgrid-suppression`: 202 is accepted, not delivered; alerts and blocking notices bypass SendGrid's suppression lists, login mail keeps them; admin and watchdog on their own subusers, D401 as amended); 2026-11-05 for the email keys (branch `feat/sandbox-dev-dashboard-blocks`: SendGrid for the admin Worker and the watchdog, their keys' rows and blast radius, "Email keys", the admin Worker's residual, D401); 2026-11-05 for the staff directory reads and the ledger setup (branch `fix/security-review-1105`: a search by sub or full address and every wallet-directory find need a ticket, the find audited first as `users.find`; no sub in the admin SPA's URLs; the lookup's audit lists its request IDs; Hyperdrive configs created through Cloudflare's API, the role password never a process argument; a failed reset's roles set NOLOGIN; D410, D412); 2026-11-05 for (j)'s dev envs on Custom Domains and the account move's secrets handling (branch `feat/account-migration`: `env-secrets` uploads from `.secrets/` through stdin and never invents a missing key, `d1-move`'s 0600 exports, `gen`'s account check, D404); 2026-11-05 for the build id on every Worker (branch `feat/deploy-check-all-workers`: the public `/.well-known/hana-build` on the console, console-auth and files origins, none on the admin or the watchdog, read through wrangler, D406); 2026-11-05 for the Cloudflare API token of `access-setup` (branch `feat/access-setup`: its two permissions, its blast radius, deleted after use; the admin's Access application and staff policies made by the script, sandbox* Google exact emails only and kept on the Zero Trust free tier (D408); D409); 2026-11-05 for the ledger role passwords and the Neon API key (branch `fix/usage-setup-neon-api-passwords`: Neon generates the passwords, the project-scoped key revoked after use, D403); 2026-11-05 for the close watch's signals (branch `fix/popup-signal-before-navigate`: the vault's ack, a null-source signal never taken, D400); 2026-11-05 for the Support ID lookup's screen (branch `feat/batch-c-15-screen`: the email join through `DirectoryRpc.get` audited as `support_lookup` under the lookup's ticket, one ticket rule for both audits, D399); 2026-11-05 for the admin Users screen's read path (branch `feat/batch-c-8b`: `DirectoryRpc`'s invariants, its compromise row, the admin Worker's Users invariants, the audit and the row budget; D388–D392); 2026-11-05 for the popup close watch's deadline (branch `fix/popup-early-close-deadline`: a forged `google` delays a close by at most 90 s, D398); 2026-11-05 for the outside probe's schedule (branch `chore/ci-cost`: the probe turned off on testnet, D387); 2026-11-09 for email sharing with partners (branch `feat/email-sharing-2`: brought up to date with `develop` @ a3de75e, not merged; D438–D443, migration 0014); 2026-11-06 for email sharing with partners (branch `feat/email-sharing`, not merged: `IDENTITY_SEAL_KEY` and `EMAIL_CONSENT_KEY` in the inventory and the compromise table, the consent rows in the API D1 row, "Email sharing" invariants (the address never in the vault or the partner page, the preview on the auth origin only, consent bound through the session), D411, D438–D443); 2026-11-09 for CoinGecko within the mainnet demo's band, `COINGECKO_API_KEY` (branch `feat/mainnet-demo-live-prices`, D436); 2026-11-05 for the Support ID and its lookup (branch `feat/batch-c-15`:
 what a user shows, what the staff lookup reveals and to whom, its audit, D394–D397); 2026-11-05 for the build id (branch `feat/deploy-build-check`: a public
 commit id in `/v1/health`, `/v1/email/health`, the page origins' `/.well-known/hana-build` and the bundles, D384);
 2026-11-05 for the outside probe's schedule (branch `chore/ci-cost`: the outside identity-JWKS probe runs every 3 hours, D383; before it branch `chore/identity-probe-hourly`, hourly, D382); 2026-11-04 for retention and erasure (branch `feat/batch-c-13`: the
@@ -101,12 +101,13 @@ answer is encrypted to the browser's ephemeral BLS key `a`.
 | Partner (app owner) | Its own app config and, in own-client mode, its Google client | Own-client mode: obtain tokens with any nonce for its client and derive its own users' keys in its scope (inherent: Hana can't see Google client settings). Set an auto-approve policy (delayed; users must accept it). Through its console (C10, `ConsoleRpc.listUsers` / `getUser`, D315, D346): its own scopes' users, their User IDs (the identity token's `sub`) and Support IDs, created and last seen, connected account kinds and wallet addresses; and a user's email address only once that user shared it with one of the org's live apps (D411: the copy kept while the consent is granted, with the app and when; a search by a full shared address, exact) | Anything in another scope. In shared mode: derive keys (no token with a nonce of its choosing). Read a user's internal id `hu_…`, sub, identity key, or an address the user didn't share with one of its apps or has revoked (never selected for it; a search by sub, internal id or partial address refused), or another org's users (`not_found`, as no user) |
 | Partner page (incl. XSS, malicious dependency) | Nothing | Start a login (visible popup), read addresses, queue signature requests, drive an unlocked vault within its idle/absolute limits, get requests signed that match an accepted auto-approve policy; navigate, close or focus the approval popup it opened (D99, "Approval popup opened by the partner page") | Read keys, tokens, nonces; get any other signature without a guarded Approve in a Hana popup |
 | User's browser and device | Running Hana's pages; keeping the profile private | Malware or an extension in all frames: everything the user can do, including reading an exported key (on screen, or from the clipboard after Copy key, D268). A disk dump with a live share: unlock and get PRK | After logout, idle or absolute expiry or revoke: nothing (an open export window erases its key then too, and at most 5 min after deriving it, D111). A derive (the persisted session is used up) |
-| NEAR RPC (manifest `rpc`, and `rpcFallback` and `apiRpcFallbacks` when set) | Liveness, honest views | Fail derives, report wrong counters or a wrong registry answer (a refused login), delay. For most reads the fallback is asked only when the primary fails, so a lying primary is not outvoted there. The API's views and transactions likewise reach `apiRpcFallbacks` (else `rpcFallback`) only when the endpoints before give no JSON-RPC answer (D435): each listed provider is trusted like `rpc` whenever the ones before it fail, and anyone able to make those fail (an outage, a block) chooses which listed provider answers, never an unlisted one. The API never puts an answer to a second provider, and never re-signs on a failed-over broadcast's error (the same signed bytes are sent again and polled by hash: one execution at most). One provider alone could also name another identity's path (a forged "member of account R" view) and forge a CKD answer for it when it knows R's secret (R's owner), which the pairing check would pass: so every path that isn't the signed-in identity's own is read on `rpc` and `rpcFallback` separately and must agree, or the login (or export) is refused (D263) | Forge a CKD result for the user's own path (pairing check against the pinned key, which was read from ≥ 3 independent providers that all agreed at one final block, D100); steer a login to another identity's path unless both providers lie the same way |
+| NEAR RPC (manifest `rpc`, and `rpcFallback` and `apiRpcFallbacks` when set) | Liveness, honest views | Fail derives, report wrong counters or a wrong registry answer (a refused login), delay. For most reads the fallback is asked only when the primary fails, so a lying primary is not outvoted there. The API's views and transactions likewise reach `apiRpcFallbacks` (else `rpcFallback`) only when the endpoints before give no JSON-RPC answer (D435): each listed provider is trusted like `rpc` whenever the ones before it fail, and anyone able to make those fail (an outage, a block) chooses which listed provider answers, never an unlisted one. The API never puts an answer to a second provider, and never re-signs on a failed-over broadcast's error (the same signed bytes are sent again and polled by hash: one execution at most). One provider alone could also name another identity's path (a forged "member of account R" view) and forge a CKD answer for it when it knows R's secret (R's owner), which the pairing check would pass: so every path that isn't the signed-in identity's own is read on `rpc` and `rpcFallback` separately and must agree, or the login (or export) is refused (D263) | Forge a CKD result for the user's own path (pairing check against the pinned key, which was read from ≥ 3 independent providers that all agreed at one final block, D100); steer a login to another identity's path unless both providers lie the same way, or one operator runs both: on testnet that is accepted and sandbox-dev's two are both FastNear's, so there these checks rest on one operator; on a production network the manifest must name two different operators (`rpcOperator`, `rpcFallbackOperator`), refused by the schema and `deploy-check` otherwise (D903; not in force until the schema admits another network than testnet; the names are a declaration checked in review, not proof: "FastNear" and "FastNear Inc" pass as different) |
 | Email issuer (`apps/email-issuer`: its Worker, `K_sub`, its signing key) | Which email identity an address is (only it holds `K_sub`), sending codes, minting email tokens only after a code or for a Google-verified address | Everything its signing key gives (log into email-rooted wallets, D200). With its Worker: answer google-match wrongly. Case A, Google-hosted: mint an `auto_link` token joining a **new** Google user silently to an email wallet it controls, so the user's Google login opens the attacker's wallet; answer `none` for a user who has an email wallet, so their Google login opens a second wallet (D266, accepted: the vault can't check the match without the address) | Attach an email identity in a plain Google login (D139: case B needs this popup's own email step); reuse a link token for another session, join or epoch (D133); link without the contract's link counter seeing it (D200, the watchdog alerts on bursts) |
 | Anyone watching the chain or mempool | Nothing | Read used tokens (openid-only claims via the API), replay `create_session` with them (the vault derives with the next counter), replay a whole combined call (burns a `max_uses = 1` login: `session_consumed`; attacker pays gas) | Derive for themselves (needs the session key; the answer is encrypted to `a`) |
 | CoinGecko (the sandbox mainnet demo only, D436) | Liveness of a price; a price within the band (floor to fixed-table ceiling, per asset), no more | Nothing unbounded: lie or fail within the band (see "The mainnet demo") |
 | Partner backend (identity tokens) | Verifying identity tokens as `docs/integration.md` section 15 says (`aud`, `iss`, `typ`, ES256) | Hold its users' tokens (≤ 1 h each) and what they say: `sub`, `sid`, addresses; act as a user **at itself** with a stolen token until `exp` | Use a token at Hana or another partner (`aud`, no Hana API accepts one), reach a key, map its `sub`s to another partner's or to a Google account (keyed HMAC per scope) |
 | Another website | Nothing | Embed a vault with its own `pk` and log users into its own scope (legitimate) | Frame the vault for app X (`frame-ancestors`), receive `auth-params` (the popup checks `event.origin` and `event.source`), inject a token (the relay slot is written only from `authOrigin`, read only with `relayReadKey`) |
+| A network's widget page opened outside the partner's pages (D934) | A partner app's settings (publishable key), which are public | With the widget's address frame-only: nothing (the vault refuses it on its own, and inside any page the app doesn't list); unmarked, as before: use the partner's app there | Appear to the person as the partner's site: the windows name the top-level page only from `location.ancestorOrigins`, else say the browser didn't |
 
 ## What a compromise gives
 
@@ -115,6 +116,9 @@ answer is encrypted to the browser's ephemeral BLS key `a`.
 | One session-pool relayer key | Burn its allowance (≤ 2 NEAR default); relay session methods | Receiver and method list fixed on chain; every method still needs a token or session signature. DoS only |
 | An owner-pool key | Burn ≤ 0.5 NEAR; relay owner methods | Every owner method needs an owner proof on chain; logins unaffected |
 | A NEAR relay key (`NEAR_RELAY_KEYS`, full-access on `near.relay.account`, D734) | The relay account's whole balance (sandbox-dev: keep about 25 NEAR, D793), and anything that account can do | A separate account holding nothing else, no role in hana-signer, the pools or any user's key; logins, owner actions and Home unaffected. Rotate: `docs/operations.md` "NEAR relay" |
+| The EVM sponsorship relayer key (`EVM_RELAY_KEYS`, D834, D849, D851; not live) | The relayer EOA's whole balance on each sponsored test chain (keep about 0.1 test ETH), and sending as the relayer | Signed batches still need each user's own signature over the calls (the delegate checks it): no user's account can be made to do anything it didn't sign; a separate EOA with no other role. Another sender using the key makes the relayer stop (`foreign_transactions`, `nonce_consumed_elsewhere`, D851). Off at once: delete the secret (`docs/operations.md` "EVM sponsorship relay (not live)") |
+| The EVM read endpoint's URL (`EVM_SPONSOR_RPC_<chainId>`, D851; not live) | The provider account's quota; and, since the relayer believes this one endpoint, a lying endpoint can make the relayer stop, or record a transaction as mined that wasn't (its budget then settled wrongly) | It can't make the relayer sign anything but a verified batch or a same-nonce replacement; a contradiction later halts it (`nonce_gap`). A Worker secret only, never logged |
+| The EVM delegate's deployer key (a Foundry keystore on the operator's machine, testnet only, D849) | Its own test ETH | No role after the deploy: the delegate and `CheckIn` have no owner, no initializer and no upgrade path, and their addresses are fixed by CREATE2 from the source, so the key can't change or replace them |
 | `KEYS_UPDATER_KEY` (Worker secret, function-call key on the signer account) | Governance contract (sandbox-dev since 2026-10-30): **propose** an attacker RSA key (`set_issuer_key`), which waits `issuer_key_delay_ms` (mainnet 2 h) in public. v1 contract: set it at once → mint Google tokens for any `sub` → derive any user's key | The watchdog cancels a pending key Google doesn't publish within one run and deletes every updater key; an active one (the watchdog was down) makes it pause and delete every updater key (D82, D126). Full table: `docs/governance-spec.md` "What a compromise gives"; recovery: `docs/playbooks.md` `updater-key-stolen`, `forged-active-key` |
 | The email issuer's D1 (a Cloudflare account member or token that can read it, or the Worker) | The user directory (D269): every recorded user's verified address, joined to their `sub`, so to their on-chain path, balance and history, and the apps they use (accepted by the user, D269) | Log in as anyone or mint a token (no key is in the D1) |
 | The admin Worker (code or its Cloudflare deploy rights), for the user directory (C8b) | Read the directory through `DirectoryRpc` only while a staff member is sending it requests (each call needs a live Access JWT of the admin application, ≤ 1 h, which the issuer verifies itself and records as the actor), up to that staff member's row budget (500 identities an hour, 2 000 a day); skip the `directory_budget` email | No write to the directory, the hints, suppressions or the audit (a service binding with three reads, no D1 binding); every read leaves an `email_admin_audit` row naming the staff email, written in the read's own D1 batch; no read without a JWT; the issuer's `directory_budget` log line stays |
@@ -122,7 +126,7 @@ answer is encrypted to the browser's ephemeral BLS key `a`.
 | The email issuer's Worker (code or secrets) | Its signing key's powers (D121, D200), and google-match's answers: join new Google users to email wallets it controls (case A, Google-hosted, silent), or answer `none` (a second wallet) (D266). Of the API, only IssuerRpc's three read-only lookups (an app's issuer view by key or id, whether a scope has an email app): no write and no other read of the API's D1 (D434) | Never a case-B join without the popup's own email step (D139); every link bound to its session and the chain's state (D133); the link counter and the watchdog see link bursts (D200); custody: KMS and a second signer before mainnet (D121); no API D1 binding (D434) |
 | Owner key (governance contract: the council DAO, 2 of 3) | Two council keys: issuer keys (delayed like the updater's), config, pause/unpause, upgrades and owner transfer (after `governance_delay_ms`, mainnet 72 h), surplus withdrawal | Every delayed action is public and cancellable by the owner; the watchdog alerts on each (`governance_change`). See `docs/governance-spec.md` and `docs/playbooks.md` `unexpected-owner-action` |
 | Signer account full-access key | Redeploy the contract: anything, including MPC requests for any path | No upgrade lock in batch A/A.2/B. Open issue (e), D33; fix specified in `docs/governance-spec.md` |
-| D1 | App origins (→ `frame-ancestors`, parent-origin checks; a bare write of an `app_origins` row with `active_from` set skips the guarded-change delay), app scope, settings incl. bare writes of `raw_sign`/policy without the pending delay, suspensions; `share_enc` rows. The API's hourly drift detection (`changes/drift.ts`) flags such writes of origins, policies and raw signing against `guarded_changes` and the 0006 baseline (only while no later `app_changes` row ended a baseline value) as `drift` security events; it can't catch an insider who also forges those rows, and doesn't cover keys, suspension bits or deletion (a bare write of `app_keys`, `suspended_by` or `deleted_at` goes unflagged; `app_changes` has no row for it) | `K_s` needs `VAULT_KEK`; a policy needs the user's consent to its `policyId`; raw requests still need approval |
+| D1 | App origins (→ `frame-ancestors`, parent-origin checks; a bare write of an `app_origins` row with `active_from` set skips the guarded-change delay), app scope, settings incl. bare writes of `raw_sign`/policy without the pending delay, suspensions; `share_enc` rows. The API's hourly drift detection (`changes/drift.ts`) flags such writes of origins, policies and raw signing against `guarded_changes` and the 0006 baseline (only while no later `app_changes` row ended a baseline value) as `drift` security events; it can't catch an insider who also forges those rows, and doesn't cover keys, suspension bits or deletion (a bare write of `app_keys`, `suspended_by` or `deleted_at` goes unflagged; `app_changes` has no row for it). Partner labels (D894): a bare write can put any document in force, or undo a block, a removal or a staff switch; `labels/drift.ts` flags each against `app_changes` and `label_control_log` the same way, with the same residual (forged ledger rows); the vault still re-hashes and re-parses each document with its own parser | `K_s` needs `VAULT_KEK`; a policy needs the user's consent to its `policyId`; raw requests still need approval |
 | `VAULT_KEK` | Unwrap every `K_s` in D1 | Useless without a device's IndexedDB record (PRK is encrypted under `K_s` only on the device) |
 | API Worker code or all Worker secrets, or the Cloudflare account | Everything: the API Worker renders the vault page (inlined config, `frame-ancestors`) and holds `KEYS_UPDATER_KEY`; the same account deploys the two page Workers that serve the vault and auth bundles | Single trust root. Mitigations: small vault bundle, strict CSP, no third-party script, narrow `frame-ancestors` |
 | `vaultOrigin` | Every key of every user that loads it (PRK in memory) | — |
@@ -133,7 +137,7 @@ answer is encrypted to the browser's ephemeral BLS key `a`.
 | Leaked in-memory PRK | Every v1 chain and account under that `key_index` | Other `key_index` values; rotation is the only remedy |
 | An identity signing key (the active one on the Worker, or a published standby or next key from `.secrets/`) | Forge identity tokens for any user of any app: be anyone at every partner that uses them as login evidence, while partners trust the key | No key, no signature, nothing at Hana or on chain (no Hana API accepts the token). The standby is never on the Worker (D177), so a Worker or Cloudflare leak exposes the active key only. Testnet only: staging and mainnet sign with a non-exportable AWS KMS key (next row). Recovery (playbook `identity-signing-key-compromised`): switch to a key the incident didn't touch (the standby, or a fresh one when both may be exposed), unpublish the exposed ones (partners reject them within 10 min), tell partners. A key of the attacker's own put in the JWKS (through the API Worker or the Cloudflare account) pages critical from the watchdog's pin check within one run, and fails the outside probe within the hour (D382), **if** it is served to them too: the same attacker can serve the watchdog and the probe a clean JWKS, or publish for less than a run (D210). Partners trusting the JWKS URL accept it until it is removed; partners pinning thumbprints never. A stolen key of Hana's own is invisible to both (its kid is pinned) |
 | The KMS signer's AWS access key (`IDENTITY_AWS_*`, or the API Worker itself on a KMS env; none yet) | Have KMS sign forged identity tokens for any user of any app while the access key is active. The key itself can't be read or exported | Only `kms:Sign` on the active key with `ECDSA_SHA_256` and `DIGEST` (IAM policy; the key policy refuses `Sign` by any other principal, grants to everyone, key changes to all but the break-glass role). The standby isn't in the IAM policy (which also denies `Sign` on any other key), so it stays clean for the switch (D219). Only long-term credentials sign: the key policy denies `Sign` to session credentials, because the holder can always call `GetSessionToken` (no policy can deny it), its sessions keep the user's live permissions, and deactivating the access key isn't proven to end them (confirm on staging). Every signature is in CloudTrail, matched by `userIdentity.arn` (the planned reconciliation and alarms find unexplained ones; `GetSessionToken` by the signer user is an alarm). Recovery (planned playbook `identity-kms-signer-compromised`): deactivate the access key, check the `NoSessionCredentials` deny is on every key, switch to the standby, unpublish the suspect key, tell partners with CloudTrail's window and count |
-| `IDENTITY_SUB_KEY` | Map partners' `sub`s (also the partner console's User IDs and so the Support IDs, D346) back to on-chain paths, so to the Google `sub` (privacy) | Funds and keys unaffected. Never rotated: a new key changes every user's `sub` (and User ID and Support ID) at every partner (a `u2_` scheme with a 90-day `legacy_sub` window if it ever leaks) |
+| `IDENTITY_SUB_KEY` | Map partners' `sub`s (also the partner console's User IDs and so the Support IDs, D346) back to on-chain paths, so to the Google `sub` (privacy); and, on a shared scope, compute each app's own User ID and link one person's IDs across the network's apps (D919) | Funds and keys unaffected. Never rotated: a new key changes every user's `sub` (and User ID and Support ID) at every partner (a `u2_` scheme with a 90-day `legacy_sub` window if it ever leaks) |
 | The ledger writer's credential (`usage_writer`: the Hyperdrive config, `.secrets/<env>/neon-usage-writer.url`) | Insert made-up usage events (any org, app, uid) and identity counts; call the report functions (C12) for any org | No read or change of any table (functions only, D141); events can't be altered or deleted, so real ones stay. Billed gas comes from settlement, which reads each `near_tx` at FINAL from chain (C12): a made-up hash never settles, and a real transaction that isn't the event's own is refused (D321: a `near_tx` another relayed event carries bills neither event, also at read time; a key outside the env's pools, or a transaction whose signer, key, nonce or receiver differ from the event's, is `unsettled` `signer_mismatch`), each refusal alerting the security alias. A flood of made-up events can only slow settlement (each unknown hash is read at most once an hour, D322) and show as unsettled. Rotate with `usage-setup roles --yes` (resets both through Neon's API, D403), then re-create both Hyperdrive configs |
 | `USER_ID_KEY` | Link a known Google `sub` to its ledger uid in a scope (and so its activity); with the ledger, re-identify users; compute any user's wallet-directory internal id (D312, staff only since D346) | No funds, keys or logins. Never rotated within a contract term (a new key makes every user new in MAU and gives every user a new user id); API only, never logged |
 | The API's D1 read (the wallet directory, migration 0011; a Cloudflare account member or token that can read it) | Every recorded user's subs (Google and email), joined to their wallet addresses and so to their on-chain balances and history, per scope; with the issuer's directory, to their email (D269's cost, D310) | No key, token or signature is stored; a write could only mislead staff and partners' views, never move funds or change a login. Staff read it through `AdminRpc` and the CLI (statements off the argv, D316) |
@@ -148,8 +152,9 @@ answer is encrypted to the browser's ephemeral BLS key `a`.
 
 | Key / secret | Type | Lives in | Held by | Lifetime and rotation |
 |---|---|---|---|---|
+| Platform key (D918) | ECDSA P-256 public key (65 bytes) and its RFC 7638 fingerprint | D1 `platform_keys` | public (the network holds the private half in its own KMS or HSM; never sent to Journear, refused with plain words if pasted) | Registered, then in force after a confirmation or 24 h; a year in force, warned 30 and 7 days before; stopped at once by an owner, staff or the emailed link. Signs nothing for Journear: nothing verifies with it until piece P3 |
 | CKD master secret | BLS12-381, threshold-shared | MPC nodes (TEEs) | NEAR MPC network | Not Hana's. A new network changes every address |
-| CKD network public key | BLS12-381 G2, public | manifest `ckdNetworkKey`; build constant of vault/login/export bundles | public | Pinned with `scripts/fetch-ckd-key.ts` from ≥ 3 independent RPC providers that must agree, with the block recorded (`ckdNetworkKeySource`, D100); never read at runtime by the pages |
+| CKD network public key | BLS12-381 G2, public | manifest `ckdNetworkKey`; build constant of vault/login/export bundles | public | Pinned with `scripts/fetch-ckd-key.ts` from ≥ 3 independent RPC providers that must agree, with the block recorded (`ckdNetworkKeySource`, D100); never read at runtime by the pages. Providers are counted by registrable domain; on a production network also by declared operator (`ckdSourceOperators`, three different ones, D904: not in force until the schema admits another network, and a declaration checked in review, not proof). sandbox-dev's three hosts are two operators (FastNear twice, dRPC), accepted on testnet. On every network one host carries one operator across the fields that name it, and a manifest with a key twice in one object is refused (D904, after PR 133's review) |
 | S (CKD secret) | 48-byte G1 point | Browser memory only | vault / export window | Zeroed by `extractPrk` (`packages/core/src/derivation.ts:46`) |
 | PRK | 32 bytes | Vault memory; IndexedDB record as AES-GCM under `K_s` | vault | Zeroed at `expiresAtMs` and after the app's `idle_ttl_ms` with no request that uses the key (each by a timer, and on the first use past it if the timer is late; after the idle limit a `'session'` record can be unlocked again while its share is alive), logout (any tab of the app), a `revoked` broadcast for its share, a newer login. Rotation: new `key_index` |
 | Chain keys (Stellar seed, EVM `d`) | ed25519 seed, secp256k1 scalar | Derived per signature, zeroed in `finally` (`withChainKey`, `derivation.ts:98`) | vault; export window shows one on request, or copies it to the clipboard on the user's click (D268: out of Hana's control from then on, a best-effort blank after 60 s) | In the vault, same as PRK. In the export window (D111, sweep AUTH-1): zeroed and taken off the screen at the first of 5 min after it is derived (`EXPORT_KEY_LIFETIME_MS`, a timer plus a server-clock check on every reveal and copy), the vault session's end (`sessionExpiresAtMs` in the context, or `hana:export-end` from the vault on logout, revoke, expiry or a newer login), the vault frame going away, and the window closing; exporting again needs a new window and a new Google sign-in |
@@ -157,11 +162,15 @@ answer is encrypted to the browser's ephemeral BLS key `a`.
 | Session key | Ed25519, non-extractable WebCrypto | Vault memory; IndexedDB record in `'session'` mode | vault | ≤ the session (≤ 23 h 50 min app setting, ≤ 24 h on chain) |
 | `K_s` | 32-byte AES-GCM key per share | D1 only as `share_enc` under `VAULT_KEK`; vault memory briefly | API generates, vault uses | Ends with the share (idle ≤ `idle_ttl_ms`, absolute ≤ `session_ttl_ms`, revoke) |
 | `COINGECKO_API_KEY` (API Worker, optional, D436) | CoinGecko API key (Pro or Demo); may be shared with other Hana projects | Worker secret; `.secrets/<env>/coingecko-api-key` if a copy is kept | the user | Only in CoinGecko's header, for a demo app in a dev env; a leak costs CoinGecko quota, nothing of Hana's |
+| `EVM_SPONSOR_RPC_<chainId>` (API Worker, required for each sponsored chain outside `local*` envs: the API keeps sponsorship off and `deploy-check` fails without it, D851 as amended; D847; not live) | an RPC provider URL with its API key | Worker secret, set by the Tech Lead | the API's sponsorship reads | Never logged or answered (the client logs endpoint indexes only); the manifest's `rpc`/`rpcFallback` carry no key. Rotate at the provider, then `wrangler secret put` |
 | `VAULT_KEK`, `VAULT_KEK_PREVIOUS` | AES-256-GCM, `<id>:<base64>` | Worker secrets; `.secrets/<env>/vault-kek` (and `vault-kek.previous`), 0600, the only copy | Hana | Generated and set by `scripts/vault-kek.ts init` (wrangler stdin, never printed, file never overwritten). Rotate with `vault-kek rotate`: old value → `VAULT_KEK_PREVIOUS`, new id in `VAULT_KEK`; unlocks and the hourly cron re-wrap (`apps/api/src/vault/kek.ts`, `vault/cron.ts`) |
 | `relayKey`, `relayReadKey` | 32-byte AES-GCM key / read capability | Vault memory; `relayKey` also in the login popup's `sessionStorage` until `/login/callback` reads it (`packages/web/src/auth/login-storage.ts`) | vault, login popup | One login; slot lives 120 s |
 | Session-pool keys `RELAYER_KEYS` | ed25519 function-call keys on `relayer`, receiver `signer` | Worker secret; `.secrets/<env>/relayer-keys.json` | Hana | Default 3 × 2 NEAR. `deploy-contract` deletes and re-adds. The watchdog alerts on each key's remaining allowance and the account's balance (D150, read-only) |
 | Owner-pool keys `OWNER_RELAYER_KEYS` | same, owner methods | Worker secret; `.secrets/<env>/owner-relayer-keys.json` | Hana | Default 1 × 0.5 NEAR; allowance monitored like the session pool (D150) |
 | NEAR relay keys `NEAR_RELAY_KEYS` (D734) | ed25519 **full-access** keys on `near.relay.account` (a function-call key can't sign a `Delegate` action) | Worker secret; `.secrets/<env>/near-relay-keys.json` | Hana | The account's balance is the bound (no allowance exists for a full-access key): keep it small. The hourly `near_relay_balance_low` check; a key also in a pool turns the relay off |
+| EVM relayer key `EVM_RELAY_KEYS` (D834, D849, D851; not live) | one secp256k1 key, the EOA `evm.sponsor.relayerAddress` | Worker secret; `.secrets/<env>/evm-relay-keys.json` (0600, never overwritten, refused where git would track it) | Hana | Generated by `evm-relay-keys <env>` from the platform CSPRNG; only its address is ever printed. `gen` and `env-secrets` refuse it unless its address is `relayerAddress`; deploy-check's `evm` group reads its balance. The `EvmRelayer` object parses it for each critical section and zeroes it after use (never stored, logged or returned); a key whose address is not `relayerAddress` signs nothing |
+| EVM read endpoint `EVM_SPONSOR_RPC_<chainId>` (D851; not live) | an https URL carrying a provider's API key | Worker secret only (`wrangler secret put`), never in the repo or a manifest | Hana | The one endpoint the relayer and the handlers read; never logged or put in an error (`apps/api/src/evm/sponsor-chain.ts`); rotate at the provider and put the new URL |
+| EVM delegate deployer key (D849; not live) | secp256k1, a Foundry keystore (`~/.foundry/keystores/<name>`, encrypted) | the operator's machine, never the repo | the user (Hana admin) | Made by `cast wallet new`; `deploy-evm-delegate` never reads it: `cast send --account` decrypts it after a password prompt on the terminal. Testnet only; no role once the contracts are deployed |
 | `KEYS_UPDATER_KEY` | ed25519 function-call key on `signer`. v1 contract: `set_issuer_key`, `remove_issuer_key`. Governance contract: exactly `set_issuer_key`, `propose_issuer_key_removal`, `execute_issuer_key_change`, installed only by the contract (`add_updater_key`); the API signs nothing else (`apps/api/src/relayer-config.ts` `UPDATER_METHODS`) | Worker secret; `.secrets/<env>/keys-updater.json` | Hana | 1 NEAR allowance. On the governance contract it can only propose (delayed, cancellable) and execute matured changes; a watchdog deletes it when it proposes a key Google doesn't publish. See open issue (e) and D33 |
 | `WATCHDOG_KEY` | ed25519 function-call key on the watchdog's account (manifest `watchdog.account`), receiver `signer`, methods `cancel_issuer_key_change`, `confirm_issuer_key_change`, `pause`, `delete_updater_key`, 1 NEAR | Watchdog Worker secret (its own Cloudflare account); `.secrets/<env>/watchdog-secrets.json` | Hana (operator) | Created by `watchdog secrets <env> init`; rotate by adding a new key, then deleting the old (`docs/operations.md` "Watchdog service"). DoS power only (cancel, confirm a proposed change, pause, delete updater keys) |
 | `WATCHDOG_STATUS_TOKEN` | random bearer token (32 bytes, base64url) | Watchdog and admin Worker secrets (the admin's from C14, uploaded through stdin with `jq -e`); same file | Hana | Read, acknowledge and send a test page: a holder can stop re-sends of an alert already paged, never a first alert or a check, and can ring the founders with a page labelled TEST at most once per 5 min (D449: a nuisance, not a way to hide or forge an alert). In the admin Worker only `src/watchdog.ts` reads it, into the `Authorization` header of its calls to `WATCHDOG_URL` (https origin, redirects refused); never in a response, a log line or the browser (D330) |
@@ -198,7 +207,7 @@ answer is encrypted to the browser's ephemeral BLS key `a`.
 | `EMAIL_SUB_KEY` (K_sub) | 32 random bytes | Issuer Worker secret; `.secrets/<env>/email-sub-key` (0600) plus two offline backups (D81) | Hana | **Never rotated**: it fixes every email user's `sub` and so their address; losing it locks them all out. A leak lets the holder test guessed addresses against on-chain subs (privacy), never mint. K_sup = HMAC(K_sub, "hana-id/suppression-key/v1") keys the suppressions, so they last as long as K_sub (D199) |
 | `EMAIL_CODE_KEY` (K_code), `EMAIL_RL_KEY` (K_rl) | 32 random bytes each | Issuer Worker secrets; `.secrets/<env>/email-code-key`, `email-rl-key` | Hana | K_code MACs the codes in the challenge objects; K_device = HMAC(K_code, "hana-id/device-ticket-key/v1") signs owner device tickets. K_rl keys the limiters (mailbox and recipient domain). Rotating K_code kills live challenges and every device ticket; rotating K_rl resets the limit windows; neither touches suppressions |
 | Owner device tickets | `dt2.` + b64url(expiry ‖ nonce ‖ HMAC(K_device, address key ‖ nonce ‖ expiry)) | The user's browser (batch 8: the popup on `authOrigin`) | the user | 30 days, bound to one exact normalized address (its K_sup HMAC); returned only by a correct code. Grants the address's owner allowance (3 code mails a day per address, all its tickets together; the ticket slot of 3 checks; ≤ 10 ticket challenges per address a day; per mailbox 9 mails and 30 owner challenges) and skips the prefix limits, app quotas, domain caps and the general pool, never a token. At most 5 live per address (a 6th revokes the oldest); revocable per address by staff (`admin/revoke-tickets`). Not stored by Hana, never logged (D198) |
-| Unlock and confirmation tokens | `ug1.` / `uc1.` + 32 random bytes | The address's mailbox only (mailed by `admin/unlock`, `admin/unsuppress`); the issuer keeps only sha256 | the user | One use, 24 h. An unlock token is one owner start (ticket slot, then 2 checks of its own); a confirmation removes the address's suppression. Staff never see them; never logged (D198, D199) |
+| Unlock and confirmation tokens | `ug1.` / `uc1.` + 32 random bytes | The address's mailbox only (mailed by `admin/unlock`, `admin/unsuppress`, in the link's fragment); the issuer keeps only sha256 (the link record's and the grant's names); after an unlock's press, the user's browser (`hana.ug` in `localStorage` on `authOrigin`, ≤ 24 h, D866) | the user | One use, 24 h, the exact address and action they were mailed for. Nothing happens until the support page's button is pressed (a POST; a GET or a scanner does nothing). An unlock token is then one owner start for that exact address (ticket slot, then 2 checks of its own); a confirmation removes that address's suppression. Staff never see them; never logged (D198, D199, D866) |
 | `SENDGRID_API_KEY` | SendGrid API key, Mail Send only (D194) | Issuer Worker secret; `.secrets/<env>/email-issuer-sendgrid-key` | Hana | Its own key, not Hana Wallet's or Wend's, nor the admin Worker's or the watchdog's (D401); rotate in SendGrid, then `put`. A leak sends mail as any sender of the issuer's subuser (Hana's user-mail subdomain: phishing, reputation), not tokens |
 | Sign-in codes | 6 digits | The user's mailbox and SendGrid while it delivers (and in SendGrid's Email Activity for its retention period); the challenge object holds only HMAC(K_code, challengeId ‖ code) | the user | ≤ 10 min, single use, 5 attempts; never logged |
 | Challenge id secret half | 16 random bytes, the second half of the challengeId | The client only; the object is named by sha256 of the public half | the user's session | Decrypts the address in the challenge record (AES-256-GCM, D197); the issuer holds it only during a `resend` or `verify` |
@@ -619,6 +628,16 @@ restricted key with Mail Send only, held by its Worker and one `.secrets/<env>/`
     holds or when its request id was used before (which then fails on `request_id UNIQUE` and rolls the batch back);
     every other statement runs only if that row exists. A replay is `already_applied`, a moved state
     `version_conflict`, and no applied change lacks its ledger row (fault injection on every statement);
+  - who wrote a ledger row and who proposed a guarded change are held to a list by triggers since migration 0027
+    (D916): `app_changes_actor_kind` (`member`, `hana`, `system`, `link`, `platform`) on every insert, the ledger's
+    only write; `guarded_changes_proposer_kind` (`member`, `hana`, `system`, `platform`) on insert and on an update of
+    the kind. A trigger is as strict as the column CHECK it replaced, but `PRAGMA integrity_check` no longer reports
+    the rule: the migration test compares the lists with `ACTOR_KINDS` and `PROPOSER_KINDS`. `platform` (a network's
+    platform key, `docs/partner-platform-spec.md`) can be recorded and shown, but nothing can act as it yet: the RPC
+    `actor` union has no `platform` member, so `ConsoleRpc` and `AdminRpc` refuse it at their input check. Since 0027
+    a ledger row can't be replaced either: `INSERT OR REPLACE` (or any insert) with a request id or `seq` already
+    recorded is refused by `app_changes_no_replace` (a REPLACE's delete fires no DELETE trigger, so before 0027 it
+    could rewrite a row past the append-only and 60-month rules; nothing in the code writes the ledger that way);
   - a member never touches suspension bits 1 or 2; `deleteApp` revokes every key and leaves the app suspended for
     good; staff proposals get the full delay, no waiver but `createApp`'s `no_session`, and are refused within
     `appChangeDelayMs` of a scope assignment; expedite only for an announced member proposal, with a reason;
@@ -637,13 +656,44 @@ restricted key with Mail Send only, held by its Worker and one `.secrets/<env>/`
     its ledger row); `loopback` only for a member's loopback origin on a test scope in a dev env on a non-production
     network;
   - the cancel link is checked as `sha256(token)` against the stored hash, single use, until `active_from`;
-  - a compromised console is bounded: destructive calls (`setSuspended(true)`, `revokeKey`, `rotateKey`,
-    `removeOrigins`, a `googleWebClientId` change) at 5 per org and 20 across orgs per rolling hour (`rate_limited`,
-    and one `breaker` event per limit and hour; a call that changed nothing gets its slot back). Every call fits a
-    hot-DB budget: per-org buckets (10/s, burst 40) under the global one (30/s, burst 60), with the last 10 and 20
-    tokens kept for the kill switches. One org takes at most 12 tokens of the global reserve a minute, and a kill
-    switch that changed nothing is charged to its org's own bucket, not the reserve. Every call is also held to two
-    reads and one batch of ≤ 8 statements;
+  - a compromised console is bounded: destructive calls (`removeOrigins`, `frameOnlyOrigins`, `rotateKey`, a
+    `googleWebClientId` change) at 5 per org and 20 across orgs per rolling hour (`rate_limited`, and one `breaker`
+    event per limit and hour; a call that changed nothing gets its slot back); with the global 20 full, **each org's
+    first 3 of its rolling hour still pass while a global overflow of 60 a rolling hour has room** (D937, the platform's
+    floor rule of D935 with a bound: console organisations aren't capped, and only a staff invite creates one), so
+    four orgs filling the global 20 no longer refuse another org's first removals, and **at most 80 breaker calls pass
+    across every org in any rolling hour** (the global breaker's purpose: a ceiling on mass removals across many
+    organisations at once, from many stolen owner sessions or one console bug, so staff can react). The trade-off,
+    accepted to keep that ceiling hard: about 24 organisations' owners (4 filling the 20, 20 more spending their 3; 80 calls whose
+    batch ran: a call refused before its batch gets its slot back)
+    can again refuse every other org's console removals, frame-only tightenings and rotations for up to an hour
+    (before D937 it took 4 orgs and 20 calls); never their suspensions, revocations or other kill switches, and never
+    staff's.
+    An app's suspension (`setSuspended(true)`, D937: a pure, reversible stop) and a publishable key's revocation
+    (`revokeKey`, D935, the Tech Lead's decision: stopping a publishable key is never blockable by the shared breaker)
+    are outside that breaker, each held instead to 20 an org a clock hour that only that org's members' real stops
+    count towards (an app already suspended, a key already revoked, not found: never counted), so a compromised
+    console suspends and revokes at most 20 each an org a clock hour (up to 40 across an hour's boundary), and another
+    org's calls never refuse them. Rotation stays in the breaker: it stops nothing for the 24 h grace (revoking is the
+    immediate stop) but can't be undone. A hostile member can spend the 20 revocations on keys they create (console key
+    creation has no quota) and so hold back the owners' console revocations for the rest of the clock hour; owners
+    still suspend, and staff and the platform revoke (D935, to confirm: a console key-creation quota). Suspensions
+    can't be spent that way by a member: suspending and resuming are an owner's, and a resume needs a fresh sign-in.
+    Every call fits a hot-DB budget in **two classes that never charge each other** (D937): ordinary calls take per-org
+    buckets (10/s, burst 40) under the global one (30/s, burst 60), with no reserve, and **no platform call reads or
+    charges any of these** (D938: the platform API's calls have buckets of their own, so neither surface can refuse the
+    other's ordinary calls); **kill switches** (suspend,
+    `removeOrigins`, `frameOnlyOrigins`, `turnOff`, `revokeKey`, `removeLabels`, `cancelPlatformKey`, an owner
+    action's safety methods) take only their org's kill bucket (1/s, burst 60: 10 of the largest, 6, at once, 10 a
+    minute after) and the console's global kill bucket (10/s, burst 300), and **each org's first 5 kill switches of a
+    rolling minute pass whatever the global kill bucket holds**. No token is ever given back: a kill switch that
+    changed nothing has paid its own org's kill bucket. So no org's reads, writes, kill switches or no-ops can take what
+    another org's kill switches need below its floor; the global kill bucket bites only when more than ten orgs use
+    kill switches at their full rate at once, and then each org still has its 5 a minute. Its hard ceiling on the hot
+    D1: at most min(120 N, 900 + 30 N) kill-switch statements in a first minute and min(60 N, 600 + 30 N) a minute
+    after, N the organisations using kill switches; **console organisations are not capped**, so the floor's part grows by 30 a minute per
+    organisation (3 600 a minute at 100, 18 600 at 600): the bound on N is staff's onboarding (only a staff invite creates an organisation; D937, to confirm). Every
+    call is also held to two reads and one batch of ≤ 8 statements;
   - emailed-link cancels (unauthenticated) have their own limits, never the members' budget: per client IP (IPv6 by
     /64), then a link-read budget sized for D1 (50/s, burst 100), both before the token is read. A cancel whose token
     verifies on a pending change is never refused after that. Residual: denying a valid link cancel takes a sustained
@@ -692,6 +742,422 @@ restricted key with Mail Send only, held by its Worker and one `.secrets/<env>/`
   - no Hana API accepts an identity token: `verifyIdToken` refuses `typ: hana-identity+jwt` or `iss` =
     `IDENTITY_ISS` first (`400 bad_token`), and the contract takes RS256 issuer keys only;
   - logs carry the app id, outcome, code, kid and timings, never a token, `sub`, `sid`, address or body.
+
+### Platform keys (D918; `apps/api/src/platform/keys.ts`, migration 0028; tests `apps/api/test/platform-keys.test.ts`, `migration-0028.test.ts`)
+
+A key in force authenticates the platform API's requests (D927, "Platform API" below); these hold for the credential's life:
+
+- **Only public keys.** The registration takes a PEM `PUBLIC KEY` or a public JWK; anything private (a `PRIVATE KEY`
+  block, a JWK with `d`) is refused before any sign-in and never echoed or stored; the point is checked on the P-256
+  curve twice (console-core's arithmetic and WebCrypto's import). Logs and the ledger name the key by its id and
+  fingerprint, never its value.
+- **Who registers, accepts, confirms.** An on-chain owner of **each** scope (`confirmStepUpScopes`: the nonce bound to
+  the env, the signer, the org, the scopes, the fingerprint and the label, with its own domain per kind, then the
+  owner read uncached for every scope, then one reservation), or staff, whose key is unusable until an owner accepts it
+  or a second staff member (another Access subject and another email) approves it, held by the table's CHECKs too.
+  ConsoleRpc's confirm and accept take only a member actor; AdminRpc has no confirm or accept; the writers refuse any
+  other actor kind themselves; the platform API has no route that does (its two routes, D927, read the key and stop it). A platform key can confirm, accept or register nothing.
+- **Four eyes on a real-money setup** (`four_eyes`, written once: on every network but `testnet`, a missing or unknown
+  one included): the confirmer's console user, Google `sub` and email (without dots and `+tags`) differ from the
+  registrant's, in the commit predicate and table CHECKs (a four-eyes confirmation must carry its email key, a staff
+  acceptance too); an owner since before the registration, without a break (the console's check: the API holds no
+  roles; a demotion or a removal restarts it). The acceptance screen runs the same person checks before any sign-in.
+  An org with one owner waits the 24 h. What it can't catch: one person with two genuine Google accounts, both owners
+  long enough; two owners who collude; a compromised console server (it could skip the email and owner-since checks,
+  not the user and `sub` checks).
+- **No early key.** A key is in force only once announced (`notified_at`), at `unconfirmed_active_from` ≥ the
+  announcement + its stored `min_delay_ms` (≥ 24 h outside `local*` testnet envs, always on mainnet), or earlier only
+  with a confirmation: CHECKs and triggers refuse any other writer, against the database's own clock (an announcement
+  never more than 5 minutes back, its wait from the database's now less 2 minutes; `active` without a confirmation
+  never before its date). Nothing waives it.
+- **No row replaced.** An `INSERT OR REPLACE` (which deletes the row it collides with and fires no DELETE trigger) is
+  refused on `platform_keys` (any of id, public key, thumbprint, request id, or a link hash already held) and on
+  `platform_orgs` (the freeze and the switch can't be reset that way).
+- **Revocation is immediate** and cancels, in its own batch, every waiting web address the key proposed; an expiry,
+  the switch-off and a freeze do the same (any key of the org), and the switch-off and the freeze cancel the org's
+  waiting keys. A cancelled, revoked or expired key never comes back (trigger). Switching the platform back on needs
+  every key working or waiting named as reviewed, checked in the commit and by the table's trigger, never while frozen.
+- **An owner's stop is never refused by the console's shared budget or breaker** (confirmed by the Tech Lead, D928;
+  the figures of its own limits still to confirm, D918 7a), and goes ahead
+  if its own limiter errors (logged at error level): it has limits of its own, per member and per org, on objects nothing else draws on, checked before any database work; a repeat
+  that changes nothing is answered from the key's marker without the database; a global ceiling refuses only no-ops;
+  a burst of stops is an alert. One org's calls can't hold back another org's stops.
+- **7 days after a security-contact change**, no registration, acceptance, approval or confirmation (M5), and a
+  waiting key's announcement is held back (it is never sent to a list just changed); the key's page says until when.
+  Its lapse runs 7 days from the hold's end, and at most 28 days from its registration however often the contacts
+  change.
+- **The freeze mirror** (`platform_orgs.frozen`; D918's second-review state machine). The console's `orgs.status` is
+  the truth. A freeze of the mirror is always written and restarts `frozen_at`; an unfreeze, by anyone, needs the
+  console read as active just before it and is refused while `frozen_at` is less than 10 minutes old (console-core
+  `mirrorUnfreeze`, in the API's plan read and commit predicate; the hourly check's is also a compare-and-swap on the
+  version it listed). The staff route freezes the mirror, then the console, then the mirror again, and unfreezes the
+  console, reads it, then the mirror. The hourly check reads every page of both lists and, for each difference, the
+  console again before its write (where the list said frozen it freezes unless that read says active, and also when
+  the console can't be read: tightening wins on uncertainty; an unfreeze needs a read saying active); a frozen org
+  without a mirror row is fixed and logged at error level; never loosened
+  from a short read; a backlog over 10 logged at error level. **Invariants**, proved over every interleaving of two
+  staff members and one check with any one call failing, the console unreadable at each step among them
+  (`apps/admin/test/freeze-mirror-interleavings.test.ts`): the
+  mirror is never unfrozen while the console is frozen beyond one check, and never without an error-level log; it is
+  never frozen while the console is active beyond the grace plus one check, and always repairs without a console
+  write. **Remaining windows, which the platform API's request check inherits** (it reads the mirror, D927): a staff freeze whose mirror writes
+  both fail, or a call that stalls more than 10 minutes between its read and its write, can leave a frozen org's keys
+  accepted until the next hourly check (logged at error level); after a freeze whose console half failed, or an
+  unfreeze within 10 minutes of a freeze, the keys stay off up to about 70 minutes. The console's own routes enforce a
+  freeze at the point of use (its `orgs.status`), independent of the mirror; the API's writers read the mirror.
+- **What the database holds, and what it leaves to code.** Held by CHECKs and triggers on `platform_keys` and
+  `platform_orgs`: the life cycle's moves, no early key (by the database's clock), a key's year (`expires_at` =
+  `active_from` + 365 days, both fixed once in force), no replace and no row moved to another org, four eyes' people
+  (user, `sub` and email key), the switch-on's review (key expiry by the database's clock) and the frozen refusal, a
+  freeze's time. Left to the API's writers and their commit predicates: who may act (actor kinds), the owner's
+  on-chain check, owner-since (the console), the 7-day contact rule and the lapse, the quota, the unfreeze's grace and
+  the switch-off (staff only). A future rebuild of either table must create 0028's triggers again (named in its
+  header; a test checks them after the last migration).
+- **People's addresses stay within the org.** The console names a key's registrant, acceptor and confirmer only from
+  the org's current members ("a former member" otherwise); four eyes reads a departed registrant's address for its
+  comparison only, never returning it. The admin Worker's notices name people from that org's `listMembers` only.
+
+### Platform API (D927; `apps/api/src/platform/request.ts`, `routes.ts`, migration 0032; tests `apps/api/test/platform-request.test.ts`, `migration-0032.test.ts`, console-core `platform-request.test.ts`)
+
+A network's backend's requests to `{API}/v1/platform/…` (spec A2, A3; findings M2, M3, M4, L1, L2, L5, L8). Piece P3:
+authentication, admission, the key's own credential and its self-revoke; the app operations are piece P4's (next
+section).
+
+- **No bearer secret.** Each request is signed with the key's private half (the network's KMS; we hold only public keys)
+  over the env's `ENV_NAME` and `SIGNER_ACCOUNT`, the method, the one parsed path and query, the key id, the timestamp,
+  a single-use nonce, the `Idempotency-Key` and the body's sha256: a logged or captured request can't be altered, sent
+  to another env, or used again. Plain ES256, raw `r ‖ s`; both S values accepted (replay is stopped by the nonce, not
+  by the signature's form); DER, padded or other alphabets fail the header's form. Vectors from an independent
+  implementation (node:crypto and its own BigInt ECDSA) include a high-S one that verifies and a DER one refused.
+- **One parse.** The path and query are matched in full against exact rules (no empty, dot or encoded segment, no
+  trailing slash) on the runtime's own parse of the URL, which is also what the message is built from: nothing is
+  normalised, and a request signed over a path the parser would resolve differently fails. Dot segments never reach the
+  Worker (the URL parser resolves them first); one that escapes `/v1/platform` reaches another route, not the platform.
+- **Before any signature work**: the per-IP window, the `Origin` refusal (never for browsers, no CORS), the method,
+  path, route, header size (16 KiB), body rules (16 KiB, JSON, no encoding; streamed, never buffered past the limit),
+  and the authentication headers' forms; then the ±60 s clock. A malformed request costs no D1 read.
+- **No oracle in the answer.** Every authentication failure (unknown, stopped, expired, waiting or never announced
+  key, a bad or malformed signature, another env's request, a missing or malformed header) answers the same status,
+  body and headers byte for byte. An unknown or not-in-force key is verified against a fixed dummy point hashed to the
+  curve (nobody knows its private key; a key's own point is used only when it is in force and imports, F7), so check 5
+  always costs one import and one verification. **What stays observable, honestly** (F2, F5, N4): an id on the
+  isolate's list of announced keys costs one D1 read and any other id none; past a full IP window an unlisted id's 401
+  comes at once, faster than a verification (it says only "not on the list", which the 429 there used to say
+  outright); and past a full IP window a listed id's
+  overflow fills (a 429 after 20 requests naming it from one subject) where an unlisted one keeps getting the 401. So
+  someone who already holds a key id can learn whether it is still announced here; ids are 96 random bits, so nobody
+  else learns anything. A known key's failure counter runs after the answer, on its own failure object, and stops calling it once
+  the minute's alert has fired. The reason is in the request log only; failures are never stored in `platform_calls`.
+- **The per-IP window counts only requests not admitted** (M2): failures and refusals after a valid signature (switch
+  off, frozen, replay, rate limited) use it; an admitted request gives its slot back. Its subject is an IPv4 address
+  or an IPv6 /48 (F5). When it is full: an id not on the isolate's list of announced keys gets the one 401 at once, with
+  no body read, no D1 read and no verification, so the work stays bounded (N4); a listed id goes on under that key's own overflow window **for that IP subject** (20 a minute, N1), so an
+  attacker on another address spends nothing of a victim's; past that, a self-revoke's signature is checked against
+  the listed point, CPU only, and a valid one always goes on to check 5 (which still decides: a key stopped since the
+  list was read fails there); failed ones are counted, 60 a minute per key and subject, past which revokes from that
+  subject are refused unchecked (the CPU bound). **Why it matters:** Cloudflare gives every Worker's cross-zone
+  subrequest the one `CF-Connecting-IP` `2a06:98c0:3600::103` (Cloudflare's HTTP headers reference), so every backend
+  on Workers shares one subject. **The true residuals:** someone who knows a key's id and sends from the **same IP
+  subject** can hold that key's ordinary calls out of that subject for a minute at a time, and its self-revoke too
+  with over 60 forged revokes a minute; and any tenant of a shared egress address can trip the Cloudflare edge rule
+  (100 requests per 10 s per IP, Block 10 s) for every backend behind it, self-revokes included. So a production
+  backend needs a dedicated egress IP (`api.md` "Platform API", `operations.md`). The key works from any other IP;
+  owners and staff stop it in the portals whatever happens here; the attacker's failures raise
+  `platform_auth_failures`. The edge rule is a gate before the platform is switched on anywhere.
+- **The nonce** is held on a pinned object per key until timestamp + 120 s (past which the timestamp is refused
+  anyway), at most 300 fresh nonces a minute per key (its size bound); a replay is `409 request_replayed`, before the
+  key's quota is charged, so a replayed capture can't burn the network's quota. A valid self-revoke is outside the
+  cap, so a thief filling it can't hold back the network's own stop (F1).
+- **The platform's own breaker** (M3): web address removals (D935: the only platform call that signs people out) are
+  counted on `platform:breaker:org:<org>` (10) and `platform:breaker:global` (30 a rolling hour), apart from the
+  console's `console:breaker:*`. **No org's kill switches are blockable by other orgs (D935):** each org's first 5
+  removals of its rolling hour pass whatever the global count (every admitted one still counted on both lists), so
+  three orgs filling the global 30 don't refuse a fourth's; suspensions and publishable key revocations are stops
+  outside the breaker, each held to the org's own clock-hour quota (60 suspensions; 20 revocations, since a revocation
+  can't be undone; only those that change something count); the cancel counts towards none of these. A refusal's
+  `retry-after` is when the call would pass (L1, L3). **What the global breaker is for:** a ceiling on removals across
+  every network at once (many keys stolen together, or one bug in a client every network runs), so staff can react
+  before partners' users are signed out everywhere; with the floor it is at most 10 × N and 5 × N + 30 removals a
+  rolling hour, N ≤ 20 the orgs with the platform switched on (below): at most 130.
+- **What a stolen platform key can do in an hour**, at most: suspend every app in its reach (10 by default; suspend
+  and resume up to 60 times); revoke 20 publishable keys (they can't come back: new ones are made); make 10 removal
+  calls, each removing every web address of one app (signing its users out), so all the addresses of its 10 apps;
+  cancel every web address the organisation's platform keys asked for that still waits (up to 30). Every one only on
+  its own org's platform-created test apps. **And, accepted (D935, L1):** whoever holds one of an
+  org's two keys can spend the org's kill bucket (below) with no-ops, about 13 a minute, and so hold back the other
+  key's API kill switches; the owners stop the stolen key in the portal, and the portal's and staff's stops never use
+  that budget.
+- **Two budget classes that never charge each other (D935, after PR 161's second full review).** An **ordinary**
+  platform call takes its cost from its org's bucket (`platform:bucket:org:<org>`, 8 statements a second, burst 40: 520
+  a minute) and the platform's global bucket (`platform:bucket`, 10 a second, burst 60: 660 in a first minute, 600 a
+  minute after), with no reserve, and **never from any of the console's buckets** (D938). Before D938 it also needed
+  the console's global bucket at its cost plus 30 and took its cost from it: that floor kept the console at least half
+  its burst whatever the networks did, but the reverse wasn't protected (three organisations' console members reading
+  at full speed held that bucket low and refused every network's ordinary calls: 0 of 300 admitted). Now the console's
+  protection is the platform's own global bucket, which holds every network's ordinary calls together to 10 statements
+  a second, whatever the number of organisations; and the console can't refuse the platform's (tested in
+  `surface-buckets.test.ts`: 3 and 10 organisations' console floods leave networks' ordinary calls exactly as with no
+  console traffic; 20 networks flooding leave the console's reads and its whole burst of 60, where before it had 34).
+  A **kill switch** (remove, cancel, suspend, a publishable key's
+  revoke) takes its cost from its org's **kill bucket** (`platform:kill:org:<org>`, 2.5 statements a second, burst 44:
+  about 13 kill switches of the largest cost, 11, a minute, 4 at once) **and nothing else**: no other org's calls,
+  ordinary or kill, can slow it, and it never slows anyone's ordinary calls (tested: a victim's kill switches at their
+  full rate, 17 in its first minute and 13 after, beside 5 and 19 orgs flooding ordinary calls, real kill switches and
+  no-ops; its ordinary calls exactly as many, 295 of 900 tries of cost 5 in 3 minutes, as under an ordinary flood alone).
+  **No tokens are ever given back**: a no-op kill switch pays its whole cost from its own org's kill bucket (it hurts
+  only that org); only a removal that changed nothing gets its breaker slot back, and quota units come back only when
+  no ledger row was written. No reserves, shares, negative balances or refunds remain (an earlier design of this PR had
+  them; PR 161's reviews found each could be gamed).
+- **The hard ceiling: at most 20 organisations** (`MAX_PLATFORM_ORGS`, a code constant; to confirm, D935). Staff's
+  switch-on refuses a 21st (`conflict`, in the plan read and in the commit predicate, so two switch-ons racing can't
+  pass it); the limiter backstops it: at most 20 distinct orgs' kill buckets in any minute (`platform:kill:orgs`), a
+  further org's API kill switches refused (`kill_orgs`, failing closed for that org only, logged `kill_orgs_full` at
+  error level; the portal's and staff's stops are unaffected). **The platform's load on the hot database, at most:**
+  ordinary calls 660 statements in any first minute and 600 a minute after; kill switches 20 × (44 + 150) = 3 880 in a
+  first minute and 3 000 a minute sustained; together 4 540, then 3 600 a minute (60 statements a second), on the one
+  hot D1 the console and the API also use, beside the console's own budgets (ordinary 30 statements a second, now apart
+  from the platform's: **both surfaces' ordinary calls together at most 2 520 statements in a first minute and 2 400 a
+  minute after**, where before D938 the platform's were inside the console's 1 860 then 1 800; and the console's kill
+  switches, D937). Tested at N = 20
+  over idle-then-burst minutes. Requests refused before admission (a failed signature, a replay, a switched-off org)
+  are bounded by the per-IP and per-key failure windows, as before.
+- **One monotone clock per limiter object (D935, H1).** Every bucket, window, breaker list and stored `at` is reckoned
+  on the object's clock: the greatest of its own `Date.now()`, every time it used before and the caller's time. A
+  caller's time only moves it forward: a stale one (a `now` taken before a slow upload) can't move a bucket's `at` back
+  and be credited the same refill twice, nor pick an older window. (Before, a 10 s stale kill switch took the platform's
+  bucket from 25 to 60 at one instant; one org alternating stale and fresh calls was admitted 1 540 statements in a real
+  second; 6 orgs 4 620 in a minute: each tested now within its bound.) Undo calls (`unhit`) touch only the window still
+  current. A caller's time ahead of the object's own `Date.now()` moves it at most 5 s (after PR 161's third review,
+  M1: logged `caller_clock_ahead` at error level), so no time, however far ahead, can poison an object; the tests lift
+  this clamp through `LIMITER_TRUST_CALLER_CLOCK`, honoured only with ENV_NAME `sandbox-test`, which no manifest uses
+  and no generated config sets (tested). Markers that guard something checked fresh elsewhere take a `notAfter` (L1):
+  the platform's nonce (timestamp + 60 s), session proofs, Home's request counters, owner and step-up tokens are
+  refused, not marked anew, once the object's clock is past it (a stall between the check and the marker can't turn a
+  replay into a new request), answered with each route's existing stale or expired code (`reserveFresh`); probes that
+  only look for a marker read it (`marked`) and write nothing. A manifest in `envs/` may not be named `sandbox-test`
+  (`parseManifest`). A property test (random admits and settles, stale and future
+  times, clock jumps, costs 0 to 1 000, 24 orgs) holds every bucket at or below its start plus its refill on the
+  object's clock less what it gave. **The platform handler** reads the body within 5 s (else `400`, the same for every
+  key id, before any signature work) and reads its clock again once the body is in: the timestamp window is checked
+  again then, and every limiter and record uses that time. A valid self-revoke has no admission: at most 10 a minute
+  per key (N3), and the first that lands stops the key.
+- **Each key's kill-switch reserve (D935).** A kill switch (remove, cancel, suspend, a publishable key's revoke) that
+  the key's ordinary windows (60 a minute, 2 000 a UTC day) refuse is counted instead on the key's own `kill:minute`
+  (10) and `kill:day` (100), in the same call on the key's object (atomic: parallel requests can't both take the last
+  slot), and given back with the ordinary charge's rules. Split across an org's 2 keys, that is at most 20 more a
+  minute and 200 more a day per org, still under the org's kill bucket, the breaker and the stops. Fails closed on a
+  limiter error, as every ordinary platform call does.
+- **Who may authenticate**: a key in force here (announced, its date passed, not expired, not revoked) of an org whose
+  switch is on and which isn't frozen, read from the API's mirror. **The freeze's lag, honestly:** the mirror follows a
+  console freeze at once through the staff route, but if both of that route's mirror writes fail (an error-level log,
+  the route answers 502) the org's keys keep authenticating until the next hourly check freezes the mirror, up to about
+  an hour (D918's I1); the console's own freeze still refuses its members at once. Revoking the key or switching the
+  platform off is immediate and doesn't depend on the mirror.
+- **The self-revoke (L5)** works with the switch off and while frozen. Only a **valid** one (a JSON object with at most a
+  valid `reason`) skips the key's and the platform's limits and the nonce cap, since it can stop the key once; it is
+  held to its own window (10 a minute per key, N3), so while a revocation can't land (a D1 error) valid ones can't pile
+  up rows and nonce markers, and only valid ones (which stop the key) fill it; if one doesn't stop the key (a race
+  lost, an error) it is charged to the key's windows afterwards. An invalid one is an ordinary call,
+  held by check 8, so a key's holder can't use it to write unbounded `platform_calls` rows (F1). A valid one goes ahead
+  if a limiter errors (logged at error level): a replay could only stop the same key. Every other request fails closed
+  (`503 rate_limiter_unavailable`). Its ledger request id names the key (F4), so one Idempotency-Key stops each key.
+- **Published private keys refused** (F8): the P-256 generator, its double and the test vectors' key can't be
+  registered as platform keys outside `local*` test envs.
+- **Reach.** P3's two routes and P4's nine (next section); no route registers, accepts, confirms or brings back a key,
+  confirms a web address, or calls ConsoleRpc or AdminRpc (a test walks every route and a path named after every RPC
+  method, with every RPC method spied).
+- **Records** (L7): every admitted call in `platform_calls` (append-only, 13 months, no signature, nonce or body); what
+  wasn't admitted only counted and logged. `platform_auth_failures` and `platform_quota` events for staff.
+
+### Platform app operations (D929; `apps/api/src/platform/ops.ts`, `routes.ts`, migration 0033; tests `apps/api/test/platform-ops.test.ts`, `migration-0033.test.ts`; built, not merged, not deployed)
+
+Piece P4 of `docs/partner-platform-spec.md` (A1, A4, A5, A8, A9; findings H1, H2, L3, L4, L15, L16, M7): what a
+network's backend may do with its platform key, and what holds it there. **Address impact: none** (no key, path,
+address or existing ID changes; an app created here gets its own User IDs as any app on a marked scope does, D919).
+
+- **The reach (H1), in the SQL of every call.** Only apps the key's org created through the platform, on a test scope
+  the key names, not deleted. It is a predicate on the writer itself (`Writer.reach`, `changes/cas.ts`), which every
+  plan read (`planApp`, `planChange`) and every commit row (`commitOnApp`, `commitOnChange`) adds, so no reused writer
+  can forget it, and a write not on one app (`commitOn`) refuses a writer that has it. The commit predicate also holds
+  the key in force (by the request's clock and, for its expiry, by the database's) and the org's switch on and, but
+  for a kill switch, not frozen: the scope given to another org, the switch off, the key revoked or expired or the
+  org frozen between the read and the batch make the write write nothing. A live app, a staff-created app (the
+  network's own site), an app on a scope the key doesn't name and another org's app answer the same bytes as an app
+  that doesn't exist (tested for every route). **What the reach rests on:** `apps.created_by_kind` (fixed by 0026's
+  trigger; 0033 also refuses a replacing insert that changes it) and the key's scopes (fixed by 0028). A bare D1 write
+  can still insert any row; the triggers stop a write changing what an existing row means.
+- **The cancel (H2)** finds only a waiting web address a platform key of the org proposed (`g.kind = 'origin_add' AND
+  g.proposed_by_kind = 'platform'`, in the plan read and the commit): a member's, staff's or policy change is
+  `not_found` to the platform.
+- **Web addresses (M7, N3).** The live-scope rules on every scope; each a platform proposal (the key's id as
+  proposer); **at least 24 h from its announcement in every env but a `local*` test env**, unless an owner confirms
+  it (P10, not built: until then nothing can). **What the database holds and what code holds** (after PR 157's
+  review, N1): the 24 h figure is code's: the proposal records its wait in `platform_origin_waits.min_delay_ms` from
+  the env (`platformMinDelayMs`: 24 h, a `local*` test env's own delay), and the database holds only that it is at
+  least 60 s (it can't tell a `local*` env from another). From then on the database holds the rest, whoever writes:
+  the earliest time is written once by the ack, at least that recorded wait after the announcement and from the
+  database's now, and 0033's triggers refuse an `active_from` on the change or the gate's
+  `app_origins` row before that time (matched by app and web address, so clearing `change_id` doesn't help), a
+  replacing or re-inserted gate row, a waiver, an expedite, a second or back-dated announcement (5 minutes' grace), a
+  change recorded `active` before its time (2 minutes' skew), a shorter wait, a changed proposer or web address, a
+  deleted or replaced waiting proposal or wait, a cancelled one brought back. The CLI's `app:changes:announce` refuses
+  a platform proposal (only the admin Worker announces those); `AdminRpc.expediteChange` refuses every non-member
+  proposal. **Residual:** the 2-minute and 5-minute clock tolerances (negligible against 24 h); the admin Worker's
+  announcement email still states the env's own delay for these (the wait line is P10's, with the Confirm link), so
+  until P10 an email on a dev env says "in a minute" while the change waits a day: the platform switch stays off until
+  P10 (the spec's gates).
+- **Suspension (L4).** `apps.partner_bit_by` says who holds the partner bit: the platform's suspend holds it only
+  when it was clear; a member's suspend always leaves it a member's (taking the platform's over, with a ledger row);
+  the platform resumes only its own, and a take-over landing between its read and its batch makes its resume write
+  nothing. NULL with the bit set (every suspension before 0033) reads as a member's (fail closed). Journear's bits are
+  never the platform's.
+- **Idempotency (L3).** A write's ledger request id comes from the org and the Idempotency-Key (unique for the
+  ledger's 60 months); `platform_requests` (its insert wants a ledger row of that key with that id; never updated,
+  replaced or deleted within 7 days) tells a retry (the first result again) from another call (`idempotency_conflict`)
+  and another key (`conflict`) for 7 days.
+- **Look-alike names (L15)** on the same scope only (any creator: the network's own site's name too); the refusal
+  never names the other app, and no answer gives the ledger's sequence.
+- **Quotas** (A5) per org, kept low: 2 creations an hour and 5 a UTC day; 20 web addresses an hour and 30 a day; 20
+  publishable keys an hour and 50 a day (revoked keys are kept: churn is bounded, and with two `app_keys` indexes no
+  platform read and no key write grows with an app's revoked history, after PR 157's review, M1; the console's and
+  staff's own app read, `getApp`, still lists every key, open in D929); 30 waiting (checked in a create's and a
+  proposal's plan read, `429 platform:waiting_origins` before any quota unit, and in the batch: PR 160's review, M1); 10 apps (staff raise
+  `platform_orgs`); 60 suspensions and 20 publishable key revocations that change something a clock hour (D935). A quota is taken after the write's checks and given back only when nothing committed. The kill switches (remove, cancel, suspend, key revoke) work while
+  frozen and spend only their org's kill bucket (and, past a key's windows, its kill-switch reserve); only the remove
+  is counted by the platform's breaker (10 an org, 30 across orgs a rolling hour, each org's first 5 past the global
+  count), its slot given back once when it changed nothing (D935).
+- **Revocation, the switch-off and a freeze** cancel every web address the key (or the org's keys) proposed that
+  still waits, in their own batch (D918's `cancelPlatformProposals`), tested against what these operations write.
+- **What it can't reach** (tests: the import allowlists of `routes.ts` and `ops.ts`; the route walk): registering,
+  accepting or confirming a key; confirming, expediting or waiving a web address; policies, raw signing, settings,
+  labels, the mainnet demo; staff or member functions; ConsoleRpc or AdminRpc.
+
+### Platform screens (D930; `apps/api/src/platform/activity.ts`, the console's `activityRoute`, the admin's platform queue; tests `apps/api/test/platform-screens.test.ts`, `apps/console/test/platform-screens.test.ts`, `apps/admin/test/platform-notices.test.ts`, `apps/admin/test-spa/platform-screens.test.ts`, `apps/e2e/tests/platform-screens.spec.ts`; built, not merged, not deployed)
+
+Piece P5 of `docs/partner-platform-spec.md` (A11; findings L7, L14, H3's warning). **Reads only, no new reach.**
+`ConsoleRpc.platformCalls` answers a member the calls of the org named by the console's own membership check (the
+route matrix lets any member read, as the Audit; a member already sees every app of the org); it never carries the
+caller's network (`ipPrefix` is staff's). `AdminRpc.platformCalls` and `platformQueue` take staff only (a member or
+the system actor is refused). The console's `keyLabels` come from `listPlatformKeys` of the caller's own org; another
+org's key never gets a label. Every app name, label and web address on these screens is rendered as text (React's
+escaping in the console, `h()` text nodes in the admin), an internationalised web address with its plain form beside it
+and a flag. A page of activity reads at most 1 000 rows (a bounded window, not an index on the app). What fails before
+the signature verifies is still only counted, never shown (L7). The one email per platform request keeps one cancel link
+per web address (each its own HMAC token, each change acked with its own hash), and is acked only after every send was
+accepted, as every notice. Its date is a **lower bound** ("no sooner than"): the wait starts at the ack, after the sends,
+so no copy (one from an earlier, failed attempt included) states a time later than the real one, and none claims an exact
+time. A notice that keeps failing ahead of a request can't hold that request back: a request cut by a full page is read
+again whole (a wider page), and only one still cut waits, logged `request_cut`. **What P5 doesn't do** (P10's): owners as recipients of a platform proposal's email, its
+Confirm link and the owner's confirmation; until then nothing brings a platform web address into force sooner, and
+the screens say it waits 24 hours.
+
+### Owner confirmations and four eyes on shared wallets (D931; `apps/api/src/changes/confirm.ts`, migration 0034, console migration 0007, `apps/console/src/confirmations.ts`; tests `apps/api/test/origin-confirm.test.ts`, `migration-0034.test.ts`, `apps/console/test/confirmations.test.ts`, `migration-0007.test.ts`, `scripts/test/ledger-check.test.ts`, `admin-apps.test.ts`; built, not merged, not deployed)
+
+Piece P10 of `docs/partner-platform-spec.md` (A15, A7, A11; D914, D917). A web address the platform proposed, or one
+Journear staff add to a platform-created app or to any app of a scope marked as shared (**four eyes**), waits at least
+24 hours after its email (every env but a `local*` test env), unless a second person confirms it; then it is in force at
+once. **Nothing a platform key sends confirms anything** (no platform route; `ConsoleRpc.confirmOrigins` takes a member
+actor only, its input can't even name a platform actor), and staff never confirm a platform proposal.
+
+- **Who.** A console `owner` of an active org (the console checks the role, read fresh, when the action is built and
+  again in the step-up's callback) who is an **on-chain owner of the app's scope**, checked by the API itself just before
+  the batch (`confirmStepUp`: an uncached `get_scope`; `not_owner` otherwise), with a **fresh Google sign-in** verified by
+  the API (signature, a console audience in force, `iat` at most 300 s old, the session's own `sub`, no claim outside the
+  allow-list). For a staff proposal under four eyes, also a **second staff member**: another Access subject **and**
+  another email (dots and `+tags` aside) than the proposer's, with a reason of at least 20 characters
+  (`AdminRpc.confirmStaffOrigins`), held in code, in the commit predicate and by the database. The proposer is never
+  the confirmer, and an owner signed in with the proposing staff member's email is the same person (refused too).
+- **The token is bound** to exactly the set: the step-up's nonce is the `origin.confirm` layout
+  (`hana-id/console-origin-confirm/v1`, its own domain: no origin-add, settings, label, key or owner-action token stands
+  in for it) over the signer, the env, the org, the app, the scope and the sorted change ids with their web addresses
+  (independent vectors). It is single use (reserved in `owner-actions:tokens`, after every other check, so a refusal never
+  uses it up) and the database holds it too: `origin_confirmations.token_sha256` is the token's sha256 (the reservation
+  key, never the token), and one token confirms one set (a second request with it is refused by trigger).
+- **One set, all or nothing, no time-of-check gap.** 1 to 20 web addresses of one app and one proposing request; each
+  an announced, waiting, unconfirmed `origin_add` with no waiver; for a platform proposal the key in force with the app
+  still in its reach (its org, a scope the key names, a test scope, platform-created) and the org's switch on; the org
+  not frozen; the app not deleted nor suspended by Journear (bits 1, 2). All of it is in the plan read **and** in the
+  commit predicate (the count of qualifying changes must equal the list's length), so a cancel, a key revocation, a
+  switch-off, a freeze, a staff suspension or a deletion landing between the read and the batch makes the confirmation
+  write nothing (`version_conflict`); whichever lands first wins. A change of another org or another app answers one
+  identical `not_found`, word for word as one that doesn't exist.
+- **In the database too** (migration 0034; `ledger-check` holds the ledger tables' shape, so no column of
+  `guarded_changes`): `origin_confirmations` is the only record that lets `active_from` move earlier than a recorded
+  earliest time, and only to the confirmation's own time. Its insert trigger wants the confirmer's own ledger row
+  (`origin.confirmed`, same actor and `sub`), a confirmation never back-dated by the database's clock, no notice yet,
+  and a change that may be confirmed now by that person (the rules above that the database can see, the key by its
+  revocation and expiry); one row per change, never replaced, fixed but for its notice (written once, with the removal
+  link's hash and exactly 7 days), never deleted while its change exists. 0033's three earliest-time triggers are
+  replaced by versions that allow exactly that one earlier time. `staff_origin_waits` holds a four-eyes staff
+  proposal's wait like 0033's platform waits (written by the proposal's `INSERT … SELECT`, so a scope marked between the
+  read and the batch is not missed: a staff `origin_add` on such an app without its wait is refused by trigger); no
+  waiver, no expedite, announced once with its earliest time, never early, never back, never deleted while waiting.
+  Every rule is tested against bare D1 writes. What it can't stop: a writer with full D1 write access can insert a
+  ledger row and a confirmation row together (the database holds the shape of a confirmation, not who wrote it).
+- **Requests.** A GET never confirms: the email's Confirm link opens a console page behind the sign-in; the confirm is
+  a console `POST` step-up under the console's CSRF rules. The cancel link stays one click. Limits: 20 confirmations a
+  clock hour per member and 40 per org; staff in buckets of their own (20 per staffer, 100 across staff), never an
+  org's (after PR 159's review: a staffer naming an org can't lock its owners out); each attempt counted before anything
+  is read, failing closed. A scope is marked as shared only once no staff web address of its apps is still waiting
+  (code, commit predicate and trigger), so none stays on the plain path.
+- **Records.** One `origin.confirmed` ledger row per confirmation (the member and the step-up's `sub`, or the staffer),
+  listing every change; the console's `audit_log` row with the step-up's id; the confirmation rows. The platform's view
+  shows `confirmedAt`, never who. The staff queue lists every confirmed web address for 7 days.
+- **The confirmation's notice** goes to the security alias, every security contact and every owner, naming who
+  confirmed (and, for a staff proposal, both people), with a one-click removal link per web address (`originRemove`, an
+  HMAC of the change id under `CANCEL_LINK_KEY`; only its sha256 stored, armed before the first send so a delivered link
+  works even while another recipient refuses, the notice acked after every send and retried, at most an hour apart, until 7 days after the confirmation):
+  its page's preview
+  and its `POST` take the token in the body (never a URL), a GET removes nothing, it works 7 days, once, and the token is
+  held in the removal's commit predicate.
+  **Clocks** (after PR 159's second review): the link's start and end (`links_at`, `removal_until`) are written from
+  the API Worker's clock, the clock its expiry is compared on, so one link is never judged on two clocks (an e2e lane
+  runs its API clock ahead of SQLite's), and a skew between the Worker's and D1's clocks neither shortens nor lengthens a
+  link. The database bounds the start against its own clock only from below (no more than 5 minutes back): this
+  assumes a Worker's clock is not more than 5 minutes behind D1's, as Cloudflare's are not; one that is fails closed
+  (the arming is refused, noted as a failure and retried). `notice_at` (when everyone was told) is the database's own
+  time, written inside its statement.
+- **The `local*` guard.** The 24 h minimum's exception holds only for an env whose name is `local…`, whose network is
+  `testnet` **and** whose API URL is a loopback http URL (`isLocalTestEnv`, failing closed: anything else, a missing
+  value included, waits the 24 h); the manifest schema requires a `local*` env to have exactly those, so a deployed host
+  is never `local*`; and the stamped deploy wrapper (after PR 159's second review) resolves **one** config (the `-c`
+  file, else the first of `wrangler.json`, `wrangler.jsonc`, `wrangler.toml` in the current directory, wrangler's own
+  order), refuses it if it is for a `local*` env or can't be read as JSON (TOML and missing refused), and passes exactly
+  that file to wrangler as `-c <absolute path>`, so wrangler neither walks up to a parent directory's config nor
+  follows a `.wrangler/deploy/config.json` redirect. Its arguments are an allowlist: one `-c`/`--config`, `--dry-run`
+  and the deploy script's `--require-migrations`; anything else is refused (`--var`, `--define`, `--env`, `--cwd`,
+  `--secrets-file`, `--script`, a positional entry, a second `-c`), and the migration check runs on that same config,
+  so `pnpm run deploy -c other.jsonc` checks and deploys `other.jsonc`. After PR 159's third review it also reads the
+  config as wrangler would: it refuses an `env` section (wrangler deploys a section's vars when `CLOUDFLARE_ENV` or
+  `--env` names it, and with no such section it warns and deploys under that env name) and a `__proto__`,
+  `constructor` or `prototype` key at any depth (`JSON.parse` keeps `"__proto__"` as a plain key, wrangler's parser
+  makes it the prototype); it refuses `CLOUDFLARE_ENV` (which picks the config's env section, not just the account)
+  and `WRANGLER_CI_OVERRIDE_NAME` (the Worker's name) when set in its environment or in a `.env`/`.env.*` file in the
+  app's or the config's directory (wrangler loads `.env` and `.env.local` from the directory it runs in), and runs
+  wrangler with both removed from its environment. **What it is**: a guard against an operator's accident (a stale
+  config, a leftover variable, a mistyped argument), not a defence against someone who can edit the deploy machine,
+  its files or its environment, who can run wrangler directly. **Not covered**: a `wrangler deploy` run directly,
+  outside the wrapper (it skips the guard and the migration check), and wrangler's other environment variables (the
+  account, the API base URL, logging); the deploy runbook uses only the apps' `deploy` scripts.
+- **Migrations before code** (after PR 159's reviews, L2): the API's and the console's `deploy` scripts pass
+  `--require-migrations <binding>:<file>` to the deploy wrapper, which (`packages/env/src/require-migrations.ts`, on
+  the config it then deploys) refuses the deploy unless the remote D1's recorded migrations include the latest one the
+  code reads (the API's 0034, the console's 0007; a test holds each to its folder's latest; the file must be in the
+  config's `migrations_dir`, since wrangler answers "No migrations to apply" for one it doesn't know), failing
+  closed when the config, the binding or wrangler's answer can't be read. An API before 0034 would otherwise break every
+  cancel while announced web addresses still came into force.
+- **The CLI** adds no staff web address on a platform-created app or a shared wallet and never announces a four-eyes
+  staff proposal (the admin portal and its Worker do, with the wait and the Confirm link); it creates an app on a
+  shared wallet with no web address.
+- **Four eyes' "a different person"** compares console users, Google `sub`s, Access subjects and emails through
+  `personEmailKey` (lower case, dots and a `+tag` removed from the local part; no domain aliases, no Unicode folding),
+  and relies on the Access policy listing distinct people (a to-confirm point of D931).
+- **Residual risks.** The accepted risk of A15 (one owner's Google account taken over, with a stolen platform key, puts
+  an attacker's web address in force at once; the notice, the removal link, the queue and the off switches bound it).
+  The on-chain owner is read seconds before the batch, not inside it (as for every step-up write). The role is the
+  console's check (the API doesn't hold roles): a compromised console server could skip it, not the on-chain owner or
+  the token. An org's members can use up its 40 confirmations an hour (the web addresses still come in after their 24 h).
+  On a production env a confirmation is faster than a member adding a web address by hand (the spec's open point).
 
 ### Console Worker (`apps/console`, batches C7 and C9; tests `apps/console/test/*.test.ts`, `web/test`)
 
@@ -853,6 +1319,26 @@ restricted key with Mail Send only, held by its Worker and one `.secrets/<env>/`
 - **The feed and the watcher are independent of the console**: app changes and security events still go out with the
   console Worker down; the watcher reads the chain itself (`get_scope`, uncached), so a compromised console can't
   suppress an on-chain proposal's email. Cursors advance only after accepted sends (at least once, never a gap).
+- **Monitoring latency per env (D872, amended after review)**: the blocking notices go out within about 5 minutes on
+  every env (the 5-minute trigger, every run; they need no Neon). The security feed and the on-chain watcher run every
+  5 minutes by default; with `admin.opsEveryMinutes` 15 (testnet only, with `usage.neonPlan`; the manifest refuses it
+  on any other network, with no override) they run at `:00`, `:15`, `:30` and `:45`, and a quarter hour that didn't
+  run or failed is caught up once by the next 5-minute run. The real bounds: a security event or app change is emailed
+  within one interval plus the runs a backlog needs (each run's budget of 40 calls, the feed's pages); the watcher reads
+  15 scopes a run (`WATCH_SCOPES_PER_RUN`), so a change on a scope is seen within ceil(scopes / 15) intervals: with 40
+  scopes that is 3 runs, 15 minutes at 5 and 45 minutes at 15. A quarter-hour run that fails twice (its own and the
+  catch-up) waits for the next quarter hour. sandbox-dev sets 15 (Neon's free plan). Until its next admin deploy,
+  sandbox-dev's deployed admin Worker runs notices, feed and watcher every 30 minutes (its triggers changed by hand on
+  2026-11-19, `docs/operations.md` "Neon compute on the free plan"), so there the bounds are 30 minutes and 3 × 30.
+  **Whether a cancel is still possible after the email depends on the env's delays**: with production-length delays
+  (`appChangeDelayMs` and `ownerGrantDelayMs` at least 24 h on mainnet, and the contract's change delay) the email
+  comes long before the change takes effect. On sandbox-dev those delays are 60 seconds (`appChangeDelayMs`,
+  `ownerGrantDelayMs`, the watcher's on-chain changes too), so the watcher's or the feed's email can arrive after the
+  change has taken effect: this was already so at 5 minutes and is longer at 15 or 30. (The blocking notices are not
+  affected: a guarded change's clock starts at its notice's ack.) If Neon's free allowance runs out, the feed and the
+  watcher stop until its next period (the notices don't): the System status tile and `neon_compute_high` at 70% and 90%
+  warn before (in the month counting began, only from what was counted); the watchdog's own alerts don't depend on
+  Neon.
 - **Emails**: plain text and HTML, links only to `console.origin`, never an approve link; partner text escaped and
   stripped of control characters, one-line subjects (no header injection). The partner invite (D672) and the security
   notices partners receive (D700: the pending change, the invite notice, the owner grant, the login-methods change, the
@@ -1005,7 +1491,7 @@ restricted key with Mail Send only, held by its Worker and one `.secrets/<env>/`
 | A request without a usable client address is refused (`400 missing_client_ip`, logged), never pooled into one bucket | `handlers.ts` `route`; `test/review.test.ts` |
 | Enumeration: `start` answers the same 202 (or the same 429, always `retry-after: 900` for a mailbox-level refusal) for every valid address; a suppressed address takes the same limiter path, only the mail is skipped; an invalid device ticket is ignored | `handleStart`, `handleResend`, `tryLater`; `test/limits.test.ts` |
 | No address, code, `sub`, token, device or link ticket, unlock or confirmation token, access token or key in any log line (typed fields only). The verified address is stored readably in one place, on purpose: the user directory (`user_emails`, D269), written after a successful `verify` and after google-match's and google-record's checks (best effort, never failing a login; its failure logs the app and scope only; a write that lands late never restores an older address, `email_verified`, `hosted` or scope: the newest `last_seen_ms` wins), read only by Hana staff through `admin user:list` / `user:find` and the admin console's Users screen through `DirectoryRpc` (below) (no route serves it; the CLI never puts the statement, which can hold the searched address, in a process argument: a 0600 file in `.secrets/tmp/` passed as `--file` for the local D1, D1's REST API with the operator's wrangler credentials for the remote one; wrangler's log file, metrics and error reports off; the rows go to the terminal only); partners never see it. A Google row with `email_verified = 0` is only that account's claim to the address (anyone can put any address on a Google account), so the CLI lists it apart under an UNVERIFIED warning, never as the owner. Accepted (D269): anyone can make google-record or google-match write rows for their own Google account and any active app, including apps it never logged in to (`Origin` is forgeable server to server); harmless to matching and linking, which read `email_hints` and never the directory, it affects only the accuracy of the staff view. No other table holds an address; a live challenge (≤ 10 min) holds it encrypted under the challengeId's secret half, which only the client holds (D197). SendGrid also keeps addresses (outside Hana's control): its activity feed for its retention period, and its suppression lists until an address is removed | `src/log.ts`, `src/directory.ts`, `src/challenge-id.ts`, `scripts/lib/d1.ts` `issuerD1Execute`, `PRIVATE_WRANGLER_ENV`, `scripts/lib/admin-users.ts`; `test/privacy.test.ts` greps every flow and checks the address is in `user_emails` and no other table; `test/directory-verify.test.ts`, `test/directory.test.ts` (both arrival orders); `scripts/test/d1-private.test.ts`, `scripts/test/admin-users.test.ts` |
-| Suppressions per exact address (keyed by K_sup, from K_sub), limits per mailbox (address without `+tag`): a bounce on `victim+x@` never suppresses `victim@`. Only signed events of the issuer's own categories count; a bounce lapses after 30 days, a complaint stays until the address's holder confirms a staff `admin/unsuppress` from a mailed link (audited, capped); more than 5 complaints in 24 h is logged (D199) | `src/keys.ts` `suppressionKey`, `mailboxKey`; `src/webhook.ts`; `handleUnsuppress` |
+| Suppressions per exact address (keyed by K_sup, from K_sub), limits per mailbox (address without `+tag`): a bounce on `victim+x@` never suppresses `victim@`. Only signed events of the issuer's own categories count; a bounce lapses after 30 days, a complaint stays until the address's holder confirms a staff `admin/unsuppress` from a mailed link by pressing its page's button (audited, capped, D866); more than 5 complaints in 24 h is logged (D199) | `src/keys.ts` `suppressionKey`, `mailboxKey`; `src/webhook.ts`; `handleUnsuppress` |
 | Webhook: headers (timestamp ≤ 10 min, signature shape) checked before the body is read; ECDSA P-256 over timestamp ‖ body with a key imported once; 120 per 10 min per IP | `src/webhook.ts`, `handleWebhook` |
 | The Google access token is checked (tokeninfo aud/azp and sub = the ID token's; another account's token is `google_account_mismatch`), used for userinfo, never stored, logged or revoked (D265: revocation would end the user's whole grant to the client, and on the shared client other apps' too; the token is email-scope only and expires within the hour); tokens never in a URL. google-match per IP: 120 per 10 min (D267); google-record runs the same checks (`checkGoogleSignIn`), 120 per 10 min in a window of its own, and answers no match data (D270) | `src/google.ts`, `handleGoogleMatch`, `handleGoogleRecord` |
 | CORS: `start`/`resend`/`verify` only from `authOrigin`, `google-match` and `google-record` only from `vaultOrigin`, no credentials. Staff routes only behind Cloudflare Access plus the staff allowlist (D88), JSON only, any `Origin` refused (with the Access cookie SameSite=Strict, no cross-site request reaches them), a support `ticket` in every audit row, the row written before the action; certs failures negatively cached 30 s (D199) | `handlers.ts` `route`, `staffGate`, `src/access.ts`; `test/adapters.test.ts` |
@@ -1013,9 +1499,82 @@ restricted key with Mail Send only, held by its Worker and one `.secrets/<env>/`
 | Client proofs only for a scope read from `get_scope` now, at its current `action_nonce`, with an active email app | `handleClientProof`; `test/adapters.test.ts` |
 | Case B: `verify` returns no `idToken` when a hinted Google identity has the wallet (no second wallet even if the popup misbehaves); a non-Google-hosted hint counts only within 180 days of that Google identity's last login with the address (older ones pruned), and its case B joins only after 24 h, with link notices (D119; the stale-account residual risk and the alternative in D199); a `linkTicket` binds the app, the `sub` and the hinted Google identities (D199) | `handleVerify`, `handleGoogleMatch`; `test/google-match.test.ts` |
 | Each purpose's mail says what the code does (sign in, add this email, allow another sign-in method, remove one, link Google), so a code phished for one action doesn't read as a sign-in (D199) | `src/mail.ts`; `test/review.test.ts` |
-| User mail is `multipart/alternative`: the text part as before, and a designed HTML part (`@hana-id/brand/email`, D670) saying the same sentences: tables and inline styles only, no script, form or style sheet, and **one remote resource, the logo** (D685, below). **A code mail has no link and no button**: the auth host and the app's name are written with each dot in its own element, so clients don't link them, and the code is one selectable token; a notice, unlock or confirm mail has one button to its `authOrigin` URL and that URL again as text. The HTML part's heading, title and preview line are fixed words per purpose, never the app's name (D687). The code is never in the subject; it is kept out of the preview line on a best-effort basis (D671: a client that previews the text part or more than about 300 characters still shows it). Every string is escaped in the layout, which also drops what the display-safety rule refuses, by Unicode class (D688); app names pass `displayAppName` first, which also applies the app-name rule (D686 as extended by D765, `brandNameIn` in `packages/console-core/src/names.ts`: no name that looks like a web address or holds "Hana" (at a word's start), "Journear" (anywhere, inside a word too) or "Passport Home", in any case, accent, alphabet, look-alike letter, digit substitution or with its letters split; "Passport" alone is allowed; such a stored name is shown as "an app"), and Hana Home's mails name no app (D620). SendGrid's click, open and subscription tracking stay off for every message (`@hana-id/sendgrid`), so no link is rewritten through a third party. On testnet the HTML part opens with the env banner (`ENV_LABEL`, D419); the text part and the subject are D419's | `src/mail.ts`, `packages/brand/src/email.ts`, `packages/console-core/src/names.ts`; `test/mail-html.test.ts` (each purpose's text and HTML snapshots, look-alike and address-like names, hostile names, no link, the logo the one image, the code's place, tracking off, size), `packages/brand/test/email.test.ts`, `packages/console-core/test/names.test.ts` |
+| User mail is `multipart/alternative`: the text part as before, and a designed HTML part (`@hana-id/brand/email`, D670) saying the same sentences: tables and inline styles only, no script, form or style sheet, and **one remote resource, the logo** (D685, below). **A code mail has no link and no button**: the auth host and the app's name are written with each dot in its own element, so clients don't link them, and the code is one selectable token; a notice, unlock or confirm mail has one button to its `authOrigin` URL and that URL again as text. The HTML part's heading, title and preview line are fixed words per purpose, never the app's name (D687). The code is never in the subject; it is kept out of the preview line on a best-effort basis (D671: a client that previews the text part or more than about 300 characters still shows it). Every string is escaped in the layout, which also drops what the display-safety rule refuses, by Unicode class (D688); app names pass `displayAppName` first, which also applies the app-name rule (D686 as extended by D765, `brandNameIn` in `packages/console-core/src/names.ts`: no name that looks like a web address or holds "Hana" (at a word's start), "Journear" (anywhere, inside a word too) or "Passport Home", in any case, accent, alphabet, look-alike letter, digit substitution or with its letters split; since D891 not "Passport" alone or in a form that reads as the wallet ("My NEAR Passport", "Passport Wallet", "Admin Passport", "Verified Passport", "Passport | Acme", `passportProblemIn`), no imitation letters (Lisu, Cherokee, Coptic, IPA, phonetic and small-capital blocks, a word mixing Latin with another alphabet: `lookalikeLettersIn`), no check mark, shield or lock (`APP_NAME_BADGES`), no listed claim word after sentence punctuation (`sentenceClaimIn`), no vouching word as the last word (`vouchingWordIn`); "{Brand} Passport" and "Passport" with the partner's own words ("Passport Travel") are allowed; such a stored name is shown as "an app"), and Hana Home's mails name no app (D620). SendGrid's click, open and subscription tracking stay off for every message (`@hana-id/sendgrid`), so no link is rewritten through a third party. On testnet the HTML part opens with the env banner (`ENV_LABEL`, D419); the text part and the subject are D419's | `src/mail.ts`, `packages/brand/src/email.ts`, `packages/console-core/src/names.ts`; `test/mail-html.test.ts` (each purpose's text and HTML snapshots, look-alike and address-like names, hostile names, no link, the logo the one image, the code's place, tracking off, size), `packages/brand/test/email.test.ts`, `packages/console-core/test/names.test.ts` |
 | **The mail logo is not a tracker** (D685): the designed mails' one image is the Journear lockup PNG at `{files.origin}/brand/journear-mail-logo-<sha16>.png` (148 × 44 CSS px, drawn at 296 × 88; `Content-Disposition: inline; filename="journear-passport.png"`; on a light plate), the same URL for every recipient and mail (no query, no token; a query string is ignored), served by the files Worker from bytes built into it, with no cookie, a year's immutable caching and cross-origin CORP. The Worker writes no log line for it and its platform invocation logs are off, so Hana keeps no IP, user agent or URL of a fetch. What an open reveals: to Hana, nothing per recipient or message (Cloudflare's dashboard counts requests in aggregate); to a mail client's image proxy (Gmail, Apple Mail Privacy Protection, Outlook), that the mail was rendered, which it knows anyway; proxies and caches mean one fetch can serve many opens. With images blocked the mail shows its `alt`, "Journear Passport", as text, the same words | `apps/files/src/index.ts`, `rules.ts`, `scripts/gen-wrangler.ts`; `apps/files/test/files.test.ts` (headers, no cookie, no log, no bucket read, query ignored), `apps/files/scripts/test/files.test.ts` (invocation logs off) |
+| **The support links (D866)**: an unlock or confirm token works only (a) as a POST from `authOrigin` (CORS, `Origin` required, JSON), after the page's one button: a GET, a link scanner or a mail preview changes nothing; (b) for its own action: its prefix, its record's name (`g:` / `u:` + sha256) and the record's `action` must agree, so an unlock token is refused by `/confirm` and the reverse (`link_invalid`); (c) within 24 h (`link_expired`), once (a confirm is used up atomically in its object; an unlock's grant by the one start it lets through: `link_used`); (d) for the exact address it was mailed to (the grant holds the address's K_sup key; a `+tag` of the same mailbox gets nothing); (e) within 10 presses per 10 min per IP and 10 an hour per token. A token is 32 random bytes, compared only through the hash that names its records (an unknown token finds no record; nothing is compared byte by byte). The unlock clears no lock and no counter: it lets that one start through as D198 designed (≤ 2 checks of its own past the ceiling); with a device ticket in the same start, the active grant decides, so the bound is the same. Every press writes its audit row before the grant changes, until one was written (no simultaneous first presses can skip it). A staff mail's place in the cap comes back only when the provider clearly refused it. Known limit: a mail scanner that runs scripts and presses buttons could press Confirm; accepted, since it only resumes mail to the address the link was mailed to (the suppression protects sending reputation, and that address's holder asked support for it). Each record holds the address only encrypted under a key derived from the token; the answer names that address, which only the token's holder can ask for. The press is audited (`staff` `email-link`, the staff row's ticket), never the token or the address | `src/handlers.ts` `handleUnlockLink`, `handleConfirm`, `linkPress`; `src/support-link.ts`; `src/challenge.ts`; `src/rate-limiter.ts` `activateGrant`; `test/support-links.test.ts` |
 | The issuer's token layouts are checked in the real contract: tokens minted by the issuer's code (session, auto_link case A and B, link_account) pass `hana-signer`'s unit tests | `scripts/gen-contract-fixture.ts`, `contracts/hana-signer/src/tests/email/issuer_tokens.rs` |
+
+### Per-app User IDs (D919; partner-platform spec piece P6; migration 0030; built, not deployed)
+
+What it gives: on a scope marked as shared, each app created after the mark (`apps.user_ids = 'app'`) gets a User ID
+of its own for each person, so partners of one network no longer get a ready-made join key, and a partner whose
+backend forgets to check `aud` can't take another partner's token as one of its users (finding L12). What it doesn't:
+the wallet is the same on every app of the scope, and its addresses are in every token's `wallets`, so partners who
+compare addresses still match users (D913 question 6). Where each property is held:
+
+- **No new secret.** `appSub` is HMAC-SHA256 under `IDENTITY_SUB_KEY` (the existing Worker secret, `.secrets/<env>/
+  identity-sub-key` for the CLI) with its own label `"hana-id/idt-app-sub/v1"`, over the scope, the app id and the
+  scope-level sub's 16 bytes. Without that key nobody can compute an app's ID, turn one app's ID into another's, or
+  tell that two apps' IDs are one person's; the scope-level sub (which a `'scope'` app on the same scope holds) is not
+  enough. A leak of the key already mapped every sub; it now also links each person's per-app IDs (the key table).
+  Nothing logs a sub, an app sub or the key (`identity_bad_user_ids` names the app only).
+- **The mode is fixed and set from the mark.** Written once by the create's `INSERT … SELECT` of `scopes.app_user_ids`
+  (`AdminRpc.createApp`, `admin app:create`); 0030's triggers refuse an insert whose mode isn't the mark's (the
+  default on a marked scope, a missing scope row, a replacing insert or an upsert of an existing app), any later change,
+  and a scope change for an app whose mode isn't `'scope'` (by an update, a replacing insert or an upsert); and, after
+  PR 148's review, a hard delete of such an app or of any app on a marked scope, so a delete-then-insert can't move it
+  or turn an app of before into an `'app'` app. `createApp` and `app:create` hold the mark they read in their write, and
+  record the mode in the `app.created` ledger row. So no existing app's IDs can change by a write the API or the CLI
+  makes, nor by a plain D1 statement short of dropping the triggers.
+- **Fail closed.** A mode that is neither `'scope'` nor `'app'` (impossible past the CHECK) refuses the mint (`503
+  config_unavailable`) and gives no Support ID and no `end_user_apps` row; the core function throws.
+- **Address impact: none.** The derivation's inputs are the on-chain path (scope, provider, the login's own sub, key
+  index) and the MPC: nothing of an app, its mode or any User ID is relayed or read there (`app-user-ids.test.ts`
+  compares what `/v1/login` relays for one person on an app of before, before and after the mark, and on a new app;
+  the e2e test pins the addresses this stack derived before the change).
+- **`end_user_apps` is personal data** (which partner sites of a network one person uses): written only for an app of
+  a marked scope (the statement reads the mark itself; a trigger refuses any other row), no Google sub, email or
+  address in it, purged with the person and 30 days after the app's deletion, erased with the person by `uid-erase`
+  (which also resolves a per-app User ID or Support ID to the person, in one scope, refusing an ambiguous Support ID).
+  It is read for the network's owners and for staff only, as "Linking one person across a network's apps" below says.
+  Each write rewrites both IDs from the env's key (as `end_users`), and its CHECK takes any `u<digit>_` prefix, so the
+  documented `u2_` re-key after a key leak neither leaves stale IDs for people who sign in again nor fails the batch.
+- **A join key Passport Home hands out, now labelled** (PR 148's review; D925): Home shows the person's scope-level
+  Support ID, the code every `'scope'` app on the scope and the network hold; a person who reads it to an `'app'`
+  partner gives that partner a 40-bit match against them. On a marked scope Home labels it "Journear Support ID": "Give
+  this only to Journear support, not to an app’s support team. If an app’s support team asks for your Support ID, give
+  them the one that app shows you." (confirmed by the Tech Lead, D928). By the user's own action, and the addresses already
+  match. Removing the join key instead (Home showing each app's own Support ID) is a later improvement to confirm.
+
+### Linking one person across a network's apps (D925; partner-platform spec piece P7, B6, L9; built, not deployed)
+
+The one place the mapping between a person's per-app IDs is revealed: to the owners of the org that owns a marked
+scope (the partner console) and to Journear staff (the Support ID lookup). Owners only, never the network's backend
+(D913 questions 4 and 5); the network may not give one partner another partner's ID (N7), which the console says
+beside every list of the IDs. The rows below include PR 153's review.
+
+| Invariant | Where |
+|---|---|
+| Owners only: the console's route matrix refuses a viewer (`403`) before anything is counted or read; the audit row that gates the answer is inserted only while the member is an owner now (`ownerNow`), not disabled, within the org's `required_hd` and the org not frozen, read in the insert itself, so a member demoted, disabled or moved out of the domain, or an org frozen, between the request and the answer gets no answer, and an unguarded row (no target, `forbidden` or `org_frozen`) says a look-up ran unanswered | `apps/console/src/writes.ts` (`users/link`, `owner`), `src/users.ts` `linkRoute`, `ownerGuard`; `apps/console/test/user-linking.test.ts` |
+| A frozen org gets no look-ups: a freeze is staff's containment (the playbook's step), and a look-up removes pseudonymity; each refusal is recorded | `writes.ts` (`frozenOk: false`, `recordsFrozen`); `linkRoute` |
+| The org, the mark and the app in the statement: one SELECT finds the person only among the org's own marked scopes (`scopes.org_id`, `app_user_ids = 1`), by an app's code only for a live app of that org on the person's scope, and lists only such apps; the API takes `member` actors only and is reachable through no route, publishable key, platform key or end-user session | `apps/api/src/directory/link.ts` `linkStatement`; `rpc/console.ts` `linkUser`; `apps/api/test/user-linking.test.ts` |
+| No oracle: another org's person, an unmarked scope, a deleted app's code and a code nobody holds give the same `not_found` and words from the same statement (the same index probes, then the same audit write); whole values only (a User ID's exact text, a Support ID's 8 characters with Crockford's look-alikes), no prefix or LIKE | `parseLinkQuery` (console-core `linking.ts`), `linkStatement`; tests above |
+| A Support ID (40 bits) two people of the org hold is refused (`ambiguous`), never resolved to one; only the org's own people count, so the refusal says nothing about other orgs. Guessing: the codes an org's people hold are its people × (1 + the apps each used), so at 1 000 look-ups a day a random code finds one of them with odds of about people × (1 + apps per person) × 1 000 / 2^40 a day (10 000 people on 10 apps: about 1 in 10 000 a day), and only the org's own people, whom its Users screen already lists | `consoleLinkUser`; tests above |
+| The audit can't be made misleading: `purpose: 'panel'` only by the person's scope-level User ID (any other code is a search), refused and recorded otherwise | `consoleLinkUser`; tests above |
+| Audited before it answers: `users.link_view` (target the person's audit reference `lr1_…`, a keyed hash of their scope-level User ID under `IDENTITY_SUB_KEY`, never the ID; the matched app, what opened it, the kind of code; a refusal with its code and no target); never the code typed; a row that can't be written means no answer (`500`). Staff find the owners' look-ups of a person by the reference a Support ID lookup shows (the audit's `target` filter takes references only, from a POST body, never a URL) | `linkRoute`; console `AUDIT_DETAIL_KEYS`; console-core `linkAuditRef` |
+| Erasure doesn't touch the audit: `uid-erase` removes the person's directory rows; the audit's rows keep their reference, actor and time (to confirm, the Tech Lead), so the 60-month audit holds no end-user ID and an org's owner can't hide whom they looked up by asking for an erasure | `scripts/lib/uid-erase.ts` (unchanged); `docs/operations.md` "Retention" |
+| Limited before the read: 10 a minute a member in the console (a flood limit; a run of refused look-ups writes one row a member an hour, console migration 0006's index), then 60 an hour and 300 a UTC day a member (`console-link:<member>`, across orgs), 1 000 a day an org (`console-link-org:<org>`); a look-up that finds nothing counts. Past 30 a member in an hour, 200 an org in a day or 500 an org in a week, one `link_lookup_volume` event per window (each look-up past it tries the write until one succeeds and marks it, so a failed write doesn't lose the alert) (a member's under no org, naming the org that crossed it; staff see every org it touched in the audit by actor), emailed to Journear security, with a playbook (`link-lookup-volume`) | `linkRoute`, `admitLinkLookup`, the RateLimiter's soft fixed windows; tests above |
+| Bounded answer and cost: the person's scope-level IDs, which code matched, and per app (at most 100, cut in the SQL down migration 0031's index, so a person on 120 apps costs what one on 100 does) its id, name, User ID, Support ID and two times; never a sub, an email, an address, an internal id or an identity key; the console rebuilds it field by field and never shows the audit reference | `linkStatement`, `userLinkView` |
+| Staff: the Support ID lookup and the Users search resolve an app's own codes too; every match is listed (staff tell collisions apart by scope and app), each saying whose code it is, with the person's per-app IDs and audit reference; audited before it reads, as every staff lookup (D396) | `apps/api/src/directory/support.ts`, `read.ts` `searchClause`; `apps/admin/src/support.ts` |
+| The person is told: Passport Home's page of their wallet on a marked scope used by two or more apps says the company behind these apps can see which of them they use (D913 question 10); someone else's listing never says whether a scope is marked | `apps/api/src/home/apps.ts`, `packages/web/src/auth/home-page.ts` `HOME_TEXT.sharedSeen`; `apps/e2e/tests/home-shared-wallet.spec.ts` |
+
+Residual: an owner sees every person of the org's marked scopes on every app of the org (per-app access for members
+doesn't exist); the limits bound how fast, the audit and the alerts say who and when; harvesting below every alert
+threshold (under 30 an hour per owner, 200 a day and 500 a week per org) stays possible and is in the audit. A scope
+moved to another org gives that org's owners its whole history. The timing of a found-but-other-org code and a
+missing one differs by the cost of a few index rows, inside D1's own network latency. The CLI's `support:lookup` and
+`user:find` (the operator's path, no audit) still read the scope-level codes only; `uid-erase` resolves an app's own
+(D919).
 
 ### Profile names (D714; migration 0021; live on sandbox-dev since 2026-11-12)
 
@@ -1087,11 +1646,12 @@ strings shown on that origin are its main new risk.
 | The child never sends Google a nonce it can't account for: it recomputes `homeNonce` from the message's key, end and salt for the pinned signer (a session nonce, another key or another end stops it), asks for `scope=openid` only, and stores only the relay key | `checkHome`; the same tests |
 | The page takes messages only from its own sign-in child (its hello, answered once), drops `window.opener` at load, refuses to run framed, and acts only on trusted clicks | `home-page.ts` `onMessage`, `button`; `test/auth/home-page.test.ts` "start", "sign-in"; header `frame-ancestors 'none'` (`apps/api/test/pages-host.test.ts`) |
 | The message to the child carries the Home public key and the relay key, never a token or the private key; the Home key is non-extractable | `core` `hana:home-params` (strict fields); `home-api.ts` `newHomeIdentity` |
-| A partner's words can't pass for Hana's on the auth origin (D557): an app's name is shown only if it passes the display-safety rule (else "Unnamed app"), cut to 60 characters, never as a heading (the app page's headings are fixed), and `/home?appId=` opens an app's page only when the app is the user's own; any other linked app sits below the user's own list under Hana's notice | `home-api.ts` `homeAppName`, `home-page.ts` `appPage`, `loadFirst`; `home-page.test.ts` "a name with …", "a long name", "an app’s name is never a heading", "a partner’s link …"; `home.spec.ts` |
+| A partner's words can't pass for Hana's on the auth origin (D557): an app's name is shown only if it passes the display-safety rule (else "Unnamed app"), cut to 60 characters, never as a heading (each view's headings are fixed, Journear's own words: "Wallet details", "App details"; a row's button is named by its own text), and `/home?appId=` opens a wallet's page only when the app is the user's own; any other linked app sits below the user's own list under Hana's notice | `home-api.ts` `homeAppName`, `home-page.ts` `appPage`, `loadFirst`; `home-page.test.ts` "a name with …", "a long name", "an app’s name is never a heading", "a partner’s link …"; `home.spec.ts` |
 | A page on another origin that opened `/home` keeps no handle on it: `/home` sends `Cross-Origin-Opener-Policy: same-origin-allow-popups` (D558); Home answers its child's hello only while the child reads as `/login?mode=home` on this origin | `host.ts` `AUTH_PAGE_HEADERS`, `home-page.ts` `childAtLogin`; `pages-host.test.ts`; `home.spec.ts` "keeps no handle"; `home-page.test.ts` "answers no hello from its child at any other address" |
 | Partner-supplied strings (app names, origins, logo URLs, a search term echoed back) are text only: no markup is built from a string, no partner string becomes a link, an origin that isn't one is dropped, and a logo is shown only from the files origin this build pins | `home-page.ts` (the `dom.ts` helpers, `appLogo`), `home-api.ts` `parseHomeApps`; `home-page.test.ts` "partner strings are text only" |
 | Per-user values are shown only on the user's own listings and only in their expected form (a Support ID of the Support ID's form, one address per chain of that chain's form); the one outbound link is a fixed StellarExpert URL with such an address | `parseHomeApps`; the same tests |
 | The identity (key, token, `sub`) is in memory only: nothing in storage, a URL, a cookie or a log; a reload signs out | `home-page.test.ts` "keeps the sign-in in memory only"; `apps/e2e/tests/home.spec.ts` |
+| Back and Forward inside Home (D893) keep nothing: the page never changes its address (`pushState` with no URL); each entry it adds holds one opaque string, `home:{16 random characters made for this sign-in}:{step number}`, nothing of the person, a wallet or an app; which view a step is lives in memory only. Signed out (or after a reload) the page ignores every entry; a sign-out or another account gets a new tag and goes back to the first entry, so an earlier account's entries show nothing of it; Back and Forward send no request | `home-page.ts` (`addStep`, `onPopState`, `newSteps`); `home-page.test.ts` "Back and Forward inside Home (D893)"; `home.spec.ts` (three browsers) |
 | Each sign-in makes a new key; an ended sign-in's key and token are dropped | `newHomeIdentity`, `endSession`; "signing in again … uses a new key" |
 | The sign-in's end is told from `expiresAtMs` and from any 401; the screen stays; no request is ever sent again by the page itself, after an error or after a new sign-in; another account's sign-in (another method or another id, D559) clears the screen and an answer still on its way for the first account is thrown away; a request overtaken by a new sign-in shows nothing (D553, D559) | `checkSession`, `request`, `signedIn`; `home-page.test.ts` "the sign-in’s end" |
 | A refusal is shown as a fixed sentence chosen by its code, never the API's own message; the code and request ID shown are restricted to their plain forms | `homeProblem`; `home-page.test.ts` "API refusals" |
@@ -1121,7 +1681,7 @@ safeguards, from shared code.
 | The token must be for the account Hana Home is signed in as, checked in the page before anything is sent, and again by the API | `awaitToken`; "Google signed in as another account" |
 | The Google client is checked on NEAR by the page itself before the child is answered | `checkRoute`; "stops before Google when …" |
 | One derive per sign-in, never re-sent by the page (D581) | `resendableUntil: 0`; "refusals" (one request each), "a request that never got an answer" |
-| PRK is zeroed 5 minutes after the derive (timer and server clock), on "Lock now", on leaving the app's page, on sign-out and on `pagehide`; the CKD secret is zeroed once PRK is taken; a chain key is zeroed inside the Show or Copy that made it (D580) | `wipeSecret`, `lock`, `chainSecret`; "the secret’s life" (the tests watch the buffers being overwritten) |
+| PRK is zeroed 5 minutes after the derive (timer and server clock), on "Lock now", on leaving the wallet's page (by "Your wallets" or the browser's Back, D893: the same `leave`) or its "Move wallet" tab (another tab, which since D901 also sends the browser back one entry, or Back to the tab it was entered from; D895: the same `leave`, called by the page), on sign-out and on `pagehide`; Forward shows the page with the move flow collapsed, never a key; the CKD secret is zeroed once PRK is taken; a chain key is zeroed inside the Show or Copy that made it (D580) | `wipeSecret`, `lock`, `chainSecret`; "the secret’s life" (the tests watch the buffers being overwritten), "D893: is erased on the browser’s Back"; `home-export.spec.ts` "D893: the browser’s Back out of an open wallet" (three browsers), "D895, D901: leaving “Move wallet” by …" (another tab, Back, "Your wallets", a browser that refused the entry; checked to fail without the tab change's `leave`) |
 | Continue, Show key and Copy key act only on a guarded click; Show key and Copy key also stay disabled until the user ticks the `.jp-check` box (`EXPORT_ACK`) with their own click (a scripted change unticks it, unticking hides a shown key, the erase disables the box; D765); a shown key hides after 60 s, on blur, on a hidden tab and before printing; the box is `translate="no"`, has no `aria-live`, and is blank in print | `key-reveal.ts`, `auth.css`; "the guard and the auto-hide"; `export-page.test.ts` |
 | Copy never puts the key in the page; a copied key is blanked after 60 s and when the wallet locks, where the browser allows | `keyReveal`; "Copy key writes …" |
 | Nothing is written to storage, a URL, a log or a message; the only message is the child's parameters (public values and the relay key); the API receives the token and public keys only | "writes nothing to storage …", the source checks in `home-export.test.ts` and `export-page.test.ts` |
@@ -1179,6 +1739,65 @@ plan's 100 000 Worker requests a day, 500 are 7.2 times it; a light read is 1 D1
 (D684). Shares at a key index other than 0 are invisible to Home (none exist today, D665). Signatures already made stay valid. The consent id now also reaches the Home page's
 memory, for the stop; the status read still accepts it only from the vault's origin. The device label is unsigned (D512): the
 holder of the session key could name its device anything of the allowed shape.
+
+### Passport Home's ways to sign in (D874; `home-sign-ins.ts`; not deployed)
+
+Who can open a wallet is what this list shows, and changing it is what it must never make easier. Its only change is
+D902's cancel of a waiting link (next section), which needs the same fresh proof the sign-in window's Cancel needs.
+
+| Invariant | Enforced by |
+|---|---|
+| No way to remove a sign-in, and no cancel without a fresh `link_change` proof of the acting sign-in (a new code, or a new Google sign-in): the sign-in window's banners, D864, D865, and D902's cancel (below), whose one request carries such a proof. A stolen Home session (its key and token) can read this list, which is public chain data, and cancel nothing | `home-sign-ins.ts`, `home-link-cancel.ts`; `home-sign-ins.test.ts` "nothing to press but Show again", `home-link-cancel.test.ts`, `home-sign-ins.spec.ts` (three browsers) |
+| A line points to a change only where the contract would allow that viewer (links.rs `cancel_link`, `unlink_identity`): cancel by the waiting sign-in itself or an active one; remove by the wallet's own sign-in or the member itself; never the wallet's own sign-in, so the last way in can't be pointed at | `mayCancel`, `mayRemove`, `pointerFor`; `home-sign-ins.test.ts` "who may cancel or remove whom" (cases from `contracts/hana-signer/src/tests/email.rs`) |
+| No one else's address: the only address shown is the one this Home sign-in typed (memory only, masked once the sign-in ends); others are named by kind. Nothing is looked up: the chain holds hashed keys and pseudonymous `sub`s, and no key or `sub` reaches the page's text | `rowName`; `home-sign-ins.test.ts` "named by its kind only", `home-sign-ins.spec.ts` (no `@` in the section) |
+| Read only on a press, for the signed-in identity only: two views on each of the two providers alone (`independent()`, D263), 20 s at most; a list only when both answer and agree, else a failed read (never a partial list, never one provider's word, nothing kept); a confirmed list kept in memory for the sign-in; nothing in storage or the address; nothing read once the sign-in has ended | `startHomeSignIns` (`readViews`); `home-sign-ins.test.ts` "reading" and "both providers", `home-page.test.ts` "Ways to sign in", `home-sign-ins.spec.ts` "a failed read" (one provider down) |
+| An answer about another identity, or views that disagree (root, member state, keys), or a date past the year 9999 (which the page couldn't write), is a failed read, never a list; texts are text nodes | `signInModel` (`SIGN_IN_MAX_MS`); `home-sign-ins.test.ts` "an answer about another identity", "a date the page can’t write" and "text only" |
+
+Residual: the two providers must agree, so one lying or stale provider can only make the read fail; two that lie alike
+could hide or invent a line, but nothing acts on it. The lines that point to a removal can lead nowhere in cases the
+sign-in window doesn't ask (an automatic same-address Google link; "Don't ask again on this device"; the wallet's own
+sign-in after the banner's 7 days in a browser where Done was pressed on its quiet line, D875): the lines say so. D875's
+Remove past the 7 days is the same proof as within them (the `link_change` "unlink" nonce, a fresh sign-in of the
+root's own method, `POST /v1/link/unlink`, the contract's check); the auth origin's `hana.ol.` keys only decide
+whether that line is shown in a browser, never what is removed (Done stores one; Remove stores nothing, so a
+failed or abandoned removal shows the line again), and nothing new is sent to a sign-in that isn't the
+root. Home's CSP, framing refusal and gesture checks (above) cover the
+section.
+
+### Passport Home's cancel of a waiting link (D902, D898 option B; `POST /v1/home/link/cancel`, `home-link-cancel.ts`; not deployed)
+
+The window's Cancel moved into Home for one case: a waiting email or Google account of a wallet on the shared Google
+client, cancelled by a Google sign-in that already opens it. Authority is the window's (a Google sign-in over the
+contract's `link_change` "cancel" nonce, which the contract verifies) plus Home's live session and three stricter rules.
+Nothing about the delay, what a waiting sign-in can do, paths or keys changes.
+
+**The Google sign-in is asked to be fresh, not proved fresh.** The child asks Google for `max_age=0` and the account
+chooser, but Google sends no `auth_time` even with `max_age=0` (as for Home's derive and the export window, above and
+D604), the page checks `auth_time` only when it is present, and the API doesn't check it at all (nothing to check). So
+what holds is: a stolen Home session alone (its key and token) can't make the proof, because the proof is a new Google ID
+token over this change's nonce; but anyone who can drive the victim's browser while it is signed in to Google gets one
+with one click in the chooser, exactly as for Home's derive and export. No server-side `auth_time` check is added while
+Google doesn't send the claim.
+
+| Invariant | Enforced by |
+|---|---|
+| Only the wallet's own active sign-in can cancel, and only a link that is still waiting: the proof's `(provider, sub)` must be Home's signed-in identity's; the identity must be in the account and active (never the waiting member itself, never pending); the member must be pending in that same account at the epoch the nonce names. The contract checks the proof, the nonce and its own rules again | `home/link-cancel.ts`, `links.ts` `precheckChange` (`activeActor`), `cancel_link`; `home-link-cancel.test.ts` (API: every refusal), `home-link-cancel.test.ts` (web) |
+| A cancel can't be forged from another site or replayed: no cookie; `Origin` must be the auth origin; the Home key (in page memory) signs the exact body with a counter used once; the proof's nonce commits to one root, member, epoch and salt, and the first cancel moves the epoch; one relay per proof across isolates and across this route and `/v1/link/cancel` (`link-tokens` claim) | `homeGate`; `home/link-cancel.ts`; tests "the Home gate", "once only" |
+| Only the shared Google client: a scope's own client and the exit client (which can't make link changes, D468) are refused, and the client must be admitted for the scope (shared login on). Email Home sign-ins are refused (B+email isn't built) | `isSharedClient`, `checkClientScope`, `google_only`; tests "only the shared Google client", "an email Home sign-in" |
+| The page sends nothing it can't account for: the child recomputes the nonce from the root, member and epoch it was given (the action is fixed to "cancel"); the page takes the root and epoch from a fresh read on both providers (they must agree) and refuses unless the row is still waiting and the viewer active; Google's token is checked against Google's keys for that client, that nonce and Home's own `sub` before the one request; the request is never sent twice | `login-page.ts` `checkHomeCancel`, `home-link-cancel.ts`; `login-page.test.ts`, `home-link-cancel.test.ts` |
+| Fail closed and truthful: "Link cancelled" only on the route's `200 {result: null}`; "Nothing changed" only for codes refused before the relay or a contract rule that reverted; everything else (no answer, a timeout, an odd answer) is "It may not have been cancelled" with Show again, and the row stays. "Devices … will be asked to sign in again" only when the route says `sharesRevoked: true` (else "… stay signed in until their sign-in ends") | `cancelOutcome`; `home-link-cancel.test.ts` "the API's answer … picks its screen", "Link cancelled says devices …" |
+| A refused proof never ends Home's sign-in: the route answers a proof the API can't verify (an unknown key after Google rotates, a forged signature) with 403 and its code, never 401; the page treats a 401 as "Home's sign-in ended" only for Home's own gate's codes (`HOME_GATE_401_CODES`) | `home/link-cancel.ts`; `cancelOutcome`; API test "a proof that isn't genuine …", web tests "a refused proof (403 invalid_token) …", "a 401 that isn't Home's own gate …" |
+| A one-relay-per-proof claim is kept whenever the transaction may have run (`contract_rejected`, a timeout), and released only when it certainly didn't, in both orders across this route and `/v1/link/cancel` | `home/link-cancel.ts`; API tests "one relay per proof, Home first / window first", "keeps the proof claimed", "an outcome nobody knows" |
+| Partner statements: the ledger writes a Home cancel for Journear's own org as a `scope` row with no app. A partner's statement refuses any row with no app of a scope where the org has no app (deleted ones included), so a mis-set `HANA_ORG_ID` can't bill a partner for others' cancels | `apps/admin/src/statement.ts` `buildStatement`; `test-ops/statements.test.ts` "D902: a Passport Home link cancel …" |
+| No partner billed or named: no app gate, no publishable key; the relay's usage event `home_link_cancel` is Journear's own org's (so the nonce check explains the session key's nonce) | `home/link-cancel.ts`, migrations-usage 0011; API test "one event for Journear's own org" |
+| Nothing secret logged or kept: no token, `sub`, identity key or path in a log line, an answer or the usage event; the page keeps the proof in memory until the request is sent, zeroes the relay keys and salt, writes nothing to storage or the address | `home/link-cancel.ts`; test "logs nothing of the user"; `home-link-cancel.test.ts` (storage empty) |
+
+Residual: a stolen Home session plus control of the victim's Google session (one click in the chooser) can cancel a
+waiting link, which the same
+attacker could already do in the sign-in window (and cancelling is the safe side). Two NEAR providers lying alike could
+show a wrong root or epoch; the API and the contract refuse a nonce that doesn't match the chain, so the cost is a
+refused attempt. Home cancels share the session pool and the account's link-change windows with the window's route;
+they are bounded by the pending links that exist (each needed an add, which has its own ceilings).
 
 ### Hana Home's email sign-in (H10, D463, D616–D623; `POST /v1/email/home/start`, `home-email.ts`; not deployed)
 
@@ -1295,6 +1914,7 @@ rule. Cross-client equality of Google's `sub` (D484) remains a live check before
 | A partner can't remove or hide its app: `home_quiet` is staff only, and the quieter listing still shows the scope to its own users, a whole-name search and its link | `admin home:listing`; `apps/api/test/home-apps.test.ts` "the quieter listing" |
 | Partner-controlled strings are returned as JSON data; `sub`, tokens, Support IDs and addresses reach no log line | `apps/api/test/home-apps.test.ts` "no sub, token" |
 | The request's cost is bounded (D417, D500): at most 16 `get_scope` reads, stopped at the first failure, so an authenticated user can't turn the list into a chain-read loop | `readScopes`; the budget tests |
+| No app a wallet is used on is left out without a word (D922, after PR 150's review): every answer carries 10 apps a scope, and the full answer (`all=1`, only "Show all apps" asks) up to 100 in its own windows (6/min per Home key, 12/min per IP), so the larger read can't be asked for at the list's rate; every scope carries `appsTotal` by the listing's rule (a stranger's count is of launched apps, closed and paused ones included, as the list already shows them to strangers, so it reveals no unlaunched app) and `appsOpen` (not deleted, not suspended). Home's row says "and N more apps"; the wallet's page says how many more and whether some of them have closed, offers "Show all apps", and past 100 says the rest can't be listed. A scope is counted only when it has more apps than the answer carries (one statement for those, a row per app); the rows read are pinned | `scopeColumns`, `countApps`; `apps/api/test/home-apps.test.ts` "an app or origin cap holds", "stops at 100", "a stranger’s count", "what one-scope answers cost D1", "own windows"; `packages/web/test/auth/home-page.test.ts` "D922"; e2e `home.spec.ts` "more apps than the list carries" |
 
 Residual: anyone signed in to Home can list the names and origins of every non-quiet app with a login (D98's directory, by
 design) and find a quiet app by its whole name; a coverage badge can be up to about 70 s stale; a compromised API or D1 can show a wrong
@@ -1407,9 +2027,23 @@ A compromised API or D1 can hide consents, report `active` for a revoked one (as
   select chevron (an SVG image, within the existing `img-src 'self' data:`); the CSPs are unchanged. Every popup has the
   same static footer badge outside `#app` (`footer.passport-badge`: the Journear mark (D789: two filled paths) as
   inline SVG and "Secured by Journear Passport"; no URL, nothing that runs; a build test), which replaces D426's Hana bar; Passport Home has a
-  static inline lockup header. The app's logo, name and origin stay inside the page in a neutral box of their own, so
+  static inline lockup header, to which the page adds (outside `#app`, D888) who is signed in, Sign out and the
+  sign-in's notice as a row of the bar that covers nothing: Journear's own words only, the email address as text,
+  nothing a partner supplies; it never covers the page (on a desktop the page moves down out from under it). Sign out
+  there is named "Sign out of Passport Home" (its accessible name and tooltip, D893), apart from "Sign out this device".
+  On a phone, the "Sign in again" chip (D895, Journear's words only) shows while the notice is out of view, never on
+  a wallet's "Move wallet" tab (so never near a guarded button, by construction), with room at the page's foot so it
+  covers no last control; when it shows or goes the guard starts over. Any change of layout around Passport Home's move flow (D893: every element before it in the page is watched, not a
+  list of selectors), and any input after one of its guarded buttons moved in the page, starts its guard over (a fresh wait and arming gesture before Continue, Show key or Copy key act; `approve-guard.ts`
+  unchanged). The app's logo, name and origin stay inside the page in a neutral box of their own, so
   Journear's chrome never names the app and the app can't take its place (an app name can't contain "Journear" either:
   the app-name guard). The popups follow the device's light or dark setting. The vault loads no font: its launcher is
+
+  static inline lockup header. The app's logo, name and origin stay inside the page in a neutral box of their own, so
+  Journear's chrome never names the app and the app can't take its place (an app name can't contain "Journear", or be
+  "Passport" alone, a wallet-like "Passport" name or an edition or version of it such as "Passport Pro", "Passport
+  Elite" or "Passport 2.0" (D891, D903), either: the app-name guard, applied when an app is named or
+  renamed; stored names aren't rewritten). The popups follow the device's light or dark setting. The vault loads no font: its launcher is
   Journear's ink surface (#0b1f1e, a #223634 inset border, #fcfdfd text) on the system font (a build test keeps
   `vault.js` free of fonts).
 
@@ -1429,6 +2063,16 @@ A compromised API or D1 can hide consents, report `active` for a revoked one (as
 
 ### Browser (`packages/web`)
 
+- The support pages (D866; `{authOrigin}/email/unlock`, `/email/confirm`, `auth/support-page.ts`): the token is read from
+  the fragment only (never sent to a server by the browser) and checked against its form before anything is shown;
+  nothing from the URL reaches the page, and the one address shown is the issuer's answer, as a text node. One button,
+  one POST per press (disabled while it runs), nothing on load. CSP `connect-src` is the issuer's origin only, no
+  image from elsewhere, `Referrer-Policy: no-referrer` (and `referrerPolicy: 'no-referrer'` on the POST), framed
+  nowhere. The token leaves the address bar as soon as it is read (`history.replaceState`). A pressed unlock is kept in
+  `localStorage` (`hana.ug`: the token, a sha256 of the address, its end; never the address) for `/login/email`,
+  which sends it with `start` while it lasts and drops it after a sign-in with that address; it can sign nobody in.
+  Residual: anyone who can read that browser's storage within the 24 h (the same as the mailbox's holder's device)
+  can use the one start; the code still goes to the mailbox.
 - The vault, login and export pages use only the pinned `SIGNER`, `RELAYER` and CKD key; any differing value stops
   the flow (`config_mismatch`).
 - The vault computes the path from its own verified token and never uses a path, session or counter from the API; it
@@ -1458,7 +2102,44 @@ A compromised API or D1 can hide consents, report `active` for a revoked one (as
 - The vault refuses to run top-level, accepts one hello, pins the parent origin (checked against the inlined origins
   and `ancestorOrigins[0]`; every other `ancestorOrigins` entry must be an allowed origin too, sweep VAUL-6) and serves
   only that port. Where the browser has no `ancestorOrigins` (Firefox), nested framing is refused by the CSP
-  `frame-ancestors` alone, which every current browser enforces for every ancestor. Popups and the vault authenticate each other by `event.origin` and
+  `frame-ancestors` alone, which every current browser enforces for every ancestor.
+- **Frame-only web addresses** (D934, piece P12; `packages/web/src/vault/frame.ts`, migration 0035): a web address an
+  app marked frame-only (a network's widget) is taken as the vault's parent only inside another of the app's web
+  addresses. At the hello the vault reads `window.parent === window.top` (readable across origins in every browser; a
+  throw reads as top-level) and `location.ancestorOrigins`: it refuses a frame-only parent that is the top-level page
+  (in every browser: the widget opened on its own, in a window of its own, after a link), and any frame whose top-level
+  page (the last ancestor) is frame-only. The refusal is the same silence as every other one (no `connected`, the SDK's
+  `vault_unavailable` / `no_answer`), so it says nothing about which rule refused or which addresses the app has (the
+  vault page's `frame-ancestors` and inlined config list them anyway, to anyone with the publishable key). Every
+  ancestor must still be one of the app's web addresses (`frame-ancestors`, and `ancestorOrigins` where the browser has
+  it); a sandboxed frame without its own origin, and a `data:` frame, have an opaque origin and are refused as before;
+  an `about:blank`/`srcdoc` frame is its creator's origin. The API can't tell a framed page from one opened on its own,
+  so a frame-only origin never calls the dev-env session endpoints itself (`origin_not_allowed`), and Passport Home
+  never lists or opens one. A tightening, a proposal of only frame-only adds or a create of only frame-only addresses
+  that would leave the app no web address in force that isn't frame-only is refused; removals and cancellations never
+  are (kill switches), and can leave none. **Residual (proved by review):** in a browser without `ancestorOrigins` (Firefox without
+  `location.ancestorOrigins`: the suite's Nightly has it and the e2e turns it off; whether release Firefox has it is
+  not confirmed, so this may be every Firefox user), **any script on the widget's own origin defeats frame-only with one
+  inner frame** (a plain frame or an `about:srcdoc`/`about:blank` one, which has its creator's origin): the vault then
+  sees a framed parent, and the browser says only that every page above is one of the app's web addresses, not which.
+  It is not a question of how the widget's site is designed. Nothing else the vault can read tells the cases apart:
+  `window.top === window.parent.parent` gives only the depth, `document.referrer` is the parent's (and can be
+  suppressed), and the top-level page's origin is unreadable across origins. A sound check would need the top-level
+  page to prove itself: a message from `window.top` (checked by `event.source === window.top`), whose `event.origin`
+  the browser sets, answered only by our code on that page (the SDK or a small helper) on a registered web address
+  that isn't frame-only; a protocol change, listed as a possible follow-up in D934, not built. **Residual:** a tightening reaches a vault at
+  its next page load; a vault already open on a page that used the address on its own keeps working until it reloads
+  (a removal stops its sessions at once).
+- **Where the page asking sits** (D934, piece P11, after PR 162's review): the vault, never a page or the SDK, says
+  where its parent is, from the same two reads: the top-level page's address where `ancestorOrigins` names it (each
+  entry checked as one of the app's), else only that the browser didn't say. The windows keep the page asking (the
+  parent) as their subject, exactly as before: "Signing in to {App} at {parent}", "From {App}" and its address, the
+  consent sentence. They add one neutral, muted line under it: "Shown inside a page at {top}." or "Shown inside
+  another page. Check your browser's address bar shows a site you trust." Never "You're on {top}" and never {top} in
+  the "at" slot: nobody checks that an app's web addresses belong to whoever runs the app, so an app listing a popular
+  site that frames its content (an embed, an ad slot) must not get that site's name as its headline. Display only:
+  every signed digest, share, record and token still binds the parent origin, unchanged.
+  Popups and the vault authenticate each other by `event.origin` and
   `event.source`. The vault's first message, `connected` (no data), goes only on the port of the hello it took, after
   every one of those checks; a hello it refuses, and its 403/503 page (framed nowhere, no script), get no answer at
   all, so a page that frames it learns nothing from the handshake (D262). The SDK's `no_answer` names only the page's
@@ -1481,10 +2162,14 @@ handshake removes the frame and closes its port, as `destroy()` does.
   (an empty `writeText`, never a read, so no permission prompt) 60 s after the last copy, at the erase and at pagehide,
   only while it has focus and only if it hasn't blanked it since. That works on Chromium; Firefox and Safari want a
   user gesture for each write and likely refuse it, and a closing page may not finish it anywhere.
-- One display-safety rule (`packages/core/src/display-safe.ts`, D118, sweep AUTH-5/CORE-4 and AUTH-2): text with a
+- One display-safety rule (`packages/core/src/display-safe.ts`, also served as `@hana-id/core/display-safe`; D118,
+  sweep AUTH-5/CORE-4 and AUTH-2; the workspace's one module for it since D904, which moved the app-name rule's, the
+  email issuer's and the manifest operator names' copies onto it with no change in what they accept): text with a
   control (other than tab and newlines in messages), format, bidi, private-use, separator or other default-ignorable
-  code point (variation selectors and tag characters included) is shown as hex (messages, decoded strings) or
-  refused (policy labels and names, app names in the vault config, `GET /v1/app` and every popup message). App
+  code point (variation selectors and tag characters included), or a lone surrogate (half of a UTF-16 pair, which a
+  JSON `\ud800` escape can carry in; since PR 160's review, D932), is shown as hex (messages, decoded strings) or
+  refused (policy labels and names, app names wherever an app is named, in the vault config, `GET /v1/app` and every
+  popup message). App
   names, origins and decoded values are also bidi-isolated in the popups' CSS. Check-mark look-alikes are stripped
   from partner contract names.
 - The approval popup decodes every Stellar operation field by field (`packages/core/src/decode/stellar.ts`; no
@@ -1496,11 +2181,21 @@ handshake removes the frame and closes its port, as `destroy()` does.
 - NEAR (D722, D723, D726): `near_tx`, `near_delegate` and `near_message` are decoded by the popup from their borsh
   bytes only (`packages/core/src/near/codec.ts`, strict; `decode/near.ts`; `render-approval.ts`): network, sender,
   receiver, every action (a call's method, deposit, gas and its arguments as escaped JSON or hex, always in full in a
-  scrolling box, with a "Long: N characters" line past 1,500), the NEAR leaving the account (a global contract's burn,
+  scrolling box flagged when it holds more than it shows; in the details since D808, folded at first, with a red
+  risk line when the arguments aren't JSON), the NEAR leaving the account (a global contract's burn,
   0.0001 NEAR per byte, included). The popup and the vault refuse a transaction or delegate action whose signer or key
   isn't the user's, and a transaction that relays a delegate action (`near_relayed_delegate`: its signer prepays every
   deposit inside it, nearcore's `total_deposit`). In a relayed delegate action the relayer prepays deposits and
-  transfers (refunded to the user's account if an action fails), and the popup says so. AddKey (any), DeleteKey, DeleteAccount, DeployContract and
+  transfers (refunded to the user's account if an action fails), and the popup says so (D858 as amended by D884: the
+  fee row, only in the folded details, "Free. Sponsored by {App}." speaks about the fee only and names the app as an
+  attribution, not a fact the popup checked (it can't see who relays; it can guarantee only that the user's account
+  pays no fee); NEAR the action attaches or sends is in view as "NEAR it sends, not from your account"; the window never says
+  a relayed request costs nothing;
+  the "NEAR leaving your account" row reads "None of your NEAR." when no NEAR or token of the user's that Journear can
+  see leaves, and "None of your NEAR. It can move tokens you hold." for any other action with a contract call (D884's
+  review: with the fee row in the details, the main view still says what every free action costs, tested); every relayed call to another account carries the amber "This acts as you: {contract} can
+  use anything you keep with it." except Journear's reviewed calls (D885, below: no amber line and no "NEAR leaving
+  your account" row, their own line saying no money or tokens move); only a live app's says, in amber, that the approval names no network). AddKey (any), DeleteKey, DeleteAccount, DeployContract and
   UseGlobalContract are shown under `NEAR_ACCOUNT_CONTROL_BANNER` with a warning each, mirroring D110 (shown, not
   refused); a call to a contract on the user's own account and a DeployGlobalContract (its burn) get a red warning
   too; no NEAR kind is ever auto-approved (`NEVER_AUTO_APPROVED_KINDS`). NEAR bytes name no network, so the vault
@@ -1513,9 +2208,373 @@ handshake removes the frame and closes its port, as `destroy()` does.
   height), and an env with one provider fails closed outside local* envs (`near_rpc_single_provider`). The popup labels a network it didn't see checked as the app's claim. NEP-413 messages name no network
   and are not refused for test apps, like SEP-53 and EIP-191 (D35); the popup flags a recipient that isn't the page's
   host and writes out non-ASCII recipients.
-- Approval binds the whole request through `approvalDigest` (`packages/core/src/approval.ts:179`). Its network
+- **The plain summary and the fold (D808–D813).** The popup leads with `summarizeApproval`
+  (`packages/core/src/decode/summary.ts`), built only from its own decode and the vault-pinned address and origin: the
+  app's name is a placeholder the page fills with the vault's name as a text node; partner-chosen values (addresses,
+  account ids, method names, token ids, a sign-in domain) are text in mono; no decoded string (a typed-data type or
+  domain name, a message) is put in a summary, and a value that isn't display-safe is left out. Every warning and danger
+  line is outside the fold and can't be hidden: account control (D110, D723), own-contract calls, global-contract burns,
+  raw signing, the spend warnings (ERC-20 `approve`/`increaseAllowance`, `setApprovalForAll(true)`, EIP-2612, DAI and
+  Permit2 typed data recognised only by their exact shapes and Permit2's canonical contract, a Soroban SEP-41
+  `approve` anywhere in an authorization tree, NEP-178 `nft_approve`; red at 2^96 or the type's max), "can't explain",
+  NEP-413's recipient lines, the network lines (D35, D726), the test-app note and the mainnet demo block, the
+  out-of-policy reason, a Stellar memo; the red banners and lines come right under the headline, before anything a
+  partner sizes. The rule: when the summary can't carry every term that decides what the user gives up, the request
+  isn't explainable. So a Soroban call or authorization entry is explained only when its authorizations hold exactly
+  that token call and nothing under it (every other authorized call is listed in a line of its own); Stellar offers
+  show the least returned or most paid at their price, claimable balances their claimants (any condition: not
+  explained), pool deposits and withdrawals aren't explained (the request names no assets), an offer with a malformed
+  price isn't explained (never divided by). Steps are grouped in at most four lines (D814): never two recipients,
+  assets, contracts or methods in one group, each with its count and exact or bounded total, value to others before
+  the user's own account, the largest amount to others never left out (a control change or grant never gives way while another line can; when one
+  must, it is named in its own red bullet, as every left-out control change, grant and value to someone else is); any left-out group gets a bullet in the red
+  box (when it moves or grants value or changes control) or the amber one, and the request isn't explained. Every red
+  item is in one red box: the most serious in full, every other as a bullet, none dropped, except a control bullet whose
+  step's own line (or single-step headline) is in view and names the same key, signer or address in full: matched on the
+  step, never on text, so every control change is still named in full at least once above the fold. A control change's key, signer or address is always shown whole (a cut key could be ground to resemble a
+  key the user expects), and a spender is shown whole, marked "(not checked by Journear)" unless Journear checked it:
+  since D859 in its own labelled row ("Key", "Who gets the permission", "To", …) right under the sentence that names it
+  by a short form (the headline's after the red box), in one piece (D876: no groups; a value wider than its box wraps
+  at the edge), never folded or cut; two values in one request
+  that share a short form, or one sharing the user's own address's, are numbered ("account 1") instead of shown by it;
+  short forms are hidden from screen readers, which read the row (`IdBook`, `idProblems` checks every rendered window
+  in the web tests). Amounts are shown with at
+  most six decimals, rounded against the user (up when leaving, down when received), never as 0; a Stellar
+  transaction says the XLM that can leave the account; the user's account in muxed form (M…) counts as the user's in
+  every comparison (the vault signs a muxed-source transaction once approved; the matcher never auto-approves one).
+  Every NEAR function call and every Stellar step that moves, grants or claims value is always listed. `summarizeApproval`
+  is total: a failure while building it gives the unexplained summary with a red "Reject it unless you are certain",
+  and the tests check no valid request ever gets it. The page builds each screen before switching to it: a failure shows the refusal with no
+  Approve, never the previous screen, and Reject and Approve answer only the request they were drawn for. The technical details are a native `<details>`, always folded at first,
+  for every request, raw signing included, and the user can always open them; nothing a partner controls changes that.
+  Trade-off, the Tech Lead's decision (D810, 2026-11-17): for exactly the requests Journear can't explain, the technical
+  facts are one tap away rather than on screen, and the risk is stated in plain words above them instead ("Journear
+  can’t check what this does (reason). It could take your money or tokens. If you’re not sure, reject it.", amber
+  ones ending "Approve only if you expected this from {App}."; raw signing: "Signing this could hand over your whole
+  account and everything in it. Reject it unless you know exactly why you’re signing."), red where what can't be read could move value or control with no
+  visible bound, amber otherwise. A user who approves without opening them relies on that line alone. A Soroban contract creation lists every call its authorizations hold and is red when it has any or runs a constructor; a NEAR function-call key states its fee allowance. A token gets a symbol and decimals only from Journear's reviewed list
+  (`known-tokens.ts`, D860: issuer-published ids only, each with its source and date; the mainnet demo's tokens on it,
+  tested), matched exactly per network (EVM addresses in any letter case), never from a contract's own claim; a
+  collectible on the list never gives an amount a symbol; the line beside a listed token, "This is the real USDC token
+  (…).", speaks about the token only, never the request; a Stellar asset whose code is a listed symbol, or has its
+  shape (case, trailing digits, 0/O-style characters), but whose issuer isn't the listed one gets an amber "This is
+  not the USDC Journear knows (…). It may be a copy." (EVM and NEAR tokens carry no trusted name, so no such line
+  there). The test-app note claims only "works only with test money. Don’t keep real money in this account.": a test
+  app's relayed NEAR approval stays the accepted residual of D729 (Known open issues), which that advice covers. Opening or closing the details is ordinary content: the Approve guard is neither
+  armed nor reset by it (a unit test and an e2e test check), and a box inside closed details is measured again on
+  toggle (`watchOverflowing`). A Stellar passphrase that isn't display-safe is shown as hex. Residual: a spend shape the summary doesn't recognise (a router call, Permit2's witness
+  variants, Permit2's `approve` transaction) gets no spend warning; an EVM call it does name (`deposit`, `withdraw`) or a
+  NEAR call with JSON arguments folds its arguments, which can move tokens the summary doesn't describe (a name with
+  `transfer`, `withdraw`, `approve`, `send`, `swap`, `execute`, `burn`, `remove_liquidity`, `unwrap`, `claim`, `redeem`,
+  `stake` or an `mt_` prefix, not a `get_`/`view_`/`is_`/`has_` read, gets an amber "may move tokens you hold" line; a standard
+  `ft_*`/`nft_*` method whose arguments aren't exactly the standard's is red and not explained, D810 amended). A control
+  bullet whose step's line is in view is dropped, except where it says more than the line: NEAR's removal of the user's
+  own key, a Stellar `setOptions` that sets the account's own key to weight 0 ("you lose control") and any Stellar
+  threshold change ("wrong values can lock you out"; the request doesn't carry the account's weights), D814 amended.
+- **The delegate's typed-data domain on the generic path (D833, enforced).** `eth_signTypedData_v4` in a pinned
+  delegate's EIP-712 domain (an `Execute` that would run calls as a delegated account, naming any relayer and value) is
+  refused by the vault before any popup or policy (4100 `sponsor_domain_reserved`, `vault/signing.ts`), on the
+  normalized object and again on the object it hashes; the popup's decoder refuses it too, so no policy can match it.
+  The name must match exactly: a padded or look-alike name is another domain, whose digest the delegate never accepts.
+  Type-4 transactions and `authorizationList` stay refused on `eth_signTransaction`/`eth_sendTransaction` (the port's
+  `parseEvmTxRequest` and the SDK's `normalizeTxInput`).
+- **Sponsored EVM actions in the window (D831, D839, D850).** The page chooses the calls,
+  the vault the rest of the subject; the popup trusts neither. It decodes the subject bytes itself
+  (`decode/evm-sponsored.ts`) against its own build's `evmSponsor` and offers no Approve unless the subject decodes
+  strictly (value 0 on every call, no call to the zero address, the account or the delegate, 1 to 8 calls), names the
+  context's chain, the build sponsors that chain, the delegate is the pinned, non-placeholder `SPONSOR_DELEGATES` entry
+  and the build's, the relayer is the build's, the account is the request's, and every call names a function. Each call
+  is summarised by the same code as an ordinary transaction's call, so a sponsored `approve(spender, unlimited)` gets the
+  same red line (tested for every known signature); the fee, free because the relayer must be the build's own, is only
+  in the folded details as "Free. Sponsored by {App}." (D884: a fee row in the main view means the user pays it; a
+  sponsorship the popup can't verify is refused, never shown as free); the amber one-time setup note
+  appears exactly when the subject carries an authorization nonce, and the digest binds it. Never auto-approved
+  (D839). The deadline must be at most 2 hours ahead of the popup's clock and at most 5 minutes past it (drift
+  tolerant; the vault, the API and the contract check the exact window). Not checked by the popup: `minGas`, the app's
+  allowlist (the vault and the API do). Free sends remove the fee as a brake (an account without ETH can now run a call): the
+  allowlist (D835) and the limits (D836) bound what a page can get sponsored, and no extra line was added (D850).
+- **Sponsored EVM actions in the vault (D855, D856; built, not live).** Thinking as a malicious partner page and as a
+  lying API (`vault/evm-sponsor.ts`; tests `packages/web/test/vault/evm-sponsor.test.ts`):
+  - What the page chooses: the calls (each shown in the window and decoded by the popup itself; value 0, a function,
+    never the account, the delegate or the relayer, checked before anything) and the chain, only among the build's
+    (`sponsorChains`: test networks, a pinned non-placeholder delegate, a local chain only in a local build; a test
+    app's mainnet is `mainnet_not_allowed` first). It never chooses the account (the session's), the delegate (the
+    pinned one, which the signers enforce again), the relayer (the build's) or any number the user signs.
+  - What the API's prepare answer chooses: nothing it isn't checked for. Its relayer and implementation must be the
+    build's (the subject names the build's, never the answer's); whether the account is set up, and at which nonce an
+    authorization is signed, come from the vault's own read of the chain through the build's endpoints (`readAccount`,
+    `setupNonce`; after the review of PR 76): an authorization only for an account with no code, when the build's two
+    endpoints (`rpc` and `rpcFallback`, of two providers, required outside `local*` envs) both answered and agree, at a
+    nonce both report as latest and pending and the API named too, so neither a lying API nor one lying provider (nor
+    the two together) can get one signed for an account another wallet set up (it would replace that setup) or for a
+    future nonce (it would stay usable); one endpoint down refuses the setup, unreadable or disagreeing endpoints refuse
+    any action, never falling back to the API (a later action, which signs no authorization, may go ahead on one
+    answering endpoint; in a `local*` build with one configured endpoint the setup rests on that one, local only); its execute nonce only decides whether the batch runs (a
+    wrong one is a failed or refused send, checked on chain); its `serverNow`
+    only detects a wrong clock (the deadline comes from the vault's clock, at most 5 minutes ahead, inside the
+    popup's window); its gas window is bounded (`minGasFloor ≤ maxMinGas ≤ 2,000,000`, at least 50,000 per call) and the
+    vault signs `maxMinGas`, the highest floor the transaction cap leaves, so a lying low value can't starve a call
+    (D855: a higher floor only holds more of the sponsor's budget in reserve, and the relayer pays only gas used);
+    `delegation: 'other'` and `allowed: false` are refused before any window.
+  - What gets signed: only after one approval, never auto-approved, and only the approved bytes, decoded again and
+    compared with the build and the request (`approvedSubject`); one derivation of the EVM key for the authorization
+    (only when the approved subject carries its nonce) and the Execute, through core's guarded signers with the
+    build's `enabledChains`. A request that runs out of time after the approval (under 45 s left) signs nothing.
+  - Where the signatures go: only into the vault's own `POST /v1/evm/sponsor/send` (D832). The page gets
+    `{transactionHash, status: 'executed'}` and nothing else; errors carry only exact-shape fields (`status`, `reason`,
+    `retryAfterS`, `transactionHash`, `callIndex`, `retryable`) and fixed plain sentences (tested: no signature or
+    authorization in any port message).
+  - One action per account and chain at a time, across the vault origin's tabs (`busy`, a shared Web Lock taken with
+    `ifAvailable`): a page can't stack approvals on one batch nonce.
+  - A failed batch that carried the one-time setup is never reported as "nothing changed": the authorization stays
+    applied even when the batch reverts (`failedAfterSetup`).
+  - Session binding (D856): both calls prove the user's session (the session key's signature over the route, the
+    partner origin, the app, the body's hash and the session's EVM wallet proof), so the publishable key alone no longer
+    reaches prepare's chain reads or tells whether an address is a user, once the API checks it (its package).
+  - Left to the API and the relayer (D847, D851): the allowlist, the budgets, the simulation, the code check, the gas
+    limit. A vault without the Web Locks API (old browsers) holds the slot per frame only; the API's nonce checks then
+    refuse a racing second tab (`nonce_stale`, "Your account changed…").
+- **Journear's demo check-in reads plainly (D854).** `checkIn()` on the pinned `CheckIn` contract (`demo-check-in.ts`,
+  on the verified list as "Journear demo check-in" for each pinned chain, tied to the checked-in artifact by a test)
+  reads "{App} wants to check you in", with "This is Journear’s demo check-in. It doesn’t move any money or tokens."
+  and the contract's name and whole address, and no red box, sponsored or not. Only for exactly that address on that
+  chain, exactly `0x183ff085` and value 0: the same selector on another contract or a look-alike address, extra
+  calldata or any value keeps the red "can't tell" line and gets no name.
+- **Journear's reviewed NEAR calls read plainly (D885).** The stamps contract's `collect` and the demo guestbook's
+  `add_message` (`packages/core/src/reviewed-near-calls.ts`), on the accounts the env's manifest names
+  (`near.demoStamps`, `near.demoGuestbook`), reach the popup only through the build (`HanaEnv.nearReviewed`), and only
+  for an env core records as deployed from the reviewed files and **locked** (no access key: the code can never
+  change; neither contract has an upgrade method; sandbox-dev's, 2026-11-12 and 2026-11-13). The build refuses a
+  manifest account whose sha256 isn't the record's, or an env off testnet (`gen-envs`). A test pins the sha256 of each
+  contract's four build files (`src/lib.rs`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`); `verify --full`
+  rebuilds them with the deploy tool's command and compares with the recorded code hashes (observed to match on two
+  machines with Rust 1.85.1 and cargo-near 0.22.0, 2026-11-19; other hosts unverified); `check-reviewed-near <env>`
+  reads both NEAR endpoints (no key, the recorded code hash, no global contract, both agreeing), a go-live gate before
+  each pages deploy (not yet run). A request that is exactly a reviewed call (testnet, that account, one function call
+  of that method, no deposit, at most 30 Tgas, strict JSON arguments of exactly the reviewed shape, the Signature
+  proof's signature verified by the sender's own key, relayed or direct as the site sends it) reads "{App} wants to
+  collect the Arrival stamp for you", "It uses **Journear demo stamps** (…, checked by Journear).". A note or message
+  is shown only when it is exactly what the contract stores, one display-safe line with no run of more than two
+  combining marks and no quotation mark, and then in a box of its own under "The note" / "The message" (D886's label style) (clipped,
+  never inside one of Journear's sentences): the app chooses those words, so they are never called "yours". Their
+  amber "This acts as you" line goes (and D884's "None of your NEAR." row: their own line answers cost), and for the
+  Signature stamp's exact NEP-413 message the "proves to" and recipient lines, its "counts on every network" note
+  replaced by what the signature is bound to (your account and the stamps program, which accepts it only from your
+  account, for this one stamp; a test app's adds "don't keep real money in this account"): the reviewed code takes no deposit, makes no call and can only add the caller's own stamp or
+  message. Anything else, a look-alike account, an extra argument or action, a deposit, reads exactly as before. Per
+  contract, not per app: the reading is the code's, whoever asks. No network read was added to the approval path: an
+  approval-time code-hash read was rejected (it buys nothing for a locked account). Residual: which commit each deploy
+  built wasn't recorded (the files are unchanged since and rebuild to the recorded hashes), and the on-chain facts
+  rest on the last `check-reviewed-near` run.
+- **Partner labels: the core (D892).** `packages/core/src/partner-labels/` holds the rules partner-written text and
+  partner-declared calls are held to (used by the API, the vault and, since D896, the approval window). What it
+  guarantees: partner text is one short line of Latin letters,
+  digits and five punctuation marks (no other script, look-alike, combining mark, bidi or invisible character, emoji,
+  check mark, quotation mark, markup, `@`, `.` or `:`), refusing the listed claim words (checked, verified, official, safe, secure,
+  guaranteed, risk, free, fee, refund, insured, approved, recommended, trusted, … with inflections, digits for letters
+  and split letters, and common Spanish, French, German, Portuguese, Italian and Malay forms), no Journear, Passport
+  or Hana, no name on Journear's reviewed lists (protocols, contracts, tokens, network coins), no "you"/"your", nothing
+  that looks like an address or an amount, and no plain-words jargon (`partnerTextProblem`, one function for every
+  place). The sentence is built by the window from a fixed verb list, joining words, the checked object phrase and
+  the request's true values, returned as structured parts so partner words are set apart from Journear's.
+  `matchLabel` matches only exactly the declared call: the document's network, account or contract, and code or Wasm
+  hash (an input; missing or different is no match), one action with nothing nested, every constraint met, no
+  undeclared argument, strict JSON for NEAR (D885's parser), every value showable; token symbols and decimals only from
+  Journear's known-token list (an unlisted token is raw units with its id), "your account" only for the user, an
+  address book name only for an exact entry. It never removes or lowers a warning: it decides nothing about trust or
+  colours. After PR 114's review it also refuses contexts and standard methods Journear reads itself (a partner label
+  never replaces Journear's reading), requires every account, amount or token argument and a non-zero deposit to be a
+  shown field, returns every true value (`values`), marks token amounts as the partner's description, allows one
+  short partner phrase per sentence, and adds deny-lists for negations, the window's own words, amounts in words,
+  money, phishing, ownership and other currency, wallet and bank names; it requires the vault to have checked the
+  NEAR network and validates the code hash it is given. A word filter is a first filter, not a guarantee; the Tech Lead
+  chose a staff veto over required review (D894, below). Who ties a label to code: D900, below.
+- **Partner labels: storage, the guarded change, the staff veto (D894).** Invariants, all enforced in the API:
+  (1) only an on-chain `Owner::Oidc` of the scope proposes or removes, with a step-up the API verifies itself, bound by
+  its nonce to the scope, the entry, the document's sha256, the attached apps and the scope's `labels_version`; staff
+  have no way to propose, edit or expedite a document; (2) a version reaches users only after the admin Worker's notice
+  to the org's security contacts was accepted (with a cancel link) and `appChangeDelayMs` later (24 h in production),
+  never a waiver, and only while no staff block, review hold or switch keeps it off; (3) an entry is the org's, in one
+  scope, attached only to live apps of that scope and org, and `GET /v1/app` serves it only to such an app whose org
+  and scope are the entry's at the time of the read; (4) the server stores the text exactly as proposed (immutable by
+  trigger) and its sha256, and every reader re-parses: the API at the proposal, the staff feed and the notice for their
+  preview, the vault's `verifyDeliveredLabels` (its own hash and parser, the env's network; anything else is dropped)
+  before the window may show anything; (5) labels travel only on the vault's own `GET /v1/app` read, from D1 on every
+  request (no cache), `no-store`, and only with `PARTNER_LABELS = "on"` (off in every deployed env); a staff switch
+  or block is in the next read, and piece 3 must hold labels to a fresh read as policies are (`POLICY_FRESH_MS`, D62);
+  (6) staff switches only turn labels off; turning back on re-serves only versions that passed the guarded path, Allow
+  only lifts a review hold, never a version's time, and review turned on holds only versions due after it (so no press
+  depends on the hourly job's timing); staff never cancel a label change (they Block, with a note), and no proposal is
+  taken while an org's or everyone's labels are switched off; every staff act is in the staff audit log first and in
+  the API's ledger.
+  Accepted (the Tech Lead, option 1): a mildly misleading phrase that passes the text rules can go live if nobody looks during
+  the wait; it is always the partner's attributed words beside the request's true values and every warning. Residual,
+  as for origins and policies: a D1 write can skip all of it; drift (`labels/drift.ts`) reports it within the hour
+  unless the ledger and the switch log are forged too (the vault's own parser and text rules, not its re-hash, bound
+  what such a write could ever show). The four attackers' table is in D894.
+- **The shared-wallet line (D912, as amended after PR 141's review).** When the app's scope has other apps (one scope
+  is one wallet), the sign-in window and the approval window say "This wallet is also used on N other apps." under who
+  is asking, with the names behind "See which": on a shared wallet one dishonest or hacked site can ask the user to
+  approve moving money from the wallet they use everywhere, and the user's guard is to know that and check who is
+  asking. Invariants: (1) the facts are Journear's: `GET /v1/app`'s `otherApps`, from D1, served only to the vault's
+  origin, never from the partner page; (2) the partner page never learns them: not on its own `GET /v1/app` (nor the
+  export window's), and the vault puts them only in messages to the auth origin (`hana:auth-params`,
+  `hana:approve-request`, `hana:consent-request`), never on its port or in anything else it sends the partner
+  (`packages/web/test/vault/other-apps.test.ts`; `apps/e2e/tests/shared-wallet.spec.ts`, which records every message the
+  partner page receives through a sign-in, a rejected request's error and a declined consent); (3) only apps that have
+  had a sign-in are counted or named (`first_login_at`, D462), so an unreleased app's name isn't shown to whoever opens a
+  window; (4) names are partner text: cut by Passport Home's rule (`auth/app-name.ts`; one with a control, bidi or
+  invisible character becomes "Unnamed app"), checked again by the windows' validator (`isOtherApps`: display-safe, at
+  most 128 units, exactly min(count, 5) of them), shown only as text nodes, each quoted in the partner-words box so a
+  name can't pass for Journear's words ("and 40 more apps" as a name is shown quoted and boxed; the marks are in the
+  box's one text node with the name, still text only); (5) a partner page
+  can't make the line disappear: the vault's `GET /v1/app` counts in a per-IP window of its own
+  (`<appId>:config:hana:minute`, apart from the partner page's), the vault keeps its last answer naming other apps in
+  its own origin's storage (24 hours; a count of 0 is never kept, so a kept answer never proves "alone"), and with no
+  fresh read and nothing kept the windows say "This wallet may also be used on other apps." rather than nothing; only a
+  fresh read of 0 shows nothing; (6) the line never weakens a warning:
+  muted text outside the app's box, before every alert, which keeps its order and colours
+  (`packages/web/test/auth/shared-wallet.test.ts`); (7) it never costs a request: a request waits at most 3 s once for
+  a read, and a message the window would refuse goes without the line. Residual: `Origin` is a browser's guarantee, so
+  a client outside a browser that forges the vault's origin with an app's publishable key (public) can read the count
+  and names of the apps on that scope that have had a sign-in; a partner page can still load many vault frames to use
+  up the vault's own window from one IP, which the kept answer and the "may" line cover; a kept answer can be up to 24
+  hours old while reads are refused, and an open tab keeps what it last read.
+- **Partner labels in the approval window (D896, as amended after PR 123's review).** Invariants: (1) a label is
+  shown only from the vault's own `GET /v1/app` read younger than 10 s (`PARTNER_LABELS_FRESH_MS`) when the window gets
+  the request; older, one fresh read (at most 3 s), else none; a failed, late or empty read is the plain window, never an
+  error or a blocked request; after a staff Block or switch-off a NEW window shows the label for at most 10 s, and a
+  window ALREADY showing it keeps it until the user decides or the request's 5 min (`APPROVAL_TTL_MS`) run out, about
+  5 min 10 s at worst; (2) the window parses every document again with its own parser and text rules, the build's
+  network only, and drops two documents for one contract (the vault does too); it trusts the vault's frame for
+  freshness exactly as for the app's name; anything thrown while reading labels is no label; (3) partner words appear
+  only for a request that is exactly a described call, as the window itself decoded it, always in a plain box (a named
+  group) headed "{App} says:" with "These are {App}’s words, not Journear’s." (D903), placed after everything
+  Journear says (its headline, facts, memo, every warning box and every page note of any source) with only the folded
+  details below; it holds at most 3 rows, repeats no value the sentence shows and has no row for the destination (a
+  matching classic payment's sentence ends with Journear's joining word and the address book's name of its
+  destination, set apart as every partner value, only for an exact entry of the destination's base account, D907; the
+  name counts in the sentence's 40 partner characters and never replaces the address, which is Journear's own To row;
+  after PR 135's review a payment's verb must say the user sends money, no address book may list an account whose
+  secret key is public (each one-byte seed's and the all-zero key, `public-accounts.ts`), and every preview and diff
+  lists every account with its name and full address);
+  Journear's own elements are unchanged in text, order and style (tested as "the window without the box is the window
+  without labels"); (4) for an app with a classic payment document, five classic operation types that move the user's
+  value (from the user's account, G… or its M… form) to an account outside its address book get a red line: a payment,
+  either path payment, an account creation, an account merge, a claimable balance claimant, alone or anywhere in a
+  transaction; NOT covered: a Soroban token transfer, value through an offer, a liquidity pool deposit, a setOptions
+  signer or weight change (an account takeover, not a value move), another account's operation, a fee bump (not
+  described yet), NEAR; and a listed account that others share (an exchange's or anchor's deposit address, where the
+  memo or muxed id picks who is credited) gets the app's box on a payment that credits someone else (Journear's own Memo
+  and To rows show the values; piece 4's console must say "List only accounts that only you control, never a shared
+  deposit address."); any other described request that doesn't match gets one amber line in
+  Journear's voice; neither carries partner words, and each is appended last to its box (never taking a lead); (5) a
+  request a document doesn't speak about, and anything Journear couldn't check (a NEAR or Soroban document whose code
+  wasn't tied, D900 below; a NEAR network the vault didn't check), is the plain window byte for byte; (6) the approval
+  digest is unchanged: labels are never signed or bound. What a hostile partner or a compromised API or D1 can make the
+  window say is bounded by the parser and the text rules in the vault and the window, not by the re-hash: row labels
+  refuse Journear's row names and amount, account, fee and network words, and a request id that reads as an amount, a
+  token, a claim or Journear's words is not shown (amber) (D896's security argument; the phishing texts tested are
+  listed there). Residual: an order number or item id is the request's own short ASCII text, shown in mono inside the
+  box; a word filter is a first filter; an app's name can change at once (D896 recommends a staff-feed flag, not
+  built); a compromised API can make the red line appear on a legitimate payment (a denial in Journear's voice); the
+  routes around the red line listed in (4).
+- **Partner labels for NEAR programs and Soroban contracts: the code they are tied to (D900).** No new trust: no API
+  change, no new provider, no simulation. Invariants: (1) a NEAR document matches only with the code hash the vault
+  read for that exact account from **each** of the env's two NEAR endpoints (`rpc`, `rpcFallback`, the pair a test
+  app's delegate check already requires to agree) at **final** finality, both answering the same canonical hash and
+  neither naming a global contract (`agreedCodeHash`); one endpoint outside `local*` envs, one down, late (3 s),
+  in disagreement, an unknown account, an account with no code of its own (all 1s) or a malformed answer is no code
+  hash, the plain window, silently. **This protects against one bad provider only when the two endpoints are
+  independently operated; sandbox-dev's are not** (`rpc` test.rpc.fastnear.com and `rpcFallback`
+  rpc.testnet.near.org are both run by FastNear; `independentEndpoints` compares URLs only), which weakens D263's and
+  D729's two-provider checks the same way. Settled by the Tech Lead 2026-11-24 (D903): accepted on testnet, so on a
+  testnet env these checks (and a NEAR label's code hash) rest on one operator, and this is no longer a blocker for
+  switching labels on there; on a production network the manifest must name who runs each endpoint (`rpcOperator`,
+  `rpcFallbackOperator`, compared ignoring case, spaces and punctuation) and the two must differ, or the schema and
+  `deploy-check` refuse it (a different domain is no proof: near.org's endpoint is FastNear's). Two limits: the rule
+  is not in force until the schema admits another network than testnet (it admits only testnet today, so it runs only
+  in tests on hand-built production manifests); and the names are a declaration checked in review, not proof
+  ("FastNear" and "FastNear Inc", "fastnear.com" or a look-alike letter compare as different operators). The read is made only for a request whose receiver a fresh label document
+  names and whose network the vault checks itself (never for a live app's delegate action), inside the labels' one wait (at most
+  `PARTNER_LABELS_WAIT_MS` = 3 s, once per request), and its outcome (a failure too) is kept `NEAR_CODE_FRESH_MS` = 10 s,
+  so after an upgrade a NEW window can show the old label for at most about 10 s plus the final block's lag, an open one
+  until its request ends (5 min), as after a staff switch-off; the vault sends the hash beside the texts
+  (`partnerLabelFacts`, validated by the window's message parser) and the window uses it only for a NEAR request to
+  that account; (2) a Soroban document matches only a transaction whose footprint declares exactly one `ContractCode`
+  entry, the document's Wasm hash (`sorobanFootprintCode`): the network runs a transaction only within its footprint
+  and loads a Wasm contract's code through it, so the transaction can't run other code; no outside fact is ever used
+  for a Soroban transaction, and an authorization entry (no footprint) never matches; whether the document speaks about
+  the request (the contract, the user's own source, a described function or method) is decided before the code, so a
+  request it doesn't describe is plain whatever its code; (3) a different code hash is a described mismatch, the amber
+  line, never the partner's words; the parser refuses the no-code hashes (NEAR all 1s, Wasm all zeros); (4) a soft verb (one that says no value moves)
+  matches only a request that moves none Journear can see, checked on the request itself: NEAR, an attached deposit of
+  0; Soroban, a footprint that writes nothing but the labelled contract's own data, and every authorization entry
+  exactly the call with nothing under it (already required); otherwise `value_may_move`, the amber line; (5) Journear's
+  reviewed NEAR contracts (D885) are never described by a partner (the parser and the matcher refuse them) and their
+  code is never read for a label. Residual: NEAR TOCTOU, the user's signature authorises the call to whatever code runs
+  when it executes, as without labels (Soroban's footprint makes such a transaction fail); both NEAR providers
+  colluding could make the box show over other code (Journear's own lines and warnings, and the amber "acts as you"
+  line, stay); a partner's soft verb over a call that moves nothing Journear can see while its own code uses what the
+  user keeps with that contract (the amber or red line stays). **Stellar asset contracts:** the footprint binding is
+  empty for one (it runs built-in code with no `ContractCode`, so any declared hash passes), and it can't be told apart
+  from the request; instead EVERY function of it that changes anything is reserved (`SAC_STATE_CHANGING`, checked
+  against soroban-env-host at protocol 26: init_asset, approve, transfer, transfer_from, burn, burn_from, clawback,
+  set_authorized, mint, set_admin and `trust`, CAP-73, which needs the address's authorization and creates a trust
+  line); what remains are its read-only functions (allowance, balance, authorized, admin, decimals, name, symbol).
+  **Soroban allowances:** under a value verb, the labelled contract can spend a SEP-41 allowance the user granted it
+  earlier (`transfer_from` needs only the spender's authorization, and the contract calling the token is authorized
+  implicitly), the footprint declaring the user's balance read-write; soft verbs are protected. The user then sees
+  Journear's red box for the unknown contract call above the partner's box, and the balance only in the folded
+  details' "Ledger entries it may change" ("account G…", a trust line as raw XDR, or another contract's "contract
+  data"); no main-view line names it. Soroban authorization entries and calls into a second Wasm contract never show
+  labels. The six threats' table is in D900.
+  The console's "Read it from the network" (`GET /api/orgs/:org/near-code/:account`, the console Worker's own
+  `NEAR_RPC`, final finality, any member) only shows the partner a value to confirm: nothing trusts it.
+- **Partner labels in the partner console (D899).** No new authority: proposing, removing and cancelling are D894's
+  ConsoleRpc paths unchanged (an on-chain owner's fresh Google step-up bound to exactly the document's sha256, the apps
+  and the scope's labels version; the notice, the wait and the staff veto; an owner's immediate cancel of a waiting
+  `lc_` change). What changed is read-only: `listLabels` also answers a version's document text (the org's own words,
+  to its members), the versions that ended in the last 14 days with Journear's note on a blocked one (the note the
+  blocked mail already sends the org's security contacts; now also visible to the org's viewers), removed entries,
+  whether labels are on here, Journear's switch and review; `previewLabels` answers the diff and whether Journear
+  reviews. The console's editor and preview run core's own parser and text rules and the approval window's own
+  `renderApproval` in the browser (never a copy; core's test lists the importers), so what the partner previews is what
+  the window shows; the server checks everything again. Partner text is rendered as text everywhere in the console
+  (React text nodes; the window's DOM helpers use text nodes only), the diff and the API's messages included (tested
+  with markup in a note, a diff line and a refusal). The partner is told, where it applies: "List only accounts that
+  only you control, never a shared deposit address." (D896's shared-address residual), that a payment description turns
+  every value-moving classic operation to an unlisted account red in users' windows, that a muxed (M…) form of a listed
+  account counts as that account, and to set a highest fee (a matching payment with a far higher fee still gets the box
+  without one). The previews are drawn inside a shadow root with the popup's stylesheets attached there only, and each
+  frame starts with "Example: not a real request" (console-built, never partner text), so a screenshot of a preview
+  can't pass for a real request. Staff's Block note label says everyone in the partner's organisation can read it.
+  Residual: the console can't stop a partner who ignores those notes; D896's residuals stand. The
+  local e2e stack's console lanes stand in for Google and for TLS at their edge (lane-console.ts): never on a deployed
+  env.
+- **Wording (D853, standing rule).** Every user-visible text is in plain, everyday words for people who don't know
+  Web3: what happens to their money, tokens or account first; chain jargon only in the folded details; never a wording
+  that makes a risk sound smaller. Outside the approval window too (D861): the SDK's errors carry `userMessage`, a
+  plain sentence the partner shows, worked out in the SDK from `code` and `data.reason` alone (never from `message` or
+  any text the vault, the API or the network sent, so nothing a page receives can put words in front of the user);
+  Passport Home and the sign-in pages pick their sentences by code the same way, and the API's own text is never
+  shown. `@hana-id/brand/plain-words` lists the banned words; the sign-in pages', Passport Home's, the stamps site's
+  and the user mails' tests scan their strings for them. The approval window applies it (branch `feat/plain-approval-wording`): one shape and
+  ending for every "Journear can’t check" line (red "If you’re not sure, reject it.", amber "Approve only if you
+  expected this from {App}."), never "Technical details are below" as advice; networks by plain name with "(test
+  network)" or "(real money)", the chain number only in the details; NEAR's network "(checked by Journear)" or "Only
+  the app says so; Journear couldn’t check." (D726's distinction kept, the check's facts in the details); spend
+  warnings "take" with "(checked by Journear)" / "(not checked by Journear)" and "The permission lasts until they’ve
+  used it all or you cancel it elsewhere." (Journear has no cancel screen); an unlisted token "N units of an unlisted
+  token" with what to do; a request the window can't read keeps its plain refusal, says to close the window and try
+  again in the app, and folds the developer's reason. Every summary the unit tests build and every rendered window's
+  words above the fold are checked for the same banned words (`@hana-id/brand/plain-words`, through
+  `packages/core/test/plain-words.ts` and `packages/web/test/auth/plain-words.ts`). Error codes, reason codes and machine-read strings are unchanged.
+- Approval binds the whole request through `approvalDigest` (`packages/core/src/approval.ts:215`). Its network
   context is the passphrase or chain ID for transactions and auth entries, and empty for messages, typed data and raw
-  requests (D35); the popup says those signatures aren't tied to one network. The launcher only opens the popup. A
+  requests (D35); the popup says those signatures count on every network, real-money ones included, after the
+  message and, for a test app, in the same box as its advice not to keep real money there (D886; typed data with no
+  network: an amber line, and a test app's note says the signature isn't limited to test money). The launcher only opens the popup. A
   signing call from a click opens the popup from the partner page instead (D99); see "Approval popup opened by the
   partner page" below.
 - The Approve guard (`packages/web/src/auth/approve-guard.ts`, D36): disabled until 1 s after render and 1 s after
@@ -1528,7 +2587,16 @@ handshake removes the frame and closes its port, as `destroy()` does.
   double-click across the opening, clicking in place, a held Enter, "Tab, Tab, Enter" typed in one go and a request
   slipped in at a click never approve. Residual risk (accepted): tap-spam on a phone for more than 1 s after the popup
   tab opens can approve in two taps; a desktop user coached to Tab to Approve, pause and press Enter approves, as one
-  coached to click Approve does.
+  coached to click Approve does. While the guard holds a button, a line under it says why it is off and what turns it
+  on, describing the button and never telling the user to go on (`guard-hint.ts`, D878: "One moment…", then "Approve
+  turns on when you move your mouse." / "Approve turns on after one tap on the screen." / "Approve turns on when you
+  press Tab. Wait a moment on it before pressing Enter."; "Enter works on Approve after a moment." for an Enter the
+  dwell refuses): display only. The page calls the guard first and the hint after it inside a try/catch, so a fault
+  in the hint can't skip or undo a guard call (tested with a hint that throws); the guard file is pinned by a test;
+  not focusable, no live region, its space always that of its longest sentence so no button moves. It tells a
+  coaching page nothing the public code doesn't. The details' "Your account" row has Copy (D876): it writes
+  only the public account, answers nothing, and is ordinary content for the guard (a press of it arms exactly as a
+  press of the text beside it would).
 - The vault's approval queue holds at most 100 requests (`4100 too_many_pending`), and refuses at once
   (`4100 invalid_request`) a request whose popup message the popup's own validator would drop, so nothing waits out
   the 5 min timeout unseen (`packages/web/src/vault/approvals.ts`). A popup that gets a new request while one is
@@ -1693,6 +2761,42 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
 - **Banners' Cancel and Remove** (D259): a fresh sign-in of this login's own method over a `link_change` nonce with a
   fresh salt and the account's current epoch, relayed by the API's `/v1/link/cancel` / `/unlink` (which revoke the
   account's shares, D233). Cancel is offered to any active identity of the account, Remove only to its root.
+- **The email that waits to join cancels it itself** (D864): only after an email sign-in the vault verified (a code
+  to the address) was refused `link_pending` for that very identity. The offer is computed for that member only
+  (`memberIk` the signed-in identity's own key; root and epoch from a fresh `get_identity`; fresh salt); the proof is a
+  second code to the address over that `link_change` nonce (the sign-in's own token can't serve: its nonce is the
+  session's, which `cancel_link` refuses); the vault takes it only if it verifies against the chain's email keys with
+  that nonce and the same `sub`, and relays only while the link is still pending at the same root and epoch; the
+  API's precheck and `cancel_link` (`j == member`) check all of it again. The popup names the other sign-in by its
+  kind only and shows no address or `sub`. What it adds: whoever can read the mailbox (now, twice) can cancel a link
+  the mailbox's owner made with their own Google account: a denial of service the owner undoes by linking again,
+  and no worse than that reader signing in with the email once the link is active. Not built: removal by the email
+  after the waiting period (the contract allows `unlink_identity` by the member itself): built by D865, below.
+- **An active member removes itself** (D865): asked only after a sign-in the vault verified opens another identity's
+  wallet as a member, and before anything opens it. The unlink is computed for that member only (fresh
+  `get_identity`, fresh salt, the account's epoch, action "unlink"); the proof is a fresh sign-in of that same method
+  over that nonce (an email code, or Google with `login_hint`); the vault checks it as for a cancel and relays only
+  while it is still that member at that epoch; the API's precheck and `unlink_identity` (`j == member`) check it again.
+  No time window: the contract sets none for a member's own removal, nor for the root's (D875: the sign-in window
+  offers the root Remove at any age; past 7 days as a quiet line, until Done is pressed on it in that browser).
+  What it adds: whoever can sign in with that method (read the mailbox, or hold the Google account) can cut it out of
+  the shared wallet. They gain nothing: they lose the wallet's access through that method, the wallet and its
+  contents stay with the root, and the pair can't be re-linked automatically (`unlinked`). The cost falls on a
+  legitimate member who removes by mistake (undone only by an explicit link, and only before that method opens a wallet
+  of its own); the confirmation step says what removing costs first. The root's Remove asks first too (D881: "Remove
+  the … from this wallet?", Remove it / Go back) and ends on what became of it; removing ends that sign-in's access from
+  now on only, so its result tells a user who didn't add it to move the money to a wallet only they can open.
+  "Don't ask again on this device" is remembered per browser in `localStorage` on `authOrigin` (`hana.ml.<linkId>`,
+  an opaque hash; "Not now" stores nothing): anyone with script there could set or clear it, which only hides or shows
+  the question. No notice for case A's silent link of the same person's Google-hosted address, judged only from the
+  contract's `Member.auto` (`get_account` on the vault's RPC) and google-match's `decision: 'linked'` and
+  `googleHosted` for this very login (the issuer, from Google's userinfo with this login's access token): never from the
+  partner. A lying primary RPC could claim `auto`, but google-match must also say this Google account's own hosted
+  address is in the account; when either can't be had the notice is shown (with words that don't push removal). It
+  inherits D158's residual: a Workspace or Cloud Identity domain whose mail isn't on Google still reports `hd` equal
+  to its domain, so its admin-made accounts count as Google-hosted (the domain's admin controls that mailbox anyway).
+  Every login with the follow-up key has the channel (a record-only app too), so the notice is never skipped in an
+  interactive sign-in; an env without an email issuer has no email identities and so no links.
 - **`hana.linkAccount`**: two fresh sign-ins (the new method over `link_new`, the account root over `link_account`,
   one salt and the epoch the vault read), the new identity checked to have no wallet and no account before the second;
   pending for `change_delay_ms` on chain.
@@ -1701,8 +2805,12 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   the issuer's `start`, the code only to `verify`; neither is stored or logged. The token is held only until
   encrypted under `relayKey`, which is taken (single use) at that moment. The email context in `sessionStorage`
   (`hana.email.<relayId>`, 10 min) holds public facts and the `challengeId` (spec: kept in the popup), and the
-  partner's `emailHint` only until `/login/email` loads (then in memory only); never the relay key, a typed address,
-  a code or a token. A step that can't go on tells the vault at once (`email_unavailable`), and the page stops at the
+  partner's `emailHint` only until `/login/email` loads (then in memory only), and, after a banner's Remove or Cancel
+  (D881), which change it was (`unlink` or `cancel`, the kind of sign-in it changes, the proof's method, the slot of
+  its outcome and whether the sign-in finished), so the outcome still shows after the Google proof's round trip;
+  never the relay key, a typed address, a code or a token. Anyone with script on `authOrigin` could edit that marker,
+  which only changes which words the window shows for the vault's next notice (the vault and the contract decide what
+  is changed). A step that can't go on tells the vault at once (`email_unavailable`), and the page stops at the
   vault's deadline, so no relay key outlives the login.
 - **Device tickets on `authOrigin`**: `localStorage` `hana.dt.<b64url(sha256(trimmed lowercased address))>`, at
   most 5, 30 days. A ticket only lets its owner's code mail past the shared limits (D198); it can't sign anyone in.
@@ -1789,6 +2897,21 @@ it only as the fallback. So the partner page, and any script on it, holds a Wind
 
 ## The NEAR meta-transaction relay (D730–D739)
 
+**Billing records** (D863, not deployed): each NEAR transaction the relay sends for a user leaves a permanent record
+(`near_relay_billing`, copied to `usage.near_relayed_txs`) that is never pruned and is kept through a user's erasure. It
+is pseudonymous, not anonymous: it holds no name, email, account id or user id (an activation's receiver, the user's
+account, is not stored) and no IP; the transaction hash (and the relay key's nonce) is public chain data that can be
+traced to an account: on NEAR it names a transaction signed by the relay
+account whose receiver (for a delegate) is the user's implicit account, so the hash leads anyone to that public
+account on the chain, as an EVM hash does. Journear's own link from the account to a person (the wallet directory) goes
+with the user's erasure. The record is written after the relay's answer and its failure never fails a relay (a failed
+write is parked in a bounded queue and written by the cron). The cron reads the chain for it through a client of its
+own (at most 10 fetches a run, `wait_until: 'NONE'`, its own endpoint health), so it can never slow the live relay or
+mark an endpoint down for it; a daily check per relay key that its last transaction on chain has a record makes a
+missing record for that one visible (`near_billing_late {unrecordedLast}`); it can't see an unrecorded transaction
+followed by a recorded one the same day (an exact count would need a counter in the relay key object, not built so the
+live relay is untouched).
+
 `POST /v1/near/activate` and `POST /v1/near/relay` (`apps/api/src/near/`; `docs/api.md` "NEAR relay") let a Hana user's
 NEAR implicit account, which holds no NEAR, act through NEP-366 meta transactions paid by Hana's relay account. Testnet
 only: the env's `NETWORK`, the request's `network` and the key object each refuse anything else (D733).
@@ -1847,7 +2970,7 @@ a wrong guess costs a relay fee, never a second execution, which the chain's non
 price × 12)` relays in flight (sandbox-dev: 0.018 NEAR a relay, 83 per key, 166 in all, at most 3 NEAR held). A
 transaction refused for the account's balance (`NotEnoughBalance`) answers `502 near_rejected` and keeps its reservation,
 so a burst that starves the account can't repeat for free. Fund the account with at least `inFlightNear +
-lowBalanceNear + dailyBudgetNear` (sandbox-dev 18 NEAR since D793; keep about 25); past 80% of the day's budget
+lowBalanceNear + dailyBudgetNear` (sandbox-dev 10 NEAR with D793's values after judging, on `next` since D924; 18 while the judging week's values are deployed); past 80% of the day's budget
 `near_relay_budget_high`, below `lowBalanceNear` `near_relay_balance_low`.
 
 **Separation.** The relay account and its keys are separate from `relayer` and its pools (whose function-call keys
@@ -1941,6 +3064,295 @@ A NEAR-only partner page on `@hana-id/web`, testnet `sandbox*`/`local*` envs onl
   (arrival first, once each, sponsored vs own fare, the NEP-413 proof verified on chain, the note, the layover); the
   relay pays only for calls to `near.relay.receivers` within its gas cap and budgets (D730–D739).
 
+## The EVM delegate contract (D841, D845; built, not deployed)
+
+`contracts/evm-delegate` (its `README.md` has the interface, the order of checks and the deployment) is
+`HanaDelegateExecutor`, the EIP-7702 delegate behind sponsored transactions on Base Sepolia. Once a user's account
+delegates to it, **the code holds authority over the whole account**: whatever it accepts runs as the user. Nothing is
+deployed yet and no user key, address or fund depends on it.
+
+**What it accepts.** Only a batch signed by the account's own key (a 65-byte low-s ECDSA signature recovering to the
+account's address) over an EIP-712 digest that binds the account (`verifyingContract`), the chain, the implementation
+(`salt`), the calls, a sequential nonce, a deadline, the one relayer allowed to submit it (`msg.sender`; zero matches
+no one) and a gas floor. A signature is therefore good once, on one account, chain and implementation, from one
+submitter, before its deadline. No owner, initializer, upgrade path or other storage; the implementation itself never
+executes. The account's key keeps full control: its own transactions, `incrementNonce` to void signed batches, and
+re-delegating or removing the delegation.
+
+**What it refuses or contains.** Malformed and malleable signatures; a failing call reverts the whole batch, nonce
+included, as `CallFailed(index, reason)` (a target cannot pass for the contract's own errors); return data is never
+copied on success and at most 1024 bytes on failure (return bombs); a submission with less gas than the signed floor
+reverts before any call; reentry into `execute` is blocked by a transient guard. ERC-721 and ERC-1155 receipt and
+native transfers work as for an EOA. There is deliberately no fallback: once delegated, ETH sent with calldata and
+token callbacks to the account (ERC-1363 `transferAndCall`, ERC-777 hooks, any unknown hook) revert, where a plain EOA
+would accept them; a catch-all would make a wrongly encoded call look like a success.
+
+**ERC-1271.** `isValidSignature` is valid exactly when the hash's signature (65 bytes, or 64-byte ERC-2098 compact,
+low s in both) recovers to the account, the check a protocol makes with `ecrecover` for a plain EOA (Permit2 takes
+both forms, and asks ERC-1271 once the account has code): it grants nothing the key couldn't already do. An `Execute` signature is over this contract's own digest, so it is useless to Permit2 or any
+other protocol, and theirs to it (D845). The vault must still never sign the sponsor domain through the generic
+typed-data path (D833).
+
+**Duties left to others** (the contract can't check them; the README has them as a checklist): the wallet computes
+`minGas` from a simulation (`ceil(L × 1.15) + 5 000 × calls`, refused above the app's cap) and takes the relayer
+address only from its pinned build manifest; the relayer checks the account's code is `0xef0100 ‖ implementation`
+before sending (a call to an undelegated account succeeds and runs nothing, and a bad EIP-7702 authorization is
+skipped, not reverted), sets the gas limit from the measured overhead plus `minGas` (never `eth_estimateGas` alone),
+simulates at exactly that limit, requires the `Executed` event with the signed digest, and allowlists exact calldata
+for argument-less functions (`checkIn()` is exactly `0x183ff085`).
+
+**Before anything is signed for it** (D850): the approval popup refuses a subject naming any delegate but the pinned
+one for its chain, or a relayer other than its build's (see "Browser"), and the one-time setup is said in plain words
+whenever an authorization is signed.
+
+## The EVM relayer object (D851; built, not deployed)
+
+`EvmRelayer` (`apps/api/src/evm-relayer.ts`) signs with the relayer EOA's funded key, so what it guarantees is what
+stands between a request and the key:
+- **Only the user's own batch is sent.** It takes the user's Execute and signature, not calldata: it recomputes the
+  digest, refuses unless the signature recovers to the account and the Execute names this chain, the pinned deployed
+  (non-placeholder) delegate and this relayer, with 1 to `maxCallsPerBatch` calls of value 0 to anything but the zero
+  address, the account, the delegate or the relayer, a gas floor in range, fees within the caps with room for two
+  bumps, a reservation covering gas × fee cap, a gas of at least the transaction's intrinsic gas (calldata at
+  EIP-7623's floor, 25 000 per authorization) plus `minGas`, and a live deadline; an authorization must be for this
+  chain and the pinned delegate and recover to the account. It builds the `execute(...)` calldata itself, sent to the
+  account with value 0. Its own signatures are only that, a same-nonce fee bump, a same-nonce 0-value self-transfer
+  (the cancel), or a staff filler (a 0-value self-transfer).
+- **No user can stall it.** A batch no endpoint ever took, whose nonce the trusted pool doesn't hold on two runs in a
+  row while a later record waits behind it, is replaced by its cancel (about 30 s), whatever the pool's refusal text, so one user keeping their own account's
+  transactions queued (which makes pools refuse our type-4 with "authority already reserved" or similar) can't hold up
+  every later sponsored transaction until the deadline; the alarm never backs off while such a record exists, and
+  `deadlineMaxS` is at most 300.
+- **No user can stop it.** A batch every endpoint refuses is replaced at once by its cancel (which takes no user
+  input) and answered `broadcast: 'rejected'` with the refusal's cause; a batch refused later is cancelled on the next
+  run. A refusal the batch's own size or shape explains (`gas_limit`, `oversized`) or its pricing, which the
+  handlers set (`underpriced`, `fee_below_base_fee`, and `replacement_underpriced` of the batch's own bump), stops
+  there; `replacement_underpriced` on a batch's first version means another sender with our key and halts, but only
+  when the trusted endpoint's pending count shows a transaction there; any refusal halts only when the trusted read
+  endpoint itself gave it (else it is counted for staff, `unconfirmedRefusal`); every other classified
+  refusal is ours (funds, nonce, signing), as is any refusal of our own cancel other than over its price (cancels
+  are priced from a fresh base fee and repriced after a price refusal; caps too low for one: `fee_cap_too_low`), and
+  also halts it
+  (`relayer_cannot_send`), so our faults aren't billed to users or left unnoticed. A send priced below the latest base
+  fee × 1.125 is refused (`fees_too_low`) before anything is stored. A halt needs a cause only our side can produce: another sender with the
+  relayer key, a refusal of ours, a stuck cancel (fees, funds), a key change or a bug. One unmined batch per account (`relayer_busy:account`); an account's earlier batch is checked on demand at send (receipt of its own version, latest count past its nonce) before a second is refused; the handlers add the
+  per-app caps.
+- **One transaction per batch, no nonce used twice.** Idempotent by digest, checked first in a critical section that
+  runs one operation at a time; each transaction is stored with the next nonce in one transaction and confirmed
+  (`storage.sync()`) before it is broadcast; every version of a nonce is kept until a receipt of one of them is at
+  confirmed depth and the confirmed count is past the nonce. A nonce is never given up: staff can add a cancel
+  (`staffCancel`) or close a record only when the chain shows its nonce consumed by something else, and
+  `staffAdoptNonce` only raises the next nonce.
+- **Fail-stop.** Its evidence is its own storage, broadcast answers and ONE trusted read endpoint about the relayer's
+  own address and its own hashes; nothing in a user's account counts. Anything it can't explain that way halts it:
+  new sends are refused, and only a staff tool that re-checks the chain changes a record's fate or the nonce. When it
+  is unsure whether money was spent, the reservation stays spent.
+- **Code at the relayer's own address is a leaked key (D890 review).** Only its key can put code there (an EIP-7702
+  authorization, which raises its count once), and then anyone can move its money with no slot used, which no count
+  shows. So the relayer reads its own code every run (one call), at its first send's nonce read (code: nothing stored or
+  sent) and in staffAdoptNonce (refused); code is a leak-type halt (`relayer_has_code`) or marks the pause `leakSeen`.
+  A failed read makes the run incomplete (no halt, nothing resumes).
+- **The one halt that ends by itself (D890): a pause for money after a refill**, off unless the chain's `autoRestart`
+  is on (default off; on only after the checks on Base Sepolia, go-live). Only `relayer_cannot_send` with
+  `insufficient_funds`, never `leakSeen`, never after another condition was seen during the pause (`otherSeen`), and only
+  on an alarm run (nothing a user sends to the API runs it; money sent to the wallet by anyone meets the balance
+  condition only, which is money given to Journear). The money is ours to have spent only if nothing else moved it: an
+  account's balance falls only by its own transactions (each uses a slot: any not ours shows as a count above its
+  records, a slot used elsewhere, a gap or a leak-type refusal; an L1→L2 deposit sent with the same key raises the L2
+  count too, per the OP Stack spec, to be tested on Base Sepolia, and never shows in `pending` before it lands), by the
+  gas of its own transactions, or by code at its address (above). So it restarts only when the run's own verdict is
+  staffResume's; every slot the network counts as used had the relayer's own receipt seen (at some run, not re-read on
+  this one); the TRUSTED endpoint itself took (or held) each waiting record on that run; fresh reads keep the counts
+  within its records; the balance covers `lowBalanceEth` plus what waits at the gas price limit plus one more action;
+  there is no code at its address; and ONE other configured endpoint of another provider agrees on the count, the
+  balance and the code. What is enforced about "another provider": outside `local*` envs the Worker skips a second URL
+  whose host ends in the same two labels as the read endpoint's (`sponsorProviderOf`; stricter than the manifest's
+  registrable-domain rule, which compares `rpcFallback` with `rpc` but not with the keyed secret); two providers
+  under unrelated domains that share a backend are not detected. That second answer can only hold the restart back
+  (never evidence for a halt or a mark), and staff Resume keeps the one-endpoint rule. Bounded: at most 3 a UTC day,
+  never within 30 minutes of the last one, never in a pause's first 60 s. Each is in the relayer's staff log (who
+  `relayer (automatic)`, what it saw) and raised as `evm_relay_auto_resumed`; for 10 minutes after one the relayer runs
+  every 15–60 s. Residual: the person's second look at the explorer after the refill (before pressing Resume) is gone;
+  both endpoints wrong the same way could hide a thief's newest transaction for a moment, which the next runs see and
+  halt on within about a minute (users' own money is never at risk: the relayer only pays gas for Executes each user
+  signed; what is left in the wallet can be taken by a thief with or without the restart).
+- **The key**: a key for another address than `relayerAddress` (or than the records' signer, while records exist)
+  signs nothing and halts it; a missing key signs nothing. The key is parsed per section, zeroed after use, never
+  stored, logged or returned.
+- **What it stores** (Durable Object storage): until a record is final, per nonce the signed raw transactions (public
+  once broadcast; a type-4 one carries the user's authorization), their hashes and fees, the batch's account, deadline
+  and reservation, the transaction's calldata (the user's signed Execute); for 7 days after, per batch only its
+  digest, nonce, state, hashes, mined hash, outcome and cost; the day's backstop; the staff log (the `who` and note
+  staff give). No user id, IP, Google data or URL. A per-isolate cache maps sha256 of the key to its address (never
+  the key).
+- **RPC**: never reads from or sends to an endpoint that answers another chain's ID; at most 45 fetches an
+  invocation; bodies capped at 2 MiB; never logs a URL (the keyed URL lives in `EVM_SPONSOR_RPC_<chainId>`).
+- **Staff tools by convention**: any holder of the `EVM_RELAYER` binding could call the staff methods, so their guard
+  lives in `apps/api/src/evm-relayer-staff.ts`, which a source test keeps out of every other file in `apps/api/src`
+  (the sponsorship handlers under `src/evm/` and the routes included) but `rpc/admin.ts`, which may import only the
+  three admin-view functions and call them only from `hana`-actor methods; the object's internals are
+  JavaScript-private, out of the RPC stub's reach.
+- **Who can use the staff tools (D843)**: only a staff member signed in through Cloudflare Access whose email is on the
+  env's staff list, through the admin portal's "Gas sponsorship" page (`POST /api/evm-relay/:chain/act`: the Access
+  check, then the CSRF rules every admin write has, then `AdminRpc.evmRelayAct`, `hana` actors only; no public route
+  reaches it). The input is checked before anything (the tool from a fixed list, a slot as a safe integer, a note of
+  10–300 characters on one line with no control or bidirectional characters, stored and shown as text). Each use is
+  recorded twice in the admin audit log (`evm_relay.staff_action` before the tool, with who, when, the tool, the chain,
+  the slot, the note and any key confirmation: no row, no action; `evm_relay.staff_result` after, with the answer),
+  org-less (no partner sees it; the feed mails such rows to the security alias), and once in the relayer's own staff
+  log. The audit rows are keyed by a one-time token the page was given, so the same form sent twice is refused the
+  second time (`already_applied`); and the relayer itself checks, inside its single-threaded queue, that its halt and
+  newest staff action are still those the page showed (`version_conflict` otherwise), so two staffers, a double submit
+  or a stale tab never act twice or on a state they didn't see. The console validates the note as plain text too.
+  After a halt that means the key may be someone else's (a slot used elsewhere, a gap, foreign transactions, a refusal
+  that says another sender holds its numbers), the steps send staff to an engineer and the leaked-key runbook first,
+  never to a refill, and Resume needs the staffer's confirmation that an engineer said the key is safe or replaced
+  (refused otherwise, recorded when given): the relayer can check the numbers, not whether its key is safe. The same
+  holds for any pause during which the relayer saw such a sign or staff changed a slot by hand (its `leakSeen` mark:
+  the thief who empties a wallet already paused for money), and the relayer refuses such a Resume on its own
+  (`key_confirmation_required`), not only the API. The tick is the acting staff member's own recorded statement (a
+  speed bump with an audit trail), not a second person's approval: nothing checks that an engineer said it;
+  two-person approval is a possible later step. The page's one-time token protects against a form sent twice, not
+  an attacker: the security controls are Access, the CSRF checks, the staff list and the relayer's own checks. Cancel is
+  refused before a slot's time limit (outside a `stuck_past_deadline` halt), so a user's action that may still go
+  through isn't cancelled. The relayer's own checks come after and are final: a refusal is shown, never retried. The pages show the
+  relayer's address, slots, transaction hashes, amounts, app names and the staff log; never a key, a raw transaction,
+  calldata, a signature or a user's account.
+What it doesn't do: decide whether a batch should be paid for (the allowlist, budgets, the account's code check,
+simulation and the `Executed` check are the handlers', D835, D836, D847) or wait for receipts.
+
+## EVM gas sponsorship: the API's checks (D832, D840, D847, D848, D856; built, not live)
+
+`POST /v1/evm/sponsor/prepare`, `POST /v1/evm/sponsor/send` and `GET /v1/evm/sponsor/status` (`apps/api/src/evm/`;
+`docs/api.md` "EVM gas sponsorship"). **Not live:** no env has `evm.sponsor` and no Worker the `EVM_RELAYER` binding,
+so every deployed env answers `503 sponsorship_unconfigured` before reading anything. What follows holds once both
+exist.
+
+**What it spends and who can make it spend.** Each send makes Journear's relayer EOA pay a transaction to the user's
+own account that runs the user's signed batch through the pinned delegate. So the relayer pays only for (1) batches
+whose every call is on the staff-only allowlist of the calling app (contract, selector, exact calldata where
+argument-less, `maxDataBytes`, value 0, never the account, the delegate, the relayer or zero; D835), (2) signed by the
+account's own key over the pinned implementation, this relayer and a gas floor within the manifest's window, (3) after
+a simulation at exactly the transaction's gas limit succeeded. No path reaches the relayer object without all three and
+a worst-case reservation; the routes refuse caller-chosen execution of anything else. The publishable key and the
+Origin are public and forgeable by a script, so they gate nothing on their own: both routes need the user's **session
+proof** (D856: the session key's signature over the route, the partner origin, the app and this very body, the session's
+wallet proof of the account, single use, the session live on chain in the app's scope, and with `requireKnownAccount`
+the account's directory user the session's own), checked before any window, replay check, directory read or chain
+read. What bounds a spender is then the allowlist, the account's own signature, the per-account, per-user, per-app and
+env windows, the 3 failures a user may cause a day, and the two day budgets. Before the chain reads only the account's own minute and the user's day of attempts
+(`perUserPerDay × 3`) are counted, so requests refused after the reads cost the shared (app and env) windows nothing
+and one user can't make the sponsor read the chain without bound. Prepare and send are the vault's only (D832: the signatures never reach the partner page); a
+script forging the vault's Origin still needs the account's key for every send.
+
+**Sybils.** With `requireKnownAccount` (the default) a send needs the account in the wallet directory for exactly one
+user of the app's scope (recorded at login with a proof by the account's key; D847 for the rule), and that user must
+be the signed-in session's own (`403 account_mismatch` otherwise). Sybil users (many
+Google or email accounts) remain possible; each is bounded by `perUserPerDay` (30) sends and 3 failures, and the app's
+day budget (`appDailyBudgetEth` 0.01) and the env's (0.02) bound all of them: past them `429 app_budget_exhausted` /
+`budget_exhausted` until 00:00 UTC, a denial of the sponsorship, never of signing or logins. The app's budget is below the
+env's, so one leaked publishable key can't take every app's day (D836). `requireKnownAccount: false` is accepted only in `local*`
+envs (schema and Worker): there the session's wallet proof alone ties the account to a live session.
+
+**Money at risk per transaction** is bounded before sending: `gasLimit × maxFeePerGasGwei` (the cap: the relayer may
+replace the transaction up to it; sends start at most at the relayer's `maxStartingFees`) `+ the L1 fee's upper bound
++ the operator fee's` (the OP Stack GasPriceOracle; D836), with `gasLimit ≤ maxGasPerTx`, is reserved atomically from
+both day budgets (each `RateLimiter.spend` is one Durable Object call, so concurrent sends never
+exceed a budget) and settled from the receipt. A base fee above the cap refuses the send (`503 gas_price_too_high`)
+rather than raising it. The gas limit is computed (the relayer's own `intrinsicGas`, so the
+relayer's check can never refuse what the API reserved for, then the measured pre-loop overhead, `minGas`, the event, ×
+1.1), never taken from `eth_estimateGas`, and refused above `maxGasPerTx` before anything is reserved. **The relayer's
+own funds** are checked before every send: its balance must be at least `lowBalanceEth` and cover 3 × the worst cases of
+every send of the chain already committed plus this one's, checked atomically by the audit row's insert (one D1
+statement, so a burst across isolates can't each pass alone), else `503 sponsorship_paused` and
+`evm_relay_balance_low`; no user's batch, nor a burst of them, can make the relayer's own broadcast fail for funds (which
+halts it for staff for every app). **One app can't fill the relayer:** at most 4 of an app's sends are open per chain at
+once (the relayer takes 8 unmined in all), counted from the audit rows in the same statement that writes the row (no
+counter that a crash could leak), past that `429 relayer_busy` after the app's own open rows were settled inline. The
+whole send runs inside the request's `waitUntil` from before its first count. A row is `lost` only when the relayer
+answered and every receipt read succeeded empty; a reorg the relayer's verdict at confirmed depth shows is corrected
+with a correction billing record; the user's own answer still comes from the head receipt (D847's residual). Failures cost the sponsor
+and are charged: a revert or a transaction that ran nothing is settled from its receipt and counts as one of the user's
+3 failures; a simulation revert spends nothing but counts too. A relayer refusal with a code sent nothing and gives
+everything back. A batch no node took (`broadcast: rejected`: its nonce went to the relayer's own cancel at once) is
+answered at once and costs the cancel's gas, settled later from the relayer's verdict; the user is charged a failure
+only when the batch's own size or shape was the cause (`request`), never for `gas_limit` (the gas is the handler's own:
+a gas-model fault, answered `relayer_unavailable` in neutral words, `evm_relay_stuck` with `gasModel`, no halt); a cause on our side (`relayer`, and any cause the API
+doesn't know) or the network's fees (`pricing`) gives the user's attempts, windows and failure slot back, and `relayer`
+raises `evm_relay_stuck`. Unknown outcomes (a relayer that failed without a code, so it may have broadcast; a receipt not seen
+within 30 s) keep the whole reservation: the budget errs on the side of spending less. A transaction the relayer
+replaced (fee bump, deadline cancel) is settled from the receipt actually mined, its excess charged. A receipt outside
+what was reserved (a lying or broken RPC) settles at the reservation and writes `evm_relay_receipt_odd`; a gas price
+above the mined version's own max fee (which no EIP-1559 node can charge) is billed at that max fee and counted in the
+same event (D868), so a receipt can never make the settlement bill more than could have been paid; the account's
+floor rises only on the relayer's verdict at confirmed depth, never from a head read (`nonce_stale` raises nothing: a
+reorg could undo it) or an RPC's figure. A relayer replay's row never gets a billing record or correction of its own. Settlement
+runs inside the request's `waitUntil` and, failing that, in the cron's reconciler (once per row: the row's status moves
+first, conditionally), so a client that goes away, an isolate that dies or a late receipt never leaves a reservation
+or a failure slot behind for good. A row settles only from a receipt for one of its own hashes (every hash the relayer
+ever reported, persisted on the row) or from the relayer's own verdict (D851: mined at confirmed depth with its cost,
+or closed by staff as used elsewhere); the user's 200 comes from the first receipt with the account's `Executed(digest)`
+at head, so a reorg before confirmed depth could answer success for a batch that later doesn't run (D847's accepted
+risk on testnet; the money then follows the relayer's verdict); nothing in the user's account and nothing inferred from the relayer's silence counts
+(the user controls the account). Without either it is `lost` an hour past the deadline, its reservation kept. A
+relayer that halts (it stops on anything odd and waits for staff) pauses sponsorship: sends are `503
+sponsorship_paused` with everything given back, and the status says `paused`.
+
+**Replays and copies.** A signed batch is public once broadcast. A copy is dropped before any count or chain read: an
+`executeNonce` below the account's durable floor (which rises when the relayer's verdict at confirmed depth says a batch executed),
+or a digest marked as sent (until its deadline), is answered from the audit row of that digest for that app (the same
+200 or 422, or `504` with the hash), never sent again; concurrent copies meet the same atomic mark (`409
+in_progress`). The relayer object is idempotent per digest too (it returns the first hash, `replay: true`, and the
+handler gives that copy's reservation back). The chain itself runs one batch once (the delegate's nonce).
+
+**Delegation.** The account's code must be nothing (then the request must carry an EIP-7702 authorization for this
+chain, never chain 0, to the pinned delegate, signed by the account, its nonce the account's pending count and the
+pending count equal to the latest: nothing of the account's own in flight that would use the nonce first) or exactly
+`0xef0100 ‖ the pinned delegate` (an attached authorization is then left off). Anything else, another delegate or
+contract code, is `409 delegated_elsewhere` (D840): Journear never sends for an account another contract controls.
+**Success** is the account's own `Executed(digest)` event in the receipt, not the status alone: a transaction to an
+account the network didn't delegate (a stale authorization is skipped, not reverted) succeeds and runs nothing, and is
+answered `422 not_executed` and charged.
+
+**What answers and logs reveal.** Answers carry only fixed messages, the request's own fields re-derived by the API and
+bounded (`callIndex` only from a well-formed `CallFailed` naming a call of the batch; `revertData` only as well-formed
+hex of at most 2 KiB), never an RPC's error text or URL, and never another app's or the env's spend (`status` shows this
+app's own remaining budget; the env's only as `budget_exhausted`). Prepare's `account_unrecorded` is answered only to a
+live session whose wallet proof is that account (the session proof comes first), so it no longer tells a holder of the
+publishable key whether an address is a user; prepare never names a user's failures (`not_available`), and its
+per-account window is reached only by the account's own session, so no one can use up a chosen user's prepares.
+Logs carry the request line and fixed event names: no address, signature, authorization, digest, key or RPC URL
+(`log()` has no field for them; a test asserts it on the captured lines). A keyed RPC URL lives in the secret
+`EVM_SPONSOR_RPC_<chainId>`, never in the manifest. The receipt wait holds no lock: the relayer object's critical section
+ends at the broadcast, and the handler polls the chain itself.
+
+**The audit trail** (`evm_sponsor_sends`, migration 0022, D848): one row per send that reached the relayer step, written
+before the relayer is asked (no row, no send), with the reserved and settled wei and the status. It names the account and
+the directory user, so it is personal data: erased with the user (`ON DELETE CASCADE` from `end_users`, and
+`uid-erase` by the user's ids and wallet addresses). Security events `evm_relay_budget_high`, `evm_relay_balance_low`
+and `evm_relay_stuck` (amounts, chain ids, the relayer's address and its halt reason or refusal code only).
+
+**The audit rows** are kept 24 months, then pruned by the cron, and go with the user's erasure.
+
+**The billing records** (`evm_sponsor_billing` and its copy `usage.evm_sponsored_txs`, D852) are deliberately the
+opposite: permanent, never pruned and kept through a user's erasure, because they are the business's record of what it
+paid. So they hold no personal data: no account address, user id or IP; only the org, app, chain, the transaction hash
+(public chain data), the costs, the calls' allowlisted targets and selectors, and times. What linked a hash to a
+Journear user (the audit row, the directory) goes with the user. The ledger copy is written only by
+`usage.record_evm_sponsored` (the writer role; every field validated, unknown fields refused) and read only by staff.
+A slot lost to a transaction the relayer didn't send (`consumed_elsewhere`: a leaked or misused relayer key) is
+Journear's loss, never the partner's (D869): its record is kept at 0 with no cost figures, everything the send took
+from the app's, the env's and the user's budgets and counts is given back once (only the settlement that moved the
+row), and the row is final: no later receipt, verdict or correction can charge it. A row settled at head, reorged
+out and then closed is corrected to the same (a `fix:` record at 0, never an edit), once; a mistaken close whose own
+transaction later mines raises `evm_relay_closed_slot_mined` for staff (watched for 7 days) and charges nothing.
+
+**Open, before mainnet** (D847, D848): the app's and env's prepare minutes are still fixed windows that many sessions
+could fill (each now needs a live session of its own); a per-user ETH budget; sliding windows; the sybil and IPv6
+limits; a fork test of the gas constants on Base; success answered at head before confirmed depth (above); a cancel the
+relayer or the fees caused is billed like any other (the billing record doesn't say whose doing it was); a reconciler
+outage longer than the relayer's memory past a deadline leaves rows `lost` (errs high).
+
 ## The mainnet demo and key export (D428–D430)
 
 Spec and self-review: `docs/mainnet-demo-and-key-export-spec.md`.
@@ -1963,6 +3375,7 @@ sign on Base (8453) and Stellar's public network, at most $9.99 per transaction,
 | The price table goes stale (the market rises above it) | Prices set well above the market; a request that depends on a fixed price is refused after the table's expiry (45 days after review) | `MAINNET_DEMO.validUntilMs` |
 | The vault reads a stale "on" | `mainnetDemo` is re-read when older than 10 s; a failed read refuses | `freshMainnetDemo` |
 | A lying balance | The balance is read by the popup (no key there) from Hana's pinned endpoints, never the partner's RPC; it only changes a warning, never what is signed. It tells Base's public RPC and Horizon the user's IP and address (public data; partners' pages already do this) | `auth/demo-balance.ts`, `/approve` CSP |
+| The sponsored action's account read (D855; not live) | When a sponsored action is prepared, the vault asks the sponsored chain's public endpoints in the build (`rpc`, `rpcFallback`) for the account's code and transaction count: those providers see the account's address and the user's IP address, as with the balance read above (public data; the partner's own RPC sees the same when the page reads the account). No key or signature is sent | `vault/evm-sponsor.ts` `readAccount`, the vault page's CSP |
 | Fake usage reports | Each report is proven by a live session (its key's signature over the event, single use) and by the address's own wallet proof for that session and app, so no one can report for another user or address; the row names the session's user. That the signature happened is still the vault's word: rate-limited per app, labelled "reported by the vault", nothing acts on them | `src/mainnet-demo.ts` |
 | Hiding a key export from staff | Each user's events are capped per kind in the staff view, so no number of signature reports can push an export out; exports are written by the API itself | `src/directory/read.ts` `withEvents` |
 
@@ -1990,6 +3403,31 @@ Code: `packages/core/src/policy/` (validator, matcher, `policyId`, usage); the v
   `auto_approve_effective_at`, 24 h, or `changeDelayMs` in dev envs; removal is immediate in D1). Each user then
   accepts that exact `policyId` in a Hana consent screen; any change to the policy changes the id and needs a new
   consent.
+- **Never on a shared wallet (D915; partner-platform spec P0, H3).** An app on a scope Journear staff marked as shared
+  by several partners' apps (`scopes.app_user_ids`), or not created by Journear staff (`apps.created_by_kind` other
+  than `hana`: the platform's apps), can't get a policy: one partner's policy would let its site sign, without asking,
+  from a wallet every other partner's site also uses. Where it is held:
+  - **Writers:** `proposeChange` (AdminRpc and ConsoleRpc) refuses it `policy_invalid` ("Auto-approve is off for apps
+    that share a wallet") in its plan read and again in its commit predicate (a scope marked in between commits
+    nothing); the console's `policy.set` refuses it before any sign-in; `admin app:settings` refuses it in its plan and
+    its write guard (and refuses any new policy on a D1 without migration 0026).
+  - **Serving (after PR 145's review):** every reader of an app's settings (`GET /v1/app`, the vault page, the consent
+    registration, the share checks, the identity token) reads the scope's mark with the app, and no policy is ever
+    served for such an app, whatever D1 holds (a missing scope row or an unknown creator counts as shared); the vault
+    then auto-signs nothing and a consent can't be recorded (`policy_not_in_force`); an error line
+    `auto_approve_policy_shared_wallet` names the app, never the policy.
+  - **The mark:** `AdminRpc.setScopeAppUserIds` (staff only), or `createApp`'s `appUserIds` for a scope it creates, in
+    the same batch. One way, and refused while any app of the scope has a policy in force, waiting or proposed (code,
+    commit predicate, trigger). Test scopes only for now (code, commit predicate, the admin route and a trigger): a
+    live shared scope needs its own security review first. Migration 0026's triggers also refuse un-marking by an
+    update, a replacing insert or an upsert, deleting a marked scope, and any change of `created_by_kind`.
+  - **Drift:** the hourly check reports any policy, waiting policy or open `policy_set` on such an app as a
+    `shared_wallet_policy` security event (a `drift` event with that `what` before migration 0027, D916) whatever
+    explains it, again after each kill switch, counting a scope as marked also
+    when the append-only ledger has its `scope.app_user_ids` row; and a scope whose ledger mark isn't in its column
+    (`shared_scope_unmarked`, its own event kind too). Retention keeps every mark row. The kill switch (`turnOff`) still removes a policy.
+  - **Not covered:** raw signing is not refused on a marked scope; test scopes refuse it anyway (D39), and before a
+    live shared scope opens it must be (D915, to confirm).
 - **Removal in an open tab.** The vault page inlines the policy at load; `GET /v1/app` also returns the policy in
   force. An open vault auto-signs only under a policy that a `GET /v1/app` confirmed less than 10 s ago
   (`POLICY_FRESH_MS`, D62), re-reading it first when the last check is older (also every 60 s in the background). A
@@ -2043,7 +3481,8 @@ Code: `packages/core/src/policy/` (validator, matcher, `policyId`, usage); the v
   bundle and never read from D1 or the API, so a D1 or API compromise can't verify a contract; an entry is added in a
   code release only after Hana confirms the address from the protocol's official sources, recorded in the entry
   (`test/verified-contracts.test.ts` requires sources, well-formed and unique addresses;
-  `packages/sodax/test/verified-contracts.test.ts` checks the Sodax entries against the pinned `@sodax/types`).
+  `packages/sodax/test/verified-contracts.test.ts` checks the Sodax entries against the pinned `@sodax/types`). Journear's
+  own demo check-in is listed on each chain where `demo-check-in.ts` pins it, from its checked-in artifact (D854).
   Everything is rendered with `textContent` (`dom.ts`). A verified mark says which contract it is, not that the listed
   functions or limits are safe.
 - **Residual risk (accepted):** signatures the partner page received under a consent stay usable after it ends or is
@@ -2316,7 +3755,8 @@ with the partner page; there, short unlock windows and zeroing PRK are the mitig
 **(k) The approval digest binds no network for messages, typed data and raw requests. Accepted** by the user
 (2026-10-28, `docs/decisions.md` D35): `contextString` is `''` for those kinds (`approval.ts` header,
 `approvalContextString`). Typed data carries its chain in its domain; messages and raw requests name no network, and
-the approve popup now says "This signature isn't tied to one network." on them.
+the approve popup now says "This signature isn't tied to one network." on them (reworded by D886: "Your signature
+counts on every network, real-money ones included. Sign only if you agree with what the message says.").
 
 **(m) The wallet record and an approved raw EVM signature. Accepted** (D311, as D179's residual). A raw EVM request is
 any 32-byte digest, so a user who approves a raw EVM signature (the popup's red "can authorize any transaction"
@@ -2415,10 +3855,15 @@ Fixed:
   Playwright version but with no hash check; that job has `contents: read` and no secrets, so CI's own result is what
   a tampered browser could fake. A local `pnpm verify` still lets near-workspaces fetch the binary unchecked.
 - **OPER-9 (Low; D451, D454)**: `scripts/dep-audit.mjs` (`pnpm deps:audit`) runs `pnpm audit --prod` and `cargo audit`
-  over the three Cargo.lock files, and fails on anything not triaged in `scripts/dep-audit-allow.json` (each entry with
+  over the five Cargo.lock files (`CARGO_LOCKS`), and fails on anything not triaged in `scripts/dep-audit-allow.json` (each entry with
   a reason, the places it applies to and a review date). It runs in CI's `audit` job and in `pnpm verify --full`. The
   first run: react-router-dom moved to 6.30.6 (three open-redirect advisories); 19 findings (15 advisories) triaged, none reaching the
-  contract's wasm. **Still to do by a person**: turn on Dependabot alerts (off on 2026-11-09). Open decision: zod
+  contract's wasm. 2026-11-23: RUSTSEC-2026-0594 (cookie 0.18.2, private-jar nonces can repeat after a fork), reached only
+  through `integration-tests`' sandbox downloader (near-sandbox → ureq → cookie_store), fixed by moving that lockfile to
+  cookie 0.18.3. 2026-12-01: RUSTSEC-2026-0620 (curve25519-dalek 4.1.3, wrong scalar multiplication in the AVX-512
+  backend), triaged until 2026-12-31 (D939): host and test builds only, never in a contract wasm, and 4.1.3 compiles
+  that backend only on a nightly rustc on x86_64, which no crate here uses; fixed only in 5.1.0, out of ed25519-dalek
+  2's reach. **Still to do by a person**: turn on Dependabot alerts (off on 2026-11-09). Open decision: zod
   3 → 4 (D451).
 - **APIW-4, APIV-3, APIV-7, OPER-5, OPER-6, OPER-11 (Low/Info)**: as in D100. APIV-5: a "KEK compromised" runbook
   (`docs/operations.md` "`VAULT_KEK`"). Relay errors no longer echo RPC or fetch error text (sweep question 14).

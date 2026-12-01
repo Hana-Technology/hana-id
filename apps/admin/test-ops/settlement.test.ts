@@ -9,12 +9,13 @@ import type { LedgerStore } from '../src/ledger.ts';
 import { Budget, RUN_BUDGET } from '../src/mail.ts';
 import { type RelayerPool, SETTLEMENT_RETRY_MS, UNSETTLED_AFTER_MS, mismatchOf, poolMatches, runSettlement } from '../src/settlement.ts';
 import { parseTxResult } from '../src/near.ts';
-import { ALIAS, FakeEmail, FakeNear, PK_A, PK_B, PK_HOME, POOL_KEYS, RELAYER, SIGNER, insertEvent, ledgerDb, txHash } from './fakes.ts';
+import { ALIAS, FakeEmail, FakeNear, PK_A, PK_B, PK_HOME, POOL_KEYS, RELAYER, SIGNER, insertEvent, ledgerDb, partitionMonth, txHash } from './fakes.ts';
 
 let db: TestDb;
 let store: LedgerStore;
 beforeAll(async () => {
-  ({ db, store } = await ledgerDb());
+  // Events up to a minute old: in the first minute of a month, last month's partition (D939).
+  ({ db, store } = await ledgerDb([partitionMonth(Date.now() - 3_600_000)]));
 });
 afterAll(async () => {
   await db.close();

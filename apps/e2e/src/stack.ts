@@ -10,6 +10,8 @@
 import { bls12_381 as bls } from '@noble/curves/bls12-381';
 import { base58 } from '@scure/base';
 import type { HanaEnv } from '@hana-id/web';
+import { DEMO_CHECK_IN, DEMO_CHECK_IN_CALLDATA } from '@hana-id/core';
+import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 import { portBase, portsFrom } from './ports.ts';
 
 export const ENV_NAME = 'local-e2e';
@@ -36,11 +38,92 @@ export const EMAIL_ISS = `${ISSUER_URL}/v1/email`;
 export const NEAR_RPC = `http://127.0.0.1:${PORTS.near}`;
 export const NEAR_RPC_FALLBACK = `http://127.0.0.1:${PORTS.nearFallback}`;
 export const EVM_RPC = `http://127.0.0.1:${PORTS.evm}`;
+
+/**
+ * The staff admin portal's lanes (src/server/admin-lane.ts): `demo` for a person's hand test, one per browser project
+ * for the suite. Each is apps/admin's Worker on its own origin, with its own relayer.
+ */
+export const ADMIN_LANES = Object.freeze({
+  demo: `http://127.0.0.1:${PORTS.admin}`,
+  chromium: `http://127.0.0.1:${PORTS.adminChromium}`,
+  firefox: `http://127.0.0.1:${PORTS.adminFirefox}`,
+  webkit: `http://127.0.0.1:${PORTS.adminWebkit}`,
+});
+export type AdminLaneName = keyof typeof ADMIN_LANES;
+/**
+ * The partner console in each browser project's admin lane (D899, src/server/lane-console.ts): its origin and its auth
+ * origin, served by that lane's thread over the lane's API.
+ */
+export const CONSOLE_LANES = Object.freeze({
+  chromium: { origin: `http://127.0.0.1:${PORTS.consoleChromium}`, authOrigin: `http://127.0.0.1:${PORTS.consoleAuthChromium}` },
+  firefox: { origin: `http://127.0.0.1:${PORTS.consoleFirefox}`, authOrigin: `http://127.0.0.1:${PORTS.consoleAuthFirefox}` },
+  webkit: { origin: `http://127.0.0.1:${PORTS.consoleWebkit}`, authOrigin: `http://127.0.0.1:${PORTS.consoleAuthWebkit}` },
+});
 /** A foreign site, served by Playwright routes only (see tests/fixtures.ts): it never runs Hana code. */
 export const EVIL_ORIGIN = 'http://evil.e2e.test';
 
 /** The mocked EVM chain (anvil's id). */
 export const EVM_CHAIN_ID = 31337;
+
+/** Core's pinned delegate on the mocked chain (its deterministic local deployment, D834). */
+export const E2E_SPONSOR_DELEGATE = (SPONSOR_DELEGATES[EVM_CHAIN_ID] as { address: string }).address;
+
+/**
+ * Gas sponsorship on the mocked chain (HanaEnv.evmSponsor, D834): core's pinned local delegate, the stack's relayer
+ * (src/relayer-key.ts: a key made at the first run, kept in .build/; build.ts puts its address into the bundles) and
+ * the mocked EVM RPC, ONE endpoint (only a local* env may have one: the vault reads the account's setup itself, D855).
+ */
+export const e2eEvmSponsor = (relayer: string): NonNullable<HanaEnv['evmSponsor']> =>
+  Object.freeze({ [String(EVM_CHAIN_ID)]: Object.freeze({ delegate: E2E_SPONSOR_DELEGATE, relayer, rpc: EVM_RPC }) });
+
+/** Journear's demo check-in on the mocked chain: core's pin (D854), never a copy of its address. */
+export const E2E_CHECK_IN = (DEMO_CHECK_IN[EVM_CHAIN_ID] as { address: string }).address;
+
+/** The CheckIn demo (contracts/evm-delegate) and the two made-up contracts the sponsorship tests call. */
+export const E2E_SPONSOR_TARGETS = Object.freeze([
+  { address: E2E_CHECK_IN, selectors: [DEMO_CHECK_IN_CALLDATA], maxDataBytes: 4, label: 'Check-in' },
+  { address: '0x4444444444444444444444444444444444444444', selectors: ['0x183ff085'], maxDataBytes: 4, label: 'Unknown' },
+  { address: '0x1111111111111111111111111111111111111111', selectors: ['0xa9059cbb', '0x095ea7b3'], maxDataBytes: 68, label: 'Token' },
+]);
+
+/**
+ * The hosted demo's app (DEMO_PK) on the stack's allowlist: Journear's demo check-in only, and only its exact call data
+ * (`exactCalldata`, D835: no trailing bytes), as a deployed env would list the demo app for the gas-free card (D867).
+ */
+export const E2E_DEMO_SPONSOR_TARGETS = Object.freeze([{ address: E2E_CHECK_IN, selectors: [DEMO_CHECK_IN_CALLDATA], exactCalldata: [DEMO_CHECK_IN_CALLDATA], maxDataBytes: 4, label: 'Demo check-in' }]);
+
+/**
+ * The API's EVM_SPONSOR (D836) for the mocked chain in this local env, sponsoring `appIds` (the API answers each
+ * request with its own app's var: a manifest lists at most 8 apps) for `targets`. Wide limits: the suite's browsers
+ * share one relayer.
+ */
+export const e2eEvmSponsorVar = (relayer: string, appIds: readonly string[] = [], targets: readonly object[] = E2E_SPONSOR_TARGETS): string =>
+  JSON.stringify({
+    relayerAddress: relayer,
+    chains: {
+      [String(EVM_CHAIN_ID)]: {
+        rpc: EVM_RPC,
+        delegate: E2E_SPONSOR_DELEGATE,
+        opStack: false,
+        maxGasPerTx: 300_000,
+        maxFeePerGasGwei: 10,
+        maxPriorityFeePerGasGwei: 1,
+        maxCallsPerBatch: 4,
+        deadlineMaxS: 300,
+        minGas: 100_000,
+        dailyBudgetEth: 1,
+        appDailyBudgetEth: 0.5,
+        lowBalanceEth: 0.01,
+        perUserPerDay: 1000,
+        perAppPerDay: 50_000,
+        sendsPerDay: 100_000,
+        sendsPerMinute: 10_000,
+        // local* only (D836): the wallet proof of the session (D856) ties the account to the user.
+        requireKnownAccount: false,
+      },
+    },
+    apps: Object.fromEntries(appIds.map((id) => [id, { [String(EVM_CHAIN_ID)]: targets }])),
+  });
 
 /**
  * The test MPC's master secret. Test-only and public on purpose: the e2e env pins its public key, so the mock MPC can
@@ -51,6 +134,12 @@ export const TEST_MPC_MSK = 0x5eed_e2e0_0000_0001n;
 const G2 = bls.G2.ProjectivePoint;
 
 export const TEST_CKD_NETWORK_KEY = `bls12381g2:${base58.encode(G2.BASE.multiply(TEST_MPC_MSK).toRawBytes(true))}`;
+
+/** The demo guestbook's account on the mocked testnet (the demo's `near.guestbook`, src/server/chain.ts). */
+export const E2E_GUESTBOOK = 'e2e-guestbook.testnet';
+
+/** The stamps contract's account on the mocked testnet (the site's `near.stamps`, src/server/stamps-contract.ts). */
+export const E2E_STAMPS = 'e2e-stamps.testnet';
 
 export const E2E_ENV: HanaEnv = Object.freeze({
   name: ENV_NAME,
@@ -66,6 +155,10 @@ export const E2E_ENV: HanaEnv = Object.freeze({
   devEnv: true,
   emailIssuerUrl: ISSUER_URL,
   emailIss: EMAIL_ISS,
+  // Journear's reviewed NEAR contracts (D885) on the mocked testnet: the stack's models of the two contracts
+  // (src/server/stamps-contract.ts, src/server/chain.ts, held against the real wasm, D805), as a reviewed env's build
+  // carries its manifest's locked accounts. Live mode's env inherits them.
+  nearReviewed: Object.freeze({ stamps: E2E_STAMPS, guestbook: E2E_GUESTBOOK }),
 });
 
 // ---- live mode: a pk_live_ app end to end ----
@@ -140,14 +233,10 @@ export const EXIT_CLIENT_ID = 'e2e-exit.apps.googleusercontent.com';
  */
 export const DEMO_PK = 'pk_test_DemoE2eDemoE2eDemoE2e';
 
-/** The demo guestbook's account on the mocked testnet (the demo's `near.guestbook`, src/server/chain.ts). */
-export const E2E_GUESTBOOK = 'e2e-guestbook.testnet';
-
 /** The stamps site's app key, baked in at build time as the deployed site's is (POST /__e2e/apps creates it once). */
 export const STAMPS_PK = 'pk_test_StampsE2eStampsE2eStamps';
 
-/** The stamps contract's account on the mocked testnet (the site's `near.stamps`, src/server/stamps-contract.ts). */
-export const E2E_STAMPS = 'e2e-stamps.testnet';
-
 /** Where src/build.ts writes the bundles, and the servers read them. */
 export const BUILD_DIR = new URL('../.build/', import.meta.url);
+/** The partner console's SPA build (src/build.ts, D899): the lanes serve it (src/server/lane-console.ts). */
+export const CONSOLE_DIR = new URL('console/', BUILD_DIR);

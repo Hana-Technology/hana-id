@@ -1,3 +1,4 @@
+import type { EvmRelayer } from './evm-relayer.ts';
 import type { LoginRelay } from './login-relay.ts';
 import type { RateLimiter } from './rate-limiter.ts';
 import type { RelayerKey } from './relayer-key.ts';
@@ -32,6 +33,12 @@ export interface Env {
   BLS_PRECHECK?: string;
   /** Optional Durable Object location hint for the shared objects (manifest cloudflare.durableObjectLocation). */
   DO_LOCATION_HINT?: string;
+  /**
+   * D935 (after PR 161's third review): `'1'` lifts the rate limiter's clamp on callers' times, so tests can run objects at
+   * simulated future times. Set only by vitest.config.ts, and honoured only with ENV_NAME `sandbox-test` (no manifest is
+   * named so; tested). Never in a generated or deployed config.
+   */
+  LIMITER_TRUST_CALLER_CLOCK?: string;
   /** Secret: session pool. JSON array of `ed25519:...` secret keys (create_session, create_session_and_derive, derive_key, revoke_session and the link methods). */
   RELAYER_KEYS: string;
   /**
@@ -55,6 +62,20 @@ export interface Env {
    * RELAYER_ACCOUNT's pool keys: a function-call key can't sign a Delegate action). One Durable Object per key.
    */
   NEAR_RELAY_KEYS?: string;
+  /**
+   * Optional var (manifest `evm.sponsor`, D834): EVM gas sponsorship's relayer address, chains, limits and staff-only
+   * allowlist as JSON (evm/sponsor-config.ts). Absent or unreadable: sponsorship is unconfigured (off).
+   */
+  EVM_SPONSOR?: string;
+  /** Optional secret (D834): JSON array of one `0x`-hex secp256k1 private key, the EVM relayer EOA's (`relayerAddress`). */
+  EVM_RELAY_KEYS?: string;
+  /**
+   * Optional secret (D851): the one trusted RPC endpoint for a sponsored chain's reads (`EVM_SPONSOR_RPC_84532`), a
+   * keyed provider URL; without it the manifest's `rpc` is read. https only; never logged (evm/sponsor-chain.ts).
+   */
+  [evmSponsorRpc: `EVM_SPONSOR_RPC_${number}`]: string | undefined;
+  /** The EVM relayer objects (evm-relayer.ts, D851): bound only in an env whose manifest has `evm.sponsor`. */
+  EVM_RELAYER?: DurableObjectNamespace<EvmRelayer>;
   /** Optional var (manifest `homeDerivesPerDay`): Home derives allowed per UTC day across the env, 0 for none. Default 500 (home/login.ts). */
   HOME_DERIVES_PER_DAY?: string;
   /**
@@ -125,6 +146,13 @@ export interface Env {
    * out-of-range delay makes every guarded change refuse with `internal` (guarded/config.ts).
    */
   APP_CHANGE_DELAY_MS?: string;
+  /**
+   * D894 (manifest `partnerLabels.enabled`, scripts/gen-wrangler.ts): `"on"` turns partner labels' proposals and their
+   * delivery in `GET /v1/app` on; anything else (absent in every deployed env until piece 3 and a go-live step) leaves
+   * them off: proposals are refused and `GET /v1/app` has no `partnerLabels` field. Staff blocks and kill switches work
+   * either way (they only turn labels off).
+   */
+  PARTNER_LABELS?: string;
   NETWORK?: string;
   REFUSED_ORIGINS?: string;
   /** The logo origin (manifest `files.origin`), from batch C11; unset without the dashboard blocks. */
@@ -135,6 +163,13 @@ export interface Env {
    * `gen --usage-hyperdrive-id`. Optional: without it capture is off and every endpoint answers as before.
    */
   USAGE_DB?: Hyperdrive;
+  /**
+   * D872: the usage ledger's Neon plan when it has a monthly compute allowance (the free plan), JSON
+   * `{computeHoursPerMonth, computeUnits}` from the manifest's `usage.neonPlan`. With it every ledger connection is noted
+   * in D1 (`neon_compute`, usage/neon-compute.ts) and `neon_compute_high` is raised at 70% and 90% of the estimate;
+   * without it nothing is noted.
+   */
+  NEON_PLAN?: string;
   /**
    * Secret (`usage-setup <env> user-id-key`): the uid key, base64 of 32 bytes (docs/batch-c-spec.md "uid"). Without
    * it events carry no uid (MAU and new users go uncounted). Never logged, never rotated within a contract term.

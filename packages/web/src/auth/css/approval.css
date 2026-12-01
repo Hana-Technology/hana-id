@@ -57,6 +57,333 @@ p.support-id code {
   font-size: var(--jp-text-sm);
 }
 
+/* ---- the plain summary first (D808): "{App} wants to …", its lines, the network and the fee ---- */
+.request > h2.summary-headline {
+  font-size: var(--jp-text-lg);
+  line-height: var(--jp-leading-snug);
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A name (an account id, a contract) moves to the next line whole; only a value longer than the line (a 0x address on a
+   phone) breaks inside. */
+.summary-headline code.mono,
+.summary-line code.mono,
+.summary-warning code.mono {
+  font-size: 0.85em;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
+p.summary-line {
+  font-size: var(--jp-text-md);
+}
+
+/* A reviewed call's quoted words (D885): the app's or the user's text, never in the flow of Journear's sentences. Its
+   own line and box under a `p.message-label`, the look of a signed message's box (pre.message, D886); nothing drawn in it (stacked marks, a long word) can paint
+   outside it. The words are text only, their direction isolated (dir="auto"). */
+div.summary-quote {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  contain: paint;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--jp-font-mono);
+  font-size: var(--jp-text-sm);
+  line-height: var(--jp-leading-body);
+  background: var(--jp-bg-subtle);
+  color: var(--jp-fg);
+  border: 1px solid var(--jp-border);
+  border-radius: var(--jp-radius-md);
+  padding: var(--jp-space-3);
+  margin: 0;
+  unicode-bidi: isolate;
+}
+
+/* ---- a partner's label (D896): the app's own words for this exact request ----
+   Its own box after every warning box (render-labels.ts): "{App} says: …" and the attribution under it, then the
+   app's rows. The normal text colour and a plain border: never green, blue or a check mark, nothing that reads as
+   Journear vouching for it. Journear's verb and joining words are plain text; the app's object phrase and every value
+   are set apart, each in its own outlined span with its direction isolated, so partner words never run into
+   Journear's. Partner text is Latin letters, digits, spaces and a few marks only (core's text rules), so nothing in it
+   can paint outside its span; a long value wraps inside the box. */
+div.partner-label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jp-space-2);
+  min-width: 0;
+  padding: var(--jp-space-3);
+  border: 1px solid var(--jp-border-strong);
+  border-radius: var(--jp-radius-md);
+  color: var(--jp-fg);
+  overflow-wrap: anywhere;
+}
+
+div.partner-label > * {
+  margin: 0;
+}
+
+div.partner-label p.partner-says {
+  font-size: var(--jp-text-md);
+  line-height: var(--jp-leading-snug);
+}
+
+div.partner-label p.partner-attribution {
+  font-size: var(--jp-text-sm);
+  color: var(--jp-fg-muted);
+}
+
+div.partner-label :is(.partner-words, .partner-value),
+/* D912: the other apps' names under the shared-wallet line are partner text too (css/base.css). */
+.shared-wallet-apps .partner-words {
+  unicode-bidi: isolate;
+  padding: 0 0.25em;
+  border: 1px solid var(--jp-border);
+  border-radius: var(--jp-radius-sm);
+  background: var(--jp-bg-subtle);
+  color: var(--jp-fg);
+  font-weight: var(--jp-weight-regular);
+  overflow-wrap: anywhere;
+  word-break: normal;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+div.partner-label code.partner-value {
+  font-size: 0.9em;
+}
+
+/* The app's rows: inside the box, so no rules of their own; the label above its value, as the whole-value rows. */
+div.partner-label dl.partner-fields {
+  border: 0;
+  padding: 0;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: var(--jp-space-1);
+}
+
+div.partner-label dl.partner-fields dd + dt {
+  margin-top: var(--jp-space-2);
+}
+
+div.partner-label dl.partner-fields dd {
+  min-width: 0;
+  font-size: var(--jp-text-sm);
+}
+
+div.partner-label .partner-account {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--jp-space-1);
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* ---- addresses and keys (D859): short in the sentence, whole once in their own row right under it ---- */
+dl.id-rows {
+  margin: 0;
+}
+
+.risk-box dl.id-rows {
+  color: var(--jp-fg);
+  font-weight: var(--jp-weight-regular);
+}
+
+/* The whole value (D876): its four-character spans (`.grp`) unspaced, so it reads as one piece; a line breaks only
+   between two spans (`<wbr>`), balanced, so a long one takes nearly even lines and never leaves a lone character. The
+   text is the value exactly. `grouped` (render-approval.ts COUNTERPARTY_GROUPS) spaces the spans by CSS only. */
+code.id-full {
+  display: block;
+  font-size: var(--jp-text-sm);
+  color: var(--jp-fg);
+  word-break: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+code.id-full.grouped > .grp:not(:last-child) {
+  margin-inline-end: 0.45em;
+}
+
+/* The rows of whole values (D876): the label on its own line, the value under it across the whole width, as the
+   user's own account's row: an EVM address is one line at 390 px, a Stellar or NEAR one two nearly even lines. */
+dl.id-rows,
+dl.your-account {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: var(--jp-space-1);
+}
+
+dl.id-rows dd + dt {
+  margin-top: var(--jp-space-2);
+}
+
+/* The facts' faces (D877): words and sentences (a network's name, the fee line, a date, a permission) in the text
+   face; only what is read character by character is mono: addresses, keys, hashes, raw data and exact amounts or
+   numbers, each as `code.mono` (or a `strong` amount). A `strong.words` is a sentence in bold, in the text face. */
+.request dl.jp-kv dd {
+  font-family: var(--jp-font-body);
+}
+
+.request dl.jp-kv dd strong.words,
+.request dl.jp-kv dd.fee-free strong {
+  font-family: var(--jp-font-body);
+}
+
+/* A fee the user doesn't pay (D877): a check mark in the success colour, then "Free." in bold; the row, no box. */
+.request dl.jp-kv dd.fee-free .fee-free-mark {
+  width: 14px;
+  height: 14px;
+  margin-right: 6px;
+  vertical-align: -2px;
+  color: var(--jp-success);
+  stroke-width: 2.25;
+}
+
+/* The mark speaks of the fee only: beside a red box it takes the text colour, so it never reads as "safe". */
+.request dl.jp-kv dd.fee-free.beside-danger .fee-free-mark {
+  color: var(--jp-fg);
+}
+
+/* ---- the dividers (D884's note, 2026-11-23): one rule where two ruled blocks meet, the same space on each side ----
+   A ruled block is a facts list (`dl.jp-kv`: a rule above and below it, base.css) or an operation or contract line
+   (`.ops > li`, `.contracts > li`: a rule above). A box draws its own edge: an alert (its background), a quoted note,
+   a message or arguments box (`pre.message`), raw data shown as a box (a `code.mono` right in the window, the details
+   or a `details`; inside an operation it has no box), the details. The rules are drawn by where a list sits, not by
+   which rows it has, so rows can come and go without doubling or orphaning a line:
+   - two lists meet: one rule, the first one's; the second keeps no rule and no space above its rows;
+   - a list meets a box (also the alert that starts an operation's arguments), or the edge of the group it is in (the
+     top of an operation, the inside of an alert, the bottom of the details): no rule on that side;
+   - the details' first list keeps its rule: it separates the rows from "Hide details" above them;
+   - every operation after the first keeps its own rule, whatever the one before it ends with (a box inside an
+     operation is not the line between two operations: where one action ends and the next begins is a safety cue);
+     the first operation drops it only right after a list (whose rule is the line) or a box;
+   - an empty list draws nothing (dom.ts `withoutEmptyLists` also leaves it out of the page);
+   - a rule keeps its group's gap on both sides (`--rule-space`: the space between the group's blocks).
+   `:has()` is only in rules of its own and only removes a list's bottom rule: a browser without it draws an extra
+   line, never loses one (every target browser has it: Safari 16.4+, Chrome, Edge and Firefox of the last two years). */
+:is(.request, div.consent) {
+  --rule-space: var(--jp-space-3);
+}
+
+:is(.ops, .contracts) > li,
+.risk-box > .body,
+.sub {
+  --rule-space: var(--jp-space-2);
+}
+
+:is(.request, div.consent) dl.jp-kv {
+  padding-block: var(--rule-space);
+}
+
+:is(.request, div.consent) dl.jp-kv:empty {
+  display: none;
+}
+
+:is(.request, div.consent) dl.jp-kv:not(:empty) + dl.jp-kv,
+:is(.request, div.consent) :is(.jp-alert, div.summary-quote, div.partner-label, pre.message, :is(.request, details, .details-body) > code.mono, details.request-details) + dl.jp-kv,
+:is(.request, div.consent) :not(.details-body) > dl.jp-kv:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+:is(.request, div.consent) dl.jp-kv:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+:is(.request, div.consent) dl.jp-kv:has(+ :is(.jp-alert, div.summary-quote, div.partner-label, pre.message, :is(.request, details, .details-body) > code.mono, details.request-details)) {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+:is(.request, div.consent) dl.jp-kv:has(+ .args > .jp-alert:first-child) {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+:is(.request, div.consent) dl.jp-kv:has(+ :is(.ops, .contracts) > li.takeover-op:first-child) {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+:is(.request, div.consent)
+  :is(dl.jp-kv:not(:empty), .jp-alert, div.summary-quote, div.partner-label, pre.message, :is(.request, details, .details-body) > code.mono, details.request-details)
+  + :is(.ops, .contracts) > li:first-child:not(.takeover-op) {
+  border-top: 0;
+  padding-top: 0;
+}
+
+/* The user's own account in the details (D876): as the rows above, then Copy and what it did. */
+.copy-line {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--jp-space-1);
+  margin-top: var(--jp-space-2);
+  font-family: var(--jp-font-body);
+}
+
+/* What Copy did, under it: its space is always the refusal's (ui.ts reservedLine), so nothing below moves. */
+.copy-line .copy-said {
+  align-self: stretch;
+}
+
+.copy-line .copy-said > * {
+  color: var(--jp-fg-muted);
+  font-size: var(--jp-text-sm);
+  line-height: var(--jp-leading-body);
+}
+
+/* Read to screen readers instead of a short form, which they skip (the row says the whole value). */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---- the technical details (D808, D810): always folded behind "Show details" at first, the user opens them ---- */
+.request-details {
+  border: 1px solid var(--jp-border);
+  border-radius: var(--jp-radius-md);
+  padding: var(--jp-space-3);
+  min-width: 0;
+}
+
+.request-details > summary.details-toggle {
+  font-weight: var(--jp-weight-semibold);
+  min-height: 24px;
+}
+
+.request-details > .details-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jp-space-3);
+}
+
+.request-details > .details-body {
+  margin-top: var(--jp-space-3);
+}
+
+.request-details > .details-body > * {
+  margin: 0;
+}
+
+.request-details h3 {
+  font-size: var(--jp-text-md);
+}
+
+.request-details > summary.details-toggle:focus-visible {
+  outline: 2px solid var(--jp-focus);
+  outline-offset: 2px;
+}
+
 /* ---- the amount first (render-approval.ts amountHeadline): the system's `.jp-confirm .amt` ---- */
 .headline {
   display: flex;
@@ -103,6 +430,44 @@ strong.danger {
   font-size: var(--jp-text-md);
 }
 
+/* ---- one box per colour (D814): the most serious item in full, then one short bullet for each other item ---- */
+.risk-box > .body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jp-space-2);
+  min-width: 0;
+}
+
+.risk-box p.risk-lead,
+.risk-box ul.risk-more {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.risk-box ul.risk-more {
+  padding-left: var(--jp-space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--jp-space-1);
+}
+
+.jp-alert.danger-box {
+  border-color: var(--jp-danger);
+}
+
+.danger-box p.risk-lead,
+.danger-box ul.risk-more {
+  color: var(--jp-danger);
+}
+
+.danger-box p.risk-lead {
+  font-weight: var(--jp-weight-semibold);
+}
+
+.danger-box p.risk-lead.banner {
+  font-size: var(--jp-text-md);
+}
+
 /* The mainnet demo's banner (D428): one danger alert holding its lines. */
 .jp-alert.mainnet-demo > .body {
   display: flex;
@@ -130,7 +495,8 @@ strong.danger {
 }
 
 /* ---- operations and actions: numbered by their own headings ("1. payment"), so no second list number ---- */
-ol.ops {
+ol.ops,
+ul.contracts {
   list-style: none;
   padding-left: 0;
   margin: 0;
@@ -196,6 +562,18 @@ div.consent p {
   min-width: 0;
 }
 
+/* A NEAR transaction's actions: their heading and list, spaced as the details' other blocks (one rule between them). */
+.action-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jp-space-3);
+  min-width: 0;
+}
+
+.action-list > * {
+  margin: 0;
+}
+
 /* What an authorization also authorizes, and a relayed action's inner actions: indented under a rule. */
 .sub {
   border-left: 3px solid var(--jp-border-strong);
@@ -204,6 +582,15 @@ div.consent p {
   display: flex;
   flex-direction: column;
   gap: var(--jp-space-2);
+}
+
+/* Its operations' rules keep its own gap on both sides. */
+.sub > .ops {
+  gap: var(--jp-space-2);
+}
+
+.sub > .ops > li {
+  padding-top: var(--jp-space-2);
 }
 
 ul.tree,
@@ -218,7 +605,8 @@ details summary {
 
 /* Raw bytes shown whole (a raw signature, unknown call data, contract code): a quiet box, all of it, never cut. */
 .request > code.mono,
-.request details > code.mono {
+.request details > code.mono,
+.request-details > .details-body > code.mono {
   display: block;
   background: var(--jp-bg-subtle);
   border: 1px solid var(--jp-border);
@@ -376,4 +764,11 @@ p.countdown {
   font-size: var(--jp-text-sm);
   /* The digits don't shift the line as they change. */
   font-variant-numeric: tabular-nums;
+}
+
+/* The words above a message being signed (D886): small and quiet, the message's box right under them. */
+.request p.message-label {
+  margin: 0 0 calc(-1 * var(--jp-space-2));
+  color: var(--jp-fg-muted);
+  font-size: var(--jp-text-sm);
 }

@@ -7,12 +7,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getAppByKey } from '../src/apps.ts';
 import type { Writer } from '../src/changes/cas.ts';
 import { HotDb } from '../src/changes/db.ts';
+import { CONSOLE_KEY_REVOKES } from '../src/changes/guard.ts';
+import { placedStub } from '../src/placement.ts';
 import { rotateKey } from '../src/changes/keys.ts';
 import { removeOrigins } from '../src/changes/origins.ts';
 import { AdminRpc } from '../src/rpc/admin.ts';
 import { CONSOLE_COSTS, ConsoleRpc } from '../src/rpc/console.ts';
-import { ORIGIN, call } from './helpers.ts';
-import { nonceOf, originChangeDigest, ownerActionNonce, settingsChangeDigest } from '@hana-id/console-core';
+import { ORIGIN, call, seedApp, uid } from './helpers.ts';
+import { hex, labelChangeDigest, nonceOf, originChangeDigest, originConfirmDigest, ownerActionNonce, parsePlatformPublicKey, platformKeyDigest, settingsChangeDigest, sha256, utf8 } from '@hana-id/console-core';
+
+/** A partner label document (D894) for the budget test: a made-up contract on the NEAR test network. */
+const LABEL_DOC = JSON.stringify({
+  schema: 'journear-labels/1',
+  context: { near: { network: 'testnet', account: 'budget-club.testnet', codeHash: 'GKot5hBsd81kMupNCXHaqbhv3huEbxAFMLnpcX2hniwn' } },
+  display: { formats: { join: { call: { args: {} }, intent: { verb: 'join', object: 'the club' }, sentence: ['verb', 'object'], fields: [] } } },
+});
+const sha256HexOf = async (s: string): Promise<string> => hex(await sha256(utf8(s)));
 import {
   type DbCount,
   adminRpc,
@@ -26,6 +36,7 @@ import {
   linkToken,
   member,
   newOrg,
+  newPlatformPublicKey,
   orgApp,
   ownClock,
   governanceViews,
@@ -122,49 +133,140 @@ describe('the destructive-call breaker', () => {
     clk = ownClock();
   });
 
-  it('the sixth suspension, revocation, rotation or removal for one org within an hour is refused with a breaker event', async () => {
+  it('the sixth rotation or removal for one org within an hour is refused with a breaker event; a suspension and a publishable key’s revocation are neither counted nor refused (D935, D937)', async () => {
     const org = newOrg();
-    const apps = await Promise.all([1, 2, 3].map(() => orgApp({ org, origins: [ORIGIN, SECOND] })));
+    const apps = await Promise.all([1, 2, 3, 4].map(() => orgApp({ org, origins: [ORIGIN, SECOND] })));
     const keyOf = async (appId: string) => (await rows<{ id: string }>('SELECT id FROM app_keys WHERE app_id = ?1 AND revoked_at IS NULL', appId))[0]!.id;
     const rpc = consoleRpc(clk);
+    // D935: a revocation before the five counted calls isn't one of them; D937: nor a suspension.
+    expect(await rpc.createKey({ ...member(), orgId: org, appId: apps[0]!.id })).toMatchObject({ ok: true });
+    expect(await rpc.revokeKey({ ...member(), orgId: org, appId: apps[0]!.id, keyId: await keyOf(apps[0]!.id) })).toMatchObject({ ok: true });
+    expect(await rpc.setSuspended({ ...member(), orgId: org, appId: apps[3]!.id, suspended: true })).toMatchObject({ ok: true });
     const calls = [
-      () => rpc.setSuspended({ ...member(), orgId: org, appId: apps[0]!.id, suspended: true }),
-      async () => rpc.revokeKey({ ...member(), orgId: org, appId: apps[0]!.id, keyId: await keyOf(apps[0]!.id) }),
       async () => rpc.rotateKey({ ...member(), orgId: org, appId: apps[1]!.id, keyId: await keyOf(apps[1]!.id) }),
       () => rpc.removeOrigins({ ...member(), orgId: org, appId: apps[1]!.id, remove: [SECOND], expectedVersion: 0 }),
-      () => rpc.setSuspended({ ...member(), orgId: org, appId: apps[2]!.id, suspended: true }),
+      async () => rpc.rotateKey({ ...member(), orgId: org, appId: apps[2]!.id, keyId: await keyOf(apps[2]!.id) }),
+      () => rpc.removeOrigins({ ...member(), orgId: org, appId: apps[2]!.id, remove: [SECOND], expectedVersion: 0 }),
+      async () => rpc.rotateKey({ ...member(), orgId: org, appId: apps[3]!.id, keyId: await keyOf(apps[3]!.id) }),
     ];
     for (const c of calls) expect(await c()).toMatchObject({ ok: true });
     // Not counted: a resume, a turn-off, a cancel, and every AdminRpc call.
-    expect(await rpc.setSuspended({ ...member(), orgId: org, appId: apps[2]!.id, suspended: false })).toMatchObject({ ok: true });
+    expect(await rpc.setSuspended({ ...member(), orgId: org, appId: apps[3]!.id, suspended: false })).toMatchObject({ ok: true });
     expect(await rpc.turnOff({ ...member(), orgId: org, appId: apps[2]!.id, what: 'policy', expectedVersion: 0 })).toMatchObject({ ok: true });
     expect(await rpc.cancelChange({ ...member(), orgId: org, changeId: 'gc_none' })).toMatchObject({ ok: false, code: 'not_found' });
     for (let k = 0; k < 6; k++) expect(await adminRpc().setSuspended({ ...hana(), appId: apps[2]!.id, bit: 1, suspended: k % 2 === 0 })).toMatchObject({ ok: true });
     const sixth = await rpc.removeOrigins({ ...member(), orgId: org, appId: apps[0]!.id, remove: [SECOND], expectedVersion: 0 });
     expect(sixth).toMatchObject({ ok: false, code: 'rate_limited' });
     expect(await rows('SELECT origin FROM app_origins WHERE app_id = ?1', apps[0]!.id)).toHaveLength(2);
+    // D935: with the org's breaker full, a publishable key's revocation still goes through; D937: and a suspension.
+    const live = await keyOf(apps[0]!.id);
+    expect(await rpc.revokeKey({ ...member(), orgId: org, appId: apps[0]!.id, keyId: live })).toMatchObject({ ok: true, warning: 'last_key' });
+    expect((await rows<{ revoked_at: number | null }>('SELECT revoked_at FROM app_keys WHERE id = ?1', live))[0]!.revoked_at).not.toBeNull();
+    expect(await rpc.setSuspended({ ...member(), orgId: org, appId: apps[0]!.id, suspended: true })).toMatchObject({ ok: true, suspendedBy: 4 });
     const events = await rows<{ kind: string; detail_json: string }>("SELECT kind, detail_json FROM security_events WHERE kind = 'breaker' AND org_id = ?1", org);
     expect(events).toHaveLength(1);
-    expect(JSON.parse(events[0]!.detail_json)).toMatchObject({ limit: 'org', perOrg: 5 });
+    expect(JSON.parse(events[0]!.detail_json)).toMatchObject({ limit: 'org', perOrg: 5, floor: 3 });
     // A second refusal in the same hour writes no second event.
-    expect(await rpc.setSuspended({ ...member(), orgId: org, appId: apps[1]!.id, suspended: true })).toMatchObject({ ok: false, code: 'rate_limited' });
+    expect(await rpc.rotateKey({ ...member(), orgId: org, appId: apps[1]!.id, keyId: await keyOf(apps[1]!.id) })).toMatchObject({ ok: false, code: 'rate_limited' });
     expect(await rows("SELECT id FROM security_events WHERE kind = 'breaker' AND org_id = ?1", org)).toHaveLength(1);
   });
 
-  it('the 21st across orgs within an hour is refused, with a global breaker event', async () => {
+  it('past 20 across orgs within an hour an org past its first 3 is refused, with a global breaker event; every org’s first 3 still pass (D937)', async () => {
     const clock = ownClock();
     const rpc = consoleRpc(clock);
-    for (let k = 0; k < 20; k++) {
+    const liveKey = async (appId: string) => (await rows<{ id: string }>('SELECT id FROM app_keys WHERE app_id = ?1 AND revoked_at IS NULL', appId))[0]!.id;
+    const rotate = async (app: { org: string; id: string }) => rpc.rotateKey({ ...member(), orgId: app.org, appId: app.id, keyId: await liveKey(app.id) });
+    // 17 orgs one rotation each, then org X three: 20 across orgs.
+    for (let k = 0; k < 17; k++) {
       clock.advance(1000); // within the hour, but past the hot-DB budget's burst
-      const app = await orgApp();
-      expect(await rpc.setSuspended({ ...member(), orgId: app.org, appId: app.id, suspended: true }), `call ${k + 1}`).toMatchObject({ ok: true });
+      expect(await rotate(await orgApp()), `call ${k + 1}`).toMatchObject({ ok: true });
     }
-    const app = await orgApp();
-    expect(await rpc.setSuspended({ ...member(), orgId: app.org, appId: app.id, suspended: true })).toMatchObject({ ok: false, code: 'rate_limited' });
-    expect((await appRow(app.id)).suspended_by).toBe(0);
+    const x = await orgApp();
+    for (let k = 0; k < 3; k++) expect(await rotate(x)).toMatchObject({ ok: true });
+    // X's fourth: past its floor with the global count full.
+    const before = await liveKey(x.id);
+    expect(await rotate(x)).toMatchObject({ ok: false, code: 'rate_limited' });
+    expect(await liveKey(x.id)).toBe(before);
     const t = Math.floor(Date.now() / (60 * 60 * 1000)) * 60 * 60 * 1000;
     const events = await rows<{ detail_json: string }>("SELECT detail_json FROM security_events WHERE kind = 'breaker' AND org_id IS NULL AND detected_at >= ?1", t);
     expect(events.map((e) => JSON.parse(e.detail_json).limit)).toEqual(['global']);
+    // Another org's first 3 pass whatever the global count (D937); its suspension and revocation are outside the breaker.
+    const y = await orgApp({ origins: [ORIGIN, SECOND] });
+    expect(await rpc.removeOrigins({ ...member(), orgId: y.org, appId: y.id, remove: [SECOND], expectedVersion: 0 })).toMatchObject({ ok: true });
+    expect(await rpc.setSuspended({ ...member(), orgId: y.org, appId: y.id, suspended: true })).toMatchObject({ ok: true, suspendedBy: 4 });
+    expect(await rpc.revokeKey({ ...member(), orgId: y.org, appId: y.id, keyId: await liveKey(y.id) })).toMatchObject({ ok: true });
+  });
+});
+
+describe('D935: a member’s publishable key revocations, outside the breaker', () => {
+  beforeEach(() => {
+    clk = ownClock();
+  });
+  const live = async (appId: string) => (await rows<{ id: string }>('SELECT id FROM app_keys WHERE app_id = ?1 AND revoked_at IS NULL ORDER BY id', appId)).map((r) => r.id);
+  const stops = (org: string) => placedStub(env, env.RATE_LIMITER, `console-stops:${org}`);
+
+  it('20 an org a clock hour, then `rate_limited` writing nothing; a revocation that changes nothing never counts; another org untouched', async () => {
+    const app = await orgApp();
+    const rpc = consoleRpc(clk);
+    expect(CONSOLE_KEY_REVOKES).toEqual([{ name: 'key-revokes:hour', windowMs: 60 * 60 * 1000, max: 20 }]);
+    for (let i = 0; i < 20; i++) {
+      // D937: the no-ops below pay the org's own kill bucket (1 a second): a person's pace, not a script's.
+      clk.advance(10_000);
+      expect(await rpc.createKey({ ...member(), orgId: app.org, appId: app.id }), `create ${i}`).toMatchObject({ ok: true });
+      const [first] = await live(app.id);
+      expect(await rpc.revokeKey({ ...member(), orgId: app.org, appId: app.id, keyId: first! }), `revoke ${i}`).toMatchObject({ ok: true });
+      // No-ops in between: an already revoked key and an unknown one, each its usual answer.
+      expect(await rpc.revokeKey({ ...member(), orgId: app.org, appId: app.id, keyId: first! })).toMatchObject({ ok: false, code: 'conflict' });
+      expect(await rpc.revokeKey({ ...member(), orgId: app.org, appId: app.id, keyId: 'key_none' })).toMatchObject({ ok: false, code: 'not_found' });
+    }
+    const [last] = await live(app.id);
+    const ledger = await ledgerCount();
+    expect(await rpc.revokeKey({ ...member(), orgId: app.org, appId: app.id, keyId: last! })).toMatchObject({ ok: false, code: 'rate_limited' });
+    expect(await ledgerCount()).toBe(ledger);
+    expect(await live(app.id)).toEqual([last]);
+    // A no-op past the limit still answers what it is, not the limit.
+    expect(await rpc.revokeKey({ ...member(), orgId: app.org, appId: app.id, keyId: 'key_none' })).toMatchObject({ ok: false, code: 'not_found' });
+    // Another org's revocation, at the same moment, is its own.
+    const other = await orgApp();
+    expect(await rpc.revokeKey({ ...member(), orgId: other.org, appId: other.id, keyId: (await live(other.id))[0]! })).toMatchObject({ ok: true });
+    // The next clock hour, it goes through.
+    clk.advance(60 * 60 * 1000);
+    expect(await rpc.revokeKey({ ...member(), orgId: app.org, appId: app.id, keyId: last! })).toMatchObject({ ok: true, warning: 'last_key' });
+  });
+
+  it('parallel revocations at the edge of the window: exactly the room left goes through', async () => {
+    const app = await orgApp();
+    const rpc = consoleRpc(clk);
+    for (let i = 0; i < 4; i++) expect(await rpc.createKey({ ...member(), orgId: app.org, appId: app.id })).toMatchObject({ ok: true });
+    const keys = await live(app.id);
+    expect(keys).toHaveLength(5);
+    // 18 of the hour's 20 used.
+    expect(await stops(app.org).hit(CONSOLE_KEY_REVOKES, Date.now(), 18)).toMatchObject({ ok: true });
+    const out = await Promise.all(keys.map((keyId) => rpc.revokeKey({ ...member(), orgId: app.org, appId: app.id, keyId })));
+    expect(out.filter((r) => r.ok)).toHaveLength(2);
+    expect(out.filter((r) => !r.ok).map((r) => (r as { code: string }).code)).toEqual(['rate_limited', 'rate_limited', 'rate_limited']);
+    expect(await live(app.id)).toHaveLength(3);
+  });
+
+  it('a revocation whose batch fails gives its unit back; a limiter error refuses it (fails closed)', async () => {
+    const app = await orgApp();
+    const keyId = (await live(app.id))[0]!;
+    const w = { actor: member().actor, requestId: rid(), now: Date.now() };
+    const { withKeyRevokeQuota } = await import('../src/changes/guard.ts');
+    const { revokeKey } = await import('../src/changes/keys.ts');
+    expect(await stops(app.org).hit(CONSOLE_KEY_REVOKES, w.now, 19)).toMatchObject({ ok: true });
+    const failing = new HotDb(countingDb(env.DB, { reads: 0, batches: 0, statements: 0 }, { faultAt: 1 }));
+    await expect(withKeyRevokeQuota(env, w, app.org, () => revokeKey(failing, w, { orgId: app.org, appId: app.id, keyId }))).rejects.toThrow();
+    // The unit came back: the 20th is still free.
+    expect(await stops(app.org).hit(CONSOLE_KEY_REVOKES, w.now)).toMatchObject({ ok: true });
+    await stops(app.org).unhit(CONSOLE_KEY_REVOKES, w.now);
+    vi.spyOn(env.RATE_LIMITER, 'get').mockImplementation(() => {
+      throw new Error('limiter down');
+    });
+    const w2 = { actor: member().actor, requestId: rid(), now: Date.now() };
+    await expect(withKeyRevokeQuota(env, w2, app.org, () => revokeKey(new HotDb(env.DB), w2, { orgId: app.org, appId: app.id, keyId }))).rejects.toThrow();
+    vi.restoreAllMocks();
+    expect(await live(app.id)).toEqual([keyId]);
   });
 });
 
@@ -227,11 +329,24 @@ describe('the hot-DB budget', () => {
     const pending2 = await adminRpc().addOrigins({ ...hana(), orgId: app.org, appId: app.id, add: ['https://pending2.example.com'], expectedVersion: 1 });
     if (!pending2.ok) throw new Error(pending2.code);
     let created: { key: { id: string } } | undefined;
+    let labelId: string | undefined;
+    let confirmable: { appId: string; scopeId: string; changeId: string; origin: string } | undefined;
+    let removalToken: string | undefined;
+    const pk = { one: await newPlatformPublicKey(), two: await newPlatformPublicKey(), three: await newPlatformPublicKey(), four: await newPlatformPublicKey(), five: await newPlatformPublicKey() };
+    const keys: Record<string, string> = {};
+    const keyNonce = async (kind: 'add' | 'accept' | 'confirm', keyId: string, publicKey: string, label: string) => {
+      const p = await parsePlatformPublicKey(publicKey);
+      if (!p.ok) throw new Error(p.problem);
+      return nonceOf(await platformKeyDigest({ kind, signer: env.SIGNER_ACCOUNT, env: env.ENV_NAME, orgId: app.org, keyId, thumbprint: p.key.thumbprint, scopes: [app.scope], label }));
+    };
+    const staffTwo = () => ({ actor: { kind: 'hana' as const, id: 'access-sub-staff-2', email: 'staff2@hana.example' }, requestId: `req_${uid()}`, clientIp: '198.51.100.2' });
     const calls: [keyof typeof CONSOLE_COSTS, (rpc: ConsoleRpc) => Promise<{ ok: boolean }>][] = [
       ['listApps', (rpc) => rpc.listApps({ ...member(), orgId: app.org })],
       ['getApp', (rpc) => rpc.getApp({ ...member(), orgId: app.org, appId: app.id })],
       ['listChanges', (rpc) => rpc.listChanges({ ...member(), orgId: app.org, limit: 50 })],
       ['removeOrigins', (rpc) => rpc.removeOrigins({ ...member(), orgId: app.org, appId: app.id, remove: [SECOND], expectedVersion: 2 })],
+      // D934: a tightening, as a removal: its plan read and a batch of three.
+      ['frameOnlyOrigins', async (rpc) => rpc.frameOnlyOrigins({ ...member(), orgId: app.org, appId: app.id, origins: ['https://pending2.example.com'], expectedVersion: (await appRow(app.id)).origins_version as number })],
       ['turnOff', (rpc) => rpc.turnOff({ ...member(), orgId: app.org, appId: app.id, what: 'raw_sign', expectedVersion: 0 })],
       ['updateSettings', (rpc) => rpc.updateSettings({ ...member(), orgId: app.org, appId: app.id, expectedVersion: 0, persistence: 'none', name: 'Renamed' })],
       ['setLogo', (rpc) => rpc.setLogo({ ...member(), orgId: app.org, appId: app.id, logoKey: `logos/${app.id}/${'a'.repeat(64)}.png`, expectedVersion: 1 })],
@@ -266,17 +381,106 @@ describe('the hot-DB budget', () => {
       ['pendingUpgrades', (rpc) => rpc.pendingUpgrades({ ...member(), orgId: app.org })],
       // The wallet directory (D315): one SELECT each.
       ['listUsers', (rpc) => rpc.listUsers({ ...member(), orgId: app.org })],
+      // D894: partner labels (the switch on for this test's ConsoleRpc).
+      ['listLabels', (rpc) => rpc.listLabels({ ...member(), orgId: app.org, scopeId: app.scope })],
+      ['previewLabels', (rpc) => rpc.previewLabels({ ...member(), orgId: app.org, scopeId: app.scope, document: LABEL_DOC, appIds: [app.id] })],
+      ['proposeLabels', async (rpc) => {
+        const v = (await rows<{ v: number }>('SELECT labels_version AS v FROM scopes WHERE scope_id = ?1', app.scope))[0]!.v;
+        const nonce = nonceOf(await labelChangeDigest({ signer: env.SIGNER_ACCOUNT, scopeId: app.scope, kind: 'labels_set', labelId: '', docSha256: await sha256HexOf(LABEL_DOC), appIds: [app.id], labelsVersion: v }));
+        const r = await rpc.proposeLabels({ ...member(), orgId: app.org, scopeId: app.scope, document: LABEL_DOC, appIds: [app.id], expectedVersion: v, stepUpJwt: await stepUp(nonce) });
+        if (r.ok) labelId = r.change!.labelId;
+        return r;
+      }],
+      ['removeLabels', async (rpc) => {
+        const v = (await rows<{ v: number }>('SELECT labels_version AS v FROM scopes WHERE scope_id = ?1', app.scope))[0]!.v;
+        const nonce = nonceOf(await labelChangeDigest({ signer: env.SIGNER_ACCOUNT, scopeId: app.scope, kind: 'labels_remove', labelId: labelId!, appIds: [], labelsVersion: v }));
+        return rpc.removeLabels({ ...member(), orgId: app.org, scopeId: app.scope, labelId: labelId!, expectedVersion: v, stepUpJwt: await stepUp(nonce) });
+      }],
+      // D918: platform keys (an owner's registration, then its announcement by the admin Worker, its confirmation and
+      // its stop; a second key's cancel by the link; a staff key's acceptance and its stop by the link).
+      ['proposePlatformKey', async (rpc) => {
+        const r = await rpc.proposePlatformKey({ ...member(), orgId: app.org, scopeIds: [app.scope], label: 'Budget key', publicKey: pk.one, stepUpJwt: await stepUp(await keyNonce('add', '', pk.one, 'Budget key')) });
+        if (r.ok) keys.one = r.key.id;
+        return r;
+      }],
+      ['getPlatformKey', (rpc) => rpc.getPlatformKey({ ...member(), orgId: app.org, keyId: keys.one! })],
+      ['listPlatformKeys', (rpc) => rpc.listPlatformKeys({ ...member(), orgId: app.org })],
+      ['confirmPlatformKey', async (rpc) => {
+        await adminRpc().ackPlatformKeyNotice({ ...system(), keyId: keys.one!, cancelTokenHash: await linkToken().hash });
+        return rpc.confirmPlatformKey({ ...member(), orgId: app.org, keyId: keys.one!, stepUpJwt: await stepUp(await keyNonce('confirm', keys.one!, pk.one, 'Budget key')) });
+      }],
+      ['revokePlatformKey', (rpc) => rpc.revokePlatformKey({ ...member(), orgId: app.org, keyId: keys.one! })],
+      ['cancelPlatformKeyByLink', async (rpc) => {
+        const three = await adminRpc().registerPlatformKey({ ...hana(), orgId: app.org, scopeIds: [app.scope], label: 'Third', publicKey: pk.three, reason: 'Thumbprint checked by phone with the network' });
+        if (!three.ok) throw new Error(three.code);
+        const t = linkToken();
+        await adminRpc().approvePlatformKey({ ...staffTwo(), orgId: app.org, keyId: three.key.id, reason: 'Second staff member checked it too' });
+        await adminRpc().ackPlatformKeyNotice({ ...system(), keyId: three.key.id, cancelTokenHash: await t.hash });
+        return rpc.cancelPlatformKeyByLink({ actor: { kind: 'link', id: three.key.id }, requestId: `req_${uid()}`, clientIp: '203.0.113.9', keyId: three.key.id, token: t.token });
+      }],
+      ['cancelPlatformKey', async (rpc) => {
+        const r = await adminRpc().registerPlatformKey({ ...hana(), orgId: app.org, scopeIds: [app.scope], label: 'Fourth', publicKey: pk.four, reason: 'Thumbprint checked by phone with the network' });
+        if (!r.ok) throw new Error(r.code);
+        return rpc.cancelPlatformKey({ ...member(), orgId: app.org, keyId: r.key.id });
+      }],
+      ['acceptPlatformKey', async (rpc) => {
+        const r = await adminRpc().registerPlatformKey({ ...hana(), orgId: app.org, scopeIds: [app.scope], label: 'Fifth', publicKey: pk.five, reason: 'Thumbprint checked by phone with the network' });
+        if (!r.ok) throw new Error(r.code);
+        keys.five = r.key.id;
+        return rpc.acceptPlatformKey({ ...member(), orgId: app.org, keyId: r.key.id, stepUpJwt: await stepUp(await keyNonce('accept', r.key.id, pk.five, 'Fifth')) });
+      }],
+      ['revokePlatformKeyByLink', async (rpc) => {
+        const t = linkToken();
+        const r = linkToken();
+        await adminRpc().ackPlatformKeyNotice({ ...system(), keyId: keys.five!, cancelTokenHash: await t.hash, revokeTokenHash: await r.hash });
+        return rpc.revokePlatformKeyByLink({ actor: { kind: 'link', id: keys.five! }, requestId: `req_${uid()}`, clientIp: '203.0.113.9', keyId: keys.five!, token: r.token });
+      }],
+      // D930: one page of the org's platform calls (one read).
+      ['platformCalls', (rpc) => rpc.platformCalls({ ...member(), orgId: app.org, limit: 50 })],
+      // D931: an owner's confirmation of a staff web address on a shared wallet (four eyes), its page, and its notice's
+      // removal link (the preview and the removal).
+      ['getConfirmation', async (rpc) => {
+        const shared = await orgApp({ org: app.org });
+        await env.DB.prepare('UPDATE scopes SET app_user_ids = 1 WHERE scope_id = ?1').bind(shared.scope).run();
+        const p = await adminRpc().addOrigins({ ...hana(), orgId: app.org, appId: shared.id, add: ['https://four-eyes.example.com'], expectedVersion: 0 });
+        if (!p.ok) throw new Error(p.code);
+        await adminRpc().ackNotice({ ...system(), changeId: p.changes[0]!.id, cancelTokenHash: await linkToken().hash });
+        confirmable = { appId: shared.id, scopeId: shared.scope, changeId: p.changes[0]!.id, origin: 'https://four-eyes.example.com' };
+        return rpc.getConfirmation({ ...member(), orgId: app.org, changeId: confirmable.changeId });
+      }],
+      ['confirmOrigins', async (rpc) => {
+        const c = confirmable!;
+        const nonce = nonceOf(await originConfirmDigest({ signer: env.SIGNER_ACCOUNT, env: env.ENV_NAME, orgId: app.org, appId: c.appId, scopeId: c.scopeId, changes: [{ changeId: c.changeId, origin: c.origin }] }));
+        const who = member();
+        const r = await rpc.confirmOrigins({ ...who, orgId: app.org, appId: c.appId, changeIds: [c.changeId], stepUpJwt: await stepUp(nonce) });
+        const removal = linkToken();
+        await adminRpc().armConfirmationLinks({ ...system(), requestId: who.requestId, removals: [{ changeId: c.changeId, removalTokenHash: await removal.hash }] });
+        await adminRpc().ackConfirmationNotice({ ...system(), requestId: who.requestId });
+        removalToken = removal.token;
+        return r;
+      }],
+      ['removalPreview', (rpc) => rpc.removalPreview({ ...link(confirmable!.changeId), changeId: confirmable!.changeId, token: removalToken! })],
+      ['removeOriginByLink', (rpc) => rpc.removeOriginByLink({ ...link(confirmable!.changeId), changeId: confirmable!.changeId, token: removalToken! })],
       ['getUser', async (rpc) => {
         const userId = `u1_${'E'.repeat(21)}A`;
         await env.DB.prepare('INSERT OR IGNORE INTO end_users (user_id, token_sub, support_code, scope_id, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?4, 1, 1)').bind(`hu_${'1'.repeat(26)}`, userId, '11111111', app.scope).run();
         return rpc.getUser({ ...member(), orgId: app.org, userId });
+      }],
+      // D925: a person of a marked scope of the org, across its apps (one SELECT; the limits are RateLimiter objects).
+      ['linkUser', async (rpc) => {
+        const shared = await seedApp({ sharedScope: true });
+        await env.DB.prepare('UPDATE scopes SET org_id = ?2 WHERE scope_id = ?1').bind(shared.scope, app.org).run();
+        const userId = `u1_${'F'.repeat(21)}A`;
+        await env.DB.prepare('INSERT INTO end_users (user_id, token_sub, support_code, scope_id, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?4, 1, 1)').bind(`hu_${'2'.repeat(26)}`, userId, '22222222', shared.scope).run();
+        await env.DB.prepare('INSERT INTO end_user_apps (user_id, app_id, app_sub, support_code, first_seen_at, last_seen_at) VALUES (?1, ?2, ?3, ?4, 1, 1)').bind(`hu_${'2'.repeat(26)}`, shared.id, `u1_${'G'.repeat(21)}A`, '33333333').run();
+        return rpc.linkUser({ ...member(), orgId: app.org, query: `u1_${'G'.repeat(21)}A`, purpose: 'search' });
       }],
     ];
     expect(new Set(calls.map(([m]) => m))).toEqual(new Set(Object.keys(CONSOLE_COSTS)));
     for (const [method, run] of calls) {
       clock.advance(5000); // a refilled budget for each call
       const count: DbCount = { reads: 0, batches: 0, statements: 0 };
-      expect(await run(counted((c, e) => new ConsoleRpc(c, e), count)), method).toMatchObject({ ok: true });
+      expect(await run(counted((c, e) => new ConsoleRpc(c, { ...e, PARTNER_LABELS: 'on' }), count)), method).toMatchObject({ ok: true });
       expect(count.reads, method).toBeLessThanOrEqual(2);
       expect(count.batches, method).toBeLessThanOrEqual(1);
       expect(count.statements - count.reads, method).toBeLessThanOrEqual(8);
@@ -291,28 +495,28 @@ describe('the hot-DB budget', () => {
     const rpc = consoleRpc();
     let ok = 0;
     let refused: unknown;
-    for (let k = 0; k < 40 && !refused; k++) {
+    for (let k = 0; k < 41 && !refused; k++) {
       const r = await rpc.listApps({ ...member(), orgId: a.org });
       if (r.ok) ok++;
       else refused = r;
     }
-    // Org A's burst (40) less the kill-switch reserve (10).
-    expect(ok).toBe(30);
+    // Org A's burst (40); D937: no reserve (kill switches have buckets of their own).
+    expect(ok).toBe(40);
     expect(refused).toMatchObject({ ok: false, code: 'rate_limited' });
     expect(await rows("SELECT id FROM security_events WHERE kind = 'breaker' AND org_id = ?1", a.org)).toHaveLength(0);
-    // Org B is unaffected, and org A's kill switches still pass on its reserve.
+    // Org B is unaffected, and org A's kill switches still pass on its kill bucket.
     expect(await rpc.listApps({ ...member(), orgId: b.org })).toMatchObject({ ok: true });
     expect(await rpc.setSuspended({ ...member(), orgId: a.org, appId: a.id, suspended: true })).toMatchObject({ ok: true });
     expect(await rpc.turnOff({ ...member(), orgId: a.org, appId: a.id, what: 'policy', expectedVersion: 0 })).toMatchObject({ ok: true });
-    clock.advance(2000); // 20 tokens: above the reserve again
+    clock.advance(2000); // 20 tokens again
     expect(await rpc.listApps({ ...member(), orgId: a.org })).toMatchObject({ ok: true });
   });
 
-  it('the global reserve keeps kill switches working when many orgs flood reads', async () => {
+  it('kill switches keep working when many orgs flood reads: they never touch the ordinary buckets (D937)', async () => {
     ownClock({ freeze: true });
     const rpc = consoleRpc();
     let refusedGlobal = false;
-    // The global bucket (60, 20 reserved for kill switches) refuses ordinary calls after 40, whichever orgs make them.
+    // The global bucket (60) refuses ordinary calls after 60, whichever orgs make them.
     for (let o = 0; o < 4 && !refusedGlobal; o++) {
       const app = await orgApp();
       for (let k = 0; k < 20; k++) {
@@ -376,17 +580,17 @@ describe('the hot-DB budget', () => {
     expect(await rpc.cancelChangeByLink({ ...link(changeId), clientIp: '192.0.2.77', changeId, token })).toMatchObject({ ok: true, change: { status: 'cancelled' } });
   });
 
-  it('one org’s flood of no-op kill switches can’t drain the global reserve: another org’s real suspend works', async () => {
+  it('one org’s flood of kill switches that change nothing costs only its own kill bucket: another org’s real suspend works (D937)', async () => {
     ownClock({ freeze: true });
     const rpc = consoleRpc();
-    // Ordinary calls of two orgs take the global bucket down to its reserve (60 − 40 = 20).
-    for (const n of [30, 10]) {
+    // Ordinary calls of two orgs empty the global bucket (60).
+    for (const n of [40, 20]) {
       const o = await orgApp();
       for (let k = 0; k < n; k++) expect(await rpc.listApps({ ...member(), orgId: o.org })).toMatchObject({ ok: true });
     }
     expect(await rpc.listApps({ ...member(), orgId: (await orgApp()).org })).toMatchObject({ ok: false, code: 'rate_limited' });
-    // Org A suspends its app once (a real kill switch, 5 reserve tokens), then floods no-ops on it: already suspended,
-    // nothing to turn off, an unknown app. Each gives back what it took of the reserve, charged to org A instead.
+    // Org A suspends its app once, then floods no-ops on it until its own kill bucket refuses: already suspended,
+    // nothing to turn off, an unknown key, an unknown app. Nothing is given back.
     const a = await orgApp();
     expect(await rpc.setSuspended({ ...member(), orgId: a.org, appId: a.id, suspended: true })).toMatchObject({ ok: true, suspendedBy: 4 });
     const flood = [
@@ -395,29 +599,12 @@ describe('the hot-DB budget', () => {
       () => rpc.revokeKey({ ...member(), orgId: a.org, appId: a.id, keyId: 'key_none' }),
       () => rpc.removeOrigins({ ...member(), orgId: a.org, appId: 'app_none', remove: [SECOND], expectedVersion: 0 }),
     ];
-    for (let k = 0; k < 40; k++) await flood[k % flood.length]!();
-    // Org B's real suspend still finds the reserve.
+    let refused = false;
+    for (let k = 0; k < 40 && !refused; k++) refused = (await flood[k % flood.length]!()).ok === false && (await rpc.setSuspended({ ...member(), orgId: a.org, appId: a.id, suspended: true })).ok === false;
+    expect(refused).toBe(true);
+    // Org B's real suspend still passes, and its kill bucket is whole.
     const b = await orgApp();
     expect(await rpc.setSuspended({ ...member(), orgId: b.org, appId: b.id, suspended: true })).toMatchObject({ ok: true, suspendedBy: 4 });
-  });
-
-  it('one org takes at most its share of the global reserve, even with real kill switches', async () => {
-    ownClock({ freeze: true });
-    const rpc = consoleRpc();
-    for (const n of [30, 10]) {
-      const o = await orgApp();
-      for (let k = 0; k < n; k++) await rpc.listApps({ ...member(), orgId: o.org });
-    }
-    const org = newOrg();
-    const apps = await Promise.all([1, 2, 3].map(() => orgApp({ org })));
-    expect(await rpc.setSuspended({ ...member(), orgId: org, appId: apps[0]!.id, suspended: true })).toMatchObject({ ok: true });
-    expect(await rpc.setSuspended({ ...member(), orgId: org, appId: apps[1]!.id, suspended: true })).toMatchObject({ ok: true });
-    // A third would take 15 reserve tokens in the minute: over the 12-token share.
-    expect(await rpc.setSuspended({ ...member(), orgId: org, appId: apps[2]!.id, suspended: true })).toMatchObject({ ok: false, code: 'rate_limited' });
-    expect((await appRow(apps[2]!.id)).suspended_by).toBe(0);
-    // The rest of the reserve is still there for another org.
-    const other = await orgApp();
-    expect(await rpc.setSuspended({ ...member(), orgId: other.org, appId: other.id, suspended: true })).toMatchObject({ ok: true });
   });
 
   it('the rpc log carries the method, the org and the actor kind, never the input', async () => {
@@ -437,20 +624,18 @@ describe('the breaker’s refunds and its event', () => {
     clk = ownClock();
   });
 
-  it('a destructive call that changed nothing gets its slot back (not_found, conflict, version_conflict, a no-op)', async () => {
+  it('a destructive call that changed nothing gets its slot back (not_found, conflict, version_conflict)', async () => {
     const app = await orgApp({ origins: [ORIGIN, SECOND] });
     const rpc = consoleRpc(clk);
     for (let k = 0; k < 3; k++) expect(await rpc.removeOrigins({ ...member(), orgId: app.org, appId: 'app_none', remove: [SECOND], expectedVersion: 0 })).toMatchObject({ code: 'not_found' });
     expect(await rpc.removeOrigins({ ...member(), orgId: app.org, appId: app.id, remove: [SECOND], expectedVersion: 9 })).toMatchObject({ code: 'version_conflict' });
+    expect(await rpc.rotateKey({ ...member(), orgId: app.org, appId: app.id, keyId: 'key_none' })).toMatchObject({ code: 'not_found' });
     expect(await rpc.revokeKey({ ...member(), orgId: app.org, appId: app.id, keyId: 'key_none' })).toMatchObject({ code: 'not_found' });
-    expect(await rpc.setSuspended({ ...member(), orgId: app.org, appId: app.id, suspended: true })).toMatchObject({ ok: true, suspendedBy: 4 });
-    // Already suspended: a no-op, refunded.
-    for (let k = 0; k < 3; k++) expect(await rpc.setSuspended({ ...member(), orgId: app.org, appId: app.id, suspended: true })).toMatchObject({ ok: true, suspendedBy: 4 });
-    // So four more real destructive calls fit in the hour (5 in all), and the sixth doesn't.
-    const others = await Promise.all([1, 2, 3, 4].map(() => orgApp({ org: app.org })));
-    for (const o of others) expect(await rpc.setSuspended({ ...member(), orgId: app.org, appId: o.id, suspended: true })).toMatchObject({ ok: true });
-    const sixth = await orgApp({ org: app.org });
-    expect(await rpc.setSuspended({ ...member(), orgId: app.org, appId: sixth.id, suspended: true })).toMatchObject({ ok: false, code: 'rate_limited' });
+    // So five real destructive calls fit in the hour, and the sixth doesn't.
+    const others = await Promise.all([1, 2, 3, 4, 5, 6].map(() => orgApp({ org: app.org })));
+    const liveKey = async (appId: string) => (await rows<{ id: string }>('SELECT id FROM app_keys WHERE app_id = ?1 AND revoked_at IS NULL', appId))[0]!.id;
+    for (const o of others.slice(0, 5)) expect(await rpc.rotateKey({ ...member(), orgId: app.org, appId: o.id, keyId: await liveKey(o.id) })).toMatchObject({ ok: true });
+    expect(await rpc.rotateKey({ ...member(), orgId: app.org, appId: others[5]!.id, keyId: await liveKey(others[5]!.id) })).toMatchObject({ ok: false, code: 'rate_limited' });
   });
 
   it('a web-client change is counted by the breaker', async () => {
@@ -472,13 +657,15 @@ describe('the breaker’s refunds and its event', () => {
   it('the breaker event is written once an hour: later refusals cost no write', async () => {
     const org = newOrg();
     const apps = await Promise.all([1, 2, 3, 4, 5, 6, 7].map(() => orgApp({ org })));
+    const liveKey = async (appId: string) => (await rows<{ id: string }>('SELECT id FROM app_keys WHERE app_id = ?1 AND revoked_at IS NULL', appId))[0]!.id;
     const rpc = consoleRpc(clk);
-    for (const a of apps.slice(0, 5)) expect(await rpc.setSuspended({ ...member(), orgId: org, appId: a.id, suspended: true })).toMatchObject({ ok: true });
-    expect(await rpc.setSuspended({ ...member(), orgId: org, appId: apps[5]!.id, suspended: true })).toMatchObject({ code: 'rate_limited' });
+    const rotate = async (appId: string) => rpc.rotateKey({ ...member(), orgId: org, appId, keyId: await liveKey(appId) });
+    for (const a of apps.slice(0, 5)) expect(await rotate(a.id)).toMatchObject({ ok: true });
+    expect(await rotate(apps[5]!.id)).toMatchObject({ code: 'rate_limited' });
     expect(await rows("SELECT id FROM security_events WHERE kind = 'breaker' AND org_id = ?1", org)).toHaveLength(1);
     // Delete the row: a second refusal in the same hour doesn't write it again (the limiter object remembers).
     await env.DB.prepare("DELETE FROM security_events WHERE kind = 'breaker' AND org_id = ?1").bind(org).run();
-    expect(await rpc.setSuspended({ ...member(), orgId: org, appId: apps[6]!.id, suspended: true })).toMatchObject({ code: 'rate_limited' });
+    expect(await rotate(apps[6]!.id)).toMatchObject({ code: 'rate_limited' });
     expect(await rows("SELECT id FROM security_events WHERE kind = 'breaker' AND org_id = ?1", org)).toHaveLength(0);
   });
 });

@@ -6,35 +6,51 @@ import {
   type ApprovalDigestInput,
   approvalDigest,
   consentDigest,
+  encodeNearTransaction,
+  encodeNep413Message,
   evmTxSigningPayload,
+  nearImplicitPublicKey,
   newRequestId,
   parseEvmTxRequest,
   parseWindowMessage,
-  rawSigningWarning,
   utf8,
 } from '@hana-id/core';
 import { STELLAR_MAINNET_PASSPHRASE, shortAddress } from '@hana-id/core';
 import { policyId, validateAutoApprovePolicy } from '@hana-id/core/policy';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GUARD_DELAY_MS, KEYBOARD_DWELL_MS } from '../../src/auth/approve-guard.ts';
+import { GuardHint } from '../../src/auth/guard-hint.ts';
 import {
   ADOPT_TIMEOUT_MS,
   AUTO_APPROVE_REASON_TEXT,
   KEEP_OPEN_MS,
   LOADING_DELAY_MS,
   MAINNET_DEMO_BANNER,
+  COPIED_MS,
+  COPY_ACCOUNT_TEXT,
   SUPPORT_ID_HINT,
   TEST_APP_DEMO_NOTE,
   TEST_APP_NOTE,
+  TEST_APP_NOT_ONLY_TEST_NOTE,
   approveOpenerMode,
   autoApproveReasonText,
   startApprovePage,
 } from '../../src/auth/approve-page.ts';
-import { NO_NETWORK_NOTE } from '../../src/auth/render-approval.ts';
+import {
+  MESSAGE_LABEL,
+  NO_NETWORK_NOTE,
+  NO_NETWORK_TEST_APP_NOTE,
+  RAW_NO_NETWORK_NOTE,
+  RAW_NO_NETWORK_TEST_APP_NOTE,
+  TYPED_DATA_NO_CHAIN,
+  UNREADABLE_NO_NETWORK_NOTE,
+  UNREADABLE_NO_NETWORK_TEST_APP_NOTE,
+} from '../../src/auth/render-approval.ts';
 import { formatEndTime, lingeringSignaturesNote } from '../../src/auth/render-consent.ts';
 import { policyJson } from '../../../core/test/policy-fixtures.ts';
 import { PASSPHRASE, USER, invocation, paymentOp, sorobanData, sourceAuth, txBytes } from '../../../core/test/stellar-fixtures.ts';
 import { Address, Operation, xdr } from '@stellar/stellar-base';
+import { shortId } from '@hana-id/core/decode';
 import { sodaxHubWalletOf } from '@hana-id/core/mainnet-demo';
 import { ENV, EVIL, FakeWindow, PARTNER, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from './helpers.ts';
 import { OTHER, SODAX_ASSET_MANAGER_BASE, sodaxBridgeDeposit, sodaxEmptyDeposit, sodaxStellarSwapCalls, sodaxSwapDeposit } from '../vault/chains.ts';
@@ -176,7 +192,7 @@ describe('/approve', () => {
     send(evmRequest({ autoApprove: { label: 'Swaps', active: true, reason: 'daily_count_reached' } }));
     const note = document.querySelector('p.note.jp-alert');
     expect(note?.classList.contains('jp-alert-warning')).toBe(true);
-    expect(note?.textContent).toBe('Not signed automatically under “Swaps”: today’s limit of automatic signatures is reached.');
+    expect(note?.textContent).toBe('Partner App usually signs these without asking, but this one is outside what you allowed, so please check it yourself. Why: today’s limit of automatic approvals is reached.');
   });
 
   it('says hello to its opener on vaultOrigin', () => {
@@ -215,7 +231,7 @@ describe('/approve', () => {
     const r = evmRequest({ logoUrl: LOGO });
     send(r);
     expect(document.querySelector('header.app img.app-logo')?.getAttribute('src')).toBe(LOGO);
-    expect(pageText()).toContain('Request 1 of 1 from Partner App');
+    expect(pageText()).toContain('From Partner App');
     // The digest binds what the request is, not the decoration: the logo changes nothing there.
     arm();
     click(primary());
@@ -231,15 +247,27 @@ describe('/approve', () => {
       resetDom();
       start(env);
       send(evmRequest({ logoUrl }));
-      expect(pageText()).toContain('from Partner App');
+      expect(pageText()).toContain('From Partner App');
       expect(document.querySelector('img')).toBeNull();
     }
   });
 
-  it('batch C15: shows the session’s Support ID under the account line, as text; none without one', () => {
+  it('batch C15: shows the session’s Support ID, as text, in the details right after the whole account (D808, D859); none without one', () => {
     const r = evmRequest({ supportId: 'HANA-2750-G5HM' });
     send(r);
     const line = document.querySelector('p.support-id');
+    expect(line?.parentElement?.matches('details.request-details > .details-body')).toBe(true);
+    // D859: the account line shows the short form; the whole account is the details' first row.
+    const account = line?.parentElement?.firstElementChild;
+    expect(account?.matches('dl.your-account')).toBe(true);
+    // D876: the whole account in one piece, then its Copy.
+    expect(account?.querySelector('dt')?.textContent).toBe('Your account');
+    expect(account?.querySelector('dd > code.id-full')?.textContent).toBe(EVM);
+    expect(account?.querySelector('dd button.copy-account')?.textContent).toBe('Copy');
+    expect(account?.nextElementSibling).toBe(line);
+    expect(document.querySelector('p.account')?.textContent).toBe(`Your account: ${shortId(EVM)} ${EVM} (Ethereum-style)`);
+    expect(document.querySelector('p.account code.short-id')?.getAttribute('aria-hidden')).toBe('true');
+    expect(document.querySelector('p.account .sr-only')?.textContent).toBe(` ${EVM}`);
     expect(line?.textContent).toBe(`Support ID HANA-2750-G5HM ${SUPPORT_ID_HINT}`);
     expect(line?.querySelector('code')?.textContent).toBe('HANA-2750-G5HM');
     // Decoration only: the digest binds the request, not the code.
@@ -680,7 +708,8 @@ describe('/approve', () => {
     const r = stellarRequest({ kind: 'raw', context: {}, bytes });
     send(r);
     const text = pageText();
-    expect(text).toContain(rawSigningWarning('Stellar', 'Partner App'));
+    // D810: the red risk line is the summary's, in plain words.
+    expect(text).toContain('Signing this could hand over your whole account and everything in it. Reject it unless you know exactly why you’re signing.');
     expect(text).toContain(`0x${Buffer.from(bytes).toString('hex')}`);
     expect(text).not.toContain('payment');
     arm();
@@ -693,19 +722,19 @@ describe('/approve', () => {
     send(evmRequest({ kind: 'personal_sign', context: {}, bytes: utf8('Sign in to Partner') }));
     expect(pageText()).toContain('Sign in to Partner');
     send(evmRequest({ kind: 'personal_sign', context: {}, bytes: utf8('pay‮evil') }));
-    expect(pageText()).toContain('shown as hex');
+    expect(pageText()).toContain('Journear can’t read this message, so it’s shown below in its raw form.');
     expect(pageText()).not.toContain('pay‮evil');
   });
 
-  it('says a message or raw signature is not tied to one network; transactions and typed data name theirs', () => {
-    const shown = (r: Req) => {
+  it('says a message or raw signature counts on every network; transactions and typed data name theirs', () => {
+    const shown = (r: Req, note = NO_NETWORK_NOTE) => {
       send(r);
-      return pageText().includes(NO_NETWORK_NOTE);
+      return pageText().includes(note);
     };
     expect(shown(evmRequest({ kind: 'personal_sign', context: {}, bytes: utf8('Sign in to Partner') }))).toBe(true);
     expect(shown(stellarRequest({ kind: 'stellar_message', context: {}, bytes: utf8('Sign in to Partner') }))).toBe(true);
-    expect(shown(stellarRequest({ kind: 'raw', context: {}, bytes: txBytes([paymentOp()]) }))).toBe(true);
-    expect(shown(evmRequest({ kind: 'raw', context: {}, bytes: new Uint8Array(32).fill(7) }))).toBe(true);
+    expect(shown(stellarRequest({ kind: 'raw', context: {}, bytes: txBytes([paymentOp()]) }), RAW_NO_NETWORK_NOTE)).toBe(true);
+    expect(shown(evmRequest({ kind: 'raw', context: {}, bytes: new Uint8Array(32).fill(7) }), RAW_NO_NETWORK_NOTE)).toBe(true);
     expect(shown(evmRequest())).toBe(false);
     expect(shown(stellarRequest())).toBe(false);
     const typed = JSON.stringify({
@@ -718,10 +747,132 @@ describe('/approve', () => {
     expect(pageText()).toContain('Chain ID 11155111');
   });
 
+  describe('D886: a message comes right after the headline; one note about networks, true for a test app and a live app', () => {
+    const message = (over: Record<string, unknown> = {}) => evmRequest({ kind: 'personal_sign', context: {}, bytes: utf8('Sign in to Partner'), ...over });
+    const stellarMessage = (over: Record<string, unknown> = {}) => stellarRequest({ kind: 'stellar_message', context: {}, bytes: utf8('Sign in to Partner'), ...over });
+    const typed = (chainId: number | null, over: Record<string, unknown> = {}) =>
+      evmRequest({
+        kind: 'eip712',
+        context: {},
+        bytes: utf8(
+          JSON.stringify({
+            types: { EIP712Domain: chainId === null ? [{ name: 'name', type: 'string' }] : [{ name: 'chainId', type: 'uint256' }], Hello: [{ name: 'text', type: 'string' }] },
+            primaryType: 'Hello',
+            domain: chainId === null ? { name: 'Partner' } : { chainId },
+            message: { text: 'hi' },
+          }),
+        ),
+        ...over,
+      });
+    const blue = () => [...document.querySelectorAll('.request .jp-alert-info')].map((n) => n.textContent);
+    /** The main view's blocks, in order: the headline, the message's label and box, and every box. */
+    const order = () =>
+      [...document.querySelectorAll('.request > h2.summary-headline, .request > p.message-label, .request > pre.message, .request > .jp-alert, .request > .risk-box')].map((n) =>
+        n.matches('h2') ? 'headline' : n.matches('p.message-label') ? 'label' : n.matches('pre') ? 'message' : n.classList.contains('test-app') ? 'test-app' : n.matches('.risk-box') ? 'warning' : 'note',
+      );
+
+    it('a live app: headline, the message, then the note', () => {
+      for (const r of [message(), stellarMessage()]) {
+        send(r);
+        expect(order()).toEqual(['headline', 'label', 'message', 'note']);
+        expect(document.querySelector('.request > p.message-label')?.textContent).toBe(MESSAGE_LABEL);
+        expect(blue()).toEqual([NO_NETWORK_NOTE]);
+      }
+      expect(NO_NETWORK_NOTE).toBe('Your signature counts on every network, real-money ones included. Sign only if you agree with what the message says.');
+    });
+
+    it('a test app: one note, after the message, that says both (never "works only with test money")', () => {
+      for (const r of [message({ testApp: true }), stellarMessage({ testApp: true })]) {
+        send(r);
+        expect(order()).toEqual(['headline', 'label', 'message', 'test-app']);
+        expect(blue()).toEqual([NO_NETWORK_TEST_APP_NOTE]);
+        expect(pageText()).not.toContain(TEST_APP_NOTE);
+      }
+      expect(NO_NETWORK_TEST_APP_NOTE).toBe(
+        'This app is a test version, but your signature counts on every network, real-money ones included. Sign only if you agree with what the message says, and don’t keep real money in this account.',
+      );
+    });
+
+    it('raw signing: the red line first (D809), then the note; a test app’s in one note', () => {
+      send(evmRequest({ kind: 'raw', context: {}, bytes: new Uint8Array(32).fill(7) }));
+      expect(order()).toEqual(['headline', 'warning', 'note']);
+      expect(blue()).toEqual([RAW_NO_NETWORK_NOTE]);
+      send(evmRequest({ kind: 'raw', context: {}, bytes: new Uint8Array(32).fill(7), testApp: true }));
+      expect(order()).toEqual(['headline', 'warning', 'test-app']);
+      expect(blue()).toEqual([RAW_NO_NETWORK_TEST_APP_NOTE]);
+    });
+
+    it('typed data: its content stays in the details; with no network, the amber line and a test app’s note that agrees with it', () => {
+      send(typed(null, { testApp: true }));
+      expect(document.querySelector('.warning-box')?.textContent).toContain(TYPED_DATA_NO_CHAIN);
+      expect(TYPED_DATA_NO_CHAIN).toBe('This signature names no network, so it may work on any of them, real-money ones included.');
+      expect(blue()).toEqual([TEST_APP_NOT_ONLY_TEST_NOTE]);
+      send(typed(null));
+      expect(blue()).toEqual([]);
+      // With its network named, the plain note: the signature is bound to that network.
+      send(typed(11155111, { testApp: true }));
+      expect(blue()).toEqual([TEST_APP_NOTE]);
+    });
+
+    it('a message Journear can’t read: one amber box above it, then the label, the raw form and the amber note about networks (D886 note of 2026-11-23)', () => {
+      const nep413 = (over: Record<string, unknown> = {}) =>
+        evmRequest({ kind: 'near_message', chain: 'near', address: 'a'.repeat(64), context: {}, bytes: encodeNep413Message({ message: 'pay\u202eevil', nonce: new Uint8Array(32), recipient: 'localhost', callbackUrl: null }), ...over });
+      const unreadable = {
+        'personal_sign bytes': (o: Record<string, unknown>) => message({ bytes: new Uint8Array(32).fill(0xff), ...o }),
+        'personal_sign hidden character': (o: Record<string, unknown>) => message({ bytes: utf8('pay\u202eevil'), ...o }),
+        'stellar message': (o: Record<string, unknown>) => stellarMessage({ bytes: utf8('pay\u202eevil'), ...o }),
+        'near message': nep413,
+      };
+      for (const [kind, make] of Object.entries(unreadable)) {
+        for (const testApp of [false, true]) {
+          send(make(testApp ? { testApp: true } : {}));
+          const at = `${kind}, ${testApp ? 'test' : 'live'} app`;
+          // The Tech Lead's decision (2026-11-23): the amber box's lead says it once, naming the app as the window does.
+          const box = document.querySelector('.request > .risk-box.warning-box');
+          const lead = box?.querySelector('p.risk-lead');
+          expect(lead?.textContent, at).toBe('Journear can’t read this message, so it’s shown below in its raw form. Approve only if you expected this from Partner App.');
+          expect(lead?.querySelector('strong.app-name')?.textContent, at).toBe('Partner App');
+          expect(pageText().split('raw form').length - 1, at).toBe(1);
+          expect(pageText(), at).not.toContain('isn’t readable text');
+          // Then the label right above the raw form, then the note about networks; the box comes before all of them
+          // (D809, D813: a warning before what it warns about).
+          const order = [...document.querySelectorAll('.request > .risk-box, .request > p.message-label, .request > code.mono, .request > .jp-alert:not(.risk-box)')].map((n) =>
+            n.matches('.risk-box') ? 'box' : n.matches('p.message-label') ? 'label' : n.matches('code') ? 'raw' : n.classList.contains('no-network') ? 'note' : n.textContent,
+          );
+          expect(order, at).toEqual(['box', 'label', 'raw', 'note']);
+          expect(document.querySelector('.request > p.message-label')?.nextElementSibling?.matches('code.mono'), at).toBe(true);
+          // Two amber boxes in all: the one above the message and the note about networks, kept word for word.
+          expect(document.querySelectorAll('.request .jp-alert-warning').length, at).toBe(2);
+          const note = document.querySelector('.request > .no-network');
+          expect(note?.textContent, at).toBe(testApp ? UNREADABLE_NO_NETWORK_TEST_APP_NOTE : UNREADABLE_NO_NETWORK_NOTE);
+          expect(note?.classList.contains('jp-alert-warning'), at).toBe(true);
+          expect(pageText(), at).not.toContain('agree with what the message says');
+          if (testApp) expect(pageText(), at).not.toContain(TEST_APP_NOTE);
+        }
+      }
+      expect(UNREADABLE_NO_NETWORK_NOTE).toBe('Your signature counts on every network, real-money ones included. Sign only if you know why you’re signing it.');
+      expect(UNREADABLE_NO_NETWORK_TEST_APP_NOTE).toBe('This app is a test version, but your signature counts on every network, real-money ones included. Sign only if you know why you’re signing it, and don’t keep real money in this account.');
+    });
+
+    it('a readable message has no amber box and no raw form (unchanged)', () => {
+      for (const testApp of [false, true]) {
+        send(message(testApp ? { testApp: true } : {}));
+        expect(document.querySelector('.request .jp-alert-warning')).toBeNull();
+        expect(pageText()).not.toContain('raw form');
+        expect([...document.querySelectorAll('.request > p.message-label, .request > pre.message')].map((n) => n.tagName)).toEqual(['P', 'PRE']);
+      }
+    });
+
+    it('the real-money demo on: its own note, unchanged, and the live app’s note about networks', () => {
+      send(message({ testApp: true, mainnetDemo: true }));
+      expect(blue()).toEqual([NO_NETWORK_NOTE, TEST_APP_DEMO_NOTE]);
+    });
+  });
+
   it('says a test app signs only for test networks (D39), on requests and the consent screen; nothing for a live app', () => {
     send(evmRequest({ testApp: true }));
     expect(pageText()).toContain(TEST_APP_NOTE);
-    expect(TEST_APP_NOTE).toMatch(/only for test networks/u);
+    expect(TEST_APP_NOTE).toMatch(/only with test money/u);
     send(evmRequest());
     expect(pageText()).not.toContain(TEST_APP_NOTE);
     send(consentRequest({ testApp: true }));
@@ -736,7 +887,7 @@ describe('/approve', () => {
   it('a test app with the mainnet demo on gets a note that is true for it, on requests and the consent screen (D428)', () => {
     const note = () => document.querySelector('p.note.test-app')?.textContent;
     expect(TEST_APP_DEMO_NOTE).toBe(
-      'Test app with Journear’s mainnet demo on: besides test networks, Journear Passport signs real transactions on Base and Stellar’s public network here, up to $9.99 each. Those always ask you first and are never signed automatically. Other mainnets are refused. The keys are test keys that can be reset or lost, so keep only small amounts at this account.',
+      'This app is a test version with Journear’s real-money demo on. Besides test money, Journear Passport approves real-money requests on Base and Stellar here, up to $9.99 each. Those always ask you first and are never approved automatically. Other real networks are refused. The keys are test keys that can be reset or lost, so keep only small amounts in this account.',
     );
     // A test-network request and the consent screen: the demo's note, never "mainnets are refused".
     for (const m of [evmRequest({ testApp: true, mainnetDemo: true }), consentRequest({ testApp: true, mainnetDemo: true })]) {
@@ -765,7 +916,7 @@ describe('/approve', () => {
 
   it('shows why a request was not auto-approved, and "Stop auto-approving" while a consent is active', () => {
     send(evmRequest({ autoApprove: { label: 'Swaps on Example', active: true, reason: 'contract_not_listed' } }));
-    expect(pageText()).toContain('Not signed automatically under “Swaps on Example”: the contract isn’t listed in the rules.');
+    expect(pageText()).toContain('Partner App usually signs these without asking, but this one is outside what you allowed, so please check it yourself. Why: it uses a program you didn’t allow.');
     const stop = document.querySelector('button.link');
     expect(stop?.textContent).toBe('Stop auto-approving');
     click(stop);
@@ -806,10 +957,10 @@ describe('/approve', () => {
       expect(text.length).toBeGreaterThan(0);
       expect(autoApproveReasonText(code)).toBe(text);
     }
-    expect(autoApproveReasonText('some_new_reason')).toBe('it doesn’t match the rules');
-    expect(autoApproveReasonText('constructor')).toBe('it doesn’t match the rules');
+    expect(autoApproveReasonText('some_new_reason')).toBe('it doesn’t match what you allowed');
+    expect(autoApproveReasonText('constructor')).toBe('it doesn’t match what you allowed');
     send(evmRequest({ autoApprove: { label: 'Swaps', active: true, reason: 'daily_count_reached' } }));
-    expect(pageText()).toContain('today’s limit of automatic signatures is reached');
+    expect(pageText()).toContain('today’s limit of automatic approvals is reached');
   });
 
   describe('a new request while one is on screen and unanswered', () => {
@@ -864,6 +1015,292 @@ describe('/approve', () => {
   });
 });
 
+describe('/approve: the whole account and its Copy (D876)', () => {
+  const NEAR_IMPLICIT = '6e5e4e2ad3b3c0f7ff6c7f3c8d1b5f2a9e0d4c3b2a1908f7e6d5c4b3a291f350';
+  const writes: string[] = [];
+  let refuse = false;
+  const clipboard = { writeText: vi.fn(async (t: string) => { if (refuse) throw new Error('NotAllowedError'); writes.push(t); }) };
+  const restart = (cb: typeof clipboard | null = clipboard) => {
+    page.stop();
+    resetDom();
+    win = new FakeWindow('/approve');
+    vault = remoteWindow();
+    win.opener = asWindow(vault);
+    page = startApprovePage({ win, env: ENV, isGesture: () => true, clipboard: cb });
+    win.dispatch('focus');
+  };
+  beforeEach(() => {
+    writes.length = 0;
+    refuse = false;
+    clipboard.writeText.mockClear();
+    restart();
+  });
+  const nearRequest = (me: string): Req =>
+    evmRequest({
+      kind: 'near_tx',
+      chain: 'near',
+      address: me,
+      context: { nearNetwork: 'testnet' },
+      bytes: encodeNearTransaction({ signerId: me, publicKey: { type: 'ed25519', bytes: /^[0-9a-f]{64}$/u.test(me) ? nearImplicitPublicKey(me) : new Uint8Array(32).fill(7) }, nonce: 1n, receiverId: 'bob.testnet', blockHash: new Uint8Array(32).fill(1), actions: [{ type: 'transfer', deposit: 10n ** 24n }] }),
+    });
+  const accountRow = () => document.querySelector('details.request-details dl.your-account');
+  const copy = () => document.querySelector<HTMLButtonElement>('button.copy-account');
+  const status = () => document.querySelector('dl.your-account .account-copy-status');
+  const flush = async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+
+  it('every chain: the account whole, in one piece (no spaces or groups), its text exact, first in the details', () => {
+    const cases: [Req, string][] = [
+      [evmRequest(), EVM],
+      [stellarRequest(), USER],
+      // The user's own NEAR account is always implicit (the protocol refuses any other as the request's address).
+      [nearRequest(NEAR_IMPLICIT), NEAR_IMPLICIT],
+    ];
+    for (const [req, address] of cases) {
+      restart();
+      send(req);
+      // Decoded and shown as a request (Approve on screen), not the unreadable screen.
+      expect(primary(), `${address}: ${pageText()}`).not.toBeNull();
+      const value = accountRow()?.querySelector('dd > code.id-full');
+      expect(value?.textContent, address).toBe(address);
+      expect(value?.textContent).not.toMatch(/\s/u);
+      // Four-character spans, a line-break opportunity between them, never spaced (never grouped, D876).
+      expect([...(value?.children ?? [])].every((c) => c.matches('span.grp, wbr'))).toBe(true);
+      expect(value?.classList.contains('grouped')).toBe(false);
+      expect(accountRow()?.parentElement?.firstElementChild).toBe(accountRow());
+    }
+  });
+
+  it('Copy: a real button with a plain name, in the details, never in the decision row; Approve and Reject unchanged', () => {
+    send(evmRequest());
+    const b = copy()!;
+    expect(b.tagName).toBe('BUTTON');
+    expect(b.getAttribute('type')).toBe('button');
+    expect(b.getAttribute('aria-label')).toBe('Copy your account');
+    expect(b.textContent).toBe('Copy');
+    expect(b.className).toBe('jp-btn jp-btn-secondary jp-btn-sm copy-account');
+    expect(b.closest('details.request-details')).not.toBeNull();
+    expect(b.closest('.actions.decide')).toBeNull();
+    expect(document.querySelectorAll('.actions.decide button')).toHaveLength(2);
+    expect(status()?.getAttribute('role')).toBe('status');
+    expect(status()?.textContent).toBe('');
+  });
+
+  it('a press copies exactly the account, says “Copied”, and the words go after a moment', async () => {
+    send(stellarRequest());
+    click(copy());
+    await flush();
+    expect(writes).toEqual([USER]);
+    expect(status()?.textContent).toBe(COPY_ACCOUNT_TEXT.copied);
+    vi.advanceTimersByTime(COPIED_MS);
+    expect(status()?.textContent).toBe('');
+    // A keyboard press works the same.
+    keyClick(copy());
+    await flush();
+    expect(writes).toEqual([USER, USER]);
+  });
+
+  it('a refused or missing clipboard: says so truthfully and stays; nothing written', async () => {
+    send(evmRequest());
+    refuse = true;
+    click(copy());
+    await flush();
+    expect(writes).toEqual([]);
+    expect(status()?.textContent).toBe('Couldn’t copy. Select your account above and copy it yourself.');
+    vi.advanceTimersByTime(COPIED_MS * 2);
+    expect(status()?.textContent).toBe(COPY_ACCOUNT_TEXT.failed);
+    restart(null);
+    send(evmRequest());
+    click(copy());
+    await flush();
+    expect(status()?.textContent).toBe(COPY_ACCOUNT_TEXT.failed);
+    // A clipboard that throws at once is the same.
+    restart({ writeText: vi.fn(() => { throw new Error('no'); }) } as never);
+    send(evmRequest());
+    click(copy());
+    expect(status()?.textContent).toBe(COPY_ACCOUNT_TEXT.failed);
+  });
+
+  it('an untrusted click copies nothing', async () => {
+    page.stop();
+    resetDom();
+    win = new FakeWindow('/approve');
+    vault = remoteWindow();
+    win.opener = asWindow(vault);
+    page = startApprovePage({ win, env: ENV, isGesture: () => false, clipboard });
+    win.dispatch('focus');
+    send(evmRequest());
+    copy()?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    await flush();
+    expect(writes).toEqual([]);
+  });
+
+  it('Copy never answers, and leaves the Approve guard as it was: it neither arms nor approves', async () => {
+    send(evmRequest());
+    vi.advanceTimersByTime(GUARD_DELAY_MS);
+    // A mouse press on Copy (no move) doesn't arm, as a press anywhere doesn't.
+    click(copy());
+    await flush();
+    expect(primary()?.disabled).toBe(true);
+    expect(results()).toEqual([]);
+    // Armed by a move as always; a press of Copy then still answers nothing.
+    win.dispatch('pointermove', { pointerType: 'mouse', movementX: 3, movementY: 1 });
+    expect(primary()?.disabled).toBe(false);
+    click(copy());
+    await flush();
+    expect(results()).toEqual([]);
+    // Approve still takes its own press.
+    click(primary());
+    expect(results()).toHaveLength(1);
+    expect(results()[0]?.approved).toBe(true);
+  });
+
+  it('a touch tap on Copy is a tap like any other: it may arm (after 1 s), and only a later tap on Approve approves', async () => {
+    send(evmRequest());
+    vi.advanceTimersByTime(GUARD_DELAY_MS);
+    tap(copy());
+    await flush();
+    expect(results()).toEqual([]);
+    expect(writes).toEqual([EVM]);
+    tap(primary());
+    expect(results()[0]?.approved).toBe(true);
+  });
+
+  it('the unreadable screen has the same row and Copy', async () => {
+    send(evmRequest({ bytes: new Uint8Array([0xff, 0x00]) }));
+    expect(primary()).toBeNull();
+    expect(accountRow()?.querySelector('code.id-full')?.textContent).toBe(EVM);
+    click(copy());
+    await flush();
+    expect(writes).toEqual([EVM]);
+  });
+});
+
+describe('/approve: the line under Approve while the guard holds it (D878)', () => {
+  const hintEl = () => document.querySelector('p.guard-hint');
+  const key = (k: string, target: EventTarget = win as unknown as EventTarget) => {
+    win.dispatch('keydown', { key: k, target });
+  };
+  it('a request: under the decision row, named by Approve, “One moment…”, then the mouse line, gone when Approve turns on', () => {
+    send(evmRequest());
+    const h = hintEl()!;
+    expect(h.closest('.guard-hint-box')?.previousElementSibling?.matches('.actions.decide')).toBe(true);
+    expect(primary()?.getAttribute('aria-describedby')).toBe(h.id);
+    expect(secondary()?.hasAttribute('aria-describedby')).toBe(false);
+    expect(h.textContent).toBe('One moment…');
+    vi.advanceTimersByTime(GUARD_DELAY_MS);
+    expect(h.textContent).toBe('Approve turns on when you move your mouse.');
+    expect(primary()?.disabled).toBe(true);
+    win.dispatch('pointermove', { pointerType: 'mouse', movementX: 3, movementY: 1 });
+    expect(primary()?.disabled).toBe(false);
+    expect(h.textContent).toBe('');
+    // A blur turns Approve off again; the line changes only if it lasts, then waits with the guard after focus.
+    win.dispatch('blur');
+    expect(primary()?.disabled).toBe(true);
+    expect(h.textContent).toBe('');
+    vi.advanceTimersByTime(500);
+    expect(h.textContent).toBe('Approve is off while this window isn’t in front.');
+    win.dispatch('focus');
+    expect(h.textContent).toBe('One moment…');
+  });
+
+  it('touch: the tap line; the first tap turns Approve on and approves nothing, the next tap on Approve does', () => {
+    send(evmRequest());
+    vi.advanceTimersByTime(GUARD_DELAY_MS);
+    win.dispatch('pointermove', { pointerType: 'touch', clientX: 1, clientY: 1 });
+    // That touch move armed it (touch arms on any move or press), so the line is gone; a fresh request shows the words.
+    send(evmRequest());
+    vi.advanceTimersByTime(GUARD_DELAY_MS);
+    expect(hintEl()?.textContent).toBe('Approve turns on after one tap on the screen.');
+    tap(primary());
+    expect(results().filter((r) => r.approved === true)).toEqual([]);
+    expect(primary()?.disabled).toBe(false);
+    expect(hintEl()?.textContent).toBe('');
+    tap(primary());
+    expect(results().some((r) => r.approved === true)).toBe(true);
+  });
+
+  it('keyboard: real key events; letters typed don’t switch it; Tab arms; Enter too soon on Approve says why; the guard’s rules unchanged', () => {
+    send(evmRequest());
+    vi.advanceTimersByTime(GUARD_DELAY_MS);
+    for (const k of ['a', 'Unidentified', 'Process']) key(k);
+    expect(hintEl()?.textContent).toBe('Approve turns on when you move your mouse.');
+    key('Enter');
+    expect(hintEl()?.textContent).toBe('Approve turns on when you press Tab. Wait a moment on it before pressing Enter.');
+    key('Tab');
+    expect(primary()?.disabled).toBe(false);
+    expect(hintEl()?.textContent).toBe('');
+    // On Approve at once and Enter: the guard's dwell (D113) refuses it, and the line says so.
+    primary()!.focus();
+    key('Enter', primary()!);
+    primary()!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
+    expect(results()).toEqual([]);
+    expect(hintEl()?.textContent).toBe('Enter works on Approve after a moment.');
+    vi.advanceTimersByTime(KEYBOARD_DWELL_MS);
+    key('Enter', primary()!);
+    primary()!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
+    expect(results()[0]?.approved).toBe(true);
+  });
+
+  it('the consent screen names Allow; a request that can’t be approved has no line (nothing the guard holds)', () => {
+    send(consentRequest());
+    vi.advanceTimersByTime(GUARD_DELAY_MS);
+    key('Tab');
+    send(consentRequest());
+    vi.advanceTimersByTime(GUARD_DELAY_MS);
+    expect(hintEl()?.textContent).toBe('Allow turns on when you press Tab. Wait a moment on it before pressing Enter.');
+    send(evmRequest({ bytes: new Uint8Array([0xff]) }));
+    expect(primary()).toBeNull();
+    expect(hintEl()).toBeNull();
+  });
+
+  it('after an answer: no line', () => {
+    send(evmRequest());
+    arm();
+    click(primary());
+    expect(page.state).toBe('waiting');
+    expect(hintEl()).toBeNull();
+  });
+
+  it('a hint that throws changes nothing the guard does: same delays, arming, resets and approval', () => {
+    const spies = (['rendered', 'focused', 'blurred', 'cleared', 'input', 'armed', 'describe'] as const).map((m) =>
+      vi.spyOn(GuardHint.prototype, m).mockImplementation(() => {
+        throw new Error('display bug');
+      }),
+    );
+    try {
+      page.stop();
+      resetDom();
+      start();
+      send(evmRequest());
+      expect(primary()?.disabled).toBe(true);
+      // A move before the second has passed doesn't arm; one after it does.
+      win.dispatch('pointermove', { pointerType: 'mouse', movementX: 3, movementY: 1 });
+      expect(primary()?.disabled).toBe(true);
+      vi.advanceTimersByTime(GUARD_DELAY_MS);
+      win.dispatch('pointermove', { pointerType: 'mouse', movementX: 3, movementY: 1 });
+      expect(primary()?.disabled).toBe(false);
+      // A blur and a focus reset it.
+      win.dispatch('blur');
+      expect(primary()?.disabled).toBe(true);
+      win.dispatch('focus');
+      expect(primary()?.disabled).toBe(true);
+      arm();
+      expect(primary()?.disabled).toBe(false);
+      // A click in place approves nothing without its own press after arming; a real one approves.
+      bareClick(primary());
+      expect(results()).toEqual([]);
+      click(primary());
+      expect(results()[0]?.approved).toBe(true);
+      expect(spies.some((sp) => sp.mock.calls.length > 0)).toBe(true);
+    } finally {
+      for (const sp of spies) sp.mockRestore();
+    }
+  });
+});
+
 describe('/approve after an answer (D471)', () => {
   const heading = () => document.querySelector('h1')?.textContent;
   const mark = () => document.querySelector('h1 svg.outcome-mark');
@@ -898,10 +1335,10 @@ describe('/approve after an answer (D471)', () => {
     send(evmRequest());
     click(secondary());
     expect(page.state).toBe('waiting');
-    expect(heading()).toBe('Declined');
+    expect(heading()).toBe('Rejected');
     expect(mark()).toBeNull();
     const text = pageText();
-    expect(text).toContain('Nothing was signed.');
+    expect(text).toContain('Nothing was sent or approved.');
     expect(text).not.toContain('You can go back to');
     expect(text).not.toContain('If it needs another approval');
     expect(countdown()).toBe('Closing in 15 s');
@@ -930,8 +1367,8 @@ describe('/approve after an answer (D471)', () => {
     expect(heading()).toBe('Not allowed');
     expect(mark()).toBeNull();
     const text = pageText();
-    expect(text).toContain('Automatic signing wasn’t turned on.');
-    expect(text).not.toContain('Declined');
+    expect(text).toContain('Automatic approvals weren’t turned on.');
+    expect(text).not.toContain('Rejected');
     expect(text).not.toContain('Nothing was signed');
     expect(countdown()).toBe('Closing in 15 s');
   });
@@ -940,7 +1377,7 @@ describe('/approve after an answer (D471)', () => {
     send(evmRequest({ bytes: new Uint8Array([0x02, 0xc0]) }));
     click(secondary());
     expect(results()[0]).toMatchObject({ approved: false });
-    expect(heading()).toBe('Declined');
+    expect(heading()).toBe('Rejected');
   });
 
   it('the app’s name is text only: markup in it is not parsed, and it is bidi-isolated in a <strong>', () => {
@@ -998,6 +1435,9 @@ describe('/approve after an answer (D471)', () => {
     const next = stellarRequest();
     send(next);
     expect(page.state).toBe('request');
+    // The only timer left is the guard hint's 1 s wait (D878), gone once it ends: none for the countdown.
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(GUARD_DELAY_MS);
     expect(vi.getTimerCount()).toBe(0);
     vi.advanceTimersByTime(KEEP_OPEN_MS * 2);
     expect(pageText()).not.toContain('Closing in');
@@ -1012,6 +1452,9 @@ describe('/approve after an answer (D471)', () => {
     vi.advanceTimersByTime(3000);
     send(consentRequest());
     expect(page.state).toBe('consent');
+    // The only timer left is the guard hint's 1 s wait (D878), gone once it ends: none for the countdown.
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(GUARD_DELAY_MS);
     expect(vi.getTimerCount()).toBe(0);
     expect(pageText()).not.toContain('Closing in');
   });
@@ -1022,7 +1465,7 @@ describe('/approve after an answer (D471)', () => {
     vi.advanceTimersByTime(4000);
     send(stellarRequest());
     click(secondary());
-    expect(heading()).toBe('Declined');
+    expect(heading()).toBe('Rejected');
     expect(countdown()).toBe('Closing in 15 s');
     expect(vi.getTimerCount()).toBe(2);
   });
@@ -1178,19 +1621,19 @@ describe('/approve consent screen', () => {
   it('shows the app, origin, label, every contract with name and address, the functions, the address rule, limits and duration', () => {
     send(consentRequest());
     const text = pageText();
-    for (const s of ['Partner App', PARTNER, '“Swaps on Example”', 'Example pool', 'USDC', 'Router', 'swap', 'deposit', 'route', 'can send to any address', 'at most 3', 'deposit(uint256)', 'EVM chain 8453', 'PermitSingle', 'Maximum value plus network fees, per transaction', 'Maximum value plus network fees, per day', 'Maximum network fee per transaction']) {
+    for (const s of ['Partner App', PARTNER, '“Swaps on Example”', 'Example pool', 'USDC', 'Router', 'swap', 'deposit', 'route', 'can send to anyone', 'at most 3', 'deposit(uint256)', 'network no. 8453', 'PermitSingle', 'Most it can send each time, fees included', 'Most it can send a day, fees included', 'Most network fee each time']) {
       expect(text).toContain(s);
     }
     for (const c of POLICY.ok ? POLICY.policy.stellar?.contracts ?? [] : []) expect(text).toContain(shortAddress(c.id));
     expect(text).toContain('Example pool · named by Partner App');
-    expect(text).toContain('Some functions below can send to any address');
+    expect(text).toContain('Some actions below can send your money or tokens to anyone');
   });
 
   it('names a known chain with its number beside it, and gives native amounts their unit', () => {
     send(consentRequest());
     const h2 = [...document.querySelectorAll('h2')].find((h) => h.textContent?.includes('8453'));
-    expect(h2?.firstChild?.textContent).toBe('Base');
-    expect(h2?.querySelector('span.chain-id')?.textContent).toBe('EVM chain 8453');
+    expect(h2?.firstChild?.textContent).toBe('Base (real money)');
+    expect(h2?.querySelector('span.chain-id')?.textContent).toBe('network no. 8453');
     const dds = [...document.querySelectorAll('dd')].map((x) => x.textContent);
     expect(dds).toEqual(expect.arrayContaining(['0.000000000000101 ETH (101000 wei)', '0.0000000000003015 ETH (301500 wei)', '0.0000000000001 ETH (100000 wei)']));
     // The address chip has its own class: the email sheet's block style (`p.address`) never applies to it.
@@ -1202,7 +1645,7 @@ describe('/approve consent screen', () => {
   it('says that stopping can’t take back signatures the app already has (CORE-3, D116)', () => {
     send(consentRequest());
     expect(document.querySelector('p.note.lingering')?.textContent).toBe(lingeringSignaturesNote('Partner App'));
-    expect(pageText()).toContain('a Stellar authorization until the ledger it names');
+    expect(pageText()).toContain('Each one stays usable until its own end time');
   });
 
   it('shows the actual end time the vault sent, not only the policy’s maximum', () => {
@@ -1250,7 +1693,7 @@ describe('/approve consent screen', () => {
   ])('refuses %s: no Allow button', (_, over) => {
     send(consentRequest(over));
     expect(primary()).toBeNull();
-    expect(pageText()).toContain('couldn’t be checked');
+    expect(pageText()).toContain('couldn’t check this app’s rules for automatic approvals');
     click(secondary());
     expect(results()[0]).toMatchObject({ allowed: false });
   });
@@ -1322,21 +1765,21 @@ describe('/approve consent screen: contract names (D44)', () => {
     send(consentRequest(evmPolicy(8453, [{ address: OTHER, name: 'Sodax Asset Manager' }])));
     const l = line(OTHER);
     expect(l.querySelector('.verified')).toBeNull();
-    expect(l.textContent).toContain('Sodax Asset Manager · named by Partner App — not the verified Sodax Asset Manager');
+    expect(l.textContent).toContain('Sodax Asset Manager · named by Partner App — not the Sodax Asset Manager Journear checked');
     expect(l.querySelector('.name-warning.danger')).not.toBeNull();
-    expect(pageText()).toContain('Partner App gave some contracts below names that look like verified ones');
+    expect(pageText()).toContain('Partner App gave some programs below names that look like ones Journear checked');
   });
 
   it('a partner name mentioning a verified protocol is flagged ("Sodax Router" on an unverified address)', () => {
     send(consentRequest(evmPolicy(8453, [{ address: OTHER, name: 'Sodax Router' }])));
-    expect(line(OTHER).textContent).toContain('Sodax Router · named by Partner App — not a verified Sodax contract');
+    expect(line(OTHER).textContent).toContain('Sodax Router · named by Partner App — not a Sodax program Journear checked');
   });
 
   it('a verified name on the wrong chain is not verified: the same address on another chain is flagged', () => {
     send(consentRequest(evmPolicy(42220, [{ address: SODAX_BASE, name: 'Sodax Asset Manager' }])));
     const l = line(SODAX_BASE);
     expect(l.querySelector('.verified')).toBeNull();
-    expect(l.textContent).toContain('— not the verified Sodax Asset Manager');
+    expect(l.textContent).toContain('— not the Sodax Asset Manager Journear checked');
   });
 
   it('check marks in a partner name are removed: only the verified mark shows one', () => {
@@ -1568,8 +2011,8 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
   it('says what a Sodax bridge does: the amount, 1:1, the destination and the recipient the bytes name (D476)', async () => {
     startDemo(async () => rpcAnswer('0x0'));
     send(baseRequest({ bytes: evmTxSigningPayload(parseEvmTxRequest({ ...BASE_TX, to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxBridgeDeposit(OTHER, EVM) })) }));
-    expect(document.querySelector('.demo-bridge')?.textContent).toBe(`Bridge 1 USDC from Base to Stellar, 1:1. Recipient on Stellar: ${OTHER}`);
-    expect(pageText()).toContain('This request can move about');
+    expect(document.querySelector('.demo-bridge')?.textContent).toBe(`Moves 1 USDC from Base to Stellar. The same amount arrives. Receiver on Stellar: ${OTHER}`);
+    expect(pageText()).toContain('This can move about');
     expect(pageText()).not.toContain('Journear can’t read this request');
   });
 
@@ -1578,7 +2021,7 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
     send(baseRequest({ bytes: evmTxSigningPayload(parseEvmTxRequest({ ...BASE_TX, to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxBridgeDeposit(OTHER, EVM, `0x${'22'.repeat(20)}`) })) }));
     expect(document.querySelector('.demo-bridge')).toBeNull();
     expect(pageText()).not.toContain('Recipient on');
-    expect(pageText()).not.toContain('This request can move about');
+    expect(pageText()).not.toContain('This can move about');
   });
 
   const sodaxRequest = (data: string) => send(baseRequest({ bytes: evmTxSigningPayload(parseEvmTxRequest({ ...BASE_TX, to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data })) }));
@@ -1587,8 +2030,8 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
   it('names a swap’s recipient from its own decoding of the bytes (D492)', () => {
     startDemo(async () => rpcAnswer('0x0'));
     sodaxRequest(sodaxSwapDeposit(OTHER, EVM));
-    expect(document.querySelector('.demo-swap')?.textContent).toBe(`Swap on Sodax. Recipient on Stellar: ${OTHER}`);
-    expect(pageText()).toContain('This request can move about');
+    expect(document.querySelector('.demo-swap')?.textContent).toBe(`Swaps on Sodax. Receiver on Stellar: ${OTHER}`);
+    expect(pageText()).toContain('This can move about');
     expect(document.querySelector('.demo-bridge')).toBeNull();
   });
 
@@ -1633,7 +2076,7 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
   ] as const)('Stellar → Base: shows the minimum in %s, in its own decimals', (_name, outputToken, minOutput, text) => {
     startDemo(async () => rpcAnswer('0x0'));
     send(stellarSwapRequest({ outputToken, minOutput }));
-    expect(document.querySelector('.demo-swap')?.textContent).toMatch(/^Swap on Sodax\. Recipient on Base: 0x/u);
+    expect(document.querySelector('.demo-swap')?.textContent).toMatch(/^Swaps on Sodax\. Receiver on Base: 0x/u);
     expect(minimumLine()?.textContent).toBe(text);
   });
 
@@ -1673,13 +2116,13 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
     sodaxRequest(sodaxSwapDeposit(OTHER, EVM, over));
     expect(document.querySelector('.demo-swap')).toBeNull();
     expect(pageText()).not.toContain('Recipient on');
-    expect(pageText()).not.toContain('This request can move about');
+    expect(pageText()).not.toContain('This can move about');
   });
 
   it('values a plain deposit to the signing address’s own hub wallet, and names no recipient (D492)', () => {
     startDemo(async () => rpcAnswer('0x0'));
     sodaxRequest(sodaxEmptyDeposit(EVM));
-    expect(pageText()).toContain('This request can move about');
+    expect(pageText()).toContain('This can move about');
     expect(document.querySelector('.demo-swap')).toBeNull();
     expect(document.querySelector('.demo-bridge')).toBeNull();
   });
@@ -1687,7 +2130,7 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
   it('shows no value for a plain deposit to another hub wallet (D492)', () => {
     startDemo(async () => rpcAnswer('0x0'));
     sodaxRequest(sodaxEmptyDeposit(EVM, OTHER_HUB_WALLET));
-    expect(pageText()).not.toContain('This request can move about');
+    expect(pageText()).not.toContain('This can move about');
   });
 
   it('shows no bridge line for a plain send', () => {
@@ -1705,11 +2148,11 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
     });
     send(baseRequest());
     expect(pageText()).toContain(MAINNET_DEMO_BANNER);
-    expect(pageText()).toContain('This request can move about $8.01, fee included. Journear’s limit is $9.99 per transaction.');
+    expect(pageText()).toContain('This can move about $8.01, fees included. Journear’s limit is $9.99 each time.');
     expect(pageText()).not.toContain(TEST_APP_NOTE);
     expect(document.querySelector('.mainnet-demo')?.getAttribute('role')).toBe('alert');
     await settle();
-    expect(pageText()).toContain('This wallet holds about $7.15.');
+    expect(pageText()).toContain('This account holds about $7.15.');
     expect(new Set(calls)).toEqual(new Set(['https://mainnet.base.org']));
     // The request is still approvable as usual: the banner warns, it never blocks.
     arm();
@@ -1722,13 +2165,13 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
     send(baseRequest());
     await settle();
     const warning = document.querySelector('.demo-balance');
-    expect(warning?.textContent).toMatch(/^This wallet holds about \$\d+\.\d\d: keep test funds under \$10\.00 — move the rest out\.$/u);
+    expect(warning?.textContent).toMatch(/^This account holds about \$\d+\.\d\d\. Keep less than \$10\.00 here and move the rest out\.$/u);
     expect(warning?.className).toContain('danger');
 
     startDemo(async () => new Response('nope', { status: 500 }));
     send(baseRequest());
     await settle();
-    expect(pageText()).toContain('Balance unknown.');
+    expect(pageText()).toContain('Couldn’t read the balance.');
   });
 
   it('reads a Stellar balance from Horizon, counting XLM and Circle’s USDC only', async () => {
@@ -1748,7 +2191,7 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
     send(pubnetRequest());
     expect(pageText()).toContain(MAINNET_DEMO_BANNER);
     await settle();
-    expect(pageText()).toContain('This wallet holds about $5.60.');
+    expect(pageText()).toContain('This account holds about $5.60.');
     expect(calls).toEqual([`https://horizon.stellar.org/accounts/${USER}`]);
   });
 
@@ -1773,9 +2216,9 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
       startDemo(balances);
       send(baseRequest({ demoPrices: LIVE_PRICES }));
       // 0.001 ETH at $2,251.7985, plus the 100,000 wei fee: $2.2517985…
-      expect(pageText()).toContain('This request can move about $2.26, fee included. Journear’s limit is $9.99 per transaction.');
+      expect(pageText()).toContain('This can move about $2.26, fees included. Journear’s limit is $9.99 each time.');
       await settle();
-      expect(pageText()).toContain('This wallet holds about $4.28.');
+      expect(pageText()).toContain('This account holds about $4.28.');
     });
 
     it('warns about the balance at those prices, not the table’s', async () => {
@@ -1785,7 +2228,7 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
       });
       send(baseRequest({ demoPrices: LIVE_PRICES }));
       await settle();
-      expect(document.querySelector('.demo-balance')?.textContent).toBe('This wallet holds about $67.56: keep test funds under $10.00 — move the rest out.');
+      expect(document.querySelector('.demo-balance')?.textContent).toBe('This account holds about $67.56. Keep less than $10.00 here and move the rest out.');
     });
 
     it.each([
@@ -1794,15 +2237,15 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
     ])('falls back to the fixed table for %s: the highest value it could show', async (_name, book) => {
       startDemo(balances);
       send(baseRequest({ demoPrices: book }));
-      expect(pageText()).toContain('This request can move about $8.01');
+      expect(pageText()).toContain('This can move about $8.01');
       await settle();
-      expect(pageText()).toContain('This wallet holds about $7.15.');
+      expect(pageText()).toContain('This account holds about $7.15.');
     });
 
     it('takes a book older than the vault’s limit: the vault checks the age, this page’s clock may be off', () => {
       startDemo(balances);
       send(baseRequest({ demoPrices: { ...LIVE_PRICES, atMs: DEMO_NOW - 3_600_000 } }));
-      expect(pageText()).toContain('This request can move about $2.26');
+      expect(pageText()).toContain('This can move about $2.26');
     });
   });
 

@@ -31,10 +31,30 @@ export type { AccountMethod, AccountResult, LinkChange } from '@hana-id/core';
 // `disconnect`'s `reason` (`signed_out`: Hana signed this device out).
 export type { DisconnectReason } from '@hana-id/core';
 export { HanaError, ProviderRpcError, RpcCode, type ClientErrorCode, type SwkError } from './client/errors.ts';
+// The plain sentence for an error's code (`error.userMessage` on HanaError and ProviderRpcError), for a code read
+// elsewhere (the SWK module's `ext[0]`, a wrapped provider error's `data.code`).
+// The reason NAMES only, to branch on: the sentences are reached through `userMessage` / `userMessageFor` and may be
+// reworded at any time.
 export {
+  NEAR_RELAY_REASON_NAMES,
+  SPONSOR_REASON_NAMES,
+  SPONSORSHIP_REASON_NAMES,
+  userMessageFor,
+  type KnownSponsorReason,
+  type KnownSponsorshipReason,
+  type NearRelayReason,
+  type SponsorReason,
+  type SponsorshipReason,
+  type UserMessageSource,
+} from './client/user-messages.ts';
+export {
+  CALLS_VERSION,
+  EIP5792,
   HanaEthereumProvider,
   READ_ONLY_METHODS,
+  type Eip6963ProviderDetail,
   type Eip6963ProviderInfo,
+  type HanaEip6963Provider,
   type EthereumEvents,
   type EvmChainConfig,
   type EvmConfig,
@@ -58,6 +78,18 @@ export {
   type NearSignTransactionResult,
 } from './client/near.ts';
 export type { NearNetwork } from '@hana-id/core';
+// `hana.evm`: gas sponsorship for EVM actions (D838; not live: no environment sponsors a chain yet).
+export {
+  HanaEvm,
+  HanaSponsorError,
+  isHanaSponsorError,
+  type EvmSponsorErrorData,
+  type EvmSponsorProviderErrorData,
+  type SendSponsoredParams,
+  type SendSponsoredResult,
+  type SponsoredCall,
+  type SponsorshipStatus,
+} from './client/evm-sponsor.ts';
 export { isInAppWebView, partnerPageIssues, type PartnerIssue, type PartnerIssueCode } from './client/requirements.ts';
 export { HANA_ID_ICON, HANA_ID_NAME } from './client/icon.ts';
 export { isLoopbackHost, serviceUrl } from './client/urls.ts';

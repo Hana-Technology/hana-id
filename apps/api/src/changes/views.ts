@@ -19,7 +19,7 @@ export interface ChangeRow {
   policy_json: string | null;
   policy_id: string | null;
   status: 'pending' | 'active' | 'cancelled' | 'ended';
-  proposed_by_kind: 'member' | 'hana' | 'system';
+  proposed_by_kind: GuardedChange['proposedByKind'];
   proposed_by: string;
   proposer_sub: string | null;
   proposed_at: number;
@@ -31,10 +31,23 @@ export interface ChangeRow {
   cancelled_by: string | null;
   cancelled_at: number | null;
   request_id: string;
+  /** D931 (an app's read only: getApp): a staff proposal under four eyes (it has a `staff_origin_waits` row). */
+  second_person?: number | null;
+  /** D931 (an app's read only): its confirmation, when a second person confirmed it. */
+  confirmed_at?: number | null;
+  confirmed_by_kind?: 'member' | 'hana' | null;
+  /** D934: an origin add's gate row is frame-only (FRAME_ONLY_OF); absent in a plan read. */
+  frame_only?: number | null;
 }
 
 export const CHANGE_COLUMNS =
   'id, app_id, kind, origin, policy_json, policy_id, status, proposed_by_kind, proposed_by, proposer_sub, proposed_at, request_country, waiver, notified_at, active_from, expedited_by, cancelled_by, cancelled_at, request_id';
+
+/**
+ * D934: whether an origin add's web address is frame-only, from its gate row (migration 0035), as `frame_only` (NULL
+ * when the row is gone: cancelled, removed). `g` is the guarded_changes alias.
+ */
+export const FRAME_ONLY_OF = (g: string): string => `(SELECT ao.frame_only FROM app_origins ao WHERE ao.app_id = ${g}.app_id AND ao.change_id = ${g}.id) AS frame_only`;
 
 /** The same columns as a JSON object, for plan reads that aggregate an app's changes into one value. */
 export const CHANGE_JSON = (alias: string): string =>
@@ -61,6 +74,7 @@ export function changeView(r: ChangeRow, now?: number): GuardedChange {
     activeFrom: r.active_from,
   };
   if (r.origin !== null) Object.assign(v, originDisplay(r.origin));
+  if (r.kind === 'origin_add' && r.frame_only === 1) v.frameOnly = true;
   if (r.policy_id !== null) v.policyId = r.policy_id;
   if (r.request_country !== null) v.requestCountry = r.request_country;
   if (r.waiver !== null) v.waiver = r.waiver;
@@ -68,6 +82,13 @@ export function changeView(r: ChangeRow, now?: number): GuardedChange {
   if (r.expedited_by !== null) v.expeditedBy = r.expedited_by;
   if (r.cancelled_by !== null) v.cancelledBy = r.cancelled_by;
   if (r.cancelled_at !== null) v.cancelledAt = r.cancelled_at;
+  // D931: what the confirmation screens need: one request's web addresses are confirmed together.
+  if (r.second_person === 1) v.secondPerson = true;
+  if (r.proposed_by_kind === 'platform' || r.second_person === 1) v.requestId = r.request_id;
+  if (r.confirmed_at !== undefined && r.confirmed_at !== null) {
+    v.confirmedAt = r.confirmed_at;
+    if (r.confirmed_by_kind) v.confirmedByKind = r.confirmed_by_kind;
+  }
   return v;
 }
 
@@ -114,13 +135,19 @@ export interface AppRow {
   identity_email: string;
   /** Migration 0010: `google`, `email` or `google,email`. */
   login_methods: string;
+  /** Migration 0026 (D915): who created the app, fixed at creation. */
+  created_by_kind: 'hana' | 'platform';
+  /** Migration 0030 (D919): which User ID the app gives its users, fixed at creation. */
+  user_ids: string;
   environment: 'test' | 'live';
   first_session_at: number | null;
   assigned_at: number;
+  /** Migration 0026 (D915): the scope is marked as shared by several partners' apps (1), one way; NULL with no scope row. */
+  app_user_ids: number | null;
 }
 
 export const APP_COLUMNS =
-  'a.id, a.name, a.scope_id, a.org_id, a.suspended_by, a.deleted_at, a.logo_key, a.created_at, a.origins_version, a.settings_version, a.persistence, a.session_ttl_ms, a.idle_ttl_ms, a.raw_sign, a.raw_sign_pending, a.raw_sign_effective_at, a.login_methods, a.auto_approve_policy, a.auto_approve_pending, a.auto_approve_effective_at, a.google_web_client_id, a.identity_email, s.environment, s.first_session_at, s.assigned_at';
+  'a.id, a.name, a.scope_id, a.org_id, a.suspended_by, a.deleted_at, a.logo_key, a.created_at, a.origins_version, a.settings_version, a.persistence, a.session_ttl_ms, a.idle_ttl_ms, a.raw_sign, a.raw_sign_pending, a.raw_sign_effective_at, a.login_methods, a.auto_approve_policy, a.auto_approve_pending, a.auto_approve_effective_at, a.google_web_client_id, a.identity_email, a.created_by_kind, a.user_ids, s.environment, s.first_session_at, s.assigned_at, s.app_user_ids';
 
 /** `<FILES_ORIGIN>/<logo_key>`, or none (no logo, or no files origin in this env). */
 export function logoUrl(filesOrigin: string | undefined, logoKey: string | null): string | undefined {
@@ -142,6 +169,10 @@ export function summaryView(r: AppRow & { active_origins: number; pending_change
   const url = logoUrl(filesOrigin, r.logo_key);
   if (url) v.logoUrl = url;
   v.emailOn = r.login_methods.split(',').includes('email');
+  // D925: the Users screen's search across apps is for an org with a shared wallet.
+  v.sharedScope = r.app_user_ids === 1;
+  // D930: the list marks an app the platform created.
+  v.createdByKind = r.created_by_kind === 'platform' ? 'platform' : 'hana';
   return v;
 }
 

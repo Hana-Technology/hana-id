@@ -37,7 +37,10 @@ const GOOGLE_ERROR = /^[a-z_]{1,64}$/u;
  * - `sealedEmail`: beside an email login's token, the issuer's `verify` answer's sealed address (opaque to the
  *   popup's relay and the vault; only the API opens it).
  */
-export type RelayPayload = RelayTokenPayload | (({ accessToken: string } | { error: string; claim?: string }) & { timings?: Record<string, number> });
+export type RelayPayload = RelayTokenPayload | (({ accessToken: string } | { error: string; claim?: string } | { choice: MemberChoice }) & { timings?: Record<string, number> });
+
+/** The popup's answer to `member_link`: go on with the sign-in, or stop it to remove this sign-in from the wallet. */
+export type MemberChoice = 'keep' | 'remove';
 
 /** A claim name the popup may name beside `{error: 'token_has_pii'}` (the first claim outside the allow-list). */
 export const RELAY_CLAIM_NAME = /^[A-Za-z0-9_.:-]{1,64}$/u;
@@ -109,6 +112,7 @@ export function isRelayPayload(v: unknown): v is RelayPayload {
   if (keys.length !== 1) return false;
   if (keys[0] === 'accessToken') return isAccessToken(v.accessToken);
   if (keys[0] === 'error') return typeof v.error === 'string' && GOOGLE_ERROR.test(v.error);
+  if (keys[0] === 'choice') return v.choice === 'keep' || v.choice === 'remove';
   return false;
 }
 
@@ -144,6 +148,17 @@ export type FollowProve =
   | { method: 'google'; nonce: string; loginHint: string | null }
   | { method: 'email'; purpose: 'session' | 'link_new' | 'link_account' | 'link_change'; commitment: Record<string, unknown> };
 
+/**
+ * How long after a sign-in method starts opening a wallet it counts as recent: the sign-in window shows a recent one as
+ * a full banner at every sign-in. An older one is still offered to the wallet's own sign-in (its root) with Remove, as
+ * one quiet line that each device shows once. The vault (which banners it sends), the sign-in window (how it shows
+ * them) and Passport Home (what it tells the user) all read this one value.
+ */
+export const RECENT_LINK_MS = 7 * 24 * 3_600_000;
+
+/** Whether a member active since `effectiveAtMs` is still recent at `nowMs` (both on the server-corrected clock). */
+export const isRecentLink = (effectiveAtMs: number, nowMs: number): boolean => effectiveAtMs > nowMs - RECENT_LINK_MS;
+
 /** A link banner (spec "Notices"): a sign-in method of this wallet's account, and what this popup may do about it. */
 export interface LinkBanner {
   provider: string;
@@ -171,6 +186,16 @@ export interface LinkBanner {
  * - `prove`: a link method's proof (`hana.linkAccount`'s two sign-ins).
  * - `done`: the vault's last word: close, or show these banners first.
  * - `stop`: the login ended with `code` (`link_pending`: this method's link activates at `effectiveAtMs`).
+ * - `link_waiting`: the login ended `link_pending` because this email sign-in is itself a pending member of an
+ *   account whose root signs in with `provider`; the popup says so, with when the link starts working, and offers to
+ *   cancel it with `prove` (an email code over the `link_change` nonce for this member) or to keep it.
+ * - `link_cancel`: what became of that cancel (`code`, for support, when it wasn't made or can't be told).
+ * - `member_link`: before the sign-in goes on, this sign-in (`method`) is an active member of an account whose root
+ *   signs in with `rootProvider`, since `sinceMs`, made as `how` says; the popup asks "Remove this email" or "Not
+ *   now" (answered `{choice}`), and skips the question on a device where the user chose "Don't ask again on this
+ *   device" for this link (`linkId`, an opaque hash of the link).
+ * - `member_remove`: the removal's proof (a fresh sign-in of this method over the `link_change` "unlink" nonce).
+ * - `member_removed`: what became of that removal (`code`, for support, when it wasn't made or can't be told).
  */
 export type FollowNotice =
   | { t: 'link_code'; challengeId: string; expiresAtMs: number; to: string }
@@ -178,7 +203,31 @@ export type FollowNotice =
   | { t: 'email_consent'; reason: 'declined' | 'account_mismatch'; loginHint: string }
   | { t: 'prove'; why: 'link_new' | 'link_account'; prove: FollowProve; provider: string }
   | { t: 'done'; banners: LinkBanner[] }
-  | { t: 'stop'; code: string; effectiveAtMs?: number; banners?: LinkBanner[] };
+  | { t: 'stop'; code: string; effectiveAtMs?: number; banners?: LinkBanner[] }
+  | { t: 'link_waiting'; provider: string; effectiveAtMs: number; prove: FollowProve }
+  | { t: 'link_cancel'; outcome: LinkCancelOutcome; code?: string }
+  | { t: 'member_link'; method: string; rootProvider: string; sinceMs: number; linkId: string; how: MemberLinkHow }
+  | { t: 'member_remove'; prove: FollowProve }
+  | { t: 'member_removed'; outcome: MemberRemoveOutcome; code?: string };
+
+/**
+ * How the link was made, as far as the chain and the issuer say: by a choice the user made in a sign-in window
+ * (`chosen`: "Link and continue", or an app's add-a-sign-in), or possibly automatically for the same person's Gmail or
+ * Google Workspace address, which the vault couldn't rule out (`automatic`: the words then don't push removal).
+ */
+export type MemberLinkHow = 'chosen' | 'automatic';
+
+/** A member's removal of itself: made, already gone before it was sent, refused (still linked), or not known. */
+export type MemberRemoveOutcome = 'removed' | 'already_removed' | 'not_removed' | 'unknown';
+const MEMBER_REMOVE_OUTCOMES: readonly string[] = ['removed', 'already_removed', 'not_removed', 'unknown'];
+
+/**
+ * A pending link's cancel from the email that is waiting to join: made (`cancelled`), already gone before it
+ * was sent (`already_cancelled`), too late because the waiting period ended (`now_active`), refused with the link
+ * still waiting (`not_cancelled`), or not known because the chain couldn't be read after a failure (`unknown`).
+ */
+export type LinkCancelOutcome = 'cancelled' | 'already_cancelled' | 'now_active' | 'not_cancelled' | 'unknown';
+const LINK_CANCEL_OUTCOMES: readonly string[] = ['cancelled', 'already_cancelled', 'now_active', 'not_cancelled', 'unknown'];
 
 const isMsValue = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 const isShortText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length >= 1 && v.length <= max && !/[\u0000-\u001f\u007f]/u.test(v);
@@ -227,6 +276,26 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
       return only('t', 'banners') && isBanners(v.banners);
     case 'stop':
       return only('t', 'code', 'effectiveAtMs', 'banners') && typeof v.code === 'string' && /^[a-z_]{1,64}$/u.test(v.code) && (v.effectiveAtMs === undefined || isMsValue(v.effectiveAtMs)) && (v.banners === undefined || isBanners(v.banners));
+    case 'link_waiting':
+      return keys.length === 4 && only('t', 'provider', 'effectiveAtMs', 'prove') && isProvider(v.provider) && isMsValue(v.effectiveAtMs) && isFollowProve(v.prove);
+    case 'link_cancel':
+      return only('t', 'outcome', 'code') && typeof v.outcome === 'string' && LINK_CANCEL_OUTCOMES.includes(v.outcome) && (v.code === undefined || (typeof v.code === 'string' && /^[a-z_]{1,64}$/u.test(v.code)));
+    case 'member_link':
+      return (
+        keys.length === 6 &&
+        only('t', 'method', 'rootProvider', 'sinceMs', 'linkId', 'how') &&
+        isProvider(v.method) &&
+        isProvider(v.rootProvider) &&
+        v.method !== v.rootProvider &&
+        isMsValue(v.sinceMs) &&
+        typeof v.linkId === 'string' &&
+        /^[0-9a-f]{64}$/u.test(v.linkId) &&
+        (v.how === 'chosen' || v.how === 'automatic')
+      );
+    case 'member_remove':
+      return keys.length === 2 && only('t', 'prove') && isFollowProve(v.prove);
+    case 'member_removed':
+      return only('t', 'outcome', 'code') && typeof v.outcome === 'string' && MEMBER_REMOVE_OUTCOMES.includes(v.outcome) && (v.code === undefined || (typeof v.code === 'string' && /^[a-z_]{1,64}$/u.test(v.code)));
     default:
       return false;
   }

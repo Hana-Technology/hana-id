@@ -198,6 +198,18 @@ describe.each(['session', 'none'] as const)('register a consent, %s mode', (mode
     await expectCode((await register(app, device)).res, 409, 'policy_not_in_force');
   });
 
+  it('refuses a policy written straight into D1 on an app whose scope is marked as shared (D915): none is in force there', async () => {
+    const { app, device } = await setup(mode);
+    // The mark can't go on while the policy is there (migration 0026's trigger): mark first, then the direct write.
+    await setSettings(app.id, { auto_approve_policy: null });
+    await env.DB.prepare('UPDATE scopes SET app_user_ids = 1 WHERE scope_id = ?1').bind(app.scope).run();
+    await setSettings(app.id, { auto_approve_policy: JSON.stringify(POLICY) });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expectCode((await register(app, device)).res, 409, 'policy_not_in_force');
+    expect(errors.mock.calls.map(([line]) => JSON.parse(String(line)).event)).toContain('auto_approve_policy_shared_wallet');
+    expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM vault_consents WHERE app_id = ?1').bind(app.id).first()).toEqual({ n: 0 });
+  });
+
   it('the status read follows the consent: active, then revoked, unknown for another id', async () => {
     const { app, near, device } = await setup(mode);
     const { consentId } = await register(app, device);
@@ -367,13 +379,17 @@ describe('none mode', () => {
     const { app, near } = await setup('none');
     const spk = newSessionKey();
     near.viewCalls.length = 0;
-    const started = Date.now();
+    // No wait either: measured as the timers the request sets, not as wall-clock time (D924: a 250 ms bound failed on
+    // a loaded machine): no timer over 0 ms at all (the re-read loop's pause would be one).
+    const timers = vi.spyOn(globalThis, 'setTimeout');
     const { res } = await register(app, { spk, shareId: null });
+    const waits = timers.mock.calls.map((c) => Number(c[1] ?? 0)).filter((ms) => ms > 0);
+    timers.mockRestore();
     expect(res.status).toBe(503);
     expect(res.headers.get('retry-after')).toBe('1');
     expect(((await res.json()) as { code: string }).code).toBe('session_not_visible');
     expect(near.viewCalls.filter((c) => c.method === 'get_session')).toHaveLength(1);
-    expect(Date.now() - started).toBeLessThan(250);
+    expect(waits).toEqual([]);
     near.sessions.set(JSON.stringify(spk), { path: pathFor(app.scope), scope_id: app.scope, expires_at_ms: Date.now() + 12 * HOUR, max_uses: 1, used: 1 });
     expect((await register(app, { spk, shareId: null })).res.status).toBe(201);
   });

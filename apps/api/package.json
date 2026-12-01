@@ -7,12 +7,13 @@
   "scripts": {
     "gen": "tsx scripts/gen-wrangler.ts",
     "dev": "wrangler dev",
-    "deploy": "tsx ../../packages/env/src/stamped-deploy.ts",
+    "deploy": "tsx ../../packages/env/src/stamped-deploy.ts --require-migrations DB:0035_frame_only_origins.sql",
     "deploy:pages": "pnpm --filter @hana-id/web build && tsx ../../packages/env/src/stamped-deploy.ts -c wrangler.vault.jsonc && tsx ../../packages/env/src/stamped-deploy.ts -c wrangler.auth.jsonc",
     "cf-typegen": "wrangler types --env-interface Env src/worker-configuration.d.ts",
     "test": "vitest run && vitest run -c vitest.scripts.config.ts && vitest run -c vitest.usage.config.ts",
     "test:sandbox": "vitest run -c vitest.sandbox.config.ts",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p scripts && tsc --noEmit -p test-usage && tsc --noEmit -p test-sandbox && tsx ../smoke/scripts/ensure-web-envs.ts && tsc --noEmit -p test-sandbox/tsconfig.site.json"
+    "test:anvil": "vitest run -c vitest.anvil.config.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p scripts && tsc --noEmit -p test-usage && tsc --noEmit -p test-sandbox && tsc --noEmit -p test-anvil && tsc --noEmit -p test-anvil/setup && tsx ../smoke/scripts/ensure-web-envs.ts && tsc --noEmit -p test-sandbox/tsconfig.site.json"
   },
   "dependencies": {
     "@hana-id/console-core": "workspace:*",
@@ -24,6 +25,7 @@
     "@near-js/transactions": "2.5.1",
     "@near-js/utils": "2.5.1",
     "@noble/curves": "1.9.7",
+    "@noble/hashes": "1.8.0",
     "aws4fetch": "1.0.20",
     "pg": "8.23.1"
   },

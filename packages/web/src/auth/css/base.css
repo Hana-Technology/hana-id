@@ -304,9 +304,84 @@ header.app > p + p {
   display: block;
 }
 
+/* P11 (D934): a framed page asking: its line, then the neutral "Shown inside…" note, muted, in the same box. */
+.asker-framed > p {
+  margin: 0;
+}
+
+.asker-framed > p + p,
+header.app > p.frame-note {
+  margin-top: var(--jp-space-1);
+}
+
+.frame-note {
+  color: var(--jp-fg-muted);
+}
+
 /* The origin wraps as a whole onto its own line when it fits there, and breaks inside only when it doesn't. */
 .asker .origin {
   word-break: normal;
+}
+
+/* ---- the shared-wallet line (shared-wallet.ts, D912): Journear's own note right under who is asking, in the muted
+   small text of the account line, never a coloured box; "See which" opens the other apps' names ---- */
+.shared-wallet {
+  color: var(--jp-fg-muted);
+  font-size: var(--jp-text-sm);
+  line-height: var(--jp-leading-body);
+  min-width: 0;
+}
+
+/* The sentence reads as the account line does (not the approval window's link-coloured, semibold `details summary`);
+   only "See which" takes the link colour. */
+.shared-wallet > summary {
+  list-style: none;
+  cursor: pointer;
+  min-height: 24px;
+  border-radius: 3px;
+  color: var(--jp-fg-muted);
+  font-weight: var(--jp-weight-regular);
+}
+
+.shared-wallet > summary::-webkit-details-marker {
+  display: none;
+}
+
+.shared-wallet > summary:focus-visible {
+  outline: 2px solid var(--jp-focus);
+  outline-offset: 2px;
+}
+
+.shared-wallet-see {
+  color: var(--jp-link);
+  font-weight: var(--jp-weight-medium);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+.shared-wallet-body {
+  margin-top: var(--jp-space-2);
+}
+
+.shared-wallet-apps {
+  margin: 0;
+  padding-left: var(--jp-space-5);
+  color: var(--jp-fg);
+}
+
+.shared-wallet-apps > li {
+  unicode-bidi: isolate;
+  overflow-wrap: anywhere;
+}
+
+.shared-wallet-apps > li.shared-wallet-more {
+  color: var(--jp-fg-muted);
+  list-style: none;
+}
+
+.shared-wallet-note {
+  margin: var(--jp-space-2) 0 0;
 }
 
 /* The app's logo beside its name (batch C11): a 256 × 256 PNG from the files origin, shown small and never stretched. */
@@ -373,6 +448,40 @@ p.links {
   margin: var(--jp-space-2) 0 0;
   text-align: center;
   font-size: var(--jp-text-sm);
+}
+
+/* A line that keeps the space of its longest words (ui.ts reservedLine): the line and hidden copies of each sentence
+   share one grid cell, so its height never changes with its words. */
+.reserved {
+  display: grid;
+}
+
+.reserved > * {
+  grid-area: 1 / 1;
+  margin: 0;
+}
+
+.reserved > .sizer {
+  visibility: hidden;
+}
+
+/* The line under a guarded button (guard-hint.ts, D878): why the button is off while the guard holds it. It keeps the
+   space of its longest sentence (`.reserved`), so no button and nothing below moves when it appears, changes or goes,
+   at any width or text size. Text only: no pointer target of its own beyond the window's. */
+.guard-hint-box > * {
+  font-size: var(--jp-text-sm);
+  line-height: var(--jp-leading-body);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.guard-hint-box {
+  margin-top: var(--jp-space-2);
+}
+
+/* Under a row of buttons set at the start of the line (Passport Home), the line starts there too. */
+.actions.start + .guard-hint-box > * {
+  text-align: start;
 }
 
 /* Kept rendered while empty (zero height), so screen readers announce the live region when it fills. */

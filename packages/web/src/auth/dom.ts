@@ -1,5 +1,6 @@
 // DOM helpers for the auth pages. Every string reaches the page through textContent or a text node, never innerHTML,
 // so partner-controlled values (app names, origins, policy labels, decoded request fields) can't become markup.
+import type { FrameSite } from '@hana-id/core';
 
 export type Child = Node | string | null | undefined | false;
 
@@ -11,7 +12,26 @@ export interface Dom {
   show(...children: Child[]): void;
 }
 
-export function dom(doc: Document): Dom {
+export interface DomOptions {
+  /**
+   * D881: the window's title follows the screen. One page file shows many screens (the sign-in window's email page
+   * shows a Google sign-in's follow-up screens too), so its built `<title>` can be wrong for the screen in view: each
+   * `show` sets the title to the screen's heading (its first `h1`), or back to the built title when it has none.
+   */
+  titleFromHeading?: boolean;
+}
+
+/** The sign-in window's pages (/login, /login/callback, /login/email, /home/callback): their title follows the screen. */
+export const SIGN_IN_WINDOW: DomOptions = Object.freeze({ titleFromHeading: true });
+
+/** The title each document was built with, before any screen changed it (several `dom()` calls may share a page). */
+const BUILT_TITLES = new WeakMap<Document, string>();
+
+/** The text a heading reads as: its text content, white space collapsed. */
+export const headingText = (el: Element | null): string => (el?.textContent ?? '').replace(/\s+/gu, ' ').trim();
+
+export function dom(doc: Document, options: DomOptions = {}): Dom {
+  if (options.titleFromHeading && !BUILT_TITLES.has(doc)) BUILT_TITLES.set(doc, doc.title);
   const append = (el: Element, children: Child[]) => {
     for (const c of children) {
       if (c === null || c === undefined || c === false) continue;
@@ -31,6 +51,7 @@ export function dom(doc: Document): Dom {
       const root = doc.getElementById('app') ?? doc.body;
       root.replaceChildren();
       append(root, children);
+      if (options.titleFromHeading) doc.title = headingText(root.querySelector('h1')) || (BUILT_TITLES.get(doc) ?? doc.title);
     },
   };
 }
@@ -51,6 +72,33 @@ export function originText(d: Dom, origin: string, tag: 'span' | 'p' = 'span'): 
     el.append(d.doc.createTextNode(part));
   });
   return el;
+}
+
+/**
+ * P11 (D934): the words for a page asking for the wallet that is shown inside another page (a network's widget on a
+ * partner's site). A neutral, secondary fact under the page asking, which stays the subject: an app can list any site,
+ * so the top-level page is never presented as who is asking or as vouching for it.
+ */
+export const FRAME_TEXT = Object.freeze({
+  insideAt: 'Shown inside a page at ',
+  insideUnknown: 'Shown inside another page. Check your browser’s address bar shows a site you trust.',
+});
+
+/** The line under who is asking for a framed page (FrameSite, core protocol.ts). */
+export function frameNote(d: Dom, frame: FrameSite): HTMLElement {
+  return frame.top !== null
+    ? d.h('p', { class: 'frame-note' }, FRAME_TEXT.insideAt, originText(d, frame.top), '.')
+    : d.h('p', { class: 'frame-note' }, FRAME_TEXT.insideUnknown);
+}
+
+/**
+ * Who is asking, as the sign-in, export and email windows say it: "{lead} at {page asking}" in one box (`.asker`), as
+ * before. Framed (P11): the same paragraph, then the frame note in the same box. Not framed: exactly the one paragraph.
+ */
+export function askerBox(d: Dom, lead: Child[], parentOrigin: string, frame?: FrameSite): HTMLElement {
+  const line = (cls?: string) => d.h('p', cls ? { class: cls } : {}, ...lead, ' at ', originText(d, parentOrigin));
+  if (!frame) return line('asker');
+  return d.h('div', { class: 'asker asker-framed' }, line(), frameNote(d, frame));
 }
 
 /**
@@ -82,6 +130,10 @@ export function maskedAddress(address: string): string {
   return `${shown}•••@${address.slice(at + 1)}`;
 }
 
+/** D853: how a page names an error's code and its request for support, below the plain sentence. */
+export const supportCode = (code: string): string => `Error code (for support): ${code}`;
+export const supportRequest = (id: string): string => `Request ID (for support): ${id}`;
+
 /** A titled error panel; `code` is the protocol error code, shown small for support. */
 export function errorView(d: Dom, title: string, message: string, code?: string): HTMLElement {
   return d.h(
@@ -89,7 +141,7 @@ export function errorView(d: Dom, title: string, message: string, code?: string)
     { class: 'panel error', attrs: { role: 'alert' } },
     d.h('h1', {}, title),
     d.h('p', {}, message),
-    code ? d.h('p', { class: 'code' }, `Code: ${code}`) : null,
+    code ? d.h('p', { class: 'code' }, supportCode(code)) : null,
   );
 }
 
@@ -103,4 +155,14 @@ export function rows(d: Dom, entries: (HTMLElement[] | null | undefined | false)
   const dl = d.h('dl', cls ? { class: cls } : {});
   for (const e of entries) if (e) dl.append(...e);
   return dl;
+}
+
+/**
+ * Leaves out every list with no rows (D884's note, 2026-11-23): a list's rules are drawn by where it sits
+ * (css/approval.css "the dividers"), so an empty one would draw lines around nothing and hide its neighbours from
+ * each other.
+ */
+export function withoutEmptyLists<T extends HTMLElement>(el: T): T {
+  for (const dl of Array.from(el.querySelectorAll('dl'))) if (!dl.firstElementChild) dl.remove();
+  return el;
 }

@@ -7,6 +7,7 @@
 // | eth_chainId, wallet_switchEthereumChain | among `evm.chains`, answered here; an unknown chain is 4902; a test app (pk_test_) switching to a chain outside the testnet list (except a mainnet its vault said the app's demo allows, D428) is 4100 `mainnet_not_allowed` (D39) |
 // | eth_sendTransaction | fill (evm-tx.ts) from the current chain's RPC → vault eth_signTransaction (approval) → eth_sendRawTransaction, one at a time per chain; a filled nonce is never below one past the last one broadcast here. A test app on a mainnet chain is refused before anything is filled (4100 `mainnet_not_allowed`; the vault refuses it too) |
 // | eth_signTransaction, personal_sign, eth_signTypedData_v4 | the vault, with approval (the transaction is filled first) |
+// | wallet_getCapabilities, wallet_sendCalls, wallet_getCallsStatus | EIP-5792 (version 2.0.0) over the sponsored actions only (`hana.evm.sendSponsored`, D838): `atomic: supported` on the configured chains the vault sponsors; a batch on any other chain is 5710. `eth_sendTransaction` is never sponsored |
 // | eth_sign and other signing or wallet methods | 4200 |
 // | read-only methods (READ_ONLY_METHODS) | forwarded to the current chain's rpcUrl |
 // | eth_sendRawTransaction | forwarded to the current chain's rpcUrl: it broadcasts what the dapp already signed |
@@ -18,14 +19,25 @@
 // Errors are ProviderRpcError with numeric codes (errors.ts maps Hana's string codes). Events: `connect {chainId}`
 // once the vault is ready, `chainChanged`, `accountsChanged`, and `disconnect` (4900) when the vault connection dies.
 // Logging out is `accountsChanged []`, as wallets do, not `disconnect`.
+//
+// `hana.destroy()` retires the provider for good (D936): every request rejects with 4900 from then on, then
+// `accountsChanged []` and `disconnect` (4900, unless it already said so), and it lets go of its client and listeners.
+//
+// EIP-6963 (D936): the announcement carries a HanaEip6963Provider, not `hana.ethereum` itself: one per page and
+// environment (`rdns`), with one uuid for the page's lifetime, forwarding to the `hana.ethereum` of the newest live
+// client of that environment. A wallet list that keeps the first announcement of a uuid (mipd, wagmi) so keeps one
+// that works however often the wallet is turned off (`destroy()`) and on (`createHana`). The trade-off: two clients
+// of one environment alive at once share it (the newest's).
 import { ErrorCode, type PortMethod, type PortParamsMap, type PortResultMap, TEST_APP_NETWORK_RULE, isEvmAddress, isTestEvmChain, toHex, utf8 } from '@hana-id/core';
 import { Emitter } from './emitter.ts';
-import { ProviderRpcError, RpcCode, toProviderRpcError } from './errors.ts';
+import { ProviderRpcError, RpcCode, hanaError, toProviderRpcError } from './errors.ts';
 import { type NormalizedTx, fillTransaction, normalizeTxInput, toQuantity } from './evm-tx.ts';
 import type { ApprovalTicket } from './approval-window.ts';
 import { HANA_ID_ICON, HANA_ID_NAME } from './icon.ts';
 import { type FetchLike, jsonRpc } from './rpc.ts';
 import { serviceUrl } from './urls.ts';
+import { randomHex } from './random.ts';
+import { type SendSponsoredParams, type SendSponsoredResult, sponsoredCalls } from './evm-sponsor.ts';
 
 type Hex = `0x${string}`;
 
@@ -72,7 +84,28 @@ export interface EthereumHost {
    * through the early check too; the vault still decides each request.
    */
   demoEvmChains?: () => readonly number[];
+  /** The chains the vault sponsors (`hana.evm.sponsoredChains`), for EIP-5792. */
+  sponsoredChains?: () => readonly number[];
+  /** The client's `ready` (as `hana.ready`), for `wallet_getCapabilities` before it: the sponsored chains come with it. */
+  ready?(): Promise<unknown>;
+  /** hana.evm.sendSponsored: called synchronously, so its approval window opens in the caller's click. */
+  sendSponsored?: (p: SendSponsoredParams) => Promise<SendSponsoredResult>;
 }
+
+/** EIP-5792's error codes this provider uses. */
+export const EIP5792 = Object.freeze({
+  unsupportedCapability: 5700,
+  unsupportedChain: 5710,
+  duplicateId: 5720,
+  unknownBundle: 5730,
+  bundleTooLarge: 5740,
+});
+
+/** The EIP-5792 version this provider speaks (the request's `version` must be it). */
+export const CALLS_VERSION = '2.0.0';
+
+/** At most this many batch ids are remembered for wallet_getCallsStatus (oldest forgotten first). */
+export const CALLS_REMEMBERED = 256;
 
 /** Methods with no side effect on the user's account, forwarded to the chain RPC as they are. */
 export const READ_ONLY_METHODS: ReadonlySet<string> = new Set([
@@ -140,6 +173,31 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const err = (code: number, message: string, data?: unknown) => new ProviderRpcError(code, message, data);
 const noop = () => {};
 const nonceKey = (chainId: number, from: string) => `${chainId}:${from.toLowerCase()}`;
+/** The 4900 a retired provider, or an announced one with no live client, rejects with (the vault-gone one's words). */
+const disconnectedError = (): ProviderRpcError => toProviderRpcError(hanaError(ErrorCode.disconnected));
+
+/** What a retired provider has instead of its client: nothing to reach, so it keeps nothing of the client alive. */
+const RETIRED_HOST: EthereumHost = Object.freeze({
+  evmAddress: () => null,
+  login: () => Promise.reject(disconnectedError()),
+  request: () => Promise.reject(disconnectedError()),
+  fetch: () => Promise.reject(disconnectedError()),
+});
+
+/** What the announced provider hears from a client's provider: each of its events, before any public listener. */
+type EventSink = <E extends keyof EthereumEvents>(event: E, args: EthereumEvents[E]) => void;
+
+/** A provider's state as its listeners last heard it: the announced provider replays it when it moves to that one. */
+interface HeardState {
+  readonly accounts: readonly string[];
+  readonly connected: boolean;
+  readonly chainId: Hex | null;
+}
+
+/** Module-private access to a provider's sinks and state (set in its static block; not reachable from a page). */
+let attachSink: (p: HanaEthereumProvider, sink: EventSink) => void;
+let detachSink: (p: HanaEthereumProvider, sink: EventSink) => void;
+let heardState: (p: HanaEthereumProvider) => HeardState;
 
 /** A validated transaction call, pinned to the signer and chain current when the dapp made it. */
 interface TxCall {
@@ -151,10 +209,29 @@ interface TxCall {
 export class HanaEthereumProvider extends Emitter<EthereumEvents> {
   /** Lets dapps and connectors recognise the provider when they read flags. */
   readonly isHanaId = true;
-  readonly #host: EthereumHost;
+  /** The client, until `retire()` swaps in RETIRED_HOST. */
+  #host: EthereumHost;
   readonly #chains: ReadonlyMap<number, EvmChainConfig>;
   #chainId: number | null;
   #lastAccounts: string[] = [];
+  /** `connect` was emitted and no `disconnect` since. */
+  #connected = false;
+  #retired = false;
+  /** How deep `emit` is: a retire() from a listener says its teardown once the delivery in progress is out. */
+  #emitting = 0;
+  /** The teardown retire() left for the end of that delivery. */
+  #teardown: (() => void) | null = null;
+  /**
+   * The announced providers forwarding this one (module-private, so a host's `removeAllListeners()` can't cut them
+   * off). They hear each event before the public listeners.
+   */
+  readonly #sinks = new Set<EventSink>();
+
+  static {
+    attachSink = (p, sink) => void p.#sinks.add(sink);
+    detachSink = (p, sink) => void p.#sinks.delete(sink);
+    heardState = (p) => ({ accounts: [...p.#lastAccounts], connected: p.#connected, chainId: p.chainId });
+  }
   /**
    * Per chain ID, the settled tail of the eth_sendTransaction queue. Each one fills its nonce from the RPC's 'pending'
    * count only after the one before it was broadcast or failed, so back-to-back sends (approve, then swap) get
@@ -166,12 +243,34 @@ export class HanaEthereumProvider extends Emitter<EthereumEvents> {
    * a load-balanced RPC can answer the next 'pending' count from a node that hasn't seen the last broadcast yet.
    */
   readonly #nextNonce = new Map<string, bigint>();
+  /** EIP-5792 batches sent from this page: id → chain and the relayer's transaction (CALLS_REMEMBERED at most). */
+  readonly #batches = new Map<string, { chainId: number; transactionHash: Hex | null }>();
 
   constructor(host: EthereumHost, evm: EvmConfig | undefined) {
     super();
     this.#host = host;
     this.#chains = new Map((evm?.chains ?? []).map((c) => [c.id, c]));
     this.#chainId = evm?.defaultChainId ?? null;
+  }
+
+  /**
+   * Sinks first (the announced provider), then the public listeners. A teardown that a listener started (retire())
+   * goes out after this delivery, so every listener hears this event before `accountsChanged []` and `disconnect`,
+   * and nothing after them.
+   */
+  override emit<E extends keyof EthereumEvents>(event: E, ...args: EthereumEvents[E]): boolean {
+    this.#emitting++;
+    try {
+      for (const sink of [...this.#sinks]) sink(event, args);
+      return super.emit(event, ...args);
+    } finally {
+      this.#emitting--;
+      const teardown = this.#emitting === 0 ? this.#teardown : null;
+      if (teardown) {
+        this.#teardown = null;
+        teardown();
+      }
+    }
   }
 
   /** The current chain as `0x` hex, or null when no EVM chain is configured. */
@@ -185,6 +284,9 @@ export class HanaEthereumProvider extends Emitter<EthereumEvents> {
   }
 
   request(args: RequestArguments): Promise<unknown> {
+    // After hana.destroy(): EIP-1193's "disconnected" for every method, the ones answered here (eth_chainId) and the
+    // RPC's (reads, eth_sendRawTransaction) included.
+    if (this.#retired) return Promise.reject(disconnectedError());
     if (!isObject(args) || typeof args.method !== 'string' || args.method.length === 0) {
       return Promise.reject(err(RpcCode.invalidParams, 'request() takes {method, params?}'));
     }
@@ -237,6 +339,16 @@ export class HanaEthereumProvider extends Emitter<EthereumEvents> {
         if (typed === null) throw err(RpcCode.invalidParams, 'typedData must be a JSON string or object');
         return this.#host.request('eth_signTypedData_v4', [address, typed]);
       }
+      case 'wallet_getCapabilities':
+        // Before `ready` the sponsored chains aren't known: wait for it (bounded by the client's timeouts), as
+        // hana.evm.sponsorship() does, rather than answer no capabilities.
+        if (this.#host.ready) await this.#host.ready();
+        if (this.#retired) throw disconnectedError(); // destroyed while waiting
+        return this.#capabilities(params);
+      case 'wallet_sendCalls':
+        return this.#sendCalls(params);
+      case 'wallet_getCallsStatus':
+        return this.#callsStatus(params);
       case 'eth_sendRawTransaction':
         // Not a read (sweep PART-6): it broadcasts a transaction the dapp already holds signed, on the current chain.
         // Hana signs nothing here, so it is passed to the RPC as is.
@@ -363,6 +475,112 @@ export class HanaEthereumProvider extends Emitter<EthereumEvents> {
     return hash as Hex;
   }
 
+  // ---- EIP-5792: the sponsored actions as batches (D838) ----
+
+  /** The configured chains the vault sponsors (a batch can be sent, and its receipt read, only there). */
+  #batchChains(): number[] {
+    const sponsored = this.#host.sponsoredChains?.() ?? [];
+    return [...this.#chains.keys()].filter((id) => sponsored.includes(id) && !(this.#host.testApp && !isTestEvmChain(id)));
+  }
+
+  /** wallet_getCapabilities([address, chainIds?]): `{ "<chain hex>": { atomic: { status: "supported" } } }`. */
+  #capabilities(params: unknown): Record<Hex, { atomic: { status: 'supported' } }> {
+    const p = Array.isArray(params) ? params : [];
+    if (p.length > 2 || (p.length > 0 && typeof p[0] !== 'string')) throw err(RpcCode.invalidParams, 'wallet_getCapabilities takes [address, chainIds?]');
+    if (p.length > 0) this.#own(p[0]);
+    let wanted: number[] | null = null;
+    if (p[1] !== undefined) {
+      if (!Array.isArray(p[1]) || !p[1].every((c) => typeof c === 'string' && /^0x[0-9a-fA-F]{1,16}$/u.test(c))) throw err(RpcCode.invalidParams, 'chainIds must be 0x hex chain IDs');
+      wanted = (p[1] as string[]).map((c) => Number(BigInt(c)));
+    }
+    const out: Record<Hex, { atomic: { status: 'supported' } }> = {};
+    for (const id of this.#batchChains()) if (wanted === null || wanted.includes(id)) out[chainHex(id)] = { atomic: { status: 'supported' } };
+    return out;
+  }
+
+  /**
+   * wallet_sendCalls([{version: "2.0.0", id?, from?, chainId, atomicRequired, calls, capabilities?}]) → `{id}`: the
+   * calls as one sponsored action (hana.evm.sendSponsored: the approval window, then Journear's relayer). Resolves once
+   * the batch ran. Value must be 0 on every call; a capability the provider doesn't have is 5700 unless `optional`.
+   */
+  #sendCalls(params: unknown): Promise<{ id: string }> {
+    const p = Array.isArray(params) && params.length === 1 ? params[0] : undefined;
+    if (!isObject(p)) throw err(RpcCode.invalidParams, 'wallet_sendCalls takes [{version, chainId, atomicRequired, calls}]');
+    if (p.version !== CALLS_VERSION) throw err(RpcCode.invalidParams, `Only EIP-5792 version ${CALLS_VERSION} is supported`);
+    if (typeof p.atomicRequired !== 'boolean') throw err(RpcCode.invalidParams, 'atomicRequired must be a boolean');
+    if (p.from !== undefined) this.#own(p.from);
+    else if (this.#host.evmAddress() === null) throw err(ErrorCode.unauthorized, 'Not logged in to Journear Passport');
+    if (p.id !== undefined && (typeof p.id !== 'string' || p.id.length === 0 || p.id.length > 4096)) throw err(RpcCode.invalidParams, 'id must be a string of up to 4096 characters');
+    const id = typeof p.id === 'string' ? p.id : `0x${randomHex(32)}`;
+    if (this.#batches.has(id)) throw err(EIP5792.duplicateId, 'A batch with this id was already sent');
+    if (typeof p.chainId !== 'string' || !/^0x[0-9a-fA-F]{1,16}$/u.test(p.chainId)) throw err(RpcCode.invalidParams, 'chainId must be a 0x hex chain ID');
+    const chainId = Number(BigInt(p.chainId));
+    this.#unsupportedCapability(p.capabilities);
+    const calls = Array.isArray(p.calls) ? p.calls : null;
+    if (calls === null || calls.length === 0) throw err(RpcCode.invalidParams, 'calls must be a non-empty array');
+    if (calls.length > 8) throw err(EIP5792.bundleTooLarge, 'At most 8 calls in one batch');
+    for (const c of calls) if (isObject(c)) this.#unsupportedCapability(c.capabilities);
+    // Our own copies, without the per-call capabilities just checked (sponsoredCalls refuses unknown fields).
+    const plain = calls.map((c: unknown) => (isObject(c) ? { to: c.to, data: c.data, ...(c.value !== undefined ? { value: c.value } : {}) } : c));
+    let checked: ReturnType<typeof sponsoredCalls>;
+    try {
+      checked = sponsoredCalls(plain);
+    } catch (e) {
+      throw err(RpcCode.invalidParams, e instanceof Error ? e.message : 'Malformed calls');
+    }
+    if (!this.#batchChains().includes(chainId) || !this.#host.sendSponsored) throw err(EIP5792.unsupportedChain, `Journear Passport can't send batches on chain ${p.chainId}`, { chainId: p.chainId });
+    // Synchronously, before any await: the approval window opens in the caller's click (D99).
+    const sent = this.#host.sendSponsored({ chainId, calls: checked });
+    this.#remember(id, { chainId, transactionHash: null });
+    return sent.then(
+      (r) => {
+        this.#remember(id, { chainId, transactionHash: r.transactionHash });
+        return { id };
+      },
+      (e: unknown) => {
+        this.#batches.delete(id);
+        throw e;
+      },
+    );
+  }
+
+  /** 5700 for a capability that isn't marked `optional: true` (this provider has none to offer on a request). */
+  #unsupportedCapability(capabilities: unknown): void {
+    if (capabilities === undefined) return;
+    if (!isObject(capabilities)) throw err(RpcCode.invalidParams, 'capabilities must be an object');
+    for (const [name, value] of Object.entries(capabilities)) {
+      if (!(isObject(value) && value.optional === true)) throw err(EIP5792.unsupportedCapability, `Unsupported capability: ${name.slice(0, 64)}`);
+    }
+  }
+
+  #remember(id: string, batch: { chainId: number; transactionHash: Hex | null }): void {
+    this.#batches.delete(id);
+    this.#batches.set(id, batch);
+    while (this.#batches.size > CALLS_REMEMBERED) this.#batches.delete(this.#batches.keys().next().value as string);
+  }
+
+  /**
+   * wallet_getCallsStatus([id]): 100 while the page waits for the batch or the chain's RPC has no receipt yet; 200
+   * with the receipt once it has (500 if it shows a revert). `atomic: true`. An id this page didn't send is 5730.
+   */
+  async #callsStatus(params: unknown): Promise<Record<string, unknown>> {
+    const id = Array.isArray(params) && params.length === 1 && typeof params[0] === 'string' ? params[0] : null;
+    if (id === null) throw err(RpcCode.invalidParams, 'wallet_getCallsStatus takes [id]');
+    const batch = this.#batches.get(id);
+    if (!batch) throw err(EIP5792.unknownBundle, 'Unknown batch id');
+    const base = { version: CALLS_VERSION, id, chainId: chainHex(batch.chainId), atomic: true };
+    const chain = this.#chains.get(batch.chainId);
+    if (batch.transactionHash === null || !chain) return { ...base, status: 100 };
+    const receipt = await jsonRpc(this.#host.fetch, chain.rpcUrl, 'eth_getTransactionReceipt', [batch.transactionHash]);
+    if (!isObject(receipt)) return { ...base, status: 100 };
+    const logs = Array.isArray(receipt.logs) ? receipt.logs.filter(isObject).map((l) => ({ address: l.address, data: l.data, topics: l.topics })) : [];
+    return {
+      ...base,
+      status: receipt.status === '0x1' ? 200 : 500,
+      receipts: [{ logs, status: receipt.status, blockHash: receipt.blockHash, blockNumber: receipt.blockNumber, gasUsed: receipt.gasUsed, transactionHash: batch.transactionHash }],
+    };
+  }
+
   #prepare(): ApprovalTicket {
     return this.#host.prepareApproval?.() ?? { cancel: noop };
   }
@@ -375,11 +593,14 @@ export class HanaEthereumProvider extends Emitter<EthereumEvents> {
 
   /** The vault became ready. */
   connected(): void {
-    if (this.#chainId !== null) this.emit('connect', { chainId: chainHex(this.#chainId) });
+    if (this.#retired || this.#chainId === null) return;
+    this.#connected = true;
+    this.emit('connect', { chainId: chainHex(this.#chainId) });
   }
 
   /** The vault's addresses changed (null: logged out). Emits only on a change. */
   accountsChanged(evm: string | null): void {
+    if (this.#retired) return;
     const next = evm === null ? [] : [evm];
     if (next.length === this.#lastAccounts.length && next.every((a, i) => a === this.#lastAccounts[i])) return;
     this.#lastAccounts = next;
@@ -388,8 +609,36 @@ export class HanaEthereumProvider extends Emitter<EthereumEvents> {
 
   /** The vault connection died. */
   disconnected(): void {
+    if (this.#retired) return;
     this.accountsChanged(null);
+    this.#connected = false;
     this.emit('disconnect', err(ErrorCode.disconnected, 'The Journear Passport vault is disconnected'));
+  }
+
+  /**
+   * hana.destroy(): from this call on every request rejects with 4900 (also one made from a listener of the events
+   * below) and the client is let go (RETIRED_HOST), so a host still holding the provider keeps neither the client nor
+   * its frame alive; then `accountsChanged []` (if it had an account) and `disconnect` (4900, if connected), after
+   * the event being delivered if a listener called it; then the listeners are dropped and no event fires again.
+   * Idempotent.
+   */
+  retire(): void {
+    if (this.#retired) return;
+    this.#retired = true;
+    this.#host = RETIRED_HOST;
+    this.#nextNonce.clear();
+    this.#batches.clear();
+    const hadAccounts = this.#lastAccounts.length > 0;
+    const wasConnected = this.#connected;
+    this.#lastAccounts = [];
+    this.#connected = false;
+    const teardown = () => {
+      if (hadAccounts) this.emit('accountsChanged', []);
+      if (wasConnected) this.emit('disconnect', err(ErrorCode.disconnected, 'The Journear Passport vault is disconnected'));
+      this.removeAllListeners();
+    };
+    if (this.#emitting > 0) this.#teardown = teardown;
+    else teardown();
   }
 }
 
@@ -402,6 +651,12 @@ export interface Eip6963ProviderInfo {
   readonly rdns: string;
 }
 
+/** EIP-6963's `EIP6963ProviderDetail`: what `eip6963:announceProvider` carries and `hana.eip6963` is (frozen). */
+export interface Eip6963ProviderDetail {
+  readonly info: Eip6963ProviderInfo;
+  readonly provider: HanaEip6963Provider;
+}
+
 /**
  * The provider's `rdns`: the reverse-DNS name of the env's authOrigin host (Q26 is open until the production domain,
  * Q15, is chosen; deriving it from a host Hana controls keeps it truthful meanwhile).
@@ -410,15 +665,208 @@ export function rdnsFor(authOrigin: string): string {
   return new URL(authOrigin).hostname.split('.').reverse().join('.');
 }
 
+/** Points an announced provider at a client's provider, or at none (set in the class's static block). */
+let bindAnnounced: (announced: HanaEip6963Provider, to: HanaEthereumProvider | null) => void;
+/** The provider an announced one forwards to now, or null. */
+let boundTo: (announced: HanaEip6963Provider) => HanaEthereumProvider | null;
+
+/** What the announced provider rejects with while no client is bound (code 4900, EIP-1193's "disconnected"). */
+const turnedOffError = (): ProviderRpcError => new ProviderRpcError(ErrorCode.disconnected, 'Journear Passport is turned off on this page.');
+
+const sameAccounts = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
 /**
- * Announces `provider` (`eip6963:announceProvider`) now and on every `eip6963:requestProvider`. Returns the function
- * that stops re-announcing. The uuid is a fresh v4 per client, as EIP-6963 asks.
+ * The EIP-1193 provider EIP-6963 announces (`hana.eip6963.provider`): one per page and environment (`rdns`), never
+ * replaced, so wallet lists that keep the first announcement of a uuid (mipd, and wagmi through it) keep one that
+ * works however often the wallet is turned off and on. It forwards to the `hana.ethereum` of the newest live client
+ * of its environment, else to the next newest, else to none: then every request rejects with 4900 ("Journear Passport
+ * is turned off on this page.") and no event fires. A request goes to the provider bound when it is made, whose own
+ * promise is returned. When it moves to another client it says what changed for its listeners (`accountsChanged`,
+ * `chainChanged`, then `connect` or `disconnect`), as a wallet whose account changed would. Its events go out one at a
+ * time to every listener, in one order, so every listener ends with the bound client's state. It holds nothing of a
+ * destroyed client. Frozen; only the SDK binds one. Shared by the page: remove only your own listeners.
  */
-export function announceEip6963(win: Window, provider: HanaEthereumProvider, rdns: string): () => void {
-  const info: Eip6963ProviderInfo = Object.freeze({ uuid: crypto.randomUUID(), name: HANA_ID_NAME, icon: HANA_ID_ICON, rdns });
-  const detail = Object.freeze({ info, provider });
-  const announce = () => win.dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail }));
-  win.addEventListener('eip6963:requestProvider', announce);
-  announce();
-  return () => win.removeEventListener('eip6963:requestProvider', announce);
+export class HanaEip6963Provider extends Emitter<EthereumEvents> {
+  /** Lets dapps and connectors recognise the provider when they read flags. */
+  readonly isHanaId = true;
+  #current: HanaEthereumProvider | null = null;
+  /** What this provider's listeners last heard (EIP-1193 state), so a move to another client says only what changed. */
+  #accounts: readonly string[] = [];
+  #connected = false;
+  #chainId: Hex | null = null;
+  /**
+   * Every event this provider says, in one order: each goes to all its listeners before the next starts, and one
+   * caused meanwhile (a listener created or destroyed a client) waits its turn. Events only: `request` is direct.
+   */
+  readonly #queue: { event: keyof EthereumEvents; args: unknown[] }[] = [];
+  #draining = false;
+  readonly #sink: EventSink = (event, args) => this.#forward(event, args);
+
+  static {
+    bindAnnounced = (announced, to) => announced.#bind(to);
+    boundTo = (announced) => announced.#current;
+  }
+
+  constructor() {
+    super();
+    // Shared by every client of the page's environment: a page script can't swap `request` or add a field.
+    Object.freeze(this);
+  }
+
+  /** As `hana.ethereum.chainId` of the bound client, or null with none. */
+  get chainId(): Hex | null {
+    return this.#current?.chainId ?? null;
+  }
+
+  /** As `hana.ethereum.chainIds` of the bound client, or empty with none. */
+  get chainIds(): number[] {
+    return this.#current?.chainIds ?? [];
+  }
+
+  request(args: RequestArguments): Promise<unknown> {
+    // Synchronous, as hana.ethereum's: a call from a click keeps the browser's user activation for the popup.
+    return this.#current === null ? Promise.reject(turnedOffError()) : this.#current.request(args);
+  }
+
+  /** A bound provider's event: said in turn. */
+  #forward<E extends keyof EthereumEvents>(event: E, args: EthereumEvents[E]): void {
+    this.#say(event, args);
+    this.#drain();
+  }
+
+  /**
+   * Queues an event, after recording it as what the listeners will have heard (the state a move compares with).
+   * Never a second `connect` without a `disconnect` between them, nor a `disconnect` when not connected.
+   */
+  #say<E extends keyof EthereumEvents>(event: E, args: EthereumEvents[E]): void {
+    if (event === 'accountsChanged') this.#accounts = [...(args[0] as string[])];
+    else if (event === 'connect') {
+      if (this.#connected) return;
+      this.#connected = true;
+      this.#chainId = (args[0] as ProviderConnectInfo).chainId;
+    } else if (event === 'disconnect') {
+      if (!this.#connected) return;
+      this.#connected = false;
+    } else if (event === 'chainChanged') this.#chainId = args[0] as Hex;
+    this.#queue.push({ event, args });
+  }
+
+  /** Delivers the queue in order, unless a delivery is already doing so further up the stack. */
+  #drain(): void {
+    if (this.#draining) return;
+    this.#draining = true;
+    try {
+      // A listener's throw is the Emitter's (rethrown on a fresh task): it never stops this loop.
+      for (let next = this.#queue.shift(); next; next = this.#queue.shift()) this.emit(next.event, ...(next.args as EthereumEvents[typeof next.event]));
+    } finally {
+      this.#draining = false;
+    }
+  }
+
+  #bind(to: HanaEthereumProvider | null): void {
+    const from = this.#current;
+    if (from === to) return;
+    if (from !== null) detachSink(from, this.#sink);
+    this.#current = to;
+    if (to !== null) attachSink(to, this.#sink);
+    // Say what changed, in the order a provider says it: accounts, chain, then connect or disconnect, compared with what
+    // the listeners will have heard once the queue is out. All of it is queued before any of it is delivered, so a
+    // listener that moves the entry again only adds its own changes after these.
+    const next: HeardState = to === null ? { accounts: [], connected: false, chainId: null } : heardState(to);
+    if (!sameAccounts(next.accounts, this.#accounts)) this.#say('accountsChanged', [[...next.accounts]]);
+    if (next.connected && this.#connected && next.chainId !== null && next.chainId !== this.#chainId) this.#say('chainChanged', [next.chainId]);
+    if (next.connected && !this.#connected && next.chainId !== null) this.#say('connect', [{ chainId: next.chainId }]);
+    if (!next.connected && this.#connected) this.#say('disconnect', [to === null ? turnedOffError() : disconnectedError()]);
+    this.#drain();
+  }
+}
+
+/** A page's one announcement for an environment: its frozen detail and the live clients, oldest first. */
+interface Entry {
+  readonly detail: Eip6963ProviderDetail;
+  readonly live: HanaEthereumProvider[];
+  /** A client being destroyed with no other client live: the entry stays on it until its last events are out. */
+  retiring: HanaEthereumProvider | null;
+  /** Answers `eip6963:requestProvider` while any client of the environment lives. */
+  readonly answer: () => void;
+  answering: boolean;
+}
+
+/**
+ * Per window, per `rdns`, the page's one entry. Module memory only, never storage: a page load (a new module) starts
+ * empty, so a uuid never outlives its page and never reaches another origin.
+ */
+const pageEntries = new WeakMap<Window, Map<string, Entry>>();
+
+/** Binds the entry to its newest live client, or to none; not while a client's last events are going out. */
+function follow(entry: Entry): void {
+  if (entry.retiring !== null) return;
+  bindAnnounced(entry.detail.provider, entry.live.at(-1) ?? null);
+}
+
+/** What announceEip6963 returns to the client. */
+export interface Eip6963Announcement {
+  readonly detail: Eip6963ProviderDetail;
+  /**
+   * At the start of `destroy()`: this client leaves the entry, which moves at once to the next newest live client; with
+   * none, it stays on this one for its last events (`accountsChanged []`, `disconnect`).
+   */
+  release(): void;
+  /** At the end of `destroy()`: the entry lets go of this client, and stops answering if no client is left. */
+  stop(): void;
+}
+
+/**
+ * Announces the page's entry for `rdns` (`eip6963:announceProvider`) now and on every `eip6963:requestProvider`
+ * while a client of it lives, and points it at `provider`, the newest. The first client of an environment in a page
+ * makes the entry: a fresh random v4 uuid (crypto.randomUUID) and a HanaEip6963Provider, kept in memory for the
+ * page's lifetime only; every later one announces the same frozen detail, so a store keyed by uuid has one entry.
+ */
+export function announceEip6963(win: Window, provider: HanaEthereumProvider, rdns: string): Eip6963Announcement {
+  let byRdns = pageEntries.get(win);
+  if (!byRdns) {
+    byRdns = new Map();
+    pageEntries.set(win, byRdns);
+  }
+  let made = byRdns.get(rdns);
+  if (!made) {
+    const info: Eip6963ProviderInfo = Object.freeze({ uuid: crypto.randomUUID(), name: HANA_ID_NAME, icon: HANA_ID_ICON, rdns });
+    const detail: Eip6963ProviderDetail = Object.freeze({ info, provider: new HanaEip6963Provider() });
+    made = { detail, live: [], retiring: null, answer: () => win.dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail })), answering: false };
+    byRdns.set(rdns, made);
+  }
+  const entry = made;
+  entry.live.push(provider);
+  follow(entry);
+  if (!entry.answering) {
+    entry.answering = true;
+    win.addEventListener('eip6963:requestProvider', entry.answer);
+  }
+  entry.answer();
+  let released = false;
+  let stopped = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    const i = entry.live.indexOf(provider);
+    if (i >= 0) entry.live.splice(i, 1);
+    if (boundTo(entry.detail.provider) !== provider) return;
+    if (entry.live.length === 0 && entry.retiring === null) entry.retiring = provider;
+    else follow(entry);
+  };
+  return {
+    detail: entry.detail,
+    release,
+    stop: () => {
+      if (stopped) return;
+      stopped = true;
+      release();
+      if (entry.retiring === provider) entry.retiring = null;
+      follow(entry);
+      if (entry.live.length === 0 && entry.answering) {
+        entry.answering = false;
+        win.removeEventListener('eip6963:requestProvider', entry.answer);
+      }
+    },
+  };
 }

@@ -1,9 +1,10 @@
 // What every email says (docs/batch-c-spec.md "Email", "Notice and cancel", "Invites and owner grants", "On-chain
 // owner actions"). Builders only: who gets each message and when it is sent is notices.ts, feed.ts and watcher.ts.
 // The link tokens are passed in as finished URLs; nothing here sees a key.
-import { type AppChange, type AuditRow, type InviteView, type MemberNotice, type SecurityEvent, actionLabel, detailFields, securityEventLabel } from '@hana-id/console-core';
+import { type ActorKind, type AppChange, type AuditRow, type InviteView, type LabelDiffLine, type LabelNotice, type MemberNotice, type SecurityEvent, actionLabel, detailFields, securityEventLabel } from '@hana-id/console-core';
 import type { ChangeNotice } from '../env.ts';
 import { log } from '../log.ts';
+import { durationWords } from '@hana-id/console-core/duration-words';
 import { type Block, type Design, type LogRow, type Rendered, cut, duration, oneLine, readableTime, render, rowTime } from './render.ts';
 
 export interface MailContext {
@@ -21,9 +22,47 @@ export interface MailContext {
  */
 const notice = (c: MailContext, heading: string, preheader: string): Design => ({ heading, preheader, ...(c.filesOrigin ? { filesOrigin: c.filesOrigin } : {}) });
 
+/**
+ * Who proposed a guarded change, in the notice's "Proposed by" row (the proposer's id kept after it for support). A
+ * platform proposal names the organisation's platform key (D916; docs/partner-platform-spec.md A6): the one message
+ * goes to the org's security contacts and to Journear's security alias, so it says "the organisation's", right for
+ * both. Exhaustive, so a new proposer kind can't reach an email unnamed.
+ */
+const PROPOSED_BY: Readonly<Record<ChangeNotice['change']['proposedByKind'], string>> = {
+  hana: 'Journear staff',
+  member: 'a console member',
+  system: 'the system',
+  platform: "the organisation's platform key",
+};
+
+/**
+ * Who made an applied change, in a notice's "Changed by" row and the digests' "By" (D704; their text part keeps the
+ * code), the id kept after it.
+ */
+const CHANGED_BY: Readonly<Record<ActorKind, string>> = {
+  hana: 'Journear staff',
+  member: 'a console member',
+  system: 'the system',
+  link: 'an emailed link',
+  platform: "the organisation's platform key",
+};
+
+/** An actor in words; a kind this build doesn't know reads as itself (a row written by a newer API). */
+const byWords = (kind: string, id: string): string => `${Object.hasOwn(CHANGED_BY, kind) ? CHANGED_BY[kind as ActorKind] : kind} (${id})`;
+
 const KIND_LABEL: Record<string, string> = { origin_add: 'a new allowed origin', policy_set: 'an auto-approve policy', raw_sign_on: 'raw signing (with approval)' };
 /** Each guarded change kind in plain words (D699): the notice's subject and its "Change" row (the id kept after it for support). */
 const KIND_SUBJECT: Record<string, string> = { origin_add: 'New allowed origin proposed', policy_set: 'Auto-approve policy proposed', raw_sign_on: 'Raw signing proposed' };
+/**
+ * D934: the row a frame-only web address adds to every email that lists it (the change notice here, the platform's and
+ * the four-eyes request emails and the confirmation's notice in platform-messages.ts). Only then: any other email is
+ * byte for byte the one before.
+ */
+export const FRAME_ONLY_ROW: readonly [string, string] = Object.freeze([
+  'Where it works',
+  'Only inside the app’s other web addresses (for example a widget in an iframe). Opened on its own, the wallet won’t load there.',
+] as const);
+
 const KIND_ACTION: Record<string, string> = { origin_add: 'Add an allowed origin', policy_set: 'Set an auto-approve policy', raw_sign_on: 'Turn on raw signing (with approval)' };
 
 /** Every path in a policy where `addressArgs` is `'any'` (any address may be passed: the notice calls each out). */
@@ -52,9 +91,10 @@ export function changePending(c: MailContext, n: ChangeNotice, o: { cancelUrl: s
   if (ch.kind === 'origin_add' && ch.origin) {
     rows.push(['Origin', ch.origin]);
     if (ch.display && ch.display !== ch.origin) rows.push(['Shown as', ch.display]);
+    if (ch.frameOnly === true) rows.push([...FRAME_ONLY_ROW]);
   }
   if (ch.kind === 'policy_set' && ch.policyId) rows.push(['Policy id', ch.policyId]);
-  rows.push(['Proposed by', `${ch.proposedByKind === 'hana' ? 'Journear staff' : ch.proposedByKind === 'member' ? 'a console member' : 'the system'} (${ch.proposedBy})`]);
+  rows.push(['Proposed by', `${Object.hasOwn(PROPOSED_BY, ch.proposedByKind) ? PROPOSED_BY[ch.proposedByKind] : ch.proposedByKind} (${ch.proposedBy})`]);
   rows.push(['Proposed at', readableTime(ch.proposedAt)]);
   if (ch.requestCountry) rows.push(['Request country', ch.requestCountry]);
   blocks.push({ kind: 'kv', rows });
@@ -72,7 +112,12 @@ export function changePending(c: MailContext, n: ChangeNotice, o: { cancelUrl: s
   }
   if (ch.kind === 'raw_sign_on') blocks.push({ kind: 'warn', text: 'Raw signing lets the app ask users to sign arbitrary bytes (each with the user’s approval).' });
   blocks.push(
-    { kind: 'p', text: `It takes effect about ${duration(o.delayMs)} after this notice. It may take effect at once if it qualifies for a waiver: a loopback origin on a test app, or a scope that no user has used yet.` },
+    // A platform proposal never has a waiver (D929); notices.ts sends it as platformOriginsProposed with its real wait
+    // (D930), and a staff proposal under four eyes as secondPersonOriginsProposed (D931), so this line is only ever a
+    // member's, other staff's or the system's, and says nothing of a waiver otherwise.
+    ch.proposedByKind === 'platform'
+      ? { kind: 'p', text: 'It waits at least 24 hours after this notice. No waiver applies to it.' }
+      : { kind: 'p', text: `It takes effect about ${duration(o.delayMs)} after this notice. It may take effect at once if it qualifies for a waiver: a loopback origin on a test app, or a scope that no user has used yet.` },
     { kind: 'p', text: 'If you did not expect this change, cancel it now. The page asks you to confirm; opening the link alone changes nothing.' },
     { kind: 'link', label: 'Cancel this change', url: o.cancelUrl },
     { kind: 'p', text: 'An owner can also cancel it in the console, and Journear security can cancel it from the admin console.' },
@@ -188,7 +233,7 @@ export function loginMethodsChanged(c: MailContext, r: AppChange, o: { appName?:
           ['Organisation', r.orgId],
           ...(r.scopeId ? ([['Scope', r.scopeId]] as [string, string][]) : []),
           ['Login methods now', String(r.detail.loginMethods)],
-          ['Changed by', `${r.actorKind === 'hana' ? 'Journear staff' : r.actorKind === 'member' ? 'a console member' : 'the system'} (${r.actorId})`],
+          ['Changed by', byWords(r.actorKind, r.actorId)],
           ['Changed at', readableTime(r.at)],
         ],
       },
@@ -206,6 +251,120 @@ export function loginMethodsChanged(c: MailContext, r: AppChange, o: { appName?:
   );
 }
 
+// ---- request labels (D894; staff call them partner labels) ----
+
+/** A wait in words for a partner (console-core, shared with the partner console's Request labels tab, D899). */
+export { durationWords };
+
+/** Names as a sentence lists them: "A", "A and B", "A, B and C". */
+export const nameList = (names: readonly string[]): string => (names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+
+/** A label diff line in words (the partner's text as it is, one line each). */
+const diffWords = (d: LabelDiffLine): string =>
+  d.change === 'added' ? `Added: ${oneLine(d.after ?? '', 300)}` : d.change === 'removed' ? `Removed: ${oneLine(d.before ?? '', 300)}` : `Changed: ${oneLine(d.before ?? '', 300)} → ${oneLine(d.after ?? '', 300)}`;
+
+/**
+ * `label_pending` (blocking, D894): a proposed set of request labels, what users would see (the preview's example
+ * values), what changes against what users see now, the wait, and the cancel link. Every partner text (app names, the
+ * lines, the rows' labels and values) is one line, unlinked (a list item or a paragraph, never a table key).
+ */
+export function labelsProposed(c: MailContext, n: LabelNotice, o: { cancelUrl: string; delayMs: number; orgName?: string | undefined }): Rendered {
+  const ch = n.change;
+  const names = ch.apps.map((a) => oneLine(a.name ?? a.id, 80));
+  const first = names[0] ?? (n.preview ? oneLine(n.preview.appName, 80) : 'your app');
+  const wait = durationWords(o.delayMs);
+  // With staff review on for the org (or everyone), they go live only once Journear allows them (D894 after review).
+  const when = ch.reviewRequired
+    ? `Journear reviews them first: they go live only after Journear allows them, at the earliest ${wait} after this email, unless someone cancels them. If Journear hasn’t allowed them within 7 days of that time, they lapse and nothing changes.`
+    : `Unless someone cancels them, they go live ${wait} after this email. Journear may block them if they would mislead users.`;
+  const blocks: Block[] = [
+    {
+      kind: 'p',
+      text: `Someone with owner rights in your organisation proposed request labels for ${names.length ? nameList(names) : first}: the words the approval window will show your users for your app’s requests, in your app’s name. ${when}`,
+    },
+    {
+      kind: 'kv',
+      rows: [
+        ['Apps', ch.apps.map((a) => (a.name ? `${a.name} (${a.id})` : a.id)).join(', ')],
+        ['Organisation', o.orgName ? `${oneLine(o.orgName, 80)} (${ch.orgId})` : ch.orgId],
+        ['Scope', `${ch.scopeId} (${ch.environment})`],
+        ...(n.preview?.context ? ([['Describes', n.preview.context]] as [string, string][]) : []),
+        ['Change', `Set request labels (${ch.id})`],
+        ['Proposed at', readableTime(ch.proposedAt)],
+      ],
+    },
+  ];
+  if (n.preview && n.preview.formats.length) {
+    blocks.push({ kind: 'p', text: 'What users would see (example values):' });
+    for (const f of n.preview.formats) {
+      blocks.push({ kind: 'p', text: oneLine(f.line, 300) });
+      if (f.fields.length) blocks.push({ kind: 'list', items: f.fields.map((x) => `${oneLine(x.label, 120)}: ${oneLine(x.value, 200)}`) });
+    }
+    // Every listed account's name and account whole: the lines show one example account only.
+    const accounts = Array.isArray(n.preview.accounts) ? n.preview.accounts : [];
+    if (accounts.length) blocks.push({ kind: 'p', text: 'The accounts and the names users can be shown for them:' }, { kind: 'list', items: accounts.map((a) => oneLine(a, 200)) });
+  } else blocks.push({ kind: 'p', text: 'What users would see can’t be shown in this email. An owner can read the labels in the console.' });
+  const changed = n.diff.filter((d) => d.change !== 'same');
+  blocks.push({ kind: 'p', text: 'What changes:' }, changed.length ? { kind: 'list', items: changed.map(diffWords) } : { kind: 'p', text: 'Nothing users see changes: every line stays as it is now.' });
+  blocks.push(
+    { kind: 'link', label: 'Cancel this change', url: o.cancelUrl },
+    { kind: 'p', text: 'If you did not expect this change, cancel it. The page asks you to confirm; opening the link alone changes nothing. An owner can also cancel it in the console.' },
+  );
+  return render(c.env, `Request labels proposed for ${oneLine(first, 60)}`, blocks, c.consoleOrigin, c.label, notice(c, 'Request labels proposed', 'New words for your app’s requests are waiting. They are not live yet, and you can cancel them.'));
+}
+
+/**
+ * Journear blocked a change to request labels (D894): from the feed's walk of `app_changes` (`labels.blocked`), to the
+ * alias and the org's security contacts. `apps`: the change's app names (AdminRpc.labelDetail), or null when they
+ * couldn't be read (then "your app"). Says what is true now: never seen; or seen until now and now neither these nor
+ * the earlier labels show (a live block ends the older versions too); or already switched off by Journear. Then the
+ * staff note, and how to ask or try again.
+ */
+export function labelsBlocked(c: MailContext, r: AppChange, o: { apps: string[] | null; delayMs: number }): Rendered {
+  const id = typeof r.detail.changeId === 'string' ? oneLine(r.detail.changeId, 80) : 'a change';
+  const wasLive = r.detail.wasLive === true;
+  const offBy = typeof r.detail.offBy === 'string' ? r.detail.offBy : null;
+  const note = typeof r.detail.note === 'string' ? oneLine(r.detail.note, 300) : '';
+  const names = o.apps && o.apps.length ? o.apps.map((n) => oneLine(n, 80)) : null;
+  const at = rowTime(r.at);
+  const now = !wasLive
+    ? 'Your users will never see it.'
+    : offBy
+      ? 'Your users weren’t seeing it: Journear had already switched these labels off. When they are switched back on, neither these nor your earlier labels will show.'
+      : 'Your users see the plain approval window for these requests from now, without your earlier labels either.';
+  const blocks: Block[] = [
+    { kind: 'p', text: `Journear blocked a change to the request labels of ${names ? nameList(names) : 'your app'} (${id}): the words the approval window shows your users for your app’s requests. ${now}` },
+    ...(note ? ([{ kind: 'p', text: `Journear’s note: “${note}”` }] as Block[]) : []),
+    { kind: 'p', text: `To ask why, reply to this email or write to your Journear contact. To try again, change the labels in the console; the new change waits ${durationWords(o.delayMs)} again.` },
+    {
+      kind: 'kv',
+      rows: [
+        ['Organisation', r.orgId],
+        ...(r.scopeId ? ([['Scope', r.scopeId]] as [string, string][]) : []),
+        ['Change', id],
+        ['Blocked at', at.valid ? readableTime(r.at) : at.text],
+      ],
+    },
+  ];
+  return render(c.env, `Journear blocked a change to request labels for ${names ? oneLine(names[0]!, 60) : 'your app'}`, blocks, c.consoleOrigin, c.label, notice(c, 'Journear blocked a change to request labels', 'A change to your app’s request labels was blocked by Journear.'));
+}
+
+/**
+ * A change held for Journear's review lapsed (D894 after review): from the feed's walk (`change.cancelled`, kind
+ * `label_set`, reason `not_reviewed`), to the alias and the org's contacts, so the partner learns it never went live.
+ */
+export function labelsLapsed(c: MailContext, r: AppChange, o: { apps: string[] | null }): Rendered {
+  const id = typeof r.detail.changeId === 'string' ? oneLine(r.detail.changeId, 80) : 'a change';
+  const names = o.apps && o.apps.length ? o.apps.map((n) => oneLine(n, 80)) : null;
+  const at = rowTime(r.at);
+  const blocks: Block[] = [
+    { kind: 'p', text: `A change to the request labels of ${names ? nameList(names) : 'your app'} (${id}), the words the approval window shows your users for your app’s requests, lapsed: Journear didn’t allow it within 7 days of its time, so your users never see it. Nothing else changed.` },
+    { kind: 'p', text: 'To try again, change the labels in the console. To ask why it wasn’t allowed, reply to this email or write to your Journear contact.' },
+    { kind: 'kv', rows: [['Organisation', r.orgId], ...(r.scopeId ? ([['Scope', r.scopeId]] as [string, string][]) : []), ['Change', id], ['Lapsed at', at.valid ? readableTime(r.at) : at.text]] },
+  ];
+  return render(c.env, `A change to request labels lapsed for ${names ? oneLine(names[0]!, 60) : 'your app'}`, blocks, c.consoleOrigin, c.label, notice(c, 'A change to request labels lapsed', 'A change to your app’s request labels waited for Journear’s review and lapsed.'));
+}
+
 // ---- the feed (best effort, after the fact) ----
 
 /** A row's details for the text part: its JSON, at most 400 characters; one that can't be read says so (never a throw). */
@@ -219,9 +378,6 @@ const detailText = (d: Record<string, unknown>): string => {
   return s === undefined || s === '{}' ? '' : cut(s, 400);
 };
 
-/** Who did it, in words, the id kept for support (D704; the text part keeps the code, as before). */
-const actorWords = (kind: string, id: string): string =>
-  `${kind === 'hana' ? 'Journear staff' : kind === 'member' ? 'a console member' : kind === 'system' ? 'the system' : kind === 'link' ? 'an emailed link' : kind} (${id})`;
 
 /** A row's time in both forms: `text` for the text part (the exact ISO time), `words` for the HTML part. */
 interface RowTime {
@@ -286,7 +442,7 @@ const changeRow = (r: AppChange, time: RowTime): LogRow => ({
   line: `${time.text} ${r.kind}${r.appId ? ` on ${r.appId}` : ''} by ${r.actorKind} ${r.actorId}${detailText(r.detail) ? ` ${detailText(r.detail)}` : ''}`,
   title: actionLabel(r.kind),
   code: r.kind,
-  fields: [['When', time.words], ['By', actorWords(r.actorKind, r.actorId)], ...(r.appId ? ([['App', r.appId]] as [string, string][]) : [])],
+  fields: [['When', time.words], ['By', byWords(r.actorKind, r.actorId)], ...(r.appId ? ([['App', r.appId]] as [string, string][]) : [])],
   ...(detailWords(r.detail) ? { detail: detailWords(r.detail) } : {}),
 });
 
@@ -294,7 +450,7 @@ const auditLogRow = (r: AuditRow, time: RowTime): LogRow => ({
   line: `${time.text} ${r.action}${r.target ? ` ${r.target}` : ''} by ${r.actorKind} ${r.actorId} (${r.outcome})${detailText(r.details) ? ` ${detailText(r.details)}` : ''}`,
   title: actionLabel(r.action),
   code: r.action,
-  fields: [['When', time.words], ['By', actorWords(r.actorKind, r.actorId)], ...(r.target ? ([['About', r.target]] as [string, string][]) : []), ['Outcome', outcomeWords(r.outcome)]],
+  fields: [['When', time.words], ['By', byWords(r.actorKind, r.actorId)], ...(r.target ? ([['About', r.target]] as [string, string][]) : []), ['Outcome', outcomeWords(r.outcome)]],
   ...(detailWords(r.details) ? { detail: detailWords(r.details) } : {}),
 });
 

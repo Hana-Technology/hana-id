@@ -53,7 +53,7 @@ describe('originAllowed', () => {
 
 describe('checkCaller', () => {
   const env = { ENV_NAME: 'sandbox-x', VAULT_ORIGIN: VAULT, AUTH_ORIGIN: AUTH };
-  const app = { environment: 'test' as const, origins: [ORIGIN] };
+  const app = { environment: 'test' as const, origins: [ORIGIN], frameOnlyOrigins: [] as string[] };
   const headers = (h: Record<string, string>): Headers => new Headers(h);
 
   it('a Hana page acts for its parent; CORS echoes the page even when the parent is refused', () => {
@@ -118,6 +118,11 @@ describe('Origin × x-hana-parent-origin matrix (appGate)', () => {
       // The NEAR relay (D735): the vault may call it; the SDK calls it from the partner's page.
       '/v1/near/relay': ['vault'],
       '/v1/near/activate': ['vault'],
+      // EVM gas sponsorship (D832, D847): prepare and send are the vault's only; the status is the partner page's too
+      // (evm-sponsor.test.ts covers them: unconfigured here, they answer 503 before the gate).
+      '/v1/evm/sponsor/prepare': ['vault'],
+      '/v1/evm/sponsor/send': ['vault'],
+      '/v1/evm/sponsor/status': ['vault'],
     });
   });
 

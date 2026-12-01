@@ -1,12 +1,13 @@
-// Passport Home's "Your name" (was Hana Home's) (home-page.ts mounts it on the front page and on each app's page, D714): the first and last
-// name the user may set for their apps, both optional, and per app whether that app gets it. Nothing is shared until
-// the user turns it on for an app, on that app's page.
+// Passport Home's "Your name" (home-page.ts mounts it as its own view under "Your account", and on each wallet's page,
+// D714, D893; there, D901, as a part of the card "What these apps get from you"): the first and last name the user may
+// set for their apps, both optional, and per app whether that app gets it. Nothing is shared until the user turns it on for an app, on its wallet's page.
 //
-// Like "Devices and auto-approve" (home-devices.ts, D677's shape), each view starts collapsed: a heading, one sentence and
-// a button. Only that button reads:
-//   - the front page: `GET /v1/home/profile` (the name, the apps it is shared with), then the form (First name, Last
-//     name, Save, "Remove my name") and the list, each app with "Stop sharing";
-//   - an app's page: `GET /v1/home/profile?appId=` for each app of the listing, then per app "Share my name with {App}"
+// Like "Devices and auto-approve" (home-devices.ts, D677's shape), each part starts collapsed: a heading, one sentence and
+// a button. Only that button reads, or opening the view from "Your account" (`openFront`, the user asking); Back and
+// Forward never read:
+//   - the "Your name" view: `GET /v1/home/profile` (the name, the apps it is shared with), then the form (First name,
+//     Last name, Save, "Remove my name") and the list, each app with "Stop sharing";
+//   - a wallet's page: `GET /v1/home/profile?appId=` for each app of the listing, then per app "Share my name with {App}"
 //     or "Stop sharing my name" (`POST /v1/home/name-sharing`).
 // Each part is checked with the API's own rule (`normalizeProfileName`) before anything is sent, and the normalized value
 // is what is sent. Saving both parts empty, or "Remove my name", asks first, on the page, saying that it stops sharing
@@ -17,7 +18,7 @@
 // markup, a heading or a link. The name is held in memory only, for this sign-in: nothing here writes it to storage, a
 // URL or a log, and `reset()` (sign-out, another account) drops it and the typed drafts with every view.
 import { PROFILE_NAME_MAX, normalizeProfileName } from '@hana-id/core/identity';
-import type { Child, Dom } from './dom.ts';
+import { type Child, type Dom, supportCode, supportRequest } from './dom.ts';
 import { type HomeIdentity, type HomeNameShare, type HomeProfileApi, type HomeProfileName, type HomeScope, HOME_MAX_APPS, HOME_NAME_SHARES_MAX } from './home-api.ts';
 import { type HomeProblem, homeProblem, plainProblem } from './home-problems.ts';
 import type { GestureCheck, PageWindow } from './page-window.ts';
@@ -30,6 +31,8 @@ export const HOME_NAME_TEXT = Object.freeze({
   frontAbout: 'Add a first and last name for your apps if you like: no app gets it until you turn on sharing for that app.',
   frontShow: 'Show my name',
   appAbout: 'Choose whether this app gets the name you set in Passport Home: it doesn’t unless you share it.',
+  /** D897: a wallet two or more apps share. */
+  appAboutMany: 'Choose whether these apps get the name you set in Passport Home: they don’t unless you share it.',
   appShow: 'Show name sharing',
   loading: 'Loading your name…',
   given: 'First name',
@@ -49,15 +52,20 @@ export const HOME_NAME_TEXT = Object.freeze({
   removed: 'Your name is removed. No app gets it any more.',
   sharesTitle: 'Apps you share your name with',
   noShares: 'You aren’t sharing your name with any app.',
-  more: `Passport Home lists the ${HOME_NAME_SHARES_MAX} apps you shared it with most recently; there are others. To stop sharing with one of those, open its page.`,
-  howToShare: 'To share your name with an app, open the app’s page from “Your apps” and choose “Share my name”.',
+  more: `Passport Home lists the ${HOME_NAME_SHARES_MAX} apps you shared it with most recently; there are others. To stop sharing with one of those, open its wallet under “Your wallets”.`,
+  howToShare: 'To share your name with an app, open its wallet under “Your wallets” and choose “Share my name”.',
   stop: 'Stop sharing',
   stopApp: 'Stop sharing my name',
   stopping: 'Stopping…',
   sharing: 'Sharing…',
   again: 'Show again',
+  /**
+   * D922: the name's sharing is read one app at a time, for the first HOME_MAX_APPS apps; a wallet with more says so
+   * here instead of leaving them out without a word.
+   */
+  moreApps: (n: number, shown: number): string => `This wallet is used on ${n} more ${n === 1 ? 'app' : 'apps'}. Name sharing is shown here for the first ${shown}.`,
   current: 'Your name in Passport Home: ',
-  noName: 'You haven’t set a name in Passport Home. To share one, go back to all apps, open “Your name” and save it first.',
+  noName: 'You haven’t set a name in Passport Home. To share one, go back to “Your wallets”, open “Your name” and save it first.',
   shared: 'Shared',
   notShared: 'Not shared',
   cantShare: 'Passport Home can’t share your name with this app.',
@@ -69,7 +77,7 @@ export const HOME_NAME_REMOVE_CONFIRM = Object.freeze({
   title: 'Remove your name?',
   points: Object.freeze([
     'Passport Home deletes your first and last name, and stops sharing your name with every app.',
-    'The apps’ new sign-ins don’t include it. Sign-in tokens they already received keep it for up to an hour.',
+    'The apps’ new sign-ins don’t include it. The apps may still see it for up to an hour.',
     'A copy an app already stored is the app’s own: Journear can’t delete it. Ask the app if you want it deleted.',
   ]),
   go: 'Remove my name',
@@ -121,8 +129,12 @@ export interface HomeProfileSection {
   readonly errorCode: string | null;
   /** How many requests this section has sent. */
   readonly requests: number;
-  /** The front page's section. The same element each time. */
+  /** The section of the "Your name" view (its heading is the view's `h1`). The same element each time. */
   frontView(): HTMLElement;
+  /** The user opened that view (its row under "Your account"): reads once if it hasn't yet. */
+  openFront(): void;
+  /** The user left that view: the removal's confirmation closes unless it is on its way. The name and drafts stay. */
+  leaveFront(): void;
   /** The section of `scope`'s page. Another app's page starts it closed again; the same app keeps what it shows. */
   appView(scope: HomeScope): HTMLElement;
   /** The user left an app's page: its section closes, and opening the page again reads it again. */
@@ -192,7 +204,8 @@ export function startHomeProfile(deps: HomeProfileDeps): HomeProfileSection {
   let busy: string | null = null;
 
   const frontRoot = d.h('section', { class: 'home-profile', attrs: { id: 'home-profile', 'aria-labelledby': 'home-profile-title' } });
-  const appRoot = d.h('section', { class: 'home-profile home-profile-app', attrs: { id: 'home-app-profile', 'aria-labelledby': 'home-app-profile-title' } });
+  // D901: on a wallet's page, the name is a part of the card "What these apps get from you" (its heading an `h3`).
+  const appRoot = d.h('section', { class: 'home-profile home-profile-app home-gets-part', attrs: { id: 'home-app-profile', 'aria-labelledby': 'home-app-profile-title' } });
 
   /** A button: secondary unless `kind` says otherwise (one primary per view; danger only inside the confirmation). */
   const button = (label: string, id: string, onClick: () => void, o: { cls?: string; disabled?: boolean; describedBy?: string; type?: 'button' | 'submit'; kind?: keyof typeof BTN; sm?: boolean } = {}): HTMLButtonElement => {
@@ -229,6 +242,11 @@ export function startHomeProfile(deps: HomeProfileDeps): HomeProfileSection {
     } catch {
       // Focus is a convenience.
     }
+  };
+  /** D897: a finished read takes the focus to the heading only if nobody moved it meanwhile (on the heading, or nowhere). */
+  const focusHeading = (id: string): void => {
+    const a = deps.win.document.activeElement;
+    if (a === null || a === deps.win.document.body || a.id === id) focus(id);
   };
 
   // ---- requests: one at a time, never repeated by the page ----
@@ -296,7 +314,7 @@ export function startHomeProfile(deps: HomeProfileDeps): HomeProfileSection {
       front.state = 'ready';
     } else if (front.state === 'loading') front.state = 'closed';
     render('front');
-    if (out) focus('home-profile-title');
+    if (out) focusHeading('home-profile-title');
   }
 
   async function loadApp(): Promise<void> {
@@ -336,7 +354,7 @@ export function startHomeProfile(deps: HomeProfileDeps): HomeProfileSection {
     app.state = 'ready';
     render('app');
     render('front');
-    focus('home-app-profile-title');
+    focusHeading('home-app-profile-title');
   }
 
   async function save(): Promise<void> {
@@ -442,7 +460,7 @@ export function startHomeProfile(deps: HomeProfileDeps): HomeProfileSection {
     if (out) {
       const stoppedNote = (changed: boolean): Note =>
         changed
-          ? { app: appName, before: 'Stopped sharing your name with ', after: '. Its new sign-ins don’t include it; sign-in tokens it already received keep it for up to an hour.' }
+          ? { app: appName, before: 'Stopped sharing your name with ', after: '. Its new sign-ins don’t include it. The app may still see it for up to an hour.' }
           : { app: appName, before: 'Your name was no longer shared with ', after: '.' };
       if (out.shared) {
         app.apps = app.apps.map((a) => (a.appId === appId ? { ...a, shared: true } : a));
@@ -473,8 +491,8 @@ export function startHomeProfile(deps: HomeProfileDeps): HomeProfileSection {
       'danger',
       { tag: 'div', class: 'home-problem', attrs: { role: 'alert', id: `home-profile-problem-${where}`, tabindex: '-1' } },
       d.h('p', {}, p.text),
-      d.h('p', { class: 'code muted' }, `Code: ${p.code}`),
-      p.requestId ? d.h('p', { class: 'code muted' }, `Request: ${p.requestId}`) : null,
+      d.h('p', { class: 'code muted' }, supportCode(p.code)),
+      p.requestId ? d.h('p', { class: 'code muted' }, supportRequest(p.requestId)) : null,
     );
 
   /**
@@ -581,7 +599,7 @@ export function startHomeProfile(deps: HomeProfileDeps): HomeProfileSection {
       deps.track(save());
     });
     out.push(form, noteView(front.note, 'home-profile-note'));
-    out.push(d.h('h3', { attrs: { id: 'home-name-shares-title' } }, HOME_NAME_TEXT.sharesTitle));
+    out.push(d.h('h2', { attrs: { id: 'home-name-shares-title' } }, HOME_NAME_TEXT.sharesTitle));
     if (front.shares.length === 0)
       out.push(d.h('div', { class: 'jp-empty home-empty', attrs: { id: 'home-name-shares-none' } }, icon(d, 'shield'), d.h('span', {}, HOME_NAME_TEXT.noShares)));
     else
@@ -645,14 +663,19 @@ export function startHomeProfile(deps: HomeProfileDeps): HomeProfileSection {
     if (name !== null) out.push(d.h('p', { attrs: { id: 'home-app-name-current' } }, HOME_NAME_TEXT.current, nameText(name)));
     else if (known) out.push(d.h('p', { class: 'muted', attrs: { id: 'home-app-name-none' } }, HOME_NAME_TEXT.noName));
     if (app.apps.length > 0) out.push(d.h('ul', { class: 'home-name-apps jp-card' }, ...app.apps.map(appEntry)));
+    const left = appScope ? Math.max(appScope.appsTotal, appScope.apps.length) - app.apps.length : 0;
+    if (app.apps.length > 0 && left > 0) out.push(d.h('p', { class: 'muted', attrs: { id: 'home-app-profile-more' } }, HOME_NAME_TEXT.moreApps(left, app.apps.length)));
     out.push(d.h('div', { class: 'actions start' }, button(busy === 'load-app' ? 'Loading…' : HOME_NAME_TEXT.again, 'home-app-profile-refresh', () => deps.track(loadApp()), { disabled: busy !== null })));
     return out;
   }
 
   function render(where: Where): void {
     const root = where === 'front' ? frontRoot : appRoot;
-    const heading = where === 'front' ? d.h('h2', { attrs: { id: 'home-profile-title', tabindex: '-1' } }, HOME_NAME_TITLE) : d.h('h3', { attrs: { id: 'home-app-profile-title', tabindex: '-1' } }, HOME_NAME_TITLE);
-    const about = d.h('p', {}, where === 'front' ? HOME_NAME_TEXT.frontAbout : HOME_NAME_TEXT.appAbout);
+    // The view's own heading (D893: the page's `h1` names the view); on a wallet's page, a part of the card "What these
+    // apps get from you" (D901).
+    const heading = where === 'front' ? d.h('h1', { attrs: { id: 'home-profile-title', tabindex: '-1' } }, HOME_NAME_TITLE) : d.h('h3', { attrs: { id: 'home-app-profile-title', tabindex: '-1' } }, HOME_NAME_TITLE);
+    // D897: on a wallet's page, the section's one line in the Security tab's pattern (a read only when asked).
+    const about = d.h('p', where === 'front' ? {} : { class: 'home-set-summary', attrs: { id: 'home-app-profile-summary' } }, where === 'front' ? HOME_NAME_TEXT.frontAbout : (appScope?.apps.length ?? 1) > 1 ? HOME_NAME_TEXT.appAboutMany : HOME_NAME_TEXT.appAbout);
     root.replaceChildren();
     for (const c of [heading, about, ...(where === 'front' ? frontBody() : appBody())]) if (c !== null && c !== undefined && c !== false) root.append(typeof c === 'string' ? deps.win.document.createTextNode(c) : c);
   }
@@ -678,6 +701,17 @@ export function startHomeProfile(deps: HomeProfileDeps): HomeProfileSection {
     },
     frontView() {
       return frontRoot;
+    },
+    openFront() {
+      // Opening the view is the user asking to see their name: one read, unless it is shown already or something is on
+      // its way. Without a usable sign-in nothing is sent: the view shows "Show my name", whose press says so.
+      if (front.state !== 'closed' || busy !== null || !deps.session()) return;
+      deps.track(loadFront());
+    },
+    leaveFront() {
+      if (!confirmRemove || busy === 'remove') return;
+      confirmRemove = false;
+      render('front');
     },
     appView(scope) {
       if (appScope?.scopeId !== scope.scopeId) {

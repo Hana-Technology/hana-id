@@ -6,7 +6,7 @@
 // same app:create created).
 import { randomUUID } from 'node:crypto';
 import { userInfo } from 'node:os';
-import { type Environment, MAX_APP_ORIGINS, newId, newPublishableKey } from '@hana-id/console-core';
+import { type Environment, MAX_APP_ORIGINS, SHARED_SCOPE_TEST_ONLY, newId, newPublishableKey } from '@hana-id/console-core';
 import { hanaOwnOrigins, type Manifest } from '@hana-id/env';
 import {
   type AppRow,
@@ -27,6 +27,9 @@ import {
   changeSql,
   createAppWrite,
   findAppSql,
+  fourEyesAppSql,
+  secondPersonChangeSql,
+  staffWaitSql,
   listAppsSql,
   normaliseOrigin,
   openChangesSql,
@@ -38,11 +41,13 @@ import {
   planExistsSql,
   printable,
   removeOriginsWrite,
+  appUserIdsSql,
+  scopeMarkSql,
   scopeSql,
   suspensionWrite,
   writeCommand,
 } from './admin-sql.ts';
-import { announceHint } from './admin-settings.ts';
+import { APP_USER_IDS_COLUMN_SQL, SHARED_SCOPE_COLUMNS_SQL, announceHint } from './admin-settings.ts';
 import { type Args, CliError } from './cli.ts';
 import { newAppId } from './pk.ts';
 
@@ -145,10 +150,10 @@ function commit(deps: Pick<AppCmdDeps, 'd1'>, write: HotWrite): boolean {
 
 export const STALE_WRITE = 'The app changed since it was read (another admin command or a D1 edit): nothing was written. Run the command again.';
 
-/** --origin values, normalised and de-duplicated; at least one. */
-export function originArgs(args: Args): string[] {
+/** --origin values, normalised and de-duplicated; at least one (unless `optional`). */
+export function originArgs(args: Args, optional = false): string[] {
   const list = args.list('origin').map(normaliseOrigin);
-  if (!list.length) throw new CliError('At least one --origin is required');
+  if (!list.length && !optional) throw new CliError('At least one --origin is required');
   return [...new Set(list)];
 }
 
@@ -170,7 +175,12 @@ function assertAssignedLongEnough(m: M, scope: Pick<ScopeRow, 'scope_id' | 'assi
   if (now < from) throw new Error(`Scope ${scope.scope_id} was assigned to its org less than appChangeDelayMs ago: staff proposals on it are refused until ${at(from)}`);
 }
 
-/** app:create --org <org> --name <name> --scope <id> [--environment test|live] --origin <o>… [--plan free] */
+/**
+ * app:create --org <org> --name <name> --scope <id> [--environment test|live] --origin <o>… [--plan free] [--shared-wallet]
+ *
+ * `--shared-wallet` (D915 after PR 145's review): a new scope is created marked as shared by several partners' apps, in
+ * the same write as its first row; an existing scope must already be marked. Test scopes only.
+ */
 export async function appCreate(m: M, args: Args, where: string, deps: AppCmdDeps): Promise<void> {
   const orgId = assertOrgId(args.required('org'));
   const name = assertAppName(args.required('name'));
@@ -178,7 +188,8 @@ export async function appCreate(m: M, args: Args, where: string, deps: AppCmdDep
   const plan = assertPlanId(args.str('plan') ?? 'free');
   const given = args.str('environment');
   const wanted = given === undefined ? undefined : assertEnvironment(given);
-  const origins = originArgs(args);
+  // D931: on a shared wallet an app is created with no web address (staff add them in the admin portal, four eyes).
+  const origins = originArgs(args, true);
   const now = deps.now();
   if (!(await deps.scopeOnChain(scopeId))) throw new Error(`Scope ${scopeId} is not registered on ${m.signer} (admin.ts ${m.name} scope:register …)`);
   await deps.requireC3Api();
@@ -196,6 +207,14 @@ export async function appCreate(m: M, args: Args, where: string, deps: AppCmdDep
   }
   if (origins.length > MAX_APP_ORIGINS) throw new Error(`At most ${MAX_APP_ORIGINS} origins per app`);
   assertAppOrigins(originContext(m), environment, origins);
+  const sharedWallet = args.flag('shared-wallet');
+  if (sharedWallet) {
+    if (environment !== 'test') throw new CliError(`--shared-wallet: ${SHARED_SCOPE_TEST_ONLY}`);
+    if (!(Number(deps.d1(SHARED_SCOPE_COLUMNS_SQL)[0]?.n ?? 0) > 0)) throw new Error(`--shared-wallet needs migration 0026 (0026_shared_scope_rules.sql) on ${where}: apply it first`);
+    if (scope && Number(deps.d1(scopeMarkSql(scopeId))[0]?.app_user_ids ?? 0) !== 1) {
+      throw new Error(`Scope ${scopeId} exists and isn't marked as shared: mark it from one of its apps in the admin portal ("Mark the scope as shared"), which checks their auto-approve policies`);
+    }
+  }
   const requestId = deps.ids.request();
   const app = {
     id: deps.ids.app(),
@@ -208,17 +227,36 @@ export async function appCreate(m: M, args: Args, where: string, deps: AppCmdDep
     plan,
     origins: origins.map((origin) => ({ changeId: deps.ids.change(), origin })),
   };
-  if (!commit(deps, createAppWrite(app, { createScope: !scope, now, actor: deps.actor, requestId }))) throw new Error(STALE_WRITE);
-  deps.log(`${at(now)} Created app ${app.id} "${printable(name)}" (org ${orgId}, ${environment} scope ${scopeId}${scope ? '' : ', new'}, plan ${plan}) in ${where}`);
+  const userIdsColumn = Number(deps.d1(APP_USER_IDS_COLUMN_SQL)[0]?.n ?? 0) > 0;
+  // D919: the mode the app gets, from the mark as read now (a new scope gets `--shared-wallet`'s); the write holds it.
+  const marked = scope ? Number(deps.d1(scopeMarkSql(scopeId))[0]?.app_user_ids ?? 0) === 1 : sharedWallet;
+  // D931 (four eyes, D917): on a shared wallet a staff web address waits for a second person; the CLI writes none,
+  // and creates the app there with none (an existing marked scope included, with or without --shared-wallet).
+  if (origins.length && marked) throw new Error(FOUR_EYES_CLI);
+  if (!origins.length && !marked) throw new CliError('At least one --origin is required');
+  const userIds = userIdsColumn ? (marked ? 'app' : 'scope') : undefined;
+  if (!commit(deps, createAppWrite(app, { createScope: !scope, now, actor: deps.actor, requestId, sharedWallet, ...(userIds ? { userIds } : {}) }))) throw new Error(STALE_WRITE);
+  // D919: what the write gave the app, read back (the mark could have been set meanwhile).
+  const ownIds = userIdsColumn && (deps.d1(appUserIdsSql(app.id))[0]?.user_ids ?? null) === 'app';
+  deps.log(`${at(now)} Created app ${app.id} "${printable(name)}" (org ${orgId}, ${environment} scope ${scopeId}${scope ? '' : ', new'}${sharedWallet ? ', shared by several partners’ apps: no auto-approve' : ''}${ownIds ? ', its own User IDs' : ''}, plan ${plan}) in ${where}`);
   deps.log(`Publishable key: ${app.publishableKey}`);
   deps.log(`Origins (staff proposals, not in force until announced${scope ? ' and appChangeDelayMs has passed' : '; the no_session waiver applies while the scope has no login'}):`);
   for (const o of app.origins) deps.log(`  ${o.changeId}  ${o.origin}`);
   for (const o of app.origins) deps.log(`  ${announceHint(m, o.changeId)}`);
 }
 
+/**
+ * D931 (four eyes, D917): what the CLI answers for a staff web address on a platform-created app or a shared wallet.
+ * The admin portal adds it as a staff proposal that waits 24 hours unless a second person confirms it; the CLI has no
+ * second person and no wait of its own, so it adds none.
+ */
+export const FOUR_EYES_CLI =
+  'A web address staff add to a platform-created app or a shared wallet waits for a second person (four eyes): add it in the admin portal (forbidden here)';
+
 /** app:origins:add --app <app> --origin <o>…: staff proposals. */
 export async function appOriginsAdd(m: M, args: Args, where: string, deps: AppCmdDeps): Promise<void> {
   const app = liveApp(deps, args.required('app'));
+  if (Number(deps.d1(fourEyesAppSql(app.id))[0]?.four_eyes ?? 0) === 1) throw new Error(FOUR_EYES_CLI);
   const wanted = originArgs(args);
   const now = deps.now();
   assertAssignedLongEnough(m, { scope_id: app.scope_id, assigned_at: app.assigned_at }, now);
@@ -340,6 +378,14 @@ export async function appChangesAnnounce(m: M, changeId: string, where: string, 
   if (!change) throw new Error(`No guarded change ${changeId}`);
   if (change.status !== 'pending') throw new Error(`${changeId} is ${change.status}, not pending`);
   if (change.notified_at !== null) throw new Error(`${changeId} was already announced at ${at(change.notified_at)} (in force from ${at(change.active_from ?? change.notified_at)})`);
+  // D929 (docs/partner-platform-spec.md A4.5): a web address the platform proposed is announced only by the admin
+  // Worker, so its email (and later its Confirm link) always goes out and its platform wait always applies.
+  if (change.proposed_by_kind === 'platform') throw new Error(`${changeId} was proposed by a platform key: only the admin Worker announces those (forbidden here)`);
+  // D931: nor a staff web address under four eyes (its wait, its Confirm link and the owners as recipients are the
+  // admin Worker's).
+  if (Number(deps.d1(secondPersonChangeSql(changeId))[0]?.has_table ?? 0) > 0 && Number(deps.d1(staffWaitSql(changeId))[0]?.n ?? 0) > 0) {
+    throw new Error(`${changeId} waits for a second person (a shared wallet): only the admin Worker announces those (forbidden here)`);
+  }
   await deps.requireC3Api(REQUIRED_HOT_DB_ANNOUNCE);
   const app = findApp(deps, change.app_id);
   const now = deps.now();

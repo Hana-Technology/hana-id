@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type LoginResult, decodeNearDelegateAction, decodeNearTransaction, utf8 } from '@hana-id/core';
 import { base58 } from '@scure/base';
 import type { HanaAddresses, HanaConfig, HanaStatus } from '@hana-id/web';
+import { loadEnv } from '@hana-id/env';
+import { demoConfigFromVars } from '../src/config.ts';
 import { type DemoClient, startDemo, statusText, untilText } from '../src/page.ts';
 import { TEST_MESSAGE, utf8Hex } from '../src/requests.ts';
 import { ADDRESSES, CONFIG, NEAR_ACCOUNT } from './fixtures.ts';
@@ -50,6 +52,17 @@ class FakeClient {
   readonly ethereum = { request: vi.fn(async (_a: { method: string; params?: unknown }): Promise<unknown> => `0x${'ab'.repeat(65)}`) };
   readonly near = fakeNear(() => this.addresses?.near ?? null);
   readonly prepareApproval = vi.fn(() => ({ cancel: vi.fn() }));
+  /** How often the page read `hana.evm` (the gas-free card's only way in, D867). */
+  evmReads = 0;
+  readonly fakeEvm = {
+    sponsoredChains: [31337],
+    sponsorship: vi.fn(async (_chainId: number) => ({ available: true })),
+    sendSponsored: vi.fn(async (_p: unknown): Promise<{ transactionHash: `0x${string}`; status: 'executed' }> => ({ transactionHash: `0x${'cd'.repeat(32)}`, status: 'executed' })),
+  };
+  get evm() {
+    this.evmReads += 1;
+    return this.fakeEvm;
+  }
 
   constructor(readonly config: HanaConfig) {
     this.ready = new Promise((res, rej) => {
@@ -161,13 +174,13 @@ async function loginFlow(): Promise<void> {
   click('login');
   t = 8000;
   fake.emit('loginProgress', { stage: 'chain' });
-  expect($('progress').textContent).toMatch(/NEAR testnet/u);
+  expect($('progress').textContent).toBe('Creating your wallet key on NEAR’s test network (a few seconds)…');
   fake.finishLogin!({ addresses: ADDRESSES, expiresAtMs: Date.UTC(2026, 9, 29, 23), persistence: 'session', timings: TIMINGS });
   await flush();
 }
 
 describe('demo page', () => {
-  it('“Log in with Google” and “Log in with email” each open their own method (batch 8a)', async () => {
+  it('“Sign in with Google” and “Sign in with email” each open their own method (batch 8a)', async () => {
     boot();
     fake.readyWith(null);
     await flush();
@@ -191,13 +204,13 @@ describe('demo page', () => {
       evm: { chains: [{ id: 84532, rpcUrl: 'https://sepolia.base.org' }], defaultChainId: 84532 },
       stellar: { networkPassphrase: 'Test SDF Network ; September 2015' },
     });
-    expect($('testnet-banner').textContent).toBe('Testnet demo: Stellar, EVM and NEAR test networks only, nothing here holds real funds.');
-    expect(document.querySelector('.lead')!.textContent).toMatch(/^\s*Log in with email \(we send a code to your inbox; Google sign-in works for listed testers\) to get\s+a Stellar, an EVM and a NEAR wallet/u);
+    expect($('testnet-banner').textContent).toBe('This demo uses test networks only (Stellar, EVM and NEAR), so nothing here holds real money.');
+    expect(document.querySelector('.lead')!.textContent).toMatch(/^\s*Sign in with email \(we send a code to your inbox; Google sign-in works for listed testers\) to get\s+a Stellar, an EVM and a NEAR wallet/u);
     // One primary action per view: signed out, it is the email login.
     expect($('login-email').classList.contains('jp-btn-primary')).toBe(true);
     expect([...document.querySelectorAll('#h-account ~ .row .jp-btn-primary')].map((b) => b.id)).toEqual(['login-email']);
     expect($('footer-env').textContent).toContain('NEAR: testnet, guestbook hana-id-guestbook-dev1.testnet');
-    expect($('env-badge').textContent).toBe('sandbox-dev · testnet');
+    expect($('env-badge').textContent).toBe('sandbox-dev · test network');
     expect($('status').textContent).toBe('Connecting to the Journear vault…');
     expect(($('login') as HTMLButtonElement).disabled).toBe(true);
   });
@@ -213,7 +226,7 @@ describe('demo page', () => {
     expect($('wallet').hidden).toBe(false);
     expect($('login').hidden).toBe(true);
     expect($('logout').hidden).toBe(false);
-    expect($('status').textContent).toMatch(/^Logged in · session ends by .* \(in 11 h 0 min\), or sooner if idle · persistence: session/u);
+    expect($('status').textContent).toMatch(/^Signed in · session ends by .* \(in 11 h 0 min\), or sooner if idle · persistence: session/u);
     const cells = [...$('timings').querySelectorAll('td')].map((td) => td.textContent);
     expect(cells.slice(1)).toEqual(['google', '120', '900', '4000', '15', '6200', '40', '7000']);
   });
@@ -288,7 +301,7 @@ describe('demo page', () => {
     reject(Object.assign(new Error('User rejected'), { code: 4001 }));
     await flush();
     expect($('error').hidden).toBe(false);
-    expect($('error').textContent).toBe('Rejected in the Journear window: nothing was signed.');
+    expect($('error').textContent).toBe('Rejected in the Journear Passport window: nothing was signed.');
     expect(($('sign-stellar') as HTMLButtonElement).disabled).toBe(false);
     expect($('results').textContent).toContain('EVM personal_sign: not signed');
   });
@@ -329,7 +342,7 @@ describe('demo page', () => {
     fake.emit('accountsChanged', null);
     fake.emit('statusChanged', 'logged_out');
     fake.emit('disconnect', { code: 4900, reason: 'signed_out' });
-    const signedOut = 'You were signed out on this device (from Passport Home, another tab or another device). Log in again.';
+    const signedOut = 'You were signed out on this device (from Passport Home, another tab or another device). Sign in again.';
     expect($('notice').textContent).toBe(signedOut);
     expect($('notice').hidden).toBe(false);
     expect($('error').hidden).toBe(true);
@@ -384,7 +397,7 @@ describe('demo page', () => {
     expect(fake.logout).toHaveBeenCalled();
     expect($('wallet').hidden).toBe(true);
     expect($('login').hidden).toBe(false);
-    expect($('status').textContent).toBe('Logged out.');
+    expect($('status').textContent).toBe('Signed out.');
   });
 
   it('gets an identity token without a popup, shows its decoded claims and a verify snippet for its iss and aud', async () => {
@@ -495,7 +508,7 @@ describe('the design system’s patterns on the demo (D765)', () => {
     expect($('wallet-pill').hidden).toBe(true);
     expect($('status').dataset.state).toBe('logged_out');
     // The logout's outcome is a toast.
-    expect(toastTexts()).toEqual(['Logged out: On this device, in every tab of this site.']);
+    expect(toastTexts()).toEqual(['Signed out: On this device, in every tab of this site.']);
   });
 
   it('a signature is shown confirm-style: the outcome, the chain’s badge, then the signature as a mono row', async () => {
@@ -505,13 +518,13 @@ describe('the design system’s patterns on the demo (D765)', () => {
     await flush();
     const item = $('results').querySelector('li.result.ok')!;
     expect(item.querySelector('.result-title')!.textContent).toBe('EVM personal_sign: signed');
-    expect(item.querySelector('.jp-chain.chain-evm')!.textContent).toBe('Base Sepolia');
+    expect(item.querySelector('.jp-chain.chain-evm')!.textContent).toBe('Base Sepolia (test network)');
     expect([...item.querySelectorAll('.jp-kv dt')].map((d) => d.textContent)).toEqual(['Signature']);
     expect(item.querySelector('.jp-kv dd code')!.textContent).toBe(`0x${'ab'.repeat(65)}`);
     expect(item.querySelector('.result-note')).toBeNull();
     click('sign-stellar');
     await flush();
-    expect($('results').querySelector('li .jp-chain')!.textContent).toBe('Stellar testnet');
+    expect($('results').querySelector('li .jp-chain')!.textContent).toBe('Stellar test network');
   });
 
   it('the stats strip: the latest login’s total, sign-in and wallet-key times; and a restored session', async () => {
@@ -562,7 +575,7 @@ describe('status text', () => {
     expect(statusText(null, 0)).toBe('The Journear client could not start.');
     expect(statusText({ status: 'error', expiresAtMs: null, persistence: null, warning: null }, 0)).toMatch(/Reload/u);
     expect(statusText({ status: 'logged_in', expiresAtMs: null, persistence: 'none', warning: 'storage_unavailable' }, 0)).toBe(
-      'Logged in · persistence: none, every page load signs in again (your browser blocks storage here).',
+      'Signed in · persistence: none, every page load signs in again (your browser blocks storage here).',
     );
   });
 });
@@ -592,6 +605,8 @@ const type = (text: string): void => {
 /** The delegate action the vault was asked to sign, decoded. */
 const signedDelegate = () => decodeNearDelegateAction(fake.near.signDelegateAction.mock.calls.at(-1)![0].delegateAction as Uint8Array);
 
+const FAILED = 'NEAR’s test network refused this transaction, or it failed there: it didn’t go through. Check the guestbook list, then use “Write to the guestbook (no NEAR needed)” if your message isn’t there.';
+const UNCONFIRMED = 'NEAR’s test network didn’t confirm this transaction, so it may or may not have gone through. Check the guestbook list before you try again.';
 const message = (index: number, account_id: string, text: string) => ({ index, account_id, text, block_timestamp_ms: Date.UTC(2026, 10, 11, 9, 30) });
 
 describe('the NEAR card', () => {
@@ -713,7 +728,7 @@ describe('the NEAR card', () => {
     // Synchronously in the click: the request is sent, and no window was opened in advance.
     expect(fake.near.signDelegateAction).toHaveBeenCalledTimes(1);
     expect(fake.prepareApproval).not.toHaveBeenCalled();
-    expect($('near-stage').textContent).toBe('Waiting for your approval in the Journear window…');
+    expect($('near-stage').textContent).toBe('Waiting for your approval in the Journear Passport window…');
     expect(($('near-write-button') as HTMLButtonElement).disabled).toBe(true);
     expect(fake.near.signDelegateAction.mock.calls[0]![0].network).toBe('testnet');
     const d = signedDelegate();
@@ -721,14 +736,14 @@ describe('the NEAR card', () => {
     expect(d.actions).toEqual([{ type: 'functionCall', methodName: 'add_message', args: utf8(JSON.stringify({ text: 'gm from Hana' })), gas: 10_000_000_000_000n, deposit: 0n }]);
     sign.resolve({ signature: 'c2ln', signedDelegateAction: 'U0RB' });
     await settle();
-    expect($('near-stage').textContent).toBe('Sending it through Journear’s relayer, which pays the fee…');
+    expect($('near-stage').textContent).toBe('Sending it. Journear pays the network fee…');
     expect(fake.near.relay).toHaveBeenCalledWith({ network: 'testnet', signedDelegateAction: 'U0RB' });
     rpc.messages = [message(1, NEAR_ACCOUNT, 'gm from Hana'), ...rpc.messages];
     relay.resolve({ transactionHash: TX_HASH, status: 'executed' });
     await settle();
     expect($('near-stage').hidden).toBe(true);
     expect($('near-done').hidden).toBe(false);
-    expect($('near-done-text').textContent).toBe('Written to the guestbook on NEAR testnet. You paid no gas.');
+    expect($('near-done-text').textContent).toBe('Written to the guestbook on NEAR’s test network. Journear paid the network fee, so it cost you nothing.');
     expect(($('near-tx-link') as HTMLAnchorElement).href).toBe(`https://testnet.nearblocks.io/txns/${TX_HASH}`);
     const items = [...$('near-messages').querySelectorAll('li')];
     expect(items).toHaveLength(2);
@@ -750,7 +765,7 @@ describe('the NEAR card', () => {
     rpc.key = null;
     await loginFlow();
     await settle();
-    expect($('near-balance').textContent).toMatch(/^Not on NEAR testnet yet: your first guestbook write creates it/u);
+    expect($('near-balance').textContent).toBe('Not on NEAR’s test network yet: your first guestbook write creates it, at no cost to you.');
     fake.near.activate.mockImplementationOnce(async () => {
       rpc.key = { nonce: 199_999_999_000_000 };
       return { created: true };
@@ -780,7 +795,7 @@ describe('the NEAR card', () => {
     click('near-write-button');
     expect(fake.prepareApproval).toHaveBeenCalledTimes(1);
     expect(fake.near.signDelegateAction).not.toHaveBeenCalled();
-    expect($('near-stage').textContent).toBe('Reading your NEAR account on testnet…');
+    expect($('near-stage').textContent).toBe('Reading your NEAR account…');
     await settle();
     expect($('near-stage').textContent).toBe('Preparing your NEAR account…');
     rpc.key = { nonce: 5_000_000 };
@@ -789,7 +804,7 @@ describe('the NEAR card', () => {
     expect(fake.near.signDelegateAction).toHaveBeenCalledTimes(1);
     // The key's nonce is far below testnet's window: the nonce is the floor, (height − 100) × 10^6 (core’s nearDelegateNonce).
     expect(signedDelegate().nonce).toBe(199_999_900_000_000n);
-    expect($('near-done-text').textContent).toBe('Written to the guestbook on NEAR testnet. Your NEAR account was created for it. You paid no gas.');
+    expect($('near-done-text').textContent).toBe('Written to the guestbook on NEAR’s test network. Your NEAR account was created for it. Journear paid the network fee, so it cost you nothing.');
     // Cached for the session: the next write doesn't activate again.
     type('second');
     click('near-write-button');
@@ -867,7 +882,70 @@ describe('the NEAR card', () => {
     click('near-write-button');
     await settle();
     expect(fake.near.signDelegateAction).toHaveBeenCalledTimes(4);
-    expect($('near-error').textContent).toMatch(/nonce was already used/u);
+    // D889: refused before sending; the request that took its place may have been this text: check first.
+    expect($('near-error').textContent).toBe('Another request from your account just used this one’s place, perhaps from another tab, so this one wasn’t sent. Check the guestbook list for your message before you try again.');
+  });
+
+  it('D889: after delegate_nonce_used, the guestbook is read first: the same message from this account already there, no second approval', async () => {
+    boot();
+    await loginFlow();
+    await settle();
+    rpc.messages = [message(3, NEAR_ACCOUNT, 'from the other tab'), message(2, 'alice.testnet', 'gm')];
+    fake.near.relay.mockRejectedValueOnce(hanaError(4100, { status: 409, reason: 'delegate_nonce_used', accessKeyNonce: '199999900000007' }));
+    type('from the other tab');
+    click('near-write-button');
+    await settle();
+    expect(fake.near.signDelegateAction).toHaveBeenCalledTimes(1);
+    expect(fake.near.relay).toHaveBeenCalledTimes(1);
+    expect($('near-error').hidden).toBe(true);
+    expect($('near-done').hidden).toBe(false);
+    expect($('near-done-text').textContent).toBe('Your message is already in the guestbook.');
+    expect(($('near-tx-link') as HTMLInputElement).hidden).toBe(true);
+    expect($('near-messages').querySelector('li.mine')!.textContent).toContain('from the other tab');
+  });
+
+  it('D889: after delegate_nonce_used, a guestbook that can’t be read means no automatic retry: the check-first sentence', async () => {
+    boot();
+    await loginFlow();
+    await settle();
+    fake.near.relay.mockRejectedValueOnce(hanaError(4100, { status: 409, reason: 'delegate_nonce_used', accessKeyNonce: '199999900000007' }));
+    type('unread list');
+    rpc.listDown = true;
+    click('near-write-button');
+    await settle();
+    expect(fake.near.signDelegateAction).toHaveBeenCalledTimes(1);
+    expect($('near-error').textContent).toBe('Another request from your account just used this one’s place, perhaps from another tab, so this one wasn’t sent. Check the guestbook list for your message before you try again.');
+  });
+
+  it('D889: after delegate_nonce_used, a message not in the guestbook gets the one second approval, as before', async () => {
+    boot();
+    await loginFlow();
+    await settle();
+    rpc.messages = [message(3, NEAR_ACCOUNT, 'something else')];
+    fake.near.relay.mockRejectedValueOnce(hanaError(4100, { status: 409, reason: 'delegate_nonce_used', accessKeyNonce: '199999900000007' }));
+    type('not there yet');
+    click('near-write-button');
+    await settle();
+    expect(fake.near.signDelegateAction).toHaveBeenCalledTimes(2);
+    expect($('near-done-text').textContent).toBe('Written to the guestbook on NEAR’s test network. Journear paid the network fee, so it cost you nothing.');
+  });
+
+  it.each([
+    ['relayer_unavailable', hanaError('api_unavailable', { status: 503, reason: 'relayer_unavailable' }), 'Journear couldn’t finish setting up your NEAR account. Nothing was signed. Try again in a minute.'],
+    ['no answer', hanaError('api_unavailable'), 'Journear couldn’t finish setting up your NEAR account. Nothing was signed. Try again in a minute.'],
+    ['timeout with a transaction', hanaError('api_unavailable', { status: 504, reason: 'timeout', transactionHash: TX_HASH }), 'Your NEAR account is still being set up. Wait a few seconds and try again.'],
+  ] as const)('D889: an activation failure (%s) is about the account, never the message or "Sent, still confirming"', async (_name, error, text) => {
+    boot();
+    rpc.key = null;
+    await loginFlow();
+    await settle();
+    fake.near.activate.mockRejectedValue(error);
+    type('first write');
+    click('near-write-button');
+    await settle();
+    expect(fake.near.signDelegateAction).not.toHaveBeenCalled();
+    expect($('near-pending').hidden).toBe(true);
+    expect($('near-error').textContent).toBe(text);
   });
 
   it('a busy relayer (503 relayer_busy) is retried twice, then said so', async () => {
@@ -886,7 +964,8 @@ describe('the NEAR card', () => {
     click('near-write-button');
     await settle();
     expect(fake.near.relay).toHaveBeenCalledTimes(6);
-    expect($('near-error').textContent).toBe('Journear’s relayer is busy. Try again in a moment.');
+    // D889: busy can follow a send that was dropped: check first.
+    expect($('near-error').textContent).toBe('Journear is busy right now. Check the guestbook list for your message before you try again in a moment.');
   });
 
   it('a relay that timed out may still land: says so and looks at the list again', async () => {
@@ -900,7 +979,7 @@ describe('the NEAR card', () => {
     type('slow one');
     click('near-write-button');
     await settle();
-    expect($('near-error').textContent).toMatch(/it may still land/u);
+    expect($('near-error').textContent).toMatch(/it may still arrive\. Click Refresh on the guestbook list/u);
     expect($('near-messages').textContent).toContain('slow one');
     expect($('near-pending').hidden).toBe(true);
   });
@@ -947,7 +1026,7 @@ describe('the NEAR card', () => {
     click('near-write-button');
     await settle();
     expect($('near-pending').hidden).toBe(true);
-    expect($('near-error').textContent).toMatch(/it may still land/u);
+    expect($('near-error').textContent).toMatch(/it may still arrive\. Click Refresh on the guestbook list/u);
     expect(document.body.innerHTML).not.toContain('onerror="window.__xss');
     expect(document.querySelector('img[src="x"]')).toBeNull();
   });
@@ -976,7 +1055,7 @@ describe('the NEAR card', () => {
     click('near-write-button');
     await settle();
     expect($('near-pending').hidden).toBe(true);
-    expect($('near-error').textContent).toMatch(/The guestbook contract refused the message/u);
+    expect($('near-error').textContent).toMatch(/^The guestbook refused the message/u);
   });
 
   it('near_account_unknown, which the API never sends, is not retried (D788)', async () => {
@@ -1004,7 +1083,7 @@ describe('the NEAR card', () => {
     await settle();
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(fake.near.signDelegateAction).not.toHaveBeenCalled();
-    expect($('near-error').textContent).toBe('This page couldn’t read NEAR testnet (its RPC didn’t answer). Check your connection and try again.');
+    expect($('near-error').textContent).toBe('This page couldn’t reach NEAR’s test network. Check your connection and try again.');
     expect($('near-stage').hidden).toBe(true);
     expect($('error').hidden).toBe(true);
     // The fallback RPC was tried too.
@@ -1012,12 +1091,12 @@ describe('the NEAR card', () => {
   });
 
   it.each([
-    ['the vault refuses an unknown key', 'signDelegateAction', hanaError(4100, { reason: 'near_key_unknown' }), /doesn’t exist on testnet yet/u],
-    ['the vault refuses an expired action', 'signDelegateAction', hanaError(4100, { reason: 'near_delegate_expiry' }), /expired before it was approved/u],
-    ['the user rejects', 'signDelegateAction', hanaError(4001), /^Rejected in the Journear window: nothing was signed\.$/u],
-    ['the relayer refuses the receiver', 'relay', hanaError(4100, { status: 403, reason: 'receiver_not_allowed' }), /pays only for calls to the demo guestbook/u],
-    ['the relayer refuses with a code the demo doesn’t know', 'relay', hanaError(4100, { status: 400, reason: 'brand_new_code' }), /^Journear’s relayer refused this request \(brand_new_code\)/u],
-    ['the relayer is down', 'relay', hanaError('api_unavailable', { status: 503, reason: 'relayer_unavailable' }), /relayer is unavailable right now/u],
+    ['the vault refuses an unknown key', 'signDelegateAction', hanaError(4100, { reason: 'near_key_unknown' }), /^Your NEAR account isn’t set up yet, so nothing was signed\. /u],
+    ['the vault refuses an expired action', 'signDelegateAction', hanaError(4100, { reason: 'near_delegate_expiry' }), /ran out of time before it was approved.*nothing was signed/u],
+    ['the user rejects', 'signDelegateAction', hanaError(4001), /^Rejected in the Journear Passport window: nothing was signed\.$/u],
+    ['the relayer refuses the receiver', 'relay', hanaError(4100, { status: 403, reason: 'receiver_not_allowed' }), /^Journear isn’t set up to pay for this guestbook, so it refused this request\. Nothing was sent\./u],
+    ['the relayer refuses with a code the demo doesn’t know', 'relay', hanaError(4100, { status: 400, reason: 'brand_new_code' }), /^Journear refused this request \(brand_new_code\)/u],
+    ['the relayer is down', 'relay', hanaError('api_unavailable', { status: 503, reason: 'relayer_unavailable' }), /can’t tell whether it went through\. Check the guestbook list/u],
     ['the relayer rate-limits', 'relay', hanaError('rate_limited', { status: 429, reason: 'rate_limited' }), /Too many guestbook writes/u],
   ] as const)('shows a plain message in the card when %s', async (_name, method, error, text) => {
     boot();
@@ -1076,7 +1155,7 @@ describe('the NEAR card', () => {
     expect(tx.actions).toEqual([{ type: 'functionCall', methodName: 'add_message', args: utf8(JSON.stringify({ text: 'signed only' })), gas: 10_000_000_000_000n, deposit: 0n }]);
     await settle();
     const item = $('near-results').querySelector('li')!;
-    expect(item.textContent).toContain('NEAR transaction (add_message on the guestbook): signed, not sent');
+    expect(item.textContent).toContain('NEAR transaction (a message to the guestbook): signed, not sent');
     expect(item.textContent).toContain('Not sent: your NEAR account has no NEAR to pay the network fee.');
     expect(item.textContent).toContain('“Write to the guestbook (no NEAR needed)”');
     expect(rpc.sent).toEqual([]);
@@ -1098,6 +1177,49 @@ describe('the NEAR card', () => {
     expect(item.querySelector('a')!.getAttribute('href')).toBe(`https://testnet.nearblocks.io/txns/${TX_HASH}`);
   });
 
+  it.each([
+    ['failure', 'signed, didn’t go through', FAILED, 1],
+    ['invalid', 'signed, didn’t go through', FAILED, 1],
+    ['none', 'signed, not confirmed', UNCONFIRMED, 2],
+    ['timeout', 'signed, not confirmed', UNCONFIRMED, 1],
+    ['failover', 'signed, not confirmed', UNCONFIRMED, 2],
+  ] as const)('D889: Sign a transaction whose send fails (%s) says it was signed, and what happened to the send', async (answer, title, note, sends) => {
+    boot();
+    rpc.balance = '2000000000000000000000000';
+    await loginFlow();
+    await settle();
+    rpc.sendAnswer = answer;
+    click('sign-near-tx');
+    await settle();
+    // No JSON-RPC answer: the same signed bytes go to the fallback (they can run once only); an answer is final.
+    expect(rpc.sent).toHaveLength(sends);
+    const item = $('near-results').querySelector('li')!;
+    expect(item.querySelector('.result-title')!.textContent).toBe(`NEAR transaction (a message to the guestbook): ${title}`);
+    expect(item.textContent).toContain(note);
+    // The page's own error box says the same.
+    expect($('error').textContent).toBe(note);
+  });
+
+  it.each([
+    ['the person rejects', (): void => void fake.near.signTransaction.mockRejectedValueOnce(hanaError(4001)), 'Rejected in the Journear Passport window: nothing was signed.'],
+    ['the read fails before the window', (): void => {
+      wall += 61_000;
+      rpc.down = true;
+    }, 'This page couldn’t reach NEAR’s test network. Check your connection and try again.'],
+  ] as const)('D889: Sign a transaction that never got signed (%s) says "not signed" and nothing about a send', async (_name, arrange, text) => {
+    boot();
+    await loginFlow();
+    await settle();
+    arrange();
+    click('sign-near-tx');
+    await settle();
+    expect(rpc.sent).toEqual([]);
+    const item = $('near-results').querySelector('li')!;
+    expect(item.querySelector('.result-title')!.textContent).toBe('NEAR transaction (a message to the guestbook): not signed');
+    expect(item.textContent).toContain(text);
+    expect(item.textContent).not.toMatch(/may or may not|approved/u);
+  });
+
   it('Sign a message (NEP-413): this page as the recipient, a fresh 32-byte nonce, signed in the click', async () => {
     boot();
     await loginFlow();
@@ -1105,7 +1227,7 @@ describe('the NEAR card', () => {
     click('sign-near-message');
     expect(fake.near.signMessage).toHaveBeenCalledTimes(1);
     const p = fake.near.signMessage.mock.calls[0]![0];
-    expect(p.message).toBe('Journear Passport testnet demo: sign in with NEAR (NEP-413). This signature moves nothing.');
+    expect(p.message).toBe('Journear Passport demo (test networks): signing in with NEAR. This signature moves nothing.');
     expect(p.recipient).toBe('hana-id-demo-sandbox-dev.tingtc.workers.dev');
     expect((p.nonce as Uint8Array).length).toBe(32);
     await settle();
@@ -1126,5 +1248,65 @@ describe('the NEAR card', () => {
     const d = JSON.parse(copied.at(-1)!) as { addresses: Record<string, string>; errors: { action: string; code: unknown; reason: unknown }[] };
     expect(d.addresses.near).toBe(NEAR_ACCOUNT);
     expect(d.errors.map((e) => [e.action, e.code, e.reason])).toEqual([['near', 4100, 'near_delegate_nonce_used']]);
+  });
+});
+
+describe('the gas-free check-in card (D867)', () => {
+  const SPONSORED = { ...CONFIG, environment: 'local-e2e', evm: { id: 31337, name: 'Local test chain', rpcUrl: 'http://127.0.0.1:4460', explorer: null }, evmSponsor: { chainIds: [31337] } };
+
+  it('sandbox-dev (no evm.sponsor block): the page is what it was, and hana.evm is never read', async () => {
+    expect(CONFIG).not.toHaveProperty('evmSponsor');
+    boot();
+    await loginFlow();
+    await settle();
+    expect($('gas-free')).toBeNull();
+    expect(document.querySelectorAll('main > section').length).toBe(new DOMParser().parseFromString(html, 'text/html').querySelectorAll('main > section').length);
+    expect(fake.evmReads).toBe(0);
+    expect(fake.ethereum.request.mock.calls.some(([a]) => a.method === 'eth_call')).toBe(false);
+  });
+
+  it('the deployed sandbox-dev demo: the configuration its build bakes from envs/sandbox-dev.json gives no card, even when the SDK would offer one', async () => {
+    // Exactly what vite.config.ts and gen-wrangler.ts compute for the deployed demo (no variables: sandbox-dev, its key).
+    const deployed = demoConfigFromVars({}, loadEnv);
+    // If sandbox-dev gets an evm.sponsor block, its deployed demo starts showing the card: this test then needs the
+    // new expectation (and D867's rollout steps), on purpose.
+    expect(deployed, 'envs/sandbox-dev.json has an evm.sponsor block now').not.toHaveProperty('evmSponsor');
+    boot(deployed);
+    // An SDK that sponsors the demo's chain and the local one, and says the app is allowed: only the manifest gate is left.
+    fake.fakeEvm.sponsoredChains = [84532, 31337];
+    await loginFlow();
+    await settle();
+    window.dispatchEvent(new Event('focus'));
+    await settle();
+    expect($('gas-free')).toBeNull();
+    expect(document.body.textContent).not.toContain('Check in');
+    expect(fake.evmReads).toBe(0);
+    expect(fake.fakeEvm.sponsorship).not.toHaveBeenCalled();
+  });
+
+  it('with the block and the app sponsored: the card after the addresses; a refusal in its own box, in the SDK’s words, in diagnostics', async () => {
+    boot(SPONSORED);
+    await loginFlow();
+    await settle();
+    expect($('gas-free')!.previousElementSibling!.id).toBe('wallet');
+    expect(fake.fakeEvm.sponsorship).toHaveBeenCalledWith(31337);
+    fake.fakeEvm.sendSponsored.mockRejectedValueOnce(Object.assign(hanaError(4100, { reason: 'budget_exhausted' }), { userMessage: 'Journear’s free network fees for this app are used up for today. Try again tomorrow.' }));
+    click('gas-free-check-in');
+    expect(fake.fakeEvm.sendSponsored).toHaveBeenCalledWith({ chainId: 31337, calls: [{ to: '0xa84BBd91a395ae028eE2890DcA0e20570C1Aa39e', data: '0x183ff085' }] });
+    // While it runs, the page's other actions wait (one request at a time).
+    expect(($('sign-personal') as HTMLButtonElement).disabled).toBe(true);
+    await settle();
+    expect($('gas-free-error')!.hidden).toBe(false);
+    expect($('gas-free-error-text')!.textContent).toBe('Journear’s free network fees for this app are used up for today. Try again tomorrow.');
+    expect($('error')!.hidden).toBe(true);
+    click('copy-diagnostics');
+    await flush();
+    const d = JSON.parse(copied.at(-1)!) as { errors: { action: string; code: unknown; reason: unknown }[] };
+    expect(d.errors.map((e) => [e.action, e.code, e.reason])).toEqual([['gasFree', 4100, 'budget_exhausted']]);
+    // The next action clears it.
+    click('gas-free-check-in');
+    expect($('gas-free-error')!.hidden).toBe(true);
+    await settle();
+    expect($('gas-free-done')!.hidden).toBe(false);
   });
 });

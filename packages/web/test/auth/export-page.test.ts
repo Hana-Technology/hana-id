@@ -101,6 +101,8 @@ function run(
     clipboard?: { writeText(text: string): Promise<void> } | null;
     /** Batch C11: the context's logoUrl. */
     contextLogo?: string;
+    /** P11 (D934): the context's frame. */
+    frame?: Record<string, unknown>;
   } = {},
 ): Run {
   const chain = o.chain ?? 'stellar';
@@ -180,6 +182,7 @@ function run(
     address: o.address ?? addressFor(chain),
     ...(o.sessionExpiresAtMs === undefined ? {} : { sessionExpiresAtMs: o.sessionExpiresAtMs }),
     ...(o.contextLogo === undefined ? {} : { logoUrl: o.contextLogo }),
+    ...(o.frame === undefined ? {} : { frame: o.frame }),
   };
   win.message(context, ENV.vaultOrigin, vault);
   return {
@@ -302,6 +305,16 @@ describe('/export: the app’s logo (batch C11)', () => {
     const older = run({ env: FILES_ENV, contextLogo: logo('b') });
     await ready(older);
     expect(document.querySelector('img.app-logo')?.getAttribute('src')).toBe(logo('b'));
+  });
+
+  it('P11 (D934): a framed page’s context: the page asking in the box as before, the neutral note under it', async () => {
+    const r = run({ frame: { top: 'https://coffeeclub.example' } });
+    await ready(r);
+    const box = document.querySelector('.asker-framed')!;
+    expect([...box.children].map((c) => c.textContent)).toEqual([`For your wallet in Partner App at ${PARTNER}`, 'Shown inside a page at https://coffeeclub.example.']);
+    // Its "Confirm it's you" sign-in child is told the same.
+    await signIn(r);
+    expect(parseWindowMessage(r.child.received[0], ['hana:auth-params'])?.frame).toEqual({ top: 'https://coffeeclub.example' });
   });
 
   it('never a logo off the build’s files origin, or in a build without one', async () => {
@@ -530,24 +543,40 @@ describe('/export', () => {
     // Typed confirmation.
     const cont = button(/Continue/u) as HTMLButtonElement;
     const input = document.querySelector('input') as HTMLInputElement;
+    // D878: the line under Continue says nothing while Continue waits for the typed word (another reason).
+    const hint = () => document.querySelector('p.guard-hint');
+    expect(hint()?.closest('.guard-hint-box')?.previousElementSibling?.contains(cont)).toBe(true);
+    expect(cont.getAttribute('aria-describedby')).toBe('guard-hint');
+    expect(hint()?.textContent).toBe('');
     expect(cont.disabled).toBe(true);
     input.value = 'export';
     input.dispatchEvent(new Event('input'));
     expect(cont.disabled).toBe(true);
+    expect(hint()?.textContent).toBe('');
     input.value = EXPORT_CONFIRMATION;
     input.dispatchEvent(new Event('input'));
-    // Typed, but the guard (D430) waits for the pointer to move in this window first.
+    // Typed, but the guard (D430) waits for the pointer to move in this window first: the line says so (D878).
     expect(cont.disabled).toBe(true);
+    expect(hint()?.textContent).toBe('Continue turns on when you move your mouse.');
+    // Typing the word, a phone's on-screen keyboard's Enter included, is not keyboard use: the line stays the mouse's.
+    for (const k of [...EXPORT_CONFIRMATION, 'Enter', 'Unidentified', 'Process']) r.win.dispatch('keydown', { key: k, target: input });
+    expect(hint()?.textContent).toBe('Continue turns on when you move your mouse.');
     stillClick(cont);
     expect(r.page.state).toBe('confirm');
     r.win.dispatch('pointermove', { pointerType: 'mouse', movementX: 2, movementY: 0, clientX: 1, clientY: 1 });
     expect(cont.disabled).toBe(false);
+    expect(hint()?.textContent).toBe('');
     click(cont);
     expect(r.page.state).toBe('reveal');
 
     // Show key / Hide key (D268): a click shows it, selectable, and a second click hides it, once the box is ticked.
+    // D878: on the new screen, nothing to say until the box is ticked; then the line under Show key and Copy key.
+    expect(hint()?.textContent).toBe('');
+    expect(hint()?.closest('.guard-hint-box')?.previousElementSibling?.matches('.actions.reveal')).toBe(true);
     tick();
     const { toggle, secret } = revealControls();
+    // Ticked, the guard holds Show key and Copy key: the line names both, as they read.
+    expect(hint()?.textContent).toBe('Show key and Copy key turn on when you move your mouse.');
     expect(secret.textContent).toBe('••••••••');
     expect(secret.hasAttribute('data-shown')).toBe(false);
     expect(toggle.getAttribute('aria-pressed')).toBe('false');
@@ -739,7 +768,7 @@ describe('/export', () => {
     afterEach(() => vi.restoreAllMocks());
     it.each([
       ['NotSupportedError', 1, 'Update it, or use another browser.'],
-      ['OperationError', 4, 'couldn’t create the key the sign-in needs. Try again.'],
+      ['OperationError', 4, 'couldn’t finish setting up the sign-in. Try again.'],
     ] as const)('%s: derive_failed with its own text (asked %i time(s)), no sign-in params', async (name, calls, text) => {
       const spy = vi.spyOn(crypto.subtle, 'generateKey').mockImplementation((() => Promise.reject(new DOMException('a platform message', name))) as typeof crypto.subtle.generateKey);
       const r = run();

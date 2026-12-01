@@ -29,6 +29,7 @@ function orgsApi(write: (c: Call) => Answer = () => ({ body: { ok: true } }), de
     if (c.method !== 'GET') return write(c);
     if (c.path === '/api/orgs') return { body: { orgs: ORGS } };
     if (c.path === '/api/invites/new-orgs') return { body: { invites: [], truncated: false } };
+    if (/^\/api\/orgs\/[^/]+\/platform$/u.test(c.path)) return { body: { keys: [], platform: { orgId: 'org', enabled: false, frozen: false, maxApps: 10, creationsPerDay: 5, proposalsPerDay: 30, setBy: null, setAt: null } } };
     const m = /^\/api\/orgs\/([^/]+)(\/changes)?$/u.exec(c.path);
     if (m && m[2]) return { body: { changes: [] } };
     if (m && all[m[1]!]) return { body: all[m[1]!] };
@@ -302,7 +303,7 @@ describe('navigation', () => {
       ['Overview', ['Status']],
       ['Partners', ['Organisations']],
       ['Support', ['Users', 'Support ID lookup']],
-      ['Security', ['Security & monitoring', 'Feed and notices', 'Pending upgrades', 'Playbooks', 'Audit log']],
+      ['Security', ['Security & monitoring', 'Feed and notices', 'Partner labels', 'Platform queue', 'Pending upgrades', 'Playbooks', 'Audit log']],
       ['Email login', ['Email issuer', 'Account links']],
       ['Money', ['Reports', 'Statements', 'Rates']],
       ['System', ['Retention']],
@@ -339,5 +340,44 @@ describe('the Retention screen (C13; readiness 7.17)', () => {
     expect(text).toContain('key exports and mainnet demo signatures 24 months');
     expect(text).toContain('key exports and mainnet demo signatures (24 months): 12');
     expect(text).toContain('key exports and mainnet demo signatures of scopes left without apps: 2');
+  });
+});
+
+describe('the audit page names and filters every actor kind (D916)', () => {
+  it('offers "Platform key" in "Done by", sends actorKind=platform, keeps it in the CSV link, and names a platform app change', async () => {
+    const change = { seq: 9, at: T, orgId: 'org_lumen', appId: 'app_pay', scopeId: 's_pay', kind: 'origin.proposed', detail: {}, actorKind: 'platform', actorId: 'pkc_Nt4Wq8Rb2m', requestId: 'req_platform1' };
+    const s = boot('/audit?orgId=org_lumen&actorKind=platform', (c) => (c.path.startsWith('/api/audit?') ? { body: { rows: [], changes: [change], directory: null } } : { status: 404, body: { error: { code: 'not_found', message: 'x' } } }));
+    await vi.waitFor(() => expect(s.text()).toContain('Audit log'));
+    await vi.waitFor(() => expect(s.text()).toContain('pkc_Nt4Wq8Rb2m'));
+    const select = s.form().querySelector('[name="actorKind"]') as unknown as HTMLSelectElement;
+    const options = [...select.querySelectorAll('option')].map((o) => [o.getAttribute('value'), o.textContent]);
+    expect(options).toEqual([['', 'Anyone'], ['hana', 'Journear staff'], ['member', 'Members'], ['system', 'System'], ['link', 'Account link'], ['platform', 'Platform key']]);
+    expect([...select.querySelectorAll('option')].filter((o) => o.hasAttribute('selected')).map((o) => o.getAttribute('value'))).toEqual(['platform']);
+    expect(s.api().some((c) => c.path.startsWith('/api/audit?') && new URLSearchParams(c.path.split('?')[1]).get('actorKind') === 'platform')).toBe(true);
+    expect(main(s).querySelector('a[href^="/api/audit.csv?"]')!.getAttribute('href')).toContain('actorKind=platform');
+    expect(s.text()).toContain('Platform keypkc_Nt4Wq8Rb2m');
+  });
+});
+
+const main = (s: ReturnType<typeof boot>) => s.main();
+
+describe('the audit page’s person filter (D925 after PR 153’s review)', () => {
+  it('keeps a person’s audit reference out of every URL: sent in a POST body, the address, links and the CSV link without it; one in an old URL is dropped', async () => {
+    const REF = 'lr1_AbCdEfGhIjKlMnOpQrStUA';
+    const s = boot(`/audit?orgId=org_lumen&target=${REF}`, (c) => (c.path.startsWith('/api/audit') ? { body: { rows: [], changes: null, directory: null } } : { status: 404, body: { error: { code: 'not_found', message: 'x' } } }));
+    await vi.waitFor(() => expect(s.text()).toContain('Audit log'));
+    // An old URL's target is never read: the first read is the GET without it.
+    expect(s.api().filter((c) => c.path.startsWith('/api/audit')).map((c) => [c.method, c.path])).toEqual([['GET', '/api/audit?orgId=org_lumen']]);
+    (s.form().querySelector('[name="target"]') as unknown as HTMLInputElement).value = ` ${REF} `;
+    s.submit();
+    await vi.waitFor(() => expect(s.api().some((c) => c.method === 'POST' && c.path.startsWith('/api/audit?'))).toBe(true));
+    const post = s.api().find((c) => c.method === 'POST' && c.path.startsWith('/api/audit?'))!;
+    expect(post.body).toEqual({ target: REF });
+    expect(post.path).not.toContain('lr1_');
+    expect(s.w.location.href).not.toContain('lr1_');
+    expect(JSON.stringify(s.w.history.state ?? null)).not.toContain('lr1_');
+    await vi.waitFor(() => expect(main(s).querySelector('a[href^="/api/audit.csv"]')).toBeNull());
+    for (const a of main(s).querySelectorAll('a')) expect(a.getAttribute('href') ?? '').not.toContain('lr1_');
+    expect([...main(s).querySelectorAll('button')].some((b) => b.textContent === 'Download CSV')).toBe(true);
   });
 });

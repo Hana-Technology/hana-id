@@ -13,7 +13,7 @@ The packages aren't on a registry yet. Journear sends you the tarballs with thei
 install them together, next to your React:
 
 ```sh
-npm install ./hana-id-core-0.4.1.tgz ./hana-id-web-0.4.1.tgz ./hana-id-react-0.4.1.tgz
+npm install ./hana-id-core-0.5.0.tgz ./hana-id-web-0.5.0.tgz ./hana-id-react-0.5.0.tgz
 ```
 
 Peer dependency: `react` `^18.0.0 || ^19.0.0` (tested with 18.3.1 and 19.3.1). ESM only, with TypeScript
@@ -69,7 +69,11 @@ const { demo, known } = useMainnetDemo();                     // Journear's sand
   `login()` returns is already marked handled, so `onClick={login}` never raises an unhandled rejection. `logout()`
   and `exportKey()` reject as usual: handle them.
 - `useHana().client` is the underlying `HanaClient`, for what the hooks don't wrap (events, auto-approve,
-  `revokeOtherDevices`, NEAR).
+  `revokeOtherDevices`, NEAR, and 0.5.0's gas sponsorship for EVM actions: `client.evm.sponsorship()` and
+  `client.evm.sendSponsored()`, not live yet).
+- To show an error to your user, use `error.userMessage` (0.5.0), never `error.message`. A `login_cancelled` in
+  `useHana().error` is usually the user closing the window; with `data.reason: 'link_remove'` they removed a linked
+  sign-in method. Neither is a failure.
 - NEAR (0.4.0) has no hook yet: `useWallet` and `useHana().exportKey` take `'stellar'` and `'evm'` only. The account
   is `useHana().addresses?.near`; sign and relay with `useHana().client?.near` and export with
   `client.exportKey('near')` (the partner guide's section 8).

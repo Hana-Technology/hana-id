@@ -4,9 +4,9 @@
 //
 //   HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/demo-near-shots.spec.ts
 import { type Page } from '@playwright/test';
-import { base64Decode, decodeNearSignedDelegateAction } from '@hana-id/core';
-import { API_URL, DEMO_ORIGIN, DEMO_PK, E2E_GUESTBOOK, NEAR_RPC } from '../src/stack.ts';
-import { approve, chooseAccount, expect, newApp, test } from './fixtures.ts';
+import { routeNearRelayer } from '../src/near-relay.ts';
+import { DEMO_ORIGIN, E2E_GUESTBOOK, NEAR_RPC } from '../src/stack.ts';
+import { DEMO_APP, approve, chooseAccount, expect, newApp, test } from './fixtures.ts';
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
 const VIEWPORTS = { desktop: { width: 1100, height: 1000 }, phone: { width: 390, height: 844 } } as const;
@@ -55,36 +55,31 @@ test('screens of the NEAR card', async ({ page, browserName, google }) => {
   const activation = gate();
   const relaying = gate();
   let failNext = false;
-  const cors = { 'access-control-allow-origin': DEMO_ORIGIN, 'access-control-allow-methods': 'POST, OPTIONS', 'access-control-allow-headers': 'content-type, x-hana-key' };
-  await page.route(`${API_URL}/v1/near/*`, async (route) => {
-    const req = route.request();
-    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
-    const body = req.postDataJSON() as Record<string, string>;
-    if (req.url().endsWith('/activate')) {
-      await activation.wait;
-      const answer = await chain('e2e_near_activate', { account_id: body.accountId });
-      return route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: JSON.stringify(answer) });
-    }
-    if (failNext) return route.fulfill({ status: 403, headers: cors, contentType: 'application/json', body: JSON.stringify({ code: 'receiver_not_allowed', error: 'receiver not allowed' }) });
-    await relaying.wait;
-    const { delegateAction: d } = decodeNearSignedDelegateAction(base64Decode(body.signedDelegateAction!));
-    const { text } = JSON.parse(new TextDecoder().decode((d.actions[0] as { args: Uint8Array }).args)) as { text: string };
-    await chain('e2e_guestbook_add', { account_id: d.senderId, text, nonce: String(d.nonce) });
-    return route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: JSON.stringify({ transactionHash: '4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi', status: 'executed' }) });
+  // The shared relay (src/near-relay.ts), held at each stage and refusing the write when asked.
+  const relayer = await routeNearRelayer(page, ['demo'], {
+    intercept: async (kind) => {
+      if (kind === 'activate') {
+        await activation.wait;
+        return undefined;
+      }
+      if (failNext) return { status: 403, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: 'receiver_not_allowed', error: 'receiver not allowed' }) };
+      await relaying.wait;
+      return undefined;
+    },
   });
   // Other writers, one of them hostile.
   await chain('e2e_guestbook_add', { account_id: 'alice.testnet', text: 'First! gm from NEAR testnet 🌸' });
   await chain('e2e_guestbook_add', { account_id: 'mallory.testnet', text: '<img src=x onerror=alert(1)> ‮gnp.exe https://evil.example' });
   await chain('e2e_guestbook_add', { account_id: 'a'.repeat(20) + '.' + 'b'.repeat(20) + '.testnet', text: 'Building on NEAR with Journear Passport: sign in with email, write with zero NEAR, no extension, no seed phrase.' });
 
-  await newApp({ name: 'Hana ID demo', origins: [DEMO_ORIGIN], publishableKey: DEMO_PK });
+  await newApp(DEMO_APP);
   await page.setViewportSize(VIEWPORTS.desktop);
   await page.goto(`${DEMO_ORIGIN}/`);
-  await expect(page.locator('#status')).toHaveText('Logged out.');
+  await expect(page.locator('#status')).toHaveText('Signed out.');
   await shots(page, '01-signed-out', { full: true });
 
   const popup = page.waitForEvent('popup');
-  await page.getByRole('button', { name: 'Log in with Google' }).click();
+  await page.getByRole('button', { name: 'Sign in with Google' }).click();
   await chooseAccount(await popup);
   await expect(page.locator('#near')).toBeVisible();
   await expect(page.locator('#near-messages li')).toHaveCount(3);
@@ -100,15 +95,18 @@ test('screens of the NEAR card', async ({ page, browserName, google }) => {
   await page.bringToFront();
   await shots(page, '03-stage-preparing');
   activation.open();
-  await expect(page.locator('#near-stage')).toHaveText('Waiting for your approval in the Journear window…');
+  await expect(page.locator('#near-stage')).toHaveText('Waiting for your approval in the Journear Passport window…');
   await shots(page, '04-stage-approving');
-  await expect(approval.getByRole('heading', { name: 'NEAR transaction, fee paid by a relayer' })).toBeVisible();
+  // D808: the plain summary leads; the request's kind heading is in the details.
+  // D885: the demo guestbook's write is a reviewed call: plain words, the contract named as checked by Journear.
+  await expect(approval.locator('h2.summary-headline')).toHaveText(/wants to add a message to the demo guestbook$/u);
+  await expect(approval.locator('p.summary-line').last()).toHaveText(`It uses Journear demo guestbook (${E2E_GUESTBOOK}, checked by Journear).`);
   for (const scheme of ['light', 'dark'] as const) {
     await approval.emulateMedia({ colorScheme: scheme });
     await approval.screenshot({ path: `${SHOTS}/04-approval-window-${scheme}.png`, fullPage: true, animations: 'disabled' });
   }
   await approve(approval);
-  await expect(page.locator('#near-stage')).toHaveText('Sending it through Journear’s relayer, which pays the fee…');
+  await expect(page.locator('#near-stage')).toHaveText('Sending it. Journear pays the network fee…');
   await shots(page, '05-stage-relaying');
   relaying.open();
   await expect(page.locator('#near-done')).toBeVisible();
@@ -120,6 +118,8 @@ test('screens of the NEAR card', async ({ page, browserName, google }) => {
   await page.locator('#near-text').fill('this one is refused');
   await approveNext(page, approval, () => page.getByRole('button', { name: 'Write to the guestbook (no NEAR needed)' }).click());
   await expect(page.locator('#near-error')).toBeVisible();
+  // D889: plain words, before anything was sent.
+  await expect(page.locator('#near-error-text')).toHaveText('Journear isn’t set up to pay for this guestbook, so it refused this request. Nothing was sent. Tell the Journear team.');
   await page.bringToFront();
   await shots(page, '07-error');
 
@@ -128,4 +128,5 @@ test('screens of the NEAR card', async ({ page, browserName, google }) => {
   await expect(page.locator('#near-results li').first()).toContainText('signed, not sent');
   await page.bringToFront();
   await shots(page, '08-transaction-not-sent');
+  expect(relayer.problems).toEqual([]);
 });

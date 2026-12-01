@@ -2,17 +2,28 @@
 // validate with them) with their TS types. The enum lists are the single source for the databases' CHECK lists: the
 // migration tests compare them.
 import { urlString, z } from '@hana-id/env/zod';
+import { APP_CREATOR_KINDS } from './shared-scope.ts';
 
 // ---- enums shared with the migrations ----
 
 export const ENVIRONMENTS = ['test', 'live'] as const;
 export const ROLES = ['owner', 'viewer'] as const;
-export const ACTOR_KINDS = ['member', 'hana', 'system', 'link'] as const;
-export const PROPOSER_KINDS = ['member', 'hana', 'system'] as const;
+/**
+ * Who wrote an `app_changes` row (the API's ledger; its trigger `app_changes_actor_kind`, migration 0027). `platform`
+ * is a network's backend through its platform key (D916; docs/partner-platform-spec.md): the ledger and the views can
+ * hold and show it, and nothing acts as it yet (the `actor` union below has no `platform` member).
+ */
+export const ACTOR_KINDS = ['member', 'hana', 'system', 'link', 'platform'] as const;
+export type ActorKind = (typeof ACTOR_KINDS)[number];
+/** Who wrote a console `audit_log` row (CONSOLE_DB's CHECK): the console's own actors only, never `platform`. */
+export const AUDIT_LOG_ACTOR_KINDS = ['member', 'hana', 'system', 'link'] as const;
+/** Who proposed a guarded change (`guarded_changes.proposed_by_kind`; its triggers, migration 0027). */
+export const PROPOSER_KINDS = ['member', 'hana', 'system', 'platform'] as const;
+export type ProposerKind = (typeof PROPOSER_KINDS)[number];
 export const GUARDED_CHANGE_KINDS = ['origin_add', 'policy_set', 'raw_sign_on'] as const;
 export const GUARDED_CHANGE_STATUSES = ['pending', 'active', 'cancelled', 'ended'] as const;
 export const WAIVERS = ['loopback', 'no_session'] as const;
-export const SECURITY_EVENT_KINDS = ['drift', 'breaker', 'owner_cap', 'owner_allowance_low', 'home_budget_high', 'near_relay_budget_high', 'near_relay_balance_low'] as const;
+export const SECURITY_EVENT_KINDS = ['drift', 'breaker', 'owner_cap', 'owner_allowance_low', 'home_budget_high', 'near_relay_budget_high', 'near_relay_balance_low', 'evm_relay_budget_high', 'evm_relay_balance_low', 'evm_relay_stuck', 'evm_relay_receipt_odd', 'evm_relay_nonce_taken', 'evm_billing_late', 'near_billing_late', 'evm_relay_closed_slot_mined', 'neon_compute_high', 'evm_relay_auto_resumed', 'label_proposed', 'label_blocked', 'label_live', 'platform_quota', 'platform_auth_failures', 'link_lookup_volume', 'shared_wallet_policy', 'shared_scope_unmarked'] as const;
 export const ORG_KINDS = ['partner', 'internal'] as const;
 export const ORG_STATUSES = ['active', 'frozen'] as const;
 export const GRANTOR_KINDS = ['member', 'hana'] as const;
@@ -31,6 +42,22 @@ export const STEP_UP_KINDS = [
   'member.role',
   'member.remove',
   'org.policy',
+  /** D894: a partner label document proposed (a guarded change) or removed (immediate), both bound to the change. */
+  'labels.set',
+  'labels.remove',
+  /**
+   * D918: a platform key registered by an on-chain owner of each scope it names, a staff-registered key accepted (which
+   * counts as its confirmation), and a waiting key confirmed so it is in force at once. Revoking and cancelling are
+   * immediate owner routes (kill switches), with no fresh sign-in.
+   */
+  'platform.key_add',
+  'platform.key_accept',
+  'platform.key_confirm',
+  /**
+   * D931: an owner's confirmation of web addresses the platform asked for (or staff added to a shared wallet), bound to
+   * exactly that set (layouts.ts originConfirmDigest); they are in force at once.
+   */
+  'origin.confirm',
 ] as const;
 export const OWNER_ACTION_METHODS = ['propose_change', 'execute_change', 'cancel_change', 'remove_client', 'disable_shared_login'] as const;
 
@@ -60,6 +87,10 @@ export const RPC_CODES = [
   'invalid_client_proof',
   'owner_nonce_mismatch',
   'passkeys_required',
+  /** D894: a partner label document the parser or the server's rules refuse (the problems are listed in `error`). */
+  'label_invalid',
+  /** D925: a Support ID that more than one person of the org holds (40 bits collide rarely): ask for the User ID. */
+  'ambiguous',
   'internal',
 ] as const;
 export type RpcCode = (typeof RPC_CODES)[number];
@@ -70,6 +101,7 @@ export const RPC_HTTP_STATUS: Record<RpcCode, number> = {
   bad_request: 400,
   origin_refused: 400,
   policy_invalid: 400,
+  label_invalid: 400,
   env_mismatch: 400,
   invalid_client_proof: 400,
   forbidden: 403,
@@ -82,6 +114,7 @@ export const RPC_HTTP_STATUS: Record<RpcCode, number> = {
   not_pending: 409,
   conflict: 409,
   key_limit: 409,
+  ambiguous: 409,
   no_security_contact: 409,
   owner_nonce_mismatch: 409,
   passkeys_required: 403,
@@ -183,6 +216,18 @@ export const guardedChange = z
     expeditedBy: z.string().optional(),
     cancelledBy: z.string().optional(),
     cancelledAt: ms.optional(),
+    /** D931: the proposing request (its web addresses are confirmed together), for a platform or four-eyes proposal. */
+    requestId: z.string().optional(),
+    /** D931: a staff proposal under four eyes (a platform-created app or a shared wallet): it waits for a second person. */
+    secondPerson: z.boolean().optional(),
+    /** D931: when a second person confirmed it (it came into force then), and whether an owner or staff. */
+    confirmedAt: ms.optional(),
+    confirmedByKind: z.enum(['member', 'hana']).optional(),
+    /**
+     * D934: an origin add whose web address the app may use only inside a frame (inside one of its other web
+     * addresses, as a network's widget), as its gate row holds it (migration 0035).
+     */
+    frameOnly: z.literal(true).optional(),
   })
   .strict();
 export type GuardedChange = z.infer<typeof guardedChange>;
@@ -200,6 +245,13 @@ export const appSummary = z
     logoUrl: urlString().optional(),
     /** Email login is on (`apps.login_methods` lists it; an API before batch 9's build omits it). */
     emailOn: z.boolean().optional(),
+    /**
+     * D925: the app's scope is marked as shared (`scopes.app_user_ids`), so the Users screen offers its owners the search
+     * across apps. An API before D925's build omits it in the list (the detail has had it since D915).
+     */
+    sharedScope: z.boolean().optional(),
+    /** D930: who created the app (`platform`: a network's backend through its platform key), for the list's marker. */
+    createdByKind: z.enum(APP_CREATOR_KINDS).optional(),
     createdAt: ms,
   })
   .strict();
@@ -210,7 +262,7 @@ export const appDetail = appSummary
     orgId: id,
     originsVersion: z.number().int().nonnegative(),
     settingsVersion: z.number().int().nonnegative(),
-    origins: z.array(z.object({ origin: z.string(), display: z.string(), idn: z.boolean(), activeFrom: ms.nullable(), changeId: id.optional() }).strict()),
+    origins: z.array(z.object({ origin: z.string(), display: z.string(), idn: z.boolean(), activeFrom: ms.nullable(), changeId: id.optional(), frameOnly: z.literal(true).optional() }).strict()),
     settings: z
       .object({
         persistence: z.enum(['session', 'none']),
@@ -230,6 +282,27 @@ export const appDetail = appSummary
         mainnetDemo: z.boolean().optional(),
       })
       .strict(),
+    /**
+     * D915 (migration 0026): the app's scope is marked as shared by several partners' apps (`scopes.app_user_ids`), and
+     * who created the app. `sharedWallet` is `autoApproveRefused` of the two: no auto-approve policy, and the screens
+     * hide the policy editor. An API before 0026's build omits all three.
+     */
+    sharedScope: z.boolean().optional(),
+    createdByKind: z.enum(APP_CREATOR_KINDS).optional(),
+    sharedWallet: z.boolean().optional(),
+    /**
+     * D919 (migration 0030): which User ID the app gives its users, fixed at creation: `scope`, the person's one User ID
+     * for every app of the scope; `app`, an ID of the app's own (an app created on a scope marked as shared). An API
+     * before 0030's build omits it.
+     */
+    userIds: z.enum(['scope', 'app']).optional(),
+    /** D930: the platform key (`pkc_…`) that created the app, for an app the platform created. */
+    createdByKey: z.string().regex(/^pkc_[1-9A-HJ-NP-Za-km-z]{12,17}$/u).optional(),
+    /**
+     * D930: who holds the partner suspension (bit 4) while it is set: `member` (an owner in the console, or staff on
+     * that bit) or `platform` (the org's backend through its platform key, which may lift only its own).
+     */
+    partnerBitBy: z.enum(['member', 'platform']).optional(),
     changes: z.array(guardedChange),
     keys: z.array(keyView),
   })
@@ -375,7 +448,7 @@ export const auditRow = z
   .object({
     seq: z.number().int().positive(),
     at: ms,
-    actorKind: z.enum(ACTOR_KINDS),
+    actorKind: z.enum(AUDIT_LOG_ACTOR_KINDS),
     actorId: z.string(),
     actorEmail: z.string().optional(),
     actorSub: z.string().optional(),

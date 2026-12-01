@@ -81,7 +81,7 @@ const nearRelayBudgetHigh: Playbook = {
   kind: 'incident',
   severity: 'warning',
   status: 'live',
-  summary: "A `near_relay_budget_high` security event: a day's NEAR relay spend (gas and activations paid for Journear's NEAR wallets) reached 80% of `near.relay.dailyBudgetNear` (sandbox-dev 6 NEAR).",
+  summary: "A `near_relay_budget_high` security event: a day's NEAR relay spend (gas and activations paid for Journear's NEAR wallets) reached 80% of `near.relay.dailyBudgetNear` (sandbox-dev 5 NEAR).",
   signals: ["A `near_relay_budget_high` row in the admin's Security & monitoring, emailed by the feed (one a day; amounts only)."],
   impact: ["At the budget every relay and activation answers `503 relay_budget_exhausted` until 00:00 UTC; an app at its own day budget (`appDailyBudgetNear`) answers `429 app_budget_exhausted`. Logins, owner actions and Passport Home are on other accounts and unaffected."],
   steps: [
@@ -100,7 +100,7 @@ const nearRelayBalanceLow: Playbook = {
   kind: 'incident',
   severity: 'warning',
   status: 'live',
-  summary: "A `near_relay_balance_low` security event: the hourly check found `near.relay.account` below `near.relay.lowBalanceNear` (default 2 NEAR; sandbox-dev 9), or missing.",
+  summary: "A `near_relay_balance_low` security event: the hourly check found `near.relay.account` below `near.relay.lowBalanceNear` (2 NEAR, sandbox-dev too), or missing.",
   signals: ["A `near_relay_balance_low` row in the admin's Security & monitoring, emailed by the feed (one a day; the account and its balance).", "`502 near_rejected` from `/v1/near/relay` with `near_relay_balance_short` in the API log (the relays in flight outgrew the balance)."],
   impact: ['Relays and activations fail (`502 near_rejected`) once the account can no longer cover the relays in flight; their budget reservation is kept. Nothing else uses this account.'],
   steps: [
@@ -111,6 +111,220 @@ const nearRelayBalanceLow: Playbook = {
   followUps: ['If the account was missing, re-create it and re-add the keys (`near-relay-keys`), then re-upload `NEAR_RELAY_KEYS`.'],
   refs: ['docs/operations.md#near-relay-meta-transactions-d730d739', 'D736'],
   related: ['near-relay-budget-high'],
+};
+
+// Gas sponsorship (EVM, D843, D851; staff's name for it since D879): one playbook per security event kind, written for a founder or a
+// support person (D853: plain words; technical names only where an engineer acts). The events are the sponsorship
+// handlers' (D848, D852; docs/operations.md's alert table); sponsorship isn't switched on in any env yet.
+const evmRelayPaused: Playbook = {
+  id: 'evm-relay-paused',
+  title: 'Gas sponsorship is paused or slow',
+  kind: 'incident',
+  severity: 'critical',
+  status: 'live',
+  summary: "An `evm_relay_stuck` security event, or the System status tile “Gas sponsorship” saying “Paused: needs a person” or “Paused: needs money”: the relayer that pays users' gas stopped, turned a user's action away for a reason on our side, or has a transaction waiting too long.",
+  signals: [
+    "The tile “Gas sponsorship (Base Sepolia)” on System status says “Paused: needs a person” or “Paused: needs money”, with why in one sentence and numbered steps; or its “Waiting to go through” line is amber.",
+    "An `evm_relay_stuck` row in the admin's security events, emailed by the feed (at most one an hour per network), with one of: `halted` (the relayer stopped itself; `haltCode` the network's refusal), `rejected` (a refusal on our side turned a user's action away), `oldestPendingMs` or `oldestUnacceptedMs` over 2 minutes (the oldest transaction not on the network, or not taken by any node), or a send still unsettled after 10 minutes.",
+    "An `evm_relay_stuck` row with `rejected: gas_limit` and `gas model: yes` (its own row, at most one an hour per network): the network refused the gas Journear set for a user's action. The relayer does not pause for it and the user is not charged; it is a fault in Journear's gas settings or formula.",
+  ],
+  impact: [
+    "While it is paused gas sponsorship is stopped for everyone: apps tell their users the offer is paused. Nothing is lost and no money moves by itself; transactions already sent are still looked after.",
+    "How urgent: soon, not an emergency, unless the reason says the relayer's key is being used somewhere else: then at once.",
+  ],
+  steps: [
+    { title: 'Read the tile', who: 'anyone', detail: "Open System status. The tile says why in one sentence and what to do as numbered steps. The code for engineers under it (for example `relayer_cannot_send · insufficient_funds`) is what to quote to an engineer." },
+    { title: 'Do the steps', who: 'a founder', detail: "Follow the numbered steps on the tile. Most often the relayer wallet is out of test ETH: first open the wallet on the block explorer, and if money went out in transfers nobody at Journear made, stop and tell an engineer now (the next step); otherwise send the amount the tile names to its address from a Base Sepolia faucet, once (the tile's balance can be up to 30 s old: press Check again on the tile to see the new amount, never send twice). It restarts by itself within 2 minutes of the money arriving (D890, where the settings switch it on), and the tile then says “Restarted by itself after a refill”: you don't need to press Resume. Press Resume on the Gas sponsorship page only when the tile says it can't or hasn't restarted by itself (it already restarted by itself 3 times today, it ran out again within 30 minutes of restarting by itself, the relayer saw another problem during the pause, restarting by itself is switched off in the settings, there is no second network server from another provider, the two network servers don't agree about the wallet, or the tile names another thing holding it back), after the same check of the wallet; if Resume says no, ask an engineer. Every tool there asks for a note, says what it will do before it does it, and is recorded in the audit log." },
+    { title: 'If the key may be someone else’s, the engineer first', who: 'a founder', detail: "If the box says the key may be used by someone else (a slot used by a transaction Journear didn't send, a gap, more transactions than the relayer sent, the network saying another sender holds its numbers, or a program attached to the relayer wallet, D890 review): don't send money to the wallet; tell an engineer now. The engineer follows “A relayer key leaked” in the runbook (gas sponsorship off, the money moved out, the key replaced), then uses the slot tools under Advanced. Press Resume only when the engineer says the key is safe or replaced: the page asks you to confirm that, also when such a sign was seen after a pause that started for another reason. Your tick is your own recorded statement, not a second person's approval." },
+    { title: 'Ask an engineer when the steps say so', who: 'a founder', detail: "If the records disagree (a bug), or Resume keeps being refused for the same reason, stop and ask an engineer. The relayer refuses anything unsafe itself; never work around a refusal." },
+    { title: 'Not paused, only slow or one refusal', who: 'anyone', detail: "With no pause, a transaction waiting over 2 minutes usually means the network is busy: the relayer raises its fee every minute and it clears by itself. With `rejected` only, check the wallet's balance on the tile. If either lasts an hour, ask an engineer to look." },
+    { title: 'A gas refusal (`gas model: yes`)', who: 'a founder', detail: "Nothing to fund and nothing to resume: give an engineer the time and the network. The engineer compares the refused transactions' gas (the relayer's records, `evm_sponsor_sends.gas_limit`) with the network's limits and the manifest's `maxGasPerTx`, and fixes the gas settings or the formula (apps/api/src/evm/op-fee.ts). Until then those actions keep being turned away with “couldn't send this right now”." },
+  ],
+  verify: ['The tile says “Working”, and the next sponsored action goes through.'],
+  followUps: ["If the wallet ran out of money, check whether the daily budget or the low-balance line in the settings should be higher."],
+  refs: ['docs/operations.md#gas-sponsorship-in-the-admin-portal-d843', 'docs/operations.md#the-relayer-what-it-does-when-it-stops-what-to-do-d851-built-not-live', 'D843', 'D851'],
+  related: ['evm-relay-balance-low', 'evm-relay-slot-taken', 'evm-relay-auto-resumed'],
+};
+
+// The relayer's one automatic restart (D890): a pause for money ended by itself after a refill, on its own evidence.
+const evmRelayAutoResumed: Playbook = {
+  id: 'evm-relay-auto-resumed',
+  title: 'Gas sponsorship: restarted by itself after the relayer wallet was refilled',
+  kind: 'incident',
+  severity: 'info',
+  status: 'live',
+  summary: "An `evm_relay_auto_resumed` security event: the relayer had paused because its wallet was out of money, the wallet then had enough again, and the relayer restarted itself after checking the network (with a second network endpoint) found nothing else wrong.",
+  signals: ["An `evm_relay_auto_resumed` row in the admin's security events, emailed by the feed (one per restart: the network, the time, and how many times it restarted by itself that UTC day).", "On the Gas sponsorship page, the staff log's newest line: “Restarted by itself after a refill”, by the relayer itself, with what it saw (the balance, the network's counts, the block) in its note."],
+  impact: ["Nothing is wrong if someone at Journear just sent money to the relayer wallet: gas sponsorship works again.", "How urgent: look today. If nobody at Journear sent that money, someone else did (anyone can send money to a wallet): that is harmless in itself, but say so to an engineer."],
+  steps: [
+    { title: 'Check who sent the money', who: 'anyone', detail: "Ask in the team who sent test ETH to the relayer wallet. If it was one of us, there is nothing more to do." },
+    { title: 'Check the wallet’s transactions', who: 'anyone', detail: "On the Gas sponsorship page, open the relayer wallet on the block explorer. The money that went out should be Journear's own sponsored actions (many small transactions). If money went out in transfers nobody at Journear made, tell an engineer now: the engineer follows “A relayer key leaked” in docs/operations.md." },
+    { title: 'If it keeps happening', who: 'a founder', detail: "It restarts by itself at most 3 times a UTC day, never when it ran out again within 30 minutes of the last time, and never after another problem was seen during the pause: then it waits for a person. If it runs out every day, keep more in the wallet, or check whether the daily budget is right." },
+  ],
+  verify: ['The tile says “Working”, and the next sponsored action goes through.'],
+  followUps: ['If the money came from outside Journear, note it in the decision log.'],
+  refs: ['docs/operations.md#the-relayer-what-it-does-when-it-stops-what-to-do-d851-built-not-live', 'D890', 'D851'],
+  related: ['evm-relay-paused', 'evm-relay-balance-low', 'relayer-key-stolen'],
+};
+
+const evmRelayBalanceLow: Playbook = {
+  id: 'evm-relay-balance-low',
+  title: "Gas sponsorship: the relayer wallet is running low",
+  kind: 'incident',
+  severity: 'warning',
+  status: 'live',
+  summary: "An `evm_relay_balance_low` security event, or the tile saying “Low on money”: the relayer's wallet holds less than `lowBalanceEth` (sandbox-dev 0.05 test ETH), or too little to cover three times over everything in flight plus the next action.",
+  signals: ["The tile “Gas sponsorship” says “Low on money”.", "An `evm_relay_balance_low` row in the admin's security events, emailed by the feed (one a day per network: the wallet, its balance, the low line, and `neededWei` when it fired at a send)."],
+  impact: ["Below the cover for what is in flight, new actions are already turned away (users read “paused”), so the wallet never runs dry by itself. Above it, nothing stops yet.", "How urgent: today."],
+  steps: [
+    { title: 'Check it is ordinary use', who: 'anyone', detail: "On the Gas sponsorship page, open the relayer wallet on the block explorer. Many small transactions to users' accounts is ordinary use. A large transfer out that nobody at Journear made means the key leaked: tell an engineer at once." },
+    { title: 'Add test ETH', who: 'a founder', detail: "Send test ETH from a Base Sepolia faucet (docs.base.org, “Network faucets”) to the relayer wallet's address shown on the tile: at least the low line plus a day's budget (sandbox-dev: 0.07 test ETH). Never send real money." },
+  ],
+  verify: ["The tile's “Money in the wallet” line shows the new amount and the state is “Working”; sends go through again within 30 seconds."],
+  followUps: ['If it runs low every day, raise the amount you keep in it, or ask whether the daily budget is right.'],
+  refs: ['docs/operations.md#gas-sponsorship-in-the-admin-portal-d843', 'D843', 'D836'],
+  related: ['evm-relay-paused', 'evm-relay-budget-high'],
+};
+
+const evmRelayBudgetHigh: Playbook = {
+  id: 'evm-relay-budget-high',
+  title: "Gas sponsorship: today's budget is nearly used up",
+  kind: 'incident',
+  severity: 'warning',
+  status: 'live',
+  summary: "An `evm_relay_budget_high` security event: today's reservations for sponsored gas reached 80% of `dailyBudgetEth` on a network (sandbox-dev 0.02 test ETH).",
+  signals: ["An `evm_relay_budget_high` row in the admin's security events, emailed by the feed (one a day per network).", "The tile's “Spent today” line in amber (80%) or red (all of it)."],
+  impact: ["At the budget, new sponsored actions are turned away until 00:00 UTC; an app at its own day budget is turned away before that. Nothing else is affected.", "How urgent: today, if users need it today."],
+  steps: [
+    { title: 'Tell real use from abuse', who: 'anyone', detail: "On the Gas sponsorship page, look at which app the waiting transactions belong to. A demo or a busy day is real use. One app far ahead of the others, or many users nobody knows, points at a leaked publishable key." },
+    { title: 'Raise it or stop it', who: 'a founder', detail: "Real use: it starts again at 00:00 UTC; to raise it, an engineer changes `dailyBudgetEth` in the settings and deploys (keep the wallet funded to match). Abuse: ask an engineer to take the app off the gas sponsorship list, or suspend the app." },
+  ],
+  verify: ["The next day's spend stays under 80%, or sponsored actions go through again after the change."],
+  followUps: ['If one app keeps causing it, talk to the partner.'],
+  refs: ['docs/operations.md#gas-sponsorship-in-the-admin-portal-d843', 'D843', 'D836'],
+  related: ['evm-relay-balance-low'],
+};
+
+const evmRelayReceiptOdd: Playbook = {
+  id: 'evm-relay-receipt-odd',
+  title: 'Gas sponsorship: a payment looked wrong',
+  kind: 'incident',
+  severity: 'warning',
+  status: 'live',
+  summary: "An `evm_relay_receipt_odd` security event: a confirmation from the network provider didn't fit what was reserved (a broken or lying provider), so the transaction was counted at the most it could cost. With `price above max fee: yes` in its details: the network reported a higher price than the relayer's own limit for that transaction; billing used the limit; likely a misreporting node.",
+  signals: ["An `evm_relay_receipt_odd` row in the admin's security events, emailed by the feed (at most one an hour per network, and one more for the `price above max fee` kind)."],
+  impact: ["Nothing stops, and no money was lost because of it: the budget counts the most that transaction could have cost. Billing records show the counted amount.", "With `price above max fee: yes`: no money was lost either. A transaction can never be charged more than the relayer's own limit for it, so billing used that limit; the provider (or the node behind it) reported the price wrong.", "How urgent: this week. Once is a curiosity; many in a day is a problem for an engineer."],
+  steps: [
+    { title: 'Note when and how often', who: 'anyone', detail: "Look at the event's details (network, hour) and whether more arrive. Note the time." },
+    { title: 'Ask an engineer', who: 'a founder', detail: "Give an engineer the time and the network. The engineer compares the transaction on the block explorer with the API's records (`evm_sponsor_sends`) and checks the network provider (the secret `EVM_SPONSOR_RPC_<chainId>`), replacing it if it misbehaves." },
+  ],
+  verify: ['No further events of this kind after the engineer’s fix.'],
+  followUps: ['If the network provider gave wrong answers, the engineer may change the read provider (docs/operations.md, step 9).'],
+  refs: ['docs/operations.md#gas-sponsorship-in-the-admin-portal-d843', 'D843', 'D847', 'D848'],
+  related: ['evm-billing-late'],
+};
+
+const evmBillingLate: Playbook = {
+  id: 'evm-billing-late',
+  title: 'Gas sponsorship: a billing record is late',
+  kind: 'incident',
+  severity: 'warning',
+  status: 'live',
+  summary: "An `evm_billing_late` security event: a finished sponsored send has no billing record, or records haven't reached the usage ledger, after an hour; or (`quarantined`) the ledger refused a record on its own, which is set aside so the others still copy.",
+  signals: ["An `evm_billing_late` row in the admin's security events, emailed by the feed, with its counts (`quarantined`: records the ledger refused, set aside)."],
+  impact: ["Users are not affected. Until it is fixed, that transaction is missing from the records partners could later be billed from; it is kept in the API and copied again.", "How urgent: before the next monthly statement."],
+  steps: [
+    { title: 'Check the ledger is reachable', who: 'anyone', detail: "Open System status: the usage ledger tiles under Data should be OK. If the ledger is down, the records go through once it is back." },
+    { title: 'Ask an engineer for a set-aside record', who: 'a founder', detail: "With `quarantined` above 0, or when the event repeats with the ledger working, give an engineer the event's details. The engineer looks at the set-aside rows in `evm_sponsor_billing` (`quarantined_at`) and why the ledger refused them." },
+  ],
+  verify: ['No new events of this kind, and the record shows in the ledger.'],
+  followUps: ['None.'],
+  refs: ['docs/operations.md#gas-sponsorship-in-the-admin-portal-d843', 'D843', 'D852'],
+  related: ['evm-relay-receipt-odd'],
+};
+
+const evmRelaySlotTaken: Playbook = {
+  id: 'evm-relay-slot-taken',
+  title: 'Gas sponsorship: a payment slot was used by another transaction',
+  kind: 'incident',
+  severity: 'critical',
+  status: 'live',
+  summary: "An `evm_relay_nonce_taken` security event: a slot (the relayer's transaction number) was closed as “used by something else”: a transaction the relayer didn't send used it, so someone else has used the relayer's key; the user's action didn't run and its reservation was kept as the cost.",
+  signals: ["An `evm_relay_nonce_taken` row in the admin's security events, emailed by the feed.", "Before it, the tile “Gas sponsorship” paused with “used up on the network by a transaction the relayer didn't send”, and a staff member closed that slot."],
+  impact: ["The relayer's key is in someone else's hands: they can spend what is in the relayer's wallet (test ETH only). Users' own accounts are not at risk: the key can only pay fees.", "How urgent: at once."],
+  steps: [
+    { title: 'Treat the key as leaked', who: 'a founder', detail: "Ask an engineer to follow “A relayer key leaked” in docs/operations.md now: gas sponsorship is switched off, the money left in the wallet is moved out, and a new key is made." },
+    { title: 'Find out how it leaked', who: 'a founder', detail: "With the engineer: where was the key kept or copied (the `.secrets` folder, the API Worker's secrets, a log or a paste)? Close that first, or the new key leaks the same way." },
+  ],
+  verify: ['With the new key in place, the tile says “Working” and no new event of this kind arrives.'],
+  followUps: ['Record what happened and when in the decision log.'],
+  refs: ['docs/operations.md#gas-sponsorship-in-the-admin-portal-d843', 'docs/operations.md#the-relayer-what-it-does-when-it-stops-what-to-do-d851-built-not-live', 'D843', 'D851'],
+  related: ['evm-relay-paused', 'relayer-key-stolen'],
+};
+
+const nearBillingLate: Playbook = {
+  id: 'near-billing-late',
+  title: 'NEAR relay: a billing record is late',
+  kind: 'incident',
+  severity: 'warning',
+  status: 'live',
+  summary: "A `near_billing_late` security event (once a day, with counts): the NEAR relay's billing records are missing, waiting or not yet copied to the usage ledger.",
+  signals: ["A `near_billing_late` row in the admin's security events, emailed by the feed, with its counts: `misses`, `parked`, `notFinal`, `unmirrored`, `unrecordedLast`."],
+  impact: ["Users are not affected: relays go on. The records a later bill to partners would come from may be missing or late.", "How urgent: before the next monthly statement; `misses` and `unrecordedLast` sooner."],
+  steps: [
+    { title: 'Read the counts', who: 'anyone', detail: "`parked`: records waiting for D1, written by the cron once it works. `unmirrored`: records not copied to the usage ledger an hour on. `notFinal`: records not read back from the chain six hours on. `misses`: a relay may have gone out without a record. `unrecordedLast`: for that many relay keys, the day's last transaction on chain has no record." },
+    { title: 'Usually wait', who: 'anyone', detail: "For `parked` and `unmirrored`, check that the usage ledger tiles on System status are OK; they catch up by themselves. For `notFinal`, check the NEAR RPC tile." },
+    { title: 'Tell an engineer about misses', who: 'a founder', detail: "For `misses` or `unrecordedLast`, tell the developer team with the day: something was sent without a record. `unrecordedLast` checks only the last transaction per key per day, so it is a sign, not a count." },
+  ],
+  verify: ['The next day’s event is gone, or shows only `parked` or `unmirrored` going down.'],
+  followUps: ['None.'],
+  refs: ['docs/operations.md#near-relay-billing-records-d863-built-not-deployed', 'D863'],
+  related: ['near-relay-balance-low'],
+};
+
+const neonComputeHigh: Playbook = {
+  id: 'neon-compute-high',
+  title: 'The usage database’s free monthly allowance is running low',
+  kind: 'incident',
+  severity: 'warning',
+  status: 'live',
+  summary: "A `neon_compute_high` security event (once at 70% and once at 90% a month), or the amber or red “Neon compute this month” tile on System status: by our estimate the usage database (Neon's free plan) has used most of its monthly compute-hours.",
+  signals: [
+    "A `neon_compute_high` row in the admin's security events, emailed by the feed, with `threshold` (70 or 90), `hoursUsed` and `allowanceHours`.",
+    'The “Neon compute this month” tile on System status amber (70%) or red (90%), or amber with “Counted since <date>” when counting began more than 48 hours into the month (the deploy that turned it on): that month the tile and the alerts know only what was counted since then, so Neon’s own figure is higher and an alert can come late or not at all. A start within 48 hours counts the hours before it as awake, so that month’s figure errs high.',
+    "Neon's own email saying the project has used most of its compute allowance.",
+  ],
+  impact: [
+    "At 100% Neon pauses the database until its next monthly period starts. Logins, wallets and partner apps keep working: they never wait for it. The blocking notices keep going out.",
+    "What stops while it is paused: usage records (each login's record is lost, not kept for later), the security feed and the on-chain watcher emails, gas settlement, the ledger's alerts, statements, reports and exports, the partner console's Usage and Statements pages, and the ledger part of the Support ID lookup.",
+    'How urgent: at 70% within a day or two; at 90% today.',
+  ],
+  steps: [
+    {
+      title: 'Read the real figure',
+      who: 'anyone',
+      detail: "Open Neon's console, the project, then Usage (or Billing): it shows the compute-hours used this period and when the period resets. The tile is our own estimate from the times our Workers opened the database; Neon's figure is the one that counts. In the month counting began the tile only knows the days since then. If they differ by more than a few hours otherwise, tell an engineer. Also check the compute's size: its autoscaling minimum and maximum should both be 0.25; if it can grow, the estimate is only a floor.",
+    },
+    {
+      title: 'Check what keeps it awake',
+      who: 'anyone',
+      detail: "The tile says how many wake-ups there were this month. In Neon's console the compute's graph shows when it ran. Activity every 5 minutes means the admin console is on its 5-minute setting: check that the manifest's `admin.opsEveryMinutes` is 15 (testnet only) and that the admin Worker's triggers are `*/5` and `*/15` (Cloudflare: the admin Worker, Settings, Triggers).",
+    },
+    {
+      title: 'Slow it down for the rest of the month, by hand',
+      who: 'a founder',
+      detail: "If it would run out before the period resets: change the admin Worker's 5-minute trigger to every 30 minutes, from apps/admin (or in Cloudflare's dashboard). Never change the `*/15` trigger: the Worker runs every other trigger as the 5-minute job, so the ledger work would stop. Notices, the feed and the watcher then run every 30 minutes until the next deploy of the admin Worker puts the triggers back.",
+      commands: ['corepack pnpm exec wrangler triggers deploy --triggers "*/30 * * * *" "*/15 * * * *"'],
+    },
+    {
+      title: 'If it runs out',
+      who: 'a founder',
+      detail: "Nothing to repair: logins keep working. Wait for the next period (the database starts again by itself), or ask the user about Neon's paid plan: a decision (D417 keeps personal accounts on free tiers). Once it is back, the feed, the watcher and settlement catch up by themselves; the usage records of the paused days are lost.",
+    },
+  ],
+  verify: ["Neon's console shows the compute running again, and System status shows the “Usage ledger (Neon)” tile green.", 'The month’s estimate grows by about 2 compute-hours a day or less on a quiet testnet.'],
+  followUps: ["Reading Neon's exact figure through its API needs a Neon API key held by the admin Worker: a decision, not built (docs/operations.md \"Neon compute on the free plan\")."],
+  refs: ['docs/operations.md#neon-compute-on-the-free-plan-d872', 'D872', 'D417'],
 };
 
 const relayerKeyStolen: Playbook = {
@@ -963,10 +1177,166 @@ const identityKmsSigner: Playbook = {
   related: ['identity-signing-key-compromised', 'api-or-cloudflare-compromised'],
 };
 
+// A relayer slot staff closed as used elsewhere whose own transaction went through after all (D869 review L2).
+const evmRelayClosedSlotMined: Playbook = {
+  id: 'evm-relay-closed-slot-mined',
+  title: 'Gas sponsorship: a slot staff closed went through after all',
+  kind: 'incident',
+  severity: 'warning',
+  status: 'live',
+  summary: "An `evm_relay_closed_slot_mined` security event: within 7 days of staff closing a relayer slot as “used by something else”, one of that slot's own transactions was found on the network. The close was mistaken: the user's action ran, for free.",
+  signals: ["An `evm_relay_closed_slot_mined` row in the admin's security events, emailed by the feed (once per slot: the network and the send's id)."],
+  impact: ["The user's action happened, but it was recorded as not done and not charged (D869): the partner wasn't billed for it, and nothing will charge it now. Nothing else is affected.", "How urgent: this week. It means the slot was closed on wrong evidence: check how, so it doesn't happen again."],
+  steps: [
+    { title: 'Tell an engineer', who: 'anyone', detail: "Give an engineer the event's details (the network and the send id). The engineer looks up the send's transactions on the block explorer and the relayer's staff log for who closed the slot and why." },
+    { title: 'Find why the close looked right', who: 'a founder', detail: "With the engineer: a slot is closed only when the relayer stopped because its number was used by something else. If the read endpoint gave wrong answers, replace it (the secret `EVM_SPONSOR_RPC_<chainId>`). Nothing is charged afterwards: the record stays at 0, Journear's own cost." },
+  ],
+  verify: ['No further events of this kind after the cause is fixed.'],
+  followUps: ['Note the case in the decision log if the read endpoint was at fault.'],
+  refs: ['docs/operations.md#evm-gas-sponsorship-not-live-yet-d834d836-d847-d848-d851-d856', 'D869', 'D851'],
+};
+
+// D915's two drift findings, security events of their own since migration 0027 (D916).
+const sharedWalletPolicy: Playbook = {
+  id: 'shared-wallet-policy',
+  title: 'Auto-approve found on an app that shares a wallet',
+  kind: 'incident',
+  severity: 'critical',
+  status: 'live',
+  summary: "A `shared_wallet_policy` security event: the hourly check found an auto-approve policy (in force, waiting, or proposed) on an app whose scope is marked as a shared wallet, or on an app the platform created. No Journear tool can put one there, so it was written straight into the database.",
+  signals: ["A `shared_wallet_policy` row in the admin's security events, emailed by the feed: the app, and where the policy sits (`source` `policy`, `policy_pending` or `change`)."],
+  impact: [
+    "On a shared wallet, a policy lets one partner's site approve moves from a wallet every other site on the scope uses too. The vault serves no policy on such an app, so nothing is approved by it, but the database is not as our tools left it.",
+    'How urgent: now.',
+  ],
+  steps: [
+    { title: 'Remove the policy', who: 'anyone', detail: "On the app's page in the admin portal, use the kill switch “Remove the policy” (it also cancels a waiting one); an open proposal is cancelled from the app's changes." },
+    { title: 'Find who wrote it', who: 'anyone', detail: 'Nobody should be able to: find out who has write access to the API’s database and what wrote it (the audit trail shows no write of ours). Treat it as a security incident until it is explained.' },
+  ],
+  verify: ['The next hourly check records no new `shared_wallet_policy` event for the app.'],
+  followUps: ['Note what wrote it, and how, in the decision log.'],
+  refs: ['D915', 'D916'],
+  related: ['shared-scope-unmarked', 'api-or-cloudflare-compromised'],
+};
+
+const sharedScopeUnmarked: Playbook = {
+  id: 'shared-scope-unmarked',
+  title: 'A shared wallet’s mark was removed by hand',
+  kind: 'incident',
+  severity: 'critical',
+  status: 'live',
+  summary: "A `shared_scope_unmarked` security event: the ledger says a scope was marked as a shared wallet, but its row no longer is (or is gone). The mark is one way in every Journear tool, so it was undone straight in the database.",
+  signals: ["A `shared_scope_unmarked` row in the admin's security events, emailed by the feed: the scope, the ledger row of its mark (`markSeq`), and whether the scope's row is still there."],
+  impact: [
+    'While the mark is off, the rules for a shared wallet (no auto-approve on its apps) are held only by the hourly check, which still counts the scope as marked from the ledger.',
+    'How urgent: now.',
+  ],
+  steps: [
+    { title: 'Find who undid it', who: 'anyone', detail: 'Nobody should be able to: find out who has write access to the API’s database and what changed the row. Treat it as a security incident until it is explained.' },
+    { title: 'Set the mark back', who: 'anyone', detail: "Mark the scope as shared again from any of its apps' pages in the admin portal (“Shared wallet” → “Mark the scope as shared”), after removing any policy the check reports." },
+  ],
+  verify: ["The scope's apps show “Shared wallet” again, and the next hourly check records nothing new for it."],
+  followUps: ['Note what undid it, and how, in the decision log.'],
+  refs: ['D915', 'D916'],
+  related: ['shared-wallet-policy', 'api-or-cloudflare-compromised'],
+};
+
+// D925: the linking view's volume alert (docs/partner-platform-spec.md B6, finding L9).
+const linkLookupVolume: Playbook = {
+  id: 'link-lookup-volume',
+  title: 'Many look-ups of one network’s people across its apps',
+  kind: 'incident',
+  severity: 'warning',
+  status: 'live',
+  summary:
+    "A `link_lookup_volume` security event: an owner of a network's organisation looked up more than 30 people across the organisation's apps in a clock hour (`member_hour`, filed under no organisation: an owner's limits follow them across organisations), or the organisation's owners more than 200 in a UTC day (`org_day`) or 500 in a week (`org_week`), in the partner console (“This person on your apps” and the search by an app's ID). It is an alert, written once a window (a failed write is retried by the next look-up), not a refusal: the limits (60 an hour and 300 a day per owner, 1 000 a day per organisation) refuse past them on their own.",
+  signals: ["A `link_lookup_volume` row in the admin's security events, emailed by the feed: `limit` (`member_hour`, `org_day` or `org_week`), the window's start and length, the threshold; an organisation's on the organisation, an owner's with `memberId` and `crossedInOrg` (the organisation whose look-up crossed it)."],
+  impact: [
+    "Each look-up shows one person's User ID and Support ID on every app of the network: the mapping per-app IDs keep from partners. Many look-ups can mean someone is building a table to hand out (the network agreed not to give one partner another partner's ID), or an owner's account is being used by someone else.",
+    'How urgent: today.',
+  ],
+  steps: [
+    { title: 'See what was looked up', who: 'anyone', detail: "In the admin portal's Audit log, filter by action `users.link_view` and the organisation, or for an owner by their actor id (every organisation their look-ups touched): who looked, when, which app's code matched, and the person's audit reference (`lr1_…`, never their ID; a Support ID lookup of a person shows theirs). Each row was written before its answer; refusals have a row too (a run of refused ones, one row an hour)." },
+    { title: 'Ask the network', who: 'anyone', detail: "Contact the organisation's security contacts (not through the account that looked) and ask what the look-ups were for. Support work for one person needs a handful, not dozens." },
+    { title: 'If it isn’t theirs', who: 'anyone', detail: 'Freeze the organisation (look-ups stop at once: a frozen organisation gets none, each refusal recorded), or disable the member (their sessions end at once). The limits keep refusing past 60 an hour per owner and 1 000 a day per organisation meanwhile.' },
+  ],
+  verify: ['No further `link_lookup_volume` row for the organisation or the owner in the next windows, and the audit shows look-ups at the usual rate.'],
+  followUps: ['Note the cause and what was done in the decision log; if the network needs more for real support work, raise the thresholds there first.'],
+  refs: ['D913', 'D925'],
+  related: ['api-or-cloudflare-compromised'],
+};
+
+// D930: the platform API's two security events (D927, D929; docs/partner-platform-spec.md A5).
+const platformQuota: Playbook = {
+  id: 'platform-quota',
+  title: 'A network’s platform key reached a limit',
+  kind: 'incident',
+  severity: 'warning',
+  status: 'live',
+  summary:
+    "A `platform_quota` security event: a network's backend, signing with its platform key, was refused by one of its organisation's limits for the first time in a clock hour (`limit`: `platform:creations:hour` or `:day` for new apps, `platform:proposals:hour` or `:day` for web addresses asked for, `platform:keys:hour` or `:day` for publishable keys, `platform:suspensions:hour` for suspensions, `platform:key-revokes:hour` for publishable key revocations, `platform:breaker_org` or `platform:breaker_global` for web address removals, `platform:budget_kill` for an organisation's off-switch budget (about 13 a minute, repeats that change nothing included), `platform:kill_orgs` when more than 20 organisations' off switches arrive in a minute, `kill:minute` or `kill:day` for a key whose kill-switch reserve is used up too; the key in `keyId`). It is written once an hour per limit; the requests past the limit were refused (`429 rate_limited`), nothing was written for them.",
+  signals: ["A `platform_quota` row in the admin's security events, emailed by the feed: the organisation, `limit`, `keyId` and the hour (`windowStart`). The organisation's Platform keys panel lists the calls (Activity) with the refused ones as “Limit reached”."],
+  impact: [
+    'For the creation, address and key-creation limits: the network can’t create apps, ask for web addresses or make publishable keys until the window passes. Its apps keep working, and its off switches don’t count against those limits.',
+    'For `platform:suspensions:hour`, `platform:key-revokes:hour`, `platform:breaker_*`, `platform:budget_kill`, `platform:kill_orgs` or `kill:*` the network’s own off switches were refused: its owners can still stop things in the partner portal, and staff here. Other organisations can’t cause these for it (each org’s first 5 removals an hour pass the global count, and each org’s off-switch budget is its own, D935), except `platform:kill_orgs`, which means more than 20 organisations’ off switches arrived in a minute: check that no more than 20 have the platform switched on; a `platform:breaker_global` means several organisations removed web addresses at once: look at each one’s Activity.',
+    'A burst can be a normal onboarding day, a bug in the network’s backend retrying, or someone else using its key.',
+    'How urgent: today.',
+  ],
+  steps: [
+    { title: 'See what the key did', who: 'anyone', detail: "Open the organisation in the admin portal: the Platform keys panel's Activity shows each call (when, what, which app, the result, the caller's network) and the Platform queue shows the web addresses waiting. Many new apps or web addresses nobody announced to you, or calls from an unusual network, point at a stolen key." },
+    { title: 'Ask the network', who: 'anyone', detail: "Contact the organisation's security contacts (not through the key's own backend) and ask whether the burst was theirs." },
+    { title: 'If it isn’t theirs', who: 'anyone', detail: 'Stop the key on the Platform keys panel (it stops at once, and every web address it asked for that still waits is cancelled with it), or switch the platform off for the organisation. Cancel any waiting web address you don’t trust from its app’s page.' },
+    { title: 'If it is theirs and they need more', who: 'anyone', detail: "The Tech Lead raises the organisation's `platform_orgs.max_apps`, `creations_per_day` or `proposals_per_day` by a reviewed D1 write (docs/operations.md “Platform app operations”). The hourly limits are fixed in code." },
+  ],
+  verify: ['No further `platform_quota` row for the organisation in the next hours, and the Activity shows calls at the usual rate.'],
+  followUps: ['Note the cause in the decision log if a limit was raised.'],
+  refs: ['D929', 'D930', 'D935', 'docs/operations.md#platform-app-operations-hot-db-migration-0033-d929'],
+  related: ['platform-auth-failures'],
+};
+
+const platformAuthFailures: Playbook = {
+  id: 'platform-auth-failures',
+  title: 'Many failed requests for one platform key',
+  kind: 'incident',
+  severity: 'warning',
+  status: 'live',
+  summary:
+    "A `platform_auth_failures` security event: ten or more requests in a minute named one network's platform key (`keyId`) but failed its signature check. Written once an hour per key. Failed requests are only counted, never stored: they aren't in the Activity.",
+  signals: ["A `platform_auth_failures` row in the admin's security events, emailed by the feed: the organisation, `keyId`, `failures` and the hour. The API's request log has `event: \"platform\"` lines with status 401 and the key id, and their IP prefix."],
+  impact: [
+    'Someone has the key’s id but not its private key (the id is not secret), or the network’s request signer is broken (a wrong clock, a changed body, a DER signature sent as it is).',
+    'A flood from one network can hold that key’s ordinary calls out from the same network for a while (docs/security.md, “Platform API”); its other networks are unaffected.',
+    'How urgent: today; now if the key’s own calls are failing too.',
+  ],
+  steps: [
+    { title: 'See where they come from', who: 'anyone', detail: 'In the API’s request log, filter `event: "platform"` with status 401 and the key id: the IP prefixes and the reasons (`bad_signature`, `not_in_force`, `malformed_signature`). One prefix that is the network’s own usually means a broken signer.' },
+    { title: 'Ask the network', who: 'anyone', detail: "Tell the organisation's security contacts what you see and ask whether their backend is failing. A broken signer is theirs to fix (the reference signer and test vectors in their guide)." },
+    { title: 'If the key may be stolen', who: 'anyone', detail: 'A failed signature can’t act, so nothing was done with the key by these requests. If the network also sees calls it didn’t make in the Activity, stop the key on the Platform keys panel and have the network register a new one.' },
+  ],
+  verify: ['No further `platform_auth_failures` row for the key in the next hours.'],
+  followUps: ['If a shared egress address was the cause, remind the network that a production backend needs a dedicated egress IP (docs/operations.md “Platform API”).'],
+  refs: ['D927', 'D930', 'docs/operations.md#platform-api-hot-db-migration-0032-d927'],
+  related: ['platform-quota'],
+};
+
 export const INCIDENT_PLAYBOOKS: readonly Playbook[] = [
   homeBudgetHigh,
   nearRelayBudgetHigh,
   nearRelayBalanceLow,
+  evmRelayPaused,
+  evmRelayAutoResumed,
+  evmRelayBalanceLow,
+  evmRelayBudgetHigh,
+  evmRelayReceiptOdd,
+  evmBillingLate,
+  evmRelaySlotTaken,
+  nearBillingLate,
+  neonComputeHigh,
+  sharedWalletPolicy,
+  sharedScopeUnmarked,
+  linkLookupVolume,
+  platformQuota,
+  platformAuthFailures,
   updaterKeyStolen,
   relayerKeyStolen,
   vaultKekLeaked,
@@ -988,4 +1358,5 @@ export const INCIDENT_PLAYBOOKS: readonly Playbook[] = [
   emailIssuerKey,
   identitySigningKey,
   identityKmsSigner,
+  evmRelayClosedSlotMined,
 ];

@@ -81,6 +81,14 @@ export class Chain {
    */
   googleKid: string | null = null;
   /**
+   * `get_config`'s `console_audiences` in force (provider, aud): none on the stack's chain (it has no partner console).
+   * An admin lane's chain lists its own console audience, so the API verifies the lane's step-up tokens (D894's
+   * partner labels, admin-lane-worker.ts).
+   */
+  consoleAudiences: [string, string][] = [];
+  /** `get_scope`'s `owners` by scope (contract `Owner` values, e.g. `{Oidc: {provider, sub}}`); a scope not listed has none. */
+  readonly scopeOwners = new Map<string, unknown[]>();
+  /**
    * Contract v3's accounts and links (build plan batches 7 and 8b), as packages/web's vault test harness models them:
    * identity keys whose own path was derived (`opened`, D130) and accounts by root identity key.
    */
@@ -99,7 +107,7 @@ export class Chain {
     const found = this.accountOf(key);
     const m = found?.account.members.find((x) => x.key === key);
     if (found && m) {
-      return { key, status: m.active ? 'member' : 'pending', opened: this.opened.has(key), root: found.account.root, effective_at_ms: m.effective_at_ms, account_epoch: found.account.epoch };
+      return { key, status: this.isActive(m) ? 'member' : 'pending', opened: this.opened.has(key), root: found.account.root, effective_at_ms: m.effective_at_ms, account_epoch: found.account.epoch };
     }
     return { key, status: 'own', opened: this.opened.has(key), account_epoch: found?.account.epoch ?? 0 };
   }
@@ -108,7 +116,46 @@ export class Chain {
     const found = this.accountOf(identityKeyHex(scopeId, provider, sub));
     if (!found) return null;
     const a = found.account;
-    return { root: a.root, members: a.members.map((m) => ({ key: m.key, provider: m.provider, effective_at_ms: m.effective_at_ms, active: m.active, auto: m.auto })), epoch: a.epoch, unlinked: a.unlinked };
+    return { root: a.root, members: a.members.map((m) => ({ key: m.key, provider: m.provider, effective_at_ms: m.effective_at_ms, active: this.isActive(m), auto: m.auto })), epoch: a.epoch, unlinked: a.unlinked };
+  }
+
+  /** A member is active once marked, or past its time (the contract's `member_active`: views count it at once). */
+  isActive(m: Member): boolean {
+    return m.active || m.effective_at_ms <= Date.now();
+  }
+
+  /**
+   * Tests only (`POST /__e2e/links/expire`): the waiting period of every pending member of the accounts whose root is
+   * `rootSub` ends now, as if `change_delay_ms` had passed. Returns how many members it moved.
+   */
+  expirePending(rootSub: string): number {
+    let moved = 0;
+    for (const a of this.accounts.values()) {
+      if (a.root.sub !== rootSub) continue;
+      for (const m of a.members) {
+        if (this.isActive(m)) continue;
+        m.effective_at_ms = Date.now() - 1;
+        moved += 1;
+      }
+    }
+    return moved;
+  }
+
+  /**
+   * Tests only (`POST /__e2e/links/age`): every member of the accounts whose root is `rootSub` started opening the
+   * wallet `ageMs` ago (so it is active, and past the sign-in window's 7 days when `ageMs` says so, D875). Returns how
+   * many members it moved.
+   */
+  ageMembers(rootSub: string, ageMs: number): number {
+    let moved = 0;
+    for (const a of this.accounts.values()) {
+      if (a.root.sub !== rootSub) continue;
+      for (const m of a.members) {
+        m.effective_at_ms = Date.now() - ageMs;
+        moved += 1;
+      }
+    }
+    return moved;
   }
 
   /** Adds `member` to `root`'s account (creating it), bumping its epoch. */
@@ -206,7 +253,7 @@ export class Chain {
         return {
           value:
             typeof args.scope_id === 'string'
-              ? { id: args.scope_id, owners: [], clients: this.emailKey ? [['email', `email:${args.scope_id}`]] : [], pending: [], action_nonce: 0, allow_shared: true }
+              ? { id: args.scope_id, owners: this.scopeOwners.get(args.scope_id) ?? [], clients: this.emailKey ? [['email', `email:${args.scope_id}`]] : [], pending: [], action_nonce: 0, allow_shared: true }
               : null,
         };
       case 'scope_for_client':
@@ -220,7 +267,7 @@ export class Chain {
         // list (H6): Hana Home's exit Google client and the email exit, in force, as on sandbox-dev.
         return {
           value: {
-            console_audiences: [],
+            console_audiences: this.consoleAudiences,
             shared_clients: [['google', GOOGLE_CLIENT_ID]],
             pending_shared_clients: [],
             unrecorded_wallets: false,
@@ -246,6 +293,12 @@ export class Chain {
   readonly nearAccounts = new Map<string, bigint>();
   /** The demo guestbook's messages (contracts/hana-guestbook), oldest first. */
   readonly guestbook: { account_id: string; text: string; block_timestamp_ms: number }[] = [];
+  /**
+   * D900: contract accounts a partner label may describe, by account: the code hash `view_account` answers on the env's
+   * `rpc` (`primary`) and on its `rpcFallback` (`fallback`, the same unless a test sets another: two providers that
+   * disagree). Set by tests (`/__e2e/near-code`); test only, never deployed.
+   */
+  readonly contractCode = new Map<string, { primary: string; fallback: string }>();
   /** The stamps site's contract (contracts/hana-stamps). */
   readonly stamps = new StampsContract(E2E_STAMPS);
 
@@ -283,7 +336,7 @@ export class Chain {
   }
 
   /** NEAR JSON-RPC (only what the Hana pages, the API and the demo page call). */
-  rpc(body: unknown): Response {
+  rpc(body: unknown, endpoint: 'primary' | 'fallback' = 'primary'): Response {
     const req = body as { id?: unknown; method?: unknown; params?: Record<string, unknown> } | null;
     const id = req?.id ?? null;
     const ok = (result: unknown) => json(200, { jsonrpc: '2.0', id, result });
@@ -293,6 +346,10 @@ export class Chain {
       // The latest final block, or one by hash (the vault checks a testnet transaction's block hash is known).
       if (req.params?.finality === 'final' || req.params?.block_id === NEAR_BLOCK_HASH) return ok({ header: { height: Number(NEAR_HEIGHT), hash: NEAR_BLOCK_HASH } });
       return err('UNKNOWN_BLOCK');
+    }
+    if (req?.method === 'query' && req.params?.request_type === 'view_account' && this.contractCode.has(String(req.params.account_id))) {
+      const code = this.contractCode.get(String(req.params.account_id))!;
+      return ok({ amount: '0', locked: '0', code_hash: code[endpoint], storage_usage: 500, storage_paid_at: 0, global_contract_hash: null, global_contract_account_id: null, block_height: Number(NEAR_HEIGHT), block_hash: NEAR_BLOCK_HASH });
     }
     if (req?.method === 'query' && (req.params?.request_type === 'view_access_key' || req.params?.request_type === 'view_account')) {
       const nonce = this.nearAccounts.get(String(req.params.account_id));
@@ -337,13 +394,13 @@ export class Chain {
     return json(200, { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } });
   }
 
-  /** The RPC over HTTP, with CORS for the pages. */
-  handler(): Handler {
+  /** The RPC over HTTP, with CORS for the pages: `endpoint` says which of the env's two it serves (D900's disagreement). */
+  handler(endpoint: 'primary' | 'fallback' = 'primary'): Handler {
     return async (request) => {
       const cors = { 'access-control-allow-origin': request.headers.get('origin') ?? '*', 'access-control-allow-methods': 'POST, OPTIONS', 'access-control-allow-headers': 'content-type' };
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
       if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
-      const res = this.rpc(await request.json().catch(() => null));
+      const res = this.rpc(await request.json().catch(() => null), endpoint);
       for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
       return res;
     };

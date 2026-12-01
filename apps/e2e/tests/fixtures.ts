@@ -6,26 +6,27 @@
 // with `{ live: true }`) in the stack's live mode, whose https origins the context routes to the stack (src/stack.ts
 // LIVE_UPSTREAMS). The partner test app (partner/app.ts) is driven through `window.e2e`: gesture
 // actions are armed and then started by a real click on its #act button, so window.open runs with user activation.
-import { type APIResponse, type BrowserContext, type Frame, type FrameLocator, type Page, type Route, test as base, expect } from '@playwright/test';
-import { GOOGLE_AUTH_URL, GOOGLE_CERTS_URL, GOOGLE_TOKENINFO_URL, GoogleStub, stackGoogleKey } from '../src/google-stub.ts';
+import { type BrowserContext, type Frame, type FrameLocator, type Locator, type Page, test as base, expect } from '@playwright/test';
+import { routeStubs } from '../src/browser-routes.ts';
+import { GOOGLE_AUTH_URL, GoogleStub, stackGoogleKey } from '../src/google-stub.ts';
 import type { AppSpec as ServerAppSpec } from '../src/server/api.ts';
 import {
   API_URL,
   AUTH_ORIGIN,
-  EVIL_ORIGIN,
   EVM_RPC,
   ISSUER_URL,
   LIVE_API_URL,
   LIVE_AUTH_ORIGIN,
   LIVE_ENV_NAME,
   LIVE_PARTNER_ORIGIN,
-  LIVE_UPSTREAMS,
   LIVE_VAULT_ORIGIN,
   PARTNER_ORIGIN,
   VAULT_ORIGIN,
 } from '../src/stack.ts';
 
 export { expect };
+/** The Google stub's routes, the foreign site and live mode's origins: one definition, shared with the hand browser (D880). */
+export { routeStubs };
 
 /** An app for POST /__e2e/apps; `origins` defaults to the partner origin. */
 export type AppSpec = Partial<ServerAppSpec>;
@@ -58,49 +59,6 @@ export class RequestLog {
     const hit = (url: string) => (typeof match === 'string' ? url.startsWith(match) : match.test(url));
     return this.entries.slice(since).filter((e) => e.method !== 'OPTIONS' && hit(e.url)).length;
   }
-}
-
-/** The page script of a foreign site (EVIL_ORIGIN): never Hana code, served only by a route in the test's context. */
-const EVIL_HTML = `<!doctype html><meta charset="utf-8"><title>evil</title><script>
-window.received = [];
-addEventListener('message', (e) => { window.received.push({ origin: e.origin, t: e.data && e.data.t }); });
-</script><h1>evil</h1>`;
-
-/**
- * Routes Google's endpoints (authorization, JWKS, tokeninfo) to `google`, the foreign site to its static page, and
- * live mode's https origins to the stack (LIVE_UPSTREAMS), in `context`.
- */
-export async function routeStubs(context: BrowserContext, google: GoogleStub): Promise<void> {
-  await context.route(`${GOOGLE_AUTH_URL}**`, async (route) => route.fulfill(await google.authorize(new URL(route.request().url()))));
-  await context.route(GOOGLE_CERTS_URL, async (route) =>
-    route.fulfill({ status: 200, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-store' }, body: JSON.stringify(await google.jwks()) }),
-  );
-  // token_first's callback asks tokeninfo from the browser (D270): a form POST, with Google's CORS for the page.
-  await context.route(`${GOOGLE_TOKENINFO_URL}**`, async (route) => {
-    const r = route.request();
-    await route.fulfill(google.tokeninfo(r.method(), (await r.headerValue('origin')) ?? null, r.postData()));
-  });
-  await context.route(`${EVIL_ORIGIN}/**`, (route) => route.fulfill({ status: 200, headers: { 'content-type': 'text/html' }, body: EVIL_HTML }));
-  await context.route((url) => Object.hasOwn(LIVE_UPSTREAMS, url.origin), forwardLive);
-}
-
-/**
- * A request to one of live mode's https origins, forwarded to the stack server behind it (as a TLS-terminating front
- * would: method, headers and body unchanged, the server's response, headers included, as is). The servers rewrite the
- * URL back to the https origin (src/server/http.ts servedAt). Long polls (the login relay) take as long as they take.
- */
-async function forwardLive(route: Route): Promise<void> {
-  const url = new URL(route.request().url());
-  const upstream = LIVE_UPSTREAMS[url.origin] as string;
-  let response: APIResponse;
-  try {
-    response = await route.fetch({ url: `${upstream}${url.pathname}${url.search}`, maxRedirects: 0, timeout: 0 });
-  } catch {
-    // The page went away mid-request (a closed popup, the end of a test).
-    await route.abort().catch(() => undefined);
-    return;
-  }
-  await route.fulfill({ response }).catch(() => undefined);
 }
 
 /**
@@ -153,6 +111,12 @@ export const test = base.extend<{ google: GoogleStub; requests: RequestLog; noCo
 });
 
 // ---- the mocked API's control endpoints ----
+
+/**
+ * The hosted demo's and the stamps site's apps on the stack (src/site-apps.ts): each created once with its fixed key
+ * (the first create wins, so every spec creates it with this spec).
+ */
+export { DEMO_APP, STAMPS_APP } from '../src/site-apps.ts';
 
 export async function newApp(spec: AppSpec = {}): Promise<App> {
   const res = await fetch(`${API_URL}/__e2e/apps`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ origins: [PARTNER_ORIGIN], ...spec }) });
@@ -219,6 +183,8 @@ export interface WalletDirectoryUser {
   scopeId: string;
   wallets: { chain: string; address: string }[];
   identities: { provider: string; sub: string | null; role: string; status: string }[];
+  /** D919: the apps of a shared scope the user signed in on, with that app's User ID and Support code. */
+  apps: { appId: string; appSub: string; supportCode: string }[];
 }
 
 export async function walletDirectory(address: string): Promise<WalletDirectoryUser[]> {
@@ -564,4 +530,37 @@ export async function responsive(frame: Frame, ms = 3_000): Promise<boolean> {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** What the eye reads in `l`: its text without the visually hidden parts (`.sr-only`, D887's button names). */
+export function seenText(l: Locator): Promise<string> {
+  return l.evaluate((el) => {
+    const c = el.cloneNode(true) as Element;
+    for (const x of c.querySelectorAll('.sr-only')) x.remove();
+    return (c.textContent ?? '').replace(/\s+/gu, ' ').trim();
+  });
+}
+
+/**
+ * D887's layout, measured: the banner's or line's button sits under its sentence (not inline at its end), Done under
+ * the button, Done is the one primary button, and the button's hidden words take no room.
+ */
+export async function actionUnderSentence(page: Page, sentence: Locator, button: Locator): Promise<void> {
+  const s = (await sentence.boundingBox())!;
+  const b = (await button.boundingBox())!;
+  const done = (await page.locator('#banner-done').boundingBox())!;
+  expect(b.y, 'the button starts below its sentence').toBeGreaterThanOrEqual(s.y + s.height - 0.5);
+  expect(done.y, 'Done starts below the button').toBeGreaterThanOrEqual(b.y + b.height - 0.5);
+  expect(await page.locator('#app .jp-btn-primary').evaluateAll((els) => els.map((e) => e.id))).toEqual(['banner-done']);
+  for (const hidden of await button.locator('.sr-only').all()) expect((await hidden.boundingBox())?.width ?? 0).toBeLessThanOrEqual(1);
+}
+
+/**
+ * Before a screenshot: every font the page uses has loaded, so two runs (a "before" and an "after") draw the same
+ * text the same way. A font still loading would show the fallback face in one and not the other.
+ */
+export async function fontsLoaded(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
 }

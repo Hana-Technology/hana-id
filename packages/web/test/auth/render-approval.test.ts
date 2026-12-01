@@ -7,7 +7,7 @@ import { decodeApprovalRequest } from '@hana-id/core/decode';
 import { Operation, type xdr } from '@stellar/stellar-base';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { dom } from '../../src/auth/dom.ts';
-import { ACCOUNT_CONTROL_BANNER, accountControlWarnings, renderApproval } from '../../src/auth/render-approval.ts';
+import { ACCOUNT_CONTROL_BANNER, accountControlShorts, accountControlWarnings, renderApproval } from '../../src/auth/render-approval.ts';
 import {
   ATTACKER,
   BALANCE_ID,
@@ -27,6 +27,8 @@ import {
   thresholdsOp,
   txBytes,
 } from '../../../core/test/stellar-fixtures.ts';
+import { jargonWatch, shownText } from './plain-words.ts';
+import { shortId } from '@hana-id/core/decode';
 
 function render(ops: xdr.Operation[], bytes = txBytes(ops)): HTMLElement {
   const decoded = decodeApprovalRequest({
@@ -38,11 +40,22 @@ function render(ops: xdr.Operation[], bytes = txBytes(ops)): HTMLElement {
   });
   const el = renderApproval(dom(document), decoded, 'Partner App');
   document.body.replaceChildren(el);
+  plain(el);
   return el;
 }
 
-const takeovers = (el: HTMLElement) => [...el.querySelectorAll('p.danger.takeover')].map((p) => p.textContent);
+const plain = jargonWatch();
+
+/** The red box (D814): its lead in full, then each other red item's bullet. */
+const takeovers = (el: HTMLElement) => [...el.querySelectorAll('.danger-box .risk-lead, .danger-box li')].map((p) => p.textContent);
+/** A control bullet names the whole key or address (review of 5ef13452: never cut where nothing else shows it). */
+const short = (s: string) => s;
 const usdc = `USDC:${ISSUER}`;
+const decodedOps = (ops: xdr.Operation[]) => {
+  const decoded = decodeApprovalRequest({ kind: 'stellar_tx', chain: 'stellar', address: USER, context: { networkPassphrase: PASSPHRASE }, bytes: txBytes(ops) });
+  if (decoded.kind !== 'stellar_tx') throw new Error('kind');
+  return decoded.envelope.tx.operations;
+};
 
 describe('renderApproval: Stellar account-control operations', () => {
   beforeEach(() => document.body.replaceChildren());
@@ -51,11 +64,17 @@ describe('renderApproval: Stellar account-control operations', () => {
     const el = render([addSignerOp(255)]);
     const banner = el.querySelector('p.takeover.banner');
     expect(banner?.textContent).toBe(ACCOUNT_CONTROL_BANNER);
-    expect(banner?.getAttribute('role')).toBe('alert');
-    expect(takeovers(el)).toEqual([
-      ACCOUNT_CONTROL_BANNER,
-      `This adds ${ATTACKER} as a signer with weight 255. Whoever holds that key can sign for the account and, with enough weight, move all its funds and lock you out.`,
-    ]);
+    expect(banner?.closest('.danger-box')?.getAttribute('role')).toBe('alert');
+    // One red box (D814): the banner in full, the operation's warning as one bullet.
+    expect(el.querySelectorAll('.danger-box')).toHaveLength(1);
+    // A single step: the headline names the signer whole, so the box keeps only its banner (no repeated bullet).
+    expect(takeovers(el)).toEqual([ACCOUNT_CONTROL_BANNER]);
+    expect(shownText(el.querySelector('h2.summary-headline'))).toContain(`let the key ${shortId(ATTACKER)} act for the account (strength 255)`);
+    // D859: the whole key once, right under the red box (a control change's key row is never left out).
+    const keyRow = el.querySelector('.danger-box + dl.id-rows');
+    expect(keyRow?.textContent).toBe(`Key${ATTACKER}`);
+    expect(accountControlShorts(decodedOps([addSignerOp(255)])[0]!).map((c) => c.join(''))).toEqual([`Lets the key ${short(ATTACKER)} act for the account (strength 255)`]);
+    expect(accountControlWarnings(decodedOps([addSignerOp(255)])[0]!)).toEqual([`This lets another key, ${ATTACKER}, act for the account (strength 255). With enough strength, whoever holds that key can take everything in the account and lock you out.`]);
     expect(el.querySelector('li.op.takeover-op')).not.toBeNull();
     expect(el.textContent).toContain('Adds signer');
     expect(el.textContent).toContain(`${ATTACKER} (ed25519, weight 255)`);
@@ -66,10 +85,10 @@ describe('renderApproval: Stellar account-control operations', () => {
   it('shows a signer removal, threshold and master-weight changes with their own warnings', () => {
     const el = render([addSignerOp(0), thresholdsOp(), masterWeightOp(0)]);
     const w = takeovers(el);
-    expect(w[0]).toBe(ACCOUNT_CONTROL_BANNER);
-    expect(w).toContain(`This removes signer ${ATTACKER} from the account.`);
-    expect(w.some((t) => t?.startsWith('This changes the account’s signing thresholds'))).toBe(true);
-    expect(w.some((t) => t?.includes('your Journear Passport key) to 0: it can no longer sign'))).toBe(true);
+    // Three steps, each in its own line naming it whole: the banner, and only the bullets that say more than their
+    // lines (thresholds can lock the user out; the user's own key at weight 0 does).
+    expect(w).toEqual([ACCOUNT_CONTROL_BANNER, 'Changes how many approvals the account needs: wrong numbers can lock you out', 'Sets your own Journear Passport key’s strength to 0: you lose control of the account']);
+    expect([...el.querySelectorAll('p.summary-line')].map(shownText).slice(0, 3)).toEqual([`Stop the key ${shortId(ATTACKER)} acting for the account`, 'Change how many approvals the account needs', 'Set your own key’s strength to 0']);
     expect(el.textContent).toContain('Removes signer');
     expect(el.textContent).toContain('Low threshold0');
     expect(el.textContent).toContain('Medium threshold2');
@@ -80,10 +99,9 @@ describe('renderApproval: Stellar account-control operations', () => {
 
   it('shows the accountMerge destination in the warning and the rows', () => {
     const el = render([mergeOp(OTHER)]);
-    expect(takeovers(el)).toEqual([
-      ACCOUNT_CONTROL_BANNER,
-      `This closes the account and sends all of its XLM to ${OTHER}. It can’t be undone.`,
-    ]);
+    expect(takeovers(el)).toEqual([ACCOUNT_CONTROL_BANNER]);
+    expect(shownText(el.querySelector('h2.summary-headline'))).toContain(`close the account and send all its XLM to ${shortId(OTHER)}`);
+    expect(el.querySelector('.danger-box + dl.id-rows')?.textContent).toBe(`To${OTHER}`);
     expect(el.textContent).toContain(`Sends all XLM to${OTHER}`);
   });
 
@@ -95,12 +113,13 @@ describe('renderApproval: Stellar account-control operations', () => {
   it.each(Object.entries(accountControlOps))('warns on %s', (_, op) => {
     const el = render([changeTrustOp(), op()]);
     expect(el.querySelector('p.takeover.banner')).not.toBeNull();
-    expect(takeovers(el).length).toBeGreaterThanOrEqual(2);
+    expect(takeovers(el).length).toBeGreaterThanOrEqual(1);
   });
 
   it('gives no account-control warning to other operations, a home-domain setOptions included', () => {
     const el = render([paymentOp(), ...Object.values(plainClassicOps).map((b) => b())]);
-    expect(el.querySelector('.takeover')).toBeNull();
+    expect(el.querySelector('.banner')).toBeNull();
+    expect(el.querySelector('.danger-box li.takeover:not(.summary-warning)')).toBeNull();
     expect(el.querySelector('.takeover-op')).toBeNull();
     expect(el.textContent).not.toContain('does not decode');
   });
@@ -152,6 +171,22 @@ describe('renderApproval: other Stellar classic operations', () => {
     expect(text(plainClassicOps.setTrustLineFlags?.() as xdr.Operation)).toContain('Clears flagsclawback enabled (4)');
     expect(text(plainClassicOps.liquidityPoolDeposit?.() as xdr.Operation)).toContain(`Pool${POOL_ID}`);
     expect(text(plainClassicOps.liquidityPoolWithdraw?.() as xdr.Operation)).toContain('At least0.1 of asset A and 0.2 of asset B');
+  });
+
+  it('D877: exact values inside a row’s words are mono (price, offer id, flag bits, signer weight, pool amounts); the words are not', () => {
+    const monos = (op: xdr.Operation, label: string) => {
+      const el = render([op]);
+      const dt = [...el.querySelectorAll('details dt')].find((x) => x.textContent === label);
+      return [...(dt?.nextElementSibling?.querySelectorAll('code.mono') ?? [])].map((c) => c.textContent);
+    };
+    expect(monos(plainClassicOps.manageSellOffer?.() as xdr.Operation, 'Price')).toEqual(['1/2']);
+    expect(monos(plainClassicOps.manageSellOffer?.() as xdr.Operation, 'Offer')).toEqual(['7']);
+    expect(monos(Operation.setOptions({ setFlags: 9 as never }), 'Sets flags')).toEqual(['9']);
+    expect(monos(plainClassicOps.allowTrust?.() as xdr.Operation, 'Authorization')).toEqual(['1']);
+    expect(monos(plainClassicOps.liquidityPoolWithdraw?.() as xdr.Operation, 'At least')).toEqual(['0.1', '0.2']);
+    expect(monos(plainClassicOps.liquidityPoolDeposit?.() as xdr.Operation, 'Price between')).toHaveLength(2);
+    const signer = monos(addSignerOp(5) as xdr.Operation, 'Adds signer');
+    expect(signer).toEqual([ATTACKER, '5']);
   });
 
   it('renders partner-chosen strings as text, never markup, and invisible characters as hex', () => {

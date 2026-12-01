@@ -280,6 +280,16 @@ describe('cancel', () => {
 });
 
 describe('waivers', () => {
+  it('createApp refuses a name with a lone surrogate (PR 160’s review), nothing written', async () => {
+    const org = newOrg();
+    await ok(adminRpc().setSecurityContacts({ ...hana(), orgId: org, emails: ['sec@partner.example'] }));
+    scopeChain(['owner-sub-1']);
+    const scopeId = `s${uid()}`;
+    const r = await adminRpc().createApp({ ...hana(), orgId: org, scopeId, environment: 'test', name: 'Bad \ud800 Swap', origins: [], orgOwnerSubs: ['owner-sub-1'] });
+    expect(r).toMatchObject({ ok: false, code: 'bad_request' });
+    expect(await env.DB.prepare('SELECT COUNT(*) AS c FROM apps WHERE org_id = ?1').bind(org).first<{ c: number }>()).toEqual({ c: 0 });
+  });
+
   it('no_session for createApp’s initial origins on a scope it created, while no user has a key there', async () => {
     const org = newOrg();
     await ok(adminRpc().setSecurityContacts({ ...hana(), orgId: org, emails: ['sec@partner.example'] }));
@@ -660,10 +670,16 @@ describe('settings', () => {
     expect(await s({ sessionTtlMs: 59 * 60 * 1000 })).toMatchObject({ ok: false, code: 'bad_request' });
     expect(await s({ idleTtlMs: 13 * HOUR })).toMatchObject({ ok: false, code: 'bad_request' });
     expect(await s({ name: 'Bad‮name' })).toMatchObject({ ok: false, code: 'bad_request' });
+    // A lone surrogate (a JSON "\ud800" escape): refused like any invisible character (PR 160's review).
+    expect(await s({ name: 'Bad \ud800 Swap' })).toMatchObject({ ok: false, code: 'bad_request' });
     expect(await s({ name: 'x'.repeat(65) })).toMatchObject({ ok: false, code: 'bad_request' });
     // The service's names (D686 as extended by D765): "Hana", "Journear" and look-alikes, "Passport Home".
     for (const name of ['Hana Pay', 'Journear', 'J0urnear', 'JOURNEAR', 'journear-pay', `J${String.fromCharCode(0x043e)}urnear`, 'Passport Home']) {
       expect(await s({ name }), name).toMatchObject({ ok: false, code: 'bad_request' });
+    }
+    // D891: "Passport" itself or as the wallet, and a claim word beside sentence punctuation.
+    for (const name of ['Passport', ' passport ', `P${String.fromCharCode(0x0430)}ssport`, 'My Passport', 'Passport Wallet', 'Verified Passport', 'Passport | Acme', 'Acme. Verified', 'Acme: no fees']) {
+      expect(await s({ name }), name).toMatchObject({ ok: false, code: 'bad_request', error: expect.stringMatching(/"Passport"|sentence punctuation|imitate/u) });
     }
     scopeChain([], ['web-client.apps.googleusercontent.com']);
     expect(await s({ googleWebClientId: 'other.apps.googleusercontent.com' })).toMatchObject({ ok: false, code: 'bad_request' });
@@ -671,7 +687,7 @@ describe('settings', () => {
     expect(await appRow(app.id)).toMatchObject({ google_web_client_id: 'web-client.apps.googleusercontent.com', session_ttl_ms: 2 * HOUR, idle_ttl_ms: HOUR, name: 'Café' });
     expect(await s({ persistence: 'none' }, 0)).toMatchObject({ ok: false, code: 'version_conflict' });
     expect(await s({ googleWebClientId: null }, 1)).toEqual({ ok: true, version: 2 });
-    // "Passport" on its own is a common word: allowed.
+    // "Passport" as one word of another name is allowed (D891 refuses it alone or as the wallet).
     expect(await s({ name: 'Passport Travel' }, 2)).toEqual({ ok: true, version: 3 });
     expect(await appRow(app.id)).toMatchObject({ name: 'Passport Travel' });
     const near = chain();

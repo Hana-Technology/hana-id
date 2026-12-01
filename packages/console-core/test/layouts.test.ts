@@ -15,6 +15,8 @@ import {
   linkTokenMatches,
   nonceOf,
   originChangeDigest,
+  originConfirmDigest,
+  ORIGIN_CONFIRM_MAX,
   ownerActionDigest,
   pathIdentity,
   settingsChangeDigest,
@@ -66,6 +68,38 @@ describe('console layouts match the independent implementation', () => {
     expect(nonceOf(await originChangeDigest({ signer: SIGNER, appId: a.app_id, add: a.add, remove: [], originsVersion: 0 }))).toBe(a.nonce);
   });
 
+  it('D934: frame-only adds give the v2 digest over the sorted frame-only list; none (or an empty list) gives v1 exactly', async () => {
+    const base = { signer: SIGNER, appId: 'app_x', remove: ['https://old.example'], originsVersion: 7 };
+    const add = ['https://widget.example', 'https://partner.example'];
+    const v1 = await originChangeDigest({ ...base, add });
+    expect(hex(await originChangeDigest({ ...base, add, frameOnly: [] }))).toBe(hex(v1));
+    const v2 = await originChangeDigest({ ...base, add, frameOnly: ['https://widget.example'] });
+    expect(hex(v2)).not.toBe(hex(v1));
+    // The preimage, written out: the v2 domain, then the v1 fields with the frame-only list before the version.
+    const str = (x: string) => {
+      const b = new TextEncoder().encode(x);
+      const n = new Uint8Array(4);
+      new DataView(n.buffer).setUint32(0, b.length, true);
+      return [...n, ...b];
+    };
+    const vec = (xs: string[]) => {
+      const n = new Uint8Array(4);
+      new DataView(n.buffer).setUint32(0, xs.length, true);
+      return [...n, ...xs.flatMap(str)];
+    };
+    const ver = new Uint8Array(8);
+    new DataView(ver.buffer).setBigUint64(0, 7n, true);
+    const pre = Uint8Array.from([...new TextEncoder().encode('hana-id/origin-change/v2'), ...str(SIGNER), ...str('app_x'), ...vec(['https://partner.example', 'https://widget.example']), ...vec(['https://old.example']), ...vec(['https://widget.example']), ...ver]);
+    expect(hex(v2)).toBe(hex(new Uint8Array(await crypto.subtle.digest('SHA-256', pre))));
+    // Which adds are frame-only is bound: another choice, or both, is another digest.
+    const other = await originChangeDigest({ ...base, add, frameOnly: ['https://partner.example'] });
+    const both = await originChangeDigest({ ...base, add, frameOnly: [...add].reverse() });
+    expect(new Set([hex(v1), hex(v2), hex(other), hex(both)]).size).toBe(4);
+    await expect(originChangeDigest({ ...base, add, frameOnly: ['https://elsewhere.example'] })).rejects.toThrow(/one of the adds/u);
+    await expect(originChangeDigest({ ...base, add, frameOnly: ['https://widget.example', 'https://widget.example'] })).rejects.toThrow(/duplicate/u);
+    await expect(originChangeDigest({ ...base, add, frameOnly: ['https://Widget.example'] })).rejects.toThrow(/not a normalised origin/u);
+  });
+
   it('origin change refuses unnormalised, duplicate, overlapping or missing adds', async () => {
     const base = { signer: SIGNER, appId: 'app_x', remove: [] as string[], originsVersion: 0 };
     await expect(originChangeDigest({ ...base, add: ['https://App.example'] })).rejects.toThrow(/not a normalised origin/u);
@@ -100,6 +134,33 @@ describe('console layouts match the independent implementation', () => {
     expect(b64url(await linkToken('ownerGrantCancel', key(v.inputs.link_key_hex), v.owner_grant_cancel.grant_id))).toBe(v.owner_grant_cancel.token);
     await expect(linkToken('invite', new Uint8Array(16), 'inv_x')).rejects.toThrow();
     await expect(linkToken('invite', new Uint8Array(32), '')).rejects.toThrow();
+  });
+
+  it('D931: the origin confirmation layout, its own domain, over exactly the set (sorted by change id); the removal link', async () => {
+    const o = v.origin_confirm;
+    const input = { signer: SIGNER, env: o.env, orgId: o.org_id, appId: o.app_id, scopeId: o.scope_id, changes: o.changes.map((c: { change_id: string; origin: string }) => ({ changeId: c.change_id, origin: c.origin })) };
+    const d = await originConfirmDigest(input);
+    expect(b64url(d)).toBe(o.nonce);
+    expect(nonceOf(d)).toBe(o.nonce);
+    // The order given doesn't matter; every field does.
+    expect(nonceOf(await originConfirmDigest({ ...input, changes: [...input.changes].reverse() }))).toBe(o.nonce);
+    for (const other of [{ env: 'sandbox-x' }, { orgId: 'org_other' }, { appId: 'app_other' }, { scopeId: 's10' }, { signer: 'other.testnet' }, { changes: input.changes.slice(0, 1) }, { changes: [{ ...input.changes[0]!, origin: 'https://other.example' }, input.changes[1]!] }]) {
+      expect(nonceOf(await originConfirmDigest({ ...input, ...other })), JSON.stringify(other)).not.toBe(o.nonce);
+    }
+    expect(o.preimage_hex.startsWith(Buffer.from(DOMAINS.originConfirm).toString('hex'))).toBe(true);
+    expect(new Set(Object.values(DOMAINS)).size).toBe(Object.values(DOMAINS).length);
+    await expect(originConfirmDigest({ ...input, changes: [] })).rejects.toThrow(/1 to 20/u);
+    await expect(originConfirmDigest({ ...input, changes: Array.from({ length: ORIGIN_CONFIRM_MAX + 1 }, (_, k) => ({ changeId: `gc_${k}a`, origin: `https://a${k}.example` })) })).rejects.toThrow(/1 to 20/u);
+    await expect(originConfirmDigest({ ...input, changes: [input.changes[0]!, input.changes[0]!] })).rejects.toThrow(/twice/u);
+    await expect(originConfirmDigest({ ...input, changes: [{ changeId: 'gc_a', origin: 'https://Shop.example' }] })).rejects.toThrow(/normalised/u);
+    await expect(originConfirmDigest({ ...input, changes: [{ changeId: 'lc_a', origin: 'https://shop.example' }] })).rejects.toThrow(/change id/u);
+    await expect(originConfirmDigest({ ...input, scopeId: '' })).rejects.toThrow(/scope/u);
+    const r = v.origin_remove_link;
+    const t = await linkToken('originRemove', key(v.inputs.link_key_hex), r.change_id);
+    expect(b64url(t)).toBe(r.token);
+    expect(hex(await linkTokenHash(t))).toBe(r.token_hash_hex);
+    // Never a cancel link's token for the same id.
+    expect(b64url(await linkToken('cancelLink', key(v.inputs.link_key_hex), r.change_id))).not.toBe(r.token);
   });
 
   it('uid: per scope, provider and sub; key_index ignored', async () => {

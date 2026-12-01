@@ -54,8 +54,11 @@ const homeScope = (scopeId = S1, apps: { appId: string; name: string; status?: '
   coverage: 'shared',
   googleClientId: null,
   supportId: null,
+  sharedScope: false,
   addresses: [],
   apps: apps.map((a) => ({ appId: a.appId, name: a.name, status: a.status ?? 'active', environment: 'live', origins: [], logoUrl: null })),
+  appsTotal: apps.length,
+  appsOpen: apps.filter((a) => (a.status ?? 'active') === 'active').length,
 });
 
 async function start(o: { isGesture?: boolean } = {}): Promise<Harness> {
@@ -287,7 +290,8 @@ describe('the front page', () => {
     h.mountFront();
     expect(h.calls).toEqual([]);
     const root = document.getElementById('home-profile')!;
-    expect([...root.children].map((c) => c.tagName)).toEqual(['H2', 'P', 'DIV']);
+    // D893: the section is its own view, so its heading is the view's h1.
+    expect([...root.children].map((c) => c.tagName)).toEqual(['H1', 'P', 'DIV']);
     expect(text('home-profile-title')).toBe(HOME_NAME_TITLE);
     expect(root.querySelector('p')?.textContent).toBe(HOME_NAME_TEXT.frontAbout);
     expect(HOME_NAME_TEXT.frontAbout).toContain('no app gets it until you turn on sharing for that app.');
@@ -417,6 +421,33 @@ describe('the front page', () => {
     expect(document.getElementById('home-name-remove-confirm-go')?.closest('#home-name-remove-confirm')).not.toBeNull();
   });
 
+  it('D893: opening the view reads once, only while closed and signed in; leaving it closes the removal’s confirmation', async () => {
+    const h = await start();
+    h.mountFront();
+    h.answer = () => json(200, profile({ shares: [share('app_sodax1', 'Sodax')] }));
+    h.section.openFront();
+    h.section.openFront();
+    await h.idle();
+    expect(h.calls).toHaveLength(1);
+    expect(h.section.front).toBe('ready');
+    h.section.openFront();
+    await h.idle();
+    expect(h.calls).toHaveLength(1);
+    h.click('home-name-remove');
+    expect(h.section.confirming).toBe(true);
+    h.section.leaveFront();
+    expect(h.section.confirming).toBe(false);
+    expect(document.getElementById('home-name-remove-confirm')).toBeNull();
+    expect(h.section.front).toBe('ready');
+    // Signed out of Passport Home: opening sends nothing, and the view keeps its button.
+    h.section.reset();
+    h.identity = null;
+    h.section.openFront();
+    await h.idle();
+    expect(h.calls).toHaveLength(1);
+    expect(document.getElementById('home-profile-show')).not.toBeNull();
+  });
+
   it('nothing to save sends nothing: both empty with no name, or the same name again', async () => {
     const h = await front(profile({ name: null }));
     h.submit();
@@ -505,7 +536,10 @@ describe('sharing per app', () => {
     h.mountApp();
     expect(h.calls).toEqual([]);
     const root = document.getElementById('home-app-profile')!;
+    // D901: on a wallet's page the name is a part of the card "What these apps get from you": its heading an h3.
     expect([...root.children].map((c) => c.tagName)).toEqual(['H3', 'P', 'DIV']);
+    expect(root.classList.contains('home-gets-part')).toBe(true);
+    expect(root.getAttribute('aria-labelledby')).toBe('home-app-profile-title');
     expect(text('home-app-profile-title')).toBe(HOME_NAME_TITLE);
     h.answer = () => json(200, profile({ app: { appId: 'app_sodax1', shared: false } }));
     h.click('home-app-profile-show');
@@ -650,8 +684,8 @@ describe('refusals and the end of the sign-in', () => {
     h.submit();
     await h.idle();
     expect(text('home-profile-problem-front')).toContain(sentence);
-    expect(text('home-profile-problem-front')).toContain(`Code: ${code}`);
-    expect(text('home-profile-problem-front')).toContain('Request: req_9');
+    expect(text('home-profile-problem-front')).toContain(`Error code (for support): ${code}`);
+    expect(text('home-profile-problem-front')).toContain('Request ID (for support): req_9');
     expect(pageText()).not.toContain('internal words');
     expect(h.section.errorCode).toBe(code);
     expect(input('home-name-given').value).toBe('Augusta');
@@ -765,5 +799,55 @@ describe('names are text only', () => {
     expect((window as unknown as Record<string, unknown>).__pwned).toBeUndefined();
     // Never a heading either: the headings are Hana's own words.
     expect(headings()).toEqual(['Your name']);
+  });
+});
+
+describe('D897 after review', () => {
+  it('a wallet two apps share: the line says “these apps”; one app keeps “this app”', async () => {
+    const h = await start();
+    h.mountApp(homeScope(S1, [{ appId: 'app_sodax1', name: 'Sodax' }, { appId: 'app_earn1', name: 'Earn' }]));
+    expect(document.getElementById('home-app-profile-summary')?.textContent).toBe(HOME_NAME_TEXT.appAboutMany);
+    expect(HOME_NAME_TEXT.appAboutMany).toBe('Choose whether these apps get the name you set in Passport Home: they don’t unless you share it.');
+    h.section.leaveApp();
+    h.mountApp(homeScope('s9'));
+    expect(document.getElementById('home-app-profile-summary')?.textContent).toBe(HOME_NAME_TEXT.appAbout);
+  });
+
+  it('a read that finishes after the person moved on leaves the focus where it is', async () => {
+    const h = await start();
+    h.mountFront();
+    let release: () => void = () => {};
+    let sent = false;
+    h.answer = () => {
+      sent = true;
+      return new Promise<Response>((r) => {
+        release = () => r(json(200, profile({ shares: [] })));
+      });
+    };
+    (document.getElementById('home-profile-title') as HTMLElement).focus();
+    h.section.openFront();
+    for (let i = 0; i < 200 && !sent; i++) await new Promise((r) => setImmediate(r));
+    const elsewhere = document.createElement('button');
+    document.body.append(elsewhere);
+    elsewhere.focus();
+    release();
+    await h.idle();
+    expect(document.activeElement).toBe(elsewhere);
+    elsewhere.remove();
+  });
+});
+
+describe('a wallet used on more apps than the name’s reads cover (D922)', () => {
+  it('reads the first 10 apps one at a time and says how many more use the wallet', async () => {
+    const apps = Array.from({ length: 13 }, (_, i) => ({ appId: `app_p${String(i).padStart(2, '0')}`, name: `Partner ${i}` }));
+    const h = await appPage({ scope: { ...homeScope(S1, apps), appsTotal: 30 } });
+    expect(document.querySelectorAll('.home-name-apps > *')).toHaveLength(10);
+    expect(h.calls.filter((c) => c.url.searchParams.has('appId'))).toHaveLength(10);
+    expect(text('home-app-profile-more')).toBe('This wallet is used on 20 more apps. Name sharing is shown here for the first 10.');
+  });
+
+  it('every app read: no line', async () => {
+    await appPage({ scope: homeScope(S1, [{ appId: 'app_sodax1', name: 'Sodax' }]) });
+    expect(document.getElementById('home-app-profile-more')).toBeNull();
   });
 });

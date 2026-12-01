@@ -25,16 +25,24 @@ import {
   type Actor,
   type AppDetail,
   type OwnerActionBody,
+  SHARED_WALLET_NO_AUTO_APPROVE,
   STEP_UP_KINDS,
   appIdInput,
   b64url,
+  guardedChangeIdInput,
+  ORIGIN_CONFIRM_MAX,
   canonicalize,
   clientProofNonce,
   emailClientAudOf,
   hex,
   inviteEmail,
+  LABEL_STORE_LIMITS,
+  labelChangeDigest,
+  labelIdInput,
   newId,
   nonceOf,
+  LOCALHOST_WILDCARD,
+  NO_ANYWHERE_ORIGIN,
   normaliseOrigin,
   originChangeDigest,
   originDisplay,
@@ -49,7 +57,13 @@ import {
   stepUpDigest,
   userIdInput,
   utf8,
+  parsePlatformPublicKey,
+  platformKeyDigest,
+  platformKeyIdInput,
+  platformKeyLabel,
 } from '@hana-id/console-core';
+import { abilityFor, fourEyesProblem } from './platform-keys.ts';
+import { buildConfirmation } from './confirmations.ts';
 import { issuesAsZod3, z } from '@hana-id/env/zod';
 import { type Writer, auditInsert, entry } from './audit.ts';
 import { flowState } from './auth-flow.ts';
@@ -88,7 +102,8 @@ export type StepUpCode = ErrorCode | 'sub_mismatch' | 'session_ended' | 'step_up
 
 const originList = z.array(z.string().min(1).max(2048)).max(20);
 const params = {
-  'origin.add': z.object({ appId: appIdInput, add: originList.min(1), remove: originList.default([]) }).strict(),
+  // D934: `frameOnly`, those of `add` the app may use only inside its other web addresses (a widget's).
+  'origin.add': z.object({ appId: appIdInput, add: originList.min(1), remove: originList.default([]), frameOnly: originList.optional() }).strict(),
   'policy.set': z.object({ appId: appIdInput, policy: z.unknown().optional() }).strict(),
   'raw_sign.on': z.object({ appId: appIdInput }).strict(),
   'app.resume': z.object({ appId: appIdInput }).strict(),
@@ -126,6 +141,15 @@ const params = {
   'member.invite': z.object({ email: inviteEmail, role }).strict(),
   'member.role': z.object({ userId: userIdInput, role }).strict(),
   'member.remove': z.object({ userId: userIdInput }).strict(),
+  // D894: partner labels; D899: the Request labels page builds them (a form, never the partner's JSON by hand).
+  'labels.set': z.object({ scopeId: scopeIdInput, labelId: labelIdInput.optional(), document: z.string().min(1).max(16 * 1024), appIds: z.array(appIdInput).min(1).max(LABEL_STORE_LIMITS.appsPerDocument) }).strict(),
+  'labels.remove': z.object({ scopeId: scopeIdInput, labelId: labelIdInput }).strict(),
+  // D918: platform keys. The public key as pasted (PEM or JWK; never a private key: refused before any sign-in).
+  'platform.key_add': z.object({ scopeIds: z.array(scopeIdInput).min(1).max(2), label: z.string().min(1).max(160), publicKey: z.string().min(1).max(2048) }).strict(),
+  'platform.key_accept': z.object({ keyId: platformKeyIdInput }).strict(),
+  'platform.key_confirm': z.object({ keyId: platformKeyIdInput }).strict(),
+  // D931: an owner's confirmation of web addresses of one request on one app (1 to 20, each ticked by the owner).
+  'origin.confirm': z.object({ appId: appIdInput, changeIds: z.array(guardedChangeIdInput).min(1).max(ORIGIN_CONFIRM_MAX) }).strict(),
   'org.policy': z
     .object({
       requiredHd: z
@@ -157,11 +181,20 @@ export const RETURN_PAGES = {
   'member.role': ['members'],
   'member.remove': ['members'],
   'org.policy': ['members'],
+  // D899: an app's Request labels tab (the scope's entries, shown from an app of that scope).
+  'labels.set': ['scope', 'labels'],
+  'labels.remove': ['scope', 'labels'],
+  // D918: the org's Platform keys page.
+  'platform.key_add': ['platform-keys'],
+  'platform.key_accept': ['platform-keys'],
+  'platform.key_confirm': ['platform-keys'],
+  // D931: the app's Web addresses (origins) tab.
+  'origin.confirm': ['origins'],
 } as const satisfies Record<StepUpKind, readonly string[]>;
 type ReturnPage = (typeof RETURN_PAGES)[StepUpKind][number];
-const APP_PAGES: ReadonlySet<string> = new Set(['origins', 'signing', 'suspend', 'sessions', 'email']);
-/** `returnTo`: a page name and, for an app's page reached from a scope action (the Email login tab), the app. */
-const returnInput = z.object({ page: z.enum(['origins', 'signing', 'suspend', 'sessions', 'email', 'scope', 'members']), appId: appIdInput.optional() }).strict();
+const APP_PAGES: ReadonlySet<string> = new Set(['origins', 'signing', 'suspend', 'sessions', 'email', 'labels']);
+/** `returnTo`: a page name and, for an app's page reached from a scope action (the Email login tab, Request labels), the app. */
+const returnInput = z.object({ page: z.enum(['origins', 'signing', 'suspend', 'sessions', 'email', 'labels', 'scope', 'members', 'platform-keys']), appId: appIdInput.optional() }).strict();
 
 /** The org and role a session route resolved. */
 export interface OrgCaller {
@@ -278,15 +311,34 @@ async function build(env: Env, c: OrgCaller, ctx: RpcCtx, kind: StepUpKind, raw:
         }
       }
       if (app.origins.length - remove.length + fresh.length > 20) no('conflict', 'An app has at most 20 active or pending origins');
-      const digest = await originChangeDigest({ signer: env.SIGNER_ACCOUNT, appId: app.id, add: fresh, remove, originsVersion: app.originsVersion });
+      // D934: the frame-only marks, each one of the adds (already-listed ones are dropped with them), never the wildcard.
+      const marked = normalised((p.frameOnly as string[] | undefined) ?? [], 'frameOnly');
+      for (const o of marked) if (!add.includes(o)) no('bad_request', `${o} is marked frame-only but not added`);
+      if (marked.includes(LOCALHOST_WILDCARD)) no('bad_request', `${LOCALHOST_WILDCARD} can't be frame-only: it is a pattern, not a page's web address`);
+      const frameOnly = marked.filter((o) => fresh.includes(o));
+      // As the API refuses it: at least one web address that works on its own page stays.
+      const nowMs = Date.now();
+      const anywhere = (o: (typeof app.origins)[number]) => o.frameOnly !== true && o.origin !== LOCALHOST_WILDCARD && o.activeFrom !== null && o.activeFrom <= nowMs;
+      if (frameOnly.length > 0 && fresh.every((o) => frameOnly.includes(o)) && !app.origins.some((o) => anywhere(o) && !remove.includes(o.origin))) no('conflict', NO_ANYWHERE_ORIGIN);
+      const digest = await originChangeDigest({ signer: env.SIGNER_ACCOUNT, appId: app.id, add: fresh, remove, frameOnly, originsVersion: app.originsVersion });
       return {
-        action: { ...base, app_id: app.id, add: fresh, remove, origins_version: app.originsVersion },
-        decoded: { appId: app.id, appName: app.name, environment: app.environment, add: fresh.map(originDisplay), remove: remove.map(originDisplay), originsVersion: app.originsVersion },
+        // `frame_only` only when there is one, so every other action is the older one (and its digest v1).
+        action: { ...base, app_id: app.id, add: fresh, remove, ...(frameOnly.length ? { frame_only: frameOnly } : {}), origins_version: app.originsVersion },
+        decoded: {
+          appId: app.id,
+          appName: app.name,
+          environment: app.environment,
+          add: fresh.map((o) => ({ ...originDisplay(o), ...(frameOnly.includes(o) ? { frameOnly: true } : {}) })),
+          remove: remove.map(originDisplay),
+          originsVersion: app.originsVersion,
+        },
         digest,
       };
     }
     case 'policy.set': {
       const app = await appOf(env, ctx, c.orgId, p.appId as string);
+      // D915: the API refuses it too, in its plan read and its commit; here it is said before any sign-in.
+      if (app.sharedWallet) no('policy_invalid', SHARED_WALLET_NO_AUTO_APPROVE);
       const v = await validatePolicy(p.policy, app.settings.sessionTtlMs);
       if (!v.ok) return no('policy_invalid', v.problems.join('; ').slice(0, 1000));
       if (app.changes.some((x) => x.kind === 'policy_set' && x.status === 'pending')) no('conflict', 'A policy change is already pending: cancel it first');
@@ -326,6 +378,102 @@ async function build(env: Env, c: OrgCaller, ctx: RpcCtx, kind: StepUpKind, raw:
     }
     case 'owner_action':
       return buildOwnerAction(env, c, ctx, p as z.infer<(typeof params)['owner_action']>, now);
+    case 'labels.set': {
+      // The API runs every check a proposal gets (no step-up, no write) and answers what users would see; the nonce
+      // binds the document's sha256, the sorted apps and the scope's labels version it read.
+      const appIds = [...new Set(p.appIds as string[])].sort();
+      const r = await env.API.previewLabels({ ...ctx, orgId: c.orgId, scopeId: p.scopeId as string, ...(p.labelId ? { labelId: p.labelId as string } : {}), document: p.document as string, appIds });
+      if (!r.ok) return no(r.code, r.error ?? r.code);
+      if (r.noChange) no('conflict', 'These request labels are already in force on these apps');
+      const digest = await labelChangeDigest({ signer: env.SIGNER_ACCOUNT, scopeId: p.scopeId as string, kind: 'labels_set', labelId: (p.labelId as string | undefined) ?? '', docSha256: r.sha256, appIds, labelsVersion: r.labelsVersion });
+      // D899: the confirmation page is the review: what changes against what users see now (the API's diff), the apps
+      // by name, and whether Journear reviews it first (the sentence about when it goes live depends on it).
+      const apps = await env.API.listApps({ ...ctx, orgId: c.orgId });
+      const names = apps.ok ? new Map(apps.apps.map((a) => [a.id, a.name])) : new Map<string, string>();
+      return {
+        action: { ...base, scope_id: p.scopeId, label_id: p.labelId ?? null, document: p.document, sha256: r.sha256, app_ids: appIds, labels_version: r.labelsVersion },
+        decoded: {
+          scopeId: p.scopeId,
+          labelId: p.labelId ?? null,
+          appIds,
+          apps: appIds.map((id) => ({ id, name: names.get(id) ?? null })),
+          sha256: r.sha256,
+          bytes: r.bytes,
+          labelsVersion: r.labelsVersion,
+          preview: r.preview,
+          diff: r.diff,
+          reviewRequired: r.reviewRequired,
+          delayMs: r.delayMs,
+        },
+        digest,
+      };
+    }
+    case 'labels.remove': {
+      const r = await env.API.listLabels({ ...ctx, orgId: c.orgId, scopeId: p.scopeId as string });
+      if (!r.ok) return no(r.code, r.error ?? r.code);
+      const entry = r.entries.find((e) => e.id === p.labelId) ?? no('not_found', 'No such request labels in this scope');
+      // D899: the list also has entries removed in the last 14 days; removing one again is refused before any Google step.
+      if (entry.removedAt !== null) no('not_found', 'These request labels were removed already');
+      const digest = await labelChangeDigest({ signer: env.SIGNER_ACCOUNT, scopeId: p.scopeId as string, kind: 'labels_remove', labelId: entry.id, appIds: [], labelsVersion: r.labelsVersion });
+      return {
+        action: { ...base, scope_id: p.scopeId, label_id: entry.id, labels_version: r.labelsVersion },
+        decoded: {
+          scopeId: p.scopeId,
+          labelId: entry.id,
+          labelsVersion: r.labelsVersion,
+          immediate: true,
+          current: entry.current?.id ?? null,
+          waiting: entry.waiting?.id ?? null,
+          // D899: which apps lose their labels (the version in force's, else the waiting one's), by name.
+          apps: (entry.current ?? entry.waiting)?.apps ?? [],
+        },
+        digest,
+      };
+    }
+    case 'platform.key_add': {
+      const label = platformKeyLabel(p.label as string);
+      if (!label.ok) return no('bad_request', label.problem);
+      const parsed = await parsePlatformPublicKey(p.publicKey as string);
+      if (!parsed.ok) return no('bad_request', parsed.problem);
+      const scopes = [...new Set(p.scopeIds as string[])].sort();
+      if (scopes.length !== (p.scopeIds as string[]).length) no('bad_request', 'A scope is listed twice');
+      const apps = await env.API.listApps({ ...ctx, orgId: c.orgId });
+      if (!apps.ok) return no(apps.code, apps.error ?? apps.code);
+      for (const s of scopes) {
+        const app = apps.apps.find((a) => a.scopeId === s) ?? no('not_found', `No such scope in this organisation: ${s}`);
+        if (app.environment !== 'test') no('env_mismatch', 'Platform keys are for test scopes only for now');
+        const view = await scopeNow(env, s);
+        if (!oidcOwners(view).some((o) => o.provider === 'google' && o.sub === c.session.sub)) no('not_owner', 'Your Google account isn’t an on-chain owner of every scope this key names. Ask an owner of each one, or Journear.');
+      }
+      const thumbprint = parsed.key.thumbprint;
+      const digest = await platformKeyDigest({ kind: 'add', signer: env.SIGNER_ACCOUNT, env: env.ENV_NAME, orgId: c.orgId, keyId: '', thumbprint, scopes, label: label.label });
+      return {
+        action: { ...base, scope_ids: scopes, label: label.label, public_key: JSON.stringify(parsed.key.jwk), thumbprint },
+        decoded: { scopeIds: scopes, label: label.label, thumbprint, fourEyes: env.NETWORK !== 'testnet' },
+        digest,
+      };
+    }
+    case 'platform.key_accept':
+    case 'platform.key_confirm': {
+      const what = kind === 'platform.key_accept' ? 'accept' : 'confirm';
+      const r = await env.API.getPlatformKey({ ...ctx, orgId: c.orgId, keyId: p.keyId as string });
+      if (!r.ok) return no(r.code, r.code === 'not_found' ? 'No such platform key in this organisation' : (r.error ?? r.code));
+      const k = r.key;
+      const ability = await abilityFor(env, c, k, what, now);
+      if (!ability.allowed) no(ability.reason.startsWith('Only an owner of this wallet') ? 'not_owner' : 'forbidden', ability.reason);
+      const digest = await platformKeyDigest({ kind: what, signer: env.SIGNER_ACCOUNT, env: env.ENV_NAME, orgId: c.orgId, keyId: k.id, thumbprint: k.thumbprint, scopes: k.scopes, label: k.label });
+      return {
+        action: { ...base, key_id: k.id, thumbprint: k.thumbprint, scope_ids: k.scopes, label: k.label },
+        decoded: { keyId: k.id, label: k.label, thumbprint: k.thumbprint, scopeIds: k.scopes, proposedByKind: k.proposedByKind, proposedAt: k.proposedAt, fourEyes: k.fourEyes, ...(k.activeFrom !== undefined ? { activeFrom: k.activeFrom } : {}) },
+        digest,
+      };
+    }
+    case 'origin.confirm': {
+      // D931: from the API's view, exactly these changes, each confirmable, by an owner who is an on-chain owner of the
+      // scope; the nonce is the API's `origin.confirm` layout over them (confirmations.ts).
+      const b = await buildConfirmation(env, c, ctx, { appId: p.appId as string, changeIds: p.changeIds as string[] }, (code, message) => no(code as ErrorCode, message));
+      return { action: { ...base, ...b.action }, decoded: b.decoded, digest: b.digest };
+    }
     case 'member.invite': {
       const open = await env.CONSOLE_DB.prepare(`SELECT COUNT(*) AS n FROM invites WHERE org_id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ${lit(now)}`).bind(c.orgId).first<number>('n');
       if ((open ?? 0) >= 10) no('conflict', 'The organisation has 10 open invites: revoke one first');
@@ -492,6 +640,7 @@ export async function createAction(request: Request, env: Env, info: RequestInfo
 function pagePath(orgId: string, page: ReturnPage, ids: { appId?: string | undefined; scopeId?: string | undefined }): string | null {
   const org = `/orgs/${orgId}`;
   if (page === 'members') return `${org}/members`;
+  if (page === 'platform-keys') return `${org}/platform-keys`;
   if (page === 'scope') return ids.scopeId ? `${org}/scopes/${ids.scopeId}` : null;
   return ids.appId && APP_PAGES.has(page) ? `${org}/apps/${ids.appId}/${page}` : null;
 }
@@ -731,8 +880,22 @@ async function runApiKind(env: Env, w: Writer, a: LiveAction, act: Record<string
   const failed = (code: string, error?: string): Outcome => ({ status: 'failed', code, ...(error ? { message: error.slice(0, 500) } : {}) });
   switch (a.kind) {
     case 'origin.add': {
-      const r = await env.API.changeOrigins({ ...ctx, orgId, appId: appId!, add: act.add as string[], remove: act.remove as string[], expectedVersion: act.origins_version as number, stepUpJwt: jwt });
-      await auditOutcome(env, w, a, 'origin.proposed', { appId, ok: r.ok, details: r.ok ? { version: r.version, added: (act.add as string[]).length, removed: (act.remove as string[]).length } : { code: r.code } });
+      const frameOnly = (act.frame_only as string[] | undefined) ?? [];
+      const r = await env.API.changeOrigins({
+        ...ctx,
+        orgId,
+        appId: appId!,
+        add: act.add as string[],
+        remove: act.remove as string[],
+        ...(frameOnly.length ? { frameOnly } : {}),
+        expectedVersion: act.origins_version as number,
+        stepUpJwt: jwt,
+      });
+      await auditOutcome(env, w, a, 'origin.proposed', {
+        appId,
+        ok: r.ok,
+        details: r.ok ? { version: r.version, added: (act.add as string[]).length, removed: (act.remove as string[]).length, ...(frameOnly.length ? { frameOnly: frameOnly.length } : {}) } : { code: r.code },
+      });
       return r.ok ? { status: 'ok', version: r.version, changeIds: r.changes.map((x) => x.id).join(',') } : failed(r.code, r.error);
     }
     case 'policy.set':
@@ -775,6 +938,47 @@ async function runApiKind(env: Env, w: Writer, a: LiveAction, act: Record<string
       await auditOutcome(env, w, a, 'owner_action.relayed', { ok, nearTx: r.ok ? (r.nearTx ?? null) : null, details: r.ok ? { method: body.method, status: r.status, ...(r.code ? { code: r.code } : {}) } : { method: body.method, code: r.code } });
       if (!r.ok) return failed(r.code, r.error);
       return ok ? { status: 'ok', ...(r.nearTx ? { nearTx: r.nearTx } : {}), relayStatus: r.status } : { ...failed(r.code ?? 'contract_rejected', r.error), relayStatus: r.status, ...(r.nearTx ? { nearTx: r.nearTx } : {}) };
+    }
+    case 'labels.set': {
+      const r = await env.API.proposeLabels({ ...ctx, orgId, scopeId: act.scope_id as string, ...(act.label_id ? { labelId: act.label_id as string } : {}), document: act.document as string, appIds: act.app_ids as string[], expectedVersion: act.labels_version as number, stepUpJwt: jwt });
+      await auditOutcome(env, w, a, 'labels.proposed', { ok: r.ok, details: r.ok ? { version: r.version, changeId: r.change?.id ?? null, labelId: r.change?.labelId ?? (act.label_id as string | null) } : { code: r.code } });
+      return r.ok ? { status: 'ok', version: r.version, ...(r.change ? { changeId: r.change.id, labelId: r.change.labelId } : { noChange: true }) } : failed(r.code, r.error);
+    }
+    case 'labels.remove': {
+      const r = await env.API.removeLabels({ ...ctx, orgId, scopeId: act.scope_id as string, labelId: act.label_id as string, expectedVersion: act.labels_version as number, stepUpJwt: jwt });
+      await auditOutcome(env, w, a, 'labels.removed', { ok: r.ok, details: r.ok ? { version: r.version, labelId: act.label_id as string } : { code: r.code } });
+      return r.ok ? { status: 'ok', version: r.version } : failed(r.code, r.error);
+    }
+    case 'platform.key_add': {
+      const r = await env.API.proposePlatformKey({ ...ctx, orgId, scopeIds: act.scope_ids as string[], label: act.label as string, publicKey: act.public_key as string, stepUpJwt: jwt });
+      await auditOutcome(env, w, a, 'platform_key.proposed', { ok: r.ok, details: r.ok ? { keyId: r.key.id } : { code: r.code } });
+      return r.ok ? { status: 'ok', keyId: r.key.id } : failed(r.code, r.error);
+    }
+    case 'platform.key_accept': {
+      const r = await env.API.acceptPlatformKey({ ...ctx, orgId, keyId: act.key_id as string, stepUpJwt: jwt });
+      await auditOutcome(env, w, a, 'platform_key.accepted', { ok: r.ok, details: r.ok ? { keyId: r.key.id } : { code: r.code, keyId: act.key_id as string } });
+      return r.ok ? { status: 'ok', keyId: r.key.id } : failed(r.code, r.error);
+    }
+    case 'origin.confirm': {
+      // D931: the API verifies the token itself (its nonce over exactly these changes, the on-chain owner uncached, single
+      // use) and holds every rule in its commit; the step-up's id is the confirmation's evidence reference.
+      const ids = act.change_ids as string[];
+      const r = await env.API.confirmOrigins({ ...ctx, orgId, appId: appId!, changeIds: ids, stepUpJwt: jwt, stepUpId: a.id });
+      await auditOutcome(env, w, a, 'origin.confirmed', { appId, ok: r.ok, details: r.ok ? { confirmed: ids.length, requestId: act.request_id as string } : { code: r.code } });
+      return r.ok ? { status: 'ok', confirmedAt: r.confirmedAt, confirmed: ids.length } : failed(r.code, r.error);
+    }
+    case 'platform.key_confirm': {
+      // The person checks again, at the moment of the confirmation (a role or a membership can change in 5 minutes).
+      const k = await env.API.getPlatformKey({ ...ctx, orgId, keyId: act.key_id as string });
+      if (!k.ok) return failed(k.code, k.error);
+      const problem = await fourEyesProblem(env, orgId, { userId: a.user_id, email: a.email }, k.key, w.now);
+      if (problem) {
+        await auditOutcome(env, w, a, 'platform_key.confirmed', { ok: false, details: { code: 'forbidden', keyId: k.key.id } });
+        return failed('forbidden', problem);
+      }
+      const r = await env.API.confirmPlatformKey({ ...ctx, orgId, keyId: act.key_id as string, stepUpJwt: jwt });
+      await auditOutcome(env, w, a, 'platform_key.confirmed', { ok: r.ok, details: r.ok ? { keyId: r.key.id } : { code: r.code, keyId: act.key_id as string } });
+      return r.ok ? { status: 'ok', keyId: r.key.id } : failed(r.code, r.error);
     }
     default:
       return failed('internal');

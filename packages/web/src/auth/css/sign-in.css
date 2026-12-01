@@ -1,6 +1,7 @@
 /*
  * The sign-in popup (login-page.ts), its callback (callback-page.ts, home-callback-page.ts), the email step
- * (email-page.ts) and the email sharing sheet (share-page.ts), on the design system's login modal pattern (D765).
+ * (email-page.ts), the email sharing sheet (share-page.ts) and the support pages (support-page.ts, D866), on the
+ * design system's login modal pattern (D765).
  */
 
 /* The method chooser: the system's providers, one primary (Google), email second. */
@@ -101,6 +102,65 @@ ul.banners > li.banner.pending > .ic {
   color: var(--jp-warning);
 }
 
+ul.banners > li.banner > .banner-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.banner-text > p.banner-what {
+  margin: 0;
+}
+
+/* D887: a banner's or an older line's Remove or Cancel, on its own line under its sentence: "Don't recognise it?" and
+   the system's small outlined button (44 px on touch screens, the tokens'). No box, colour or icon of its own: findable,
+   not louder; Done stays the one primary button. */
+p.banner-action {
+  margin: var(--jp-space-2) 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--jp-space-2) var(--jp-space-3);
+}
+
+p.banner-action > .jp-btn {
+  flex: 0 0 auto;
+  position: relative;
+}
+
+/* Seen as a button is the point: its outline is the system's stronger control border (`--jp-fg-faint`, what inputs
+   and secondary buttons show on hover), 3:1 against the window in light and about 4:1 in dark, where the default
+   `--jp-border-strong` is under 2:1. */
+p.banner-action > .jp-btn-secondary {
+  border-color: var(--jp-fg-faint);
+}
+
+/* What the button changes, for screen readers and voice control only (its name: the visible words, then this). */
+p.banner-action .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* D875: the wallet's older ways to sign in, for its own sign-in: plain lines, no box, no colour, each with its Remove
+   right under it (D887); more space between two lines than within one, so each button sits with its own sentence. */
+div.older-links {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jp-space-4);
+  font-size: var(--jp-text-sm);
+}
+
+div.older-links > p,
+div.older-link > p.older-link-text {
+  margin: 0;
+}
+
 /* ---- the email sharing sheet (share-page.ts): the address the app would get, the one thing the user must read
    (D411). A block, on a paragraph only: the same box on inline text would overlap the lines around it. ---- */
 p.address {
@@ -114,4 +174,16 @@ p.address {
 
 p.address .mono {
   font-size: var(--jp-text-md);
+}
+
+/* ---- the support pages (support-page.ts, D866): /email/unlock and /email/confirm ---- */
+
+/* The heading takes the focus after a press (so a screen reader reads the answer from the top): no ring for it. */
+.support [tabindex='-1']:focus {
+  outline: none;
+}
+
+/* The address the mail went to wraps at its own break points (dom.ts addressText). */
+.support .support-email {
+  overflow-wrap: anywhere;
 }

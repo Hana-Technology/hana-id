@@ -6,7 +6,9 @@
 //   partner/app.js, partner/index.html            the partner test app (partner/app.ts): createHana from @hana-id/web,
 //                                                 with the two e2e envs as its only known environments
 //   demo/                                         the hosted demo (apps/demo): its page and src/main.ts, configured
-//                                                 for the e2e env (DEMO_PK, the mocked EVM chain)
+//                                                 for the e2e env (DEMO_PK, the mocked EVM chain, its sponsorship)
+//   console/                                      the partner console's SPA (apps/console/web), built by its own Vite
+//                                                 config into this folder (D899: the lanes serve it)
 //   stamps/                                       the stamps site (apps/stamps): its page and src/main.ts, configured
 //                                                 for the e2e env (STAMPS_PK, the mocked stamps contract)
 //
@@ -14,15 +16,22 @@
 //
 // src/server/main.ts (Playwright's webServer) runs it before serving, unless --no-build.
 import './port-env.ts'; // first: this checkout's port base, before stack.ts reads it (`pnpm build` alone)
+import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { type Plugin, build } from 'esbuild';
 import type { HanaEnv } from '@hana-id/web';
 import { buildAuthPages } from '../../../packages/web/scripts/build-auth-pages.ts';
 import { buildVault } from '../../../packages/web/scripts/build-vault.ts';
-import { DEFAULT_STELLAR, type DemoConfig, validateDemoConfig } from '../../demo/src/config.ts';
+import { DEFAULT_STELLAR, type DemoConfig, demoEvmSponsor, validateDemoConfig } from '../../demo/src/config.ts';
 import { type StampsConfig, validateStampsConfig } from '../../stamps/src/config.ts';
-import { BUILD_DIR, DEMO_PK, E2E_ENV, E2E_GUESTBOOK, E2E_STAMPS, ENV_NAME, EVM_CHAIN_ID, EVM_RPC, LIVE_ENV, STAMPS_PK, VAULT_ORIGIN, portBase } from './stack.ts';
+import { e2eRelayer } from './relayer-key.ts';
+import { BUILD_DIR, CONSOLE_DIR, DEMO_PK, E2E_ENV as E2E_ENV_BASE, E2E_GUESTBOOK, E2E_STAMPS, ENV_NAME, EVM_CHAIN_ID, EVM_RPC, LIVE_ENV as LIVE_ENV_BASE, STAMPS_PK, VAULT_ORIGIN, e2eEvmSponsor, e2eEvmSponsorVar, portBase } from './stack.ts';
+
+/** An env with gas sponsorship on the mocked chain, its relayer the stack's own (src/relayer-key.ts, D834). */
+const sponsored = (e: HanaEnv): HanaEnv => Object.freeze({ ...e, evmSponsor: e2eEvmSponsor(e2eRelayer().address) });
+const E2E_ENV = sponsored(E2E_ENV_BASE);
+const LIVE_ENV = sponsored(LIVE_ENV_BASE);
 
 const e2eRoot = fileURLToPath(new URL('../', import.meta.url));
 export const PAGES_DIR = fileURLToPath(new URL('pages/', BUILD_DIR));
@@ -30,9 +39,22 @@ export const PARTNER_DIR = fileURLToPath(new URL('partner/', BUILD_DIR));
 export const DEMO_DIR = fileURLToPath(new URL('demo/', BUILD_DIR));
 const demoRoot = fileURLToPath(new URL('../../demo/', import.meta.url));
 export const STAMPS_DIR = fileURLToPath(new URL('stamps/', BUILD_DIR));
+const CONSOLE_OUT = fileURLToPath(CONSOLE_DIR);
+const consoleRoot = fileURLToPath(new URL('../../console/', import.meta.url));
+
+/** The partner console's SPA (D899), by its own Vite config (as `pnpm --filter @hana-id/console build`), into stack.ts CONSOLE_DIR. */
+function buildConsole(): void {
+  const vite = fileURLToPath(new URL('node_modules/vite/bin/vite.js', `file://${consoleRoot}`));
+  execFileSync(process.execPath, [vite, 'build', '--outDir', CONSOLE_OUT, '--emptyOutDir', '--logLevel', 'warn'], { cwd: consoleRoot, stdio: ['ignore', 'ignore', 'inherit'] });
+}
 const stampsRoot = fileURLToPath(new URL('../../stamps/', import.meta.url));
 
-/** The demo's configuration on the stack: the e2e env, its app key and the mocked EVM chain (no explorer). */
+/**
+ * The demo's configuration on the stack: the e2e env, its app key and the mocked EVM chain (no explorer), and the
+ * chains of the env's sponsorship block, taken as a deploy takes them from a manifest's `evm.sponsor` (the stack's env
+ * is no manifest: its block is the API's EVM_SPONSOR, the mocked chain), so the gas-free check-in card can appear (D867).
+ */
+const E2E_SPONSOR_BLOCK = JSON.parse(e2eEvmSponsorVar(e2eRelayer().address)) as { chains: Record<string, unknown> };
 export const DEMO_CONFIG: DemoConfig = validateDemoConfig({
   environment: ENV_NAME,
   publishableKey: DEMO_PK,
@@ -41,6 +63,7 @@ export const DEMO_CONFIG: DemoConfig = validateDemoConfig({
   stellar: DEFAULT_STELLAR,
   apiUrl: E2E_ENV.apiUrl,
   near: { rpcUrl: E2E_ENV.rpc, rpcFallbackUrl: E2E_ENV.rpcFallback ?? null, guestbook: E2E_GUESTBOOK, explorer: null },
+  evmSponsor: demoEvmSponsor({ evm: { sponsor: E2E_SPONSOR_BLOCK } })!,
 });
 
 /** The stamps site's configuration on the stack: the e2e env, its app key, the mocked stamps contract (no explorer or faucet). */
@@ -158,6 +181,7 @@ export async function buildAll(): Promise<void> {
   await buildPartner();
   await buildDemo();
   await buildStamps();
+  buildConsole();
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

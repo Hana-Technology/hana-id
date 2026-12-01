@@ -5,6 +5,7 @@
 import {
   API_REQUEST_ID_SDK_MIN,
   type FollowNotice,
+  MAX_MEMBERS,
   type RelayPayload,
   addressesFromCkdSecret,
   autoLinkNonce,
@@ -17,6 +18,7 @@ import {
   identityKey,
   isFollowNotice,
   linkAccountNonce,
+  linkChangeNonce,
   linkNewNonce,
   linkedCkdPayload,
   newAppKey,
@@ -27,7 +29,7 @@ import {
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { openRecordStore } from '../../src/vault/record.ts';
-import { AFTERWORD_MS, EMAIL_CONSENT_ROUNDS, LOGIN_PENDING_MS, PIN_READ_TIMEOUT_MS } from '../../src/vault/login.ts';
+import { AFTERWORD_MS, EMAIL_CONSENT_ROUNDS, LOGIN_PENDING_MS, PIN_READ_TIMEOUT_MS, RECENT_LINK_MS } from '../../src/vault/login.ts';
 import { ACCOUNT_CACHE_MS } from '../../src/vault/vault.ts';
 import {
   Browser,
@@ -40,6 +42,7 @@ import {
   type LoginRun,
   SCOPE,
   ABORTED_READS_CAP,
+  START_MS,
   SUB,
   type Tab,
   apiError,
@@ -72,6 +75,7 @@ afterEach(() => {
 const G = { provider: 'google', sub: SUB };
 const E = { provider: 'email', sub: EMAIL_SUB };
 const ik = (r: { provider: string; sub: string }) => identityKey(SCOPE, r.provider, r.sub);
+const hex = (b: Uint8Array) => Buffer.from(b).toString('hex');
 const pathOf = (r: { provider: string; sub: string }) => `${SCOPE}#${r.provider}#${r.sub}#0`;
 
 /** The envs of these tests, with a second RPC provider: a member's path is confirmed on both (D263). */
@@ -397,7 +401,7 @@ describe('google-match and the four cases (batch 8b)', () => {
     expect(b.backend.sessions.has(pkHex)).toBe(false);
   });
 
-  it('an email login of a pending member: link_pending with when it activates, told to the popup', async () => {
+  it('an email login of a pending member: link_pending with when it activates; the popup is offered this email’s cancel (D864)', async () => {
     const b = emailBrowser();
     b.backend.link(G, E, { active: false, effectiveAtMs: 1_800_090_000_000 });
     const t = await tab(b);
@@ -405,10 +409,18 @@ describe('google-match and the four cases (batch 8b)', () => {
     const run = await popupHello(t);
     await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await issuer.token(emailClaims(run.params, {}, t.browser.timers.now)) });
     expect((await pending).error).toMatchObject({ code: 'link_pending', data: { effectiveAtMs: 1_800_090_000_000 } });
-    expect(await notice(t, run, 2)).toEqual({ t: 'stop', code: 'link_pending', effectiveAtMs: 1_800_090_000_000 });
+    const n = (await notice(t, run, 2)) as Extract<FollowNotice, { t: 'link_waiting' }>;
+    expect(n).toMatchObject({ t: 'link_waiting', provider: 'google', effectiveAtMs: 1_800_090_000_000 });
+    // The proof it asks for: an email code over the link_change nonce for this email only, at the account's epoch.
+    expect(n.prove).toMatchObject({ method: 'email', purpose: 'link_change', commitment: { scopeId: SCOPE, action: 'cancel', rootIk: hex(ik(G)), memberIk: hex(ik(E)), epoch: 1 } });
+    expect((n.prove as unknown as { commitment: { salt: number[] } }).commitment.salt).toHaveLength(32);
+    // No sub, address or key of either identity reaches the popup.
+    expect(JSON.stringify(n)).not.toContain(SUB);
+    expect(JSON.stringify(n)).not.toContain(EMAIL_SUB);
+    expect(b.backend.count('/v1/link/cancel')).toBe(0);
   });
 
-  it('an email login of an active member opens the Google root’s wallet', async () => {
+  it('an email login of an active member opens the Google root’s wallet (after its own notice, D865: Keep it)', async () => {
     const b = emailBrowser();
     b.backend.opened.add(Buffer.from(ik(G)).toString('hex'));
     b.backend.link(G, E);
@@ -416,6 +428,9 @@ describe('google-match and the four cases (batch 8b)', () => {
     const pending = t.request('hana_login', { method: 'email' });
     const run = await popupHello(t);
     await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await issuer.token(emailClaims(run.params, {}, t.browser.timers.now)) });
+    expect((await notice(t, run, 2)).t).toBe('member_link');
+    expect(b.backend.count('/v1/login')).toBe(0);
+    await answer(t, run, 2, { choice: 'keep' });
     const reply = await pending;
     expect((reply.result as { addresses: unknown }).addresses).toEqual(addressesOf(pathOf(G)));
   });
@@ -581,6 +596,537 @@ describe('the wallet’s sign-in methods', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe('D864: the email that waits to join a wallet cancels the link itself', () => {
+  const PENDING_AT = 1_800_090_000_000;
+
+  /** An email login of E, a pending member of G's account: the login ends link_pending; the popup's link_waiting. */
+  async function waiting(o: { setup?: (b: Browser) => void } = {}) {
+    const b = emailBrowser();
+    b.backend.opened.add(hex(ik(G)));
+    b.backend.link(G, E, { active: false, effectiveAtMs: PENDING_AT });
+    o.setup?.(b);
+    const t = await tab(b);
+    const pending = t.request('hana_login', { method: 'email' });
+    const run = await popupHello(t);
+    const sessionToken = await issuer.token(emailClaims(run.params, {}, t.browser.timers.now));
+    await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: sessionToken });
+    expect((await pending).error?.code).toBe('link_pending');
+    const n = (await notice(t, run, 2)) as Extract<FollowNotice, { t: 'link_waiting' }>;
+    expect(n.t).toBe('link_waiting');
+    const c = (n.prove as unknown as { commitment: { rootIk: string; memberIk: string; epoch: number; salt: number[] } }).commitment;
+    const nonce = linkChangeNonce(ENV.signer, SCOPE, 'cancel', fromHex(c.rootIk), fromHex(c.memberIk), c.epoch, Uint8Array.from(c.salt));
+    /** The issuer's token for the cancel code (this email, or another `sub`). */
+    const proof = (over: Record<string, unknown> = {}) => issuer.token(emailClaims(run.params, { nonce, jti: 'jti-email-2', ...over }, t.browser.timers.now));
+    return { b, t, run, n, nonce, proof, sessionToken };
+  }
+
+  const members = (b: Browser) => b.backend.accounts.get(hex(ik(G)))?.members ?? [];
+
+  it('the right proof: cancel_link for this email, relayed; the popup hears “cancelled”; the partner sees no linkChanged', async () => {
+    const { b, t, run, proof } = await waiting();
+    const jwt = await proof();
+    await answer(t, run, 2, { idToken: jwt, as: 'proof' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'link_cancel', outcome: 'cancelled' });
+    const call = b.backend.calls.filter((c) => c.path === '/v1/link/cancel');
+    expect(call).toHaveLength(1);
+    expect(call[0]!.body).toMatchObject({ jwt, memberKey: hex(ik(E)), epoch: 1 });
+    expect(members(b)).toEqual([]);
+    expect(linkEvents(t)).toEqual([]);
+  });
+
+  it('the login’s own token (its nonce is the session’s), another email’s proof, or a Google token cancels nothing', async () => {
+    for (const bad of ['session', 'other', 'google'] as const) {
+      const { b, t, run, proof, sessionToken, nonce } = await waiting();
+      const idToken = bad === 'session' ? sessionToken : bad === 'other' ? await proof({ sub: 'e1.someone-else' }) : await g.token(tokenClaims({ nonce }, {}, t.browser.timers.now));
+      await answer(t, run, 2, { idToken, as: 'proof' });
+      expect(await notice(t, run, 4), bad).toEqual({ t: 'stop', code: 'token_invalid' });
+      expect(b.backend.count('/v1/link/cancel'), bad).toBe(0);
+      expect(members(b), bad).toHaveLength(1);
+    }
+  });
+
+  it('the waiting period ended while the code was typed: “now_active”, nothing relayed', async () => {
+    const { b, t, run, proof } = await waiting();
+    members(b)[0]!.active = true;
+    await answer(t, run, 2, { idToken: await proof(), as: 'proof' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'link_cancel', outcome: 'now_active' });
+    expect(b.backend.count('/v1/link/cancel')).toBe(0);
+  });
+
+  it('now_active offers the member’s own removal right there (D865): remove → an unlink proof for this member → unlink_identity', async () => {
+    const { b, t, run, proof } = await waiting();
+    members(b)[0]!.active = true;
+    await answer(t, run, 2, { idToken: await proof(), as: 'proof' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'link_cancel', outcome: 'now_active' });
+    await answer(t, run, 4, { choice: 'remove' });
+    const r = (await notice(t, run, 6)) as Extract<FollowNotice, { t: 'member_remove' }>;
+    const c = (r.prove as unknown as { commitment: { action: string; rootIk: string; memberIk: string; epoch: number; salt: number[] } }).commitment;
+    expect(c).toMatchObject({ action: 'unlink', rootIk: hex(ik(G)), memberIk: hex(ik(E)), epoch: 1 });
+    const nonce = linkChangeNonce(ENV.signer, SCOPE, 'unlink', fromHex(c.rootIk), fromHex(c.memberIk), c.epoch, Uint8Array.from(c.salt));
+    const jwt = await issuer.token(emailClaims(run.params, { nonce, jti: 'jti-email-9' }, t.browser.timers.now));
+    await answer(t, run, 6, { idToken: jwt, as: 'proof' });
+    expect(await notice(t, run, 8)).toEqual({ t: 'member_removed', outcome: 'removed' });
+    expect(b.backend.calls.filter((x) => x.path === '/v1/link/unlink')).toHaveLength(1);
+    expect(b.backend.count('/v1/link/cancel')).toBe(0);
+  });
+
+  it('already cancelled (by the Google side, or another window): “already_cancelled”, nothing relayed', async () => {
+    const { b, t, run, proof } = await waiting();
+    b.backend.accounts.get(hex(ik(G)))!.members.splice(0);
+    b.backend.accounts.get(hex(ik(G)))!.epoch += 1;
+    await answer(t, run, 2, { idToken: await proof(), as: 'proof' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'link_cancel', outcome: 'already_cancelled' });
+    expect(b.backend.count('/v1/link/cancel')).toBe(0);
+  });
+
+  it('the account moved on (another epoch): “not_cancelled” (stale_epoch), nothing relayed', async () => {
+    const { b, t, run, proof } = await waiting();
+    b.backend.accounts.get(hex(ik(G)))!.epoch += 1;
+    await answer(t, run, 2, { idToken: await proof(), as: 'proof' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'link_cancel', outcome: 'not_cancelled', code: 'stale_epoch' });
+    expect(b.backend.count('/v1/link/cancel')).toBe(0);
+  });
+
+  it('the API unreachable: the chain still shows the link waiting, so “not_cancelled” (api_unavailable)', async () => {
+    const { b, t, run, proof } = await waiting();
+    b.backend.overrides.set('/v1/link/cancel', () => {
+      throw new TypeError('Failed to fetch');
+    });
+    await answer(t, run, 2, { idToken: await proof(), as: 'proof' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'link_cancel', outcome: 'not_cancelled', code: 'api_unavailable' });
+    expect(members(b)).toHaveLength(1);
+  });
+
+  it('an answer lost after the cancel landed: the chain shows it gone, so “cancelled”', async () => {
+    const { b, t, run, proof } = await waiting();
+    b.backend.overrides.set('/v1/link/cancel', () => {
+      b.backend.accounts.get(hex(ik(G)))!.members.splice(0);
+      return apiError(503, 'near_unavailable');
+    });
+    await answer(t, run, 2, { idToken: await proof(), as: 'proof' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'link_cancel', outcome: 'cancelled' });
+  });
+
+  it('a refusal, then the chain can’t be read: “unknown” with the refusal’s code', async () => {
+    const { b, t, run, proof } = await waiting();
+    b.backend.overrides.set('/v1/link/cancel', () => {
+      // Both providers: the vault's view falls back to the second one.
+      b.backend.rpcDown.add(new URL(EMAIL_ENV2.rpc).origin);
+      b.backend.rpcDown.add(new URL(RPC_FALLBACK).origin);
+      return apiError(422, 'link_refused', { reason: 'no_such_member' });
+    });
+    await answer(t, run, 2, { idToken: await proof(), as: 'proof' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'link_cancel', outcome: 'unknown', code: 'link_refused' });
+  });
+
+  it('“Keep the link” (no answer): the wait ends at AFTERWORD_MS, nothing relayed, no runaway read', async () => {
+    const { b, t, run } = await waiting();
+    const { id } = followSlot(run.params.followKey as Uint8Array, 3);
+    await t.waitUntil(() => b.backend.calls.some((c) => c.method === 'GET' && c.path === `/v1/login-relay/${id}`), 'the read of slot 3');
+    t.browser.timers.advance(AFTERWORD_MS);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(b.backend.abortedRelayReads).toBe(0);
+    expect(b.backend.count('/v1/link/cancel')).toBe(0);
+    expect(members(b)).toHaveLength(1);
+  });
+
+  it('an email no longer pending by the time of the offer gets the plain stop as before (nothing to cancel)', async () => {
+    const b = emailBrowser();
+    b.backend.link(G, E, { active: false, effectiveAtMs: PENDING_AT });
+    const t = await tab(b);
+    const pending = t.request('hana_login', { method: 'email' });
+    const run = await popupHello(t);
+    let reads = 0;
+    const original = b.backend.identityView.bind(b.backend);
+    b.backend.identityView = (provider: string, sub: string) => {
+      reads += 1;
+      // The login's read sees the pending member; the offer's read sees an identity that left the account.
+      return reads === 1 ? original(provider, sub) : { ...original(provider, sub), status: 'own', root: undefined };
+    };
+    await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await issuer.token(emailClaims(run.params, {}, t.browser.timers.now)) });
+    expect((await pending).error?.code).toBe('link_pending');
+    expect(await notice(t, run, 2)).toEqual({ t: 'stop', code: 'link_pending', effectiveAtMs: PENDING_AT });
+  });
+});
+
+describe('D865: an active member’s own notice, and its removal of itself', () => {
+  const SINCE = 1_799_000_000_000;
+
+  /** An email login of E, an active member of G's account (since SINCE): the vault's member_link in slot 2. */
+  async function memberLogin() {
+    const b = emailBrowser();
+    b.backend.opened.add(hex(ik(G)));
+    b.backend.link(G, E, { active: true, effectiveAtMs: SINCE });
+    const t = await tab(b);
+    const pending = t.request('hana_login', { method: 'email' });
+    const run = await popupHello(t);
+    await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await issuer.token(emailClaims(run.params, {}, t.browser.timers.now)) });
+    const n = (await notice(t, run, 2)) as Extract<FollowNotice, { t: 'member_link' }>;
+    // Some tests never await the reply: never an unhandled rejection when the tab closes first.
+    pending.catch(() => undefined);
+    return { b, t, run, pending, n };
+  }
+
+  const account = (b: Browser) => b.backend.accounts.get(hex(ik(G)))!;
+
+  /** Remove: the choice, then the vault's member_remove (slot 4) and the issuer's token over its nonce. */
+  async function toRemove(m: Awaited<ReturnType<typeof memberLogin>>) {
+    await answer(m.t, m.run, 2, { choice: 'remove' });
+    const reply = await m.pending;
+    const r = (await notice(m.t, m.run, 4)) as Extract<FollowNotice, { t: 'member_remove' }>;
+    const c = (r.prove as unknown as { commitment: { action: string; rootIk: string; memberIk: string; epoch: number; salt: number[] } }).commitment;
+    const nonce = linkChangeNonce(ENV.signer, SCOPE, 'unlink', fromHex(c.rootIk), fromHex(c.memberIk), c.epoch, Uint8Array.from(c.salt));
+    const proof = (over: Record<string, unknown> = {}) => issuer.token(emailClaims(m.run.params, { nonce, jti: 'jti-email-3', ...over }, m.t.browser.timers.now));
+    return { reply, r, c, nonce, proof };
+  }
+
+  it('asks before anything opens the shared wallet: the root’s method, since when, an opaque link id; nothing else', async () => {
+    const { b, n } = await memberLogin();
+    // An email member joined by a choice (case B's "Link and continue", or an app's add-a-sign-in): `chosen`.
+    expect(n).toEqual({ t: 'member_link', method: 'email', rootProvider: 'google', sinceMs: SINCE, linkId: expect.stringMatching(/^[0-9a-f]{64}$/u), how: 'chosen' });
+    expect(JSON.stringify(n)).not.toContain(SUB);
+    expect(JSON.stringify(n)).not.toContain(EMAIL_SUB);
+    expect(b.backend.count('/v1/login')).toBe(0);
+  });
+
+  it('the same link gives the same id (a device that kept it isn’t asked again); another link another id', async () => {
+    const one = await memberLogin();
+    const two = await memberLogin();
+    expect(two.n.linkId).toBe(one.n.linkId);
+    const b = emailBrowser();
+    b.backend.opened.add(hex(ik(G)));
+    b.backend.link(G, E, { active: true, effectiveAtMs: SINCE + 1 });
+    const t = await tab(b);
+    // The reply isn't awaited here: never an unhandled rejection when the tab closes first.
+    t.request('hana_login', { method: 'email' }).catch(() => undefined);
+    const run = await popupHello(t);
+    await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await issuer.token(emailClaims(run.params, {}, t.browser.timers.now)) });
+    expect(((await notice(t, run, 2)) as Extract<FollowNotice, { t: 'member_link' }>).linkId).not.toBe(one.n.linkId);
+  });
+
+  it('Remove: the login ends login_cancelled (link_remove); an email code over the unlink nonce for this member; unlink_identity relayed; removed', async () => {
+    const m = await memberLogin();
+    const { reply, r, c, proof } = await toRemove(m);
+    expect(reply.error).toMatchObject({ code: 'login_cancelled', data: { reason: 'link_remove' } });
+    expect(m.b.backend.count('/v1/login')).toBe(0);
+    expect(r.prove).toMatchObject({ method: 'email', purpose: 'link_change' });
+    expect(c).toMatchObject({ action: 'unlink', rootIk: hex(ik(G)), memberIk: hex(ik(E)), epoch: 1 });
+    expect(c.salt).toHaveLength(32);
+    const jwt = await proof();
+    await answer(m.t, m.run, 4, { idToken: jwt, as: 'proof' });
+    expect(await notice(m.t, m.run, 6)).toEqual({ t: 'member_removed', outcome: 'removed' });
+    expect(m.b.backend.calls.filter((x) => x.path === '/v1/link/unlink').map((x) => x.body)).toEqual([expect.objectContaining({ jwt, memberKey: hex(ik(E)), epoch: 1 })]);
+    expect(account(m.b).members).toEqual([]);
+    expect(account(m.b).unlinked).toEqual([hex(ik(E))]);
+  });
+
+  it('a cancel nonce, the login’s own token, another email’s proof or a Google token removes nothing', async () => {
+    for (const bad of ['cancel', 'session', 'other', 'google'] as const) {
+      const m = await memberLogin();
+      const { c, proof, nonce } = await toRemove(m);
+      const cancelNonce = linkChangeNonce(ENV.signer, SCOPE, 'cancel', fromHex(c.rootIk), fromHex(c.memberIk), c.epoch, Uint8Array.from(c.salt));
+      const idToken =
+        bad === 'cancel'
+          ? await proof({ nonce: cancelNonce })
+          : bad === 'session'
+            ? await issuer.token(emailClaims(m.run.params, {}, m.t.browser.timers.now))
+            : bad === 'other'
+              ? await proof({ sub: 'e1.someone-else' })
+              : await g.token(tokenClaims({ nonce }, {}, m.t.browser.timers.now));
+      await answer(m.t, m.run, 4, { idToken, as: 'proof' });
+      expect(await notice(m.t, m.run, 6), bad).toEqual({ t: 'stop', code: 'token_invalid' });
+      expect(m.b.backend.count('/v1/link/unlink'), bad).toBe(0);
+      expect(account(m.b).members, bad).toHaveLength(1);
+    }
+  });
+
+  it('already removed (or the account moved on) before the relay: nothing relayed, said so', async () => {
+    for (const change of ['gone', 'epoch'] as const) {
+      const m = await memberLogin();
+      const { proof } = await toRemove(m);
+      if (change === 'gone') account(m.b).members.splice(0);
+      account(m.b).epoch += 1;
+      await answer(m.t, m.run, 4, { idToken: await proof(), as: 'proof' });
+      expect(await notice(m.t, m.run, 6), change).toEqual(change === 'gone' ? { t: 'member_removed', outcome: 'already_removed' } : { t: 'member_removed', outcome: 'not_removed', code: 'stale_epoch' });
+      expect(m.b.backend.count('/v1/link/unlink'), change).toBe(0);
+    }
+  });
+
+  it('the API unreachable: still linked on chain, so “not_removed” (api_unavailable); a lost answer that landed: “removed”', async () => {
+    const m = await memberLogin();
+    const { proof } = await toRemove(m);
+    m.b.backend.overrides.set('/v1/link/unlink', () => {
+      throw new TypeError('Failed to fetch');
+    });
+    await answer(m.t, m.run, 4, { idToken: await proof(), as: 'proof' });
+    expect(await notice(m.t, m.run, 6)).toEqual({ t: 'member_removed', outcome: 'not_removed', code: 'api_unavailable' });
+    expect(account(m.b).members).toHaveLength(1);
+
+    const l = await memberLogin();
+    const lost = await toRemove(l);
+    l.b.backend.overrides.set('/v1/link/unlink', () => {
+      account(l.b).members.splice(0);
+      return apiError(503, 'near_unavailable');
+    });
+    await answer(l.t, l.run, 4, { idToken: await lost.proof(), as: 'proof' });
+    expect(await notice(l.t, l.run, 6)).toEqual({ t: 'member_removed', outcome: 'removed' });
+  });
+
+  it('a refusal, then the chain can’t be read: “unknown” with the refusal’s code', async () => {
+    const m = await memberLogin();
+    const { proof } = await toRemove(m);
+    m.b.backend.overrides.set('/v1/link/unlink', () => {
+      m.b.backend.rpcDown.add(new URL(EMAIL_ENV2.rpc).origin);
+      m.b.backend.rpcDown.add(new URL(RPC_FALLBACK).origin);
+      return apiError(422, 'link_refused', { reason: 'no_such_member' });
+    });
+    await answer(m.t, m.run, 4, { idToken: await proof(), as: 'proof' });
+    expect(await notice(m.t, m.run, 6)).toEqual({ t: 'member_removed', outcome: 'unknown', code: 'link_refused' });
+  });
+
+  it('Remove, then no code: the removal’s wait ends at AFTERWORD_MS, nothing relayed, no runaway read', async () => {
+    const m = await memberLogin();
+    await toRemove(m);
+    const { id } = followSlot(m.run.params.followKey as Uint8Array, 5);
+    await m.t.waitUntil(() => m.b.backend.calls.some((c) => c.method === 'GET' && c.path === `/v1/login-relay/${id}`), 'the read of slot 5');
+    m.t.browser.timers.advance(AFTERWORD_MS);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(m.b.backend.abortedRelayReads).toBe(0);
+    expect(m.b.backend.count('/v1/link/unlink')).toBe(0);
+  });
+
+  it('a link older than 7 days is still offered (the contract sets no window on a member’s own removal)', async () => {
+    const b = emailBrowser();
+    b.backend.opened.add(hex(ik(G)));
+    b.backend.link(G, E, { active: true, effectiveAtMs: 1_000 });
+    const t = await tab(b);
+    // The reply isn't awaited here: never an unhandled rejection when the tab closes first.
+    t.request('hana_login', { method: 'email' }).catch(() => undefined);
+    const run = await popupHello(t);
+    await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await issuer.token(emailClaims(run.params, {}, t.browser.timers.now)) });
+    expect(await notice(t, run, 2)).toMatchObject({ t: 'member_link', sinceMs: 1_000 });
+  });
+
+  /**
+   * A Google login of G, an active member of E's account (case A: `auto` as given), with google-match's answer for this
+   * login (or none: the issuer down); returns the vault's slot-2 notice.
+   */
+  async function googleMember(o: { auto: boolean; match: Record<string, unknown> | null }) {
+    const b = emailBrowser();
+    b.backend.opened.add(hex(ik(E)));
+    b.backend.link(E, G, { active: true, effectiveAtMs: SINCE, auto: o.auto });
+    b.backend.googleMatch = o.match ? () => o.match as Record<string, unknown> : () => apiError(500, 'internal');
+    const t = await tab(b);
+    const pending = t.request('hana_login');
+    const run = await popupHello(t);
+    await googleAnswer(t, run);
+    pending.catch(() => undefined);
+    return { b, t, run, pending, n: await notice(t, run, 2) };
+  }
+
+  it('item 2: an automatic link of the same person’s Google-hosted address (google-match: linked, hosted) asks nothing', async () => {
+    const { n, pending } = await googleMember({ auto: true, match: { decision: 'linked', googleHosted: true, linkable: false } });
+    expect(n.t).toBe('done');
+    expect((await pending).error).toBeUndefined();
+  });
+
+  it('item 2: an automatic link whose address Google doesn’t host was made after “Link and continue”: chosen', async () => {
+    const { n } = await googleMember({ auto: true, match: { decision: 'linked', googleHosted: false, linkable: false } });
+    expect(n).toMatchObject({ t: 'member_link', method: 'google', rootProvider: 'email', how: 'chosen' });
+  });
+
+  it('item 2: an explicit link (not auto) is chosen, even for a Google-hosted address', async () => {
+    const { n } = await googleMember({ auto: false, match: { decision: 'linked', googleHosted: true, linkable: false } });
+    expect(n).toMatchObject({ t: 'member_link', how: 'chosen' });
+  });
+
+  it('item 2: can’t tell (google-match down, or its answer isn’t this link’s): shown, with the automatic wording', async () => {
+    for (const match of [null, { decision: 'none', googleHosted: true, linkable: false }]) {
+      const { n } = await googleMember({ auto: true, match });
+      expect(n, JSON.stringify(match)).toMatchObject({ t: 'member_link', how: 'automatic' });
+    }
+  });
+
+  it('every interactive sign-in that can open a member path has the channel: an app without email login (record) asks too', async () => {
+    // A Google member of an email wallet signs in through another app of the scope that offers Google only.
+    const b = new Browser();
+    b.backend.opened.add(hex(ik(E)));
+    b.backend.link(E, G, { active: true, effectiveAtMs: SINCE, auto: true });
+    const t = await readyTab(b, { googleJwk: g.jwk, env: EMAIL_ENV2, options: { googleEmailFlow: 'token_first' } });
+    tabs.push(t);
+    const pending = t.request('hana_login');
+    const run = await popupHello(t);
+    expect(run.params.emailRecord).toBe(true);
+    const relayKey = run.params.relayKey as Uint8Array;
+    const one = followSlot(run.params.followKey as Uint8Array, 1).id;
+    b.backend.writeRelayRaw(one, await encryptRelayPayload(relayKey, one, { accessToken: 'ya29.record' }));
+    await b.backend.writeRelay(run.params.relayId as string, relayKey, { idToken: await g.token(tokenClaims(run.params, {}, t.browser.timers.now)), access: 'follow' } as RelayPayload);
+    // No google-match in such an app, so how the link was made can't be told: shown, automatic wording.
+    expect(await notice(t, run, 2)).toMatchObject({ t: 'member_link', method: 'google', how: 'automatic' });
+    await answer(t, run, 2, { choice: 'keep' });
+    expect((await pending).error).toBeUndefined();
+    // And its last word, so the popup that waited for it closes.
+    expect((await notice(t, run, 4)).t).toBe('done');
+  });
+
+  it('a popup cancel on the notice ends the login (login_cancelled), nothing opened', async () => {
+    const m = await memberLogin();
+    await answer(m.t, m.run, 2, { error: 'email_cancelled' });
+    expect((await m.pending).error?.code).toBe('login_cancelled');
+    expect(m.b.backend.count('/v1/login')).toBe(0);
+  });
+});
+
+describe('D875: the wallet’s own sign-in is offered Remove for an added sign-in at any age', () => {
+  const DAY = 24 * 3_600_000;
+  /** A second email member (the fake chain takes it; the real one allows one sign-in per kind): a non-root viewer. */
+  const E2 = { provider: 'email', sub: `e1.${'Z'.repeat(43)}` };
+  const relayReads = (t: Tab, run: LoginRun, n: number): number => {
+    const { id } = followSlot(run.params.followKey as Uint8Array, n);
+    return t.browser.backend.calls.filter((c) => c.method === 'GET' && c.path === `/v1/login-relay/${id}`).length;
+  };
+
+  /** A Google login of G, the root of an account that E has opened since `since`: the reply, then the slot-2 notice. */
+  async function rootLogin(since: number) {
+    const b = emailBrowser();
+    b.backend.opened.add(hex(ik(G)));
+    b.backend.link(G, E, { active: true, effectiveAtMs: since });
+    const t = await tab(b);
+    const pending = t.request('hana_login');
+    const run = await popupHello(t);
+    await googleAnswer(t, run);
+    const reply = await pending;
+    const done = (await notice(t, run, 2)) as Extract<FollowNotice, { t: 'done' }>;
+    return { b, t, run, reply, done };
+  }
+
+  const removeOffer = (since: number) => ({
+    t: 'done',
+    banners: [{ provider: 'email', status: 'active', effectiveAtMs: since, fresh: false, action: { kind: 'unlink', prove: { method: 'google', nonce: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/u), loginHint: SUB } } }],
+  });
+
+  it('8 days and 1 year after it started: the root is offered Remove, proved and relayed exactly as within the 7 days', async () => {
+    for (const age of [8 * DAY, 365 * DAY]) {
+      const since = START_MS - age;
+      const { b, t, run, reply, done } = await rootLogin(since);
+      expect(reply.error, `${age}`).toBeUndefined();
+      expect(done, `${age}`).toEqual(removeOffer(since));
+      const prove = done.banners[0]!.action!.prove as { nonce: string };
+      await answer(t, run, 2, { idToken: await g.token(tokenClaims({ nonce: prove.nonce }, {}, t.browser.timers.now)), as: 'proof' });
+      expect(await notice(t, run, 4), `${age}`).toEqual({ t: 'done', banners: [] });
+      expect(b.backend.calls.filter((c) => c.path === '/v1/link/unlink').map((c) => c.body), `${age}`).toEqual([expect.objectContaining({ memberKey: hex(ik(E)), epoch: 1 })]);
+      expect(b.backend.accounts.get(hex(ik(G)))!.members, `${age}`).toEqual([]);
+      await t.waitUntil(() => linkEvents(t).some((e) => (e as { status: string }).status === 'removed'), 'linkChanged removed');
+    }
+  });
+
+  it('the proof is the same as within the 7 days: another nonce, or a cancel nonce for that member, removes nothing', async () => {
+    const { b, t, run } = await rootLogin(START_MS - 30 * DAY);
+    await answer(t, run, 2, { idToken: await g.token(tokenClaims({ nonce: 'x'.repeat(43) }, {}, t.browser.timers.now)), as: 'proof' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'stop', code: 'token_invalid' });
+    expect(b.backend.count('/v1/link/unlink')).toBe(0);
+    expect(b.backend.accounts.get(hex(ik(G)))!.members).toHaveLength(1);
+  });
+
+  it('an email root: the Remove of its older Google sign-in is an email code over the unlink commitment for that member', async () => {
+    const b = emailBrowser();
+    b.backend.opened.add(hex(ik(E)));
+    b.backend.link(E, G, { active: true, effectiveAtMs: START_MS - 90 * DAY });
+    const t = await tab(b);
+    const pending = t.request('hana_login', { method: 'email' });
+    const run = await popupHello(t);
+    await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await issuer.token(emailClaims(run.params, {}, t.browser.timers.now)) });
+    expect((await pending).error).toBeUndefined();
+    const done = (await notice(t, run, 2)) as Extract<FollowNotice, { t: 'done' }>;
+    expect(done.banners).toMatchObject([{ provider: 'google', status: 'active', fresh: false, action: { kind: 'unlink', prove: { method: 'email', purpose: 'link_change', commitment: { scopeId: SCOPE, action: 'unlink', rootIk: hex(ik(E)), memberIk: hex(ik(G)), epoch: 1 } } } }]);
+  });
+
+  it('within the 7 days nothing changed: the same banner with Remove, every sign-in', async () => {
+    for (const age of [0, DAY, RECENT_LINK_MS - 60_000]) {
+      const { done } = await rootLogin(START_MS - age);
+      expect(done, `${age}`).toEqual(removeOffer(START_MS - age));
+    }
+  });
+
+  it('non-root sign-ins gain nothing: an older added sign-in is sent to nobody but the root (a recent one, as before, without an action)', async () => {
+    for (const [age, sent] of [
+      [30 * DAY, false],
+      [DAY, true],
+    ] as const) {
+      const b = emailBrowser();
+      b.backend.opened.add(hex(ik(G)));
+      b.backend.link(G, E, { active: true, effectiveAtMs: START_MS - age });
+      b.backend.link(G, E2, { active: true, effectiveAtMs: START_MS - 40 * DAY });
+      const t = await tab(b);
+      const pending = t.request('hana_login', { method: 'email' });
+      const run = await popupHello(t);
+      await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await issuer.token(emailClaims(run.params, { sub: E2.sub }, t.browser.timers.now)) });
+      // E2 is an active member: its own notice first (D865), kept.
+      expect((await notice(t, run, 2)).t).toBe('member_link');
+      await answer(t, run, 2, { choice: 'keep' });
+      expect((await pending).error).toBeUndefined();
+      const done = (await notice(t, run, 4)) as Extract<FollowNotice, { t: 'done' }>;
+      expect(done.banners, `${age}`).toEqual(sent ? [{ provider: 'email', status: 'active', effectiveAtMs: START_MS - age, fresh: false }] : []);
+    }
+  });
+
+  it('an older link comes after the others; with at most 3 members (MAX_MEMBERS) the window’s cap of 4 never drops one', async () => {
+    expect(MAX_MEMBERS).toBeLessThan(4);
+    const b = emailBrowser();
+    b.backend.opened.add(hex(ik(G)));
+    b.backend.link(G, E, { active: true, effectiveAtMs: START_MS - 30 * DAY });
+    for (let i = 0; i < MAX_MEMBERS - 1; i++) b.backend.link(G, { provider: 'email', sub: `e1.${String(i).repeat(43)}` }, { active: false, effectiveAtMs: START_MS + DAY + i });
+    const t = await tab(b);
+    const pending = t.request('hana_login');
+    const run = await popupHello(t);
+    await googleAnswer(t, run);
+    expect((await pending).error).toBeUndefined();
+    const done = (await notice(t, run, 2)) as Extract<FollowNotice, { t: 'done' }>;
+    expect(done.banners.map((x) => [x.status, x.action?.kind])).toEqual([
+      ['pending', 'cancel'],
+      ['pending', 'cancel'],
+      ['active', 'unlink'],
+    ]);
+    expect(done.banners[2]!.effectiveAtMs).toBe(START_MS - 30 * DAY);
+  });
+
+  it('no added login delay: the app has its answer before the popup says anything; the popup’s keep ends the vault’s wait at once', async () => {
+    const { b, t, run, reply, done } = await rootLogin(START_MS - 30 * DAY);
+    // The reply came before any answer in slot 3 (the vault's wait for it runs beside the login, never in front of it).
+    expect(reply.error).toBeUndefined();
+    expect(done.banners[0]?.action?.kind).toBe('unlink');
+    await t.waitUntil(() => relayReads(t, run, 3) > 0, 'the vault waits for slot 3');
+    // The popup has nothing more to show (Done, or a line this browser dismissed before): it answers keep, and the
+    // vault stops reading.
+    await answer(t, run, 2, { choice: 'keep' });
+    const { id } = followSlot(run.params.followKey as Uint8Array, 3);
+    await t.waitUntil(() => b.backend.relay.get(id) === 'consumed', 'the keep read');
+    await new Promise((r) => setTimeout(r, 100));
+    const after = relayReads(t, run, 3);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(relayReads(t, run, 3)).toBe(after);
+    expect(relayReads(t, run, 5)).toBe(0);
+    expect(b.backend.count('/v1/link/unlink')).toBe(0);
+    expect(b.backend.abortedRelayReads).toBe(0);
+  });
+
+  it('no answer at all (the window closed): the wait ends at AFTERWORD_MS as before, nothing relayed, no runaway read', async () => {
+    const { b, t, run } = await rootLogin(START_MS - 30 * DAY);
+    await t.waitUntil(() => relayReads(t, run, 3) > 0, 'the vault waits for slot 3');
+    // Still reading before the limit.
+    const early = relayReads(t, run, 3);
+    await t.waitUntil(() => relayReads(t, run, 3) > early, 'another read of slot 3');
+    t.browser.timers.advance(AFTERWORD_MS);
+    await new Promise((r) => setTimeout(r, 100));
+    // At the limit the reads stop: none more after it.
+    const after = relayReads(t, run, 3);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(relayReads(t, run, 3)).toBe(after);
+    expect(b.backend.abortedRelayReads).toBe(0);
+    expect(b.backend.count('/v1/link/unlink')).toBe(0);
   });
 });
 

@@ -26,7 +26,8 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-11-13 (judging-week relay limits; SDK licences, "After 0.4.1"; the stamps contract relayed), SDK 0.4.1. "SDK releases after 0.2.0" marks what came after 0.2.0.
+Last verified against code: 2026-11-26 (turning the wallet off and on, again; frame-only addresses; lone surrogates; origins tab; NEAR relay limits; own `sub`); 2026-11-23, SDK 0.5.0.
+"SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
 
@@ -76,9 +77,38 @@ refused (when an app is created or renamed, by Journear staff or on **Branding**
 - a name holding "Journear" (anywhere, even inside a word: "MyJournear"), "Passport Home" as words, or a word starting
   with "Hana" (the product's former name), in any case or spelling: accents, full-width letters, look-alike letters
   from other alphabets (a Cyrillic "Н" for H, for example), digits or symbols for letters ("H4na", "J0urnear"), or
-  letters split by spaces or dots ("H a n a", "J.o.u.r.n.e.a.r"). "Hana" inside a word ("Johana") and "Passport" on its
-  own are fine;
-- as before, control, bidi, zero-width and other invisible characters, and names over 64 characters.
+  letters split by spaces or dots ("H a n a", "J.o.u.r.n.e.a.r"). "Hana" inside a word ("Johana") is fine;
+- "Passport" as the wallet (users call Journear Passport "Passport"), in the same forms of spelling: "Passport" on its
+  own or with only "the", "a", "my", "your", "our", "NEAR", "Wallet" or "Official" before it (up to two) and a plural,
+  "'s", "TM", one digit or one letter after it ("My NEAR Passport", "Passports", "Passport 2"); "Passport" with one of
+  Wallet, App, Account, Login, Sign-in, Sign-up, Support, Help, Security, Team, Official, Pay, Vault, Verify,
+  Recovery, Admin, Staff, Service, Auth, Connect, Key, Relayer, Sponsor, Gas or "by" right before or after it, plurals
+  too, or ID or "from" right after it ("Passport ID", "Admin Passport"); a word like "verified", "secure" or "safe"
+  right next to it; "Passport" followed only by a word that makes it an edition of the wallet (Plus, Pro, Premium,
+  Prime, Max, Ultra, Lite, Mini, Basic, Classic, One, Beta, Elite, Platinum or Deluxe: "Passport Pro", "My Passport
+  Plus", "PassportPlus"), or "Premium", "Pro", "Plus", "Lite", "Ultra" or "Beta" Passport with nothing before it
+  ("Premium Passport"), or "Elite", "Platinum" or "Deluxe" Passport as the whole name ("Elite Passport"); "Passport"
+  with only a version number ("Passport 2.0", "Passport V2", "Passport v2.1", "Passport Version 2"); your brand in
+  front or your own words after it are fine ("Acme Passport Plus", "Passport Mini Golf", "Acme Passport 2.0",
+  "Elite Passport Travel"), and so is a plain number ("Passport 365"); or a name that starts
+  with "Passport" followed by a comma, bracket, bar, slash, colon, dash or "by"/"from"/"of" and another name
+  ("Passport | Acme"). Your brand first is fine ("Acme Passport", "Gitcoin
+  Passport"), and so is "Passport" with words of your own ("Passport Photos Co", "Passport Travel", "Passport Labs");
+- letters that only imitate others: small capitals, phonetic letters, Cherokee, Lisu or Coptic letters, or a word
+  that mixes Latin with Greek, Cyrillic or another alphabet. A word written wholly in another alphabet or script is
+  fine;
+- a check mark, shield, lock or medal (✓ ✅ ☑ 🛡 🔒 🏅 …): only Journear's own badge carries a check mark;
+- a word like "verified", "safe", "official", "free", "no fees", "guaranteed", "refund" or "trusted" **after**
+  sentence punctuation: a full stop, "!", "?", ":", ";" or "…" (in any script), an en or em dash, or a hyphen or
+  dash with a space beside it, as in "Acme. Verified" or "Acme - Secure": in the approval window it could read as
+  Journear's own words. Words before the punctuation are fine ("Trust: Crypto Wallet", "Stay Safe!"), as are
+  abbreviations ("Dr. Trust") and the words without punctuation ("Safe Wallet");
+- "verified", "official", "certified", "approved", "audited", "endorsed", "authentic", "genuine" or "legit" (and
+  their forms) as the name's last word or right after a bracket, bar, slash or comma ("Acme Official", "Acme
+  (Verified)"): "From Acme Official" reads as an endorsement. At the start of the name they're fine ("Verified
+  Voting");
+- as before, control, bidi, zero-width and other invisible characters, a lone half of a character pair (a JSON
+  `\ud800` escape, for example), and names over 64 characters.
 
 An app whose name was set before this rule keeps working, but its sign-in emails say "an app" instead of the name
 until it is renamed.
@@ -145,10 +175,11 @@ changes are waiting. An app's page shows the **App ID** and the **Publishable ke
 | Tab | What you do there |
 |---|---|
 | **Overview** | a getting-started checklist, and every change waiting to take effect, with **Cancel** |
-| **Origins** | the allowed origins ([below](#allowed-origins)) |
+| **Web addresses (origins)** | the allowed origins, called web addresses on the page ([below](#allowed-origins)) |
 | **Keys** | **Create a key** (at most 5 active), **Rotate** (you get a new key now; the old one keeps working 24 hours), **Revoke** (at once; a page already open notices within 30 s) |
 | **Login & sessions** | persistence, the session and idle limits and the Google web client ([section 7](#7-app-settings)), confirmed with Google and in force at once; a link to your scope's page ("Google clients and on-chain owners") for your own Google client ([section 6](#6-google-client-shared-or-your-own)) |
 | **Signing** | the auto-approve policy ([section 9](#9-auto-approve-policies)) and raw signing ([Raw signing](#raw-signing)) |
+| **Request labels** | your own words for your app's requests in the approval window ([Request labels](#request-labels-your-words-in-the-approval-window)): what users see now, changes waiting, **Cancel**, **Remove**, and the editor with its preview |
 | **Branding** | the name users see in Journear Passport's popups and sign-in emails (up to 64 characters; see "App names" below), and your logo: PNG, JPEG or WebP, at most 512 KiB, 128 to 2048 px a side, nearly square, not animated; Journear Passport re-encodes it to a 256 × 256 PNG and shows it next to the name in its popups |
 | **Suspend** | **Suspend the app** stops logins at once; **Resume** (confirmed with Google). A suspension by Journear only Journear can lift |
 
@@ -164,7 +195,7 @@ app's mail per day (sent, bounced, complaints, refusals), never an address ([sec
 
 <a id="allowed-origins"></a>**Allowed origins.** The vault loads only on pages served from one of your app's origins,
 compared exactly: scheme, host and port, no path (`http://localhost:5173` and `http://localhost:5174` are two origins,
-and so are `http://localhost:5173` and `http://127.0.0.1:5173`). At most 20 per app. On the **Origins** tab:
+and so are `http://localhost:5173` and `http://127.0.0.1:5173`). At most 20 per app. On the **Web addresses (origins)** tab:
 
 - **Add**: on-chain owners ([above](#on-chain-owners)) type one origin per line, then **Review and confirm with Google**, review the change and
   **Confirm with Google**. Journear Passport then announces the change by email to your security contacts and to Journear (the notices
@@ -173,10 +204,21 @@ and so are `http://localhost:5173` and `http://127.0.0.1:5173`). At most 20 per 
   effect"). Two kinds of addition take effect as soon as they are announced, without the delay: a loopback origin
   (`http://localhost:<port>`, `http://127.0.0.1:<port>`, or the `http://localhost:*` wildcard, which allows every
   port) on a test app in a sandbox environment, and any origin while nobody has yet signed in to your app's scope.
-- **Cancel** a waiting addition from **Origins waiting to take effect** (or the Overview), or with the cancel link in
+- **Cancel** a waiting addition from **Web addresses waiting to take effect** (or the Overview), or with the cancel link in
   the announcement email (no sign-in needed). Cancelling is immediate, and Journear and your owners keep a record of it.
 - **Remove** takes effect at once and signs out the users who signed in on that origin; a tab of theirs already open
   there can't sign after a minute or two and then shows signed out.
+- **Only inside your other web addresses**: tick it when adding a widget's address (a page of yours shown in an
+  iframe on your other pages, as a network's swap widget is). The wallet then loads there only when one of your app's
+  other web addresses frames it, never when someone opens the widget's address on its own, in a window of its own, or
+  inside a page you don't list. The tick goes through the same Google confirmation, email and delay as the address.
+  **Use only inside your pages** sets it on an address you already have, at once; to let such an address work on its
+  own again, remove it and add it again (that waits like any new address). Ticking, or adding only ticked addresses,
+  is refused when your app would have no working (not waiting) address without the tick; removing or cancelling an
+  address never is, and can leave none. Journear's windows still name the widget's address as the site asking and
+  add "Shown inside a page at {your page}." In Firefox without `location.ancestorOrigins` (not confirmed in release
+  builds, so possibly every Firefox user), any script on the widget's own address can get round the tick with one
+  inner frame of its own.
 - Live apps must use `https://` and can't use loopback origins. Wildcard hosts, IP addresses (other than loopback for
   test apps) and Journear Passport's own origins are refused ("A Journear origin can't be an app's origin").
 
@@ -205,13 +247,13 @@ release with their SHA-256 checksums: check them (`shasum -a 256 *.tgz`), then i
 or yarn. Install every package you use, `@hana-id/core` included, from its tarball, never from a registry:
 
 ```sh
-npm install ./hana-id-core-0.4.1.tgz ./hana-id-web-0.4.1.tgz              # always
-npm install ./hana-id-react-0.4.1.tgz                                      # React apps
-npm install ./hana-id-sodax-0.4.1.tgz @sodax/types@2.2.0                   # Sodax adapters
+npm install ./hana-id-core-0.5.0.tgz ./hana-id-web-0.5.0.tgz              # always
+npm install ./hana-id-react-0.5.0.tgz                                      # React apps
+npm install ./hana-id-sodax-0.5.0.tgz @sodax/types@2.2.0                   # Sodax adapters
 ```
 
 Commit the tarballs to your repository (or a private artifact store) and depend on them by path
-(`"@hana-id/web": "file:vendor/hana-id-web-0.4.1.tgz"`), so every install gets the same bytes.
+(`"@hana-id/web": "file:vendor/hana-id-web-0.5.0.tgz"`), so every install gets the same bytes.
 
 | Package | What | Peer dependencies (tested) |
 |---|---|---|
@@ -234,6 +276,74 @@ at the top). A new environment means a new release.
 
 ### Release notes
 
+**0.5.0** (after 0.4.1, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same environments:
+`sandbox-dev`). Code written for 0.4.x builds as it is: every change to the types is an addition. Two behaviours
+changed: EIP-5792 batches (step 3 below), and the EIP-6963 announcement with `hana.destroy()` (step 5). Replace all
+the tarballs you use together (they depend on each other at `^0.5.0`).
+
+- New: errors carry a plain sentence to show your users, `error.userMessage`, on `HanaError`, `HanaSponsorError` and
+  the EIP-1193 provider's `ProviderRpcError`, and `userMessageFor(code, data)` for a code read elsewhere
+  ([section 13](#user-message)). `message` is unchanged and stays for you and your logs. `userMessageFor` takes an
+  optional third argument, `'sponsored_action'` or `'near_relay'`, for a reason name the two share.
+- New, **not live yet**: gas sponsorship for EVM actions (sponsored actions). `hana.evm.sendSponsored({ chainId, calls })` runs contract calls with
+  Journear paying the network fee, after the user approves them; `hana.evm.sponsorship(chainId)` and
+  `hana.evm.sponsoredChains` say where and whether it is offered; EIP-5792 `wallet_sendCalls`,
+  `wallet_getCallsStatus` and `wallet_getCapabilities` on `hana.ethereum` do the same for viem and wagmi. No environment
+  offers it yet, so `sponsoredChains` is empty ([section 8, Gas sponsorship](#gas-sponsorship-not-live)). New
+  exports: `HanaEvm`, `HanaSponsorError`, `isHanaSponsorError`, `EvmSponsorErrorData`, `EvmSponsorProviderErrorData`
+  (the EIP-5792 error's `data`), `SendSponsoredParams`, `SendSponsoredResult`, `SponsoredCall`, `SponsorshipStatus`,
+  `EIP5792` (its error codes), `CALLS_VERSION`, and the reason names to branch on: `SPONSOR_REASON_NAMES`,
+  `SPONSORSHIP_REASON_NAMES`, `NEAR_RELAY_REASON_NAMES`, and the types `SponsorReason`, `KnownSponsorReason`,
+  `SponsorshipReason`, `KnownSponsorshipReason` and `NearRelayReason` (a known reason, or any string, so a new reason
+  never breaks your build).
+- New: `new HanaIdModule(hana, { productId })` sets the Stellar Wallets Kit module's id; the default stays `'hana-id'`.
+  Only for a host that finds other wallets by part of their id or name: pass `JOURNEAR_PASSPORT_MODULE_ID`
+  (`'journear-passport'`) where "hana" would also catch Journear Passport (Sodax's wallet kit finds Hana Wallet that
+  way; [Stellar Wallets Kit](#stellar-wallets-kit-ids)). Everyone else changes nothing.
+- New: turning the wallet off and on in one page ([section 3](#turning-the-wallet-off-and-on)). `hana.eip6963` is the
+  EIP-6963 announcement (`{ info, provider }`, frozen), the same object for every client of the environment in the
+  page, following the newest one, so wallet lists such as wagmi's show "Journear Passport" once, through one working
+  entry, with no clean-up of yours. The `destroyed` event and `hana.destroyed` say `destroy()` ran. New
+  type exports: `Eip6963ProviderDetail`, `HanaEip6963Provider`. One page has one entry per environment: two apps
+  alive at once on one environment share it (the newest one's).
+- Changed: the provider the EIP-6963 announcement carries is no longer `hana.ethereum` itself but
+  `hana.eip6963.provider`, which forwards to the newest client's (same answers, same events), and two clients alive
+  at once on one environment no longer announce themselves separately. After `hana.destroy()`, `hana.ethereum`
+  rejects every request with `4900` and emits `accountsChanged []` and `disconnect` (`4900`); 0.4.x still answered
+  `eth_chainId` and read-only calls, and emitted nothing.
+- `wallet_sendCalls`, `wallet_getCapabilities` and `wallet_getCallsStatus` are no longer `4200`. On a chain without
+  gas sponsorship, `wallet_getCapabilities` answers no capabilities and `wallet_sendCalls` is `5710` (unsupported
+  chain). `eth_sendTransaction` is unchanged (never sponsored).
+- The packages carry a licence: `@hana-id/web`, `@hana-id/react` and `@hana-id/sodax` are under the Apache License 2.0,
+  each with the licence text as `LICENSE` in its tarball and `"license": "Apache-2.0"` in its `package.json` (0.4.1 and
+  earlier say `UNLICENSED` and ship no licence). `@hana-id/core`'s licence is still being decided; until then its
+  tarball carries Journear Passport's Business Source License 1.1, which allows testing, evaluation and development,
+  and use on test networks. The names and logos of Journear and Journear Passport are not licensed.
+- From Journear Passport's side, with every SDK version (no upgrade needed): the approval window's new layout (one
+  plain sentence first, warnings always in view, the technical details folded; [What your users
+  see](#what-your-users-see)); a sign-in method linked to someone's wallet can remove itself during sign-in
+  (`login_cancelled`, `data.reason: 'link_remove'`, [section 4](#when-sign-in-doesnt-finish)); an email that waits
+  to join a wallet can cancel the link from its own sign-in window (your page still sees `link_pending`). Journear
+  Passport's windows, Passport Home and its emails use plainer words; no code, `data.reason` or event changed.
+
+**Upgrading from 0.4.x to 0.5.0:**
+
+1. Replace the four tarballs (or the ones you use) together, check them against the new `SHA256SUMS`, reinstall, and
+   clear your bundler's cache (Vite: delete `node_modules/.vite`), or it keeps serving the old SDK.
+2. Show `error.userMessage` to your users where you showed `error.message` (the pattern in
+   [section 13](#user-message)). Keep matching on `code` and `data.reason`, never on either text.
+3. If you call viem's `sendCalls` (or wagmi's, which uses it) with `experimental_fallback: true`: with 0.4.x Journear
+   Passport answered `4200`, and viem fell back to one `eth_sendTransaction` per call. With 0.5.0 a chain without
+   gas sponsorship answers `5710`, and viem doesn't fall back on it. Ask `getCapabilities` first, and send ordinary
+   transactions when it shows nothing for the chain ([Gas sponsorship](#gas-sponsorship-not-live)).
+4. Handle `login_cancelled` with `data.reason: 'link_remove'` as the user's choice, not a failure
+   ([section 4](#when-sign-in-doesnt-finish)). Your 0.4.x code already receives it.
+5. If you turn the wallet off and on (`hana.destroy()`, then `createHana`): remove any clean-up you added for wallet
+   lists (resetting wagmi's EIP-6963 store, removing its Journear Passport connector); it is no longer needed. If you
+   compared the provider a wallet list found with `hana.ethereum`, compare it with `hana.eip6963.provider` instead.
+   A page that never destroys its client needs no change.
+6. Nothing else: sign-in, Stellar, EVM, NEAR, the policies and the identity token behave as in 0.4.1.
+
 **0.4.1** (after 0.4.0; same environments: `sandbox-dev`). **Nothing to change** unless you find Journear Passport's
 wallet by its display name: code written for 0.4.0 builds and runs as it is. Replace all the tarballs you use together
 (they depend on each other at `^0.4.1`).
@@ -252,13 +362,6 @@ wallet by its display name: code written for 0.4.0 builds and runs as it is. Rep
   `retry-after` (`data.retryAfterS`); new type `NearRelayErrorData` ([section 8, NEAR](#near-errors)).
 - The wallet-picker icon (`HANA_ID_ICON`: EIP-6963's `info.icon`, the Stellar Wallets Kit's `productIcon`) is Journear's
   new mark; still a 96 × 96 SVG `data:` URI, the same name and format.
-
-**After 0.4.1** (in the next release, not yet published). **Nothing to change** in your code. The packages carry a
-licence: `@hana-id/web`, `@hana-id/react` and `@hana-id/sodax` are under the Apache License 2.0, each with the licence
-text as `LICENSE` in its tarball and `"license": "Apache-2.0"` in its `package.json` (0.4.1 and earlier say
-`UNLICENSED` and ship no licence). `@hana-id/core`'s licence is still being decided; until then its tarball carries
-Journear Passport's Business Source License 1.1, which allows testing, evaluation and development, and use on test
-networks. The names and logos of Journear and Journear Passport are not licensed.
 
 **0.4.0** (after 0.3.1; same environments: `sandbox-dev`). **Nothing to change** for Stellar and EVM: code written for
 0.3.x builds and runs as it is, and an app still on 0.3.x keeps working with Journear Passport's current vault (it just doesn't see
@@ -388,8 +491,9 @@ hana.addresses;   // { stellar: 'G…', evm: '0x…', near: '6e5e…' } or null
 hana.supportId;   // 'HANA-XXXX-XXXX' while logged in, or null (section 4, "Support ID")
 ```
 
-Create one client per page and keep it. `hana.destroy()` removes the iframe and its listeners (for example on an SPA
-unmount).
+Create one client per page and keep it. `hana.destroy()` turns the wallet off on the page: it removes the iframe and
+its listeners (for example on an SPA unmount) and doesn't log the user out. To turn it on again, create a new client
+([Turning the wallet off and on](#turning-the-wallet-off-and-on)).
 
 RPC, Horizon and Soroban RPC URLs (`evm.chains[].rpcUrl`, `stellar.horizonUrl`, `stellar.sorobanRpcUrl`, and the
 Sodax adapters' `rpcUrl`, `horizonUrl`, `sorobanRpcUrl`) must be `https://` for a `pk_live_` key; plaintext `http://`
@@ -417,6 +521,7 @@ hana.on('autoApproved', ({ kind, chain, contract, function: fn }) => {});
 hana.on('persistenceChanged', (persistence) => {}); // 'none': this login won't survive a reload (see "Sessions")
 hana.on('linkChanged', ({ provider, status, effectiveAtMs }) => {}); // a sign-in method added, activated or removed (section 4)
 hana.on('supportIdChanged', (supportId) => {}); // 'HANA-XXXX-XXXX' or null (section 4, "Support ID")
+hana.on('destroyed', () => {});                 // hana.destroy() ran (SDK 0.5.0); the last event
 ```
 
 `disconnect` is always code 4900. With `reason: 'signed_out'` (SDK 0.3.1 or later) Journear Passport ended this device's
@@ -454,7 +559,7 @@ failure the SDK removes the frame. `error.data.reason` says which part failed:
 frame was used. A page whose origin isn't one of your app's origins, or an unknown or suspended key, fails with
 `no_answer` about 3 s after the client is created (two frames, each given 1.5 s after it loads; about 10 s with SDK
 0.2.0). Journear Passport can't tell your page which of these it was (the vault refuses without saying why, so that a framing page
-learns nothing about a key or an origin), so check the origin first: `data.origin` against the app's **Origins** tab.
+learns nothing about a key or an origin), so check the origin first: `data.origin` against the app's **Web addresses (origins)** tab.
 
 **Dev servers that change port.** Vite (and most dev servers) moves to the next free port when its own is taken, and
 `http://localhost:5174` is not `http://localhost:5173`: the page then runs on an origin your app doesn't allow. Pin the
@@ -468,6 +573,45 @@ export default defineConfig({ server: { port: 5173, strictPort: true } });
 
 Also check that `localhost` reaches your server: a server listening on IPv6 only (`[::1]:5173`) answers a browser's
 `localhost:5173` before one on `127.0.0.1:5173`, so another process can hold "your" origin.
+
+### Turning the wallet off and on
+
+SDK 0.5.0. A page can turn Journear Passport off with `hana.destroy()` and on again with a new `createHana` (a wallet
+kit's switch, a settings page, a `HanaProvider` remounted with a new `key`, or React's strict mode, which mounts
+twice). The order doesn't matter: the new client may be created before or after the old one is destroyed.
+
+- **The old client is gone for good.** From the first moment of `destroy()`, `hana.ethereum` rejects every request
+  with `4900` (`eth_chainId` and reads too, also a call made from one of its own listeners); it then emits
+  `accountsChanged []` and `disconnect` (`4900`) and keeps nothing of the client. `destroyed` fires, the last event
+  (`hana.destroyed` is then `true`). The user is still signed in: the new client finds the session as a reload would.
+- **EVM wallet lists need nothing from you.** EIP-6963 has no "wallet gone" event, and lists such as wagmi's keep the
+  first announcement of each `uuid`. So Journear Passport has one announcement per page and environment, the same for
+  every client: `hana.eip6963`, `{ info, provider }`, frozen (`null` without `evm`). Its `provider` forwards to the
+  `hana.ethereum` of the newest client that is still on, else the next newest; while the wallet is off it rejects with
+  `4900`. wagmi lists "Journear Passport" once, through the same connector, so don't reset its EIP-6963 store or
+  remove the connector. Its connection ends when the wallet goes.
+- **When the wallet comes back** with the user still signed in, wagmi connects again by itself, as it does for an
+  unlocked browser extension, even if the user had pressed your "Disconnect" before (wagmi does the same on a plain
+  reload of the page). To honour that choice, keep your own flag and don't show the wallet as connected.
+- **While the wallet is off,** wagmi still lists that connector (its `id` is `hana.eip6963.info.rdns`), and
+  connecting through it fails with `4900` and the message "Journear Passport is turned off on this page.". To hide it,
+  leave the connector with that `id` out of the list you show; a kit that can't filter its list shows that error when
+  the entry is clicked.
+- **One entry per environment.** Two clients alive at once on one page and one environment (two apps, or two keys)
+  share it: it is the newest one's, and the older client is reachable through its own `hana.ethereum` only (wagmi
+  keeps one connector per wallet anyway). Switching to another app with the same environment moves the same wallet
+  entry to the new app: wagmi's connector then reports the new app's account. Two environments have two entries.
+- **What you built on `hana.ethereum` itself** (viem's `custom(hana.ethereum)`, ethers' `BrowserProvider`, a connector
+  you created with it) belongs to that client: build it again on the new `hana.ethereum`, or once on
+  `hana.eip6963.provider`, which follows the newest client. The two answer the same, but they are different objects.
+- **The entry is shared by everything on the page** (wagmi and any other library listening to it): on it, remove only
+  your own listeners (`removeListener`), never `removeAllListeners()`, which would also remove theirs. Its events go
+  to every listener in one order, one at a time; a listener may fire during `createHana` itself. Don't switch chains
+  from a `chainChanged` listener in reaction to another listener doing the same: two such listeners keep the page
+  busy switching back and forth.
+
+The `uuid` is random, kept in memory for the page's lifetime and never stored: a reload, another tab or another site
+gets a new one, so it can't be used to recognise a user across pages. Turning the wallet off and on changes no address.
 
 ## 4. Log in, log out
 
@@ -548,7 +692,7 @@ button.addEventListener('click', async () => {
 
   | The user… | They see | Result |
   |---|---|---|
-  | signs in with Google, and an email wallet exists for that Gmail address (or a Workspace address Google hosts) | nothing extra; the popup may show "Your Google sign-in now opens this wallet too" | the email wallet's addresses; Google is linked at once |
+  | signs in with Google, and an email wallet exists for that Gmail address (or a Workspace address Google hosts) | nothing extra; the popup may show "You can now sign in with Google too" | the email wallet's addresses; Google is linked at once |
   | signs in with Google, and an email wallet exists for an address Google doesn't host | "This email already has a wallet": **Link and continue** (a code to `a…@domain`) or **Sign in with email** | the email wallet either way; linked only after the code |
   | signs in with email, and a Google wallet exists for that address | "This email belongs to a wallet you created by signing in with Google": **Link and continue** or **Sign in with Google**, then Google | the Google wallet's addresses; the email joins it at once (Google-hosted) or after 24 h (other addresses: a pending banner with **Cancel this link**) |
   | has neither wallet | the usual sign-in | a new wallet for that method |
@@ -558,7 +702,15 @@ button.addEventListener('click', async () => {
 
   Nobody ever gets a second wallet for the same verified address. While a link is pending, signing in with the
   pending method fails with `link_pending` (`data.effectiveAtMs`: when it opens the wallet). The user can cancel it
-  from the Journear Passport popup's banner at their next sign-in.
+  from the Journear Passport popup's banner at their next sign-in. An email that waits to join a Google wallet can
+  also cancel it itself: its refused sign-in leaves the popup open on the waiting link, with **Cancel this link** (one
+  more code to the address) and **Keep the link**. Your `login()` has already rejected with `link_pending` by then;
+  nothing else reaches your page. A method linked to someone's wallet (it opens that wallet but isn't its first
+  sign-in) is asked, before its sign-in opens the wallet, whether to keep the link or remove itself (not for a Gmail
+  address linked automatically to its own Google account). **Not now** or **Don't ask again on this device**:
+  `login()` goes on as usual. **Remove**: `login()` rejects with `login_cancelled` and `data.reason: 'link_remove'`,
+  and the popup finishes the removal (one more code, or Google); a later sign-in with that method opens a new wallet
+  of its own. In an app without email login the popup also stays open until Journear Passport's last word.
   - `await hana.account()` → `{methods: [{provider: 'google' | 'email', status: 'active' | 'pending', effectiveAtMs,
     root}]}`: the wallet's own method (`root: true`) and the ones linked to it. No identifiers, no addresses. Calls
     within 5 s of a read share it (the vault reads afresh after a login, a link or a banner's action). **Show
@@ -575,13 +727,14 @@ button.addEventListener('click', async () => {
 - <a id="support-id"></a>**Support ID** (SDK 0.2.0 or later). While a user is logged in,
   `hana.supportId` is their Support ID, `HANA-XXXX-XXXX` (`useHana().supportId` in React; `supportIdChanged` when it
   changes; null when logged out). It is the short form of the identity token's `sub` (section 15), so it is the same
-  in every app of your scope and for every sign-in method of the user's account, and your backend can compute it from
-  the `sub` it stores (`supportIdFromSub`, [section 15](#15-identity-token-your-backend)). It carries no address, email or Google account, and it isn't a credential: Journear's staff change
+  wherever the user's `sub` is (on most apps, every app of your scope; on an app with its own `sub`, that app only)
+  and for every sign-in method of the user's account, and your backend can compute it from the `sub` it stores (`supportIdFromSub`, [section 15](#15-identity-token-your-backend)). It carries no address, email or Google account, and it isn't a credential: Journear's staff change
   nothing on a code alone. Show it where your users look for help, put it in your diagnostics, and give it to Journear
   when you escalate, with the error `code`, its request ID (`error.requestId`, section 13), when it happened and the
   app; Journear's support finds the user, their logins and sessions by it, and a failed request by its request ID (Journear Passport
-  keeps no user id on failed requests). The Journear Passport
-  approval popup also shows it under the account line, so a user can read it out. It comes from Journear Passport's API with the
+  keeps no user id on failed requests), whether it is your app's own Support ID or the one the user's wallet has for
+  all its apps. The Journear Passport
+  approval popup also shows it in its details ("Show details"), so a user can read it out. It comes from Journear Passport's API with the
   session: `null` for a session saved before this release (until the user's next login) and on an environment that
   can't compute it. An SDK older than 0.2.0 never receives it (the vault gives older SDKs exactly the answers they
   know).
@@ -600,6 +753,33 @@ button.addEventListener('click', async () => {
   Offer an "Export private key" entry in your account screen that calls `exportKey`: export is how users keep their
   funds if Journear Passport's key service ever can't derive their key, so don't hide it. No SDK method returns a key.
 
+### When sign-in doesn't finish
+
+`login()` rejects with a `HanaError`. Most of these are the user's own choice, so don't show them as a failure. Show
+`userMessage` where you show something (SDK 0.5.0; [section 13](#user-message)), and keep the sign-in buttons.
+
+| `code` (`data.reason`) | What happened | What your page does |
+|---|---|---|
+| `login_cancelled` (none, or `popup_closed`) | The user closed the Journear Passport window, or your page called `cancelLogin()` or a newer `login()` | nothing, or a quiet "Sign-in cancelled" |
+| `login_cancelled` (`link_remove`) | This sign-in method was linked to someone's wallet, and the user chose to remove it. The window finishes the removal | show `userMessage` as information. Next time this method opens a new wallet of its own |
+| `login_cancelled` (`email_consent_declined`, `google_account_mismatch`) | A new Google user didn't share their email address with Journear Passport, then cancelled | offer email sign-in |
+| `link_pending` (`data.effectiveAtMs`) | This method waits to join a wallet. For an email, the window offers to cancel the link | say when it can open the wallet; until then the user signs in the other way |
+| `popup_blocked`, `coop_blocks_popup`, `login_timeout` | The window didn't open or connect, or the sign-in was left unfinished | `userMessage`, and a way to try again |
+| anything else | | `userMessage` |
+
+```ts
+import { HanaError } from '@hana-id/web';
+
+signInButton.addEventListener('click', () => {
+  // No await before login(): the Journear Passport window opens in this click.
+  hana.login().then(onSignedIn, (e: unknown) => {
+    const reason = e instanceof HanaError ? (e.data as { reason?: unknown } | undefined)?.reason : undefined;
+    if (e instanceof HanaError && e.code === 'login_cancelled' && reason !== 'link_remove') return; // the user stopped
+    showNote(e instanceof HanaError ? e.userMessage : 'Something went wrong. Try again.');
+  });
+});
+```
+
 ## 5. Your page: origins, CSP, popups
 
 | Requirement | If not met |
@@ -611,6 +791,7 @@ button.addEventListener('click', async () => {
 | Popups allowed for your site | the "Sign in with Journear Passport" button fallback (`popup_blocked` if you cancel) |
 | `Cross-Origin-Opener-Policy` is not `same-origin` (`same-origin-allow-popups` and `unsafe-none` are fine) | `coop_blocks_popup` |
 | Every page that frames yours is also one of your origins (`frame-ancestors` checks all ancestors) | `vault_unavailable` |
+| A web address marked "only inside your other web addresses" (a widget's) is shown only inside another of your web addresses, never on its own | `vault_unavailable` (opened on its own, or inside a page you don't list) |
 | `login()` and `eth_requestAccounts` run in a click | one extra click (the fallback button) |
 | Signing calls run in a click, before any `await` (or after `hana.prepareApproval()`) | one extra click per signature (the "Review in Journear Passport" button) |
 
@@ -688,10 +869,29 @@ and raw signing `'off'` refuses raw requests within 10 s too (the vault re-reads
 ## 8. Signing
 
 Every signing request goes through the user. The Journear Passport popup decodes the request bytes itself, so your page can't
-misdescribe them. It lists what the request does as labelled rows, with **Reject** and **Approve** below; a plain
-transfer (EVM value with no call data on a chain it names, one native XLM payment or account creation, NEAR
-transfers only) also leads with the amount ("Sends 0.001 ETH"), never a contract call or a token. The popup stays open for 15 s after an answer, so a follow-up request (`restoreFootprint`, a
-re-sign, a trustline) appears there without another click. Meanwhile it says "Approved" or "Declined" and counts down,
+misdescribe them. It starts with one plain sentence built only from those bytes ("Your App wants to send 0.1 NEAR to
+bob.testnet", "Your App wants to use stamps.testnet (collect)", "Your App wants you to sign a message"), the network
+and the most the network fee can be; a plain transfer (EVM value with no call data on a chain it names, one native XLM
+payment or account creation, NEAR transfers only) also shows the amount large ("Sends 0.001 ETH"). An address or key in a
+sentence is shortened (`0x3333…3333`) and written out whole once, in its own labelled row right under it (two that
+look alike are numbered "account 1", "account 2"). Every warning is
+always in view, the red ones right under that sentence: changes to who controls the account, raw signing, and any request that lets someone spend the
+user's tokens (an ERC-20 `approve` or `increaseAllowance`, `setApprovalForAll`, EIP-2612 and Permit2 signatures, a
+Soroban token `approve`, NEAR's `nft_approve`), red when the amount has no limit, with the spender named when Journear
+Passport has verified its contract. The technical details (nonces, hashes, gas, the full list of operations or
+actions, raw arguments, typed-data trees, the user's Support ID) are folded behind **Show details**, which the user can
+always open. When the popup can't explain a request in plain words (a function it doesn't recognise, typed data other
+than a permit it knows, a Soroban call that isn't a token transfer or approval or that authorizes anything else, a
+liquidity pool deposit or withdrawal, more steps than it lists, raw bytes) it says so above the details in plain words,
+for example "Journear can’t check what this does. It could take your money or tokens. If you’re not sure, reject
+it.", in red when what it can't read could move funds or control with no visible limit; for raw signing,
+"Signing this could hand over your whole account and everything in it. Reject it unless you know exactly why you’re
+signing." The details stay folded in every case until the user opens them. Every word is plain, for people who don't
+know crypto: no "gas", "contract" or "testnet" outside the details. Token amounts carry a symbol only for the few
+tokens Journear has reviewed (USDC and EURC where Circle publishes them, wrapped NEAR), with a line that it is the real one; anything else reads "N units of an unlisted token" with a line telling the user to check
+the amount in your app, so describe amounts in your own page too. **Reject** and **Approve** are below.
+The popup stays open for 15 s after an answer, so a follow-up request (`restoreFootprint`, a
+re-sign, a trustline) appears there without another click. Meanwhile it says "Approved" or "Rejected" and counts down,
 with a Close now button. Each follow-up still needs its own Approve. Reject, closing the
 popup, or 5 min without an answer gives `4001`.
 
@@ -736,11 +936,207 @@ signButton.addEventListener('click', () => {
 The Approve button arms only after the request has been on screen for 1 s and the window has had focus for 1 s, then
 a mouse move, a tap, or Tab or an arrow key. The gesture that arms it doesn't approve, so a tap-only user taps twice;
 clicking in place without moving the mouse, Enter and Space never arm it. That stops clickjacking and double-click
-tricks. Message and raw requests (`personal_sign`, `stellar_signMessage`, `signRaw`) carry a line that the signature
-isn't tied to one network: they are valid wherever the key is. For a test app every request and consent screen also
-says that Journear Passport signs only for test networks (for a test app with Journear's mainnet demo on, it says what the demo signs
-instead). The consent screen names the EVM chains Journear Passport knows ("Sepolia (testnet)", with the chain ID beside it) and
-gives native amounts their unit ("0.001 ETH"); a chain it doesn't know shows as its number.
+tricks. Message and raw requests (`personal_sign`, `stellar_signMessage`, `near_signMessage`, `signRaw`) show the
+message first, then a line that the signature counts on every network, real-money ones included: they are valid
+wherever the key is. For a test app that line also carries the test-app advice. Typed data that names no network says,
+in amber, that it may work on any network, and a test app's note says the signature isn't limited to test money. Every
+other request and consent screen of a test app says that Journear Passport signs only for test networks (for a test
+app with Journear's mainnet demo on, it says what the demo signs instead). The consent screen names the EVM chains Journear Passport knows ("Sepolia (test network)", with "network no.
+11155111" beside it) and gives native amounts their unit ("0.001 ETH"); a chain it doesn't know shows as its number.
+
+### What your users see
+
+Journear Passport's windows are the same in every app, so your support team can describe them. You can't change them,
+and you don't need to: your app's name and logo (**Branding**, [section 1](#your-apps-page)) are the only parts that
+are yours.
+
+- **The sign-in window** asks how to sign in (Google or email), then shows its progress. A sign-in method linked to
+  someone's wallet is first asked whether to keep the link (**Not now**, **Don't ask again on this device**, or
+  **Remove this …**, which names the email or the Google sign-in); a pending link shows a banner with a small **Cancel
+  this link** button (alone on the sign-in that just made the link; at later sign-ins, "Don't recognise it?" before
+  it). The sign-in a wallet was made with sees each other sign-in with "Don't recognise it?" and a small **Remove it**
+  button, which asks before it removes anything: as a banner at every sign-in for 7 days after it was added, then as
+  one quiet line until the user presses Done on it in that browser.
+- **The approval window** starts with one plain sentence about what your app asks for ("Your App wants to send 0.1
+  NEAR to bob.testnet"), the network, and the most the network fee can be. A risk is always in view, in red or amber,
+  right under that sentence. The technical details are folded under **Show details**. When Journear Passport can't
+  tell what a request does, it says so and advises: "If you're not sure, reject it."
+- **Reject** and **Approve** sit at the bottom. Approve works only after the window has been on screen and in focus for
+  a moment, then a mouse move, a tap or a key press, so a stray double-click can't approve. Until then a line under
+  the buttons says what turns Approve on ("Approve turns on when you move your mouse.", "Approve turns on after one tap
+  on the screen."). After an answer the window
+  says "Approved" or "Rejected" and stays open 15 seconds for a follow-up request.
+- **A network fee row** in the main view means the user pays it. A fee the user doesn't pay (a sponsored action, a
+  relayed NEAR action) is only behind **Show details**, first: "Network fee: Free. Sponsored by {your app's name}."
+  Who pays today: when Journear's relayer sends it, Journear pays and records the cost against your app, and your app
+  isn't charged for it during the pilot; a NEAR action your app relays itself is paid by your app.
+  A sponsored action's first one also says, in view, that it turns on free network fees for their account, that their
+  address stays the same, and that they still approve every action ([Gas sponsorship](#gas-sponsorship-not-live)).
+- **A test app** says, on every request, that Journear Passport signs only for test networks; on a message, raw
+  signing or typed data that names no network, it says instead that the signature isn't limited to test money.
+- **Journear's own demo contracts** read in plain words when a request is exactly one of their reviewed calls (the
+  stamps contract's `collect`, the demo guestbook's `add_message`, on the environment's locked accounts): "Your App
+  wants to collect the Arrival stamp for you", "It uses **Journear demo stamps** (…, checked by Journear)." Any other
+  call, to your contracts too, reads as described above: the contract and the method, and for a relayed call the amber
+  "This acts as you" line. Your own words reach the window only as request labels ([below](#request-labels-your-words-in-the-approval-window)),
+  in a box of their own after everything Journear says.
+- **When something fails** inside a Journear Passport window, it says what happened and what to do, with "Error code
+  (for support): …" at the end. Your page gets the same `code` in the error.
+
+### Request labels: your words in the approval window
+
+**What they are.** Request labels are your own words for your app's requests. When a user approves a request that is
+exactly one you described, the approval window adds a box under everything Journear says:
+
+```
+Coffee Club says: pay for [order] [1042] to [Coffee Club till]
+These are Coffee Club's words, not Journear's.
+```
+
+Journear writes the sentence: the verb and the joining words are Journear's, your phrase and the request's own values
+are set apart. For a payment, Journear ends the sentence with the name you gave the account it goes to, after its own
+joining word: "to" (pay, send, donate, deposit, repay, lend), "from" (buy) or "with" (stake, bid), as "pay to Coffee
+Club till" with no phrase. Those are the only verbs a payment can use: sell, borrow, withdraw, unstake and swap would say
+the money comes the other way. Journear's own To line, above your box, still shows the
+account's full address. Your words never replace, soften or move Journear's lines or warnings; amounts, recipients and
+the fee always come from the request itself. A request that doesn't match your description never shows your words.
+
+**Where.** Open your app, then the **Request labels** tab. Labels belong to the app's scope (the apps that share your
+users' wallets); each set is attached to the apps you choose, and users see your words under the name of the app they're using. Anyone in your
+organisation can read the tab; only an owner who is also an on-chain owner of the scope can propose or remove labels,
+and any owner can cancel a waiting change.
+
+**Not switched on yet.** Journear hasn't switched request labels on in any environment yet. Until it does, the tab says
+"Request labels aren’t switched on here yet. You can prepare and preview them." You can fill in the form and see the
+preview; proposing waits until they are on.
+
+**Labels for programs are tied to their code.** Labels for **payments to your Stellar accounts** (classic payments)
+need nothing more. Labels for a **NEAR program** or a **Soroban contract** name the code they describe, and show only
+while the request runs exactly that code:
+
+- **A NEAR program**: when a user approves a call to it, Journear reads the program's code hash on the NEAR network itself
+  and shows your words only if it is the code hash your labels name. If it can't be read, users see Journear's plain
+  window (no line about your labels). From a live app, a call someone else sends for your user always shows Journear's
+  plain window: your words show only on the user's own transactions. The form's **Read it from the network**
+  shows the code deployed at the account now, for you to check before **Use this code hash**.
+- **A Soroban contract**: your words show only for a transaction your user signs in full whose own list of what it
+  reads and writes (its footprint, from your simulation) names your Wasm hash as its only code; the network won't run
+  such a transaction on other code. It must be sent from your user's own account (not an account you pay from, and not
+  wrapped in a fee bump). A call your user only authorizes for someone else to send (an authorization entry), or one
+  that also runs another contract's Wasm, shows Journear's plain window. Functions of Stellar's built-in asset
+  contracts that change anything can't be labelled. A verb that says nothing moves
+  (such as join or vote) shows only when the transaction can change nothing but your contract's own stored data.
+- **Upgrading your program**: once the code changes, your users see an amber line instead of your words ("Coffee Club
+  describes this kind of request, but this one doesn't match, …") until new labels with the new code hash go live after
+  their wait. Propose the new labels first, and upgrade soon after they go live.
+
+**Writing them: a form, not JSON.** The editor is a form; you never have to write the document by hand. For
+payments, **See an example** fills a new form with a made-up coffee shop (an account named "Coffee Club till", "pay for
+the order", an order number as the memo, XLM only, at most 50 XLM, a 0.01 XLM network fee) to show how it works. It
+leaves the account itself empty: add one of your own Stellar accounts before you can review. If you've already typed
+something, the page asks before it replaces it. While any of the example is left, the page says it is an example:
+replace the name, the phrase and the limits with yours too. A NEAR program or a Soroban contract has no example, since its labels need your own account and
+code.
+
+1. **What your labels describe**: payments to your Stellar accounts, a NEAR program (its account and code hash) or a
+   Soroban contract (its contract id and Wasm hash). The network is your app's: test apps describe the test networks.
+2. **Apps**: the apps these labels are for (1 to 8).
+3. **Your accounts**: the accounts your requests pay or name, each with its **Name shown to users** (up to 32
+   characters, held to the same rules as your phrase). A payment shows your words only when it goes to one of them, and
+   then ends with that account's name. For a program, an account value in your sentence shows as its name alone, and
+   in a row as its name with the full address under it. For a payment, your phrase and your longest account name
+   together can be at most 40 characters, since the sentence shows both. Two names can't read the same ("Coffee Club
+   till" and "Coffee Club tiIl"), and a test or example account whose secret key is public (such as one made from a
+   seed of one repeated byte) can't be listed. The review page and the security email list every account with its
+   name and full address, and say when one is renamed or changed.
+4. **For each request**: the verb, from Journear's list (add, bid, book, borrow, buy, cancel, check in, collect, create,
+   deposit, donate, join, leave, lend, list, pay, redeem, register, remove, renew, repay, sell, send, sign up, stake,
+   subscribe, swap, unstake, unsubscribe, vote, withdraw; a verb that says nothing moves, such as "collect", can't
+   describe a request that moves money); your phrase (up to 30 characters, plain words, as "order" or "the stamp");
+   when it matches (for a payment: the memo it carries, the assets, the highest amount and the highest network fee;
+   for a program: the NEAR it attaches, the most gas, every argument and its limits); the values users see (in the
+   sentence, or as up to 3 rows under it: a payment's memo label, as "Order", shows to users as its own line, with the
+   memo under it, only when the memo isn't in your sentence); and the sentence's order.
+5. **Advanced**: the document's text (`journear-labels/1`), if you'd rather edit it. The form follows when it can show
+   what you wrote, and says so when it can't.
+
+Every problem shows beside the field that caused it as you type, in the same words Journear's servers use. The rules,
+in short: plain Latin letters, digits, spaces and a few marks; no links, no amounts or account-like text, no "you" or
+"your", no claims ("free", "safe", "verified", "official", "guaranteed", "refund", …), no negations ("no", "never",
+"nothing", …), no words for the people in a payment or for money coming back in a phrase or an account's name ("me",
+"us", "user", "this", "sender", "back", "return", "undo", …), no "says", and in an account's name no outcomes ("paid",
+"done", "success", …) or authorities ("police", "government", "tax office", "customs", "court", …), no names of Journear or of tokens, networks, wallets and exchanges, and no crypto jargon from Journear's
+plain-words list.
+
+**The preview.** Beside the form (under it on a phone) is the approval window itself, drawn by Journear's own window
+code with made-up values, in light or dark, at a phone's width, marked "Example: not a real request". For a NEAR
+program or a Soroban contract: **A call that matches** (your box) and **The same call after a code change** (the amber
+line). For payments: **A payment that matches** (your box),
+**A payment that doesn't match** (no words from you, and an amber line: "Coffee Club describes this kind of request,
+but this one doesn't match, so Journear isn't showing Coffee Club's description. If you're not sure what this does,
+reject it.") and **A payment to an account not in your list** (a red line: "This isn't one of the accounts Coffee Club
+has listed for payments. If you expected to pay Coffee Club, don't approve.").
+
+**Before you describe payments.** The editor shows these where they apply; read them:
+
+- **List only accounts that only you control, never a shared deposit address.** An exchange's or anchor's deposit
+  address, where the memo picks who is credited, would let a tampered page get your words on a payment that credits
+  someone else.
+- **A payment description turns money to anyone else red.** With one, every time a user's money goes to an account that
+  isn't in your list, Journear shows your users a red warning: paying someone, a swap that pays someone else, creating
+  an account for someone, closing the account into another one, and sending a claimable balance. If your app's users
+  also pay other people, think twice before adding one.
+- **A muxed form (M…) of a listed account counts as that account.**
+- **Set a highest network fee.** Without one, a payment with an unusually high fee still shows your words (Journear's
+  own line always shows the fee). The editor offers 0.01 XLM.
+
+**Proposing.** **Review the change** shows what changes for users (lines added, changed or removed against what they
+see now) and what they would see; **Confirm with Google** (a fresh sign-in, bound to exactly this document) proposes
+it. Journear then emails your organisation's security contacts, and the change **goes live after the security delay
+that follows the email (24 hours on production deployments) unless someone cancels it; Journear may block it if it
+would mislead users.** The page and the email name your environment's delay. If Journear reviews your organisation's
+changes, the page says so: a change then goes live only after Journear allows it, at the earliest the security delay
+after the email, and lapses if it isn't allowed within 7 days of that time.
+
+**On the tab**, each set of labels shows its state: **Live** (and what users see now), **Waiting for the email**
+(Journear sends it to your security contacts, usually within a few minutes),
+**Goes live {time}**, **Held for Journear's review** (a waiting change shows what it changes for users), and for the last 14 days the changes that ended: **Blocked by
+Journear** with Journear's note, **Cancelled**, **Lapsed**, **Replaced**, **Removed**. **Switched off by Journear**
+means your users see the plain window for those requests; ask Journear security before changing them. While Journear
+has switched your organisation's labels off, nothing can be proposed.
+
+- **Cancel this change** stops a waiting change at once (no fresh sign-in); what users see now stays.
+- **Remove these labels** (a fresh sign-in) is immediate and final: users see the plain window from then on. To use
+  labels again, propose new ones, which wait again.
+
+**Refusals**, in the page's words: labels not switched on here; switched off by Journear ("ask Journear security
+before proposing new ones"); a change already waiting ("cancel it first"); the limits (at most 16 sets of labels per
+organisation, 64 KiB of documents, 32 KiB per app, 10 proposals a day); a version conflict ("Your request labels changed
+while you were working … Reload"); an owner who isn't an on-chain owner of the scope.
+
+**An example** (what the form writes for the box above, on a test app):
+
+```json
+{
+  "schema": "journear-labels/1",
+  "context": { "stellar": { "networkPassphrase": "Test SDF Network ; September 2015" } },
+  "metadata": { "addressBook": [{ "account": "GBBQ…5TZP", "name": "Coffee Club till" }] },
+  "display": {
+    "formats": {
+      "payment": {
+        "call": { "memo": "text", "feeAtMost": "100000" },
+        "intent": { "verb": "pay", "object": "order" },
+        "sentence": ["verb", { "word": "for" }, "object", { "field": "memo" }],
+        "fields": [{ "path": "memo", "label": "Order", "format": "orderNumber" }]
+      }
+    }
+  }
+}
+```
+
+(`GBBQ…5TZP` stands for your account's full G… address.) A NEAR program's labels describe a method, for example
+`collect` with a `stamp` argument and a list of values ("fare_paid" → "Fare paid"), read as "Stamp Trail says: collect
+the stamp “Fare paid”" once Journear shows NEAR labels.
 
 ### Stellar
 
@@ -765,7 +1161,26 @@ import { HanaIdModule } from '@hana-id/web/stellar-wallets-kit';
 const kit = new StellarWalletsKit({ network, modules: [new HanaIdModule(hana), ...otherModules] });
 ```
 
-The module's `productId` is `'hana-id'`; the picker shows its `productName`, "Journear Passport", and the Journear mark. `isAvailable()` is true once the vault is up, `getAddress()` logs in when
+The module's `productId` is `'hana-id'`; the picker shows its `productName`, "Journear Passport", and the Journear mark.
+
+<a id="stellar-wallets-kit-ids"></a>**Its id in a host that matches by name (0.5.0).** Some wallet kits find a wallet
+by part of its id or name: Sodax's wallet kit, asked for Hana Wallet (the browser extension) as `'hana'`, also takes
+any wallet whose id contains "hana", so `'hana-id'` is taken for Hana Wallet, and a "Connect Hana" button opens
+Journear Passport's sign-in instead. In such a host, pass the other id from the start:
+
+```ts
+import { HanaIdModule, JOURNEAR_PASSPORT_MODULE_ID } from '@hana-id/web/stellar-wallets-kit';
+
+new HanaIdModule(hana, { productId: JOURNEAR_PASSPORT_MODULE_ID }); // 'journear-passport'
+```
+
+Choose it once: kits and hosts may store the id to restore the user's wallet after a reload, so changing it later
+makes returning users pick the wallet again (and a host that named `'hana-id'` in its code, as `selectedWalletId`,
+must change too). A `productId` is 3 to 64 lower-case letters, digits, `-` or `.`, and never `'hana'` or
+`'io.hana.wallet'` (Hana Wallet's). The EVM side has no such option: EIP-6963's `rdns` comes from Journear Passport's
+own web address (see [EVM](#evm-eip-1193)).
+
+`isAvailable()` is true once the vault is up, `getAddress()` logs in when
 needed (with the button fallback when SWK's own awaits cost the popup), the sign methods open the approval popup in
 your click the same way, `disconnect()` is `hana.logout()`. Errors are
 SWK's `{code, message, ext}`, with `4001` for a rejection and the Journear Passport code in `ext`. Journear Passport only signs, so
@@ -774,7 +1189,9 @@ SWK's `{code, message, ext}`, with `4001` for a rejection and the Journear Passp
 ### EVM (EIP-1193)
 
 `hana.ethereum` is an EIP-1193 provider, announced through EIP-6963 as "Journear Passport" (`info.name`, with the
-Journear mark as `info.icon`; `info.rdns` is unchanged) when you pass `evm` to `createHana`:
+Journear mark as `info.icon`; `info.rdns` is unchanged) when you pass `evm` to `createHana`. The announcement is
+`hana.eip6963` (SDK 0.5.0): its `provider` forwards to `hana.ethereum` and stays the same when the wallet is turned off
+and on ([Turning the wallet off and on](#turning-the-wallet-off-and-on)):
 
 ```ts
 // viem
@@ -792,6 +1209,7 @@ const provider = new BrowserProvider(hana.ethereum);
 | `eth_sendTransaction` | the SDK fills nonce, gas and fees from your RPC, the user approves, and the SDK broadcasts through the RPC of the chain it was filled on (even if the chain is switched during the approval). Sends run one at a time per chain, and a filled nonce is never below one past the last one this page broadcast, so back-to-back sends get consecutive nonces |
 | `eth_signTransaction` | the SDK fills a missing nonce, gas and fees from your RPC as for `eth_sendTransaction` (fields you set are kept as given; a `chainId` must be the current chain), the user approves, and you get the signed raw transaction; nothing is broadcast. It isn't queued with sends, and its nonce comes from the RPC's `pending` count (never below one past this page's last `eth_sendTransaction`), so set `nonce` yourself when you sign several before broadcasting them |
 | `personal_sign`, `eth_signTypedData_v4` | approval |
+| `wallet_getCapabilities`, `wallet_sendCalls`, `wallet_getCallsStatus` | EIP-5792, for sponsored actions only (SDK 0.5.0; [Gas sponsorship](#gas-sponsorship-not-live)); `5710` on a chain without them |
 | `eth_sign` and other signing or wallet methods | `4200` |
 | read-only methods (`eth_call`, `eth_getBalance`, …) | forwarded to the current chain's `rpcUrl` |
 | `eth_sendRawTransaction` | forwarded to the current chain's `rpcUrl` (it broadcasts a transaction you already hold signed; Journear Passport signs nothing) |
@@ -803,6 +1221,196 @@ one your RPC reports.
 One key covers every EVM chain. Contract creation (an empty `to`) works with approval, but no policy ever
 auto-approves it. Errors are `ProviderRpcError` with numeric codes. A sign-in that didn't complete is `4001`, and the
 Journear Passport code is in `error.data.code`. Logging out emits `accountsChanged []`, as wallets do.
+
+**Gas sponsorship (not live).** `eth_sendTransaction` is never sponsored; ask for a sponsored action by name with
+`hana.evm.sendSponsored` or EIP-5792 `wallet_sendCalls` (next section).
+
+<a id="gas-free-actions-not-live"></a>
+
+### Gas sponsorship (not live)
+
+SDK 0.5.0 or later. **Not live:** no environment offers it yet; Base Sepolia (84532) comes first. Until Journear turns
+it on, `hana.evm.sponsoredChains` is `[]`, `sponsorship()` answers `{ available: false, reason: 'chain_not_enabled' }`
+without asking anyone, and `sendSponsored()` refuses with `4100` (`chain_not_sponsored`) before any window. So you can
+ship the code now, behind `sponsorship()`, and keep your usual path for everyone else.
+
+**What it is.** A sponsored action runs contract calls from the user's own EVM address, and Journear pays the network
+fee (the "gas" a network charges to run a transaction). Your users need no ETH. You and Journear's staff call this
+gas sponsorship; your users never read "gas": Journear Passport's window and the SDK's `userMessage` say "free
+network fee" ("Network fee: Free. Sponsored by {your app's name}."). The first action also sets the account
+up for it, in the same approval: an EIP-7702 authorization (the account keeps its address and its key, and lets
+Journear's reviewed account helper contract run the batches the user approves).
+
+**Off by default.** Before it works for your app:
+
+- Ask Journear to turn it on for your app, and to add each contract and function your app will call (the contract's
+  address, the function's 4-byte selector, and if you like the exact call data). Journear staff keep this list; there is
+  no portal setting. A call that isn't on it is refused (`call_not_sponsored`, `target_not_allowed`).
+- Base Sepolia only, for test apps. Calls send no ETH (`value` left out or 0).
+- Allow Journear Passport's API origin in your CSP `connect-src` (sandbox-dev:
+  `https://hana-id-api-sandbox-dev.tingtc.workers.dev`), for `sponsorship()` ([section 5](#5-your-page-origins-csp-popups)).
+
+**1. Ask whether it is available**, and show the button only then. `sponsorship(chainId)` needs no sign-in, but the
+action does, so set the button up once the user is signed in. Called before `hana.ready`, it waits for it: the SDK
+learns the chains there. On a slow connection that can take up to about 35 seconds (the vault frame gets one retry,
+up to 15 seconds, then 20 seconds to finish starting), so show a neutral state meanwhile, never "not available". If
+`hana.ready` fails, it rejects with the same code (`vault_unavailable`). `wallet_getCapabilities` waits the same way.
+
+```ts
+import { userMessageFor } from '@hana-id/web';
+
+const BASE_SEPOLIA = 84532;
+const MY_CONTRACT = '0x1111111111111111111111111111111111111111'; // a contract Journear added for your app
+const CHECK_IN = '0x183ff085'; // the call data: fixed in your code, never from user input or the URL
+
+/** The SDK's plain sentence for anything `hana.evm` rejected with. */
+const say = (e: any): string => e?.userMessage ?? userMessageFor(e?.code, e?.data);
+
+/** Offered to your app, but not right now: show the button disabled, with the reason. */
+const NOT_NOW = ['budget_exhausted', 'app_budget_exhausted', 'paused', 'sponsorship_paused', 'not_available'];
+
+async function setUpButton(): Promise<void> {
+  const s = await hana.evm.sponsorship(BASE_SEPOLIA).catch(() => null); // rejected: Journear couldn't be asked
+  checkInButton.hidden = !s || (!s.available && !NOT_NOW.includes(s.reason ?? '')); // not offered here: no button
+  checkInButton.disabled = !s?.available;
+  note.textContent = s && !s.available ? userMessageFor(4100, { reason: s.reason }) : ''; // "… used up for today …"
+}
+
+await hana.ready; // sponsoredChains is known from here on
+if (hana.status === 'logged_in') await setUpButton();
+hana.on('accountsChanged', (a) => (a ? void setUpButton() : (checkInButton.hidden = true)));
+```
+
+It resolves `{ available, reason?, remainingToday? }`. `reason` (type `SponsorshipReason`; the known ones are
+`SPONSORSHIP_REASON_NAMES`), when `available` is false: `chain_not_enabled` (not
+offered on this network), `app_not_sponsored` (not turned on for your app), `paused` (Journear paused it),
+`budget_exhausted` (today's budget, your app's or the environment's, is used up) or `not_available` (no reason given).
+`remainingToday` is your app's own budget left today, in wei, as a decimal string. It rejects only when Journear can't
+be asked: `api_unavailable`, `rate_limited` (60 requests a minute per IP address, across every app) or `4100`.
+
+**2. Send it in the click**, like `login()`: the approval window opens in the click. A rejection in the window (`4001`)
+is the user's choice, not an error.
+
+```ts
+checkInButton.addEventListener('click', () => {
+  checkInButton.disabled = true;
+  // No await before sendSponsored: the approval window opens in this click.
+  hana.evm
+    .sendSponsored({ chainId: BASE_SEPOLIA, calls: [{ to: MY_CONTRACT, data: CHECK_IN }] })
+    .then(({ transactionHash }) => showDone(transactionHash)) // showDone, showQuiet, showNote: your own UI helpers
+    .catch((e: any) => (e?.code === 4001 ? showQuiet(say(e)) : showNote(say(e))))
+    .finally(() => (checkInButton.disabled = false));
+});
+```
+
+A refusal with `data.transactionHash` may still have run: link it, so the user can look before trying again.
+
+- `calls`: 1 to 8 in the SDK (an environment may allow fewer: `too_many_calls`), run in order, all or nothing. Each
+  has `to`, `data` (a function call, 4 to 8,192 bytes) and no ETH. The answer is `{ transactionHash, status:
+  'executed' }` once the calls ran on the chain: seconds after the user's Approve, so don't put a short timeout on it.
+- The `transactionHash` is Journear's relayer's transaction, which came back from Journear's API after it waited for
+  the receipt. Confirm it yourself on your own RPC (`eth_getTransactionReceipt`) or an explorer.
+- Every action asks the user. No auto-approve policy covers it.
+- Privacy: while an action is prepared, the Journear Passport page asks the network's public endpoints about the user's
+  account, so those providers see the account's address and the user's IP address.
+
+**Limits** to design around (planned for the first test period, and they may change):
+
+| Limit | Planned | When it is reached |
+|---|---|---|
+| Network | Base Sepolia only | `chain_not_sponsored`, `chain_not_enabled` |
+| Per user | 30 actions a day (UTC) | `rate_limited` |
+| One action | at most 4 calls | `too_many_calls` |
+| Time to approve | the approval is valid for at most 5 minutes; approve within about 4 | `deadline_passed` (nothing sent) |
+
+Also: one action at a time per user and network (a second is refused with `busy`, `sponsor_in_flight`, until the
+first ends), and a daily budget per app and per environment (`app_budget_exhausted`, `budget_exhausted`). When a limit
+is reached, send the user's action the usual way, or ask them to try later.
+
+**What users see:** Journear Passport's usual approval window, with the calls' own summary and warnings, no fee row
+and, the first time only, "One-time setup: this also turns on free network fees for your account on Base Sepolia.
+Your address stays the same and you still approve every action." The details (folded) start with "Network fee: Free.
+Sponsored by {your app's name}.", then name the account helper, the relayer and the time the approval is valid until.
+
+**EIP-5792 with viem** (or wagmi): `sendCalls` on `hana.ethereum` sends the same sponsored action. Put the chain in
+`createHana({ evm: { chains } })`. `getCapabilities` shows `atomic: supported` on the chains Journear sponsors, and
+nothing elsewhere. It doesn't know about your app's list or today's budget: ask `hana.evm.sponsorship()` for that.
+
+```ts
+import { createWalletClient, custom } from 'viem';
+import { baseSepolia } from 'viem/chains';
+
+const wallet = createWalletClient({ chain: baseSepolia, transport: custom(hana.ethereum) });
+
+async function batchesOffered(account: `0x${string}`): Promise<boolean> {
+  const capabilities = await wallet.getCapabilities({ account, chainId: baseSepolia.id });
+  return capabilities?.atomic?.status === 'supported';
+}
+
+sendButton.addEventListener('click', () => {
+  const account = hana.addresses?.evm as `0x${string}` | undefined;
+  if (!account) return;
+  // sendCalls resolves once the user approved and the calls ran (not as soon as the request is accepted).
+  wallet
+    .sendCalls({ account, calls: [{ to: MY_CONTRACT, data: CHECK_IN }] })
+    .then(({ id }) => wallet.waitForCallsStatus({ id }))
+    .then((result) => showDone(result.receipts?.[0]?.transactionHash ?? ''), (e: unknown) => showNote(userText(e)));
+});
+```
+
+- Version `2.0.0` only. `atomic: true`: the delegate reverts the whole batch if any call fails. Your own batch `id` is
+  kept (`5720` if you send it twice); without one the SDK makes a random one.
+- `getCallsStatus` reads the receipt from your chain's RPC: `100` (pending) until it has it, then `200`, or `500` for a
+  failed batch. `5730` for an id this page didn't send (it remembers the last 256).
+- Refused before any window: `5700` for a capability not marked `optional`, `5710` for a chain without gas
+  sponsorship, `5740` for more than 8 calls; `-32602` for a call with ETH or a contract creation. A refusal after that is
+  the same error as `sendSponsored`'s, as a `ProviderRpcError` (numeric code; Journear Passport's string code, when it
+  has one, in `data.code`). viem wraps it: `userText` in [section 13](#user-message) finds the sentence.
+
+<a id="gas-free-errors"></a>**Errors.** `sendSponsored` and `sponsorship` reject with a `HanaSponsorError` (a
+`HanaError`). Show `userMessage`. `code` is `4001` (the user rejected), `4100` (refused), `busy`, `rate_limited`,
+`session_ended` or `api_unavailable`, and `data` is `EvmSponsorErrorData`, each field only in its exact shape:
+`reason`, `status` (the HTTP status of Journear's answer), `requestId`, `retryAfterS` (wait at least this long),
+`transactionHash` (a batch was sent), `callIndex` (the call that would fail, from 0), `retryable`, `chainId`.
+`data.reason` is typed `SponsorReason`, and `SPONSOR_REASON_NAMES` lists the known ones. Through EIP-5792 the error
+is a `ProviderRpcError` whose `data` is `EvmSponsorProviderErrorData`. Branch on `code` and `data.reason`, never on
+the text: the sentences below are today's `userMessage`, and they may be reworded at any time.
+
+| `data.reason` | What happened | `userMessage` |
+|---|---|---|
+| `chain_not_sponsored`, `chain_not_enabled`, `sponsorship_unconfigured` | Not offered on this network | Free network fees aren’t offered on this network. |
+| `app_not_sponsored`, `call_not_sponsored`, `target_not_allowed`, `value_not_allowed`, `too_many_calls`, `invalid_request` | Not turned on for your app, a call that isn't on your app's list, or calls Journear Passport can't use | Journear doesn’t pay network fees for this action. |
+| `delegated_elsewhere` | Another wallet app set the account up with its own helper | Your account was set up by another wallet app, so Journear can’t pay network fees for it. Nothing was sent. |
+| `budget_exhausted`, `app_budget_exhausted` | Today's budget is used up | Journear’s free network fees for this app are used up for today. Try again tomorrow. |
+| `not_available` | Journear said no, without a reason | Free network fees aren’t available for your account right now. Try again later. |
+| `gas_too_high`, `batch_too_large` | The action costs more than Journear pays for one | This action is too big for free network fees. |
+| `sponsor_in_flight`, `account_busy` | Another action of this user is still going through | Your last action is still going through. Wait for it to finish, then try again. |
+| `clock_wrong` | The device's clock is too far off | Your device’s clock is wrong. Set it to the right time, then try again. |
+| `bad_answer` | Journear's answer failed the vault's checks | Journear couldn’t get this action ready. Nothing was sent. Try again later. |
+| `deadline_passed`, `deadline_out_of_range`, `stale_session_proof` | The approval took too long | This took too long, so nothing was sent. Please try again. |
+| `no_evm_account` | The session has no EVM address | Journear can’t do this with your current sign-in. Sign in again, then try again. |
+| `session_ended` | The session ended | Your sign-in has ended. Sign in again, then try again. |
+| `reverted`, `not_executed` (`transactionHash`) | Sent, but a call failed, so the calls changed nothing | The action didn’t go through. Your account’s one-time setup may still have been done. Nothing else changed. |
+| `simulation_reverted` (`callIndex`) | A call would fail: check that call | This action would fail, so it wasn’t sent. Nothing changed. |
+| `timeout` (`transactionHash`) | Sent, not confirmed yet | Your action was sent but isn’t confirmed yet. Check again in a minute before you try again. |
+| `unknown_outcome`, `outcome_unknown` | Journear can't tell whether it was sent | Journear couldn’t tell whether your action went through. Check before you try again. |
+| `nonce_stale`, `authorization_nonce_stale`, `delegation_required` | The account changed while the action was prepared | Your account changed while this was getting ready. Nothing was sent. Please try again. |
+| `in_progress`, `proof_replayed` | The same action is already being sent | This action is already being sent. Wait a moment, then check before you try again. |
+| `account_unrecorded` | Journear is still recording the account (just after sign-in) | Journear is still setting up your account. Try again in a few seconds. |
+| `rate_limited` | Too many actions (`retryAfterS`) | Too many actions right now. Wait a moment and try again. |
+| `too_many_failures` | Too many failed actions today | Too many actions failed today. Try again tomorrow. |
+| `api_unavailable`, `relayer_unavailable`, `evm_rpc_unavailable`, `near_unavailable`, `audit_unavailable`, `directory_unavailable`, `rate_limiter_unavailable`, `config_unavailable`, `internal_error` | Journear's side can't send it now | Journear couldn’t send this action right now. Try again later. |
+| `paused`, `sponsorship_paused` | Journear paused it | Free network fees are paused right now. Try again later. |
+| `gas_price_too_high` | The network's fees are above Journear's cap | Network fees are too high right now. Nothing was sent. Try again in a few minutes. |
+| `relayer_busy` | Journear's relayer is busy | Journear is busy with other actions right now. Nothing was sent. Try again in a few seconds. |
+| `account_mismatch` | Not the signed-in account | This isn’t the account you’re signed in with. Nothing was sent. Sign in again, then try again. |
+| `session_not_visible` | The sign-in isn't recorded yet | Journear is still finishing your sign-in. Try again in a few seconds. |
+| `missing_session_proof`, `bad_session_proof`, `invalid_session_signature`, `bad_wallet_proof`, `scope_mismatch` | The sign-in couldn't be checked | Journear couldn’t check your sign-in, so nothing was sent. Sign in again, then try again. |
+| `account_pending` | The account has other transactions waiting on the network | Your account has other actions waiting on the network, so this one couldn’t go through. Wait a moment, then try again. |
+
+A rejection (`4001`) and an error without a sponsorship reason get the usual sentences (section 13). With a
+`transactionHash`, look the transaction up before asking the user to try again. When a refusal says the action isn't
+offered or the budget is used up, the user can still do the same thing the usual way, paying the fee themselves.
 
 ### NEAR
 
@@ -976,7 +1584,14 @@ action fails its NEAR is refunded to the user's account. So the user's balance g
 account itself: deleting it (everything), staking (locked), publishing a global contract (burnt), a call to a contract
 on the user's own account (it decides what it moves: the popup says "Unknown") and fees spent through a function-call
 key the action adds (up to its allowance). The actions run as the user's account, so a contract they call acts in the
-user's name (it can move tokens the user holds there).
+user's name (it can move tokens the user holds there). The approval window says so: no fee row in view, and behind
+**Show details** "Network fee: Free. Sponsored by {your app's name}." (whoever relays it: the window can't tell who);
+for every call an amber "This acts as you: {contract} can use anything you keep with it." (except Journear's own
+reviewed demo calls, which say in plain words that they move no money or tokens); NEAR the action attaches
+or sends is in its own row, "NEAR it sends, not from your account"; a "NEAR leaving your account" row says what it
+costs: "None of your NEAR." for a plain call, "None of your NEAR. It can move tokens you hold." when a call can move
+tokens the user holds, or the NEAR that leaves. For a live app it also says, in amber, that the approval could be used on the other NEAR
+network if the account exists there.
 
 <a id="near-relay"></a>**Journear Passport's relay** (`hana.near.relay`, `POST /v1/near/relay`; `hana.near.activate`,
 `POST /v1/near/activate`). Testnet only, and running on sandbox-dev. Both are checked against your publishable key and
@@ -1004,10 +1619,10 @@ limit):
 |---|---|---|
 | Per NEAR account | 10 a minute, 50 a day | 5 requests a minute |
 | Per user (all their NEAR accounts) | 200 a day | 2 a day |
-| Per app | 120 a minute, 2,000 a day | 60 requests a minute, 300 a day |
+| Per app | 120 a minute, 2,000 a day | 60 requests a minute, 200 a day |
 | Per IP address, across every app | 30 a minute | 10 a minute |
 | Across the environment | 200 a minute, 10,000 a day | 300 requests a minute, 1,000 a day |
-| NEAR spent per day | 3 NEAR per app (`rate_limited`, `data.reason: 'app_budget_exhausted'`), 6 NEAR across the environment (`api_unavailable`, `relay_budget_exhausted`) | (the same budgets) |
+| NEAR spent per day | 1 NEAR per app (`rate_limited`, `data.reason: 'app_budget_exhausted'`), 5 NEAR across the environment (`api_unavailable`, `relay_budget_exhausted`) | (the same budgets) |
 
 Days are UTC days. A relay of one small call costs the relay about 0.0002 NEAR; an activation about 0.0071 NEAR. Every
 activation request is counted per minute, including one for an account that already exists; only a created account
@@ -1086,10 +1701,13 @@ export async function verifyNearSignIn(
 recipient first, flags one that isn't your page's host, and writes out a recipient with characters outside plain
 ASCII (look-alikes). `nonce` is 32 bytes (`-32602` otherwise).
 
-**What the approval window shows** (decoded by Journear Passport from the bytes, never from your description): the network and
-whether Journear Passport checked it, sender and receiver, every action in plain words (a call with its method, attached deposit,
-gas in Tgas and its arguments as escaped JSON, or hex when they aren't JSON, always in full), and the NEAR leaving the
-account (including what publishing a global contract burns: 0.0001 NEAR per byte of code). Adding or removing a key,
+**What the approval window shows** (decoded by Journear Passport from the bytes, never from your description): one plain
+sentence first ("Your App wants to send 0.1 NEAR to bob.testnet", "Your App wants to use your-contract.testnet
+(method)"; an `ft_transfer`'s receiver and amount and an `nft_transfer`'s item are read from its JSON arguments), the
+network and whether Journear Passport checked it, the fee line (a relayed action's free fee only in the details), and the NEAR leaving the account (including what
+publishing a global contract burns: 0.0001 NEAR per byte of code). Behind **Show details**: sender and receiver, every
+action (a call with its method, attached deposit, gas in Tgas and its arguments as escaped JSON, or hex when they aren't
+JSON, always in full); arguments that aren't JSON open the details from the start. Adding or removing a key,
 deleting the account and deploying or setting a contract change who controls the account: they are shown under a red
 warning; so are a call to a contract on the user's own account and a global contract's burn.
 
@@ -1281,7 +1899,7 @@ gets the popup. A changed policy is treated as no policy until the page reloads,
 | `stellar.networkPassphrases`, `maxFeeStroops` | the networks, and the most fee one transaction may pay |
 | `stellar.contracts[].functions[]` | Soroban functions by name; the whole authorization tree must stay inside listed contracts and functions |
 | `stellar.changeTrustAssets` | `CODE:ISSUER`: `changeTrust` is the only classic operation a policy can cover |
-| `evm.chains[]` | per `chainId`: `maxValueWei` per transaction and `maxValueWeiPerDay` of native spend, where spend is the value **plus the maximum fee** (gas limit × max fee per gas, or gas price); `maxFeeWei` caps the fee alone per transaction. So `maxValueWei` must be at least `maxFeeWei` (the validator refuses less: such a rule could never auto-approve a call at its fee cap), even if your calls send no value (the example allows fees only: 20 calls at up to 0.00005 ETH). The consent screen shows these as "Maximum value plus network fees, per transaction / per day" |
+| `evm.chains[]` | per `chainId`: `maxValueWei` per transaction and `maxValueWeiPerDay` of native spend, where spend is the value **plus the maximum fee** (gas limit × max fee per gas, or gas price); `maxFeeWei` caps the fee alone per transaction. So `maxValueWei` must be at least `maxFeeWei` (the validator refuses less: such a rule could never auto-approve a call at its fee cap), even if your calls send no value (the example allows fees only: 20 calls at up to 0.00005 ETH). The consent screen shows these as "Maximum value plus network fees, per transaction / per day". On Hedera (chain 295) these limits are in weibars (18 decimals, as Hedera's JSON-RPC relay counts HBAR), not tinybars (8 decimals), though other tools list HBAR with 8: 1 HBAR is `"1000000000000000000"` |
 | `evm.chains[].contracts[].selectors[]` | the 4-byte `selector` and its canonical `signature`; calldata must decode against it |
 | `evm.chains[].typedData` | `(verifyingContract, primaryType)` pairs for EIP-712 (permit-style signatures are never covered by default) |
 | `addresses` (either chain) | extra addresses allowed as call arguments |
@@ -1319,7 +1937,7 @@ names. Every contract also shows its short address (`0x348B…7Bc3`) and a "View
 (Etherscan, Basescan, SonicScan, StellarExpert and others, test networks included; a chain Journear Passport has no explorer for
 shows the address alone). The verified list starts with Sodax's mainnet contracts (its Sonic hub contracts; asset
 managers and bnUSD on the EVM spokes and Stellar; Connection contracts on Hedera, Kaia and Robinhood Chain), each
-confirmed by two Sodax sources that agree.
+confirmed by two Sodax sources that agree, and Journear's own demo check-in contract on its test chains.
 
 **Getting a contract verified.** Ask Journear, with the chain, the address and the protocol's own official sources for
 it: a page of the protocol's documentation that lists the address, and/or a published, version-pinned package of the
@@ -1381,7 +1999,8 @@ const { identityToken, refresh, error } = useIdentityToken(); // for your backen
 ```
 
 - `HanaProvider` creates one client, also under strict mode, and destroys it on unmount. It reads `config` once; to
-  switch app or environment, remount it (a `key`).
+  switch app or environment, remount it (a `key`); EVM wallet lists keep one entry
+  ([Turning the wallet off and on](#turning-the-wallet-off-and-on)).
 - `login(options)` takes `hana.login()`'s options (`{ method, emailHint }`, [section 4](#4-log-in-log-out)); the event
   `onClick={login}` passes is ignored (SDK releases after 0.2.0; with 0.2.0, `login` ignores every argument: use
   `useHana().client.login({ method })`). Bad options reject with `-32602` before any popup.
@@ -1467,7 +2086,7 @@ Sepolia (421614), OP Sepolia (11155420), Sonic testnet (14601), Sonic Blaze test
 
 **Journear's sandbox mainnet demo (not for partner apps).** Journear runs its own Sodax demo on sandbox under an internal
 exception: one Journear Passport test app may sign on Base (8453) and Stellar's public network, at most $9.99 per transaction (fee
-included), every request through Journear Passport's window with a red "Real funds, test custody" banner, the request's value and
+included), every request through Journear Passport's window with a red "Real money, test system" banner, the request's value and
 the wallet's balance. Partner apps can't get it, and in production it doesn't exist. What the SDK shows of it (SDK
 0.2.1; the `prices` field and `mainnetDemoKnown` need a current vault), so a page built on it knows where it stands:
 
@@ -1530,6 +2149,49 @@ code request), `emailCode` (waiting for the mail and typing the code), `emailVer
 `hana.*` methods reject with a `HanaError {code, message, data?}`. The EIP-1193 provider maps string codes to numbers
 (the Journear Passport code stays in `data.code`), and the SWK module maps them to SWK's shape.
 
+<a id="user-message"></a>**What to show your user: `userMessage`** (SDK 0.5.0). `message` is for
+you: it names the CSP, origins, keys and reasons a developer needs, stays as it is, and is not meant for your users.
+Every `HanaError` and `ProviderRpcError` also has `userMessage`, one or two short plain sentences for the person using
+your app: what happened, whether anything was done, and what to do ("You rejected this in Journear Passport, or closed
+it. Nothing was approved."; "This app is a test version, so Journear Passport lets it use only test networks. Nothing
+was signed."). The SDK works it out from `code` and `data.reason` alone, never from `message` or other text that
+arrived, so it is safe to show as text; it holds no code and no chain words. A code it doesn't know gets "Something went
+wrong in Journear Passport. Try again." Match on `code` and `data.reason`, never on either text: both may be reworded.
+Libraries that wrap provider errors (viem, wagmi, ethers) may drop the field, and the SWK module's errors don't carry
+it: there, call `userMessageFor(code, data)` (exported by `@hana-id/web`) with the Journear Passport code (`data.code`,
+or SWK's `ext[0]`). A few reason names are both a NEAR relay's and a sponsored action's (`gas_too_high`,
+`app_budget_exhausted`, `timeout`, `relayer_busy`, …). The errors' own `userMessage` knows which; `userMessageFor`
+reads them as the sponsored action's unless you pass `'near_relay'` as its third argument. The NEAR relay's reasons,
+the NEAR refusals and a stopped sign-in have sentences of their own. A NEAR relay refusal that can come after its
+transaction went out (`relayer_unavailable`, `relayer_busy`, `near_unavailable`, `contract_rejected`, `timeout`,
+`near_error`) tells the user to check before trying again: a new signature could run the request twice. Every
+sentence may be reworded at any time: branch on `code` and `data.reason` only.
+
+One function covers every case: Journear Passport's own errors, the provider's, one that viem, wagmi or ethers wrapped
+(they keep the original as `cause`), and the SWK module's:
+
+```ts
+import { HanaError, ProviderRpcError, userMessageFor } from '@hana-id/web';
+
+/** The sentence to show your user for anything a Journear Passport call rejected with. */
+function userText(e: unknown): string {
+  for (let x: unknown = e, depth = 0; typeof x === 'object' && x !== null && depth < 5; depth++) {
+    if (x instanceof HanaError || x instanceof ProviderRpcError) return x.userMessage;
+    const ext = (x as { ext?: unknown }).ext; // the SWK module's { code, message, ext: [code, requestId?] }
+    if (Array.isArray(ext) && typeof ext[0] === 'string') return userMessageFor(ext[0], undefined);
+    x = (x as { cause?: unknown }).cause;
+  }
+  return 'Something went wrong. Try again.';
+}
+
+payButton.addEventListener('click', () => {
+  hana.ethereum.request({ method: 'eth_sendTransaction', params: [tx] }).then(onSent, (e: unknown) => {
+    errorBox.textContent = userText(e); // as text, never as HTML
+    console.warn(e); // code, message and data, for your logs
+  });
+});
+```
+
 An error that came from an answer of Journear Passport's API (a refusal, or a sign-in that gave up after one: `rate_limited`,
 `api_unavailable`, `token_invalid`, `link_refused`, `identity_unavailable`, `session_ended`, `4900` from
 `revokeOtherDevices()`, …) carries that request's ID in `data.requestId` (SDK 0.2.0 or later):
@@ -1547,14 +2209,14 @@ window, not returned.
 | `4200` | Unsupported method (`eth_sign`, …) | use a supported method |
 | `4900` | The session or the vault is gone. `data.reason: 'signed_out'`: Journear Passport signed this device out (Journear Passport's own page, `revokeOtherDevices()` on another device, a newer sign-in in another tab of this device, or your app's settings), and the vault is fine. Without it: the vault connection is gone (frame replaced, `hana.status` `'error'`), or the session ended another way (a logout in another tab, its end on Journear Passport's side, a stored session that couldn't be opened), where the vault is fine (`hana.status` `'logged_out'`) | with `signed_out`, or with `hana.status` `'logged_out'`, ask the user to log in again (no reload); with `'error'`, create the client again or reload |
 | `4902` | EVM chain not in `evm.chains` | add it to `createHana` |
-| `vault_unavailable` | The vault didn't load (one automatic retry; `data.reason`: `csp_frame_src`, `no_answer`, `frame_timeout`, `ready_timeout`, `frame_replaced`, [section 3](#3-create-the-client)) | check `frame-src`, your origins (`no_answer`'s `data.origin` against the portal's **Origins** tab), the network. A wrong origin or key takes about 3 s to report (`no_answer`; about 10 s with SDK 0.2.0) |
+| `vault_unavailable` | The vault didn't load (one automatic retry; `data.reason`: `csp_frame_src`, `no_answer`, `frame_timeout`, `ready_timeout`, `frame_replaced`, [section 3](#3-create-the-client)) | check `frame-src`, your origins (`no_answer`'s `data.origin` against the portal's **Web addresses (origins)** tab), the network. A wrong origin or key takes about 3 s to report (`no_answer`; about 10 s with SDK 0.2.0) |
 | `popup_blocked` | The browser blocked the popup and the sign-in was cancelled | call `login()` in a click |
 | `coop_blocks_popup` | The popup closed before it connected (COOP `same-origin`, or the user closed it at once) | fix COOP |
 | `login_timeout` | The popup never connected (15 s, `data.stage: 'connect'`), or the sign-in was left unfinished for 5 min (`data.stage: 'pending'`: the popup left open, or closed within a few seconds of reaching Google's page) | retry |
-| `login_cancelled` | `cancelLogin()`, or a newer `login()`, or the user closed the Journear Passport popup (`data.reason: 'popup_closed'`: within about 2 s; about 90 s for a close within a few seconds of reaching Google's page), or the user cancelled the email step, or cancelled Google's sign-in screen and then closed the Journear Passport popup on the screen it went back to; `data.reason: 'email_consent_declined'` or `'google_account_mismatch'`: a new Google user refused Google's email permission (or chose another Google account there) and cancelled Journear Passport's explanation | offer email sign-in |
+| `login_cancelled` | `cancelLogin()`, or a newer `login()`, or the user closed the Journear Passport popup (`data.reason: 'popup_closed'`: within about 2 s; about 90 s for a close within a few seconds of reaching Google's page), or the user cancelled the email step, or cancelled Google's sign-in screen and then closed the Journear Passport popup on the screen it went back to; `data.reason: 'email_consent_declined'` or `'google_account_mismatch'`: a new Google user refused Google's email permission (or chose another Google account there) and cancelled Journear Passport's explanation; `data.reason: 'link_remove'`: the user chose to remove this sign-in method from the wallet it was linked to (it will open a wallet of its own next time) | don't show it as a failure; for the consent reasons offer email sign-in; for `link_remove` show `userMessage` ([section 4](#when-sign-in-doesnt-finish)) |
 | `login_method_unavailable` | `login({method})` named a method your app doesn't offer (email not turned on) | offer the other method |
 | `code_invalid`, `challenge_expired` | Email login: the user cancelled after a wrong or expired code | let them retry |
-| `link_pending` | This sign-in method is waiting to join a wallet (`data.effectiveAtMs`: when it can open it) | show when; sign in with the wallet's other method meanwhile |
+| `link_pending` | This sign-in method is waiting to join a wallet (`data.effectiveAtMs`: when it can open it) | show when; the Journear Passport window says what to do (an email's window offers to cancel the link) |
 | `link_refused` | The sign-in methods can't be linked (`data.reason`); `login()` with the wallet's own method still works | offer the other method |
 | `google_error` | Google returned an error (`data.error`), or Journear Passport couldn't check Google's answer (`tokeninfo_unavailable`, `tokeninfo_client_mismatch`, `tokeninfo_invalid`, `google_account_mismatch`, `invalid_response`). The user cancelling Google's sign-in screen is not one: the popup goes back to its chooser, and closing it there is `login_cancelled`. `access_denied` remains only where Journear Passport has no screen to go back to (a login in an environment without Journear Passport's email service, or the fallback Google request a Google-only app makes when Google's tokeninfo can't be reached) | retry; with `access_denied`, the user declined |
 | `no_google_client` | Your scope has no usable Google client | ask Journear |
@@ -1565,7 +2227,7 @@ window, not returned.
 | `rate_limited`, `app_suspended`, `origin_not_allowed`, `api_unavailable` | From Journear Passport's API (`rate_limited` also after 3 key exports of one account in an hour), or NEAR's RPC couldn't be read. `api_unavailable` with `data.reason`: `mainnet_demo_unconfirmed` (Journear's sandbox mainnet demo couldn't be confirmed on, section 12), `email_match_unavailable` (Journear Passport's email service didn't answer for a new Google user), `path_unconfirmed` (a linked sign-in method's wallet couldn't be confirmed on both of Journear Passport's NEAR providers), `path_disputed` (they disagree: report it), `share_unconfirmed` (a signature or an identity token: Journear Passport's API couldn't confirm for 3 minutes that this device is still signed in, "Signed out from Journear Passport" in section 4) | back off, or contact Journear |
 | `near_*` reasons, and the codes of `hana.near.relay` and `hana.near.activate` | NEAR: refusals before Journear Passport's window, and Journear Passport's relay (`4100`, `rate_limited` or `api_unavailable` with the API's code in `data.reason`) | the table in [section 8, NEAR](#near-errors) |
 | `storage_unavailable` | The Journear Passport popup couldn't store what its next step needs (blocked or full browser storage) | ask the user to allow site data, or try another browser |
-| `busy` | An export is already running | wait |
+| `busy` | An export is already running, or a sponsored action of the same user (`data.reason: 'sponsor_in_flight'`) | wait |
 | `identity_unavailable` | `getIdentityToken()`: Journear Passport's API or signer is unavailable, or this browser couldn't keep the session (`data.reason: 'no_share'`) | retry later |
 | `session_ended` | `getIdentityToken()`: the Journear Passport session is over (`sessionExpired` fires too; `data.reason: 'signed_out'` when Journear Passport signed this device out), or ends within 30 s (`data.reason: 'session_ending'`) | treat as logged out |
 
@@ -1575,6 +2237,31 @@ diagnostics, as the hosted demo's "Copy diagnostics" does), with the error `code
 zone) and the app. The Support ID finds the user, their logins and sessions; the request ID finds the failed request
 itself, which Journear can't find from the user alone. Neither is a credential: no one can act on the user's wallet with
 them.
+
+<a id="email-codes"></a>**A user who can't get an email code.** What your support team can tell them:
+
+- **"The code never arrived."** Look in the spam or junk folder for mail from Journear Passport
+  (`team@hanawallet.io`; on testnet "Journear Passport (testnet)"). Wait 30 seconds, then choose **Resend code** (2
+  resends at most). A code works for 10 minutes. If it still doesn't come, Journear may have stopped mailing that
+  address: after a bounce (a full or closed mailbox) or after its mail was marked as spam. The sign-in window doesn't
+  say so, so nobody can find out from it which addresses are stopped.
+- **"Too many attempts."** The address had too many codes or wrong tries. It works again after 00:00 UTC at the latest.
+- **Meanwhile** the user can sign in another way only if their wallet has one (Google, when they linked it). Another
+  email address opens a different wallet.
+- **Ask Journear for help**: send the app, when it happened (with the time zone), what the user saw, your support case
+  reference, and the user's email address, privately (never in a shared channel), once the user agrees. Journear then
+  mails that address one of two emails, and only whoever reads that mailbox can use it:
+  - "Unlock your Journear sign-in", for too many attempts. The user opens its link **in the browser where they use your
+    app**, presses **Unlock my email**, then signs in to your app with that email in the same browser within 24
+    hours. It doesn't cover Passport Home yet.
+  - "Confirm your email to get Journear sign-in codes again", when codes never arrive. The user presses **Yes, this is
+    my email**, then signs in as usual.
+
+  Each link works once, within 24 hours, and nothing happens until the user presses the button. A user who didn't ask
+  for it can ignore it. The pages tell the user to "ask the app's support to send a new email" when a link was used or
+  expired, or when the user still can't sign in: that is you, so ask Journear again. The unlock needs private
+  browsing off. Journear can send each at most once a day and 3 times in 30 days for one address. These pages
+  are new and not on sandbox-dev yet; until they are, a lock ends at 00:00 UTC by itself.
 
 ## 14. Security notes for integrators
 
@@ -1634,7 +2321,7 @@ past the Journear Passport session:
 |---|---|
 | `iss` | `{Hana API}/v1/identity` (sandbox-dev: `https://hana-id-api-sandbox-dev.tingtc.workers.dev/v1/identity`; a stable Journear Passport hostname replaces it before any partner goes live) |
 | `aud` | your app id (`app_…`), not your publishable key |
-| `sub` | `u1_…` (25 characters): stable per user in your app's scope, the same for every login method of their account and after a key rotation; different at every other partner; never the Google `sub`. It is also the user's User ID on the partner portal's **Users** page, and their Support ID `HANA-XXXX-XXXX` is its short form, which you can compute yourself to show beside your own records ([Support ID from the `sub`](#support-id-from-sub)) |
+| `sub` | `u1_…` (25 characters): the user's ID in your app, stable, the same for every login method of their account and after a key rotation; never the Google `sub`. Usually it is the same for every app that shares your scope (and so the user's wallet), even another company's, and different everywhere else. An app that joins a wallet several partners share gets a `sub` of its own instead: an ID for each user that no other app sees, although the wallet (and so `wallets`) is the same on all of them. Either way, key users on `sub` in your app and always check `aud`, so a token minted for another app is never taken as yours. It is also the user's User ID on the partner portal's **Users** page (on a wallet several partners share, the page shows the wallet's own User ID), and their Support ID `HANA-XXXX-XXXX` is its short form, which you can compute yourself to show beside your own records ([Support ID from the `sub`](#support-id-from-sub)) |
 | `sid` | `s1_…`: one per Journear Passport session, shared by its tabs and reloads, new at every interactive login, never repeated |
 | `iat`, `exp`, `jti` | seconds; `exp` ≤ `iat` + 3600 and never past the session's end; `jti` is random |
 | `wallets` | `[{chain: 'stellar', address: 'G…'}, {chain: 'evm', address: '0x…'}]`, a real JSON array; the holder of this Journear Passport session proved control of each address's key (a signature bound to this session and app). Stellar and EVM only: the user's NEAR account isn't listed (SDK 0.4.0 changes nothing here); prove it with `hana.near.signMessage` ([section 8, NEAR](#near)) |
@@ -1830,7 +2517,9 @@ Rules:
    named in the token's header; and for anything of value (credits, payouts, account access) pin the thumbprints,
    judged on the key itself (`calculateJwkThumbprint`), never on its `kid`. Refuse to start when the app id or the
    issuer is missing or empty: most JWT libraries, `jose` included, skip a check whose expected value is undefined.
-2. Key users by `sub`, not by email or address. Store `sid` to run one session per device and to block a signed-out
+2. Key users by `sub`, not by email or address, and only together with your `aud`: a `sub` is unique within one app,
+   and on a wallet several partners share each app gets its own. To know one user across two of your own sites, use
+   one app with both web addresses, not two apps. Store `sid` to run one session per device and to block a signed-out
    `sid`; a new interactive login always brings a new `sid`. Unlinking a login method later gives a different wallet
    and so a different `sub`: to you that is a different user.
 3. The token is evidence of identity at `iat`, not your session: run your own session and end it when your page
@@ -1880,7 +2569,7 @@ cache expires, ≤ 10 min). Pinned thumbprints are the only defence that doesn't
 | Privy | Journear Passport |
 |---|---|
 | access token `sid` | `sid` (same semantics; a Journear Passport session lasts ≤ 12 h by default, 2 h idle) |
-| `sub` (`did:privy:…`) | `sub` (`u1_…`, per scope). Users get new wallets with Journear Passport; map existing users to new `sub`s yourself |
+| `sub` (`did:privy:…`) | `sub` (`u1_…`, per scope, or per app on a wallet several partners share). Users get new wallets with Journear Passport; map existing users to new `sub`s yourself |
 | `iss: "privy.io"` | `iss: "{Hana API}/v1/identity"` |
 | `aud: <Privy app id>` | `aud: app_…` |
 | access + identity token, one key pasted from Privy's dashboard | one identity token, keys from the JWKS URL (and thumbprints pinned from this guide) |

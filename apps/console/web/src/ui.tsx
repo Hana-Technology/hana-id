@@ -206,6 +206,15 @@ export function OriginText({ origin, display, idn }: { origin: string; display: 
   );
 }
 
+/** Under a list of web addresses with an IDN one (the review of an add, a confirmation, the removal link's page). */
+export function IdnWarning({ one = false }: { one?: boolean }) {
+  return (
+    <Callout tone="warn">
+      {one ? 'This web address uses' : 'A web address above uses'} international letters (an internationalised, punycode name): check the plain form is the domain you own.
+    </Callout>
+  );
+}
+
 // ---- forms ----
 
 export interface FieldControl {
@@ -505,5 +514,14 @@ export function ChangeTrack({ change, now }: { change: GuardedChange; now: numbe
   );
 }
 
-/** Who asked for a change, as a partner may see it. */
-export const proposer = (c: GuardedChange): string => (c.proposedByKind === 'hana' ? BRAND.company : c.proposedByKind === 'system' ? 'the system' : 'a member') + (c.requestCountry ? ` (from ${c.requestCountry})` : '');
+/** Who asked for a change, as a partner may see it (a platform proposal by its key's label when known, else its id: D916, D930). */
+export const proposer = (c: GuardedChange, keyLabels?: Record<string, string>): string =>
+  (c.proposedByKind === 'hana'
+    ? BRAND.company
+    : c.proposedByKind === 'system'
+      ? 'the system'
+      : c.proposedByKind === 'platform'
+        ? keyLabels?.[c.proposedBy]
+          ? `your backend (platform key “${keyLabels[c.proposedBy]}”)`
+          : `your backend (platform key ${c.proposedBy})`
+        : 'a member') + (c.requestCountry ? ` (from ${c.requestCountry})` : '');

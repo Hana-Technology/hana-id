@@ -4,15 +4,17 @@
 // screen or playbook that resolves it. Unknown is never green: a check that should have answered and didn't is an
 // issue (unless the failure that hid it is one already). Read-only: nothing here writes, acts or alerts.
 //
-// Budget (Workers Free: 50 subrequests, 10 ms CPU): one cold read makes at most 1 watchdog call, 3 RPCs, 10 public
-// build reads, one NEAR read per endpoint (`nearEndpoints`: 3 on sandbox-dev, at most 5), 1 Hyperdrive connection and
-// 2 R2 reads (20 on sandbox-dev, at most 22, counted in `calls`); the Access check before the route adds its certs
-// fetch on a cold isolate. The answer is kept in the isolate for STATUS_CACHE_MS and
+// Budget (Workers Free: 50 subrequests, 10 ms CPU): one cold read makes at most 1 watchdog call, 4 RPCs (the 4th the
+// partner labels' switches, D894), 10 public build reads, one NEAR read per endpoint (`nearEndpoints`: 3 on
+// sandbox-dev, at most 5), 1 Hyperdrive connection and 2 R2 reads (21 on sandbox-dev, at most 23, counted in `calls`); the Access check before the route adds its certs
+// fetch on a cold isolate. With NEON_PLAN (D872) the Hyperdrive connection isn't made: the ledger's tiles come from
+// what the admin crons last handed the API (`AdminRpc.neonWake`), so opening this page never wakes Neon; the
+// "Neon compute this month" tile reads the API's estimate. The answer is kept in the isolate for STATUS_CACHE_MS and
 // concurrent misses share one read, so refreshes and other tabs cost nothing within that window. Nothing is added to
 // any cron.
 import { ACCESS_JWT_HEADER } from '@hana-id/oidc';
 import { getPlaybook } from '@hana-id/playbooks';
-import type { ApiSystemStatus, ConsoleHealth, CronRunView } from '@hana-id/console-core';
+import type { ApiSystemStatus, ConsoleHealth, CronRunView, EvmRelayChainView, LabelControls } from '@hana-id/console-core';
 import { BUILD_ID_RE, parseBuildId } from '@hana-id/env/build-id';
 import { CRON_LAST_RUN } from './cron.ts';
 import type { Env } from './env.ts';
@@ -25,11 +27,22 @@ import { type WatchdogStatusView, findingsOf, statusView } from './monitoring.ts
 import { arr, num, obj, plainString, str } from './plain.ts';
 import { type StaffRequest, staffCtx } from './rpc.ts';
 import { MIN_PARTITIONS_AHEAD } from './security.ts';
+import { NEON_ALERT_PCTS, NEON_PARTIAL_AFTER_MS, type NeonStatus, allowancePct, assumedAwakeMs, awakeMsAt, computeHours, countedPartly, estimateAwakeMs, nextMonthStart } from '@hana-id/console-core';
+import { opsEveryMinutesOf, tracksNeon } from './neon.ts';
+import { type ChainPlain, LINE_LABELS, STATE_LABELS, chainInfo, evmRelayPath, evmRelayTitle, explainChain, missingMethod } from './evm-relay.ts';
 import { type BuildRead, CallCount, type NearEndpoint, type NearRead, SLOW_MS, buildTargets, nearEndpoints, readBuild, readNear } from './status-probes.ts';
 import { callWatchdog, watchdogConfigured } from './watchdog.ts';
 
 /** How long one read serves every request of the isolate. */
 export const STATUS_CACHE_MS = 30_000;
+/**
+ * D890: "Check again" on the Gas sponsorship tile asks for a fresh read (`?fresh=1`): it skips the 30 s cache (every
+ * part of the page is read again, the relayer's balance included), at most once per this long per isolate; sooner, the
+ * last read answers with `fresh: { refused: true, retryInMs }`. Concurrent requests share one read either way.
+ */
+export const FRESH_MIN_MS = 10_000;
+/** D890: a Gas sponsorship tile says its reading is old past this (money sent since then doesn't show until a fresh read). */
+export const STALE_AFTER_MS = 15_000;
 /** The Free plan's cron triggers per account (D417; docs/operations.md "Plan limits on sandbox-dev"). */
 export const FREE_PLAN_CRON_LIMIT = 5;
 /** A cron run's calls at or above this, of RUN_BUDGET, is a backlog (docs/operations.md "What to watch", D380). */
@@ -77,12 +90,23 @@ export interface Tile {
   link: Link | null;
   /** One line per part of the component when it has several: the NEAR RPC tile's endpoints. Never a URL. */
   lines?: TileLine[];
+  /** The state in the component's own plain words ("Working", "Paused: needs a person"), shown instead of OK/Critical. */
+  stateLabel?: string;
+  /** What is wrong in a sentence, what to do as numbered steps, and the code for engineers (Gas sponsorship, D843). */
+  explain?: { why: string; steps: string[]; code: string | null };
+  /**
+   * D890: the tile offers its own "Check again" (a fresh read past the page's 30 s cache, at most one per FRESH_MIN_MS)
+   * and says when its reading is older than STALE_AFTER_MS (money sent since then doesn't show yet).
+   */
+  checkAgain?: boolean;
 }
 
 export interface TileLine {
   label: string;
   state: TileState;
   detail: string;
+  /** The state in plain words ("Problem", "Needs a look"), shown instead of Critical/Warning (Gas sponsorship, D843). */
+  stateLabel?: string;
 }
 
 export interface Issue {
@@ -100,6 +124,10 @@ export interface Issue {
   sinceSource: 'source' | 'first_seen';
   link: Link | null;
   playbook: { id: string; title: string } | null;
+  /** What to do as numbered steps, when the action is more than one (Gas sponsorship, D843). */
+  steps?: string[];
+  /** The code for engineers (a small detail under the steps). */
+  code?: string;
 }
 
 export const GROUPS = [
@@ -107,6 +135,7 @@ export const GROUPS = [
   { id: 'contract', title: 'Contract and watchdog' },
   { id: 'funds', title: 'Relayer funds' },
   { id: 'data', title: 'Data' },
+  { id: 'partners', title: 'Partners' },
   { id: 'jobs', title: 'Scheduled jobs' },
   { id: 'external', title: 'External services' },
   { id: 'headroom', title: 'Free-tier headroom' },
@@ -124,6 +153,9 @@ export interface StatusAnswer {
   /** This read's outbound calls (the page's subrequest budget). */
   calls: { total: number; byKind: Record<string, number> };
   cacheMs: number;
+  /** D890: how often a fresh read may be asked for, and after how long a Gas sponsorship tile says its reading is old. */
+  freshMinMs: number;
+  staleAfterMs: number;
 }
 
 // ---- building it ----
@@ -139,6 +171,8 @@ interface Problem {
   link?: Link | null;
   playbook?: string;
   key?: string;
+  steps?: string[];
+  code?: string | null;
 }
 
 interface TileInput {
@@ -152,6 +186,9 @@ interface TileInput {
   link?: Link | null;
   notMeasured?: boolean;
   lines?: TileLine[];
+  stateLabel?: string;
+  explain?: Tile['explain'];
+  checkAgain?: boolean;
 }
 
 const RANK: Record<TileState, number> = { critical: 4, warning: 3, unknown: 2, ok: 1, not_measured: 0 };
@@ -167,7 +204,7 @@ class Report {
   add(t: TileInput, problems: Problem[] = []): void {
     let state: TileState = t.notMeasured ? 'not_measured' : 'ok';
     for (const p of problems) if (RANK[p.severity] > RANK[state]) state = p.severity;
-    this.tiles.push({ id: t.id, group: t.group, name: t.name, state, detail: t.detail, affects: t.affects, latencyMs: t.latencyMs ?? null, build: t.build ?? null, link: t.link ?? null, ...(t.lines ? { lines: t.lines } : {}) });
+    this.tiles.push({ id: t.id, group: t.group, name: t.name, state, detail: t.detail, affects: t.affects, latencyMs: t.latencyMs ?? null, build: t.build ?? null, link: t.link ?? null, ...(t.lines ? { lines: t.lines } : {}), ...(t.stateLabel ? { stateLabel: t.stateLabel } : {}), ...(t.explain ? { explain: t.explain } : {}), ...(t.checkAgain ? { checkAgain: true } : {}) });
     for (const p of problems) {
       if (p.issue === false) continue;
       const pb = p.playbook ? getPlaybook(p.playbook) : undefined;
@@ -184,6 +221,8 @@ class Report {
         sinceSource: typeof p.since === 'number' && Number.isFinite(p.since) ? 'source' : 'first_seen',
         link: p.link ?? t.link ?? null,
         playbook: pb ? { id: pb.id, title: pb.title } : null,
+        ...(p.steps?.length ? { steps: p.steps } : {}),
+        ...(p.code ? { code: p.code } : {}),
       });
     }
   }
@@ -240,6 +279,36 @@ interface LedgerPart {
   state: Map<string, { value: string; updatedAt: number }>;
   partitionsAhead: number | null;
   settlement: { pending: number; oldestAt: number | null } | null;
+  /**
+   * D872: read from the 15-minute run's report instead of Neon (NEON_PLAN): when that run checked (`at`), or `missing`
+   * when there is no report to read (an API without the field, or no run yet).
+   */
+  fromRun?: { at: number | null; missing: boolean };
+}
+
+/**
+ * The ledger as the admin crons last reported it to the API (D872): their records and the 15-minute run's health. No
+ * Neon connection.
+ */
+export function ledgerFromRuns(env: Env, neon: NeonStatus | undefined): LedgerPart {
+  const none: LedgerPart = { bound: env.USAGE_DB !== undefined, ok: false, state: new Map(), partitionsAhead: null, settlement: null, fromRun: { at: null, missing: true } };
+  if (!neon || neon.state !== 'on') return none;
+  const state = new Map<string, { value: string; updatedAt: number }>();
+  for (const k of [CRON_LAST_RUN, LEDGER_LAST_RUN] as const) {
+    const v = neon.runs[k];
+    if (v) state.set(k, v);
+  }
+  const h = parseRun(neon.runs['ledger.health']?.value);
+  if (!h) return { ...none, state };
+  const settlement = obj(h.settlement);
+  return {
+    bound: none.bound,
+    ok: h.ok === true,
+    state,
+    partitionsAhead: num(h.partitionsAhead),
+    settlement: settlement ? { pending: num(settlement.pending) ?? 0, oldestAt: num(settlement.oldestAt) } : null,
+    fromRun: { at: num(h.at), missing: false },
+  };
 }
 
 async function ledgerPart(env: Env, staff: StaffRequest, calls: CallCount): Promise<LedgerPart> {
@@ -285,6 +354,8 @@ interface Sources {
   ledger: LedgerPart;
   statements: 'ok' | 'error' | null;
   exports: 'ok' | 'error' | null;
+  /** D894: the partner labels' switches (`api_outdated`: the API has no labelControls). */
+  labels: Settled<LabelControls>;
 }
 
 async function gatherSources(env: Env, staff: StaffRequest, accessJwt: string, now: number, calls: CallCount): Promise<Sources> {
@@ -300,18 +371,34 @@ async function gatherSources(env: Env, staff: StaffRequest, accessJwt: string, n
     const build = raw === undefined ? undefined : typeof raw === 'string' && BUILD_ID_RE.test(raw) ? raw : null;
     return { configured, ok: true, view: statusView(a.body, now, env.NEAR_NETWORK), build };
   })();
-  const [w, api, con, issuer, builds, near, ledger, statements, exportsBucket] = await Promise.all([
+  // D894: the partner labels' switches; an API without the method is said as older, not as down.
+  const labels = (async (): Promise<Settled<LabelControls>> => {
+    calls.take('rpc');
+    try {
+      const a = await env.API.labelControls(ctx);
+      if (a.ok) return { ok: true, value: a.controls };
+      log({ event: 'bff', route: 'GET /api/status labels', requestId: staff.requestId, outcome: 'rejected', code: a.code });
+      return { ok: false, code: a.code };
+    } catch (err) {
+      if (missingMethod(err)) return { ok: false, code: 'api_outdated' };
+      log({ event: 'bff', route: 'GET /api/status labels', requestId: staff.requestId, outcome: 'error', code: 'upstream_unavailable', error: errorName(err) }, 'warn');
+      return { ok: false, code: 'upstream_unavailable' };
+    }
+  })();
+  const [w, api, con, issuer, builds, near, ledger, statements, exportsBucket, labelControls] = await Promise.all([
     watchdog,
     rpc<ApiSystemStatus>('GET /api/status api', staff, calls, () => env.API.systemStatus(ctx)),
     rpc<ConsoleHealth>('GET /api/status console', staff, calls, () => env.CONSOLE.health(ctx)),
     env.ISSUER ? rpc<{ build: string | null; db: { ok: boolean; latencyMs: number } }>('GET /api/status issuer', staff, calls, () => env.ISSUER!.health({ requestId: staff.requestId, accessJwt })) : Promise.resolve(null),
     Promise.all(targets.map(async (t) => [t.id, await readBuild(t, calls)] as const)).then((e) => new Map(e)),
     Promise.all(nearEndpoints(env).map(async (endpoint) => ({ endpoint, read: await readNear(endpoint.url, calls) }))),
-    ledgerPart(env, staff, calls),
+    // D872: with NEON_PLAN the page never opens the ledger (it reads the crons' report from the API's answer below).
+    tracksNeon(env) ? Promise.resolve(null) : ledgerPart(env, staff, calls),
     bucketPart(env.STATEMENTS, calls),
     bucketPart(env.EXPORTS, calls),
+    labels,
   ]);
-  return { watchdog: w, api, console: con, issuer, builds, near, ledger, statements, exports: exportsBucket };
+  return { watchdog: w, api, console: con, issuer, builds, near, ledger: ledger ?? ledgerFromRuns(env, api.ok ? api.value.neon : undefined), statements, exports: exportsBucket, labels: labelControls };
 }
 
 // ---- the checks ----
@@ -633,6 +720,60 @@ function nearRelayTile(r: Report, s: Sources): void {
   r.add({ ...base, detail: `${head} · ${bal} · ${today}`, lines }, problems);
 }
 
+/**
+ * Gas sponsorship (D843; staff's name for it since D879): EVM gas sponsorship's relayer per sponsored chain, from `AdminRpc.systemStatus`'s
+ * `evmRelay` (read live by the API; absent when the env has no `evm.sponsor`: then one grey "Not set up" tile, never an
+ * issue, and nothing was read). In plain words (evm-relay.ts): Working, Paused: needs a person, Low on money, Not set
+ * up; when it isn't working, why in a sentence and what to do as numbered steps, with the code for engineers.
+ */
+function evmRelayTiles(r: Report, s: Sources): void {
+  // What a stop affects, scoped (D879 review): only new actions on that one network; logins, the NEAR relay and other
+  // networks go on, and the relayer still looks after what it already sent. The same line shows on a low balance or a
+  // budget issue, where nothing is paused yet: it says what happens if it stops, not that it has.
+  const affects = 'Users’ actions on EVM test networks whose gas Journear pays: while it is paused or switched off, no new action gets its gas paid';
+  const chainAffects = (id: number): string => `Users’ actions on ${chainInfo(id).name} whose gas Journear pays: while it is paused or switched off, no new action there gets its gas paid`;
+  const base: TileInput = { id: 'evm-relay', group: 'funds', name: 'Gas sponsorship', affects, detail: '' };
+  if (!s.api.ok) return r.add({ ...base, detail: 'Can’t check right now: the API didn’t answer' }, [{ ...apiRpcProblem(s.api.code), issue: false }]);
+  const evm = obj(s.api.value.evmRelay);
+  // An API that knows gas sponsorship always says (`absent` included): a missing field is an older API (D843 review M4).
+  if (!evm) {
+    const explain = { why: 'This page is newer than the API, so it can’t tell whether gas sponsorship is set up.', steps: ['Deploy the API first, then this admin console (docs/operations.md “Gas sponsorship in the admin portal”, deploy order).', 'Press Check again.'], code: 'api_outdated' };
+    return r.add({ ...base, detail: 'This page is newer than the API: deploy the API first.', stateLabel: 'Needs a look', explain }, [{ severity: 'warning', title: explain.why, action: '', steps: explain.steps, code: explain.code, key: 'outdated' }]);
+  }
+  if (evm.state === 'absent') return r.add({ ...base, detail: 'Not set up in this environment (no evm.sponsor in its settings): gas sponsorship isn’t offered to anyone.', notMeasured: true, stateLabel: STATE_LABELS.not_set_up });
+  if (evm.state === 'timeout') {
+    const explain = { why: 'The API couldn’t read the relayer in time just now. That alone doesn’t stop gas sponsorship.', steps: ['Press Check again in a minute.', 'If it stays like this for more than an hour, ask an engineer to look at the network provider.'], code: 'evm_relay_timeout' };
+    return r.add({ ...base, detail: 'Can’t check right now: the reads took too long.', stateLabel: STATE_LABELS.unknown, explain }, [{ severity: 'unknown', title: explain.why, action: '', steps: explain.steps, code: explain.code, key: 'timeout' }]);
+  }
+  if (evm.state === 'bad_config') {
+    const explain = { why: 'The API refuses this environment’s gas sponsorship settings, so gas sponsorship is off for everyone.', steps: ['Ask an engineer to check the evm.sponsor settings (envs/README.md), run gen and deploy the API.'], code: 'bad_config' };
+    return r.add({ ...base, detail: 'Not set up: the settings are refused.', stateLabel: STATE_LABELS.not_set_up, explain }, [{ severity: 'critical', title: explain.why, action: '', steps: explain.steps, code: explain.code, playbook: 'evm-relay-paused', key: 'config' }]);
+  }
+  const chains = arr(evm.chains).filter((c): c is EvmRelayChainView => obj(c) !== null && typeof (c as { chainId?: unknown }).chainId === 'number');
+  if (evm.state !== 'on' || chains.length === 0) return r.add({ ...base, detail: 'Can’t check right now: the API’s answer isn’t one this console knows.' }, [{ severity: 'unknown', title: 'The API reports gas sponsorship in a way this console doesn’t know', action: 'Deploy the API and this console from the same checkout.', key: 'state' }]);
+  for (const v of chains) {
+    const id = `evm-relay-${v.chainId}`;
+    const link = { path: evmRelayPath(v.chainId), label: 'Gas sponsorship' };
+    const chainBase: TileInput = { ...base, affects: chainAffects(v.chainId) };
+    let p: ChainPlain;
+    try {
+      p = explainChain(v, r.now);
+    } catch {
+      r.add({ ...chainBase, id, name: evmRelayTitle(v.chainId), link, detail: 'Can’t check right now: the API’s answer can’t be read.' }, [{ severity: 'unknown', title: 'The API’s answer about gas sponsorship can’t be read', action: 'Deploy the API and this console from the same checkout.', key: 'unparsed' }]);
+      continue;
+    }
+    const problems: Problem[] = [];
+    if (p.severity !== 'ok' && p.severity !== 'not_measured' && p.explained) {
+      problems.push({ severity: p.severity, title: p.explained.why, action: '', steps: p.explained.steps, code: p.code, playbook: p.playbook ?? undefined, since: p.since, link, key: p.state });
+    }
+    for (const x of p.extra) problems.push({ severity: x.severity, title: x.title, action: '', steps: x.steps, playbook: x.playbook, link, key: x.key });
+    // The plain label names the main state; a second problem that is worse says so instead of hiding behind it.
+    const top = problems.reduce<TileState>((a, x) => (RANK[x.severity] > RANK[a] ? x.severity : a), p.severity);
+    const label = RANK[top] > RANK[p.severity] ? (top === 'critical' ? STATE_LABELS.needs_person : 'Needs a look') : p.label;
+    r.add({ ...chainBase, id, name: p.title, link, checkAgain: true, detail: p.detail, stateLabel: label, ...(p.explained ? { explain: { why: p.explained.why, steps: p.explained.steps, code: p.code } } : {}), lines: p.lines.map((l) => ({ label: l.label, state: l.state, detail: l.detail, ...(Object.hasOwn(LINE_LABELS, l.state) ? { stateLabel: LINE_LABELS[l.state] } : {}) })) }, problems);
+  }
+}
+
 /** The daily nonce check: it measures only while the API writes usage events (D596). */
 function nonceTile(r: Report, s: Sources): void {
   const base: TileInput = { id: 'nonce-check', group: 'funds', name: 'Relayer nonce check', affects: 'Seeing a relayer key (session, owner or Home) used outside the API', detail: '', link: L.feed };
@@ -670,14 +811,17 @@ function dataTiles(r: Report, s: Sources): void {
   const l = s.ledger;
   const lbase: TileInput = { id: 'ledger', group: 'data', name: 'Usage ledger (Neon)', affects: 'Reports, statements, gas settlement, and the security feed and watcher emails (logins don’t wait for it)', detail: '', link: L.feed };
   if (!l.bound) r.add({ ...lbase, detail: 'USAGE_DB isn’t bound here' }, [{ severity: 'warning', title: 'The usage ledger isn’t bound to this console: the feed, the watcher, settlement and reports are off', action: 'Bind it: `gen <env> --admin-hyperdrive-id <id>` and redeploy (docs/operations.md "Admin Worker").', key: 'unbound' }]);
-  else if (!l.ok) r.add({ ...lbase, detail: 'Unreachable' }, [{ severity: 'critical', title: 'The usage ledger can’t be reached (Neon or Hyperdrive)', action: 'Check Neon’s status and the Hyperdrive config; logins keep working (usage capture fails open), the feed and settlement catch up when it’s back.', key: 'down' }]);
+  else if (l.fromRun?.missing) r.add({ ...lbase, detail: 'Not read from here (opening it would wake the database): no report from the 15-minute run yet' }, [{ severity: 'unknown', title: 'The usage ledger’s state isn’t known yet: the admin’s 15-minute run hasn’t reported it', action: 'It reports every 15 minutes once the API and this console are on the same release: deploy both from one checkout, then wait 15 minutes.', key: 'unreported' }]);
+  else if (l.fromRun && l.fromRun.at !== null && r.now - l.fromRun.at > lateAfter(CRON_INTERVALS.adminFifteen)) r.add({ ...lbase, detail: `Last checked ${ago(r.now - l.fromRun.at)} ago by the 15-minute run` }, [{ severity: 'unknown', title: 'n/a', action: '', issue: false }]);
+  else if (!l.ok) r.add({ ...lbase, detail: l.fromRun ? 'Unreachable at the last 15-minute run' : 'Unreachable' }, [{ severity: 'critical', title: 'The usage ledger can’t be reached (Neon or Hyperdrive)', action: 'Check Neon’s status and the Hyperdrive config, and the “Neon compute this month” tile (at 100% of the free plan Neon pauses the database until the 1st); logins keep working (usage capture fails open), the feed and settlement catch up when it’s back.', playbook: l.fromRun ? 'neon-compute-high' : undefined, key: 'down' }]);
   else {
     const problems: Problem[] = [];
     const ahead = l.partitionsAhead ?? 0;
     if (ahead < MIN_PARTITIONS_AHEAD) problems.push({ severity: ahead === 0 ? 'critical' : 'warning', title: `The usage ledger has ${ahead} monthly partition${ahead === 1 ? '' : 's'} ahead (fewer than ${MIN_PARTITIONS_AHEAD})`, action: 'Both keepers create them (the API hourly, this console daily): check their logs (`usage_partitions_failed`).', key: 'partitions' });
     const oldest = l.settlement?.oldestAt ?? null;
     if (oldest !== null && r.now - oldest > SETTLEMENT_WARN_MS) problems.push({ severity: 'warning', title: `Gas settlement is behind: the oldest unsettled event is ${ago(r.now - oldest)} old`, action: 'See the ledger part of Feed and notices; a burst drains over a few runs.', since: oldest, key: 'settlement' });
-    r.add({ ...lbase, detail: `Reachable · ${ahead} months ahead · ${l.settlement?.pending ?? 0} event${l.settlement?.pending === 1 ? '' : 's'} to settle` }, problems);
+    const when = l.fromRun?.at != null ? ` at the 15-minute run ${ago(r.now - l.fromRun.at)} ago` : '';
+    r.add({ ...lbase, detail: `Reachable${when} · ${ahead} months ahead · ${l.settlement?.pending ?? 0} event${l.settlement?.pending === 1 ? '' : 's'} to settle` }, problems);
   }
 
   // R2.
@@ -690,6 +834,45 @@ function dataTiles(r: Report, s: Sources): void {
   bucket('r2-exports', 'R2: exports', 'Ledger exports', s.exports);
   if (!s.console.ok) r.add({ id: 'r2-logos', group: 'data', name: 'R2: logos', affects: 'Partner logo uploads and the logos the login pages show', detail: 'Unknown: read by the console, which didn’t answer' }, [{ severity: 'unknown', title: 'n/a', action: '', issue: false }]);
   else bucket('r2-logos', 'R2: logos', 'Partner logo uploads and the logos the login pages show', s.console.value.logos);
+}
+
+const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+const utcMinute = (at: number): string => `${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+
+/**
+ * Partner labels (D894): the staff switches, from `AdminRpc.labelControls`. OK while none is off (the review switches,
+ * when on, as a line); a warning naming each switch that is off, who turned it off and when, with one issue saying what
+ * it does to users and where to turn it back on (the Partner labels screen). Unknown when the read fails, and an API
+ * without the method is said to be older than this page.
+ */
+function partnerLabelsTile(r: Report, s: Sources): void {
+  const link = { path: '/labels', label: 'Partner labels' };
+  const base: TileInput = { id: 'partner-labels', group: 'partners', name: 'Partner labels', affects: 'What the approval window shows for partners’ requests: their own words, in their app’s name', detail: '', link };
+  const l = s.labels;
+  if (!l.ok) {
+    if (l.code === 'api_outdated') return r.add({ ...base, detail: 'Can’t check: the API deployed here is older than this page.' }, [{ severity: 'unknown', title: 'The API deployed here is older than this page, so the partner label switches can’t be read', action: 'Deploy the API first, then this admin console.', key: 'outdated' }]);
+    return r.add({ ...base, detail: 'Can’t check right now: the API didn’t answer' }, [{ severity: 'unknown', title: 'The partner label switches can’t be read right now', action: 'Check again in a minute. If it stays like this, look at the API Worker’s logs.', key: 'rpc', issue: s.api.ok }]);
+  }
+  const c = l.value;
+  const offOrgs = c.orgs.filter((o) => o.labelsOff);
+  const reviewOrgs = c.orgs.filter((o) => o.reviewRequired);
+  const review = c.all.reviewRequired ? 'Staff review required for every change' : reviewOrgs.length ? `Staff review required for ${plural(reviewOrgs.length, 'organisation')}` : null;
+  const byWhen = (who: string | null, at: number | null): string => [who ? `by ${plainString(who, 128)}` : null, at !== null ? `${utcMinute(at)} (${ago(Math.max(0, r.now - at))} ago)` : null].filter(Boolean).join(', ');
+  const lines: TileLine[] = [];
+  if (c.all.labelsOff) lines.push({ label: 'Every partner label', state: 'warning', stateLabel: 'Off', detail: `Switched off ${byWhen(c.all.updatedBy, c.all.updatedAt)}` });
+  for (const o of offOrgs) lines.push({ label: `Organisation ${plainString(o.orgId, 80)}`, state: 'warning', stateLabel: 'Off', detail: `Switched off ${byWhen(o.updatedBy, o.updatedAt)}` });
+  for (const e of c.entries) lines.push({ label: `Labels ${plainString(e.labelId, 80)} (organisation ${plainString(e.orgId, 80)})`, state: 'warning', stateLabel: 'Off', detail: `Switched off ${byWhen(e.offBy, e.offAt)}` });
+  if (review) lines.push({ label: 'Staff review', state: 'ok', detail: review.replace(/^Staff review required/u, 'Required') });
+  const off = [c.all.labelsOff ? 'Switched off for everyone' : null, offOrgs.length ? `Switched off for ${plural(offOrgs.length, 'organisation')}` : null, c.entries.length ? `${plural(c.entries.length, 'set')} switched off` : null].filter((x): x is string => x !== null);
+  if (!off.length) return r.add({ ...base, detail: review ? `No switch is off · ${review}` : 'No switch is off', ...(lines.length ? { lines } : {}) });
+  const whom = [c.all.labelsOff ? 'for everyone' : null, offOrgs.length ? `for ${plural(offOrgs.length, 'organisation')}` : null].filter(Boolean).join(' and ');
+  const sets = c.entries.length ? `${plural(c.entries.length, 'set')} of partner labels ${c.entries.length === 1 ? 'is' : 'are'} switched off` : null;
+  const title = [whom ? `Partner labels are switched off ${whom}` : null, sets].filter(Boolean).join('; ');
+  const times = [c.all.labelsOff ? c.all.updatedAt : null, ...offOrgs.map((o) => o.updatedAt), ...c.entries.map((e) => e.offAt)].filter((t): t is number => typeof t === 'number');
+  const users = c.all.labelsOff ? 'Users of every partner’s apps' : 'Users of those apps';
+  r.add({ ...base, detail: [...off, ...(review ? [review] : [])].join(' · '), lines }, [
+    { severity: 'warning', title, action: `${users} see the plain approval window, without the partner’s words. To turn a switch back on, open Partner labels.`, since: times.length ? Math.min(...times) : null, link, key: 'off' },
+  ]);
 }
 
 function cronProblems(name: string, at: number | null, intervalMs: number, now: number, playbook?: string): Problem[] {
@@ -714,7 +897,7 @@ const sumCalls = (run: Record<string, unknown> | null): number | null => {
   return c ? Object.values(c).reduce<number>((a, b) => a + (typeof b === 'number' && Number.isFinite(b) ? b : 0), 0) : null;
 };
 
-function jobTiles(r: Report, s: Sources): void {
+function jobTiles(r: Report, env: Env, s: Sources): void {
   const now = r.now;
   // The API's 15-minute run (the Google-key sync records every run).
   const apiBase: TileInput = { id: 'cron-api', group: 'jobs', name: 'API every 15 min (Google key sync)', affects: 'Google key rotations followed on chain (Google logins break when Google rotates without it), and the API’s hourly housekeeping', detail: '', link: L.monitoring };
@@ -731,21 +914,30 @@ function jobTiles(r: Report, s: Sources): void {
   }
 
   // This Worker's two crons (their records in ops.state).
-  const ledgerDown = !s.ledger.ok;
+  // From the crons' report (D872) the records don't depend on Neon answering this page.
+  const ledgerDown = !s.ledger.ok && !s.ledger.fromRun;
   const five = parseRun(s.ledger.state.get(CRON_LAST_RUN)?.value);
-  const fiveBase: TileInput = { id: 'cron-admin-5', group: 'jobs', name: 'Admin every 5 min (notices, feed, watcher)', affects: 'Blocking notices (partner changes, invites and owner grants wait for them), the security feed, the on-chain watcher', detail: '', link: L.feed };
+  // D872: at 15 the record is written by the runs that open the ledger (every 15 minutes); the notices still go every 5.
+  const opsEvery = opsEveryMinutesOf(env);
+  const fiveInterval = opsEvery === 15 ? CRON_INTERVALS.adminFifteen : CRON_INTERVALS.adminFive;
+  const fiveBase: TileInput = { id: 'cron-admin-5', group: 'jobs', name: opsEvery === 15 ? 'Admin every 5 min (notices; feed and watcher every 15 min)' : 'Admin every 5 min (notices, feed, watcher)', affects: 'Blocking notices (partner changes, invites and owner grants wait for them), the security feed, the on-chain watcher', detail: '', link: L.feed };
   if (ledgerDown) r.add({ ...fiveBase, detail: 'Unknown: its record is in the usage ledger, which can’t be read' }, [{ severity: 'unknown', title: 'n/a', action: '', issue: false }]);
   else if (!five || num(five.at) === null) r.add({ ...fiveBase, detail: 'No run recorded yet' }, [{ severity: 'unknown', title: 'The admin’s 5-minute cron has no recorded run', action: 'It records each run once it reaches the ops store: wait 5 minutes, else check this Worker’s logs (`cron`).', key: 'never' }]);
   else {
     const at = num(five.at)!;
-    const problems = cronProblems('The admin’s 5-minute cron', at, CRON_INTERVALS.adminFive, now);
-    if (five.feed === false) problems.push({ severity: 'warning', title: 'The security feed didn’t complete in the last 5-minute run', action: 'See this Worker’s `feed` log lines.', key: 'feed' });
-    if (five.watcher === false) problems.push({ severity: 'warning', title: 'The on-chain watcher didn’t complete in the last 5-minute run', action: 'See this Worker’s `watcher` log lines (often NEAR RPC).', key: 'watcher' });
+    const problems = cronProblems(opsEvery === 15 ? 'The admin’s feed and watcher run' : 'The admin’s 5-minute cron', at, fiveInterval, now);
+    if (five.feed === false) problems.push({ severity: 'warning', title: `The security feed didn’t complete in its last run`, action: 'See this Worker’s `feed` log lines.', key: 'feed' });
+    if (five.watcher === false) problems.push({ severity: 'warning', title: `The on-chain watcher didn’t complete in its last run`, action: 'See this Worker’s `watcher` log lines (often NEAR RPC).', key: 'watcher' });
     r.add({ ...fiveBase, detail: `Last run ${ago(now - at)} ago · ${sumCalls(five) ?? '?'} of ${RUN_BUDGET} calls` }, problems);
   }
   const fifteen = parseRun(s.ledger.state.get(LEDGER_LAST_RUN)?.value);
   const fifBase: TileInput = { id: 'cron-admin-15', group: 'jobs', name: 'Admin every 15 min (ledger)', affects: 'Gas settlement, the ledger’s alerts, statement notices, and the daily checks and rate', detail: '', link: L.feed };
-  if (ledgerDown) r.add({ ...fifBase, detail: 'Unknown: its record is in the usage ledger, which can’t be read' }, [{ severity: 'unknown', title: 'n/a', action: '', issue: false }]);
+  // D872: the run reported after its record (the ledger's health) and couldn't reach the database: it ran.
+  const healthAt = s.ledger.fromRun?.at ?? null;
+  const fifAt = fifteen ? num(fifteen.at) : null;
+  if (s.ledger.fromRun && !s.ledger.ok && healthAt !== null && (fifAt === null || healthAt > fifAt)) {
+    r.add({ ...fifBase, detail: `Last ran ${ago(now - healthAt)} ago but couldn’t reach the usage database` }, [...cronProblems('The admin’s 15-minute cron', healthAt, CRON_INTERVALS.adminFifteen, now), { severity: 'warning', title: 'n/a', action: '', issue: false }]);
+  } else if (ledgerDown) r.add({ ...fifBase, detail: 'Unknown: its record is in the usage ledger, which can’t be read' }, [{ severity: 'unknown', title: 'n/a', action: '', issue: false }]);
   else if (!fifteen || num(fifteen.at) === null) r.add({ ...fifBase, detail: 'No run recorded yet' }, [{ severity: 'unknown', title: 'The admin’s 15-minute cron has no recorded run', action: 'It records each run from this release on: wait 15 minutes, else check this Worker’s logs (`ledger_cron`).', key: 'never' }]);
   else {
     const at = num(fifteen.at)!;
@@ -886,7 +1078,7 @@ function headroomTiles(r: Report, env: Env, s: Sources): void {
   }
 
   // The crons' call budget (D380).
-  const runs = s.ledger.ok ? [parseRun(s.ledger.state.get(CRON_LAST_RUN)?.value), parseRun(s.ledger.state.get(LEDGER_LAST_RUN)?.value)] : [null, null];
+  const runs = s.ledger.ok || s.ledger.fromRun ? [parseRun(s.ledger.state.get(CRON_LAST_RUN)?.value), parseRun(s.ledger.state.get(LEDGER_LAST_RUN)?.value)] : [null, null];
   const used = runs.map(sumCalls);
   const bBase: TileInput = { id: 'call-budget', group: 'headroom', name: 'Admin crons’ call budget', affects: 'How fast the admin crons’ backlog drains (each run has 40 outbound calls of its 50 subrequests)', detail: '' };
   if (used.every((u) => u === null)) r.add({ ...bBase, detail: 'Unknown: no run recorded' }, [{ severity: 'unknown', title: 'n/a', action: '', issue: false }]);
@@ -896,7 +1088,70 @@ function headroomTiles(r: Report, env: Env, s: Sources): void {
     r.add({ ...bBase, detail: `Last runs: 5-minute ${used[0] ?? '?'} and 15-minute ${used[1] ?? '?'} of ${RUN_BUDGET} calls` }, problems);
   }
 
+  neonComputeTile(r, env, s);
+
   r.add({ id: 'usage-limits', group: 'headroom', name: 'Requests, D1, Hyperdrive, R2 and SendGrid against free limits', affects: 'Staying on the free tiers (D417)', detail: 'Not measured: needs Cloudflare’s and SendGrid’s usage APIs (see below)', notMeasured: true });
+}
+
+/** "about 41" (10 and over), "about 4.2" (under 10). */
+const hoursText = (h: number): string => (h >= 10 ? String(Math.round(h)) : (Math.round(h * 10) / 10).toString());
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/**
+ * "Neon compute this month" (D872): the API's estimate of the month's compute-hours against the free plan's
+ * allowance, amber at 70%, red at 90%. Not measured without NEON_PLAN (a plan without a monthly allowance).
+ */
+function neonComputeTile(r: Report, env: Env, s: Sources): void {
+  const base: TileInput = { id: 'neon-compute', group: 'headroom', name: 'Neon compute this month', affects: 'The usage database on Neon’s free plan: at 100% Neon pauses it until the 1st (usage records, the security feed and alerts stop; logins keep working)', detail: '', link: null };
+  if (!tracksNeon(env)) return r.add({ ...base, detail: 'Not tracked here: this env’s Neon plan has no monthly allowance in its manifest (usage.neonPlan)', notMeasured: true });
+  if (!s.api.ok) return r.add({ ...base, detail: 'Unknown: the API didn’t answer' }, [{ severity: 'unknown', title: 'n/a', action: '', issue: false }]);
+  const n = s.api.value.neon;
+  if (!n) return r.add({ ...base, detail: 'Unknown: the API doesn’t count it yet' }, [{ severity: 'unknown', title: 'The API doesn’t report Neon’s compute yet', action: 'Deploy the API and this console from the same checkout.', key: 'old-api' }]);
+  if (n.state === 'off') return r.add({ ...base, detail: 'Not tracked: the API has no Neon plan set (NEON_PLAN)' }, [{ severity: 'unknown', title: 'This console tracks Neon’s compute but the API doesn’t', action: 'Run `gen <env>` for the API and redeploy it: both get NEON_PLAN from the manifest.', key: 'api-off' }]);
+  if (n.state === 'error') return r.add({ ...base, detail: 'Unknown: the API couldn’t read its count' }, [{ severity: 'unknown', title: 'The API couldn’t read its Neon compute count', action: 'Check the API’s D1 (the Hot D1 tile) and that migration 0023 is applied.', key: 'error' }]);
+  const now = r.now;
+  // A start within the month's first 48 h: the hours before it count as awake; a later one counts only itself (below).
+  const partial = n.row ? countedPartly(n.month, n.row.firstAt) : false;
+  const awake = n.row ? (partial ? awakeMsAt(n.row, now) : estimateAwakeMs(n.month, n.row, now)) : 0;
+  const hours = computeHours(awake, n.plan.computeUnits);
+  const pct = allowancePct(hours, n.plan);
+  const [amber, red] = NEON_ALERT_PCTS;
+  // D872 after review: counting began after the 1st (the deploy's month): Neon counted hours this tile never saw, so no
+  // projection and no share of the allowance; amber all month, and the alerts only know what was counted.
+  if (n.row && partial) {
+    const since = new Date(n.row.firstAt);
+    const sinceText = `${since.getUTCDate()} ${MONTH_NAMES[since.getUTCMonth()]!.slice(0, 3)}`;
+    const problems: Problem[] = [
+      {
+        severity: pct >= red ? 'critical' : 'warning',
+        title: `This month’s Neon estimate only counts from ${sinceText}: check Neon’s console for the month’s figure`,
+        action: 'The estimate started at the deploy that turned it on, so the month’s earlier hours are missing here, and its alerts only know what was counted. Read Neon’s console (the project, then Usage); from the 1st the tile counts the whole month.',
+        playbook: 'neon-compute-high',
+        key: 'partial',
+      },
+    ];
+    return r.add({ ...base, detail: `Counted since ${sinceText}: about ${hoursText(hours)} compute-hours since then. Neon’s own figure for the month is higher: check Neon’s console.` }, problems);
+  }
+  const start = Date.UTC(Number(n.month.slice(0, 4)), Number(n.month.slice(5, 7)) - 1, 1);
+  const end = nextMonthStart(n.month);
+  const elapsed = Math.max(now - start, 60 * MIN);
+  const projected = (hours * (end - start)) / elapsed;
+  const resets = `${new Date(end).getUTCDate()} ${MONTH_NAMES[new Date(end).getUTCMonth()]!.slice(0, 3)}`;
+  const used = `about ${hoursText(hours)} of ${n.plan.computeHoursPerMonth} compute-hours used this month (estimate)`;
+  const lateStart = n.row && assumedAwakeMs(n.month, n.row.firstAt) > NEON_PARTIAL_AFTER_MS ? new Date(n.row.firstAt) : null;
+  const lateText = lateStart ? ` (counting began on ${lateStart.getUTCDate()} ${MONTH_NAMES[lateStart.getUTCMonth()]!.slice(0, 3)}; the hours before are assumed awake)` : '';
+  const detail = `${used[0]!.toUpperCase()}${used.slice(1)}${lateText} · ${n.row?.windows ?? 0} wake-up${n.row?.windows === 1 ? '' : 's'} · on course for about ${hoursText(projected)} · starts again on ${resets}`;
+  const problems: Problem[] = [];
+  if (pct >= amber) {
+    problems.push({
+      severity: pct >= red ? 'critical' : 'warning',
+      title: `The usage database has used about ${hoursText(hours)} of its ${n.plan.computeHoursPerMonth} free compute-hours this month (estimate, ${Math.floor(pct)}%)`,
+      action: 'At 100% Neon pauses it until the 1st: logins keep working, but usage records, the security feed and the alerts stop. Check the real figure in Neon’s console, then follow the playbook.',
+      playbook: 'neon-compute-high',
+      key: pct >= red ? 'red' : 'amber',
+    });
+  }
+  r.add({ ...base, detail }, problems);
 }
 
 export const NOT_MEASURED: readonly { what: string; why: string }[] = [
@@ -904,6 +1159,7 @@ export const NOT_MEASURED: readonly { what: string; why: string }[] = [
   { what: 'SendGrid’s daily sends against its free 100 a day', why: 'SendGrid’s stats need a key with more than Mail Send; this Worker’s is Mail Send only (D401).' },
   { what: 'The email issuer’s own sends (login codes) and its daily send budget', why: 'DirectoryRpc.health answers the issuer’s D1 only; its send outcomes are in its logs (`send_budget_exhausted`, `email_budget`).' },
   { what: 'The API’s hourly jobs (vault maintenance, drift detection, usage copies, the owner pool’s allowance)', why: 'Only in the API’s logs; this page sees the 15-minute run that carries them (its Google key sync).' },
+  { what: 'Neon’s own compute-hours and storage figures', why: 'Only Neon’s console or its API has them (a Neon API key this Worker doesn’t hold: a decision, D872); with usage.neonPlan the “Neon compute this month” tile shows our estimate from the wake-ups.' },
   { what: 'NEAR’s MPC network (key derivation)', why: 'A derivation needs a user’s session; nothing here probes it (the playbook mpc-ckd-outage).' },
 ];
 
@@ -917,8 +1173,10 @@ export async function buildStatus(env: Env, staff: StaffRequest, accessJwt: stri
   fundsTiles(r, s);
   nonceTile(r, s);
   nearRelayTile(r, s);
+  evmRelayTiles(r, s);
   dataTiles(r, s);
-  jobTiles(r, s);
+  partnerLabelsTile(r, s);
+  jobTiles(r, env, s);
   externalTiles(r, env, s);
   headroomTiles(r, env, s);
   r.settleSince();
@@ -942,6 +1200,8 @@ export async function buildStatus(env: Env, staff: StaffRequest, accessJwt: stri
     notMeasured: [...NOT_MEASURED],
     calls: { total: calls.total, byKind: { ...calls.byKind } },
     cacheMs: STATUS_CACHE_MS,
+    freshMinMs: FRESH_MIN_MS,
+    staleAfterMs: STALE_AFTER_MS,
   };
 }
 
@@ -958,7 +1218,11 @@ export function resetStatusCache(): void {
 }
 
 export async function statusRoute(env: Env, staff: StaffRequest, request: Request, now = Date.now()): Promise<Response> {
-  if (cached && now - cached.at >= 0 && now - cached.at < STATUS_CACHE_MS) return json(200, { ...cached.body, cached: true, ageMs: now - cached.at });
+  // D890: `?fresh=1` (the Gas sponsorship tile's "Check again") skips the cache, but not more often than FRESH_MIN_MS.
+  const fresh = new URL(request.url).searchParams.get('fresh') === '1';
+  const age = cached ? now - cached.at : -1;
+  if (cached && age >= 0 && fresh && age < FRESH_MIN_MS) return json(200, { ...cached.body, cached: true, ageMs: age, fresh: { refused: true, retryInMs: FRESH_MIN_MS - age } });
+  if (cached && age >= 0 && !fresh && age < STATUS_CACHE_MS) return json(200, { ...cached.body, cached: true, ageMs: age });
   if (!inflight) {
     const jwt = request.headers.get(ACCESS_JWT_HEADER) ?? '';
     inflight = buildStatus(env, staff, jwt, now).finally(() => {
@@ -974,5 +1238,5 @@ export async function statusRoute(env: Env, staff: StaffRequest, request: Reques
   }
   cached = { at: body.checkedAt, body };
   log({ event: 'bff', route: 'GET /api/status', requestId: staff.requestId, outcome: 'ok', count: body.calls.total });
-  return json(200, { ...body, cached: false, ageMs: Math.max(0, now - body.checkedAt) });
+  return json(200, { ...body, cached: false, ageMs: Math.max(0, now - body.checkedAt), ...(fresh ? { fresh: { refused: false } } : {}) });
 }

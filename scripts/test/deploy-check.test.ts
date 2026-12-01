@@ -8,6 +8,9 @@ import { describe, expect, it } from 'vitest';
 import { CliError } from '../lib/cli.ts';
 import {
   BANNER_LIMIT,
+  checkUsageBinding,
+  hyperdriveGetArgv,
+  hyperdriveNameOf,
   GROUPS,
   checkTargets,
   d1Targets,
@@ -32,6 +35,8 @@ import {
   type WranglerResult,
   type WranglerRun,
 } from '../lib/deploy-check.ts';
+import { loadDelegateArtifact } from '../lib/evm-delegate-artifacts.ts';
+import { sponsorFixture } from '../../packages/env/src/evm-sponsor.fixture.ts';
 
 const HEAD = '0485faa1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7';
 const ID = '0485faa1c2d3';
@@ -413,18 +418,20 @@ describe('selectGroups, --only and --skip', () => {
   it('by default reads every group the manifest has but the watchdog, and says how to check that', () => {
     const s = selectGroups(full, all, [], []);
     expect(s.groups).toEqual(['api', 'pages', 'issuer', 'console', 'console-auth', 'files', 'admin']);
-    expect(s.notRead).toEqual(['watchdog']);
+    // D885: sandbox-dev's reviewed NEAR contracts are read only with --only near-reviewed.
+    expect(s.notRead).toEqual(['watchdog', 'near-reviewed']);
     expect(s.notes.join('\n')).toMatch(new RegExp(`watchdog \\(${WATCHDOG.workerName}\\) is on its own Cloudflare account .*deploy-check sandbox-dev --only watchdog`, 'u'));
+    expect(s.notes.join('\n')).toContain('deploy-check sandbox-dev --only near-reviewed');
   });
 
   it('--only reads just those (the watchdog too); --skip all but those', () => {
     expect(selectGroups(full, all, ['watchdog'], []).groups).toEqual(['watchdog']);
     const some = selectGroups(full, all, ['files', 'admin'], []);
     expect(some.groups).toEqual(['files', 'admin']);
-    expect(some.notes).toEqual(['not read (--only): api, pages, issuer, console, console-auth, watchdog']);
-    const skipped = selectGroups(full, all, [], ['admin', 'watchdog']);
+    expect(some.notes).toEqual(['not read (--only): api, pages, issuer, console, console-auth, watchdog, near-reviewed']);
+    const skipped = selectGroups(full, all, [], ['admin', 'watchdog', 'near-reviewed']);
     expect(skipped.groups).toEqual(['api', 'pages', 'issuer', 'console', 'console-auth', 'files']);
-    expect(skipped.notes).toEqual(['not read (--skip): admin, watchdog']);
+    expect(skipped.notes).toEqual(['not read (--skip): admin, watchdog, near-reviewed']);
   });
 
   it('refuses both flags, an --only group the manifest lacks, skipping everything, and an unknown name', () => {
@@ -603,6 +610,10 @@ describe('deployCheck with the dashboard Workers', () => {
 describe('usage capture and Hana’s own org (Hana Home’s billing, D596, D597)', () => {
   const HANA_ORG = 'org_2Yh8sJq4LmHana';
   const production = { ...full, network: 'mainnet' } as unknown as Manifest;
+  /** D903: who runs each NEAR provider, as a production manifest must say; D904: and each host the CKD key was read from (synthetic names). */
+  const CKD_OPERATORS = { 'test.rpc.fastnear.com': 'FastNear', 'rpc.testnet.near.org': 'Lava', 'near-testnet.drpc.org': 'dRPC' };
+  // apiRpcFallbacks[0] is rpcFallback's host: one host, one operator (D904 after PR 133's review).
+  const OPERATORS = { rpcOperator: 'FastNear', rpcFallbackOperator: 'Lava', apiRpcFallbackOperators: ['Lava', 'dRPC'], ckdSourceOperators: CKD_OPERATORS };
   const api = (usageCapture?: boolean) => fullServer(ID).fetchFn && ((async (input: string | URL | Request, init?: RequestInit) => (String(input) === URLS.api ? Response.json({ ok: true, build: ID, ...(usageCapture === undefined ? {} : { usageCapture }) }) : fullServer(ID).fetchFn(input, init))) as typeof fetch);
 
   it('reads usageCapture from the API’s health answer; anything else is "doesn’t say"', async () => {
@@ -625,15 +636,66 @@ describe('usage capture and Hana’s own org (Hana Home’s billing, D596, D597)
     const off = await runFull(['sandbox-dev'], api(false));
     expect(off.code).toBe(0);
     expect(off.out).toMatch(/note: usage capture is off in the API/u);
-    const prodOff = await runFull(['prod'], api(false), { loadManifest: () => ({ ...production, hanaOrgId: HANA_ORG }) as Manifest });
+    const prodOff = await runFull(['prod'], api(false), { loadManifest: () => ({ ...production, ...OPERATORS, hanaOrgId: HANA_ORG }) as Manifest });
     expect(prodOff.code).toBe(1);
     expect(prodOff.out).toMatch(/FAIL: api: usage capture is off/u);
-    const prodOn = await runFull(['prod'], api(true), { loadManifest: () => ({ ...production, hanaOrgId: HANA_ORG }) as Manifest });
+    const prodOn = await runFull(['prod'], api(true), { loadManifest: () => ({ ...production, ...OPERATORS, hanaOrgId: HANA_ORG }) as Manifest });
     expect(prodOn.code).toBe(0);
     // A production env must name Hana's own org.
-    const noOrg = await runFull(['prod'], api(true), { loadManifest: () => production });
+    const noOrg = await runFull(['prod'], api(true), { loadManifest: () => ({ ...production, ...OPERATORS }) as Manifest });
     expect(noOrg.code).toBe(1);
     expect(noOrg.out).toMatch(/FAIL: manifest: no hanaOrgId on a production network/u);
+  });
+
+  it('D903: a production env names two different operators for its NEAR providers; testnet needs none', async () => {
+    const prod = (extra: Record<string, unknown>) => ({ ...production, hanaOrgId: HANA_ORG, ...extra }) as unknown as Manifest;
+    const none = await runFull(['prod'], api(true), { loadManifest: () => prod({}) });
+    expect(none.code).toBe(1);
+    expect(none.out).toMatch(/FAIL: manifest: rpcOperator: rpcOperator is required on a production network \(mainnet\)/u);
+    expect(none.out).toMatch(/FAIL: manifest: rpcFallbackOperator: rpcFallbackOperator is required/u);
+    const same = await runFull(['prod'], api(true), { loadManifest: () => prod({ ...OPERATORS, rpcFallbackOperator: 'fast near' }) });
+    expect(same.code).toBe(1);
+    expect(same.out).toMatch(/FAIL: manifest: rpcFallbackOperator: rpc and rpcFallback must be run by different operators on a production network \(mainnet\) \(both are FastNear\)/u);
+    // Read whatever the groups: it is the manifest's.
+    const onlyApi = await runFull(['prod', '--only', 'api'], api(true), { loadManifest: () => prod({ ...OPERATORS, rpcFallbackOperator: 'FastNear' }) });
+    expect(onlyApi.out).toMatch(/must be run by different operators/u);
+    expect((await runFull(['prod'], api(true), { loadManifest: () => prod(OPERATORS) })).code).toBe(0);
+    // sandbox-dev (testnet, FastNear behind both, no operators named) is fine.
+    const testnet = await runFull(['sandbox-dev'], api(true));
+    expect(testnet.code).toBe(0);
+    expect(testnet.out).not.toMatch(/operator/u);
+  });
+
+  it('D904: a production env names who runs each host its CKD key was read from, three different operators; testnet needs none', async () => {
+    const prod = (extra: Record<string, unknown>) => ({ ...production, hanaOrgId: HANA_ORG, ...OPERATORS, ...extra }) as unknown as Manifest;
+    expect(full.ckdNetworkKeySource?.rpcs).toEqual(Object.keys(CKD_OPERATORS));
+    const none = await runFull(['prod'], api(true), { loadManifest: () => prod({ ckdSourceOperators: undefined }) });
+    expect(none.code).toBe(1);
+    expect(none.out).toMatch(/FAIL: manifest: ckdSourceOperators: ckdSourceOperators must name who runs every ckdNetworkKeySource host on a production network \(mainnet\); none for test\.rpc\.fastnear\.com, rpc\.testnet\.near\.org, near-testnet\.drpc\.org/u);
+    // sandbox-dev's real operators: FastNear runs two of its three hosts.
+    const two = await runFull(['prod'], api(true), { loadManifest: () => prod({ apiRpcFallbackOperators: ['Lava', 'FastNear'], ckdSourceOperators: { ...CKD_OPERATORS, 'near-testnet.drpc.org': 'Fast Near' } }) });
+    expect(two.code).toBe(1);
+    expect(two.out).toMatch(/FAIL: manifest: ckdSourceOperators: the pinned CKD key's sources must be run by at least 3 different operators on a production network \(mainnet\), got 2 \(FastNear, Lava\)/u);
+    expect(two.out).not.toMatch(/one host has one operator/u);
+    // Read whatever the groups: it is the manifest's.
+    const onlyApi = await runFull(['prod', '--only', 'api'], api(true), { loadManifest: () => prod({ ckdSourceOperators: { ...CKD_OPERATORS, 'rpc.testnet.near.org': 'dRPC' } }) });
+    expect(onlyApi.out).toMatch(/at least 3 different operators/u);
+    // One host, one operator, on every network (D904 after PR 133's review): the review's case.
+    const conflict = await runFull(['prod'], api(true), { loadManifest: () => prod({ apiRpcFallbackOperators: ['FastNear', 'dRPC'], ckdSourceOperators: { ...CKD_OPERATORS, 'rpc.testnet.near.org': 'Pagoda' } }) });
+    expect(conflict.code).toBe(1);
+    expect(conflict.out).toMatch(/FAIL: manifest: apiRpcFallbackOperators\.0: rpc\.testnet\.near\.org is run by Lava in rpcFallbackOperator but by FastNear in apiRpcFallbackOperators\.0/u);
+    expect(conflict.out).toMatch(/FAIL: manifest: ckdSourceOperators\.rpc\.testnet\.near\.org: rpc\.testnet\.near\.org is run by Lava in rpcFallbackOperator but by Pagoda/u);
+    const testnetConflict = await runFull(['sandbox-dev'], api(true), { loadManifest: () => ({ ...full, rpcFallbackOperator: 'Lava', apiRpcFallbackOperators: ['FastNear', 'dRPC'] }) as Manifest });
+    expect(testnetConflict.code).toBe(1);
+    expect(testnetConflict.out).toMatch(/one host has one operator/u);
+    // A pinned key with no recorded source.
+    const unrecorded = await runFull(['prod'], api(true), { loadManifest: () => prod({ ckdNetworkKeySource: undefined }) });
+    expect(unrecorded.out).toMatch(/FAIL: manifest: ckdNetworkKeySource: ckdNetworkKeySource is required with a pinned ckdNetworkKey/u);
+    expect((await runFull(['prod'], api(true), { loadManifest: () => prod({}) })).code).toBe(0);
+    // sandbox-dev (testnet, two operators behind three hosts, none named) is fine.
+    const testnet = await runFull(['sandbox-dev'], api(true));
+    expect(testnet.code).toBe(0);
+    expect(testnet.out).not.toMatch(/ckdSourceOperators|operators/u);
   });
 
   it('--d1 checks that hanaOrgId is an org that exists and is internal, reading only its kind from the console’s D1', async () => {
@@ -675,5 +737,145 @@ describe('usage capture and Hana’s own org (Hana Home’s billing, D596, D597)
     const none = withKind({ status: 0, output: '[]' });
     expect((await runFull(['sandbox-dev', '--d1'], api(true), { pnpm: (_d, argv) => (argv.includes('execute') ? (none.asked.push(argv), { status: 1, output: '' }) : { status: 0, output: '✅ No migrations to apply!' }), hasWranglerConfig: () => true })).code).toBe(0);
     expect(none.asked).toEqual([]);
+  });
+});
+
+// ---- D849: the `evm` group, only for a manifest with evm.sponsor ----
+
+describe('deployCheck and EVM sponsorship', () => {
+  // This file's runs, word for word, as they printed before the `evm` group existed (captured from the code of `next`
+  // @ d14607a6): an env without evm.sponsor prints exactly the same and sends no JSON-RPC.
+  const BEFORE_BARE = `sandbox-dev: this checkout is ${ID} (HEAD ${HEAD})\n  api           ${ID}        https://api.example.test/v1/health\n  vault worker  ${ID}        https://vault.example.test/.well-known/hana-build\n  vault bundle  ${ID}        https://vault.example.test/vault.js\n  auth worker   ${ID}        https://auth.example.test/.well-known/hana-build\n  auth pages    ${ID}        https://auth.example.test/login\n  email issuer  ${ID}        https://issuer.example.test/v1/email/health\nnote: the watchdog (hana-id-watchdog-sandbox-dev) is on its own Cloudflare account (D86) and not read by default: check it with \`deploy-check sandbox-dev --only watchdog\`, logged in to that account\nnote: sandbox-dev's reviewed NEAR contracts (D885) are not read by default: check them with \`deploy-check sandbox-dev --only near-reviewed\` (or \`check-reviewed-near sandbox-dev\`)\nOK: every piece of sandbox-dev runs ${ID} (this checkout); not read: watchdog, near-reviewed`;
+  const BEFORE_FULL = `sandbox-dev: this checkout is ${ID} (HEAD ${HEAD})\n  api                  ${ID}        https://api.example.test/v1/health\n  vault worker         ${ID}        https://vault.example.test/.well-known/hana-build\n  vault bundle         ${ID}        https://vault.example.test/vault.js\n  auth worker          ${ID}        https://auth.example.test/.well-known/hana-build\n  auth pages           ${ID}        https://auth.example.test/login\n  email issuer         ${ID}        https://issuer.example.test/v1/email/health\n  console worker       ${ID}        https://console.example.test/.well-known/hana-build\n  console spa          ${ID}        https://console.example.test/\n  console-auth worker  ${ID}        https://console-auth.example.test/.well-known/hana-build\n  files worker         ${ID}        https://files.example.test/.well-known/hana-build\n  admin worker         ${ID}        wrangler: hana-id-admin-x\nnote: the watchdog (hana-id-watchdog-sandbox-dev) is on its own Cloudflare account (D86) and not read by default: check it with \`deploy-check sandbox-dev --only watchdog\`, logged in to that account\nnote: sandbox-dev's reviewed NEAR contracts (D885) are not read by default: check them with \`deploy-check sandbox-dev --only near-reviewed\` (or \`check-reviewed-near sandbox-dev\`)\nOK: every piece of sandbox-dev runs ${ID} (this checkout); not read: watchdog, near-reviewed`;
+
+  it('an env without evm.sponsor: the output is unchanged and no RPC is asked', async () => {
+    const bare = server(ID);
+    const a = await run(['sandbox-dev'], bare.fetchFn);
+    expect(a).toEqual({ code: 0, out: BEFORE_BARE });
+    expect(bare.seen.some((s) => s.init.method === 'POST')).toBe(false);
+    const w = fakeWrangler(ID);
+    const b = await runFull(['sandbox-dev'], fullServer(ID).fetchFn, { wrangler: w.run });
+    expect(b).toEqual({ code: 0, out: BEFORE_FULL });
+    await expect(run(['sandbox-dev', '--only', 'evm'], bare.fetchFn)).rejects.toThrow(/has no evm: nothing of it is deployed to check/u);
+  });
+
+  const delegate = loadDelegateArtifact('HanaDelegateExecutor');
+  const RPC = 'https://rpc.example.test/';
+  const sponsor = { ...sponsorFixture(), chains: { '84532': { ...sponsorFixture().chains['84532']!, rpc: RPC, rpcFallback: undefined, delegate: delegate.address } } };
+  const withEvm = { ...withIssuer, evm: { sponsor } } as Manifest;
+  const pinned = { 84532: { address: delegate.address, runtimeCodeHash: delegate.runtimeCodeHash, placeholder: false } };
+  /** server(ID) plus a JSON-RPC stub at RPC: chain 84532, the code at each address, every balance 1 ETH. */
+  const withRpc = (code: Record<string, string>) => {
+    const s = server(ID);
+    const rpcCalls: string[] = [];
+    const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input) !== RPC) return s.fetchFn(input, init);
+      const { id, method, params } = JSON.parse(String(init?.body)) as { id: number; method: string; params: string[] };
+      rpcCalls.push(method);
+      const result = method === 'eth_chainId' ? '0x14a34' : method === 'eth_getBalance' ? '0xde0b6b3a7640000' : (code[params[0]!.toLowerCase()] ?? '0x');
+      return Response.json({ jsonrpc: '2.0', id, result });
+    }) as typeof fetch;
+    return { fetchFn, rpcCalls };
+  };
+
+  /** The API Worker's secret names as `wrangler secret list --format json` prints them (names only; no value exists there). */
+  const secretList = (names: string[], status = 0, output?: string) => {
+    const calls: { dir: string; argv: string[] }[] = [];
+    const pnpm = (dir: string, argv: string[]) => {
+      calls.push({ dir, argv });
+      return { status, output: output ?? JSON.stringify(names.map((name) => ({ name, type: 'secret_text' })), null, '  ') };
+    };
+    return { pnpm, calls, hasWranglerConfig: () => true };
+  };
+  const withSecret = () => secretList(['EVM_RELAY_KEYS', 'EVM_SPONSOR_RPC_84532', 'VAULT_KEK']);
+
+  it('reads the evm group by default when the manifest has the block, and --skip evm leaves it out', async () => {
+    // Code whose hash isn't the artifact's: the check fails and says so.
+    const { fetchFn, rpcCalls } = withRpc({ [delegate.address.toLowerCase()]: '0x00' });
+    const r = await run(['sandbox-dev'], fetchFn, { loadManifest: () => withEvm, pinnedDelegates: pinned, ...withSecret() });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('evm 84532  RPC https://rpc.example.test answers chain 84532');
+    expect(r.out).toMatch(/FAIL: evm 84532: MISMATCH: the delegate 0x\w+ has runtime code hash/u);
+    expect(r.out).toMatch(/FAIL: evm 84532: app_SponsorFixture1's target 0x\w+ \(Journear demo check-in\) has no code/u);
+    expect(rpcCalls[0]).toBe('eth_chainId');
+    const skipped = withRpc({});
+    const listed = secretList([]);
+    const s = await run(['sandbox-dev', '--skip', 'evm'], skipped.fetchFn, { loadManifest: () => withEvm, pinnedDelegates: pinned, pnpm: listed.pnpm, hasWranglerConfig: listed.hasWranglerConfig });
+    expect(listed.calls).toEqual([]);
+    expect(s.code).toBe(0);
+    expect(skipped.rpcCalls).toEqual([]);
+    expect(s.out).toContain('not read (--skip): evm');
+    expect(s.out).toContain(`OK: every piece of sandbox-dev runs ${ID} (this checkout); not read: watchdog, evm`);
+  });
+
+  it("an RPC on the wrong chain, or no answer, is a failure that names the RPC's host only", async () => {
+    const keyed = { ...withEvm, evm: { sponsor: { ...sponsor, chains: { '84532': { ...sponsor.chains['84532'], rpc: 'https://rpc.example.test/v2/secret-part' } } } } } as Manifest;
+    const r = await run(['sandbox-dev', '--only', 'evm'], server(ID).fetchFn, { loadManifest: () => keyed, pinnedDelegates: pinned, ...withSecret() });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('FAIL: evm 84532: RPC https://rpc.example.test/… answered HTTP 404 to eth_chainId');
+    expect(r.out).not.toContain('secret-part');
+  });
+
+  // D851 as amended: a deployed env's relayer reads the chain only through its keyed endpoint, so deploy-check fails
+  // without the secret. It asks wrangler for the API Worker's secret NAMES (Cloudflare never returns a value).
+  it('fails when the API Worker lacks EVM_SPONSOR_RPC_<chainId>, naming what to upload and the checklist step', async () => {
+    const good = withRpc({ [delegate.address.toLowerCase()]: '0x00' });
+    const present = withSecret();
+    const ok = await run(['sandbox-dev', '--only', 'evm'], good.fetchFn, { loadManifest: () => withEvm, pinnedDelegates: pinned, ...present });
+    expect(present.calls).toEqual([{ dir: expect.stringMatching(/apps\/api$/u) as unknown as string, argv: ['exec', 'wrangler', 'secret', 'list', '--name', withEvm.cloudflare.workerName, '--format', 'json'] }]);
+    expect(ok.out).toContain(`evm 84532  secret EVM_SPONSOR_RPC_84532 is set on ${withEvm.cloudflare.workerName} (its name only: the value is never read)`);
+    expect(ok.out).not.toMatch(/FAIL: evm 84532: the API Worker has no secret/u);
+
+    const missing = await run(['sandbox-dev', '--only', 'evm'], good.fetchFn, { loadManifest: () => withEvm, pinnedDelegates: pinned, ...secretList(['EVM_RELAY_KEYS']) });
+    expect(missing.code).toBe(1);
+    expect(missing.out).toContain(
+      `FAIL: evm 84532: the API Worker ${withEvm.cloudflare.workerName} has no secret EVM_SPONSOR_RPC_84532, the relayer's trusted read endpoint (required outside local* envs; without it sponsorship stays off): upload it with \`corepack pnpm --dir apps/api exec wrangler secret put EVM_SPONSOR_RPC_84532\` (docs/go-live-after-freeze.md step 4.12)`,
+    );
+
+    const noConfig = await run(['sandbox-dev', '--only', 'evm'], good.fetchFn, { loadManifest: () => withEvm, pinnedDelegates: pinned, pnpm: present.pnpm, hasWranglerConfig: () => false });
+    expect(noConfig.out).toContain(`FAIL: evm: no wrangler config in apps/api to list the API Worker's secret names with; run \`corepack pnpm --filter @hana-id/api gen sandbox-dev\` first`);
+    for (const [status, output] of [[1, 'Authentication error'], [0, 'not json at all']] as const) {
+      const r = await run(['sandbox-dev', '--only', 'evm'], good.fetchFn, { loadManifest: () => withEvm, pinnedDelegates: pinned, ...secretList([], status, output) });
+      expect(r.code).toBe(1);
+      expect(r.out).toContain(`FAIL: evm: could not list the API Worker's secret names (${withEvm.cloudflare.workerName})`);
+    }
+  });
+
+  it('an env without evm.sponsor lists no secrets', async () => {
+    const listed = secretList([]);
+    expect((await run(['sandbox-dev', '--d1'], server(ID).fetchFn, { pnpm: (d, a) => (a.includes('secret') ? listed.pnpm(d, a) : { status: 0, output: 'No migrations to apply!' }), hasWranglerConfig: () => true })).code).toBe(0);
+    expect(listed.calls).toEqual([]);
+  });
+});
+
+// After PR 151's review (L11, D924): `--usage-binding` holds the API config's USAGE_DB to the manifest's writer config.
+// Against fixtures only: `wrangler hyperdrive get` has not been run against Cloudflare by these tests.
+describe('deploy-check --usage-binding (D924)', () => {
+  const m = loadEnv('sandbox-dev');
+  const WRITER = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const config = (o: { name?: string; id?: string | null } = {}) =>
+    `// Generated by apps/api/scripts/gen-wrangler.ts from envs/sandbox-dev.json: edit the manifest, not this file.\n${JSON.stringify({ name: o.name ?? m.cloudflare.workerName, ...(o.id === null ? {} : { hyperdrive: [{ binding: 'USAGE_DB', id: o.id ?? WRITER, localConnectionString: 'postgres://x@x.invalid/x' }] }) })}`;
+  const got = (name: string) => () => ({ status: 0, output: `⛅️ wrangler 4\n${JSON.stringify({ id: WRITER, name, origin: { host: 'h.example', port: 5432, database: 'd', user: 'u' }, caching: { disabled: true } }, null, 2)}\n` });
+  it('the writer config passes; the admin config, another name, no binding, an unreadable answer, another Worker fail', () => {
+    expect(hyperdriveGetArgv(WRITER)).toEqual(['exec', 'wrangler', 'hyperdrive', 'get', WRITER]);
+    expect(checkUsageBinding(m, config(), got(m.usage!.writerHyperdrive))).toEqual({ lines: [`  usage  USAGE_DB → Hyperdrive ${WRITER} (${m.usage!.writerHyperdrive})`], failures: [] });
+    expect(checkUsageBinding(m, config(), got(m.usage!.adminHyperdrive)).failures[0]).toMatch(/bound to the admin's Hyperdrive config hana-id-usage-admin-sandbox-dev \(role usage_admin\)/u);
+    expect(checkUsageBinding(m, config(), got('something-else')).failures[0]).toMatch(/bound to Hyperdrive config something-else, not hana-id-usage-writer-sandbox-dev/u);
+    expect(checkUsageBinding(m, config({ id: null }), got('x')).failures[0]).toMatch(/no USAGE_DB binding/u);
+    expect(checkUsageBinding(m, config(), () => ({ status: 1, output: 'not found' })).failures[0]).toMatch(/could not read Hyperdrive config/u);
+    expect(checkUsageBinding(m, config(), () => ({ status: 0, output: 'no json here' })).failures[0]).toMatch(/could not read Hyperdrive config/u);
+    expect(checkUsageBinding(m, config({ name: 'hana-id-api-other' }), got('x')).failures[0]).toMatch(/is for hana-id-api-other/u);
+    expect(checkUsageBinding(m, null, got('x')).failures[0]).toMatch(/no apps\/api\/wrangler.jsonc/u);
+    expect(hyperdriveNameOf('{"name": 1}')).toBeNull();
+  });
+  it('the CLI flag runs only this check, through wrangler in apps/api, and exits 1 on a failure', async () => {
+    const lines: string[] = [];
+    const calls: string[][] = [];
+    const base = { loadManifest: () => m, log: (l: string) => void lines.push(l), readText: () => config(), fetch: (() => Promise.reject(new Error('no HTTP'))) as typeof fetch };
+    expect(await deployCheck(['sandbox-dev', '--usage-binding'], { ...base, pnpm: (_d, argv) => (calls.push(argv), got(m.usage!.writerHyperdrive)()) })).toBe(0);
+    expect(calls).toEqual([hyperdriveGetArgv(WRITER)]);
+    expect(lines.at(-1)).toBe(`OK: sandbox-dev's API config binds USAGE_DB to ${m.usage!.writerHyperdrive}`);
+    expect(await deployCheck(['sandbox-dev', '--usage-binding'], { ...base, pnpm: () => got(m.usage!.adminHyperdrive)() })).toBe(1);
+    expect(lines.at(-1)).toMatch(/^FAIL: USAGE_DB is bound to the admin's/u);
   });
 });

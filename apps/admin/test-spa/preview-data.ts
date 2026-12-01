@@ -98,6 +98,8 @@ export const orgDetail: Record<string, unknown> = {
     apps: [
       { id: 'app_01jcblumen', name: 'Lumen Pay checkout', scopeId: 's5d1e8a0c2f6b9', environment: 'live', deleted: false, suspendedBy: 0, activeOrigins: 3, pendingChanges: 1 },
       { id: 'app_01jcblumentest', name: 'Lumen Pay checkout (test)', scopeId: 's5d1e8a0c2f6ba', environment: 'test', deleted: false, suspendedBy: 4, activeOrigins: 2, pendingChanges: 0 },
+      // D930: an app the organisation's backend made with its platform key, on the shared scope.
+      { id: 'app_01jdplatcoffee', name: 'Coffee Club', scopeId: 's5d1e8a0c2f6ba', environment: 'test', deleted: false, suspendedBy: 4, activeOrigins: 1, pendingChanges: 2, sharedScope: true, createdByKind: 'platform' },
     ],
     flags: { noSecurityContacts: false, ownersNotContacts: [] },
   },
@@ -167,8 +169,87 @@ export const orgChanges = (orgId: string) => ({
         : [],
 });
 
+/** The working platform key's id (D930: the creator of the apps the backend made). */
+const PREVIEW_PKC = 'pkc_Wk7Hq2Lm9Xc4Pz';
+
+/** D930: the app the organisation's backend made with its platform key (suspended by the backend, two web addresses waiting). */
+const platformApp = (orgId: string) => ({
+  app: {
+    id: 'app_01jdplatcoffee',
+    orgId,
+    name: 'Coffee Club',
+    scopeId: 's5d1e8a0c2f6ba',
+    environment: 'test',
+    suspendedBy: 4,
+    partnerBitBy: 'platform',
+    deleted: false,
+    originsVersion: 3,
+    settingsVersion: 0,
+    origins: [
+      { origin: 'https://coffeeclub.example', display: 'https://coffeeclub.example', idn: false, activeFrom: ago(DAY) },
+      { origin: 'https://order.coffeeclub.example', display: 'https://order.coffeeclub.example', idn: false, activeFrom: NOW + 23 * HOUR },
+      // D934: the network's widget, usable only inside the app's other web addresses.
+      { origin: 'https://widget.lumenpay.example', display: 'https://widget.lumenpay.example', idn: false, activeFrom: null, frameOnly: true as const },
+    ],
+    changes: [
+      { id: 'gc_01jdplat1', kind: 'origin_add', origin: 'https://order.coffeeclub.example', status: 'pending', proposedAt: ago(70 * MIN), proposedByKind: 'platform', proposedBy: 'pkc_Wk7Hq2Lm9Xc4Pz', notifiedAt: ago(60 * MIN), activeFrom: NOW + 23 * HOUR },
+      { id: 'gc_01jdplat2', kind: 'origin_add', origin: 'https://widget.lumenpay.example', status: 'pending', proposedAt: ago(70 * MIN), proposedByKind: 'platform', proposedBy: 'pkc_Wk7Hq2Lm9Xc4Pz', activeFrom: null, frameOnly: true as const },
+    ],
+    settings: { rawSign: 'off', persistence: 'session', policy: null, mainnetDemo: false },
+    sharedScope: true,
+    createdByKind: 'platform',
+    createdByKey: PREVIEW_PKC,
+    sharedWallet: true,
+    userIds: 'app',
+    keys: [{ id: 'key_01jdplat', key: 'pk_test_previewfakekey000009', createdAt: ago(2 * DAY), createdBy: 'pkc_Wk7Hq2Lm9Xc4Pz', revokedAt: null }],
+  },
+});
+
+/** D930: an org's platform calls as `GET /api/orgs/:org/platform-calls` answers staff (with the caller's network). */
+export function platformCalls() {
+  const k = 'pkc_Wk7Hq2Lm9Xc4Pz';
+  const c = (seq: number, mins: number, method: string, route: string, status: number, appId?: string, code?: string) => ({ seq, at: ago(mins * MIN), keyId: k, method, route, status, requestId: `pf_preview${seq}fakerequest`, ipPrefix: '203.0.113.0/24', ...(appId ? { appId } : {}), ...(code ? { code } : {}) });
+  return {
+    calls: [
+      c(412, 6, 'POST', '/v1/platform/apps/:appId/suspend', 200, 'app_01jdplatcoffee'),
+      c(411, 50, 'GET', '/v1/platform/apps/:appId', 200, 'app_01jdplatcoffee'),
+      c(410, 65, 'POST', '/v1/platform/apps', 429, undefined, 'rate_limited'),
+      c(409, 70, 'POST', '/v1/platform/apps', 201, 'app_01jdplatcoffee'),
+      c(408, 180, 'GET', '/v1/platform/credential', 200),
+    ],
+  };
+}
+
+/** D930: the platform queue across orgs (GET /api/platform-queue). */
+export function platformQueue() {
+  const p = orgPlatform('org_01jc8lumenpay');
+  return {
+    origins: [
+      { changeId: 'gc_01jdplat2', appId: 'app_01jdplatcoffee', appName: 'Coffee Club', orgId: 'org_01jc8lumenpay', scopeId: 's5d1e8a0c2f6ba', origin: 'https://widget.lumenpay.example', display: 'https://widget.lumenpay.example', idn: false, frameOnly: true as const, keyId: 'pkc_Wk7Hq2Lm9Xc4Pz', keyLabel: 'Production backend', proposedAt: ago(70 * MIN) },
+      { changeId: 'gc_01jdplat1', appId: 'app_01jdplatcoffee', appName: 'Coffee Club', orgId: 'org_01jc8lumenpay', scopeId: 's5d1e8a0c2f6ba', origin: 'https://order.coffeeclub.example', display: 'https://order.coffeeclub.example', idn: false, keyId: 'pkc_Wk7Hq2Lm9Xc4Pz', keyLabel: 'Production backend', proposedAt: ago(70 * MIN), notifiedAt: ago(60 * MIN), activeFrom: NOW + 23 * HOUR },
+      { changeId: 'gc_01jdplat3', appId: 'app_01jdplattiles', appName: 'Tile Shop', orgId: 'org_01jc8lumenpay', scopeId: 's5d1e8a0c2f6ba', origin: 'https://xn--tilshop-yya.example', display: 'https://tilèshop.example', idn: true, keyId: 'pkc_Wk7Hq2Lm9Xc4Pz', keyLabel: 'Production backend', proposedAt: ago(5 * HOUR), notifiedAt: ago(5 * HOUR), activeFrom: NOW + 19 * HOUR },
+    ],
+    keys: p.keys.filter((k) => k.state === 'awaiting_acceptance'),
+    // D931: staff web addresses on a shared wallet waiting for a second person (one request of two, one not emailed yet).
+    secondPerson: [
+      { changeId: 'gc_01jdstaff1', appId: 'app_01jdplatcoffee', appName: 'Coffee Club', orgId: 'org_01jc8lumenpay', origin: 'https://menu.coffeeclub.example', display: 'https://menu.coffeeclub.example', idn: false, requestId: 'req_staffadd1', proposedBy: '7335d417-61da-459d-899c-0a01c76a2b94', proposedAt: ago(3 * HOUR), notifiedAt: ago(3 * HOUR), activeFrom: NOW + 21 * HOUR },
+      { changeId: 'gc_01jdstaff2', appId: 'app_01jdplatcoffee', appName: 'Coffee Club', orgId: 'org_01jc8lumenpay', origin: 'https://xn--caf-dma.example', display: 'https://café.example', idn: true, requestId: 'req_staffadd1', proposedBy: '7335d417-61da-459d-899c-0a01c76a2b94', proposedAt: ago(3 * HOUR), notifiedAt: ago(3 * HOUR), activeFrom: NOW + 21 * HOUR },
+      { changeId: 'gc_01jdstaff3', appId: 'app_01jdplattiles', appName: 'Tile Shop', orgId: 'org_01jc8lumenpay', origin: 'https://grout.tileshop.example', display: 'https://grout.tileshop.example', idn: false, requestId: 'req_staffadd2', proposedBy: '11111111-2222-4333-8444-555555555555', proposedAt: ago(2 * MIN), notifiedAt: null, activeFrom: null },
+    ],
+    // D931: confirmed in the last 7 days, newest first (one removed since); one never told, kept 7 days more.
+    confirmed: [
+      { changeId: 'gc_01jdconf1', appId: 'app_01jdplatcoffee', appName: 'Coffee Club', orgId: 'org_01jc8lumenpay', origin: 'https://pay.coffeeclub.example', display: 'https://pay.coffeeclub.example', idn: false, proposedByKind: 'platform', proposedBy: 'pkc_Wk7Hq2Lm9Xc4Pz', confirmedByKind: 'member', confirmedBy: 'usr_01jcaisyah', confirmedAt: ago(2 * HOUR), removed: false, notice: 'retrying', noticeFailures: 2 },
+      { changeId: 'gc_01jdconf2', appId: 'app_01jdplattiles', appName: 'Tile Shop', orgId: 'org_01jc8lumenpay', origin: 'https://old.tileshop.example', display: 'https://old.tileshop.example', idn: false, proposedByKind: 'hana', proposedBy: '7335d417-61da-459d-899c-0a01c76a2b94', confirmedByKind: 'hana', confirmedBy: '22222222-3333-4444-8555-666666666666', confirmedAt: ago(3 * DAY), removed: true, notice: 'sent', noticeFailures: 0 },
+      { changeId: 'gc_01jdconf3', appId: 'app_01jdplattiles', appName: 'Tile Shop', orgId: 'org_01jc8lumenpay', origin: 'https://tiles.tileshop.example', display: 'https://tiles.tileshop.example', idn: false, proposedByKind: 'hana', proposedBy: '7335d417-61da-459d-899c-0a01c76a2b94', confirmedByKind: 'hana', confirmedBy: '22222222-3333-4444-8555-666666666666', confirmedAt: ago(9 * DAY), removed: false, notice: 'not_sent', noticeFailures: 170 },
+    ],
+  };
+}
+
 export const appDetail = (orgId: string, appId: string) => {
+  if (appId === 'app_01jdplatcoffee') return platformApp(orgId);
   const live = appId === 'app_01jcblumen';
+  // D915: the test app's scope is marked as shared by several partners' apps (auto-approve off, no proposal form).
+  const shared = appId === 'app_01jcblumentest';
   return {
     app: {
       id: appId,
@@ -194,8 +275,13 @@ export const appDetail = (orgId: string, appId: string) => {
       settings: {
         rawSign: 'off',
         persistence: 'session',
-        policy: { v: 1, label: 'Small payments', maxConsentMs: 2_592_000_000, limits: { perDayCount: 20 }, stellar: { maxAmount: '50' } },
+        policy: shared ? null : { v: 1, label: 'Small payments', maxConsentMs: 2_592_000_000, limits: { perDayCount: 20 }, stellar: { maxAmount: '50' } },
       },
+      sharedScope: shared,
+      createdByKind: 'hana',
+      sharedWallet: shared,
+      // D919: the shared scope's app has User IDs of its own.
+      userIds: shared ? 'app' : 'scope',
       keys: [
         { id: 'key_01jdb7', key: 'pk_live_previewfakekey000001', createdAt: ago(DAY), createdBy: 'aisyah.rahman@lumenpay.example', revokedAt: null },
         { id: 'key_01jcb1', key: 'pk_live_previewfakekey000002', createdAt: ago(19 * DAY), createdBy: 'tze@hana.example', revokedAt: NOW + 6 * DAY },
@@ -236,6 +322,8 @@ export const security = {
   },
   watcher: { cursor: 's5d1e8a0c2f6b9', updatedAt: ago(4 * MIN) },
   lastRun: { at: ago(4 * MIN), ms: 2140, calls: 17, notices: { sent: 1, failed: 0 }, feed: { sent: 3 }, watcher: { scopes: 12, alerts: 0 } },
+  // D894: the partner label changes waiting (test-spa/preview-labels.ts has three).
+  labels: { waiting: 3, awaitingAllow: 1, notAnnounced: 1, nextLiveAt: ago(-20 * HOUR) },
   unnotifiedEvents: [{ id: 'sev_01jdq4', detectedAt: ago(6 * MIN), kind: 'drift', orgId: 'org_01jc8lumenpay', appId: 'app_01jcblumen', scopeId: 's5d1e8a0c2f6b9', detail: { origin: 'https://xn--lumnpay-b1a.example' } }],
   ledger: {
     relayerAccountSet: true,
@@ -482,13 +570,43 @@ export const userGet = (provider: string, sub: string) => ({
   ],
 });
 
-export const supportLookup = (askedIds: number) => ({
+/**
+ * D925: a person on a test scope several of a network's partner apps share, found by one partner app's own Support ID
+ * (the preview answers it for the query `HANA-7Q2M-K4XP`): which code matched, and each app's IDs for them.
+ */
+const sharedMatch = {
+  user: { ...walletUser, userId: 'u1_Jt4wN8pR2xK6mB9qZ3vL7a', supportId: 'HANA-1K8D-W3QA', scopeId: 's7c3d9e1f5a2b8', orgId: 'org_01jd2sodaxnet' },
+  matchedBy: { of: 'app', appId: 'app_01jd5stamps' },
+  linkAuditRef: 'lr1_Wq3nB7xK2pR9mT4vL8cZ1g',
+  userApps: [
+    { appId: 'app_01jd5stamps', userId: 'u1_Hx2cV6nT9bQ4wK8mR3zP5g', supportId: 'HANA-7Q2M-K4XP', firstSeenAt: ago(4 * DAY), lastSeenAt: ago(2 * HOUR) },
+    { appId: 'app_01jd4coffee', userId: 'u1_Pz8kW3mQ6vB2nX9tR5cL4w', supportId: 'HANA-C5RN-8YTE', firstSeenAt: ago(9 * DAY), lastSeenAt: ago(DAY) },
+    { appId: 'app_01jd2sodaxweb', userId: 'u1_Jt4wN8pR2xK6mB9qZ3vL7a', supportId: 'HANA-1K8D-W3QA', firstSeenAt: ago(20 * DAY), lastSeenAt: ago(5 * DAY) },
+  ],
+  apps: [
+    { appId: 'app_01jd2sodaxweb', name: 'Sodax web', orgId: 'org_01jd2sodaxnet', environment: 'test', persistence: 'session', deletedAt: null },
+    { appId: 'app_01jd4coffee', name: 'Coffee Club', orgId: 'org_01jd2sodaxnet', environment: 'test', persistence: 'session', deletedAt: null },
+    { appId: 'app_01jd5stamps', name: 'Stamp Rally', orgId: 'org_01jd2sodaxnet', environment: 'test', persistence: 'session', deletedAt: null },
+  ],
+  shares: [],
+  changes: [],
+};
+
+export const supportLookup = (askedIds: number, query = '') => ({
+  ...(query.replace(/[\s-]/gu, '').toUpperCase() === 'HANA7Q2MK4XP'
+    ? { query: { kind: 'supportId', code: '7Q2MK4XP' }, since: ago(30 * DAY), days: 30, matches: [sharedMatch], truncated: false, ledger: { available: true }, activity: [[]], requests: askedIds ? [] : null, requestsNotFound: [], emails: [] }
+    : supportLookupPlain(askedIds)),
+});
+
+const supportLookupPlain = (askedIds: number) => ({
   query: { kind: 'supportId', code: '2750G5HM' },
   since: ago(30 * DAY),
   days: 30,
   matches: [
     {
       user: walletUser,
+      matchedBy: { of: 'scope', appId: null },
+      userApps: [],
       apps: [{ appId: 'app_01jcblumen', name: 'Lumen Pay checkout', orgId: 'org_01jc8lumenpay', environment: 'live', persistence: 'session', deletedAt: null }],
       shares: [{ appId: 'app_01jcblumen', keyIndex: 0, createdAt: ago(3 * HOUR), idleUntil: NOW + 21 * HOUR, absExpiresAt: NOW + 6 * DAY, revokedAt: null, live: true }],
       changes: orgChanges('org_01jc8lumenpay').changes.slice(0, 2),
@@ -569,6 +687,21 @@ export function emailLinks(days: number) {
     jumps: [
       { appId: 'app_01jdzlumen01', appName: 'Lumen Pay', today: 76, median: 4, jumped: true },
       { appId: 'app_01jdzexmp001', appName: 'Example Wallet', today: 1, median: 0, jumped: false },
+    ],
+  };
+}
+
+/** D918: an org's platform keys as `GET /api/orgs/:org/platform` answers staff (their emails included). */
+export function orgPlatform(orgId: string) {
+  const now = Date.now();
+  const D = 86_400_000;
+  const T = (x: string) => x.repeat(43).slice(0, 43);
+  return {
+    platform: { orgId, enabled: true, frozen: false, maxApps: 10, creationsPerDay: 5, proposalsPerDay: 30, setBy: 'access-sub', setAt: now - 30 * D },
+    keys: [
+      { id: 'pkc_Wa9Gh6Tn1sLk2V', orgId, label: 'Key sent by email', thumbprint: T('Pz5Lq8Wc3Nb6Vt0_'), scopes: ['s_lumen_test'], status: 'awaiting_acceptance', state: 'awaiting_acceptance', fourEyes: false, proposedByKind: 'hana', proposedBy: '7335d417-61da-459d-899c-0a01c76a2b94', proposedByEmail: 'ops@journear.example', proposedAt: now - 30 * 60_000 },
+      { id: 'pkc_Wk7Hq2Lm9Xc4Pz', orgId, label: 'Production backend', thumbprint: T('Nq3vTz8kLm2Xb7Wp_'), scopes: ['s_lumen_test'], status: 'active', state: 'in_force', fourEyes: false, proposedByKind: 'member', proposedBy: 'usr_Dm7Vx2Kp4r', proposedAt: now - 40 * D, notifiedAt: now - 40 * D, activeFrom: now - 40 * D, expiresAt: now + 325 * D, confirmedKind: 'confirm', confirmedBy: 'usr_Ak3Pz8Qw2n', confirmedAt: now - 40 * D, lastUsedAt: now - 6 * 60_000 },
+      { id: 'pkc_Wr2Sm9Lk2Vb7qX', orgId, label: 'Old laptop key', thumbprint: T('Ty6Mn1Qx4Kc9Rb2-'), scopes: ['s_lumen_test'], status: 'revoked', state: 'revoked', fourEyes: false, proposedByKind: 'member', proposedBy: 'usr_Ak3Pz8Qw2n', proposedAt: now - 90 * D, activeFrom: now - 89 * D, revokedAt: now - 41 * D, revokedByKind: 'member' },
     ],
   };
 }

@@ -36,7 +36,50 @@ export const MESSAGE_MAX_BYTES = 8 * 1024;
  * every sign request the port accepts yields an approval request the popup accepts and a reply the SDK accepts.
  */
 export const APPROVAL_MESSAGE_MAX_BYTES = SIGN_MESSAGE_MAX_BYTES + MESSAGE_MAX_BYTES;
+/**
+ * The most partner label text one hana:approve-request carries: the documents the vault checked for the app's
+ * chain, at most 32 KiB together (the API's per-app limit; the vault sends none above it).
+ */
+export const APPROVAL_LABELS_MAX_BYTES = 32 * 1024;
+/** At most this many label documents in one hana:approve-request (the API's entries per org). */
+export const APPROVAL_LABELS_MAX = 16;
+/**
+ * Cap for hana:approve-request: APPROVAL_MESSAGE_MAX_BYTES plus room for its partner labels (and the field's own key
+ * and list), so a request the popup takes without labels is still one it takes with them.
+ */
+export const APPROVE_REQUEST_MAX_BYTES = APPROVAL_MESSAGE_MAX_BYTES + APPROVAL_LABELS_MAX_BYTES + 1024;
 const MAX_DEPTH = 24;
+/**
+ * The other apps that use the same wallet as the app a window is for (the apps of its scope): how many there are, and
+ * the names of the first OTHER_APPS_NAMES_MAX, as the vault read them from Journear's own `GET /v1/app` and cut them
+ * for display (an unsafe name already replaced by Journear's words). Present in a window message only when there is at
+ * least one, so an app alone on its scope sends exactly the message older pages take. Never sent to the partner page.
+ */
+export interface OtherApps {
+  count: number;
+  names: string[];
+}
+/**
+ * Where the page that uses the wallet (the vault's parent, `parentOrigin`) sits, as the vault checked it itself, never
+ * as a page or the SDK said: absent when the parent is the top-level page. `{ top }`: the parent is framed, and the
+ * browser's `location.ancestorOrigins` names the top-level page (every ancestor is one of the app's web addresses: the
+ * vault refuses any other). `{ top: null }`: the parent is framed but the browser doesn't say by whom. The windows show
+ * it only as a secondary fact under the page asking, never in its place: an app listing a site proves nothing about
+ * who runs it. Never sent to the partner page.
+ */
+export type FrameSite = { top: string } | { top: null };
+
+export function isFrameSite(v: unknown, parentOrigin: unknown): v is FrameSite {
+  if (!isPlainObject(v) || !exactKeys(v, ['top'])) return false;
+  return v.top === null || (isOrigin(v.top) && v.top !== parentOrigin);
+}
+
+/** How many other apps a window names at most; the rest are counted ("and 3 more"). */
+export const OTHER_APPS_NAMES_MAX = 5;
+/** The largest count a window takes (a scope holds far fewer apps; the bound only keeps the message honest). */
+export const OTHER_APPS_COUNT_MAX = 10_000;
+/** A name as the vault cuts it for display (60 characters and "…", each at most two UTF-16 units), with room. */
+export const OTHER_APP_NAME_MAX = 128;
 
 // ---- errors ----
 
@@ -194,6 +237,8 @@ export const isScopeId = (v: unknown): v is string => typeof v === 'string' && /
 const isAppName = (v: unknown): v is string => isStr(v, 1, 200) && isDisplaySafeLine(v);
 const isClientId = (v: unknown): v is string => isStr(v, 1, 256);
 const isNonce = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{43}$/u.test(v);
+/** An identity key as the chain's views give it: 32 bytes, lowercase hex. */
+const isIdentityKeyHex = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/u.test(v);
 const isRelayId = (v: unknown): v is string => typeof v === 'string' && RELAY_ID_PATTERN.test(v);
 
 /** The sign-in methods (`GET /v1/app` `loginMethods`, migration 0010 `apps.login_methods`), in their fixed order. */
@@ -249,6 +294,13 @@ export const PORT_METHODS = [
   'near_signTransaction',
   'near_signMessage',
   'near_signDelegateAction',
+  /**
+   * A batch of EVM calls Journear's relayer sends for the user, the network fee paid by Journear (an EIP-7702
+   * delegate). Sent only by an SDK of EVM_SPONSOR_SDK_MIN or later, for a chain the vault reported in
+   * `sponsoredChains`. Always the approval popup, never auto-approved; the vault builds the approval subject from the API's prepare
+   * answer and its own build manifest, never from the page.
+   */
+  'evm_sendSponsored',
 ] as const;
 
 export type PortMethod = (typeof PORT_METHODS)[number];
@@ -265,6 +317,7 @@ export const SIGN_METHODS = [
   'near_signTransaction',
   'near_signMessage',
   'near_signDelegateAction',
+  'evm_sendSponsored',
 ] as const satisfies readonly PortMethod[];
 
 export type SignMethod = (typeof SIGN_METHODS)[number];
@@ -314,7 +367,32 @@ export interface PortParamsMap {
   near_signMessage: { message: string; recipient: string; nonce: string; callbackUrl?: string };
   /** `delegateAction`: base64 of a borsh NEP-366 `DelegateAction` (without NEP-461's prefix) from the user's account. */
   near_signDelegateAction: { network: NearNetwork; delegateAction: string };
+  /** 1 to EVM_SPONSOR_MAX_CALLS calls on `chainId`, each value `0x0` (sponsored calls carry no value) with a function. */
+  evm_sendSponsored: { chainId: number; calls: SponsoredCallRequest[] };
 }
+
+/** One call of evm_sendSponsored: the target, `0x0` (always), and its calldata (a 4-byte selector and its arguments). */
+export interface SponsoredCallRequest {
+  to: string;
+  value: '0x0';
+  data: `0x${string}`;
+}
+
+/**
+ * The limits of a sponsored batch, as `@hana-id/core/evm-sponsor` has them (EVM_SPONSOR_MAX_CALLS,
+ * EVM_SPONSOR_MAX_CALL_DATA_BYTES): copied here so the root entry doesn't reach that module (a test keeps them equal).
+ */
+export const SPONSORED_MAX_CALLS = 8;
+export const SPONSORED_MAX_CALL_DATA_BYTES = 8192;
+
+const isSponsoredCall = (v: unknown): v is SponsoredCallRequest =>
+  isPlainObject(v) &&
+  exactKeys(v, ['to', 'value', 'data']) &&
+  isAddressFor('evm', v.to) &&
+  v.value === '0x0' &&
+  isHex(v.data) &&
+  v.data.length >= 2 + 8 &&
+  v.data.length <= 2 + 2 * SPONSORED_MAX_CALL_DATA_BYTES;
 
 /**
  * `popupOpened: true` (only on APPROVAL_POPUP_METHODS): the SDK opened `{authOrigin}/approve?from=partner&v=…` in the
@@ -425,6 +503,16 @@ const PARAMS: { [M in PortMethod]: (p: unknown) => PortParamsMap[M] | null } = {
     }
     return out;
   },
+  evm_sendSponsored: (p) =>
+    isPlainObject(p) &&
+    exactKeys(p, ['chainId', 'calls']) &&
+    isInt(p.chainId, 1, Number.MAX_SAFE_INTEGER) &&
+    Array.isArray(p.calls) &&
+    p.calls.length >= 1 &&
+    p.calls.length <= SPONSORED_MAX_CALLS &&
+    p.calls.every(isSponsoredCall)
+      ? { chainId: p.chainId, calls: (p.calls as SponsoredCallRequest[]).map((c) => ({ to: c.to, value: c.value, data: c.data })) }
+      : null,
 };
 
 /** A NEP-413 recipient or callback URL: one line of 1 to NEP413_MAX_FIELD_BYTES bytes of visible text. */
@@ -481,6 +569,13 @@ export interface PortAddresses {
  */
 export const NEAR_SDK_MIN = '0.4.0';
 
+/**
+ * The first SDK version that takes `sponsoredChains` in StatusResult and sends evm_sendSponsored. The vault adds
+ * `sponsoredChains` only for an SDK whose `hana:hello` names this version or later (an older SDK's validators refuse a
+ * key they don't know).
+ */
+export const EVM_SPONSOR_SDK_MIN = '0.5.0';
+
 export interface StatusResult {
   status: VaultStatus;
   addresses?: PortAddresses;
@@ -492,7 +587,20 @@ export interface StatusResult {
    * SUPPORT_ID_SDK_MIN or later (the vault reads the hello's `sdk`).
    */
   supportId?: string;
+  /**
+   * The EVM chains whose network fees Journear pays in this build (its manifest's `evm.sponsor`), ascending:
+   * the chains evm_sendSponsored may name. Present only when there is one, and only to an SDK of EVM_SPONSOR_SDK_MIN
+   * or later. A build property, so the same logged in or out; the vault and the API still decide each request.
+   */
+  sponsoredChains?: number[];
 }
+
+/** At most this many sponsored chains in a status (the manifest's bound). */
+export const SPONSORED_CHAINS_MAX = 4;
+
+/** 1 to SPONSORED_CHAINS_MAX distinct positive chain IDs, ascending. */
+const isSponsoredChains = (v: unknown): v is number[] =>
+  Array.isArray(v) && v.length >= 1 && v.length <= SPONSORED_CHAINS_MAX && v.every((c, i) => isInt(c, 1, Number.MAX_SAFE_INTEGER) && (i === 0 || c > (v[i - 1] as number)));
 
 export interface LoginResult {
   addresses: PortAddresses;
@@ -586,6 +694,8 @@ export interface PortResultMap {
   near_signMessage: { accountId: string; publicKey: string; signature: string };
   /** base64 64-byte signature and base64 borsh SignedDelegateAction (for hana.near.relay or any NEP-366 relayer). */
   near_signDelegateAction: { signature: string; signedDelegateAction: string };
+  /** The relayer's transaction hash, once the receipt shows the batch executed (the delegate's `Executed` event). */
+  evm_sendSponsored: { transactionHash: `0x${string}`; status: 'executed' };
 }
 
 /**
@@ -621,8 +731,9 @@ const isSig65 = (v: unknown): v is `0x${string}` => typeof v === 'string' && /^0
 const isSignedBy = (v: unknown, key: string): boolean => isPlainObject(v) && exactKeys(v, [key, 'signerAddress']) && isAddressFor('stellar', v.signerAddress);
 
 function isStatusResult(v: unknown, extra: readonly string[] = []): v is StatusResult {
-  if (!isPlainObject(v) || !exactKeys(v, ['status', 'persistence'], ['addresses', 'expiresAtMs', 'supportId', ...extra])) return false;
+  if (!isPlainObject(v) || !exactKeys(v, ['status', 'persistence'], ['addresses', 'expiresAtMs', 'supportId', 'sponsoredChains', ...extra])) return false;
   if (!isPersistence(v.persistence)) return false;
+  if (v.sponsoredChains !== undefined && !isSponsoredChains(v.sponsoredChains)) return false;
   if (v.status === 'logged_out') return v.addresses === undefined && v.expiresAtMs === undefined && v.supportId === undefined;
   return v.status === 'logged_in' && isPortAddresses(v.addresses) && isMs(v.expiresAtMs) && (v.supportId === undefined || isSupportId(v.supportId));
 }
@@ -685,6 +796,7 @@ const RESULTS: { [M in PortMethod]: (r: unknown) => boolean } = {
     /^ed25519:[1-9A-HJ-NP-Za-km-z]{32,44}$/u.test(r.publicKey) &&
     isSig64Base64(r.signature),
   near_signDelegateAction: (r) => isPlainObject(r) && exactKeys(r, ['signature', 'signedDelegateAction']) && isSig64Base64(r.signature) && isBase64(r.signedDelegateAction, APPROVAL_MESSAGE_MAX_BYTES),
+  evm_sendSponsored: (r) => isPlainObject(r) && exactKeys(r, ['transactionHash', 'status']) && typeof r.transactionHash === 'string' && /^0x[0-9a-fA-F]{64}$/u.test(r.transactionHash) && r.status === 'executed',
 };
 
 export type PortReply<M extends PortMethod = PortMethod> = { v: 1; id: string; result: PortResultMap[M] } | { v: 1; id: string; error: ProtocolError };
@@ -923,6 +1035,15 @@ export interface WindowMessageMap {
      * `/share-email?from=login`, where the vault shows the email sharing sheet if this user hasn't answered it yet.
      */
     emailShare?: true;
+    /** The other apps that use this wallet (OtherApps), shown under who is asking. Only when there is one. */
+    otherApps?: OtherApps;
+    /**
+     * The vault doesn't know whether other apps use this wallet (no answer yet, none kept): the window says they may.
+     * Never beside `otherApps`.
+     */
+    otherAppsUnknown?: true;
+    /** Where the page asking sits (FrameSite), only when it is framed. */
+    frame?: FrameSite;
   };
   /**
    * Hana Home page → its own sign-in child (`/login?mode=home`), in answer to the child's `hana:auth-hello`. The nonce
@@ -963,6 +1084,27 @@ export interface WindowMessageMap {
     relayKey: Uint8Array;
     /** As `hana:home-params`: the exit Google client, answered to `/home/callback`. */
     exit?: true;
+  };
+  /**
+   * Hana Home page → its own sign-in child (`/login?mode=home`), to cancel one link that is still waiting: a Google
+   * sign-in whose nonce is the contract's `link_change` "cancel" nonce over (signer, scope, root, member, epoch, salt),
+   * which the child recomputes from these fields (`linkChangeNonce`), so the child never sends Google a nonce for any
+   * other change. The shared Google client only (no `exit`: the exit client can't make link changes). Carries relayKey;
+   * taken only from the same-origin opener on the Home page. It names no app.
+   */
+  'hana:home-cancel-params': {
+    signer: string;
+    clientId: string;
+    scopeId: string;
+    /** The account root's identity key, hex. */
+    rootKey: string;
+    /** The waiting member's identity key, hex. */
+    memberKey: string;
+    epoch: number;
+    salt: Uint8Array;
+    nonce: string;
+    relayId: string;
+    relayKey: Uint8Array;
   };
   /**
    * Login popup → vault: the popup is about to navigate to Google (`google`, from any Hana page, every time), it is
@@ -1025,6 +1167,29 @@ export interface WindowMessageMap {
      * it refuses it; the vault has already decided the request with the same book.
      */
     demoPrices?: unknown;
+    /**
+     * The partner label documents (their text, `journear-labels/1`) the vault took from its own `GET /v1/app`
+     * read under its freshness window (PARTNER_LABELS_FRESH_MS), after its own hash, parse, network and duplicate
+     * checks, for this request's chain. The popup parses each again with its own parser and shows a label only for a
+     * request that matches one exactly. Present only when there is one, so every other request sends the message older
+     * pages take.
+     */
+    partnerLabels?: string[];
+    /**
+     * What only the chain can tell a label match, as the vault read it: for a NEAR request to an account a label
+     * describes, that account's code hash (canonical base58 of 32 bytes) when both of the env's providers agreed on it
+     * at a final block. Only beside `partnerLabels`; the popup uses it only when `account` is the request's receiver.
+     */
+    partnerLabelFacts?: { near: { account: string; codeHash: string } };
+    /** The other apps that use this wallet (OtherApps), shown under who is asking. Only when there is one. */
+    otherApps?: OtherApps;
+    /**
+     * The vault doesn't know whether other apps use this wallet (no answer yet, none kept): the window says they may.
+     * Never beside `otherApps`.
+     */
+    otherAppsUnknown?: true;
+    /** Where the page asking sits (FrameSite), only when it is framed. */
+    frame?: FrameSite;
   };
   'hana:approve-result': { id: string; approved: boolean; digest: Uint8Array };
   'hana:approve-bye': Record<string, never>;
@@ -1054,6 +1219,8 @@ export interface WindowMessageMap {
      * the vault's build pins, so an app without a logo sends exactly the message older pages take.
      */
     logoUrl?: string;
+    /** Where the page asking sits (FrameSite), only when it is framed. */
+    frame?: FrameSite;
   };
   /**
    * Vault → export window: the session ended (logout, revoke, expiry, a newer login) or the vault's export job did;
@@ -1081,6 +1248,12 @@ export interface WindowMessageMap {
      * the vault's build pins, so an app without a logo sends exactly the message older pages take.
      */
     logoUrl?: string;
+    /** The other apps that use this wallet (as in hana:approve-request). */
+    otherApps?: OtherApps;
+    /** As in hana:approve-request. */
+    otherAppsUnknown?: true;
+    /** Where the page asking sits (FrameSite), only when it is framed. */
+    frame?: FrameSite;
   };
   /** Approval popup → vault: Allow (guarded like Approve) or Decline, with consentDigest of what it rendered. */
   'hana:consent-result': { id: string; allowed: boolean; digest: Uint8Array };
@@ -1106,6 +1279,8 @@ export interface WindowMessageMap {
     sealedEmail: string;
     proof: { sessionPublicKey: Uint8Array; issuedAtMs: number; nonce: Uint8Array; signature: Uint8Array };
     logoUrl?: string;
+    /** Where the page asking sits (FrameSite), only when it is framed. */
+    frame?: FrameSite;
   };
   /** Vault → the sheet: nothing to ask (already answered, sharing off, no address): the window closes. */
   'hana:email-share-close': Record<string, never>;
@@ -1160,6 +1335,7 @@ export const APPROVAL_KIND: Readonly<Record<SignMethod, ApprovalKind>> = {
   near_signTransaction: 'near_tx',
   near_signMessage: 'near_message',
   near_signDelegateAction: 'near_delegate',
+  evm_sendSponsored: 'evm_sponsored',
 };
 const isApprovalKind = (v: unknown): v is ApprovalKind => (APPROVAL_KINDS as readonly unknown[]).includes(v);
 
@@ -1177,8 +1353,10 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
   'hana:hello': (m) => exactKeys(m, ['v', 't', 'sdk']) && typeof m.sdk === 'string' && /^[0-9A-Za-z.+-]{1,32}$/u.test(m.sdk),
   'hana:auth-hello': (m) => exactKeys(m, ['v', 't']),
   'hana:auth-params': (m) =>
-    exactKeys(m, ['v', 't', 'pk', 'appName', 'parentOrigin', 'scopeId', 'signer', 'clientId', 'mode', 'sessionPublicKey', 'expiresAtMs', 'salt', 'keyIndex', 'maxUses', 'nonce', 'relayId', 'relayKey'], ['methods', 'method', 'emailHint', 'followKey', 'task', 'emailRecord', 'logoUrl', 'emailShare']) &&
+    exactKeys(m, ['v', 't', 'pk', 'appName', 'parentOrigin', 'scopeId', 'signer', 'clientId', 'mode', 'sessionPublicKey', 'expiresAtMs', 'salt', 'keyIndex', 'maxUses', 'nonce', 'relayId', 'relayKey'], ['methods', 'method', 'emailHint', 'followKey', 'task', 'emailRecord', 'logoUrl', 'emailShare', 'otherApps', 'otherAppsUnknown', 'frame']) &&
     (m.logoUrl === undefined || isLogoUrl(m.logoUrl)) &&
+    (m.frame === undefined || isFrameSite(m.frame, m.parentOrigin)) &&
+    otherAppsFields(m) &&
     (m.emailShare === undefined || (m.emailShare === true && m.task === undefined)) &&
     (m.followKey === undefined || (isBytes(m.followKey, 32, 32) && (Array.isArray(m.methods) || m.task !== undefined || m.emailRecord === true))) &&
     (m.emailRecord === undefined || (m.emailRecord === true && m.followKey !== undefined && m.methods === undefined && m.task === undefined)) &&
@@ -1233,11 +1411,28 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
     isNonce(m.nonce) &&
     isRelayId(m.relayId) &&
     isBytes(m.relayKey, 32, 32),
+  'hana:home-cancel-params': (m) =>
+    exactKeys(m, ['v', 't', 'signer', 'clientId', 'scopeId', 'rootKey', 'memberKey', 'epoch', 'salt', 'nonce', 'relayId', 'relayKey']) &&
+    isNearAccountId(m.signer) &&
+    isClientId(m.clientId) &&
+    isScopeId(m.scopeId) &&
+    isIdentityKeyHex(m.rootKey) &&
+    isIdentityKeyHex(m.memberKey) &&
+    m.rootKey !== m.memberKey &&
+    isMs(m.epoch) &&
+    isBytes(m.salt, SALT_MIN_BYTES, SALT_MAX_BYTES) &&
+    isNonce(m.nonce) &&
+    isRelayId(m.relayId) &&
+    isBytes(m.relayKey, 32, 32),
   'hana:auth-progress': (m) => exactKeys(m, ['v', 't', 'stage']) && (m.stage === 'email_code' || m.stage === 'google' || m.stage === 'relayed' || m.stage === 'back'),
   'hana:auth-progress-ack': (m) => exactKeys(m, ['v', 't', 'stage']) && (m.stage === 'email_code' || m.stage === 'google' || m.stage === 'relayed' || m.stage === 'back'),
   'hana:approve-hello': (m) => exactKeys(m, ['v', 't']),
   'hana:approve-request': (m) => {
-    if (!exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'kind', 'chain', 'address', 'bytes', 'context', 'position', 'queued'], ['autoApprove', 'testApp', 'mainnetDemo', 'logoUrl', 'supportId', 'emailShared', 'demoPrices'])) return false;
+    if (!exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'kind', 'chain', 'address', 'bytes', 'context', 'position', 'queued'], ['autoApprove', 'testApp', 'mainnetDemo', 'logoUrl', 'supportId', 'emailShared', 'demoPrices', 'partnerLabels', 'partnerLabelFacts', 'otherApps', 'otherAppsUnknown', 'frame'])) return false;
+    if (!otherAppsFields(m)) return false;
+    if (m.frame !== undefined && !isFrameSite(m.frame, m.parentOrigin)) return false;
+    if (m.partnerLabels !== undefined && !isLabelTexts(m.partnerLabels)) return false;
+    if (m.partnerLabelFacts !== undefined && (m.partnerLabels === undefined || !isLabelFacts(m.partnerLabelFacts))) return false;
     if (m.mainnetDemo !== undefined && (m.mainnetDemo !== true || m.testApp !== true)) return false;
     if (m.demoPrices !== undefined && !isPlainObject(m.demoPrices)) return false;
     if (m.logoUrl !== undefined && !isLogoUrl(m.logoUrl)) return false;
@@ -1263,8 +1458,9 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
   'hana:export-hello': (m) => exactKeys(m, ['v', 't']),
   'hana:export-end': (m) => exactKeys(m, ['v', 't']),
   'hana:export-context': (m) =>
-    exactKeys(m, ['v', 't', 'pk', 'appName', 'parentOrigin', 'scopeId', 'signer', 'keyIndex', 'chain', 'address'], ['sessionExpiresAtMs', 'logoUrl']) &&
+    exactKeys(m, ['v', 't', 'pk', 'appName', 'parentOrigin', 'scopeId', 'signer', 'keyIndex', 'chain', 'address'], ['sessionExpiresAtMs', 'logoUrl', 'frame']) &&
     (m.sessionExpiresAtMs === undefined || isMs(m.sessionExpiresAtMs)) &&
+    (m.frame === undefined || isFrameSite(m.frame, m.parentOrigin)) &&
     (m.logoUrl === undefined || isLogoUrl(m.logoUrl)) &&
     isPublishableKey(m.pk) &&
     isAppName(m.appName) &&
@@ -1275,7 +1471,9 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
     isWalletChain(m.chain) &&
     isAddressFor(m.chain, m.address),
   'hana:consent-request': (m) =>
-    exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'policy', 'policyId', 'expiresAtMs', 'position', 'queued'], ['testApp', 'mainnetDemo', 'logoUrl']) &&
+    exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'policy', 'policyId', 'expiresAtMs', 'position', 'queued'], ['testApp', 'mainnetDemo', 'logoUrl', 'otherApps', 'otherAppsUnknown', 'frame']) &&
+    otherAppsFields(m) &&
+    (m.frame === undefined || isFrameSite(m.frame, m.parentOrigin)) &&
     (m.testApp === undefined || m.testApp === true) &&
     (m.mainnetDemo === undefined || (m.mainnetDemo === true && m.testApp === true)) &&
     (m.logoUrl === undefined || isLogoUrl(m.logoUrl)) &&
@@ -1291,7 +1489,8 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
   'hana:auto-approve-stop': (m) => exactKeys(m, ['v', 't']),
   'hana:email-share-hello': (m) => exactKeys(m, ['v', 't']),
   'hana:email-share-request': (m) =>
-    exactKeys(m, ['v', 't', 'pk', 'appName', 'parentOrigin', 'ownGoogleClient', 'state', 'sealedEmail', 'proof'], ['logoUrl']) &&
+    exactKeys(m, ['v', 't', 'pk', 'appName', 'parentOrigin', 'ownGoogleClient', 'state', 'sealedEmail', 'proof'], ['logoUrl', 'frame']) &&
+    (m.frame === undefined || isFrameSite(m.frame, m.parentOrigin)) &&
     isPublishableKey(m.pk) &&
     isAppName(m.appName) &&
     isOrigin(m.parentOrigin) &&
@@ -1313,6 +1512,50 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
   'hana:email-revoked': (m) => exactKeys(m, ['v', 't', 'ok']) && typeof m.ok === 'boolean',
 };
 
+/**
+ * OtherApps as a window takes it: a count of at least one, and exactly the first min(count, OTHER_APPS_NAMES_MAX)
+ * names, each a non-empty display-safe line of at most OTHER_APP_NAME_MAX units (no control, bidi or invisible
+ * character), nothing else.
+ */
+/** A window message's `otherApps` (OtherApps) or `otherAppsUnknown` (exactly true), at most one of them. */
+function otherAppsFields(m: Obj): boolean {
+  if (m.otherAppsUnknown !== undefined && (m.otherAppsUnknown !== true || m.otherApps !== undefined)) return false;
+  return m.otherApps === undefined || isOtherApps(m.otherApps);
+}
+
+export function isOtherApps(v: unknown): v is OtherApps {
+  if (!isPlainObject(v) || !exactKeys(v, ['count', 'names'])) return false;
+  if (!isInt(v.count, 1, OTHER_APPS_COUNT_MAX) || !Array.isArray(v.names)) return false;
+  if (v.names.length !== Math.min(v.count as number, OTHER_APPS_NAMES_MAX)) return false;
+  return v.names.every((n) => isStr(n, 1, OTHER_APP_NAME_MAX) && n.trim() === n && isDisplaySafeLine(n));
+}
+
+/** 1 to APPROVAL_LABELS_MAX non-empty texts, together at most APPROVAL_LABELS_MAX_BYTES of UTF-8. */
+function isLabelTexts(v: unknown): v is string[] {
+  if (!Array.isArray(v) || v.length < 1 || v.length > APPROVAL_LABELS_MAX) return false;
+  let total = 0;
+  for (const t of v) {
+    if (typeof t !== 'string' || t.length === 0 || t.length > APPROVAL_LABELS_MAX_BYTES) return false;
+    total += utf8Length(t);
+    if (total > APPROVAL_LABELS_MAX_BYTES) return false;
+  }
+  return true;
+}
+
+/** D900: `{near: {account, codeHash}}`, a NEAR account id and a canonical base58 hash of 32 bytes, nothing else. */
+function isLabelFacts(v: unknown): boolean {
+  if (!isPlainObject(v) || !exactKeys(v, ['near'])) return false;
+  const n = v.near;
+  if (!isPlainObject(n) || !exactKeys(n, ['account', 'codeHash'])) return false;
+  if (typeof n.account !== 'string' || !isNearAccountId(n.account) || typeof n.codeHash !== 'string' || n.codeHash.length > 44) return false;
+  try {
+    const bytes = base58.decode(n.codeHash);
+    return bytes.length === 32 && base58.encode(bytes) === n.codeHash;
+  } catch {
+    return false;
+  }
+}
+
 function isAutoApproveNote(v: unknown): v is AutoApproveNote {
   return (
     isPlainObject(v) &&
@@ -1329,7 +1572,7 @@ function isAutoApproveNote(v: unknown): v is AutoApproveNote {
  */
 export function parseWindowMessage<T extends WindowMessageType>(data: unknown, allowed: readonly T[]): WindowMessage<T> | null {
   if (!isPlainObject(data) || data.v !== PROTOCOL_VERSION || typeof data.t !== 'string' || !(allowed as readonly string[]).includes(data.t) || !Object.hasOwn(FIELDS, data.t)) return null;
-  const cap = data.t === 'hana:approve-request' || data.t === 'hana:consent-request' ? APPROVAL_MESSAGE_MAX_BYTES : MESSAGE_MAX_BYTES;
+  const cap = data.t === 'hana:approve-request' ? APPROVE_REQUEST_MAX_BYTES : data.t === 'hana:consent-request' ? APPROVAL_MESSAGE_MAX_BYTES : MESSAGE_MAX_BYTES;
   if (messageSize(data, cap) === Number.POSITIVE_INFINITY) return null;
   return FIELDS[data.t as WindowMessageType](data) ? (data as WindowMessage<T>) : null;
 }
@@ -1354,6 +1597,9 @@ export function approvalChain(request: Extract<PortRequest, { method: SignMethod
  * - near_signTransaction: the borsh Transaction, context {nearNetwork}
  * - near_signDelegateAction: the borsh DelegateAction (no NEP-461 prefix), context {nearNetwork}
  * - near_signMessage: NEP-413's u32le(2^31 + 413) ‖ borsh(Payload), no context (NEP-413 names no network)
+ * - evm_sendSponsored: none here. Its subject (`@hana-id/core/evm-sponsor` encodeSponsorSubject, context {chainId})
+ *   holds what the vault chooses (the delegate, the relayer, the nonces, the deadline, the gas floor) from the API's
+ *   prepare answer and its own build manifest, so the vault builds it (sponsoredApprovalContent); this throws.
  */
 export function approvalContent(request: Extract<PortRequest, { method: SignMethod }>): { bytes: Uint8Array; context: ApprovalContext } {
   switch (request.method) {
@@ -1382,6 +1628,8 @@ export function approvalContent(request: Extract<PortRequest, { method: SignMeth
       return { bytes: base64Decode(request.params.delegateAction), context: { nearNetwork: request.params.network } };
     case 'near_signMessage':
       return { bytes: nep413Bytes(request.params), context: {} };
+    case 'evm_sendSponsored':
+      throw new Error('A sponsored action’s approval subject is built by the vault (sponsoredApprovalContent)');
   }
 }
 

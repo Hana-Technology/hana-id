@@ -24,6 +24,14 @@ export function bootVault(win: Window, env: HanaEnv, scriptStart?: number): Vaul
       const list = win.location.ancestorOrigins;
       return list && list.length > 0 ? Array.from(list) : undefined;
     },
+    // D934: a cross-origin parent's `top` is readable in every browser (WindowProxy); a throw reads as top-level.
+    parentIsTop: () => {
+      try {
+        return win.parent === win.top;
+      } catch {
+        return true;
+      }
+    },
     onMessage: (listener) =>
       win.addEventListener('message', (e: MessageEvent) => listener({ data: e.data as unknown, origin: e.origin, source: e.source, ports: e.ports })),
     open: (url, name, features) => win.open(url, name, features) as WindowRef | null,
@@ -47,5 +55,16 @@ export function bootVault(win: Window, env: HanaEnv, scriptStart?: number): Vaul
     ...(win.performance ? { perfNow: () => win.performance.now() } : {}),
     ...(scriptStart !== undefined ? { boot: { scriptStart } } : {}),
     deviceLabel: deviceLabel(win.navigator?.userAgent),
+    // D912: the last answer about the other apps that use the wallet, kept on the vault origin (null when refused).
+    keptStore: localStore(win),
   });
+}
+
+/** The vault origin's localStorage, or null when the browser refuses it (blocked storage, a sandboxed frame). */
+function localStore(win: Window): Storage | null {
+  try {
+    return win.localStorage;
+  } catch {
+    return null;
+  }
 }

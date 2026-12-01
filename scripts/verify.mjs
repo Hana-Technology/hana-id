@@ -1,13 +1,17 @@
 #!/usr/bin/env node
-// `pnpm verify`: the local gate while CI is off (D387, D413; docs/operations.md "CI and git"). Runs what CI would run
-// for the change, picked from the diff against origin/develop with CI's own rules (scripts/ci-changes.mjs, D383),
-// cheapest first, failing fast:
+// `pnpm verify`: the local gate before a merge (D413; docs/operations.md "CI and git"), with CI on or off (D387,
+// D857). Runs what CI runs for the change, picked from the diff against origin/develop with CI's own rules
+// (scripts/ci-changes.mjs, D383), cheapest first, failing fast:
 //
 //   pnpm verify --quick   lockfile, gitleaks, typecheck and unit tests of the affected packages, the docs checks
-//   pnpm verify           + what a develop push ran in CI: contract (cargo test + wasm) and sandbox e2e if Rust
-//                           changed; SDK pack check and Playwright on Chromium if web code changed
+//   pnpm verify           + what CI runs on a PR: contract (cargo test + wasm) and sandbox e2e if Rust changed; SDK
+//                           pack check and Playwright on Chromium if web code changed; the EVM delegate (forge fmt,
+//                           test + artifacts check) if it changed and Foundry is installed; the anvil lane (EVM gas
+//                           sponsorship on a real node, D868) if sponsorship code changed and anvil is installed (CI's
+//                           pushes after a merge add Playwright on Firefox and WebKit, as --full does)
 //   pnpm verify --full    everything whatever changed: all packages, the Rust jobs, the pack check, Playwright on
-//                           Chromium, Firefox and WebKit
+//                           Chromium, Firefox and WebKit, and the reviewed NEAR rebuild (D885: each reviewed contract
+//                           rebuilt with the deploy tool's command against every recorded code hash)
 //
 //   --all          ignore the diff: every package and job of the chosen tier (--full implies it)
 //   --base <ref>   measure the change from merge-base(<ref>, HEAD) instead of origin/develop (the working tree and
@@ -18,9 +22,10 @@
 // Phases run one after another; a phase's lanes run side by side, a lane's steps one after another (D423):
 //
 //   0  lockfile
-//   1  gitleaks | typecheck | contract (cargo test + wasm) | dependency advisories (--full)
+//   1  gitleaks | typecheck | contract (cargo test + wasm, then the reviewed NEAR rebuild in --full) | EVM delegate (forge)
+//      | dependency advisories (--full)
 //   2  unit tests | docs checks                          (alone: see below)
-//   3  sandbox e2e | SDK pack check                      (Rust nodes beside a short build)
+//   3  sandbox e2e | anvil lane | SDK pack check         (local nodes beside a short build)
 //   4  Playwright                                        (alone: browsers beside 8 sandbox nodes made Firefox's
 //                                                         timing-sensitive specs time out, 2026-11-06)
 //
@@ -34,7 +39,7 @@ import { appendFileSync, closeSync, existsSync, mkdtempSync, openSync, readFileS
 import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CI_FILES, classify, isDocOnly } from './ci-changes.mjs';
+import { CI_FILES, EVM_DIR, classify, evmChanged, isDocOnly } from './ci-changes.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -266,6 +271,52 @@ export const BROWSERS = ['chromium', 'firefox', 'webkit'];
  * guestbook (D744) and stamps contract (D796). The test-only mock-mpc is built by the sandbox tests. */
 export const CONTRACT_CRATES = ['contracts/hana-signer', 'contracts/hana-guestbook', 'contracts/hana-stamps'];
 
+/** Whether Foundry's `forge` runs here (the EVM delegate's step skips without it, D841). */
+export function hasForge() {
+  return spawnSync('forge', ['--version'], { stdio: 'ignore' }).status === 0;
+}
+
+/** Whether Foundry's `anvil` and `cast` run here (the anvil lane skips without them, D868). */
+export function hasAnvil() {
+  return ['anvil', 'cast'].every((t) => spawnSync(t, ['--version'], { stdio: 'ignore' }).status === 0);
+}
+
+/**
+ * What the anvil lane (apps/api/test-anvil, D868: the sponsorship handlers, the relayer object and the delegate's real
+ * bytecode on a local node) reads: a change to any of these runs it. Prefixes end in `/`.
+ */
+export const EVM_SPONSOR_INPUTS = [
+  'apps/api/src/evm/',
+  'apps/api/src/evm-relayer.ts',
+  'apps/api/src/evm-relayer-staff.ts',
+  'apps/api/src/handlers.ts',
+  'apps/api/src/rate-limiter.ts',
+  'apps/api/migrations/',
+  'apps/api/test-anvil/',
+  'apps/api/vitest.anvil.config.ts',
+  'apps/api/vitest.config.ts',
+  'apps/api/scripts/gen-wrangler.ts',
+  'apps/api/test/evm-sponsor-helpers.ts',
+  'apps/api/test/helpers.ts',
+  'apps/api/test/vault-helpers.ts',
+  'packages/core/src/evm-sponsor/',
+  'packages/core/src/sponsor-session.ts',
+  'packages/env/src/evm-sponsor.ts',
+  'contracts/evm-delegate/',
+  'scripts/lib/evm-delegate-artifacts.ts',
+  'scripts/lib/evm-delegate-deploy.ts',
+  'scripts/lib/evm-rpc.ts',
+  'scripts/test/anvil.ts',
+  'pnpm-lock.yaml',
+];
+/** Whether a change needs the anvil lane. */
+export const evmSponsorChanged = (files) => files.some((f) => CI_FILES.includes(f) || EVM_SPONSOR_INPUTS.some((p) => (p.endsWith('/') ? f.startsWith(p) : f === p)));
+
+/** Whether the EVM delegate's Solidity dependencies are installed (by `pnpm install`: they are workspace packages). */
+export function hasEvmDeps(root = ROOT) {
+  return ['@openzeppelin/contracts/package.json', 'forge-std/src/Test.sol'].every((f) => existsSync(join(root, EVM_DIR, 'node_modules', f)));
+}
+
 /** Sandbox tests run this many at a time, each with its own sandbox node (D423; CI's e2e job runs the same). */
 export const SANDBOX_TEST_THREADS = 8;
 
@@ -274,12 +325,15 @@ export const SANDBOX_TEST_THREADS = 8;
  * lane's steps in plan order (a step's lane defaults to its id: a lane of its own).
  *
  * @param {{ mode: 'quick' | 'default' | 'full', files: string[] | null, pkgs: object[],
- *   reads: Map<string, { code: Set<string>, test: Set<string> }>, dirty?: boolean, cpus?: number }} o
+ *   reads: Map<string, { code: Set<string>, test: Set<string> }>, dirty?: boolean, cpus?: number,
+ *   forge?: boolean, evmDeps?: boolean, anvil?: boolean }} o forge, evmDeps, anvil: whether Foundry's forge, the delegate's
+ *   dependencies and anvil (with cast) are there
  */
-export function plan({ mode, files, pkgs, reads, dirty = false, cpus = availableParallelism() }) {
+export function plan({ mode, files, pkgs, reads, dirty = false, cpus = availableParallelism(), forge = hasForge(), evmDeps = hasEvmDeps(), anvil = hasAnvil() }) {
   const scope = mode === 'full' ? null : files;
   const sel = selectPackages(scope, pkgs, reads);
-  const jobs = scope === null || scope.some((f) => VERIFY_FILES.includes(f)) ? { rust: true, web: true } : classify(scope);
+  const jobs = scope === null || scope.some((f) => VERIFY_FILES.includes(f)) ? { rust: true, web: true, evm: true } : { ...classify(scope), evm: evmChanged(scope) };
+  const sponsor = scope === null || scope.some((f) => VERIFY_FILES.includes(f)) || evmSponsorChanged(scope);
   const unit = sel.all ? sel : { ...sel, names: sel.names.filter((n) => !DOCS_PACKAGES.includes(n)) };
   const notQuick = mode === 'quick' ? 'not in --quick' : null;
   const browsers = mode === 'full' ? BROWSERS : ['chromium'];
@@ -305,6 +359,20 @@ export function plan({ mode, files, pkgs, reads, dirty = false, cpus = available
       cmd('cargo', ['test', '--locked'], dir),
       cmd('cargo', ['near', 'build', 'non-reproducible-wasm'], dir),
     ]), notQuick ?? (jobs.rust ? null : 'no Rust change')),
+    // Journear's reviewed NEAR calls (D885): rebuild each reviewed contract with the deploy tool's command and compare
+    // with every recorded deploy's code hash. In the contract lane, after its cargo builds (never beside the unit
+    // tests, D140), into its own target directory. Before a deploy, not each merge. Skips (passing) without cargo-near
+    // or Rust at the recorded versions, and says so in its log.
+    step('reviewed-near', 'reviewed NEAR rebuild (code hashes)', 1, [cmd('pnpm', ['--filter', '@hana-id/scripts', 'run', 'reviewed-near-rebuild'])], mode === 'full' ? null : 'only in --full', 'contract'),
+    // The EVM delegate (D841): the formatting, its Foundry tests, then the checked-in artifacts and test vector against the build. An
+    // optional toolchain, as the browsers are: without forge, or before `pnpm install`, it skips and says why.
+    step('evm', 'EVM delegate (forge fmt, test + artifacts check)', 1, [
+      cmd('forge', ['fmt', '--check'], EVM_DIR),
+      cmd('forge', ['test'], EVM_DIR),
+      cmd('node', ['scripts/generate.mjs', '--check'], EVM_DIR),
+    ], notQuick ?? (!jobs.evm ? 'no EVM delegate change'
+      : !forge ? 'Foundry not installed (no `forge` on PATH; contracts/evm-delegate/README.md)'
+        : !evmDeps ? 'its Solidity dependencies are not installed (run `corepack pnpm install`, then verify again)' : null)),
     // Needs the network and cargo-audit, and an advisory can fail it with no change here: before a deploy, not each merge.
     step('audit', 'dependency advisories', 1, [cmd('node', ['scripts/dep-audit.mjs'])], mode === 'full' ? null : 'only in --full'),
     // CI=true as in CI: vitest then fails on a stray `.only`. pnpm's default 4 at a time, for the PGlite suites; a
@@ -323,6 +391,10 @@ export function plan({ mode, files, pkgs, reads, dirty = false, cpus = available
       cmd('cargo', ['test', '--locked', '--', `--test-threads=${SANDBOX_TEST_THREADS}`], 'contracts/integration-tests'),
       cmd('pnpm', ['--filter', '@hana-id/api', 'run', 'test:sandbox'], '.', { HANA_SANDBOX_REQUIRED: '1' }),
     ], notQuick ?? (jobs.rust ? null : 'no Rust change')),
+    // EVM gas sponsorship on a local anvil (D868): the real handlers and relayer object (Workers pool) and the delegate's
+    // real bytecode, on its own free loopback port. Required once it runs (anvil is there): a missing node fails it.
+    step('anvil', 'anvil lane (EVM sponsorship on a local node)', 3, [cmd('pnpm', ['--filter', '@hana-id/api', 'run', 'test:anvil'], '.', { HANA_ANVIL_REQUIRED: '1' })],
+      notQuick ?? (!sponsor ? 'no EVM sponsorship change' : !anvil ? 'anvil not installed (no `anvil`/`cast` on PATH; contracts/evm-delegate/README.md)' : null)),
     step('pack', 'SDK pack check', 3, [cmd('pnpm', ['run', 'pack:check'])], notQuick ?? (jobs.web ? null : 'no web change'), 'web'),
     step('e2e', `Playwright (${browsers.join(', ')})`, 4, [cmd('pnpm', ['--filter', '@hana-id/e2e', 'run', 'e2e', '--forbid-only', ...browsers.flatMap((b) => ['--project', b])])], notQuick ?? (jobs.web ? null : 'no web change')),
   ];
@@ -474,12 +546,26 @@ export async function schedule(p, { run = runStep, log = console.log, logDir } =
   return { results, failed, ms: Date.now() - t0, logDir: dir };
 }
 
+/**
+ * A line of help for a failure whose cause is known from its log, or null. The sandbox lane's first build in a fresh
+ * worktree downloads the near-sandbox binary (about 71 MB) in near-workspaces' build script; when that fails, the
+ * binary another checkout already has can be reused (docs/operations.md "CI and git", the sandbox e2e).
+ */
+export function failureHint(stepId, log) {
+  if (stepId === 'sandbox' && /Could not install sandbox|failed to run custom build command for `near-workspaces/u.test(log)) {
+    return 'hint: the near-sandbox binary did not download; set NEAR_SANDBOX_BIN_PATH to one another checkout has and run again (docs/operations.md "CI and git", the sandbox e2e).';
+  }
+  return null;
+}
+
 async function execute(p) {
   const { results, failed, ms, logDir } = await schedule(p);
   if (failed) {
     console.log(`\n--- ${failed.s.title}: \`${failed.out.failed}\`${failed.out.cwd === '.' ? '' : ` (in ${failed.out.cwd})`} failed. Last lines of ${failed.log}:\n`);
     console.log(tail(failed.log, 60));
     console.log('---');
+    const hint = failureHint(failed.s.id, tail(failed.log, 400));
+    if (hint) console.log(hint);
   }
   console.log(`\n${summaryTable(summaryRows(p.steps, results, failed, ms))}\n\nLogs: ${logDir}`);
   return failed ? 1 : 0;
@@ -550,7 +636,7 @@ async function main() {
   console.log(`verify ${o.mode === 'default' ? '(default)' : `--${o.mode}`} at ${head}${dirty ? ' + uncommitted changes' : ''}`);
   console.log(`  change:   ${change.reason}`);
   console.log(`  packages: ${p.selection.all ? 'all' : p.selection.names.join(', ') || 'none'} (${p.selection.reason})`);
-  console.log(`  jobs:     Rust ${p.jobs.rust ? 'affected' : 'not affected'}, web ${p.jobs.web ? 'affected' : 'not affected'}\n`);
+  console.log(`  jobs:     Rust ${p.jobs.rust ? 'affected' : 'not affected'}, web ${p.jobs.web ? 'affected' : 'not affected'}, EVM ${p.jobs.evm ? 'affected' : 'not affected'}\n`);
   if (o.plan) {
     for (const s of p.steps) {
       console.log(`${s.skip ? 'skip   ' : `phase ${s.phase}`}  ${s.title}${s.skip ? ` (${s.skip})` : s.lane === s.id ? '' : ` (lane ${s.lane}: one step after another)`}`);

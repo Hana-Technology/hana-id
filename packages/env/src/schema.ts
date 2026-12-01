@@ -1,12 +1,19 @@
+import { isDisplaySafeLine } from '@hana-id/core/display-safe';
 import { urlString, z } from './zod.ts';
 import { adminSchema, consoleSchema, dashboardRules, delayMs, emailSchema, filesSchema, usageSchema } from './dashboard.ts';
 import { CLOUDFLARE_ACCOUNT_ID_RE } from './cloudflare.ts';
 import { emailIssuerRules, emailIssuerSchema } from './email-issuer.ts';
+import { evmSchema, evmSponsorRules } from './evm-sponsor.ts';
 import { identityTokenRules, identityTokenSchema } from './identity.ts';
 import { hanaOriginProblem, isDevEnv, isLocalEnv, isLoopbackHost, siteOf } from './origins.ts';
 
 /** Independent RPC providers the pinned CKD network key must be read from, all agreeing (OPER-1, D100). */
 export const MIN_CKD_SOURCES = 3;
+
+/** A CKD key source as recorded: a host name with an optional port (no scheme, path or query, which may carry an API key). */
+const CKD_SOURCE_HOST_RE = /^[a-z0-9.-]+(:\d{1,5})?$/u;
+/** At most this many hosts in `ckdSourceOperators` (the recorded sources are at most 10; room to declare ahead of a re-pin). */
+export const MAX_CKD_SOURCE_OPERATORS = 20;
 
 /** At most this many `apiRpcFallbacks`: each can add a per-endpoint timeout to an API call (D435). */
 export const MAX_API_RPC_FALLBACKS = 3;
@@ -308,6 +315,161 @@ function nearRelayRules(m: { network: string; signer: string; relayer: string; o
   }
 }
 
+/** D894: partner labels on is for testnet only until piece 3 and a go-live decision (the same rule as D702's Users screen). */
+export function partnerLabelsProblem(m: { network: string; partnerLabels?: { enabled: boolean } | undefined }): string | null {
+  if (m.partnerLabels?.enabled !== true || m.network === 'testnet') return null;
+  return `partnerLabels.enabled is for testnet only (D894): turning partner labels on for ${m.network} needs its own decision first`;
+}
+
+/** The longest operator name (`rpcOperator`, `rpcFallbackOperator`, `apiRpcFallbackOperators`). */
+export const MAX_OPERATOR_NAME = 64;
+/**
+ * An operator name as compared (D903): NFKC, lower case, letters and digits only, so "FastNear", "FASTNEAR",
+ * " Fast Near " and "Fast-NEAR" are one operator.
+ */
+export const operatorKey = (name: string): string => name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+/** An operator name as written: trimmed, 1..MAX_OPERATOR_NAME characters, with a letter or digit, every character display-safe. */
+const operatorName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(MAX_OPERATOR_NAME)
+  .refine((v) => operatorKey(v) !== '', 'an operator name needs a letter or digit')
+  // Characters an operator name may not hold (after PR 129's review): controls, format characters (bidi overrides such
+  // as U+202E, zero-width), private use, line and paragraph separators and the other invisible fillers: the one shared
+  // rule, @hana-id/core `isDisplaySafeLine`, as for app names (D904: it was a copy until then).
+  .refine((v) => isDisplaySafeLine(v), 'an operator name must not hold a control, format (bidi, zero-width), separator or other invisible character');
+
+/**
+ * The NEAR providers' operators (D903), as a list (empty = fine). Everywhere: an operator is named only for an
+ * endpoint the manifest has, and `apiRpcFallbackOperators` names one per `apiRpcFallbacks` URL, in order. On a
+ * production network (anything but testnet): `rpcFallback`, `rpcOperator` and `rpcFallbackOperator` are required,
+ * and the two operators must differ (`operatorKey`): the pages' "both providers agree" checks (D263, D729, D900's code
+ * hash) protect only when the two endpoints are run by different operators, and a different domain is no proof
+ * (rpc.testnet.near.org is run by FastNear). With `apiRpcFallbacks`, `apiRpcFallbackOperators` is required there too
+ * (the API only fails over to them, never compares answers, so they may share an operator). On testnet one operator
+ * behind both is accepted (the Tech Lead, 2026-11-24): the fields are optional and may name the same operator.
+ */
+export function nearOperatorProblems(m: {
+  network: string;
+  rpcFallback?: string | undefined;
+  apiRpcFallbacks?: readonly string[] | undefined;
+  rpcOperator?: string | undefined;
+  rpcFallbackOperator?: string | undefined;
+  apiRpcFallbackOperators?: readonly string[] | undefined;
+}): { path: (string | number)[]; message: string }[] {
+  const out: { path: (string | number)[]; message: string }[] = [];
+  const at = (path: (string | number)[], message: string) => out.push({ path, message });
+  if (m.rpcFallbackOperator !== undefined && m.rpcFallback === undefined) at(['rpcFallbackOperator'], 'rpcFallbackOperator names the operator of rpcFallback, which the manifest doesn’t have');
+  if (m.apiRpcFallbackOperators !== undefined) {
+    if (m.apiRpcFallbacks === undefined) at(['apiRpcFallbackOperators'], 'apiRpcFallbackOperators names the operators of apiRpcFallbacks, which the manifest doesn’t have');
+    else if (m.apiRpcFallbackOperators.length !== m.apiRpcFallbacks.length) {
+      at(['apiRpcFallbackOperators'], `apiRpcFallbackOperators must name one operator per apiRpcFallbacks URL, in order (${m.apiRpcFallbacks.length}, got ${m.apiRpcFallbackOperators.length})`);
+    }
+  }
+  if (m.network === 'testnet') return out;
+  const where = `on a production network (${m.network})`;
+  if (m.rpcFallback === undefined) at(['rpcFallback'], `rpcFallback is required ${where}: the pages confirm what they read on two providers run by different operators (D263, D729, D900, D903)`);
+  if (m.rpcOperator === undefined) at(['rpcOperator'], `rpcOperator is required ${where}: name who runs rpc (a different domain is no proof of a different operator, D903)`);
+  if (m.rpcFallback !== undefined && m.rpcFallbackOperator === undefined) at(['rpcFallbackOperator'], `rpcFallbackOperator is required ${where}: name who runs rpcFallback (D903)`);
+  if (m.rpcOperator !== undefined && m.rpcFallbackOperator !== undefined && operatorKey(m.rpcOperator) === operatorKey(m.rpcFallbackOperator)) {
+    at(['rpcFallbackOperator'], `rpc and rpcFallback must be run by different operators ${where} (both are ${m.rpcOperator.trim()}): one operator behind both makes the two-provider checks one provider’s word (D903)`);
+  }
+  if (m.apiRpcFallbacks !== undefined && m.apiRpcFallbackOperators === undefined) at(['apiRpcFallbackOperators'], `apiRpcFallbackOperators is required ${where}: name who runs each apiRpcFallbacks URL, in order (D903)`);
+  return out;
+}
+
+/**
+ * Who runs the pinned CKD key's sources (D904), as a list (empty = fine). `fetch-ckd-key` pins the key only when every
+ * source answers and all of them report the same block hash and the same key (`readCkdKeyAgreed`): one failure or one
+ * disagreement and nothing is written. So a wrong pin needs every source to give the same wrong answer, and what that
+ * costs an attacker is the number of different operators behind the sources, not the number of hosts or domains (two
+ * hosts of one operator are one source of truth; rpc.testnet.near.org is run by FastNear). On a production network
+ * (anything but testnet): a pinned key needs its recorded source, every recorded host needs its operator in
+ * `ckdSourceOperators`, and the hosts must be run by at least MIN_CKD_SOURCES different operators (`operatorKey`), so
+ * a wrong pin needs that many independent operators to give the same wrong answer, as D100 meant by "three independent
+ * providers". On testnet the map is optional, may be partial and may name one operator for several hosts (the Tech Lead,
+ * 2026-11-24). Everywhere a host may be declared before it is recorded, so the map can be written before a re-pin.
+ */
+export function ckdSourceOperatorProblems(m: {
+  network: string;
+  ckdNetworkKey: string;
+  ckdNetworkKeySource?: { rpcs: readonly string[] } | undefined;
+  ckdSourceOperators?: Readonly<Record<string, string>> | undefined;
+}): { path: (string | number)[]; message: string }[] {
+  if (m.network === 'testnet') return [];
+  const out: { path: (string | number)[]; message: string }[] = [];
+  const where = `on a production network (${m.network})`;
+  const source = m.ckdNetworkKeySource;
+  if (source === undefined) {
+    if (!m.ckdNetworkKey.includes('UNSET')) out.push({ path: ['ckdNetworkKeySource'], message: `ckdNetworkKeySource is required with a pinned ckdNetworkKey ${where}: pin it with fetch-ckd-key, which records where the key was read (D100, D904)` });
+    return out;
+  }
+  const operators = m.ckdSourceOperators ?? {};
+  const unnamed = source.rpcs.filter((host) => !Object.hasOwn(operators, host));
+  if (unnamed.length > 0) {
+    out.push({ path: ['ckdSourceOperators'], message: `ckdSourceOperators must name who runs every ckdNetworkKeySource host ${where}; none for ${unnamed.join(', ')} (a different domain is no proof of a different operator, D904)` });
+    return out;
+  }
+  // One name per operator, as first written: "FastNear" and "fast near" are one.
+  const distinct = new Map<string, string>();
+  for (const host of source.rpcs) if (!distinct.has(operatorKey(operators[host]!))) distinct.set(operatorKey(operators[host]!), operators[host]!);
+  if (distinct.size < MIN_CKD_SOURCES) {
+    out.push({
+      path: ['ckdSourceOperators'],
+      message: `the pinned CKD key's sources must be run by at least ${MIN_CKD_SOURCES} different operators ${where}, got ${distinct.size} (${[...distinct.values()].join(', ')}): every source must agree, so a wrong pin needs only the operators behind them to agree on it (D904)`,
+    });
+  }
+  return out;
+}
+
+/**
+ * One host, one operator (D904, after PR 133's review): every field that names who runs a host must agree when two of
+ * them name the same host, on every network. The hosts: `rpc`'s (`rpcOperator`), `rpcFallback`'s
+ * (`rpcFallbackOperator`), each `apiRpcFallbacks` URL's (`apiRpcFallbackOperators`, in order, when the counts match) and
+ * each `ckdSourceOperators` key; compared by `operatorKey`. Without it a host named "FastNear" as an API fallback and
+ * "Pagoda" as a CKD source would count as two operators where there is one. Only declared names are compared: a host
+ * named in one field alone, or in none, is not a contradiction.
+ */
+export function operatorConflictProblems(m: {
+  rpc: string;
+  rpcFallback?: string | undefined;
+  apiRpcFallbacks?: readonly string[] | undefined;
+  rpcOperator?: string | undefined;
+  rpcFallbackOperator?: string | undefined;
+  apiRpcFallbackOperators?: readonly string[] | undefined;
+  ckdSourceOperators?: Readonly<Record<string, string>> | undefined;
+}): { path: (string | number)[]; message: string }[] {
+  const hostOf = (url: string): string | null => {
+    try {
+      return new URL(url).host;
+    } catch {
+      return null;
+    }
+  };
+  const named: { host: string; operator: string; path: (string | number)[] }[] = [];
+  const add = (url: string | undefined, operator: string | undefined, path: (string | number)[]) => {
+    const host = url === undefined ? null : hostOf(url);
+    if (host !== null && operator !== undefined) named.push({ host, operator, path });
+  };
+  add(m.rpc, m.rpcOperator, ['rpcOperator']);
+  add(m.rpcFallback, m.rpcFallbackOperator, ['rpcFallbackOperator']);
+  if (m.apiRpcFallbacks !== undefined && m.apiRpcFallbackOperators?.length === m.apiRpcFallbacks.length) {
+    m.apiRpcFallbacks.forEach((url, i) => add(url, m.apiRpcFallbackOperators![i], ['apiRpcFallbackOperators', i]));
+  }
+  for (const [host, operator] of Object.entries(m.ckdSourceOperators ?? {})) named.push({ host, operator, path: ['ckdSourceOperators', host] });
+  const out: { path: (string | number)[]; message: string }[] = [];
+  const first = new Map<string, { operator: string; path: (string | number)[] }>();
+  for (const n of named) {
+    const seen = first.get(n.host);
+    if (seen === undefined) first.set(n.host, n);
+    else if (operatorKey(seen.operator) !== operatorKey(n.operator)) {
+      out.push({ path: n.path, message: `${n.host} is run by ${seen.operator.trim()} in ${seen.path.join('.')} but by ${n.operator.trim()} in ${n.path.join('.')}: one host has one operator (D904)` });
+    }
+  }
+  return out;
+}
+
 /** One environment's accounts and endpoints. Every account name the code uses comes from here. */
 export const manifestSchema = z
   .object({
@@ -334,11 +496,24 @@ export const manifestSchema = z
         blockHeight: z.number().int().nonnegative(),
         blockHash: z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/u, 'blockHash is a base58 block hash'),
         rpcs: z
-          .array(z.string().regex(/^[a-z0-9.-]+(:\d{1,5})?$/u, 'rpcs are host names (no scheme, path or query)'))
+          .array(z.string().regex(CKD_SOURCE_HOST_RE, 'rpcs are host names (no scheme, path or query)'))
           .min(MIN_CKD_SOURCES)
           .max(10),
       })
       .strict()
+      .optional(),
+    /**
+     * Who runs each host the pinned CKD key may be read from (D904): host (as `ckdNetworkKeySource.rpcs` records it) to
+     * the company or project operating it, as its own terms name it ("FastNear"), not the domain. Keyed by host rather
+     * than a list beside `rpcs`: `fetch-ckd-key` rewrites the source whole, in the order it read, so a list would be
+     * lost or silently paired with other hosts on a re-pin, and a host can be declared before it is first read. Required
+     * for every recorded host on a production network, where they must span MIN_CKD_SOURCES operators
+     * (`ckdSourceOperatorProblems`); optional on testnet. Read by nothing but the manifest's rules, `deploy-check` and
+     * `fetch-ckd-key`'s check before it reads on a production network.
+     */
+    ckdSourceOperators: z
+      .record(z.string().regex(CKD_SOURCE_HOST_RE, 'ckdSourceOperators keys are host names, as ckdNetworkKeySource.rpcs records them (no scheme, path or query)'), operatorName)
+      .refine((r) => Object.keys(r).length >= 1 && Object.keys(r).length <= MAX_CKD_SOURCE_OPERATORS, `ckdSourceOperators names 1 to ${MAX_CKD_SOURCE_OPERATORS} hosts`)
       .optional(),
     /** NEAR RPC: https outside `local*` envs (there, http only for a loopback host). */
     rpc: urlString(),
@@ -351,6 +526,14 @@ export const manifestSchema = z
      */
     rpcFallback: urlString().optional(),
     /**
+     * Who runs `rpc` and `rpcFallback` (D903): the company or project operating each endpoint, as its own terms name
+     * it ("FastNear"), not the domain. Required on a production network, where the two must differ
+     * (`nearOperatorProblems`); optional on testnet, where one operator behind both is accepted. Never read by code
+     * but the manifest's rules and `deploy-check`.
+     */
+    rpcOperator: operatorName.optional(),
+    rpcFallbackOperator: operatorName.optional(),
+    /**
      * The API's own NEAR RPC fallbacks (D435), asked in this order after `rpc` when an endpoint gives no JSON-RPC
      * answer (a network error, a timeout, HTTP 5xx or 429, a body that isn't JSON-RPC, a node with no synced block);
      * never for a JSON-RPC answer, an error answer included. 1–MAX_API_RPC_FALLBACKS https URLs (http only for a
@@ -359,6 +542,8 @@ export const manifestSchema = z
      * API reads it (`NEAR_RPC_FALLBACKS`): the pages, the watchdog and the admin Worker keep `rpc` and `rpcFallback`.
      */
     apiRpcFallbacks: z.array(urlString()).min(1).max(MAX_API_RPC_FALLBACKS).optional(),
+    /** Who runs each `apiRpcFallbacks` URL, in order (D903): required with it on a production network, optional on testnet. */
+    apiRpcFallbackOperators: z.array(operatorName).min(1).max(MAX_API_RPC_FALLBACKS).optional(),
     /** The API's base URL: https outside `local*` envs (there, http only for a loopback host). */
     apiUrl: urlString(),
     /**
@@ -380,6 +565,13 @@ export const manifestSchema = z
      * "Manifest"). It replaces batch B's raw-sign/policy delay rule for the API and the CLI (from batch C3).
      */
     appChangeDelayMs: delayMs,
+    /**
+     * D894: partner labels (D892). `enabled: true` writes the API var `PARTNER_LABELS = "on"`: owners may propose label
+     * documents and `GET /v1/app` delivers the ones in force to the vault. Absent or false (every env until piece 3 and
+     * a go-live step): proposals are refused and nothing is delivered; staff blocks and switches work either way.
+     * Refused on any network but testnet until that decision (`partnerLabelsProblem`).
+     */
+    partnerLabels: z.object({ enabled: z.boolean() }).strict().optional(),
     /** Hana Home derives per UTC day across the env; 0 turns them off. Absent: the API's default (500). */
     homeDerivesPerDay: z.number().int().min(0).max(9_999_999).optional(),
     /**
@@ -487,9 +679,17 @@ export const manifestSchema = z
      * (`nearRules`). `relay`: the meta-transaction relay (`nearRelaySchema`, `nearRelayRules`).
      */
     near: nearSchema.optional(),
+    /**
+     * EVM wallet settings (D834–D836). Optional, additive. `sponsor`: gas sponsorship through Journear's own relayer
+     * and the pinned EIP-7702 delegate (`evm-sponsor.ts`: `evmSponsorSchema`, `evmSponsorProblems`); absent, the
+     * feature is off everywhere. Testnet only.
+     */
+    evm: evmSchema.optional(),
   })
   .superRefine((m, ctx) => {
+    localEnvRules(m, ctx);
     nearRelayRules(m, ctx);
+    evmSponsorRules(m, ctx);
     for (const field of ['rpc', 'rpcFallback', 'apiUrl'] as const) {
       const value = m[field];
       const problem = value === undefined ? null : endpointUrlProblem(value, m.name);
@@ -503,6 +703,8 @@ export const manifestSchema = z
     governance(m, ctx);
     if (m.near) nearRules(m, m.near, ctx);
     dashboardRules(m, ctx);
+    const labels = partnerLabelsProblem(m);
+    if (labels) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['partnerLabels', 'enabled'], message: labels });
     if (m.rpcFallback !== undefined && m.rpcFallback === m.rpc) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['rpcFallback'], message: 'rpcFallback must be a different endpoint from rpc' });
     } else if (m.rpcFallback !== undefined && !isLocalEnv(m.name) && safeSite(m.rpcFallback) !== null && safeSite(m.rpcFallback) === safeSite(m.rpc)) {
@@ -514,6 +716,9 @@ export const manifestSchema = z
       else if (url === m.rpc) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['apiRpcFallbacks', i], message: 'apiRpcFallbacks must not repeat rpc (it is always asked first)' });
       else if (m.apiRpcFallbacks?.indexOf(url) !== i) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['apiRpcFallbacks', i], message: `apiRpcFallbacks lists ${url} twice` });
     }
+    for (const p of nearOperatorProblems(m)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: p.path, message: p.message });
+    for (const p of ckdSourceOperatorProblems(m)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: p.path, message: p.message });
+    for (const p of operatorConflictProblems(m)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: p.path, message: p.message });
     if (m.emailIssuer && m.rpcFallback === undefined && !isLocalEnv(m.name)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['rpcFallback'], message: 'an env with emailIssuer needs rpcFallback outside local* envs: a linked identity’s path is confirmed on two providers (D263)' });
     }
@@ -531,6 +736,25 @@ export const manifestSchema = z
       }
     }
   });
+
+/**
+ * D931 (the `local*` guard, docs/partner-platform-spec.md A15): a `local*` env runs on wrangler dev only, so it must be
+ * on testnet with its API on a loopback http URL. A real host can then never be `local*`, and the 24 h platform
+ * minimum's `local*` exception (the API's `isLocalTestEnv`, which checks the same three things again) can't reach one.
+ */
+function localEnvRules(m: { name: string; network: string; apiUrl: string }, ctx: z.RefinementCtx): void {
+  if (!isLocalEnv(m.name)) return;
+  if (m.network !== 'testnet') ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['network'], message: 'a local* env is on testnet only (it runs on wrangler dev, never deployed)' });
+  let url: URL | null = null;
+  try {
+    url = new URL(m.apiUrl);
+  } catch {
+    url = null;
+  }
+  if (!url || url.protocol !== 'http:' || !isLoopbackHost(url.hostname)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['apiUrl'], message: 'a local* env has its API on a loopback http URL (http://127.0.0.1:…), so a deployed host is never local*' });
+  }
+}
 
 /**
  * Why an RPC or API URL can't be used in env `envName`, or null: https everywhere; plain http only for a loopback host

@@ -26,7 +26,7 @@ The packages aren't on a registry yet. Journear sends you the tarballs with thei
 install them together (`@hana-id/core` too, from its tarball, never from a registry):
 
 ```sh
-npm install ./hana-id-core-0.4.1.tgz ./hana-id-web-0.4.1.tgz
+npm install ./hana-id-core-0.5.0.tgz ./hana-id-web-0.5.0.tgz
 ```
 
 ESM only, with TypeScript declarations. Use a bundler (Vite, webpack, esbuild, Next.js) or TypeScript with
@@ -43,7 +43,7 @@ on-chain owners, the only ones who can add origins or set a policy. You then man
 
 - the header shows the **Publishable key** (`pk_test_…`, public: ship it in your page) and the **App ID** (`app_…`,
   for your backend's identity-token check), each with a Copy button;
-- **Origins** lists the exact origins (scheme, host and port, no path; at most 20) your page may run on. An added
+- **Web addresses (origins)** lists the exact origins (scheme, host and port, no path; at most 20) your page may run on. An added
   origin takes effect after it is announced to your security contacts and a delay (60 s on sandbox-dev, 24 h in
   production; `http://localhost:<port>` on a test app as soon as it is announced), and you can cancel it until then;
   removing one is immediate;
@@ -76,6 +76,30 @@ await hana.logout();
 
 Create one client per page and keep it; `hana.destroy()` removes it.
 
+### Turning the wallet off and on (0.5.0)
+
+`hana.destroy()` turns the wallet off on the page; a new `createHana` turns it on again, in either order (a
+`HanaProvider` `key` remount included). The user stays signed in, and no address changes.
+
+- The old client is gone for good: from the first moment of `destroy()`, `hana.ethereum` rejects every request with
+  `4900`; it then emits `accountsChanged []` and `disconnect` (`4900`). `destroyed` fires last (`hana.destroyed` is
+  then `true`).
+- EVM wallet lists need no clean-up. Journear Passport has one EIP-6963 announcement per page and environment,
+  `hana.eip6963` (`{ info, provider }`, frozen): the same `uuid` and `provider` for every client, forwarding to the
+  newest live client's `hana.ethereum` (`4900` while the wallet is off). wagmi lists "Journear Passport" once,
+  through the same connector: don't reset its EIP-6963 store or remove the connector. When the wallet comes back with
+  the user still signed in, wagmi reconnects by itself, even after the user's "Disconnect" (as on a plain reload).
+- While the wallet is off, wagmi still lists that connector (`id` is `hana.eip6963.info.rdns`) and connecting through
+  it fails with `4900`, "Journear Passport is turned off on this page.": leave it out of the list you show.
+- One entry per environment: two apps alive at once on one environment share it (the newest one's; the older is
+  reachable through its own `hana.ethereum`), and switching to another app moves the entry to it.
+- Anything built on `hana.ethereum` itself (viem's `custom(hana.ethereum)`, ethers) belongs to that client: build it
+  again on the new one, or once on `hana.eip6963.provider`.
+- The entry is shared by everything on the page: on it, remove only your own listeners (`removeListener`), never
+  `removeAllListeners()`.
+
+The `uuid` is random, in memory for the page's lifetime only, never stored: a reload or another site gets a new one.
+
 ### Environments
 
 `environment` names a Journear Passport deployment. Its origins, NEAR accounts, RPC and pinned MPC key are built into this
@@ -98,8 +122,10 @@ const { address } = await hana.stellar.getAddress();
 const { signedTxXdr } = await hana.stellar.signTransaction(xdr, { networkPassphrase });
 
 // Stellar Wallets Kit (1.9.x and 2.x)
-import { HanaIdModule } from '@hana-id/web/stellar-wallets-kit';
+import { HanaIdModule, JOURNEAR_PASSPORT_MODULE_ID } from '@hana-id/web/stellar-wallets-kit';
 const kit = new StellarWalletsKit({ network, modules: [new HanaIdModule(hana), ...otherModules] });
+// In a host that finds wallets by part of their id (Sodax's wallet kit matches "hana"):
+new HanaIdModule(hana, { productId: JOURNEAR_PASSPORT_MODULE_ID }); // 'journear-passport'; the default stays 'hana-id'
 
 // NEAR (0.4.0): the user's implicit account; a gasless call through Journear Passport's relay (testnet)
 hana.near.accountId;                                     // 64 hex, or null
@@ -121,6 +147,31 @@ click (or when Safari blocks the popup after an `await`) the vault shows a revie
 `hana.prepareApproval()` opens it early for a handler that must await something first. You build, simulate and submit
 transactions; Journear Passport only signs (`eth_sendTransaction` fills and
 broadcasts through your `evm.chains` RPC).
+
+### Gas sponsorship (0.5.0, not live yet)
+
+Sponsored actions: Journear pays the network fee for contract calls the user approves, so the user needs no ETH. You
+and Journear's staff call this gas sponsorship; your users see a free network fee. Off by default, Base
+Sepolia only, and no environment offers it yet (`hana.evm.sponsoredChains` is `[]`). Ask Journear to turn it on for
+your app and to add each contract and function you call; a call that isn't on that list is refused.
+
+```ts
+const { available, reason } = await hana.evm.sponsorship(84532);  // waits for hana.ready; a "free" button only when available
+
+button.onclick = () =>                                            // in the click: the approval window opens now
+  hana.evm.sendSponsored({ chainId: 84532, calls: [{ to: contract, data }] }) // value 0, 1 to 8 calls, all or nothing
+    .then(({ transactionHash }) => done(transactionHash), (e) => show(e.userMessage));
+```
+
+Every action shows Journear Passport's window (no fee row in view; under "Show details", first, "Network fee: Free.
+Sponsored by {your app's name}."); none is approved automatically. The first one also sets the account up (an EIP-7702 authorization: the address stays the same).
+EIP-5792 `wallet_sendCalls`, `wallet_getCapabilities` and `wallet_getCallsStatus` on `hana.ethereum` do the same for
+viem and wagmi (`5710` on a chain without it, where 0.4.x answered `4200`). `eth_sendTransaction` is never sponsored.
+Refusals are `HanaSponsorError` with `data.reason` (type `SponsorReason`: the known reasons, or any string, so a new
+one never breaks your build). `SPONSOR_REASON_NAMES`, `SPONSORSHIP_REASON_NAMES` and `NEAR_RELAY_REASON_NAMES` list
+the known names to branch on; the sentences come only through `userMessage` and `userMessageFor`, and may be reworded
+at any time. `sponsorship()` called before `hana.ready` waits for it (up to about 35 s on a slow connection). The
+partner guide's section 8 lists every reason and the limits.
 
 ### Sign-in methods (apps with email)
 
@@ -184,7 +235,7 @@ backend take it from the verified token. A change the user makes reaches your pa
 | Run on one of your app's origins, exactly (pin your dev server's port: Vite `server: { strictPort: true }`) | `vault_unavailable` (`no_answer`, naming the page's origin) |
 | Allow the vault origin in CSP `frame-src` | `vault_unavailable` |
 | Allow your own EVM / Stellar RPCs in CSP `connect-src` | your RPC calls fail |
-| Allow Journear Passport's API origin in CSP `connect-src` if you use `hana.near.relay` or `activate` (sandbox-dev: `https://hana-id-api-sandbox-dev.tingtc.workers.dev`) | `api_unavailable` |
+| Allow Journear Passport's API origin in CSP `connect-src` if you use `hana.near.relay`, `activate` or `hana.evm.sponsorship` (sandbox-dev: `https://hana-id-api-sandbox-dev.tingtc.workers.dev`) | `api_unavailable` |
 | Call `login()` and `eth_requestAccounts` from a click | one extra click (the vault's fallback button) |
 | Not send `Cross-Origin-Opener-Policy: same-origin` | `coop_blocks_popup` |
 | Leave the vault's 320×72 px button (bottom right) uncovered | users can't approve |
@@ -212,12 +263,24 @@ codes (the string code in `data.code`). An error from the Journear Passport API 
 logged in or not allowed (`data.reason`); `4900` the vault is gone, or with `data.reason: 'signed_out'` Journear Passport signed this
 device out (the `disconnect` event then has `reason: 'signed_out'` too): ask the user to log in again, no reload; `4902` chain not in `evm.chains`;
 `vault_unavailable` (`data.reason`; `no_answer` when the page's origin isn't one of your app's origins), `popup_blocked`,
-`login_timeout`, `rate_limited`. NEAR refusals carry `data.reason` (`near_key_unknown`: call `activate()` first;
-`near_account_unrecorded` from the relay just after a login: retry for about 20 s).
+`login_timeout`, `rate_limited`, `login_cancelled` (the user closed the window or you cancelled; with `data.reason:
+'link_remove'` the user removed a linked sign-in method: not a failure, so show `userMessage` as information). NEAR
+refusals carry `data.reason` (`near_key_unknown`: call `activate()` first; `near_account_unrecorded` from the relay
+just after a login: retry for about 20 s). `delegate_nonce_used` from the relay: nothing was sent. This nonce, or a
+later one, was already used (another tab, an earlier try, or this same action sent before). Check whether the call
+already ran; if not, build a new delegate action with a nonce above `data.accessKeyNonce` and ask the user to approve
+it.
+
+To show an error to your user, use `error.userMessage` (SDK 0.5.0) on a `HanaError`, `HanaSponsorError` or
+`ProviderRpcError`: a plain sentence worked out from `code` and `data.reason` alone ("You rejected this in Journear
+Passport, or closed it. Nothing was approved."), safe to show as text. `message` is for you and your logs. viem,
+wagmi and ethers keep the provider's error as `cause`; for a code read elsewhere (SWK's `ext[0]`), call
+`userMessageFor(code, data)` (a third argument, `'near_relay'`, for a NEAR relay reason that a sponsored action
+shares). Match on `code` and `data.reason`, never on either text.
 
 ## More
 
 The Journear Passport partner guide (ask Journear for the current copy) covers the partner portal, events, sessions, key export,
-auto-approve policies, your own Google client, NEAR and Journear Passport's relay, the identity token's verification
-and every error code. React bindings:
+auto-approve policies, your own Google client, NEAR and Journear Passport's relay, gas sponsorship, what your users see
+in Journear Passport's windows, the identity token's verification and every error code. React bindings:
 `@hana-id/react`. Sodax wallet providers: `@hana-id/sodax`.

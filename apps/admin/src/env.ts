@@ -4,9 +4,17 @@
 // each is optional in the type so a missing one fails closed at the step that needs it (no notice is acked, no email
 // leaves, the watchdog shows as not configured) instead of at start-up.
 import type {
+  ConfirmationNotice,
+  PlatformKeyNotice,
+  PlatformCallsPage,
+  PlatformKeyView,
+  PlatformQueue,
+  PlatformOrgView,
   LinkStatsRow,
   ApiPurgeAuditResult,
   ApiSystemStatus,
+  EvmRelayActResult,
+  EvmRelayDetail,
   ConsoleHealth,
   AppNameView,
   ProfileNameRow,
@@ -17,12 +25,17 @@ import type {
   DeletedAppsResult,
   GuardedChange,
   InviteView,
+  LabelChangeView,
+  LabelControls,
+  LabelFeedItem,
+  LabelNotice,
   MemberNotice,
   MemberView,
   OrgView,
   OwnerGrantView,
   PendingUpgradesView,
   PurgeDirectoryResult,
+  PurgePlatformCallsResult,
   PurgeUserEventsResult,
   RpcFail,
   RpcOk,
@@ -43,6 +56,13 @@ export interface ChangeNotice {
   contacts: string[];
   app: { id: string; name: string; orgId: string; scopeId: string; environment: 'test' | 'live' };
   policy?: unknown;
+  /** D930: a web address the platform proposed: its request (one email per request), the wait the ack gives it, its key. */
+  platform?: { keyId: string; keyLabel: string | null; requestId: string; waitMs: number };
+  /**
+   * D931: a staff proposal under four eyes (a platform-created app or a shared wallet): its request (one email per
+   * request) and the wait the ack gives it unless a second person confirms it; no waiver.
+   */
+  secondPerson?: { requestId: string; waitMs: number };
 }
 
 /** One app's origins as `AdminRpc.getApp` describes them (the fields the watcher's SetAllowShared notice reads). */
@@ -50,7 +70,7 @@ export interface AppOriginsView {
   id: string;
   name: string;
   scopeId: string;
-  origins: { origin: string; display: string; idn: boolean; activeFrom: number | null }[];
+  origins: { origin: string; display: string; idn: boolean; activeFrom: number | null; frameOnly?: true }[];
 }
 
 /**
@@ -63,6 +83,8 @@ export interface AdminRpcClient {
   getApp(c: unknown): Answer<{ app: AppOriginsView & Record<string, unknown> }>;
   listChanges(c: unknown): Answer<{ changes: AppChange[] }>;
   removeOrigins(c: unknown): Loose;
+  /** D934: web addresses set to work only inside the app's other web addresses, at once (a tightening). */
+  frameOnlyOrigins(c: unknown): Answer<{ version: number }>;
   turnOff(c: unknown): Loose;
   /** The mainnet demo exception to D39 (D428): a test app in a dev testnet env only. */
   setMainnetDemo(c: unknown): Loose;
@@ -70,6 +92,8 @@ export interface AdminRpcClient {
   revokeKey(c: unknown): Loose;
   createApp(c: unknown): Loose;
   assignScopeOrg(c: unknown): Loose;
+  /** D915: marks a scope as shared by several partners' apps (one way). */
+  setScopeAppUserIds(c: unknown): Answer<{ changed: boolean }>;
   deleteApp(c: unknown): Loose;
   setSuspended(c: unknown): Loose;
   suspendOrg(c: unknown): Loose;
@@ -92,14 +116,26 @@ export interface AdminRpcClient {
   pendingUpgrades(c: unknown): Answer<{ pendingUpgrades: PendingUpgradesView }>;
   /** Retention (C13, the monthly job, a system actor): app_changes and guarded_changes past 60 months. */
   purgeAudit(c: unknown): Answer<ApiPurgeAuditResult>;
+  /** D872: this Worker had the usage ledger open (a wake-up of the Neon compute estimate), with a cron run's records. */
+  neonWake(c: unknown): Answer<{ noted: boolean }>;
+  /** D872: one admin run's last record as `neonWake` stored it (the 5-minute run's catch-up decision). */
+  neonAdminRun(c: unknown): Answer<{ run: { value: string; updatedAt: number } | null }>;
   /** The System status page (D425): the API's build, hot DB, crons, notice backlog, pool keys and governance. */
   systemStatus(c: unknown): Answer<ApiSystemStatus>;
+  /** "Gas sponsorship" (D843): one sponsored chain's relayer, its waiting transactions and staff log. */
+  evmRelayDetail(c: unknown): Answer<{ detail: EvmRelayDetail }>;
+  /** One relayer staff tool (D843): done, or the relayer's reason. */
+  evmRelayAct(c: unknown): Answer<{ result: EvmRelayActResult }>;
+  /** Whether this API has the relayer's staff tools (D843): asked before a tool's audit row, so an older API records nothing. */
+  evmRelayVersion(c: unknown): Answer<{ version: number }>;
   /** Apps deleted 30 days ago or more, for the ledger's app_users purge. */
   deletedApps(c: unknown): Answer<DeletedAppsResult>;
   /** The wallet directory of scopes whose every app was deleted 30 days ago or more. */
   purgeDirectory(c: unknown): Answer<PurgeDirectoryResult>;
   /** user_events (migration 0013) past 24 months, and those of scopes left without apps (readiness 7.17). */
   purgeUserEvents(c: unknown): Answer<PurgeUserEventsResult>;
+  /** D927: the platform API's call log (migration 0032) past 13 months. */
+  purgePlatformCalls(c: unknown): Answer<PurgePlatformCallsResult>;
   /** The wallet directory (D310, D315, D346): users with their three ids, identities (with subs) and wallets. */
   listUsers(c: unknown): Answer<{ users: StaffUser[]; nextCursor: string | null }>;
   getUser(c: unknown): Answer<{ user: StaffUser }>;
@@ -115,6 +151,52 @@ export interface AdminRpcClient {
   supportLookup(c: unknown): Answer<SupportLookupResult>;
   /** The vault shares of one path in one app that haven't expired (C15). */
   userShares(c: unknown): Answer<{ shares: UserShare[] }>;
+  // ---- partner labels (D894) ----
+  /** The label versions proposed and not yet announced, with the org's security contacts (the notice cron's page; system actor). */
+  labelNotices(c: unknown): Answer<{ notices: LabelNotice[] }>;
+  /** Every recipient's notice was accepted: starts the version's clock (`activeFrom`) and stores the cancel link's hash (system actor only). */
+  ackLabelNotice(c: unknown): Answer<{ change: { id: string; activeFrom: number } }>;
+  /** The staff feed: every change waiting, those decided in the last `days`, and the switches (staff). */
+  labelQueue(c: unknown): Answer<{ items: LabelFeedItem[]; controls: LabelControls }>;
+  /** One change with its preview and diff (staff). */
+  labelDetail(c: unknown): Answer<{ item: LabelFeedItem }>;
+  /** The switches as they are now (staff or system; the System status tile). */
+  labelControls(c: unknown): Answer<{ controls: LabelControls }>;
+  /** "Block this change" or "Allow", only while the scope's labels are as the page saw them (staff). */
+  labelStaffAct(c: unknown): Answer<{ change: LabelChangeView }>;
+  /** A switch: off / back on for an entry, an org or everyone; review on / off for an org or everyone (staff). */
+  labelControl(c: unknown): Answer<{ version: number; changed: boolean }>;
+  // ---- platform keys (D918) ----
+  listPlatformKeys(c: unknown): Answer<{ keys: PlatformKeyView[]; platform: PlatformOrgView }>;
+  registerPlatformKey(c: unknown): Answer<{ key: PlatformKeyView }>;
+  approvePlatformKey(c: unknown): Answer<{ key: PlatformKeyView }>;
+  revokePlatformKey(c: unknown): Answer<{ key: PlatformKeyView }>;
+  cancelPlatformKey(c: unknown): Answer<{ key: PlatformKeyView }>;
+  setPlatformOrg(c: unknown): Answer<{ changed: boolean; platform: PlatformOrgView }>;
+  setPlatformOrgFrozen(c: unknown): Answer<{ changed: boolean }>;
+  platformOrgs(c: unknown): Answer<{ orgs: { orgId: string; enabled: boolean; frozen: boolean; version: number }[]; next?: string }>;
+  /** D930: one page of an org's platform calls (staff, with the caller's network prefix). */
+  platformCalls(c: unknown): Answer<PlatformCallsPage>;
+  /** D930: every waiting web address a platform key proposed and every waiting platform key, across orgs. */
+  platformQueue(c: unknown): Answer<PlatformQueue>;
+  /** The keys to announce, confirmed, stopped and expiring, with the org's security contacts (the notice cron's page). */
+  platformKeyNotices(c: unknown): Answer<{ notices: PlatformKeyNotice[] }>;
+  /** System only, after every send was accepted: starts the key's wait (or puts an accepted staff key in force with its stop link). */
+  ackPlatformKeyNotice(c: unknown): Answer<{ key: PlatformKeyView }>;
+  ackPlatformKeyConfirmNotice(c: unknown): Answer<Record<string, never>>;
+  notePlatformKeyNoticeFailure(c: unknown): Answer<{ failures: number }>;
+  ackPlatformKeyEndNotice(c: unknown): Answer<Record<string, never>>;
+  ackPlatformKeyExpiryNotice(c: unknown): Answer<Record<string, never>>;
+  // ---- the confirmation of web addresses (D931) ----
+  /** A second staff member (never the proposer) confirms a staff set under four eyes, with a reason: in force at once. */
+  confirmStaffOrigins(c: unknown): Answer<{ confirmedAt: number; changes: { changeId: string; origin: string; display: string; idn: boolean }[] }>;
+  /** The confirmations whose notice hasn't gone out, with the org's security contacts (the notice cron's page). */
+  confirmationNotices(c: unknown): Answer<{ notices: ConfirmationNotice[]; stuck: number; notSent: number }>;
+  /** System only, after every send was accepted: stores each removal link's sha256 (valid 7 days). */
+  /** After PR 159's review: the removal links armed before the first send; a refused run noted (a bounded retry). */
+  armConfirmationLinks(c: unknown): Answer<{ removalUntil: number | null }>;
+  ackConfirmationNotice(c: unknown): Answer<object>;
+  noteConfirmationNoticeFailure(c: unknown): Answer<{ failures: number }>;
 }
 
 /** The console's `StaffRpc` entrypoint (apps/console/src/staff-rpc.ts) over the `CONSOLE` service binding. */
@@ -240,6 +322,13 @@ export interface Env {
    * only in the `Authorization` header of this Worker's calls to WATCHDOG_URL, never logged, never in a response.
    */
   WATCHDOG_STATUS_TOKEN?: string;
+  /**
+   * D872: `admin.opsEveryMinutes` when it isn't the default 5: `15` opens the ledger for the feed and the watcher only
+   * in the 5-minute run at :00, :15, :30 and :45 (src/neon.ts). Anything but `15` is 5.
+   */
+  OPS_EVERY_MINUTES?: string;
+  /** D872: `usage.neonPlan` (JSON `{computeHoursPerMonth, computeUnits}`): report each ledger wake-up to the API. */
+  NEON_PLAN?: string;
   /** The API Worker's `AdminRpc` (the admin Worker is its only caller). */
   API: Fetcher & AdminRpcClient;
   /** The console Worker's `StaffRpc` (the admin Worker is its only caller). */

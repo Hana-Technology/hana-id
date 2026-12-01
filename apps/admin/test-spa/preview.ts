@@ -12,9 +12,17 @@
 // `PREVIEW_SESSION_MIN=4` shows the warning at once and the expired banner 4 minutes later; `0.2` after 12 s.
 //
 // The System status page (D425): `/api/status` is the real `buildStatus` over the fake sources of one scenario
-// (test-spa/preview-status.ts: green, warnings, critical, mixed-build, watchdog-down, and the NEAR relay's relay-low,
-// relay-budget, relay-key-missing, relay-off and relay-stale). `PREVIEW_STATUS=<scenario>` picks
-// it at start (green by default); opening /preview/status/<scenario> switches it and goes to the page.
+// (test-spa/preview-status.ts: green, warnings, critical, mixed-build, watchdog-down, the NEAR relay's relay-low,
+// relay-budget, relay-key-missing, relay-off and relay-stale, and gas sponsorship's fees-working, fees-paused-money, fees-money-arrived,
+// fees-money-held, fees-auto-restarted, fees-money-limit, fees-money-limit-refilled (D890), fees-paused-money-leak,
+// fees-paused-key and fees-low, whose "Gas sponsorship" page and tools answer here too; a done Resume there switches
+// the page to working). `PREVIEW_STATUS=<scenario>` picks
+// it at start (green by default); opening /preview/status/<scenario> switches it and goes to the page. The scenarios
+// labels-off and labels-review show the Partner labels tile (D894) with a switch off and with review required.
+//
+// Partner labels (D894): /labels and /labels/<change id> answer from test-spa/preview-labels.ts (a change in each
+// state, the switches) through the Worker's own routes; Block, Allow and the switches change that set in memory, and
+// /preview/labels/reset puts it back.
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname } from 'node:path';
@@ -24,8 +32,25 @@ import * as data from './preview-data.ts';
 // The status scenarios run the Worker's own src/status.ts (Workers types): loaded by a specifier TypeScript doesn't follow
 // here, typechecked with test-ops/ instead (its tsconfig has the Workers types; this one has the DOM's).
 const STATUS_MODULE = './preview-status.ts';
-type Scenario = 'green' | 'warnings' | 'critical' | 'mixed-build' | 'watchdog-down' | 'relay-low' | 'relay-budget' | 'relay-key-missing' | 'relay-off' | 'relay-stale';
-const { SCENARIOS, previewStatus } = (await import(STATUS_MODULE)) as { SCENARIOS: readonly Scenario[]; previewStatus: (s: Scenario) => Promise<unknown> };
+// The Partner labels screen (D894): the Worker's own routes (src/partner-labels.ts) over a small fake set, the same way.
+const LABELS_MODULE = './preview-labels.ts';
+type Scenario = 'green' | 'warnings' | 'critical' | 'mixed-build' | 'watchdog-down' | 'relay-low' | 'relay-budget' | 'relay-key-missing' | 'relay-off' | 'relay-stale' | 'fees-working' | 'fees-paused-money' | 'fees-money-arrived' | 'fees-money-held' | 'fees-auto-restarted' | 'fees-money-limit' | 'fees-money-limit-refilled' | 'fees-paused-money-leak' | 'fees-paused-key' | 'fees-low' | 'fees-no-endpoint' | 'labels-off' | 'labels-review' | 'fees-resumed';
+type Fake = { status: number; body: unknown };
+const { SCENARIOS, previewStatus, previewEvmDetail, previewEvmAct } = (await import(STATUS_MODULE)) as {
+  SCENARIOS: readonly Scenario[];
+  previewStatus: (s: Scenario) => Promise<unknown>;
+  previewEvmDetail: (s: Scenario) => Promise<Fake>;
+  previewEvmAct: (body: Record<string, unknown>, s: Scenario) => Promise<Fake & { resumed: boolean }>;
+};
+const labels = (await import(LABELS_MODULE)) as {
+  previewLabels: () => Promise<Fake>;
+  previewLabel: (id: string) => Promise<Fake>;
+  previewLabelAct: (id: string, body: Record<string, unknown>) => Promise<Fake>;
+  previewLabelControl: (body: Record<string, unknown>) => Promise<Fake>;
+  resetPreviewLabels: () => void;
+};
+/** The "Gas sponsorship" page's scenario: the status one, until a resume there is done (then it shows working). */
+let feesResumed = false;
 
 const PUBLIC = new URL('../public/', import.meta.url);
 const PORT = Number(process.env.PORT ?? 8788);
@@ -57,10 +82,18 @@ async function apiAnswer(method: string, url: URL, body: Record<string, unknown>
   let m: RegExpExecArray | null;
   if (method === 'GET') {
     if (p === '/api/me') return ok({ ...data.me, accessExp: Math.floor(sessionEndsAt / 1000) });
-    if (p === '/api/status') return ok(await previewStatus(statusScenario));
+    if (p === '/api/status') return ok(await previewStatus(feesResumed ? 'fees-working' : statusScenario));
+    if (p === '/api/evm-relay/84532') return previewEvmDetail(feesResumed ? 'fees-resumed' : statusScenario);
+    if (p === '/api/labels') return labels.previewLabels();
+    if ((m = /^\/api\/labels\/([^/]+)$/u.exec(p))) return labels.previewLabel(decodeURIComponent(m[1]!));
     if (p === '/api/orgs') return ok({ orgs: data.orgs });
     if (p === '/api/invites/new-orgs') return ok(data.newOrgInvites);
     if ((m = /^\/api\/orgs\/([^/]+)\/changes$/u.exec(p))) return ok(data.orgChanges(decodeURIComponent(m[1]!)));
+    // D918: an org's platform keys and switch (a key awaiting acceptance, one working, one stopped).
+    if ((m = /^\/api\/orgs\/([^/]+)\/platform$/u.exec(p))) return ok(data.orgPlatform(decodeURIComponent(m[1]!)));
+    // D930: the org's platform calls and the queue across orgs.
+    if (/^\/api\/orgs\/[^/]+\/platform-calls$/u.test(p)) return ok(data.platformCalls());
+    if (p === '/api/platform-queue') return ok(data.platformQueue());
     if ((m = /^\/api\/orgs\/([^/]+)$/u.exec(p))) {
       const d = data.orgDetail[decodeURIComponent(m[1]!)];
       return d ? ok(d) : refuse(404, 'not_found', 'No such org');
@@ -88,10 +121,17 @@ async function apiAnswer(method: string, url: URL, body: Record<string, unknown>
   if (p === '/api/orgs/org_legacy/freeze') return refuse(403, 'forbidden', "org_legacy can't be frozen");
   if (/^\/api\/orgs\/org_legacy\/members\//u.test(p)) return refuse(403, 'forbidden', 'org_legacy has no members');
   if ((m = /^\/api\/scopes\/[^/]+\/assign$/u.exec(p)) && body.orgId === 'org_legacy') return refuse(400, 'bad_request', "A scope can't be assigned to org_legacy");
+  if (p === '/api/labels/controls') return labels.previewLabelControl(body);
+  if ((m = /^\/api\/labels\/([^/]+)\/act$/u.exec(p))) return labels.previewLabelAct(decodeURIComponent(m[1]!), body);
+  if (p === '/api/evm-relay/84532/act') {
+    const a = await previewEvmAct(body, statusScenario);
+    if (a.resumed) feesResumed = true;
+    return a;
+  }
   if (p === '/api/users/search') return ok(data.userSearch);
   if (p === '/api/users/find') return body.ticket ? ok({ users: [data.walletUser] }) : refuse(400, 'bad_request', 'A support reference (ticket: 1–64 letters, digits or ._#:-) is required to find a user');
   if (p === '/api/users/get') return body.ticket ? ok(data.userGet(String(body.provider), String(body.sub))) : refuse(400, 'bad_request', 'A support reference (ticket: 1–64 letters, digits or ._#:-) is required to open a user');
-  if (p === '/api/support/lookup') return ok(data.supportLookup(Array.isArray(body.requestIds) ? body.requestIds.length : 0));
+  if (p === '/api/support/lookup') return ok(data.supportLookup(Array.isArray(body.requestIds) ? body.requestIds.length : 0, typeof body.query === 'string' ? body.query : ''));
   if (p === '/api/apps') return ok({ app: { id: 'app_01jdzpreview' }, publishableKey: 'pk_test_previewfakekey000004' });
   if ((m = /^\/api\/exports\/([^/]+)\/(\d{4}-\d{2})$/u.exec(p))) return ok({ rows: 8241, asOf: Date.now(), finalGas: '551264900000000000', finalTokens: '55126490000000000000000000', sha256: 'c0ffee11'.repeat(8), file: `ledger-${m[2]}.csv` });
   if (p === '/api/statements' || /\/issue$/u.test(p)) return ok({ ok: true });
@@ -120,9 +160,17 @@ const server = createServer((req, res) => {
       return;
     }
     if (url.pathname === '/signed-in') sessionEndsAt = Date.now() + 60 * 60_000;
+    // The Partner labels set back as it started (a Block or a switch changes it in memory).
+    if (url.pathname === '/preview/labels/reset') {
+      labels.resetPreviewLabels();
+      res.writeHead(302, { ...securityHeaders('https://files.preview.invalid'), location: '/labels' });
+      res.end();
+      return;
+    }
     const pick = /^\/preview\/status\/([a-z-]+)$/u.exec(url.pathname);
     if (pick && (SCENARIOS as readonly string[]).includes(pick[1]!)) {
       statusScenario = pick[1] as Scenario;
+      feesResumed = false;
       res.writeHead(302, { ...securityHeaders('https://files.preview.invalid'), location: '/' });
       res.end();
       return;

@@ -5,9 +5,11 @@
 // the public passport. Nothing of another chain is ever on the page. The page is configured at build time like the
 // deployed one (src/build.ts STAMPS_CONFIG), so its app has a fixed key (STAMPS_PK).
 import { type Page, type TestInfo } from '@playwright/test';
-import { base64Decode, decodeNearSignedDelegateAction } from '@hana-id/core';
-import { API_URL, E2E_STAMPS, ISSUER_URL, NEAR_RPC, NEAR_RPC_FALLBACK, STAMPS_ORIGIN, STAMPS_PK, VAULT_ORIGIN } from '../src/stack.ts';
-import { approve, clickClosing, clickUntilTaken, expect, newApp, test, walletDirectory } from './fixtures.ts';
+import { REVIEWED_STAMP_TITLES, type ReviewedStampId } from '@hana-id/core';
+import { routeNearRelayer } from '../src/near-relay.ts';
+import { E2E_STAMPS, ISSUER_URL, NEAR_RPC, NEAR_RPC_FALLBACK, STAMPS_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
+import { expectPlainWindow } from './plain-checks.ts';
+import { STAMPS_APP, approve, clickClosing, clickUntilTaken, expect, newApp, test } from './fixtures.ts';
 
 /** Records every CSP violation on the site's own document (the page CSP must allow everything the page does). */
 async function recordCspViolations(page: Page): Promise<void> {
@@ -77,53 +79,11 @@ async function emailLogin(popup: Page, to: string): Promise<void> {
   await clickClosing(popup, '#email-verify');
 }
 
-/**
- * Journear's NEAR relayer, mocked at the network layer as the demo's spec does (the stack runs no relay account):
- * activate creates the account on the mocked testnet; relay decodes the signed delegate action, checks it calls
- * `collect` on the stamps contract with no deposit and at most the relay's 10 Tgas, and delivers it to the stamps
- * contract (`e2e_stamps_collect`): a panic is the API's 422 `contract_rejected`. Both answer 409
- * near_account_unrecorded until the stack's real wallet directory holds the user's NEAR account.
- */
-/** The relayer's transaction in the mocked answers (base58, as NEAR's hashes). */
-const RELAY_TX = '4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi';
-
-async function routeNearRelayer(page: Page): Promise<{ relayed: Record<string, unknown>[]; refused: string[] }> {
-  const relayed: Record<string, unknown>[] = [];
-  const refused: string[] = [];
-  const cors = { 'access-control-allow-origin': STAMPS_ORIGIN, 'access-control-allow-methods': 'POST, OPTIONS', 'access-control-allow-headers': 'content-type, x-hana-key', 'access-control-expose-headers': 'retry-after', vary: 'Origin' };
-  const chain = async (method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> => {
-    const res = await fetch(NEAR_RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
-    return ((await res.json()) as { result: Record<string, unknown> }).result;
-  };
-  await page.route(`${API_URL}/v1/near/*`, async (route) => {
-    const req = route.request();
-    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
-    expect(req.headers()['x-hana-key']).toBe(STAMPS_PK);
-    const body = req.postDataJSON() as Record<string, string>;
-    const activate = req.url().endsWith('/v1/near/activate');
-    const sender = activate ? body.accountId! : decodeNearSignedDelegateAction(base64Decode(body.signedDelegateAction!)).delegateAction.senderId;
-    const recorded = (await walletDirectory(sender)).some((u) => u.wallets.some((w) => w.chain === 'near' && w.address === sender));
-    if (!recorded) {
-      refused.push(req.url().slice(API_URL.length));
-      return route.fulfill({ status: 409, headers: { ...cors, 'retry-after': '2' }, contentType: 'application/json', body: JSON.stringify({ error: 'not recorded yet', code: 'near_account_unrecorded', retryable: true }) });
-    }
-    if (activate) return route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: JSON.stringify(await chain('e2e_near_activate', { account_id: body.accountId })) });
-    const { delegateAction: d } = decodeNearSignedDelegateAction(base64Decode(body.signedDelegateAction!));
-    expect(d.actions).toHaveLength(1);
-    const call = d.actions[0] as { type: string; methodName: string; args: Uint8Array; gas: bigint; deposit: bigint };
-    expect([d.receiverId, call.type, call.methodName, call.deposit]).toEqual([E2E_STAMPS, 'functionCall', 'collect', 0n]);
-    expect(call.gas).toBeLessThanOrEqual(10_000_000_000_000n);
-    const args = new TextDecoder().decode(call.args);
-    relayed.push(JSON.parse(args) as Record<string, unknown>);
-    const { panic } = (await chain('e2e_stamps_collect', { account_id: d.senderId, args, sponsored: true, nonce: String(d.nonce) })) as { panic: string | null };
-    // The API's answers as apps/api/src/near/relay.ts relayAnswerBody writes them (the panic text as NEAR's
-    // ExecutionError gives it, the failed receipt's executor, the relay's transaction).
-    const tx = { transactionHash: RELAY_TX, nearTx: RELAY_TX };
-    if (panic) return route.fulfill({ status: 422, headers: cors, contentType: 'application/json', body: JSON.stringify({ error: `Smart contract panicked: ${panic}`, code: 'contract_rejected', status: 'failed', executor: E2E_STAMPS, ...tx }) });
-    return route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: JSON.stringify({ status: 'executed', ...tx }) });
-  });
-  return { relayed, refused };
-}
+// Journear's NEAR relayer, mocked at the network layer as the demo's spec does (src/near-relay.ts, shared with the
+// hand-test browser, D880): activate creates the account on the mocked testnet; relay checks the delegate action calls
+// `collect` on the stamps contract with no deposit and at most the relay's 10 Tgas, and delivers it to the stamps
+// contract (`e2e_stamps_collect`): a panic is the API's 422 `contract_rejected`. Both answer 409
+// near_account_unrecorded until the stack's real wallet directory holds the user's NEAR account.
 
 const stampEl = (page: Page, id: string) => page.locator(`[data-stamp="${id}"]`);
 
@@ -139,20 +99,42 @@ async function expectNearOnly(page: Page): Promise<void> {
  * Clicks a stamp's collect button and approves the request it opens: in a new Journear Passport window, or in the one
  * still open from the previous approval (a request while it is open goes to it). Returns the window.
  */
-async function collectWith(page: Page, id: string, open: Page | null): Promise<Page> {
+async function collectWith(page: Page, id: ReviewedStampId, open: Page | null, note?: string): Promise<Page> {
   const popup = page.waitForEvent('popup', { timeout: 8_000 }).catch(() => null);
   await stampEl(page, id).locator('[data-action="collect"]').click();
   const reused = open !== null && !open.isClosed() ? open : null;
   const window = reused ?? (await popup);
   if (!window) throw new Error(`no approval window for ${id}`);
+  await expectReviewedStamp(window, id, note);
   await approve(window);
   return window;
 }
 
+/**
+ * D885: each stamp's approval is a reviewed call: the stamp by its slot's title, the contract named as checked by
+ * Journear, no amber "acts as you" line; the raw account and method in the folded details.
+ */
+async function expectReviewedStamp(window: Page, id: ReviewedStampId, note?: string): Promise<void> {
+  await expect(window.locator('h2.summary-headline')).toHaveText(`Stamp Trail wants to collect the ${REVIEWED_STAMP_TITLES[id]} stamp for you`);
+  if (note !== undefined) await expect(window.locator('div.summary-quote')).toHaveText(note);
+  await expect(window.locator('p.summary-line').last()).toHaveText(`It uses Journear demo stamps (${E2E_STAMPS}, checked by Journear).`);
+  await expect(window.locator('.warning-box')).toHaveCount(0);
+  await expect(window.locator('details.request-details')).toContainText('collect');
+  await expectPlainWindow(window);
+}
+
+/** D885: the Signature stamp's first approval, its NEP-413 message, read as the reviewed one. */
+async function expectReviewedSignatureMessage(window: Page): Promise<void> {
+  await expect(window.locator('h2.summary-headline')).toHaveText('Stamp Trail wants you to sign a message for your Signature stamp');
+  await expect(window.locator('p.summary-line').last()).toHaveText(`It’s for Journear demo stamps (${E2E_STAMPS}, checked by Journear).`);
+  await expect(window.locator('.warning-box')).toHaveCount(0);
+  await expectPlainWindow(window);
+}
+
 test('the stamps site: email sign-in, Arrival, Sponsored, Postcard and Signature with zero NEAR, then the public passport', async ({ page }, info) => {
   test.setTimeout(150_000);
-  await newApp({ name: 'Stamp Trail', origins: [STAMPS_ORIGIN], publishableKey: STAMPS_PK, loginMethods: 'google,email' });
-  const relayer = await routeNearRelayer(page);
+  await newApp(STAMPS_APP);
+  const relayer = await routeNearRelayer(page, ['stamps']);
   await recordCspViolations(page);
   await recordSlotStates(page);
   const res = await page.goto(`${STAMPS_ORIGIN}/`);
@@ -183,10 +165,10 @@ test('the stamps site: email sign-in, Arrival, Sponsored, Postcard and Signature
   // Arrival: the account is created for it (activate), then the relayed collect.
   let window = await collectWith(page, 'arrival', null);
   await expect(stampEl(page, 'arrival')).toHaveAttribute('data-status', 'collected', { timeout: 30_000 });
-  await expect(page.locator('[data-role="notice"]')).toContainText('Arrival stamped on NEAR testnet.');
+  await expect(page.locator('[data-role="notice"]')).toContainText('Arrival stamped on NEAR’s test network.');
   await expect(stampEl(page, 'sponsored')).toHaveAttribute('data-status', 'available');
   await expect(stampEl(page, 'own_fare')).toHaveAttribute('data-status', 'locked');
-  await expect(stampEl(page, 'own_fare')).toContainText('The one stamp that needs your own testnet NEAR');
+  await expect(stampEl(page, 'own_fare')).toContainText('The one stamp that needs your own test NEAR');
   // D807: Copy beside it (the full id; the local stack has no faucet to link).
   await expect(stampEl(page, 'own_fare').locator('[data-action="copy-account"]')).toBeVisible();
   await expect(stampEl(page, 'layover')).toContainText(/In \d+ (min|s)/u);
@@ -196,7 +178,7 @@ test('the stamps site: email sign-in, Arrival, Sponsored, Postcard and Signature
 
   const note = `Greetings from the e2e stack (${info.project.name})`;
   await stampEl(page, 'postcard').locator('[data-field="note"]').fill(note);
-  window = await collectWith(page, 'postcard', window);
+  window = await collectWith(page, 'postcard', window, note);
   await expect(stampEl(page, 'postcard')).toHaveAttribute('data-status', 'collected', { timeout: 30_000 });
   await expect(stampEl(page, 'postcard')).toContainText(note);
 
@@ -211,14 +193,15 @@ test('the stamps site: email sign-in, Arrival, Sponsored, Postcard and Signature
   if (!sigWindow) throw new Error('no approval window for the signature');
   await expect(sigWindow.getByText(`Stamp my passport: ${account}`).first()).toBeVisible();
   await expect(sigWindow.getByText(E2E_STAMPS).first()).toBeVisible();
+  await expectReviewedSignatureMessage(sigWindow);
   await expect(stampEl(page, 'signature')).toContainText('Approval 1 of 2: sign the message');
   const extra = page.waitForEvent('popup', { timeout: 6_000 }).then(
     () => true,
     () => false,
   );
   await approve(sigWindow);
-  await expect(sigWindow.getByText('collect').first()).toBeVisible();
-  await expect(stampEl(page, 'signature')).toContainText('Approval 2 of 2: send it to the contract');
+  await expectReviewedStamp(sigWindow, 'signature');
+  await expect(stampEl(page, 'signature')).toContainText('Approval 2 of 2: send it to the stamps program');
   expect(sigWindow.isClosed()).toBe(false);
   await approve(sigWindow);
   await expect(stampEl(page, 'signature')).toHaveAttribute('data-status', 'collected', { timeout: 30_000 });
@@ -227,9 +210,10 @@ test('the stamps site: email sign-in, Arrival, Sponsored, Postcard and Signature
   expect(seen).not.toContain('signature:continue');
   expect(seen.filter((x) => x.includes('Review in'))).toEqual([]);
 
-  expect(relayer.relayed.map((a) => a.stamp)).toEqual(['arrival', 'sponsored', 'postcard', 'signature']);
-  expect(relayer.relayed[2]).toEqual({ stamp: 'postcard', note });
-  expect(relayer.relayed[3]).toMatchObject({ stamp: 'signature', proof: { message: `Stamp my passport: ${account}`, recipient: E2E_STAMPS } });
+  expect(relayer.stamps.map((a) => a.stamp)).toEqual(['arrival', 'sponsored', 'postcard', 'signature']);
+  expect(relayer.stamps[2]).toEqual({ stamp: 'postcard', note });
+  expect(relayer.stamps[3]).toMatchObject({ stamp: 'signature', proof: { message: `Stamp my passport: ${account}`, recipient: E2E_STAMPS } });
+  expect(relayer.problems).toEqual([]);
   await expectNearOnly(page);
   expect(await cspViolations(page)).toEqual([]);
 
@@ -254,10 +238,45 @@ test('the stamps site: email sign-in, Arrival, Sponsored, Postcard and Signature
   }
 });
 
+test('reduced motion (D906): a working stamp’s spinners pulse slowly instead of turning; its marching outline stands still', async ({ page }) => {
+  await newApp(STAMPS_APP);
+  await page.goto(`${STAMPS_ORIGIN}/`);
+  await expect(page.locator('.pp').first()).toBeAttached();
+  const motion = () =>
+    page.evaluate(() => {
+      const root = document.querySelector('.pp')!;
+      const slot = document.createElement('div');
+      slot.className = 'pp-slot';
+      slot.dataset['status'] = 'working';
+      const text = slot.appendChild(document.createElement('p'));
+      text.className = 'pp-text';
+      const svg = slot.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'svg'));
+      const sil = svg.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'path'));
+      sil.setAttribute('class', 'pp-sil');
+      const button = slot.appendChild(document.createElement('button'));
+      button.className = 'jp-btn jp-btn-primary pp-btn pp-collect';
+      const spin = button.appendChild(document.createElement('span'));
+      spin.className = 'spin';
+      root.append(slot);
+      const of = (s: CSSStyleDeclaration) => ({ name: s.animationName, count: s.animationIterationCount, seconds: parseFloat(s.animationDuration) });
+      const out = { spins: [of(getComputedStyle(text, '::before')), of(getComputedStyle(spin))], sil: getComputedStyle(sil).animationName };
+      slot.remove();
+      return out;
+    });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const reduced = await motion();
+  for (const s of reduced.spins) expect(s).toEqual({ name: 'jp-spin-pulse', count: 'infinite', seconds: 2 });
+  expect(reduced.sil).toBe('none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const moving = await motion();
+  expect(moving.spins.map((s) => [s.name, s.count])).toEqual([['jp-spin', 'infinite'], ['jp-spin', 'infinite']]);
+  expect(moving.sil).toBe('pp-march');
+});
+
 test('the Signature stamp’s second step after its window was closed in between: Continue in the slot opens it, the message is not signed again (D807)', async ({ page }, info) => {
   test.setTimeout(120_000);
-  await newApp({ name: 'Stamp Trail', origins: [STAMPS_ORIGIN], publishableKey: STAMPS_PK, loginMethods: 'google,email' });
-  const relayer = await routeNearRelayer(page);
+  await newApp(STAMPS_APP);
+  const relayer = await routeNearRelayer(page, ['stamps']);
   // The vault's own read of the key before it queues a delegate action (checkNearDelegate), held 4 s when armed: time
   // for the user to close the window after the first approval, before the second request reaches it.
   let hold = false;
@@ -282,6 +301,7 @@ test('the Signature stamp’s second step after its window was closed in between
   await stampEl(page, 'signature').locator('[data-action="collect"]').click();
   const sigWindow = await sigP;
   await expect(sigWindow.getByText(`Stamp my passport: ${account}`).first()).toBeVisible();
+  await expectReviewedSignatureMessage(sigWindow);
   // Past the click's transient activation (5 s in Chromium and Firefox, less in WebKit): from here the page can't open
   // a window by itself, as after any await in a real session.
   await page.waitForTimeout(6_000);
@@ -299,16 +319,17 @@ test('the Signature stamp’s second step after its window was closed in between
       { timeout: 20_000 },
     )
     .toBe('continue');
-  await expect(stampEl(page, 'signature')).toContainText('Step 2 of 2: send your signed message to the contract.');
+  await expect(stampEl(page, 'signature')).toContainText('Step 2 of 2: send your signed message to the stamps program.');
   hold = false;
   const nextP = page.waitForEvent('popup', { timeout: 8_000 });
   await stampEl(page, 'signature').locator('[data-action="collect"]', { hasText: 'Continue' }).click();
   const next = await nextP;
   // The waiting request, the relayed collect (its args carry the signed proof): not the message to sign again.
-  await expect(next.getByText('collect').first()).toBeVisible();
-  await expect(stampEl(page, 'signature')).toContainText('Approval 2 of 2: send it to the contract');
+  await expectReviewedStamp(next, 'signature');
+  await expect(stampEl(page, 'signature')).toContainText('Approval 2 of 2: send it to the stamps program');
   await approve(next);
   await expect(stampEl(page, 'signature')).toHaveAttribute('data-status', 'collected', { timeout: 30_000 });
-  expect(relayer.relayed.map((a) => a.stamp)).toEqual(['arrival', 'signature']);
+  expect(relayer.stamps.map((a) => a.stamp)).toEqual(['arrival', 'signature']);
+  expect(relayer.problems).toEqual([]);
 
 });

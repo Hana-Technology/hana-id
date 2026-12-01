@@ -8,12 +8,12 @@
 import { bytesEqual, fromB64url, hex, sha256 } from '@hana-id/console-core';
 import type { Env } from '../env.ts';
 import { LOCALHOST_WILDCARD, isDevEnv, isLoopbackOrigin } from '../origins.ts';
-import { PRODUCTION_NETWORK } from '../guarded/config.ts';
+import { PLATFORM_MIN_DELAY_MS, PRODUCTION_NETWORK, platformMinDelayMs } from '../guarded/config.ts';
 import { type Writer, actorId, commitOnChange, committed, refuseReplay, refuse, replayRow, runWrite, expectReplay } from './cas.ts';
 import type { HotDb } from './db.ts';
 import { requireChangeConfig } from './origins.ts';
 import { type Q, q, raw } from './sql.ts';
-import { CHANGE_COLUMNS, type ChangeRow, changeView } from './views.ts';
+import { CHANGE_COLUMNS, type ChangeRow, FRAME_ONLY_OF, changeView } from './views.ts';
 
 interface ChangePlan extends ChangeRow {
   replay: string | null;
@@ -23,16 +23,21 @@ interface ChangePlan extends ChangeRow {
   deleted_at: number | null;
   environment: 'test' | 'live' | null;
   token_hash_hex: string | null;
+  /** D931: a staff proposal under four eyes: its recorded wait (migration 0034's `staff_origin_waits`), else null. */
+  sw_min_delay_ms: number | null;
 }
 
 /** The plan read of a change write: the change, its app (in `orgId` when given) and scope, and the replay check. */
 async function planChange(db: HotDb, i: { changeId: string; orgId: string | null; w: Writer }): Promise<ChangePlan> {
   const org = i.orgId === null ? raw('1') : q`a.org_id = ${i.orgId}`;
   const cols = CHANGE_COLUMNS.split(', ').map((c) => `g.${c}`).join(', ');
+  // D929 (H1, H2): with the platform's reach, only its own waiting web addresses on apps in its reach are found.
+  const reach = i.w.reach;
   const r = await db.first<ChangePlan>(
-    q`SELECT ${replayRow(i.w.requestId)} AS replay, g.id AS change_id, ${raw(cols)}, a.org_id, a.scope_id, a.deleted_at, s.environment, hex(g.cancel_token_hash) AS token_hash_hex
-        FROM (SELECT 1) LEFT JOIN guarded_changes g ON g.id = ${i.changeId}
-        LEFT JOIN apps a ON a.id = g.app_id AND ${org} LEFT JOIN scopes s ON s.scope_id = a.scope_id`,
+    q`SELECT ${replayRow(i.w.requestId)} AS replay, g.id AS change_id, ${raw(cols)}, a.org_id, a.scope_id, a.deleted_at, s.environment, hex(g.cancel_token_hash) AS token_hash_hex,
+             (SELECT sw.min_delay_ms FROM staff_origin_waits sw WHERE sw.change_id = g.id) AS sw_min_delay_ms
+        FROM (SELECT 1) LEFT JOIN guarded_changes g ON g.id = ${i.changeId}${reach ? q` AND ${reach.change}` : raw('')}
+        LEFT JOIN apps a ON a.id = g.app_id AND ${org}${reach ? q` AND ${reach.app}` : raw('')} LEFT JOIN scopes s ON s.scope_id = a.scope_id`,
   );
   // A replay must be of a write on this change's app (known only now).
   if (i.w.expect) i.w.expect.appId = r?.app_id ?? null;
@@ -139,18 +144,50 @@ export interface Notice {
   app: { id: string; name: string; orgId: string; scopeId: string; environment: 'test' | 'live' };
   /** policy_set: the proposed policy (canonical JSON, parsed), for the notice's description of it. */
   policy?: unknown;
+  /**
+   * D930: a web address the platform proposed (an additive field). `requestId` groups one request's addresses into one
+   * email (finding L14); `waitMs` is the wait the ack will give it from the announcement, the one `ackNotice` computes
+   * (the greater of the env's delay, the platform minimum and the wait its proposal recorded), so the email states the
+   * real time; `keyLabel` names the proposing key (its org's, null if it can't be read).
+   */
+  platform?: { keyId: string; keyLabel: string | null; requestId: string; waitMs: number };
+  /**
+   * D931: a staff proposal under four eyes (a platform-created app or a shared wallet): it waits `waitMs` from the
+   * announcement unless a second person (an owner, or another staff member) confirms it; no waiver. Its email goes to
+   * every owner too, with the Confirm link.
+   */
+  secondPerson?: { requestId: string; waitMs: number };
 }
 
-/** AdminRpc.pendingNotices: every pending change not yet announced (oldest first), with its org's security contacts. */
-export async function pendingNotices(db: HotDb, limit: number): Promise<Notice[]> {
+/** The rows `pendingNotices` reads: the change, its app and scope, the org's contacts, and a platform proposal's wait and key. */
+type NoticeRow = ChangeRow & { app_name: string; org_id: string; scope_id: string; environment: 'test' | 'live'; contacts: string; pw_min_delay_ms: number | null; pk_label: string | null; sw_min_delay_ms: number | null };
+
+/**
+ * AdminRpc.pendingNotices: every pending change not yet announced (oldest first, one request's changes together), with
+ * its org's security contacts; a platform proposal also with its wait and its key (D930). `env` gives the wait the ack
+ * applies; without it (a config that can't be read) a platform proposal says the platform minimum, the least it waits.
+ */
+export async function pendingNotices(db: HotDb, limit: number, env?: Env): Promise<Notice[]> {
   const cols = CHANGE_COLUMNS.split(', ').map((c) => `g.${c}`).join(', ');
-  const rows = await db.all<ChangeRow & { app_name: string; org_id: string; scope_id: string; environment: 'test' | 'live'; contacts: string }>(
+  const rows = await db.all<NoticeRow>(
     q`SELECT ${raw(cols)}, a.name AS app_name, a.org_id, a.scope_id, s.environment,
-             (SELECT json_group_array(email) FROM (SELECT email FROM org_security_contacts WHERE org_id = a.org_id ORDER BY email)) AS contacts
+             (SELECT json_group_array(email) FROM (SELECT email FROM org_security_contacts WHERE org_id = a.org_id ORDER BY email)) AS contacts,
+             (SELECT pw.min_delay_ms FROM platform_origin_waits pw WHERE pw.change_id = g.id) AS pw_min_delay_ms,
+             (SELECT sw.min_delay_ms FROM staff_origin_waits sw WHERE sw.change_id = g.id) AS sw_min_delay_ms,
+             CASE WHEN g.proposed_by_kind = 'platform' THEN (SELECT pk.label FROM platform_keys pk WHERE pk.id = g.proposed_by AND pk.org_id = a.org_id) END AS pk_label,
+             ${raw(FRAME_ONLY_OF('g'))}
         FROM guarded_changes g JOIN apps a ON a.id = g.app_id JOIN scopes s ON s.scope_id = a.scope_id
        WHERE g.status = 'pending' AND g.notified_at IS NULL AND a.deleted_at IS NULL
-       ORDER BY g.proposed_at, g.id LIMIT ${limit}`,
+       ORDER BY g.proposed_at, g.request_id, g.id LIMIT ${limit}`,
   );
+  let envWait = PLATFORM_MIN_DELAY_MS;
+  if (env) {
+    try {
+      envWait = Math.max(requireChangeConfig(env).delayMs, platformMinDelayMs(env));
+    } catch {
+      // The ack refuses without a config anyway; the notice then names the least a platform proposal waits.
+    }
+  }
   return rows.map((r) => {
     const n: Notice = {
       change: changeView(r),
@@ -158,6 +195,13 @@ export async function pendingNotices(db: HotDb, limit: number): Promise<Notice[]
       app: { id: r.app_id, name: r.app_name, orgId: r.org_id, scopeId: r.scope_id, environment: r.environment },
     };
     if (r.policy_json !== null) n.policy = JSON.parse(r.policy_json) as unknown;
+    if (r.proposed_by_kind === 'platform') {
+      // As ackNotice: MAX(the env's delay, the platform minimum, the recorded wait, or the minimum when none is recorded).
+      n.platform = { keyId: r.proposed_by, keyLabel: r.pk_label, requestId: r.request_id, waitMs: Math.max(envWait, r.pw_min_delay_ms ?? PLATFORM_MIN_DELAY_MS) };
+    } else if (r.proposed_by_kind === 'hana' && r.sw_min_delay_ms !== null) {
+      // D931: as ackNotice gives it: MAX(the env's delay, the platform minimum, the recorded wait).
+      n.secondPerson = { requestId: r.request_id, waitMs: Math.max(envWait, r.sw_min_delay_ms) };
+    }
     return n;
   });
 }
@@ -226,8 +270,24 @@ export async function ackNotice(db: HotDb, env: Env, w: Writer, i: { changeId: s
   const blob = hash.buffer.slice(hash.byteOffset, hash.byteOffset + hash.byteLength) as ArrayBuffer;
   const later = w.now + config.delayMs;
   const loopback = loopbackWaiver(env, config.network, c, c.environment ?? 'live');
-  const at = (t: string): Q => (loopback ? q`${w.now}` : q`CASE WHEN ${noSessionWaiver(t, w.now)} THEN ${w.now} ELSE ${later} END`);
-  const waiver = (t: string): Q => (loopback ? q`'loopback'` : q`CASE WHEN ${noSessionWaiver(t, w.now)} THEN 'no_session' END`);
+  // D929 (A4.5, N3): a web address the platform proposed waits the greater of the env's delay, the platform minimum
+  // (24 h in every env but a `local*` test env) and the wait its proposal recorded, never with a waiver; the ack writes
+  // that time as its earliest (`platform_origin_waits.unconfirmed_active_from`, first), which the database then holds
+  // (migration 0033's triggers): the change's `active_from` and its origin row's are that time, never sooner.
+  const platform = c.proposed_by_kind === 'platform';
+  // D931 (four eyes, D917): a staff proposal on a platform-created app or a shared wallet waits like a platform one
+  // (its earliest time in `staff_origin_waits`, held by migration 0034), with no waiver, unless a second person confirms it.
+  const second = !platform && c.proposed_by_kind === 'hana' && c.sw_min_delay_ms !== null;
+  const platformWait = Math.max(config.delayMs, platformMinDelayMs(env));
+  const waitTable = raw(second ? 'staff_origin_waits' : 'platform_origin_waits');
+  const recordedWait = (t: string): Q => q`COALESCE((SELECT pw.min_delay_ms FROM ${waitTable} pw WHERE pw.change_id = ${raw(t)}.id), ${PLATFORM_MIN_DELAY_MS})`;
+  const at = (t: string): Q =>
+    platform || second
+      ? q`(${w.now} + MAX(${platformWait}, ${recordedWait(t)}))`
+      : loopback
+        ? q`${w.now}`
+        : q`CASE WHEN ${noSessionWaiver(t, w.now)} THEN ${w.now} ELSE ${later} END`;
+  const waiver = (t: string): Q => (platform || second ? raw('NULL') : loopback ? q`'loopback'` : q`CASE WHEN ${noSessionWaiver(t, w.now)} THEN 'no_session' END`);
   const activeFrom = q`(SELECT active_from FROM guarded_changes WHERE id = ${c.id})`;
   const stmts: Q[] = [
     commitOnChange(
@@ -240,9 +300,17 @@ export async function ackNotice(db: HotDb, env: Env, w: Writer, i: { changeId: s
       null,
       q`g.status = 'pending' AND g.notified_at IS NULL AND a.deleted_at IS NULL`,
     ),
-    q`UPDATE guarded_changes SET notified_at = ${w.now}, active_from = ${at('guarded_changes')}, waiver = ${waiver('guarded_changes')}, cancel_token_hash = ${blob}
-       WHERE id = ${c.id} AND status = 'pending' AND notified_at IS NULL AND ${committed(w.requestId)}`,
   ];
+  if (platform || second) {
+    stmts.push(
+      q`UPDATE ${waitTable} SET unconfirmed_active_from = ${w.now} + MAX(${platformWait}, min_delay_ms)
+         WHERE change_id = ${c.id} AND unconfirmed_active_from IS NULL AND ${committed(w.requestId)}`,
+    );
+  }
+  stmts.push(
+    q`UPDATE guarded_changes SET notified_at = ${w.now}, active_from = ${platform || second ? q`(SELECT pw.unconfirmed_active_from FROM ${waitTable} pw WHERE pw.change_id = guarded_changes.id)` : at('guarded_changes')}, waiver = ${waiver('guarded_changes')}, cancel_token_hash = ${blob}
+       WHERE id = ${c.id} AND status = 'pending' AND notified_at IS NULL AND ${committed(w.requestId)}`,
+  );
   if (c.kind === 'origin_add') {
     stmts.push(q`UPDATE app_origins SET active_from = ${activeFrom} WHERE app_id = ${c.app_id} AND change_id = ${c.id} AND active_from IS NULL AND ${committed(w.requestId)}`);
   } else if (c.kind === 'policy_set') {

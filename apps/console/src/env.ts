@@ -23,6 +23,7 @@ import type {
   PendingUpgradesInput,
   PendingUpgradesView,
   RemoveOriginsInput,
+  FrameOnlyOriginsInput,
   RevokeKeyInput,
   RotateKeyInput,
   RpcFail,
@@ -34,7 +35,20 @@ import type {
   UpdateSettingsInput,
   UsageInput,
   UsageRow,
+  LabelChangeView,
+  LabelListAnswer,
+  LabelPreview,
+  LabelPreviewAnswer,
+  ListLabelsInput,
+  PreviewLabelsInput,
+  ProposeLabelsInput,
+  RemoveLabelsInput,
+  PlatformKeyView,
+  PlatformOrgView,
 } from '@hana-id/console-core';
+import type { z } from '@hana-id/env/zod';
+import type { PlatformCallsInput, PlatformCallsPage, listPlatformKeysInput, platformKeyByLinkInput, platformKeyInput, proposePlatformKeyInput, revokePlatformKeyInput, stepUpPlatformKeyInput } from '@hana-id/console-core';
+import type { ConfirmOriginsInput, ConfirmationView, GetConfirmationInput, RemoveOriginByLinkInput } from '@hana-id/console-core';
 import type { ConsoleUsersClient } from './users.ts';
 
 type Answer<T extends object> = Promise<RpcOk<T> | RpcFail>;
@@ -56,10 +70,14 @@ export interface ConsoleRpcClient {
   changeOrigins(c: ChangeOriginsInput): Answer<{ version: number; changes: GuardedChange[] }>;
   proposeChange(c: ConsoleProposeChangeInput): Answer<{ version: number; change: GuardedChange }>;
   removeOrigins(c: RemoveOriginsInput): Answer<{ version: number }>;
+  /** D934: web addresses set to work only inside the app's other web addresses, at once (a tightening, like a removal). */
+  frameOnlyOrigins(c: FrameOnlyOriginsInput): Answer<{ version: number }>;
   turnOff(c: TurnOffInput): Answer<{ version: number }>;
   updateSettings(c: UpdateSettingsInput): Answer<{ version: number }>;
-  cancelChange(c: CancelChangeInput): Answer<{ change: GuardedChange }>;
-  setSuspended(c: ConsoleSetSuspendedInput): Answer<{ suspendedBy: number }>;
+  /** A guarded change (`gc_`) or a request labels version (`lc_`, D894): the answer is that change's own view. */
+  cancelChange(c: CancelChangeInput): Answer<{ change: GuardedChange | LabelChangeView }>;
+  /** `takenOver` (D930): the member took the backend's (platform's) suspension over. */
+  setSuspended(c: ConsoleSetSuspendedInput): Answer<{ suspendedBy: number; takenOver?: true }>;
   createKey(c: CreateKeyInput): Answer<{ key: KeyView }>;
   rotateKey(c: RotateKeyInput): Answer<{ key: KeyView; oldKeyRevokedAt: number }>;
   revokeKey(c: RevokeKeyInput): Answer<object>;
@@ -71,6 +89,31 @@ export interface ConsoleRpcClient {
   usage(c: UsageInput): Answer<{ rows: UsageRow[] }>;
   statements(c: StatementsInput): Answer<{ statements: StatementWithTotals[] }>;
   ledger(c: LedgerInput): Answer<{ rows: LedgerRow[]; next?: string; asOf: number }>;
+  // D894: partner labels (the step-up kinds `labels.set` and `labels.remove`, actions.ts); D899: the Request labels page.
+  listLabels(c: ListLabelsInput): Answer<LabelListAnswer>;
+  previewLabels(c: PreviewLabelsInput): Answer<LabelPreviewAnswer>;
+  proposeLabels(c: ProposeLabelsInput): Answer<{ version: number; change: LabelChangeView | null; preview: LabelPreview; noChange: boolean }>;
+  removeLabels(c: RemoveLabelsInput): Answer<{ version: number }>;
+  // D918: platform keys (the step-up kinds `platform.key_add`, `platform.key_accept`, `platform.key_confirm`; platform-keys.ts).
+  listPlatformKeys(c: z.infer<typeof listPlatformKeysInput>): Answer<{ keys: PlatformKeyView[]; platform: PlatformOrgView }>;
+  getPlatformKey(c: z.infer<typeof platformKeyInput>): Answer<{ key: PlatformKeyView }>;
+  proposePlatformKey(c: z.infer<typeof proposePlatformKeyInput>): Answer<{ key: PlatformKeyView }>;
+  acceptPlatformKey(c: z.infer<typeof stepUpPlatformKeyInput>): Answer<{ key: PlatformKeyView }>;
+  confirmPlatformKey(c: z.infer<typeof stepUpPlatformKeyInput>): Answer<{ key: PlatformKeyView }>;
+  cancelPlatformKey(c: z.infer<typeof platformKeyInput>): Answer<{ key: PlatformKeyView }>;
+  revokePlatformKey(c: z.infer<typeof revokePlatformKeyInput>): Answer<{ key: PlatformKeyView }>;
+  cancelPlatformKeyByLink(c: z.infer<typeof platformKeyByLinkInput>): Answer<{ key: { id: string; label: string; state: 'cancelled' | 'revoked' } }>;
+  revokePlatformKeyByLink(c: z.infer<typeof platformKeyByLinkInput>): Answer<{ key: { id: string; label: string; state: 'cancelled' | 'revoked' } }>;
+  /** D930: one page of the org's platform calls (the Platform activity page). */
+  platformCalls(c: PlatformCallsInput): Answer<PlatformCallsPage>;
+  // D931: an owner's confirmation of web addresses (the step-up kind `origin.confirm`; confirmations.ts), its page's
+  // view, and the confirmation notice's removal link (the `link` actor).
+  confirmOrigins(c: ConfirmOriginsInput): Answer<{ confirmedAt: number; changes: { changeId: string; origin: string; display: string; idn: boolean }[] }>;
+  getConfirmation(c: GetConfirmationInput): Answer<{ confirmation: ConfirmationView }>;
+  removalPreview(c: RemoveOriginByLinkInput): Answer<{
+    removal: { changeId: string; appName: string; origin: string; display: string; idn: boolean; confirmedAt: number; confirmedByKind: 'member' | 'hana'; confirmedBy: string; orgId: string; until: number; removable: boolean };
+  }>;
+  removeOriginByLink(c: RemoveOriginByLinkInput): Answer<{ removed: { changeId: string; appName: string; origin: string; display: string; idn: boolean } }>;
 }
 
 export interface Env {

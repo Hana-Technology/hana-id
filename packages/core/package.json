@@ -1,6 +1,6 @@
 {
   "name": "@hana-id/core",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Pure TypeScript core of Journear Passport (formerly Hana ID; no DOM): byte layouts, CKD, derivation v1, signers, decoders, token checks and protocol message schemas.",
   "private": true,
   "license": "BUSL-1.1",
@@ -27,7 +27,11 @@
     "./mainnet-demo-prices": "./src/mainnet-demo-prices.ts",
     "./support-id": "./src/support-id.ts",
     "./home": "./src/home.ts",
-    "./near": "./src/near/index.ts"
+    "./near": "./src/near/index.ts",
+    "./evm-sponsor": "./src/evm-sponsor/index.ts",
+    "./sponsor-session": "./src/sponsor-session.ts",
+    "./partner-labels": "./src/partner-labels/index.ts",
+    "./display-safe": "./src/display-safe.ts"
   },
   "files": [
     "dist",
@@ -87,6 +91,22 @@
         "types": "./dist/near/index.d.ts",
         "import": "./dist/near/index.js"
       },
+      "./evm-sponsor": {
+        "types": "./dist/evm-sponsor/index.d.ts",
+        "import": "./dist/evm-sponsor/index.js"
+      },
+      "./sponsor-session": {
+        "types": "./dist/sponsor-session.d.ts",
+        "import": "./dist/sponsor-session.js"
+      },
+      "./partner-labels": {
+        "types": "./dist/partner-labels/index.d.ts",
+        "import": "./dist/partner-labels/index.js"
+      },
+      "./display-safe": {
+        "types": "./dist/display-safe.d.ts",
+        "import": "./dist/display-safe.js"
+      },
       "./package.json": "./package.json"
     },
     "main": "./dist/index.js",
@@ -96,7 +116,7 @@
     "build:lib": "tsx ../../scripts/sdk-build.ts",
     "prepack": "pnpm run build:lib",
     "test": "vitest run",
-    "gen-vectors": "node scripts/gen-layout-vectors.mjs && node scripts/gen-derivation-vectors.mjs && node scripts/gen-derivation-near-vectors.mjs && node scripts/gen-identity-vectors.mjs && node scripts/gen-home-vectors.mjs",
+    "gen-vectors": "node scripts/gen-layout-vectors.mjs && node scripts/gen-derivation-vectors.mjs && node scripts/gen-derivation-near-vectors.mjs && node scripts/gen-identity-vectors.mjs && node scripts/gen-home-vectors.mjs && node scripts/gen-evm-sponsor-vectors.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json"
   },
   "dependencies": {

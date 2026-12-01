@@ -34,6 +34,12 @@ export function livePolicy(): { policyId: string; label: string; json: unknown }
 
 const idnOrigin = (display: string): string => new URL(display).origin;
 
+/** D931: Coffee Club's internationalised web address (its punycode form is what the browser sends). */
+const CAFE_DISPLAY = 'https://cafè.coffeeclub.example';
+const CAFE = idnOrigin(CAFE_DISPLAY);
+/** D931: the request id of Coffee Club's three-address platform request. */
+const REQ_COFFEE = 'pf_coffee_request';
+
 export function me(scenario: { multi: boolean; users: boolean; role: 'owner' | 'viewer'; frozen: boolean }): MeAnswer {
   return {
     user: { id: 'usr_Ak3Pz8Qw2n', email: 'aiko.tanaka@examplelabs.example' },
@@ -51,6 +57,9 @@ export function org(orgId: string, role: 'owner' | 'viewer', frozen: boolean): O
   if (orgId === ORG2_ID) return { org: { id: ORG2_ID, name: 'Kestrel Games', status: 'active' }, role: 'viewer' };
   return { org: { id: ORG_ID, name: 'Example Labs', status: frozen ? 'frozen' : 'active', requiredHd: 'examplelabs.example' }, role };
 }
+
+/** The working platform key's id (D930: the creator of the apps the backend made). */
+const WORKING_PKC = 'pkc_Wk7Hq2Lm9Xc4Pz';
 
 export function appDetails(now: number): AppDetail[] {
   const policy = livePolicy();
@@ -132,17 +141,35 @@ export function appDetails(now: number): AppDetail[] {
       suspendedBy: 0,
       deleted: false,
       activeOrigins: 2,
-      pendingChanges: 0,
+      pendingChanges: 1,
       createdAt: now - 52 * D,
       orgId: ORG_ID,
-      originsVersion: 3,
+      originsVersion: 4,
       settingsVersion: 4,
       origins: [
         { origin: 'https://staging.lumenpay.io', display: 'https://staging.lumenpay.io', idn: false, activeFrom: now - 50 * D },
         { origin: 'http://localhost:5173', display: 'http://localhost:5173', idn: false, activeFrom: now - 50 * D },
+        { origin: 'https://shop.partner-one.example', display: 'https://shop.partner-one.example', idn: false, activeFrom: null, changeId: 'gc_Pf3Lk8Wd2' },
       ],
       settings: { persistence: 'session', sessionTtlMs: 12 * H, idleTtlMs: 2 * H, googleWebClientId: null, rawSign: 'off', policy: null },
-      changes: [],
+      // D916: a change proposed by the org's platform key (D930: named by its label, the working key's).
+      changes: [
+        {
+          id: 'gc_Pf3Lk8Wd2',
+          appId: 'app_Ts6Ry1Hn8b',
+          kind: 'origin_add',
+          origin: 'https://shop.partner-one.example',
+          display: 'https://shop.partner-one.example',
+          idn: false,
+          status: 'pending',
+          proposedByKind: 'platform',
+          proposedBy: 'pkc_Wk7Hq2Lm9Xc4Pz',
+          proposedAt: now - 20 * 60_000,
+          notifiedAt: now - 17 * 60_000,
+          activeFrom: now + 24 * H - 17 * 60_000,
+          requestId: 'pf_staging_request',
+        },
+      ],
       keys: [{ id: 'key_Tq1Wv6Ms3', prefix: 'pk_test_', key: `pk_test_${hex('t1', 32)}`, createdBy: 'hana', createdAt: now - 52 * D }],
     },
     {
@@ -152,16 +179,96 @@ export function appDetails(now: number): AppDetail[] {
       environment: 'test',
       suspendedBy: 0,
       deleted: false,
-      activeOrigins: 0,
-      pendingChanges: 0,
+      activeOrigins: 1,
+      pendingChanges: 1,
       createdAt: now - 3 * H,
       orgId: ORG_ID,
-      originsVersion: 0,
+      originsVersion: 2,
       settingsVersion: 0,
-      origins: [],
+      origins: [
+        { origin: 'https://beta.rewards.example', display: 'https://beta.rewards.example', idn: false, activeFrom: now - D - 20 * H, changeId: 'gc_Hs6Cn2Wd9' },
+        { origin: 'https://rewards-beta.example', display: 'https://rewards-beta.example', idn: false, activeFrom: now + 24 * H - 45 * 60_000, changeId: 'gc_Hs4Rb8Tq2' },
+      ],
       settings: { persistence: 'session', sessionTtlMs: 12 * H, idleTtlMs: 2 * H, googleWebClientId: null, rawSign: 'off', policy: null },
-      changes: [],
+      // D915: a new partner app on a scope Journear marked as shared by several partners' apps: no auto-approve.
+      sharedScope: true,
+      createdByKind: 'hana',
+      sharedWallet: true,
+      // D931: on a shared wallet a web address Journear staff add waits for a second person (an owner here, or another
+      // staff member); one waits, one a second staff member confirmed.
+      changes: [
+        { id: 'gc_Hs4Rb8Tq2', appId: 'app_Rw2Bt7Kd5c', kind: 'origin_add', origin: 'https://rewards-beta.example', display: 'https://rewards-beta.example', idn: false, status: 'pending', proposedByKind: 'hana', proposedBy: 'hana', proposedAt: now - 50 * 60_000, notifiedAt: now - 45 * 60_000, activeFrom: now + 24 * H - 45 * 60_000, requestId: 'rq_hs4rb8tq2', secondPerson: true },
+        { id: 'gc_Hs6Cn2Wd9', appId: 'app_Rw2Bt7Kd5c', kind: 'origin_add', origin: 'https://beta.rewards.example', display: 'https://beta.rewards.example', idn: false, status: 'active', proposedByKind: 'hana', proposedBy: 'hana', proposedAt: now - 2 * D, notifiedAt: now - 2 * D + 5 * 60_000, activeFrom: now - D - 20 * H, requestId: 'rq_hs6cn2wd9', secondPerson: true, confirmedAt: now - D - 20 * H, confirmedByKind: 'hana' },
+      ],
       keys: [{ id: 'key_Rb9Xc2Lp7', prefix: 'pk_test_', key: `pk_test_${hex('r1', 32)}`, createdBy: 'hana', createdAt: now - 3 * H }],
+    },
+    // D930: an app the org's backend made with its platform key on the shared wallet: one web address working, one an
+    // owner confirmed (D931), a request of three it asked for (two waiting after their email, one an IDN, and one
+    // cancelled), and a later request whose email hasn't gone out yet; its own User IDs.
+    {
+      id: 'app_Pk3Cf8Ld2w',
+      name: 'Coffee Club',
+      scopeId: 's_rewards_test',
+      environment: 'test',
+      suspendedBy: 0,
+      deleted: false,
+      activeOrigins: 2,
+      pendingChanges: 5,
+      createdAt: now - 2 * D,
+      orgId: ORG_ID,
+      originsVersion: 6,
+      settingsVersion: 0,
+      origins: [
+        { origin: 'https://coffeeclub.example', display: 'https://coffeeclub.example', idn: false, activeFrom: now - D, changeId: 'gc_Pk1Hd3Vc8' },
+        { origin: 'https://menu.coffeeclub.example', display: 'https://menu.coffeeclub.example', idn: false, activeFrom: now - 2 * H, changeId: 'gc_Pk9Cf4Mn3' },
+        { origin: 'https://order.coffeeclub.example', display: 'https://order.coffeeclub.example', idn: false, activeFrom: now + 24 * H - 12 * 60_000, changeId: 'gc_Pk4Ws9Ra1' },
+        { origin: CAFE, display: CAFE_DISPLAY, idn: true, activeFrom: now + 24 * H - 12 * 60_000, changeId: 'gc_Pk6Id3Ka7' },
+        { origin: 'https://gift.coffeeclub.example', display: 'https://gift.coffeeclub.example', idn: false, activeFrom: null, changeId: 'gc_Pk5Tq2Nb6' },
+        // D934: the network's widget, asked for only inside Coffee Club's other web addresses, with a kiosk page.
+        { origin: 'https://widget.lumenpay.example', display: 'https://widget.lumenpay.example', idn: false, activeFrom: now + 24 * H - 9 * 60_000, changeId: 'gc_Pk2Wg7Fr5', frameOnly: true },
+        { origin: 'https://kiosk.coffeeclub.example', display: 'https://kiosk.coffeeclub.example', idn: false, activeFrom: now + 24 * H - 9 * 60_000, changeId: 'gc_Pk3Ks5Kd8' },
+      ],
+      settings: { persistence: 'session', sessionTtlMs: 12 * H, idleTtlMs: 2 * H, googleWebClientId: null, rawSign: 'off', policy: null },
+      sharedScope: true,
+      createdByKind: 'platform',
+      sharedWallet: true,
+      userIds: 'app',
+      createdByKey: WORKING_PKC,
+      changes: [
+        { id: 'gc_Pk4Ws9Ra1', appId: 'app_Pk3Cf8Ld2w', kind: 'origin_add', origin: 'https://order.coffeeclub.example', display: 'https://order.coffeeclub.example', idn: false, status: 'pending', proposedByKind: 'platform', proposedBy: 'pkc_Wk7Hq2Lm9Xc4Pz', proposedAt: now - 15 * 60_000, notifiedAt: now - 12 * 60_000, activeFrom: now + 24 * H - 12 * 60_000, requestId: REQ_COFFEE },
+        { id: 'gc_Pk6Id3Ka7', appId: 'app_Pk3Cf8Ld2w', kind: 'origin_add', origin: CAFE, display: CAFE_DISPLAY, idn: true, status: 'pending', proposedByKind: 'platform', proposedBy: 'pkc_Wk7Hq2Lm9Xc4Pz', proposedAt: now - 15 * 60_000, notifiedAt: now - 12 * 60_000, activeFrom: now + 24 * H - 12 * 60_000, requestId: REQ_COFFEE },
+        { id: 'gc_Pk7Lt8Wq2', appId: 'app_Pk3Cf8Ld2w', kind: 'origin_add', origin: 'https://loyalty.coffeeclub.example', display: 'https://loyalty.coffeeclub.example', idn: false, status: 'cancelled', proposedByKind: 'platform', proposedBy: 'pkc_Wk7Hq2Lm9Xc4Pz', proposedAt: now - 15 * 60_000, notifiedAt: now - 12 * 60_000, cancelledBy: 'usr_Dm7Vx2Kp4r', cancelledAt: now - 8 * 60_000, requestId: REQ_COFFEE },
+        { id: 'gc_Pk2Wg7Fr5', appId: 'app_Pk3Cf8Ld2w', kind: 'origin_add', origin: 'https://widget.lumenpay.example', display: 'https://widget.lumenpay.example', idn: false, status: 'pending', proposedByKind: 'platform', proposedBy: 'pkc_Wk7Hq2Lm9Xc4Pz', proposedAt: now - 11 * 60_000, notifiedAt: now - 9 * 60_000, activeFrom: now + 24 * H - 9 * 60_000, requestId: 'pf_widget_request', frameOnly: true },
+        { id: 'gc_Pk3Ks5Kd8', appId: 'app_Pk3Cf8Ld2w', kind: 'origin_add', origin: 'https://kiosk.coffeeclub.example', display: 'https://kiosk.coffeeclub.example', idn: false, status: 'pending', proposedByKind: 'platform', proposedBy: 'pkc_Wk7Hq2Lm9Xc4Pz', proposedAt: now - 11 * 60_000, notifiedAt: now - 9 * 60_000, activeFrom: now + 24 * H - 9 * 60_000, requestId: 'pf_widget_request' },
+        { id: 'gc_Pk5Tq2Nb6', appId: 'app_Pk3Cf8Ld2w', kind: 'origin_add', origin: 'https://gift.coffeeclub.example', display: 'https://gift.coffeeclub.example', idn: false, status: 'pending', proposedByKind: 'platform', proposedBy: 'pkc_Wk7Hq2Lm9Xc4Pz', proposedAt: now - 3 * 60_000, requestId: 'pf_gift_request' },
+        { id: 'gc_Pk9Cf4Mn3', appId: 'app_Pk3Cf8Ld2w', kind: 'origin_add', origin: 'https://menu.coffeeclub.example', display: 'https://menu.coffeeclub.example', idn: false, status: 'active', proposedByKind: 'platform', proposedBy: 'pkc_Wk7Hq2Lm9Xc4Pz', proposedAt: now - 3 * H, notifiedAt: now - 3 * H + 4 * 60_000, activeFrom: now - 2 * H, requestId: 'pf_menu_request', confirmedAt: now - 2 * H, confirmedByKind: 'member' },
+      ],
+      keys: [{ id: 'key_Pk7Rt3Wm1', prefix: 'pk_test_', key: `pk_test_${hex('cc1', 32)}`, createdBy: 'pkc_Wk7Hq2Lm9Xc4Pz', createdAt: now - 2 * D }],
+    },
+    // D930: another app the backend made, which the backend suspended (it may resume only its own suspension).
+    {
+      id: 'app_Pk9Sr4Mx7q',
+      name: 'Stamp Rally',
+      scopeId: 's_rewards_test',
+      environment: 'test',
+      suspendedBy: 4,
+      deleted: false,
+      activeOrigins: 1,
+      pendingChanges: 0,
+      createdAt: now - 6 * D,
+      orgId: ORG_ID,
+      originsVersion: 1,
+      settingsVersion: 0,
+      origins: [{ origin: 'https://stamprally.example', display: 'https://stamprally.example', idn: false, activeFrom: now - 5 * D, changeId: 'gc_Pk8Lm2Qs4' }],
+      settings: { persistence: 'session', sessionTtlMs: 12 * H, idleTtlMs: 2 * H, googleWebClientId: null, rawSign: 'off', policy: null },
+      sharedScope: true,
+      createdByKind: 'platform',
+      sharedWallet: true,
+      userIds: 'app',
+      createdByKey: WORKING_PKC,
+      partnerBitBy: 'platform',
+      changes: [],
+      keys: [{ id: 'key_Pk2Vb6Tn9', prefix: 'pk_test_', key: `pk_test_${hex('sr1', 32)}`, createdBy: 'pkc_Wk7Hq2Lm9Xc4Pz', createdAt: now - 6 * D }],
     },
     {
       id: 'app_Lg5Yn3Wq8d',
@@ -194,6 +301,10 @@ export const summaryOf = (a: AppDetail): AppSummary => ({
   activeOrigins: a.activeOrigins,
   pendingChanges: a.pendingChanges,
   ...(a.logoUrl ? { logoUrl: a.logoUrl } : {}),
+  // D925: the list says which apps share a wallet (the Users screen's search across apps).
+  ...(a.sharedScope !== undefined ? { sharedScope: a.sharedScope } : {}),
+  // D930: the list marks an app the org's backend made with its platform key.
+  ...(a.createdByKind !== undefined ? { createdByKind: a.createdByKind } : {}),
   createdAt: a.createdAt,
 });
 
@@ -369,12 +480,33 @@ export function users(now: number) {
       ...(near ? [{ chain: 'near' as const, address: near, firstSeenAt: now - seen, lastUsedAt: now - seen }] : []),
     ],
     email,
+    sharedScope: false,
   });
+  // D925: a person on the shared wallet of "Rewards beta" (a scope Journear marked), with that scope's IDs.
+  const shared = { ...u(4, 'HANA-1K8D-W3QA', [{ kind: 'google', status: 'active' }], '0x7d2E9a4B1c6F3e8A5b0D7c2F9e4A1b6C3d8E5f20', 'GA4D7F0H3K6M9P2R5T8V1X4Z7B0D3F6H9K2M5P8R1T4V7X0Z3B6D9F', 40 * 60_000), userId: 'u1_Jt4wN8pR2xK6mB9qZ3vL7a', scopeId: 's_rewards_test', sharedScope: true };
   return [
+    shared,
     u(1, 'HANA-7KQ2-M4XD', [{ kind: 'google', status: 'active' }], '0x4E2a9c1B7d3F6e8A0b5C9d2E7f1A3b6C8d0E2f41', 'GBX4K7QWZ2M5N8P3R6T9V2Y5B8E1H4K7N0Q3S6U9W2Z5C8F1J4L7P2', 14 * 60_000, null, 'a8f3c2d17e4b9056c1d2e3f40718293a4b5c6d7e8f9012a3b4c5d6e7f8091a2b'),
     u(2, 'HANA-9TPL-2WRN', [{ kind: 'google', status: 'active' }, { kind: 'email', status: 'active' }], '0x91bD3e7F0a2C4d6E8f1A3b5C7d9E0f2A4b6C8d1E', 'GCQ7M2P5R8T1V4X7Z0B3D6F9H2K5M8P1R4T7V0X3Z6B9D2F5H8K1M4', 3 * H, null, '3c9e7a1b5d2f4086e9a1b3c5d7e9f1023a4b5c6d7e8f90a1b2c3d4e5f6a7b8c9'),
     u(3, 'HANA-4HJS-8BQC', [{ kind: 'email', status: 'active' }, { kind: 'google', status: 'pending' }], '0x0c7A2e9B4d1F6a3C8e5B0d7F2a9C4e1B6d3F8a51', 'GDA2C5E8G1J4L7N0Q3S6U9W2Y5A8C1E4G7J0L3N6Q9S2U5W8Y1A4C7', 2 * D, 'mei.lin@example.com'),
   ];
+}
+
+/** D925: the shared wallet's person across the org's apps (`POST /api/orgs/:org/users/link`), as an owner sees it. */
+export function userLink(now: number, query: string) {
+  const code = query.replace(/[\s-]/gu, '').toUpperCase();
+  const ownStamps = { appId: 'app_Rw2Bt7Kd5c', appName: 'Rewards beta', userId: 'u1_Hx2cV6nT9bQ4wK8mR3zP5g', supportId: 'HANA-7Q2M-K4XP', firstSeenAt: now - 4 * D, lastSeenAt: now - 40 * 60_000 };
+  const before = { appId: 'app_Bf1Kd8Mn3x', appName: 'Rewards (first site)', userId: 'u1_Jt4wN8pR2xK6mB9qZ3vL7a', supportId: 'HANA-1K8D-W3QA', firstSeenAt: now - 20 * D, lastSeenAt: now - 5 * D };
+  const byOwn = code === 'HANA7Q2MK4XP' || query === ownStamps.userId;
+  if (!byOwn && query !== before.userId && code !== 'HANA1K8DW3QA') return undefined;
+  return {
+    userId: before.userId,
+    supportId: before.supportId,
+    scopeId: 's_rewards_test',
+    match: byOwn ? { kind: query.startsWith('u1_') ? 'userId' : 'supportId', of: 'app', appId: ownStamps.appId } : { kind: query.startsWith('u1_') ? 'userId' : 'supportId', of: 'scope', appId: null },
+    apps: [ownStamps, before],
+    truncated: false,
+  };
 }
 
 /** One user's detail (`GET /api/orgs/:org/users/:userId`): the list's fields and each app's shared address. */
@@ -389,7 +521,14 @@ export function audit(now: number): AuditAnswer {
   const c = (seq: number, at: number, action: string, extra: Record<string, unknown>) => ({ source: 'console' as const, seq, at, actorKind: 'member' as const, actorId: 'usr_Ak3Pz8Qw2n', actorEmail: 'aiko.tanaka@examplelabs.example', requestId: `${hex(`rq${seq}`, 16)}-SIN`, outcome: 'ok' as const, action, details: {}, ...extra });
   return {
     entries: [
+      // D930: an owner took the backend's suspension over.
+      c(213, now - 4 * 60_000, 'app.suspended', { appId: 'app_Pk9Sr4Mx7q', target: 'app_Pk9Sr4Mx7q', details: { suspendedBy: 4, takenOver: true } }),
       c(212, now - 9 * 60_000, 'step_up.confirmed', { appId: 'app_Lm4Pq9Zs2v', details: { kind: 'origin.add' } }),
+      // D916: a row written by the org's platform key.
+      { source: 'api', seq: 985, at: now - 20 * 60_000, appId: 'app_Ts6Ry1Hn8b', kind: 'origin.proposed', detail: { changeId: 'gc_Pf3Lk8Wd2', origin: 'https://shop.partner-one.example' }, actorKind: 'platform', actorId: 'pkc_Wk7Hq2Lm9Xc4Pz', requestId: `pf_${hex('rq985', 29)}` },
+      // D930: the backend made an app with its platform key, and suspended another.
+      { source: 'api', seq: 986, at: now - 15 * 60_000, appId: 'app_Pk3Cf8Ld2w', kind: 'app.created', detail: { name: 'Coffee Club', plan: 'free', environment: 'test', keyId: 'key_Pk7Rt3Wm1', scopeCreated: false, waiver: null, userIds: 'app', createdBy: 'platform', origins: [{ changeId: 'gc_Pk4Ws9Ra1', origin: 'https://order.coffeeclub.example' }, { changeId: 'gc_Pk6Id3Ka7', origin: CAFE }, { changeId: 'gc_Pk7Lt8Wq2', origin: 'https://loyalty.coffeeclub.example' }] }, actorKind: 'platform', actorId: 'pkc_Wk7Hq2Lm9Xc4Pz', requestId: `pf_${hex('rq986', 29)}` },
+      { source: 'api', seq: 987, at: now - 6 * 60_000, appId: 'app_Pk9Sr4Mx7q', kind: 'suspension.set', detail: { bit: 4 }, actorKind: 'platform', actorId: 'pkc_Wk7Hq2Lm9Xc4Pz', requestId: `pf_${hex('rq987', 29)}` },
       // A staff-created app's first origin: announced with the no_session waiver, then recorded by the hourly job.
       { source: 'api', seq: 984, at: now - 40 * 60_000, appId: 'app_Rw2Bt7Kd5c', kind: 'origin.activated', detail: { changeId: 'gc_Rw7Lh2Qa9', kind: 'origin_add', origin: 'http://localhost:5173', policyId: null, activeFrom: now - 3 * H + 4 * 60_000 }, actorKind: 'system', actorId: 'cron', requestId: `${hex('rq984', 16)}-SIN` },
       { source: 'api', seq: 981, at: now - 2 * H, appId: 'app_Lm4Pq9Zs2v', kind: 'key.created', detail: { prefix: 'pk_live_' }, actorKind: 'member', actorId: 'usr_Ak3Pz8Qw2n', requestId: `${hex('rq981', 16)}-SIN` },
@@ -423,4 +562,102 @@ export function emailStatus(a: { id: string; scopeId: string; settings: { loginM
     : state === 'stuck-other' ? { clientOnChain: false, pending: null, youAreOnChainOwner: false }
     : { clientOnChain: state === 'off-with-client', pending: null, youAreOnChainOwner: state !== 'not-owner' };
   return { emailOn: ['on', 'waiting', 'unlocking', 'ready', 'stuck', 'stuck-other', 'nochain'].includes(state), scopeId: a.scopeId, scope, otherAppsEmailOn: state === 'waiting' ? 1 : 0, available: state !== 'unavailable', deliverability, now };
+}
+
+// ---- platform keys (D918) ----
+
+const THUMB = (s: string) => (s.repeat(43)).slice(0, 43);
+
+/** The org's platform keys: one working, one waiting for another owner (a real-money setup, registered by you), one awaiting your acceptance, one stopped. */
+export function platformKeys(now: number): import('@hana-id/console-core').PlatformKeyView[] {
+  return [
+    { id: 'pkc_Wk7Hq2Lm9Xc4Pz', orgId: ORG_ID, label: 'Production backend', thumbprint: THUMB('Nq3vTz8kLm2Xb7Wp_'), scopes: ['s_lumen_test'], status: 'active', state: 'in_force', fourEyes: false, proposedByKind: 'member', proposedBy: 'usr_Dm7Vx2Kp4r', proposedAt: now - 40 * D, notifiedAt: now - 40 * D + 5 * 60_000, activeFrom: now - 40 * D + 20 * 60_000, expiresAt: now + 325 * D, confirmedKind: 'confirm', confirmedBy: 'usr_Ak3Pz8Qw2n', confirmedAt: now - 40 * D + 20 * 60_000, lastUsedAt: now - 6 * 60_000 },
+    { id: 'pkc_Ws4Bn8Rt5Wp1Qa', orgId: ORG_ID, label: 'Standby key', thumbprint: THUMB('Hc2Rk9Vd4Jt7Mx1-'), scopes: ['s_lumen_test', 's_rewards_test'], status: 'pending', state: 'waiting', fourEyes: true, proposedByKind: 'member', proposedBy: 'usr_Ak3Pz8Qw2n', proposedAt: now - 2 * H, notifiedAt: now - 2 * H + 4 * 60_000, activeFrom: now + 22 * H },
+    { id: 'pkc_Wa9Gh6Tn1sLk2V', orgId: ORG_ID, label: 'Key sent by email', thumbprint: THUMB('Pz5Lq8Wc3Nb6Vt0_'), scopes: ['s_rewards_test'], status: 'awaiting_acceptance', state: 'awaiting_acceptance', fourEyes: false, proposedByKind: 'hana', proposedBy: 'hana', proposedAt: now - 30 * 60_000 },
+    { id: 'pkc_Wr2Sm9Lk2Vb7qX', orgId: ORG_ID, label: 'Old laptop key', thumbprint: THUMB('Ty6Mn1Qx4Kc9Rb2-'), scopes: ['s_lumen_test'], status: 'revoked', state: 'revoked', fourEyes: false, proposedByKind: 'member', proposedBy: 'usr_Ak3Pz8Qw2n', proposedAt: now - 90 * D, activeFrom: now - 89 * D, expiresAt: now + 275 * D, revokedAt: now - 41 * D, revokedByKind: 'member', revokeReason: 'Laptop lost' },
+  ];
+}
+
+export const PLATFORM_PEOPLE: Record<string, string> = { usr_Ak3Pz8Qw2n: 'aiko.tanaka@examplelabs.example', usr_Dm7Vx2Kp4r: 'dmitri.volkov@examplelabs.example' };
+
+/** Why you can or can't accept or confirm each key, as the console's server answers it. */
+export function platformKeyAbilities(id: string, role: 'owner' | 'viewer', frozen: boolean): { accept: { allowed: boolean; reason?: string }; confirm: { allowed: boolean; reason?: string } } {
+  const no = (reason: string) => ({ allowed: false as const, reason });
+  if (role !== 'owner') return { accept: no('Only an owner of your organisation can do this.'), confirm: no('Only an owner of your organisation can do this.') };
+  if (frozen) return { accept: no('Journear has frozen your organisation, so keys can’t be accepted or confirmed.'), confirm: no('Journear has frozen your organisation, so keys can’t be accepted or confirmed.') };
+  if (id === 'pkc_Ws4Bn8Rt5Wp1Qa') return { accept: no('This key isn’t waiting for an acceptance.'), confirm: no('You registered this key, so another owner must confirm it. If nobody does, it starts working when its wait ends.') };
+  if (id === 'pkc_Wa9Gh6Tn1sLk2V') return { accept: { allowed: true }, confirm: no('This key isn’t waiting.') };
+  return { accept: no('This key isn’t waiting for an acceptance.'), confirm: no('This key isn’t waiting.') };
+}
+
+// ---- platform activity (D930) ----
+
+/** The org's platform calls, newest first (what the backend did with its keys), as `GET …/platform-activity` answers them. */
+export function platformCalls(now: number): import('@hana-id/console-core').PlatformCallView[] {
+  const k = 'pkc_Wk7Hq2Lm9Xc4Pz';
+  const c = (seq: number, ago: number, method: 'GET' | 'POST', route: string, status: number, appId?: string, code?: string) => ({ seq, at: now - ago, keyId: k, method, route, status, requestId: `pf_${hex(`call${seq}`, 29)}`, ...(appId ? { appId } : {}), ...(code ? { code } : {}) });
+  return [
+    c(412, 6 * 60_000, 'POST', '/v1/platform/apps/:appId/suspend', 200, 'app_Pk9Sr4Mx7q'),
+    c(411, 9 * 60_000, 'GET', '/v1/platform/apps/:appId', 200, 'app_Pk3Cf8Ld2w'),
+    c(410, 14 * 60_000, 'POST', '/v1/platform/apps', 429, undefined, 'rate_limited'),
+    c(409, 15 * 60_000, 'POST', '/v1/platform/apps', 201, 'app_Pk3Cf8Ld2w'),
+    c(408, 20 * 60_000, 'POST', '/v1/platform/apps/:appId/origins', 202, 'app_Ts6Ry1Hn8b'),
+    c(407, 2 * H, 'POST', '/v1/platform/apps/:appId/origins', 400, 'app_Pk9Sr4Mx7q', 'origin_refused'),
+    c(406, 3 * H, 'GET', '/v1/platform/credential', 200),
+  ];
+}
+
+// ---- an owner's confirmation of web addresses (D931) ----
+
+/**
+ * The confirmation page's view of each request (`GET …/confirmations/:changeId`), built from the app fixtures above so
+ * the two agree: every web address of the change's request on its app, its state on the server's clock, the key's label
+ * or staff, and the other apps of the wallet. Undefined for a change no confirmation page shows (a member's own).
+ */
+export function confirmationView(now: number, changeId: string): import('@hana-id/console-core').ConfirmationView | undefined {
+  const apps = appDetails(now);
+  const app = apps.find((a) => a.changes.some((c) => c.id === changeId));
+  const first = app?.changes.find((c) => c.id === changeId);
+  if (!app || !first || first.kind !== 'origin_add' || !first.requestId || !(first.proposedByKind === 'platform' || first.secondPerson)) return undefined;
+  const others = apps.filter((a) => a.scopeId === app.scopeId && a.id !== app.id && !a.deleted).map((a) => a.name).sort();
+  const labels = Object.fromEntries(platformKeys(now).map((k) => [k.id, k.label]));
+  const changes = app.changes
+    .filter((c) => c.kind === 'origin_add' && c.requestId === first.requestId)
+    .sort((x, y) => (x.origin! < y.origin! ? -1 : 1))
+    .map((c) => {
+      const inForce = c.status === 'active' || (c.status === 'pending' && typeof c.activeFrom === 'number' && c.activeFrom <= now);
+      const state = c.status === 'cancelled' ? 'cancelled' : c.status === 'ended' ? 'ended' : inForce ? 'in_force' : c.notifiedAt === undefined ? 'waiting_announcement' : 'waiting';
+      return { changeId: c.id, origin: c.origin!, display: c.display!, idn: c.idn ?? false, state, activeFrom: c.confirmedAt ?? c.activeFrom ?? null, ...(c.confirmedAt !== undefined ? { confirmedAt: c.confirmedAt } : {}), confirmable: state === 'waiting' && c.confirmedAt === undefined } as const;
+    });
+  return {
+    app: { id: app.id, name: app.name, scopeId: app.scopeId, environment: app.environment, sharedScope: app.sharedScope ?? false, otherApps: others.slice(0, 5), otherAppsTotal: others.length },
+    requestId: first.requestId,
+    proposedByKind: first.proposedByKind === 'platform' ? 'platform' : 'hana',
+    ...(first.proposedByKind === 'platform' ? { keyId: first.proposedBy, keyLabel: labels[first.proposedBy] ?? null } : {}),
+    proposedAt: first.proposedAt,
+    changes,
+  };
+}
+
+/** Whether this member may confirm now, as the console's server answers it (apps/console/src/confirmations.ts). */
+export function confirmAbility(view: import('@hana-id/console-core').ConfirmationView, s: { role: 'owner' | 'viewer'; frozen: boolean; chainOwner: boolean }): { allowed: true } | { allowed: false; reason: string; code: string } {
+  if (s.role !== 'owner') return { allowed: false, code: 'forbidden', reason: 'Only an owner of your organisation can confirm.' };
+  if (s.frozen) return { allowed: false, code: 'forbidden', reason: 'Journear has frozen your organisation, so web addresses can’t be confirmed.' };
+  if (view.sameAsProposer) return { allowed: false, code: 'forbidden', reason: 'You added these web addresses, so a second person must confirm them.' };
+  if (!view.changes.some((c) => c.confirmable))
+    return { allowed: false, code: 'not_pending', reason: view.changes.some((c) => c.state === 'waiting_announcement') ? 'Its email hasn’t gone out yet, so it can’t be confirmed yet. Try again in a few minutes.' : 'Nothing here is waiting to be confirmed.' };
+  if (!s.chainOwner) return { allowed: false, code: 'not_owner', reason: 'Only an owner of this wallet’s settings can confirm.' };
+  return { allowed: true };
+}
+
+/**
+ * The removal link's page (`POST /api/remove/preview`): Coffee Club's confirmed menu web address (removable), and one
+ * already removed through its link. The confirmer is a member by address; staff are "Journear staff".
+ */
+export function removalPreview(now: number, changeId: string) {
+  if (changeId === 'gc_Pk9Cf4Mn3')
+    return { changeId, appName: 'Coffee Club', origin: 'https://menu.coffeeclub.example', display: 'https://menu.coffeeclub.example', idn: false, confirmedAt: now - 2 * H, confirmedByKind: 'member' as const, confirmedBy: 'aiko.tanaka@examplelabs.example', until: now - 2 * H + 7 * D, removable: true };
+  if (changeId === 'gc_Rm2Xp7Lk4')
+    return { changeId, appName: 'Coffee Club', origin: CAFE, display: CAFE_DISPLAY, idn: true, confirmedAt: now - 3 * D, confirmedByKind: 'hana' as const, confirmedBy: 'Journear staff', until: now + 4 * D, removable: false };
+  return undefined;
 }

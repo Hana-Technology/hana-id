@@ -10,7 +10,12 @@
 //   `hana.dt.<b64url(sha256(trimmed lowercased address))>`: the issuer's owner proof of an earlier verified code at that
 //   exact address (`dt2.…`, 30 days, D198), sent with the next `start`. The key is a hash so the store lists no address.
 //   A ticket can't sign anyone in: it only lets its owner's code mail past the shared limits. At most 5 are kept.
-import { RELAY_ID_PATTERN, type LoginMethod, base64UrlDecode, base64UrlEncode, isEmailHint, isLogoUrl, sha256, utf8 } from '@hana-id/core';
+// - A staff unlock (D866), in localStorage under `hana.ug`: one entry, the token of the unlock link this browser's
+//   `/email/unlock` page pressed (`ug1.…`), a hash of the address the issuer said it is for (as the tickets' keys: the
+//   store holds no address), and when it lapses (24 h after the mail). /login/email sends it with each `start` while it lasts: the issuer counts it only for that exact address,
+//   once, and ignores it otherwise. It can't sign anyone in either. Dropped after a sign-in with that address, or once
+//   it lapsed.
+import { type FrameSite, RELAY_ID_PATTERN, type LoginMethod, type OtherApps, base64UrlDecode, base64UrlEncode, isEmailHint, isFrameSite, isLogoUrl, isOtherApps, sha256, utf8 } from '@hana-id/core';
 import { LOGIN_ENTRY_MAX_AGE_MS } from './login-storage.ts';
 
 export const EMAIL_ENTRY_PREFIX = 'hana.email.';
@@ -37,7 +42,13 @@ export interface EmailContext {
   appName: string;
   /** Batch C11: the app's logo URL as auth-params carried it (shown only from the build's files origin, logo.ts). */
   logoUrl?: string;
+  /** D912: the other apps that use this wallet, as auth-params carried them (shown under who is asking). */
+  otherApps?: OtherApps;
+  /** D912: the vault had no answer about the other apps (the line says the wallet may be shared). */
+  otherAppsUnknown?: true;
   parentOrigin: string;
+  /** P11 (D934): where the page asking sits, as auth-params carried it (the vault checked it). */
+  frame?: FrameSite;
   scopeId: string;
   sessionPublicKey: Uint8Array;
   expiresAtMs: number;
@@ -71,7 +82,38 @@ export interface EmailContext {
   proof?: { purpose: 'link_new'; commitment: Record<string, unknown> } | null;
   /** The export window's email re-authentication (export mode): no follow-up channel, no case B link. */
   exportMode?: boolean;
+  /**
+   * D881: a banner's Remove or Cancel this window started, so the vault's next word (in `slot`) is that change's
+   * outcome, also after the proof's Google round trip: `kind` the change, `provider` the sign-in it changes (named by
+   * its kind only), `method` the proof's (this login's), `signedIn` whether the sign-in itself finished. Kinds only:
+   * no address, key or token. An older page reads it along with the rest (the read spreads the stored object), keeps
+   * it and stores it again unused.
+   */
+  bannerAction?: BannerAction | null;
 }
+
+/** D881: what a banner's Remove or Cancel changes, and where its outcome arrives. */
+export interface BannerAction {
+  kind: 'unlink' | 'cancel';
+  provider: LoginMethod;
+  method: LoginMethod;
+  slot: number;
+  signedIn: boolean;
+}
+
+const isMethod = (v: unknown): v is LoginMethod => v === 'google' || v === 'email';
+
+/** A stored BannerAction, checked field by field (the follow-up slots run 2..12, as the login entry's `next`). */
+export const isBannerAction = (v: unknown): v is BannerAction =>
+  isObj(v) &&
+  Object.keys(v).every((k) => ['kind', 'provider', 'method', 'slot', 'signedIn'].includes(k)) &&
+  (v.kind === 'unlink' || v.kind === 'cancel') &&
+  isMethod(v.provider) &&
+  isMethod(v.method) &&
+  isInt(v.slot) &&
+  (v.slot as number) >= 2 &&
+  (v.slot as number) <= 12 &&
+  typeof v.signedIn === 'boolean';
 
 interface Stored {
   v: 1;
@@ -91,7 +133,10 @@ function decode(raw: string | null): Stored | null {
       typeof c.pk === 'string' &&
       typeof c.appName === 'string' &&
       (c.logoUrl === undefined || isLogoUrl(c.logoUrl)) &&
+      (c.otherApps === undefined || isOtherApps(c.otherApps)) &&
+      (c.otherAppsUnknown === undefined || (c.otherAppsUnknown === true && c.otherApps === undefined)) &&
       typeof c.parentOrigin === 'string' &&
+      (c.frame === undefined || isFrameSite(c.frame, c.parentOrigin)) &&
       typeof c.scopeId === 'string' &&
       typeof c.sessionPublicKey === 'string' &&
       isInt(c.expiresAtMs) &&
@@ -108,7 +153,8 @@ function decode(raw: string | null): Stored | null {
       (c.vaultFrame === null || typeof c.vaultFrame === 'string') &&
       (c.challengeId === null || (typeof c.challengeId === 'string' && CHALLENGE_ID_RE.test(c.challengeId))) &&
       (c.proof === undefined || c.proof === null || (isObj(c.proof) && c.proof.purpose === 'link_new' && isObj(c.proof.commitment))) &&
-      (c.exportMode === undefined || typeof c.exportMode === 'boolean');
+      (c.exportMode === undefined || typeof c.exportMode === 'boolean') &&
+      (c.bannerAction === undefined || c.bannerAction === null || isBannerAction(c.bannerAction));
     return ok ? (v as unknown as Stored) : null;
   } catch {
     return null;
@@ -210,5 +256,66 @@ export function saveDeviceTicket(storage: Storage | null, email: string, ticket:
     storage.setItem(key, JSON.stringify({ t: ticket, at: now } satisfies StoredTicket));
   } catch {
     // Storage full or blocked: no ticket next time.
+  }
+}
+
+// ---- a staff unlock (D866) ----
+
+export const UNLOCK_TOKEN_KEY = 'hana.ug';
+/** `ug1.` + 43 base64url characters (apps/email-issuer support-link.ts). */
+export const UNLOCK_TOKEN_RE = /^ug1\.[A-Za-z0-9_-]{43}$/u;
+/** The issuer's grant lasts 24 h from its mail: an entry claiming more is refused. */
+const UNLOCK_MAX_MS = 24 * 3_600_000 + 60_000;
+
+interface StoredUnlock {
+  t: string;
+  /** b64url(sha256(the address, trimmed and lowercased)): never the address itself. */
+  h: string;
+  until: number;
+}
+
+const addressHash = (email: string): string => base64UrlEncode(sha256(utf8(email.trim().toLowerCase())));
+
+function readUnlock(raw: string | null): StoredUnlock | null {
+  try {
+    const v: unknown = JSON.parse(raw ?? 'null');
+    return isObj(v) && typeof v.t === 'string' && UNLOCK_TOKEN_RE.test(v.t) && typeof v.h === 'string' && /^[A-Za-z0-9_-]{43}$/u.test(v.h) && isInt(v.until) ? { t: v.t, h: v.h, until: v.until } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps the pressed unlock (replacing an older one). False when storage refused it: the page then says so. */
+export function saveUnlockToken(storage: Storage | null, token: string, email: string, untilMs: number, now: number): boolean {
+  if (!storage || !UNLOCK_TOKEN_RE.test(token) || untilMs <= now || untilMs > now + UNLOCK_MAX_MS) return false;
+  try {
+    storage.setItem(UNLOCK_TOKEN_KEY, JSON.stringify({ t: token, h: addressHash(email), until: untilMs } satisfies StoredUnlock));
+    return readUnlock(storage.getItem(UNLOCK_TOKEN_KEY))?.t === token;
+  } catch {
+    return false;
+  }
+}
+
+/** The live unlock token, or null (none, lapsed, malformed, storage unavailable). A lapsed one is dropped. */
+export function liveUnlockToken(storage: Storage | null, now: number): string | null {
+  if (!storage) return null;
+  try {
+    const u = readUnlock(storage.getItem(UNLOCK_TOKEN_KEY));
+    if (u && u.until > now && u.until <= now + UNLOCK_MAX_MS) return u.t;
+    storage.removeItem(UNLOCK_TOKEN_KEY);
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** After a sign-in with `email`: its unlock was used (or not needed), so it is dropped. Other addresses keep it. */
+export function dropUnlockTokenFor(storage: Storage | null, email: string): void {
+  if (!storage) return;
+  try {
+    const u = readUnlock(storage.getItem(UNLOCK_TOKEN_KEY));
+    if (u && u.h === addressHash(email)) storage.removeItem(UNLOCK_TOKEN_KEY);
+  } catch {
+    // Nothing to do: it lapses in 24 h.
   }
 }

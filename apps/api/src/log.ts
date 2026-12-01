@@ -14,6 +14,8 @@ export interface LogFields {
   status?: number;
   code?: string;
   latencyMs?: number;
+  /** D935: how far ahead of a rate limiter object's own clock a caller's time was (the clamp's log). */
+  aheadMs?: number;
   /** Milliseconds per stage of a request (see handlers.ts `lap`). */
   phases?: Record<string, number>;
   /** Cloudflare data center that ran the request (e.g. SIN). */
@@ -44,6 +46,13 @@ export interface LogFields {
   problems?: string[];
   /** The hourly guarded-change job (guarded/cron.ts): a change id (`gc_…`), what failed, and the run's counts. */
   guardedChangeId?: string;
+  /** D894: a partner label version (`lc_…`). */
+  labelChangeId?: string;
+  /** D918: a platform key's id (`pkc_…`), never the key or its thumbprint. */
+  platformKeyId?: string;
+  /** D927: a platform request's caller as an IPv4 /24 or IPv6 /48 (never the full address). */
+  ipPrefix?: string;
+  lapsed?: number;
   what?: string;
   activated?: number;
   superseded?: number;
@@ -56,6 +65,13 @@ export interface LogFields {
    */
   rpcEndpoint?: number;
   nextRpcEndpoint?: number;
+  /** EVM gas sponsorship (evm/sponsor-chain.ts, evm-relayer.ts, D851): the chain, and a relayer transaction's public hash. */
+  chainId?: number;
+  /** `evm_sponsor_rpc_missing` (evm/sponsor.ts): the sponsored chains without their trusted read endpoint secret. */
+  chainIds?: number[];
+  evmTx?: string;
+  /** The relayer's CPU-relevant work in one send, alarm run or staff call (evm-relayer.ts, D851): counts, never timings. */
+  evmOps?: { signatures: number; recoveries: number; fetches: number; keyDerivations: number };
   /** The mainnet demo's price refresh (mainnet-demo-prices.ts, D436): which CoinGecko attempt. Never a URL or key. */
   priceSource?: 'pro' | 'demo' | 'public';
 }

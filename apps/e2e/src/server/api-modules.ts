@@ -1,8 +1,8 @@
 // The API Worker's own code that the local stack runs unchanged (apps/api/src): the Worker itself (routing, the app
 // gate and origin rule, GET /v1/app, the vault endpoints, the login relay and its Durable Object), the vault page
-// renderer and the two page hosts. So the suite checks the real wire format, CORS, frame-ancestors, CSP and page
-// headers, not a copy of them. Only POST /v1/login and /v1/derive are mocked (api.ts): they need the relayer and the
-// MPC.
+// renderer and the two page hosts, and EVM gas sponsorship's routes with the real relayer object over the mocked EVM
+// chain (partner.ts MockEvm). So the suite checks the real wire format, CORS, frame-ancestors, CSP and page headers,
+// not a copy of them. Only POST /v1/login and /v1/derive are mocked (api.ts): they need the NEAR relayer and the MPC.
 //
 // They are loaded at runtime (tsx compiles them) through a computed specifier, so this package's typecheck doesn't pull
 // the Worker sources and their Cloudflare types in; the interfaces below are the slice of their exports used here.
@@ -19,6 +19,8 @@ export interface ApiApp {
   environment: 'test' | 'live';
   google_web_client_id: string | null;
   scope_conflict: boolean;
+  /** Migration 0030 (D919): 'scope' or 'app'. */
+  user_ids: string;
   origins: string[];
 }
 
@@ -55,6 +57,8 @@ export interface ApiModules {
   worker: { fetch(request: Request, env: ApiEnv, ctx: ExecutionContextLike): Promise<Response> };
   /** apps/api/src/login-relay.ts: the relay's Durable Object class. */
   LoginRelay: new (state: unknown, env: unknown) => object;
+  /** apps/api/src/evm-relayer.ts: the EVM sponsorship relayer's Durable Object class (D851). */
+  EvmRelayer: new (state: unknown, env: unknown) => object;
   /** apps/api/src/handlers.ts: what every app endpoint runs first (key, origin rule, rate limits). */
   appGate(request: Request, env: ApiEnv, ctx: ApiCtx, kind: 'relay' | 'config'): Promise<ApiGate>;
   newCtx(env: ApiEnv, requestId: string, endpoint: string, request?: Request): ApiCtx;
@@ -64,10 +68,11 @@ export interface ApiModules {
   /** apps/api/src/claims.ts: the ID token's first claim outside the allow-list (`token_has_pii`), or null. */
   disallowedClaim(jwt: string): string | null;
   /**
-   * apps/api/src/directory/store.ts: the Support ID the Worker's /v1/login and /v1/sessions answer with (C15), from the
-   * same derivation as the wallet directory's `support_code`; undefined without the env's keys.
+   * apps/api/src/directory/store.ts: the Support ID the Worker's /v1/login and /v1/sessions answer with (C15), the short
+   * form of the `sub` the app's identity tokens carry (D919: the scope's for a 'scope' app, its own for an 'app' app);
+   * undefined without the env's keys.
    */
-  sessionSupportId(env: ApiEnv, scopeId: string, root: { provider: string; sub: string }): Promise<string | undefined>;
+  sessionSupportId(env: ApiEnv, app: { id: string; scope_id: string; user_ids: string }, root: { provider: string; sub: string }): Promise<string | undefined>;
   /** apps/api/src/origins.ts: the hosts the origin rule treats as loopback (pk_test_ keys in dev envs only). */
   isLoopbackOrigin(origin: string): boolean;
   /** apps/api/src/vault/page.ts: GET {vaultOrigin}/vault?pk=… */
@@ -85,7 +90,7 @@ export async function loadApiModules(): Promise<ApiModules> {
   // The Worker's Durable Object classes extend `cloudflare:workers`' DurableObject.
   registerCloudflareModule();
   const [index, handlers, apps, origins, page, host, claims, directory] = await Promise.all([
-    load<{ default: ApiModules['worker']; LoginRelay: ApiModules['LoginRelay'] }>('index.ts'),
+    load<{ default: ApiModules['worker']; LoginRelay: ApiModules['LoginRelay']; EvmRelayer: ApiModules['EvmRelayer'] }>('index.ts'),
     load<Pick<ApiModules, 'appGate' | 'newCtx' | 'done'>>('handlers.ts'),
     load<Pick<ApiModules, 'getAppByKey'>>('apps.ts'),
     load<Pick<ApiModules, 'isLoopbackOrigin'>>('origins.ts'),
@@ -97,6 +102,7 @@ export async function loadApiModules(): Promise<ApiModules> {
   return {
     worker: index.default,
     LoginRelay: index.LoginRelay,
+    EvmRelayer: index.EvmRelayer,
     appGate: handlers.appGate,
     newCtx: handlers.newCtx,
     done: handlers.done,

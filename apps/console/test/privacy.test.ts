@@ -40,6 +40,7 @@ describe('audit details', () => {
         "app.suspended": [
           "code",
           "suspendedBy",
+          "takenOver",
         ],
         "app.turned_off": [
           "code",
@@ -48,9 +49,24 @@ describe('audit details', () => {
         ],
         "change.cancelled": [
           "code",
+          "changeId",
         ],
         "change.link_cancel": [
           "code",
+          "labelId",
+        ],
+        "evm_relay.staff_action": [
+          "tool",
+          "chainId",
+          "slot",
+          "note",
+          "keyConfirmed",
+        ],
+        "evm_relay.staff_result": [
+          "tool",
+          "chainId",
+          "slot",
+          "result",
         ],
         "invite.accepted": [
           "role",
@@ -80,6 +96,27 @@ describe('audit details', () => {
           "keyId",
           "newKeyId",
         ],
+        "labels.proposed": [
+          "code",
+          "version",
+          "changeId",
+          "labelId",
+        ],
+        "labels.removed": [
+          "code",
+          "version",
+          "labelId",
+        ],
+        "labels.staff_action": [
+          "tool",
+          "target",
+          "note",
+        ],
+        "labels.staff_result": [
+          "tool",
+          "target",
+          "result",
+        ],
         "ledger.exported": [
           "month",
           "asOf",
@@ -107,11 +144,26 @@ describe('audit details', () => {
           "requiredHd",
         ],
         "org.unfrozen": [],
+        "origin.confirmed": [
+          "code",
+          "confirmed",
+          "requestId",
+        ],
+        "origin.frame_only": [
+          "code",
+          "version",
+          "origins",
+        ],
+        "origin.link_remove": [
+          "code",
+          "changeId",
+        ],
         "origin.proposed": [
           "code",
           "version",
           "added",
           "removed",
+          "frameOnly",
         ],
         "origins.removed": [
           "code",
@@ -136,6 +188,34 @@ describe('audit details', () => {
         ],
         "owner_grant.notified": [
           "ownerFrom",
+        ],
+        "platform_key.accepted": [
+          "code",
+          "keyId",
+        ],
+        "platform_key.cancelled": [
+          "code",
+          "keyId",
+        ],
+        "platform_key.confirmed": [
+          "code",
+          "keyId",
+        ],
+        "platform_key.link_cancel": [
+          "code",
+          "keyId",
+        ],
+        "platform_key.link_revoke": [
+          "code",
+          "keyId",
+        ],
+        "platform_key.proposed": [
+          "code",
+          "keyId",
+        ],
+        "platform_key.revoked": [
+          "code",
+          "keyId",
         ],
         "policy.proposed": [
           "code",
@@ -184,6 +264,12 @@ describe('audit details', () => {
         "users.find": [
           "by",
           "ticket",
+        ],
+        "users.link_view": [
+          "by",
+          "kind",
+          "of",
+          "code",
         ],
       }
     `);

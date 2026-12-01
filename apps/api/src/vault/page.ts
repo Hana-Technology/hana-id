@@ -1,11 +1,12 @@
 // The vault page, `GET {VAULT_ORIGIN}/vault?pk=<publishable key>` (docs/batch-b-spec.md "Origins and pages"): the
 // hidden iframe that holds the keys. The HTML is rendered per request so it can inline the app's D1 config (no chain
-// RPC, so a reload unlocks with one API call) and set `frame-ancestors` to the app's origins. Its script is a static
+// RPC, so a reload unlocks with one API call) and set `frame-ancestors` to the app's origins (frame-only ones included:
+// they are ancestors by definition; the vault itself refuses one at the top, D934). Its script is a static
 // asset from @hana-id/web, loaded with `'self'`; until that bundle is built the script path simply 404s.
 import { type App, PUBLISHABLE_KEY_RE, appSuspended, getAppByKey } from '../apps.ts';
 import type { Env } from '../env.ts';
 import { log } from '../log.ts';
-import { MAX_APP_ORIGINS, servedOrigins } from './origins.ts';
+import { MAX_APP_ORIGINS, servedFrameOnly, servedOrigins } from './origins.ts';
 import { mainnetDemoOn } from '../mainnet-demo-setting.ts';
 import { type AppSettings, effectiveSettings, getSettingsRow } from './settings.ts';
 
@@ -24,6 +25,11 @@ export interface VaultConfig {
   appName: string;
   scopeId: string;
   origins: string[];
+  /**
+   * D934: those of `origins` the app may use only inside a frame; present only when there is one, so every other app's
+   * page inlines exactly the config older vault bundles take (a bundle refuses an unknown key).
+   */
+  frameOnly?: string[];
   /** `mainnetDemo: true` only for an app with the demo on, in a dev testnet env (D428); absent otherwise. */
   settings: AppSettings & { mainnetDemo?: true };
   publishableKey: string;
@@ -95,6 +101,34 @@ export function renderVaultHtml(config: VaultConfig): string {
   ].join('\n');
 }
 
+/**
+ * The sponsored chains' public RPC origins (EVM_SPONSOR's `chains.*.rpc` and `rpcFallback`, the manifest's no-key
+ * URLs; D855): the vault reads the account's code and transaction count from them itself before it signs an EIP-7702
+ * authorization. Read leniently and only for this: a malformed var adds nothing (sponsorship then can't read the chain
+ * and refuses; logins are unaffected). Only http(s) origins; at most 8.
+ */
+export function sponsorRpcOrigins(raw: string | undefined): string[] {
+  if (!raw) return [];
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  const chains = typeof v === 'object' && v !== null ? (v as { chains?: unknown }).chains : undefined;
+  if (typeof chains !== 'object' || chains === null || Array.isArray(chains)) return [];
+  const out: string[] = [];
+  for (const c of Object.values(chains as Record<string, unknown>)) {
+    if (typeof c !== 'object' || c === null) continue;
+    for (const url of [(c as { rpc?: unknown }).rpc, (c as { rpcFallback?: unknown }).rpcFallback]) {
+      if (typeof url !== 'string' || /\s/u.test(url)) continue;
+      const o = originOf(url);
+      if (o && /^https?:\/\/[^\s;,']+$/u.test(o) && !out.includes(o)) out.push(o);
+    }
+  }
+  return out.slice(0, 8);
+}
+
 export async function handleVaultPage(request: Request, env: Env, requestId: string): Promise<Response> {
   const started = Date.now();
   const head = request.method === 'HEAD';
@@ -108,7 +142,8 @@ export async function handleVaultPage(request: Request, env: Env, requestId: str
   const issuerOrigin = env.EMAIL_ISSUER_URL ? originOf(env.EMAIL_ISSUER_URL) : null;
   if (!apiOrigin || !rpcOrigin || (env.NEAR_RPC_FALLBACK && !fallbackOrigin) || (env.EMAIL_ISSUER_URL && !issuerOrigin)) return errorPage(503, requestId, undefined, 'misconfigured', head);
   const rpcOrigins = fallbackOrigin && fallbackOrigin !== rpcOrigin ? `${rpcOrigin} ${fallbackOrigin}` : rpcOrigin;
-  const extraOrigins = issuerOrigin && issuerOrigin !== apiOrigin ? ` ${issuerOrigin}` : '';
+  const sponsorOrigins = sponsorRpcOrigins(env.EVM_SPONSOR).filter((o) => o !== apiOrigin && o !== rpcOrigin && o !== fallbackOrigin && o !== issuerOrigin);
+  const extraOrigins = `${issuerOrigin && issuerOrigin !== apiOrigin ? ` ${issuerOrigin}` : ''}${sponsorOrigins.map((o) => ` ${o}`).join('')}`;
 
   let app: App | null;
   let settings: AppSettings;
@@ -133,12 +168,14 @@ export async function handleVaultPage(request: Request, env: Env, requestId: str
   const origins = servedOrigins(env.ENV_NAME, app);
   // The admin CLI refuses more; an app over the cap is refused rather than served a partial list.
   if (origins.length > MAX_APP_ORIGINS) return errorPage(403, requestId, app.id, 'too_many_origins', head);
+  const frameOnly = servedFrameOnly(env.ENV_NAME, app);
   const config: VaultConfig = {
     v: 1,
     appId: app.id,
     appName: app.name,
     scopeId: app.scope_id,
     origins,
+    ...(frameOnly.length > 0 ? { frameOnly } : {}),
     settings: mainnetDemo ? { ...settings, mainnetDemo: true } : settings,
     publishableKey: app.publishable_key,
     serverTimeMs: Date.now(),

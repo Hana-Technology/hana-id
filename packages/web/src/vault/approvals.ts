@@ -24,6 +24,13 @@
 // A request is refused at once (4100) when MAX_PENDING_APPROVALS are already waiting or on show, or when the message
 // the popup would get fails the popup's own validator (parseWindowMessage), which would otherwise drop it silently and
 // leave the request hanging until its 5 min end.
+//
+// Partner labels (D896): a sign request's message carries the app's checked label documents for its chain only while
+// the vault's read of them is fresh (`partnerLabels`). When they are stale at the moment the request goes to the popup,
+// the request waits for one fresh read (at most the vault's PARTNER_LABELS_WAIT_MS), once, and then goes with what is
+// fresh by then, or with none: never with a stale label, and never blocked or failed because of labels. D900: for a
+// NEAR request to a contract a label describes, the same one wait also covers the vault's read of that contract's code
+// hash (both providers agreeing), sent beside the texts as `partnerLabelFacts`.
 import {
   type ApprovalSubject,
   type AutoApproveNote,
@@ -32,11 +39,14 @@ import {
   consentDigest,
   digestsEqual,
   newRequestId,
+  type OtherApps,
   parseWindowMessage,
+  type FrameSite,
 } from '@hana-id/core';
 import type { MainnetDemoPriceBook } from '@hana-id/core/mainnet-demo-prices';
 import type { AutoApprovePolicyV1 } from '@hana-id/core/policy';
 import { VaultError } from './errors.ts';
+import { windowOtherApps } from './other-apps.ts';
 import type { Launcher, LauncherHandle } from './launcher.ts';
 import { type Timers, type WindowMessageEvent, type WindowRef, randomHex128 } from './runtime.ts';
 
@@ -58,6 +68,8 @@ export const POPUP_WAIT_MS = 3_000;
  */
 export const LATE_CLOSE_MS = 8_000;
 const CLOSED_POLL_MS = 500;
+/** No partner labels for a window (D896). */
+const NO_LABELS: WindowLabelSet = Object.freeze({ texts: Object.freeze([]) as readonly string[] });
 /** The launcher's label for a waiting approval (D765's names; a literal, so the vault bundle imports nothing of the brand's). */
 export const APPROVE_LABEL = 'Review in Journear Passport';
 export const APPROVE_FEATURES = 'popup,width=420,height=680';
@@ -71,6 +83,8 @@ interface BaseItem {
   createdAt: number;
   timer: unknown;
   settle(outcome: ApprovalOutcome): void;
+  /** D912: the vault had no answer about the other apps yet and a read was asked for (only once per request). */
+  otherAppsRead?: true;
 }
 
 interface SignItem extends BaseItem {
@@ -79,6 +93,8 @@ interface SignItem extends BaseItem {
   note?: AutoApproveNote;
   /** The mainnet demo's prices this request was decided with (the popup shows its value with the same book). */
   demoPrices?: MainnetDemoPriceBook;
+  /** D896: its partner labels were stale once and a fresh read was asked for (only once per request). */
+  labelsRead?: true;
 }
 
 interface ConsentItem extends BaseItem {
@@ -89,6 +105,36 @@ interface ConsentItem extends BaseItem {
 }
 
 type Item = SignItem | ConsentItem;
+
+/**
+ * D896, D900: the vault's partner labels for a request's window. `forRequest` answers the checked documents' texts for
+ * the request's chain while the read they came from is fresh (with a NEAR receiver's agreed code hash, when a document
+ * describes it and that read is fresh too), `'stale'` when there are documents but a read is too old, and none
+ * otherwise; `refresh` reads what is due again (settling within the vault's wait, whatever the reads do).
+ */
+/**
+ * What one approval window gets for a request (D896, D900): the texts, and for a NEAR request to an account a document
+ * describes, that account's code hash as both of the vault's providers agreed on it, when they did.
+ */
+export interface WindowLabelSet {
+  readonly texts: readonly string[];
+  readonly nearCode?: { readonly account: string; readonly codeHash: string };
+}
+
+export interface WindowLabels {
+  forRequest(subject: ApprovalSubject): WindowLabelSet | 'stale';
+  refresh(subject: ApprovalSubject): Promise<void>;
+}
+
+/**
+ * D912: the other apps that use this wallet, for the windows' shared-wallet line. `current` is what the vault last read
+ * (count 0: the app is alone), or 'unknown' before any answer; `refresh` reads again (settling within the vault's wait,
+ * whatever the read does).
+ */
+export interface WindowOtherApps {
+  current(): OtherApps | 'unknown';
+  refresh(): Promise<void>;
+}
 
 /** A request flagged `popupOpened`, from its arrival until it ends (vault.ts). */
 export interface PopupClaim {
@@ -120,6 +166,8 @@ export interface ApprovalDeps {
   /** "Stop sharing" was clicked: revoke every address of this app and account; resolves whether it worked. */
   onEmailRevoke?(): Promise<boolean>;
   parentOrigin: string;
+  /** P11 (D934): where the page asking sits (frame.ts), only when it is framed: every window message carries it. */
+  frame?: FrameSite;
   /** A pk_test_ app: every request and consent screen says Hana signs only for test networks (D39). */
   testApp?: boolean;
   /** Whether that test app has the mainnet demo on, as last read: the popup's note then says what the demo allows. */
@@ -133,6 +181,10 @@ export interface ApprovalDeps {
   onStop(): void;
   /** Whether an approval popup is open (reported to the SDK as the `approvalWindow` event); called on each change. */
   onWindow?(open: boolean): void;
+  /** D896: the app's partner labels for a request's window (absent: none, as before). */
+  partnerLabels?: WindowLabels;
+  /** D912: the other apps that use this wallet (absent: none, as before). */
+  otherApps?: WindowOtherApps;
 }
 
 export class Approvals {
@@ -151,6 +203,11 @@ export class Approvals {
   /** Until when a partner-opened popup arriving with nothing to show is closed at once (LATE_CLOSE_MS). */
   private lateCloseUntil = 0;
   private windowOpen = false;
+  /**
+   * D896: the request at the head of the queue waiting for a fresh read of its labels before it is sent (D912: or for
+   * the vault's first answer about the other apps that use the wallet).
+   */
+  private labelWait: Item | null = null;
 
   constructor(private readonly d: ApprovalDeps) {}
 
@@ -206,6 +263,7 @@ export class Approvals {
     const items = [...(this.current ? [this.current] : []), ...this.queue];
     this.current = null;
     this.queue.length = 0;
+    this.labelWait = null;
     for (const item of items) this.finish(item, outcome);
     this.dropPopup(true);
     this.syncLauncher();
@@ -231,7 +289,8 @@ export class Approvals {
       },
     });
     // position and queued are numbers of a fixed size, so this probe stands for every message the item can produce.
-    const probe = this.message(item, 1, 1, false);
+    // Without the shared-wallet line (D912): it never costs a request (send drops it should the popup refuse it).
+    const probe = this.message(item, 1, 1, false, NO_LABELS, false);
     if (!parseWindowMessage(probe, [probe.t])) {
       return Promise.reject(new VaultError(ErrorCode.unauthorized, 'The request is too large or malformed to show', { reason: 'invalid_request' }));
     }
@@ -249,6 +308,7 @@ export class Approvals {
       const i = this.queue.indexOf(item);
       if (i < 0) return;
       this.queue.splice(i, 1);
+      if (this.labelWait === item) this.labelWait = null;
     }
     this.finish(item, 'rejected');
     this.pump();
@@ -266,6 +326,11 @@ export class Approvals {
   /** Sends the next request to a connected popup, or shows the launcher. */
   private pump(): void {
     if (this.current) return;
+    // A request waiting for its labels' read is sent when the read settles (labelsFor); the launcher still follows the popup.
+    if (this.labelWait) {
+      this.syncLauncher();
+      return;
+    }
     const next = this.queue[0];
     if (!next) {
       this.syncLauncher();
@@ -407,28 +472,109 @@ export class Approvals {
   private send(item: Item): void {
     const popup = this.popup;
     if (!popup) return;
+    if (this.otherAppsWait(item)) return;
+    const labels = this.labelsFor(item);
+    if (labels === 'wait') return;
     this.queue.shift();
     this.current = item;
     this.fresh = false;
     // A popup reused for a long batch could count past the protocol's bound: clamp (the popup shows "1000 of 1000").
     const queued = Math.min(QUEUED_MAX, this.batchDone + 1 + this.queue.length);
     const position = Math.min(this.batchDone + 1, queued);
-    popup.postMessage(this.message(item, position, queued, true), this.d.authOrigin);
+    let m = this.message(item, position, queued, true, labels);
+    // The labels never cost the request: should the popup's validator refuse the message with them, it goes without.
+    // Nor does the shared-wallet line (D912): last, without it too.
+    if (labels.texts.length > 0 && !parseWindowMessage(m, [m.t])) m = this.message(item, position, queued, true);
+    if ((m.otherApps !== undefined || m.otherAppsUnknown !== undefined) && !parseWindowMessage(m, [m.t])) m = this.message(item, position, queued, true, NO_LABELS, false);
+    popup.postMessage(m, this.d.authOrigin);
+  }
+
+  /**
+   * D912: whether `item` waits for the vault's first answer about the other apps that use the wallet: only before any
+   * answer had them, and only once per request; it is sent when the read settles (with the line, or without it).
+   */
+  private otherAppsWait(item: Item): boolean {
+    const source = this.d.otherApps;
+    if (!source || item.otherAppsRead) return false;
+    let known: OtherApps | 'unknown';
+    try {
+      known = source.current();
+    } catch {
+      return false;
+    }
+    if (known !== 'unknown') return false;
+    item.otherAppsRead = true;
+    this.labelWait = item;
+    void Promise.resolve()
+      .then(() => source.refresh())
+      .catch(() => undefined)
+      .then(() => {
+        if (this.labelWait !== item) return;
+        this.labelWait = null;
+        this.pump();
+      });
+    return true;
+  }
+
+  /**
+   * D912: the message's `otherApps` when the vault knows of other apps on the wallet, `otherAppsUnknown` when it has no
+   * answer at all (after the one wait), nothing when it knows the app is alone (other-apps.ts `windowOtherApps`).
+   */
+  private otherAppsField(): { otherApps?: OtherApps; otherAppsUnknown?: true } {
+    const source = this.d.otherApps;
+    if (!source) return {};
+    try {
+      return windowOtherApps(source.current());
+    } catch {
+      return { otherAppsUnknown: true };
+    }
+  }
+
+  /**
+   * D896: the partner label texts `item`'s message carries, or `'wait'` when they are stale and this is the first time:
+   * one fresh read is asked for, and the request is sent when it settles (with what is fresh then, or none).
+   */
+  private labelsFor(item: Item): WindowLabelSet | 'wait' {
+    const source = this.d.partnerLabels;
+    if (item.type !== 'sign' || !source) return NO_LABELS;
+    let l: WindowLabelSet | 'stale';
+    try {
+      l = source.forRequest(item.subject);
+    } catch {
+      return NO_LABELS;
+    }
+    if (l !== 'stale') return l;
+    if (item.labelsRead) return NO_LABELS;
+    item.labelsRead = true;
+    this.labelWait = item;
+    const subject = item.subject;
+    void Promise.resolve()
+      .then(() => source.refresh(subject))
+      .catch(() => undefined)
+      .then(() => {
+        if (this.labelWait !== item) return;
+        this.labelWait = null;
+        this.pump();
+      });
+    return 'wait';
   }
 
   /** The hana:approve-request or hana:consent-request for `item`; `copy` gives the popup its own bytes and policy. */
-  private message(item: Item, position: number, queued: number, copy: boolean): { t: 'hana:approve-request' | 'hana:consent-request' } & Record<string, unknown> {
+  private message(item: Item, position: number, queued: number, copy: boolean, labels: WindowLabelSet = NO_LABELS, others = true): { t: 'hana:approve-request' | 'hana:consent-request' } & Record<string, unknown> {
     const logoUrl = this.d.logoUrl?.() ?? null;
     const common = {
       v: 1,
       id: item.id,
       appName: this.d.appName,
       parentOrigin: this.d.parentOrigin,
+      ...(this.d.frame ? { frame: this.d.frame } : {}),
       position,
       queued,
       ...(this.d.testApp ? { testApp: true } : {}),
       ...(this.d.testApp && this.d.mainnetDemo?.() ? { mainnetDemo: true } : {}),
       ...(logoUrl ? { logoUrl } : {}),
+      // D912: the shared-wallet line's apps, only when there are some, so every other message is the older one.
+      ...(others ? this.otherAppsField() : {}),
     } as const;
     if (item.type === 'consent') {
       return { ...common, t: 'hana:consent-request', policy: structuredPolicy(item.policy), policyId: item.policyId, expiresAtMs: item.expiresAtMs };
@@ -446,6 +592,10 @@ export class Approvals {
       ...(supportId ? { supportId } : {}),
       ...(this.d.emailShared?.() ? { emailShared: true } : {}),
       ...(item.demoPrices ? { demoPrices: item.demoPrices } : {}),
+      // D896: only when there are fresh labels for this request's chain, so every other request is the older message.
+      ...(labels.texts.length > 0 ? { partnerLabels: [...labels.texts] } : {}),
+      // D900: a NEAR receiver's code hash as both of the vault's providers agreed on it, only beside its labels.
+      ...(labels.texts.length > 0 && labels.nearCode ? { partnerLabelFacts: { near: { account: labels.nearCode.account, codeHash: labels.nearCode.codeHash } } } : {}),
     };
   }
 

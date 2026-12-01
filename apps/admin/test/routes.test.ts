@@ -2,6 +2,7 @@
 // and email"): the staff actor lands in `app_changes` and `audit_log`; an AdminRpc suspension works with the console
 // Worker down; createApp and assignScopeOrg get the org's owners' subs from listMembers; contacts, members, invites,
 // owner grants, apps, changes, keys; the audit view and its CSV; no user export route (the Users screen: users.test.ts).
+import { newPublishableKey } from '@hana-id/console-core';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index.ts';
@@ -53,7 +54,8 @@ describe('the staff actor', () => {
     expect((await lastChange(app.id))!.kind).toMatch(/suspen/u);
     const org = await post(`/api/orgs/${app.org}/freeze`, { frozen: true });
     expect(org.status).toBe(503);
-    expect(await json(org)).toMatchObject({ error: { code: 'upstream_unavailable' } });
+    // The freeze's first mirror write landed (D918): the answer says the platform keys were stopped anyway.
+    expect(await json(org)).toMatchObject({ error: { code: 'console_freeze_failed', message: expect.stringMatching(/platform keys were already stopped/u) } });
   });
 
   it('RPC refusals keep their console-core status', async () => {
@@ -211,6 +213,88 @@ describe('apps, changes, keys', () => {
   });
 });
 
+describe('frame-only web addresses (D934)', () => {
+  it('a staff add marked frame-only is a pending change with the mark; a tightening works at once, once; the ledger says so as the staff actor', async () => {
+    const app = await seedHotApp(undefined, { origins: ['https://app.partner.example', 'https://kept.partner.example'] });
+    const v = await hotVersion(app.id);
+    const added = await json<{ changes: { id: string; origin: string; frameOnly?: true }[] }>(
+      await adminRequest(`/api/apps/${app.id}/origins`, { body: { orgId: app.org, add: ['https://widget.network.example', 'https://shop.partner.example'], frameOnly: ['https://widget.network.example'], expectedVersion: v.origins } }),
+    );
+    expect(added.changes.map((c) => [c.origin, c.frameOnly ?? false])).toEqual([
+      ['https://shop.partner.example', false],
+      ['https://widget.network.example', true],
+    ]);
+    expect(await env.HOT_DB.prepare('SELECT origin, frame_only FROM app_origins WHERE app_id = ?1 ORDER BY origin').bind(app.id).all().then((r) => r.results)).toEqual([
+      { origin: 'https://app.partner.example', frame_only: 0 },
+      { origin: 'https://kept.partner.example', frame_only: 0 },
+      { origin: 'https://shop.partner.example', frame_only: 0 },
+      { origin: 'https://widget.network.example', frame_only: 1 },
+    ]);
+    // A mark on an address it doesn't add: refused, nothing written.
+    const stray = await adminRequest(`/api/apps/${app.id}/origins`, { body: { orgId: app.org, add: ['https://other.partner.example'], frameOnly: ['https://nope.example'], expectedVersion: (await hotVersion(app.id)).origins } });
+    expect(stray.status).toBe(400);
+    // The tightening: at once, one ledger row by the staff member.
+    const before = (await hotVersion(app.id)).origins;
+    const tight = await adminRequest(`/api/apps/${app.id}/origins/frame-only`, { body: { orgId: app.org, origins: ['https://app.partner.example'], expectedVersion: before } });
+    expect(tight.status).toBe(200);
+    expect(await json(tight)).toEqual({ version: before + 1 });
+    expect(await env.HOT_DB.prepare("SELECT frame_only FROM app_origins WHERE app_id = ?1 AND origin = 'https://app.partner.example'").bind(app.id).first()).toEqual({ frame_only: 1 });
+    expect(await env.HOT_DB.prepare("SELECT actor_kind, actor_id FROM app_changes WHERE kind = 'origin.frame_only' AND app_id = ?1").bind(app.id).first()).toEqual({ actor_kind: 'hana', actor_id: STAFF_SUB });
+    // Again: already frame-only (409); another org's app: 404.
+    expect((await adminRequest(`/api/apps/${app.id}/origins/frame-only`, { body: { orgId: app.org, origins: ['https://app.partner.example'], expectedVersion: before + 1 } })).status).toBe(409);
+    expect((await adminRequest(`/api/apps/${app.id}/origins/frame-only`, { body: { orgId: 'org_other12345', origins: ['https://app.partner.example'], expectedVersion: before + 1 } })).status).toBe(404);
+    // Never the last web address in force that works on its own page (the waiting shop one doesn't count): 409.
+    expect((await adminRequest(`/api/apps/${app.id}/origins/frame-only`, { body: { orgId: app.org, origins: ['https://kept.partner.example'], expectedVersion: before + 1 } })).status).toBe(409);
+    // The app's read marks both.
+    const detail = await json<{ app: { origins: { origin: string; frameOnly?: true }[] } }>(await adminRequest(`/api/apps/${app.id}?org=${app.org}`));
+    expect(detail.app.origins.filter((o) => o.frameOnly).map((o) => o.origin)).toEqual(['https://app.partner.example', 'https://widget.network.example']);
+  });
+});
+
+describe('a shared scope (D915)', () => {
+  it('marks the app’s scope through the real API as the staff actor, once; then a staff policy is refused in the shared words; another org is not_found', async () => {
+    const app = await seedHotApp();
+    const res = await adminRequest(`/api/scopes/${app.scope}/app-user-ids`, { body: { orgId: app.org } });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ changed: true });
+    expect(await env.HOT_DB.prepare('SELECT app_user_ids FROM scopes WHERE scope_id = ?1').bind(app.scope).first()).toEqual({ app_user_ids: 1 });
+    expect(await env.HOT_DB.prepare("SELECT actor_kind, actor_id FROM app_changes WHERE kind = 'scope.app_user_ids' AND scope_id = ?1").bind(app.scope).first()).toEqual({ actor_kind: 'hana', actor_id: STAFF_SUB });
+    expect(await json(await adminRequest(`/api/scopes/${app.scope}/app-user-ids`, { body: { orgId: app.org } }))).toEqual({ changed: false });
+    const detail = await json<{ app: { sharedScope: boolean; sharedWallet: boolean } }>(await adminRequest(`/api/apps/${app.id}?org=${app.org}`));
+    expect(detail.app).toMatchObject({ sharedScope: true, sharedWallet: true });
+    const policy = await adminRequest(`/api/apps/${app.id}/changes`, { body: { orgId: app.org, kind: 'policy_set', policy: { v: 1 }, expectedVersion: (await hotVersion(app.id)).settings } });
+    expect(policy.status).toBe(400);
+    expect(await json(policy)).toEqual({ error: { code: 'policy_invalid', message: 'Auto-approve is off for apps that share a wallet' } });
+    expect((await adminRequest(`/api/scopes/${app.scope}/app-user-ids`, { body: { orgId: 'org_other12345' } })).status).toBe(404);
+  });
+
+  it('a live scope is refused by the route before the API is asked to mark it, and createApp with the mark for a live app too', async () => {
+    const app = await seedHotApp();
+    const live = `s${uid().toLowerCase()}`;
+    const key = newPublishableKey('live');
+    await env.HOT_DB.prepare("INSERT INTO scopes (scope_id, org_id, environment, first_session_at, created_at, assigned_at) VALUES (?1, ?2, 'live', NULL, 1, 1)").bind(live, app.org).run();
+    await env.HOT_DB.prepare("INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan) VALUES (?1, 'Live', ?2, ?3, ?4, 'active', 'free')").bind(`app_${uid()}`, live, app.org, key).run();
+    const calls: string[] = [];
+    const api = overrideBinding(env.API, {
+      setScopeAppUserIds: async () => {
+        calls.push('setScopeAppUserIds');
+        return { ok: true, changed: true };
+      },
+    });
+    const jwt = await staffJwt();
+    const post = (path: string, body: unknown) => worker.fetch(new Request(`${ADMIN}${path}`, { method: 'POST', headers: { ...CSRF, 'cf-access-jwt-assertion': jwt }, body: JSON.stringify(body) }), envWith({ API: api }));
+    const res = await post(`/api/scopes/${live}/app-user-ids`, { orgId: app.org });
+    expect(res.status).toBe(400);
+    expect(await json(res)).toEqual({ error: { code: 'env_mismatch', message: 'Only a test scope can be marked as shared for now: a live shared scope needs its own security review first' } });
+    expect(calls).toEqual([]);
+    // The real API refuses it too.
+    expect(await json(await adminRequest(`/api/scopes/${live}/app-user-ids`, { body: { orgId: app.org } }))).toMatchObject({ error: { code: 'env_mismatch' } });
+    const created = await adminRequest('/api/apps', { body: { orgId: app.org, scopeId: 'snewlive1', environment: 'live', name: 'Live app', origins: [], appUserIds: true } });
+    expect(created.status).toBe(400);
+    expect(await json(created)).toMatchObject({ error: { code: 'env_mismatch' } });
+  });
+});
+
 describe('audit and CSV', () => {
   it('GET /api/audit: console rows by filter, and with an org filter its app changes', async () => {
     const app = await seedHotApp();
@@ -249,6 +333,32 @@ describe('audit and CSV', () => {
     expect([...ats].sort().reverse()).toEqual(ats);
   });
 
+  it('D925 after PR 153’s review: a person’s audit reference filters only from a POST body, never from a URL; the CSV too', async () => {
+    const org = await seedConsoleOrg();
+    const ref = 'lr1_AbCdEfGhIjKlMnOpQrStUA';
+    const other = 'lr1_ZyXwVuTsRqPoNmLkJiHgFA';
+    for (const [target, rid] of [[ref, `req_lk_${Date.now()}a`], [other, `req_lk_${Date.now()}b`]] as const)
+      await env.CONSOLE_TEST_DB.prepare(
+        "INSERT INTO audit_log (at, actor_kind, actor_id, actor_email, org_id, action, target, details_json, request_id, outcome) VALUES (?, 'member', 'usr_owner1', 'owner@partner.example', ?, 'users.link_view', ?, '{\"by\":\"panel\",\"kind\":\"userId\",\"of\":\"scope\"}', ?, 'ok')",
+      )
+        .bind(Date.now(), org, target, rid)
+        .run();
+    // In the body: only that person's rows.
+    const posted = await json<{ rows: { target: string }[] }>(await adminRequest(`/api/audit?orgId=${org}`, { body: { target: ref } }));
+    expect(posted.rows.map((r) => r.target)).toEqual([ref]);
+    // In the URL: ignored, as if not given (both rows).
+    const fromUrl = await json<{ rows: { target: string }[] }>(await adminRequest(`/api/audit?orgId=${org}&target=${ref}`));
+    expect(fromUrl.rows.map((r) => r.target).sort()).toEqual([ref, other].sort());
+    // Not a reference: refused by the RPC's schema (a User ID is never a filter).
+    expect((await adminRequest(`/api/audit?orgId=${org}`, { body: { target: 'u1_AbCdEfGhIjKlMnOpQrStUA' } })).status).toBe(400);
+    // The CSV: by POST with the body's reference, and the GET form ignores one in its URL.
+    const csv = await (await adminRequest(`/api/audit.csv?orgId=${org}`, { body: { target: ref } })).text();
+    expect(csv).toContain(ref);
+    expect(csv).not.toContain(other);
+    const csvGet = await (await adminRequest(`/api/audit.csv?orgId=${org}&target=${ref}`)).text();
+    expect(csvGet).toContain(other);
+  });
+
   it('csvCell: quoting and the formula prefix, numbers untouched', () => {
     expect(csvCell('=cmd|calc')).toBe("'=cmd|calc");
     expect(csvCell('@x')).toBe("'@x");
@@ -265,14 +375,29 @@ describe('audit and CSV', () => {
 });
 
 describe('the route table', () => {
-  it('is the spec’s C8 routes, C12’s, C13’s, C14’s, C8b’s Users routes, C15’s lookup (POST) and the System status (D425); no user export', () => {
+  it('is the spec’s C8 routes, C12’s, C13’s, C14’s, C8b’s Users routes, C15’s lookup (POST), the System status (D425), Gas sponsorship (D843) and Partner labels (D894); no user export', () => {
     expect(ROUTE_TABLE).toMatchInlineSnapshot(`
       [
         "GET /api/me",
         "GET /api/status",
+        "GET /api/evm-relay/:chain",
+        "POST /api/evm-relay/:chain/act",
+        "GET /api/labels",
+        "POST /api/labels/controls",
+        "GET /api/labels/:changeId",
+        "POST /api/labels/:changeId/act",
         "GET /api/orgs",
         "GET /api/orgs/:org",
         "POST /api/orgs/:org/freeze",
+        "GET /api/orgs/:org/platform",
+        "POST /api/orgs/:org/platform-keys",
+        "POST /api/orgs/:org/platform-keys/:id/approve",
+        "POST /api/orgs/:org/platform-keys/:id/revoke",
+        "POST /api/orgs/:org/platform-keys/:id/cancel",
+        "GET /api/orgs/:org/platform-calls",
+        "GET /api/platform-queue",
+        "POST /api/platform/confirm-staff-origins",
+        "POST /api/orgs/:org/platform-switch",
         "POST /api/orgs/:org/suspend",
         "PUT /api/orgs/:org/security-contacts",
         "GET /api/orgs/:org/members",
@@ -285,12 +410,14 @@ describe('the route table', () => {
         "POST /api/owner-grants/:id/cancel",
         "POST /api/apps",
         "POST /api/scopes/:scope/assign",
+        "POST /api/scopes/:scope/app-user-ids",
         "GET /api/apps/:app",
         "POST /api/apps/:app/suspend",
         "POST /api/apps/:app/resume",
         "POST /api/apps/:app/delete",
         "POST /api/apps/:app/origins",
         "POST /api/apps/:app/origins/remove",
+        "POST /api/apps/:app/origins/frame-only",
         "POST /api/apps/:app/changes",
         "POST /api/apps/:app/off",
         "POST /api/apps/:app/mainnet-demo",
@@ -298,7 +425,9 @@ describe('the route table', () => {
         "POST /api/changes/:id/cancel",
         "POST /api/changes/:id/expedite",
         "GET /api/audit",
+        "POST /api/audit",
         "GET /api/audit.csv",
+        "POST /api/audit.csv",
         "GET /api/security",
         "GET /api/monitoring",
         "GET /api/monitoring/alerts",

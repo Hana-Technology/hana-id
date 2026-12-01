@@ -23,21 +23,29 @@
 //                                         use and key index 0 in one scope, whose nonce this window recomputes, and
 //                                         Google is asked to sign the user in again (`max_age=0`). Either message
 //                                         may name Hana Home's exit client (`exit`): Google then answers to
-//                                         `/home/callback` (D491), the only page that takes an exit token.
+//                                         `/home/callback` (D491), the only page that takes an exit token. To cancel
+//                                         one waiting link (D902) Hana Home sends `hana:home-cancel-params`: the
+//                                         contract's `link_change` "cancel" nonce for one root, member and epoch,
+//                                         which this window recomputes, for the shared Google client only, with the
+//                                         account chooser and `max_age=0`.
 //
 // SECURITY: auth-params carries relayKey, the one session secret that crosses postMessage. It is accepted only from
 // the authenticated sender, kept only in sessionStorage, and the in-memory copy is zeroed.
-import { type LoginMethod, type WindowMessage, homeNonce, isTestPublishableKey, parseWindowMessage, sessionNonce } from '@hana-id/core';
+import { type LoginMethod, type WindowMessage, fromHex, homeNonce, isTestPublishableKey, linkChangeNonce, parseWindowMessage, sessionNonce } from '@hana-id/core';
 import type { HanaEnv } from '../hana-env.ts';
 import { BRAND } from '@hana-id/brand';
-import { type Dom, dom, errorView, originText } from './dom.ts';
-import { PageError } from './errors.ts';
+import { type Dom, SIGN_IN_WINDOW, askerBox, dom, errorView } from './dom.ts';
+import { PageError, STORAGE_BLOCKED, safetyStop, uncheckedStop } from './errors.ts';
+
+/** Where a partner sign-in starts again (D853's stop sentences). */
+const FROM_APP = 'the app';
 import { type EmailContext, storeEmailContext } from './email-storage.ts';
 import { GOOGLE_EMAIL_FLOW, type GoogleEmailFlow, googleAuthUrl, loginGoogleRequest } from './google.ts';
 import { type FollowEntry, addLoginTimings, storeLoginEntry } from './login-storage.ts';
 import { appLogo } from './logo.ts';
 import { type PageWindow, VAULT_FRAME_NAME, childFrame, fromPartnerVault, isFramed } from './page-window.ts';
 import { markEmailShare } from './share-handoff.ts';
+import { sharedWalletLine } from './shared-wallet.ts';
 import { icon } from './ui.ts';
 import { vaultSignals } from './vault-signal.ts';
 
@@ -51,6 +59,8 @@ export const EXPORT_PATH = '/export';
 export const HOME_PATH = '/home';
 /** The email step (auth/email-page.ts), reached by navigating this window; the fragment names the login (`#<relayId>`). */
 export const EMAIL_PATH = '/login/email';
+/** The heading of Hana Home's sign-in to cancel a waiting link (D898's words for option B, D902). */
+export const HOME_CANCEL_SIGN_IN_TITLE = 'Sign in with Google to confirm it’s you';
 
 export interface LoginPageDeps {
   win: PageWindow;
@@ -112,7 +122,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
   const { win, env } = deps;
   const now = deps.now ?? (() => Date.now());
   const perfNow = deps.perfNow ?? (() => performance.now());
-  const d: Dom = dom(win.document);
+  const d: Dom = dom(win.document, SIGN_IN_WINDOW);
   let state: LoginPageState = { stage: 'error', code: 'config_mismatch' };
   let finish: (s: LoginPageState) => void = () => {};
   const done = new Promise<LoginPageState>((resolve) => {
@@ -147,11 +157,13 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       // Hana Home's sign-in: its own message, from the same-origin opener at /home, and nothing else.
       const home = parseWindowMessage(e.data, ['hana:home-params']);
       const derive = home ? null : parseWindowMessage(e.data, ['hana:home-derive-params']);
-      if ((!home && !derive) || !fromPreparer(e, 'home')) return;
+      const cancel = home || derive ? null : parseWindowMessage(e.data, ['hana:home-cancel-params']);
+      if ((!home && !derive && !cancel) || !fromPreparer(e, 'home')) return;
       accepted = true;
       stop();
       if (home) checkHome(home);
       else if (derive) checkHomeDerive(derive);
+      else if (cancel) checkHomeCancel(cancel);
       return;
     }
     const msg = parseWindowMessage(e.data, ['hana:auth-params']);
@@ -180,13 +192,13 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
   function checkHome(msg: WindowMessage<'hana:home-params'>): void {
     state = { stage: 'checking', mode: 'home' };
     try {
-      if (msg.signer !== env.signer) throw new PageError('config_mismatch', `${BRAND.home} named another signer.`);
+      if (msg.signer !== env.signer) throw new PageError('config_mismatch', safetyStop(BRAND.home));
       const nonce = homeNonce({ signer: env.signer, homePublicKey: msg.homePublicKey, expiresAtMs: msg.expiresAtMs, salt: msg.salt });
-      if (nonce !== msg.nonce) throw new PageError('config_mismatch', 'The sign-in request’s nonce does not commit to its Home key.');
+      if (nonce !== msg.nonce) throw new PageError('config_mismatch', safetyStop(BRAND.home));
       try {
         storeLoginEntry(win.sessionStorage, msg.relayId, msg.relayKey, now(), undefined, exitEntry(msg, nonce));
       } catch {
-        throw new PageError('storage_unavailable', 'This browser blocked the storage the sign-in needs.');
+        throw new PageError('storage_unavailable', STORAGE_BLOCKED);
       }
       const url = googleAuthUrl({ clientId: msg.clientId, authOrigin: env.authOrigin, nonce, state: msg.relayId, forceReauth: false, exit: msg.exit === true });
       d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, `Signing in to ${BRAND.home}`), d.h('p', { class: 'muted' }, 'Continuing to Google…')));
@@ -194,7 +206,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       finish(state);
       win.location.assign(url);
     } catch (err) {
-      const e = err instanceof PageError ? err : new PageError('config_mismatch', 'The sign-in request could not be checked.');
+      const e = err instanceof PageError ? err : new PageError('config_mismatch', uncheckedStop(BRAND.home));
       fail(e.code, 'Sign-in stopped', e.message);
     } finally {
       msg.relayKey.fill(0);
@@ -211,13 +223,13 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
   function checkHomeDerive(msg: WindowMessage<'hana:home-derive-params'>): void {
     state = { stage: 'checking', mode: 'home' };
     try {
-      if (msg.signer !== env.signer) throw new PageError('config_mismatch', `${BRAND.home} named another signer.`);
+      if (msg.signer !== env.signer) throw new PageError('config_mismatch', safetyStop(BRAND.home));
       const nonce = sessionNonce({ signer: env.signer, scopeId: msg.scopeId, sessionPublicKey: msg.sessionPublicKey, expiresAtMs: msg.expiresAtMs, keyIndex: 0, maxUses: 1, salt: msg.salt });
-      if (nonce !== msg.nonce) throw new PageError('config_mismatch', 'The sign-in request’s nonce does not commit to its session.');
+      if (nonce !== msg.nonce) throw new PageError('config_mismatch', safetyStop(BRAND.home));
       try {
         storeLoginEntry(win.sessionStorage, msg.relayId, msg.relayKey, now(), undefined, exitEntry(msg, nonce));
       } catch {
-        throw new PageError('storage_unavailable', 'This browser blocked the storage the sign-in needs.');
+        throw new PageError('storage_unavailable', STORAGE_BLOCKED);
       }
       const url = googleAuthUrl({ clientId: msg.clientId, authOrigin: env.authOrigin, nonce, state: msg.relayId, forceReauth: true, exit: msg.exit === true });
       d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Choose your Google account again'), d.h('p', { class: 'muted' }, 'Continuing to Google…')));
@@ -225,7 +237,37 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       finish(state);
       win.location.assign(url);
     } catch (err) {
-      const e = err instanceof PageError ? err : new PageError('config_mismatch', 'The sign-in request could not be checked.');
+      const e = err instanceof PageError ? err : new PageError('config_mismatch', uncheckedStop(BRAND.home));
+      fail(e.code, 'Sign-in stopped', e.message);
+    } finally {
+      msg.relayKey.fill(0);
+    }
+  }
+
+  /**
+   * Hana Home cancelling one waiting link (`home` mode, `hana:home-cancel-params`, D902): the nonce must be the
+   * contract's `link_change` "cancel" nonce of the message's own scope, root, member, epoch and salt on the pinned
+   * SIGNER, so this window never sends Google a nonce for any other change (the action is fixed here, never read from the
+   * message). Google only, the shared client (no exit), with the account chooser and `max_age=0`. No app is named.
+   */
+  function checkHomeCancel(msg: WindowMessage<'hana:home-cancel-params'>): void {
+    state = { stage: 'checking', mode: 'home' };
+    try {
+      if (msg.signer !== env.signer) throw new PageError('config_mismatch', safetyStop(BRAND.home));
+      const nonce = linkChangeNonce(env.signer, msg.scopeId, 'cancel', fromHex(msg.rootKey), fromHex(msg.memberKey), msg.epoch, msg.salt);
+      if (nonce !== msg.nonce) throw new PageError('config_mismatch', safetyStop(BRAND.home));
+      try {
+        storeLoginEntry(win.sessionStorage, msg.relayId, msg.relayKey, now());
+      } catch {
+        throw new PageError('storage_unavailable', STORAGE_BLOCKED);
+      }
+      const url = googleAuthUrl({ clientId: msg.clientId, authOrigin: env.authOrigin, nonce, state: msg.relayId, forceReauth: true, exit: false });
+      d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, HOME_CANCEL_SIGN_IN_TITLE), d.h('p', { class: 'muted' }, 'Continuing to Google…')));
+      state = { stage: 'redirecting', mode: 'home', url };
+      finish(state);
+      win.location.assign(url);
+    } catch (err) {
+      const e = err instanceof PageError ? err : new PageError('config_mismatch', uncheckedStop(BRAND.home));
       fail(e.code, 'Sign-in stopped', e.message);
     } finally {
       msg.relayKey.fill(0);
@@ -235,12 +277,12 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
   async function check(msg: WindowMessage<'hana:auth-params'>, mode: OpenerMode): Promise<void> {
     const checkStarted = perfNow();
     state = { stage: 'checking', mode };
-    d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Signing in'), d.h('p', { class: 'muted' }, 'Checking the sign-in request…')));
+    d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Signing in'), d.h('p', { class: 'muted' }, 'Checking the sign-in…')));
     try {
       // The preparer is Hana code on vaultOrigin (or this origin's /export), authenticated by event.origin and
       // event.source above; it read the app's scope and Google client from GET /v1/app and the registry. Only the
       // pinned SIGNER and the nonce's commitment are checked here: no second GET /v1/app (D77).
-      if (msg.signer !== env.signer) throw new PageError('config_mismatch', 'The vault named another signer.');
+      if (msg.signer !== env.signer) throw new PageError('config_mismatch', safetyStop(FROM_APP));
       const nonce = sessionNonce({
         signer: env.signer,
         scopeId: msg.scopeId,
@@ -250,7 +292,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
         maxUses: msg.maxUses,
         salt: msg.salt,
       });
-      if (nonce !== msg.nonce) throw new PageError('config_mismatch', 'The sign-in request’s nonce does not commit to its session.');
+      if (nonce !== msg.nonce) throw new PageError('config_mismatch', safetyStop(FROM_APP));
       // A link task (`hana.linkAccount`, batch 8b) signs in the new method with the vault's proof nonce instead.
       const task = mode !== 'export' && msg.task && msg.followKey ? msg.task : null;
       const follow = mode !== 'export' && msg.followKey ? msg.followKey : null;
@@ -292,7 +334,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
             : {},
         );
       } catch {
-        throw new PageError('storage_unavailable', 'This browser blocked the storage the sign-in needs.');
+        throw new PageError('storage_unavailable', STORAGE_BLOCKED);
       } finally {
         msg.relayKey.fill(0);
         msg.followKey?.fill(0);
@@ -302,7 +344,11 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       const url = googleRequest.url;
       // The app's logo (batch C11), when the preparer sent one on this build's files origin.
       const intro = () =>
-        d.h('p', { class: 'asker' }, appLogo(d, env, msg.logoUrl), task ? 'Adding a sign-in method in ' : 'Signing in to ', d.h('strong', {}, msg.appName), ' at ', originText(d, msg.parentOrigin));
+        // P11 (D934): a framed page's box says where the person is (dom.ts askerBox).
+        askerBox(d, [appLogo(d, env, msg.logoUrl), task ? 'Adding a sign-in method in ' : 'Signing in to ', d.h('strong', {}, msg.appName)], msg.parentOrigin, msg.frame);
+      // D912: the other apps that use this wallet, as the vault sent them (none: nothing drawn, the screen as before).
+      // Not in export mode: that sign-in only confirms it's you for the key window, which has its own words.
+      const shared = () => (mode === 'export' ? null : sharedWalletLine(d, msg.otherApps, msg.otherAppsUnknown));
       // Email is offered only by the vault or the export window, only for an env with an email issuer.
       const methods: readonly LoginMethod[] = msg.methods && env.emailIssuerUrl ? msg.methods : ['google'];
       /** The email context: the email step's facts, and (batch 8b) the follow-up mode's, which a Google login needs too. */
@@ -315,7 +361,12 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
               pk: msg.pk,
               appName: msg.appName,
               ...(msg.logoUrl ? { logoUrl: msg.logoUrl } : {}),
+              // D912: for the email step's screens, which show the same line (not in export mode).
+              ...(msg.otherApps && mode !== 'export' ? { otherApps: { count: msg.otherApps.count, names: [...msg.otherApps.names] } } : {}),
+              ...(msg.otherAppsUnknown && mode !== 'export' ? { otherAppsUnknown: true as const } : {}),
               parentOrigin: msg.parentOrigin,
+              // P11 (D934): the email step's screens say where the page is too.
+              ...(msg.frame ? { frame: { ...msg.frame } } : {}),
               scopeId: msg.scopeId,
               sessionPublicKey: Uint8Array.from(msg.sessionPublicKey),
               expiresAtMs: msg.expiresAtMs,
@@ -338,7 +389,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
           );
           return true;
         } catch {
-          fail('storage_unavailable', 'Sign-in stopped', 'This browser blocked the storage the sign-in needs.');
+          fail('storage_unavailable', 'Sign-in stopped', STORAGE_BLOCKED);
           return false;
         }
       };
@@ -352,7 +403,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
         // D400: it navigates once the vault acked (or after SIGNAL_ACK_WAIT_MS): Chromium drops the signal's source
         // when the navigation starts in the same task.
         if (tell || mode !== 'export') signals.post('google');
-        d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, mode === 'export' ? 'Confirm it’s you' : 'Signing in'), intro(), d.h('p', { class: 'muted' }, 'Continuing to Google…')));
+        d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, mode === 'export' ? 'Confirm it’s you' : 'Signing in'), intro(), shared(), d.h('p', { class: 'muted' }, 'Continuing to Google…')));
         state = { stage: 'redirecting', mode, url };
         void signals.leave(() => {
           finish(state);
@@ -400,12 +451,12 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
         chosen();
         toEmail();
       });
-      d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Sign in'), intro(), d.h('div', { class: 'providers' }, google, email)));
+      d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Sign in'), intro(), shared(), d.h('div', { class: 'providers' }, google, email)));
       state = { stage: 'choosing', mode };
       finish(state);
     } catch (err) {
       msg.relayKey.fill(0);
-      const e = err instanceof PageError ? err : new PageError('config_mismatch', 'The sign-in request could not be checked.');
+      const e = err instanceof PageError ? err : new PageError('config_mismatch', uncheckedStop(FROM_APP));
       fail(e.code, 'Sign-in stopped', e.message);
     }
   }
@@ -417,7 +468,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
   } else if (opener === null) {
     fail(
       'coop_blocks_popup',
-      `This site’s settings block the ${BRAND.product} window (COOP)`,
+      `This site’s settings block the ${BRAND.product} window`,
       'The site you came from cut this window off from it, so the sign-in can’t finish here. Close this window and let the site’s developers know.',
     );
   } else {

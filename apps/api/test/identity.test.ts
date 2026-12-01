@@ -12,7 +12,7 @@ import { JWKS_MAX_AGE_S } from '../src/identity/public.ts';
 import { IdentitySignerError, WorkerSecretSigner, clearIdentitySignerCache, identityConfig, publicIdentityConfig, verifyEs256, workerSecretSigner } from '../src/identity/signer.ts';
 import { toMintRequest } from '../src/identity/token.ts';
 import { clearViewCaches } from '../src/views.ts';
-import { GOOGLE_ISS, ORIGIN, appHeaders, call, google, newSessionKey, seedApp, sessionBody, uid, minuteHeadroom } from './helpers.ts';
+import { GOOGLE_ISS, ORIGIN, appHeaders, call, google, newSessionKey, seedApp, sessionBody, staleMarkers, uid, minuteHeadroom } from './helpers.ts';
 import { limiterKeys, mint, mintBody, publishedKids, randomPrk, setSlidingBucket, verifyToken } from './identity-helpers.ts';
 import { hanaHeaders, loginBody } from './login-helpers.ts';
 import { HOUR, VAULT, act, createShare, setSettings, setShare, spentSession, storedShare, vaultHeaders, vaultSetup } from './vault-helpers.ts';
@@ -216,11 +216,16 @@ describe('POST /v1/identity/token: refusals, in order', () => {
 
   it('400 stale_proof for a proof more than 60 s old or ahead, with the server time', async () => {
     const { app, spk } = await sessionSetup();
-    for (const skew of [-61_000, 61_000]) {
-      const b = await expectCode(await mint(app, spk, { issuedAtMs: Date.now() + skew }), 400, 'stale_proof');
-      expect(typeof b.serverTimeMs).toBe('number');
+    // The clock held still, so the limits are exact: on the running clock a proof 61 s ahead when made was within the
+    // window again if the mint took more than a second to reach the check (verify's load).
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    for (const skew of [-60_001, 60_001]) {
+      const b = await expectCode(await mint(app, spk, { issuedAtMs: now + skew }), 400, 'stale_proof');
+      expect(b.serverTimeMs).toBe(now);
     }
-    expect((await mint(app, spk, { issuedAtMs: Date.now() - 55_000 })).status).toBe(200);
+    expect((await mint(app, spk, { issuedAtMs: now - 60_000 })).status).toBe(200);
+    expect((await mint(app, spk, { issuedAtMs: now + 60_000 })).status).toBe(200);
   });
 
   it('401 invalid_signature: another app, another signer, another parent, another key', async () => {
@@ -251,6 +256,16 @@ describe('POST /v1/identity/token: refusals, in order', () => {
     await expectCode(await call('/v1/identity/token', { headers: vaultHeaders(app), body: b }), 409, 'proof_replayed');
     const marker = await limiter(env, identityProofLimiter(hex(Uint8Array.from(spk)))).reserve('probe', Date.now() + 1000);
     expect(marker).toBe(true);
+  });
+
+  it('400 stale_proof (with serverTimeMs) when the proof marker\'s object is already past the proof window (D935: a stall after the check)', async () => {
+    const { app, spk } = await sessionSetup();
+    const b = await mintBody(app, spk);
+    staleMarkers();
+    const r = await call('/v1/identity/token', { headers: vaultHeaders(app), body: b });
+    vi.restoreAllMocks();
+    const j = await expectCode(r, 400, 'stale_proof');
+    expect(typeof j.serverTimeMs).toBe('number');
   });
 
   it('429 rate_limited after IDENTITY_PER_SESSION_MINUTE mints of one session key in a minute', async () => {

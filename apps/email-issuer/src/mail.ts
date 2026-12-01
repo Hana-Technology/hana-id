@@ -16,9 +16,10 @@ const MAX_APP_NAME = 64;
 
 /**
  * The app's name as mails show it, or null when it isn't safe to display: control, bidi or invisible characters, or a
- * name the app-name rule refuses (D686 as extended by D765: one that looks like a web address or holds "Hana",
- * "Journear" or "Passport Home"). The API refuses such names
- * when an app is named; a name stored before the rule lands here and the mail says "an app".
+ * name the app-name rule refuses (D686 as extended by D765 and D891: one that looks like a web address, holds "Hana",
+ * "Journear" or "Passport Home", is "Passport" alone or as the wallet, or has a claim word beside sentence
+ * punctuation). The API refuses such names when an app is named; a name stored before the rule lands here and the
+ * mail says "an app".
  */
 export function displayAppName(name: string): string | null {
   const n = name.trim();
@@ -34,14 +35,15 @@ const hostOf = (origin: string): string => {
 };
 
 /**
- * The banner a non-production env's HTML part opens with (D419's label, D670): `ENV_LABEL` when it is one of the
- * labels and the network is testnet, else none. The text part and the subject stay as D419 left them (the sender's
- * name already says "(testnet)").
+ * The banner a non-production env's HTML part opens with (D419, D670), when `ENV_LABEL` is one of the labels and the
+ * network is testnet, else none. Since D853 its words are plain and the same in every test env (the label, "[SANDBOX]"
+ * and so on, is no longer in the text: it only switches the banner on). The text part and the subject stay as D419 left
+ * them (the sender's name already says "(testnet)").
  */
 export function mailEnvNotice(env: { ENV_NAME: string; ENV_LABEL?: string | undefined; NEAR_NETWORK?: string | undefined }): string {
   const label = env.ENV_LABEL ?? '';
   if (env.NEAR_NETWORK !== 'testnet' || !(MAIL_LABELS as readonly string[]).includes(label)) return '';
-  return `${label} Not production: this email is from ${BRAND.product} ${env.ENV_NAME} (testnet), for testing.`;
+  return `Test email: this comes from a test version of ${BRAND.product}. Don’t use it with real money.`;
 }
 
 /** How an env's mail looks: its env banner (`mailEnvNotice`) and its logo's URL (`mailLook`). */
@@ -166,24 +168,39 @@ export function codeMail(input: { to: string; code: string; appName: string; aut
   };
 }
 
-/** The notice of a link that joins this email identity (spec "Notices"): the only link is to authOrigin. */
-export function linkNoticeMail(input: { to: string; appName: string; authOrigin: string; pending: boolean; appId?: string; look?: MailLook }): MailMessage {
+/**
+ * The notice of a link that joins this email identity (spec "Notices"). D862: it carries no link. The page it once
+ * linked to (`{authOrigin}/link/cancel`) was never built (D259), so "Not you?" says where a cancel or a removal really
+ * is today. A pending link (case B, not Google-hosted) is cancelled from this email's own sign-in (D864): while it
+ * waits, an email sign-in to the app is refused and the sign-in window shows the waiting link with "Cancel this link"
+ * (one more code to this address; `vault/login.ts` `LinkWaiting`). Once the waiting period is over that sign-in would
+ * open the Google account's wallet, but it asks first and offers to remove this email (D865), so the mail sends the
+ * reader there in both cases (the issuer doesn't know the link's date: "during the waiting period"). An active link is removed
+ * by the wallet's first sign-in method, its root, from the sign-in window's link banners (D259, `Afterword`): at every
+ * sign-in for 7 days (`RECENT_LINK_MS`), then as a quiet line until Done is pressed on it in that browser (D875, which
+ * dropped the mail's old "Within 7 days"). So the mail says what to do when the window doesn't show it: Passport
+ * Home's "Ways to sign in" says where to remove it (a private window). An active link may already have let another sign-in open the wallet
+ * (and show its key), and removing it only stops it from now on: so "Not you?" also says to move what the wallet holds.
+ * "Google password" only as a Gmail or Workspace address's own: otherwise the Google account may be someone else's.
+ */
+export function linkNoticeMail(input: { to: string; appName: string; pending: boolean; appId?: string; look?: MailLook }): MailMessage {
   const app = displayAppName(input.appName);
   const appText = app ? `“${app}”` : 'an app';
-  const cancel = `${input.authOrigin.replace(/\/+$/u, '')}/link/cancel`;
   const what = input.pending
-    ? `This email is being linked to a ${BRAND.company} wallet in ${appText} together with a Google sign-in. The link takes effect after a waiting period (24 hours on ${BRAND.company}'s live network), and can be cancelled until then.`
-    : `This email now opens a ${BRAND.company} wallet in ${appText} together with a Google sign-in.`;
-  const notYou = `Not you? ${cancel}`;
+    ? `This email is being linked with a Google account, so both will open the same ${BRAND.company} wallet in ${appText}. The link starts working after a waiting period (24 hours; shorter in a test version), and it can be cancelled until then.`
+    : `This email and a Google account now both open the same ${BRAND.company} wallet in ${appText}.`;
+  const notYou = input.pending
+    ? `Change your email password, then sign in to ${appText} with this email. During the waiting period you can cancel the link there. After it, the ${BRAND.product} sign-in window lets you remove this email from that wallet. Don’t add money to that wallet.`
+    : `Then someone else may have been able to open this wallet. Change your email password, and your Google password if this is a Gmail or Google Workspace address. Sign in to ${appText} the way you first signed in to this wallet. The ${BRAND.product} sign-in window usually shows the new sign-in with a button to remove it. If it doesn’t, “Ways to sign in” in ${BRAND.home} tells you how to remove it. Then move what’s in this wallet to a new one.`;
   const subject = app ? `A sign-in method was added in ${app}` : 'A sign-in method was added';
   return {
     to: input.to,
     subject,
-    text: [what, '', notYou, ''].join('\n'),
+    text: [what, '', `Not you? ${notYou}`, ''].join('\n'),
     html: designed(
       'A sign-in method was added',
       `A sign-in method was added to a ${BRAND.company} wallet this email opens.`,
-      [{ kind: 'heading', text: 'A sign-in method was added' }, { kind: 'p', text: withApp(what, app ? appText : null) }, { kind: 'p', text: [{ strong: 'Not you?' }] }, { kind: 'button', label: 'Open the cancel page', url: cancel }],
+      [{ kind: 'heading', text: 'A sign-in method was added' }, { kind: 'p', text: withApp(what, app ? appText : null) }, { kind: 'p', text: [{ strong: 'Not you?' }, ' ', ...withApp(notYou, app ? appText : null)] }],
       input.look,
     ),
     kind: 'link_notice',
@@ -192,43 +209,71 @@ export function linkNoticeMail(input: { to: string; appName: string; authOrigin:
 }
 
 /**
+ * What the support pages' buttons say (D866, packages/web src/auth/support-page.ts SUPPORT_TEXT): the mails name them,
+ * so a test checks both sides agree.
+ */
+export const SUPPORT_BUTTONS = Object.freeze({ unlock: 'Unlock my email', confirm: 'Yes, this is my email' });
+
+/** The support mails' last lines (D866): when the link stops working, and what to do if the reader never asked. */
+const LINK_ONCE = 'The link works once, within 24 hours of this email.';
+const NOT_YOU = 'Didn’t ask for this? Ignore this email. Nothing changes.';
+
+/**
  * A staff unlock's one-time grant, mailed to the address (abuse review M3): only the mailbox's holder gets it. The token
- * travels in the link's fragment (never sent to a server by the browser), and the `authOrigin` page passes it to
- * `start` as `unlockToken` (batch 8).
+ * travels in the link's fragment (never sent to a server by the browser). Its page, `{authOrigin}/email/unlock`, asks
+ * for one press (D866): that makes the grant usable, and keeps the token in that browser, where the next email sign-in
+ * passes it to `start` as `unlockToken`.
  */
 export function unlockMail(input: { to: string; token: string; authOrigin: string; look?: MailLook }): MailMessage {
   const link = `${input.authOrigin.replace(/\/+$/u, '')}/email/unlock#${input.token}`;
-  const what = `${BRAND.company} support unlocked sign-in with this email, as you asked. To sign in, open this link in the browser where you use the app. It works once, within 24 hours.`;
-  const notYou = `Didn’t ask ${BRAND.company} support for this? Ignore this mail: nothing changes.`;
-  const subject = `Your ${BRAND.company} sign-in is unlocked`;
+  const what = 'Sign-in with this email was paused after too many wrong codes. You asked for help, so here is a link to unlock it.';
+  const how = `Open the link in the browser where you use the app, and press “${SUPPORT_BUTTONS.unlock}”. Then sign in with this email again.`;
+  const subject = `Unlock your ${BRAND.company} sign-in`;
   return {
     to: input.to,
     subject,
-    text: [what, '', link, '', notYou, ''].join('\n'),
+    text: [what, '', how, '', link, '', LINK_ONCE, '', NOT_YOU, ''].join('\n'),
     html: designed(
       subject,
-      `${BRAND.company} support unlocked sign-in with this email, as you asked.`,
-      [{ kind: 'heading', text: subject }, { kind: 'p', text: what }, { kind: 'button', label: 'Open the sign-in link', url: link }, { kind: 'p', text: notYou, muted: true }],
+      'Sign-in with this email was paused after too many wrong codes. Here is a link to unlock it.',
+      [
+        { kind: 'heading', text: subject },
+        { kind: 'p', text: what },
+        { kind: 'p', text: how },
+        { kind: 'button', label: 'Open the unlock page', url: link },
+        { kind: 'p', text: LINK_ONCE },
+        { kind: 'p', text: NOT_YOU, muted: true },
+      ],
       input.look,
     ),
     kind: 'unlock',
   };
 }
 
-/** A staff unsuppress's confirmation, mailed to the address (abuse review M3): mail resumes only once its holder confirms. */
+/**
+ * A staff unsuppress's confirmation, mailed to the address (abuse review M3): mail resumes only once its holder presses
+ * the button on `{authOrigin}/email/confirm` (D866).
+ */
 export function confirmMail(input: { to: string; token: string; authOrigin: string; look?: MailLook }): MailMessage {
   const link = `${input.authOrigin.replace(/\/+$/u, '')}/email/confirm#${input.token}`;
-  const what = `${BRAND.company} stopped sending sign-in codes to this email after a bounce or a spam report. To receive them again, open this link. It works once, within 24 hours.`;
-  const notYou = `Didn’t ask ${BRAND.company} support for this? Ignore this mail: nothing changes.`;
-  const subject = `Confirm to receive ${BRAND.company} sign-in codes again`;
+  const what = `${BRAND.company} stopped sending sign-in codes to this email. An earlier email to you couldn’t be delivered, or was marked as spam.`;
+  const how = `To get codes again, open the link and press “${SUPPORT_BUTTONS.confirm}”.`;
+  const subject = `Confirm your email to get ${BRAND.company} sign-in codes again`;
   return {
     to: input.to,
     subject,
-    text: [what, '', link, '', notYou, ''].join('\n'),
+    text: [what, '', how, '', link, '', LINK_ONCE, '', NOT_YOU, ''].join('\n'),
     html: designed(
       subject,
-      `${BRAND.company} stopped sending sign-in codes to this email after a bounce or a spam report.`,
-      [{ kind: 'heading', text: subject }, { kind: 'p', text: what }, { kind: 'button', label: 'Receive codes again', url: link }, { kind: 'p', text: notYou, muted: true }],
+      `${BRAND.company} stopped sending sign-in codes to this email. Confirm it to get them again.`,
+      [
+        { kind: 'heading', text: subject },
+        { kind: 'p', text: what },
+        { kind: 'p', text: how },
+        { kind: 'button', label: 'Open the confirm page', url: link },
+        { kind: 'p', text: LINK_ONCE },
+        { kind: 'p', text: NOT_YOU, muted: true },
+      ],
       input.look,
     ),
     kind: 'confirm',

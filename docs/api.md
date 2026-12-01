@@ -1,6 +1,6 @@
 # API reference — every endpoint the `apps/api` Worker serves today (and the email issuer's, the console's and the admin's)
 
-Last verified against code: 2026-11-13 (branch `chore/judging-week-limits`, not merged, not deployed: sandbox-dev's judging-week limits, D793: "NEAR relay"'s sandbox-dev budgets and activations, 3 and 6 NEAR, 300 a day; the issuer's limits table: sandbox-dev's budget 333, `appShares`, `tighterLimits` with the prefix day, their vars and `config_ignored`); 2026-11-12 (branch `fix/sdk-near-relay-error-details`, not merged, not deployed: "NEAR relay"'s answers past the relay, every one after the broadcast carries `transactionHash`; D788); 2026-11-12 (branch `feat/admin-near-relay-tile`, not merged, not deployed, after its security review: the spend read's 2.5 s deadline, a malformed missing key still counted, an unparsable balance Unknown); 2026-11-12 (branch `feat/admin-near-relay-tile`, not merged, not deployed: `AdminRpc.systemStatus`'s `nearRelay`, the System status answer's NEAR relay tile, D784–D786); 2026-11-12 (branch `feat/journear-design`, not merged, not deployed: the Passport Home mail subjects and statement line; D765); 2026-11-11 (branch `feat/profile-names`, not merged, not deployed: Hana Home's name endpoints `GET`/`POST /v1/home/profile` and `POST /v1/home/name-sharing`, the identity token's `given_name`/`family_name`, `AdminRpc.profileNames`, the users' `name` in AdminRpc and ConsoleRpc, `purgeDirectory`'s `nameShares`, migration 0021's tables, D714); 2026-11-11 (branch `feat/near-relayer`, not merged, not deployed, on `feat/near-directory` 9cb4cc68, after three security reviews (in-flight cap, per-app caps and budgets, the per-sender nonce floor): "NEAR relay": `POST /v1/near/activate` and `POST /v1/near/relay`, their rows in "Routing" and "Rate limits", the `near` role in "Relayer pools and gas", `NEAR_RELAY` and `NEAR_RELAY_KEYS`, the hourly funds check, migration 0020's two `security_events` kinds, D730–D739); 2026-11-11 (branch `feat/near-directory`, after its security review: `409 near_account_mismatch`, `nearCode`, the unique index, `nearAccountUser` never picks, D762, D763); 2026-11-11 (branch `feat/near-directory`, not merged, not deployed: `GET /v1/app`'s `walletChains`, `POST /v1/login`'s `exportChain` `"near"` and its event's fallback, `POST /v1/wallets/record`'s NEAR record (the v2 proofs hash, the `near` answer), migration 0019 in "D1 schema", the `near` log phase, `ConsoleRpc`/`AdminRpc` search by a NEAR account, D755–D759); 2026-11-11 (branch `fix/console-email-login-flow`, not merged, not deployed: `POST /api/orgs/:org/actions` `returnTo` and `GET /api/actions/:id` `returnTo`, D711; the Email login and scope reads answer `now`, D713; after review: a bad `returnTo` app of another org is `404`); 2026-11-11 (branch `fix/console-getting-started`, not merged, not deployed: `getApp`'s change status in force and `listApps`' `pendingChanges`, D701; the console's `GET /api/me` `envName`, D703; `USERS_SCREEN` from the manifest, D702; after review: the console app read's `now`, the latest `policy_set`); 2026-11-11 (branch `feat/admin-pending-invites`, not merged, not deployed: `StaffRpc.newOrgInvites`, the admin's `GET /api/invites/new-orgs`, the invite view's `newOrgKind`, D696; `issueInvite`'s `passkeys_required` off testnet only, D698); 2026-11-10 (branch `feat/signout-reach`, not merged, not deployed: `POST /v1/vault/share-status`, its two Rate Limiting bindings and rows, `GET /v1/app`'s `share` as a policy app's check and the fallback, the D1 cost, D680–D684, D690–D693; after the re-review: the per-IP key across apps asked first, no parent check, the timeout, the sticky fallback); 2026-11-10 (branch `feat/hana-home-h9`, not merged, not deployed: "Routing", "Rate limits", "Hana Home": `GET /v1/home/devices` and the three stops, whose rows, the member check and `canStop`, the counts (D606–D610, D661, D663–D665); `GET /v1/app`'s `share` and `x-hana-share` (D662); the vault's `deviceLabel` (D611)); 2026-11-10 (branch `feat/hana-home-h10`, not merged, not deployed: the email issuer's `POST /v1/email/home/start` and Home's `verify` answer, `GET /v1/home/config`'s `emailSignIn`, the `/home/callback` page row and policy, `/home`'s policy with the email issuer, the page's email sign-in and exit-client sign-in, D616–D627; after its security review, D628, D629, D666–D669); 2026-11-10 (branch `feat/partner-onboarding`, not merged, not deployed: the admin's `GET /api/me` `scopeRegistration` and its `SCOPE_REGISTRATION` var, D651); 2026-11-10 (branch `fix/testing-1110`, not merged, not deployed: the admin's alert view: `deliveriesLatest`, D570); 2026-11-10 (branch `feat/hana-home-h11`, not merged, not deployed: "Usage capture": the `home_login` event and who pays for it; `usage.org_report`'s `kind` and `home_logins`; `relayerKeys` with the Home pool; settlement's pool check; the statement's Home line; D585–D594; after the independent review: `relayerKeys`' `capture` and `unreadablePools`; `usage.org_ledger` for partners and `org_ledger_full` for staff; `GET /v1/health`'s `usageCapture`; the statement CSV's two columns appended last; D595–D599; D585–D599 confirmed by the user 2026-11-10, D605); 2026-11-10 (branch `feat/hana-home-h3`, not merged, not deployed: `POST /v1/home/login`: `404 home_no_wallet`, `503 home_directory_unavailable`, D544); 2026-11-10 (branch `feat/hana-home-h8`, not merged, not deployed: `/home`'s policy with the NEAR RPC origins, the page's one `POST /v1/home/login` per per-app sign-in, D575, D581, D583); 2026-11-10 (branch `feat/hana-home-h7`, not merged, not deployed: the `/home` page row and its policy, which Home routes the page calls, `/home`'s COOP header, D550, D551, D558); 2026-11-10 (branch `docs/tidy-deployed-1110`: the deploy notes of Hana Home, the RPC entrypoints, the admin Worker and the email issuer brought in line with sandbox-dev at `develop` 9b0ae580; the separate "Last verified" lines left by merges folded into this one, exact duplicates dropped; the "not merged, not deployed" notes in the older clauses are history); 2026-11-09 (branch `feat/hana-home-h5`, not merged, not deployed: the vault's use of `GET /v1/app`'s `consent`, `bad_expiry`'s `maxExpiresAtMs`, D530–D538); 2026-11-09 (branch `feat/hana-home-h3`, not merged, not deployed: `POST /v1/home/login`, migration 0018 (`home_usage`, `user_events.app_id` nullable)); 2026-11-09 (branch `feat/hana-home-h2-h4`, not merged, not deployed: `GET /v1/home/apps` and "D1 schema": `apps.first_login_at`, D462 amended); 2026-11-09 (branch `feat/hana-home-h2-h4`, not merged, not deployed: `GET /v1/home/apps`'s `status = 'active'` overlay, `?scopeId=` with quiet scopes, the coverage cache's stated bound; `/v1/vault/consents*`: signature before the window, one chain read and `session_not_visible`, `too_many_consents`: security reviews of H2 and H4, D462, D500, D502, D510, D513); 2026-11-09 (branch `feat/hana-home-h2`, not merged, not deployed: "Routing", "Rate limits", "Hana Home" `GET /v1/home/apps`, "Chain views", "D1 schema" migration 0016: H2 built, D500–D503); 2026-11-09 (branch `feat/hana-home-h4`, not merged, not deployed: `GET /v1/app`'s `consent` and `x-hana-consent`, `POST /v1/vault/consents` and `/revoke`, `deviceLabel` on `POST /v1/vault/shares`, migration 0017, the consent prune in vault maintenance, D510–D513); 2026-11-09 (branch `feat/hana-home-h6-2`, not merged, not deployed: "Hana Home" step 5: the email Home audience only while on the exit list, D494); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: "Hana Home": the exit client (`homeAudienceRoute`, `/v1/home/config`'s `exitGoogleClientId`), D468, D484, D490); 2026-11-09 (branch `feat/hana-home-h1-2`, not merged: the `RateLimiter` row: markers deleted by the alarm, D475); 2026-11-09 (branch `feat/hana-home-h1`, not merged: "Hana Home": `GET /v1/home/config`, `homeGate`, its refusals, the rate-limit rows, `log()`'s redacted field names; D473, D474); 2026-11-09 (branch `fix/batch-9-review`, not merged: the webhook's one D1 batch and dedupe, the feed's login-methods notice; D444 and D446 amended); 2026-11-09 (branch `feat/email-login-9`, not merged: "Email login page", "Email login views", `AdminRpc.linkStats`, `ConsoleIssuerRpc`, `DirectoryRpc.issuerStats`, `link_usage`, the email AddClient proof; D444–D448); 2026-11-09 (branch `fix/before-mainnet-sweep-2`: "Relayer pools and gas": a session-signed relay's HMAC routing and its failover to the next key, D455's note; the `relay_failover` event); 2026-11-09 (branch `fix/before-mainnet-sweep`: "Relayer pools and gas": the narrowed allowlists and gas table, one relay per signed request, D455, D456); 2026-11-09 (branch `chore/status-access-followups`: the admin's `GET /api/status` NEAR reads on every endpoint the API can use, a tile's `lines`, D435's note); 2026-11-06 (branch `feat/user-events-retention`: `AdminRpc.purgeUserEvents`, the admin's monthly job's `user_events` step, `user_events`' 24-month retention and erasure, readiness 7.17, D433); 2026-11-06 (branch `feat/issuer-readonly-rpc`: the API's `IssuerRpc` entrypoint, the issuer's `API` binding instead of `APP_DB`, `503 api_unavailable`, D434); 2026-11-06 (branch `feat/api-near-rpc-fallback`: `NEAR_RPC_FALLBACKS`, "RPC view timeout and failover", the `near_rpc_failover` log line, D435); 2026-11-06 (branch `feat/mainnet-demo-key-export`: `GET /v1/app`'s `mainnetDemo`, `POST /v1/mainnet-demo/events`, `POST /v1/login`'s `exportChain` and the `key_exported` event, migration 0013 (`apps.mainnet_demo`, `user_events`), `AdminRpc.setMainnetDemo`, the staff app view's `settings.mainnetDemo`, `StaffUser.events`, the admin's `POST /api/apps/:app/mainnet-demo`, the auth Worker's `MAINNET_DEMO_BALANCE` and `/approve`'s dev-env `connect-src`; D428–D430); 2026-11-06 (branch `feat/admin-system-status`: the admin's `GET /api/status`, `AdminRpc.systemStatus`, `StaffRpc.health`, `DirectoryRpc.health`, the console's `cron_runs` (migration 0003), the admin's `ledger_cron.last_run` and its new vars, D425); 2026-11-06 (branch `fix/admin-renew-team-login`: the admin's `GET /api/me` `renewUrl`, D424 amended); 2026-11-06 (branch `fix/session-expiry-ux`: the admin's `GET /api/me` `accessExp`, the console's `GET /api/me` `sessionExpiresAt`, D424; no route or request changed); 2026-11-06 (branch `fix/google-key-hysteresis`: "Cron" step 3: three JWKS fetches a run, removal after 24 h missing from every fetch, never a kid with a token in the last 24 h, migration 0012, D422); 2026-11-06 (branch `feat/console-ux-redesign`: the console SPA's pages and error display, D421; no route or request changed); 2026-11-06 (branch `feat/env-alert-label`: the admin Worker's `ENV_LABEL` var, D419); 2026-11-05 (branch `feat/sandbox-dev-dashboard-blocks`: the admin Worker's "Email" through SendGrid, accepted on `202`, no idempotency key, the per-isolate memo; D401); 2026-11-05 (branch `fix/security-review-1105`: the admin's `POST /api/users/search` ticket for a sub or full address, `POST /api/users/find` `{query, ticket}` audited first as `users.find`, `support.lookup`'s `requestIdList`, `recordStaffAction`'s two org-less actions, D410); 2026-11-05 (branch `feat/deploy-check-all-workers`: the build id on every Worker, D406: `GET /.well-known/hana-build` on the console, console-auth and files Workers, the console SPA's `<meta name="hana-build">`, none on the admin (read through wrangler); the shared deploy wrapper); 2026-11-05 (branch `feat/sdk-error-request-id`: "Conventions": an error's `requestId` passed on to the SDK as `data.requestId`, D405); 2026-11-05 (branch `feat/batch-c-15-screen`: the Support ID lookup's screen: the email join in `POST /api/support/lookup` (`emails`, `emailsNote`, `unverifiedWarning`), its ticket in the issuer's rule, `DirectoryRpc.get`'s `purpose` (`support_lookup`), D399); 2026-11-09 (branch `feat/email-sharing-2`: brought up to date with `develop` @ a3de75e, not merged; migration 0014 instead of 0012, D438–D443 renumbered); 2026-11-06 (branch `feat/email-sharing`, not merged: email sharing with partners, D411, D438–D443: migration 0014 (`apps.identity_email`, `email_consents`), `GET /v1/app`'s `identityEmail`, "Email sharing" (the four consent endpoints), the mint's `email` claim and `emailStatus`, `/share-email`'s page policy, `ConsoleRpc`'s `email`/`emails` and email search, `updateSettings`' `identityEmail`, `purgeDirectory`'s `emailConsents`, the issuer's `sealedEmail` answers and `IDENTITY_SEAL_KEY`, the API's `IDENTITY_SEAL_KEY`, `IDENTITY_SEAL_KEY_PREVIOUS` and `EMAIL_CONSENT_KEY`); 2026-11-09 (branch `feat/mainnet-demo-live-prices`: `GET /v1/app`'s `mainnetDemoPrices`, D436); 2026-11-05 (branch `feat/batch-c-15`: `supportId` in the `/v1/sessions` and `/v1/login`
+Last verified against code: 2026-11-26 (branch `fix/separate-ordinary-buckets`, from `next`, not merged, not deployed: "Breaker and budget" and the platform's check 8: ordinary platform calls on the platform's own buckets only, `platform:budget_shared` gone, D938); 2026-11-26 (branch `fix/console-kill-limits`, after PR 164's review: "Breaker and budget": a refusal before the batch settles its breaker slot, D937); 2026-11-26 (branch `fix/console-kill-limits`, from `next`, not merged, not deployed: "RPC entrypoints" breaker and budget: the console's kill switches in their own budget class with each org's floor through the global kill bucket, `setSuspended(true)` out of the breaker on `CONSOLE_SUSPENSIONS`, the breaker's floor of 3 within a global overflow of 60, no token refunds, the `console-rpc` object's new keys, D937); 2026-11-26 (branch `fix/kill-switch-limits`, after PR 161's focused review: a proof, Home counter, owner or step-up token whose single-use marker's object is past its deadline answers the route's existing stale or expired code, not "already used"); 2026-11-26 (branch `fix/kill-switch-limits`, after PR 161's third review: check 7's `stale_request` from the nonce object, the limiters' 5 s clamp); 2026-11-26 (branch `fix/kill-switch-limits`, after the third review: slice-path kill switches charged to the platform's bucket, its floor −44 × N); 2026-11-26 (branch `fix/kill-switch-limits`, after the review of PR 161's fixes: each org's own kill-switch slice, the reserve's share back to 11, no-op refunds capped at 20 an org a minute); 2026-11-26 (branch `fix/kill-switch-limits`, after PR 161's review: the platform's suspensions 60 and publishable key revocations 20 an org a clock hour, apart; `breaker_global`'s wait; a no-op's refund less what it ran); 2026-11-26 (branch `fix/kill-switch-limits`, D935: the platform's breaker counts only web address removals, each org's first 5 an hour past the global 30; suspend and publishable key revoke are stops, 60 an org a clock hour, outside it; `ConsoleRpc.revokeKey` outside the console's breaker, 20 an org a clock hour; each platform key's kill-switch reserve, 10 a minute and 100 a UTC day; the platform's kill-switch reserve 22, 11 an org a minute); 2026-11-26 (branch `feat/widget-frames`, after PR 162's review: the last usable-anywhere web address refusal, D934); 2026-11-26 (branch `feat/widget-frames`, D934: frame-only web addresses: the vault page's `frameOnly`, the session endpoints' rule, `ConsoleRpc`/`AdminRpc` `frameOnlyOrigins` and `frameOnly` on adds, the platform's per-address `frameOnly`, the views); 2026-11-26 (branch `docs/platform-guide`, after PR 160's review: a platform proposal past the waiting cap answers `429 platform:waiting_origins` from its plan read, the proposal's rows, the owner's confirmation in the web addresses rule; a lone surrogate refused in names and every display-safe line, D932); 2026-11-26 (branch `feat/owner-confirmation`, after PR 159's third review: the confirmation notice retried until 7 days after the confirmation with `notice_not_sent`, a scope's id fixed and no delete with apps, the deploy wrapper's environment and config checks, the migration file's presence, D931); 2026-11-26 (branch `feat/owner-confirmation`, after PR 159's second review: the deploy wrapper's one resolved config and argument allowlist with the migration check inside it, the replacing-insert scope backstop, every notice failure counted and `notice_stuck` from the stored count, the queue's notice state, the staff-id wording, deleted apps skipped, D931); 2026-11-26 (branch `feat/owner-confirmation`, after PR 159's review: the scope mark refused while a staff web address waits, the pre-deploy migration check, the deploy wrapper's command-line vars, staff limits, the removal links armed before the first send and the notice's bounded retry, "Journear staff" in partner emails, D931); 2026-11-26 (branch `feat/owner-confirmation`, from `feat/platform-screens`, not merged, not deployed: "Owner confirmations" (new: `ConsoleRpc.confirmOrigins`, `getConfirmation`, `removalPreview`, `removeOriginByLink`, `AdminRpc.confirmStaffOrigins`, `confirmationNotices`, `ackConfirmationNotice`, the waits of staff proposals under four eyes, the views' confirmation fields, the queue's `confirmed` and `secondPerson`, the console's routes, the limits), the D1 rows of `origin_confirmations` and `staff_origin_waits`, D931); 2026-11-25 (branch `feat/platform-screens`, after PR 158's review: "Platform screens"' whole-request read, the email's lower-bound date, `setSuspended`'s `takenOver`, D930); 2026-11-25 (branch `feat/platform-screens`, from `next`, not merged, not deployed: "Platform screens" (new: `ConsoleRpc.platformCalls`, `AdminRpc.platformCalls` and `platformQueue`, the app view's `createdByKey`, `partnerBitBy` and the list's `createdByKind`, `pendingNotices`' `platform` field and its order, one email per platform request), the console's `GET /api/orgs/:org/platform-activity`, `keyLabels` in the app and audit answers, the key page's `owners`, the admin's `GET /api/orgs/:org/platform-calls` and `GET /api/platform-queue`, D930); 2026-11-25 (branch `feat/platform-ops`, from `next`, not merged, not deployed: "Platform app operations" (new: P4's nine routes, the reach, idempotency, the app view, the quotas and costs), "Platform API"' routes and codes, `setSuspended`'s holder of the partner bit (ConsoleRpc and AdminRpc), `purgePlatformCalls`' `platformRequests`, the D1 rows of `platform_requests`, `platform_origin_waits` and `apps.partner_bit_by`, D929); 2026-11-25 (branch `feat/platform-auth`, after the second review of PR 156: "Platform API"' check 1 (overflow per key and IP subject, the self-revoke's signature checked past full windows, an unlisted id's 401), check 8 (the valid revokes' window, a platform kill switch never refused by the console's bucket), the residuals, shared egress, D927); 2026-11-25 (branch `feat/platform-auth`, after PR 156's review: "Platform API"' checks 1, 5, 7 and 8, the revoke's validity, request id and 401, the nonce after check 7, the flood residual, the costs, the published-key refusal, D927); 2026-11-25 (branch `feat/platform-auth`, from `next`, not merged, not deployed: "Platform API" (new: the request format, the checks in order, the routes, what is recorded), the "Platform keys" intro, the `platform_calls` schema row, D927); 2026-11-25 (branch `feat/app-user-linking`, after the automated review of PR 153's fixes: soft windows named until `markAlerted`, the admin's `POST /api/audit` and `POST /api/audit.csv` with `target` in the body and the GET forms ignoring it, D925); 2026-11-25 (branch `feat/app-user-linking`, after PR 153's review: `linkUser`'s panel rule, `auditRef`, cost 4 and crossing-only alerts with the weekly one; the console route's flood limit, frozen refusal and rows; `queryAudit`'s `target`; `/v1/home/apps`' `sharedScope` on the user's own listing; `supportLookup`'s `linkAuditRef`; migration 0031, D925); 2026-11-25 (branch `feat/app-user-linking`, from `next`, not merged, not deployed: linking one person's IDs across a network's apps, D925: `ConsoleRpc.linkUser` and its limits and `link_lookup_volume` event, the console's `POST /api/orgs/:org/users/link` and `users.link_view` audit row, the RpcCode `ambiguous`, `PartnerUser.sharedScope`, `listApps`' `sharedScope`, `AdminRpc.supportLookup`'s `matchedBy` and `userApps` and `findUsers` by an app's own code, `GET /v1/home/apps`' `sharedScope`, the RateLimiter's soft fixed windows); 2026-11-25 (branch `feat/platform-keys`, after the second review of the fix commits: `setPlatformOrgFrozen`'s one unfreeze rule, the revoke's fail-open, the lapse and `heldUntil`, 0028's new CHECK and triggers, D918); 2026-11-25 (branch `feat/platform-keys`, after PR 149's review and its two automated findings: "Platform keys"' revoke limits, the ordered unfreeze, `notePlatformKeyNoticeFailure`, the notices' hold and backoff, 0028's new columns, CHECKs and triggers, D918); 2026-11-25 (branch `feat/platform-keys`, from `next`, not merged, not deployed: "Platform keys" (migration 0028, the ConsoleRpc and AdminRpc methods, the step-up layouts, the hourly job), the D1 row, the console's platform key routes and pages and its link routes, the admin Worker's platform key routes and notices, D918); 2026-11-25 (branch `fix/deploy-readiness`: the NEAR relay's sandbox-dev budgets and activations after judging, D793, D924); 2026-11-25 (branch `chore/tidy-1125`, after PR 150's review: `GET /v1/home/apps`' `all=1` and its windows, `appsOpen`, the count only over the limit, `googleClientId`'s first 10 apps, D922); 2026-11-25 (branch `chore/tidy-1125`, from `next`, not merged, not deployed: `GET /v1/home/apps`' `appsTotal` and 100 apps in one scope's answer, D922); 2026-11-25 (branch `feat/app-user-ids`, after PR 148's review: 0030's delete trigger and the insert trigger's scope rule, `end_user_apps`' foreign key to apps, its `u<digit>_` CHECK and ID rewrite, the write's row reads, `createApp`'s mark in its predicate and `userIds` in `app.created`, D919); 2026-11-25 (branch `feat/app-user-ids`, from `next`, not merged, not deployed: per-app User IDs, D919: migration 0030 (`apps.user_ids` and its three triggers, `end_user_apps` and its trigger), the identity token's `sub` and the session answers' `supportId` by the app's mode, `end_user_apps` after `/v1/login` and `/v1/wallets/record`, `purgeDirectory`'s `userApps`, `getApp`'s `userIds`); 2026-11-25 (branch `feat/platform-actor`, after P0 merged: `security_events`' kinds `shared_wallet_policy` and `shared_scope_unmarked`, the drift check's kinds, D916); 2026-11-25 (branch `feat/platform-actor`, after PR 143's review: `app_changes_no_replace` in the D1 row, D916); 2026-11-25 (branch `feat/platform-actor`, from `next`, not merged, not deployed: the D1 rows of `app_changes`, `guarded_changes` and `security_events` after migration 0027, the `platform` actor and the three event kinds, D916); 2026-11-25 (branch `feat/shared-scope-rules`, after PR 145's review: `GET /v1/app` (and every reader of the app's settings) serves no policy for an app that shares a wallet, one more row read; `setScopeAppUserIds` and the admin route refuse a live scope; `createApp`'s `appUserIds`; migration 0026's six triggers; drift's ledger mark, `shared_scope_unmarked`, ids by `settings_version`; retention keeps every scope mark, D915); 2026-11-25 (branch `feat/shared-scope-rules`, from `next`, not merged, not deployed: the shared-scope rules, D915: migration 0026 (`scopes.app_user_ids`, `apps.created_by_kind`, three triggers), `AdminRpc.setScopeAppUserIds`, `proposeChange`'s refusal of a policy for an app that shares a wallet, `getApp`'s `sharedScope`, `createdByKind` and `sharedWallet`, drift's `shared_wallet_policy` finding, the admin's `POST /api/scopes/:scope/app-user-ids`, the console's `policy.set` refusal); 2026-11-24 (branch `feat/shared-wallet-line`, after PR 141's review: `otherApps` counts apps that have had a sign-in; a Journear page's `GET /v1/app` counts in its own per-IP window, D912); 2026-11-24 (branch `feat/shared-wallet-line`, from `next`, not merged, not deployed: `GET /v1/app`'s `otherApps` on the vault's read, D912); 2026-11-24 (branch `feat/home-cancel-waiting-sign-in`, from `next`, not merged, not deployed: `POST /v1/home/link/cancel` (Routing, Rate limits, "Hana Home"), the usage endpoint `home_link_cancel` and migrations-usage 0011, D902); 2026-11-23 (branch `feat/partner-labels-console`, from `next`, not merged, not deployed: the Request labels tab's routes, `listLabels`' history and switches, `previewLabels`' diff, an `lc_` cancel through the console, D899); 2026-11-23 (branch `feat/partner-labels-window`, from `next`, not merged, not deployed: who reads `GET /v1/app`'s `partnerLabels` now, the vault and the approval window, D896); 2026-11-23 (branch `feat/partner-labels-storage`, from `next`, not merged, not deployed: `GET /v1/app`'s `partnerLabels` (vault reads, `PARTNER_LABELS = "on"` only), `ConsoleRpc.listLabels` / `previewLabels` / `proposeLabels` / `removeLabels`, `cancelChange` with an `lc_` id, the RpcCode `label_invalid`, `AdminRpc.labelNotices` / `ackLabelNotice` / `labelQueue` / `labelDetail` / `labelControls` / `labelStaffAct` / `labelControl`, the console's step-up kinds `labels.set` / `labels.remove`, the admin's `/api/labels` routes, migrations 0025 and console 0004, D894); 2026-11-23 (branch `feat/evm-relayer-auto-resume`, from `next`, not merged, not deployed: the admin's `GET /api/status?fresh=1`, the relayer view's `autoRestart` and staff entries' `auto`, the event `evm_relay_auto_resumed` (migration 0024), D890); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, from `next`, not merged, not deployed: the admin's "Gas sponsorship" page and tiles, D879; no route or field changed); 2026-11-19 (branch `test/e2e-admin-portal`, not merged, not deployed: the admin's `GET /api/monitoring` events in words with their playbooks, and `GET /api/evm-relay/:chain`'s record state `used_elsewhere`, D873); 2026-11-19 (branch `fix/neon-compute-wakeups`, after review: `AdminRpc.neonAdminRun`, `neonWake`'s one-hour bound, `first_at`, the partial-month tile; from `next`, not merged, not deployed: `AdminRpc.neonWake`, `systemStatus`'s `neon`, the D1 tables `neon_compute` and `neon_admin_runs` and the `neon_compute_high` kind (migration 0023, edited in place), the System status Neon tile, D872); 2026-11-18 (branch `fix/evm-sponsor-gas-limit-not-users-fault`, not merged, not deployed: a batch refused over its gas (`gas_limit`) is not the user's failure: `503 relayer_unavailable`, `evm_relay_stuck` with `gasModel`, D847); 2026-11-18 (branch `test/evm-sponsor-anvil-lane`, not merged, not deployed: settlement's gas price bounded by the mined version's own max fee, the relayer's `lookup` `versionFees`, D868); 2026-11-18 (branch `feat/admin-evm-sponsor`, from `next`, not merged, not deployed, after its re-check: `leakSeen`, `staffResume`’s `keyConfirmed`; after its independent review: the page token, `evmRelayVersion`, `keyConfirmed`, `not_past_deadline`, `key_confirmation_required`, `chainCount`, `readEndpoint`, `signerAddress`, the explicit `absent` and `timeout` states, D843: `AdminRpc.evmRelayDetail` / `evmRelayAct`, `systemStatus.evmRelay`, the admin Worker's `GET /api/evm-relay/:chain` and `POST /api/evm-relay/:chain/act`, the Free network fees tiles, `stateLabel`/`explain`/`steps`/`code`, D843); 2026-11-18 (branch `fix/evm-sponsor-consumed-elsewhere-not-charged`, from `next`, not merged, not deployed: after its review: the corrected path, `evm_relay_closed_slot_mined`; a slot used elsewhere is not charged: `settleNotCharged`, everything given back, the record at 0, D869); 2026-11-18 (branch `feat/email-support-pages`, not merged, not deployed: the issuer's `POST /v1/email/unlock` and the reworked `POST /v1/email/confirm` (`link_invalid`, `link_used`, `link_expired`, the answer's `email`), `admin/unlock` and `admin/unsuppress`'s `note`, the grant active only after the press, the auth host's `/email/unlock` and `/email/confirm`, D866); 2026-11-18 (branch `fix/deploy-check-sponsor-rpc`, not merged, not deployed: sponsorship off outside `local*` envs without `EVM_SPONSOR_RPC_<chainId>`, `evm_sponsor_rpc_missing`, the bindings table's row, D851 as amended); 2026-11-18 (branch `feat/near-relay-billing`, with `next` @ 0a636344 merged: NEAR billing: the daily check of each key's last included transaction (`unrecordedLast`), a parked row D1 refuses is a miss, the ledger's relay-sourced records carry no block data); 2026-11-18 (branch `feat/near-relay-billing`, after its independent review: the NEAR relay billing records as amended (D863)); 2026-11-18 (branch `feat/near-relay-billing`, not merged, not deployed: the NEAR relay's billing records, D863: `near_relay_billing` (0023), `usage.near_relayed_txs` (migrations-usage 0010), the cron's FINAL read and copy, `near_billing_late`); 2026-11-18 (branch `feat/evm-sponsor-api`, with `next` @ 0a636344 merged: "EVM gas sponsorship": `nonce_stale` raises no floor, the floor rises only on the relayer's verdict at confirmed depth); 2026-11-18 (branch `feat/evm-sponsor-api`, with `next` @ af938240 merged: "EVM gas sponsorship" on the real relayer object and chain client, the session proof checked on prepare and send (D856, built), rejected broadcasts by cause, the relayer's balance and the per-app in-flight slot, the relayer's intrinsic gas and starting fees, `fees_too_low`, the final codes); 2026-11-18 (branch `feat/evm-sponsor-api`: "EVM gas sponsorship" for the simplified relayer (D851: `lookup`'s `closed` and `costWei`, `relayer_halted` → `503 sponsorship_paused`, status `paused`, the reconciler's rule) and the billing records (D852: `evm_sponsor_billing`, the ledger copy, "Usage ledger: EVM sponsored transactions", `evm_billing_late`)); 2026-11-17 (branch `feat/evm-sponsor-api`, after its independent review: "EVM gas sponsorship": shared windows only after the chain checks, the user's attempts, prepare's (account, IP) window and env cap, status's own window, settlement in `waitUntil` and the cron's reconciler, the reservation at the fee cap with the operator fee, fees started at cap ÷ 1.27, the simulation's gas, bounded receipts, the floor past the request's nonce, `evm_relay_receipt_odd`, 24-month retention, the relayer's new `send` and `lookup`); 2026-11-17 (branch `feat/evm-sponsor-api`, not merged, not deployed, not live: "EVM gas sponsorship" (prepare, send, status; D847, D848), the gate kind `evm-sponsor`, `evm_sponsor_sends` and the three `evm_relay_*` event kinds of migration 0022, the cron's relayer check, the `EVM_SPONSOR`, `EVM_RELAY_KEYS`, `EVM_SPONSOR_RPC_<chainId>` and `EVM_RELAYER` rows); 2026-11-18 (branch `feat/plain-wording-other`, not merged, not deployed: "Conventions" says an error body's text is never shown to users, the SDK's `userMessage` coming from the code alone, D861); 2026-11-18 (branch `feat/evm-sponsor-vault`, not merged: "EVM gas sponsorship: the session proof of prepare and send", the spec for the API, D856, with the review of PR 76's five additions); 2026-11-13 (branch `chore/judging-week-limits`, not merged, not deployed: sandbox-dev's judging-week limits, D793: "NEAR relay"'s sandbox-dev budgets and activations, 3 and 6 NEAR, 300 a day; the issuer's limits table: sandbox-dev's budget 333, `appShares`, `tighterLimits` with the prefix day, their vars and `config_ignored`); 2026-11-12 (branch `fix/sdk-near-relay-error-details`, not merged, not deployed: "NEAR relay"'s answers past the relay, every one after the broadcast carries `transactionHash`; D788); 2026-11-12 (branch `feat/admin-near-relay-tile`, not merged, not deployed, after its security review: the spend read's 2.5 s deadline, a malformed missing key still counted, an unparsable balance Unknown); 2026-11-12 (branch `feat/admin-near-relay-tile`, not merged, not deployed: `AdminRpc.systemStatus`'s `nearRelay`, the System status answer's NEAR relay tile, D784–D786); 2026-11-12 (branch `feat/journear-design`, not merged, not deployed: the Passport Home mail subjects and statement line; D765); 2026-11-11 (branch `feat/profile-names`, not merged, not deployed: Hana Home's name endpoints `GET`/`POST /v1/home/profile` and `POST /v1/home/name-sharing`, the identity token's `given_name`/`family_name`, `AdminRpc.profileNames`, the users' `name` in AdminRpc and ConsoleRpc, `purgeDirectory`'s `nameShares`, migration 0021's tables, D714); 2026-11-11 (branch `feat/near-relayer`, not merged, not deployed, on `feat/near-directory` 9cb4cc68, after three security reviews (in-flight cap, per-app caps and budgets, the per-sender nonce floor): "NEAR relay": `POST /v1/near/activate` and `POST /v1/near/relay`, their rows in "Routing" and "Rate limits", the `near` role in "Relayer pools and gas", `NEAR_RELAY` and `NEAR_RELAY_KEYS`, the hourly funds check, migration 0020's two `security_events` kinds, D730–D739); 2026-11-11 (branch `feat/near-directory`, after its security review: `409 near_account_mismatch`, `nearCode`, the unique index, `nearAccountUser` never picks, D762, D763); 2026-11-11 (branch `feat/near-directory`, not merged, not deployed: `GET /v1/app`'s `walletChains`, `POST /v1/login`'s `exportChain` `"near"` and its event's fallback, `POST /v1/wallets/record`'s NEAR record (the v2 proofs hash, the `near` answer), migration 0019 in "D1 schema", the `near` log phase, `ConsoleRpc`/`AdminRpc` search by a NEAR account, D755–D759); 2026-11-11 (branch `fix/console-email-login-flow`, not merged, not deployed: `POST /api/orgs/:org/actions` `returnTo` and `GET /api/actions/:id` `returnTo`, D711; the Email login and scope reads answer `now`, D713; after review: a bad `returnTo` app of another org is `404`); 2026-11-11 (branch `fix/console-getting-started`, not merged, not deployed: `getApp`'s change status in force and `listApps`' `pendingChanges`, D701; the console's `GET /api/me` `envName`, D703; `USERS_SCREEN` from the manifest, D702; after review: the console app read's `now`, the latest `policy_set`); 2026-11-11 (branch `feat/admin-pending-invites`, not merged, not deployed: `StaffRpc.newOrgInvites`, the admin's `GET /api/invites/new-orgs`, the invite view's `newOrgKind`, D696; `issueInvite`'s `passkeys_required` off testnet only, D698); 2026-11-10 (branch `feat/signout-reach`, not merged, not deployed: `POST /v1/vault/share-status`, its two Rate Limiting bindings and rows, `GET /v1/app`'s `share` as a policy app's check and the fallback, the D1 cost, D680–D684, D690–D693; after the re-review: the per-IP key across apps asked first, no parent check, the timeout, the sticky fallback); 2026-11-10 (branch `feat/hana-home-h9`, not merged, not deployed: "Routing", "Rate limits", "Hana Home": `GET /v1/home/devices` and the three stops, whose rows, the member check and `canStop`, the counts (D606–D610, D661, D663–D665); `GET /v1/app`'s `share` and `x-hana-share` (D662); the vault's `deviceLabel` (D611)); 2026-11-10 (branch `feat/hana-home-h10`, not merged, not deployed: the email issuer's `POST /v1/email/home/start` and Home's `verify` answer, `GET /v1/home/config`'s `emailSignIn`, the `/home/callback` page row and policy, `/home`'s policy with the email issuer, the page's email sign-in and exit-client sign-in, D616–D627; after its security review, D628, D629, D666–D669); 2026-11-10 (branch `feat/partner-onboarding`, not merged, not deployed: the admin's `GET /api/me` `scopeRegistration` and its `SCOPE_REGISTRATION` var, D651); 2026-11-10 (branch `fix/testing-1110`, not merged, not deployed: the admin's alert view: `deliveriesLatest`, D570); 2026-11-10 (branch `feat/hana-home-h11`, not merged, not deployed: "Usage capture": the `home_login` event and who pays for it; `usage.org_report`'s `kind` and `home_logins`; `relayerKeys` with the Home pool; settlement's pool check; the statement's Home line; D585–D594; after the independent review: `relayerKeys`' `capture` and `unreadablePools`; `usage.org_ledger` for partners and `org_ledger_full` for staff; `GET /v1/health`'s `usageCapture`; the statement CSV's two columns appended last; D595–D599; D585–D599 confirmed by the user 2026-11-10, D605); 2026-11-10 (branch `feat/hana-home-h3`, not merged, not deployed: `POST /v1/home/login`: `404 home_no_wallet`, `503 home_directory_unavailable`, D544); 2026-11-10 (branch `feat/hana-home-h8`, not merged, not deployed: `/home`'s policy with the NEAR RPC origins, the page's one `POST /v1/home/login` per per-app sign-in, D575, D581, D583); 2026-11-10 (branch `feat/hana-home-h7`, not merged, not deployed: the `/home` page row and its policy, which Home routes the page calls, `/home`'s COOP header, D550, D551, D558); 2026-11-10 (branch `docs/tidy-deployed-1110`: the deploy notes of Hana Home, the RPC entrypoints, the admin Worker and the email issuer brought in line with sandbox-dev at `develop` 9b0ae580; the separate "Last verified" lines left by merges folded into this one, exact duplicates dropped; the "not merged, not deployed" notes in the older clauses are history); 2026-11-09 (branch `feat/hana-home-h5`, not merged, not deployed: the vault's use of `GET /v1/app`'s `consent`, `bad_expiry`'s `maxExpiresAtMs`, D530–D538); 2026-11-09 (branch `feat/hana-home-h3`, not merged, not deployed: `POST /v1/home/login`, migration 0018 (`home_usage`, `user_events.app_id` nullable)); 2026-11-09 (branch `feat/hana-home-h2-h4`, not merged, not deployed: `GET /v1/home/apps` and "D1 schema": `apps.first_login_at`, D462 amended); 2026-11-09 (branch `feat/hana-home-h2-h4`, not merged, not deployed: `GET /v1/home/apps`'s `status = 'active'` overlay, `?scopeId=` with quiet scopes, the coverage cache's stated bound; `/v1/vault/consents*`: signature before the window, one chain read and `session_not_visible`, `too_many_consents`: security reviews of H2 and H4, D462, D500, D502, D510, D513); 2026-11-09 (branch `feat/hana-home-h2`, not merged, not deployed: "Routing", "Rate limits", "Hana Home" `GET /v1/home/apps`, "Chain views", "D1 schema" migration 0016: H2 built, D500–D503); 2026-11-09 (branch `feat/hana-home-h4`, not merged, not deployed: `GET /v1/app`'s `consent` and `x-hana-consent`, `POST /v1/vault/consents` and `/revoke`, `deviceLabel` on `POST /v1/vault/shares`, migration 0017, the consent prune in vault maintenance, D510–D513); 2026-11-09 (branch `feat/hana-home-h6-2`, not merged, not deployed: "Hana Home" step 5: the email Home audience only while on the exit list, D494); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: "Hana Home": the exit client (`homeAudienceRoute`, `/v1/home/config`'s `exitGoogleClientId`), D468, D484, D490); 2026-11-09 (branch `feat/hana-home-h1-2`, not merged: the `RateLimiter` row: markers deleted by the alarm, D475); 2026-11-09 (branch `feat/hana-home-h1`, not merged: "Hana Home": `GET /v1/home/config`, `homeGate`, its refusals, the rate-limit rows, `log()`'s redacted field names; D473, D474); 2026-11-09 (branch `fix/batch-9-review`, not merged: the webhook's one D1 batch and dedupe, the feed's login-methods notice; D444 and D446 amended); 2026-11-09 (branch `feat/email-login-9`, not merged: "Email login page", "Email login views", `AdminRpc.linkStats`, `ConsoleIssuerRpc`, `DirectoryRpc.issuerStats`, `link_usage`, the email AddClient proof; D444–D448); 2026-11-09 (branch `fix/before-mainnet-sweep-2`: "Relayer pools and gas": a session-signed relay's HMAC routing and its failover to the next key, D455's note; the `relay_failover` event); 2026-11-09 (branch `fix/before-mainnet-sweep`: "Relayer pools and gas": the narrowed allowlists and gas table, one relay per signed request, D455, D456); 2026-11-09 (branch `chore/status-access-followups`: the admin's `GET /api/status` NEAR reads on every endpoint the API can use, a tile's `lines`, D435's note); 2026-11-06 (branch `feat/user-events-retention`: `AdminRpc.purgeUserEvents`, the admin's monthly job's `user_events` step, `user_events`' 24-month retention and erasure, readiness 7.17, D433); 2026-11-06 (branch `feat/issuer-readonly-rpc`: the API's `IssuerRpc` entrypoint, the issuer's `API` binding instead of `APP_DB`, `503 api_unavailable`, D434); 2026-11-06 (branch `feat/api-near-rpc-fallback`: `NEAR_RPC_FALLBACKS`, "RPC view timeout and failover", the `near_rpc_failover` log line, D435); 2026-11-06 (branch `feat/mainnet-demo-key-export`: `GET /v1/app`'s `mainnetDemo`, `POST /v1/mainnet-demo/events`, `POST /v1/login`'s `exportChain` and the `key_exported` event, migration 0013 (`apps.mainnet_demo`, `user_events`), `AdminRpc.setMainnetDemo`, the staff app view's `settings.mainnetDemo`, `StaffUser.events`, the admin's `POST /api/apps/:app/mainnet-demo`, the auth Worker's `MAINNET_DEMO_BALANCE` and `/approve`'s dev-env `connect-src`; D428–D430); 2026-11-06 (branch `feat/admin-system-status`: the admin's `GET /api/status`, `AdminRpc.systemStatus`, `StaffRpc.health`, `DirectoryRpc.health`, the console's `cron_runs` (migration 0003), the admin's `ledger_cron.last_run` and its new vars, D425); 2026-11-06 (branch `fix/admin-renew-team-login`: the admin's `GET /api/me` `renewUrl`, D424 amended); 2026-11-06 (branch `fix/session-expiry-ux`: the admin's `GET /api/me` `accessExp`, the console's `GET /api/me` `sessionExpiresAt`, D424; no route or request changed); 2026-11-06 (branch `fix/google-key-hysteresis`: "Cron" step 3: three JWKS fetches a run, removal after 24 h missing from every fetch, never a kid with a token in the last 24 h, migration 0012, D422); 2026-11-06 (branch `feat/console-ux-redesign`: the console SPA's pages and error display, D421; no route or request changed); 2026-11-06 (branch `feat/env-alert-label`: the admin Worker's `ENV_LABEL` var, D419); 2026-11-05 (branch `feat/sandbox-dev-dashboard-blocks`: the admin Worker's "Email" through SendGrid, accepted on `202`, no idempotency key, the per-isolate memo; D401); 2026-11-05 (branch `fix/security-review-1105`: the admin's `POST /api/users/search` ticket for a sub or full address, `POST /api/users/find` `{query, ticket}` audited first as `users.find`, `support.lookup`'s `requestIdList`, `recordStaffAction`'s two org-less actions, D410); 2026-11-05 (branch `feat/deploy-check-all-workers`: the build id on every Worker, D406: `GET /.well-known/hana-build` on the console, console-auth and files Workers, the console SPA's `<meta name="hana-build">`, none on the admin (read through wrangler); the shared deploy wrapper); 2026-11-05 (branch `feat/sdk-error-request-id`: "Conventions": an error's `requestId` passed on to the SDK as `data.requestId`, D405); 2026-11-05 (branch `feat/batch-c-15-screen`: the Support ID lookup's screen: the email join in `POST /api/support/lookup` (`emails`, `emailsNote`, `unverifiedWarning`), its ticket in the issuer's rule, `DirectoryRpc.get`'s `purpose` (`support_lookup`), D399); 2026-11-09 (branch `feat/email-sharing-2`: brought up to date with `develop` @ a3de75e, not merged; migration 0014 instead of 0012, D438–D443 renumbered); 2026-11-06 (branch `feat/email-sharing`, not merged: email sharing with partners, D411, D438–D443: migration 0014 (`apps.identity_email`, `email_consents`), `GET /v1/app`'s `identityEmail`, "Email sharing" (the four consent endpoints), the mint's `email` claim and `emailStatus`, `/share-email`'s page policy, `ConsoleRpc`'s `email`/`emails` and email search, `updateSettings`' `identityEmail`, `purgeDirectory`'s `emailConsents`, the issuer's `sealedEmail` answers and `IDENTITY_SEAL_KEY`, the API's `IDENTITY_SEAL_KEY`, `IDENTITY_SEAL_KEY_PREVIOUS` and `EMAIL_CONSENT_KEY`); 2026-11-09 (branch `feat/mainnet-demo-live-prices`: `GET /v1/app`'s `mainnetDemoPrices`, D436); 2026-11-05 (branch `feat/batch-c-15`: `supportId` in the `/v1/sessions` and `/v1/login`
 answers, D395; `AdminRpc.supportLookup` / `userShares`; the admin Worker's `POST /api/support/lookup`; the
 `support.lookup` staff action; D394–D396); 2026-11-05 (branch `feat/deploy-build-check`: the build id, D384: `GET /v1/health`'s
 `build`, the page Workers' `GET /.well-known/hana-build`, the issuer's `GET /v1/email/health`, the `HANA_BUILD` var
@@ -108,6 +108,7 @@ page origins never reach the API routes: a request whose URL origin is `VAULT_OR
 | `/v1/home/consents/revoke`, `/v1/home/shares/revoke`, `/v1/home/email-sharing/revoke` | POST, OPTIONS | `home/revoke.ts` | `AUTH_ORIGIN` + Home identity (`homeGate`); the identity's own rows only, 404 otherwise | H9 |
 | `/v1/home/profile` | GET, POST, OPTIONS | `home/profile.ts` | `AUTH_ORIGIN` + Home identity (`homeGate`); the identity's own name and shares only | D714 |
 | `/v1/home/name-sharing` | POST, OPTIONS | `home/profile.ts` | `AUTH_ORIGIN` + Home identity (`homeGate`); the account's own share only | D714 |
+| `/v1/home/link/cancel` | POST, OPTIONS | `home/link-cancel.ts` | `AUTH_ORIGIN` + Home identity (`homeGate`, Google only) + a fresh Google `link_change` proof of the same identity on a shared client | D902 |
 | `/v1/identity/jwks.json`, `/v1/identity/.well-known/openid-configuration` | GET, HEAD, OPTIONS | `identity/public.ts` | none (public keys only) | I |
 | `/v1/owner-actions` | POST, OPTIONS | `handlers.ts` | OIDC owner token inside the args | |
 | cron `*/15 * * * *` | — | `issuer-keys.ts`, `vault/cron.ts`, `key-observations.ts`, `identity/maintenance.ts`, `guarded/cron.ts`, `changes/drift.ts` | — | vault part B; JWKS sync every 15 min since G; identity counts' retention I; guarded changes and drift C |
@@ -128,7 +129,9 @@ Worker (D230); here such a path is `404 not_found`.
 - `x-request-id` on every non-preflight response; `requestId` is the `cf-ray` header when it matches
   `[A-Za-z0-9-]{1,64}`, else a random UUID. The vault passes an error answer's `requestId` on to the partner's SDK
   (0.2.0 or later) as `data.requestId`, only when it is 8–64 of `[A-Za-z0-9-]` (D405): nothing else of an error body
-  reaches the partner beyond what `docs/integration.md` section 13 lists.
+  reaches the partner beyond what `docs/integration.md` section 13 lists. An error body's `error` text is the
+  developer's: no Journear page shows it to a user, and the SDK's plain sentence for the user (`userMessage`, D861) is
+  worked out from the code alone, never from this text.
 - `content-type: application/json; charset=utf-8`, `cache-control: no-store`.
 - Body caps (streamed, `413` with code `bad_request` past them): app endpoints and owner actions 16 KiB, vault
   endpoints and `/v1/identity/token` 4 KiB, login relay 12 KiB. Non-JSON: `400 bad_request`. JWT ≤ 7168 characters.
@@ -154,6 +157,10 @@ its `active_from` on, with nothing run at that moment); loopback origins (and th
 - From a Hana origin the request acts for `x-hana-parent-origin`, which must pass `originAllowed` for the app. CORS
   echoes the Hana origin even when the parent is refused, so the page can read the error.
 - From a partner origin, CORS echoes the origin only when the call is allowed; a refused partner gets no CORS headers.
+- D934: a partner origin the app may use only inside a frame (`app_origins.frame_only`) never calls the session
+  endpoints itself (`/v1/sessions*`, `/v1/derive`: the API can't tell a framed page from one opened on its own, and
+  only the vault checks where its parent sits): `403 origin_not_allowed`, the same answer as an unlisted origin. Its
+  `GET /v1/app`, `/v1/near/*` and `/v1/evm/sponsor/status` are as before.
 
 | Preflight | Allowed when | `allow-headers` | `allow-methods` |
 |---|---|---|---|
@@ -219,7 +226,7 @@ The per-IP subject is the IPv4 address or the IPv6 /64 (`src/ip.ts`).
 | relay kind: `/v1/sessions`, `/v1/derive`, `/v1/sessions/revoke`, `/v1/login` (one shared window) | plan `per_ip_minute` (window `<appId>:minute`), before any check | plan `per_minute` and `per_day`, counted only for a request that passed every off-chain check, right before the relay (D100) | a refused or failed request never spends the app's quota |
 | link relays (L): `/v1/link` (adds) and `/v1/link/cancel`, `/v1/link/unlink` (removals), each kind its own windows (D232; provisional) | adds 5/min (window `<appId>:link:minute`), removals 10/min (`<appId>:link-change:minute`), before any check | adds 30/min, 1000/day (`app:<appId>:link-adds`), removals 60/min, 2000/day (`app:<appId>:link-changes`), counted only for a request that passed every check | a flood of adds never uses up a cancel's windows; never the relay quota |
 | key exports: `/v1/login` from `AUTH_ORIGIN` | — | — | 3 per hour per user path per app (subject `export:<appId>:<hex sha256(path)>`, window `export:hour`), counted once the token and nonce are verified, before anything is relayed (D59) |
-| `GET /v1/app` | plan `per_ip_minute` (own window `<appId>:config:minute`) | — | never touches the relay quota |
+| `GET /v1/app` | plan `per_ip_minute` (own window `<appId>:config:minute`; a Journear page's own read, the vault's or the auth pages', counts in `<appId>:config:hana:minute` instead, D912) | — | never touches the relay quota |
 | `POST /v1/vault/share-status` | 600/min across apps, *per location*, before the app lookup (binding `VAULT_STATUS_IP_LIMIT`, key `<env>:vault-status-ip:<ipSubject>`) | — | 30/min per share, *per location* (binding `VAULT_STATUS_SHARE_LIMIT`, key `<env>:vault-status-share:<appId>:<hex>`), after the body check; not counted in the vault windows below (D690) |
 | vault endpoints | 60/min, *per location* (binding `VAULT_IP_LIMIT`, key `<env>:vault-ip:<appId>:<ipSubject>`) | 10 × plan `per_minute` (`vault:minute`), global | share actions: 10/min per share, *per location* (binding `VAULT_SHARE_LIMIT`, key `<env>:vault-share:<appId>:<hex>`); asked in turn: IP, then app only once the IP accepted, then (after the body check) the share (D95). `/v1/vault/consents*` count in the same window (their share's, or in `'none'` mode the session key's) |
 | `/v1/identity/token` (I, D176) | the vault endpoints' 60/min binding, before the body | its own windows on `app:<id>`, never `vault:minute`: `identity:minute` 10 × plan `per_minute`, `identity:hour` plan `per_day` (at most 100 000), sliding, counted after every other check | per session key 10/min, *per location* (`IDENTITY_SESSION_LIMIT`, key `<env>:identity-session:<appId>:<hex sessionPk>`), after the signature; per account root 30/min, *per location* (`IDENTITY_ROOT_LIMIT`, key `<env>:identity-root:<scopeId>:<hex sub bytes>`); per scope `identity:hour` 2 × the app's (`identity:scope:<scopeId>`, sliding); then global on `identity:global`, sliding: a hard breaker of 1 000 000/h (`503 identity_busy`; `IDENTITY_GLOBAL_HOURLY_MAX` overrides; ≥ 10 × any app's ceiling) and a soft line at 100 000/h that only logs `identity_volume_alert`. A refusal by a later window takes the hit back from the earlier ones |
@@ -229,9 +236,10 @@ The per-IP subject is the IPv4 address or the IPv6 /64 (`src/ip.ts`).
 | `/v1/owner-actions`, `ConsoleRpc.ownerAction` (one limiter: the RPC's `clientIp`) | 10/min | per scope 10/min, 20 a UTC day (`owner-actions:scope:<scopeId>`), `propose_change` only | `propose_change`: per owner identity 2/min, 4/day (`owner-actions:owner:<hex sha256(provider#sub)>`: the scope's windows divided by the contract's `MAX_OWNERS`, so no owner can use up its co-owners' proposals, D236), then per scope, then global 20/min, 200/day (`owner-actions:global`). `execute_change` (no auth): its own 10/min, 50/day per scope (`owner-actions:execute:<scopeId>`), then global. The safety budget, `cancel_change`, `remove_client` and `disable_shared_login`: none of those; 5/min, 20/day per owner identity (windows `safety:minute`, `safety:day`), then 25/min, 100/day per target scope (`owner-actions:safety:<scopeId>`: the contract's `MAX_OWNERS` = 5 owners at their own cap), then a spend-bound ceiling of 100/min, 1000/day (`owner-actions:safety-global`). Counted only after every off-chain check passes, the owner proof against the target scope's on-chain owners included; a request a later window refuses is taken back from the earlier ones (D100, D236). A refusal writes an `owner_cap` security event, once per window |
 | `/v1/health`, `GET /vault` | — | — | — |
 | `GET /v1/home/config` (H1) | 60/min (`home:config:ip`), after the origin check | — | — |
-| `GET /v1/home/apps` (H2) | 30/min (`home:apps:ip`) | — | 60/min per Home key (`home:apps:key`); a search (`?q=`) also 10/min per Home key (`home:apps:search:key`, D500) |
+| `GET /v1/home/apps` (H2) | 30/min (`home:apps:ip`); the full answer (`&all=1`) also 12/min (`home:apps:all:ip`, D922) | — | 60/min per Home key (`home:apps:key`); a search (`?q=`) also 10/min per Home key (`home:apps:search:key`, D500); the full answer also 6/min per Home key (`home:apps:all:key`, D922) |
 | `GET /v1/home/devices` (H9) | 30/min (`home:devices:ip`) | — | 60/min per Home key (`home:devices:key`) |
 | The three `POST /v1/home/*/revoke` (H9) | 30/min (`home:revoke:ip`, shared by the three) | — | 30/min per Home key (`home:revoke:key`, shared) |
+| `POST /v1/home/link/cancel` (D902) | 10/min (`home:link-cancel:ip`) | the account's link changes, shared with `/v1/link/cancel` and `/unlink` (`link-root:<scope>:<root ik>`, 10/min, 100 a day) | 5/min per Home key (`home:link-cancel:key`) |
 | Later `/v1/home/*` (via `homeGate`; each passes its own window names) | the endpoint's per-IP limit, before the header is read | — | the endpoint's per-Home-key limit, after the signature |
 
 Seeded plan `free`: `per_minute` 60, `per_day` 5000, `per_ip_minute` 20.
@@ -341,8 +349,32 @@ Headers: `x-hana-key`; from a Hana page also `x-hana-parent-origin`. Gate kind `
   "identityEmail": "off" | "on_request" | "at_login",
   "walletChains": ["stellar", "evm", "near"],
   "consent": "active" | "revoked" | "unknown",
+  "partnerLabels": [{ "id": "pl_…", "changeId": "lc_…", "version": "journear-labels/1", "sha256": "<64 hex>",
+                      "text": "<the document>", "effectiveSince": 0, "previousEffectiveSince": 0 | null }],
+  "otherApps": { "count": 0, "names": ["string"] },
   "timings": { "totalMs": 0, "phases": {} }, "requestId": "string" }
 ```
+
+`otherApps` (D912), only for `Origin: VAULT_ORIGIN`: the other apps that use this app's wallet (its scope), for the
+sign-in and approval windows' "This wallet is also used on N other apps." `count`: the scope's other apps that are not
+deleted, not suspended, have had a sign-in (`first_login_at`, as Passport Home lists apps to people outside the scope,
+D462) and have a web address in force (`active_from <= now`); 0 when the app is alone. `names`: the
+first 5 of them (`OTHER_APPS_NAMES_MAX`, core's bound too), oldest first, as stored (the vault and the windows cut them
+as Passport Home does). One D1 statement on every read (no cache; phase `otherApps` in `timings`); a failed read leaves
+the field out (log `other_apps_unavailable`), which the vault takes as no answer. Never on a partner page's read or the
+export window's: the partner page must not learn which apps share its users' wallets.
+
+`partnerLabels` (D894), only for `Origin: VAULT_ORIGIN` and only when the API's `PARTNER_LABELS` var is `"on"` (manifest
+`partnerLabels.enabled`; off in every deployed env, so the field is absent there): the partner label documents in force
+for this app now: each entry of the app's org and scope that lists this app, its newest version in force (announced
+and `appChangeDelayMs` passed, no review hold, not blocked), not removed, and no staff switch off (the entry's, the
+org's, everyone's). Nothing proposed, announced, held, blocked or of another org. `text` is the partner's document
+exactly as proposed; `sha256` its UTF-8 bytes' hash; `effectiveSince` when this version took effect; `previousEffectiveSince`
+when the version it replaced did (null for a first one). At most 16; one D1 statement on every read (no cache; phase
+`labels` in `timings`); a failed read leaves the field out (log `partner_labels_unavailable`). Readers re-hash and
+re-parse it (packages/web `verifyDeliveredLabels`); the vault passes the checked texts to the approval window only while
+its read is under 10 s old (D896), and the window parses them again before showing a label for a request that matches one
+exactly (D896).
 
 `consent` (H4, D465, D511), only for `Origin: VAULT_ORIGIN` with `x-hana-consent: b64url(consentId)` (allowed in the
 preflight): the consent's status for this app, one uncached D1 statement, no extra limit. `active`: not revoked, before
@@ -360,7 +392,8 @@ origin, and when D1 can't be read (`share_status_unavailable`). The vault sends 
 the session on `revoked`, as a touch's 410 does; nothing else changes anything (D539: the read slides nothing). Since D680
 an app with a policy relies on this read for its share check, about once a minute in an active tab (every 5 minutes once
 idle, D684); every other share check uses `POST /v1/vault/share-status` (D690), with this read as its fallback. One read
-costs at most 8 D1 statements and about 14 rows read for an app with one origin (D684). The vault (H5, D530–D535)
+costs at most 8 D1 statements and about 15 rows read for an app with one origin (D684; one more since D915, the
+settings read joining the app's scope). The vault (H5, D530–D535)
 sends it whenever it holds a consent, on its existing 10-second read, and treats `unknown`, `revoked` or a value of another
 shape as stated in `docs/security.md`: `revoked`/`unknown` clear the consent, a missing field is no answer.
 
@@ -422,7 +455,9 @@ only for `["google","email"]` with `email.aud = "email:<scopeId>"` in an env who
 refuses an answer with `google: null` for now (D247).
 
 `name`, `serverTimeMs`, `autoApprovePolicy` and `rawSign` are new in B. `autoApprovePolicy` is the policy in force now
-(read from D1 on every request, validated and normalized as the vault page inlines it), or null; an open vault
+(read from D1 on every request, validated and normalized as the vault page inlines it), or null; always null for an
+app that shares a wallet (its scope marked as shared, or not created by Journear staff: D915), whatever D1 holds, with an
+error log line `auto_approve_policy_shared_wallet` (the app and why, never the policy); an open vault
 re-reads it before auto-signing, so a removal takes effect within 10 s without a reload (D62, `docs/security.md`
 "Auto-approve policies"). `rawSign` is the app's raw-signing setting in force now (`'approval'` only once a pending
 enable has reached `raw_sign_effective_at`; `'off'` when the settings row is missing); an open vault re-reads it, on
@@ -479,9 +514,11 @@ The scope is always the app's (D1). Checks after the gate and shape (`400 bad_re
 5. The app's relay quota (`429 rate_limited` + `retry-after`), counted only here.
 
 → `200 {"result": {"path", "scope_id", "expires_at_ms", "max_uses", "used"}, "nearTx", "requestId", "supportId"?}`.
-`supportId` (C15, D395): the user's Support ID `HANA-XXXX-XXXX`, from the account root of the new session's `path`,
-computed exactly as the wallet directory stores it (`directory/store.ts` `sessionSupportId`); absent when
-`USER_ID_KEY` or `IDENTITY_SUB_KEY` is missing or malformed. Never the User ID, a sub or the internal id. Usage event:
+`supportId` (C15, D395): the user's Support ID `HANA-XXXX-XXXX`, from the account root of the new session's `path`:
+the short form of the `sub` this app's identity tokens carry (`directory/store.ts` `sessionSupportId`; D919): for a
+'scope' app (`apps.user_ids`) exactly what the wallet directory stores in `end_users.support_code`, for an 'app' app
+its own, what its `end_user_apps` row stores; absent when `USER_ID_KEY` or `IDENTITY_SUB_KEY` is missing or malformed
+(or the app's mode is unknown). Never the User ID, a sub or the internal id. Usage event:
 `session` (uid from the new session's `path`).
 With an email token also `email_usage.email_sessions` (L, copied hourly to the ledger, D233). A failed relay's
 email-login panics are answered as in "Relay errors" (`409 link_pending` for a pending member).
@@ -580,7 +617,9 @@ the limiter can't be reached; nothing is relayed in either case.
 `session` is informational; `timings` is there for `pk_test_` apps only (see "Timings" below). `supportId` (C15,
 D395; optional, additive) is the user's Support ID from the account root whose path the session opens: a member's
 root, or with an automatic link the root the link precheck judged (case A: the link identity's account root; B and C:
-the session identity's); the same code `end_users.support_code` holds. Absent when either key is missing or malformed,
+the session identity's), as the short form of the `sub` this app's identity tokens carry (D919): the code
+`end_users.support_code` holds for a 'scope' app, the app's own (its `end_user_apps` row's) for an 'app' app. Absent
+when either key is missing or malformed,
 or when the login's `get_identity` standing read failed (the fail-open guess). The vault keeps it with the session
 (`hana_status.supportId`, `docs/integration.md`). Failures, by the
 failing receipt's executor:
@@ -709,7 +748,11 @@ RPC. HEAD gives the same status and headers without a body.
 testnet env, a test scope, the switch on); otherwise the key is absent, so a vault bundle older than the field never
 sees it. The vault tells the SDK early (its `mainnetDemo` port event) and re-reads `GET /v1/app` before signing. Pending
 `raw_sign` / auto-approve values apply from their `*_effective_at`. `origins`: the app's origins that are bare
-lowercase http(s) origins, loopback ones only for `pk_test_` in dev envs, sorted.
+lowercase http(s) origins, loopback ones only for `pk_test_` in dev envs, sorted. `frameOnly` (D934, migration 0035):
+those of `origins` the app may use only inside a frame, sorted; present only when there is one in force (the key is
+otherwise absent, so a vault bundle older than the field never sees it). They stay in `frame-ancestors` (they frame
+the vault by definition); the vault refuses one as a parent that is the top-level page, and any frame whose top-level
+page is one (packages/web `vault/frame.ts`).
 
 Headers: `content-security-policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:;
 font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors <origins | 'none'>; connect-src <API_URL origin>
@@ -738,6 +781,7 @@ One thin Worker per Hana origin in every env (D66; `workers.dev` in dev envs, a 
 | auth | logo pages: `/login`, `/login/email`, `/approve`, `/export`, `/share-email`, `/home` | with `FILES_ORIGIN` set (the manifest's `files.origin`, C11, D306), the base policy's `img-src 'self' data:` becomes `img-src 'self' data: <FILES_ORIGIN origin>` (in place, one `img-src`); the build's `<meta>` policy does the same from `HanaEnv.filesOrigin`. `/login/callback` never. A `FILES_ORIGIN` that isn't an origin is left out and logged (`files_origin_misconfigured`), the page still served |
 | auth | `/login/email` | `login/email.html` with `frame-ancestors 'none'; connect-src [<EMAIL_ISSUER_URL origin>] <API_URL>` (the email step, batch 8a: the issuer's `start`, `resend`, `verify` and the relay write; the auth Worker's `EMAIL_ISSUER_URL` is set by `gen` from `emailIssuer`, and a malformed one is a `503` page) |
 | auth | `/export` | `export.html` with `frame-ancestors 'none'; connect-src <API_URL> <NEAR_RPC> [<NEAR_RPC_FALLBACK>] https://www.googleapis.com` |
+| auth | `/email/unlock`, `/email/confirm` | `email/unlock.html`, `email/confirm.html` with `frame-ancestors 'none'; connect-src <EMAIL_ISSUER_URL origin>` (D866: the staff unlock and unsuppress mails' pages; each makes one `POST` to the issuer when its button is pressed, nothing else; no issuer configured or a malformed URL: no `connect-src`, and the page says something went wrong). No logo |
 | both | `/.well-known/hana-build` | `{"build": "<id>" \| null}` (D384): the build id this Worker was deployed with (`HANA_BUILD`, set only by `deploy:pages`; `null` when unset or not an id), `application/json`, `no-store`, the 404's headers (`frame-ancestors 'none'`, `nosniff`); never reaches the assets or the API |
 | both | any other path | a static asset, never HTML (`*.html` and `text/html` → `404`) |
 
@@ -877,6 +921,61 @@ still the vault's word (the API never sees it); staff see the rows as "reported 
 | 502 | `near_unavailable` | the session couldn't be read |
 | 503 | `event_unavailable`, `rate_limiter_unavailable` | the write, the directory keys or the limiter failed |
 
+### EVM gas sponsorship: the session proof of prepare and send (D856)
+
+**Checked by the API** (`src/evm/sponsor.ts` `proofRefusal`, `sessionBound`; tests `apps/api/test/evm-sponsor.test.ts`
+"the session proof of prepare and send"); not live (the routes below). The vault sends it (`packages/web/src/vault/
+evm-sponsor.ts` `withSessionProof`); core has the layout and the stateless check (`packages/core/src/sponsor-session.ts`,
+also served on the subpath `@hana-id/core/sponsor-session` for the API; tests `packages/core/test/sponsor-session.test.ts`).
+`GET /v1/evm/sponsor/status` carries none (no signature, no chain read). As built, step 3 reads the session once
+(`singleRead`, D513): one not visible yet is `503 session_not_visible` (`retry-after: 1`), and the route's own
+stateless checks (the allowlist, send's signatures) run between steps 1 and 2.
+
+**The body field** (both routes; strict bodies must allow it): `sessionProof: {sessionPublicKey: number[32], issuedAtMs,
+nonce: number[16], signature: number[64], walletProof: {address, signature: number[65]}}`, exactly those keys.
+
+**The signed message:** `identityMessage({signer: SIGNER_ACCOUNT, appId: the gate's app id, sessionPublicKey,
+issuedAtMs, nonce, payload})` with `payload = "evm-sponsor-request" ‖ borsh(method: "prepare" | "send") ‖
+borsh(x-hana-parent-origin in force) ‖ u64le(chainId) ‖ borsh(body.account as sent) ‖ requestHash(32) ‖
+borsh(walletProof.address) ‖ borsh(Vec<u8> walletProof.signature)`, where `requestHash = sha256("hana-id/evm-sponsor-
+request/v1" ‖ 0x00 ‖ utf8(JSON.stringify(canonical)))` over the body's own values without `sessionProof`:
+`["prepare", chainId, account, [[to, value, data], …]]`, or for send the same followed by `executeNonce, deadline,
+relayer, minGas, signature` and `[chainId, address, nonce, yParity, r, s]` of the authorization or `null`. Strings as
+received (no case change), numbers as numbers: `evmSponsorRequestHash(method, body)`.
+
+**The order** (before the gate's per-route windows, the replay checks, the directory and any chain read; each refusal
+is final and counts nothing shared):
+1. `checkEvmSponsorSessionProof({method, body, ctx: {signer, appId, parentOrigin}, nowMs})` (core): `401
+   missing_session_proof` / `400 bad_session_proof` (shape), `400 stale_session_proof` (`issuedAtMs` more than
+   `IDENTITY_PROOF_WINDOW_MS`, 60 s, from the API's clock; with `serverTimeMs`), `401 invalid_session_signature` (the
+   session key's Ed25519 over the message, strict RFC 8032), `400 bad_wallet_proof` (the wallet proof is not the body
+   account's own, EIP-55 compared, for this session key and app).
+2. The single-use marker, the identity token's: `identity-proof:<session key hex>` with the nonce, kept until
+   `issuedAtMs + IDENTITY_PROOF_MARKER_MS` (`409 proof_replayed`). A retry is a new proof (the vault signs each call).
+3. `checkChainSession`: the session live on chain in the app's scope (`410 session_ended`, `403 scope_mismatch`, `502
+   near_unavailable`), and in `session` mode its share not revoked (`410 session_ended`, `reason: share_revoked`).
+4. With `requireKnownAccount`: the directory user of the account (D847) must be the session's path's account root
+   (`identityRoot`, its internal id); another user is `403 account_mismatch`. Without it, the wallet proof (step 1)
+   already ties the account to this session.
+
+**Also required (the independent review of PR 76):**
+- (a) `method` comes from the route's path (`/prepare` or `/send`), never from the body.
+- (b) Act only on the object that was hashed: parse the body once, refuse duplicate JSON keys (a parser that keeps the
+  last of two `minGas` would hash one value and act on another), hash `evmSponsorRequestHash` over that parsed object
+  and use the same object for every later check; never re-read or re-parse the raw body.
+- (c) `chainId` must be a safe positive integer before hashing (`u64le` of anything else is refused, and a float or a
+  huge number must not reach it).
+- (d) Keep the single-use marker for at least the whole ±60 s window on either side of `issuedAtMs` (`issuedAtMs +
+  IDENTITY_PROOF_MARKER_MS`, 120 s, does), so a proof can't be replayed while it is still in its window.
+- (e) For send, besides the proof: recover the Execute signer (over the pinned implementation) and the authorization's
+  signer against the body's `account`, and refuse an authorization to any address other than the chain's pinned
+  delegate (already steps 3 of send's order; restated because the session proof does not replace them: the proof
+  binds the session to the body, the signatures bind the account's key to the batch).
+
+What it closes (D847's open item M2): prepare's chain reads and its `account_unrecorded` answer need a live session
+whose wallet proof is the account, so a holder of the publishable key can no longer probe addresses or fill the
+prepare windows; send's signature already bound the account, and now also the session and the partner origin.
+
 ### `POST /v1/wallets/record` — the wallet directory · W
 
 `directory/record.ts` (D310, D313, D755–D757). The vault sends it once after each login, in the background (D317), and,
@@ -918,8 +1017,8 @@ missing): live and unexpired (`410 session_ended`, `reason: no_session`), the ap
 `502 near_unavailable`), its `path` exactly the body's (`403 session_mismatch`) → with a NEAR record, NEAR's rules
 (D762): this user already lists another NEAR account at this key index: `409 near_account_mismatch`, nothing written,
 logged `directory_near_conflict` at error level; another user of the scope lists this account: the NEAR row is skipped
-(below), also logged `directory_near_conflict` → one D1 batch (`503 directory_write_failed` when it fails, e.g. before
-migration 0011) → with a NEAR record, the NEAR wallet's upsert on its own (D756: before migration 0021 its CHECK refuses
+(below), also logged `directory_near_conflict` → one D1 batch, with, on a scope marked as shared, the person's
+`end_user_apps` row for this app (D919) (`503 directory_write_failed` when it fails, e.g. before migration 0011) → with a NEAR record, the NEAR wallet's upsert on its own (D756: before migration 0021 its CHECK refuses
 `near`; that never undoes the batch; logged `directory_near_unrecorded` with `no_migration_0019` or `internal`; a
 concurrent second account meets 0019's unique index). `200 {recorded: true}`, plus, when the body had a NEAR record,
 `near: true` or `near: false` with `nearCode` ∈ `no_migration_0019`, `near_account_taken`, `near_account_mismatch` (a
@@ -1026,8 +1125,8 @@ in the activation answer).
    `maxBlockHeight`).
 10. The daily windows: the sender (`perSenderPerDay`, 100; sandbox-dev 50), the directory user (200), the app
     (`perAppPerDay`, 5000; sandbox-dev 2000), the env (`relaysPerDay`, 20000; sandbox-dev 10000).
-11. The budgets: the app's day (`appDailyBudgetNear`, 1 NEAR; sandbox-dev 3: `429 app_budget_exhausted`), the env's day
-    (`dailyBudgetNear`, 5 NEAR; sandbox-dev 6: `503 relay_budget_exhausted`), each with `retry-after` to the next UTC day. A relay
+11. The budgets: the app's day (`appDailyBudgetNear`, 1 NEAR, sandbox-dev too since D924, 3 in the judging week's deploy: `429 app_budget_exhausted`), the env's day
+    (`dailyBudgetNear`, 5 NEAR, sandbox-dev too since D924, 6 in the judging week's deploy: `503 relay_budget_exhausted`), each with `retry-after` to the next UTC day. A relay
     reserves `(inner gas + 5 Tgas) × gas price`.
 12. The relay (below). A refusal at steps 10–11, or a relay the key object refused before any broadcast (it says so:
     the in-flight cap, its own config, testnet and role checks, a key it can't load, a chain read before the first
@@ -1040,7 +1139,7 @@ in the activation answer).
 **Activate checks, in order:** the gate (per IP 10 a minute across apps), the config, the body, the directory; then the
 account's minute (5: one public id can't spend the shared minutes), the app's (60) and the env's (300) activation
 minutes, every request counted, "already exists" answers included; the chain reads; an existing account answers
-`created: false`; for a missing one the directory user's day (2), the app's (`activationsPerAppPerDay`, 200; sandbox-dev 300) and the
+`created: false`; for a missing one the directory user's day (2), the app's (`activationsPerAppPerDay`, 200, sandbox-dev too since D924, 300 in the judging week's deploy) and the
 env's (`activationsPerDay`, 1000) days, then the budgets (an activation reserves `100 Tgas × gas price +
 activationYocto`), all given back when nothing is created; the settlement never gives back the transferred amount.
 
@@ -1071,6 +1170,38 @@ same answers.
 a day (`{day, spentYocto, budgetYocto, thresholdPct}`, amounts only; migration 0020). Not counted in the app's relay
 quota or the usage ledger (not billed).
 
+**Billing records** (D863; not deployed yet): every NEAR transaction the relay sent for a user that may have reached the
+chain (anything but "certainly not sent") leaves one row in D1 `near_relay_billing` (migration 0023, WITHOUT ROWID),
+keyed on (network, transaction hash): org, app, environment, kind (`delegate`/`activation`), the relay's answer code,
+the outcome, gas and tokens burnt (yoctoNEAR), the NEAR the relay attached or sent for the user, the contract a
+delegate called and its method names, the relay key and its nonce, and once read at FINAL the block hash (height and
+time when the budget allows). Pseudonymous: no name, email, account id, user id or IP (an activation's receiver is not
+kept); the hash is public chain data that can be traced to an account. Written AFTER the answer (`waitUntil`): the
+relay waits for nothing. **Final at once** (no chain read): an `ok` relay (`figures_from: 'relay'`: the relay waited
+for every receipt at EXECUTED_OPTIMISTIC and summed the transaction's and every receipt's gas and tokens burnt) and a
+relay that certainly never ran (`near_rejected`, `relayer_busy` with a hash: `not_executed`, nothing burnt). Every
+other record (a contract or delegate failure, a timeout, an RPC error) is read by the cron. A failed write is parked
+in a bounded queue on the RateLimiter object `near-relay:billing` (500) and written by the cron; a result with no hash,
+or a park that fails, is counted as a miss. **The cron** (every run, isolated: nothing it throws reaches the other
+jobs): at most 10 outside fetches through a client of its own (one endpoint a call, its own health: it never marks an
+endpoint down for the relay); writes the parked records (a row D1 refuses for good, a constraint or bind-type error or a write
+INSERT OR IGNORE skipped with its row absent, is counted as a miss and dropped so it can't block the queue; the relay's
+own write counts such a row as a miss at once); once a UTC day reads each relay key's nonce (`view_access_key`:
+the nonce of the key's last transaction the chain included) and, when it moved since the day before, requires a record
+with that nonce (any outcome but `not_executed`), else counts one `unrecordedLast` for the key (it proves the most
+recent transaction per key per day has a record, not every one: nonces jump with the relay key object's reservations
+and refused transactions, so gaps can't be counted); reads due records oldest `next_try_at` first with `tx` `wait_until: 'NONE'`, final only when the node says
+`FINAL` (status: `failed` when the transaction or the user's own action failed, `executed` with `had_failed_receipt`
+when only a later callback receipt did), else again later, doubling from a minute to six hours; a record is `unknown`
+only after 8 actual reads and six hours (one starved of budget is only late); fills block height and time with what
+budget is left; copies final records to the usage ledger (`usage.record_near_relayed`, migrations-usage 0010).
+`near_billing_late` once a UTC day with `{misses, parked, notFinal, unmirrored, unrecordedLast}` (not final six hours on;
+not copied an hour on). D1 rows written per relay: about 5 for the usual final-at-once record (the insert: the row and
+its two index entries; the ledger copy's mark: the row and its to-do entry), one or two more for a record read at
+FINAL. Throughput: 96 runs a day × 10 fetches, up to 960 FINAL reads a day; a backlog above it waits and is alerted
+late, never marked `unknown` for want of reads. Never pruned; kept through a user's erasure. Records exist only from
+the deploy on.
+
 **Funds check** (hourly cron, `relay-funds.ts`): the relay account's balance (`view_account`, final) below
 `near.relay.lowBalanceNear` (default 2 NEAR), or the account missing, writes one `near_relay_balance_low` security event a
 UTC day (`{account, balanceYocto, missing, thresholdYocto, day}`); off without `NEAR_RELAY`, `NEAR_RELAY_KEYS` or on
@@ -1080,6 +1211,282 @@ another network. The admin's Security & monitoring view shows both kinds; its fe
 Logs: the request line (`code`, `nearTx`), `relay_dispatched` / `relay_retry` / `relay_rejected` with `pool: "near"` and
 `method` `delegate` or `activate`; `near_relay_alert_failed`, `near_relay_funds_check`, `near_relay_balance_short`,
 `near_relay_floor_failed`. No account id, key, signature or path is logged.
+
+### EVM gas sponsorship: `POST /v1/evm/sponsor/prepare`, `POST /v1/evm/sponsor/send`, `GET /v1/evm/sponsor/status` (D830–D851, D856) · X
+
+**Built, not live.** No env has `evm.sponsor` (sandbox-dev neither) and no deployed Worker has the `EVM_RELAYER`
+binding, so on every deployed env all three routes answer `503 sponsorship_unconfigured` before anything is read. Base
+Sepolia (84532) only once the delegate is deployed and pinned; 31337 in `local*` envs (the e2e stack runs these routes
+and the real relayer object over its mocked chain). Code: `src/evm/sponsor.ts` (prepare, send, the session proof, the
+cron check), `sponsor-settle.ts` (settlement, the reconciler, retention), `sponsor-checks.ts` (the strict bodies, the
+allowlist, both signatures, the delegation, revert data, the success rule, the fixed limits), `op-fee.ts` (gas with the
+relayer's own `intrinsicGas`, fees from the relayer's `maxStartingFees`, the OP Stack L1 and operator fees, the worst
+case, a receipt's checked cost), `sponsor-status.ts`, `sponsor-ports.ts` (the seam to the relayer object,
+`evm-relayer.ts`, and the chain client, `evm/sponsor-chain.ts` `sponsorChainFor`: one trusted read endpoint).
+
+A Journear user's EVM account runs a batch of allowlisted calls through the EIP-7702 delegate
+(`contracts/evm-delegate`, `HanaDelegateExecutor`) while Journear's relayer pays the network fee. **Who calls:** prepare
+and send only the vault (`VAULT_ORIGIN` acting for an allowed `x-hana-parent-origin`, D832: the signatures never reach
+the partner page), each with the user's **session proof** (D856, the section above); status the partner page too. All
+three take the app gate (kind `evm-sponsor` for prepare and send: one per-IP window across every app, 30 a minute; kind
+`evm-sponsor-status` for status: its own, 60 a minute). **Off** (`503 sponsorship_unconfigured`, checked first, before
+the gate) unless `EVM_SPONSOR` parses (`evm/sponsor-config.ts`, with core's pinned delegate table, testnet only), the
+`EVM_RELAYER` binding exists, `EVM_RELAY_KEYS` is set and, outside `local*` envs, every sponsored chain has its keyed
+read endpoint `EVM_SPONSOR_RPC_<chainId>` (an https URL; D851 as amended 2026-11-18: never the public `rpc` instead).
+A missing one logs `evm_sponsor_config` `evm_sponsor_rpc_missing` with `chainIds` (never a URL), once per isolate, and
+the 15-minute cron's relayer checks skip as when sponsorship is off.
+
+Conventions: strict JSON bodies (an unknown field is `400 bad_request`; `sessionProof` is the one extra key; an object
+that repeats a key is `400 bad_request`: the text a reader sees is the object acted on, D856); `chainId`
+a safe positive integer; addresses `0x` + 40 hex, all lowercase, all uppercase or exactly EIP-55 (answers are EIP-55);
+data `0x` + whole bytes; every other integer a canonical decimal string (`value`, `executeNonce`, `deadline` in unix
+seconds, `minGas`, the authorization's `nonce`). The body is parsed once: the strict shape, the proof's hash and every
+later check read that one object. Errors are the API's usual `{error, code, requestId, …}`; a `retry-after` header
+comes with `retryAfterS` in the body. Types and response guards: `packages/core/src/api-types.ts` (`EvmSponsor*`).
+
+**The session proof, as built** (both routes, after the body's shape and before any window, replay check, directory
+read or chain read; each refusal counts nothing shared): core's `checkEvmSponsorSessionProof` with `method` from the
+path (`401 missing_session_proof`, `400 bad_session_proof`, `400 stale_session_proof {serverTimeMs}`, `401
+invalid_session_signature`, `400 bad_wallet_proof`); then the route's own stateless checks (send's steps 1–3 below;
+prepare's chain, app and calls); then the single-use marker `identity-proof:<session key hex>` until `issuedAtMs + 120
+s` (`409 proof_replayed`); the share in `session` mode (`checkShare`: `410 session_ended` with its `reason`, `503
+config_unavailable`); the session on chain in the app's scope with **one** read (`checkChainSession` `singleRead`, as
+any throwaway key reaches it, D513: not visible yet `503 session_not_visible`, `retry-after: 1`; expired or revoked
+`410 session_ended`; another scope `403 scope_mismatch`; `502 near_unavailable`); with `requireKnownAccount`, the
+account's directory user (below) must be the session path's account root's (`directoryUser`): none yet `409
+account_unrecorded` (`retryable`, `retry-after: 2`), another user `403 account_mismatch`, a failed read or a missing
+directory key `503 directory_unavailable`.
+
+**`POST /v1/evm/sponsor/prepare`** `{chainId, account, calls: [{to, value, data}], sessionProof}` (1 to 8 calls) → 200
+`{delegation: "none" | "journear" | "other", accountNonce, executeNonce (null for "other"), serverNow, relayer,
+implementation, minGasFloor, maxMinGas, deadlineMaxS, allowed, reason?}`. Checks the chain, the app and every call as
+send does (steps 1 below, same codes), the session proof; then the account's prepare minute (10; only its own session
+reaches it), the app's (600) and the env's (2000) prepare minutes (`429 rate_limited`); then the account's code and
+pending transaction count, the relayer's balance (cached 3 s per isolate) and `nonce()` (run as the delegate through a
+state override when the account has no code; `502 evm_rpc_unavailable`). `allowed: false` with `reason`
+`delegated_elsewhere`, `paused` (the relayer is halted, D851, or its balance is under 3 × the cheapest batch's worst
+case), `not_available` (the user's failures for the day: never named), `budget_exhausted` (the app's or the env's day
+can't take another batch at the fee cap) or `gas_too_high` (no minGas above the floor fits `maxGasPerTx`). `maxMinGas`
+is the largest `minGas` whose gas limit fits `maxGasPerTx` for these calls (with the authorization when `none`),
+computed on a calldata shape that costs at least any real batch (its deadline, minGas and signature words without a
+zero byte), so a send at exactly `maxMinGas` always fits. Signs
+nothing, sends nothing.
+
+**`POST /v1/evm/sponsor/send`** `{chainId, account, calls, executeNonce, deadline, relayer, minGas, signature (65 bytes r
+‖ s ‖ v), authorization?: {chainId, address, nonce, yParity, r, s}, sessionProof}` → 200 `{transactionHash, status:
+"executed"}` (and `replay: true` when it answers a copy from the audit row). Checks, in order, stopping at the first
+failure; nothing before step 7 reads the chain, and nothing shared (the app's or the env's windows) is counted before
+step 12:
+1. The chain (`400 chain_not_enabled`), the app has targets on it (`403 app_not_sponsored`), every call: at most
+   `maxCallsPerBatch` (`400 too_many_calls`, `maxCalls`), value 0 (`403 value_not_allowed`, `callIndex`), never the
+   zero address, the account, the delegate or the relayer (`403 target_not_allowed`, `callIndex`), an allowlisted target,
+   selector and exact calldata within `maxDataBytes` (`403 call_not_sponsored`, `callIndex`).
+2. `relayer` is the config's (`400 wrong_relayer`); `minGasFloor ≤ minGas ≤ maxGasPerTx` (`400 min_gas_out_of_range`,
+   `minGasFloor`, `maxGas`); `now + 30 ≤ deadline ≤ now + deadlineMaxS` (`400 deadline_out_of_range`, `serverNow`,
+   `deadlineMaxS`).
+3. The Execute's EIP-712 signature (the implementation is always the chain's pinned delegate, never the request's)
+   recovers to `account`, low s, v 27/28 (`401 invalid_signature`); the authorization, when present: its `chainId` is the
+   chain's, never 0 (`400 bad_authorization`), its address the pinned delegate (`403 authorization_not_pinned`), signed
+   by the account (`401 invalid_authorization_signature`).
+4. The session proof's stateful part (above): its single use, the share and the session on chain, the directory.
+5. **Replays, no count, no chain read:** `executeNonce` below the account's durable floor (the lowest nonce not known to
+   be used; it rises past a batch's own nonce only on the relayer's verdict at confirmed depth that it executed, never
+   from a head read or a figure an RPC reported) is answered from the audit row of the same digest for this app (below) or `409 nonce_stale {executeNonce:
+   the floor}`; a digest marked as sent (until its deadline + 2 min) is answered from its row, or `409 in_progress`
+   (`retry-after: 2`) while the first copy runs.
+6. What only the session's holder pays for: the account's minute (6) and the user's day of attempts (`perUserPerDay` ×
+   3; the account's without a directory user): `429 rate_limited` (`retryAfterS`; `error` names the window). A refusal
+   after the chain reads keeps these, and only these, unless it is not the user's doing (the relayer's balance, halt,
+   busy, fees: they come back too).
+7. The chain: the account's code, its latest and pending transaction counts, the latest base fee and the relayer's
+   balance (cached 3 s) (`502 evm_rpc_unavailable`). Code other than nothing or `0xef0100 ‖ the pinned delegate`: `409
+   delegated_elsewhere` (D840). No code and no authorization: `409 delegation_required`. Delegated already: the
+   authorization is left off (a type-2 send). The authorization is attached only when the account has no code and its
+   pending and latest counts are both the authorization's nonce (nothing of the account's own in flight): else `409
+   authorization_nonce_stale {accountNonce}`.
+8. Gas: `ceil((intrinsicGas + 2 600 + 29 800 + 1 400 per further call + 2 per byte of the calls' data + minGas + 3 000)
+   × 1.1)`, where `intrinsicGas` is the relayer's own (`evm-relayer.ts`: 21 000, calldata at 4 a token and at least
+   EIP-7623's 10 a token, 25 000 per authorization), so the relayer's own check (gas ≥ intrinsic + minGas) always holds;
+   never `eth_estimateGas`; above `maxGasPerTx`: `403 gas_too_high {maxGas}`, before anything is reserved. Fees:
+   `maxFeePerGas = min(2 × base fee + tip, the relayer's maxStartingFees)` (room for its two +12.5% replacements within
+   the cap), the tip its starting edge at most; a base fee above it: `503 gas_price_too_high` (`retry-after: 30`). Then
+   side by side: `nonce()`, the L1 data fee's bound (OP Stack: the GasPriceOracle's `getL1FeeUpperBound(size)`, the size
+   an upper bound of the unsigned transaction: calldata + 200 + 128 per authorization) and the operator fee's bound (OP
+   Stack Isthmus: `getOperatorFee(gasLimit)`; a chain whose oracle reverts it has none, 0), any other failure `502
+   evm_rpc_unavailable`. `executeNonce` is not `nonce()`: `409 nonce_stale {executeNonce: the chain's}` (below it, the
+   account's minute hit is given back; the floor is not raised from this head read, which a reorg could undo).
+9. **The relayer's balance, a first look** (read at step 7, cached 3 s per isolate and forgotten after each send): at
+   least `lowBalanceEth` (so the alert fires while in-flight work can still finish) and 3 × this send's worst case (step
+   13): else `503 sponsorship_paused` (`retry-after: 300`), the day's `evm_relay_balance_low` (with `neededWei`), the
+   user's attempts back, nothing reserved or sent. The binding check is step 15's.
+10. The digest is marked (atomic; a concurrent copy is `409 in_progress`).
+11. **The app's share of the relayer:** at most 4 of an app's sends open on a chain (rows `sending`, `sent`,
+    `timeout`, `unknown`, `rejected`; the relayer takes 8 unmined across every app), counted from the audit rows, never
+    a counter that could leak: a first look here; when full, the app's own `timeout`/`unknown`/`rejected` rows (at most
+    4, never a live request's) are settled inline by the reconciler first; the binding count is the audit row's insert
+    (step 15, the same statement as the funds check). Full: `429 relayer_busy` (`retry-after: 5`).
+12. **The shared windows, only now:** the app's minute (120), the env's (`sendsPerMinute`), the directory user's day
+    (`perUserPerDay`), the app's (`perAppPerDay`), the env's (`sendsPerDay`); then a failure slot of the user (the
+    account without a directory user): 3 failed sends a UTC day, then `429 too_many_failures`.
+13. **The worst case, reserved before sending:** `gasLimit × maxFeePerGasGwei` (the cap: the relayer may replace the
+    transaction with fees up to it) `+ the L1 bound + the operator bound`, from the app's day budget
+    (`appDailyBudgetEth`: `429 app_budget_exhausted`) then the env's (`dailyBudgetEth`: `429 budget_exhausted`), each
+    atomic in its object, `retryAfterS` to the next UTC day. **Everything from here runs inside the request's
+    `waitUntil`**: a client that goes away doesn't stop it.
+14. **The simulation:** `eth_call` from the relayer to the account with the exact calldata at the gas limit less 25 000
+    per authorization (eth_call carries no authorization list), the account's code overridden to the delegation
+    designator when the authorization is attached. A revert: `422 simulation_reverted` with `revertData` (well-formed
+    hex, at most 2 KiB, else left out, never truncated) and `callIndex` (from a `CallFailed(index, reason)` naming a call
+    of the batch); nothing is spent, the failure counts.
+15. The audit row (`evm_sponsor_sends`, status `sending`; `503 audit_unavailable` without it, nothing sent), written by
+    one `INSERT … SELECT … WHERE` only while the app has fewer than 4 sends open (else `429 relayer_busy`) and the balance
+    covers 3 × (the reserved worst cases of every send of the chain
+    already committed: rows `sending`, `sent`, `timeout`, `unknown`, `rejected`, not replays, plus this one's): D1
+    serializes concurrent requests from any isolate, so no more sends reach the relayer than its funds can pay for, and
+    it never meets an `insufficient_funds` refusal through a burst. Short: `503 sponsorship_paused`, everything given
+    back, `evm_relay_balance_low`. Then the relayer object `evm-relayer-<chainId>-0` (`send`; it recomputes the digest and calldata and checks them itself; its
+    answer's digest must be the handler's, its `broadcast` one it knows, and its hash its raw transaction's keccak when
+    the raw comes back). A coded refusal (`Error('evm_relayer:<code>[:<reason>]')`: it sent nothing) gives everything
+    back, the row `refused`, the user's attempts too unless their input caused it (`invalid_request`,
+    `deadline_passed`): `relayer_busy` → `429 relayer_busy` (`retry-after: 2`; `:account`, that account's previous batch
+    not yet seen mined by the relayer's run: `429 account_busy`, `retry-after: 5`), `invalid_request` (the relayer refusing
+    the handlers' own checked request: our mismatch) → `503 internal_error` with `evm_relay_stuck {internal}`; the
+    relayer returns these as values (`{ok: false, refused, reason}`) and a thrown coded error is read the same way, `relayer_halted` → `503 sponsorship_paused`
+    (`retry-after: 300`), `fees_too_high` → `503 gas_price_too_high` (30 s), `fees_too_low` (the relayer's follow-up:
+    the fees below the base fee with margin) → `503 gas_price_too_high` (15 s), `daily_cap` → `429 budget_exhausted`,
+    `relayer_unconfigured` / `relayer_misconfigured` → `503 sponsorship_unconfigured`, `rpc_unavailable` → `502
+    evm_rpc_unavailable`, `deadline_passed` → `400 deadline_out_of_range`, anything else `503 relayer_unavailable`. Any
+    other failure is unknown (it may have broadcast): `503 outcome_unknown` (`retry-after: 2`), the row `unknown`,
+    the reservation and counts kept (the reconciler settles them), the mark dropped so the same batch can be sent again
+    (the relayer is idempotent per digest).
+16. **A batch no node took** (`broadcast: "rejected"`: the relayer gave its nonce to its own cancel at once) is answered
+    now, never after a wait: the row `rejected` with `rejection` `<cause>:<code>`; the money settles later to the
+    cancel's cost (the reconciler, from the relayer's `lookup`: `mined`, `outcome: "cancel"`, `costWei`, or the cancel's
+    own receipt). By `rejection.cause`: `request` (the batch's own size or shape) → `422 not_executed`, the failure
+    charged (the relayer's `authority_reserved`, the user's own account having other transactions waiting: `422
+    account_pending`), but not for `gas_limit`: the gas is the handler's own, so a refusal over it is ours (D847) → `503
+    relayer_unavailable` ("couldn't be sent right now", retry after 60 s), the user's attempts, the shared windows and
+    the failure slot back, the relayer not halted, logged `evm_sponsor_gas_refused` and the hour's `evm_relay_stuck
+    {rejected: "gas_limit", gasModel: true}` for staff; `pricing` (turned away over its fees) → `503 gas_price_too_high` (15 s), the user's attempts, the shared
+    windows and the failure slot back, no alert; `relayer`, and any cause this API doesn't know → `503
+    sponsorship_paused`, the same given back, and `evm_relay_stuck {rejected: <code>}` (the relayer halts itself on such
+    a refusal). A malformed rejection is read as `relayer`.
+17. The receipt, polled for up to 30 s with nothing held over the relayer's `lookup`: its mined hash when it has one,
+    else every hash it lists for the digest and the one answered. None: `504 timeout {transactionHash}` (the row
+    `timeout`, settled later by the reconciler). **Success** is status 1 and an `Executed(digest)` log emitted by the
+    account itself with the signed digest, from the first receipt of one of the row's own hashes (at head, not at
+    confirmed depth): 200; the failure slot comes back. The account's nonce floor rises past `executeNonce` only on the
+    relayer's verdict at confirmed depth (its `lookup` `mined`/`execute` naming this transaction), and the reconciler
+    checks every row settled at head against that verdict and corrects a reorg (below). Status 0: `422 reverted {transactionHash}`; status 1
+    without that log (an authorization the network skipped, the deadline's self-transfer): `422 not_executed
+    {transactionHash}`; both are charged and count as failures.
+
+**Settlement**, once per row whoever gets there first (the request, or the reconciler): the row moves from its open
+state to its outcome by a conditional update, and only the caller that moved it changes the budgets and the app's slot.
+The reservation less the receipt's cost (`gasUsed × effectiveGasPrice + l1Fee + operatorFee`, as the chain client parses
+an OP Stack receipt; an OP receipt without `l1Fee` is charged the bound) comes back into the day window it was taken
+from, a spend above it is charged. A receipt outside what was reserved (`gasUsed` below 21 000 or above the gas limit,
+`effectiveGasPrice` above the cap, `l1Fee` above twice the bound, an operator fee above its bound) settles at the
+reservation and writes `evm_relay_receipt_odd`. Within the cap, the receipt's gas price is never billed above the max
+fee per gas the relayer signed for the version that was mined (its `lookup`'s `versionFees`; for a first version the
+handler's own fee): a receipt reporting more is billed at that max fee (the billing record's `effective_gas_price_wei`
+too), logged `evm_sponsor_receipt_price_capped` and counted in the hour's `evm_relay_receipt_odd`
+(`priceAboveMaxFee`, D868). A relayer `replay` (it had sent the digest) gives this copy's
+reservation, counts and slot back, after its row records `replay` (and only if this request moved the row), and settles
+nothing. A refusal at steps 11–13 or a simulation or RPC failure before the relayer gives back what it took (the mark,
+the slot, the shared windows, the failure slot, the budget), except that a simulation revert keeps the windows and the
+failure slot. **Copies** are answered from the latest audit row of the same chain, digest and app, never from the chain:
+`executed` the same 200 with `replay: true`; `reverted`/`not_executed` the same 422; a rejected batch the same answer as
+its send; `sent`/`timeout` `504 timeout` with the hash; `lost` or `mined` (given up, or mined with its result unread)
+`409 outcome_unknown` with no retry; `consumed_elsewhere` `422 not_executed`; `duplicate` rows are skipped; anything
+else open `409 in_progress` (a row `unknown` or
+`refused` has no mark, so its batch goes to the relayer again).
+
+**The reconciler** (every cron run, `reconcileEvmSends`; at most 20 rows a run, oldest update first): every row still
+`sent`, `timeout`, `unknown` or `rejected` a minute after its last update, and `sending` only 5 minutes after (a live
+request's row is never raced). Every hash the relayer reports for the digest (its answer, and each lookup's list of
+versions: fee bumps, the cancel) is persisted on the row (`tx_hashes`) and read. A row settles **only** from (a) a
+receipt for one of its own hashes, as above (for a `rejected` row any hash but its batch's is the cancel's: `not_executed`,
+billed `cancelled`), or (b) the relayer's `lookup` (D851): `mined` (at confirmed depth) with its cost, at once for a
+`rejected` row and for any other when the receipt itself still can't be read an hour past the deadline (the row
+`mined`, or `not_executed` for a cancel; the money the relayer's cost, at most the reservation); `closed`
+`consumed_elsewhere` (not charged, D869: the row `consumed_elsewhere` settled at 0, the reservation given back to the
+app's and the env's day budgets, the user's, the app's and the env's day counts, the user's attempts and failure slot
+given back once (a `rejected` row's counts were settled at its rejection: only its money comes back); the row moves
+only from the status it was read in; `evm_relay_nonce_taken` with `charged: false`). A
+lookup's mined hash counts only when it lists it as one of the batch's versions. Nothing is inferred from the relayer
+not knowing a digest: anything else stays open, and an hour past the deadline is `lost` (the reservation kept), but only
+when the relayer's `lookup` answered and every receipt read succeeded and found nothing (a failed read decides
+nothing). A second row of one digest (a first attempt `unknown` because the relayer failed before saving, then the real
+send) whose transaction is billed to the other becomes `duplicate`: settled at zero, its reservation and failure slot
+given back, so the money is charged once. **The reorg check:** every row settled from a head receipt (`confirmed_at`
+NULL) is compared with the relayer's `lookup` once it says `mined`: the same hash confirms it (and raises the account's
+floor); another of the batch's own versions corrects it: the row takes that transaction's outcome and cost, the budgets
+move by the difference, and a correction billing record (`fix:<send>`, naming the record it supersedes) is added,
+never an edit. A row
+moves (with its billing record, below) before anything is given back, and only the caller that moved it gives back. A
+row still open 10 minutes after its reservation writes `evm_relay_stuck` (once an hour per chain).
+
+**Billing records** (D852): every sponsored transaction that reached the chain (`executed`, `reverted`, `not_executed`,
+`cancelled` for the relayer's cancel, `mined` when only the relayer's cost is known) and every charge without a mined
+transaction of its own (`lost`, the kept reservation as the amount; `consumed_elsewhere`, settled at 0 with no cost
+figures: not charged, Journear's own loss, D869) leaves one row in
+`evm_sponsor_billing`, written in the same D1 batch as the audit row's final move: org, app, chain, environment,
+transaction hash, block number and time, gas used, effective gas price, execution cost, L1 data fee, operator fee,
+total cost, settled amount, the number of calls, each call's allowlisted target and selector, whether it carried the
+one-time setup, times. No account address, user id or IP. Never pruned, kept through a user's erasure. The cron copies
+new rows to the usage ledger (`usage.record_evm_sponsored`, migrations-usage 0009) and retries until they land; a
+settled send without its record, or a record not copied, an hour on writes `evm_billing_late`. A relayer replay leaves
+no record of its own. A record the ledger refuses (the whole batch refused for its input) is retried row by row (at
+most 20); one refused on its own is set aside (`quarantined_at`) and counted in `evm_billing_late {quarantined}`, so it
+never holds the others back. A correction (`fix:<send>`, `corrects`) supersedes the record it names; the ledger's
+monthly view counts the correction. Without the `evm.sponsor` block (every env today) a cron run reads one D1 query
+(whether any audit row or uncopied record is left: none, or no table yet, and nothing more runs). A cancel the relayer
+or the network's fees caused is billed `cancelled` like any other (the
+audit row's `rejection` says whose doing it was; the record doesn't yet).
+
+**`GET /v1/evm/sponsor/status?chainId=`** (exactly that parameter; `400 bad_request` otherwise) → 200 `{available,
+reason?, remainingToday?}`: `chain_not_enabled`, `app_not_sponsored`, `paused` (the relayer is halted, D851; its
+`status()` read for at most 2 s and kept 15 s per isolate, so anonymous requests never reach the object each time), or `remainingToday` (this app's own day budget left, wei) with `available: false,
+reason: "budget_exhausted"` when the app's or the env's day can't take another batch. No chain read; never another app's
+or the env's figures.
+
+**The audit table** `evm_sponsor_sends` (migration 0022, D848): one row per send that reached the reservation: app,
+chain, account, directory user (`ON DELETE CASCADE`), digest, `executeNonce`, deadline, every hash the relayer reported,
+the reservation's parts (gas limit, fee cap, L1 and operator bounds, reserved wei), hash, relayer nonce, settled wei,
+whether the relayer answered a replay, a rejected batch's cause and code, status, request id, times. Erased with the
+user (the cascade, `uid-erase` by the user's ids and addresses); kept 24 months, then pruned by the cron (500 rows a
+run, with or without sponsorship on).
+
+**Security events** (migration 0022): `evm_relay_budget_high` (a chain's day reservations reach 80% of
+`dailyBudgetEth`; once a UTC day per chain; `{day, chainId, spentWei, budgetWei, thresholdPct}`); `evm_relay_balance_low`
+(the relayer's balance below `lowBalanceEth` from the cron, or below a send's 3 × worst case at send with `neededWei`;
+once a UTC day per chain; `{day, chainId, relayer, balanceWei, lowBalanceWei}`); `evm_relay_stuck` (the relayer halted
+`{halted, haltCode?}`, its oldest unmined (or, once the relayer reports it, unaccepted) transaction over 2 minutes, a send unsettled over 10 minutes, or a batch
+refused for the relayer's own reason `{rejected}`; once an hour per chain; `{chainId, pending, oldestPendingMs}`);
+`evm_relay_receipt_odd` (a receipt outside its reservation, settled at it; once an hour per chain); `evm_relay_nonce_taken`
+(staff closed the relayer's record: its nonce went elsewhere; `{chainId, charged: false}`, D869; `corrected: true` when
+the row had been settled at head and was corrected); `evm_relay_closed_slot_mined` (D869: within 7 days of a close, one
+of that row's own transactions found mined, `{chainId, sendId}`, once per row: the close was mistaken; nothing is
+charged); `evm_relay_auto_resumed` (D890, migration 0024: the relayer restarted itself after a refill, from its
+`status().autoRestartedAt`; `{chainId, at, today}`, once per restart). The reconciler's last, lowest-priority step reads those closed rows' persisted hashes (at most 4 rows and 8
+hashes each a run). A row settled from a receipt at head whose relayer verdict is then `closed` `consumed_elsewhere`
+(reorged out, then its slot used elsewhere) is corrected to not charged: the row `consumed_elsewhere` at 0 and a
+correction record `fix:<send>` (outcome `consumed_elsewhere`, settled 0, no transaction) superseding the first, in one
+D1 batch guarded on the status read and `confirmed_at IS NULL`; the money it was charged and the counts it kept come
+back once.
+
+**RPC:** the handlers read through the relayer's own client (`sponsorChainFor`): ONE trusted read endpoint (the keyed
+secret `EVM_SPONSOR_RPC_<chainId>`; the manifest's `rpc` only in a `local*` env, since elsewhere sponsorship is off
+without the secret), its `eth_chainId` checked once per isolate,
+8 s an attempt, at most 45 requests per client; no failover for reads. The relayer object broadcasts. Logs: the
+request line (`code`, phases `proof`, `checks`, `session`, `directory`, `limits`, `chain`, `simulate`, `relay`,
+`receipt`); `evm_sponsor_config`, `evm_sponsor_audit_failed`, `evm_sponsor_alert_failed`, `evm_sponsor_floor_failed`,
+`evm_sponsor_l1_fee`, `evm_sponsor_relayer_refused` (`relayer_balance_short`, `relayer_halted`, `daily_cap`, a
+misconfigured relayer), `evm_sponsor_rejected` (`<kind>:<code>`), `evm_sponsor_bad_session_path`,
+`evm_sponsor_directory`, `evm_sponsor_relay_check`, `evm_sponsor_reconcile`, `evm_billing_mirror` /
+`evm_billing_mirror_failed`, `evm_account_ambiguous`, `evm_rpc_wrong_chain` (endpoint indexes, never a URL). No
+address, signature, authorization, digest, session key or RPC URL is logged.
 
 ### Identity token · I
 
@@ -1133,7 +1540,7 @@ per isolate) → sign and self-verify (`503
 identity_signer_unavailable`) → `200 {identityToken, expiresAtMs, emailStatus}`.
 
 The name (D714, `src/identity/name.ts` `mintName`, never an error), after the email: the `name_shares` row of this app and
-the token's `sub`, joined to the sharing identity's `home_profiles` row, counted only while `LIVE_NAME_SHARE` holds (a
+the account's scope-level User ID (also for an 'app' app, D919: the token's `sub` is then the app's own), joined to the sharing identity's `home_profiles` row, counted only while `LIVE_NAME_SHARE` holds (a
 root's own share always; a linked login's while the wallet directory lists it as a live member of the account and the
 share is no older than its link) → `given_name` and `family_name`, each only when set, after `email`. No row, a missing
 table (before migration 0021) or a D1 error: no name claims (an error logged `identity_name_failed` with a code, never the
@@ -1160,9 +1567,13 @@ After the response (`waitUntil`): `identity_issuance_hourly` (+1 for the hour an
 app and UTC day); a failed write is logged (`identity_count_failed`), never a failed mint.
 
 The token: header `{"alg":"ES256","kid":"<RFC 7638 thumbprint>","typ":"hana-identity+jwt"}`; claims, exactly and in
-this order: `iss` (`IDENTITY_ISS`), `aud` (the D1 `apps.id`), `sub` (`"u1_" ‖ b64url(HMAC-SHA256(IDENTITY_SUB_KEY,
-"hana-id/idt-sub/v1" ‖ 0x00 ‖ borsh(scope_id) ‖ borsh(root_provider) ‖ borsh(root_sub))[0..16])`, per scope and
-account root, `key_index` dropped), `sid` (`"s1_" ‖ b64url(HMAC-SHA256(IDENTITY_SUB_KEY, "hana-id/idt-sid/v1" ‖ 0x00 ‖
+this order: `iss` (`IDENTITY_ISS`), `aud` (the D1 `apps.id`), `sub` (by the app's `apps.user_ids`, migration 0030,
+D919; core `subForApp`: for a `'scope'` app `"u1_" ‖ b64url(HMAC-SHA256(IDENTITY_SUB_KEY, "hana-id/idt-sub/v1" ‖ 0x00
+‖ borsh(scope_id) ‖ borsh(root_provider) ‖ borsh(root_sub))[0..16])`, per scope and account root, `key_index`
+dropped; for an `'app'` app `"u1_" ‖ b64url(HMAC-SHA256(IDENTITY_SUB_KEY, "hana-id/idt-app-sub/v1" ‖ 0x00 ‖
+borsh(scope_id) ‖ borsh(app_id) ‖ scope_sub_bytes(16))[0..16])`, per app and account root, where `scope_sub_bytes`
+are the 16 bytes of the scope-level `sub`; any other mode refuses the mint before the body is read, `503
+config_unavailable`, logged `identity_bad_user_ids` with the app id), `sid` (`"s1_" ‖ b64url(HMAC-SHA256(IDENTITY_SUB_KEY, "hana-id/idt-sid/v1" ‖ 0x00 ‖
 borsh(app_id) ‖ session_pk)[0..16])`), `iat`, `exp` (`min(iat + 3600, on-chain expiry, and in session mode idle_until
 and the absolute cap)`, rounded down), `jti` (16 random bytes, b64url), `wallets` (`[{chain: "stellar", address},
 {chain: "evm", address}]`, as proven), `login_methods` (the root's provider, `["google"]` today: account linking comes
@@ -1248,6 +1659,38 @@ else writes no row: it doesn't make them `mine` in `GET /v1/home/apps`.
 
 Nothing here derives a key outside that route.
 
+**`POST /v1/home/link/cancel`** (D902, D898 option B; Home identity; `src/home/link-cancel.ts`; per IP 10/min, per Home
+key 5/min). Passport Home cancels one link that is still waiting, for a wallet on the shared Google client: the
+`cancel_link` the sign-in window's Cancel relays through `/v1/link/cancel`, without an app. Body: exactly `{jwt, memberKey,
+epoch, salt, scopeId}` (`jwt` a Google ID token whose nonce is the contract's `link_change` "cancel" nonce over (signer,
+scope, root, member, epoch, salt); `memberKey` 64 lowercase hex; `epoch` a u64; `salt` 16–64 bytes; `scopeId` `a-z0-9`,
+1–64). Checks, in order, each refusal relaying nothing: (1) the gate (`Origin`, the per-IP minute, the Home token, the
+key's signature over this body, single use: `403 origin_not_allowed`, `429 rate_limited`, `401 missing_home_identity` /
+`invalid_home_identity` / `invalid_signature` / `nonce_mismatch` / `home_identity_expired` / `not_a_home_client`, `409
+counter_reused`); (2) the Home identity is a Google one (`403 google_only`); (3) the shape (`400 bad_request`); (4) the
+token (`verifyLoginToken` with no app: its refusals with their codes, e.g. `invalid_token`, `token_expired`,
+`token_has_pii`; **a proof refusal is never 401**: what `verifyLoginToken` answers 401 (`invalid_token`, `token_stale`)
+is answered **403** here, since a 401 on a Home route means Home's own sign-in ended and the page then signs the person
+out of Home; no nonce: `400 nonce_mismatch`); (5) its `(provider, sub)` equals the Home identity's (`403 home_account_mismatch`); (6) its `aud`
+is a shared Google client in force (`403 not_shared_client`; a scope's own client and the exit client never are),
+admitted for this scope (`checkClientScope`: `403 unknown_scope`, `shared_login_disabled`), the contract not paused and
+the token's kid active (`503 paused`, `issuer_key_pending`); a view that can't be read is `502 near_unavailable`; (7) the
+chain now (`precheckChange` with `activeActor`): the member is in the token identity's account, the nonce is that
+change's, the identity is not the member (`422 link_refused` `not_allowed`) and not pending (`409 link_pending`), the
+epoch is the account's (`stale_epoch`) and the member is pending (`no_such_member` for an active member, the root, or a
+member of another account); (8) the panic cache; one relay per proof across isolates and across this route and
+`/v1/link/cancel` (the `link-tokens` claim: `409 link_in_flight`; `503 rate_limiter_unavailable`); the account's
+link-change windows (`429 rate_limited`, the claim released). Then one `cancel_link` from the **session** pool (the
+method the window uses; the Home pool still relays derives only). `200 {result: null, nearTx, sharesRevoked}`
+(`sharesRevoked`: whether the account's vault shares were revoked; false when that write failed, which never fails the
+answer: the cancel is on chain); a relay failure as
+`/v1/link/cancel` (`relayFailure`: a known contract rule as `contract_rejected` with its `reason`, reverted; a state panic
+as `409 link_pending` / `links_unavailable`; otherwise the relay's code). After a success: every vault share of the
+account root's path in every app of the scope revoked (`revokeAccountShares`, as `/v1/link/cancel`), the wallet
+directory synced (with the cancelled member as the hint). A request that reaches the relay is one usage event
+`home_link_cancel` for Journear's own org (`HANA_ORG_ID`, else `org_legacy`), no app, no uid; no partner is billed and no
+app's link counts change. No token, `sub`, identity key or path is logged or returned.
+
 **`GET /v1/home/config`** (`Origin` must be `AUTH_ORIGIN`, 403 `origin_not_allowed` otherwise; per IP 60/min, window
 `home:config:ip`): `200 {serverTimeMs, signer, sharedGoogleClientId, exitGoogleClientId, emailSignIn, requestId}`. `sharedGoogleClientId` is the
 first shared Google client in force (`effectiveSharedClients`, cached ≤ 60 s), or `null` when there is none; an email user
@@ -1284,20 +1727,35 @@ The 401s all mean "sign in again" to the page (spec "Expiry"); a 409 or a 429 do
 derived. At most one query parameter, or `400 bad_request`: none (the first page), `cursor` (the next page, the last
 page's `nextCursor`), `q` (a search, 2 to 64 characters after trimming; 10/min per Home key, `429 rate_limited`),
 `scopeId`, or `appId` (the partner's link, which is how a quiet scope is opened: a stranger's `scopeId` lookup of a quiet
-scope answers nothing, D502). Answer: `200 {scopes: [...], nextCursor, requestId}`, `nextCursor` a scope id
+scope answers nothing, D502); and `all=1` after `scopeId` or `appId` only, once (the full answer: every app of the
+scope, up to 100, which Home asks for only on "Show all apps"; its own windows, 6/min per Home key and 12/min per IP,
+D922). Answer: `200 {scopes: [...], nextCursor, requestId}`, `nextCursor` a scope id
 or null (only the list pages have one). `Cache-Control: no-store`.
 
 ```
-{scopeId, mine, coverage, googleClientId, supportId?, addresses?, apps: [{appId, name, status, environment, origins, logoUrl}]}
+{scopeId, mine, coverage, googleClientId, sharedScope?, supportId?, addresses?, apps: [{appId, name, status, environment, origins, logoUrl}], appsTotal, appsOpen}
 ```
+
+`sharedScope` (D925): the scope is marked as shared by several partners' apps (`scopes.app_user_ids` = 1), on the user's
+own listing only (after PR 153's review: someone else's never carries it). On the user's own such wallet, with two or
+more apps, the page says that the company behind these apps can
+see which of them the person uses (D913 question 10), and labels `supportId` (the person's scope-level code, which
+Journear and the scope's owner resolve) as Journear's own. No other field changes; the Support ID is still the
+scope-level one.
 
 - **The list (D462)**: every scope with `scopes.first_session_at` set and at least one app with `apps.first_login_at` set
   (written once at the app's first successful login), in `scope_id` order, 15 a page, test scopes only in
   dev envs, a scope's `home_quiet` listing left out (D502). A stranger sees only apps with the marker, in the list, a search,
   `scopeId` and `appId` (a link to an app with no login answers nothing); a user's own scopes (`mine`) show all their apps.
   Its apps from D1 (live first), suspended and deleted included
-  (`status` `active`/`suspended`/`deleted`), at most 10 a scope; `origins` the ones in force, at most 5 an app;
-  `logoUrl` on the files origin or null. It survives `purgeDirectory`, so a shut-down app stays findable.
+  (`status` `active`/`suspended`/`deleted`), at most 10 a scope in every answer (`HOME_APPS_PER_SCOPE`,
+  `@hana-id/core/home`) but the full one (`all=1`: at most 100, `HOME_APPS_ALL_MAX`); `appsTotal` how many apps the
+  scope has by the listing's rule (a stranger's: the launched apps, closed and paused ones included, as the list shows
+  them), `appsOpen` how many of those are neither deleted nor suspended (D922), so a page can say how many it wasn't
+  sent and whether some have closed. The read takes one app more than its limit; only a scope that has more is counted,
+  in one more statement for all of them (a row per app of those scopes). `googleClientId` prefers the web clients of
+  the first 10 live apps, in every answer. `origins` the ones in force, at most 5 an app; `logoUrl` on the files origin
+  or null. It survives `purgeDirectory`, so a shut-down app stays findable.
 - **The overlay (D466)**: `end_user_identities` by the verified `(provider, sub)`, status `active` only (a matured link
   counts once the member's next login writes it, not on its `effective_at` alone, D500), joined to `end_users`. Those scopes come first (at most 30, newest last-seen first) with
   `mine: true`, `supportId` (`HANA-XXXX-XXXX`, from `end_users.support_code`) and `addresses`
@@ -1532,7 +1990,8 @@ One UsageEvent v1 (`@hana-id/console-core` `usageEventV1`; the ledger's `usage.r
 every request that passed the gate of `/v1/login`, `/v1/sessions`, `/v1/derive`, `/v1/sessions/revoke` and
 `/v1/vault/unlock` (the vault gate: app, origins and the vault limits), and for `/v1/owner-actions` once the owner
 check passed. A Hana Home derive (`POST /v1/home/login`, H11) is one event too, opened later: only once every check and
-limit passed, right before the relay (D585), so a refused Home request produces none. Gate rejections, `GET /v1/app`,
+limit passed, right before the relay (D585), so a refused Home request produces none; so is a Home link cancel
+(`POST /v1/home/link/cancel`, D902), opened the same way. Gate rejections, `GET /v1/app`,
 share creation, touch, revoke and revoke-all, the identity token and the login relay produce none (logs only). The handler opens the event at its gate (`beginUsage`), the relay notes what
 it sent (`lapRelay` → `noteRelay`) and the response closes it (`done` → `finishUsage`); a handler that throws past its
 gate records `500 internal`, as the router answers.
@@ -1541,7 +2000,7 @@ gate records `500 internal`, as the router answers.
 |---|---|
 | `request_id`, `at_ms` | the request id (the idempotency key) and the request's start |
 | `org_id`, `app_id`, `scope_id` | from the gate row (owner actions: no app; the scope's org read from `scopes` after the response, `org_legacy` for a scope the hot DB doesn't hold or when D1 can't be read, `usage_org_unavailable`). A Home derive: no app, the request's scope, and the org that pays for it (below) |
-| `endpoint` | `login`, `session`, `derive`, `revoke`, `unlock`, `owner_action`, `link`, `link_cancel`, `link_unlink`, `home_login` |
+| `endpoint` | `login`, `session`, `derive`, `revoke`, `unlock`, `owner_action`, `link`, `link_cancel`, `link_unlink`, `home_login`, `home_link_cancel` (D902, migrations-usage 0011: Passport Home's cancel of a waiting link, no app, Journear's own org) |
 | `outcome`, `status`, `code`, `latency_ms` | as the request log (`code` null for ok) |
 | `relayed` | a transaction that can execute was sent: an ok relay, or `contract_rejected`, `timeout`, `near_error` with a `nearTx`; never `relayer_busy` or `near_rejected` (they name a transaction that can't execute), nor anything that never reached NEAR, nor an unlock |
 | `near_tx`, `relayer_pk`, `relayer_nonce` | whenever the relay names a transaction: the pool key that signed it (`ed25519:…`) and its nonce (the `RelayerKey` result, for the admin's daily nonce cross-check) |
@@ -1575,6 +2034,33 @@ no partition) is not retried. The loss is logged once as `usage_write_failed {re
 attempt}`, never with the connection string or the driver's message. Without `USAGE_DB` nothing is built or sent.
 Tests: `apps/api/test/usage.test.ts` (a refusing server: every endpoint answers the same status, body and headers;
 a ledger that never answers delays no response).
+
+### Usage ledger: NEAR relayed transactions (`migrations-usage/0010_near_relayed.sql`, D863; not deployed)
+
+`usage.near_relayed_txs`: the NEAR meta-transaction relay's billing records, copied from the API's D1
+`near_relay_billing` by the cron once final, through `usage.record_near_relayed(rows jsonb)` (the writer's; at
+most 500 rows, every row validated, unknown fields refused, `ON CONFLICT (network, tx_hash) DO NOTHING`).
+`usage.near_relayed_monthly` (staff): per org, app, network, UTC month, kind and outcome, the count and the sums of
+tokens burnt, NEAR attached and gas. Rows also carry `had_failed_receipt`, `figures_from` (`relay`/`final`) and
+`block_hash`; outcomes `executed`, `failed`, `not_executed`, `unknown`. Pseudonymous (no name, email, account id or user
+id; the hash can be traced to an account); never touched by the retention functions or `usage.erase_uid`.
+yoctoNEAR only: `usage.near_usd_rates` (the daily NEAR/USD rate the admin Worker fetches) can price them later. **What a
+billing job can rely on:** the amounts and the time of recording (`created_at`, `final_at`), not block data. A record
+final from the relay's own figures (`figures_from: 'relay'`) or `not_executed` was never read back: no `block_hash`,
+`block_height` or `block_time`, and `had_failed_receipt` is always false for it; only `figures_from: 'final'` records
+carry a block hash. Unverified: whether newer NEAR versions charge a gas refund penalty outside `tokens_burnt` (a check
+at deploy time, `docs/operations.md` "NEAR relay billing records").
+
+### Usage ledger: EVM sponsored transactions (`migrations-usage/0009_evm_sponsored.sql`, D852; not live)
+
+`usage.evm_sponsored_txs`: the billing records of EVM gas sponsorship, copied from the API's D1 `evm_sponsor_billing` by
+the cron through `usage.record_evm_sponsored(rows jsonb)` (the writer's; at most 500 rows, every row validated before
+any is written, unknown fields refused, `ON CONFLICT (chain_id, record_key) DO NOTHING`, returns how many were new).
+`usage.evm_sponsored_monthly` (staff): per org, app, chain, UTC month and outcome, the count and the sums of
+`settled_wei`, `total_cost_wei`, `l1_fee_wei`, `operator_fee_wei`; a `consumed_elsewhere` group is the count of
+actions lost to Journear's own key, settled at 0 (D869: never part of a partner's cost). No personal data; not partitioned, never touched by
+the retention functions or `usage.erase_uid`. Amounts in wei: a billing job needs a daily ETH/USD rate (as
+`usage.near_usd_rates`) and a pricing rule, neither decided.
 
 ### Usage ledger functions (`migrations-usage/0006_reports.sql`, batch C12)
 
@@ -1638,21 +2124,27 @@ take `system` only (the crons). Any other actor is `forbidden`. The console's me
 
 | `ConsoleRpc` method | What it does |
 |---|---|
-| `listApps`, `getApp`, `listChanges` | The org's apps (summaries; `pendingChanges` counts only changes not yet in force, D701), one app in detail (origins with their ASCII and decoded forms and `idn`, settings in force, open changes with the status in force now: a `pending` change whose `active_from` has passed is answered `active` before the hourly job records it, and of two `policy_set` changes in force only the latest by `active_from` reads `active`, the older `ended`, D701; every key), the org's `app_changes` newest first (`beforeSeq`, `limit` ≤ 200) |
+| `listApps`, `getApp`, `listChanges` | The org's apps (summaries; `pendingChanges` counts only changes not yet in force, D701; `sharedScope` since D925, the scope is marked shared, which the Users screen reads to offer its owners the search across apps), one app in detail (origins with their ASCII and decoded forms and `idn`, settings in force, and (D915) `sharedScope` (the scope is marked shared), `createdByKind` (`hana` or `platform`) and `sharedWallet` (either: no auto-approve policy, and the screens hide the policy editor), open changes with the status in force now: a `pending` change whose `active_from` has passed is answered `active` before the hourly job records it, and of two `policy_set` changes in force only the latest by `active_from` reads `active`, the older `ended`, D701; every key), the org's `app_changes` newest first (`beforeSeq`, `limit` ≤ 200) |
 | `removeOrigins` | Immediate: the rows go; an `origin_add` in force ends, one not yet in force is cancelled; `origins_version` + 1 |
+| `frameOnlyOrigins` (D934) | `{appId, origins: [1–20], expectedVersion}` → `{version}`; refused `conflict` when it would leave the app no web address that isn't frame-only (`NO_ANYWHERE_ORIGIN`, also in the commit predicate): those web addresses of the app (in force or waiting) work only inside its other web addresses from the next page load: a tightening, immediate, like a removal (no step-up; open in a frozen org; counted by the breaker); `origins_version` + 1; one `origin.frame_only` row (`origins` with `wasInForce`). `bad_request` for one that isn't the app's or the localhost wildcard, `conflict` for one already frame-only. Never the other way: migration 0035 refuses clearing the flag in place; the way back is `removeOrigins` and a new add, which waits as any |
 | `turnOff` (`policy` / `raw_sign`) | Immediate: the columns cleared, pending values dropped, the guarded changes ended or cancelled; `settings_version` + 1; nothing on → no write |
 | `updateSettings` | `persistence`, `sessionTtlMs` (1 h..23 h 50 min), `idleTtlMs` (15 min..session TTL), `googleWebClientId` (one of the scope's Google clients, `get_scope` read uncached; `null` unpins), `name` (`normaliseAppName`: NFC, ≤ 64, display-safe), `identityEmail` (`off`/`on_request`/`at_login`, D411: immediate, recorded as the other settings); a lowered TTL under a stored or proposed policy's `maxConsentMs` is `policy_invalid`; CAS on `settings_version` |
 | `setLogo` | The `logo_key` pointer (`logos/<this app id>/<sha256 hex>.png` or null), CAS on `settings_version` |
 | `cancelChange` | A pending change not yet in force: its origin row deleted, or its pending settings value cleared (only while still the change's and in the future); the version bumps; `change.cancelled` |
 | `cancelChangeByLink` | The same, by the emailed link: `sha256(token)` must equal the change's `cancel_token_hash` (else `forbidden`, also before the ack), valid until `active_from`, single use; actor `link` |
-| `setSuspended` | The partner bit (4) only, set or cleared; a member never touches bits 1 and 2 |
+| `setSuspended` | The partner bit (4) only, set or cleared; a member never touches bits 1 and 2. It records the member as its holder (`apps.partner_bit_by`, D929): suspending an app the platform suspended takes the suspension over (a `suspension.set` row `{bit: 4, suspendedBy, takenOver: true}`; the platform can no longer resume it) |
 | `createKey`, `rotateKey`, `revokeKey` | A new `pk_<environment>_` key (at most 5 with `revoked_at` NULL, `key_limit`); rotate: a new key and the old one `revoked_at = now + 24 h`; revoke: `revoked_at = now` (also in the grace), the last valid key included (`warning: 'last_key'`) |
-| `changeOrigins` (C6) | A member's origin adds with any removes sent with them, and `stepUpJwt`, which the API verifies itself (below). The adds are pending `origin_add`s like a staff proposal's, recorded `proposed_by_kind = 'member'` with the verified `proposer_sub`; the removes apply at once in the same batch (their origin_adds end or are cancelled, their rows go); one `origins_version` bump; one `origin.proposed` row (`changes`, and `removed` with `wasInForce`) with `actor_sub`. `bad_request` for an origin both added and removed or a remove that isn't the app's; the add rules are `addOrigins`'s (duplicates, 20 origins counting the removes, `origin_refused`), except the scope-assignment wait, which is staff-only. Not counted by the breaker |
-| `proposeChange` (C6) | A member's `policy_set` or `raw_sign_on` with `stepUpJwt` (verified as for `changeOrigins`, the settings-change layout): the staff proposal's rules without the assignment wait; `proposer_sub` and `actor_sub` set |
+| `changeOrigins` (C6) | A member's origin adds with any removes sent with them, and `stepUpJwt`, which the API verifies itself (below). D934: optional `frameOnly` (a subset of `add`, never the localhost wildcard, else `bad_request`) marks adds the app may use only inside its other web addresses; the step-up's nonce is then the v2 origin-change layout over `frameOnly` too (below); a proposal whose adds are all frame-only and that would leave the app no usable-anywhere web address is `conflict` (`NO_ANYWHERE_ORIGIN`, any proposer; a platform create whose addresses are all frame-only is `400 bad_request`), so a sign-in for a plain add can't be spent on a frame-only one or the other way; the gate rows carry the mark from the proposal; the ledger's `changes` entries carry `frameOnly: true`. The adds are pending `origin_add`s like a staff proposal's, recorded `proposed_by_kind = 'member'` with the verified `proposer_sub`; the removes apply at once in the same batch (their origin_adds end or are cancelled, their rows go); one `origins_version` bump; one `origin.proposed` row (`changes`, and `removed` with `wasInForce`) with `actor_sub`. `bad_request` for an origin both added and removed or a remove that isn't the app's; the add rules are `addOrigins`'s (duplicates, 20 origins counting the removes, `origin_refused`), except the scope-assignment wait, which is staff-only. Not counted by the breaker |
+| `proposeChange` (C6) | A member's `policy_set` or `raw_sign_on` with `stepUpJwt` (verified as for `changeOrigins`, the settings-change layout): the staff proposal's rules without the assignment wait (the shared-wallet refusal of D915 included); `proposer_sub` and `actor_sub` set |
+| `listLabels` (D894, D899) | `{orgId, scopeId}` → `{labelsVersion, entries: [{id, current, waiting, off, removedAt, recent}], enabled, orgOff, reviewRequired}`: the scope's partner label entries, each with its version in force and its waiting one (`LabelChangeView`: `state`, `apps`, `sha256`, `activeFrom`, `lapsesAt`, `reviewRequired`, `off`, `served`, …, and `text`, the document as proposed), and (D899) the versions that ended in the last 14 days (`recent`, newest first, at most 5 per entry, no text; a blocked one with Journear's `blockNote`); an entry removed in the last 14 days is listed with its `removedAt`. `enabled`: the env's `PARTNER_LABELS` is on (off: listed, nothing can be proposed); `orgOff`: Journear's switch over the org's labels (`org`) or every partner's (`all`), else null; `reviewRequired`: Journear reviews the org's changes before they go live. Two statements |
+| `previewLabels` (D894, D899) | `{orgId, scopeId, labelId?, document, appIds}` → `{preview, sha256, bytes, labelsVersion, noChange, diff, reviewRequired}`: every check `proposeLabels` makes, without the step-up and without writing; `label_invalid` with the problems ("code at path: message; …"). `diff` (D899): against the entry's version in force (`LabelDiffLine[]`, every line `added` for a new entry; the apps aren't part of it) |
+| `proposeLabels` (D894) | `+ expectedVersion, stepUpJwt` → `{version, change, preview, noChange}`: a pending version (a new entry without `labelId`). The step-up is verified as for `changeOrigins`, the nonce the label-change layout (signer, scope, kind `labels_set`, the entry or "", the document's sha256, the sorted app ids, the scope's `labels_version`). Refused: the switch off `env_mismatch`; the document `label_invalid` (core's parser and text rules; `wrong_environment` when its network isn't the scope's environment's); a scope, entry or app not the org's `not_found` / `bad_request`; an entry staff switched off `forbidden`; a version already waiting, another entry for the same contract, a limit (`LABEL_STORE_LIMITS`) `conflict`. The same document on the same apps as in force: `noChange`, nothing written |
+| `removeLabels` (D894) | `{orgId, scopeId, labelId, expectedVersion, stepUpJwt}` → `{version}`: immediate (kind `labels_remove`, no document); the version in force ends, a waiting one is cancelled |
 | `pendingUpgrades` (C14) | `{orgId}` → `{pendingUpgrades}`: the pending-upgrades page's view (D86, D333; `@hana-id/console-core` `pendingUpgradesView`) of the `GET /v1/governance` snapshot (the same isolate cache): `{signer, env, readAtMs, paused, governanceDelayMs, upgrade: {codeHash, proposedAtMs, executableAtMs, due, release: {version, commit, buildCommand, previousCommit, diffCommand} \| null} \| null, ownerTransfer, withdrawal, delayDecreases: [{delay, currentMs, valueMs, effectiveAtMs}], consoleAudienceAdditions, anyPending}`. `release` from the registry `CONTRACT_RELEASES` (null: not a published release). Contract-wide and public on chain, nothing filtered by org and nothing staff-only (no access keys, watchdogs, key changes or cron state); charged to the org's budget (cost 2: the snapshot's D1 batch); `near_unavailable` when a view fails or has an unknown shape |
 | `ownerAction` (C6) | `{orgId, body}`: an on-chain owner action relayed through the owner pool exactly as `POST /v1/owner-actions` relays it (the same per-IP limiter fed `clientIp`, precheck, token reservation, caps, usage event, endpoint `ConsoleRpc.ownerAction` in the request log). Console rules on top (D237): the scope must be in `scopes` with the org (`not_found`, before any chain read); the owner token's optional claims are checked strictly (`forbidden`). The claim allow-list holds here as on the endpoint, for the owner token and an `AddClient` proof alike (D274, D277: `token_has_pii`, an RpcCode `forbidden` whose message names the claim; both are public once relayed). A refusal before the relay is an RpcCode (the precheck's code first in `error`: `unknown_change: …`): `owner_nonce_mismatch`, `invalid_client_proof`, `token_used`, `not_owner`, `rate_limited`, `not_found` (scope, change, client), `conflict` (locked, last client, shared login state, a registered or shared client), `forbidden` (token), `near_unavailable` (NEAR or Google's keys), `bad_request`. Once relayed: `{ok: true, status, result?, nearTx?, code?, error?}`, the relay's own answer, a contract panic included (`status: 422`, `code: contract_rejected`). The safety methods may spend the kill-switch reserve |
 
-| `listUsers`, `getUser` (W) | The wallet directory for the org's own scopes only (`scopes.org_id`, D315, D346): `{users: PartnerUser[], nextCursor}` newest first by last seen (`scopeId`, `search` = a wallet address, a User ID `u1_…` (exact case), a Support ID or a full email address (D411, D439: matched exactly, trimmed and lowercased, by `EMAIL_CONSENT_KEY`'s MAC among the `granted` consents of the org's live apps only; a prefix or partial address is `bad_request`), `cursor` = `lastSeenAt:u1_…` from the last page, `limit` ≤ 100), `getUser({orgId, userId: 'u1_…'})` → `{user}`. A `PartnerUser` is `{userId, supportId, scopeId, createdAt, lastSeenAt, accounts: [{kind, status: 'active' \| 'pending'}], wallets: [{chain, address, firstSeenAt, lastUsedAt}], email, name}` (`email`: the address most recently shared with one of the org's live apps in the user's scope, or `null`; `getUser` adds `emails: [{appId, appName, email, sharedAt}]`, D411; `name`: `{givenName, familyName}` the user shared from Hana Home with one of the org's live apps in the user's scope, the latest share, or `null`, D714): `userId` is the identity token's `sub` (the value the partner's backend stores), `supportId` its short form `HANA-XXXX-XXXX`; never the internal id `hu_…`, a sub, an identity key, or an address the user didn't share. A sub or an internal id as `search` is `bad_request` (and `getUser` with one); another org's user is `not_found`. Cost 1 each |
+| `listUsers`, `getUser` (W) | The wallet directory for the org's own scopes only (`scopes.org_id`, D315, D346): `{users: PartnerUser[], nextCursor}` newest first by last seen (`scopeId`, `search` = a wallet address, a User ID `u1_…` (exact case), a Support ID or a full email address (D411, D439: matched exactly, trimmed and lowercased, by `EMAIL_CONSENT_KEY`'s MAC among the `granted` consents of the org's live apps only; a prefix or partial address is `bad_request`), `cursor` = `lastSeenAt:u1_…` from the last page, `limit` ≤ 100), `getUser({orgId, userId: 'u1_…'})` → `{user}`. A `PartnerUser` is `{userId, supportId, scopeId, createdAt, lastSeenAt, accounts: [{kind, status: 'active' \| 'pending'}], wallets: [{chain, address, firstSeenAt, lastUsedAt}], email, name}` (`email`: the address most recently shared with one of the org's live apps in the user's scope, or `null`; `getUser` adds `emails: [{appId, appName, email, sharedAt}]`, D411; `name`: `{givenName, familyName}` the user shared from Hana Home with one of the org's live apps in the user's scope, the latest share, or `null`, D714; `sharedScope` (D925): the user's scope is marked as shared, so these are the person's IDs for every app made before the mark): `userId` is the identity token's `sub` (the value the partner's backend stores), `supportId` its short form `HANA-XXXX-XXXX`; never the internal id `hu_…`, a sub, an identity key, or an address the user didn't share. A sub or an internal id as `search` is `bad_request` (and `getUser` with one); another org's user is `not_found`. The search reads the scope-level IDs only: an app's own User ID or Support ID finds nobody here (the owners' search across apps is `linkUser`). Cost 1 each |
+| `linkUser` (D925, piece P7) | `{orgId, query, purpose: 'panel' \| 'search'}` → `{link: {userId, supportId, scopeId, match: {kind: 'userId' \| 'supportId', of: 'scope' \| 'app', appId}, apps: [{appId, appName, userId, supportId, firstSeenAt, lastSeenAt}], truncated}, auditRef}`: one person of the org's marked scopes, by a whole User ID (`u1_…`, exact case) or Support ID (any case, `HANA-` and dashes optional, Crockford's look-alikes; console-core `parseLinkQuery`), the scope's or one app's own (`end_users`, `end_user_apps`), with every live app of the org on the person's scope they signed in on (suspended apps included, deleted ones not; at most 100, most recently used first, read down migration 0031's index and stopped at the cap in the SQL; `truncated` when there are more) and the User ID and Support ID each gives them (the scope's for a `'scope'` app). `match` says which code it was (`of: 'scope'` when it is the person's scope-level code, also held by every `'scope'` app's row). `purpose: 'panel'` only by the person's scope-level User ID: an app's code, or any Support ID, with `panel` is `bad_request` ("purpose: the panel opens by the person’s User ID for all your apps; an app’s code is a search"), so the audit's `by` can't be made misleading. `auditRef` (after PR 153's review): `lr1_…`, console-core `linkAuditRef`, HMAC-SHA256 of `IDENTITY_SUB_KEY` over `"hana-id/link-audit-ref/v1"` ‖ 0x00 ‖ the scope-level User ID, first 16 bytes, for the console's audit row (never shown; `internal` without the key, nothing read). One SELECT (`directory/link.ts` `linkStatement`) holding the org, the mark and the app's org and scope; another org's person, an unmarked scope, a deleted app's code and a code nobody holds are the same `not_found` (`No such user`); a prefix, a part or anything that isn't a whole User ID or Support ID is `bad_request`; a Support ID two people of the org hold is `ambiguous` (409, "More than one person has this Support ID: ask for their User ID"; only the org's own people count). Before the read, counted on two `RateLimiter` objects (fixed windows, UTC): `console-link:<member id>` 60 an hour and 300 a day, `console-link-org:<org>` 1 000 a day (`rate_limited`; the member's count given back when the org's refuses); a lookup that finds nothing counts. Past an alert's threshold, one `link_lookup_volume` event per window (soft windows: every look-up past it tries the write once until one succeeds and marks the window written, so a failed write is retried and a written one never repeated): 30 a member in a clock hour (filed under no org, `{memberId, crossedInOrg}`), 200 an org in a UTC day, 500 an org in a 7-day window from the epoch; never a refusal. The console checks the member is an owner and writes the audit row before it answers. `member` actors only; cost 4 (the read and up to three event writes). Rows read held to budgets in `user-linking.test.ts`: measured 26 to 32 for a hit of a person on five apps, 3 for a miss, 8 for another org's person; 208 for a person on 100 apps and 210 on 120 (held to 240) |
 | `usage` (C12) | `{orgId, from, to, by: 'day' \| 'month', appIds?}` → `{rows: UsageRow[]}`: `usage.org_report` over the writer's `USAGE_DB` (Neon only: no hot-DB statement, no hot-DB cost). Refused before Neon: more than 400 days, `from` after `to`, more than 100 apps (`bad_request`); per member 60 a minute and 1 200 an hour on the `RateLimiter` (`console-report:<user id>`, `rate_limited`); no `USAGE_DB` or a Neon failure is `internal`. C12's optional fields: `linkActions`, `identityTokens`, `relayedRejectedBurntYocto`, `relayedRejectedUsdMicros`, `afterStatement` (D324) |
 | `statements` (C12) | `{orgId}` → `{statements}`: `usage.org_statements` (newest first, ≤ 120): `StatementMeta` plus the stored `totals` (checked against console-core `statementTotals`; a mismatch is `internal`) and the files' `csvKey` / `pdfKey` (server-side reads only) |
 | `ledger` (C12) | `{orgId, month, asOf?, after?}` → `{rows: LedgerRow[], next?, asOf}`: one page of 1 000 of `usage.org_ledger`, events with `received_at ≤ asOf` (default: now, answered so the caller pins every page to it), keyset `next` = `<request_id>,<at ms>` |
@@ -1663,7 +2155,9 @@ anything is written or reserved: (1) RS256 signature, issuer and expiry (`@hana-
 and at most 60 s ahead; the token's `sub` equal to the member actor's; only claims of the login tokens' allow-list (no `email`, `email_verified`, `hd`, name, …; D277); (4) after
 the plan read (a replayed `requestId` is `already_applied` here, a moved version `version_conflict`, then every input
 and state check), the nonce equal to `b64url` of the origin-change layout (signer, app id, sorted normalised adds and
-removes, the stored `origins_version`) or the settings-change layout (signer, app id, kind, the 32 `policyId` bytes or
+removes, the stored `origins_version`; D934: with any frame-only adds, the v2 layout
+`sha256("hana-id/origin-change/v2" ‖ borsh(signer) ‖ borsh(app_id) ‖ borsh(sorted add) ‖ borsh(sorted remove) ‖
+borsh(sorted frameOnly) ‖ origins_version u64 LE)`, console-core `originChangeDigest`) or the settings-change layout (signer, app id, kind, the 32 `policyId` bytes or
 zeros, the stored `settings_version`); (5) `sub` an `Owner::Oidc` of the app's scope, `get_scope` uncached; (6)
 `sha256(jwt)` reserved in `owner-actions:tokens` until `exp` (shared with `/v1/owner-actions`). Steps 1–4 are
 `forbidden`, 5 `not_owner` (`near_unavailable` when NEAR or Google's keys can't be read), 6 `token_used`. A batch that
@@ -1677,29 +2171,39 @@ no budget, plus:
 | `AdminRpc` method | What it does |
 |---|---|
 | `setMainnetDemo` (D428) | `{orgId, appId, on, expectedVersion}`: the mainnet demo switch, immediate (`settings_version` + 1, an `app_changes` row `mainnet_demo.on`/`.off`; already so → no write). `env_mismatch` unless the Worker's env is a dev env on testnet and the app is a test app. `ConsoleRpc` has no such method. `getApp`'s staff view carries `settings.mainnetDemo` only where it can be set (a partner's view never) |
-| `createApp` | Refuses `no_security_contact`; reads `get_scope` uncached (`near_unavailable`): the scope must be registered and every `Owner::Oidc` must be in `orgOwnerSubs`, else `scope_conflict`; an existing scope of another org is `scope_conflict`, of the other environment `env_mismatch`, assigned less than `appChangeDelayMs` ago (with origins) `conflict`. Writes the scope row (if new), the app (`apps.publishable_key` = its first key), the key, and the origins as staff proposals, with the `no_session` candidate only on a scope row it created |
+| `createApp` | Refuses `no_security_contact`; reads `get_scope` uncached (`near_unavailable`): the scope must be registered and every `Owner::Oidc` must be in `orgOwnerSubs`, else `scope_conflict`; an existing scope of another org is `scope_conflict`, of the other environment `env_mismatch`, assigned less than `appChangeDelayMs` ago (with origins) `conflict`. Writes the scope row (if new), the app (`apps.publishable_key` = its first key), the key, and the origins as staff proposals, with the `no_session` candidate only on a scope row it created. `appUserIds: true` (D915): the scope it creates is marked as shared in the same batch, with a `scope.app_user_ids` ledger row (request id `<id>:mark`) beside `app.created`; a live scope `env_mismatch`; an existing scope must already be marked (`conflict`) |
 | `assignScopeOrg` | Only a scope in `org_legacy` (else `scope_conflict`), the same owner check; moves every app of the scope (trigger) and sets `assigned_at` |
+| `setScopeAppUserIds` (D915) | `{orgId, scopeId}` → `{changed}`: marks the org's scope as shared by several partners' apps (`scopes.app_user_ids = 1`), one way (the input has no off; already marked → `{changed: false}`, no write). `conflict` ("An app on this scope has an auto-approve policy in force or waiting: …") while any app of the scope that isn't deleted has a policy in force, waiting in its columns or proposed (an open `policy_set`), in the plan read and in the commit predicate; another org's scope or none `not_found`; a live scope `env_mismatch` ("Only a test scope can be marked as shared for now: …", after PR 145's review), in the read and the predicate. One `app_changes` row `scope.app_user_ids` (`app_id` NULL, detail `{appUserIds: 1, apps}`). Staff only (`hana`) |
 | `deleteApp` | Soft delete: `deleted_at`, bit 1, every key revoked, pending changes cancelled, pending origin rows deleted; every later write on it is `not_found` |
-| `setSuspended` (`bit` 1, 2 or 4), `suspendOrg` | Any bit set or cleared; bit 2 on every non-deleted app of the org (one `app_changes` row for the org) |
-| `addOrigins`, `proposeChange` | Staff proposals (`origin_add`, counted with every open `origin_add` for duplicates and the cap, a parked one included; `policy_set` validated by `validateAutoApprovePolicy` against the app's session TTL, `policy_invalid`; `raw_sign_on`, `env_mismatch` on a test app): pending, nothing in force, no waiver; `conflict` within `appChangeDelayMs` of the scope's assignment, for a duplicate origin, past 20 active-or-pending origins, while another change of the kind is pending, or for a value already in force; `origin_refused` by the console-core rules; version + 1 |
-| `pendingNotices` | Pending changes not yet announced (oldest first), each with its org's security contacts, the app (`id`, `name`, `orgId`, `scopeId`, `environment`) and a policy's JSON (D226) |
+| `setSuspended` (`bit` 1, 2 or 4), `suspendOrg` | Any bit set or cleared; bit 2 on every non-deleted app of the org (one `app_changes` row for the org). Staff setting bit 4 hold it as a member would; clearing it clears its holder (D929) |
+| `addOrigins`, `proposeChange` | Staff proposals (`origin_add`, counted with every open `origin_add` for duplicates and the cap, a parked one included; `policy_set` validated by `validateAutoApprovePolicy` against the app's session TTL, `policy_invalid`; `policy_set` for an app on a marked scope or created by the platform `policy_invalid` "Auto-approve is off for apps that share a wallet" before the policy is validated, and held again in the commit predicate (a scope marked between the read and the write: `version_conflict`), D915; `raw_sign_on`, `env_mismatch` on a test app): pending, nothing in force, no waiver; `conflict` within `appChangeDelayMs` of the scope's assignment, for a duplicate origin, past 20 active-or-pending origins, while another change of the kind is pending, or for a value already in force; `origin_refused` by the console-core rules; version + 1 |
+| `pendingNotices` | Pending changes not yet announced (oldest first, one request's changes next to each other), each with its org's security contacts, the app (`id`, `name`, `orgId`, `scopeId`, `environment`) and a policy's JSON (D226); a platform proposal also `platform: {keyId, keyLabel, requestId, waitMs}` (D930: `waitMs` is the wait its ack gives, the greater of the env's delay, the platform minimum and the wait its proposal recorded, so the email states the real time) |
 | `ackNotice` | After every send was accepted: `notified_at`, `active_from = now + appChangeDelayMs` (or `now` under a waiver), `cancel_token_hash`, and the origin row's `active_from` or the app's pending policy / raw signing with its `*_effective_at` (a matured pending value is kept as the stored one first). No version bump. Already announced or not pending: `not_pending`. `internal` when the delay var is missing or out of range |
 | `expediteChange` | Only an announced, pending, member-proposed change not yet in force (staff proposal `forbidden`, else `not_pending`); `reason` ≥ 20 characters; `active_from = now` and the matching `*_effective_at`; `change.expedited` |
+| `labelNotices`, `ackLabelNotice` (D894) | The label versions proposed and not yet announced, each with the org's contacts, the preview and the diff against the version in force (`{notices: LabelNotice[]}`); the ack (`system` only, after every send) sets `notified_at`, `active_from = now + appChangeDelayMs` (never a waiver) and the cancel link's hash. `ConsoleRpc.cancelChange` / `cancelChangeByLink` take the version's `lc_` id; `AdminRpc.cancelChange` refuses one (`forbidden`: staff Block a label change, with a note), and `expediteChange` / `ackNotice` take a `gc_` id only (`bad_request`) |
+| `labelQueue`, `labelDetail`, `labelControls` (D894) | The staff feed: every version waiting, and those proposed or decided in the last `days` (14), at most 200, each `{change, labelsVersion, preview, diff}`, with the switches (`{all, orgs, entries}`); one version; the switches alone (the status page). `labelQueue` is `hana` only; `labelDetail` and `labelControls` also take the admin Worker's `system` actor (read only: the feed's blocked mail names the apps). `controls.orgs` lists every org with a switch row, also one with both switches off now, with its `version` (what its next switch needs); each feed item carries its entry's switch version (`entryVersion`) |
+| `labelStaffAct` (D894) | `{changeId, tool: 'block'\|'allow', note (10–300), seen: {labelsVersion, state}}` → `{change}`: Block (any version proposed, announced, held or in force; one in force stops at once and older ones in force end with it; `labels.blocked`, `label_blocked`); Allow (only while review is required, once; lifts the hold, not the time). A live block ends the older versions still in force too (`end_reason` `blocked_successor`): the plain window, never the earlier labels. `version_conflict` when the page is stale. `hana` only |
+| `labelControl` (D894) | `{target: {kind: 'all'} \| {kind: 'org', orgId} \| {kind: 'entry', labelId}, what: 'off'\|'on'\|'review_on'\|'review_off', note, seenVersion}` → `{version, changed}`: a kill switch or the required-review switch (not for an entry); `label_control_log` always, the org's `app_changes` for an org's or an entry's. Back on re-serves only versions that passed the guarded path (one whose time came while off included). Review turned on holds only versions due after it (`label_controls.review_since`). While an org's or everyone's switch is off, `proposeLabels` is refused (`forbidden`). `hana` only |
 | `setSecurityContacts`, `getSecurityContacts` | 1–10 lowercased emails replacing the set (CAS on the set as read); `org.security_contacts` lists `old` and `new` |
 | `listScopes`, `changesSince`, `securityEvents`, `markSecurityEventNotified` | The feeds: scopes by `scope_id` cursor, `app_changes` after a `seq`, security events (all or unnotified), marked once |
 | `relayerKeys` | `{keys: [{pool: 'session' \| 'owner' \| 'home', publicKey}], capture, unreadablePools}`: the public keys of every pool, the Home pool's included (H11, readiness 7.4a); never a secret. `capture`: whether this API writes usage events (D596). Each pool is read on its own: one whose secret doesn't parse, or that shares a key with another pool, lists nothing and is named in `unreadablePools` (D598) |
 | `governance` (C14) | `{}` → `{governance}`: the whole `GET /v1/governance` snapshot (above; the same isolate cache, so one read serves the endpoint and the RPCs for 10 s), for the "Security & monitoring" view. `hana` only. `near_unavailable` when a view fails or has an unknown shape (nothing partial) |
 | `pendingUpgrades` (C14) | `{}` → `{pendingUpgrades}`: the same view as `ConsoleRpc.pendingUpgrades`, for the admin's page. `hana` only |
-| `systemStatus` (D425) | `{}` → `{build, hotDb: {ok, latencyMs}, jwksSync: [{job, atMs, outcome, detail}] \| null, notices: {pending, oldestAt, truncated} \| null, relayerKeys: [{pool, publicKey}] \| null, governance: {ok: true, snapshot} \| {ok: false, code}}`: the admin's System status page in one call. `build` the deployed `HANA_BUILD` (null unstamped); `hotDb` a timed `SELECT 1`; `jwksSync` the Google-key sync's last run per provider (`issuer_key_sync_runs`, written by every 15-minute cron run); `notices` the guarded changes pending and unannounced (at most 100 counted); `relayerKeys` public keys only; `governance` the `GET /v1/governance` snapshot (its 10 s isolate cache) or why not; `nearRelay` (D784–D786, `apps/api/src/near/relay-status.ts`) `{state: 'off' \| 'bad_config' \| 'no_keys' \| 'bad_keys' \| 'on', offReason: 'none' \| 'no_receivers' \| 'not_testnet' \| null, readAt, account, lowBalanceYocto, dailyBudgetYocto, budgetAlertPct, chain: {ok: true, exists, availableYocto, fullAccessKeys} \| {ok: false, code} \| null, keys: {configured, missing: [publicKey]} \| null, spend: {ok: true, day, spentYocto} \| {ok: false, code} \| null}`: the relay read live (two NEAR reads of `near.relay.account`, `availableYocto` its amount less storage, and one RateLimiter `spent` of the env budget's UTC day under a 2.5 s deadline, past which `spend` is `{ok: false, code: 'rate_limiter_unavailable'}`; nothing read when off or `bad_config`), the API's relay keys compared by public key inside the API (no secret in the answer), amounts in yocto. Each part fails on its own (a D1 failure is `ok: false` / null, never a thrown call). `hana` only, read-only, no user data (`apps/api/src/system-status.ts`) |
-| `listUsers`, `getUser`, `findUsers` (W) | The wallet directory for staff (D315): `listUsers({orgId?, scopeId?, cursor?, limit ≤ 200})`, `getUser({userId})` or `getUser({internalId})`, exactly one (`not_found`), `findUsers({query, provider?})` (a Stellar or EVM address: every user listing it; a User ID `u1_…`; an internal id `hu_…`, any case; a Support ID, any case, with or without `HANA-` and dashes: every user it is the short form of; else a sub, which `provider` narrows and forces), at most 50. A `StaffUser` is `{userId, supportId, internalId, scopeId, orgId, createdAt, lastSeenAt, identities: [{provider, sub, identityKey, role, status, effectiveAt, firstSeenAt, observedAt, directoryKey, name}], name, wallets: [{chain, address, keyIndex, firstSeenAt, lastUsedAt, sharedWith}]}`. `status` is read at answer time (a pending member past `effectiveAt` is `active`). `getUser` and `findUsers` (and so `supportLookup`) add `events` (D428, D430): the user's own rows of `user_events` by internal id, `{kind: 'key_exported' \| 'mainnet_signature', appId, chain, network, address, usdMicros, at}`, newest first, up to 20 **of each kind** (one `ROW_NUMBER()` per user and kind, so reported signatures never push an export out; empty before migration 0013); `listUsers` doesn't. The email isn't here: `directoryKey` `{provider, sub}` is the key for D275's `DirectoryRpc` (C8b). `name` (D714) is `{givenName, familyName}` or null: each identity's Hana Home name whatever the user shared, and the user's the root's, else the first identity's that has one |
+| `evmRelayDetail` (D843) | `{chainId}` → `{detail: {chain, records, apps, chainCount: {ok: true, latest, pending} \| {ok: false, code}}}` (`chainCount`: the network's own count for the relayer's address from the trusted endpoint, as the relayer reads it) (console-core `EvmRelayDetail`): one sponsored chain's relayer view (as in `systemStatus.evmRelay`, with the last 50 staff actions), every transaction the relayer holds (slot, action or filler, on the network or not, taken, cancelling, sent, time limit, every copy's hash, its refusal code, the app from `evm_sponsor_sends` by chain and digest; `apps: 'unreadable'` when that read failed), never an account, raw transaction, calldata or signature. `not_found` without `evm.sponsor` or for another chain. Staff only |
+| `evmRelayVersion` (D843) | `{}` → `{version: 1}`: the admin Worker asks it before a tool's audit row, so an API older than the admin records and does nothing. Staff only |
+| `evmRelayAct` (D843) | `{chainId, tool: 'resume'\|'cancel'\|'close'\|'fill'\|'adopt_nonce', slot?, note, seen: {haltSince, lastStaffSeq}, keyConfirmed?: true}` (`slot` for every tool but `resume`, a safe integer ≥ 0; `note` trimmed, 10–300 characters, one line, no control, zero-width, bidirectional or invisible-operator characters; `keyConfirmed` for `resume` only) → `{result: {done, refused, relayer}}`. Refused before the relayer, as a value: `not_past_deadline` (a Cancel of a slot before its time limit, outside a `stuck_past_deadline` halt), `key_confirmation_required` (a Resume after a halt that means the key may be someone else's, console-core `needsKeyConfirmation`: `isLeakHalt` or the relayer's `leakSeen` mark, without `keyConfirmed`; the relayer's `staffResume(…, keyConfirmed)` refuses the same on its own; with it, the relayer's note starts "[An engineer confirmed the key is safe or replaced]"). Then the one relayer staff tool as the staffer (`who` = their email; `close` with `consumed_elsewhere`), given `seen`: the relayer checks it inside its queue (`version_conflict`), so two simultaneous calls on one view run once. An unknown tool is refused, never mapped to another. `refused`: the relayer's reason (its answer is final; nothing is retried), a coded error's code, or `unknown` when the call failed (whether it acted is in its staff log). Staff only; the admin Worker audits before and after |
+| `neonAdminRun` (D872) | `{key: 'cron.last_run'\|'ledger_cron.last_run'\|'ledger.health'}` → `{run: {value, updatedAt} \| null}`: a run's record as `neonWake` stored it; the 5-minute run's catch-up decision at `opsEveryMinutes` 15 (no Neon). `system` or `hana` |
+| `neonWake` (D872) | `{startMs, endMs, runs?: [{key: 'cron.last_run'\|'ledger_cron.last_run'\|'ledger.health', value}] ≤ 3}` (`endMs` ≥ `startMs`, at most 15 minutes after; each `value` JSON, 2–4096 characters; `startMs` within an hour of the API's clock, else `bad_request`) → `{noted}`: the admin Worker had the usage ledger open from `startMs` to `endMs` (a cron run, a staff page). With `NEON_PLAN` it is noted as a wake-up (`neon_compute`; `neon_compute_high` at 70% and 90% of the month's estimate) and the runs' records kept (`neon_admin_runs`, a newer one only); without it `{noted: false}` and nothing is written. `system` (the crons) or `hana`. No user data |
+| `systemStatus` (D425) | `{}` → `{build, hotDb: {ok, latencyMs}, jwksSync: [{job, atMs, outcome, detail}] \| null, notices: {pending, oldestAt, truncated} \| null, relayerKeys: [{pool, publicKey}] \| null, governance: {ok: true, snapshot} \| {ok: false, code}, evmRelay?}` (`evmRelay`, D843: always sent: `{state: 'absent', chains: []}` without `evm.sponsor`, nothing read; `{state: 'bad_config', chains: []}` when the API refuses the block; `{state: 'timeout', chains: []}` when the reads took longer than 6 s (only this part); else `{state: 'on', chains: [{chainId, readAt, relayerAddress, key: 'ok'\|'missing'\|'wrong', readEndpoint: 'keyed'\|'public'\|'missing', lowBalanceWei, dailyBudgetWei, oneSendWorstWei, budget: {ok: true, spentWei} \| {ok: false, code} (the env's day budget as the handlers count it, its RateLimiter read only), relayer: {ok, started, signerAddress, halted: {reason, since, slot, code} \| null, waiting, awaitingConfirmation, oldestWaitingMs, oldestNotTakenMs, nextSlot, spentTodayWei, unconfirmedRefusals, lastStaffSeq, staffLog (5; an entry's `auto: true` when the relayer restarted itself, D890), autoRestart: {limit, today, recent, pause: {blocked, restartWei, resumeWei, otherSeen, check: {at, blocked, balanceWei, streak} \| null} \| null} (D890; `halted.reason` may be `relayer_has_code`, a leak type, after its review)} \| {ok: false, code}, balance, helper: {address, pinnedCodeHash, codeHash, matches} \| {ok: false, code}}]}`: the relayer object's staff status, `eth_getBalance` of the relayer and `eth_getCode` of the pinned delegate, each failing on its own): the admin's System status page in one call. `build` the deployed `HANA_BUILD` (null unstamped); `hotDb` a timed `SELECT 1`; `jwksSync` the Google-key sync's last run per provider (`issuer_key_sync_runs`, written by every 15-minute cron run); `notices` the guarded changes pending and unannounced (at most 100 counted); `relayerKeys` public keys only; `governance` the `GET /v1/governance` snapshot (its 10 s isolate cache) or why not; `nearRelay` (D784–D786, `apps/api/src/near/relay-status.ts`) `{state: 'off' \| 'bad_config' \| 'no_keys' \| 'bad_keys' \| 'on', offReason: 'none' \| 'no_receivers' \| 'not_testnet' \| null, readAt, account, lowBalanceYocto, dailyBudgetYocto, budgetAlertPct, chain: {ok: true, exists, availableYocto, fullAccessKeys} \| {ok: false, code} \| null, keys: {configured, missing: [publicKey]} \| null, spend: {ok: true, day, spentYocto} \| {ok: false, code} \| null}`: the relay read live (two NEAR reads of `near.relay.account`, `availableYocto` its amount less storage, and one RateLimiter `spent` of the env budget's UTC day under a 2.5 s deadline, past which `spend` is `{ok: false, code: 'rate_limiter_unavailable'}`; nothing read when off or `bad_config`), the API's relay keys compared by public key inside the API (no secret in the answer), amounts in yocto. Each part fails on its own (a D1 failure is `ok: false` / null, never a thrown call). `hana` only, read-only, no user data (`apps/api/src/system-status.ts`) `neon` (D872): `{state: 'off'}` without `NEON_PLAN` (nothing read); `{state: 'error'}` when D1 fails; else `{state: 'on', plan: {computeHoursPerMonth, computeUnits}, readAt, month, row: {firstAt, closedMs, winStart, winEnd, windows, alerted, updatedAt} \| null, runs: {'cron.last_run'?, 'ledger_cron.last_run'?, 'ledger.health'?: {value (the run's JSON), updatedAt}}}` (two D1 reads of `neon_compute` and `neon_admin_runs`). |
+| `listUsers`, `getUser`, `findUsers` (W) | The wallet directory for staff (D315): `listUsers({orgId?, scopeId?, cursor?, limit ≤ 200})`, `getUser({userId})` or `getUser({internalId})`, exactly one (`not_found`), `findUsers({query, provider?})` (a Stellar or EVM address: every user listing it; a User ID `u1_…`; an internal id `hu_…`, any case; a Support ID, any case, with or without `HANA-` and dashes: every user it is the short form of; since D925 a User ID or Support ID also finds the person whose `end_user_apps` row holds it, an app's own; else a sub, which `provider` narrows and forces), at most 50. A `StaffUser` is `{userId, supportId, internalId, scopeId, orgId, createdAt, lastSeenAt, identities: [{provider, sub, identityKey, role, status, effectiveAt, firstSeenAt, observedAt, directoryKey, name}], name, wallets: [{chain, address, keyIndex, firstSeenAt, lastUsedAt, sharedWith}]}`. `status` is read at answer time (a pending member past `effectiveAt` is `active`). `getUser` and `findUsers` (and so `supportLookup`) add `events` (D428, D430): the user's own rows of `user_events` by internal id, `{kind: 'key_exported' \| 'mainnet_signature', appId, chain, network, address, usdMicros, at}`, newest first, up to 20 **of each kind** (one `ROW_NUMBER()` per user and kind, so reported signatures never push an export out; empty before migration 0013); `listUsers` doesn't. The email isn't here: `directoryKey` `{provider, sub}` is the key for D275's `DirectoryRpc` (C8b). `name` (D714) is `{givenName, familyName}` or null: each identity's Hana Home name whatever the user shared, and the user's the root's, else the first identity's that has one |
 | `profileNames` (D714) | `{identities: [{provider, sub}] 1..50}` → `{names: [{provider, sub, givenName, familyName}]}`: the Users screen's names for the issuer directory's rows (the issuer doesn't hold names); identities with no name left out. One SELECT of `home_profiles`. `hana` only |
 | `appNames` (C8b) | `{appIds: string[1..50]}` → `{apps: [{id, name, orgId, scopeId, environment, deletedAt}]}`: the Users screen's app labels (the issuer's directory names apps by id, and `getApp` needs the org); one SELECT, unknown ids left out, deleted apps included. `hana` only (D391) |
-| `supportLookup({query, days?})` (C15) | `hana` only, read only (D394). `query`: a Support ID (any case, `HANA-` and dashes optional), a User ID (`u1_…`) or an internal id (`hu_…`), else `bad_request` (a wallet or a sub goes through `findUsers` first); `days` 1–731, 30 by default → `{query: {kind, …}, since, truncated, matches: [{user: StaffUser, apps: [{appId, name, orgId, environment, persistence, deletedAt}], shares: [{appId, keyIndex, createdAt, idleUntil, absExpiresAt, revokedAt, live}], changes: AppChange[]}]}`: every directory user the query names (at most 10 in full, newest first by last seen; `truncated` when more share the code), the scope's apps (deleted ones too), the user's `vault_shares` not past `abs_expires_at` (the account root's path at key index 0 and each key index its wallets show; never a share id, key or counter) and the scope's apps' `app_changes` since `since` (at most 50, newest first). No ledger rows: the admin Worker and the CLI read those as `usage_admin` |
+| `supportLookup({query, days?})` (C15) | `hana` only, read only (D394). `query`: a Support ID (any case, `HANA-` and dashes optional), a User ID (`u1_…`) or an internal id (`hu_…`), else `bad_request` (a wallet or a sub goes through `findUsers` first); `days` 1–731, 30 by default → `{query: {kind, …}, since, truncated, matches: [{user: StaffUser, matchedBy: {of: 'scope' \| 'app', appId} \| null, userApps: [{appId, userId, supportId, firstSeenAt, lastSeenAt}], linkAuditRef?, apps: [{appId, name, orgId, environment, persistence, deletedAt}], shares: [{appId, keyIndex, createdAt, idleUntil, absExpiresAt, revokedAt, live}], changes: AppChange[]}]}`: every directory user the query names, by the scope's code or, since D925, an app's own (at most 10 in full, newest first by last seen; `truncated` when more share the code; staff see every match, each saying whose code it is: `matchedBy`, the scope's or that app's, null for an internal id), the apps of a marked scope the person signed in on with each app's IDs (`userApps`, `end_user_apps`, deleted apps until their rows are purged, at most 100 each, cut in the SQL down migration 0031's index; one read for every match: 101 rows for a person on 100 or 120 apps, held to 110), the person's console-audit reference (`linkAuditRef`, D925 after PR 153's review: the network owners' look-ups of them are the `users.link_view` rows with it as target; absent without `IDENTITY_SUB_KEY`), the scope's apps (deleted ones too), the user's `vault_shares` not past `abs_expires_at` (the account root's path at key index 0 and each key index its wallets show; never a share id, key or counter) and the scope's apps' `app_changes` since `since` (at most 50, newest first). No ledger rows: the admin Worker and the CLI read those as `usage_admin` |
 | `userShares({appId, path})` (C15) | `hana` only. The `vault_shares` of `sha256(path)` in the app not past `abs_expires_at`, newest first, at most 100 → `{shares: [{createdAt, idleUntil, absExpiresAt, revokedAt}]}`; the path is hashed, never stored or logged |
 
-| `purgeAudit({before, limit ≤ 1000})` (C13) | `system` only. Deletes up to `limit` `app_changes` rows and up to `limit` `guarded_changes` rows older than `min(before, 60 months ago)` (SQLite's `unixepoch('now', '-60 months')`, the trigger's clock) → `{appChanges, guardedChanges}`. Kept whatever their age (D364): a live app's `migration.baseline` and the rows that end its values (`DRIFT_LEDGER_KINDS`, or a `parts` entry of one), while the app has a baseline, so drift detection never reports a value the baseline explains; open (`pending`, `active`) guarded changes of a live app, and closed ones an origin row still names. Every change of an app deleted 60 months ago goes |
+| `purgeAudit({before, limit ≤ 1000})` (C13) | `system` only. Deletes up to `limit` `app_changes` rows and up to `limit` `guarded_changes` rows older than `min(before, 60 months ago)` (SQLite's `unixepoch('now', '-60 months')`, the trigger's clock) → `{appChanges, guardedChanges}`. Kept whatever their age (D364): a live app's `migration.baseline` and the rows that end its values (`DRIFT_LEDGER_KINDS`, or a `parts` entry of one), while the app has a baseline, so drift detection never reports a value the baseline explains; every `scope.app_user_ids` row (D915: drift reads a scope's mark for as long as the scope exists); open (`pending`, `active`) guarded changes of a live app, and closed ones an origin row still names. Every change of an app deleted 60 months ago goes |
 | `deletedApps({before, after?, limit ≤ 1000})` (C13) | `system` only. Apps with `deleted_at ≤ min(before, now − 30 days)`, oldest deletion first, after the cursor `<deleted_at>:<app id>` → `{appIds, next?, more}` (`next`: the cursor after the page's last app; `more`: another page exists). For the ledger's `usage.purge_app_users` |
-| `purgeDirectory({before, limit ≤ 1000})` (C13) | `system` only. The wallet directory (0011) of each scope with at least one app deleted at or before `min(before, now − 30 days)` and no app live or deleted since (D363): up to `limit` users with their wallets and identities, and up to `limit` email consents (0014) of apps deleted at or before the cutoff, and up to `limit` name shares (0021, D714) of those apps, in one batch → `{scopes, users, wallets, identities, emailConsents, nameShares}`. A scope with no app row at all is never purged |
+| `purgeDirectory({before, limit ≤ 1000})` (C13) | `system` only. The wallet directory (0011) of each scope with at least one app deleted at or before `min(before, now − 30 days)` and no app live or deleted since (D363): up to `limit` users with their wallets and identities, and up to `limit` email consents (0014) of apps deleted at or before the cutoff, and up to `limit` name shares (0021, D714) of those apps, in one batch → `{scopes, users, wallets, identities, emailConsents, nameShares, userApps}`. `userApps` (D919, M8): the purged users' `end_user_apps` rows (deleted before them) and up to `limit` `end_user_apps` rows of apps deleted at or before the cutoff. A scope with no app row at all is never purged |
 | `purgeUserEvents({before, deletedBefore, limit ≤ 1000})` (D433) | `system` only. `user_events` (0013): up to `limit` rows older than `min(before, 24 months ago)` (SQLite's `unixepoch('now', '-24 months')`), and up to `limit` rows of the scopes `purgeDirectory` empties (an app deleted at or before `min(deletedBefore, now − 30 days)`, none live or deleted since), whatever their age, oldest first, in one batch → `{expired, deadScopes}`. Without 0013 (no table) `{expired: 0, deadScopes: 0}`, not an error |
 
 **Waivers at `ackNotice`.** `loopback`: a member's loopback origin (or `http://localhost:*`) on a test scope in a dev
@@ -1727,17 +2231,51 @@ sets the tombstone. A deleted app keeps bit 1, and the CLI refuses `app:resume` 
 accept a revoked, rotating or deleted app's key.
 
 **Breaker and budget (`changes/guard.ts`, object `console-rpc`).**
-- **Budget.** Every member call first takes its cost (`CONSOLE_COSTS`: its plan read, batch and one diagnostic read,
-  1–8 statements; `ownerAction` 2: its scope-in-org read and a cap's event). It comes from its org's bucket (10/s, burst 40) and from the global one (the spec's 30/s, burst
-  60). The kill switches (`removeOrigins`, `turnOff`, `revokeKey`, `setSuspended(true)`) may spend the last 10 of
-  the org's bucket and the last 20 of the global one; every other call must leave them. One org takes at most 12
-  tokens of the global reserve in any minute. A kill switch that changed nothing (the outcomes below, or a no-op)
-  gives back what it took of the global reserve, which is charged to its org's own bucket instead (that bucket may go
-  below zero, and the org's ordinary calls then wait). So neither one org nor a flood of reads, settings writes or
-  empty kill switches can starve another org's kill switches.
-- **Breaker.** `setSuspended(true)`, `revokeKey`, `rotateKey`, `removeOrigins` and a `googleWebClientId` change (not
-  `changeOrigins`' removes, which need an on-chain owner's token) also take a slot in their org's rolling hour (5) and the global one (20). A call that changed nothing gets its slot
-  back: `not_found`, `conflict`, `version_conflict`, `already_applied`, `bad_request`, or a no-op.
+- **Budget: two classes that never charge each other (D937).** Every member call first takes its cost
+  (`CONSOLE_COSTS`: its plan read, batch and one diagnostic read, 1–8 statements; `ownerAction` 2: its scope-in-org
+  read and a cap's event). An **ordinary** call takes it from its org's bucket (`console:bucket:org:<orgId>`, 10/s,
+  burst 40) and the global one (`console:bucket`, the spec's 30/s, burst 60), with no reserve; no platform call reads
+  or charges either (D938: before, an ordinary platform call needed `console:bucket` at its cost plus 30 and took its
+  cost from it). A **kill switch**
+  (`setSuspended(true)`, `removeOrigins`, `frameOnlyOrigins`, `turnOff`, `revokeKey`, `removeLabels`,
+  `cancelPlatformKey`, an `ownerAction` safety method) takes it from its org's kill bucket
+  (`console:kill:org:<orgId>`, 1/s, burst 60: 10 of the largest, 6, at once, 10 a minute after) and the console's
+  global kill bucket (`console:kill`, 10/s, burst 300), never from the ordinary buckets; each org's first 5 kill
+  switches of a rolling minute (`console:kill:floor:org:<orgId>`) pass whatever the global kill bucket holds, still
+  taking what it holds (never below zero). No token is ever given back: a kill switch that changed nothing has paid
+  its own org's kill bucket. So no flood of reads, settings writes, kill switches or no-ops by other orgs can refuse an
+  org's first 5 kill switches of a minute, and the global kill bucket bites only when more than ten orgs use kill
+  switches at their full rate at once. Refused, the call is `rate_limited` (`budget_org`, `budget`, `budget_kill`,
+  `budget_kill_global` at the object, with the wait of the longest constraint the call is short of; the RPC answer
+  carries no wait).
+- **Breaker.** `removeOrigins`, `frameOnlyOrigins`, `rotateKey` and a `googleWebClientId` change (not
+  `changeOrigins`' removes, which need an on-chain owner's token) also take a slot in their org's rolling hour (5) and
+  the global one (20). With the global 20 full, **each org's first 3 of its rolling hour still pass while the global
+  overflow (`console:breaker:overflow`, 60 a rolling hour) has room** (D937), counted there as well as on its org's and
+  the global list: at most 80 breaker calls across orgs in any rolling hour. Refused by the global count, the object's
+  wait is the sooner of the global list's slide below 20 and the later of the org's floor's and the overflow's
+  slides; a retry then is admitted. An admission on the overflow answers `overflow: true`, and its settlement gives the
+  slot back on all three lists. A call that changed nothing gets its slot back: `not_found`,
+  `conflict`, `version_conflict`, `already_applied`, `bad_request`, a no-op, or (D937, after PR 164's review) any
+  refusal before its batch was sent (`policy_invalid`, `near_unavailable`, …); a batch sent with an unknown outcome
+  (`internal`) keeps its slot. Not a suspension (D937) or a
+  publishable key's revocation (D935). Rotation is counted: it stops nothing for the 24 h grace (`revokeKey` is the
+  immediate stop) but can't be undone.
+- **An app's suspension (D937).** `setSuspended(true)` is a kill switch outside the breaker: its org's own window on
+  `console-stops:<orgId>` (`CONSOLE_SUSPENSIONS`: 20 a clock hour), taken just before the batch, so a suspension that
+  changes nothing (already suspended, `not_found`) never counts and a take-over of the platform's suspension does;
+  given back if the batch then fails with no ledger row of its request id. Past it: `rate_limited` ("Your
+  organisation has suspended many apps this hour …"), writing nothing, logged `suspensions_full`. A limiter error
+  refuses the call (`internal`). `setSuspended(false)` (a resume; the console asks for a fresh sign-in first) is an
+  ordinary call, neither counted nor in the breaker. Staff's `AdminRpc.setSuspended` is uncounted.
+- **A publishable key's revocation (D935).** `revokeKey` is a kill switch outside the breaker (the Tech Lead's
+  decision: stopping a publishable key is never blockable by the shared breaker): instead, its org's own window on the
+  pinned object `console-stops:<orgId>` (`CONSOLE_KEY_REVOKES`: 20 a clock hour), taken just before the batch, so a
+  revocation that changes nothing (`not_found`, `conflict`: already revoked) never counts; given back if the batch
+  then fails with no ledger row of its request id. Past it: `rate_limited` ("Your organisation has revoked many
+  publishable keys this hour …"), writing nothing, logged `key_revokes_full`. A limiter error refuses the call
+  (`internal`, fail closed as the breaker did). Only the org's own members count towards it; staff's
+  `AdminRpc.revokeKey` is uncounted.
 - **Refusals.** Over any limit, the call is `rate_limited` and writes nothing. The first breaker refusal of a limit
   in a clock hour writes a `breaker` security event; the object remembers it, so later refusals write nothing.
 - **Emailed-link cancels** never touch the members' budget. Each takes a slot from a per-client-IP limiter (object
@@ -1782,7 +2320,7 @@ AddClient of the provider `email` takes the issuer's JWS JSON client proof (`aud
 
 | Pool | Secret | Durable Object names | Methods | Used by |
 |---|---|---|---|---|
-| session | `RELAYER_KEYS` | `relayer-key-<i>` | `create_session`, `create_session_and_derive`, `derive_key`, `revoke_session`, `link_identity`, `cancel_link`, `unlink_identity` (L) | `/v1/sessions`, `/v1/login`, `/v1/derive`, `/v1/sessions/revoke`, `/v1/link*` |
+| session | `RELAYER_KEYS` | `relayer-key-<i>` | `create_session`, `create_session_and_derive`, `derive_key`, `revoke_session`, `link_identity`, `cancel_link`, `unlink_identity` (L) | `/v1/sessions`, `/v1/login`, `/v1/derive`, `/v1/sessions/revoke`, `/v1/link*`, `/v1/home/link/cancel` (`cancel_link` only, D902) |
 | owner | `OWNER_RELAYER_KEYS` | `owner-relayer-key-<i>` | `propose_change`, `cancel_change`, `remove_client`, `disable_shared_login`, `execute_change` | `/v1/owner-actions` |
 | near (N, not a pool) | `NEAR_RELAY_KEYS` | `near-relay-key-<i>` | none: a `Delegate` action (a user's checked signed delegate) or the activation `Transfer`, to a user's implicit account | `/v1/near/relay`, `/v1/near/activate` |
 
@@ -1828,7 +2366,7 @@ All SQLite-backed (wrangler migrations `v1`: `RelayerKey`, `RateLimiter`; `v2`: 
 created there: `relayer-key-0@apac`, `owner-relayer-key-0@apac`, `app:<appId>@apac`, `owner-actions:global@apac`,
 `owner-actions:scope:<scopeId>@apac`, `owner-actions:execute:<scopeId>@apac`, `owner-actions:owner:<hash>@apac`,
 `owner-actions:cancel:<scopeId>@apac`, `owner-actions:cancel-global@apac`, `owner-actions:tokens@apac`,
-`identity:global@apac`, `identity:scope:<scopeId>@apac`, `console-rpc@apac` (C5: every ConsoleRpc call's breaker and budget, and the global link bucket), `identity-proof:<hex sessionPk>@apac` (one per session key:
+`identity:global@apac`, `identity:scope:<scopeId>@apac`, `console-rpc@apac` (C5: every ConsoleRpc call's breaker and budget, D937's kill buckets, and the global link bucket), `console-stops:<orgId>@apac` (D935, D937: an org's console key revocations and suspensions a clock hour), `identity-proof:<hex sessionPk>@apac` (one per session key:
 its proofs' single-use markers, deleted by the object's alarm once expired). Unset or unknown hint: no suffix, Cloudflare places them. Changing
 the hint creates new objects (fresh limiter counters; new relayer objects read their nonce from chain once). Never
 suffixed: per-IP limiters `ip:v4:<addr>` / `ip:v6:<prefix>::/64` and `cancel-link:v4:…` / `cancel-link:v6:…` (C5) (created near the client) and `LoginRelay` objects
@@ -1837,7 +2375,7 @@ suffixed: per-IP limiters `ip:v4:<addr>` / `ip:v6:<prefix>::/64` and `cancel-lin
 | Class | State (KV keys) | Notes |
 |---|---|---|
 | `RelayerKey` | `publicKey`, `nonce` (reservation R), `block` `{hash, at}` | One per pool key; refuses a second pool or index |
-| `RateLimiter` | `<window>@<windowStart>` → count; `mark:<sha256>` → until ms; on `console-rpc` (C5) `console:bucket`, `console:bucket:org:<orgId>`, `console:link-read` → `{tokens, at}`, `console:reserve:org:<orgId>` → `{at, n}` reserve takes of the last minute, `console:breaker:org:<orgId>` and `console:breaker:global` → call times of the last hour, `console:noticed:*` → the hour of the last breaker event | Windows pruned by the next `hit` of the same limit, which lists only that limit's keys; markers deleted by the object's alarm once they end (D475), refused only while live |
+| `RateLimiter` | `<window>@<windowStart>` → count; `mark:<sha256>` → until ms; on `console-rpc` (C5) `console:bucket`, `console:bucket:org:<orgId>`, `console:link-read`, `console:kill`, `console:kill:org:<orgId>` (D937) → `{tokens, at}`, `console:kill:floor:org:<orgId>` → kill-switch times of the last minute, `console:breaker:org:<orgId>`, `console:breaker:global` and `console:breaker:overflow` (D937) → call times of the last hour, `console:reserve:org:<orgId>` (before D937; no longer written or read), `console:noticed:*` → the hour of the last breaker event; on `console-link:<member id>` and `console-link-org:<org>` (D925) the linking view's fixed windows `hour@…`, `day@…`, `alert-hour@…` / `day@…`, `alert-day@…`, `alert-week@…` | A window marked `soft` (D925) never refuses and still counts; `hit` names it in `soft` on every hit past its max until `markAlerted` notes its alert was written (`alerted:<name>@<windowStart>`, deleted two windows on). Windows pruned by the next `hit` of the same limit, which lists only that limit's keys; markers deleted by the object's alarm once they end (D475), refused only while live |
 | `LoginRelay` | `slot`: `full` / `consumed` / `expired` | Alarm at write + 120 s, then + 120 s |
 
 **Nonce reservation (`relayer-key.ts`).** A promise-chain mutex covers only *nonce → sign → reserve → start
@@ -1865,6 +2403,470 @@ this key's public key, start at R with no chain read (skips up to 99 nonces) and
 | `GET /v1/governance` snapshot (G) | 10 s, `governance-status.ts` |
 | Google JWKS | `max-age` clamped to 5 min..6 h; unknown kid refetches at most once a minute; 10 s back-off after a failure; a stale set serves its kids up to 6 h past expiry. Each successful fetch is recorded in `issuer_key_observations` after the response |
 
+## Platform keys (`src/platform/`, migration 0028; D918) · P2
+
+A **platform key** is a network's backend's request-signing key (ECDSA P-256, ES256; `docs/partner-platform-spec.md`
+A3): its public half registered for one org, one env and one or two of the org's **test** scopes. Only the public key
+is ever sent or stored (65 bytes, uncompressed, with its RFC 7638 thumbprint, the "fingerprint" the screens and emails
+show). A key in force authenticates a network's requests to the platform API (D927, "Platform API" below: piece P3,
+the key's own credential and self-revoke only; the app operations are piece P4's). Address impact: none.
+
+**Life.** Registered by an on-chain owner of each scope (`pending`) or by staff (`awaiting_acceptance`: unusable until an
+owner of each scope accepts it, which counts as its confirmation, or a second staff member approves it, never the
+registrant: another Access subject and another email); announced by the admin Worker's notice to the security alias,
+every security contact and every owner; in force at the **unconfirmed date** = the announcement + the greater of
+`APP_CHANGE_DELAY_MS`, the **platform minimum** (24 h; `local*` envs on testnet only keep their own delay,
+`guarded/config.ts` `platformMinDelayMs`) and the key's stored `min_delay_ms`, unless an owner **confirms** it sooner;
+an accepted staff key is in force at its announcement. It expires 365 days after it came into force. At most 2 per org
+in force, waiting or awaiting acceptance (`key_limit`). A cancelled, revoked or expired key never comes back.
+
+**Refusals shared by registration, acceptance, approval and confirmation:** the org's security contacts changed less
+than 7 days ago (`conflict`, the latest `org.security_contacts` row), the org frozen (`forbidden`, the mirror
+`platform_orgs.frozen`). Registration also: no security contact (`no_security_contact`), a scope not of the org
+(`not_found`) or live (`env_mismatch`), a public key already registered anywhere (`conflict`), a label that isn't one
+display-safe line of 1–40 characters or names Journear or looks like a web address, and key text that isn't a P-256
+public key (a PEM `PUBLIC KEY` block or a JWK `kty: "EC"`, `crv: "P-256"`; a private key is refused with words that say
+so, never echoed; `bad_request`).
+
+**Four eyes** (D914, D917): `four_eyes` is written once at registration from `NETWORK = 'mainnet'`. With it, a
+confirmation never names the registrant's console user, Google `sub` or email (lower case, dots and a `+tag` removed
+from the local part: console-core `personEmailKey`): refused `forbidden` by the API, and by the table's CHECK for any
+writer. The console also requires the confirmer to have been an owner since before the registration.
+
+**The step-ups** (the console's `POST /api/orgs/:org/actions` kinds `platform.key_add`, `platform.key_accept`,
+`platform.key_confirm`; console migration 0005): d = sha256(domain ‖ borsh(signer) ‖ borsh(env) ‖ borsh(org_id) ‖
+borsh(key_id, "" for a registration) ‖ borsh(thumbprint) ‖ borsh(sorted scopes) ‖ borsh(label)), the domains
+`hana-id/console-key-add/v1`, `…-accept/v1`, `…-confirm/v1` (console-core `platformKeyDigest`, vectors from
+`scripts/gen-vectors.mjs`). The API verifies the token itself (`verifyStepUpToken`), then `confirmStepUpScopes`: the
+nonce, the `sub` an on-chain owner of **each** scope (each read uncached), then one reservation.
+
+**What a revocation, an expiry, a switch-off and a freeze cancel, in the same batch:** every waiting `origin_add`
+proposed by the platform (`proposed_by_kind = 'platform'`) with that key (for the switch-off and the freeze: any key)
+on the org's apps: one `change.cancelled` row (app NULL, request id `<request id>:cancelled`, detail `{reason:
+key_revoked | key_expired | platform_off | org_frozen, keyId, by, changes: [{changeId, appId, origin}]}`), each app's
+`origins_version` bumped, the origin rows removed, the changes cancelled. An origin in force stays. The switch-off and
+the freeze also cancel the org's waiting keys.
+
+| Method | Who | Input → answer | Notes |
+|---|---|---|---|
+| `ConsoleRpc.listPlatformKeys` | member | `{orgId}` → `{keys: PlatformKeyView[], platform}` | 50 newest. Partner view: staff as `hana`, no staff email |
+| `ConsoleRpc.getPlatformKey` / `AdminRpc.getPlatformKey` | member / staff | `{orgId, keyId}` → `{key}` | `not_found` for another org's |
+| `ConsoleRpc.proposePlatformKey` | member | `{orgId, scopeIds: [1..2], label, publicKey, stepUpJwt}` → `{key}` | Cost 4 |
+| `ConsoleRpc.acceptPlatformKey` | member | `{orgId, keyId, stepUpJwt}` → `{key}` | A staff key; writes the acceptance and `confirmed_kind = 'acceptance'` |
+| `ConsoleRpc.confirmPlatformKey` | member only | `{orgId, keyId, stepUpJwt}` → `{key}` | Only a `pending`, announced, unconfirmed key before its date; in force at once; the commit predicate repeats every rule, so a cancel or revocation that lands first wins (`version_conflict`) |
+| `ConsoleRpc.cancelPlatformKey` / `AdminRpc.cancelPlatformKey` | owner (kill switch) / staff | `{orgId, keyId}` → `{key}` | A waiting key only (`not_pending` otherwise) |
+| `ConsoleRpc.revokePlatformKey` | owner | `{orgId, keyId, reason?}` → `{key}` | Immediate, any state, frozen orgs too; cost 8. Never the shared budget or breaker, and goes ahead if its limiter errors (`revoke_limiter_failed`, error level): its own limits (`platform/revoke-guard.ts`: per member 20/min and 100/h, per org 40/min and 200/h, before any database work; a no-op repeat answered from the key's 15-minute marker without the database; 300 no-ops a minute across orgs, then a no-op is `rate_limited`; a burst of stops logged as `platform_key_revoke_burst`) |
+| `AdminRpc.revokePlatformKey` | staff | `{orgId, keyId, reason}` → `{key}` | As above |
+| `ConsoleRpc.cancelPlatformKeyByLink` / `revokePlatformKeyByLink` | `link` | `{keyId, token}` → `{key: {id, label, state}}` | The announcement's cancel link (while waiting); the confirmation notice's stop link (7 days, single use) |
+| `AdminRpc.registerPlatformKey` | staff | `{orgId, scopeIds, label, publicKey, reason (≥ 20)}` → `{key}` | `awaiting_acceptance` |
+| `AdminRpc.approvePlatformKey` | staff | `{orgId, keyId, reason (≥ 20)}` → `{key}` | Never the registrant (Access subject or email) |
+| `AdminRpc.setPlatformOrg` | staff | `{orgId, enabled, reason, reviewedKeys?}` → `{changed, platform}` | Off: at once, cancels as above. On: `reviewedKeys` must name every key in force, waiting or awaiting acceptance (checked again at the commit); refused while frozen; refused (`conflict`) when 20 organisations (`MAX_PLATFORM_ORGS`, D935) already have it on, in the plan read and in the commit predicate |
+| `AdminRpc.setPlatformOrgFrozen` | staff, `system` | `{orgId, frozen, expectedVersion?}` → `{changed}` | The mirror of a console freeze; a freeze always writes `frozen_at` and cancels as above. An unfreeze (the caller has just read the console's org as active) is `conflict` while `frozen_at` is less than 10 minutes old (console-core `mirrorUnfreeze`, `PLATFORM_UNFREEZE_GRACE_MS`), in the plan read and the commit predicate; `expectedVersion` makes it a compare-and-swap (`version_conflict`) |
+| `AdminRpc.platformOrgs` | staff, `system` | `{limit ≤ 500, cursor?}` → `{orgs: [{orgId, enabled, frozen, version}], next?}` | The switch rows in id order |
+| `AdminRpc.platformKeyNotices` | staff, `system` | `{limit}` → `{notices: PlatformKeyNotice[]}` | Kinds `announce` (with `inForceAtOnce`, `waitMs`), `confirmed`, `ended` (revoked or expired after its announcement: `cancelledOrigins`, the org's `waitingKeys`), `expiring` (`stage` 30 or 7). A waiting key is left out within 7 days of a security-contact change; a key whose send failed waits 5 minutes per failure (at most an hour) and comes after every other (`failures`) |
+| `AdminRpc.ackPlatformKeyNotice` | `system` only | `{keyId, cancelTokenHash, revokeTokenHash?}` → `{key}` | Starts the wait; an accepted staff key goes in force with its stop link's hash (required then). `conflict` within 7 days of a security-contact change. Resets the failure count |
+| `AdminRpc.notePlatformKeyNoticeFailure` | `system` only | `{keyId}` → `{failures}` | A failed send of the key's notice: counted, and the key held back as above |
+| `AdminRpc.ackPlatformKeyConfirmNotice` / `ackPlatformKeyEndNotice` / `ackPlatformKeyExpiryNotice` | `system` only | `{keyId, revokeTokenHash}` / `{keyId}` / `{keyId, stage}` → `{}` | No ledger row (the key's state doesn't change) |
+
+The link tokens: HMAC-SHA256(`CANCEL_LINK_KEY`, `hana-id/platform-key-cancel/v1` ‖ borsh(id)) and
+`…/platform-key-revoke/v1`; the API stores only their sha256. The ledger's org-level kinds: `platform.key_proposed`,
+`…_accepted`, `…_announced`, `…_confirmed`, `…_cancelled`, `…_active`, `…_revoked`, `…_expired`, `platform.org_switch`,
+`platform.org_frozen` (titles in console-core `ACTION_TITLES`).
+
+**The hourly job** (`src/platform/cron.ts`, in the API's hourly run): records each key whose date passed (`active`,
+`platform.key_active`, request id `cron:platform:active:<id>`); expires a key a year after it came into force
+(`expired`, `platform.key_expired`, and the cancels above with the `system` actor); lapses a key not accepted, or not
+announced, within 7 days of its registration or of the end of its hold after a security-contact change (the change + 7 days), and at the latest 28 days after its registration (`cancelled`, reason `not_accepted` / `not_announced`). 100 of each a run. A held key's view carries `heldUntil`.
+Nothing before migration 0028.
+
+## Platform API (`src/platform/request.ts`, `routes.ts`, migration 0032; D927) · P3
+
+`{API}/v1/platform/…`: a **network's backend** calling with its platform key (above; `docs/partner-platform-spec.md`
+A3, A5, A8). Service to service only: never for a browser (no CORS header on any answer; a request with an `Origin`
+header is refused). Piece P3 builds the request's authentication and admission and the two routes about the key itself;
+the app operations (create, list, read, origins, suspend, publishable keys) are piece P4's ("Platform app operations",
+below). Address impact: none.
+
+**Routes (P3).**
+
+| Route | Body | Answer | Notes |
+|---|---|---|---|
+| `GET /v1/platform/credential` | none | `200 {keyId, label, orgId, scopes, thumbprint, activeFrom, expiresAt, limits: {requestsPerMinute, requestsPerDay, maxApps, appCreationsPerDay, originProposalsPerDay}, requestId}` | The key's own state. Cost 4 |
+| `POST /v1/platform/credential/revoke` | `{reason?}` (one line, ≤ 200 characters; `{}` for none) | `200 {revokedAt, requestId}` | The key stops at once and every web address it proposed that still waits is cancelled in the same batch (D918's revocation with the `platform` actor: `platform.key_revoked` and `change.cancelled`, actor id the key's). Allowed while the org's switch is off and while the org is frozen (L5). **A valid revoke** (its body as above) skips check 8's other limits and the nonce cap, since it can succeed once per key; it is held only to its own window, 10 a minute per key (while a revocation can't land, a D1 error, they can't pile up), and if it doesn't stop the key (a concurrent revoke landed first, an error) it is charged to the key's windows afterwards. **An invalid one** (a body that isn't a JSON object, or has anything but a valid `reason`) is an ordinary call: check 8 holds it (`429` past the key's 60 a minute) and, if admitted, it answers `400` and is recorded. `Idempotency-Key` optional; with one, the ledger request id is `pf_` + base64url(sha256(org id ‖ 0x00 ‖ key id ‖ 0x00 ‖ Idempotency-Key))[0..32] (after PR 156's review, F4: the key id is in it, so one Idempotency-Key can stop each of the org's keys; P4's app writes keep A9's org-wide id, where a retry from the org's other key is `conflict`). **A `401` after you sent a revoke means the key is stopped** (an earlier attempt landed, or someone else stopped it): check the key in the partner portal. Cost 11 |
+
+No route registers, accepts, confirms or brings back a key, confirms a web address, or reaches `ConsoleRpc` or
+`AdminRpc`; every path under `/v1/platform` that isn't one of these two or P4's nine (below) is `404 not_found`, and so
+is a path parameter of the wrong form (`apps/api/test/platform-request.test.ts`, "what an authenticated platform request
+can reach").
+
+**The request.** `GET` or `POST` only. Headers, each value matched in full:
+
+| Header | Value | Exact form |
+|---|---|---|
+| `Journear-Key-Id` | the key's id | `^pkc_[1-9A-HJ-NP-Za-km-z]{12,17}$` |
+| `Journear-Timestamp` | the sender's clock, unix milliseconds | `^[1-9][0-9]{12}$`, within ±60 s of ours |
+| `Journear-Nonce` | 16 fresh random bytes, base64url, no padding; never reused | `^[A-Za-z0-9_-]{21}[AQgw]$` |
+| `Journear-Signature` | 64 bytes `r ‖ s` (IEEE P1363, each 32 bytes big-endian, left-padded), base64url, no padding | `^[A-Za-z0-9_-]{85}[AQgw]$` |
+| `Idempotency-Key` | a write's operation key, resent unchanged on its retries; never on a `GET` | `^[A-Za-z0-9_-]{8,64}$` |
+| `content-type` | a `POST`: `application/json` or `application/json; charset=utf-8` (no case) | a `GET` sends none |
+
+A `POST` has a body of at most 16 KiB of UTF-8 JSON, an object (`{}` when there is nothing to say), and no
+`content-encoding`; a `GET` has no body, content type or encoding. All headers together at most 16 KiB. The path is
+`^/v1/platform(/[A-Za-z0-9_-]+)+$` (no empty, `.` or `..` segment, no percent-encoding, no trailing slash) and a `GET`'s
+query, when present, `^\?[a-z][A-Za-z]{0,31}=[A-Za-z0-9_-]{1,128}(&[a-z][A-Za-z]{0,31}=[A-Za-z0-9_-]{1,128}){0,3}$`;
+a `POST` takes none. The API parses the URL once (the runtime's `new URL`: dot segments never reach the Worker, so a
+client must not send them) and builds the message from that one parse.
+
+**The signed message** is these ten lines joined by `\n` (0x0A), UTF-8, no trailing newline:
+
+```
+journear-platform-v1
+<ENV_NAME>                 the env's name (sandbox-dev's is "sandbox-dev"; ask Journear for each env's)
+<SIGNER_ACCOUNT>           the env's contract account (with ENV_NAME, a request for one env never verifies in another)
+<METHOD>                   GET or POST
+<path><query>              exactly as sent, e.g. /v1/platform/credential or /v1/platform/apps?scopeId=s1
+<Journear-Key-Id>
+<Journear-Timestamp>
+<Journear-Nonce>
+<Idempotency-Key>          or an empty line
+<sha256 of the exact body bytes, lowercase hex>   (e3b0c442…b855 for a GET's empty body)
+```
+
+**The signature** is plain ES256 over those bytes: ECDSA P-256 with SHA-256, the signer hashing the message once
+(WebCrypto `sign({name: 'ECDSA', hash: 'SHA-256'}, key, message)`; a KMS that signs a digest is given
+sha256(message)). Both S values verify (the nonce, not the signature's form, stops a replay). A KMS's DER answer
+(`SEQUENCE {INTEGER r, INTEGER s}`) must be converted (each integer's leading 0x00 dropped, left-padded to 32 bytes:
+console-core `derToRawSignature`); sent as it is, it fails the header's form and is `401`. The reference signer is
+console-core `signPlatformRequest` (`packages/console-core/src/platform-request.ts`); the vectors are
+`packages/console-core/test/platform-request-vectors.json` (a key, a GET, a GET with a query, a POST with a body, a POST
+with an `Idempotency-Key`, a high-S signature that verifies, a DER one refused, two signed for another env), written by
+`packages/console-core/scripts/gen-platform-request-vectors.mjs`, an independent implementation (node:crypto and its own
+ECDSA in BigInt). One key per env: each env has its own D1, so a key is registered in one env only; use a different key
+pair in each env.
+
+**The checks, in order, failing closed** (each answers before the next is looked at):
+
+| # | Check | Refusal |
+|---|---|---|
+| 1 | Per IP (`cf-connecting-ip`; IPv4 by address, IPv6 by /48), requests **not admitted**: a hit on `platform:ip:<subject>` (30 a minute, not pinned), given back once the request is admitted (after 8). When that window is full: a `Journear-Key-Id` **not on the isolate's list** of keys announced here and not stopped (read from D1 at most every 30 s), or none well formed, gets the one `401` at once (the same bytes; no body read, no D1 read, no verification); a listed id goes on under **that key's own overflow window for this IP subject** (`platform:keyfail:<keyId>:<subject>`, pinned, 20 a minute, given back on admission), so a valid key behind an IP others fail from is admitted (M2) and one address can't spend another's. Past that too, a **self-revoke's signature is checked against the listed key's point** (CPU only, no D1 read) before any refusal: a valid one goes on to check 5, a failed one is counted (60 a minute per key and IP subject, past which further self-revokes from that subject are refused unchecked) | `429 rate_limited` (`limit: "platform:ip"`) |
+| 2 | No `Origin` header | `403 browser_refused` (no CORS header) |
+| 3 | The method; the path and query; a known route and its method; the headers' size; the body rules; the `Idempotency-Key`'s form; the four `Journear-*` headers | `405 method_not_allowed` (`allow`), `400 bad_request`, `404 not_found`, `401 unauthenticated` (a missing or malformed `Journear-*` header) |
+| 4 | The timestamp within ±60 000 ms of the API's clock | `400 stale_request {serverTimeMs}` (only the time) |
+| 5 | The body read (all of it within 5 s, `PLATFORM_REQUEST_LIMITS.bodyDeadlineMs`, D935 H1) and hashed; the clock read again and check 4 again at that time; the key id on the announced list (else no D1 read), then the key in force **in this env** (announced, its date passed, not expired, not revoked: `KEY_IN_FORCE`), its stored point importing, the signature verified with its public key; every later check and record uses the time read after the body | a slower body `400 bad_request` (the same for every key id), a timestamp now past ±60 s `400 stale_request`; else `401 unauthenticated`, whatever the reason |
+| 6 | The org's platform switch on (`platform_orgs.enabled`; no row: off), then the org not frozen (the API's mirror `platform_orgs.frozen`, D918). The self-revoke passes both | `403 platform_off`; `403 forbidden` |
+| 7 | For the self-revoke, its body checked first. The nonce, reserved until timestamp + 120 s on `platform-nonce:<keyId>` (pinned: its name ends `@<DO_LOCATION_HINT>`); at most 300 fresh nonces a minute per key, a valid self-revoke outside that cap; refused instead when the nonce object's clock is already past timestamp + 60 s (D935, L1: a stall after the checks) | `409 request_replayed`; `429 rate_limited` (`platform:nonce`); `400 stale_request` |
+| 8 | A valid self-revoke: its own window only (10 a minute on `platform:key:<keyId>`). Anything else: the key's windows on `platform:key:<keyId>` (pinned: 60 a minute, 2 000 a UTC day; a kill switch they refuse is counted instead on the key's own reserve, `kill:minute` 10 and `kill:day` 100 a UTC day, in the same atomic call, D935), then the platform's admission on the `console-rpc` object (D935: two budget classes that never charge each other; every bucket, window and breaker entry on the object's monotone clock). An ordinary call: the org's bucket `platform:bucket:org:<org>` (8 statements a second, burst 40, no reserve) and the platform's global bucket `platform:bucket` (10 a second, burst 60, no reserve), which alone bounds every org's ordinary calls together, never any of the console's buckets (D938; before, also the console's global bucket `console:bucket`, never below 30 of its 60, refused `platform:budget_shared`). A kill switch (remove, cancel, suspend `true`, key revoke): its org's kill bucket `platform:kill:org:<org>` only (2.5 statements a second, burst 44: about 13 a minute, 4 at once; a no-op pays in full), and at most 20 (`MAX_PLATFORM_ORGS`) distinct orgs' kill buckets in any minute (`platform:kill:orgs`; a further org's kill switch is `kill_orgs`, logged `kill_orgs_full` at error level). For a web address removal also the platform's own breaker (`platform:breaker:org:<org>` 10, `platform:breaker:global` 30 a rolling hour; the org's first 5 of its hour pass whatever the global count, every admitted one counted on both, D935). No tokens are ever given back; only a removal that changed nothing gets its breaker slot back. A refusal's `retry-after` is the longest wait among everything the call is short of (a retry then, nothing else changed, is admitted). A valid self-revoke skips 8 | `429 rate_limited` with `retry-after` and `limit` (`platform:key:req:minute`, `…:req:day`, `platform:key:kill:minute`, `…:kill:day`, `platform:budget_org`, `platform:budget_platform`, `platform:budget_kill`, `platform:kill_orgs`, `platform:breaker_org`, `platform:breaker_global`, `platform:key:revoke:minute`) |
+
+Then the body is parsed (`400 bad_request` for anything but a JSON object), the route runs within
+`PLATFORM_DB_LIMITS` (3 reads, 2 batches, 12 statements in all, the key's read included; each route's cost charged to
+the bucket before it runs), and the call is written to `platform_calls`. A limiter that errors (the per-IP, nonce, key
+or bucket object) is `503 rate_limiter_unavailable`; for the self-revoke it is logged at error level and the stop goes
+ahead (a replayed stop can only stop the same key). A D1 failure of the key's read is `500 internal`; a read whose call
+can't be recorded is `500 internal` too (a write that committed is answered: its ledger row records it), and gives its
+key-window charge back. **Any answer after check 7 (a `429` at check 8 included) has used the request's nonce**: sign a
+retry again, with a new nonce and timestamp (and the same `Idempotency-Key` for a write). A key starts authenticating
+up to 30 s after its announcement (the announced list's age). A key whose private half is published can't be
+registered outside `local*` test envs: the P-256 generator, its double and the test vectors' key are refused.
+
+**What a flood can and can't do** (M2; after the second review of PR 156, N1 and N5). Failures from an IP fill only
+that IP's window and, past it, only that key's overflow **for that IP subject**: an attacker on another address spends
+nothing of yours. Past full windows a self-revoke signed by the key still gets through (its signature is checked
+against the key's point, CPU only), unless that key and subject have had more than 60 failed revokes in the minute.
+**The residuals, plainly:** (1) someone who knows a key's id and sends from **the same IP subject** can keep that key's
+ordinary calls out of that subject for a minute at a time (20 requests), and its self-revoke too if they send over 60
+forged revokes a minute; (2) **a backend on a shared-egress platform** (Cloudflare Workers: every cross-zone Worker
+subrequest reaches us as `2a06:98c0:3600::103`; a cloud NAT) shares that subject with every other tenant, and the
+Cloudflare edge rule (100 requests per 10 s per IP, Block for 10 s, `operations.md`) can be tripped by any of them,
+blocking every request from that address, self-revokes included. **A production backend needs a dedicated egress IP**
+(a fixed address of its own). We see the attempts (`platform_auth_failures`, the request log) but can't tell tenants of
+one address apart, nor stop another tenant tripping the edge rule. Owners and staff can stop a key in the portals
+whatever happens here.
+
+**Every authentication failure is the same answer**: status 401, the same body (`{error: "This request isn’t signed by
+a platform key in force here. Check the key id, the clock, the signed message and the key.", code: "unauthenticated",
+requestId}`) and the same headers (`content-type`, `cache-control: no-store`, `www-authenticate: Journear-Signature`,
+`x-request-id`), for an unknown, stopped, expired, waiting or never announced key, a bad signature, another env's
+request, and a missing or malformed `Journear-*` header. An unknown or not-in-force key is verified against a fixed
+dummy key (a point hashed to the curve: nobody knows its private key), so every failure of check 5 is one key import
+and one verification; a key id on the announced list also costs one D1 read and one that isn't costs none. **What stays
+observable** (after the second review, N4): that timing difference; past a full IP window, an unlisted id's 401 comes
+at once, faster than a real verification (it says only "not on the list", which the 429 there used to say outright);
+and, past a full IP window, a listed id's own
+overflow filling (a `429` after 20 requests naming it from one subject) where an unlisted id keeps getting the `401`: so
+someone who already holds a key id can learn whether it is still announced here. Ids are 96 random bits, so nobody
+else learns anything. A known key id's failures are counted after the answer (`waitUntil`), on its own
+failure object (`platform:keyfail:<keyId>`, apart from the one its admitted calls use), and not at all once its
+minute's alert has fired. The reason is in the request log only (`what`: `malformed_header`,
+`malformed_signature`, `unknown_key`, `not_in_force`, `bad_signature`).
+
+**Errors** follow "Conventions" (`{error, code, requestId, …}`); the codes, stable: `400 bad_request`,
+`400 stale_request {serverTimeMs}`, `401 unauthenticated`, `403 browser_refused`, `403 platform_off`, `403 forbidden`,
+`404 not_found`, `405 method_not_allowed`, `409 request_replayed`, `409 conflict`, `409 version_conflict`,
+`429 rate_limited {limit, retryAfterS}` (+ `retry-after`), `500 internal`, `503 rate_limiter_unavailable`
+(console-core `PLATFORM_ERROR_STATUS`); P4's writes add `409 idempotency_conflict` and `409 app_limit`, and answer the
+writers' codes with their usual statuses (`400 origin_refused`, `409 already_applied`, `409 not_pending`,
+`409 key_limit`, `409 no_security_contact`).
+
+**What is recorded and what is only counted** (L7). `platform_calls` (migration 0032) holds one row per request that
+was authenticated **and admitted** (checks 1 to 8 passed), whatever the route then answered: `at`, `org_id`, `key_id`,
+`method`, `route` (the template), `app_id`, `status`, `code`, `request_id` (the answer's), `ip_prefix` (IPv4 /24, IPv6
+/48); and `platform_keys.last_used_at` at most once an hour per key. A request refused before that (checks 1 to 8,
+including a valid signature refused at 6, 7 or 8) is never stored: it uses the per-IP window and goes to the request
+log (`event: "platform"`, the route, method, status, code, the key id when well formed, the IP prefix, never a
+signature, nonce or body). Security events: `platform_auth_failures` (`{keyId, failures: 10, windowMs, windowStart}`)
+once an hour per key when a known key id fails 10 times in a minute; `platform_quota` (`{limit, keyId, windowStart}`)
+for the first refusal of a limit in a clock hour.
+
+**`AdminRpc.purgePlatformCalls`** (`system` only; the admin Worker's monthly retention job, step `platform_calls`):
+`{before, limit ≤ 1000}` → `{platformCalls, platformRequests}`: rows older than min(`before`, 13 months ago by the
+database's clock), oldest first; the table's delete trigger refuses younger ones whoever asks. An env without 0032
+answers 0. In the same batch (D929), up to `limit` idempotency records (`platform_requests`) older than 7 days by the
+database's clock (`platformRequests`; 0 without migration 0033; the job adds `platformRequestsDeleted`).
+
+## Platform app operations (`src/platform/ops.ts`, `routes.ts`, migration 0033; D929) · P4
+
+What a network's backend does with its platform key (the request format, the checks in order and the common codes are
+"Platform API" above). **Only on its reach**: apps its org created through the platform (`apps.created_by_kind =
+'platform'`), on a test scope the key names, not deleted. A live app, a staff-created app (the network's own site),
+an app on a scope the key doesn't name and another org's app answer `404 not_found`, the same bytes (but the request
+id) as an app that doesn't exist. The reach is in every plan read **and** every commit predicate (with the key still in
+force, by our clock and, for its expiry, by the database's, and the org's switch on and, but for a kill switch, not
+frozen): a state that moves between the read and the write (the scope given to another org, the switch off, the key
+stopped or expired, the org frozen) makes the write write nothing, `409 version_conflict`. Nothing here confirms
+anything, waives or expedites a wait, or touches settings, policies, raw signing, labels or the mainnet demo.
+
+**Writes** need an `Idempotency-Key` (`400 bad_request` without one), are recorded in the ledger with the `platform`
+actor (its id the key's) and answer the first result again to a retry:
+
+- the ledger request id is `pf_` + base64url(sha256(org id ‖ 0x00 ‖ Idempotency-Key))[0..32], and the write's
+  `platform_requests` row (which key sent which method, path and body sha256) is in the same batch;
+- **a retry** (the same key, method, path and body, from the same platform key) within 7 days: `200` with the
+  operation's answer as it is now and `"replayed": true`, nothing written again;
+- the same Idempotency-Key with **another method, path or body** within 7 days: `409 idempotency_conflict`;
+- **from the org's other key** (a rotation mid-retry): `409 conflict` ("used by your organisation's other platform
+  key"): read the app to see whether it applied; if it didn't, use a new Idempotency-Key;
+- **after 7 days**: `409 already_applied` (the same write by the same key; its message names no ledger position) or
+  `409 conflict` (anything else): the ledger's request id is kept 60 months. A replay of a write whose app has left the
+  reach since (deleted, its scope dropped from the key) is `404 not_found`, the cancel's included; a replayed key create
+  returns that key, however many keys came after it. A write refused or failed records nothing: its key can be used again. Two
+  copies of one request sent at once: one writes; the other is `409 already_applied`. **Accepted (to confirm):**
+  both copies may have taken a quota unit by then, and the loser's isn't given back (the winner's ledger row exists),
+  so a create, proposal or key create sent twice at the same moment can spend two of the org's own units for one
+  write; it costs no other org anything.
+
+**The app view** (`PlatformApp`, console-core `platform-ops.ts`), an allowlist:
+
+```json
+{ "id": "app_…", "name": "Acme Swap", "scopeId": "s…", "environment": "test", "createdBy": "platform", "createdAt": 0,
+  "userIds": "app",
+  "suspended": { "byJournear": false, "byOrganisation": false, "byYou": false, "youCanResume": false },
+  "originsVersion": 1,
+  "origins": [ { "origin": "https://xn--…", "display": "https://bücher.example", "idn": true,
+                 "state": "waiting_announcement", "activeFrom": null, "confirmedAt": null, "changeId": "gc_…", "frameOnly": false } ],
+  "keys": [ { "id": "key_…", "key": "pk_test_…", "createdAt": 0, "revokedAt": null } ] }
+```
+
+`state`: `waiting_announcement` (proposed, not yet emailed; `activeFrom` null), `waiting` (announced; `activeFrom` the
+time it comes into force if nobody confirms it), `active` (in force). `confirmedAt` is null until an owner's
+confirmation exists (piece P10). `frameOnly` (D934): the app may use it only inside its other web addresses. `byJournear`: Journear's per-app or organisation bit (never why); `byOrganisation`: a
+member suspended it (or took the platform's suspension over), only a member resumes it; `byYou`: the platform holds the
+suspension. `keys`: the 20 newest publishable keys, oldest first. No settings, policy, mainnet demo, labels, client
+id, staff identity or Google `sub`.
+
+| Route | Body | Answer | Codes beyond the common ones | Cost |
+|---|---|---|---|---|
+| `GET /v1/platform/apps?scopeId=&cursor=` | none; both optional, each once (anything else `400`) | `200 {apps: [PlatformApp], next?}`: 50 a page by app id, `next` the last id when more remain (pass it as `cursor`) | `403 forbidden` (a `scopeId` the key doesn't name) | 5 |
+| `GET /v1/platform/apps/:appId` | none | `200 {app}` | `404 not_found` | 5 |
+| `POST /v1/platform/apps` | `{scopeId, name, origins?}`: `origins` 0–20, each a string or `{origin, frameOnly: boolean}` (D934; a partner on the network's widget: the widget's origin, `frameOnly: true`, and the partner's pages) | `201 {app, publishableKey, changes: [{changeId, origin, frameOnly?}]}` (`frameOnly: true` only on a marked one) | `403 forbidden` (the scope isn't one of the key's, isn't the org's test scope, or isn't marked as a shared wallet: one answer for all), `409 no_security_contact`, `400 bad_request` (the name's rules; an origin that isn't one), `400 origin_refused` (the live rules, below), `409 conflict` (a name that reads like another app's on the same scope; web addresses on a scope given to the org less than `appChangeDelayMs` ago), `409 app_limit {maxApps}`, `429 rate_limited` (`platform:creations:hour`, `…:day`, `platform:proposals:hour`, `…:day`, `platform:waiting_origins`) | 13 |
+| `POST /v1/platform/apps/:appId/origins` | `{add: [1–20], expectedVersion}`, each entry as in a create (D934) | `202 {version, changes: [{changeId, origin, frameOnly?}]}` | `404`, `400 origin_refused`, `409 version_conflict` (a stale `expectedVersion`), `409 conflict` (already an origin of the app, in force or waiting; more than 20; the scope given to the org just now), `429 rate_limited` (as above) | 12 |
+| `POST /v1/platform/apps/:appId/origins/remove` | `{remove: [1–20], expectedVersion}` | `200 {version}`: stopped at once (a waiting one cancelled, one in force ended) | `404`, `400 bad_request` (not an origin of the app), `409 version_conflict` | 11 |
+| `POST /v1/platform/changes/:changeId/cancel` | `{}` | `200 {change: {changeId, appId, origin, display, idn, status, activeFrom, cancelledAt}}` | `404 not_found` (also any change no platform key of the org proposed: a member's, staff's or another kind's), `409 not_pending` (already in force, cancelled or ended) | 11 |
+| `POST /v1/platform/apps/:appId/suspend` | `{suspended: true \| false}` | `200 {suspended}` (the view's object); already in that state: nothing written, nothing counted | `404`, `403 forbidden` (resuming a suspension a member set or took over), `429 platform:suspensions:hour` (a suspension past the org's 60 a clock hour, D935) | 10 |
+| `POST /v1/platform/apps/:appId/keys` | `{}` | `201 {key: {id, key, createdAt, revokedAt: null}}` | `404`, `409 key_limit` (5 unrevoked), `429 rate_limited` (`platform:keys:hour`, `…:day`), `503 rate_limiter_unavailable` | 10 |
+| `POST /v1/platform/apps/:appId/keys/:keyId/revoke` | `{}` | `200 {}`, or `{warning: "last_key"}` when it was the app's last valid key (the app stops working) | `404` (no such key of the app), `409 conflict` (already revoked; not counted), `429 platform:key-revokes:hour` (past the org's 20 a clock hour: a revocation can't be undone, so fewer than suspensions; D935 after PR 161's review) | 10 |
+
+Every write can also answer `409 idempotency_conflict`, `409 conflict` and `409 already_applied` (idempotency, above)
+and `409 version_conflict` (the state moved). **Costs** are hot-DB statements at most (the key's read, the announced
+keys' list, the call log's row and its last-used mark, and the operation's plan read, batch and a failed batch's
+diagnostic read), charged to the org's bucket before the route runs; each route holds `PLATFORM_DB_LIMITS` (3 reads, 2
+batches, 12 statements through the hot DB; the announced keys' list is read outside it). Rows read on an org with 10
+apps of 20 web addresses and 5 keys each, pinned by `apps/api/test/platform-ops.test.ts`: the list about 350, a read
+about 40, a create about 250 and a proposal about 280 (both count the org's waiting web addresses; a proposal twice, in its plan
+read and its batch), the others 25 to
+70. An app with thousands of revoked keys costs the platform no more: the view reads its 20 newest keys down an
+index, and every key write (the console's and staff's too) reads only the keys unrevoked or in their grace and the one
+it names (after PR 157's review; tested with 3 000 revoked keys). Not yet the console's and staff's own app read
+(`getApp`), which still lists every key of the app (open, D929).
+
+**The rules, by operation:**
+
+- **Create** (A4.4, L15, L16): only on an existing scope (no chain read, no new scope); the app's User ID mode and its
+  creator come from the scope's row inside the batch (`INSERT … SELECT`: `user_ids = 'app'`, `created_by_kind =
+  'platform'`); its first publishable key; its web addresses as **platform proposals** (below), never staff
+  proposals, never a waiver. The name follows the app name rules and must not read like another app's name **on the
+  same scope** (any creator; compared as console-core `appNameLookalikeKey`: the look-alike skeleton, "rn" as "m",
+  "vv" as "w", spaces, punctuation and the Arabic tatweel left out, so "ACME-swap", "Acrne Swap" and "Àcmé Swap" are
+  "Acme Swap"); apps of other scopes or orgs are never compared. The refusal never names the other app. Two creates racing on one scope: one writes (the batch holds the scope's
+  apps as read).
+- **Web addresses** (A4.5, M7, N3): checked with the **live-scope rules on every scope** (no loopback, no
+  `http://localhost:*`, no `http`, no host label mixing scripts); at most 20 in force or waiting per app (a partner on
+  the network's widget spends one on the widget's origin; two apps may list the same origin). Each is a guarded change
+  proposed by the `platform` (its proposer id the key's), announced by the admin Worker's email (never by the CLI's
+  `app:changes:announce`, which refuses it) and in force **at least 24 hours after its announcement** (the greater of
+  `appChangeDelayMs` and the platform minimum; a `local*` test env on testnet keeps its own delay), unless an owner
+  of the organisation who is an on-chain owner of the scope confirms it first ("Owner confirmations" below: then it is
+  in force at once; nothing else brings one in sooner). No waiver, no expedite. The database holds that time (`platform_origin_waits`, migration 0033): no writer, the CLI or a bare D1
+  write included, can bring it forward. A revocation of the key, the switch-off and a freeze cancel every one still
+  waiting (D918).
+- **Cancel** (H2): only a waiting web address a platform key of the org proposed, on an app in the reach.
+- **Suspend and resume** (L4): the partner bit (4). The platform's suspend holds it only when it was clear
+  (`apps.partner_bit_by = 'platform'`); a member's suspend (`ConsoleRpc.setSuspended`) always leaves it a member's,
+  and over the platform's it takes it over (a `suspension.set` ledger row `{bit: 4, takenOver: true}`). The platform
+  resumes only a suspension it holds; Journear's bits are never the platform's to clear.
+- **Kill switches** (A4.3): remove, cancel, suspend (`true`) and key revoke work while the org is frozen, are paid
+  from the org's own kill bucket only (never the ordinary buckets or the console's) and, past a key's ordinary windows,
+  counted on the key's own kill-switch reserve (10 a minute, 100 a UTC day). **D935:** only the remove is counted by the
+  platform's breaker (10 an org, 30 across orgs a rolling hour; each org's first 5 of its hour pass whatever the global
+  count), and one that changed nothing gets its slot back; its `breaker_global` wait is when it would pass (the org
+  under its limit and, under its floor or the global count under its limit). Suspend (`true`) and key revoke are **stops**: outside the
+  breaker, each on its own quota on `platform:<orgId>`, taken just before the batch like the other quotas, so one
+  already in that state, already revoked or not found never counts: `suspensions:hour` (60 a clock hour) and, since a
+  revocation can't be undone, `key-revokes:hour` (20 a clock hour, the console's figure; after PR 161's review);
+  `429 platform:suspensions:hour` / `platform:key-revokes:hour`. The cancel is counted by none of these. Everything else answers `403 forbidden` while the org is frozen.
+
+**Quotas** (A5; console-core `PLATFORM_OPS_LIMITS`; per org, on the pinned object `platform:<orgId>`): app creations
+2 a clock hour and `platform_orgs.creations_per_day` (default 5) a UTC day; web address proposals, counted per address,
+20 a clock hour and `platform_orgs.proposals_per_day` (default 30) a UTC day; publishable key creations 20 a clock
+hour and 50 a UTC day; suspensions that change something 60 a clock hour
+(`suspensions:hour`) and publishable key revocations that do 20 (`key-revokes:hour`, D935); at most 30 web addresses waiting at once across the org's apps (checked in the plan read of a create and, since PR
+160's review (M1), of a proposal, answering `429` `platform:waiting_origins` with `retry-after: 3600` before any quota
+unit is taken; and again in the batch's predicate, where a race still answers `409 version_conflict`); at
+most `platform_orgs.max_apps` (default 10) apps created through the platform and not deleted (in the create's
+predicate: `409 app_limit`). A window is taken only after the write's plan read and checks, just before its batch, so
+a refused write or a retry answered by its replay never spends it; one taken is given back only when no ledger row
+with the request id exists (a write that committed but whose answer was lost keeps its count). A refusal is `429
+rate_limited` with `limit` and `retry-after`; the first of each window in a clock hour writes a `platform_quota`
+security event. The windows' limiter failing is `503 rate_limiter_unavailable`.
+
+## Platform screens (`src/platform/activity.ts`; D930) · P5
+
+What the partner console's and the admin portal's platform screens read (`docs/partner-platform-spec.md` A11). Reads
+only; no route, field or method here gives anyone a reach they didn't have (a console member already sees every app
+of the org; staff every org).
+
+| Method | Who | Input | Answer |
+|---|---|---|---|
+| `ConsoleRpc.platformCalls` | a member (the console's route lets any member read it, frozen orgs too) | `{orgId, appId?, before?, limit ≤ 50}` | `{calls: PlatformCallView[], next?}`: the org's `platform_calls`, newest first, without `ipPrefix`. Cost 1 read |
+| `AdminRpc.platformCalls` | staff | the same | the same with `ipPrefix` (the caller's /24 or /48) |
+| `AdminRpc.platformQueue` | staff | `{limit ≤ 100}` | `{origins: PlatformQueueOrigin[], keys: PlatformKeyView[]}`: every `origin_add` a platform key proposed that is pending and not in force (unannounced first, then the soonest), on an app not deleted, with its app, org, scope, decoded form, key id and label, proposal time, `notifiedAt` and `activeFrom` once announced; and every key awaiting acceptance or waiting, oldest first (the staff view) |
+
+`platformCalls` reads one page through a window of the org's newest `PLATFORM_CALLS_SCAN` (1 000) calls before
+`before` (the index is `(org_id, seq)`; narrowed to an app, the page holds that app's calls among them), so a page
+reads at most that many rows. `next` is the last call shown when there are more, else, narrowed to an app with the
+window full, the window's oldest call (Older looks further back).
+
+The app views (`getApp`, staff's and the console's): `createdByKey` (an app the platform created: the `pkc_…` that
+created it, the creator of its first publishable key, which the create's batch writes) and `partnerBitBy` (`member`
+or `platform`, only while bit 4 is set; a bit set before migration 0033 reads `member`); `listApps`' summaries carry
+`createdByKind`. The console's app and audit answers add `keyLabels` (`{pkc_…: label}`, from `listPlatformKeys`, the
+org's own keys) when the app or a page row names a platform key; nothing else reads it.
+
+**The change notice of a platform request** (`apps/admin/src/notices.ts`, D930; finding L14): the platform proposals of
+one request on one app (`platform.requestId`) go as **one** email to the security alias and every security contact,
+listing every web address with its own cancel link, then one `ackNotice` each. A request that reaches the end of a full
+page (20) is read again whole from a page wider by one request's most (`pendingNotices` with `limit` 40, from the same
+start), so no notice ahead of it can hold it back; only one still cut off then waits, logged `request_cut`. The email
+states the wait its ack gives (`platform.waitMs`: 24 hours outside `local*` test envs) as a **lower bound** ("no sooner
+than {date}, at least 24 hours after this email": the ack comes after every send, and a recipient may hold an earlier
+attempt's copy), and no waiver (none applies). `ConsoleRpc.setSuspended` answers `takenOver: true` when a member took the
+platform's suspension over; the console's `app.suspended` audit row then carries `takenOver` and the Audit titles it
+"Suspension taken over from your backend". Owners as recipients, the Confirm link and the
+"or sooner if an owner confirms it" line are piece P10's (next section).
+
+## Owner confirmations (`src/changes/confirm.ts`, migration 0034, console migration 0007; D931) · P10
+
+A web address the platform proposed, or one staff add to a platform-created app or to any app of a scope marked as
+shared (**four eyes**, D917), waits at least 24 hours after its email (every env but a `local*` test env) unless a
+second person confirms it; then it is in force at once (`docs/partner-platform-spec.md` A15). The confirmation is a
+console step-up (kind `origin.confirm`, console migration 0007) or a second staff member's write; no platform route
+confirms.
+
+| Method | Who | Input | Answer |
+|---|---|---|---|
+| `ConsoleRpc.confirmOrigins` | a member actor only (the console: an `owner` of an active org, checked in the step-up's callback) | `{orgId, appId, changeIds: [1..20], stepUpJwt, stepUpId?}` | `{confirmedAt, changes: [{changeId, origin, display, idn}]}`. The token is verified (signature, console audience, `iat` ≤ 300 s, the member's own `sub`, the claim allow-list), then the plan read, then its nonce (console-core `originConfirmDigest`, domain `hana-id/console-origin-confirm/v1`, over the signer, env, org, app, scope and the sorted change ids with their web addresses), the on-chain owner of the app's scope (uncached `get_scope`) and the single use (`owner-actions:tokens`). Codes: `forbidden` (another actor, the token, the org frozen, the proposer), `not_owner`, `token_used`, `not_found` (one identical answer for any change not on this app of this org), `bad_request` (two requests, a repeat, more than 20), `not_pending` (not announced, cancelled, in force, confirmed, a member's or a plain staff proposal), `conflict` (the key, the switch, a Journear suspension), `version_conflict` (the state moved before the batch), `rate_limited`. Cost 6 |
+| `AdminRpc.confirmStaffOrigins` | staff (the Access identity) | `{orgId, appId, changeIds: [1..20], reason (≥ 20)}` | the same answer; only a staff proposal under four eyes, never by the staff member who proposed it (another Access subject **and** another email), never a platform proposal (`forbidden`) |
+| `ConsoleRpc.getConfirmation` | a member | `{orgId, changeId}` | `{confirmation: ConfirmationView}`: the app (name, scope, shared, up to 5 other app names of the scope and their count), the proposing request, who asked (`platform` with the key's id and label, or `hana`), when, and every web address of that request on that app with its state (`waiting_announcement`, `waiting`, `in_force`, `cancelled`, `ended`), its date if nobody confirms it and `confirmable`. `not_found` for a change that isn't the org's, or isn't a platform or four-eyes proposal. Cost 1 |
+| `ConsoleRpc.removalPreview` | the `link` actor (`POST /api/remove/preview`) | `{changeId, token}` | `{removal: {changeId, appName, origin, display, idn, confirmedAt, confirmedByKind, confirmedBy, orgId, until, removable}}` (the console answers the confirmer's email only for a current member of the org, staff as "Journear staff"); reads only. `forbidden` for a wrong, missing or expired token. Cost 1 |
+| `ConsoleRpc.removeOriginByLink` | the `link` actor (`POST /api/remove`) | `{changeId, token}` | `{removed: {changeId, appName, origin, display, idn}}`: the web address stops at once (its gate row goes, its change ends, one `origin.removed` ledger row with the `link` actor and `byLink: confirmation_notice`), the token held in the commit predicate; `not_pending` once removed; `forbidden` after its 7 days. Cost 6 |
+| `AdminRpc.confirmationNotices` | staff or the system | `{limit ≤ 50}` | `{notices: ConfirmationNotice[], stuck, notSent}`: one per confirmation call not yet noticed (its request id), oldest first (one that failed before after the rest, each backing off 5 minutes a failure up to an hour, retried until 7 days after the confirmation; after PR 159's third review); `stuck` counts those still retrying after 24 failures, `notSent` those whose 7 days ended unsent in the last 7 days, with the app, the org's security contacts, who confirmed (kind and id), who proposed (the key and its label, or the staff member's Access subject) and the web addresses |
+| `AdminRpc.armConfirmationLinks` | the system only | `{requestId, removals: [{changeId, removalTokenHash}]}` | `{removalUntil}`: before the notice's first send, each removal link's sha256 and its end (7 days from now), written once; the list must be exactly the confirmation's web addresses (`bad_request`); the same hashes again change nothing, others are `conflict` (after PR 159's review: a link that reached anyone works even while another recipient refuses) |
+| `AdminRpc.ackConfirmationNotice` | the system only | `{requestId}` | `{}`: every send was accepted (`conflict` before the links are armed); the notice's time is the database's now, once; a second ack `not_pending` |
+| `AdminRpc.noteConfirmationNoticeFailure` | the system only | `{requestId}` | `{failures}`: this run failed (owners unreadable, the email not rendered, the arming refused, a recipient refused); `confirmationNotices` offers it again only 5 minutes more after each failure (at most an hour), until 7 days after the confirmation (`CONFIRM_NOTICE_RETRY_MS`, after PR 159's third review); from 24 failures (`CONFIRM_NOTICE_STUCK_FAILURES`) it counts as `stuck` |
+
+**A confirmation's batch** (one compare-and-swap, four statements): the `origin.confirmed` ledger row (actor `member`
+with the step-up's `sub`, or `hana`; detail: the changes, the proposing request, the proposer kind, the key id or the
+staff reason), inserted only if the count of qualifying changes among the listed ids equals the list's length (the
+reach, the state, the key, the switch, the freeze, the suspension and the person, as read by the batch); then one
+`origin_confirmations` row per change; then the changes' `active_from` and their `app_origins` rows' `active_from` =
+now. No version bump (an owner's step-up in flight survives it). **The waits of staff proposals under four eyes**:
+`AdminRpc.addOrigins` and `AdminRpc.createApp` write a `staff_origin_waits` row per web address in the proposal's
+batch, by `INSERT … SELECT` from the app's creator and its scope's mark (the wait: the greater of `APP_CHANGE_DELAY_MS`
+and the platform minimum; the proposer's Access subject and email key); `ackNotice` then writes the earliest time and
+`active_from` from it, with no waiver; `pendingNotices` gives such a notice `secondPerson: {requestId, waitMs}`. A scope
+`createApp` marks as shared gives its first web addresses no `no_session` waiver. The views: `getApp`'s changes carry
+`requestId` (platform and four-eyes proposals), `secondPerson` and `confirmedAt`/`confirmedByKind`; the platform's
+`PlatformApp` origins carry `confirmedAt` (never who); D934: `getApp`'s origins and origin-add changes,
+`pendingNotices`' changes, the confirmation view's and the confirmation notice's changes, and every row of
+`AdminRpc.platformQueue` carry `frameOnly: true` for a frame-only web address (absent otherwise); `AdminRpc.platformQueue` adds `confirmed` (every web address a
+second person confirmed in the last 7 days, newest first, with who, when, `removed`, and `notice`: `sent`, `waiting`,
+`retrying` or `not_sent` (its 7 days of retries ended; such a row is kept 7 days more) with `noticeFailures`, after
+PR 159's second and third reviews) and `secondPerson` (staff
+proposals waiting for a second person). **Limits**: 20 confirmations a clock hour per member and 40 per org; staff in
+buckets of their own (20 per staffer, 100 across staff), never an org's, so a staffer naming an org can't use up its
+owners' confirmations (after PR 159's review); `origin-confirm:*` RateLimiter objects, every attempt counted before
+anything is read; a limiter that can't answer refuses (`rate_limited`). **Marking a scope as shared**
+(`AdminRpc.setScopeAppUserIds`) is refused (`conflict`, in words) while an app of the scope has a staff web address not
+working yet (waiting for its email or its time; a `no_session` waiver candidate among them), in the plan read and the
+commit predicate, and by 0034's triggers `scopes_app_user_ids_no_waiting_staff_origin` (an update) and
+`scopes_app_user_ids_insert_rules` (an insert that replaces the row, which also holds 0027's no-policy rule; after the
+second review) (after PR 159's review, L1): otherwise it would stay on the plain path. An app that was deleted doesn't
+count. Since the third review a scope row's `scope_id` never changes (`scopes_id_fixed`) and a scope with apps is never
+deleted (`scopes_no_delete_with_apps`), so no row can be renamed or swapped onto a marked scope's id.
+
+**The console's routes** (`apps/console/src/confirmations.ts`): `GET /api/confirmations/:changeId/org` (a session:
+`{orgId, appId}` of the first of the member's organisations, at most 10, whose change it is); `GET
+/api/orgs/:org/confirmations/:changeId` (any member: `{confirmation, ability: {allowed} | {allowed: false, reason,
+code}, role, now}`; the ability reads the scope's owners on chain to hide Confirm from an owner who isn't one);
+`POST /api/orgs/:org/actions {kind: 'origin.confirm', params: {appId, changeIds}}` (an owner: built from the API's
+view, each listed change confirmable, refused before any sign-in when it can't succeed), its callback runs
+`ConsoleRpc.confirmOrigins` and writes the `origin.confirmed` audit row with the step-up's id; `POST
+/api/remove/preview` and `POST /api/remove` (no session, the per-IP link limit and the CSRF rules, audited
+`origin.link_remove`).
+
+**The admin Worker** (`apps/admin/src/notices.ts`): a platform request's email (and a four-eyes staff request's, grouped
+by `secondPerson.requestId`) goes to the security alias, every security contact **and every owner** of the org (the
+console's members with role `owner`, not disabled; an org the console doesn't know has none), says "or sooner if an
+owner of your organisation confirms them" (staff: "or sooner if a second person confirms them") beside its lower-bound
+date, and carries a **Check and confirm in the partner portal** link to `{console}/confirm/:changeId` that only opens the
+page. `runConfirmationNotices` (second in the notice run; purpose `origin_confirmed`, past the provider's suppression
+lists) reads `confirmationNotices` and sends one email per confirmation to the same people ("Web address(es) confirmed
+for {app}": who confirmed, both people for a staff proposal, one removal link `{console}/remove/:changeId#t=` per web
+address, valid 7 days): it first arms the links (`armConfirmationLinks`, each link's sha256), then sends, then acks
+(`ackConfirmationNotice {requestId}`) once every send was accepted; a refused send acks nothing and the retry sends the
+same links. The staff route `POST /api/platform/confirm-staff-origins {orgId, appId, changeIds, reason}`
+calls `AdminRpc.confirmStaffOrigins` with the Access identity as the actor (CSRF and Access as every staff write).
+Since PR 159's review the notice step arms the removal links (`armConfirmationLinks`) before its first send, acks after
+every send was accepted, notes a failed run (`noteConfirmationNoticeFailure`, logging `notice_stuck` at error level
+from the 24th). Since the second review every failure counts (owners unreadable, the email not rendered, the arming
+refused, a send refused); since the third, a notice is retried until 7 days after its confirmation whatever the count,
+and `confirmationNotices`' `stuck` and `notSent` are logged as `notice_stuck` and `notice_not_sent` (error, `count`) on
+every run while any is left. **Which emails omit the staff id**: the
+confirmation email ("Journear staff" / "a second Journear staff member") and the proposal email of a staff request
+under four eyes ("Proposed by: Journear staff"). Other partner emails still name a staff proposer by Access subject
+(`changePending`'s "Proposed by: Journear staff (<Access sub>)", the platform key emails' `byWords`), as D704 decided;
+the ledger and the admin portal keep who. A second staff member's `reason` is in the `origin.confirmed` row's `detail`,
+which the partner portal's audit shows to the org's members (the admin form says so).
+
 ## D1 schema (`apps/api/migrations`)
 
 | Table | Key columns | Migration |
@@ -1888,17 +2890,35 @@ this key's public key, start at R with no chain read (skips up to 99 nonces) and
 | `apps` (added, C) | `org_id` (default `org_legacy`; a trigger keeps it equal to its scope's), `suspended_by` 0..7 (bitmask; a trigger sets `status` from it), `origins_version`, `settings_version` (compare-and-swap counters), `logo_key`, `deleted_at` (soft delete); index `apps_org_id`. Inserting an app needs its `scopes` row in its org with the environment its key's prefix names (trigger); changing one app's `org_id` or `scope_id` alone is refused, moving a scope's org moves all its apps | 0006 |
 | `app_keys` (C) | `id` PK (`key_…`; `key_legacy_<app id>` for the key each app had before 0006), `app_id`, `key` UNIQUE, `created_by`, `created_at`, `revoked_at` (may be in the future), `revoked_by`; the insert trigger needs the app and the prefix of its scope's environment | 0006 |
 | `app_origins` (added, C) | `active_from` ms (NULL: not announced, never matches; 0: migrated), `change_id` → `guarded_changes.id` | 0006 |
-| `guarded_changes` (C) | `id` PK (`gc_…`), `app_id`, `kind` `origin_add`/`policy_set`/`raw_sign_on` with its `origin` or `policy_json` + `policy_id`, `status` `pending`/`active`/`cancelled`/`ended`, the proposer (`member`/`hana`/`system`, id, step-up `sub`, time, country), `waiver` `loopback`/`no_session`, `notified_at`, `active_from`, `cancel_token_hash`, `activated_recorded_at`, expedite and end/cancel fields, `request_id`; indexes by app and status, unnotified, due | 0006 |
-| `app_changes` (C) | `seq` PK, `at`, `org_id`, `app_id`, `scope_id`, `kind`, `detail_json` (valid JSON, allowlisted fields), `actor_kind` `member`/`hana`/`system`/`link`, `actor_id`, `actor_sub`, `request_id` UNIQUE. Append-only: UPDATE refused, DELETE refused until a row is 60 months old (triggers). 0006 wrote one `migration.baseline` row per app (its origins, stored policies as stored, raw-signing values, suspension) | 0006 |
-| `security_events` (C) | `id` PK, `detected_at`, `kind` `drift`/`breaker`/`owner_cap`/`owner_allowance_low`/`home_budget_high` (0018, D541: `{day, derives, ceiling, thresholdPct}`, counts only)/`near_relay_budget_high`/`near_relay_balance_low` (0020, D736: amounts and the relay account, "NEAR relay"), org/app/scope, `detail_json`, `notified_at` | 0006, 0018, 0020 |
+| `platform_keys`, `platform_orgs` (D918) | `platform_keys`: `id` PK (`pkc_…`), `org_id`, `label` (1–40), `alg` `ES256`, `public_key` BLOB(65, 0x04…) UNIQUE, `thumbprint` UNIQUE, `scopes_json` (1–2 test scopes of the org: insert trigger), `status` `awaiting_acceptance`/`pending`/`active`/`cancelled`/`revoked`/`expired` (moves forward only: trigger), the registrant (`proposed_by_kind` `member`/`hana`, `proposed_by`, `proposer_sub`, `proposer_email_key`, staff's `proposer_email` and `proposal_note`), the acceptance, `notified_at`, `unconfirmed_active_from` (≥ `notified_at` + `min_delay_ms`; fixed once written), `active_from`, `expires_at`, `four_eyes` and `min_delay_ms` (written once), the confirmation (`confirmed_kind` `confirm`/`acceptance`, by, sub, email key, at; written once; four eyes in a CHECK), `cancel_token_hash`, `revoke_link_hash` + `revoke_link_until`, the cancel and revocation, `end_request_id`, the notices' marks, `last_used_at` (P3), `request_id` UNIQUE; triggers `platform_keys_insert`, `_fixed`, `_confirm_fixed`, `_not_early` (no earlier `active_from` without a confirmation), `_status_moves`, `_no_early_delete` (60 months after it stopped). `platform_orgs`: `org_id` PK, `enabled`, `frozen`, the quotas (`max_apps` 10, `creations_per_day` 5, `proposals_per_day` 30; for P4), `set_by`, `set_at`, `version`, `frozen_at` (every freeze's time; CHECK: a frozen row has one; an unfreeze waits 10 minutes from it), `review_json` (the switch-on's review). `platform_keys` also: `notice_failures`, `notice_failed_at`; CHECKs that four eyes' confirmation and a staff acceptance carry their email keys, that `active`/`expired` carry `active_from`, and that `expires_at` = `active_from` + 365 days; `_life_fixed` (a key's dates fixed once in force); triggers `_announced_now` (the first announcement never more than 5 minutes back by the database's clock, its wait from the database's now less 2 minutes), `_active_on_time` (`active` without a confirmation never before its date, plus 2 minutes), `_no_replace_update`, and the insert trigger refusing any id, public key, thumbprint or request id already held (no `INSERT OR REPLACE`). `platform_orgs` triggers: `_insert` (never replaced, never inserted with the switch on), `_org_fixed` (no row moved to another org), `_switch_on` (only with a review naming exactly the org's current keys, key expiry by the database's clock, never while frozen). A rebuild of either table must create every one of 0028's triggers again (its header names them). Nothing outside reads them; no trigger of 0028 reads the ledger's tables | 0028 |
+| `platform_requests` (D929) | `org_id`, `idem_hash` (sha256 of the Idempotency-Key, hex; PK with `org_id`), `key_id`, `method` `POST`, `path` (as sent), `body_sha256`, `request_id` UNIQUE (the ledger row's `pf_…`), `at`; index `at`. One row per platform write that committed, in its batch: a retry within 7 days is told from another call. Its insert trigger wants a ledger row of that key with that request id and refuses a replacing insert; no update; no delete within 7 days; purged after 7 days by `AdminRpc.purgePlatformCalls` (`platformRequests`) | 0033 |
+| `platform_origin_waits` (D929) | `change_id` PK (`gc_…`), `app_id`, `origin`, `key_id` (the proposing key), `min_delay_ms` (≥ 60 000: the wait from the announcement, 24 h outside `local*` test envs), `unconfirmed_active_from` (written once by the ack: at least the wait from the database's now), `at`. One per web address the platform proposed, written before its guarded change (whose insert trigger wants it); with the triggers of 0033 on `guarded_changes` and `app_origins` it holds the earliest time such a web address comes into force: never sooner, no waiver, no expedite, announced once and never back-dated (5 minutes' grace), recorded `active` only once due, never deleted while waiting, a cancelled one never back, never replaced. Goes with its change (an AFTER DELETE trigger). Not a column of `guarded_changes`: `ledger-check` holds that table's shape | 0033 |
+| `origin_confirmations` (D931) | `change_id` PK (`gc_…`), `app_id`, `origin`, `proposal_request_id`, `request_id` (the confirmation's ledger row), `confirmed_by_kind` `member`/`hana`, `confirmed_by` (the console user id or the Access subject), `confirmed_sub` (a member's step-up `sub`), `confirmed_email_key`, `token_sha256` (sha256 of the step-up token, never the token), `step_up_id` (the console action), `reason` (a staffer's, ≥ 20), `confirmed_at`, `notice_at`, `removal_token_hash` UNIQUE + `removal_until` (= `notice_at` + 7 days); indexes on `request_id`, the unnoticed and `confirmed_at`. One per confirmed change: the only record that lets `active_from` come before its earliest time (to the confirmation's time). Insert trigger: the confirmer's own `origin.confirmed` ledger row, never back-dated, no notice yet, a waiting announced platform proposal (a member confirming, the app in the key's reach, the key not revoked nor expired, the switch on) or a four-eyes staff proposal (another Access subject and email for a staffer), never by its proposer, the org not frozen, the app not deleted nor suspended by Journear; one token one set. Fixed but for its notice (once); kept while its change exists; goes with it | 0034 |
+| `staff_origin_waits` (D931) | `change_id` PK, `app_id`, `origin`, `proposed_by` (the Access subject), `proposer_email_key`, `min_delay_ms` (≥ 60 000), `unconfirmed_active_from` (written once by the ack), `at`. A staff `origin_add` on a platform-created app or a scope marked as shared needs it (trigger); with 0034's triggers on `guarded_changes` and `app_origins`: no waiver or expedite, announced once with its earliest time, never in force sooner unless confirmed, never back, never replaced or deleted while waiting. 0034 also replaces 0033's `guarded_changes_platform_not_early` and `app_origins_platform_not_early*` (a confirmation's time is the one earlier time allowed) | 0034 |
+| `app_keys` (indexes, P4) | `app_keys_app_recent` (`app_id`, `created_at` DESC, `id` DESC): the platform view's 20 newest keys; `app_keys_app_revoked` (`app_id`, `revoked_at`): the key writers' unrevoked and in-grace keys. Revoked keys are kept, so neither read grows with them (D929) | 0033 |
+| `apps` (added, P4) | `partner_bit_by` `'member'`/`'platform'`/NULL: who holds the partner suspension (bit 4); NULL with bit 4 set (as every suspension before 0033) reads as a member's. Never set while bit 4 is clear (triggers on update and insert); a replacing insert can't change it, nor `created_by_kind` | 0033 |
+| `platform_calls` (D927) | `seq` PK, `at`, `org_id`, `key_id` (`pkc_…`), `method` `GET`/`POST`, `route` (the template, `/v1/platform/…`), `app_id`, `status`, `code`, `request_id`, `ip_prefix` (CHECKs on each); indexes (`org_id`, `seq`) and `at`. One row per platform request authenticated and admitted ("Platform API"); append-only (triggers `platform_calls_no_replace`, `_no_update`, `_no_early_delete`: kept 13 months), purged monthly by `AdminRpc.purgePlatformCalls`. Nothing else reads it; no trigger of it reads another table. No secret, signature, nonce or body | 0032 |
+| `partner_labels`, `label_changes`, `label_controls`, `label_control_log` (D894) | An entry (`pl_…`: org, scope, removed, staff switch with its version); its versions (`lc_…`: the text as proposed, `doc_schema`, `doc_sha256`, `doc_bytes`, `context_key`, `apps_json` (1–8 live apps of the scope and org, trigger), `previous_id`, `status` `pending`/`active`/`cancelled`/`lapsed`/`blocked`/`ended`, the proposer and its step-up `sub`, `notified_at`, `active_from`, `cancel_token_hash`, allow, block (note, `was_live`), cancel and end fields with `end_reason`; what it says is fixed by trigger, kept 60 months); the switches (`'*'` or an org: `labels_off`, `review_required`, `version`) and their append-only log; `scopes.labels_version`; `security_events` kinds `label_proposed`, `label_blocked`, `label_live` | 0025 |
+| `guarded_changes` (C) | `id` PK (`gc_…`), `app_id`, `kind` `origin_add`/`policy_set`/`raw_sign_on` with its `origin` or `policy_json` + `policy_id`, `status` `pending`/`active`/`cancelled`/`ended`, the proposer (`member`/`hana`/`system`/`platform`, id, step-up `sub`, time, country; the kind held by the triggers `guarded_changes_proposer_kind` on insert and `guarded_changes_proposer_kind_update` on an update of it since 0027, D916: a new kind is a trigger change, never a rebuild; nothing proposes as `platform` yet), `waiver` `loopback`/`no_session`, `notified_at`, `active_from`, `cancel_token_hash`, `activated_recorded_at`, expedite and end/cancel fields, `request_id`; indexes by app and status, unnotified, due | 0006, 0027 (rebuilt: every row, index and trigger kept) |
+| `app_changes` (C) | `seq` PK, `at`, `org_id`, `app_id`, `scope_id`, `kind`, `detail_json` (valid JSON, allowlisted fields), `actor_kind` `member`/`hana`/`system`/`link`/`platform` (the trigger `app_changes_actor_kind` since 0027, D916, was a column CHECK; `platform` is a network's platform key, its id the key's `pkc_…`, and nothing writes it yet), `actor_id`, `actor_sub`, `request_id` UNIQUE. Append-only: UPDATE refused, DELETE refused until a row is 60 months old, an insert with a request id or `seq` already recorded refused (so `INSERT OR REPLACE` can't rewrite a row: `app_changes_no_replace`, 0027) (triggers). 0006 wrote one `migration.baseline` row per app (its origins, stored policies as stored, raw-signing values, suspension). 0027 rebuilt it keeping every row and its `seq` (the admin feed reads `changesSince(seq)`) | 0006, 0027 |
+| `security_events` (C) | `id` PK, `detected_at`, `kind` `drift`/`breaker`/`owner_cap`/`owner_allowance_low`/`home_budget_high` (0018, D541: `{day, derives, ceiling, thresholdPct}`, counts only)/`near_relay_budget_high`/`near_relay_balance_low` (0020, D736: amounts and the relay account, "NEAR relay")/`evm_relay_budget_high`/`evm_relay_balance_low`/`evm_relay_stuck`/`evm_relay_receipt_odd`/`evm_relay_nonce_taken`/`evm_billing_late` (0022, D848, D852: amounts, chain ids and the relayer's address, "EVM gas sponsorship")/`neon_compute_high` (0023, D872: `{month, threshold, hoursUsed, allowanceHours, computeUnits, estimate: true}`, once per month and threshold, 70 and 90)/`platform_quota`/`platform_auth_failures`/`link_lookup_volume` (0027, D916: the platform API's and the linking view's; the linking view writes it since D925: `{limit: 'member_hour' \| 'org_day' \| 'org_week', windowStart, windowMs, threshold}`, an org's with `org_id`, a member's with no `org_id` and `memberId`, `crossedInOrg`; written by the first look-up past the threshold whose write succeeds, its id deterministic per window)/`shared_wallet_policy`/`shared_scope_unmarked` (0027, D916: D915's drift findings, with the `drift` finding's detail), org/app/scope, `detail_json`, `notified_at` | 0006, 0018, 0020, 0022, 0023, 0024, 0025, 0027 |
+| `neon_compute` (D872) | `month` (`YYYY-MM`, UTC) PK, WITHOUT ROWID; `first_at` (the month's first noted wake-up: after the 1st in the month counting began), `closed_ms` (the closed awake windows' total), `win_start`, `win_end` (the open window: a wake-up's opening to 5 minutes after its close), `windows`, `alerted` (0, 70, 90), `updated_at`: one row a month, one UPSERT per usage-ledger wake-up, only with `NEON_PLAN` (`apps/api/src/usage/neon-compute.ts`). No user data; kept | 0023 |
+| `neon_admin_runs` (D872) | `key` PK (`cron.last_run`, `ledger_cron.last_run`, `ledger.health`), `value_json` (≤ 4096, JSON), `updated_at`, WITHOUT ROWID: the admin crons' records as handed over by `AdminRpc.neonWake`, for the System status page | 0023 |
+| `near_relay_billing` (N, D863) | (`network`, `tx_hash` base58) PK, WITHOUT ROWID; `org_id`, `app_id`, `environment`, `kind` `delegate`/`activation`, `relay_code`, `outcome` `pending`/`executed`/`failed`/`not_executed`/`unknown`, `had_failed_receipt`, `figures_from`, `block_hash`, `block_height`, `block_time`, `gas_burnt`, `tokens_burnt`, `attached_yocto`, `receiver` (a delegate's contract; NULL for an activation), `methods_json`, `relayer_pk`, `relayer_nonce`, `created_at`, `final_at`, `mirrored_at`, `tries`, `next_try_at`; indexes: the to-do list (`next_try_at` where not copied), the key's nonces |
+| `evm_sponsor_billing` (X, D852) | (`chain_id`, `record_key`: the transaction hash, or `send:<id>` for a charge without one) PK, `send_id` UNIQUE (no foreign key), `org_id`, `app_id`, `environment`, `tx_hash`, `block_number`, `block_timestamp`, `outcome` `executed`/`reverted`/`not_executed`/`cancelled`/`mined`/`lost`/`consumed_elsewhere`, `gas_used`, `effective_gas_price_wei`, `execution_wei`, `l1_fee_wei`, `operator_fee_wei`, `total_cost_wei`, `settled_wei`, `call_count`, `targets_json`, `with_setup`, `created_at`, `settled_at`, `mirrored_at` (copied to the ledger). No personal data; never pruned, not erased with a user. Not live | 0022 |
+| `evm_sponsor_sends` (X, D848) | `id` PK (`es_` + 32 hex), `app_id`, `chain_id`, `account` (EIP-55), `user_id` → end_users ON DELETE CASCADE (NULL without a directory user), `digest`, `execute_nonce`, `tx_hash`, `relayer_nonce`, `reserved_wei`, `settled_wei` (decimal strings), `tx_hashes` (JSON, every hash the relayer reported, ≤ 80), `deadline`, `gas_limit`, `fee_cap_wei`, `l1_bound_wei`, `op_bound_wei`, `replay`, `call_count`, `targets_json`, `with_setup` (the batch's shape, for its billing record), `status` `sending`/`sent`/`executed`/`reverted`/`not_executed`/`mined`/`timeout`/`unknown`/`refused`/`lost`/`consumed_elsewhere`, `request_id`, `created_at`, `updated_at`; indexes (`chain_id`, `digest`, `created_at`), `account`, `user_id`, (`app_id`, `created_at`), the open rows, `created_at`. One row per sponsored send that reached the reservation; read for a copy's answer and by the reconciler; erased with the user (cascade; `uid-erase` by ids and addresses); pruned after 24 months. Not live | 0022 |
 | `org_security_contacts` (C) | (`org_id`, `email` lowercased) PK, `added_by`, `added_at` | 0006 |
 | `session_markers` (C) | `app_id` PK → apps, `first_at` ms: written once, when the relay of a session-pool request on a scope with no `first_session_at` settled; the `no_session` waiver's sign besides `first_session_at` (D220). No user data | 0009 |
 | `apps` (added, H2, 0016) | `first_login_at` ms or NULL: the app's first successful login (Google or email), written once by `markFirstLogin` while the gate read it as NULL; no write after that. NULL hides the app from anyone but its scope's own users in `GET /v1/home/apps` (D462). Backfilled from session markers, vault shares, user events, identity tokens and email sessions |
 | `apps` (added, L) | `login_methods` `'google'` (default) / `'email'` / `'google,email'` (CHECK): the sign-in methods the app offers (read only by `GET /v1/app` and for email tokens, never in the gate; the email issuer reads it too) | 0010 |
 | `email_usage` (L) | (`app_id` → apps, `day` `YYYY-MM-DD` UTC) PK, `email_sessions`, `links`: email logins and new links per app and day, as `identity_usage`; copied hourly to the ledger's `usage.email_counts` (D233) | 0010 |
-| `end_users` (W) | `user_id` PK (the internal id: `hu_` + 26 Crockford base32 characters of the uid of the account root, D312; staff only), `token_sub` (the User ID partners see: the identity token's `sub`, `u1_…`, 25 characters; unique, D346), `support_code` (the Support ID's 8 characters: Crockford base32 of the first 5 bytes of `token_sub`'s 16; indexed), `scope_id`, `created_at` (MIN), `last_seen_at` (MAX); indexes by scope and by recency, ties by `token_sub`. Personal data (pseudonyms per scope) | 0011 |
+| `end_users` (W) | `user_id` PK (the internal id: `hu_` + 26 Crockford base32 characters of the uid of the account root, D312; staff only), `token_sub` (the User ID partners see: the identity token's `sub` on the scope's `'scope'` apps, `u1_…`, 25 characters; unique, D346; an `'app'` app's own is in `end_user_apps`, D919), `support_code` (the Support ID's 8 characters: Crockford base32 of the first 5 bytes of `token_sub`'s 16; indexed), `scope_id`, `created_at` (MIN), `last_seen_at` (MAX); indexes by scope and by recency, ties by `token_sub`. Personal data (pseudonyms per scope) | 0011 |
 | `end_user_wallets` (W) | (`user_id` → end_users, `chain` `stellar`/`evm`/`near` (0019, D756), `address`: 42 to 64 characters, a NEAR implicit account id 64 lowercase hex) PK, `key_index`, `first_seen_at` (MIN), `last_used_at` (MAX: the last login that recorded it; both are the client's `issuedAtMs`, ±5 min, so never a basis for a choice); index on `address` (a Stellar or EVM address may be under several users: a reused key); unique `end_user_wallets_one_near` on (`user_id`, `key_index`) where `chain = 'near'` (D762) | 0011, 0019 |
 | `end_user_identities` (W) | (`scope_id`, `identity_key` hex) PK, `user_id` → end_users (indexed), `provider`, `sub` (NULL for a member seen only on chain; indexed), `role` `root`/`member`, `status` `active`/`pending`/`unlinked`/`cancelled`, `effective_at` (a member's link; pending reads as active once passed), `first_seen_at`, `observed_at` (a write lands only when no older than the row's). Holds Google and email `sub`s: staff only; `ConsoleRpc` never selects `sub` or `identity_key` | 0011 |
+| `scopes.app_user_ids`, `apps.created_by_kind` (D915) | `app_user_ids` 0/1 (default 0; CHECK): the scope is shared by several partners' apps (`AdminRpc.setScopeAppUserIds`); trigger `scopes_app_user_ids_one_way` refuses 1 → 0, `scopes_app_user_ids_no_policy` refuses 0 → 1 while an app of the scope that isn't deleted has `auto_approve_policy`, `auto_approve_pending` or an open `policy_set` (migration 0027 re-creates it word for word around its `guarded_changes` rebuild), `scopes_app_user_ids_test_only` and `scopes_app_user_ids_insert` refuse a mark on a live scope, `scopes_app_user_ids_insert` also an insert that would replace a marked row unmarked (`INSERT OR REPLACE`, an upsert), `scopes_app_user_ids_no_delete` deleting a marked row. `created_by_kind` `'hana'` (default) / `'platform'` (CHECK; console-core `APP_CREATOR_KINDS`): who created the app; `apps_created_by_kind_fixed` refuses a change. Nothing writes `'platform'` until the platform API (spec piece P4). Read in every app read (`APP_COLUMNS`), so the migration goes before the API | 0026 |
+| `apps.user_ids` (D919) | `'scope'` (default) / `'app'` (CHECK; core `APP_USER_ID_MODES`): which User ID the app gives its users (the identity token's `sub`, the session answers' `supportId`). Written once at creation by `INSERT … SELECT` of the scope's mark (`AdminRpc.createApp`, `admin app:create`): `'app'` on a scope with `app_user_ids` = 1, `'scope'` otherwise. Triggers: `apps_user_ids_insert` refuses an insert whose mode isn't the mark's (the default on a marked scope included, a missing scope row, and a replacing insert or upsert that would change an existing app's mode or, for an app whose mode isn't `'scope'`, its scope), `apps_user_ids_fixed` any change, `apps_app_ids_scope_fixed` a change of `scope_id` for any app whose mode isn't `'scope'`, `apps_user_ids_no_delete` a hard delete of such an app or of any app on a marked scope (apps are only soft-deleted). `createApp`'s commit predicate holds the mark it read (a mark set in between: `version_conflict`), and its `app.created` ledger row records `userIds`. Every app that existed before 0030 is `'scope'`. Read in every app read (`getAppByKey`, `APP_COLUMNS`), so the migration goes before the API; `getApp` answers `userIds` | 0030 |
+| `end_user_apps` (W, D919) | (`user_id` → end_users `ON DELETE CASCADE`, `app_id` → apps `ON DELETE CASCADE`, as `name_shares`) PK, `app_sub` (`u<digit>_…`, 25 characters: the User ID that app gives the person, `u1_` today, a `u2_` re-key allowed; indexed), `support_code` (8 Crockford characters; indexed), `first_seen_at`, `last_seen_at` (MIN and MAX of every write; both IDs rewritten with every write, from the env's key); `app_id` indexed (a soft delete cascades nothing: the rows outlive an app's deletion by 30 days). Which apps of a marked scope a person signed in on, with that app's IDs (the scope-level ones for a `'scope'` app): upserted in the directory's batch after `/v1/login` (`syncAfterLogin`, and the linked login's `syncAccount`) and `/v1/wallets/record`, by an `INSERT … SELECT` that writes only for an app of a marked scope and picks the ID by the stored mode (7 rows read on a marked scope, 3 elsewhere: pinned in `app-user-ids.test.ts`); trigger `end_user_apps_insert` refuses a row for an app not on the person's scope or a scope not marked. Nothing is backfilled. Purged with the person (`purgeDirectory`, the erase script) and 30 days after the app's deletion. Personal data, as the directory; no Google `sub`, email or address | 0030 |
+| `end_user_apps_user_recent` (D925, after PR 153's review) | Index `(user_id, last_seen_at DESC, app_id)` on `end_user_apps`: a person's apps newest first, so the linking view's and the staff lookup's per-person lists stop at their 100-app cap. Additive, no row written; the API works without it (a person on many apps then costs a sort) | 0031 |
 | `apps.mainnet_demo` (D428) | 0/1, default 0: Hana staff's switch for the mainnet demo exception to D39 (`AdminRpc.setMainnetDemo`, `admin app:settings --mainnet-demo`); triggers `apps_mainnet_demo_test_only_insert`/`_update` refuse 1 for an app whose scope isn't `test` | 0013 |
 | `user_events` (D428, D430) | `id` PK, `kind` `key_exported`/`mainnet_signature`, `app_id` (NULL only for a `key_exported` row, a Hana Home derive: D520, 0018), `scope_id`, `user_id` (`hu_…`; required for both kinds), `chain` (`stellar`/`evm`, and `near` for a `key_exported` row only since 0019, D759), `network` (EVM chain ID or `pubnet`), `address` (a signature's wallet), `usd_micros`, `request_id`, `at`; indexed by user, by address and by app. No key, token, signature, bytes or path. Personal data (an internal id or an address with times): kept 24 months, and no longer than its scope's wallet directory (the monthly job's `AdminRpc.purgeUserEvents`); an erasure request (`uid-erase`) deletes the user's rows by internal id and by each of their wallet addresses (D433) | 0013 |
 | `home_usage` (D523, D540, 0018) | `day` PK (`YYYY-MM-DD`, UTC), `unrecorded` (those held to the 20% share, D540), `derives` (Home derives of that day): incremented atomically by `POST /v1/home/login` right before it relays, refused at `HOME_DERIVES_PER_DAY`. A count only, one row a day: nothing personal |
@@ -1981,6 +3001,15 @@ jobs (one failing doesn't skip the others):
 - **NEAR relay funds, the same hourly run** (`near/relay-funds.ts`, D736). One `view_account` of `near.relay.account`:
   below `near.relay.lowBalanceNear` (default 2 NEAR) or missing writes one `near_relay_balance_low` security event a UTC
   day. Off without `NEAR_RELAY` and `NEAR_RELAY_KEYS`, or off testnet. NEAR down is logged (`near_relay_funds_check`).
+- **EVM sponsorship's relayer, every run** (`evm/sponsor.ts` `checkEvmSponsorRelay`, D848; not live). First the audit
+  rows' retention (rows older than 24 months, 500 a run, with or without sponsorship on); then per configured chain:
+  the relayer's balance below `lowBalanceEth` writes `evm_relay_balance_low` (once a UTC day per chain); the relayer
+  object's oldest pending transaction over 5 minutes writes `evm_relay_stuck` (once an hour per chain); then the
+  reconciler (`evm/sponsor-settle.ts`, "EVM gas sponsorship"). Before the config check (records outlive sponsorship being
+  switched off): the billing records' copy to the usage ledger (`mirrorEvmBilling`, 5 × 200 a run, only with
+  `USAGE_DB`) and the late-record check (`evm_billing_late`). Nothing but these and the retention without the config,
+  the binding and the key secret; outside the positional job list; RPC or relayer failures are logged (`evm_sponsor_relay_check`)
+  and never fail the run.
 - **Drift detection, the same hourly run** (`changes/drift.ts`, C5). It checks that every origin in force is explained
   by an announced `origin_add` whose clock had passed when the row came into force, or by the 0006 baseline
   (`active_from = 0`, listed in `migration.baseline`). It checks that every stored or pending policy and every
@@ -1989,7 +3018,17 @@ jobs (one failing doesn't skip the others):
   while no later `app_changes` row ended it (`origin.removed` or the `removed` of a member's `origin.proposed`,
   `policy.removed` / `.activated` / `.pending_dropped`, `raw_sign.off`). Keys, suspension bits and deletion aren't checked. Anything else is a direct D1
   write: it gets a `drift` security event, once per finding (the id is derived from the finding), at most 100 per
-  kind per run. An `app.created` row alone explains nothing (D228).
+  kind per run. An `app.created` row alone explains nothing (D228). D915: an auto-approve policy on an app of a marked
+  scope or created by the platform (not deleted) is a finding whatever explains it, a `shared_wallet_policy` event
+  since migration 0027 (D916; a `drift` event on a D1 without it, chosen by reading `security_events`' SQL once a run
+  with such a finding; one recorded under either kind isn't recorded again): `what: 'shared_wallet_policy'`
+  with `source` `policy` or `policy_pending` (with its `policyId` and the app's `settingsVersion`) or `change` (an open
+  `policy_set`, its `changeId`). A scope counts as marked by its column, a missing scope row, or a `scope.app_user_ids`
+  ledger row; an app by a creator other than `hana`. One finding per app, source and `settings_version` (or change
+  id): a policy forged again after the kill switch (which bumps the version) is reported again. Findings already
+  recorded are left out of the read, in a fixed order, so standing ones never crowd out a new one. A scope whose latest
+  ledger mark isn't in its column (or whose row is gone) is a `shared_scope_unmarked` event (`drift` before 0027), `what: 'shared_scope_unmarked'` (`app_id` NULL, `markSeq`,
+  `scopeRow`), once per mark.
 
 ## Configuration (Worker bindings)
 
@@ -2022,6 +3061,10 @@ Vars are generated from `envs/<env>.json` by `apps/api/scripts/gen-wrangler.ts` 
 | `OWNER_RELAYER_KEYS` | secret | `.secrets/<env>/owner-relayer-keys.json` | same format; absent → owner actions 503 |
 | `NEAR_RELAY` (N) | var, optional | `near.relay` | JSON `{account, receivers, maxGasTgas?, dailyBudgetNear?, appDailyBudgetNear?, perSenderPerDay?, perAppPerDay?, relaysPerDay?, activationsPerAppPerDay?, activationsPerDay?, lowBalanceNear?, activationYocto?, requireKnownAccount?}`; unreadable or absent → the NEAR relay answers 503 (D733) |
 | `NEAR_RELAY_KEYS` (N) | secret, optional | `.secrets/<env>/near-relay-keys.json` | JSON array of `ed25519:` full-access keys of `near.relay.account`; absent → the NEAR relay answers 503 (D734) |
+| `EVM_SPONSOR` (X) | var, optional | `evm.sponsor` (D834) | JSON: the relayer address, chains and staff-only allowlist (`evm/sponsor-config.ts`); absent or refused → every sponsorship route `503 sponsorship_unconfigured` |
+| `EVM_RELAY_KEYS` (X) | secret, optional | `.secrets/<env>/evm-relay-keys.json` | JSON array of one `0x`-hex secp256k1 key, the relayer EOA's; read by the relayer object only (the handlers check it is set) |
+| `EVM_SPONSOR_RPC_<chainId>` (X) | secret, required for each sponsored chain outside `local*` envs | set by the Tech Lead | a keyed https RPC URL, the one endpoint sponsorship reads that chain from; without it a non-local env is `503 sponsorship_unconfigured` and `deploy-check` fails; never logged |
+| `EVM_RELAYER` (X) | Durable Object binding, optional | the relayer build's `gen` (not yet) | `EvmRelayer`, one object `evm-relayer-<chainId>-0`; absent → `503 sponsorship_unconfigured` |
 | `OWNER_POOL_ALLOWANCE_YOCTO` (C6) | var, optional | not generated | the allowance (decimal yocto) the owner-pool keys were added with, when deploy-contract ran with another `--owner-relayer-allowance` than 0.5 NEAR: the base of the hourly `owner_allowance_low` check |
 | `COINGECKO_API_KEY` | secret, optional (D436) | set by the user; `.secrets/<env>/coingecko-api-key` if a copy is kept | a CoinGecko key (Pro, else Demo) for the sandbox mainnet demo's prices; without it the public API, then the fixed table |
 | `KEYS_UPDATER_KEY` | secret | `.secrets/<env>/keys-updater.json` `private_key` | function-call key on the signer with exactly the updater methods (installed by `add_updater_key`, G); absent → cron skips JWKS sync |
@@ -2041,6 +3084,7 @@ Vars are generated from `envs/<env>.json` by `apps/api/scripts/gen-wrangler.ts` 
 | `USER_ID_KEY` (C4) | secret, optional | `.secrets/<env>/user-id-key`, from `usage-setup <env> user-id-key` | base64 of 32 bytes; the uid key. Absent or malformed → events without uid (`usage_uid_unavailable`); never logged |
 | `DB` | D1 | `cloudflare.d1Name`, id from `--d1-id` | `migrations_dir: migrations` |
 | `USAGE_DB` (C4) | Hyperdrive, optional | `gen --usage-hyperdrive-id <id>` (kept on regeneration for the same Worker and D1 database; `off` drops it; `localConnectionString` an unroutable placeholder for `wrangler dev`) | the ledger writer's config (role `usage_writer`, caching disabled). Absent → capture off, every endpoint as before |
+| `NEON_PLAN` (D872) | var, optional | `usage.neonPlan` | JSON `{computeHoursPerMonth, computeUnits}`: a Neon plan with a monthly compute allowance (the free plan). With it every usage-ledger connection is noted in D1 (`neon_compute`) and `neon_compute_high` raised at 70% and 90% of the estimate; absent, nothing is noted (the admin Worker gets the same var) |
 | `RELAYER_KEY`, `RATE_LIMITER`, `LOGIN_RELAY` | Durable Objects | classes `RelayerKey`, `RateLimiter`, `LoginRelay` | |
 | `VAULT_IP_LIMIT`, `VAULT_SHARE_LIMIT` | Rate Limiting (`ratelimits`) | `gen` writes them (`src/vault/limits.ts`): namespaces `95001`, `95002`; 60 and 10 per 60 s | vault per-IP and per-share limits, per location (D95); a namespace id is account-wide, keys carry the env name |
 | `VAULT_STATUS_IP_LIMIT`, `VAULT_STATUS_SHARE_LIMIT` | Rate Limiting (`ratelimits`) | `gen` writes them (`src/vault/limits.ts`): namespaces `95005`, `95006`; 600 and 30 per 60 s | `POST /v1/vault/share-status` per IP and per share, per location (D690) |
@@ -2252,10 +3296,17 @@ the request's id and `cf-connecting-ip`.
 
 | Route | Request → answer | Notes |
 |---|---|---|
-| `POST /api/orgs/:org/actions` | `{kind, params, returnTo?}` → `{id: "act_…", kind, decoded, expiresAt, returnTo}` | An owner of an active org. Builds the canonical action and its Google nonce: the origin-change layout (`origin.add` `{appId, add, remove?}`: normalised, checked against the API's origin rules with `NETWORK` and `REFUSED_ORIGINS`, ≤ 20 origins), the settings-change layout (`policy.set` `{appId, policy}`, validated by `@hana-id/core/policy` at the app's session TTL; `raw_sign.on` `{appId}`, live apps only), the contract's owner-action layout at the scope's `action_nonce` read with an uncached `get_scope` (`owner_action` `{scopeId, method, change?, changeId?, aud?}`: `propose_change` with `{kind: "AddClient", aud, clientProof, piiWarningAccepted: true}`, `{kind: "SetAllowShared"}` or `{kind: "SetOwners"}` (built from the org's owners, D353), `cancel_change`, `remove_client`, `disable_shared_login`; the member must be an on-chain owner, else `403 not_owner`), else the generic step-up layout bound to this session (`app.resume` `{appId}`, `app.settings` `{appId, persistence?, sessionTtlMs?, idleTtlMs?, googleWebClientId?}`, `member.invite` `{email, role}`, `member.role` `{userId, role}`, `member.remove` `{userId}`, `org.policy` `{requiredHd}`, D355). `returnTo` `{page, appId?}` names the page that started the action, where the action page's back link goes (D711): `page` from the kind's allowlist (`origin.add` origins; `policy.set`, `raw_sign.on` signing; `app.resume` suspend; `app.settings` sessions or email; `owner_action` scope or email; `member.*`, `org.policy` members; the first is the default without `returnTo`), and an app's page names the action's own app (`appId`, if given, must match) or, for `owner_action` from the Email login tab, an app of this org on the action's scope (`getApp`). A bad `returnTo` is refused before anything is stored: `400 bad_request` (not `{page, appId?}`, a page the kind has no use for, an app that isn't the action's or isn't on its scope), or `404 not_found` for an app that isn't this org's (missing, deleted or another org's: the same answer). The answer's `returnTo` is the path the console built from those ids (`/orgs/:org/apps/:app/<page>`, `/orgs/:org/scopes/:scope`, `/orgs/:org/members`), never a value from the request; it is stored with the action. Stores `pending_actions` for 5 min. `decoded` is what the page shows: origins with their display form and IDN flag, the validated policy with its `policyId` and label (the consent preview), on-chain owners as members, never a `sub`. Refused before any sign-in: `400 bad_request`, `origin_refused`, `policy_invalid`, `invalid_client_proof` (a pasted proof checked for its signature, `aud`, the client-proof nonce and the claim allow-list, D350), `403 not_owner`, `404`, `409 conflict` (a pending change of the same kind, 10 open invites, …), `503 near_unavailable`; a 48 KiB body cap |
+| `POST /api/orgs/:org/actions` | `{kind, params, returnTo?}` → `{id: "act_…", kind, decoded, expiresAt, returnTo}` | An owner of an active org. Builds the canonical action and its Google nonce: the origin-change layout (`origin.add` `{appId, add, remove?, frameOnly?}`: normalised, checked against the API's origin rules with `NETWORK` and `REFUSED_ORIGINS`, ≤ 20 origins; D934: `frameOnly` a subset of `add`, not the localhost wildcard, and the v2 layout when it isn't empty), the settings-change layout (`policy.set` `{appId, policy}`, validated by `@hana-id/core/policy` at the app's session TTL, and refused `policy_invalid` "Auto-approve is off for apps that share a wallet" before any sign-in for an app whose `sharedWallet` is set (D915); `raw_sign.on` `{appId}`, live apps only), the contract's owner-action layout at the scope's `action_nonce` read with an uncached `get_scope` (`owner_action` `{scopeId, method, change?, changeId?, aud?}`: `propose_change` with `{kind: "AddClient", aud, clientProof, piiWarningAccepted: true}`, `{kind: "SetAllowShared"}` or `{kind: "SetOwners"}` (built from the org's owners, D353), `cancel_change`, `remove_client`, `disable_shared_login`; the member must be an on-chain owner, else `403 not_owner`), else the generic step-up layout bound to this session (`app.resume` `{appId}`, `app.settings` `{appId, persistence?, sessionTtlMs?, idleTtlMs?, googleWebClientId?}`, `member.invite` `{email, role}`, `member.role` `{userId, role}`, `member.remove` `{userId}`, `org.policy` `{requiredHd}`, D355), and the partner-labels layout (D894: `labels.set` `{scopeId, labelId?, document, appIds}`, which the API previews first (`ConsoleRpc.previewLabels`: its problems refuse the action as `400 label_invalid`, and `decoded.preview` is what users would see, with example values), the nonce over the document's sha256, the sorted apps and the scope's `labels_version`; `labels.remove` `{scopeId, labelId}`; both return to the scope's page; no console screen offers them yet, piece 4). `returnTo` `{page, appId?}` names the page that started the action, where the action page's back link goes (D711): `page` from the kind's allowlist (`origin.add` origins; `policy.set`, `raw_sign.on` signing; `app.resume` suspend; `app.settings` sessions or email; `owner_action` scope or email; `member.*`, `org.policy` members; the first is the default without `returnTo`), and an app's page names the action's own app (`appId`, if given, must match) or, for `owner_action` from the Email login tab, an app of this org on the action's scope (`getApp`). A bad `returnTo` is refused before anything is stored: `400 bad_request` (not `{page, appId?}`, a page the kind has no use for, an app that isn't the action's or isn't on its scope), or `404 not_found` for an app that isn't this org's (missing, deleted or another org's: the same answer). The answer's `returnTo` is the path the console built from those ids (`/orgs/:org/apps/:app/<page>`, `/orgs/:org/scopes/:scope`, `/orgs/:org/members`), never a value from the request; it is stored with the action. Stores `pending_actions` for 5 min. `decoded` is what the page shows: origins with their display form and IDN flag, the validated policy with its `policyId` and label (the consent preview), on-chain owners as members, never a `sub`. Refused before any sign-in: `400 bad_request`, `origin_refused`, `policy_invalid`, `invalid_client_proof` (a pasted proof checked for its signature, `aud`, the client-proof nonce and the claim allow-list, D350), `403 not_owner`, `404`, `409 conflict` (a pending change of the same kind, 10 open invites, …), `503 near_unavailable`; a 48 KiB body cap |
 | `POST /api/actions/:id/google` | `{}` → `{startUrl}` | The action's own session only (else `404`), unused and unexpired (else `409 step_up_expired`). Creates the `auth_flows` row: `purpose = 'step_up'`, `scope = 'openid'`, the action's nonce, the session's `sub` as `login_hint`, expiring with the action. Shares the per-IP limit of `/api/auth/*` |
 | the callback (above) | → `303 <console.origin>/actions/:id#` | After the token checks (`scope=openid`: exactly the claim allow-list, `at_hash` matching the exchange's access token): the token's `sub` must be the session user's (`sub_mismatch`), the action unused and unexpired (`step_up_expired`), its session live (`session_ended`), the member still an owner of the active org (`forbidden`). Then it runs: `origin.add` → `ConsoleRpc.changeOrigins`, `policy.set` / `raw_sign.on` → `proposeChange` (the token as `stepUpJwt`; the API verifies it itself), `app.resume` → `setSuspended(false)`, `app.settings` → `updateSettings`, `owner_action` → `get_scope` again (a moved `action_nonce` is `nonce_moved` and nothing is sent), then `ConsoleRpc.ownerAction` with `auth: {Oidc: {jwt}}` on the stored arguments; `member.*` and `org.policy` consume the action, apply the change and write its audit row in one D1 batch. The action is used once whatever the outcome; the token is never stored |
 | `GET /api/actions/:id` | → `{id, kind, status: "pending" \| "ok" \| "failed" \| "expired", decoded, expiresAt, returnTo, outcome?}` | The action's user only (`404` otherwise). `returnTo`: the stored path (an action stored before it existed: the kind's default page from its ids, D711); the SPA uses it only when it is one of its own action pages. `outcome`: `{status, code?, message?, version?, changeId?, inviteId?, grantId?, nearTx?, relayStatus?, noChange?}`. A refusal after the token verified is also an audit row, `step_up.failed` |
+
+**Request labels (D899).** `labels.set` `{scopeId, labelId?, document, appIds}` is built from `previewLabels` (a refusal
+there, such as `label_invalid`, `env_mismatch` when labels are off here, `forbidden` while Journear has them switched
+off, or `conflict`, is answered before any fresh sign-in); its `decoded` is the confirmation page's review: `apps` by
+name, `preview`, `diff` and `reviewRequired`. `labels.remove` `{scopeId, labelId}`'s `decoded` names the `apps` that lose
+their labels and the `waiting` change it cancels too. Both may return to an app's Request labels tab
+(`returnTo: {page: "labels", appId}`, an app of the action's scope) or, by default, to the scope's page.
 
 ### Email login page (build plan batch 9, D444, D447)
 
@@ -2272,8 +3323,10 @@ any other write is `403 org_frozen`. Each ConsoleRpc write writes an outcome `au
 | Route | Body → answer | ConsoleRpc / effect | Frozen |
 |---|---|---|---|
 | `POST /api/orgs/:org/apps/:app/origins/remove` | `{remove, expectedVersion}` → `{version}` | `removeOrigins` (immediate; counted by the breaker); `origins.removed` | ✓ |
+| `POST /api/orgs/:org/apps/:app/origins/frame-only` | `{origins, expectedVersion}` → `{version}` | `frameOnlyOrigins` (D934: immediate, an owner, no fresh sign-in, open while frozen; counted by the breaker); `origin.frame_only` | ✓ |
 | `POST /api/orgs/:org/apps/:app/off` | `{what: "policy" \| "raw_sign", expectedVersion}` → `{version}` | `turnOff`; `app.turned_off` | ✓ |
-| `POST /api/orgs/:org/changes/:id/cancel` | `{}` → `GuardedChange` | `cancelChange`; `change.cancelled` | ✓ |
+| `POST /api/orgs/:org/changes/:id/cancel` | `{}` → `GuardedChange` (a `gc_` id) or `LabelChangeView` (an `lc_` id: a waiting request labels change, D899) | `cancelChange`; `change.cancelled` (an `lc_` cancel's row names no app and carries `{changeId}`) | ✓ |
+| `GET /api/orgs/:org/scopes/:scope/labels` | → `listLabels`' answer and `now` (the server's clock, D701) | any member (D899, the Request labels tab); `404` for a scope not of the org | ✓ |
 | `POST /api/orgs/:org/apps/:app/suspend` | `{}` → `{suspendedBy}` | `setSuspended(true)`, bit 4; `app.suspended` (resuming is the `app.resume` action) | ✓ |
 | `POST /api/orgs/:org/apps/:app/profile` | `{name, expectedVersion}` → `{version}` | `updateSettings({name})`; `app.renamed` | — |
 | `POST /api/orgs/:org/apps/:app/logo?expectedVersion=` | the raw image → `{logoUrl, version}` | `logoUploadRoute` (below) | — |
@@ -2281,13 +3334,19 @@ any other write is `403 org_frozen`. Each ConsoleRpc write writes an outcome `au
 | `POST /api/orgs/:org/apps/:app/policy/check` | `{policy}` → `{policyId, label, policy}`, or `400 {error: {code: "policy_invalid", …}, problems}` | `getApp` (the session TTL), then the validator; writes nothing (the editor's preview, D352) | — |
 | `POST /api/orgs/:org/apps/:app/keys` | `{}` → `KeyView` | `createKey`; `key.created` (`409 key_limit` past 5) | — |
 | `POST /api/orgs/:org/apps/:app/keys/:key/rotate` | `{}` → `KeyView` and `oldKeyRevokedAt` | `rotateKey` (the old key works 24 h more); `key.rotated` | — |
-| `POST /api/orgs/:org/apps/:app/keys/:key/revoke` | `{}` → `{}` | `revokeKey` (immediate); `key.revoked` | ✓ |
+| `POST /api/orgs/:org/apps/:app/keys/:key/revoke` | `{}` → `{}` | `revokeKey` (immediate; never the breaker, 20 an org a clock hour, D935); `key.revoked` | ✓ |
 | `POST /api/orgs/:org/invites/:id/revoke` | `{}` → `{}` | CONSOLE_DB: the org's open invite and its grant (`409 not_pending` once ended) | ✓ |
 | `POST /api/orgs/:org/owner-grants/:id/cancel` | `{}` → `{}` | CONSOLE_DB: until `owner_from`; the person stays a viewer | ✓ |
+| `GET /api/orgs/:org/platform-keys` (D918) | → `{keys, platform: {enabled, frozen}, scopes (the org's test scopes), people: {userId: email}, role, now}` | any member; `listPlatformKeys`; `people` names only current members of the org (a registrant who left reads as "a former member") | ✓ |
+| `GET /api/orgs/:org/platform-activity?app=&before=` (D930) | → `{calls: [{seq, at, keyId, method, route, appId?, status, code?, requestId}], next?, keyLabels: {keyId: label}, apps: [{id, name}] (the platform-created ones, the filter), appNames: {appId: name}, platform: {enabled} \| null}` | any member, frozen orgs too; `platformCalls` (50 a page; never the caller's network), `listPlatformKeys`, `listApps`; `400 bad_request` for a malformed `app` or `before` | ✓ |
+| `GET /api/orgs/:org/platform-keys/:keyId` (D918) | → `{key, people, role, accept, confirm, owners (D930: the org's owners now), now}` (`accept`/`confirm`: `{allowed}` or `{allowed: false, reason}`) | any member; reads only: the role, the org's state, the key's state, four eyes' person checks and an uncached on-chain read of each scope's owners | ✓ |
+| `POST /api/orgs/:org/platform-keys/:keyId/revoke` (D918) | `{reason?}` → `{key}` | `revokePlatformKey` (immediate; a kill switch); `platform_key.revoked` | ✓ |
+| `POST /api/orgs/:org/platform-keys/:keyId/cancel` (D918) | `{}` → `{key}` | `cancelPlatformKey` (a waiting key); `platform_key.cancelled` | ✓ |
 | `POST /api/orgs/:org/scopes/:scope/execute` | `{changeId}` → `{status, nearTx?}` (`422` with the relay's `code` when the contract refuses) | `ownerAction(execute_change)` (no token: anyone may execute a matured change); `owner_action.executed` | — |
 | `GET /api/orgs/:org/scopes/:scope` (viewer) | → `{scope: {id, actionNonce, allowShared, clients, owners, pending}, drift: {hasDrift, missingOnChain, notOrgOwners, unknownOnChain}, youAreOnChainOwner, now}` (`now`: the Worker's clock that judged each pending change's `executable`, D713) | `get_scope`, uncached; owners as `{kind: "member", userId, email, orgOwner}`, `{kind: "near", accountId}` or `{kind: "other_google"}`, never a `sub` | ✓ |
 | `GET /api/orgs/:org/scopes/:scope/client-proof-helper?clientId=` | → the helper page, `Content-Disposition: attachment` | The scope's client-proof nonce at its current `action_nonce`; Google's implicit flow with `scope=openid` (D351) | ✓ |
-| `GET /api/orgs/:org/users?scope&search&cursor`, `GET /api/orgs/:org/users/:userId` (viewer) | → `{users, next?}`, `{user}` | `404` while `USERS_SCREEN` is off (D357). `ConsoleRpc.listUsers` / `getUser` (the wallet directory's), re-shaped field by field: `{userId (u1_…, D346), supportId, scopeId, createdAt, lastSeenAt, accounts: [{kind, status}], wallets: [{chain, address, firstSeenAt, lastUsedAt}], email, name}` (`name`, D714: `{givenName, familyName}` the user shared from Hana Home with one of the org's live apps in the scope, or null; a malformed one drops the row, an older API's missing one reads null) and, for one user, `emails: [{appId, appName, email, sharedAt}]` (D411: only addresses the user shared with the org's apps; a malformed address drops the row, an app name that isn't one display-safe line shows as "Unnamed app"); never a `sub`, an identity key or an unshared address. `search` also takes a full email address (exact, among shared ones) | ✓ |
+| `GET /api/orgs/:org/users?scope&search&cursor`, `GET /api/orgs/:org/users/:userId` (viewer) | → `{users, next?}`, `{user}` | `404` while `USERS_SCREEN` is off (D357). `ConsoleRpc.listUsers` / `getUser` (the wallet directory's), re-shaped field by field: `{userId (u1_…, D346), supportId, scopeId, createdAt, lastSeenAt, accounts: [{kind, status}], wallets: [{chain, address, firstSeenAt, lastUsedAt}], email, name}` (`name`, D714: `{givenName, familyName}` the user shared from Hana Home with one of the org's live apps in the scope, or null; a malformed one drops the row, an older API's missing one reads null) and, for one user, `emails: [{appId, appName, email, sharedAt}]` (D411: only addresses the user shared with the org's apps; a malformed address drops the row, an app name that isn't one display-safe line shows as "Unnamed app"); never a `sub`, an identity key or an unshared address. `search` also takes a full email address (exact, among shared ones). Each user carries `sharedScope` (D925; a missing one reads false) | ✓ |
+| `POST /api/orgs/:org/users/link` (owner, D925) | `{query, purpose: 'panel' \| 'search'}` (strict; `query` 1–64 characters) → `{link}` (`ConsoleRpc.linkUser`'s, rebuilt field by field by `userLinkView`, the audit reference never in it; a malformed answer is `500`) | `404` while `USERS_SCREEN` is off. A viewer is `403 forbidden` by the route matrix, before anything is counted or read. Then (after PR 153's review): the console's own flood limit, 10 a minute a member (`CONSOLE_IP_LIMIT`, key `<env>:console-lookup:<member id>`; `429`, its row written at most once per member per clock hour, read through console migration 0006's index); a frozen org is `403 org_frozen` (the route is not `frozenOk`, and records the refusal); an API without the method (a console deployed first) is `500 internal` "Looking up a person across your apps isn’t available yet. Try again later.". After the RPC, before the answer, the `users.link_view` audit row: `target` the person's audit reference (`lr1_…`, not their ID; null when nothing was found), `app_id` the app whose own code matched, `details` `{by: purpose, kind, of}` or `{by, code}` for a refusal (`not_found`, `ambiguous`, `bad_request`, `rate_limited` once an hour, `org_frozen`, `unavailable`, `forbidden`), outcome `ok`/`failed`; never the code typed. The answer's row is inserted only while the member is an owner now (`ownerNow`), not disabled, within the org's `required_hd` and the org not frozen (read in the insert); when that fails, an unguarded row with no target and `{by, code: 'forbidden' \| 'org_frozen'}` and `403 forbidden` with no data; a row that can't be written `500 internal` and no answer. The API's words for `rate_limited`, `ambiguous` and the panel's `bad_request` are passed on; every other refusal is its code. POST, so no code lands in a URL; a GET of `/users/link` is the user detail's (`404`) | ✓ |
 
 C12's report routes and C14's pending-upgrades page are routed here too, for any member (frozen orgs included), each
 its own backend's checks and answers: `GET /api/orgs/:org/usage?from&to&by&apps`, `/statements`, `/statements/:month`,
@@ -2304,7 +3363,13 @@ out). `/orgs/:org` lists the apps (an empty org shows what to send Hana); `/orgs
 sections are nested routes: `/origins`, `/keys`, `/sessions` (login and session settings), `/signing` (the
 auto-approve policy and raw signing), `/branding` (name and logo), `/suspend`. The other pages: `/orgs/:org/members`,
 `/scopes/:scope`, `/users`, `/usage`, `/statements`, `/statements/:month`, `/upgrades`, `/audit`; `/actions/:id`,
-`/signin`, `/invite`, `/cancel/:changeId`, `/cancel-owner/:grantId` as above. They call exactly the routes in this
+`/signin`, `/invite`, `/cancel/:changeId`, `/cancel-owner/:grantId` as above; D918: `/orgs/:org/platform-keys` and
+`/orgs/:org/platform-keys/:keyId` (the keys; Register, Accept and Confirm are fresh sign-ins, Stop and Cancel at once;
+D930: each key's wallet settings, last use, who accepted it, "Working, expires soon" within 30 days, the one-owner and
+another-owner lines for a real-money key's registrant), `/orgs/:org/platform-activity` (D930: the backend's calls),
+`/confirm-platform-key/:keyId` (the announcement's Confirm link: `GET /api/platform-keys/:keyId/org` finds which of the
+member's organisations holds the key, then opens its page; a GET only), `/cancel-platform-key/:keyId` and
+`/revoke-platform-key/:keyId`. They call exactly the routes in this
 section with the same bodies. Every error answer is shown as plain text for its `code` (`web/src/messages.ts`), the
 answer's `message` under it when it adds something (a refused origin's reason, `policy_invalid`'s `problems`, one per
 line), and the code and HTTP status small, for support. Local preview with fake answers: `apps/console/README.md`.
@@ -2315,6 +3380,7 @@ line), and the code and HTTP status small, for support. Local preview with fake 
 |---|---|---|
 | `POST /api/cancel` | `{changeId: "gc_…", token: <b64url of 32 bytes>}` → the cancelled `GuardedChange` | The guarded change's emailed link (`/cancel/:changeId#t=…` posts it). Calls `ConsoleRpc.cancelChangeByLink` (`link` actor, the request's `cf-ray` as request id, `cf-connecting-ip`); its answer's code maps to the status (`403 forbidden` for a wrong token, `409 not_pending` once cancelled or in force). Audited (`change.link_cancel`) for a cancel or a refusal of a real link only |
 | `POST /api/owner-grants/cancel` | `{grantId: "og_…", token: <b64url of 32 bytes>}` → `{}` | An owner grant's emailed link (`/cancel-owner/:grantId#t=…`). sha256(token) must equal the grant's `cancel_token_hash`; single use; `409 not_pending` once cancelled, applied or past `owner_from`; `403 forbidden` for a wrong token or an unknown or unannounced grant |
+| `POST /api/platform-keys/cancel`, `POST /api/platform-keys/revoke` (D918) | `{keyId: "pkc_…", token}` → `{id, label, state}` | A platform key's emailed links (`/cancel-platform-key/:keyId#t=…`: a waiting key; `/revoke-platform-key/:keyId#t=…`: one an owner confirmed or accepted, 7 days). `ConsoleRpc.cancelPlatformKeyByLink` / `revokePlatformKeyByLink` with the `link` actor; audited `platform_key.link_cancel` / `platform_key.link_revoke` for a real cancel or a refusal of a valid link |
 
 Both: `400 bad_request` for any other body shape (strict), `413` over 4 KiB (1 KiB without a `Content-Length`; the body is read as a stream and cut off at the cap), `429 rate_limited` (`retry-after: 60`) past
 10 requests a minute per IP (IPv6 by /64; the `CONSOLE_IP_LIMIT` rate-limiting binding, namespace `95101`, key
@@ -2365,7 +3431,7 @@ Inputs are console-core's strict zod schemas (`packages/console-core/src/staff.t
 | `cancelOwnerGrant({grantId})` | Until `owner_from` (`not_pending` after) |
 | `setMember({orgId, userId, role \| null})` | Add, remove, demote or promote (through a grant when the org has another owner); the last usable owner stays (`conflict`); a disabled user is never added or promoted (`conflict`) |
 | `disableUser({userId, disabled})`, `freezeOrg({orgId, frozen})` | Revoke sessions as the spec's "Sessions" says. A freeze also pauses the org's pending memberships in the same batch (D343): open invites lose their notice (`token_hash`, `notified_at` cleared: the link stops working and must be announced again after the unfreeze), live grants still waiting lose their notice and clock (`notified_at`, `cancel_token_hash`, `owner_from` cleared: re-announced after the unfreeze, then the full delay); the hourly cron records no grant of a frozen org |
-| `auditSince({seq, limit ≤ 500})`, `queryAudit({filters, cursor?, limit ≤ 500})` | The feed (oldest first) and the staff screen's query (newest first; filters `orgId`, `appId`, `actorKind`, `actorId`, `action`, `from`, `to`); `seq`, the cursor and the times are safe integers (`bad_request` past 2^53 − 1) |
+| `auditSince({seq, limit ≤ 500})`, `queryAudit({filters, cursor?, limit ≤ 500})` | The feed (oldest first) and the staff screen's query (newest first; filters `orgId`, `appId`, `actorKind`, `actorId`, `action`, `target` (D925: a person's audit reference `lr1_…` only, the network owners' look-ups of them), `from`, `to`); `seq`, the cursor and the times are safe integers (`bad_request` past 2^53 − 1) |
 
 | `recordStaffAction({orgId?, action, target?, details})` (C12, D327) | Hana only: the `audit_log` row of an admin act with no RPC write of its own: `statement.issued` (`month`, `csvSha256`, `pdfSha256`, `asOf`, `lines`), `ledger.exported` (`month`, `asOf`, `rows`, `sha256`), `rate.overridden` (`day`, `usdMicros`, `overrideId`), `support.lookup` (C15, D396: `by`, `ticket`, `requestIds`, `requestIdList` (the request IDs, ≤ 20 in the request-ID form: the only list a detail may be, D410), `days`) and `users.find` (D410: `by`, `ticket`), both org-less (an `orgId` is `bad_request`, so no partner audit view or feed shows them, and the feed never emails them); another detail key, or a list on another key, is `bad_request`; a repeat of (request id, action) is `already_applied` and writes nothing |
 
@@ -2463,6 +3529,9 @@ binding throws; `405` with `allow`; `413` over 64 KiB (16 KiB without a `Content
 | `GET /api/orgs?cursor` | → `{orgs, next?}` (100 a page) | `StaffRpc.listOrgs` |
 | `GET /api/orgs/:org` | → `{org, members, invites, grants, securityContacts, apps, flags: {noSecurityContacts, ownersNotContacts}}` | `getOrg`, `getSecurityContacts`, `AdminRpc.listApps` |
 | `POST /api/orgs/:org/freeze`, `/suspend` | `{frozen}`, `{suspended}` | `StaffRpc.freezeOrg`, `AdminRpc.suspendOrg` |
+| `POST /api/orgs/:org/freeze` (D918) | `{frozen}` → `{platformMirrored: true}` | After `StaffRpc.freezeOrg`, `AdminRpc.setPlatformOrgFrozen` (the API's mirror, which cancels the org's waiting platform keys and waiting platform web addresses); a failed mirror answers `502 mirror_failed` with the console's freeze kept (pressing again repeats it; the hourly check, `src/platform.ts`, repeats it too: it pages through every org and every mirror row, fixes 10 a run, logs a backlog at error level, never unfreezes from a list it couldn't read in full) |
+| `GET /api/orgs/:org/platform-calls?app=&before=`, `GET /api/platform-queue` (D930) | → AdminRpc's answers ("Platform screens") | `platformCalls` (50 a page, with `ipPrefix`), `platformQueue` (100 of each); reads only |
+| `GET /api/orgs/:org/platform`, `POST /api/orgs/:org/platform-keys`, `…/platform-keys/:id/approve`, `…/revoke`, `…/cancel`, `POST /api/orgs/:org/platform-switch` (D918) | as AdminRpc's methods ("Platform keys") | `listPlatformKeys`, `registerPlatformKey`, `approvePlatformKey`, `revokePlatformKey`, `cancelPlatformKey`, `setPlatformOrg` (the org page's "Platform keys" panel sends every key working or waiting as the review) |
 | `PUT /api/orgs/:org/security-contacts` | `{emails}` (trimmed and lowercased here) → `{emails}` | `setSecurityContacts` |
 | `GET /api/orgs/:org/members` | → `{members, invites, grants}` | `getOrg` |
 | `POST /api/orgs/:org/members/:user` | `{role: 'owner' \| 'viewer' \| null}` | `setMember` |
@@ -2470,18 +3539,21 @@ binding throws; `405` with `allow`; `413` over 64 KiB (16 KiB without a `Content
 | `POST /api/invites`, `/api/invites/:id/revoke` | `{email, role, orgId? \| newOrgName?, kind?}` → `{invite}` (never a token; the cron emails it) | `issueInvite`, `revokeInvite` |
 | `GET /api/invites/new-orgs` (D696) | → `{invites, truncated}`: the Organisations page's "Pending invites" (invites to organisations not created yet: open, and ended in the last 30 days; at most 100) | `StaffRpc.newOrgInvites` |
 | `POST /api/users/:user/disable`, `/api/owner-grants/:id/cancel` | `{disabled}`, `{}` | `disableUser`, `cancelOwnerGrant` |
-| `POST /api/apps` | `{orgId, scopeId, environment, name, origins}` → `{app, publishableKey, createdScope}` | `listMembers` (the org's usable owners' subs), `createApp` |
+| `POST /api/apps` | `{orgId, scopeId, environment, name, origins, appUserIds?}` → `{app, publishableKey, createdScope}` | `listMembers` (the org's usable owners' subs), `createApp`; `appUserIds` with a live environment refused `env_mismatch` before anything is read (D915) |
 | `POST /api/scopes/:scope/assign` | `{orgId}` → `{apps}` | `listMembers`, `assignScopeOrg` |
+| `POST /api/scopes/:scope/app-user-ids` (D915) | `{orgId}` → `{changed}` | `listApps` (a live scope refused `env_mismatch` here first), `setScopeAppUserIds` (one way; the app page's "Mark the scope as shared", test scopes only) |
 | `GET /api/apps/:app?org=` | → `{app}` | `getApp` |
 | `POST /api/apps/:app/suspend`, `/resume`, `/delete` | `{bit}` (suspend: 1 by default) → `{suspendedBy}`; `{}` | `setSuspended`, `deleteApp` |
 | `POST /api/apps/:app/origins`, `/origins/remove`, `/changes`, `/off` | `{orgId, add, expectedVersion}`, `{orgId, remove, expectedVersion}`, `{orgId, kind, policy?, expectedVersion}`, `{orgId, what, expectedVersion}` | `addOrigins`, `removeOrigins`, `proposeChange`, `turnOff` |
+| `POST /api/apps/:app/origins/frame-only` | `{orgId, origins, expectedVersion}` | `frameOnlyOrigins` (D934: staff, immediate); `POST /api/apps/:app/origins` also takes `frameOnly` (a subset of `add`) for `addOrigins` |
 | `POST /api/apps/:app/mainnet-demo` (D428) | `{orgId, on, expectedVersion}` | `setMainnetDemo` (a dev testnet env, a test app) |
 | `POST /api/apps/:app/keys/:key/revoke` | `{orgId}` | `revokeKey` |
 | `POST /api/changes/:id/cancel`, `/expedite` | `{orgId}`, `{reason}` (≥ 20 characters) | `cancelChange`, `expediteChange` |
 | `GET /api/audit?orgId&appId&actorKind&actorId&action&from&to&cursor&changesBefore&dirStaff&dirAction&dirBefore` | → `{rows, next?, changes, directory}` (`changes`: the org's `app_changes` when `orgId` is set, else null; `directory` (C8b): the email issuer's `email_admin_audit` rows, newest first, 100 a page, `{rows, next?}` (`next`: the `dirBefore` of the next page), `{error}` when the issuer fails (the page stays up), null without an `ISSUER` binding) | `queryAudit`, `listChanges`, `DirectoryRpc.auditSince` |
+| `POST /api/audit?…`, `POST /api/audit.csv?…` (D925 after PR 153's review) | The same as the GET forms, with `{target}` in the body: a person's audit reference (`lr1_…`), the network owners' look-ups of them | Never from a URL: the GET forms ignore a `target` query parameter, and the SPA holds the reference in memory, sends it in the body and downloads that CSV from memory, so it is in no address, history entry, link or log line |
 | `GET /api/audit.csv?…` (same filters) | CSV (`source, seq, at, org_id, app_id, scope_id, action, actor_kind, actor_id, actor_email, target, outcome, request_id, near_tx, country, detail`), newest first, ≤ 5 000 rows per source (`x-hana-truncated: 1` past it); text cells starting `=`, `+`, `-`, `@`, tab or CR get a `'` | as above |
-| `GET /api/security` | → the notice backlog, unnotified security events, each feed cursor with its lag, the watcher's cursor, the last cron run; C12's `ledger`: each relayer key's latest nonce check, rejection-rate alerts, settlement alerts, the settlement backlog (`pending`, `oldestAt`), `partitionsAhead` and `partitionsLow` (< 2) | `pendingNotices`, `pendingMemberNotices`, `securityEvents`, `changesSince`, `auditSince`, `ops.state`, the ledger |
-| `GET /api/monitoring` (C14) | → `{now, env, watchdog, governance, events, findings}` (below) | watchdog `GET /status`, `AdminRpc.governance`, `securityEvents({unnotifiedOnly: false, limit: 100})`, in parallel, each failing on its own |
+| `GET /api/security` | → the notice backlog, unnotified security events (each with `title`, its kind in words, and `playbook: {id, title} \| null`, D843), each feed cursor with its lag, the watcher's cursor, the last cron run; C12's `ledger`: each relayer key's latest nonce check, rejection-rate alerts, settlement alerts, the settlement backlog (`pending`, `oldestAt`), `partitionsAhead` and `partitionsLow` (< 2) | `pendingNotices`, `pendingMemberNotices`, `securityEvents`, `changesSince`, `auditSince`, `ops.state`, the ledger |
+| `GET /api/monitoring` (C14) | → `{now, env, watchdog, governance, events, findings}` (below); each event with `title` and `playbook: {id, title} \| null`, as `GET /api/security`'s (D873) | watchdog `GET /status`, `AdminRpc.governance`, `securityEvents({unnotifiedOnly: false, limit: 100})`, in parallel, each failing on its own |
 | `GET /api/monitoring/alerts?cursor&severity` (C14) | → `{alerts: [alert view], nextCursor}` (25 a page, newest first); `cursor` a positive integer, `severity` `critical`/`warning`/`info`, else `400` | watchdog `GET /alerts` |
 | `GET /api/monitoring/actions?cursor` (C14) | → `{actions: [{id, runId, at, method, args, reason, ok, txHash, txUrl, error}], nextCursor}` (50 a page); `txUrl` a nearblocks link for a valid hash on testnet or mainnet | watchdog `GET /actions` |
 | `POST /api/monitoring/alerts/:id/ack` (C14) | `{}` (any body field is ignored) → `{alert}`; `409 already_acknowledged` with the alert (the first ack is kept); `404` for an unknown alert or an id that isn't a positive integer (no call) | watchdog `POST /alerts/:id/ack {by}`, `by` = `<email> (access:<sub>)` (or `access:<sub>` when the email has characters the watchdog refuses) |
@@ -2499,6 +3571,12 @@ binding throws; `405` with `allow`; `413` over 64 KiB (16 KiB without a `Content
 | `PUT /api/rates/:day` (C12) | `{usd: '2.345678', reason}` (≤ 6 decimals as a string; reason 10–500 characters) → `{day, usdMicros, source: 'manual', overrideId}`; a month with a statement is `409`, a future day `400` | `usage.override_rate`, `recordStaffAction` |
 
 | `GET /api/retention` (C13) | → `{month, dueAt, done, state, nextRunAt, maxCallsPerRun, warning, runs, due, erasures}`: the month's state (`due`, `continuing`, `done`, `not_yet`, `running`, `retry_later`), a `warning` while the last run failed or the month has no complete run an hour after its due time, the last 24 runs (`id`, `month`, `startedAt`, `finishedAt`, `status`, `rows` per table, `error`), the latest `retention_due` counts and the last 20 erasures (ticket, operator, scope, counts) | `ops.retention_runs`, `ops.erasures`, the job's `dueState` |
+| `GET /api/evm-relay/:chain` (D843) | → `{chainId, title, chainName, plain, readAt, relayerAddress, nextSlot, seen, token, apps, records, tools, closeBilling, staffLog}` (an older API: `503 api_outdated`): the "Gas sponsorship" page in words (`src/evm-relay.ts`): the state, why and numbered steps, the code for engineers, each record's state in words with block-explorer links built here for well-formed hashes only (the slot of a `nonce_consumed_elsewhere` pause: state `used_elsewhere`, no Cancel, D873), and the tools that may apply now | `AdminRpc.evmRelayDetail` |
+| `POST /api/evm-relay/:chain/act` (D843) | `{token, tool, slot?, note, seen, keyConfirmed?}` (`token`: the page's one-time `evmact_…` token from the GET, the audit rows' request id; checked with `evmRelayActInput` before anything; an extra field is `400`) → `{result: {done, refused}, words: {tone, title, text, steps, code}}` (`steps`: after a refusal, the relayer's latest condition's steps); a stale page `409 version_conflict`. Order: `AdminRpc.evmRelayVersion` (an older API: `503 api_outdated`, nothing recorded), the audit row `evm_relay.staff_action` (no row, no action: `503`/`500`; an older console `503 console_outdated`; the same token again `409 already_applied`), the tool, the row `evm_relay.staff_result` | `evmRelayVersion`, `recordStaffAction`, `AdminRpc.evmRelayAct` |
+| `GET /api/labels` (D894) | → `{items, controls, orgNames, token}`: the Partner labels screen: every label change waiting (for its whole wait) and those decided in the last 14 days (`AdminRpc.labelQueue`: each `{change, labelsVersion, entryVersion, preview, diff}`), the switches, the orgs' names, and a one-time `lblact_…` token for one tool | `AdminRpc.labelQueue`, `StaffRpc.listOrgs` |
+| `GET /api/labels/:changeId` (D894) | → `{item, orgName, token}`: one change's page | `AdminRpc.labelDetail` |
+| `POST /api/labels/:changeId/act` (D894) | `{token, tool: 'block'\|'allow', note, seen: {labelsVersion, state}}` → `{result, words}`. Order: `AdminRpc.labelControls` (an older API: `503 api_outdated`, nothing recorded), the audit row `labels.staff_action` (no row, no action; the same token again `409 already_applied`), `AdminRpc.labelStaffAct` (a stale page `409 version_conflict`, in plain words), the row `labels.staff_result` | `labelControls`, `recordStaffAction`, `labelStaffAct` |
+| `POST /api/labels/controls` (D894) | `{token, target: {kind: 'all'}\|{kind: 'org', orgId}\|{kind: 'entry', labelId}, what: 'off'\|'on'\|'review_on'\|'review_off', note, seenVersion}` → `{result, words}`: a switch, in the same order as `/act` | `labelControls`, `recordStaffAction`, `labelControl` |
 | `POST /api/support/lookup` (C15) | `{query, ticket, requestIds?, days?}` → `SupportLookupView` plus `emails` (below); the audit row first | `recordStaffAction`, `AdminRpc.supportLookup`, `usage.events`, `DirectoryRpc.get` (`purpose: 'support_lookup'`) |
 
 The C12 and C13 routes open one ledger connection per request (`USAGE_DB`, `usage_admin`); without it they answer `503
@@ -2553,7 +3631,10 @@ critical, warning}, issues: [{id, severity: 'critical' | 'warning', component, c
 since, sinceSource: 'source' | 'first_seen', link: {path, label} | null, playbook: {id, title} | null}] (critical
 first), groups: [{id, title, tiles: [{id, group, name, state: 'ok' | 'warning' | 'critical' | 'unknown' |
 'not_measured', detail, affects, latencyMs, build, link, lines?: [{label, state, detail}]}]}], builds: {majority, mixed, pieces: [{component, build}]},
-notMeasured: [{what, why}], calls: {total, byKind}, cacheMs, cached, ageMs}`. `verdict.title` is "All systems
+notMeasured: [{what, why}], calls: {total, byKind}, cacheMs, freshMinMs, staleAfterMs, cached, ageMs, fresh?}`.
+D890: `?fresh=1` (the Gas sponsorship tile's Check again) skips the 30 s cache, at most once per `freshMinMs` (10 s)
+per isolate: sooner, the last read with `fresh: {refused: true, retryInMs}`; a fresh read has `fresh: {refused:
+false}`; a Gas sponsorship tile has `checkAgain: true`. `verdict.title` is "All systems
 operational" only with no issue; a tile that couldn't be checked is `unknown`, and every unknown tile is behind an
 issue (its own, or the one failure that hid it). A cold read makes at most 22 outbound calls (20 on sandbox-dev: one
 NEAR read per endpoint, `calls`; the Access certs fetch before the route adds one on a cold isolate), every source in parallel with its own deadline (the public
@@ -2562,7 +3643,20 @@ credential); the answer is kept in the isolate for 30 s (`cached: true`, `ageMs`
 read. No secret is in it: the admin's own keys are named present or missing, never shown. The **NEAR relay** tile
 (`near-relay`, group `funds`, D784–D786) judges `systemStatus`'s `nearRelay` with `lines` Balance, Today's spend and
 Keys; its account, codes, day and public keys are shown only when well formed (a missing key whose public key isn't
-is still counted and judged; a balance or line that doesn't parse is `unknown`, never `ok`). `500 internal` only if the
+is still counted and judged; a balance or line that doesn't parse is `unknown`, never `ok`). The **Gas sponsorship**
+tiles (`evm-relay-<chainId>`, group `funds`, after the NEAR relay; D843) judge `systemStatus`'s `evmRelay` in plain
+words: a tile's `stateLabel` (Working, Paused: needs a person, Paused: needs money and Restarting by itself (D890),
+Low on money, Not set up, Needs a person, Can't check right now) and `explain: {why, steps, code}`, its lines' `stateLabel`, and an issue's `steps` and `code`; without
+`evmRelay` one grey `evm-relay` tile "Not set up", never an issue. **Neon compute this month** (`neon-compute`, group
+`headroom`, D872) judges `systemStatus`'s `neon`: the month's estimate against `computeHoursPerMonth`, `warning` from
+70%, `critical` from 90% (playbook `neon-compute-high`); a `firstAt` within 48 hours of the 1st adds the time
+before it as awake (the detail says "(counting began on <date>; the hours before are assumed awake)" when it is over
+30 minutes; the API's alerts count it too); one later than 48 hours is `warning` "Counted since <date>: about N
+compute-hours since then. Neon's own figure for the month is higher: check Neon's console." (no projection, no share;
+`critical` if what was counted reaches 90%); `not_measured` without the admin's `NEON_PLAN`, `unknown`
+for an older API, an API without the plan or a D1 failure. With `NEON_PLAN` the answer makes no Hyperdrive connection:
+the `ledger` tile and the admin cron tiles read `neon.runs` (the `ledger` tile `unknown` with no report or one older
+than 35 minutes). `500 internal` only if the
 mapping itself throws (not cached).
 
 **Security & monitoring (C14; D83, D126, D330–D338).** The watchdog is called **server-side only**
@@ -2677,7 +3771,9 @@ that failed; across isolates a message can arrive twice, never zero times. One m
 Workers on the API's account), and from C14 `NEAR_NETWORK` and
 `WATCHDOG_URL` (manifest `watchdog.url`; absent in a dev env without it, required on a production manifest), and
 `SCOPE_REGISTRATION` (JSON: the manifest's owner kind, owner, council members, whether the council's keys are on disk
-here, shared client ids; D651); secrets
+here, shared client ids; D651), and from D872 `OPS_EVERY_MINUTES` (`"15"` only off the default: the 5-minute trigger
+opens the ledger for the feed and the watcher only at `:00`, `:15`, `:30`, `:45`) and `NEON_PLAN` (as the API's: each
+ledger wake-up reported through `AdminRpc.neonWake`); secrets
 `EMAIL_API_KEY`, `CANCEL_LINK_KEY`, `INVITE_LINK_KEY` and from C14 `WATCHDOG_STATUS_TOKEN` (never in the config).
 `preview_urls: false`; `workers_dev: true` only for a workers.dev `admin.origin` in a dev env, else a Custom Domain
 route. No D1. From C12 the R2 buckets `STATEMENTS` (`put` of new keys and `get` only: a source check) and
@@ -2707,7 +3803,7 @@ the API's apps through `IssuerRpc` (above; no API D1 binding, D434); it writes n
 ### Conventions
 
 - Browser routes are `POST` JSON (`Content-Type: application/json`, else 415) from exactly one origin each (D199):
-  `start`, `resend`, `verify` from `AUTH_ORIGIN`, `google-match` and `google-record` from `VAULT_ORIGIN`; any other or missing `Origin` is
+  `start`, `resend`, `verify`, `unlock`, `confirm` from `AUTH_ORIGIN`, `google-match` and `google-record` from `VAULT_ORIGIN`; any other or missing `Origin` is
   `403 origin_not_allowed` with no CORS headers; an allowed origin's responses (preflight `204` too) carry
   `access-control-expose-headers: retry-after`, so the vault and the auth page can read it. No cookies, no credentials (D70). Bodies ≤ 8 KB, exactly the listed
   fields (else `400 bad_request`); only `start` carries an address. Every response `Cache-Control: no-store`.
@@ -2749,9 +3845,13 @@ refusal (the mailbox's limits and locks, the domain cap) is the same `429 rate_l
 **A valid device ticket or unlock grant never waits on the IP prefix limits, an app's quota, a recipient domain's cap or the general budget pool**; its mail comes from the owner pool (30% of the budget, beside it), which fresh tickets fill only to half and 20% per app, and falls back to the app's general share (D198). `deviceTicket` (from an
 earlier `verify` of this exact address, 30 days, not revoked): the start uses that ticket's own allowance, 3 code mails
 a day, outside the code limits, the live cap and the challenge cap, and its checks may use the ticket slot.
-`unlockToken` (mailed to the address by a staff `admin/unlock`): the mailbox's one-time grant, used by this start only;
+`unlockToken` (mailed to the address by a staff `admin/unlock`, kept by `/email/unlock` once its button was pressed,
+D866): the mailbox's one-time grant, only once `POST /v1/email/unlock` made it active, only within 24 h, and only for
+the exact address it was mailed to (another `+tag` of the mailbox gets nothing); used by this start only; with a
+`deviceTicket` too, an active grant decides (the ticket's allowance is untouched; the start's checks use the ticket
+slot, then the grant's own 2);
 its challenge's mails are free and its checks use the ticket slot then the grant slot; given back if the start is
-refused later or its mail fails. Either skips the prefix limits, the app's quota, the recipient domain's cap and the
+refused later or its mail fails; logged `unlock_grant_used` (the mailbox key's prefix). Either skips the prefix limits, the app's quota, the recipient domain's cap and the
 general budget pool (it draws on the owner pool). An invalid one is ignored, never an error.
 
 A suppressed address (its exact address, `+tag` included: a complaint, or a bounce of the last 30 days) takes the same
@@ -2933,25 +4033,45 @@ row. One shared bucket of 20 staff actions an hour per staff member, all routes 
   actionNonce)`, for `propose_change(AddClient)`. The scope is read from `get_scope` now (no cache): `404
   unknown_scope`, `409 stale_action_nonce {actionNonce}` when `actionNonce` isn't its current `action_nonce`, `403
   email_not_enabled` when no active app of the scope has email on. Audit: staff, ticket, scope, nonce, jti.
-- **`POST /v1/email/admin/unlock`** `{email, ticket}` → `200 {mailed}` (or `{mailed: false, reason: "suppressed"}`):
-  stores a one-time grant for the mailbox and **mails its token to the address** (`{authOrigin}/email/unlock#ug1.…`,
-  24 h; only its sha256 is kept), never to staff. The one `start` presenting it counts as an owner's (D198). Clears
-  nothing: the shared guess counters, the trip and every lock stay. Never logged. `429 staff_cap` past 1 a day
-  or 3 in 30 days per mailbox. Audit: `action: "unlock"`, staff, ticket, `subject` = 12 characters of the mailbox key
-  (never the address); log `mailbox_unlocked` (warn).
-- **`POST /v1/email/admin/unsuppress`** `{email, ticket}` → `200 {mailed}` (or `{mailed: false, reason:
-  "not_suppressed"}`): mails the address a one-time confirmation (`{authOrigin}/email/confirm#uc1.…`, 24 h); the
-  suppression row goes only when its holder confirms (`POST /v1/email/confirm`). Capped like unlock (its own count),
-  audited (`action: "unsuppress"`). SendGrid's own suppression list is cleaned by hand first (`docs/operations.md`).
+- **`POST /v1/email/admin/unlock`** `{email, ticket}` → `200 {mailed, note}` (or `{mailed: false, reason:
+  "suppressed", note}`, which mails nothing and uses no place): stores a one-time grant for that exact address (state
+  `mailed`) and a link record, and **mails the token to the address** (`{authOrigin}/email/unlock#ug1.…`, 24 h; only
+  its sha256 names them), never to staff. The grant does nothing until its holder presses the page's button (`POST
+  /v1/email/unlock`, D866); then the one `start` presenting it counts as an owner's (D198). Clears nothing: the shared
+  guess counters, the trip and every lock stay. Never logged. `429 staff_cap` past 1 a day or 3 in 30 days per
+  mailbox (a mail the provider refused, `mailed: false`, gives its place back). Audit (first): `action: "unlock"`,
+  staff, ticket, `subject` = 12 characters of the mailbox key (never the address); log `mailbox_unlocked` (warn).
+  `note`: a fixed plain sentence for staff, what the user gets and does (`STAFF_NOTES`, D866). `{mailed: false}`: the
+  provider refused the mail with an HTTP error (or the staff pool is spent): the place comes back. `{mailed: false,
+  reason: "unsure"}`: no answer (a timeout, a network error): the mail may have gone, so the place stays used. Not for
+  Passport Home: `POST /v1/email/home/start` takes no `unlockToken` (D619).
+- **`POST /v1/email/admin/unsuppress`** `{email, ticket}` → `200 {mailed, note}` (or `{mailed: false, reason:
+  "not_suppressed", note}`, which mails nothing and uses no place): mails the address a one-time confirmation
+  (`{authOrigin}/email/confirm#uc1.…`, 24 h); the suppression row goes only when its holder presses the page's button
+  (`POST /v1/email/confirm`). Capped like unlock (its own count), audited (`action: "unsuppress"`). SendGrid's own
+  suppression list is cleaned by hand first (`docs/operations.md`).
 - **`POST /v1/email/admin/revoke-tickets`** `{email, ticket}` → `200 {revoked: true}`: every device ticket of that
   exact address issued until now stops counting. Capped like unlock, audited (`action: "revoke_tickets"`); log
   `device_tickets_revoked` (warn).
 
-### `POST /v1/email/confirm` · E
+### `POST /v1/email/unlock` and `POST /v1/email/confirm` · E (D866)
 
-`{token}` (`uc1.` + 43 characters, from a mailed confirmation; `authOrigin` only, IP-limited like `resend`) → `200
-{confirmed: "unsuppress"}`: the confirmation's action is done (the exact address's suppression removed; log
-`suppression_removed`). `410 confirm_expired` when unknown, used or older than 24 h.
+The support pages' presses (`{authOrigin}/email/unlock`, `/email/confirm`), after the user pressed the page's one
+button: `{token}` and no other field (else `400 bad_request`), from `AUTH_ORIGIN` only. Limits: 10 per 10 min per IP
+(`ip:link:10m`, every env), then 10 an hour per token (`link:1h`, whoever presses). A token not of the route's form
+(`ug1.` / `uc1.` + 43 characters; the other action's included) or unknown is `400 link_invalid`; a used one `410
+link_used`; one past its 24 h `410 link_expired` (for a week after; then `link_invalid`).
+
+- **`/v1/email/unlock`** → `200 {unlocked: true, email, expiresAtMs}`: the staff unlock's grant is active for the
+  exact address it was mailed to (`email`, the address the mail went to; `expiresAtMs`, when the grant lapses). Pressing
+  again while the grant is unused answers the same; once a `start` used it, `410 link_used`. Clears nothing. Every
+  press writes an audit row (`staff` `email-link`, `action: "unlock"`, the staff row's ticket and subject, `detail`
+  `{"step":"link_pressed"}`) before the grant changes, until one was written (two presses at once may write two; a
+  press whose row fails changes nothing); the first is logged `unlock_link_pressed` (warn).
+- **`/v1/email/confirm`** → `200 {confirmed: "unsuppress", email}`: that exact address's suppression is removed (log
+  `suppression_removed`), nothing else. Single use. The audit row (`staff` `email-link`, `action: "unsuppress"`, the
+  staff row's ticket, `detail` `{"step":"confirmed"}`) and the removal are one D1 batch; if it fails (`500`), the link
+  is live again.
 
 ### `GET /v1/email/jwks.json`, `GET /v1/email/.well-known/openid-configuration` · E
 
@@ -2999,7 +4119,7 @@ subject. Every mailbox decision is one atomic call (D198). Every mailbox-level r
 | Mailbox × requester: code mails | 3 per 15 min, 10 per day (resends included); dev: 20 per 15 min, 100 per day; sandbox-dev: 5 per 15 min, 15 per day (D793) | 429 |
 | Mailbox: code mails | 10 per 15 min, 30 per day (dev: 30 per 15 min, 200 per day); then 5 a day for requesters new to it that day | 429 |
 | Device ticket | 3 code mails a UTC day **per exact address** (all its tickets together) for the challenges they started, outside the two rows above, the live cap and the challenge cap; ≤ 5 live tickets per address (a 6th revokes the oldest); ≤ 10 ticket challenges per exact address a day; per mailbox (all its `+tag`s) ≤ 9 ticket mails and ≤ 30 owner challenges (grants included) a day, which never block the untagged address or a grant (they count toward them); past these the proof counts as nothing | 429 |
-| Unlock grant | one start within 24 h of the unlock; its challenge's mails free (≤ 2 resends); its checks in the ticket slot then a grant slot of 2 outside the ceiling | – |
+| Unlock grant | one start within 24 h of the unlock, for the exact address it was mailed to, once its page's button was pressed (D866); its challenge's mails free (≤ 2 resends); its checks in the ticket slot then a grant slot of 2 outside the ceiling | – |
 | Mailbox: live challenges | 5 at once; dev: 20 | 429 |
 | Mailbox × requester: wrong codes | 10 per hour → that requester locked out of the mailbox for 1 h; dev: 30 per hour | 429 (start, resend, verify) |
 | Mailbox: failed code checks | hard ceiling 25 per UTC day, from everyone: any requester for the first 18 (the backstop), then an owner slot of 4 (requesters that started a challenge before the trip and have no failure, one each) and a ticket slot of 3 (ticketed challenges); dev: ceiling 100 = backstop 80 + owner slot 17 + ticket slot 3 | 429 until the UTC day ends; `mailbox_guess_limit` logged |
@@ -3008,7 +4128,9 @@ subject. Every mailbox decision is one atomic call (D198). Every mailbox-level r
 | Challenge | 10 min from creation; 5 wrong codes; ≤ 2 resends ≥ 30 s apart | 410 / 429 |
 | IP (IPv4 address, IPv6 /64): `start` | 10 per 10 min, 50 per day; dev: 30 per 10 min, 300 per day; sandbox-dev (`tighterLimits`, D793): 10 per 10 min, 30 per day | 429 |
 | IP prefix (IPv4 /24, IPv6 /56, IPv6 /48): `start` | 1000 per day each; sandbox-dev 100 (`tighterLimits`, D793); skipped with a valid ticket or grant | 429 |
-| IP: `verify` / `resend` (and `confirm`) / `google-match` (its prepared challenges too) / `google-record` / webhook | 30 / 10 / 120 / 120 / 120 per 10 min; dev: `verify` 90, `resend` 30 (`confirm` stays 10); sandbox-dev `resend` 10 (D793) | 429 |
+| IP: `verify` / `resend` / `google-match` (its prepared challenges too) / `google-record` / webhook | 30 / 10 / 120 / 120 / 120 per 10 min; dev: `verify` 90, `resend` 30; sandbox-dev `resend` 10 (D793) | 429 |
+| IP: the support pages' presses, `unlock` and `confirm` together (D866) | 10 per 10 min, every env (`ip:link:10m`) | 429 |
+| Token: one support link's presses (D866) | 10 an hour, from any IP (`link:1h`) | 429 |
 | No usable `cf-connecting-ip` (IP-limited routes) | refused | `400 missing_client_ip`, logged |
 | Recipient domain (registrable, Public Suffix List): code mails | 100 + 2 × its distinct verified mailboxes a day over the trailing 7 days (only challenges that took a domain place), at most 2,000, per day; a verified challenge's places given back; except the listed consumer providers (`src/domain.ts`); each requester prefix (IPv4 /24, IPv6 /56, /48) ≤ 20% of the day's cap; ticketed and unlock-grant challenges not counted | 429; `email_domain_cap` logged when a day fills |
 | App: `start` | plan `per_minute` per minute; plan `per_day` per day; owner starts not counted | 429 |

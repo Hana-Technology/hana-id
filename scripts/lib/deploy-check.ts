@@ -17,6 +17,16 @@
 //   files         files worker        GET {files.origin}/.well-known/hana-build           `build`
 //   admin         admin worker        wrangler: the deployed version's HANA_BUILD var     (behind Cloudflare Access)
 //   watchdog      watchdog worker     wrangler, on watchdog.cloudflare.accountId          (only with --only watchdog)
+//   evm           EVM sponsorship     JSON-RPC to evm.sponsor's RPCs (lib/deploy-check-evm.ts, D849): the chain, the
+//                                     delegate's code hash against the artifact and core's pin, the relayer's balance,
+//                                     the allowlisted targets' code; and, through wrangler (names only), that the API
+//                                     Worker has each chain's EVM_SPONSOR_RPC_<chainId> secret. Only when the manifest
+//                                     has evm.sponsor
+//   near-reviewed reviewed NEAR calls JSON-RPC to the manifest's `rpc` and `rpcFallback` (lib/reviewed-near-check.ts,
+//                                     D885): every contract core's REVIEWED_NEAR_DEPLOYS records for the env is still
+//                                     locked, runs the recorded code and no global contract, both endpoints agreeing.
+//                                     Only when core records the env, and only with `--only near-reviewed` (it reads a
+//                                     chain, not a build: the go-live gate and the runbook run it, as check-reviewed-near)
 //
 // The admin's origin is behind Cloudflare Access, which this script can't (and mustn't) pass, and the watchdog serves
 // nothing without its bearer token; neither gets a public route (D406). For both, wrangler reads the deployed version's
@@ -35,27 +45,37 @@
 // It holds no secret and prints only public values: URLs and Worker names from the manifest, HTTP statuses, build ids
 // that parse, and the last lines of a failed wrangler run's own error output (nothing else from an answer is printed).
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type Manifest, emailIssuerUrl, loadEnv, repoRoot } from '@hana-id/env';
+import { type Manifest, ckdSourceOperatorProblems, emailIssuerUrl, loadEnv, nearOperatorProblems, operatorConflictProblems, repoRoot } from '@hana-id/env';
 import { BUILD_PATH, BUILD_VAR, type BuildId, ISSUER_HEALTH_PATH, parseBuildId, parseBuildMeta, parseVaultBanner } from '@hana-id/env/build-id';
 import { type LocalBuild, localBuild } from '@hana-id/env/local-build';
+import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 import { CliError, parseCli } from './cli.ts';
+import { type PinnedDelegatesWithHash, checkEvmSponsor } from './deploy-check-evm.ts';
+import { checkReviewedNear } from './reviewed-near-check.ts';
+import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 
 export const DEPLOY_CHECK_USAGE = `Usage: deploy-check.ts <env> [--only <groups>] [--skip <groups>] [--d1] [--skip-head] [--strict]
   After a deploy: reads the build id of every deployed piece of envs/<env>.json and checks they all name one commit,
   this checkout's HEAD. Exits 1 when a piece can't be read, isn't stamped, or names another commit. Groups (each read
   only when the manifest has it): api, pages (the vault and auth Workers and bundles), issuer, console (Worker and
   SPA), console-auth, files, admin (through wrangler: the API's Cloudflare login), watchdog (through wrangler on its
-  own account: read only when --only names it, logged in to that account).
+  own account: read only when --only names it, logged in to that account), evm (only with the manifest's evm.sponsor:
+  each chain's RPC, the delegate's code against its artifact and core's pin, the relayer's balance, the targets' code),
+  near-reviewed (only when core records reviewed NEAR contracts for the env, and only when --only names it: on both
+  NEAR endpoints, each is locked, runs the recorded code and no global contract).
   --only <g,…> read only these groups (comma-separated or repeated)
   --skip <g,…> read every group but these
   --d1         also list the D1 migrations of this checkout that the env's databases lack (the API's, the issuer's,
                the console's, the watchdog's, for the groups read), with \`wrangler d1 migrations list <db> --remote\`
                (read-only); any is a failure. Needs each app's wrangler.jsonc generated for <env>.
   --skip-head  compare the pieces with each other only, not with this checkout
-  --strict     a piece deployed from a tree with uncommitted changes (…-dirty) fails instead of warning`;
+  --strict     a piece deployed from a tree with uncommitted changes (…-dirty) fails instead of warning
+  --usage-binding  only this: the USAGE_DB Hyperdrive id in apps/api/wrangler.jsonc (generated for <env>) names the
+               manifest's usage.writerHyperdrive config, read with \`wrangler hyperdrive get <id>\` (read-only; D924,
+               untried against Cloudflare)`;
 
 export const CHECK_TIMEOUT_MS = 10_000;
 /** The most read of a JSON or HTML answer; the vault bundle is read only as far as its first line. */
@@ -63,10 +83,10 @@ export const BODY_LIMIT = 16_384;
 export const BANNER_LIMIT = 256;
 
 /** What `--only` and `--skip` name, in the order the pieces are read and printed. */
-export const GROUPS = ['api', 'pages', 'issuer', 'console', 'console-auth', 'files', 'admin', 'watchdog'] as const;
+export const GROUPS = ['api', 'pages', 'issuer', 'console', 'console-auth', 'files', 'admin', 'watchdog', 'evm', 'near-reviewed'] as const;
 export type Group = (typeof GROUPS)[number];
 /** Read only when `--only` names them: the watchdog's Cloudflare account has its own login (D86). */
-export const OPT_IN_GROUPS: readonly Group[] = ['watchdog'];
+export const OPT_IN_GROUPS: readonly Group[] = ['watchdog', 'near-reviewed'];
 
 export type TargetKind = 'json' | 'vault-js' | 'html-meta' | 'wrangler';
 
@@ -151,7 +171,9 @@ export interface Selection {
 /** Which of the manifest's groups to read: `--only`'s (each must be in the manifest), or all but `--skip`'s and the opt-in ones. */
 export function selectGroups(m: Manifest, targets: readonly Target[], only: readonly Group[], skip: readonly Group[]): Selection {
   if (only.length > 0 && skip.length > 0) throw new CliError('Pass --only or --skip, not both');
-  const present = GROUPS.filter((g) => targets.some((t) => t.group === g));
+  // `evm` has no build id to read: it is there when the manifest has evm.sponsor (D849).
+  // `near-reviewed` neither: it is there when core records reviewed NEAR contracts for the env (D885).
+  const present = GROUPS.filter((g) => targets.some((t) => t.group === g) || (g === 'evm' && m.evm?.sponsor !== undefined) || (g === 'near-reviewed' && hasReviewedNear(m)));
   for (const g of only) if (!present.includes(g)) throw new CliError(`envs/${m.name}.json has no ${g}: nothing of it is deployed to check`);
   const groups = only.length > 0 ? present.filter((g) => only.includes(g)) : present.filter((g) => !skip.includes(g) && !OPT_IN_GROUPS.includes(g));
   if (groups.length === 0) throw new CliError('Nothing to check: every group is skipped');
@@ -162,8 +184,14 @@ export function selectGroups(m: Manifest, targets: readonly Target[], only: read
   if (only.length === 0 && notRead.includes('watchdog') && !skip.includes('watchdog')) {
     notes.push(`the watchdog (${m.watchdog!.cloudflare.workerName}) is on its own Cloudflare account (D86) and not read by default: check it with \`deploy-check ${m.name} --only watchdog\`, logged in to that account`);
   }
+  if (only.length === 0 && notRead.includes('near-reviewed') && !skip.includes('near-reviewed')) {
+    notes.push(`${m.name}'s reviewed NEAR contracts (D885) are not read by default: check them with \`deploy-check ${m.name} --only near-reviewed\` (or \`check-reviewed-near ${m.name}\`)`);
+  }
   return { groups, notRead, notes };
 }
+
+/** Whether core records reviewed NEAR contracts for this env (REVIEWED_NEAR_DEPLOYS). */
+const hasReviewedNear = (m: Manifest): boolean => Object.hasOwn(REVIEWED_NEAR_DEPLOYS, m.name) && Object.keys(REVIEWED_NEAR_DEPLOYS[m.name] ?? {}).length > 0;
 
 export interface Observed {
   name: string;
@@ -403,6 +431,8 @@ export interface RunResult {
 
 export interface DeployCheckDeps {
   fetch?: typeof fetch;
+  /** A local file's text, or null when it doesn't exist (`--usage-binding` reads apps/api/wrangler.jsonc). */
+  readText?: (file: string) => string | null;
   localBuild?: () => LocalBuild;
   loadManifest?: (name: string) => Manifest;
   /** `pnpm <argv>` in `dir`; stdout and stderr together. */
@@ -412,6 +442,10 @@ export interface DeployCheckDeps {
   /** True when `dir` has a wrangler config. */
   hasWranglerConfig?: (dir: string) => boolean;
   log?: (line: string) => void;
+  /** Core's pinned delegate table for the `evm` group (default SPONSOR_DELEGATES). */
+  pinnedDelegates?: PinnedDelegatesWithHash;
+  /** The repository root whose contracts/evm-delegate artifacts the `evm` group compares with (default this checkout). */
+  evmRoot?: string;
 }
 
 function defaultPnpm(dir: string, argv: string[]): RunResult {
@@ -430,6 +464,55 @@ const tail = (output: string): string =>
     .slice(-8)
     .map((l) => `    ${l}`)
     .join('\n');
+
+// ---- the usage ledger's binding (after PR 151's review, L11) ----
+
+/** `wrangler hyperdrive get <id>` (read-only: one config's settings; the origin's password is never returned). */
+export const hyperdriveGetArgv = (id: string): string[] => ['exec', 'wrangler', 'hyperdrive', 'get', id];
+
+/** The `name` of a Hyperdrive config from `wrangler hyperdrive get`'s output (its JSON object), or null. */
+export function hyperdriveNameOf(output: string): string | null {
+  const start = output.indexOf('{');
+  const end = output.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    const v = JSON.parse(output.slice(start, end + 1)) as { name?: unknown };
+    return typeof v.name === 'string' ? v.name : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `gen` takes any well-formed Hyperdrive id, so a hand-typed id could bind the API's USAGE_DB to the admin's config
+ * (the `usage_admin` role). This reads the id from the generated apps/api/wrangler.jsonc (this checkout's, the one a
+ * deploy from here uploads) and asks wrangler for that config's name, which must be the manifest's
+ * `usage.writerHyperdrive`. Only names and ids are printed. Untried against Cloudflare (D924): the parse takes the JSON
+ * object in wrangler's output.
+ */
+export function checkUsageBinding(m: Manifest, configText: string | null, get: (id: string) => RunResult): { lines: string[]; failures: string[] } {
+  const lines: string[] = [];
+  const failures: string[] = [];
+  const want = m.usage?.writerHyperdrive;
+  if (!want) return { lines, failures: [`envs/${m.name}.json has no usage block: no USAGE_DB binding to check`] };
+  if (configText === null) return { lines, failures: [`no apps/api/wrangler.jsonc: run \`corepack pnpm --filter @hana-id/api gen ${m.name}\` first`] };
+  let config: { name?: unknown; hyperdrive?: { binding?: unknown; id?: unknown }[] };
+  try {
+    config = JSON.parse(configText.replace(/^\/\/.*\n/u, '')) as typeof config;
+  } catch {
+    return { lines, failures: ['apps/api/wrangler.jsonc is not the generator\'s JSON'] };
+  }
+  if (config.name !== m.cloudflare.workerName) return { lines, failures: [`apps/api/wrangler.jsonc is for ${String(config.name)}, not ${m.cloudflare.workerName}: run gen ${m.name}`] };
+  const id = config.hyperdrive?.find((h) => h.binding === 'USAGE_DB')?.id;
+  if (typeof id !== 'string' || !/^[0-9a-f]{32}$/u.test(id)) return { lines, failures: [`apps/api/wrangler.jsonc has no USAGE_DB binding: usage capture is off in this config`] };
+  const res = get(id);
+  const name = res.status === 0 ? hyperdriveNameOf(res.output) : null;
+  if (name === null) return { lines, failures: [`could not read Hyperdrive config ${id}${res.status !== 0 ? `, exit ${res.status}` : ''}:\n${tail(res.output)}`] };
+  lines.push(`  usage  USAGE_DB → Hyperdrive ${id} (${name})`);
+  if (name === m.usage?.adminHyperdrive) failures.push(`USAGE_DB is bound to the admin's Hyperdrive config ${name} (role usage_admin), not ${want}: run gen ${m.name} --usage-hyperdrive-id <the id of ${want} in \`wrangler hyperdrive list\`>`);
+  else if (name !== want) failures.push(`USAGE_DB is bound to Hyperdrive config ${name}, not ${want} (envs/${m.name}.json usage.writerHyperdrive)`);
+  return { lines, failures };
+}
 
 // ---- usage capture and Hana's own org (Hana Home's billing) ----
 
@@ -484,9 +567,46 @@ export function orgKindOf(output: string): string | null | undefined {
   }
 }
 
+/** `wrangler secret list` argv for one Worker: names only (Cloudflare never returns a secret's value). */
+export const secretListArgv = (worker: string): string[] => ['exec', 'wrangler', 'secret', 'list', '--name', worker, '--format', 'json'];
+
+/** The secret names in `wrangler secret list --format json`'s answer, or null when the output isn't what wrangler prints. */
+export function secretNamesOf(output: string): string[] | null {
+  const start = output.indexOf('[');
+  if (start < 0) return null;
+  try {
+    const parsed = JSON.parse(output.slice(start, output.lastIndexOf(']') + 1)) as unknown;
+    if (!Array.isArray(parsed)) return null;
+    const names = parsed.map((e) => (typeof e === 'object' && e !== null && typeof (e as { name?: unknown }).name === 'string' ? (e as { name: string }).name : null));
+    return names.every((n): n is string => n !== null) ? names : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * D851 as amended: outside `local*` envs (deploy-check never checks one) the relayer and the handlers read a sponsored
+ * chain only through the keyed endpoint in the API secret `EVM_SPONSOR_RPC_<chainId>`, and the API keeps sponsorship
+ * off without it. One failure per chain whose secret the API Worker doesn't have, saying what to upload.
+ */
+export function sponsorRpcSecretFailures(m: Manifest, names: readonly string[]): { failures: string[]; lines: string[] } {
+  const failures: string[] = [];
+  const lines: string[] = [];
+  const worker = m.cloudflare.workerName;
+  for (const id of Object.keys(m.evm?.sponsor?.chains ?? {})) {
+    const secret = `EVM_SPONSOR_RPC_${id}`;
+    if (names.includes(secret)) lines.push(`  evm ${id}  secret ${secret} is set on ${worker} (its name only: the value is never read)`);
+    else
+      failures.push(
+        `evm ${id}: the API Worker ${worker} has no secret ${secret}, the relayer's trusted read endpoint (required outside local* envs; without it sponsorship stays off): upload it with \`corepack pnpm --dir apps/api exec wrangler secret put ${secret}\` (docs/go-live-after-freeze.md step 4.12)`,
+      );
+  }
+  return { failures, lines };
+}
+
 /** Runs the check; returns the exit code (0: every piece read on one commit, HEAD's unless --skip-head). */
 export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps = {}): Promise<number> {
-  const args = parseCli(argv, { booleans: ['d1', 'skip-head', 'strict'], multiple: ['only', 'skip'] });
+  const args = parseCli(argv, { booleans: ['d1', 'skip-head', 'strict', 'usage-binding'], multiple: ['only', 'skip'] });
   if (args.positionals.length !== 1) throw new CliError('Name one env');
   const envName = args.positionals[0]!;
   if (envName.startsWith('local')) throw new CliError('local* envs run on wrangler dev, never deployed: nothing to check');
@@ -494,6 +614,15 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
   const skip = parseGroups(args.list('skip'), 'skip');
   const m = (deps.loadManifest ?? loadEnv)(envName);
   const log = deps.log ?? ((line: string) => console.log(line));
+  if (args.flag('usage-binding')) {
+    const dir = join(repoRoot, 'apps', 'api');
+    const config = (deps.readText ?? ((f: string) => (existsSync(f) ? readFileSync(f, 'utf8') : null)))(join(dir, 'wrangler.jsonc'));
+    const r = checkUsageBinding(m, config, (id) => (deps.pnpm ?? defaultPnpm)(dir, hyperdriveGetArgv(id)));
+    for (const l of r.lines) log(l);
+    for (const f of r.failures) log(`FAIL: ${f}`);
+    if (r.failures.length === 0) log(`OK: ${m.name}'s API config binds USAGE_DB to ${m.usage?.writerHyperdrive}`);
+    return r.failures.length ? 1 : 0;
+  }
   const all = checkTargets(m);
   const selection = selectGroups(m, all, only, skip);
   const targets = all.filter((t) => selection.groups.includes(t.group));
@@ -520,6 +649,46 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
   }
   // Hana's own org for the Home derives no partner pays for: a production network must name one.
   if (isProductionNetwork(m) && m.hanaOrgId === undefined && selection.groups.includes('api')) failures.push('manifest: no hanaOrgId on a production network: the Hana Home derives Hana pays for would be recorded for org_legacy');
+  // Who runs the NEAR providers (D903): on a production network two named, different operators. The schema refuses it
+  // too; checked again here, as the other production rules are, whatever groups are read.
+  if (isProductionNetwork(m)) for (const p of nearOperatorProblems(m)) failures.push(`manifest: ${p.path.join('.')}: ${p.message}`);
+  // Who runs the pinned CKD key's sources (D904): on a production network every recorded host named, MIN_CKD_SOURCES
+  // different operators among them. The same: the schema refuses it too, checked again here whatever groups are read.
+  if (isProductionNetwork(m)) for (const p of ckdSourceOperatorProblems(m)) failures.push(`manifest: ${p.path.join('.')}: ${p.message}`);
+  // One host, one operator (D904, after PR 133's review): on every network, as the schema; again here for a manifest
+  // handed in another way.
+  for (const p of operatorConflictProblems(m)) failures.push(`manifest: ${p.path.join('.')}: ${p.message}`);
+
+  // EVM sponsorship (D849): only for a manifest with evm.sponsor, so an env without it prints nothing new.
+  const evmRead = selection.groups.includes('evm') && m.evm?.sponsor !== undefined;
+  if (evmRead) {
+    const evm = await checkEvmSponsor(m.evm!.sponsor!, { fetch: deps.fetch ?? fetch, pinned: deps.pinnedDelegates ?? SPONSOR_DELEGATES, ...(deps.evmRoot ? { root: deps.evmRoot } : {}) });
+    for (const l of evm.lines) log(l);
+    failures.push(...evm.failures);
+    warnings.push(...evm.warnings);
+    // The trusted read endpoint's secret, by name (wrangler, logged in to the API's account as for the deploy).
+    const pnpm = deps.pnpm ?? defaultPnpm;
+    const dir = join(repoRoot, 'apps', 'api');
+    if (!(deps.hasWranglerConfig ?? defaultHasConfig)(dir)) failures.push(`evm: no wrangler config in apps/api to list the API Worker's secret names with; run \`corepack pnpm --filter @hana-id/api gen ${m.name}\` first`);
+    else {
+      const res = pnpm(dir, secretListArgv(m.cloudflare.workerName));
+      const names = res.status === 0 ? secretNamesOf(res.output) : null;
+      if (names === null) failures.push(`evm: could not list the API Worker's secret names (${m.cloudflare.workerName})${res.status !== 0 ? `, exit ${res.status}` : ''}:\n${tail(res.output)}`);
+      else {
+        const rpc = sponsorRpcSecretFailures(m, names);
+        for (const l of rpc.lines) log(l);
+        failures.push(...rpc.failures);
+      }
+    }
+  }
+
+  // Journear's reviewed NEAR calls (D885): only with --only near-reviewed, for an env core records.
+  const nearReviewedRead = selection.groups.includes('near-reviewed');
+  if (nearReviewedRead) {
+    const r = await checkReviewedNear(m, { fetch: deps.fetch ?? fetch });
+    for (const l of r.lines) log(l);
+    failures.push(...r.failures);
+  }
 
   if (args.flag('d1')) {
     const pnpm = deps.pnpm ?? defaultPnpm;
@@ -558,6 +727,8 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
   for (const w of warnings) log(`warning: ${w}`);
   for (const f of failures) log(`FAIL: ${f}`);
   const scope = selection.notRead.length > 0 ? `; not read: ${selection.notRead.join(', ')}` : '';
-  log(failures.length === 0 ? `OK: every piece of ${m.name} runs ${observed[0]?.build?.id ?? ''}${args.flag('skip-head') ? '' : ' (this checkout)'}${scope}` : `${failures.length} failure(s)`);
+  const evmOk = evmRead ? '; EVM sponsorship checked' : '';
+  const ok = observed.length === 0 ? `OK: ${m.name}'s ${[evmRead ? 'EVM sponsorship' : '', nearReviewedRead ? 'reviewed NEAR contracts' : ''].filter(Boolean).join(' and ')} ${nearReviewedRead ? 'check' : 'checks'} out${scope}` : `OK: every piece of ${m.name} runs ${observed[0]?.build?.id ?? ''}${args.flag('skip-head') ? '' : ' (this checkout)'}${evmOk}${scope}`;
+  log(failures.length === 0 ? ok : `${failures.length} failure(s)`);
   return failures.length === 0 ? 0 : 1;
 }

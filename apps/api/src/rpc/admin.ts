@@ -9,7 +9,10 @@
 // admin Worker's monthly job only: a `system` actor, D360), with `purgeUserEvents` for migration 0013's events (readiness
 // 7.17); batch C15 the Support ID lookup's hot-DB part,
 // `supportLookup` and `userShares` (staff only; the admin Worker audits before it calls and reads the ledger itself, D394);
-// the System status page (D425) `systemStatus` (staff only, read-only, no user data).
+// the System status page (D425) `systemStatus` (staff only, read-only, no user data). D843 adds EVM gas sponsorship's
+// relayer: its view in `systemStatus`, `evmRelayDetail` and the staff tools `evmRelayAct` (staff only): this file is
+// the only one besides the relayer object and its staff module that may reach them (a source test in scripts/test).
+// D915 adds `setScopeAppUserIds`: staff mark a scope as shared by several partners' apps (one way).
 import {
   adminAppNamesInput,
   adminProfileNamesInput,
@@ -21,6 +24,7 @@ import {
   adminProposeChangeInput,
   adminSetSuspendedInput,
   assignScopeOrgInput,
+  setScopeAppUserIdsInput,
   cancelChangeInput,
   changesSinceInput,
   createAppInput,
@@ -40,8 +44,14 @@ import {
   purgeAuditInput,
   purgeDirectoryInput,
   purgeUserEventsInput,
+  purgePlatformCallsInput,
+  NEON_WAKE_MAX_SKEW_MS,
+  neonAdminRunInput,
+  neonPlanOf,
+  neonWakeInput,
   relayerKeysInput,
   removeOriginsInput,
+  frameOnlyOriginsInput,
   revokeKeyInput,
   rotateKeyInput,
   securityEventsInput,
@@ -56,6 +66,31 @@ import {
   setMainnetDemoInput,
   updateSettingsInput,
   userSharesInput,
+  evmRelayActInput,
+  evmRelayDetailInput,
+  ackLabelNoticeInput,
+  labelControlInput,
+  labelDetailInput,
+  labelNoticesInput,
+  labelQueueInput,
+  labelStaffActInput,
+  linkAuditRef,
+  ackPlatformKeyConfirmNoticeInput,
+  ackPlatformKeyEndNoticeInput,
+  ackPlatformKeyExpiryNoticeInput,
+  ackPlatformKeyNoticeInput,
+  notePlatformKeyNoticeFailureInput,
+  adminRevokePlatformKeyInput,
+  approvePlatformKeyInput,
+  listPlatformKeysInput,
+  platformKeyInput,
+  platformKeyNoticesInput,
+  platformOrgsInput,
+  registerPlatformKeyInput,
+  setPlatformOrgFrozenInput,
+  setPlatformOrgInput,
+  platformCallsInput,
+  platformQueueInput,
 } from '@hana-id/console-core';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import type { Env } from '../env.ts';
@@ -68,21 +103,55 @@ import {
   markSecurityEventNotified,
   relayerPools,
   securityEvents,
+  setScopeAppUserIds,
   setSecurityContacts,
 } from '../changes/admin.ts';
 import { getApp, listApps, listChanges } from '../changes/apps.ts';
 import { createKey, revokeKey, rotateKey } from '../changes/keys.ts';
 import { ackNotice, cancelChange, expediteChange, pendingNotices } from '../changes/lifecycle.ts';
-import { addOrigins, removeOrigins } from '../changes/origins.ts';
+import { addOrigins, frameOnlyOrigins, removeOrigins } from '../changes/origins.ts';
 import { proposeSetting, setLogo, setMainnetDemo, turnOff, updateSettings } from '../changes/settings.ts';
 import { deleteApp, setSuspensionBit, suspendOrg } from '../changes/suspension.ts';
 import { governanceSnapshot } from '../governance-status.ts';
 import { systemStatus } from '../system-status.ts';
+import { evmRelayerStaffAct, evmRelayerStaffDetail, evmRelayerStaffOverview } from '../evm-relayer-staff.ts';
 import { adminAppNames, adminFindUsers, adminGetUser, adminListUsers, adminProfileNames } from '../directory/read.ts';
 import { supportLookup, userShares } from '../directory/support.ts';
+import { identitySubKey } from '../identity/signer.ts';
 import { linkStats } from '../link-usage.ts';
-import { deletedApps, purgeAudit, purgeDirectory, purgeUserEvents } from '../changes/retention.ts';
+import { deletedApps, purgeAudit, purgeDirectory, purgePlatformCalls, purgeUserEvents } from '../changes/retention.ts';
 import { runRpc } from './common.ts';
+import { placedStub } from '../placement.ts';
+import { log } from '../log.ts';
+import { CONSOLE_LIMITER } from '../changes/guard.ts';
+import { isLabelChange } from '../labels/sql.ts';
+import { ackLabelNotice, labelNotices } from '../labels/lifecycle.ts';
+
+/** Why staff can't cancel a label change (D894 after review): Block is the staff tool, with its note and audit row. */
+export const STAFF_NO_LABEL_CANCEL = 'Staff don’t cancel request label changes: open it on Partner labels and use Block this change, with a note';
+import { labelControl, labelControls, labelDetail, labelQueue, labelStaffAct } from '../labels/staff.ts';
+import { refuse } from '../changes/cas.ts';
+import {
+  ackPlatformKeyConfirmNotice,
+  ackPlatformKeyEndNotice,
+  ackPlatformKeyExpiryNotice,
+  ackPlatformKeyNotice,
+  approvePlatformKey,
+  cancelPlatformKey,
+  getPlatformKey,
+  listPlatformKeys,
+  notePlatformKeyNoticeFailure,
+  platformKeyNotices,
+  platformOrgs,
+  registerPlatformKey,
+  revokePlatformKey,
+  setPlatformOrg,
+  setPlatformOrgFrozen,
+} from '../platform/keys.ts';
+import { platformCalls, platformQueue } from '../platform/activity.ts';
+import { ackConfirmationNotice, armConfirmationLinks, confirmStaffOrigins, confirmationNotices, noteConfirmationNoticeFailure } from '../changes/confirm.ts';
+import { ackConfirmationNoticeInput, armConfirmationLinksInput, confirmStaffOriginsInput, confirmationNoticesInput, noteConfirmationNoticeFailureInput } from '@hana-id/console-core';
+import { adminRun, noteNeonWake, storeAdminRuns } from '../usage/neon-compute.ts';
 import { mainnetDemoEnv } from '../mainnet-demo-setting.ts';
 
 const HANA = ['hana'] as const;
@@ -111,6 +180,11 @@ export class AdminRpc extends WorkerEntrypoint<Env> {
     return runRpc(this.env, 'admin.removeOrigins', removeOriginsInput, c, { actors: HANA }, ({ input, db, w }) => removeOrigins(db, w, input));
   }
 
+  /** D934: staff set web addresses to work only inside the app's other web addresses, at once (a tightening). */
+  frameOnlyOrigins(c: unknown) {
+    return runRpc(this.env, 'admin.frameOnlyOrigins', frameOnlyOriginsInput, c, { actors: HANA }, ({ input, db, w }) => frameOnlyOrigins(db, w, input));
+  }
+
   turnOff(c: unknown) {
     return runRpc(this.env, 'admin.turnOff', turnOffInput, c, { actors: HANA }, ({ input, db, w }) => turnOff(db, w, input));
   }
@@ -128,8 +202,12 @@ export class AdminRpc extends WorkerEntrypoint<Env> {
     return runRpc(this.env, 'admin.setLogo', setLogoInput, c, { actors: HANA }, ({ input, db, w }) => setLogo(db, w, input));
   }
 
+  /** A guarded change only. Staff never cancel a partner label version (`lc_`, D894): they Block it, with a note. */
   cancelChange(c: unknown) {
-    return runRpc(this.env, 'admin.cancelChange', cancelChangeInput, c, { actors: HANA }, ({ input, db, w }) => cancelChange(db, w, input));
+    return runRpc(this.env, 'admin.cancelChange', cancelChangeInput, c, { actors: HANA }, async ({ input, db, w }) => {
+      if (isLabelChange(input.changeId)) refuse('forbidden', STAFF_NO_LABEL_CANCEL);
+      return cancelChange(db, w, input);
+    });
   }
 
   createKey(c: unknown) {
@@ -154,13 +232,20 @@ export class AdminRpc extends WorkerEntrypoint<Env> {
     return runRpc(this.env, 'admin.assignScopeOrg', assignScopeOrgInput, c, { actors: HANA }, ({ input, db, w }) => assignScopeOrg(db, this.env, w, input));
   }
 
+  /** D915: marks a scope as shared by several partners' apps (one way); refused while any of its apps has a policy. */
+  setScopeAppUserIds(c: unknown) {
+    return runRpc(this.env, 'admin.setScopeAppUserIds', setScopeAppUserIdsInput, c, { actors: HANA }, ({ input, db, w }) => setScopeAppUserIds(db, w, input));
+  }
+
   deleteApp(c: unknown) {
     return runRpc(this.env, 'admin.deleteApp', deleteAppInput, c, { actors: HANA }, ({ input, db, w }) => deleteApp(db, w, input));
   }
 
   /** Any bit, set or cleared (Hana may clear bit 4 after a malicious mass suspension); works with the console down. */
   setSuspended(c: unknown) {
-    return runRpc(this.env, 'admin.setSuspended', adminSetSuspendedInput, c, { actors: HANA }, ({ input, db, w }) => setSuspensionBit(db, w, { orgId: null, ...input }));
+    return runRpc(this.env, 'admin.setSuspended', adminSetSuspendedInput, c, { actors: HANA }, ({ input, db, w }) =>
+      setSuspensionBit(db, w, { orgId: null, ...input }).then(({ suspendedBy }) => ({ suspendedBy })),
+    );
   }
 
   suspendOrg(c: unknown) {
@@ -183,13 +268,172 @@ export class AdminRpc extends WorkerEntrypoint<Env> {
     return runRpc(this.env, 'admin.expediteChange', expediteChangeInput, c, { actors: HANA }, ({ input, db, w }) => expediteChange(db, w, input));
   }
 
+  /**
+   * D931 (four eyes, D917): a second staff member confirms web addresses another staff member added to a
+   * platform-created app or a shared wallet (another Access subject and email, with a reason): in force at once. Never
+   * a platform proposal (only an owner confirms those, in the partner portal).
+   */
+  confirmStaffOrigins(c: unknown) {
+    return runRpc(this.env, 'admin.confirmStaffOrigins', confirmStaffOriginsInput, c, { actors: HANA }, ({ input, db, w }) => confirmStaffOrigins(db, this.env, w, input));
+  }
+
+  /** D931: the confirmations whose notice (with its removal links) hasn't gone out, for the notice cron. */
+  confirmationNotices(c: unknown) {
+    return runRpc(this.env, 'admin.confirmationNotices', confirmationNoticesInput, c, { actors: HANA_OR_SYSTEM }, ({ input, db, w }) => confirmationNotices(db, input.limit, w.now));
+  }
+
+  /** D931 (after PR 159's review): only the notice cron, before the first send: the removal links' hashes (7 days), once. */
+  armConfirmationLinks(c: unknown) {
+    return runRpc(this.env, 'admin.armConfirmationLinks', armConfirmationLinksInput, c, { actors: SYSTEM }, ({ input, db, w }) => armConfirmationLinks(db, w, input));
+  }
+
+  /** D931: only the notice cron, after every send was accepted (the links armed before). */
+  ackConfirmationNotice(c: unknown) {
+    return runRpc(this.env, 'admin.ackConfirmationNotice', ackConfirmationNoticeInput, c, { actors: SYSTEM }, ({ input, db, w }) => ackConfirmationNotice(db, w, input));
+  }
+
+  /** D931 (after PR 159's reviews): only the notice cron: a run failed; retried later, until 7 days after the confirmation. */
+  noteConfirmationNoticeFailure(c: unknown) {
+    return runRpc(this.env, 'admin.noteConfirmationNoticeFailure', noteConfirmationNoticeFailureInput, c, { actors: SYSTEM }, ({ input, db, w }) => noteConfirmationNoticeFailure(db, w, input));
+  }
+
   pendingNotices(c: unknown) {
-    return runRpc(this.env, 'admin.pendingNotices', pendingNoticesInput, c, { actors: HANA_OR_SYSTEM }, async ({ input, db }) => ({ notices: await pendingNotices(db, input.limit) }));
+    return runRpc(this.env, 'admin.pendingNotices', pendingNoticesInput, c, { actors: HANA_OR_SYSTEM }, async ({ input, db }) => ({ notices: await pendingNotices(db, input.limit, this.env) }));
   }
 
   /** Called only by the admin Worker's notice cron, after the email provider accepted every send; starts the clock. */
   ackNotice(c: unknown) {
     return runRpc(this.env, 'admin.ackNotice', ackNoticeInput, c, { actors: SYSTEM }, ({ input, db, w }) => ackNotice(db, this.env, w, input));
+  }
+
+  // ---- partner labels (D894): their blocking notices, the staff feed and tools, the switches ----
+
+  /** The label versions proposed and not yet announced, each with its preview and its diff (the notice cron's page). */
+  labelNotices(c: unknown) {
+    return runRpc(this.env, 'admin.labelNotices', labelNoticesInput, c, { actors: HANA_OR_SYSTEM }, async ({ input, db, w }) => ({ notices: await labelNotices(db, input.limit, w.now) }));
+  }
+
+  /** Called only by the admin Worker's notice cron, after the email provider accepted every send; starts the clock. */
+  ackLabelNotice(c: unknown) {
+    return runRpc(this.env, 'admin.ackLabelNotice', ackLabelNoticeInput, c, { actors: SYSTEM }, ({ input, db, w }) => ackLabelNotice(db, this.env, w, input));
+  }
+
+  /** The staff feed: every label change waiting (for its whole wait) and those decided lately, with the switches. */
+  labelQueue(c: unknown) {
+    return runRpc(this.env, 'admin.labelQueue', labelQueueInput, c, { actors: HANA }, ({ input, db, w }) => labelQueue(db, input.days ?? 14, w.now));
+  }
+
+  /** Read-only; also the feed's (`system`: the blocked mail names the apps). */
+  labelDetail(c: unknown) {
+    return runRpc(this.env, 'admin.labelDetail', labelDetailInput, c, { actors: HANA_OR_SYSTEM }, async ({ input, db, w }) => ({ item: await labelDetail(db, input.changeId, w.now) }));
+  }
+
+  /** The switches alone (the System status page's indicator). Also the feed's (`system`). */
+  labelControls(c: unknown) {
+    return runRpc(this.env, 'admin.labelControls', systemStatusInput, c, { actors: HANA_OR_SYSTEM }, async ({ db }) => ({ controls: await labelControls(db) }));
+  }
+
+  /** "Block this change" or "Allow", as the staffer, only while the change is as the page showed it. */
+  labelStaffAct(c: unknown) {
+    return runRpc(this.env, 'admin.labelStaffAct', labelStaffActInput, c, { actors: HANA }, ({ input, db, w }) => labelStaffAct(db, w, input));
+  }
+
+  /** A switch: off or back on (an entry, an org, everyone), or review required (an org, everyone). */
+  labelControl(c: unknown) {
+    return runRpc(this.env, 'admin.labelControl', labelControlInput, c, { actors: HANA }, ({ input, db, w }) => labelControl(db, w, input));
+  }
+
+  // ---- platform keys (D918): staff's registration (held until an owner accepts it or a second staff member approves
+  // it), revocation and cancel, the org's switch and the freeze mirror, and the notices' page and acks ----
+
+  listPlatformKeys(c: unknown) {
+    return runRpc(this.env, 'admin.listPlatformKeys', listPlatformKeysInput, c, { actors: HANA_OR_SYSTEM }, ({ input, db, w }) => listPlatformKeys(db, input.orgId, w.now, true));
+  }
+
+  getPlatformKey(c: unknown) {
+    return runRpc(this.env, 'admin.getPlatformKey', platformKeyInput, c, { actors: HANA }, async ({ input, db, w }) => ({ key: await getPlatformKey(db, input.orgId, input.keyId, w.now, true) }));
+  }
+
+  /** After checking the key's thumbprint with the network out of band (the reason says how): `awaiting_acceptance`. */
+  registerPlatformKey(c: unknown) {
+    return runRpc(this.env, 'admin.registerPlatformKey', registerPlatformKeyInput, c, { actors: HANA }, ({ input, db, w }) =>
+      registerPlatformKey(db, this.env, w, { orgId: input.orgId, scopeIds: input.scopeIds, label: input.label, publicKey: input.publicKey, by: { kind: 'hana', reason: input.reason } }),
+    );
+  }
+
+  /** A second staff member, never the one who registered it. */
+  approvePlatformKey(c: unknown) {
+    return runRpc(this.env, 'admin.approvePlatformKey', approvePlatformKeyInput, c, { actors: HANA }, ({ input, db, w }) => approvePlatformKey(db, w, input));
+  }
+
+  revokePlatformKey(c: unknown) {
+    return runRpc(this.env, 'admin.revokePlatformKey', adminRevokePlatformKeyInput, c, { actors: HANA }, ({ input, db, w }) => revokePlatformKey(db, w, input));
+  }
+
+  cancelPlatformKey(c: unknown) {
+    return runRpc(this.env, 'admin.cancelPlatformKey', platformKeyInput, c, { actors: HANA }, ({ input, db, w }) => cancelPlatformKey(db, w, input));
+  }
+
+  /** The org's platform switch; turning it on needs every key in force or waiting reviewed (L5). */
+  setPlatformOrg(c: unknown) {
+    return runRpc(this.env, 'admin.setPlatformOrg', setPlatformOrgInput, c, { actors: HANA }, async ({ input, db, w }) => {
+      const r = await setPlatformOrg(db, w, input);
+      // D935 (L2): switched off, the org leaves the limiter's count of orgs using kill switches (best effort: else it
+      // drops out within the minute).
+      if (!input.enabled && r.changed) {
+        try {
+          await placedStub(this.env, this.env.RATE_LIMITER, CONSOLE_LIMITER).platformForgetOrg(input.orgId);
+        } catch {
+          log({ event: 'platform', outcome: 'error', code: 'kill_orgs_forget_failed', orgId: input.orgId }, 'error');
+        }
+      }
+      return r;
+    });
+  }
+
+  /** The admin Worker's mirror of a console freeze (staff's route, and its hourly reconciliation as `system`). */
+  setPlatformOrgFrozen(c: unknown) {
+    return runRpc(this.env, 'admin.setPlatformOrgFrozen', setPlatformOrgFrozenInput, c, { actors: HANA_OR_SYSTEM }, ({ input, db, w }) => setPlatformOrgFrozen(db, w, input));
+  }
+
+  /** D930: one page of an org's platform calls, with the caller's network prefix (staff only). */
+  platformCalls(c: unknown) {
+    return runRpc(this.env, 'admin.platformCalls', platformCallsInput, c, { actors: HANA }, ({ input, db }) => platformCalls(db, input, true));
+  }
+
+  /** D930: the platform queue: every waiting web address a platform key proposed and every waiting platform key, across orgs. */
+  platformQueue(c: unknown) {
+    return runRpc(this.env, 'admin.platformQueue', platformQueueInput, c, { actors: HANA }, ({ input, db, w }) => platformQueue(db, w.now, input.limit));
+  }
+
+  platformOrgs(c: unknown) {
+    return runRpc(this.env, 'admin.platformOrgs', platformOrgsInput, c, { actors: HANA_OR_SYSTEM }, ({ input, db }) => platformOrgs(db, input.limit, input.cursor));
+  }
+
+  platformKeyNotices(c: unknown) {
+    return runRpc(this.env, 'admin.platformKeyNotices', platformKeyNoticesInput, c, { actors: HANA_OR_SYSTEM }, async ({ input, db, w }) => ({ notices: await platformKeyNotices(db, this.env, input.limit, w.now) }));
+  }
+
+  /** Only the notice cron, after every send was accepted: starts the key's wait (or puts an accepted staff key in force). */
+  ackPlatformKeyNotice(c: unknown) {
+    return runRpc(this.env, 'admin.ackPlatformKeyNotice', ackPlatformKeyNoticeInput, c, { actors: SYSTEM }, ({ input, db, w }) => ackPlatformKeyNotice(db, this.env, w, input));
+  }
+
+  /** The notice cron: a notice's sends failed; it is retried later, after every other (answers the failures in a row). */
+  notePlatformKeyNoticeFailure(c: unknown) {
+    return runRpc(this.env, 'admin.notePlatformKeyNoticeFailure', notePlatformKeyNoticeFailureInput, c, { actors: SYSTEM }, ({ input, db, w }) => notePlatformKeyNoticeFailure(db, w, input));
+  }
+
+  ackPlatformKeyConfirmNotice(c: unknown) {
+    return runRpc(this.env, 'admin.ackPlatformKeyConfirmNotice', ackPlatformKeyConfirmNoticeInput, c, { actors: SYSTEM }, ({ input, db, w }) => ackPlatformKeyConfirmNotice(db, w, input));
+  }
+
+  ackPlatformKeyEndNotice(c: unknown) {
+    return runRpc(this.env, 'admin.ackPlatformKeyEndNotice', ackPlatformKeyEndNoticeInput, c, { actors: SYSTEM }, ({ input, db, w }) => ackPlatformKeyEndNotice(db, w, input));
+  }
+
+  ackPlatformKeyExpiryNotice(c: unknown) {
+    return runRpc(this.env, 'admin.ackPlatformKeyExpiryNotice', ackPlatformKeyExpiryNoticeInput, c, { actors: SYSTEM }, ({ input, db, w }) => ackPlatformKeyExpiryNotice(db, w, input));
   }
 
   setSecurityContacts(c: unknown) {
@@ -224,6 +468,37 @@ export class AdminRpc extends WorkerEntrypoint<Env> {
     return runRpc(this.env, 'admin.relayerKeys', relayerKeysInput, c, { actors: HANA_OR_SYSTEM }, async () => relayerPools(this.env));
   }
 
+  /**
+   * D872: the admin Worker had the usage ledger open from `startMs` to `endMs` (a cron run, a staff page): noted as a
+   * wake-up for the month's Neon compute estimate, with the run's records for the System status page. Only with
+   * NEON_PLAN (`noted: false` without it, nothing written). No user data: times, counts, the runs' own JSON.
+   */
+  neonWake(c: unknown) {
+    return runRpc(this.env, 'admin.neonWake', neonWakeInput, c, { actors: HANA_OR_SYSTEM }, async ({ input, w }) => {
+      if (!neonPlanOf(this.env.NEON_PLAN)) return { noted: false };
+      // A report from far off this clock is a bug or a forgery: it would move a month's windows (D872 after review).
+      if (Math.abs(input.startMs - w.now) > NEON_WAKE_MAX_SKEW_MS) refuse('bad_request', 'startMs is more than an hour from now');
+      for (const r of input.runs ?? []) {
+        try {
+          JSON.parse(r.value);
+        } catch {
+          refuse('bad_request', `runs: ${r.key} is not JSON`);
+        }
+      }
+      await noteNeonWake(this.env, input.startMs, input.endMs, w.now);
+      await storeAdminRuns(this.env, input.runs ?? [], w.now);
+      return { noted: true };
+    });
+  }
+
+  /**
+   * D872 (after review): one admin run's last record as `neonWake` stored it, so the 5-minute run can tell, without
+   * Neon, whether the quarter-hour's feed and watcher ran (a catch-up otherwise). `{run: null}` without one.
+   */
+  neonAdminRun(c: unknown) {
+    return runRpc(this.env, 'admin.neonAdminRun', neonAdminRunInput, c, { actors: HANA_OR_SYSTEM }, async ({ input }) => ({ run: await adminRun(this.env, input.key) }));
+  }
+
   // ---- governance (batch C14, D83, D86): read-only, the snapshot GET /v1/governance serves ----
 
   /** The whole snapshot, for the "Security & monitoring" view: staff only. */
@@ -242,7 +517,30 @@ export class AdminRpc extends WorkerEntrypoint<Env> {
    * no user data.
    */
   systemStatus(c: unknown) {
-    return runRpc(this.env, 'admin.systemStatus', systemStatusInput, c, { actors: HANA }, ({ db }) => systemStatus(this.env, db));
+    return runRpc(this.env, 'admin.systemStatus', systemStatusInput, c, { actors: HANA }, ({ db }) => systemStatus(this.env, db, () => evmRelayerStaffOverview(this.env)));
+  }
+
+  // ---- EVM gas sponsorship's relayer (D843, D851): staff only; the admin Worker audits each tool call before and after ----
+
+  /** One sponsored chain: its view, every transaction the relayer holds (slots, hashes, apps) and its last 50 staff actions. */
+  evmRelayDetail(c: unknown) {
+    return runRpc(this.env, 'admin.evmRelayDetail', evmRelayDetailInput, c, { actors: HANA }, async ({ input }) => ({ detail: await evmRelayerStaffDetail(this.env, this.env.DB, input.chainId) }));
+  }
+
+  /** The relayer's staff tools' version (D843): the admin Worker asks before a tool's audit row (an older API lacks this method). */
+  evmRelayVersion(c: unknown) {
+    return runRpc(this.env, 'admin.evmRelayVersion', systemStatusInput, c, { actors: HANA }, async () => ({ version: 1 }));
+  }
+
+  /**
+   * One staff tool (resume, cancel, close, fill, adopt_nonce) as the staffer (their email is the relayer's `who`), only
+   * while the relayer still shows what the page did (`seen`, else version_conflict). The relayer's refusal is the answer.
+   */
+  evmRelayAct(c: unknown) {
+    return runRpc(this.env, 'admin.evmRelayAct', evmRelayActInput, c, { actors: HANA }, async ({ input }) => {
+      if (input.actor.kind !== 'hana') throw new Error('unreachable: a hana actor only');
+      return { result: await evmRelayerStaffAct(this.env, input, input.actor.email) };
+    });
   }
 
   // ---- retention (batch C13, D90): the admin Worker's monthly job only ----
@@ -265,6 +563,11 @@ export class AdminRpc extends WorkerEntrypoint<Env> {
   /** user_events past min(before, 24 months ago), and those of scopes left without apps (purgeDirectory's rule). */
   purgeUserEvents(c: unknown) {
     return runRpc(this.env, 'admin.purgeUserEvents', purgeUserEventsInput, c, { actors: SYSTEM }, ({ input, db, w }) => purgeUserEvents(db, input, w.now));
+  }
+
+  /** D927: the platform API's call log past min(before, 13 months ago). */
+  purgePlatformCalls(c: unknown) {
+    return runRpc(this.env, 'admin.purgePlatformCalls', purgePlatformCallsInput, c, { actors: SYSTEM }, ({ input, db }) => purgePlatformCalls(db, input));
   }
 
   // ---- end users and their wallets (D310, D315, D346; staff only: the internal id, subs and identity keys included,
@@ -310,7 +613,10 @@ export class AdminRpc extends WorkerEntrypoint<Env> {
    * admin Worker and the CLI read those as usage_admin.
    */
   supportLookup(c: unknown) {
-    return runRpc(this.env, 'admin.supportLookup', supportLookupInput, c, { actors: HANA }, ({ input, db, w }) => supportLookup(db, input, w.now));
+    // D925: each match's console-audit reference, so staff find the network owners' look-ups of that person.
+    const subKey = identitySubKey(this.env);
+    const auditRef = typeof subKey === 'string' ? undefined : (userId: string) => linkAuditRef(subKey, userId);
+    return runRpc(this.env, 'admin.supportLookup', supportLookupInput, c, { actors: HANA }, ({ input, db, w }) => supportLookup(db, input, w.now, auditRef));
   }
 
   /** The vault shares of one path in one app that haven't expired (no share id, key or counter). */

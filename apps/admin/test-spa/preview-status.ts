@@ -15,13 +15,33 @@
 //   relay-key-missing  one of the API's two NEAR relay keys not on the relay account (red)
 //   relay-off      no NEAR relay in this env (Not measured, no issue)
 //   relay-stale    the NEAR relay's reading 40 minutes old (amber; the API reads it live, so only a test shows it)
+//   fees-working   gas sponsorship on Base Sepolia (D843): working, two transactions waiting
+//   fees-paused-money  paused: the relayer's wallet is out of money (`relayer_cannot_send` · `insufficient_funds`), before
+//                  the refill: it restarts by itself once the wallet has enough (D890)
+//   fees-money-arrived  the same pause, the money there: "Restarting by itself"
+//   fees-money-held  the money there, but its second network server unreachable on two checks in a row: named, Resume
+//   fees-auto-restarted  working again: it restarted by itself after the refill, 4 s ago
+//   fees-money-limit  paused for money, but it already restarted by itself 3 times today: a person presses Resume
+//   fees-money-limit-refilled  the same, the money there: press Resume, don't send more
+//   fees-paused-money-leak  paused for money, then the relayer saw a sign of a leaked key (its `leakSeen` mark)
+//   fees-paused-key    paused: someone else used the relayer's key (`foreign_transactions`)
+//   fees-low       working, but the relayer's wallet under its low line
+//   fees-no-endpoint  set up, but the relayer's trusted read endpoint secret missing (sponsorship off: Not set up)
+//   labels-off     partner labels (D894): one organisation's switched off and one set on its own (amber, with the issue)
+//   labels-review  partner labels: no switch off, staff review required for every change (OK, with the line)
+// Every other scenario has no `evm.sponsor` (the API answers no `evmRelay`): the tile says "Not set up".
+// `previewEvmDetail` and `previewEvmAct` answer the "Gas sponsorship" page and its tools through the Worker's own
+// routes (src/evm-relay.ts) over the same fake views.
 import { CRON_LAST_RUN } from '../src/cron.ts';
 import type { Env } from '../src/env.ts';
 import { LEDGER_LAST_RUN } from '../src/ledger-cron.ts';
 import { type LedgerStore, ledgerSource } from '../src/ledger.ts';
 import { type StatusAnswer, buildStatus, resetStatusCache } from '../src/status.ts';
+import type { EvmRelayChainView, EvmRelayDetail, EvmRelayRecordView, EvmRelayStaffEntry } from '@hana-id/console-core';
+import { evmRelayActRoute, evmRelayDetailRoute } from '../src/evm-relay.ts';
+import type { RouteCtx } from '../src/routes.ts';
 
-export const SCENARIOS = ['green', 'warnings', 'critical', 'mixed-build', 'watchdog-down', 'relay-low', 'relay-budget', 'relay-key-missing', 'relay-off', 'relay-stale'] as const;
+export const SCENARIOS = ['green', 'warnings', 'critical', 'mixed-build', 'watchdog-down', 'relay-low', 'relay-budget', 'relay-key-missing', 'relay-off', 'relay-stale', 'fees-working', 'fees-paused-money', 'fees-money-arrived', 'fees-money-held', 'fees-auto-restarted', 'fees-money-limit', 'fees-money-limit-refilled', 'fees-paused-money-leak', 'fees-paused-key', 'fees-low', 'fees-no-endpoint', 'labels-off', 'labels-review'] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 const BUILD = '8a797fe1c2d3';
@@ -46,6 +66,8 @@ interface World {
   watchdog: Record<string, unknown> | null;
   api: Record<string, unknown> | null;
   console: Record<string, unknown>;
+  /** D894: AdminRpc.labelControls's answer. */
+  labels: Record<string, unknown>;
   near: { primary: number | 'down'; fallback: number | 'down'; backup: number | 'down' };
   five: Record<string, unknown>;
   fifteen: Record<string, unknown>;
@@ -112,6 +134,7 @@ function world(now: number, s: Scenario): World {
         keys: { configured: 2, missing: [] },
         spend: { ok: true, day: new Date(now).toISOString().slice(0, 10), spentYocto: `62${E24.slice(2)}` },
       },
+      evmRelay: { state: 'absent', chains: [] },
       governance: {
         ok: true,
         snapshot: {
@@ -131,6 +154,7 @@ function world(now: number, s: Scenario): World {
       },
     },
     console: { ok: true, build: BUILD, db: { ok: true, latencyMs: 3 }, cron: { job: 'hourly', atMs: now - 34 * MIN, outcome: 'ok', detail: null }, notices: { pending: 0, oldestAt: null, truncated: false }, logos: 'ok' },
+    labels: { all: { labelsOff: false, reviewRequired: false, version: 0, updatedAt: null, updatedBy: null, note: null }, orgs: [], entries: [] },
     near: { primary: now - 1_200, fallback: now - 1_500, backup: now - 1_800 },
     five: { at: now - 3 * MIN, notices: { acked: 1, failed: 0 }, feed: true, watcher: true, budgetLeft: 31, calls: { ops: 1, notices: 4, feed: 2, watcher: 2 } },
     fifteen: { at: now - 9 * MIN, budgetLeft: 36, calls: { ledger: 1, relayer_keys: 1, settlement: 2 }, failed: [] },
@@ -162,8 +186,114 @@ function world(now: number, s: Scenario): World {
   if (s === 'relay-budget') relay.spend = { ok: true, day: new Date(now).toISOString().slice(0, 10), spentYocto: `43${E24.slice(1)}` };
   if (s === 'relay-key-missing') relay.keys = { configured: 2, missing: [PK_R2] };
   if (s === 'relay-stale') relay.readAt = now - 40 * MIN;
+  if (s.startsWith('fees-') && w.api) (w.api as Record<string, unknown>).evmRelay = { state: 'on', chains: [evmView(now, s)] };
+  if (s === 'labels-off')
+    w.labels = {
+      all: { labelsOff: false, reviewRequired: false, version: 0, updatedAt: null, updatedBy: null, note: null },
+      orgs: [{ orgId: 'org_01jdzharbour', labelsOff: true, reviewRequired: false, version: 2, updatedAt: now - 50 * MIN, updatedBy: 'tze@hana.example', note: 'Its labels promise a refund the call doesn’t make' }],
+      entries: [{ labelId: 'pl_01jdzstamps4', orgId: 'org_01jdzlumen', scopeId: 's01jdzlumen', offAt: now - 6 * 60 * MIN, offBy: 'tze@hana.example', note: 'Reported by a user as confusing; asked the partner', version: 1 }],
+    };
+  if (s === 'labels-review') w.labels = { all: { labelsOff: false, reviewRequired: true, version: 1, updatedAt: now - 2 * 24 * 60 * MIN, updatedBy: 'tze@hana.example', note: 'Every change reviewed during the pilot' }, orgs: [], entries: [] };
   if (s === 'relay-off') (w.api as Record<string, unknown>).nearRelay = { state: 'off', offReason: 'none', readAt: now, account: null, lowBalanceYocto: null, dailyBudgetYocto: null, budgetAlertPct: null, chain: null, keys: null, spend: null };
   return w;
+}
+
+// ---- gas sponsorship (D843) ----
+
+const EVM_RELAYER = '0x7aD3c18E50fB2a6D9e4C31b0F5A7E8c2d1B9f640';
+const EVM_HELPER = '0xfC5e59d87a21045E5A480cFD75fcf1b010e8e4AA';
+const EVM_HELPER_HASH = '0xfcc832fe6c7167e0d45589881b103fed92b3a44fe3dd5d489f43e9d44b1e5fd2';
+const MILLI = 10n ** 15n;
+const hashOf = (n: number, k = 'a'): string => `0x${k.repeat(56)}${String(n).padStart(8, '0')}`;
+const staffEntry = (seq: number, at: number, over: Partial<EvmRelayStaffEntry> = {}): EvmRelayStaffEntry => ({ seq, at, who: 'tze@hana.example', tool: 'resume', slot: null, note: 'Sent 0.1 test ETH from the faucet; balance now 0.11', done: true, refused: null, ...over });
+
+/** Paused for money (before or after the refill, D890), and (`-leak`) a sign of a leaked key seen since (the relayer's mark, D843 re-check M). */
+const isMoney = (s: string): boolean => ['fees-paused-money', 'fees-money-arrived', 'fees-money-held', 'fees-money-limit', 'fees-money-limit-refilled', 'fees-paused-money-leak'].includes(s);
+/** The money there again (D890): 0.25 test ETH. */
+const refilled = (s: string): boolean => s === 'fees-money-arrived' || s === 'fees-money-held' || s === 'fees-money-limit-refilled';
+const AUTO_NOTE = 'Restarted by itself after a refill (D890). Trusted endpoint: balance 250000000000000000 wei (at least 53800000000000000 needed), count 41 (pending 44, next slot 44) after block 18402211, no code at the wallet. Second endpoint: count 41 (pending 44), balance 250000000000000000 wei, no code.';
+
+/** The relayer's automatic restart (D890) as each scenario has it. */
+function autoOf(now: number, s: Scenario | 'fees-resumed'): NonNullable<Extract<EvmRelayChainView['relayer'], { ok: true }>['autoRestart']> {
+  const limited = s === 'fees-money-limit' || s === 'fees-money-limit-refilled';
+  const recent = s === 'fees-auto-restarted' ? [now - 4_000] : limited ? [now - 70 * MIN, now - 3 * 60 * MIN, now - 5 * 60 * MIN] : [];
+  const pause = isMoney(s) ? { blocked: s === 'fees-paused-money-leak' ? 'leak_seen' : limited ? 'daily_limit' : null, restartWei: (538n * 10n ** 14n).toString(), resumeWei: (5n * 10n ** 13n).toString(), check: s === 'fees-money-held' ? { at: now - 20_000, blocked: 'second_endpoint_unavailable', balanceWei: (250n * MILLI).toString(), streak: 2 } : { at: now - 20_000, blocked: 'relayer_cannot_send', balanceWei: (2n * 10n ** 13n).toString(), streak: 30 } } : null;
+  return { limit: 3, today: s === 'fees-auto-restarted' ? 1 : limited ? 3 : 0, recent, pause };
+}
+
+export function evmView(now: number, s: Scenario | 'fees-resumed'): EvmRelayChainView {
+  const paused = isMoney(s) || s === 'fees-paused-key';
+  const balance = refilled(s) ? 250n * MILLI : isMoney(s) ? 2n * 10n ** 13n : s === 'fees-low' ? 31n * MILLI : s === 'fees-auto-restarted' ? 249n * MILLI : 112n * MILLI;
+  const base = [staffEntry(3, now - 26 * 60 * MIN), staffEntry(2, now - 27 * 60 * MIN, { tool: 'cancel', slot: 38, note: 'Time limit long gone; slot 39 waiting behind it', done: false, refused: 'nonce_mined' }), staffEntry(1, now - 50 * 60 * MIN)];
+  const log = s === 'fees-auto-restarted' ? [staffEntry(4, now - 4_000, { who: 'relayer (automatic)', note: AUTO_NOTE, auto: true }), ...base] : base;
+  return {
+    chainId: 84532,
+    readAt: now,
+    relayerAddress: EVM_RELAYER,
+    key: 'ok',
+    readEndpoint: s === 'fees-no-endpoint' ? 'missing' : 'keyed',
+    lowBalanceWei: (50n * MILLI).toString(),
+    dailyBudgetWei: (20n * MILLI).toString(),
+    oneSendWorstWei: (6n * 10n ** 14n).toString(),
+    relayer: {
+      ok: true,
+      started: true,
+      signerAddress: EVM_RELAYER,
+      halted: isMoney(s) ? { reason: 'relayer_cannot_send', since: now - 12 * MIN, slot: 42, code: 'insufficient_funds', leakSeen: s === 'fees-paused-money-leak' } : s === 'fees-paused-key' ? { reason: 'foreign_transactions', since: now - 4 * MIN, slot: null, code: null, leakSeen: true } : null,
+      waiting: s === 'fees-paused-key' ? 0 : 2,
+      awaitingConfirmation: s === 'fees-working' || s === 'fees-resumed' || s === 'fees-auto-restarted' ? 1 : 0,
+      oldestWaitingMs: s === 'fees-paused-key' ? null : paused ? 13 * MIN : 40_000,
+      oldestNotTakenMs: isMoney(s) ? 13 * MIN : null,
+      nextSlot: 44,
+      spentTodayWei: (isMoney(s) ? 7n * MILLI : 3n * MILLI).toString(),
+      unconfirmedRefusals: null,
+      lastStaffSeq: log[0]!.seq,
+      staffLog: log,
+      autoRestart: autoOf(now, s),
+    },
+    budget: { ok: true, spentWei: (isMoney(s) ? 7n * MILLI : 3n * MILLI).toString() },
+    balance: { ok: true, wei: balance.toString() },
+    helper: { address: EVM_HELPER, pinnedCodeHash: EVM_HELPER_HASH, ok: true, codeHash: EVM_HELPER_HASH, matches: true },
+  };
+}
+
+function evmRecords(now: number, s: Scenario | 'fees-resumed'): EvmRelayRecordView[] {
+  if (s === 'fees-paused-key') return [];
+  const app = { id: 'app_01jdzdemo', name: 'Journear demo' };
+  const stamps = { id: 'app_01jdzstamps', name: 'Journear stamps' };
+  if (isMoney(s))
+    return [
+      { slot: 42, kind: 'action', onChain: false, taken: false, cancelling: true, sentAt: now - 13 * MIN, deadlineAt: now - 8 * MIN, copies: [{ hash: hashOf(42), kind: 'action' }, { hash: hashOf(42, 'c'), kind: 'cancel' }], refusedCode: 'insufficient_funds', app },
+      { slot: 43, kind: 'action', onChain: false, taken: true, cancelling: false, sentAt: now - 11 * MIN, deadlineAt: now - 6 * MIN, copies: [{ hash: hashOf(43), kind: 'action' }, { hash: hashOf(43, 'b'), kind: 'action' }], refusedCode: null, app: stamps },
+    ];
+  return [
+    { slot: 41, kind: 'action', onChain: true, taken: true, cancelling: false, sentAt: now - 70_000, deadlineAt: now + 230_000, copies: [{ hash: hashOf(41), kind: 'action' }], refusedCode: null, app },
+    { slot: 42, kind: 'action', onChain: false, taken: true, cancelling: false, sentAt: now - 6 * MIN, deadlineAt: now - 60_000, copies: [{ hash: hashOf(42), kind: 'action' }, { hash: hashOf(42, 'b'), kind: 'action' }], refusedCode: null, app: stamps },
+    { slot: 43, kind: 'action', onChain: false, taken: false, cancelling: false, sentAt: now - 9_000, deadlineAt: now + 291_000, copies: [{ hash: hashOf(43), kind: 'action' }], refusedCode: null, app },
+  ];
+}
+
+const previewStaff = { actor: { kind: 'hana' as const, id: 'access-sub-1', email: 'tze@hana.example' }, requestId: 'req_preview_fees', clientIp: '127.0.0.1' };
+
+/** `GET /api/evm-relay/84532` for a fees scenario (any other scenario: the env has no sponsorship: not found). */
+export async function previewEvmDetail(s: Scenario | 'fees-resumed', now = Date.now()): Promise<{ status: number; body: unknown }> {
+  const on = s.startsWith('fees-');
+  const detail: EvmRelayDetail = { chain: evmView(now, s), records: evmRecords(now, s), apps: 'recorded', chainCount: s === 'fees-paused-key' ? { ok: true, latest: 47, pending: 47 } : { ok: true, latest: 41, pending: 44 } };
+  const env = { API: { evmRelayDetail: async () => (on ? { ok: true, detail } : { ok: false, code: 'not_found', error: 'EVM sponsorship is not set up in this environment' }) } } as unknown as Env;
+  const res = await evmRelayDetailRoute({ env, staff: previewStaff, params: { chain: '84532' }, body: {} } as unknown as RouteCtx);
+  return { status: res.status, body: await res.json() };
+}
+
+/** `POST /api/evm-relay/84532/act`: a resume is done (the scenario then shows it working); every other tool is refused as the relayer would. */
+export async function previewEvmAct(body: Record<string, unknown>, s: Scenario | 'fees-resumed', now = Date.now()): Promise<{ status: number; body: unknown; resumed: boolean }> {
+  const refused = body.tool === 'resume' ? ((s === 'fees-paused-key' || s === 'fees-paused-money-leak') && body.keyConfirmed !== true ? 'key_confirmation_required' : null) : body.tool === 'cancel' ? 'nonce_mined' : body.tool === 'fill' ? 'not_the_chains_next_nonce' : body.tool === 'close' ? 'nonce_not_consumed_at_confirmed_depth' : 'unmined_records';
+  const view = evmView(now, refused === null ? 'fees-resumed' : s);
+  const env = {
+    CONSOLE: { recordStaffAction: async () => ({ ok: true }) },
+    API: { evmRelayVersion: async () => ({ ok: true, version: 1 }), evmRelayAct: async () => ({ ok: true, result: { done: refused === null, refused, relayer: view.relayer.ok ? view.relayer : null } }) },
+  } as unknown as Env;
+  const res = await evmRelayActRoute({ env, staff: previewStaff, params: { chain: '84532' }, body } as unknown as RouteCtx);
+  return { status: res.status, body: await res.json(), resumed: res.status === 200 && refused === null };
 }
 
 const buildResponse = (id: string, build: string | null): Response => {
@@ -246,7 +376,7 @@ function fakeEnv(w: World): Env {
     USAGE_DB: { connectionString: 'postgresql://preview.invalid/usage' } as unknown as Hyperdrive,
     STATEMENTS: bucket,
     EXPORTS: bucket,
-    API: { systemStatus: async () => (w.api ? w.api : Promise.reject(new Error('Service unavailable'))) } as unknown as Env['API'],
+    API: { systemStatus: async () => (w.api ? w.api : Promise.reject(new Error('Service unavailable'))), labelControls: async () => (w.api ? { ok: true, controls: w.labels } : Promise.reject(new Error('Service unavailable'))) } as unknown as Env['API'],
     CONSOLE: { health: async () => w.console } as unknown as Env['CONSOLE'],
     ISSUER: { health: async () => ({ ok: true, build: w.builds.issuer, db: { ok: true, latencyMs: 5 } }) } as unknown as Env['ISSUER'],
     ASSETS: {} as Fetcher,

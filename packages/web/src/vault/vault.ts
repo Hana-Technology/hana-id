@@ -43,6 +43,9 @@ import {
   type AccountMethod,
   type AccountResult,
   type AppConfig,
+  type ApprovalSubject,
+  type OtherApps,
+  type WalletChain,
   logoUrlOn,
   type LoginMethod,
   ErrorCode,
@@ -78,6 +81,7 @@ import {
   API_REQUEST_ID_SDK_MIN,
   EMAIL_SHARING_SDK_MIN,
   NEAR_SDK_MIN,
+  EVM_SPONSOR_SDK_MIN,
   type PortAddresses,
   TEST_APP_NETWORK_RULE,
   decodeNearDelegateAction,
@@ -94,16 +98,19 @@ import {
   toHex,
   vaultPayload,
   walletRecordEvmDigest,
+  type FrameSite,
 } from '@hana-id/core';
 import { chainAddress, deriveAddresses } from '@hana-id/core/derivation';
 import { consentRegisterPayload, consentRevokePayload } from '@hana-id/core/home';
 import { type AutoApproveResult, matchAutoApprovePolicy, recordAutoApproveUse } from '@hana-id/core/policy';
 import type { HanaEnv } from '../hana-env.ts';
+import { frameRuleAllows, frameSiteOf } from './frame.ts';
 import { type ConsentProof, VaultApi } from './api.ts';
 import { SHARE_LAUNCHER_HELLO_MS, type ConsentSigner, type SheetOutcome, ShareSheet, consentProof } from './email-share.ts';
 import { type CachedIdentity, cacheUsable, copyProofs, demoEventBody, makeWalletProofs, mintBody, tokenIatMs } from './identity.ts';
 import { nearRecordedIn, nearRefusedIn, reportWallets, signWalletRecords } from './wallet-record.ts';
-import { type ApprovalOutcome, Approvals } from './approvals.ts';
+import { type ApprovalOutcome, Approvals, type WindowLabelSet } from './approvals.ts';
+import { NEAR_CODE_FRESH_MS, PARTNER_LABELS_FRESH_MS, PARTNER_LABELS_WAIT_MS, type VerifiedLabel, agreedCodeHash, nearLabelAccounts, verifyDeliveredLabels, windowLabelTexts } from './partner-labels.ts';
 import { autoApproveStatus, consentActive, consentEnd, newConsent, withUsage } from './auto-approve.ts';
 import { type Persistence, type PolicyInForce, type RawSign, type VaultConfig, parentAllowed, policyInForce } from './config.ts';
 import { VaultError, apiErrorToVault, consentNotRecorded, disconnected, isConsentNotRecorded, notLoggedIn, toProtocolError, userRejected } from './errors.ts';
@@ -112,6 +119,7 @@ import { type LoginContext, type LoginMode, type LoginRequest, type LoginStage, 
 import { type IssuerApi, issuerApi } from './issuer.ts';
 import type { GoogleEmailFlow } from '../auth/google.ts';
 import { NearView } from './near.ts';
+import { type KeptStore, OTHER_APPS_WAIT_MS, keepOtherApps, readKeptOtherApps, readServedOtherApps } from './other-apps.ts';
 import { isLoopbackHost } from '../client/urls.ts';
 import {
   type ConsentV1,
@@ -135,6 +143,28 @@ import {
 } from './record.ts';
 import { type Channel, Clock, type Locks, type Timers, type WindowMessageEvent, type WindowRef, randomHex128, realTimers, sleep } from './runtime.ts';
 import { MAINNET_DEMO_REFUSALS, type SignRequest, approvalSubject, demoRefusalFlash, signRequest } from './signing.ts';
+import {
+  SPONSOR_PREPARE_TIMEOUT_MS,
+  SPONSOR_SEND_TIMEOUT_MS,
+  SPONSOR_TEXT,
+  type SponsorChain,
+  SponsorFlights,
+  type SponsoredRequest,
+  approvedSubject,
+  parsePrepareAnswer,
+  parseSendAnswer,
+  precheckAnswer,
+  readAccount,
+  sendBody,
+  signSponsored,
+  sponsorApiError,
+  sponsorChains,
+  sponsorPreflight,
+  sponsorSubject,
+  sponsoredApproval,
+  wireCalls,
+  withSessionProof,
+} from './evm-sponsor.ts';
 import { type MainnetDemoPriceBook, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoState, parseMainnetDemoPrices } from '@hana-id/core/mainnet-demo';
 
 /** performance.now where there is one (browsers, workers), else Date.now. */
@@ -187,6 +217,11 @@ export interface VaultHost {
    * nested framing is then refused by the CSP `frame-ancestors` alone).
    */
   ancestorOrigins?(): readonly string[] | undefined;
+  /**
+   * D934: whether the parent is the top-level page (`window.parent === window.top`, readable across origins in every
+   * browser; true when it can't be read). Absent: true (a host that can't tell is treated as top-level).
+   */
+  parentIsTop?(): boolean;
   /** Subscribes to the vault window's `message` events. */
   onMessage(listener: (e: WindowMessageEvent) => void): void;
   /** window.open from the vault's browsing context (inside a launcher click). */
@@ -242,6 +277,8 @@ export interface VaultOptions {
   popupWatch?: Partial<PopupWatch>;
   /** The coarse label a new share names this device by in Hana Home (device-label.ts; boot.ts reads the User-Agent), or none. */
   deviceLabel?: string | null;
+  /** D912: the vault origin's localStorage, where the last answer about the other apps is kept (other-apps.ts); none: not kept. */
+  keptStore?: KeptStore | null;
 }
 
 interface Share {
@@ -568,6 +605,8 @@ export class Vault {
   private readonly bundleCkdKeyHash: Uint8Array;
 
   private parentOrigin: string | null = null;
+  /** D934 (P11): where the parent sits, as checked at the hello (frame.ts); undefined while top-level or before it. */
+  private frame: FrameSite | undefined;
   /**
    * Whether the SDK on the port takes `supportId` in hana_status, hana_login and `ready` (its hello's `sdk` is
    * SUPPORT_ID_SDK_MIN or later): an older SDK's validators refuse a key they don't know, so it gets the old shapes.
@@ -585,6 +624,12 @@ export class Vault {
    * address object's exact keys and would drop a hana_status, hana_login, `ready` or `accountsChanged` that had it.
    */
   private sdkTakesNear = false;
+  /** D855: whether the SDK on the port takes `sponsoredChains` in a status (EVM_SPONSOR_SDK_MIN or later). */
+  private sdkTakesSponsor = false;
+  /** The EVM chains this build sponsors (HanaEnv.evmSponsor, checked: evm-sponsor.ts sponsorChains). */
+  private readonly sponsorChains: readonly SponsorChain[];
+  /** One sponsored action in flight per account (D855). */
+  private readonly sponsorFlights: SponsorFlights;
   /** D411: the email sharing sheet in progress (one at a time: an `at_login` sign-in's, or requestEmailSharing's). */
   private shareSheet: ShareSheet | null = null;
   private port: MessagePort | null = null;
@@ -620,6 +665,24 @@ export class Vault {
    * logoUrlOn), for the approval and export windows; null until an answer, or without a logo.
    */
   private logoUrl: string | null = null;
+  /**
+   * D896: the partner labels of the latest GET /v1/app answer, as the vault checked them (verifyDeliveredLabels), with
+   * when that read was sent (server-corrected `at`, and `sent` on perfNow); null until an answer. Used only while that
+   * read is younger than PARTNER_LABELS_FRESH_MS on both clocks (`labelsForWindow`).
+   */
+  private labels: { docs: VerifiedLabel[]; at: number; sent: number } | null = null;
+  /**
+   * D912: the other apps that use this wallet, from the latest GET /v1/app answer that had them (other-apps.ts), with
+   * when that read was sent (perfNow); null until one did. An answer without them (a failed read) keeps what is known.
+   */
+  private otherApps: { apps: OtherApps; sent: number } | null = null;
+  /**
+   * D900: what the vault last read of a labelled NEAR contract's code, by account: the hash both providers agreed on, or
+   * null (couldn't check), with when that read was sent (as `labels`). Used only while younger than NEAR_CODE_FRESH_MS.
+   */
+  private readonly nearCode = new Map<string, { codeHash: string | null; at: number; sent: number }>();
+  /** D900: the code reads in flight, by account (one at a time per account). */
+  private readonly nearCodeReads = new Map<string, Promise<void>>();
   /** Each GET /v1/app answer's round trip on this clock (pk_test_ login timings: `appRtt`). */
   private readonly appRtts = new WeakMap<AppConfig, number>();
   private declinedPolicyId: string | null = null;
@@ -654,6 +717,8 @@ export class Vault {
     this.mainnetDemo = o.config.settings.mainnetDemo === true;
     this.mainnetDemoCheckedAt = o.config.serverTimeMs;
     this.testApp = isTestPublishableKey(o.config.publishableKey);
+    this.sponsorChains = sponsorChains(o.env);
+    this.sponsorFlights = new SponsorFlights(o.locks);
     this.launcher = new Launcher(
       o.launcherView,
       (ui) => {
@@ -672,6 +737,9 @@ export class Vault {
     o.host.onVisibilityChange?.(() => this.onVisibilityChange());
     // A back/forward-cache restore: its timers were frozen, so it is checked as a tab shown again (D681).
     o.host.onPageRestore?.(() => this.onVisibilityChange());
+    // D912: the last answer naming other apps this vault origin kept (never a count of 0; any read replaces it: `sent` -∞).
+    const kept = readKeptOtherApps(o.keptStore, o.config.appId, this.clock.now());
+    if (kept) this.otherApps = { apps: kept.apps, sent: Number.NEGATIVE_INFINITY };
     this.constructedAt = this.perfNow();
   }
 
@@ -716,6 +784,15 @@ export class Vault {
     this.approvals?.handleMessage(e);
   }
 
+  /** D934: the host's answer, top-level when it has none or it throws (the stricter reading for a frame-only parent). */
+  private parentIsTop(): boolean {
+    try {
+      return this.host.parentIsTop?.() ?? true;
+    } catch {
+      return true;
+    }
+  }
+
   private tryHello(e: WindowMessageEvent): void {
     const hello = parseWindowMessage(e.data, ['hana:hello']);
     if (!hello) return;
@@ -727,6 +804,12 @@ export class Vault {
     // another site is refused here too, on top of the CSP's frame-ancestors (which checks every ancestor as well).
     const ancestors = this.host.ancestorOrigins?.();
     if (ancestors !== undefined && !ancestors.every((o) => parentAllowed(this.config, o, this.env.devEnv))) return;
+    // D934 (P12): a web address the app may use only inside a frame is never the top-level page; the same silence
+    // as every other refusal here (nothing tells the page which rule refused it, or which addresses the app has).
+    const facts = { parentOrigin: e.origin, parentIsTop: this.parentIsTop(), ancestors };
+    if (!frameRuleAllows(this.config, facts)) return;
+    // D934 (P11): where the page sits, for the windows.
+    this.frame = frameSiteOf(facts);
     const port = e.ports[0]!;
     this.helloAt = this.perfNow();
     this.parentOrigin = e.origin;
@@ -734,6 +817,7 @@ export class Vault {
     this.sdkTakesRequestId = sdkAtLeast(hello.sdk, API_REQUEST_ID_SDK_MIN);
     this.sdkTakesEmailSharing = sdkAtLeast(hello.sdk, EMAIL_SHARING_SDK_MIN);
     this.sdkTakesNear = sdkAtLeast(hello.sdk, NEAR_SDK_MIN);
+    this.sdkTakesSponsor = sdkAtLeast(hello.sdk, EVM_SPONSOR_SDK_MIN);
     this.port = port;
     const fetchFn = this.o.fetch;
     this.api = new VaultApi({
@@ -754,6 +838,7 @@ export class Vault {
       emailShared: () => (this.live()?.emailState ?? this.liveDormant()?.emailState) === 'granted',
       onEmailRevoke: () => this.revokeEmailSharing(),
       parentOrigin: e.origin,
+      ...(this.frame ? { frame: this.frame } : {}),
       open: (url, name, features) => this.host.open(url, name, features),
       launcher: this.launcher,
       timers: this.timers,
@@ -762,6 +847,14 @@ export class Vault {
       mainnetDemo: () => this.demoBuild && this.mainnetDemo,
       onStop: () => void this.revokeAutoApprove(),
       onWindow: (open) => this.emit('approvalWindow', { open }),
+      partnerLabels: {
+        forRequest: (subject) => this.labelsForWindow(subject),
+        refresh: (subject) => this.refreshLabels(subject),
+      },
+      otherApps: {
+        current: () => this.otherAppsForWindow(),
+        refresh: () => this.refreshOtherApps(),
+      },
     });
     port.onmessage = (m) => void this.onPortMessage(m.data);
     // Before storage and the unlock: the SDK's answer deadline only covers the frame's load and this hello.
@@ -829,11 +922,20 @@ export class Vault {
   }
 
   private statusResult(): StatusResult {
+    const sponsored = this.sponsoredField();
     const s = this.live();
-    if (s) return { status: 'logged_in', addresses: this.portAddresses(s.addresses), expiresAtMs: s.expiresAtMs, persistence: s.persistence, ...this.supportIdField(s.supportId) };
+    if (s) return { status: 'logged_in', addresses: this.portAddresses(s.addresses), expiresAtMs: s.expiresAtMs, persistence: s.persistence, ...this.supportIdField(s.supportId), ...sponsored };
     const d = this.liveDormant();
-    if (d) return { status: 'logged_in', addresses: this.portAddresses(d.addresses), expiresAtMs: d.expiresAtMs, persistence: 'session', ...this.supportIdField(d.supportId) };
-    return { status: 'logged_out', persistence: this.persistence };
+    if (d) return { status: 'logged_in', addresses: this.portAddresses(d.addresses), expiresAtMs: d.expiresAtMs, persistence: 'session', ...this.supportIdField(d.supportId), ...sponsored };
+    return { status: 'logged_out', persistence: this.persistence, ...sponsored };
+  }
+
+  /**
+   * `{sponsoredChains}` (D855): the chains this build pays network fees on, only for an SDK of EVM_SPONSOR_SDK_MIN or
+   * later (an older SDK's validators refuse the key) and only when there is one. A build property, logged in or out.
+   */
+  private sponsoredField(): { sponsoredChains?: number[] } {
+    return this.sdkTakesSponsor && this.sponsorChains.length > 0 ? { sponsoredChains: this.sponsorChains.map((c) => c.chainId) } : {};
   }
 
   /** The Support ID of the session, live or dormant, or null (the approval popup's account line). */
@@ -889,6 +991,8 @@ export class Vault {
         this.noteStatusMark(at, sent);
         this.statusFailures = 0;
         this.logoUrl = logoUrlOn(this.env.filesOrigin, app.logoUrl, this.config.appId);
+        this.applyServedLabels(app, at, sent);
+        this.applyServedOtherApps(app, at, sent);
         this.applyServedPolicy(app, at, sent);
         this.applyServedRawSign(app, at);
         this.applyServedConsent(app, consentId, at, sent);
@@ -907,6 +1011,143 @@ export class Vault {
       });
     }
     return this.appConfigPromise;
+  }
+
+  // ---- the other apps that use this wallet (D912) ----
+
+  /** Keeps the other apps GET /v1/app (sent at `sent`) served; no answer, or a read sent before the one kept, changes nothing. */
+  private applyServedOtherApps(app: AppConfig, at: number, sent: number): void {
+    const apps = readServedOtherApps(app.otherApps);
+    if (!apps || (this.otherApps && this.otherApps.sent > sent)) return;
+    this.otherApps = { apps, sent };
+    keepOtherApps(this.o.keptStore, this.config.appId, apps, at);
+  }
+
+  /**
+   * What the approval window gets: the apps last served, or 'unknown' before any answer had them (the queue then waits
+   * once for a read, at most OTHER_APPS_WAIT_MS: `refreshOtherApps`).
+   */
+  private otherAppsForWindow(): OtherApps | 'unknown' {
+    return this.otherApps?.apps ?? 'unknown';
+  }
+
+  /** A fresh GET /v1/app for the other apps, waited for at most OTHER_APPS_WAIT_MS; never rejects. */
+  private refreshOtherApps(): Promise<void> {
+    let timer: unknown = null;
+    const late = new Promise<void>((resolve) => {
+      timer = this.timers.setTimeout(resolve, OTHER_APPS_WAIT_MS);
+    });
+    return Promise.race([this.refreshPolicy().catch(() => undefined), late]).finally(() => this.timers.clearTimeout(timer));
+  }
+
+  // ---- partner labels (D896) ----
+
+  /**
+   * Keeps the partner labels GET /v1/app (sent at `at`) served, as the vault's own check passes them (a missing field,
+   * a switch off or a refused document is none). A read sent before the one already kept changes nothing.
+   */
+  private applyServedLabels(app: AppConfig, at: number, sent: number): void {
+    if (this.labels && this.labels.sent > sent) return;
+    let docs: VerifiedLabel[];
+    try {
+      docs = verifyDeliveredLabels(app.partnerLabels, { network: this.env.network });
+    } catch {
+      docs = [];
+    }
+    this.labels = { docs, at, sent };
+  }
+
+  /**
+   * What a request's window gets (D896, D900): the checked documents' texts for its chain while their read is younger
+   * than PARTNER_LABELS_FRESH_MS (on the larger of two clocks, as `policyFresh`), and for a NEAR request to an account a
+   * document describes, that account's code hash while the vault's read of it is younger than NEAR_CODE_FRESH_MS (none
+   * when the providers didn't agree). `'stale'` when there are documents but either read is older (the queue reads
+   * again, once); none when the last answer had none.
+   */
+  private labelsForWindow(subject: ApprovalSubject): WindowLabelSet | 'stale' {
+    const l = this.labels;
+    if (!l) return { texts: [] };
+    const texts = windowLabelTexts(l.docs, subject.chain);
+    if (texts.length === 0) return { texts: [] };
+    if (!this.fresh(l)) return 'stale';
+    const account = this.labelledNearReceiver(subject, l.docs);
+    if (account === null) return { texts };
+    const code = this.nearCode.get(account);
+    if (!code || !this.fresh(code, NEAR_CODE_FRESH_MS)) return 'stale';
+    return code.codeHash === null ? { texts } : { texts, nearCode: { account, codeHash: code.codeHash } };
+  }
+
+  /** A read (sent at server-corrected `at`, perfNow `sent`) is younger than `ms` on both clocks. */
+  private fresh(r: { at: number; sent: number }, ms = PARTNER_LABELS_FRESH_MS): boolean {
+    return Math.max(this.clock.now() - r.at, this.perfNow() - r.sent) < ms;
+  }
+
+  /**
+   * The receiver of a NEAR request when a checked document describes that account, else null (no code read needed). Also
+   * null when the vault doesn't check the request's network itself (a live app's delegate action, a network other than
+   * the env's: the window's `nearNetworkChecked`), since no label can match then (D900, after PR 128's review).
+   */
+  private labelledNearReceiver(subject: ApprovalSubject, docs: readonly VerifiedLabel[]): string | null {
+    if (subject.chain !== 'near' || (subject.kind !== 'near_tx' && subject.kind !== 'near_delegate')) return null;
+    const network = 'nearNetwork' in subject.context ? subject.context.nearNetwork : null;
+    if (network !== this.env.network || (subject.kind === 'near_delegate' && !this.testApp)) return null;
+    let receiver: string;
+    try {
+      receiver = subject.kind === 'near_tx' ? decodeNearTransaction(subject.bytes).receiverId : decodeNearDelegateAction(subject.bytes).receiverId;
+    } catch {
+      return null;
+    }
+    return nearLabelAccounts(docs).has(receiver) ? receiver : null;
+  }
+
+  /**
+   * A fresh GET /v1/app for a window's labels when theirs is due, and the code read of a labelled NEAR receiver when
+   * that is due (D900), side by side, waited for at most PARTNER_LABELS_WAIT_MS together; never rejects.
+   */
+  private refreshLabels(subject?: ApprovalSubject): Promise<void> {
+    let timer: unknown = null;
+    const late = new Promise<void>((resolve) => {
+      timer = this.timers.setTimeout(resolve, PARTNER_LABELS_WAIT_MS);
+    });
+    const l = this.labels;
+    const reads: Promise<unknown>[] = [];
+    if (!l || !this.fresh(l)) reads.push(this.refreshPolicy().catch(() => undefined));
+    // The documents the vault holds now say which account needs its code read; a newer answer that changes them is
+    // read again by the next request.
+    const account = l && subject ? this.labelledNearReceiver(subject, l.docs) : null;
+    if (account !== null) {
+      const code = this.nearCode.get(account);
+      if (!code || !this.fresh(code, NEAR_CODE_FRESH_MS)) reads.push(this.readNearCode(account));
+    }
+    return Promise.race([Promise.all(reads).then(() => undefined), late]).finally(() => this.timers.clearTimeout(timer));
+  }
+
+  /**
+   * D900: reads `account`'s code from both of the env's NEAR providers at final finality (one in a local* env with
+   * one) and keeps what they agree on, or null: a provider down, late (PARTNER_LABELS_WAIT_MS each), in disagreement, a
+   * global contract, a malformed answer, or an env with one provider outside local* envs. Never rejects; one read per
+   * account at a time.
+   */
+  private readNearCode(account: string): Promise<void> {
+    const running = this.nearCodeReads.get(account);
+    if (running) return running;
+    const at = this.clock.now();
+    const sent = this.perfNow();
+    const near = this.near;
+    const p = (async () => {
+      let codeHash: string | null = null;
+      if (near && (nearLocalEnv(this.env) || near.independentProviders())) {
+        try {
+          codeHash = agreedCodeHash(await near.contractCode(account, PARTNER_LABELS_WAIT_MS));
+        } catch {
+          codeHash = null;
+        }
+      }
+      const kept = this.nearCode.get(account);
+      if (!kept || kept.sent <= sent) this.nearCode.set(account, { codeHash, at, sent });
+    })().finally(() => this.nearCodeReads.delete(account));
+    this.nearCodeReads.set(account, p);
+    return p;
   }
 
   // ---- the policy in force ----
@@ -1444,6 +1685,8 @@ export class Vault {
       }
       await this.wake();
     }
+    // A sponsored action has its own flow (D855): its subject comes from the API's prepare answer and the build.
+    if (r.method === 'evm_sendSponsored') return this.sendSponsored(r);
     const sign = isSignMethod(r.method);
     if (sign) return this.sign(r as SignRequest);
     switch (r.method) {
@@ -1521,6 +1764,7 @@ export class Vault {
       env: this.env,
       config: this.config,
       parentOrigin: this.parentOrigin!,
+      ...(this.frame ? { frame: this.frame } : {}),
       persistence: this.persistence,
       api: this.api!,
       near: this.near!,
@@ -1530,6 +1774,7 @@ export class Vault {
       jwks: (kid) => this.jwks(kid),
       appConfig: () => this.appConfig(),
       appRtt: (app) => this.appRtts.get(app),
+      otherApps: () => this.otherAppsForWindow(),
       parentWindow: this.host.parent,
       progress,
       // A banner's Cancel or Remove in the login popup (spec "Notices"): the partner hears it, and the snapshot follows.
@@ -2038,6 +2283,10 @@ export class Vault {
   private refuseEarly(r: PortRequest): void {
     const addresses = this.addresses();
     if (!addresses) return;
+    if (r.method === 'evm_sendSponsored') {
+      this.sponsorEarly(r, addresses.evm);
+      return;
+    }
     if (isSignMethod(r.method)) {
       // In a build that may sign under the mainnet demo (D428), a mainnet request's network check waits for sign(),
       // which reads whether the app has the demo on (fresh) before deciding; every other check runs here.
@@ -2764,6 +3013,7 @@ export class Vault {
       pk: this.config.publishableKey,
       appName: this.config.appName,
       parentOrigin: signer.parentOrigin,
+      ...(this.frame ? { frame: this.frame } : {}),
       logoUrl: this.logoUrl,
       ownGoogleClient,
       state,
@@ -3211,6 +3461,82 @@ export class Vault {
   }
 
   /**
+   * The checks of a sponsored action that need neither the API nor a window (D855): a test app never on a mainnet
+   * (D39), the chain one this build sponsors, the calls well formed, no other action of this account in flight.
+   */
+  private sponsorEarly(r: SponsoredRequest, evm: string): ReturnType<typeof sponsorPreflight> {
+    if (this.testApp) {
+      const mainnet = mainnetOfRequest(r);
+      if (mainnet) throw new VaultError(ErrorCode.unauthorized, TEST_APP_NETWORK_RULE, { reason: 'mainnet_not_allowed', ...mainnet });
+    }
+    const plan = sponsorPreflight(r, evm, this.sponsorChains);
+    if (this.sponsorFlights.has(plan.chain.chainId, plan.account)) throw new VaultError('busy', SPONSOR_TEXT.busy, { reason: 'sponsor_in_flight' });
+    return plan;
+  }
+
+  /**
+   * evm_sendSponsored (D855, D856; vault/evm-sponsor.ts has the rules): the checks above, the API's prepare (its answer
+   * checked, never trusted for the delegate, relayer, chain or account), one approval of the subject built from the
+   * build and the session, the approved bytes decoded and checked again, one derivation of the EVM key for the
+   * authorization (first time only) and the Execute, and the send, posted by the vault itself so no signature reaches
+   * the page (D832). Both API calls carry the session proof (D856). One action per account at a time.
+   */
+  private async sendSponsored(r: SponsoredRequest): Promise<PortResultMap['evm_sendSponsored']> {
+    const s = this.live();
+    if (!s) throw notLoggedIn();
+    const plan = this.sponsorEarly(r, s.addresses.evm);
+    return this.sponsorFlights.run(plan.chain.chainId, plan.account, async () => {
+      const api = this.api;
+      const parentOrigin = this.parentOrigin;
+      const walletProof = s.walletProofs?.evm;
+      if (!api || parentOrigin === null || !walletProof || walletProof.address.toLowerCase() !== plan.account.toLowerCase()) {
+        throw new VaultError(ErrorCode.unauthorized, SPONSOR_TEXT.noSignIn, { reason: 'no_wallet_proof' });
+      }
+      const proof = () => ({ signer: this.env.signer, appId: this.config.appId, parentOrigin, sessionPublicKey: Uint8Array.from(s.sessionPk), issuedAtMs: this.clock.now(), walletProof });
+      const prepareBody = await withSessionProof(s.keyPair.privateKey, 'prepare', { chainId: plan.chain.chainId, account: plan.account, calls: wireCalls(plan) }, proof());
+      let prepared: Record<string, unknown>;
+      try {
+        prepared = await this.withTimeout(SPONSOR_PREPARE_TIMEOUT_MS, (signal) => api.evmSponsor('prepare', prepareBody, signal));
+      } catch (e) {
+        throw sponsorApiError(e, 'prepare');
+      }
+      if (this.live() !== s) throw sessionEnded(s);
+      const answer = parsePrepareAnswer(prepared);
+      if (!answer) throw new VaultError('api_unavailable', SPONSOR_TEXT.notReady, { reason: 'bad_answer', detail: 'shape' }).fromRequest(typeof prepared.requestId === 'string' ? prepared.requestId : null);
+      // The account's setup is read by the vault itself from the build's endpoints, never taken from the API (D855).
+      precheckAnswer(plan, answer);
+      const onChain = await readAccount(plan.chain, plan.account, this.o.fetch ?? ((...args) => fetch(...args)), this.timers);
+      if (this.live() !== s) throw sessionEnded(s);
+      const subject = sponsorSubject(plan, answer, onChain, { vaultNowMs: this.clock.now(), deviceNowMs: this.deviceNow() });
+      const approval = sponsoredApproval(subject);
+      // A copy of what the window shows: the approved bytes must still be exactly these when they are signed.
+      const shown = Uint8Array.from(approval.bytes);
+      // D682: a device signed out from Journear Passport Home completes no approval (as sign() checks).
+      await this.shareConfirmed(s);
+      if (this.live() !== s) throw sessionEnded(s);
+      // Never auto-approved (D839): no policy is read, every action shows its window.
+      const outcome = await this.approvals!.requestApproval(approval);
+      if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);
+      if (outcome !== 'approved') throw userRejected();
+      await this.shareConfirmed(s);
+      if (this.live() !== s) throw sessionEnded(s);
+      const approved = approvedSubject(approval.bytes, shown, plan, this.clock.now());
+      const signatures = signSponsored(s.prk, approved, this.sponsorChains.map((c) => c.chainId));
+      this.maybeTouch();
+      const body = await withSessionProof(s.keyPair.privateKey, 'send', sendBody(approved, signatures), proof());
+      let sent: Record<string, unknown>;
+      try {
+        sent = await this.withTimeout(SPONSOR_SEND_TIMEOUT_MS, (signal) => api.evmSponsor('send', body, signal));
+      } catch (e) {
+        throw sponsorApiError(e, 'send', approved.authNonce !== null);
+      }
+      const result = parseSendAnswer(sent);
+      if (!result) throw new VaultError('api_unavailable', SPONSOR_TEXT.unknownOutcome, { reason: 'unknown_outcome' }).fromRequest(typeof sent.requestId === 'string' ? sent.requestId : null);
+      return result;
+    });
+  }
+
+  /**
    * Signs under the accepted policy if it covers the request: under the per-app lock, with the consent and today's
    * counters re-read (from the record in 'session' mode, so tabs share them), and the counters written back.
    */
@@ -3620,6 +3946,7 @@ export class Vault {
         pk: this.config.publishableKey,
         appName: this.config.appName,
         parentOrigin: this.parentOrigin!,
+        ...(this.frame ? { frame: this.frame } : {}),
         scopeId: this.config.scopeId,
         signer: this.env.signer,
         keyIndex: 0,

@@ -4,7 +4,7 @@ The partner console: one Worker (`hana-id-console-<env>`) on `console.origin` th
 `/api/*` backend, with partner sign-in through console-auth. Routes, sessions, CSRF, fresh sign-in and the write paths
 are in `docs/api.md` ("Console Worker"); the security properties in `docs/security.md` ("Console Worker").
 
-Last verified: 2026-11-12 (branch `feat/journear-new-mark`, not merged, not deployed: the new mark, the lockup drawn
+Last verified: 2026-11-26 (branch `feat/widget-frames`, after PR 162's second review: the refusal counts only addresses in force; removals never refused); 2026-11-26 (branch `feat/widget-frames`, not merged, not deployed: frame-only web addresses on the Web addresses (origins) tab, the `origin.add` tick box, `POST …/origins/frame-only`, the waiting list, the review and the confirmation page, the preview's widget app, D934); 2026-11-26 (branch `feat/owner-confirmation`, merged with `next` after PR 158: the confirmation page's back link and sign-in note and the fresh sign-in's line name the tab "Web addresses (origins)", D931); 2026-11-26 (branch `feat/platform-screens`: the tab and its heading "Web addresses (origins)", the Tech Lead's choice, D930); 2026-11-26 (branch `feat/owner-confirmation`, not merged, not deployed: the confirmation page, the removal page, `origin.confirm` on the fresh sign-in's page, the Web addresses tab's Check and confirm, the preview's `staff-proposer` scenario and pages, D931); 2026-11-25 (branch `feat/platform-screens`, not merged, not deployed: the platform's screens, the Web addresses tab, the Users intro's wording, phone width, the preview's platform apps and activity, D930); 2026-11-25 (branch `feat/app-user-linking`, not merged, not deployed: "Users": the linking view for owners, the "(all your apps)" labels, D925); 2026-11-25 (branch `feat/platform-keys`, from `next`, not merged, not deployed: "Layout"'s platform key files, the preview's platform keys answers and demo actions `act_demo_key_add` and `act_demo_key_confirm`, D918); 2026-11-25 (branch `feat/platform-actor`, not merged, not deployed: the Audit's and a waiting change's words for the `platform` actor, the preview's platform rows, D916); 2026-11-12 (branch `feat/journear-new-mark`, not merged, not deployed: the new mark, the lockup drawn
 from `@hana-id/brand`'s `LOCKUP`, outlined, D789); 2026-11-12 (branch `feat/journear-design-console`, not merged, not deployed: the SPA on the Journear
 Passport design system, "Brand" and "Patterns" below, D765: its tokens, component classes, self-hosted Archivo and IBM
 Plex and the Journear lockup; toasts, the save bar, setting rows, choice cards, validate on blur, the stats strip; the
@@ -19,7 +19,8 @@ the 12 h end, `GET /api/me` `sessionExpiresAt`, the preview's two session scenar
 |---|---|
 | `src/` | The Worker: host dispatch, headers and CSRF, sign-in, sessions, fresh sign-in (`actions.ts`), the read and write routes, StaffRpc, the hourly cron |
 | `web/` | The SPA (React 18, React Router 6, Vite), built to `dist/` and served as the Worker's assets |
-| `web/src/pages/` | One file per page; `pages/app/` holds an app's sections (overview, origins, keys, login and sessions, signing, branding, suspend) |
+| `web/src/pages/` | One file per page; `pages/app/` holds an app's sections (overview, origins, keys, login and sessions, signing, branding, suspend); `PlatformKeys.tsx` the org's platform keys, one key's page and the Confirm link's page (D918); `PlatformActivity.tsx` what the backend did with its keys (D930) |
+| `src/platform-keys.ts` | Platform keys (D918): the list and key routes (the people named from the org's current members only), Stop and Cancel, the emailed links, four eyes' person checks; the Platform activity route and the key page's count of owners (D930) |
 | `web/src/ui.tsx` | The UI kit: errors and notes, panels, badges, copy buttons, the in-page confirm, the fresh sign-in hint, the guarded-change timeline |
 | `web/src/messages.ts` | Every API error code in plain language, with what to do next |
 | `web/src/lib.tsx` | The data, write and fresh-sign-in hooks, the fragment-token reader, formatting |
@@ -112,9 +113,40 @@ the 12 h end, `GET /api/me` `sessionExpiresAt`, the preview's two session scenar
   key hidden (D703 as amended by D704). The titles and the details' words are `@hana-id/console-core/audit-words`,
   shared with the admin's feed digests (D704): every audit action and app-change kind has a past-tense title ("Invite
   revoked", "Suspension lifted", …; `test/privacy.test.ts` wants one for each action), an unknown code reads as its
-  words.
+  words. Who did it: a member by their address ("a member" on an app change), "Journear", "system", "emailed link", or
+  "your backend (platform key “label”)" with the key's id under it (D916; the label from the answer's `keyLabels`,
+  D930; the id alone when the label can't be read); a box keeps only the backend's rows. A waiting change proposed by
+  the platform reads "Requested by your backend (platform key “label”)" with an "Asked for by your backend" badge.
+- **The platform's screens (D930)**: **Platform activity** (`/orgs/:org/platform-activity`, any member: each call the
+  backend made, what it did in words, the app, the key, the result, the request id; one app at a time; Older); the
+  Apps list and an app's header mark an app the backend made ("Made by your backend"); its Overview says which key made
+  it, its shared wallet and its User IDs; its **Web addresses (origins)** tab (the Origins tab, renamed in plain words; its heading the same, the Tech Lead's choice, D930) marks what
+  the backend asked for and says it waits 24 hours; **Suspend** names who holds the suspension (Journear, an owner, or
+  the backend, which an owner can **Take the suspension over**: the Audit row keeps `app.suspended` with `takenOver` and
+reads "Suspension taken over from your backend"); **Platform keys** shows each key's wallet settings,
+  last use, who accepted it, "Working, expires soon", and the frozen and one-owner lines. Pages no wider than a phone at
+  390 and 360 px (a table's hidden words and the upgrades' commands kept inside their boxes).
+- **Web addresses only inside your other web addresses (D934, piece P12)**: on the **Web addresses (origins)** tab, the
+  add form's tick box "Only inside your other web addresses (for a widget)" (off by default) marks every address of
+  that request frame-only: the `origin.add` fresh sign-in then carries `frameOnly` (the action's `frame_only` and the
+  v2 origin-change digest; without a mark, the action and its v1 digest as before) and `changeOrigins` gets it. A
+  frame-only address shows the badge "Only inside your pages" and the way back (remove it and add it again, which waits
+  like any new web address); an owner sets one usable anywhere to frame-only at once with "Use only inside your pages"
+  (`POST /api/orgs/:org/apps/:app/origins/frame-only {origins, expectedVersion}` → ConsoleRpc `frameOnlyOrigins`: an
+  owner, no fresh sign-in, open while the org is frozen, like a removal; audited `origin.frame_only` with the count;
+  never on `http://localhost:*`). The waiting list, the fresh sign-in's review and the confirmation page (from the
+  API's `frameOnly` on each confirmation change) say which addresses are frame-only. An `origin.add` of only
+  frame-only addresses that would leave no web address in force without the mark is refused (`409 conflict`) before
+  Google, and the API refuses such a tightening the same way (console-core `NO_ANYWHERE_ORIGIN`); removals and
+  cancellations never are, and can leave none.
 - **Users** (`/orgs/:org/users`): on where the env's manifest sets `console.usersScreen: true` (`gen` writes
   `USERS_SCREEN`; testnet only, sandbox-dev has it on, D702); off elsewhere, the tab hidden and its routes `404` (D357).
+  On a wallet several of the org's apps share (a marked scope, D925) the list and the detail label the person's IDs
+  "(all your apps)"; owners get "This person on your apps" in the detail (pressed for, one recorded look-up: each app's
+  User ID and Support ID, the sharing rule "Never give one partner another partner’s ID for the same person. Each
+  partner should only see its own." beside them) and, when an app of the org is on a marked scope, "Find a person by an
+  app’s ID" above the list (`POST /api/orgs/:org/users/link`); viewers see "Only owners can see this person’s ID on
+  each of your apps.".
   It shows a user's email address only once the user shared it with one of the org's apps (D411); an app name that
   isn't one display-safe line shows as "Unnamed app" rather than hiding the user. The list sits in a card like every
   console table (`.jp-table-wrap` under the content; the others sit in panels); the User ID and the Support ID never break
@@ -209,13 +241,19 @@ corepack pnpm --filter @hana-id/console preview:web   # http://127.0.0.1:5178
 
 Pick a scenario, then a page: `http://127.0.0.1:5178/__preview/<scenario>?to=<path>`. Scenarios: `owner` (the
 default), `viewer`, `frozen`, `multi` (two organisations), `new-org` (no apps), `signed-out`, `errors`,
-`not-chain-owner` (an owner whose Google account isn't an on-chain owner of the scope),
+`not-chain-owner` (an owner whose Google account isn't an on-chain owner of the scope), `staff-proposer` (D931: an
+owner signed in with the email of the staff member who added a shared wallet's web address),
 `session-ending` (4 min before the session's 12 h end: the warning) and `session-ended` (reads work, every write
-answers 401: the "Your session has ended" banner; switch to `owner` in another tab, then Try again). The org is
+answers 401: the "Your session has ended" banner; switch to `owner` in another tab, then Try again). D931's pages: the confirmation page `/orgs/org_7Hq2Lm9Xc4/apps/app_Pk3Cf8Ld2w/confirm/gc_Pk4Ws9Ra1` (and the
+email's link `/confirm/gc_Pk4Ws9Ra1`), a staff one `/orgs/org_7Hq2Lm9Xc4/apps/app_Rw2Bt7Kd5c/confirm/gc_Hs4Rb8Tq2`, the
+removal page `/remove/gc_Pk9Cf4Mn3#t=` + 43 `A`s, the fresh sign-in's `act_demo_confirm`, `act_demo_confirm_ok` and
+`act_demo_confirm_failed`. The org is
 `org_7Hq2Lm9Xc4`; its apps `app_Lm4Pq9Zs2v` (live, with changes waiting), `app_Ts6Ry1Hn8b` (test), `app_Rw2Bt7Kd5c`
 (new, no origins), `app_Lg5Yn3Wq8d` (suspended). The fresh sign-in page's states: `/actions/act_demo_origin`,
 `act_demo_policy`, `act_demo_settings`, `act_demo_invite`, `act_demo_owner`, `act_demo_ok`, `act_demo_failed`,
 `act_demo_expired`. "Confirm with Google" in the preview marks the action done and comes straight back (no Google).
 The invite and cancel pages: `/invite#t=<43 characters>`, `/cancel/gc_Ch4kq81Ns#t=<43 characters>`. The Users page
-(`/orgs/org_7Hq2Lm9Xc4/users`) lists three made-up users, the third with a shared email; clicking a User ID opens
-its detail.
+(`/orgs/org_7Hq2Lm9Xc4/users`) lists four made-up users, the first on the shared wallet of `app_Rw2Bt7Kd5c` (D925:
+"Find a person by an app’s ID" answers `HANA-7Q2M-K4XP`, that app's own code, or the person's `HANA-1K8D-W3QA`; their
+detail's "This person on your apps" lists both apps), the fourth with a shared email; clicking a User ID opens its
+detail.

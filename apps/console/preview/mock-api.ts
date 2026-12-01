@@ -7,7 +7,8 @@
 import { canonicalJson, policyId, validateAutoApprovePolicy } from '@hana-id/core/policy';
 import * as F from './fixtures.ts';
 
-export const SCENARIOS = ['owner', 'viewer', 'frozen', 'multi', 'new-org', 'signed-out', 'errors', 'session-ending', 'session-ended', 'not-chain-owner'] as const;
+// `staff-proposer` (D931): an owner signed in with the email of the staff member who added a four-eyes web address.
+export const SCENARIOS = ['owner', 'viewer', 'frozen', 'multi', 'new-org', 'signed-out', 'errors', 'session-ending', 'session-ended', 'not-chain-owner', 'staff-proposer'] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 export interface Answer {
@@ -68,6 +69,20 @@ function demoAction(id: string, now: number): ActionRecord | undefined {
       return { id, kind: 'origin.add', status: 'ok', decoded: originDecoded, expiresAt: now - 60_000, outcome: { status: 'ok', version: 8, changeId: 'gc_Ch4kq81Ns' } };
     case 'act_demo_failed':
       return { id, kind: 'member.remove', status: 'failed', decoded: { userId: 'usr_Sm9Lk2Vb7q', email: 'sam.okafor@examplelabs.example' }, expiresAt: now - 60_000, outcome: { status: 'failed', code: 'sub_mismatch' } };
+    case 'act_demo_key_add':
+      return { id, kind: 'platform.key_add', status: 'pending', decoded: { scopeIds: ['s_lumen_test'], label: 'Production backend', thumbprint: F.platformKeys(now)[0]!.thumbprint, fourEyes: false }, expiresAt, returnTo: `/orgs/${F.ORG_ID}/platform-keys` };
+    case 'act_demo_key_confirm':
+      return { id, kind: 'platform.key_confirm', status: 'pending', decoded: { keyId: 'pkc_Ws4Bn8Rt5Wp1Qa', label: 'Standby key', thumbprint: F.platformKeys(now)[1]!.thumbprint, scopeIds: ['s_lumen_test', 's_rewards_test'], proposedByKind: 'member', fourEyes: true }, expiresAt, returnTo: `/orgs/${F.ORG_ID}/platform-keys` };
+    // D931: an owner's confirmation of two of Coffee Club's web addresses (one an IDN), before and after the sign-in.
+    case 'act_demo_confirm':
+      return { id, kind: 'origin.confirm', status: 'pending', decoded: decodedFor('origin.confirm', { appId: 'app_Pk3Cf8Ld2w', changeIds: ['gc_Pk4Ws9Ra1', 'gc_Pk6Id3Ka7'] }, now), expiresAt, returnTo: `/orgs/${F.ORG_ID}/apps/app_Pk3Cf8Ld2w/origins` };
+    case 'act_demo_confirm_ok':
+      return { id, kind: 'origin.confirm', status: 'ok', decoded: decodedFor('origin.confirm', { appId: 'app_Pk3Cf8Ld2w', changeIds: ['gc_Pk4Ws9Ra1', 'gc_Pk6Id3Ka7'] }, now), expiresAt: now - 60_000, returnTo: `/orgs/${F.ORG_ID}/apps/app_Pk3Cf8Ld2w/origins`, outcome: { status: 'ok', confirmedAt: now - 90_000, confirmed: 2 } };
+    case 'act_demo_confirm_failed':
+      return { id, kind: 'origin.confirm', status: 'failed', decoded: decodedFor('origin.confirm', { appId: 'app_Pk3Cf8Ld2w', changeIds: ['gc_Pk4Ws9Ra1'] }, now), expiresAt: now - 60_000, returnTo: `/orgs/${F.ORG_ID}/apps/app_Pk3Cf8Ld2w/origins`, outcome: { status: 'failed', code: 'not_owner' } };
+    // D934: adding the network's widget (only inside Coffee Club's other web addresses) and a kiosk page.
+    case 'act_demo_frame_origin':
+      return { id, kind: 'origin.add', status: 'pending', decoded: decodedFor('origin.add', { appId: 'app_Pk3Cf8Ld2w', add: ['https://pay.lumenpay.example', 'https://tables.coffeeclub.example'], frameOnly: ['https://pay.lumenpay.example'] }, now), expiresAt, returnTo: `/orgs/${F.ORG_ID}/apps/app_Pk3Cf8Ld2w/origins` };
     case 'act_demo_expired':
       return { id, kind: 'raw_sign.on', status: 'expired', decoded: { appId: app.id, appName: app.name, settingsVersion: 12 }, expiresAt: now - 30_000 };
     default:
@@ -97,8 +112,11 @@ function decodedFor(kind: string, params: Record<string, unknown>, now: number):
     return { origin, display, idn: origin !== display };
   };
   switch (kind) {
-    case 'origin.add':
-      return { ...base, add: ((params.add as unknown[]) ?? []).map(asOrigin), remove: [] };
+    case 'origin.add': {
+      // D934: the marked ones, as the console builds them (actions.ts: frameOnly on those adds only).
+      const marked = new Set(((params.frameOnly as unknown[]) ?? []).map((x) => asOrigin(x).origin));
+      return { ...base, add: ((params.add as unknown[]) ?? []).map(asOrigin).map((o) => ({ ...o, ...(marked.has(o.origin) ? { frameOnly: true } : {}) })), remove: [] };
+    }
     case 'policy.set': {
       const ttl = app?.settings.sessionTtlMs ?? 43_200_000;
       const v = checked(params.policy, ttl);
@@ -119,6 +137,22 @@ function decodedFor(kind: string, params: Record<string, unknown>, now: number):
     }
     case 'org.policy':
       return { requiredHd: params.requiredHd ?? null };
+    case 'platform.key_add':
+      return { scopeIds: params.scopeIds, label: params.label, thumbprint: 'Xk2Lq7Vb9Nm4Wc1Rt8Pz5Hd3Gf6Js0Ya2Ue7Ok4Ib9', fourEyes: false };
+    case 'platform.key_accept':
+    case 'platform.key_confirm': {
+      const k = F.platformKeys(now).find((x) => x.id === params.keyId);
+      return k ? { keyId: k.id, label: k.label, thumbprint: k.thumbprint, scopeIds: k.scopes, proposedByKind: k.proposedByKind, fourEyes: k.fourEyes } : {};
+    }
+    case 'origin.confirm': {
+      // D931: as the console builds it (confirmations.ts buildConfirmation): the ticked web addresses, sorted.
+      const ids = ((params.changeIds as unknown[]) ?? []).map(String).sort();
+      const v = ids[0] ? F.confirmationView(now, ids[0]) : undefined;
+      if (!v) return base;
+      const framed = framedIds(now);
+      const shown = v.changes.filter((c) => ids.includes(c.changeId)).map((c) => ({ changeId: c.changeId, origin: c.origin, display: c.display, idn: c.idn, activeFrom: c.activeFrom, ...(framed.has(c.changeId) ? { frameOnly: true } : {}) }));
+      return { appId: v.app.id, appName: v.app.name, scopeId: v.app.scopeId, proposedByKind: v.proposedByKind, ...(v.keyLabel !== undefined ? { keyLabel: v.keyLabel } : {}), changes: shown };
+    }
     case 'owner_action':
       return { scopeId: params.scopeId, actionNonce: 6, method: params.method, ...(params.aud ? { aud: params.aud, provider: String(params.aud).startsWith('email:') ? 'email' : 'google', immediate: true } : {}), ...(params.change ? { change: (params.change as { kind?: string }).kind === 'AddEmailClient' ? { kind: 'AddClient', provider: 'email', aud: `email:${String(params.scopeId)}` } : params.change } : {}) };
     default:
@@ -126,13 +160,19 @@ function decodedFor(kind: string, params: Record<string, unknown>, now: number):
   }
 }
 
+/** D934: the change ids whose web addresses the apps may use only inside their other web addresses (the API's getConfirmation marks each one, D934). */
+function framedIds(now: number): Set<string> {
+  return new Set(F.appDetails(now).flatMap((a) => a.origins.filter((o) => o.frameOnly === true && o.changeId !== undefined).map((o) => o.changeId!)));
+}
+
 /** The page an action returns to, as the console builds it (apps/console/src/actions.ts `returnPath`, D711), from its known names only. */
 function returnFor(orgId: string, kind: string, params: Record<string, unknown>, r: unknown): string {
   const page = typeof r === 'object' && r !== null ? (r as { page?: unknown }).page : undefined;
   const appId = typeof params.appId === 'string' ? params.appId : typeof r === 'object' && r !== null && typeof (r as { appId?: unknown }).appId === 'string' ? (r as { appId: string }).appId : undefined;
-  const def: Record<string, string> = { 'origin.add': 'origins', 'policy.set': 'signing', 'raw_sign.on': 'signing', 'app.resume': 'suspend', 'app.settings': 'sessions', owner_action: 'scope' };
-  const p = typeof page === 'string' && ['origins', 'signing', 'suspend', 'sessions', 'email', 'scope', 'members'].includes(page) ? page : (def[kind] ?? 'members');
+  const def: Record<string, string> = { 'origin.add': 'origins', 'origin.confirm': 'origins', 'policy.set': 'signing', 'raw_sign.on': 'signing', 'app.resume': 'suspend', 'app.settings': 'sessions', owner_action: 'scope' };
+  const p = typeof page === 'string' && ['origins', 'signing', 'suspend', 'sessions', 'email', 'scope', 'members', 'platform-keys'].includes(page) ? page : (def[kind] ?? (kind.startsWith('platform.') ? 'platform-keys' : 'members'));
   if (p === 'members') return `/orgs/${orgId}/members`;
+  if (p === 'platform-keys') return `/orgs/${orgId}/platform-keys`;
   if (p === 'scope') return `/orgs/${orgId}/scopes/${String(params.scopeId)}`;
   return appId && F.appDetails(Date.now()).some((x) => x.id === appId) ? `/orgs/${orgId}/apps/${appId}/${p}` : `/orgs/${orgId}`;
 }
@@ -145,6 +185,17 @@ export function answer(scenario: Scenario, method: string, url: URL, body: unkno
   const role = scenario === 'viewer' ? 'viewer' : 'owner';
   const frozen = scenario === 'frozen';
   if (path === '/api/auth/start' && method === 'POST') return ok({ startUrl: '/__preview/owner?to=/' });
+  // D931: the confirmation notice's removal link (no session: any scenario). `errors`: the link has expired.
+  if ((path === '/api/remove/preview' || path === '/api/remove') && method === 'POST') {
+    const b = (body ?? {}) as { changeId?: unknown; token?: unknown };
+    if (typeof b.token !== 'string' || !/^[A-Za-z0-9_-]{43}$/u.test(b.token)) return fail(400, 'bad_request', 'Expected {changeId, token}');
+    if (scenario === 'errors') return fail(403, 'forbidden', 'This link has expired: an owner can remove the web address in the partner portal');
+    const p = F.removalPreview(now, String(b.changeId));
+    if (!p) return fail(403, 'forbidden', 'This link is not valid for this web address');
+    if (path === '/api/remove/preview') return ok(p);
+    if (!p.removable) return fail(409, 'not_pending', 'This web address was already removed');
+    return ok({ changeId: p.changeId, appName: p.appName, origin: p.origin, display: p.display, idn: p.idn });
+  }
   if (scenario === 'signed-out') return fail(401, 'unauthenticated', 'Sign in again');
   if (path === '/api/auth/logout' && method === 'POST') return ok({});
   // The session's end: `session-ending` is 4 min from its 12 h absolute end (the warning; inside a demo action's
@@ -166,7 +217,15 @@ export function answer(scenario: Scenario, method: string, url: URL, body: unkno
     }
     return ok(a);
   }
-  if (path === '/api/cancel' || path === '/api/owner-grants/cancel') return scenario === 'errors' ? fail(409, 'not_pending', 'not_pending') : ok({});
+  if (path === '/api/cancel' || path === '/api/owner-grants/cancel' || path === '/api/platform-keys/cancel' || path === '/api/platform-keys/revoke') return scenario === 'errors' ? fail(409, 'not_pending', 'not_pending') : ok({});
+  // D931: which organisation the email's Confirm link's change is in.
+  const confirmOrg = /^\/api\/confirmations\/([^/]+)\/org$/u.exec(path);
+  if (confirmOrg) {
+    const v = F.confirmationView(now, confirmOrg[1]!);
+    return v ? ok({ orgId: F.ORG_ID, appId: v.app.id }) : fail(404, 'not_found', 'Not found');
+  }
+  const keyOrg = /^\/api\/platform-keys\/([^/]+)\/org$/u.exec(path);
+  if (keyOrg) return F.platformKeys(now).some((k) => k.id === keyOrg[1]) ? ok({ orgId: F.ORG_ID }) : fail(404, 'not_found', 'Not found');
 
   const m = ORG_PATH.exec(path);
   if (!m) return fail(404, 'not_found', 'Not found');
@@ -184,7 +243,7 @@ export function answer(scenario: Scenario, method: string, url: URL, body: unkno
   const appM = /^\/apps\/([^/]+)$/u.exec(rest);
   if (appM) {
     const a = apps.find((x) => x.id === appM[1]);
-    return a ? ok({ app: a, now }) : fail(404, 'not_found', 'Not found');
+    return a ? ok({ app: a, now, ...(a.createdByKey || a.changes.some((c) => c.proposedByKind === 'platform') ? { keyLabels: keyLabels(now) } : {}) }) : fail(404, 'not_found', 'Not found');
   }
   const emailM = /^\/apps\/([^/]+)\/email$/u.exec(rest);
   if (emailM) {
@@ -194,7 +253,35 @@ export function answer(scenario: Scenario, method: string, url: URL, body: unkno
     return ok(F.emailStatus(a, now, state.emailState, state.emailSince));
   }
   if (rest === '/members') return ok(scenario === 'new-org' ? { members: [F.members(now).members[0]!], invites: [], grants: [] } : F.members(now));
-  if (rest === '/audit') return ok(F.audit(now));
+  if (rest === '/audit') return ok({ ...F.audit(now), keyLabels: keyLabels(now) });
+  // D930: what the backend did with its platform keys (`?app=` narrows it).
+  if (rest === '/platform-activity') {
+    const only = url.searchParams.get('app');
+    const calls = apps.length ? F.platformCalls(now).filter((c) => !only || c.appId === only) : [];
+    return ok({ calls, keyLabels: keyLabels(now), apps: apps.filter((a) => a.createdByKind === 'platform').map((a) => ({ id: a.id, name: a.name })), appNames: Object.fromEntries(apps.map((a) => [a.id, a.name])), platform: { enabled: true } });
+  }
+  // D918: the org's platform keys and one key's page.
+  // Two live keys at most (the quota): the default shows a working and a waiting one (no Register form); `multi` a key
+  // awaiting acceptance and a stopped one, with the form.
+  if (rest === '/platform-keys') return ok({ keys: apps.length ? F.platformKeys(now).filter((k) => (scenario === 'multi' ? k.state === 'awaiting_acceptance' || k.state === 'revoked' : k.state !== 'awaiting_acceptance')) : [], platform: { enabled: true, frozen }, scopes: apps.filter((a) => a.environment === 'test').map((a) => a.scopeId), people: F.PLATFORM_PEOPLE, role, now });
+  const keyM = /^\/platform-keys\/([^/]+)$/u.exec(rest);
+  if (keyM) {
+    const k = F.platformKeys(now).find((x) => x.id === keyM[1]);
+    return k ? ok({ key: { ...k, ...(k.id === 'pkc_Ws4Bn8Rt5Wp1Qa' && role === 'owner' ? { registeredByYou: true } : {}) }, people: F.PLATFORM_PEOPLE, role, ...F.platformKeyAbilities(k.id, role, frozen), owners: 2, now }) : fail(404, 'not_found', 'No such platform key in this organisation');
+  }
+  // D931: the confirmation page: the request's web addresses and whether this member may confirm them now.
+  const confM = /^\/confirmations\/([^/]+)$/u.exec(rest);
+  if (confM) {
+    const found = apps.length ? F.confirmationView(now, confM[1]!) : undefined;
+    if (!found) return fail(404, 'not_found', 'No such web address waiting on this app');
+    // `staff-proposer`: the owner is the staff member who added a four-eyes web address: nothing is theirs to confirm.
+    const mine = scenario === 'staff-proposer' && found.proposedByKind === 'hana';
+    const v = mine ? { ...found, sameAsProposer: true as const, changes: found.changes.map((c) => ({ ...c, confirmable: false })) } : found;
+    // D934: marked as the API's getConfirmation marks them (its `frameOnly`), on top of the fixtures' view.
+    const framed = framedIds(now);
+    const shown = { ...v, changes: v.changes.map((c) => (framed.has(c.changeId) ? { ...c, frameOnly: true as const } : c)) };
+    return ok({ confirmation: shown, ability: F.confirmAbility(v, { role, frozen, chainOwner: scenario !== 'not-chain-owner' }), role, now });
+  }
   // `not-chain-owner`: an owner in the console whose Google account isn't an on-chain owner of the scope (D652).
   if (rest.startsWith('/scopes/')) return ok(F.scope(now, scenario !== 'not-chain-owner'));
   if (rest === '/usage') {
@@ -218,9 +305,17 @@ export function answer(scenario: Scenario, method: string, url: URL, body: unkno
   return fail(404, 'not_found', 'Not found');
 }
 
+/** The org's platform keys by id → label (D930: the screens name a key by its label). */
+const keyLabels = (now: number): Record<string, string> => Object.fromEntries(F.platformKeys(now).map((k) => [k.id, k.label]));
+
 function write(scenario: Scenario, orgId: string, rest: string, body: unknown, state: PreviewState, now: number): Answer {
   const b = (body ?? {}) as Record<string, unknown>;
   if (scenario === 'viewer') return fail(403, 'forbidden', 'Only an owner of the organisation can do this');
+  // D925: one person across the org's apps (a read, though a POST; owners only).
+  if (rest === '/users/link') {
+    const link = F.userLink(now, String(b.query ?? '').trim());
+    return link ? ok({ link }) : fail(404, 'not_found', 'Not found');
+  }
   if (scenario === 'errors') {
     if (rest === '/actions') return fail(400, 'origin_refused', 'https://localhost.lumenpay.io: loopback names are refused for live apps');
     if (rest.endsWith('/policy/check')) return fail(400, 'policy_invalid', 'label: required; evm.chains[0].maxFeeWei: must be a decimal string', { problems: ['label: required', 'evm.chains[0].maxFeeWei: must be a decimal string'] });

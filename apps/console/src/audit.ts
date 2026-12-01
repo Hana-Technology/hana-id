@@ -27,7 +27,8 @@ export const AUDIT_DETAIL_KEYS = {
   'user.enabled': [],
   'org.frozen': [],
   'org.unfrozen': [],
-  'change.link_cancel': ['code'],
+  // D894: a partner label version's link cancel also names its entry (it has no one app).
+  'change.link_cancel': ['code', 'labelId'],
   // Batch C11: the outcome of the setLogo RPC after an upload or a removal (app_changes has the change itself).
   'app.logo_set': ['logoKey', 'code'],
   'app.logo_removed': ['code'],
@@ -40,9 +41,28 @@ export const AUDIT_DETAIL_KEYS = {
   // ConsoleRpc are outcome rows written after the RPC returns (app_changes, the API's, is authoritative), with the
   // RpcCode of a refusal. `requiredHd` is the org's own Workspace domain (its setting, not a person's).
   'step_up.failed': ['kind', 'code'],
-  'origin.proposed': ['code', 'version', 'added', 'removed'],
+  // D934: `frameOnly`, how many of the adds the app may use only inside its other web addresses.
+  'origin.proposed': ['code', 'version', 'added', 'removed', 'frameOnly'],
+  // D934: an owner set web addresses to work only inside the app's other web addresses (immediate, like a removal).
+  'origin.frame_only': ['code', 'version', 'origins'],
+  // D931: an owner's confirmation (a step-up; app_changes' `origin.confirmed`, the API's, is authoritative) and the
+  // confirmation notice's removal link (no session): ids, counts and codes only.
+  'origin.confirmed': ['code', 'confirmed', 'requestId'],
+  'origin.link_remove': ['code', 'changeId'],
   'policy.proposed': ['code', 'version', 'policyId', 'changeId'],
   'raw_sign.proposed': ['code', 'version', 'changeId'],
+  // D894: an owner's partner labels proposal and removal (step-ups; app_changes, the API's, is authoritative).
+  'labels.proposed': ['code', 'version', 'changeId', 'labelId'],
+  'labels.removed': ['code', 'version', 'labelId'],
+  // D918: platform keys. An owner's registration, acceptance and confirmation (step-ups), stop and cancel (immediate),
+  // and the emailed links' cancel and stop (no session): ids, codes and states only, never a key or its thumbprint.
+  'platform_key.proposed': ['code', 'keyId'],
+  'platform_key.accepted': ['code', 'keyId'],
+  'platform_key.confirmed': ['code', 'keyId'],
+  'platform_key.cancelled': ['code', 'keyId'],
+  'platform_key.revoked': ['code', 'keyId'],
+  'platform_key.link_cancel': ['code', 'keyId'],
+  'platform_key.link_revoke': ['code', 'keyId'],
   'app.resumed': ['code', 'suspendedBy'],
   'app.settings_changed': ['code', 'version', 'fields'],
   'owner_action.relayed': ['code', 'method', 'status'],
@@ -50,8 +70,9 @@ export const AUDIT_DETAIL_KEYS = {
   'org.policy': ['requiredHd'],
   'origins.removed': ['code', 'version', 'removed'],
   'app.turned_off': ['code', 'version', 'what'],
-  'change.cancelled': ['code'],
-  'app.suspended': ['code', 'suspendedBy'],
+  'change.cancelled': ['code', 'changeId'],
+  // D930: `takenOver` when an owner took the backend's (platform's) suspension over.
+  'app.suspended': ['code', 'suspendedBy', 'takenOver'],
   'app.renamed': ['code', 'version'],
   'key.created': ['code', 'keyId'],
   'key.rotated': ['code', 'keyId', 'newKeyId'],
@@ -66,6 +87,19 @@ export const AUDIT_DETAIL_KEYS = {
   // D410: the Users screen's wallet-directory find (a wallet, User ID, internal id or Support ID), org-less, recorded
   // before it reads: the query's kind and the ticket.
   'users.find': ['by', 'ticket'],
+  // D925: an owner's look-up of one person across the org's apps (the panel or the per-app search), recorded before it
+  // answers: what opened it, the kind of code (User ID or Support ID) and whose (the scope's or an app's own), or the
+  // refusal's code. `target` is the person's scope-level User ID (none when nothing was found), `app_id` the app whose
+  // own code matched; never the code that was typed.
+  'users.link_view': ['by', 'kind', 'of', 'code'],
+  // D843: the EVM relayer's staff tools from the admin portal, org-less (the relayer is the env's): before the tool runs,
+  // which tool, the chain, the slot and the staffer's note; after it, the relayer's answer (`done`, or its reason).
+  'evm_relay.staff_action': ['tool', 'chainId', 'slot', 'note', 'keyConfirmed'],
+  'evm_relay.staff_result': ['tool', 'chainId', 'slot', 'result'],
+  // D894: the partner labels' staff tools from the admin portal, org-less: before the tool runs, which tool, its target
+  // (a change, an entry, an org or every org) and the staffer's note; after it, the API's answer.
+  'labels.staff_action': ['tool', 'target', 'note'],
+  'labels.staff_result': ['tool', 'target', 'result'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type AuditAction = keyof typeof AUDIT_DETAIL_KEYS;
@@ -206,6 +240,7 @@ export async function queryAudit(db: D1Database, filters: AuditFilters, cursor: 
   if (filters.actorKind !== undefined) add('actor_kind = ?', filters.actorKind);
   if (filters.actorId !== undefined) add('actor_id = ?', filters.actorId);
   if (filters.action !== undefined) add('action = ?', filters.action);
+  if (filters.target !== undefined) add('target = ?', filters.target);
   if (filters.from !== undefined) where.push(`at >= ${lit(filters.from)}`);
   if (filters.to !== undefined) where.push(`at < ${lit(filters.to)}`);
   if (cursor !== undefined) where.push(`seq < ${lit(Number(cursor))}`);

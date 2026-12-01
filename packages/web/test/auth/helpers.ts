@@ -71,15 +71,77 @@ export function crossOriginWindow(): RemoteWindow {
 
 type Listener = (e: Event) => void;
 
+/**
+ * The page's session history as a browser keeps it: entries with their state, the one in view, and `popstate` (a
+ * microtask later, as a browser queues it) when the user or the page moves between them. Going back before the first
+ * entry leaves the page (`left` counts it). D893: Passport Home's Back and Forward.
+ */
+export class FakeHistory {
+  readonly entries: { state: unknown }[] = [{ state: null }];
+  index = 0;
+  /** How many times Back went past the first entry: the browser left the page. */
+  left = 0;
+  scrollRestoration = 'auto';
+  /** While true, popstate events wait for `release()` (a browser under load delivering them late). */
+  hold = false;
+  private readonly held: (() => void)[] = [];
+  constructor(private readonly win: FakeWindow) {}
+  /** Delivers the popstate events held so far, in order. */
+  release(): void {
+    for (const fire of this.held.splice(0)) fire();
+  }
+  get state(): unknown {
+    return this.entries[this.index]?.state ?? null;
+  }
+  readonly pushState = vi.fn((data: unknown, _unused: string, url?: string | null) => {
+    if (url !== undefined && url !== null) this.win.replaced.push(url);
+    this.entries.splice(this.index + 1);
+    this.entries.push({ state: structuredClone(data) });
+    this.index += 1;
+  });
+  readonly replaceState = vi.fn((data: unknown, _unused: string, url?: string | null) => {
+    this.win.replaced.push(url ?? '');
+    this.win.location.hash = '';
+    const entry = this.entries[this.index];
+    if (entry) entry.state = structuredClone(data ?? null);
+  });
+  /**
+   * As a browser does: the traversal lands later (a task), and only then do `index` and `state` change and popstate fire.
+   * While `hold` is on, it lands at `release()` (PR 130's review: `history.state` must not change before the traversal
+   * lands, or a page that reads it in between is tested against a browser that doesn't exist). A `go` made while another
+   * is on its way counts from where the browser will be, as the browsers queue them.
+   */
+  private pendingIndex: number | null = null;
+  readonly go = vi.fn((delta: number) => {
+    const from = this.pendingIndex ?? this.index;
+    const to = from + delta;
+    if (to < 0) {
+      this.left += 1;
+      return;
+    }
+    if (to >= this.entries.length || delta === 0) return;
+    this.pendingIndex = to;
+    const land = (): void => {
+      this.index = to;
+      if (this.pendingIndex === to) this.pendingIndex = null;
+      this.win.dispatch('popstate', { state: this.state });
+    };
+    if (this.hold) this.held.push(land);
+    else queueMicrotask(land);
+  });
+  /** The browser's Back and Forward buttons. */
+  back(): void {
+    this.go(-1);
+  }
+  forward(): void {
+    this.go(1);
+  }
+}
+
 export class FakeWindow implements PageWindow {
   readonly document: Document = document;
   readonly location: { search: string; hash: string; pathname: string; assigned: string[]; assign(url: string): void };
-  readonly history = {
-    replaceState: vi.fn((_data: unknown, _unused: string, url?: string | null) => {
-      this.replaced.push(url ?? '');
-      this.location.hash = '';
-    }),
-  };
+  readonly history: FakeHistory = new FakeHistory(this);
   readonly replaced: string[] = [];
   readonly sessionStorage: Storage = window.sessionStorage;
   opener: Window | null = null;

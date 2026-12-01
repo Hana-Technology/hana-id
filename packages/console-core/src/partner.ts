@@ -5,7 +5,7 @@
 // email addresses (D269): nothing here, or in the console, reads the email issuer's directory. The addresses below are
 // the org's own members and invitees (partner staff), which the spec shows them.
 import { z } from '@hana-id/env/zod';
-import { ACTOR_KINDS, AUDIT_OUTCOMES, GRANTOR_KINDS, ORG_STATUSES, role } from './types.ts';
+import { ACTOR_KINDS, AUDIT_LOG_ACTOR_KINDS, AUDIT_OUTCOMES, GRANTOR_KINDS, ORG_STATUSES, role } from './types.ts';
 
 const ms = z.number().int().nonnegative();
 const id = z.string().min(1).max(128);
@@ -117,7 +117,7 @@ export const partnerConsoleEvent = z
     source: z.literal('console'),
     seq: z.number().int().positive(),
     at: ms,
-    actorKind: z.enum(ACTOR_KINDS),
+    actorKind: z.enum(AUDIT_LOG_ACTOR_KINDS),
     actorId: z.string(),
     /** The acting member's own address (a member of this org); never a staffer's. */
     actorEmail: z.string().optional(),
@@ -154,7 +154,11 @@ export const partnerAuditEntry = z.discriminatedUnion('source', [partnerConsoleE
 export type PartnerAuditEntry = z.infer<typeof partnerAuditEntry>;
 
 /** Newest first; `next` is the cursor of the following page (`<audit seq>.<change seq>`, each an exclusive bound). */
-export const auditAnswer = z.object({ entries: z.array(partnerAuditEntry), next: z.string().optional() }).strict();
+/**
+ * `keyLabels` (D930): the label of each platform key the page's rows name as their actor (the org's own keys), so the
+ * Audit says which key acted; absent when no row names one.
+ */
+export const auditAnswer = z.object({ entries: z.array(partnerAuditEntry), next: z.string().optional(), keyLabels: z.record(z.string(), z.string()).optional() }).strict();
 export type AuditAnswer = z.infer<typeof auditAnswer>;
 /** The audit cursor: two exclusive upper bounds, the console's `audit_log.seq` and the API's `app_changes.seq`. */
 export const AUDIT_CURSOR_RE = /^([1-9]\d{0,14})\.([1-9]\d{0,14})$/u;

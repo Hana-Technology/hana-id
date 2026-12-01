@@ -155,6 +155,27 @@ export async function usageMigrate(argv: string[], deps: UsageMigrateDeps, valid
   }
 }
 
+/**
+ * `url` as the scripts hand it to node-postgres: an `sslmode` of `require`, `prefer` or `verify-ca` becomes
+ * `verify-full`; anything else (no sslmode, `disable`, `verify-full`) is unchanged. pg 8 already treats those three as
+ * `verify-full` (the certificate and the host name checked) and warns on each connect that pg 9 will give them libpq's
+ * weaker meaning; saying `verify-full` keeps today's check and ends the warning. The URLs on file and the ones
+ * `usage-setup` writes keep `sslmode=require` (Hyperdrive and the Workers read those); only the scripts' own Node
+ * connections go through here. Not a URL: returned as it is (the driver's own error names it, redacted).
+ */
+export function verifyFullTls(url: string): string {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return url;
+  }
+  const mode = u.searchParams.get('sslmode');
+  if (mode !== 'require' && mode !== 'prefer' && mode !== 'verify-ca') return url;
+  u.searchParams.set('sslmode', 'verify-full');
+  return u.toString();
+}
+
 /** An error message with the URL and its password removed (a driver error may quote either). */
 export function redact(message: string, url: string): string {
   let out = message.split(url).join('<url>');

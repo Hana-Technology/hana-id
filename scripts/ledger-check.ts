@@ -16,7 +16,7 @@ import { apiPrivateD1Execute } from './lib/d1.ts';
 import { LEDGER_CHECK_USAGE, ledgerCheck, levelOf, referenceSchema } from './lib/ledger-check.ts';
 import { assertPrivate, parseSecretJson, secretsDir, writeSecretJson } from './lib/secrets.ts';
 import { ROLE_FILES, readRoleUrl } from './lib/usage-setup.ts';
-import { redact } from './lib/usage-migrate.ts';
+import { redact, verifyFullTls } from './lib/usage-migrate.ts';
 
 run(async () => {
   process.exitCode = await ledgerCheck(process.argv.slice(2), {
@@ -32,7 +32,7 @@ run(async () => {
       const file = join(secretsDir(env), ROLE_FILES.usage_admin);
       if (!existsSync(file)) throw new Error(`No .secrets/${env}/${ROLE_FILES.usage_admin}: the admin feed's cursor can't be reached (docs/operations.md "Usage ledger")`);
       const { url } = readRoleUrl(file, 'usage_admin', `.secrets/${env}/${ROLE_FILES.usage_admin}`);
-      const client = new pg.Client({ connectionString: url, application_name: 'hana-id ledger-check' });
+      const client = new pg.Client({ connectionString: verifyFullTls(url), application_name: 'hana-id ledger-check' });
       const safe = async <T>(f: () => Promise<T>): Promise<T> => {
         try {
           return await f();

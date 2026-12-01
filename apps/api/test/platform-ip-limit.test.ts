@@ -14,6 +14,7 @@ import { PLATFORM_IP_PERIOD_S, PLATFORM_IP_REQUESTS, PLATFORM_IP_REVOKES, platfo
 import { FLOOD_LIMIT, PLATFORM_WINDOWS } from '../src/platform/request.ts';
 import worker from '../src/index.ts';
 import { callsOf, deliver, freshIp, freshNow, keyPair, keyRow, seedKey, send } from './platform-helpers.ts';
+import { realClock } from './rpc-helpers.ts';
 
 const MIN = 60_000;
 const REVOKE = { method: 'POST', path: '/v1/platform/credential/revoke' } as const;
@@ -28,6 +29,24 @@ const stub = (success: boolean | (() => boolean), keys: string[] = []): Limiter 
 });
 const throwing: Limiter = { limit: () => Promise.reject(new Error('rate limiting unavailable')) };
 const refuse = () => stub(false);
+
+/**
+ * Runs `fill` and `check` within one of the real binding's windows: fixed 10 s epochs of the real wall clock (this
+ * isolate's `Date.now` is floored at the tests' simulated times, so the real clock is read). Starts early in a window,
+ * and tries again (at most 3 times) when a slow run crossed into the next one.
+ */
+async function inOneWindow(fill: (ip: string) => Promise<void>, check: (ip: string) => Promise<void>): Promise<void> {
+  const epoch = () => Math.floor(realClock() / 10_000);
+  for (let attempt = 0; ; attempt++) {
+    if (realClock() % 10_000 > 5000) await new Promise((r) => setTimeout(r, 10_000 - (realClock() % 10_000) + 50));
+    const ip = freshIp();
+    const start = epoch();
+    await fill(ip);
+    if (epoch() !== start && attempt < 3) continue;
+    await check(ip);
+    return;
+  }
+}
 
 /** A binding nothing may touch: any property read is recorded and throws. */
 function untouchable(name: string, touched: string[]): never {
@@ -57,19 +76,19 @@ describe('check 0: the per-IP flood brake (D943)', () => {
 
   it('the real binding: past 100 requests from one IP in its 10 s window, the next is 429 platform:ip:requests', async () => {
     const k = await seedKey();
-    // The binding's windows are fixed 10 s epochs of the wall clock: fill and send within one (retry on a boundary).
-    for (let attempt = 0; ; attempt++) {
-      const ip = freshIp();
-      const epoch = Math.floor(Date.now() / 10_000);
-      for (let i = 0; i < PLATFORM_IP_REQUESTS; i++) await env.PLATFORM_IP_LIMIT.limit({ key: platformIpKey(env.ENV_NAME, `v4:${ip}`) });
-      const r = await send(k, { now: freshNow(), ip });
-      if (Math.floor(Date.now() / 10_000) !== epoch && attempt < 3) continue;
-      expect([r.status, r.body.code, r.body.limit, r.body.retryAfterS]).toEqual([429, 'rate_limited', FLOOD_LIMIT, 10]);
-      expect(r.res.headers.get('retry-after')).toBe('10');
-      // Another IP is unaffected.
-      expect((await send(k, { now: freshNow() })).status).toBe(200);
-      return;
-    }
+    let r: Awaited<ReturnType<typeof send>> | undefined;
+    await inOneWindow(
+      async (ip) => {
+        for (let i = 0; i < PLATFORM_IP_REQUESTS; i++) await env.PLATFORM_IP_LIMIT.limit({ key: platformIpKey(env.ENV_NAME, `v4:${ip}`) });
+        r = await send(k, { now: freshNow(), ip });
+      },
+      async () => {
+        expect([r!.status, r!.body.code, r!.body.limit, r!.body.retryAfterS]).toEqual([429, 'rate_limited', FLOOD_LIMIT, 10]);
+        expect(r!.res.headers.get('retry-after')).toBe('10');
+      },
+    );
+    // Another IP is unaffected.
+    expect((await send(k, { now: freshNow() })).status).toBe(200);
   });
 
   it('refuses before anything else: no body read, no D1, no Durable Object; the key’s windows, nonce and the IP’s failure window untouched', async () => {
@@ -200,22 +219,24 @@ describe('the self-revoke’s own allowance once the brake refuses (D943)', () =
   });
 
   it('the real bindings: 100 requests then 20 self-revokes from one IP pass the brake, the 21st revoke doesn’t', async () => {
-    const k = await seedKey();
-    for (let attempt = 0; ; attempt++) {
-      const ip = freshIp();
-      const epoch = Math.floor(Date.now() / 10_000);
-      for (let i = 0; i < PLATFORM_IP_REQUESTS; i++) await env.PLATFORM_IP_LIMIT.limit({ key: platformIpKey(env.ENV_NAME, `v4:${ip}`) });
-      const passed: number[] = [];
-      // Forged revokes (another key's signature): each passes the brake on the allowance and is then the one 401.
-      const forger = { id: k.id, privateKey: (await keyPair()).privateKey };
-      for (let i = 0; i < PLATFORM_IP_REVOKES; i++) passed.push((await send(forger, { now: freshNow(), ip, ...REVOKE, body: '{}' })).status);
-      const last = await send(k, { now: freshNow(), ip, ...REVOKE, body: '{}' });
-      if (Math.floor(Date.now() / 10_000) !== epoch && attempt < 3) continue;
-      expect(passed).toEqual(Array<number>(PLATFORM_IP_REVOKES).fill(401));
-      expect([last.status, last.body.limit]).toEqual([429, FLOOD_LIMIT]);
-      expect((await keyRow(k.id)).status).toBe('active');
-      return;
-    }
+    const forger = { id: (await seedKey()).id, privateKey: (await keyPair()).privateKey };
+    let passed: number[] = [];
+    let last: Awaited<ReturnType<typeof send>> | undefined;
+    await inOneWindow(
+      async (ip) => {
+        for (let i = 0; i < PLATFORM_IP_REQUESTS; i++) await env.PLATFORM_IP_LIMIT.limit({ key: platformIpKey(env.ENV_NAME, `v4:${ip}`) });
+        // Forged revokes (another key's signature): each passes the brake on the allowance and is then the one 401.
+        passed = [];
+        for (let i = 0; i < PLATFORM_IP_REVOKES; i++) passed.push((await send(forger, { now: freshNow(), ip, ...REVOKE, body: '{}' })).status);
+        // The 21st (a forged one too, so a run retried after crossing a window never stops the key).
+        last = await send(forger, { now: freshNow(), ip, ...REVOKE, body: '{}' });
+      },
+      async () => {
+        expect(passed).toEqual(Array<number>(PLATFORM_IP_REVOKES).fill(401));
+        expect([last!.status, last!.body.limit]).toEqual([429, FLOOD_LIMIT]);
+      },
+    );
+    expect((await keyRow(forger.id)).status).toBe('active');
   });
 });
 

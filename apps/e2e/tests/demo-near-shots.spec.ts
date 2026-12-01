@@ -47,7 +47,7 @@ async function approveNext(page: Page, open: Page, click: () => Promise<void>): 
 }
 
 test('screens of the NEAR card', async ({ page, browserName, google }) => {
-  // A fresh Google account, so a NEAR account no other test has activated (the first write shows "Preparing…").
+  // A fresh Google account, so a NEAR account no other test has activated (the first write shows "Setting up your account…").
   const digits = Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => String(b % 10)).join('');
   google.accounts = [{ sub: `1${digits}`, label: 'NEAR demo', email: `e2enearshots${digits.slice(0, 8)}@gmail.com`, emailVerified: true }];
   test.skip(!SHOTS || browserName !== 'chromium', 'HANA_SHOTS_DIR, Chromium only');
@@ -95,7 +95,8 @@ test('screens of the NEAR card', async ({ page, browserName, google }) => {
   await page.bringToFront();
   await shots(page, '03-stage-preparing');
   activation.open();
-  await expect(page.locator('#near-stage')).toHaveText('Waiting for your approval in the Journear Passport window…');
+  // D941: the first write right after this page created the account.
+  await expect(page.locator('#near-stage')).toHaveText('Setting up your account… this takes a few seconds the first time. Then approve it in the Journear Passport window.');
   await shots(page, '04-stage-approving');
   // D808: the plain summary leads; the request's kind heading is in the details.
   // D885: the demo guestbook's write is a reviewed call: plain words, the contract named as checked by Journear.

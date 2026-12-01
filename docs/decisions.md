@@ -25363,7 +25363,9 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
      admitted, given back on admission. They answer different floods: the brake a volume flood of anything; check 1 a
      flood of failures, with its per-key overflow and the self-revoke's pre-check behind it (D927 N1).
   5. **Fail closed.** A binding missing, or its call throwing: `503 rate_limiter_unavailable` (the platform's existing
-     shape), logged `flood_brake_failed` at error level, **except on the self-revoke's path**, which goes on to check 1.
+     shape), logged `flood_brake_failed` at error level, **except on the self-revoke's path**, which still asks its
+     allowance (point 6), so 20 per 10 s stays its bound, and only if that binding fails too goes on to check 1 (after
+     the first review).
      The precedent: the vault's bindings fail closed (`vaultLimits`, `vaultIpLimit`, `shareLimit` in
      `vault/endpoints.ts` answer `503 rate_limiter_unavailable`, "never lets through"), and so does every platform
      limiter, except that the self-revoke goes ahead when one errors (`security.md`: "A valid one goes ahead if a
@@ -25380,7 +25382,15 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
      let random ids open new windows). At most 120 requests per 10 s per address and location reach check 1. Someone on
      the same address sending revokes can use up the 20 too: the same residual as D927's (someone sharing the key's IP
      subject), and the portal's stop is untouched.
-  7. **Gate, in two stages.** (a) On an environment served from `workers.dev`, this brake must be **deployed** before
+  7. **Malformed addresses (after the first review).** Every `other:*` subject (a missing or malformed
+     `cf-connecting-ip`) is counted in **one** shared `other` window (`brakeSubject`), so a distinct garbage value
+     can't open a fresh window each time. Check 1's failure window is **left as it was** (`other:<value>`, the value cut
+     to 64 characters): sharing one failure window there would let anyone with a malformed address lock out every
+     other such caller's listed keys for a minute, and the brake now bounds the volume in front of it. Cloudflare sets
+     `cf-connecting-ip` itself; a live check that a caller can't choose it is **owed** before the switch is on
+     (`operations.md` "Platform API": from a Worker on another account, `x-real-ip: 198.51.100.7` and a garbage value
+     sent, the address the API sees confirmed as Cloudflare's).
+  8. **Gate, in two stages.** (a) On an environment served from `workers.dev`, this brake must be **deployed** before
      the platform switch is on for any organisation. (b) The zone-level rule (same expression and numbers) is added when
      the API is on a domain the company owns, and is **required before mainnet**: it stops a flood before the Worker
      runs at all; the brake stays behind it. **Deploy: the API only, no migration** (`gen` writes both bindings).
@@ -25399,7 +25409,11 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   network backend on Workers (or behind any shared NAT) shares one subject's 100 per 10 s with every other tenant there,
   and can be refused for 10 s at a time by any of them, its self-revokes too once their 20 are used. The advice is
   unchanged and now in the guide's limits table and section 11: a dedicated egress IP.
-- **Tests** (`platform-ip-limit.test.ts`, 13): the binding in the tests' config with 100 / 10 / 20; the real binding
+- **Tests** (`platform-ip-limit.test.ts`, 16 after the first review: also one shared `other` window for a missing
+  header and four garbage values, and, with the brake binding missing or throwing on the self-revoke's path, its
+  allowance still asked: full gives the same 429 with nothing touched, room lets the stop through; the real-binding
+  tests never check a run that crossed a 10 s window, and retry with a fresh address until 45 s, then fail saying
+  so, inside a 60 s timeout. Originally 13): the binding in the tests' config with 100 / 10 / 20; the real binding
   filled to 100 for an address, the next request `429 platform:ip:requests` with `retry-after: 10`, another address
   unaffected; a refusal with `DB` and `RATE_LIMITER` replaced by objects that throw on any touch: nothing touched, a
   POST's body never read, no `platform_calls` row, the key's minute and the IP's failure window still empty, and the
@@ -25418,9 +25432,12 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   1. The numbers: 100 requests per 10 s per IP subject (the zone rule's, IPv6 by /48 as the platform's failure window),
      `retry-after: 10`; the self-revoke's 20 more per 10 s.
   2. Fail closed: a missing or failing binding refuses every platform request with `503 rate_limiter_unavailable`,
-     except the self-revoke's path, which goes on to the checks after it (the existing rule for the stop).
+     except the self-revoke's path, which still asks its own allowance and, only if that fails too, goes on to the
+     checks after it (the existing rule for the stop).
   3. The self-revoke: included in the brake, with its own allowance of 20 per 10 s per address past it (not exempt).
   4. The limit name `platform:ip:requests` (apart from check 1's `platform:ip`).
+  5. Later, if IPv6 /48 sharing proves a problem (residual (e)): two levels, 100 per 10 s per /64 plus a larger cap
+     per /48 (such as 1 000 per 10 s), instead of 100 per /48. Not built.
 - **Residual risks.** (a) Approximate and per location (above): a distributed flood gets 100 per 10 s per location
   per address, and each of its requests still runs the Worker and writes a log line; the Workers' request and log
   allowances on the free plan (D417) are the real ceiling until the zone rule stops floods at the edge. (b) Shared
@@ -25428,7 +25445,14 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   dedicated egress IP, ours the portals' stops. (c) A missing `PLATFORM_REVOKE_IP_LIMIT` binding with a working
   `PLATFORM_IP_LIMIT` lets the self-revoke's path through the brake unbounded (to check 1, which still bounds it):
   only a broken deploy could do that, and `gen` writes both. (d) Until the API is deployed with this branch, the gate
-  isn't met: the platform switch stays off for every organisation.
+  isn't met: the platform switch stays off for every organisation. (e) **IPv6 /48 neighbours** (after the first
+  review): cloud hosts hand out /56 or /64 blocks from /48s shared between customers, so a stranger in the same /48
+  can use up a network's 100 per 10 s and its 20 revokes; unlike check 1, the brake has no per-key overflow. The
+  guide says so: call from a dedicated IPv4 address, or from IPv6 only when holding the whole /48 (an "own" /64 is not
+  enough); "To confirm" 5 is the later option. (f) **Logs:** every refused request writes a warn-level `platform` line,
+  so a flood spread over many addresses or locations can use up the free plan's daily log allowance and bury other
+  events; left as it is for now. (g) Owed: the live check that `cf-connecting-ip` can't be chosen by the caller
+  (point 7).
 - **Docs:** `operations.md` ("Platform API": the gate in two stages, what the brake gives, shared egress, the
   `flood_brake_failed` line, the post-deploy check; the `gen` bindings list), `security.md` ("Platform API"), `api.md`
   ("Platform API": check 0, the flood brake and the gate; the bindings table), `architecture.md` (the Platform API

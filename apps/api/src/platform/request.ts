@@ -7,8 +7,9 @@
 //      done for the request (no body read, no D1 read, no Durable Object, no signature work), from the IP and the path
 //      alone, so its answer says nothing about any key. Past it: 429 `platform:ip:requests`, `retry-after: 10`; a
 //      self-revoke's path asks its own small allowance first (`PLATFORM_REVOKE_IP_LIMIT`, 20 per 10 s per IP subject).
-//      A binding missing or throwing: 503 rate_limiter_unavailable, except the self-revoke's path, which goes on to
-//      the checks below (they still bound it).
+//      A missing or malformed `cf-connecting-ip` (`other:*`) counts in one shared `other` window. A binding missing
+//      or throwing: 503 rate_limiter_unavailable, except on the self-revoke's path, which still asks its allowance
+//      (so 20 per 10 s stays its bound) and, if that fails too, goes on to the checks below (they still bound it).
 //   1. Per IP, requests not admitted: a `hit` on `platform:ip:<subject>` (30 a minute, not pinned; IPv4 by address,
 //      IPv6 by /48), given back once the request is admitted (after 8), so only failures and refusals use it. When that
 //      window is full: a key id not on the isolate's list of announced keys (known-keys.ts) gets the one 401 at once,
@@ -87,7 +88,7 @@ import { KEY_IN_FORCE } from './keys.ts';
 import { type KnownKey, type KnownKeys, alertedThisMinute, knownKeyIds, noteAlerted } from './known-keys.ts';
 import { PlatformRefusal } from './refusal.ts';
 import { type RouteAnswer, matchRoute } from './routes.ts';
-import { PLATFORM_IP_PERIOD_S, platformIpKey, platformRevokeIpKey } from './ip-limit.ts';
+import { PLATFORM_IP_PERIOD_S, brakeSubject, platformIpKey, platformRevokeIpKey } from './ip-limit.ts';
 
 export const PLATFORM_PREFIX = '/v1/platform';
 /** Whether the router hands a path to the platform API (anything under the prefix, so a malformed one is its 400). */
@@ -233,16 +234,25 @@ export const FLOOD_LIMIT = 'platform:ip:requests';
 export const FLOOD_MESSAGE = `Too many requests from this address: try again in ${PLATFORM_IP_PERIOD_S} seconds`;
 
 /**
- * Check 0 (D943): the per-IP flood brake on its binding, then, for the self-revoke's path only, that path's own
- * allowance. `down` when a binding is missing or its call throws.
+ * Check 0 (D943): the per-IP flood brake on its binding, then, for the self-revoke's path only, when the brake refused
+ * or couldn't answer, that path's own allowance. `failed`: a binding was missing or its call threw. `down`: no binding
+ * answered for this request (the self-revoke's path then goes on to the later checks).
  */
-async function floodBrake(env: Env, subject: string, revokePath: boolean): Promise<'ok' | 'limited' | 'down'> {
+async function floodBrake(env: Env, subject: string, revokePath: boolean): Promise<{ result: 'ok' | 'limited' | 'down'; failed: boolean }> {
+  const s = brakeSubject(subject);
+  let brake: boolean | null;
   try {
-    if ((await env.PLATFORM_IP_LIMIT.limit({ key: platformIpKey(env.ENV_NAME, subject) })).success) return 'ok';
-    if (!revokePath) return 'limited';
-    return (await env.PLATFORM_REVOKE_IP_LIMIT.limit({ key: platformRevokeIpKey(env.ENV_NAME, subject) })).success ? 'ok' : 'limited';
+    brake = (await env.PLATFORM_IP_LIMIT.limit({ key: platformIpKey(env.ENV_NAME, s) })).success;
   } catch {
-    return 'down';
+    brake = null;
+  }
+  if (brake === true) return { result: 'ok', failed: false };
+  if (!revokePath) return brake === false ? { result: 'limited', failed: false } : { result: 'down', failed: true };
+  try {
+    const room = (await env.PLATFORM_REVOKE_IP_LIMIT.limit({ key: platformRevokeIpKey(env.ENV_NAME, s) })).success;
+    return { result: room ? 'ok' : 'limited', failed: brake === null };
+  } catch {
+    return { result: 'down', failed: true };
   }
 }
 
@@ -386,11 +396,9 @@ export async function handlePlatform(request: Request, url: URL, env: Env, reque
 
   // 0. The flood brake (D943), first of all: one binding call, nothing read, nothing charged, nothing verified.
   const brake = await floodBrake(env, subject, revokePath);
-  if (brake === 'limited') return finish(limited(FLOOD_LIMIT, PLATFORM_IP_PERIOD_S, FLOOD_MESSAGE));
-  if (brake === 'down') {
-    log({ event: 'platform', requestId, outcome: 'error', code: 'flood_brake_failed', ...(prefix ? { ipPrefix: prefix } : {}) }, 'error');
-    if (!revokePath) return finish(unavailable());
-  }
+  if (brake.failed) log({ event: 'platform', requestId, outcome: 'error', code: 'flood_brake_failed', ...(prefix ? { ipPrefix: prefix } : {}) }, 'error');
+  if (brake.result === 'limited') return finish(limited(FLOOD_LIMIT, PLATFORM_IP_PERIOD_S, FLOOD_MESSAGE));
+  if (brake.result === 'down' && !revokePath) return finish(unavailable());
 
   // The isolate's list of announced keys (F2, F5, N1): asked at most once a request.
   let known: KnownKeys | null = null;

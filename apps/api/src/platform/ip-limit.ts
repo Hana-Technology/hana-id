@@ -39,6 +39,13 @@ export const PLATFORM_RATE_LIMITS: readonly { name: PlatformLimitBinding; namesp
 ];
 
 /**
+ * The brake's subject: the platform's IP subject, except that every `other:*` one (a missing or malformed
+ * `cf-connecting-ip`) is the one shared `other`, so a distinct garbage value can't open a fresh window each time.
+ * (Check 1's failure window keeps `other:<value>`; Cloudflare sets the header, D943.)
+ */
+export const brakeSubject = (subject: string): string => (subject.startsWith('other:') ? 'other' : subject);
+
+/**
  * Keys of the two windows: env and the platform's IP subject (request.ts `platformIpSubject`: IPv4 by address, IPv6 by
  * /48, as the platform's per-IP failure window counts it). Never a key id: nothing a caller chooses opens a new window.
  */

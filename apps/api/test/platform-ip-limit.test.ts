@@ -30,22 +30,29 @@ const stub = (success: boolean | (() => boolean), keys: string[] = []): Limiter 
 const throwing: Limiter = { limit: () => Promise.reject(new Error('rate limiting unavailable')) };
 const refuse = () => stub(false);
 
+/** These tests' own timeout, and how long `inOneWindow` keeps trying within it. */
+const WINDOW_TEST_MS = 60_000;
+const WINDOW_TRIES_MS = 45_000;
+
 /**
- * Runs `fill` and `check` within one of the real binding's windows: fixed 10 s epochs of the real wall clock (this
- * isolate's `Date.now` is floored at the tests' simulated times, so the real clock is read). Starts early in a window,
- * and tries again (at most 3 times) when a slow run crossed into the next one.
+ * Runs `fill` and then `check` within one of the real binding's windows: fixed 10 s epochs of the real wall clock (this
+ * isolate's `Date.now` is floored at the tests' simulated times, so the real clock is read). Starts early in a window;
+ * a run that crossed into the next one is never checked, but tried again with a fresh address until WINDOW_TRIES_MS,
+ * then fails saying so.
  */
 async function inOneWindow(fill: (ip: string) => Promise<void>, check: (ip: string) => Promise<void>): Promise<void> {
   const epoch = () => Math.floor(realClock() / 10_000);
-  for (let attempt = 0; ; attempt++) {
+  const deadline = realClock() + WINDOW_TRIES_MS;
+  while (realClock() < deadline) {
     if (realClock() % 10_000 > 5000) await new Promise((r) => setTimeout(r, 10_000 - (realClock() % 10_000) + 50));
     const ip = freshIp();
     const start = epoch();
     await fill(ip);
-    if (epoch() !== start && attempt < 3) continue;
+    if (epoch() !== start) continue;
     await check(ip);
     return;
   }
+  throw new Error(`every try crossed a 10 s window of the binding within ${WINDOW_TRIES_MS / 1000} s (the machine too slow): nothing was checked`);
 }
 
 /** A binding nothing may touch: any property read is recorded and throws. */
@@ -89,7 +96,7 @@ describe('check 0: the per-IP flood brake (D943)', () => {
     );
     // Another IP is unaffected.
     expect((await send(k, { now: freshNow() })).status).toBe(200);
-  });
+  }, WINDOW_TEST_MS);
 
   it('refuses before anything else: no body read, no D1, no Durable Object; the key’s windows, nonce and the IP’s failure window untouched', async () => {
     const k = await seedKey();
@@ -148,6 +155,26 @@ describe('check 0: the per-IP flood brake (D943)', () => {
     expect(keys).toEqual([`${env.ENV_NAME}:platform-ip:v4:${ip}`, `${env.ENV_NAME}:platform-ip:v6:2001:db8:4c1::/48`, `${env.ENV_NAME}:platform-ip:v6:2001:db8:4c1::/48`]);
   });
 
+  it('a missing or malformed cf-connecting-ip: one shared `other` window, whatever the value (a garbage value opens no fresh one)', async () => {
+    const k = await seedKey();
+    const keys: string[] = [];
+    const real = env.PLATFORM_IP_LIMIT;
+    const recording: Limiter = { limit: (o) => (keys.push(o.key), real.limit(o)) };
+    for (const ip of ['not-an-ip', 'zz:zz', '999.1.1.1', `junk-${Math.random()}`]) {
+      expect((await send(k, { now: freshNow(), ip, bindings: { PLATFORM_IP_LIMIT: recording as never } })).status, ip).toBe(200);
+    }
+    expect((await send(k, { now: freshNow(), headers: { 'cf-connecting-ip': null }, bindings: { PLATFORM_IP_LIMIT: recording as never } })).status).toBe(200);
+    expect(new Set(keys)).toEqual(new Set([`${env.ENV_NAME}:platform-ip:other`]));
+    expect(keys).toHaveLength(5);
+    // Refused there: every garbage value gets the same 429 (one window).
+    const asked: string[] = [];
+    for (const ip of ['nonsense-1', 'nonsense-2']) {
+      const r = await send(k, { now: freshNow(), ip, bindings: { PLATFORM_IP_LIMIT: stub(false, asked) as never } });
+      expect([r.status, r.body.limit]).toEqual([429, FLOOD_LIMIT]);
+    }
+    expect(asked).toEqual([`${env.ENV_NAME}:platform-ip:other`, `${env.ENV_NAME}:platform-ip:other`]);
+  });
+
   it('a route outside /v1/platform never asks it; a platform route through the real router does', async () => {
     const keys: string[] = [];
     const ctx = createExecutionContext();
@@ -181,6 +208,23 @@ describe('check 0: the per-IP flood brake (D943)', () => {
       expect(forged.status).toBe(401);
       const stop = await send(k, { now, ...REVOKE, body: '{}', bindings: { PLATFORM_IP_LIMIT: binding as never, PLATFORM_REVOKE_IP_LIMIT: binding as never } });
       expect(stop.status, stop.text).toBe(200);
+      expect((await keyRow(k.id)).status).toBe('revoked');
+    });
+
+    it(`the binding ${what} on the self-revoke’s path: its allowance is still asked, so 20 per 10 s stays the bound`, async () => {
+      const k = await seedKey();
+      const ip = freshIp();
+      const touched: string[] = [];
+      const asked: string[] = [];
+      // The allowance full: the same 429, nothing touched.
+      const full = await send(k, { now: freshNow(), ip, ...REVOKE, body: '{}', bindings: { PLATFORM_IP_LIMIT: binding as never, PLATFORM_REVOKE_IP_LIMIT: stub(false, asked) as never, DB: untouchable('DB', touched), RATE_LIMITER: untouchable('RATE_LIMITER', touched) } });
+      expect([full.status, full.body.limit]).toEqual([429, FLOOD_LIMIT]);
+      expect(touched).toEqual([]);
+      expect(asked).toEqual([`${env.ENV_NAME}:platform-revoke-ip:v4:${ip}`]);
+      // Room in it: the stop goes ahead.
+      const stop = await send(k, { now: freshNow(), ip, ...REVOKE, body: '{}', bindings: { PLATFORM_IP_LIMIT: binding as never, PLATFORM_REVOKE_IP_LIMIT: stub(true, asked) as never } });
+      expect(stop.status, stop.text).toBe(200);
+      expect(asked).toHaveLength(2);
       expect((await keyRow(k.id)).status).toBe('revoked');
     });
   }
@@ -237,7 +281,7 @@ describe('the self-revoke’s own allowance once the brake refuses (D943)', () =
       },
     );
     expect((await keyRow(forger.id)).status).toBe('active');
-  });
+  }, WINDOW_TEST_MS);
 });
 
 describe('the refusal is read like any other 429', () => {

@@ -79,6 +79,10 @@ export async function startSandbox(bin: string): Promise<Sandbox> {
   const rpcPort = await freePort();
   const netPort = await freePort();
   const node: ChildProcess = spawn(bin, ['--home', home, 'run', '--rpc-addr', `127.0.0.1:${rpcPort}`, '--network-addr', `127.0.0.1:${netPort}`], { stdio: 'ignore' });
+  // A node that ends before it answers (its port taken in between, by another file's node or the Rust lanes': the
+  // files and those lanes run side by side, D942) fails here at once, saying so, not after the minute below.
+  let exited: string | null = null;
+  node.once('exit', (code, signal) => (exited = `near-sandbox exited (${signal ?? code}) before answering on 127.0.0.1:${rpcPort} (network ${netPort})`));
   const rpcUrl = `http://127.0.0.1:${rpcPort}`;
   const stop = () => {
     node.kill('SIGKILL');
@@ -92,6 +96,10 @@ export async function startSandbox(bin: string): Promise<Sandbox> {
       if ((j.result?.header?.height ?? 0) > 1) break;
     } catch {
       // not up yet
+    }
+    if (exited) {
+      stop();
+      throw new Error(exited);
     }
     if (Date.now() > deadline) {
       stop();

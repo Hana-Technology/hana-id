@@ -14,7 +14,7 @@ import { type Page } from '@playwright/test';
 import { Account, Asset, Keypair, Memo, MuxedAccount, Networks, Operation, TransactionBuilder, type xdr } from '@stellar/stellar-base';
 import { API_URL } from '../src/stack.ts';
 import { expectEvenDividers } from './divider-checks.ts';
-import { type App, approve, clickLauncher, expect, fontsLoaded, login, newApp, okValue, openPartner, reject, runAction, test } from './fixtures.ts';
+import { type App, approve, clickLauncher, closeAnswered, expect, fontsLoaded, login, newApp, okValue, openPartner, reject, runAction, test } from './fixtures.ts';
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
 const SIZES = { phone: { width: 390, height: 844 }, desktop: { width: 1280, height: 900 } } as const;
@@ -81,12 +81,12 @@ async function popupFor(page: Page, name: string, xdr: string): Promise<Page> {
   return popup;
 }
 
-/** Rejects (or approves) and waits for the window to close by itself, so the next request opens its own. */
+/** Rejects (or approves) and closes the window (Close now), so the next request opens its own. */
 async function finish(page: Page, popup: Page, name: string, how: 'approve' | 'reject' = 'reject'): Promise<void> {
   if (how === 'approve') await approve(popup);
   else await reject(popup);
   if (how === 'approve') await okValue(page, name);
-  await popup.waitForEvent('close', { timeout: 25_000 }).catch(() => undefined);
+  await closeAnswered(popup);
 }
 
 /** The window's request content, children in order, by each one's first class (the tag where it has none). */

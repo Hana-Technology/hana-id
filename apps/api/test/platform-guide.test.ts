@@ -77,6 +77,9 @@ async function network() {
         stallNext--;
         const signal = init?.signal;
         if (!signal) throw new Error('the client sent no signal');
+        // The case is a stall in the body's read: an attempt that already timed out on its way (a loaded machine) would
+        // never see the abort below and hang the test, so it fails at once, saying so.
+        if (signal.aborted) throw new Error('the attempt timed out before its answer arrived: raise the test’s timeoutMs');
         const stalled = new ReadableStream<Uint8Array>({
           start(c) {
             signal.addEventListener('abort', () => c.error(signal.reason));
@@ -178,13 +181,16 @@ describe('docs/platform-guide.md', () => {
   it('a stalled answer: the attempt times out inside the body’s read, counts as no answer, and the retry is the replay', async () => {
     const n = await network();
     n.stallAnswers(1);
-    const r = await callPlatform(n.cfg, { method: 'POST', path: '/v1/platform/apps', body: { scopeId: n.k.scope, name: 'Partner C Swaps' }, idempotencyKey: newIdempotencyKey() }, { timeoutMs: 300 });
+    // Each attempt's limit: long enough for the answer's headers on a loaded machine (the API's work happens before
+    // them), so the stall, not the work, is what times out (D942: 300 ms timed the work out under pnpm verify).
+    const timeoutMs = 3_000;
+    const r = await callPlatform(n.cfg, { method: 'POST', path: '/v1/platform/apps', body: { scopeId: n.k.scope, name: 'Partner C Swaps' }, idempotencyKey: newIdempotencyKey() }, { timeoutMs });
     expect([r.status, r.body.replayed]).toEqual([200, true]);
     expect(n.sent).toHaveLength(2);
     expect(n.sent[0]!.headers.get('journear-nonce')).not.toBe(n.sent[1]!.headers.get('journear-nonce'));
     // With one attempt only, the timeout is the caller's error.
     n.stallAnswers(1);
-    await expect(callPlatform(n.cfg, { method: 'GET', path: '/v1/platform/credential' }, { timeoutMs: 300, attempts: 1 })).rejects.toThrow();
+    await expect(callPlatform(n.cfg, { method: 'GET', path: '/v1/platform/credential' }, { timeoutMs, attempts: 1 })).rejects.toThrow();
   });
 
   it('refuses a bad attempts, timeout or base URL before sending anything, and drops a trailing slash from the base', async () => {

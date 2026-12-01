@@ -471,7 +471,14 @@ no browser connects there. Outside CI
 Playwright reuses a stack that is already listening on them. `tests/global-setup.ts` fails the run unless that stack
 is this checkout's current code (`src/fingerprint.ts`: this package's path, the port base and the sources the stack
 is built from), so another worktree's stack, an unrelated server, or one started before an edit, is never tested by
-mistake; the error says to stop it or pick another base. In
+mistake; the error says to stop it or pick another base. Each base builds into a folder of its own,
+`.build/base-<base>/` (`src/stack.ts` `BUILD_DIR`: the bundles inline the origins), so stacks on different bases in one
+checkout never build over each other; the relayer key stays in `.build/` itself, shared. Playwright's output (traces of
+failed tests) goes to `test-results/base-<base>/` the same way: a run empties its output folder when it starts and
+each worker's artifacts folder when it ends, so two runs sharing one deleted each other's traces mid-test. `pnpm verify --full` uses this
+to run one stack per browser side by side, on the base, base + 60 and base + 120 (`scripts/verify.mjs`
+`browserLanes`, D942; the default tier runs Chromium alone on the base): such a run needs base … base + 170 free, and
+verify checks every one of those ports before it starts. In
 CI a test that fails and then passes on its retry fails the run (`failOnFlakyTests`): the Approve-guard and
 origin cases are timing-dependent security checks.
 
@@ -607,7 +614,7 @@ HANA_SHOTS_DIR=<dir> corepack pnpm --filter @hana-id/e2e e2e tests/partner-label
 ```
 
 **The partner console in the lanes (D899, `src/server/lane-console.ts`).** Each browser lane also serves apps/console's
-real Worker and its SPA (built by `src/build.ts` into `.build/console/`) on an origin of its own
+real Worker and its SPA (built by `src/build.ts` into `.build/base-<base>/console/`) on an origin of its own
 (`http://127.0.0.1:<base+37 | +38 | +39>`, chromium, firefox, webkit) and its auth origin (`<base+42 | +43 | +44>`),
 over the lane's own API and console D1. Two stand-ins sit at its edge, as the Access stand-in does for the admin
 portal: `GET /__e2e/console/sign-in?to=/path` makes the lane labels org's owner (the scope's on-chain owner on the lane's

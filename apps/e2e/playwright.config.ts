@@ -6,12 +6,16 @@
 // First: this checkout's port base (src/port-env.ts) before src/stack.ts reads it.
 import './src/port-env.ts';
 import { defineConfig, devices } from '@playwright/test';
-import { API_URL } from './src/stack.ts';
+import { API_URL, portBase } from './src/stack.ts';
 
 const CI = Boolean(process.env.CI);
 
 export default defineConfig({
   testDir: 'tests',
+  // A folder per port base (D942): Playwright empties its output folder when a run starts and each worker's
+  // `.playwright-artifacts-<n>` when it ends, so runs side by side in one checkout (`pnpm verify --full`: a stack per
+  // browser) must not share one, or each deletes the others' traces mid-test (ENOENT, a failed test).
+  outputDir: `test-results/base-${portBase()}`,
   fullyParallel: true,
   forbidOnly: CI,
   // A retry keeps the failing attempt's trace, but a test that only passed on retry still fails the run: several cases

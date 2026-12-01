@@ -7995,27 +7995,53 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     `@hana-id/env` or `@hana-id/core`, and `scripts` reads most apps), so most code changes still run every package;
     docs-only changes and leaf packages (`examples/*`) run a few. `pnpm verify --plan` prints the selection and the
     commands without running them.
-  - Order (D423, amended 2026-11-06): five phases, cheapest first; a phase's lanes run side by side, a lane's steps
-    one after another: (0) the lockfile; (1) gitleaks, the typecheck, the contract and the EVM delegate; (2) the unit tests and the docs
-    checks; (3) the sandbox e2e beside the anvil lane and the SDK pack check (each node on its own free port); (4) Playwright alone (beside 8 sandbox nodes, Firefox's
-    timing-sensitive linking spec timed out at 13 s that passes in 4–5 s alone; the pack check runs before it, as both
-    build `@hana-id/web`). The run stops at the first failure: running steps are stopped,
-    nothing else starts, the failing log's last 60 lines are printed; every step's log is in the system temp dir. The
-    summary table gives each step's start (from the run's start) and duration, the wall-clock total and the steps'
-    durations added up. `--plan` prints the phases and lanes. The unit tests run 4 packages at a time (pnpm's default,
-    as in CI) with `CI=true` (vitest then fails a stray `.only`), and never beside another heavy step: the PGlite
-    suites start a WASM Postgres per test file (D140) and, like the workerd suites, time out on a loaded machine (the
-    contract, which builds from cold on every core, runs beside the typecheck instead). A test that times out while
-    the machine is busy is the machine: rerun when it's idle and say so. Playwright runs with `--forbid-only`; set
-    `HANA_E2E_PORT_BASE` when another worktree's stack is up. The sandbox nodes take ephemeral ports from the OS
-    (near-sandbox reserves each with a lock file in the temp dir), never the stack's `HANA_E2E_PORT_BASE` … +50.
-  - The sandbox e2e runs 8 tests at a time (`cargo test --locked -- --test-threads=8`, `SANDBOX_TEST_THREADS` in
-    `scripts/verify.mjs`; CI's job the same), each test on its own sandbox node (about 400 MB each), the three test
-    binaries one after another. Each test owns its node, accounts and temp home dir; the wasm builds are shared per
-    binary (`OnceLock`), the near-sandbox binary is installed by its build script, and
-    `contracts/integration-tests/.cargo/config.toml` sets `NEAR_ENABLE_SANDBOX_LOG` so no sandbox start calls
-    `set_var` while other tests run (`sandbox_starts_set_no_env_vars` checks it). A sandbox test that takes minutes
-    holds the whole run up: split it (the `access_keys_*` tests were one 9-minute test).
+  - Order (D423, D942): four phases, cheapest first; a phase's lanes run side by side, a lane's steps one after
+    another, and a step may wait for another lane's step (`after`): (0) the lockfile; (1) gitleaks, the typecheck, the
+    contract, the sandbox suite's compile (`cargo test --locked --no-run` in `contracts/integration-tests`), the EVM
+    delegate and (`--full`) the advisories: every heavy build is here; (2) the unit tests and the docs checks; (3) the
+    sandbox e2e in four lanes, the anvil lane, the SDK pack check and Playwright, one stack per browser, each starting
+    when the pack check ends (the pack check's `build:lib` rewrites `@hana-id/web`'s generated envs and `dist/` while a
+    stack's build bundles them). Playwright beside the sandbox nodes is safe since D942 because nothing builds there
+    any more: in 2026-11 Firefox's linking spec timed out beside the sandbox step while it compiled on every core
+    (D423's amendment); the nodes themselves use under a core. The run stops at the first failure: running steps are
+    stopped, nothing else starts, the failing log's last 60 lines are printed; every step's log is in the system temp
+    dir. The summary table gives each step's start (from the run's start) and duration, the wall-clock total and the
+    steps' durations added up. `--plan` prints the phases and lanes. The unit tests run 4 packages at a time in all,
+    with `CI=true` (vitest then fails a stray `.only`): `@hana-id/api`'s suite, the longest by far, in a lane of its own
+    from the start, the rest 3 at a time beside it (pnpm's dependency order used to start the API's suite last); never
+    beside another heavy step: the PGlite suites start a WASM Postgres per test file (D140) and, like the workerd
+    suites, time out on a loaded machine. A test that times out while the machine is busy is the machine: rerun when
+    it's idle and say so. Playwright runs with `--forbid-only`. The sandbox nodes take ephemeral ports from the OS
+    (near-sandbox reserves each with a lock file in the temp dir), never a stack's ports.
+  - **Playwright's stacks and ports (D942).** Each browser runs against a stack of its own, built for its own ports
+    into `apps/e2e/.build/base-<base>/`: the default tier runs Chromium on the base (`HANA_E2E_PORT_BASE`, else the
+    checkout's default: 4410 in the main checkout, a hashed one in a worktree); `--full` runs Chromium on the base,
+    Firefox on base + 60 and WebKit on base + 120, side by side, 5 workers each on a 16-core machine (16 shared by the
+    three stacks; one stack alone keeps Playwright's default, half the cores). A stack uses base … base + 50, so a run
+    uses **51 ports (default tier) or 171 (`--full`: base … base + 170)**. Before anything runs, verify checks every
+    one of those ports: each must be free, or (on a stack's exact base) answer the stack's health check, as a stack
+    left running by this checkout does (Playwright reuses it and `global-setup` refuses it unless it is this checkout's
+    current code, as before); anything else stops the run at once with the ports taken and the way out. A base whose
+    stacks would land on a port browsers refuse (5060, 5061, 6000, 6665–6669, …) is refused when the run is planned:
+    `--full` can't use bases from 4890 to 5060 or from 5830 to 6000 for that reason (nor a few from 6410 to 6660). **Agents running verify side by side: bases at
+    least 200 apart when any of the runs is `--full`** (100 apart, as before, is enough when all of them run the
+    default tier or `--quick`), and clear of the machine's own listeners (on the dev Mac: Postgres on 5432, AirPlay on
+    5000 and 7000; `lsof -nP -iTCP -sTCP:LISTEN` lists them). For example 4410, 4610, 4810, 5130, 5330, 5530, 5730.
+  - The sandbox e2e runs 8 tests at a time in each test binary (`--test-threads=8`, `SANDBOX_TEST_THREADS` in
+    `scripts/verify.mjs`; CI's job runs the same tests as one `cargo test --locked -- --test-threads=8`), each test on
+    its own sandbox node (about 400 MB each), in four lanes side by side (D942): `tests/e2e.rs`; `tests/governance.rs`;
+    `tests/stamps.rs` then the API's `test:sandbox` (its three files side by side; they read the stamps wasm the stamps
+    tests build); and the rest (`--lib --bins`, every other `tests/*.rs`, then `--doc`). A new file under `tests/`
+    joins the last lane by itself (`scripts/test/verify.test.ts` checks that every target runs once). Each test owns its
+    node, accounts and temp home dir; the wasm builds are shared per binary (`OnceLock`) and, across the binaries now
+    running side by side, each build, the v3 source export and the Sputnik download hold a lock file beside their
+    folder under `target/` (`lock_beside` in `tests/common/mod.rs`; the OS drops it when a process ends); the
+    near-sandbox binary is installed by its build script, and `contracts/integration-tests/.cargo/config.toml` sets
+    `NEAR_ENABLE_SANDBOX_LOG` so no sandbox start calls `set_var` while other tests run
+    (`sandbox_starts_set_no_env_vars` checks it). Up to about 24 nodes run at once (8 a lane): under a core and about
+    10 GB in all. A sandbox test that takes minutes holds its lane up: split it (the `access_keys_*` tests were one
+    9-minute test). Set `NEAR_SANDBOX_BIN_PATH` the same way every time in a checkout: near-workspaces' build script
+    reruns (and downloads again) when it changes.
   - In a fresh worktree the sandbox lane's first build downloads the near-sandbox binary (about 71 MB, from NEAR's S3
     bucket) in near-workspaces' build script, which sets a 30 s limit on connecting and on the first response but none
     on the transfer: on a slow link the lane sits at `Compiling near-jsonrpc-client` (2026-11-23: 16 of the 71 MB in 21

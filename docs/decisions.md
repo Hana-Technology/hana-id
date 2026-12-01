@@ -25243,11 +25243,13 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
 - Address impact: **none.** Limiter admission rules only; nothing touches the contract, a key, a path or an address
   derivation.
 
-### D939. Two things the deploy preparation's `verify --full` found on 2026-12-01: RUSTSEC-2026-0620 (curve25519-dalek's AVX-512 backend) triaged until 2026-12-31, host and test builds only; the admin ledger tests that failed on the 1st of a month get last month's partition
+### D939. What the 2026-12-01 deploy preparation found: RUSTSEC-2026-0620 (curve25519-dalek's AVX-512 backend) triaged until 2026-12-31, host and test builds only; the admin ledger tests that failed on the 1st of a month get last month's partition; the per-app User IDs e2e test gets a scope per browser; the runbooks name the 13 pending migrations and an older API's refusal to resume a partner suspension
 - Date 2026-12-01 · Status: **built** (branch `chore/deploy-prep-1201`, from `next` @ `1c85a86f`, not merged, not
   deployed); **to confirm (the Tech Lead)** in its PR · Relates to D451, D454 (the dependency audit and its triage
   rule), D924 (the deploy preparation) · Built: `scripts/dep-audit-allow.json`, `docs/security.md` (OPER-9);
-  `apps/admin/test-ops/fakes.ts` (`partitionMonth`), `test-ops/daily.test.ts`, `test-ops/settlement.test.ts`
+  `apps/admin/test-ops/fakes.ts` (`partitionMonth`), `test-ops/daily.test.ts`, `test-ops/settlement.test.ts`;
+  `apps/e2e/tests/app-user-ids.spec.ts`; `docs/operations.md` ("Platform app operations" rollback, "Ledger rebuild"),
+  `docs/go-live-after-freeze.md` (phase 2's lists, 1.5, phase 3's rollback row)
 - **What happened.** The 2026-12-01 preparation of the sandbox-dev deploy ran `pnpm verify --full --base origin/develop`
   on `next` @ `1c85a86f`. Its dependency advisories step failed in 9 s, before anything else ran: RUSTSEC-2026-0620,
   published 2026-11-29, "Scalar Multiplication Arithmetic Bug in AVX-512 Backend", against curve25519-dalek 4.1.3 in
@@ -25275,7 +25277,28 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
 - **Decision (the tests).** `ledgerDb` already takes extra months; `partitionMonth(t)` (fakes.ts) names one, and both
   files pass the month of their oldest event (yesterday's; an hour ago). On any other day the month is the current one,
   which `CREATE TABLE IF NOT EXISTS` leaves alone, as `support.test.ts` already does.
+- **The third failure: one e2e test across browsers.** With both fixed, `verify --full`'s Playwright step failed
+  `tests/app-user-ids.spec.ts` "one wallet on every app of a shared scope …" on Firefox and WebKit (Chromium passed):
+  `expect(user!.userId).toBe(first.sub)` received the same User ID on both, Chromium's. One local stack serves all
+  three browser projects, and the test marks its fixed scope `p6addr` as shared: the second project's "app of before"
+  was already on a shared scope, so its token carried a per-app User ID while the directory kept the scope's. Since P6
+  (PR 148, D919) merged, only Chromium had run it (`pnpm verify` without `--full`). A test's isolation, not the
+  product's. **Decision:** a scope per project (`p6addr` on Chromium, `p6addr<browser>` on the others), as
+  `home-devices.spec.ts` already does; the pinned addresses (captured on `p6addr` before per-app IDs) are checked on
+  Chromium's run, the others hold every app's addresses to their first sign-in. Rerun of both files on all three
+  browsers: 18 passed. In the same run `home-devices.spec.ts:194` (WebKit, "signing a device out … within about a
+  minute") failed once on a 10 s wait and passed on the rerun: a timing flake on a loaded machine, unchanged.
+- **The runbooks.** `go-live-after-freeze.md` phase 2 still listed the seven API migrations of 2026-11-25 and the
+  console's 0004 ("anything else: stop"); it now lists the thirteen (0022 to 0028, 0030 to 0035) and the console's
+  0004 to 0007, and says the API's and the console's `deploy` refuse until they are in; 1.5's "6–10 minutes" is about
+  25 to 35. `operations.md` "Platform app operations" now says, as a rollback caution, that an API from before D929
+  can't resume an app whose partner suspension this build set: 0033's trigger `apps_partner_bit_by` refuses clearing
+  bit 4 while `partner_bit_by` is set (shown on node:sqlite with the real migrations: the older resume is refused, a
+  staff bit-1 suspension still works, clearing both together works). The go-live rollback row for phase 3 names it with
+  0035's (frame-only fails open) and 0034's (staff adds fail closed).
 - **Consequence for the deploy.** The commit to deploy is `next` with this branch merged (its tree), not `1c85a86f`:
   no runtime code, migration, manifest or Worker changes; the Workers built from either are the same. Without the
-  test fix, the go-live checklist's 1.5 (`verify --full`) fails on any 1st of a month.
-- Address impact: **none.** A triage file, tests and a doc; no contract, key, path or derivation change.
+  test fixes, the go-live checklist's 1.5 (`verify --full`) fails on any 1st of a month, and on any day in its
+  Playwright step.
+- Address impact: **none.** A triage file, tests and docs; no contract, key, path or derivation change (the e2e test
+  still pins `p6addr`'s addresses on Chromium).

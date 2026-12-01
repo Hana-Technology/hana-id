@@ -8,12 +8,13 @@
 // and the client's DER conversion gives the vectors' raw signatures. Its numbers are the code's.
 import { PLATFORM_BODY_MAX, PLATFORM_CLOCK_SKEW_MS, PLATFORM_OPS_LIMITS, PLATFORM_REQUEST_LIMITS, jwkThumbprint } from '@hana-id/console-core';
 import { env } from 'cloudflare:workers';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import vectors from '../../../packages/console-core/test/platform-request-vectors.json' with { type: 'json' };
 import guide from '../../../docs/platform-guide.md?raw';
 import sample from '../../../examples/platform-signer/platform-client.ts?raw';
 import { type PlatformConfig, callPlatform, derToRaw, importPrivateKeyPem, newIdempotencyKey, platformMessage, signHeaders } from '../../../examples/platform-signer/platform-client.ts';
-import { PLATFORM_LIMITS } from '../src/platform/request.ts';
+import { PLATFORM_IP_PERIOD_S, PLATFORM_IP_REQUESTS, PLATFORM_IP_REVOKES } from '../src/platform/ip-limit.ts';
+import { FLOOD_LIMIT, PLATFORM_LIMITS } from '../src/platform/request.ts';
 import { PLATFORM_ROUTES } from '../src/platform/routes.ts';
 import { deliver, freshIp, freshNow, keyRow, seedKey, switchOff } from './platform-helpers.ts';
 import { orgApp } from './rpc-helpers.ts';
@@ -42,7 +43,7 @@ async function pemPair() {
 }
 
 /** A network: an org with a test scope marked as a shared wallet, a key in force for it, and the client's config. */
-async function network() {
+async function network(bindings?: Partial<typeof env>) {
   const site = await orgApp();
   await env.DB.prepare('UPDATE scopes SET app_user_ids = 1 WHERE scope_id = ?1').bind(site.scope).run();
   const pair = await pemPair();
@@ -68,7 +69,7 @@ async function network() {
       sent.push(req.clone());
       // Two seconds pass on the way (the org's hot-DB bucket refills as it would between real calls).
       clock.now += 2000;
-      const res = await deliver(req, clock.now);
+      const res = await deliver(req, clock.now, bindings);
       // A lost answer: the request reached the API, the answer never came back.
       if (dropNext > 0) {
         dropNext--;
@@ -203,6 +204,30 @@ describe('docs/platform-guide.md', () => {
     expect(n.stalls).toEqual({ inBody: 2, early: 0 });
   });
 
+  it('the per-IP flood brake’s 429 (`platform:ip:requests`, D943): the client waits out its retry-after, 10 s, and signs again', async () => {
+    let asked = 0;
+    // The brake refuses the first request from the network's address, then lets it through.
+    const n = await network({ PLATFORM_IP_LIMIT: { limit: async () => ({ success: asked++ > 0 }) } as never });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const p = callPlatform(n.cfg, { method: 'GET', path: '/v1/platform/credential' });
+      // The first answer is in and the client is waiting.
+      await vi.waitFor(() => expect([n.sent.length, vi.getTimerCount()]).toEqual([1, 1]));
+      vi.advanceTimersByTime(PLATFORM_IP_PERIOD_S * 1000 - 1);
+      expect(n.sent).toHaveLength(1);
+      vi.advanceTimersByTime(1);
+      const r = await p;
+      expect([r.status, n.sent.length]).toEqual([200, 2]);
+      expect(n.sent[0]!.headers.get('journear-nonce')).not.toBe(n.sent[1]!.headers.get('journear-nonce'));
+    } finally {
+      vi.useRealTimers();
+    }
+    // With one attempt, the refusal comes back as it is: read `limit`.
+    const once = await network({ PLATFORM_IP_LIMIT: { limit: async () => ({ success: false }) } as never });
+    const r = await callPlatform(once.cfg, { method: 'GET', path: '/v1/platform/credential' }, { attempts: 1 });
+    expect([r.status, r.body.code, r.body.limit, r.body.retryAfterS]).toEqual([429, 'rate_limited', FLOOD_LIMIT, 10]);
+  });
+
   it('refuses a bad attempts, timeout or base URL before sending anything, and drops a trailing slash from the base', async () => {
     const n = await network();
     const get = { method: 'GET' as const, path: '/v1/platform/credential' };
@@ -275,6 +300,7 @@ describe('docs/platform-guide.md', () => {
     expect(Math.floor(PLATFORM_LIMITS.kill.burst / costliest)).toBe(4);
     expect(PLATFORM_LIMITS.maxOrgs).toBe(20);
     expect(L.bodyDeadlineMs).toBe(5000);
+    expect([PLATFORM_IP_REQUESTS, PLATFORM_IP_PERIOD_S, PLATFORM_IP_REVOKES]).toEqual([100, 10, 20]);
     expect([PLATFORM_CLOCK_SKEW_MS, PLATFORM_BODY_MAX]).toEqual([60_000, 16 * 1024]);
     const O = PLATFORM_OPS_LIMITS;
     expect([O.creationsPerHour, O.proposalsPerHour, O.waitingPerOrg, O.keyCreationsPerHour, O.keyCreationsPerDay, O.listPage, O.suspensionsPerHour, O.keyRevokesPerHour]).toEqual([2, 20, 30, 20, 50, 50, 60, 20]);
@@ -300,6 +326,10 @@ describe('docs/platform-guide.md', () => {
       '`platform:budget_kill`',
       '`platform:kill_orgs`',
       'one that hasn\'t all arrived 5 seconds after the request is refused',
+      // D943: the per-IP flood brake, every request counted, and the self-revoke's own allowance past it.
+      '| Requests per IP address | 100 in 10 seconds, every request counted',
+      '20 more self-revokes in those 10 seconds',
+      `\`${FLOOD_LIMIT}\``,
     ]) {
       expect(guide, s).toContain(s);
     }

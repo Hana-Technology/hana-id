@@ -139,7 +139,8 @@ describe('GET /v1/app otherApps (D912)', () => {
     expect((await body(vault)).otherApps).toEqual({ count: 1, names: [nameOf(other!)] });
     // The export window (the auth origin) counts with the Journear pages too.
     expect((await get(hanaHeaders(me!, AUTH))).status).toBe(200);
-  });
+    // Up to ~20 s of the minute's headroom wait, then 44 reads: more than the suite's 30 s.
+  }, 90_000);
 
   it('a failed read leaves the field out (no answer, never “alone”), and the rest of the answer stands', async () => {
     const scope = `s${uid()}`;

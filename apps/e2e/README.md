@@ -468,7 +468,8 @@ the fingerprint check below then refuses, and `HANA_E2E_PORT_BASE` picks another
 `apps/e2e`. A base
 whose ports include one of the Fetch standard's blocked ports (5060, 5061, 6000, 6665–6669, 10080, …) is refused, since
 no browser connects there. Outside CI
-Playwright reuses a stack that is already listening on them. `tests/global-setup.ts` fails the run unless that stack
+Playwright reuses a stack that is already listening on them (not under `pnpm verify`, which sets `HANA_E2E_NO_REUSE=1`:
+its stacks are always its own, and a taken port fails the run at the stack's start, D942). `tests/global-setup.ts` fails the run unless that stack
 is this checkout's current code (`src/fingerprint.ts`: this package's path, the port base and the sources the stack
 is built from), so another worktree's stack, an unrelated server, or one started before an edit, is never tested by
 mistake; the error says to stop it or pick another base. Each base builds into a folder of its own,

@@ -71,8 +71,25 @@ export interface Sandbox {
   stop(): void;
 }
 
-/** Starts a node and waits until it answers `status` with a block. */
+/** A node that ended before it answered (its ports taken in between). */
+class EarlyExit extends Error {}
+
+/**
+ * Starts a node and waits until it answers `status` with a block. A node that ends before it answers is started once
+ * more on fresh ports, and the test's output says so (D942: the files and the Rust lanes take ports side by side, and a
+ * port picked free can be taken before the node binds it); a second early end fails.
+ */
 export async function startSandbox(bin: string): Promise<Sandbox> {
+  try {
+    return await startOnce(bin);
+  } catch (e) {
+    if (!(e instanceof EarlyExit)) throw e;
+    console.warn(`near-sandbox start RETRIED on fresh ports: ${e.message}`);
+    return startOnce(bin);
+  }
+}
+
+async function startOnce(bin: string): Promise<Sandbox> {
   const home = mkdtempSync(join(tmpdir(), 'hana-meta-sandbox-'));
   const init = spawn(bin, ['--home', home, 'init'], { stdio: 'ignore' });
   await new Promise<void>((res, rej) => init.on('exit', (code) => (code === 0 ? res() : rej(new Error(`near-sandbox init exited ${code}`)))));
@@ -99,7 +116,7 @@ export async function startSandbox(bin: string): Promise<Sandbox> {
     }
     if (exited) {
       stop();
-      throw new Error(exited);
+      throw new EarlyExit(exited);
     }
     if (Date.now() > deadline) {
       stop();

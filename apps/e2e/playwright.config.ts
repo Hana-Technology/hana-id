@@ -49,7 +49,9 @@ export default defineConfig({
   webServer: {
     command: 'node --import tsx src/server/main.ts',
     url: `${API_URL}/__e2e/health`,
-    reuseExistingServer: !CI,
+    // `pnpm verify` sets HANA_E2E_NO_REUSE (D942): its stacks are always its own, so a server that took a stack's ports
+    // after verify checked them fails the run at the stack's start instead of being tested in its place.
+    reuseExistingServer: !CI && !process.env.HANA_E2E_NO_REUSE,
     timeout: 120_000,
     stdout: 'pipe',
   },

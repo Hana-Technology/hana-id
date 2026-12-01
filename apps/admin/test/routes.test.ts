@@ -85,6 +85,9 @@ describe('orgs, contacts, members, invites, grants', () => {
     // spell "hash" (usr_33eMbhAsh3…, D942: failed so once).
     const keys = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap(keys) : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => [k, ...keys(x)]) : []);
     expect(keys(d).filter((k) => /hash|token/iu.test(k))).toEqual([]);
+    // Nor in a value under a harmless name, once the random ids (runs of letters and digits with a digit in them) are
+    // taken out of the text.
+    expect(JSON.stringify(d).replace(/[A-Za-z0-9]*\d[A-Za-z0-9]*/gu, '')).not.toMatch(/hash|token/iu);
     const members = await json<{ grants: unknown[] }>(await adminRequest(`/api/orgs/${app.org}/members`));
     expect(members.grants).toHaveLength(1);
     const grantId = (members.grants[0] as { id: string }).id;

@@ -344,10 +344,24 @@ export const SANDBOX_SOLO_BINARIES = ['e2e', 'governance'];
 /** The test binary the API's sandbox tests follow in their lane. */
 export const SANDBOX_BEFORE_API = 'stamps';
 
-/** The sandbox suite's test binaries: the stems of tests/*.rs (cargo's auto-discovered integration tests). */
+/** The sandbox suite's integration-test targets as Cargo reports them (`cargo metadata --no-deps --offline`, kind
+ * `test`), so a target in any form (`tests/x.rs`, `tests/x/main.rs`, a `[[test]]` table) is in a lane. Without a
+ * working `cargo`, the auto-discovered ones: each `.rs` file under `tests/`, and each folder there with a `main.rs`. */
 export function sandboxBinaries(root = ROOT) {
+  const meta = spawnSync('cargo', ['metadata', '--no-deps', '--offline', '--format-version', '1'], { cwd: join(root, SANDBOX_CRATE), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  if (meta.status === 0) {
+    try {
+      return JSON.parse(meta.stdout).packages.flatMap((p) => p.targets.filter((t) => t.kind.includes('test')).map((t) => t.name)).sort();
+    } catch {
+      // not JSON: fall through to the files
+    }
+  }
   try {
-    return readdirSync(join(root, SANDBOX_CRATE, 'tests')).filter((f) => f.endsWith('.rs')).map((f) => f.slice(0, -3)).sort();
+    const dir = join(root, SANDBOX_CRATE, 'tests');
+    return readdirSync(dir)
+      .filter((f) => (f.endsWith('.rs') ? true : existsSync(join(dir, f, 'main.rs'))))
+      .map((f) => f.replace(/\.rs$/u, ''))
+      .sort();
   } catch {
     return [];
   }
@@ -626,7 +640,7 @@ export function plan({
     ...stacks.map((l, k) =>
       Object.assign(
         step(k === 0 ? 'e2e' : `e2e-${l.browser}`, `Playwright (${l.browser})`, BROWSERS_BESIDE_SANDBOX ? 3 : 4, [
-          cmd('pnpm', ['--filter', '@hana-id/e2e', 'run', 'e2e', '--forbid-only', '--project', l.browser, ...(perStack ? [`--workers=${perStack}`] : [])], '.', l.base === null ? {} : { HANA_E2E_PORT_BASE: String(l.base) }),
+          cmd('pnpm', ['--filter', '@hana-id/e2e', 'run', 'e2e', '--forbid-only', '--project', l.browser, ...(perStack ? [`--workers=${perStack}`] : [])], '.', l.base === null ? {} : { HANA_E2E_PORT_BASE: String(l.base), HANA_E2E_NO_REUSE: '1' }),
         ], webSkip),
         { stack: l },
         BROWSERS_BESIDE_SANDBOX ? { after: ['pack'] } : {},

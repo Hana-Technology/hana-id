@@ -8023,17 +8023,23 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     its own stacks, so a stack already up (even this checkout's own, `pnpm serve`) is refused too. A stopped step now
     stops everything it started, the stack included (Playwright starts it in a process group of its own; before D942
     a stopped run left it running, and the next run reused it until it died at its next log line). A base whose
-    stacks would land on a port browsers refuse (5060, 5061, 6000, 6665–6669, …) is refused when the run is planned:
-    `--full` can't use bases from 4890 to 5060 or from 5830 to 6000 for that reason (nor a few from 6410 to 6660). **Agents running verify side by side: bases at
-    least 200 apart when any of the runs is `--full`** (100 apart, as before, is enough when all of them run the
-    default tier or `--quick`), and clear of the machine's own listeners (on the dev Mac: Postgres on 5432, AirPlay on
-    5000 and 7000; `lsof -nP -iTCP -sTCP:LISTEN` lists them). For example 4410, 4610, 4810, 5130, 5330, 5530, 5730.
+    stacks would land on a port browsers refuse (5060, 5061, 6000, 6665–6669, …): verify refuses such a base when it
+    plans the run, naming the stack and the port. **Agents running verify side by side: bases at least 200 apart when
+    any of the runs is `--full`** (100 apart, as before, is enough when all of them run the default tier or
+    `--quick`), and clear of the machine's own listeners (on the dev Mac: Postgres on 5432, AirPlay on 5000 and 7000;
+    `lsof -nP -iTCP -sTCP:LISTEN` lists them). For example 4410, 4610, 4810, 5130, 5530, 5730, 6130 (each free for
+    `--full` on the dev Mac). A worktree's default base (unset `HANA_E2E_PORT_BASE`) is one of a grid 100 apart, while
+    `--full` uses 171 ports: give `--full` an explicit base, 200 from any other run's. verify's Playwright steps set
+    `HANA_E2E_NO_REUSE=1`, so a server that takes a stack's port after the check fails the run when that stack starts
+    (by hand, `pnpm --filter @hana-id/e2e e2e` still reuses a stack already up, checked by `global-setup`).
   - The sandbox e2e runs 8 tests at a time in each test binary (`--test-threads=8`, `SANDBOX_TEST_THREADS` in
     `scripts/verify.mjs`; CI's job runs the same tests as one `cargo test --locked -- --test-threads=8`), each test on
     its own sandbox node (about 400 MB each), in four lanes side by side (D942): `tests/e2e.rs`; `tests/governance.rs`;
-    `tests/stamps.rs` then the API's `test:sandbox` (its three files side by side; they read the stamps wasm the stamps
-    tests build); and the rest (`--lib --bins`, every other `tests/*.rs`, then `--doc`). A new file under `tests/`
-    joins the last lane by itself (`scripts/test/verify.test.ts` checks that every target runs once). Each test owns its
+    `tests/stamps.rs` then the API's `test:sandbox` (its three files side by side, a node that ends before it answers
+    started once more on fresh ports with `near-sandbox start RETRIED` in the output; they read the stamps wasm the stamps
+    tests build); and the rest (`--lib --bins`, every other test target, then `--doc`). verify reads the targets from
+    `cargo metadata`, so a new one (`tests/x.rs`, `tests/x/main.rs`, a `[[test]]` table) joins the last lane by itself
+    (`scripts/test/verify.test.ts` checks the lanes against what Cargo reports, each target once). Each test owns its
     node, accounts and temp home dir; the wasm builds are shared per binary (`OnceLock`) and, across the binaries now
     running side by side, each build, the v3 source export and the Sputnik download hold a lock file beside their
     folder under `target/` (`lock_beside` in `tests/common/mod.rs`; the OS drops it when a process ends); the
@@ -8080,8 +8086,7 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     when the machine is short of CPU) beside Playwright, each browser on its own stack with 5 workers (Chromium 4m49s,
     WebKit 4m50s, Firefox 6m24s); peak memory of the run about 27 GB. The default tier with every job (`verify --base
     origin/next` on this branch) 8m29s (from 7m45s–8m20s quiet; Chromium alone 2m27s on 8 workers). `--quick` is
-    the unit tests plus about 30 s. The contract takes a few seconds once built. A test that times out while the
-    machine is busy is the machine: rerun when it's idle and say so.
+    the unit tests plus about 30 s. The contract takes a few seconds once built.
 - **Before a merge into `develop` or `next`, and before a deploy** (D413, with CI on or off, D857): run `pnpm verify` on the merged result before pushing `develop` (in the `develop` checkout after the local
   merge, or on the feature branch after merging current `origin/develop` into it), and `pnpm verify --full` on the
   commit to be deployed before any deploy. Nothing merges or deploys on a failure: fix it on the branch and run again.

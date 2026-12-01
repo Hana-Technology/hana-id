@@ -3,7 +3,7 @@
 // CI's commands; and the pre-push hook's branch filter and refusals, as functions and as the shell hook git runs, in
 // temp git repositories.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -261,7 +261,8 @@ describe('the plan', () => {
     expect(ran(web)).toEqual(['install', 'secrets', 'typecheck', 'unit-api', 'unit', 'docs', 'pack', 'e2e']);
     expect(step(web, 'e2e').run.map(line)).toEqual(['pnpm --filter @hana-id/e2e run e2e --forbid-only --project chromium']);
     // On the run's own base (HANA_E2E_PORT_BASE, else the checkout's), one stack.
-    expect(step(web, 'e2e').run[0]!.env).toEqual({ HANA_E2E_PORT_BASE: '4830' });
+    // Never a stack it didn't start (HANA_E2E_NO_REUSE: playwright.config.ts then doesn't reuse a listening server).
+    expect(step(web, 'e2e').run[0]!.env).toEqual({ HANA_E2E_PORT_BASE: '4830', HANA_E2E_NO_REUSE: '1' });
     expect(step(web, 'e2e').title).toBe('Playwright (chromium)');
     expect(step(web, 'contract').skip).toBe('no Rust change');
 
@@ -397,12 +398,32 @@ describe('the plan', () => {
     for (const id of ['sandbox-build', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest']) expect(step(p, id).run[0]!.cwd).toBe('contracts/integration-tests');
   });
 
+  it('sandbox e2e without a working cargo: tests/*.rs and tests/*/main.rs, as Cargo discovers them', () => {
+    const root = testTempDir('hana-verify-sandbox-');
+    const tests = join(root, 'contracts/integration-tests/tests');
+    mkdirSync(join(tests, 'big'), { recursive: true });
+    mkdirSync(join(tests, 'common'));
+    writeFileSync(join(tests, 'one.rs'), '');
+    writeFileSync(join(tests, 'big', 'main.rs'), '');
+    writeFileSync(join(tests, 'common', 'mod.rs'), '');
+    expect(V.sandboxBinaries(root)).toEqual(['big', 'one']);
+  });
+
   it("sandbox e2e: every target `cargo test` runs (CI's one command), exactly once across the lanes; a new tests/*.rs joins the last lane", () => {
-    expect(V.sandboxBinaries()).toEqual(['e2e', 'email', 'governance', 'guestbook', 'layouts', 'stamps']);
-    expect(V.SANDBOX_SOLO_BINARIES.every((b) => V.sandboxBinaries().includes(b))).toBe(true);
-    // No [[test]] tables and no autotests switch: cargo's targets are src/lib.rs and each tests/*.rs.
-    const manifest = readFileSync(join(repoRoot, 'contracts/integration-tests/Cargo.toml'), 'utf8');
-    expect(manifest).not.toMatch(/\[\[(?:test|bin|example|bench)\]\]|autotests|autobins/u);
+    // What Cargo itself reports as the crate's targets (asked here, not through verify): every test target must be in
+    // a lane, and the other kinds must be ones the lanes run (`--lib`, `--bins`).
+    const meta = spawnSync('cargo', ['metadata', '--no-deps', '--offline', '--format-version', '1'], { cwd: join(repoRoot, 'contracts/integration-tests'), encoding: 'utf8' });
+    const crate = join(repoRoot, 'contracts/integration-tests/tests');
+    const cargoTargets: { kind: string[]; name: string }[] =
+      meta.status === 0
+        ? (JSON.parse(meta.stdout) as { packages: { targets: { kind: string[]; name: string }[] }[] }).packages.flatMap((p) => p.targets)
+        : // No cargo here (a TypeScript-only machine): Cargo's auto-discovery, from the files.
+          [{ kind: ['lib'], name: 'integration_tests' }, ...readdirSync(crate).filter((f) => f.endsWith('.rs') || existsSync(join(crate, f, 'main.rs'))).map((f) => ({ kind: ['test'], name: f.replace(/\.rs$/u, '') }))];
+    const cargoTests = cargoTargets.filter((t) => t.kind.includes('test')).map((t) => t.name).sort();
+    expect(cargoTests.length).toBeGreaterThan(0);
+    expect(V.sandboxBinaries()).toEqual(cargoTests);
+    expect(cargoTargets.flatMap((t) => t.kind).filter((k) => !['lib', 'bin', 'test'].includes(k))).toEqual([]);
+    expect(V.SANDBOX_SOLO_BINARIES.every((b) => cargoTests.includes(b))).toBe(true);
     const targets = (sandboxTests: string[]) => {
       const p = V.plan({ mode: 'full', files: null, pkgs, reads, cpus: 8, forge: true, evmDeps: true, anvil: true, portBase: 4830, sandboxTests });
       const out: string[] = [];
@@ -418,7 +439,9 @@ describe('the plan', () => {
       }
       return out.sort();
     };
-    expect(targets(V.sandboxBinaries())).toEqual(['bins', 'doc', 'lib', ...V.sandboxBinaries().map((b) => `test ${b}`)].sort());
+    expect(targets(cargoTests)).toEqual(['bins', 'doc', 'lib', ...cargoTests.map((b) => `test ${b}`)].sort());
+    // The plan's default reads them the same way.
+    expect(targets(V.sandboxBinaries())).toEqual(targets(cargoTests));
     expect(targets([...V.sandboxBinaries(), 'new_suite'])).toContain('test new_suite');
   });
 

@@ -25361,11 +25361,14 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   - **Sandbox suite in four lanes.** Its compile moves to phase 1 (`cargo test --locked --no-run`, beside the other
     builds). Phase 3 runs `tests/e2e.rs`, `tests/governance.rs`, `tests/stamps.rs` then the API's `test:sandbox`, and
     the rest (`--lib --bins`, every other `tests/*.rs`, `--doc`) side by side, each `--test-threads=8`; the same
-    targets as CI's one `cargo test` (a test checks each runs exactly once; a new `tests/*.rs` joins the last lane by
-    itself). The binaries share `target/wasm*`, the v3 source copy and the Sputnik download: each build, export and
+    targets as CI's one `cargo test`: verify reads the test targets from `cargo metadata --no-deps --offline` (any
+    form: `tests/x.rs`, `tests/x/main.rs`, a `[[test]]` table; without a working cargo, the files Cargo would
+    discover), a new one joins the last lane by itself, and a test checks the lanes against what Cargo reports, each
+    target once. The binaries share `target/wasm*`, the v3 source copy and the Sputnik download: each build, export and
     download now holds an OS file lock beside its folder (`lock_beside`, released when the process ends), the
     cross-process lock D423 named as missing. The API's three sandbox files run side by side (232 s → 140 s); a node
-    that exits before answering fails at once, naming its ports, instead of after a minute.
+    that exits before answering (a port picked free, taken before it bound it) is started once more on fresh ports,
+    saying `near-sandbox start RETRIED` in the output; a second early exit fails at once, naming its ports.
   - **A stack per browser, beside the sandbox suite.** The default tier runs Chromium on the run's base; `--full`
     runs Chromium on the base, Firefox on base + 60 and WebKit on base + 120, three Playwright runs side by side, each
     starting when the pack check ends (a step may now wait on another lane's step: `after`). Each stack builds into
@@ -25381,7 +25384,10 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
     5830–6000), and before running anything checks that every port is free, stopping at once with the ports taken and
     the way out. The first measuring run here lost 16 minutes without it: base 5430 put a stack port on Postgres's
     5432 (and AirPlay holds 5000 on the dev Mac). A stack already up is refused too, even this checkout's own: each run
-    starts its own (below).
+    starts its own (below). The check comes minutes before the stacks start, so verify's Playwright steps also set
+    `HANA_E2E_NO_REUSE=1` (`playwright.config.ts`: `reuseExistingServer: !CI && !HANA_E2E_NO_REUSE`): a server that
+    took a stack's port in between fails the run at that stack's start ("already used"), checked by hand. A run by hand
+    still reuses a stack already up, as before.
   - **A stopped step stops everything it started.** verify stopped a step by its process group, but Playwright starts
     its webServer (the stack) in a group of its own, so every stopped Playwright run left its stack running, holding
     its ports and answering the health check. A later run on that base reused it (outside CI Playwright reuses a
@@ -25390,7 +25396,8 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
     descendant of the step by pid (`descendants`, from one `ps` listing); checked by hand: before, a stopped run left
     the stack running; now none is left. `HANA_E2E_PORT_BASE` keeps its meaning (the
     first stack's base; the default per checkout unchanged). **Agents running side by side: bases 200 apart when any
-    run is `--full`**; 100 is still enough for the default tier and `--quick`.
+    run is `--full`**; 100 is still enough for the default tier and `--quick`. A worktree's default base is on a grid
+    100 apart, so `--full` needs an explicit base.
   - **Unit tests.** Still 4 packages at a time in all (D140): `@hana-id/api`'s suite starts at once in a lane of its
     own, the rest 3 at a time beside it.
   - **Real-clock waits cut, meaning kept.** The four specs whose subject is the next approval window close each
@@ -25402,22 +25409,26 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   - **No retries.** None added: local runs keep `retries: 0` and Playwright reports every failure. The timing
     failures found were fixed at their cause (below), each named in the evidence.
 - **Flakes fixed at their cause.** `other-apps.test.ts` "a partner page can’t use up the vault’s reads": its 40 reads
-  could cross a clock minute (the limiter's windows), so the partner got a fresh 20: `minuteHeadroom(20_000)` first.
+  could cross a clock minute (the limiter's windows), so the partner got a fresh 20: `minuteHeadroom(20_000)` first,
+  and 90 s for the test (that wait plus 44 reads).
   `user-linking.test.ts` "an org: 1000 a UTC day…": ~1 060 look-ups through the limiter objects and D1, real work over
   the suite's 30 s under load: 120 s for that test. `platform-guide.test.ts` "a stalled answer": the 300 ms attempt
   limit covered the API's own work before the headers, so under load the abort fired before the stall began, the
-  stalled body never saw it and the test hung to 30 s: 3 s, and an attempt already aborted there fails at once saying
-  so. `home-devices.test.ts` and `home-sign-ins.test.ts`: the harness's idle counted 200 event-loop turns while
+  stalled body never saw it and the test hung to 30 s: 3 s, an attempt already aborted there fails at once saying so,
+  and the test counts stalls begun in the body (exactly 1, then 2) and early ones (0), since the client retries an
+  early one and would pass without a stall. `home-devices.test.ts` and `home-sign-ins.test.ts`: the harness's idle counted 200 event-loop turns while
   WebCrypto ran on the thread pool: time-bound (10 s), as D924 did for `home-link-cancel` and `home-profile`.
   `home-shell.spec.ts` "an email account at 320 px" (and 390): the who line was measured before its fonts were in
   (63 px in a fallback face, the page keeps 60): fonts and the bar settled first. `apps/e2e`'s own unit tests: 30 s /
   60 s limits like apps/api's (they start Workers in-process and make RSA keys; a `beforeAll` and the issuer test
   timed out at 10 s and 5 s at load averages of 40–70 once the API's suite ran from the start). And one that was not
   timing: `apps/admin` `routes.test.ts` "GET /api/orgs/:org…" looked for `hash|token` anywhere in the answer's text,
-  and a random user id spelled it (`usr_33eMbhAsh3…`): it now looks at the field names. Found failing on the base of
+  and a random user id spelled it (`usr_33eMbhAsh3…`): it now looks at the field names, and at the text with the
+  random ids (letter-and-digit runs with a digit) taken out. Found failing on the base of
   this branch under the same load (the old layout): `platform-ops.test.ts` "the key expiring between the plan read and
   the batch" made its key 2.5 s from expiry before the rest of its setup, so a slow setup let it expire before the
-  request (404, not the batch's 409): the setup first, then the key with 6 s to spare. `platform-limits.test.ts`
+  request (404, not the batch's 409): the setup first, then the key with 6 s to spare, and 90 s for the test (three
+  writes each waiting out its key). `platform-limits.test.ts`
   "with 5 other orgs…" ran past its own 180 s there once; left as it is (thousands of real requests; it passed in
   every run of this branch). Not fixed: `popup-close.spec.ts:123` (Chromium) "closed within 8 s on Google’s page…"
   failed once, at a load average of 119 with two of this branch's verify runs side by side: the test closes the

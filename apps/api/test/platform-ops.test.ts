@@ -155,7 +155,9 @@ describe('the key expiring inside a write', () => {
       expect([r.status, r.body.code], op.name).toEqual([409, 'version_conflict']);
       expect(await written(), op.name).toEqual(before);
     }
-  });
+    // Three writes, each waiting out its key's 6 s: about 18 s of waiting alone, more than the suite's 30 s allows
+    // under load.
+  }, 90_000);
 
 });
 

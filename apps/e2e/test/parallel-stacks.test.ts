@@ -33,3 +33,10 @@ describe("Playwright's output folder", () => {
     expect(config).toContain('outputDir: `test-results/base-${portBase()}`');
   });
 });
+
+describe('a run that must start its own stack', () => {
+  it('reuses a listening server only outside CI and when HANA_E2E_NO_REUSE is unset (pnpm verify sets it, D942)', () => {
+    const config = readFileSync(new URL('../playwright.config.ts', import.meta.url), 'utf8');
+    expect(config).toContain('reuseExistingServer: !CI && !process.env.HANA_E2E_NO_REUSE,');
+  });
+});

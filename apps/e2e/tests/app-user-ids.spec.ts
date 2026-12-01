@@ -65,11 +65,17 @@ async function signInOn(page: import('@playwright/test').Page, app: App, name: s
   return { addresses, sub: payload.sub!, aud: payload.aud as string, supportId };
 }
 
-test('one wallet on every app of a shared scope, a User ID and Support ID of its own on each new app; the app of before keeps its IDs', async ({ browser }) => {
-  const before = await newApp({ scopeId: PINNED_SCOPE, name: 'Before' });
+test('one wallet on every app of a shared scope, a User ID and Support ID of its own on each new app; the app of before keeps its IDs', async ({ browser, browserName }) => {
+  // One stack serves every browser project (`verify --full`: chromium, firefox, webkit) and this test marks its scope as
+  // shared, so each project needs a scope of its own, as home-devices' tests have (D939: on one scope, the second
+  // project's "app of before" was already on a shared scope). The pinned addresses are `p6addr`'s, checked on
+  // chromium's run; the other projects hold their own scope's addresses to their first sign-in.
+  const scopeId = browserName === 'chromium' ? PINNED_SCOPE : `${PINNED_SCOPE}${browserName}`;
+  const before = await newApp({ scopeId, name: 'Before' });
   const first = await signIn(browser, before, 'before');
   // The wallet this person had on this scope before per-app User IDs existed.
-  expect(first.addresses).toEqual(PINNED);
+  const pinned = browserName === 'chromium' ? PINNED : first.addresses;
+  expect(first.addresses).toEqual(pinned);
   expect(first.supportId).toBe(supportIdOf(first.sub));
   await expect.poll(async () => (await walletDirectory(first.addresses.stellar)).length, { timeout: 15_000 }).toBe(1);
   const [user] = await walletDirectory(first.addresses.stellar);
@@ -78,14 +84,14 @@ test('one wallet on every app of a shared scope, a User ID and Support ID of its
   expect(user!.apps).toEqual([]);
 
   // Staff mark the scope as shared; two partners' apps are created on it.
-  const own1 = await newApp({ scopeId: PINNED_SCOPE, name: 'Own one', sharedScope: true });
-  const own2 = await newApp({ scopeId: PINNED_SCOPE, name: 'Own two' });
+  const own1 = await newApp({ scopeId, name: 'Own one', sharedScope: true });
+  const own2 = await newApp({ scopeId, name: 'Own two' });
   const a = await signIn(browser, own1, 'own1');
   const b = await signIn(browser, own2, 'own2');
   const again = await signIn(browser, before, 'again');
 
   // Address impact: none. The same three addresses on every app, before and after the mark.
-  for (const s of [a, b, again]) expect(s.addresses).toEqual(PINNED);
+  for (const s of [a, b, again]) expect(s.addresses).toEqual(pinned);
   // The app of before keeps its User ID and Support ID across the mark.
   expect(again.sub).toBe(first.sub);
   expect(again.supportId).toBe(first.supportId);
@@ -100,8 +106,8 @@ test('one wallet on every app of a shared scope, a User ID and Support ID of its
 
   // The directory: one person, the scope's User ID unchanged, and the apps of the shared scope they used, with each
   // app's own IDs (the app of before signed in again after the mark, so it has its row with the scope's IDs).
-  await expect.poll(async () => (await walletDirectory(PINNED.stellar))[0]?.apps.length, { timeout: 15_000 }).toBe(3);
-  const [after] = await walletDirectory(PINNED.stellar);
+  await expect.poll(async () => (await walletDirectory(pinned.stellar))[0]?.apps.length, { timeout: 15_000 }).toBe(3);
+  const [after] = await walletDirectory(pinned.stellar);
   expect(after!.userId).toBe(first.sub);
   const code = (id: string) => id.replace(/^HANA-|-/gu, '');
   expect(after!.apps).toEqual(

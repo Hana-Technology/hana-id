@@ -11,9 +11,22 @@
 // - "every screen": the section's states over routed answers (the sign-in is still the real one). With HANA_SHOTS_DIR
 //   set (Chromium only) each screen is saved there at desktop and phone width, light and dark.
 import type { BrowserContext, Page } from '@playwright/test';
+import type { GoogleStub } from '../src/google-stub.ts';
 import { API_URL, AUTH_ORIGIN, EVM_CHAIN_ID } from '../src/stack.ts';
 import { approve, clickAction, closeOf, errorCode, errorOf, expect, login, newApp, okValue, openPartner, runAction, status, test, waitPersisted, waitReady, walletDirectory } from './fixtures.ts';
 import { HOME_CORS, homeTab, routeApps, shots, signIn } from './home-steps.ts';
+
+/**
+ * A Google account of the test's own for the stub's chooser (D939). "Devices and auto-approve" lists the account's
+ * scopes ten at a time in scope order (`HOME_DEVICES_PAGE`, then "Show more"), and the stub's default first account signs
+ * in on dozens of scopes across the suite and its three browser projects: in the full run, other specs' and browsers'
+ * scopes that sort before this test's (`homechromium`, `hoch…`, …) pushed `homeoutwebkit` onto the second page. With an
+ * account of its own, the test's scope is the account's only one.
+ */
+function ownAccount(google: GoogleStub, tag: string): void {
+  const sub = `1${Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => String(b % 10)).join('')}`;
+  google.accounts = [{ sub, label: `H9 ${tag}`, email: `e2eh9${tag}${crypto.randomUUID().slice(0, 8)}@gmail.com`, emailVerified: true }];
+}
 
 /** Where the screenshots go (Chromium only), as in home-steps.ts. */
 const SHOTS = process.env.HANA_SHOTS_DIR;
@@ -105,8 +118,9 @@ async function deposit(page: Page, name: string, nonce: number): Promise<Page> {
   return popupP;
 }
 
-test('stopping auto-approve in Hana Home stops auto-signing in the open partner tab within about 10 s; signing the device out ends it', async ({ page, context, browserName }) => {
+test('stopping auto-approve in Hana Home stops auto-signing in the open partner tab within about 10 s; signing the device out ends it', async ({ page, context, browserName, google }) => {
   test.setTimeout(240_000);
+  ownAccount(google, 'dev');
   const scopeId = `homedev${browserName}`;
   const app = await newApp({ name: 'Devices E2E', scopeId, settings: { autoApprovePolicy: AUTO_POLICY } });
   await openPartner(page, app);
@@ -191,8 +205,9 @@ test('stopping auto-approve in Hana Home stops auto-signing in the open partner 
   expect(await status(page)).toBe('logged_out');
 });
 
-test('signing a device out in Hana Home ends an open tab of an app with no policy within about a minute, by itself', async ({ page, context, browserName }) => {
+test('signing a device out in Hana Home ends an open tab of an app with no policy within about a minute, by itself', async ({ page, context, browserName, google }) => {
   test.setTimeout(180_000);
+  ownAccount(google, 'out');
   const scopeId = `homeout${browserName}`;
   const app = await newApp({ name: 'Sign-out E2E', scopeId });
   // The vault's light share read (POST /v1/vault/share-status) against the real API: every answer it gets.

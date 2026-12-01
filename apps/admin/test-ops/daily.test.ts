@@ -10,18 +10,21 @@ import { Budget } from '../src/mail.ts';
 import { NONCE_READS_PER_RUN, nonceDay, runNonceCheck } from '../src/nonce-check.ts';
 import { RATE_LOOKBACK_DAYS, RATE_SOURCE, rateUrl, runRates, usdMicrosFromHistory } from '../src/rates.ts';
 import { REJECTION_MIN_RELAYED, overThreshold, runRejectionCheck } from '../src/rejections.ts';
-import { ALIAS, DAY, FakeEmail, FakeNear, PK_A, PK_B, RELAYER, insertEvent, ledgerDb } from './fakes.ts';
+import { ALIAS, DAY, FakeEmail, FakeNear, PK_A, PK_B, RELAYER, insertEvent, ledgerDb, partitionMonth } from './fakes.ts';
+
+const NOW = Date.now();
 
 let db: TestDb;
 let store: LedgerStore;
 beforeAll(async () => {
-  ({ db, store } = await ledgerDb());
+  // Yesterday's month too (D939): on the 1st, the rejection check's events of yesterday (and the nonce check's of an
+  // hour ago, before 01:00 UTC) had no partition.
+  ({ db, store } = await ledgerDb([partitionMonth(NOW - DAY)]));
 });
 afterAll(async () => {
   await db.close();
 });
 
-const NOW = Date.now();
 const env = { ENV_NAME: 'sandbox-test', CONSOLE_ORIGIN: 'https://console.test', SECURITY_ALIAS: ALIAS };
 const PK_C = 'ed25519:4kqyRk2KyNBUm2oWT7m8n3fESEFJr3vV3YdBSiHVpDWp';
 const check = (near: FakeNear, keys: string[], now: number, budget = new Budget(), captureOn?: boolean) => runNonceCheck({ store, near, keys, relayerAccount: RELAYER, budget, now, ...(captureOn === undefined ? {} : { captureOn }) });

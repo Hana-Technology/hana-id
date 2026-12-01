@@ -1,6 +1,6 @@
 # Go-live checklist: the first sandbox-dev deploy after the freeze
 
-Last verified against code: 2026-11-25 (branch `fix/deploy-readiness`, with PR 150 merged in: 2.4's re-parse of stored labels by `admin labels:check`, D922, D924); 2026-11-25 (branch `fix/deploy-readiness`, after PR 151's review: 1.4's migrations check, 1.7's id from `wrangler hyperdrive list`, 0.10's export offline and row count, 2.0's retention on any day, 2.7's new verdicts, the restore to 2.6's bookmark and re-run steps 2 to 5 only, 0030 additive, D924); 2026-11-25 (branch `fix/deploy-readiness`, from `next` @ `ca37652b` with `4776f6af` merged in, not merged, nothing run against any service: 0.10 the rehearsal; 1.1 and 1.1a done on `next`; phase 2 rewritten for ledger 0009 to 0011, D1 0022 to 0027 and 0030 with the snapshot, bookmark and comparison, console 0004, the retention wait; where P2's and P6's migrations go; `gen`'s refusal in 1.7; the rollback rows, the admin's `*/30`; "If Neon's allowance is used up", D924); 2026-11-24 (branch `feat/dev-wording-reduced-motion`, from `next`, not merged, not deployed: "sponsored action" for "gas-free action" in phase 4's row, the glossary, its heading and 4.15, D905); 2026-11-24 (branch `feat/home-cancel-waiting-sign-in`, from `next`, not merged, not deployed: ledger migration 0011 listed in 1.1, not applied anywhere, D902); 2026-11-24 (branch `feat/labels-line-names-provider-rule`, from `next`, not merged, not deployed: question 7 settled, D903); 2026-11-23 (branch `feat/partner-labels-contracts`, from `next`, not merged, not deployed: question 7, a second NEAR testnet provider, D900); 2026-11-23 (branch `feat/partner-labels-storage`, from `next`, not merged, not deployed: 2.1's list may also show `0025_partner_labels.sql` and the console's `0004_label_step_ups.sql`, both additive and unused while `partnerLabels.enabled` stays absent, D894); 2026-11-23 (branch `feat/evm-relayer-auto-resume`, from `next`, not merged, not deployed: 4.16's out-of-money pause that restarts by itself after a refill, the tile's Check again, migration 0024, the alerts table's `evm_relay_auto_resumed`, D890); 2026-11-23 (branch `feat/demo-plain-wording-2`, from `next`, not merged, not deployed: 1.1a, the NEAR relay's limits back with this deploy, D793's note; 1.6a run once on 2026-11-23; phase 4 named gas sponsorship); 2026-11-19 (branch `feat/near-reviewed-calls`, from `next`, not merged, not deployed: 1.6a, the reviewed NEAR contracts checked on chain before the pages deploy, and 3.12's stamps approval reads as reviewed, D885); 2026-11-19 (branch `feat/free-fee-in-details`, from `next`, not merged, not deployed: 3.12's stamps check and 5.5's quoted heading after D884); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, from `next`, not merged, not deployed: 4.16, the alerts table and question 5 name the staff tile, page and alerts "Gas sponsorship", D879; after its review: the relayer wallet's and the NEAR relay's billing alert titles in the alerts table and phase 3's step 6; its "gas-free" wording, the partner-side term, unchanged); 2026-11-19 (branch `feat/unbroken-address-copy`, not merged: the hand-test step's fee row words, D877); 2026-11-19 (branch `feat/remove-added-sign-in-any-age`, not merged: phase 3's note on deploying the vault and the sign-in pages together, D875); 2026-11-19 (branch `fix/neon-compute-wakeups`, after review: the deploy waits for Neon's reset (expected 2026-12-01), your decision of 2026-11-19; 2.0's pre-flight; "If Neon's allowance is used up" rewritten (only 2.4–2.6 and 3.11a need Neon; options (a) chosen and (b) the fallback, its frozen-files warning); 0.9 and 5.3: the NEAR relay's limits a separate API deploy on 2026-11-26, to plan; D872); 2026-11-19 (branch `fix/neon-compute-wakeups`, from `next`, not merged, not deployed: 1.11 and 3.11a Neon's compute before and after, 2.4's "can't connect", phase 3 row 7 resets the hand-edited triggers, "If Neon's allowance is used up", D872); 2026-11-18 (branch `test/evm-sponsor-anvil-lane`: 4.6's `cast` commands, written in the runbook and rehearsed on anvil; what the anvil lane already rehearsed and what still needs Base Sepolia, D868); 2026-11-18 (branch `feat/admin-evm-sponsor`, from `next`, not merged, not deployed: 4.16, the relayer's state on the admin portal's Free network fees tile and page, and their deploy order, D843); 2026-11-18 (branch `fix/deploy-check-sponsor-rpc`: 4.12 and 4.14 with the read endpoint
+Last verified against code: 2026-12-01 (branch `chore/deploy-prep-1201`, from `next` @ `1c85a86f`, not merged, nothing run against any service: phase 2 lists the 13 API D1 migrations 0022 to 0035 and the console's 0004 to 0007, their checks, the deploy refusing until they are applied, 1.5's duration, phase 3's rollback cautions for 0033 to 0035, D939); 2026-11-25 (branch `fix/deploy-readiness`, with PR 150 merged in: 2.4's re-parse of stored labels by `admin labels:check`, D922, D924); 2026-11-25 (branch `fix/deploy-readiness`, after PR 151's review: 1.4's migrations check, 1.7's id from `wrangler hyperdrive list`, 0.10's export offline and row count, 2.0's retention on any day, 2.7's new verdicts, the restore to 2.6's bookmark and re-run steps 2 to 5 only, 0030 additive, D924); 2026-11-25 (branch `fix/deploy-readiness`, from `next` @ `ca37652b` with `4776f6af` merged in, not merged, nothing run against any service: 0.10 the rehearsal; 1.1 and 1.1a done on `next`; phase 2 rewritten for ledger 0009 to 0011, D1 0022 to 0027 and 0030 with the snapshot, bookmark and comparison, console 0004, the retention wait; where P2's and P6's migrations go; `gen`'s refusal in 1.7; the rollback rows, the admin's `*/30`; "If Neon's allowance is used up", D924); 2026-11-24 (branch `feat/dev-wording-reduced-motion`, from `next`, not merged, not deployed: "sponsored action" for "gas-free action" in phase 4's row, the glossary, its heading and 4.15, D905); 2026-11-24 (branch `feat/home-cancel-waiting-sign-in`, from `next`, not merged, not deployed: ledger migration 0011 listed in 1.1, not applied anywhere, D902); 2026-11-24 (branch `feat/labels-line-names-provider-rule`, from `next`, not merged, not deployed: question 7 settled, D903); 2026-11-23 (branch `feat/partner-labels-contracts`, from `next`, not merged, not deployed: question 7, a second NEAR testnet provider, D900); 2026-11-23 (branch `feat/partner-labels-storage`, from `next`, not merged, not deployed: 2.1's list may also show `0025_partner_labels.sql` and the console's `0004_label_step_ups.sql`, both additive and unused while `partnerLabels.enabled` stays absent, D894); 2026-11-23 (branch `feat/evm-relayer-auto-resume`, from `next`, not merged, not deployed: 4.16's out-of-money pause that restarts by itself after a refill, the tile's Check again, migration 0024, the alerts table's `evm_relay_auto_resumed`, D890); 2026-11-23 (branch `feat/demo-plain-wording-2`, from `next`, not merged, not deployed: 1.1a, the NEAR relay's limits back with this deploy, D793's note; 1.6a run once on 2026-11-23; phase 4 named gas sponsorship); 2026-11-19 (branch `feat/near-reviewed-calls`, from `next`, not merged, not deployed: 1.6a, the reviewed NEAR contracts checked on chain before the pages deploy, and 3.12's stamps approval reads as reviewed, D885); 2026-11-19 (branch `feat/free-fee-in-details`, from `next`, not merged, not deployed: 3.12's stamps check and 5.5's quoted heading after D884); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, from `next`, not merged, not deployed: 4.16, the alerts table and question 5 name the staff tile, page and alerts "Gas sponsorship", D879; after its review: the relayer wallet's and the NEAR relay's billing alert titles in the alerts table and phase 3's step 6; its "gas-free" wording, the partner-side term, unchanged); 2026-11-19 (branch `feat/unbroken-address-copy`, not merged: the hand-test step's fee row words, D877); 2026-11-19 (branch `feat/remove-added-sign-in-any-age`, not merged: phase 3's note on deploying the vault and the sign-in pages together, D875); 2026-11-19 (branch `fix/neon-compute-wakeups`, after review: the deploy waits for Neon's reset (expected 2026-12-01), your decision of 2026-11-19; 2.0's pre-flight; "If Neon's allowance is used up" rewritten (only 2.4–2.6 and 3.11a need Neon; options (a) chosen and (b) the fallback, its frozen-files warning); 0.9 and 5.3: the NEAR relay's limits a separate API deploy on 2026-11-26, to plan; D872); 2026-11-19 (branch `fix/neon-compute-wakeups`, from `next`, not merged, not deployed: 1.11 and 3.11a Neon's compute before and after, 2.4's "can't connect", phase 3 row 7 resets the hand-edited triggers, "If Neon's allowance is used up", D872); 2026-11-18 (branch `test/evm-sponsor-anvil-lane`: 4.6's `cast` commands, written in the runbook and rehearsed on anvil; what the anvil lane already rehearsed and what still needs Base Sepolia, D868); 2026-11-18 (branch `feat/admin-evm-sponsor`, from `next`, not merged, not deployed: 4.16, the relayer's state on the admin portal's Free network fees tile and page, and their deploy order, D843); 2026-11-18 (branch `fix/deploy-check-sponsor-rpc`: 4.12 and 4.14 with the read endpoint
 enforced, D851 as amended); 2026-11-18 (branch `docs/go-live-checklist`, with `next` @ 9a4db48f merged in (PRs 71, 77,
 85 and 86 merged), docs only, nothing run against any service, testnet or account; every command, flag, path,
 migration, secret and alert name checked against the scripts and the runbook on that commit).
@@ -27,7 +27,7 @@ time. Phases 1 to 5 wait for you to say "go ahead deploy".
 |---|---|---|---|---|
 | 0 | Get ready: a deployer key, test ETH, the deploy plan, a free read endpoint, GitHub settings | any time before the day | 1–2 h of your time, spread over a few days (faucets give a little a day) | **You** |
 | 1 | The NEAR relay's limits back on `next` (1.1a), merge `next` into `develop`, update the deploy checkout, run every check, write down what runs now, take a restore point | the day: on or after Neon's reset (expected 2026-12-01) | about 1 h | the assistant merges and checks; **you** say go and take the restore point |
-| 2 | Database changes: three ledger migrations, six API D1 migrations (one of them the audit ledger's rebuild, with a snapshot and a comparison), one console D1 migration | the same day, right after phase 1 | 30 min | **You** |
+| 2 | Database changes: three ledger migrations, thirteen API D1 migrations (0022 to 0035; one of them the audit ledger's rebuild, with a snapshot and a comparison), four console D1 migrations | the same day, right after phase 1 | 30 min | **You** |
 | 3 | Deploy the new code, sponsorship still off; check both demos | the same day, right after phase 2 | about 1 h | the assistant deploys on "go ahead deploy"; **you** check the sites |
 | 4 | Switch EVM gas sponsorship on: contracts, the relayer key, secrets, deploy | a later day: **recommended only once the admin portal's sponsorship page and a way to try a sponsored action on a real site exist** (neither does yet) | half a day, with a review in the middle | **you**: keys, passwords, funding, secrets, the hand test; the assistant: the PR, the deploy, the checks |
 | 5 | Afterwards: CI on, the email budget, the docs, a week of watching | the week after the deploy | 30–60 min, then a look each day | **you**: CI and the email budget; the assistant: the PRs and the deploy |
@@ -236,7 +236,8 @@ You see: on GitHub, no open PR into `next` that you expected to ship.
 **Ledger migration `0011_home_link_cancels.sql`** (D902, Passport Home's "Cancel this link") is merged and **not
 applied anywhere**: 2.1 to 2.3 apply it with 0009 and 0010, before the new API is deployed (until then the ledger
 refuses the API's `home_link_cancel` events and the daily nonce check raises `nonce_unexplained` for each Home
-cancel). **If P2 (D918) or P6 (D919) merges before this deploy**, phase 2's lists gain its files (2.4, 2.8).
+cancel). P2 to P12 of the partner platform (D918 to D938) and P6 (D919) are merged too: phase 2 lists their files
+(2.4, 2.8), and every switch they bring stays off.
 
 ### 1.1a The NEAR relay's limits back to normal (D793; with this deploy)
 
@@ -325,7 +326,7 @@ doesn't have (D924): take 2.5 and run 2.7 from this checkout, at this commit.
 corepack pnpm verify --full
 ```
 
-It takes about 6–10 minutes. You see: a summary table at the end with every step passed and no failure. If one fails:
+It takes about 25 to 35 minutes (Playwright on three browsers and the sandbox tests are most of it). You see: a summary table at the end with every step passed and no failure. If one fails:
 stop; the assistant reruns a suspected flaky test alone and says so. Nothing deploys on a failure.
 
 ### 1.6 Write down what runs now (the rollback point)
@@ -420,13 +421,14 @@ grow, the System status estimate is only a floor). Phase 2 starts with its own c
 
 ## Phase 2: database changes
 
-What `next` brings (D924, read from `next` @ `4776f6af`): the API's D1 `0022_evm_sponsor.sql` to
-`0027_platform_actor.sql` and `0030_app_user_ids.sql` (seven files, P6's included; sandbox-dev's D1 is at 0021), the
-console's D1 `0004_label_step_ups.sql`, and the ledger's `0009_evm_sponsored.sql`, `0010_near_relayed.sql` and
-`0011_home_link_cancels.sql`. 0027 rebuilds the audit ledger, so it needs 0.10's rehearsal first and here a snapshot,
-a bookmark and a comparison. When its PR merges, P2 adds the API's `0028_platform_keys.sql` (and maybe a `0029`) and
-the console's `0005_platform_key_step_ups.sql`: each applies in name order in the same commands below (between 0027
-and 0030, and after 0004), and the lists below gain them.
+What `next` brings (D939, read from `next` @ `1c85a86f`): the API's D1 `0022_evm_sponsor.sql` to
+`0028_platform_keys.sql` and `0030_app_user_ids.sql` to `0035_frame_only_origins.sql` (thirteen files; there is no
+0029; sandbox-dev's D1 is at 0021), the console's D1 `0004_label_step_ups.sql` to `0007_origin_confirm_step_up.sql`
+(four), and the ledger's `0009_evm_sponsored.sql` to `0011_home_link_cancels.sql`. What each does: `operations.md`
+"Ledger rebuild", "Platform keys", "Platform API", "Platform app operations", "Owner confirmations" and "Frame-only
+web addresses". The API's and the console's `deploy` refuse until their database has its latest migration (D931,
+D934). 0027 rebuilds the audit ledger, so it needs 0.10's rehearsal first and here a snapshot, a bookmark and a
+comparison; the other twelve go in the same `migrations apply`, after the one snapshot (D924).
 
 ### 2.0 Pre-flight: Neon reachable, and how much allowance is left
 
@@ -497,7 +499,8 @@ corepack pnpm --dir apps/api exec wrangler d1 migrations list hana-id-sandbox-de
 ```
 
 You see: a table with exactly `0022_evm_sponsor.sql` to `0027_platform_actor.sql` and `0030_app_user_ids.sql`
-(seven). If it lists anything else (other than P2's files once merged), or `✅ No migrations to apply!`: stop and ask.
+(the list of 2.4 above; thirteen: `0022` to `0028`, then `0030` to `0035`). If it lists anything else, or `✅ No
+migrations to apply!`: stop and ask.
 
 Nothing reads or writes 0025's partner labels' tables while the manifest has no `partnerLabels` block: **keep
 `partnerLabels.enabled` out of `envs/sandbox-dev.json`** (turning it on is its own go-live decision, after every stored
@@ -513,8 +516,8 @@ corepack pnpm --filter @hana-id/scripts run ledger-check sandbox-dev snapshot --
 ```
 
 You see: `snapshot written to /…/.secrets/sandbox-dev/ledger-snapshot-….json` (note the path), three table lines and
-"0027's triggers absent". One snapshot before all six migrations is right: `ledger-check` knows what each of 0022 to
-0026 changes (D924).
+"0027's triggers absent". One snapshot before all thirteen migrations is right: `ledger-check` knows what each of 0022
+to 0035 changes (D924, D929, D931, D934).
 
 ### 2.6 At once: the bookmark, then every D1 migration
 
@@ -524,7 +527,7 @@ corepack pnpm --dir apps/api exec wrangler d1 migrations apply hana-id-sandbox-d
 ```
 
 You see: `⚠️ The current bookmark is '…'`: copy it with the UTC time (it undoes 2.6; 1.8's bookmark undoes the same and
-a little more). Then "Migrations to be applied:" with the seven names of 2.4, "About to apply 7 migration(s) … continue?".
+a little more). Then "Migrations to be applied:" with the thirteen names of 2.4, "About to apply 13 migration(s) … continue?".
 Type `y`. Then a table with each name and `✅`. A `❌`: stop and ask; don't restore without the assistant (a restore loses
 every sign-in made since).
 
@@ -535,7 +538,7 @@ corepack pnpm --filter @hana-id/scripts run ledger-check sandbox-dev compare --r
 ```
 
 (a relative path is relative to the folder you run pnpm from, D924; or paste 2.5's full path). You see: a line
-`security_events' kinds: at migration 0021 before, 0027 after`, `New since:` naming 0026's and 0027's triggers (0030's
+`security_events' kinds: at migration 0021 before, 0027 after`, `New since:` naming the triggers of 0026, 0027, 0033 and 0034 and 0035's index (0030's
 are on `apps`, not compared), then `Verdict: identical` or `Verdict: kept` (rows the
 running API wrote since, each named). `Verdict: ROLL BACK`: stop; the rollback is the runbook's
 [Ledger rebuild, Rolling back](operations.md#ledger-rebuild-hot-db-migration-0027-d916), with the assistant.
@@ -554,7 +557,8 @@ corepack pnpm --dir apps/console exec wrangler d1 migrations apply hana-id-conso
 You see: `✅ No migrations to apply!` for the API's (then P6's check, [D1: migration 0030](operations.md#evm-gas-sponsorship-not-live-yet-d834d836-d847-d848-d851-d856) step 2:
 `corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT user_ids, COUNT(*) AS n FROM apps GROUP BY user_ids"`
 gives one row, `scope` with every app); the console's `gen` with no placeholder; its list with only
-`0004_label_step_ups.sql` (it rebuilds the 5-minute `pending_actions` table with two more kinds); `y`; `✅`. It has to be
+`0004_label_step_ups.sql` to `0007_origin_confirm_step_up.sql` (0004, 0005 and 0007 rebuild the 5-minute
+`pending_actions` table with more kinds, 0006 adds an index on the audit log); `y`; four `✅`. It has to be
 applied: 3.11's `deploy-check --d1` fails while any D1 lacks a migration of the checkout.
 
 ## Phase 3: deploy the new code, sponsorship still off
@@ -1032,8 +1036,12 @@ your notes; anything that asks for money; any message this list doesn't mention.
 |---|---|---|
 | 0 | Nothing to undo. The plan sent nothing. GitHub settings change back in the same place. | The keystore and the provider account are yours; keep them. |
 | 1 | If you stop before phase 2, just don't deploy: nothing on sandbox-dev changed. A wrong tag: `git push origin :refs/tags/sandbox-dev-<yyyy-mm-dd>`. | Undoing the merge into `develop` is a revert PR; ask the assistant. |
-| 2 | Nothing to undo after a success: the ledger's three and D1's 0022 to 0026, 0030 and console 0004 only add (tables, columns, triggers, kinds), 0027 keeps every row, and the old API, console and admin work on all of them (D916). | A failed migration (`❌`), or 2.7's `ROLL BACK`: stop and ask. The Time Travel restore (below, to 2.6's bookmark) is a last resort: it loses every write after the bookmark (sign-ins, new wallets, app changes, suspensions) and needs the admin feed's cursor lowered at once (`ledger-check sandbox-dev feed-cursor`, a Neon connection). The ledger's migrations have no down files and stay. |
-| 3 | Roll each Worker back to its previous version, in the reverse order of the table (stamps site first, files last): `corepack pnpm --dir apps/api exec wrangler rollback` for the API, `corepack pnpm --dir apps/api exec wrangler rollback --name hana-id-vault-sandbox-dev` and `… --name hana-id-auth-sandbox-dev` for the two page Workers, and `wrangler rollback` from each other app's own folder (`apps/files`, `apps/email-issuer`, `apps/console`, `apps/console-auth`, `apps/admin`, `apps/watchdog`, `apps/demo`, `apps/stamps`). wrangler shows the version it goes back to and asks first. Or redeploy every piece from a checkout at the commit you wrote down in 1.6. | The phase 2 migrations stay: the older code works with them. After a rollback, `deploy-check sandbox-dev --skip-head` checks the pieces agree. **The admin Worker:** a rollback doesn't bring back the hand-set `*/30` trigger; old code with `*/5` opens Neon every 5 minutes (D872), so after rolling it back run `corepack pnpm exec wrangler triggers deploy --triggers "*/30 * * * *" "*/15 * * * *"` from `apps/admin` (never change `*/15`). |
+| 2 | Nothing to undo after a success: the ledger's three and D1's 0022 to 0026, 0028 to 0035 and console 0004 to 0007 only add (tables, columns, triggers, kinds), 0027 keeps every row, and the old API, console and admin work on all of them (D916). | A failed migration (`❌`), or 2.7's `ROLL BACK`: stop and ask. The Time Travel restore (below, to 2.6's bookmark) is a last resort: it loses every write after the bookmark (sign-ins, new wallets, app changes, suspensions) and needs the admin feed's cursor lowered at once (`ledger-check sandbox-dev feed-cursor`, a Neon connection). The ledger's migrations have no down files and stay. |
+| 3 | Roll each Worker back to its previous version, in the reverse order of the table (stamps site first, files last): `corepack pnpm --dir apps/api exec wrangler rollback` for the API, `corepack pnpm --dir apps/api exec wrangler rollback --name hana-id-vault-sandbox-dev` and `… --name hana-id-auth-sandbox-dev` for the two page Workers, and `wrangler rollback` from each other app's own folder (`apps/files`, `apps/email-issuer`, `apps/console`, `apps/console-auth`, `apps/admin`, `apps/watchdog`, `apps/demo`, `apps/stamps`). wrangler shows the version it goes back to and asks first. Or redeploy every piece from a checkout at the commit you wrote down in 1.6. | The phase 2 migrations stay: the older code works with them, with three cautions for the API and the pages (D939;
+`operations.md` "Platform app operations", "Owner confirmations", "Frame-only web addresses"): an older vault or API
+doesn't check frame-only (fails open: remove any frame-only web address first), an older API can't resume an app a
+partner suspended in the new console (resume it first), and an older API's staff web-address adds on a
+platform-created app or a shared wallet are refused (fails closed). After a rollback, `deploy-check sandbox-dev --skip-head` checks the pieces agree. **The admin Worker:** a rollback doesn't bring back the hand-set `*/30` trigger; old code with `*/5` opens Neon every 5 minutes (D872), so after rolling it back run `corepack pnpm exec wrangler triggers deploy --triggers "*/30 * * * *" "*/15 * * * *"` from `apps/admin` (never change `*/15`). |
 | 4 | **The off switch**: `corepack pnpm --dir apps/api exec wrangler secret delete EVM_RELAY_KEYS`. The read endpoint stays: it is required, and replacing it is the same `wrangler secret put EVM_SPONSOR_RPC_84532` with the new URL. | After 4.13, fix forward: don't roll the API back past the deploy that created the relayer. A rollback never undoes a Durable Object (wrangler says so), so the old code would run beside the relayer's stored state; use the off switch. |
 | 5 | CI off: `gh workflow disable CI -R Hana-Technology/hana-id`. Limits or email budget: a PR with the old values, then the same `gen` and deploy. | |
 

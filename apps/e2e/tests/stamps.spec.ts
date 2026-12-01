@@ -6,7 +6,8 @@
 // deployed one (src/build.ts STAMPS_CONFIG), so its app has a fixed key (STAMPS_PK).
 import { type Page, type TestInfo } from '@playwright/test';
 import { REVIEWED_STAMP_TITLES, type ReviewedStampId } from '@hana-id/core';
-import { type NearRelayEvent, routeNearRelayer } from '../src/near-relay.ts';
+import { routeNearRelayer } from '../src/near-relay.ts';
+import type { NearRelayEvent } from '../src/near-relay.ts';
 import { API_URL, E2E_STAMPS, ISSUER_URL, NEAR_RPC, NEAR_RPC_FALLBACK, STAMPS_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
 import { expectPlainWindow } from './plain-checks.ts';
 import { STAMPS_APP, approve, clickClosing, clickUntilTaken, expect, newApp, test } from './fixtures.ts';

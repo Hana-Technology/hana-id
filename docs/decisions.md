@@ -25332,7 +25332,9 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   confirm" are **to confirm (the Tech Lead)** · Relates to D927 (F5, the zone rule as a gate; N5, shared egress), D95
   (the Rate Limiting bindings), D935 and D938 (the limits after it, unchanged) · Built: `apps/api/src/platform/ip-limit.ts`
   (new), `platform/request.ts` (check 0, `floodBrake`), `src/env.ts`, `scripts/gen-wrangler.ts`; tests
-  `apps/api/test/platform-ip-limit.test.ts` (new), `platform-guide.test.ts`, `scripts/test/gen-wrangler.test.ts`
+  `apps/api/test/platform-ip-limit.test.ts` (new), `platform-guide.test.ts`, `scripts/test/gen-wrangler.test.ts`;
+  the e2e local stack's API env (`apps/e2e/src/server/api.ts`) binds both to its always-allowing stand-in, as it does
+  every other Rate Limiting binding (without them its platform lane would answer 503)
 - **Why.** D927 made a Cloudflare rate-limiting rule on the API's zone a gate before the platform switch is on for any
   organisation: `starts_with(http.request.uri.path, "/v1/platform")`, by IP, 100 requests per 10 seconds, Block, 10 s.
   It can't be made today: the test environment's API is served on Cloudflare's shared `workers.dev` hostname, which has

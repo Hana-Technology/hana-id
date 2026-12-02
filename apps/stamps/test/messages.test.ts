@@ -20,7 +20,11 @@ describe('plainMessage', () => {
     expect(plainMessage(hanaError(4100, { status: 403, reason: 'receiver_not_allowed' }), 'collect')).toMatch(/can’t pay for stamps on this site yet/u);
     expect(plainMessage(hanaError('rate_limited', { status: 429, reason: 'app_budget_exhausted' }), 'collect')).toMatch(/used up today’s free stamps/u);
     expect(plainMessage(hanaError(4100, { status: 400, reason: 'something_new' }), 'collect')).toBe('Journear refused this stamp. Nothing was sent. If it keeps happening, tell the Journear team. Error code (for support): something_new.');
-    expect(plainMessage(hanaError(4100, { reason: 'near_key_unknown' }), 'collect')).toMatch(/NEAR account isn’t set up yet/u);
+    // D941: said only after the bounded wait for a new account; no "NEAR account", no "testnet".
+    const settingUp = 'Your account is still being set up. Nothing was lost. Wait a few seconds, then try again.';
+    expect(plainMessage(hanaError(4100, { reason: 'near_key_unknown' }), 'collect')).toBe(settingUp);
+    expect(plainMessage(hanaError(4100, { status: 409, reason: 'account_not_activated' }), 'collect')).toBe(settingUp);
+    expect(plainMessage(pageError('near_account_pending', 'x'), 'collect')).toBe(settingUp);
     expect(plainMessage(pageError('near_page_rpc_failed', 'x'), 'read')).toMatch(/couldn’t reach NEAR\. Nothing was lost/u);
     expect(plainMessage(hanaError(4001), 'login')).toBe('The sign-in didn’t finish: its window was closed or took too long. Sign in again.');
     expect(plainMessage(hanaError('popup_blocked'), 'login')).toMatch(/blocked the Journear Passport window/u);

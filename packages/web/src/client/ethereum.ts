@@ -74,7 +74,7 @@ export interface EthereumHost {
   evmAddress(): string | null;
   /** hana.login(): opens the popup synchronously. */
   login(): Promise<{ evm: string }>;
-  /** hana.logout(): signs this app out on this device, in every tab (wallet_revokePermissions, D949). */
+  /** hana.logout(): signs this app out on this device, in every tab (what wallet_revokePermissions does). */
   logout(): Promise<void>;
   request<M extends PortMethod>(method: M, params?: PortParamsMap[M]): Promise<PortResultMap[M]>;
   /** hana.prepareApproval(): opens the approval popup now, for a request sent after an await. */

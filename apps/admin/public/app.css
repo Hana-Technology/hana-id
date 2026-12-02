@@ -800,6 +800,8 @@ a.jp-btn { text-decoration: none; }
 /* ---- badges: the brand's ---- */
 .jp-badge { vertical-align: 0.05em; }
 .jp-badge.long { white-space: normal; height: auto; min-height: 22px; padding-block: 2px; max-width: 13rem; }
+/* The dot keeps its 6 px circle when a long badge wraps: a flex item would otherwise give up its width to the text. */
+.jp-badge .dot { flex: none; }
 .jp-badge-danger.solid { background: var(--jp-danger); color: var(--jp-on-danger); }
 
 /* ---- toasts: bottom right on a desktop, at the top on a phone; at most three ---- */

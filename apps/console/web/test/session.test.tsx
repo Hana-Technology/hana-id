@@ -83,12 +83,12 @@ describe('the session ends mid-task', () => {
   it('Try again sends exactly the same request; its success carries on as usual and the banner goes', async () => {
     signedIn();
     let n = 0;
-    routes['/api/orgs/org_a/actions'] = () => ((n += 1) === 1 ? ENDED : { body: { id: 'act_inv', kind: 'member.invite', decoded: {}, expiresAt: Date.now() + 300_000 } });
+    routes['/api/orgs/org_a/actions'] = () => ((n += 1) === 1 ? ENDED : { body: { id: 'act_invinvinvinv', kind: 'member.invite', decoded: {}, expiresAt: Date.now() + 300_000 } });
     await typeInvite();
     submitInvite();
     await screen.findByRole('alert');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_inv'));
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_invinvinvinv'));
     const [first, second] = posts('/api/orgs/org_a/actions');
     expect(second!.init!.body).toBe(first!.init!.body);
     expect(JSON.parse(String(second!.init!.body))).toEqual({ kind: 'member.invite', params: { email: 'new@partner.example', role: 'owner' }, returnTo: { page: 'members' } });
@@ -111,7 +111,7 @@ describe('the session ends mid-task', () => {
   it('back on this tab after signing in elsewhere: "You’re signed in again"; Try again sends what waited', async () => {
     signedIn();
     let ended = true;
-    routes['/api/orgs/org_a/actions'] = () => (ended ? ENDED : { body: { id: 'act_inv', kind: 'member.invite', decoded: {}, expiresAt: Date.now() + 300_000 } });
+    routes['/api/orgs/org_a/actions'] = () => (ended ? ENDED : { body: { id: 'act_invinvinvinv', kind: 'member.invite', decoded: {}, expiresAt: Date.now() + 300_000 } });
     await typeInvite();
     submitInvite();
     await screen.findByRole('alert');
@@ -123,7 +123,7 @@ describe('the session ends mid-task', () => {
     expect(banner()!.getAttribute('role')).toBe('status');
     expect(posts('/api/orgs/org_a/actions')).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_inv'));
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_invinvinvinv'));
   });
 
   it('a page whose read is answered 401 waits under the banner instead of jumping to /signin', async () => {
@@ -197,16 +197,16 @@ describe('the warning before the 12 h absolute end (GET /api/me sessionExpiresAt
 
   it('the fresh sign-in page says when the session ends inside the confirmation’s 5 minutes', async () => {
     signedIn({ ...ME, sessionExpiresAt: Date.now() + 2 * 60_000 });
-    routes['/api/actions/act_1'] = { body: { id: 'act_1', kind: 'member.remove', status: 'pending', decoded: { userId: 'usr_b', email: 'b@partner.example' }, expiresAt: Date.now() + 5 * 60_000 } };
-    at('/actions/act_1');
+    routes['/api/actions/act_111111111111'] = { body: { id: 'act_111111111111', kind: 'member.remove', status: 'pending', decoded: { userId: 'usr_b', email: 'b@partner.example' }, expiresAt: Date.now() + 5 * 60_000 } };
+    at('/actions/act_111111111111');
     expect(await screen.findByText(/Your console session ends in 1 min|Your console session ends in 2 min/u)).toBeTruthy();
     expect(screen.getByText(/a confirmation counts only with the session that started it/u)).toBeTruthy();
   });
 
   it('no such line when the session outlives the confirmation', async () => {
     signedIn({ ...ME, sessionExpiresAt: Date.now() + 3_600_000 });
-    routes['/api/actions/act_1'] = { body: { id: 'act_1', kind: 'member.remove', status: 'pending', decoded: { userId: 'usr_b', email: 'b@partner.example' }, expiresAt: Date.now() + 5 * 60_000 } };
-    at('/actions/act_1');
+    routes['/api/actions/act_111111111111'] = { body: { id: 'act_111111111111', kind: 'member.remove', status: 'pending', decoded: { userId: 'usr_b', email: 'b@partner.example' }, expiresAt: Date.now() + 5 * 60_000 } };
+    at('/actions/act_111111111111');
     await screen.findByRole('button', { name: /Confirm with Google/u });
     expect(screen.queryByText(/a confirmation counts only with the session that started it/u)).toBeNull();
   });

@@ -107,8 +107,8 @@ describe('the Web addresses (origins) tab', () => {
 
   it('the add form: the tick box is off by default; ticked, every address of the request is sent as frame-only', async () => {
     signedIn();
-    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_1', kind: 'origin.add', decoded: {}, expiresAt: NOW + 300_000 } };
-    routes['/api/actions/act_1'] = { body: { id: 'act_1', kind: 'origin.add', status: 'pending', decoded: { appId: 'app_1', appName: 'Coffee Club', add: [], remove: [] }, expiresAt: NOW + 300_000 } };
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_111111111111', kind: 'origin.add', decoded: {}, expiresAt: NOW + 300_000 } };
+    routes['/api/actions/act_111111111111'] = { body: { id: 'act_111111111111', kind: 'origin.add', status: 'pending', decoded: { appId: 'app_1', appName: 'Coffee Club', add: [], remove: [] }, expiresAt: NOW + 300_000 } };
     at('/orgs/org_a/apps/app_1/origins');
     const box = (await screen.findByLabelText(FRAME_WORDS.tick)) as HTMLInputElement;
     expect(box.checked).toBe(false);
@@ -117,18 +117,18 @@ describe('the Web addresses (origins) tab', () => {
     fireEvent.click(box);
     expect(screen.getByText(`${FRAME_WORDS.tickHint} ${FRAME_WORDS.tickAll}`)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Review and confirm with Google' }));
-    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_1'));
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_111111111111'));
     expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'origin.add', params: { appId: 'app_1', add: ['https://w2.lumenpay.example'], frameOnly: ['https://w2.lumenpay.example'] }, returnTo: { page: 'origins', appId: 'app_1' } });
   });
 
   it('the add form unticked sends no frame-only mark (the older action)', async () => {
     signedIn();
-    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_2', kind: 'origin.add', decoded: {}, expiresAt: NOW + 300_000 } };
-    routes['/api/actions/act_2'] = { body: { id: 'act_2', kind: 'origin.add', status: 'pending', decoded: { appId: 'app_1', appName: 'Coffee Club', add: [], remove: [] }, expiresAt: NOW + 300_000 } };
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_222222222222', kind: 'origin.add', decoded: {}, expiresAt: NOW + 300_000 } };
+    routes['/api/actions/act_222222222222'] = { body: { id: 'act_222222222222', kind: 'origin.add', status: 'pending', decoded: { appId: 'app_1', appName: 'Coffee Club', add: [], remove: [] }, expiresAt: NOW + 300_000 } };
     at('/orgs/org_a/apps/app_1/origins');
     fireEvent.change(await screen.findByPlaceholderText('https://app.example.com'), { target: { value: 'https://tea.example' } });
     fireEvent.click(screen.getByRole('button', { name: 'Review and confirm with Google' }));
-    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_2'));
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_222222222222'));
     expect(bodyOf('/api/orgs/org_a/actions').params).toEqual({ appId: 'app_1', add: ['https://tea.example'] });
   });
 
@@ -144,10 +144,10 @@ describe('the Web addresses (origins) tab', () => {
 describe('the fresh sign-in’s review and the confirmation page', () => {
   it('the review says which adds are frame-only, and what that means', async () => {
     signedIn();
-    routes['/api/actions/act_3'] = {
-      body: { id: 'act_3', kind: 'origin.add', status: 'pending', decoded: { appId: 'app_1', appName: 'Coffee Club', add: [{ ...o('https://tea.example'), activeFrom: undefined }, { origin: WIDGET, display: WIDGET, idn: false, frameOnly: true }], remove: [] }, expiresAt: NOW + 300_000 },
+    routes['/api/actions/act_333333333333'] = {
+      body: { id: 'act_333333333333', kind: 'origin.add', status: 'pending', decoded: { appId: 'app_1', appName: 'Coffee Club', add: [{ ...o('https://tea.example'), activeFrom: undefined }, { origin: WIDGET, display: WIDGET, idn: false, frameOnly: true }], remove: [] }, expiresAt: NOW + 300_000 },
     };
-    at('/actions/act_3');
+    at('/actions/act_333333333333');
     const item = (await screen.findByText(WIDGET)).closest('li')!;
     expect(item.textContent).toBe(`Add ${WIDGET}${FRAME_WORDS.review}`);
     expect((screen.getByText('https://tea.example').closest('li')!).textContent).toBe('Add https://tea.example');
@@ -156,8 +156,8 @@ describe('the fresh sign-in’s review and the confirmation page', () => {
 
   it('a review with no frame-only add has no such note', async () => {
     signedIn();
-    routes['/api/actions/act_4'] = { body: { id: 'act_4', kind: 'origin.add', status: 'pending', decoded: { appId: 'app_1', appName: 'Coffee Club', add: [{ origin: PAGE, display: PAGE, idn: false }], remove: [] }, expiresAt: NOW + 300_000 } };
-    at('/actions/act_4');
+    routes['/api/actions/act_444444444444'] = { body: { id: 'act_444444444444', kind: 'origin.add', status: 'pending', decoded: { appId: 'app_1', appName: 'Coffee Club', add: [{ origin: PAGE, display: PAGE, idn: false }], remove: [] }, expiresAt: NOW + 300_000 } };
+    at('/actions/act_444444444444');
     await screen.findByText(PAGE);
     expect(screen.queryByText(FRAME_WORDS.reviewNote)).toBeNull();
   });

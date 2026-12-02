@@ -27,6 +27,8 @@ import {
   USER_CURSOR_RE as CORE_CURSOR_RE,
   USER_ID_RE as CORE_USER_ID_RE,
   APP_NAME_MAX,
+  APP_ID_RE,
+  SCOPE_ID_RE as SCOPE_RE,
   isDisplaySafeName,
 } from '@hana-id/console-core';
 import { normalizeProfileName } from '@hana-id/core/identity';
@@ -75,7 +77,6 @@ export interface PartnerUserOut {
  */
 export const USER_ID_RE = CORE_USER_ID_RE;
 const SUPPORT_ID_RE = /^HANA-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/u;
-const SCOPE_RE = /^(global|s[0-9a-z]{1,32})$/u;
 const STELLAR_RE = /^G[A-Z2-7]{55}$/u;
 const EVM_RE = /^0x[0-9a-fA-F]{40}$/u;
 /** A NEAR implicit account id (D755): 64 lowercase hex characters, as the API stores it. */
@@ -85,8 +86,6 @@ const WALLET_RES: Record<string, RegExp> = { stellar: STELLAR_RE, evm: EVM_RE, n
 /** The API's page cursor (console-core's pattern), passed back as given. */
 export const USER_CURSOR_RE = CORE_CURSOR_RE;
 const KINDS = new Set(['google', 'email', 'apple']);
-/** An app id (console-core `appIdInput`'s pattern). */
-const APP_ID_RE = /^app_[A-Za-z0-9]{1,64}$/u;
 /** The longest address shown (RFC 5321's path limit). */
 export const EMAIL_MAX = 254;
 

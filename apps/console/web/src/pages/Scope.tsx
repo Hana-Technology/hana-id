@@ -5,11 +5,11 @@
 // origins, and the pasted token is accepted only after the warning that it becomes public on chain. A pending change is
 // judged on the server's clock, and the page re-reads once when the next one unlocks (D701, D713).
 import { useMemo, useState } from 'react';
-import { useParams } from 'react-router';
-import { postJson } from '../api.ts';
+import { postJson, apiPath, withQuery } from '../api.ts';
 import { relative, useApi, useNow, useOrg, useStepUp, useWrite, when } from '../lib.tsx';
 import { Callout, ConfirmButton, CopyButton, ErrorNote, Loading, PageHeader, Panel, StepUpHint, Why, WriteNote } from '../ui.tsx';
 import { clockOffset, useReloadAt } from './Apps.tsx';
+import { useIds } from '../route-ids.tsx';
 
 type Owner = { kind: 'near'; accountId: string } | { kind: 'member'; userId: string; email: string; orgOwner: boolean } | { kind: 'other_google' } | { kind: 'other'; provider: string };
 
@@ -61,7 +61,7 @@ function AddClient({ org, scopeId, start, busy }: { org: string; scopeId: string
         </li>
         <li>
           {valid ? (
-            <a href={`/api/orgs/${org}/scopes/${scopeId}/client-proof-helper?clientId=${encodeURIComponent(aud.trim())}`} download>
+            <a href={withQuery(apiPath`/api/orgs/${org}/scopes/${scopeId}/client-proof-helper`, { clientId: aud.trim() })} download>
               Download the client-proof helper
             </a>
           ) : (
@@ -96,10 +96,10 @@ function AddClient({ org, scopeId, start, busy }: { org: string; scopeId: string
 }
 
 export function ScopePage() {
-  const { org, scope } = useParams();
+  const { org, scope } = useIds('org', 'scope');
   const ctx = useOrg();
-  const r = useApi<ScopeAnswer>(`/api/orgs/${org}/scopes/${scope}`);
-  const step = useStepUp(org!, { page: 'scope' });
+  const r = useApi<ScopeAnswer>(apiPath`/api/orgs/${org}/scopes/${scope}`);
+  const step = useStepUp(org, { page: 'scope' });
   const w = useWrite();
   useNow(30_000); // the countdowns
   // The server's clock (D701): one re-read when the next waiting change unlocks, so its Execute appears (D713).
@@ -186,7 +186,7 @@ export function ScopePage() {
               Propose turning shared login on (confirm with Google)
             </button>
           )}
-          {can && <AddClient org={org!} scopeId={s.id} start={step.start} busy={step.busy} />}
+          {can && <AddClient org={org} scopeId={s.id} start={step.start} busy={step.busy} />}
         </Panel>
         <Panel title="Pending on-chain changes">
           {s.pending.length === 0 ? (
@@ -225,7 +225,7 @@ export function ScopePage() {
                             disabled={w.busy}
                             onClick={() =>
                               void w.run(async () => {
-                                const out = await postJson<{ nearTx?: string }>(`/api/orgs/${org}/scopes/${s.id}/execute`, { changeId: p.id });
+                                const out = await postJson<{ nearTx?: string }>(apiPath`/api/orgs/${org}/scopes/${s.id}/execute`, { changeId: p.id });
                                 r.reload();
                                 return `Executed${out.nearTx ? ` (NEAR transaction ${out.nearTx})` : ''}.`;
                               })

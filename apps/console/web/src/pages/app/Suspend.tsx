@@ -2,7 +2,7 @@
 // suspension through a fresh sign-in (`app.resume`). Journear's suspension (bits 1 and 2) only Journear lifts. Who holds
 // your organisation's suspension (D930): an owner, or your backend with its platform key, which may lift only its own;
 // an owner can take a backend's suspension over, so the backend can't lift it (docs/partner-platform-spec.md A4.6).
-import { postJson } from '../../api.ts';
+import { postJson, apiPath } from '../../api.ts';
 import { useStepUp, useWrite } from '../../lib.tsx';
 import { Badge, Callout, ConfirmButton, Panel, StepUpHint, Why, WriteNote } from '../../ui.tsx';
 import { suspension, useApp } from '../Apps.tsx';
@@ -40,7 +40,7 @@ export function Suspend() {
             busy={w.busy}
             onConfirm={() =>
               void w.run(async () => {
-                await postJson(`/api/orgs/${org}/apps/${app.id}/suspend`, {});
+                await postJson(apiPath`/api/orgs/${org}/apps/${app.id}/suspend`, {});
                 ctl.reload();
                 return 'Done: the app is suspended, and only an owner of your organisation can resume it.';
               })
@@ -55,7 +55,7 @@ export function Suspend() {
             busy={w.busy}
             onConfirm={() =>
               void w.run(async () => {
-                await postJson(`/api/orgs/${org}/apps/${app.id}/suspend`, {});
+                await postJson(apiPath`/api/orgs/${org}/apps/${app.id}/suspend`, {});
                 ctl.reload();
                 return 'Suspended: logins have stopped.';
               })

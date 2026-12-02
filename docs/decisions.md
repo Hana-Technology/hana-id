@@ -26143,7 +26143,7 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
 - Address impact: **none.** A record and docs; no contract, key, path or derivation change.
 
 ### D954. The partner console's note for an owner who isn't an on-chain owner: why, and what to do next, in plain words
-- Date 2026-12-02 · Status: **wording proposed for the Tech Lead's approval** (screenshots, before and after) · Built on
+- Date 2026-12-02 · Status: **wording shown to the Tech Lead 2026-12-02 (screenshots, before and after) and stands** · Built on
   `feat/console-on-chain-owner-wording` (`apps/console/web/src/pages/app/ChainOwner.tsx` and its users: Origins,
   Signing, Labels, Email login, the scope page; `apps/console/web/src/messages.ts` `not_owner`), not merged, not deployed.
 - Found (the Tech Lead, 2026-12-02, on sandbox-dev, an owner of the organisation, app "Sodax Demo" → Web addresses →
@@ -26164,9 +26164,9 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
     the policy, raw signing and request labels.)
   - (b) no owner of the organisation is one (a NEAR account, a Google account outside it, a member who isn't an owner):
     the on-chain owners are named, then, for web addresses, "For now, contact Journear with the web addresses you need:
-    Journear adds them for this app, and they become active after the security delay." For a policy and raw signing the
-    same (staff can propose both from the app page); for request labels, which staff can't propose, "For now, contact
-    Journear about it."
+    Journear adds them for this app, and they become active after the security delay." For a policy, raw signing and
+    request labels only "For now, contact Journear about it.": no promise is made beyond web addresses (below). The
+    scope page's case (b) likewise promises only "Journear adds new web addresses for your apps".
   - Email login's two on-chain steps (that page doesn't read the owners, so one text): ask one of the people on the
     on-chain owners page; if none is in your organisation, contact Journear. The scope page's note splits (a) and (b)
     likewise. The loading line reads "Checking who can change this app's wallet settings…". A viewer, a frozen
@@ -26174,7 +26174,11 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   - If the API refuses anyway (`not_owner`, a race), the console's text and the server's detail now say the same in
     plain words (no "SetOwners", no "staff proposal").
 - Contact: "contact Journear", as the console says elsewhere ("This account is disabled. Contact Journear."); the
-  console has no support address or link, and none was invented.
+  console has no support address or link, and none was invented. The Tech Lead, 2026-12-02: "Fine for now without a
+  support address for contact Journear."
+- Staff help for a policy or raw signing: staff can propose both from the admin app page, but the Tech Lead was asked
+  whether the note should promise that and did not answer, so the safe option was taken: the note promises nothing
+  beyond web addresses (the one case decided).
 - Not planned for now: a tool that adds a Google owner to a scope owned only by NEAR accounts (D654 stays declined).
 - Docs: `operations.md` onboarding step 10 and "An owner who joins later", `integration.md` "On-chain owners",
   `partner-start-here.md`. The console preview gains the `near-chain-owner` scenario (case b).

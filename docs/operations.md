@@ -4225,7 +4225,8 @@ on-chain owners"), which lists them as missing on chain, and clicks **Propose: s
 organisation's owners**; after the scope's timelock (`changeDelayMs`) any owner clicks **Execute** there. No staff step.
 If no organisation owner is an on-chain owner (a scope owned only by NEAR accounts, such as the legacy Smoke A/B scopes
 `s1`, `s2`), no tool adds one, and none is planned for now (D654, D954): the note tells the owner to contact Journear,
-which adds web addresses with **Propose origins** (and a policy or raw signing from the same app page) on their behalf.
+which adds web addresses with **Propose origins** on their behalf. For anything else (a policy, raw signing, request
+labels) the note only says "For now, contact Journear about it": nothing more is promised.
 
 **Staff "Propose origins"** on an app page is the fallback when no on-chain owner can act: it always waits the full
 period (no localhost waiver), and is refused for one `appChangeDelayMs` after the scope was moved to the organisation.

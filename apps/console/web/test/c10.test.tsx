@@ -317,7 +317,7 @@ describe('changes that need an on-chain owner of the scope (Origins, Signing)', 
     expect(await noteOf('You can’t add web addresses here')).toContain('Ask boss@partner.example or cto@partner.example to add them');
   });
 
-  it('(b) only a NEAR account is an on-chain owner: Journear adds web addresses, sets a policy or turns raw signing on, after the delay', async () => {
+  it('(b) only a NEAR account is an on-chain owner: Journear adds web addresses after the delay; for a policy or raw signing, only "contact Journear"', async () => {
     signedIn('owner', 'active', false);
     routes['/api/orgs/org_a/scopes/s1'] = { body: scopeAnswer(false, [{ kind: 'near', accountId: 'hana-id-admin-dev1.testnet' }]) };
     await sections('/origins');
@@ -329,8 +329,13 @@ describe('changes that need an on-chain owner of the scope (Origins, Signing)', 
     expect(screen.queryByRole('button', { name: 'Review and confirm with Google' })).toBeNull();
     cleanup();
     await sections('/signing');
-    expect(await noteOf('You can’t set a policy here')).toContain('no owner of your organisation is one: this app’s on-chain owner is the NEAR account hana-id-admin-dev1.testnet. For now, contact Journear with the policy you need: Journear proposes it for this app, and it takes effect after the security delay.');
-    expect(await noteOf('You can’t turn raw signing on here')).toContain('For now, contact Journear: Journear turns raw signing on for this app, and it takes effect after the security delay.');
+    expect(await noteOf('You can’t set a policy here')).toBe(
+      `You can’t set a policy here. ${TERM}, and no owner of your organisation is one: this app’s on-chain owner is the NEAR account hana-id-admin-dev1.testnet. For now, contact Journear about it.`,
+    );
+    expect(await noteOf('You can’t turn raw signing on here')).toBe(
+      `You can’t turn raw signing on here. ${TERM}, and no owner of your organisation is one: this app’s on-chain owner is the NEAR account hana-id-admin-dev1.testnet. For now, contact Journear about it.`,
+    );
+    expect(screen.queryByText(/Journear proposes|Journear turns raw signing on/u)).toBeNull();
     expect(calls.some((c) => c.init?.method === 'POST')).toBe(false);
   });
 

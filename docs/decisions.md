@@ -25996,7 +25996,9 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   `security.md` (invariants), `sodax-sdk-integration.md` (summary), `packages/web/README.md`
 - **The problem** (the Tech Lead, 2026-12-02, in the Sodax wallet-kit demo): connected on EVM, pressed the widget's
   Disconnect, pressed Connect, and was connected again at once with the same account, with no way to pick another.
-  On Stellar the same Disconnect signs out (the SWK module's `disconnect()` is `hana.logout()`). On EVM wagmi's
+  Our SWK module's `disconnect()` is `hana.logout()`, but (found in review, read in source) Sodax's kit 2.3.0 never
+  calls it: its Stellar connector's `disconnect()` is empty, so a Stellar-only Disconnect there doesn't sign out either
+  (`sodax-sdk-integration.md`, "Disconnect, chain by chain"). On EVM wagmi's
   disconnect forgot the connection locally only: our provider answered `wallet_revokePermissions` with 4200, the
   session stayed, and the next `eth_requestAccounts` answered silently.
 - **What wagmi does** (read in source, `@wagmi/core` 2.20.3 under the sample's wagmi 2.16.9, and 3.6.5 in
@@ -26015,11 +26017,15 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   params: exactly `[object]`, at least one non-empty name, each mapped to an object (its contents, MIP-2 caveats,
   ignored); anything else -32602 and nothing signed out. Names without `eth_accounts` revoke nothing (Journear
   Passport gives a site no other permission) and return `null`. Nothing of the request reaches the vault. No popup.
-  - Already signed out: the same `logout()` call (it changes nothing), `null`, no event.
+  - Already signed out in this tab: the same `logout()` call, `null`, no event here. The vault's logout still runs in
+    full: it revokes and deletes a stored session if one is there (a newer sign-in from another tab of the app) and
+    broadcasts `logout`, so the app's other tabs on this device end their sessions, as `hana.logout()` does.
   - Twice at once: one `logout()`; both get its outcome.
-  - `eth_accounts` and `eth_requestAccounts` made while the sign-out runs wait for it, so a connect right after a
-    disconnect is a new sign-in, never the old session (its window then can't open in the click; the vault's launcher
-    is the fallback, as after any await).
+  - `eth_accounts` and `eth_requestAccounts` made while any logout of the client runs (`hana.logout()`, the SWK
+    module's `disconnect()`, a revoke; the client tracks them) wait for it, at most 5 s (`SIGN_OUT_WAIT_MS`), then
+    answer as usual, so a stalled network can't hang them. A connect right after a disconnect is so a new sign-in,
+    never the old session (its window then can't open in the click; the vault's launcher is the fallback, as after any
+    await).
   - A sign-in window open: it ends as on `hana.logout()` (the vault ends its pending login: `eth_requestAccounts`
     rejects 4001 `login_cancelled`). An approval window open: it closes and the request rejects 4900, exactly as on a
     logout from another tab (both run the vault's `endSession`, which cancels the approvals). A logout from another
@@ -26028,7 +26034,19 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   - Destroyed client or turned-off entry: 4900, nothing signed out (also while a sign-out runs: it and the waiting
     account requests reject 4900).
   - Events unchanged from logout: `accountsChanged []` and no `disconnect`, as the guide promises.
+  - The session is one for every chain: an EVM disconnect ends Stellar and NEAR too (the guide's 0.5.0 notes and
+    upgrade step 6 say so; with wagmi, keeping the user signed in means not calling `disconnect` at all).
+  - `EthereumHost.logout` (the provider's constructor argument; `HanaEthereumProvider` is exported) is optional:
+    without it the revoke is 4200. Chosen over a required member so 0.5.0's promise that every change to the types is
+    an addition still holds; `signingOut` is optional too.
 - **Accepted side effect** (the Tech Lead): the sign-out applies to that site in every tab, as `logout()` already does.
+- **Open, held for the Tech Lead** (PR 177's review): the sign-out isn't durable if the page goes away right after
+  wagmi's disconnect returns (it waits 100 ms). The vault's `logout()` revokes the shares on the API first (under the
+  per-app lock, no timeout) and only then deletes the stored session, ends this tab's session and broadcasts, so a
+  reload or `hana.destroy()` in between can leave the stored session: the next connect is silent again, other tabs
+  stay signed in, and an open approval window keeps working until the revoke returns. Proposed: local first in the
+  vault (end the pending sign-in and the session, delete the record keeping its session key, broadcast, reply), then
+  the API revokes as detached best effort. Not changed on this branch.
 - **Left out.** `wallet_requestPermissions` and `wallet_getPermissions` stay 4200: wagmi's connect goes on to
   `eth_requestAccounts` after the 4200, and wagmi never asks `wallet_getPermissions`; a permissions model with nothing
   to grant but the account would add surface for no behaviour.
@@ -26038,7 +26056,10 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
 - **Tests.** Unit: the cases above, through `hana.ethereum` and the EIP-6963 entry, with event equality against
   `hana.logout()`; real wagmi (`eip6963-lifecycle.test.ts`): disconnect then connect is a logout then a login (the three
   wagmi tests previously expected a silent reconnect), and the same in `packages/react/test/eip6963-remount.test.tsx`
-  (real React and wagmi, also run on React 18). e2e (`interfaces.spec.ts`, real `@wagmi/core` in three
+  (real React and wagmi, also run on React 18); a logout slower than wagmi's 100 ms still completes and wagmi stays
+  disconnected; the bounded wait (5 s) and a direct `hana.logout()` or SWK module disconnect holding account requests;
+  a host without `logout` (4200). e2e also: a Disconnect in one tab signs the site's other tab out (a `disconnect`
+  without a reason there), deletes the stored session and revokes the shares. e2e (`interfaces.spec.ts`, real `@wagmi/core` in three
   browsers): Disconnect signs out with no window and no `disconnect` event, wagmi shows disconnected, and Connect
   opens the sign-in window (WebKit: the launcher); Disconnect with an approval window open closes it (4900); SWK 2.x's
   disconnect still signs out (unchanged). SWK 1.9.x's own `disconnect()` only forgets the address (read in source):

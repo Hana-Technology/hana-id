@@ -646,6 +646,32 @@ describe('real wallet lists', () => {
     }
   });
 
+  it("wagmi: a logout slower than wagmi's 100 ms wait still completes, and wagmi stays disconnected throughout (D949)", async () => {
+    const config = wagmi();
+    const s = client();
+    await s.vault.connect(loggedIn(1));
+    await flush();
+    const [connector] = oursIn(config);
+    expect(getAccount(config).status).toBe('connected');
+    s.vault.handle('hana_logout', () => 'manual');
+    const started = Date.now();
+    await disconnect(config);
+    // wagmi gave up waiting for the revoke (its 100 ms) and went on: disconnected on its side, the logout still running.
+    expect(Date.now() - started).toBeGreaterThanOrEqual(90);
+    expect(getAccount(config).status).toBe('disconnected');
+    expect(s.vault.seen('hana_logout')).toHaveLength(1);
+    expect(s.client.status).toBe('logged_in');
+    await new Promise((r) => setTimeout(r, 200));
+    expect(getAccount(config).status).toBe('disconnected');
+    s.vault.emit('accountsChanged', { addresses: null });
+    s.vault.reply(s.vault.last('hana_logout').id, null);
+    await flush();
+    expect(s.client.status).toBe('logged_out');
+    expect(getAccount(config).status).toBe('disconnected');
+    await expect(connect(config, { connector: connector! })).resolves.toMatchObject({ accounts: [addr(1)] });
+    expect(s.vault.seen('hana_login')).toHaveLength(1);
+  });
+
   it('wagmi: create B before destroying A (another app, another chain): the one connector follows B, then A again', async () => {
     const config = wagmi();
     const a = client(1, SEPOLIA);

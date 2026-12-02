@@ -4,7 +4,8 @@
 // the port as 0x hex strings").
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProviderRpcError } from '../../src/client/errors.ts';
-import { READ_ONLY_METHODS, rdnsFor } from '../../src/client/ethereum.ts';
+import { HanaEthereumProvider, READ_ONLY_METHODS, SIGN_OUT_WAIT_MS, rdnsFor } from '../../src/client/ethereum.ts';
+import { HanaIdModule } from '../../src/stellar-wallets-kit.ts';
 import { HANA_ID_ICON } from '../../src/client/icon.ts';
 import { EVM, LOGGED_IN, LOGGED_OUT, ORIGINS, STELLAR, type Setup, flush, rpcFetch, setup } from './harness.ts';
 
@@ -710,7 +711,7 @@ describe('wallet_revokePermissions: a disconnect signs this app out (D949)', () 
     expect(s.client.status).toBe('logged_out');
   });
 
-  it('already signed out: null, the same logout call (it changes nothing), no event and no window', async () => {
+  it("already signed out: null, the same logout call (nothing changes in this tab; the vault's logout still clears the stored session and tells the app's other tabs, as logout() does), no event and no window", async () => {
     s = setup({ config: { evm: EVM_CONFIG }, fetch: rpcFetch(CHAIN) });
     await s.vault.connect(LOGGED_OUT);
     s.vault.handle('hana_logout', () => ({ result: null }));
@@ -835,5 +836,65 @@ describe('wallet_revokePermissions: a disconnect signs this app out (D949)', () 
     await refused(accounts, 4900);
     await refused(connect, 4900);
     expect(s.open).not.toHaveBeenCalled();
+  });
+
+  it('account requests wait for any sign-out in flight, not only a revoke: hana.logout() and the Stellar module\'s disconnect', async () => {
+    for (const signOut of [() => s.client.logout(), () => new HanaIdModule(s.client).disconnect()]) {
+      await loggedIn();
+      vaultLogsOut(true);
+      s.vault.handle('eth_accounts', () => ({ result: s.client.addresses ? [EVM] : [] }));
+      s.vault.handle('hana_login', () => 'manual');
+      const out = signOut();
+      const accounts = s.client.ethereum.request({ method: 'eth_accounts' });
+      const connect = s.client.ethereum.request({ method: 'eth_requestAccounts' });
+      connect.catch(() => {});
+      await flush();
+      expect(s.vault.seen('eth_accounts')).toEqual([]);
+      expect(s.open).not.toHaveBeenCalled();
+      finishLogout();
+      await out;
+      await expect(accounts).resolves.toEqual([]);
+      await flush();
+      // The connect then signs in afresh, rather than answering with the ended session's account.
+      expect(s.vault.seen('hana_login')).toHaveLength(1);
+      s.client.destroy();
+    }
+  });
+
+  it(`the wait is bounded: a sign-out that never answers holds account requests ${SIGN_OUT_WAIT_MS} ms, then they answer as usual`, async () => {
+    vi.useFakeTimers();
+    await loggedIn();
+    vaultLogsOut(true); // never answered
+    s.vault.handle('eth_accounts', () => ({ result: [EVM] }));
+    const revoke = s.client.ethereum.request(REVOKE);
+    revoke.catch(() => {});
+    let accounts: unknown = 'pending';
+    let connected: unknown = 'pending';
+    void s.client.ethereum.request({ method: 'eth_accounts' }).then((v) => (accounts = v));
+    void s.client.ethereum.request({ method: 'eth_requestAccounts' }).then((v) => (connected = v));
+    await vi.advanceTimersByTimeAsync(SIGN_OUT_WAIT_MS - 1);
+    expect(accounts).toBe('pending');
+    expect(connected).toBe('pending');
+    await vi.advanceTimersByTimeAsync(1);
+    await flush();
+    // The session hasn't ended: they answer from it, as they would without a sign-out.
+    expect(accounts).toEqual([EVM]);
+    expect(connected).toEqual([EVM]);
+    expect(s.open).not.toHaveBeenCalled();
+    // The sign-out itself is still waiting, and still ends the session when the vault answers.
+    finishLogout();
+    await expect(revoke).resolves.toBeNull();
+    expect(s.client.status).toBe('logged_out');
+  });
+
+  it('a host without logout (an older embedding of the provider) answers 4200 and signs nothing out', async () => {
+    const request = vi.fn(() => Promise.resolve(null));
+    const p = new HanaEthereumProvider({ evmAddress: () => EVM, login: () => Promise.reject(new Error('no')), request: request as never, fetch: rpcFetch(CHAIN) }, EVM_CONFIG);
+    await refused(p.request(REVOKE), 4200);
+    expect(request).not.toHaveBeenCalled();
+    // Without a sign-out in flight nothing waits.
+    request.mockImplementation(() => Promise.resolve([EVM]) as never);
+    await expect(p.request({ method: 'eth_accounts' })).resolves.toEqual([EVM]);
+    p.retire();
   });
 });

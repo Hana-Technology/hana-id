@@ -6,7 +6,7 @@ sign-in with Google or email with a switch. This page says what works today, wha
 the risks and the questions to settle with Sodax. Decisions: D909, D913 and D923 in `decisions.md`. The build spec
 for the portal connection (the platform API) and per-app User IDs: `partner-platform-spec.md`.
 
-Last verified: 2026-12-02 (branch `feat/evm-disconnect-signs-out`, from `next`, not merged, not deployed: a disconnect in Sodax's kit signs the user out on EVM too, D949); 2026-11-26 (branch `feat/sdk-stable-announce`, after PR 163's second review: one EIP-6963 entry per environment, D936); 2026-11-26 (branch `feat/sdk-stable-announce`: the EIP-6963 uuid and the toggle-off step, D936); 2026-11-26 (branch `feat/widget-frames`, after PR 162's review: the windows' wording and the Firefox residual, D934); 2026-11-26 (branch `feat/widget-frames`: section 12 and "Open", P11 and P12 built, D934); 2026-11-26 (branch `docs/platform-guide`, after PRs 158 and 159 merged: "Open" and section 12, the Tech Lead's settled module id and approved P11 and P12, D923, D926); 2026-11-26 (branch `docs/platform-guide`, from `feat/owner-confirmation`, not merged, docs only: the summary's portal-switch row and a pointer at the top of section 3 to `platform-guide.md`, D932; no other text changed); 2026-11-26 (branch `docs/confirmations-1126`, docs only: the fork's Actions switched off and its commit email, the worked example's branch pushed to the sample repository, D928; no other text changed); 2026-11-25 (branch `feat/app-user-linking`, from `next`, not merged, not deployed: section 4's item 2, the linking built, D925); 2026-11-25 (branch `docs/sodax-decisions`, from `next`, not merged, docs only: the Tech Lead's
+Last verified: 2026-12-02 (branch `feat/evm-disconnect-signs-out`, from `next`, not merged, not deployed, after PR 177's review: "Disconnect, chain by chain" in Sodax's kit, D949); 2026-11-26 (branch `feat/sdk-stable-announce`, after PR 163's second review: one EIP-6963 entry per environment, D936); 2026-11-26 (branch `feat/sdk-stable-announce`: the EIP-6963 uuid and the toggle-off step, D936); 2026-11-26 (branch `feat/widget-frames`, after PR 162's review: the windows' wording and the Firefox residual, D934); 2026-11-26 (branch `feat/widget-frames`: section 12 and "Open", P11 and P12 built, D934); 2026-11-26 (branch `docs/platform-guide`, after PRs 158 and 159 merged: "Open" and section 12, the Tech Lead's settled module id and approved P11 and P12, D923, D926); 2026-11-26 (branch `docs/platform-guide`, from `feat/owner-confirmation`, not merged, docs only: the summary's portal-switch row and a pointer at the top of section 3 to `platform-guide.md`, D932; no other text changed); 2026-11-26 (branch `docs/confirmations-1126`, docs only: the fork's Actions switched off and its commit email, the worked example's branch pushed to the sample repository, D928; no other text changed); 2026-11-25 (branch `feat/app-user-linking`, from `next`, not merged, not deployed: section 4's item 2, the linking built, D925); 2026-11-25 (branch `docs/sodax-decisions`, from `next`, not merged, docs only: the Tech Lead's
 answers to D923 (D926): the fork holding the Stellar change (section 2, "The Stellar change, on our fork"), the
 widget decided as one app per partner (section 12), switching off decided, the worked example's home (section 2), "Open";
 nothing else re-checked); 2026-11-25 (branch `chore/tidy-1125`, from `next`, not merged, not deployed: "Chains", the window's details
@@ -44,7 +44,7 @@ talked to Sodax (D913); the spec is `partner-platform-spec.md`.
 | | Today |
 |---|---|
 | Our wallet in Sodax's EVM wallet list | **Works with no Sodax-specific code**: create the client and "Journear Passport" appears (EIP-6963) |
-| Disconnect in Sodax's kit | **Signs the user out of our wallet for that site**, on EVM (wagmi's disconnect sends `wallet_revokePermissions`, which our provider answers with a logout, D949; read in Sodax's `useXDisconnect` 2.3.0, which calls wagmi's `disconnect`) as on Stellar (our module's `disconnect()` is `hana.logout()`); the next connect opens our sign-in window with Google's account chooser. Before D949 an EVM disconnect only forgot the connection, and the next connect came back at once with the same account |
+| Disconnect in Sodax's kit | **An EVM disconnect signs the user out of our wallet for that site, for every chain** (wagmi's disconnect sends `wallet_revokePermissions`, which our provider answers with a logout, D949; Sodax's `useXDisconnect` 2.3.0 calls wagmi's `disconnect`); the next connect opens our sign-in window with Google's account chooser. Before D949 it only forgot the connection, and the next connect came back at once with the same account. **A Stellar-only disconnect does not sign out**: Sodax's Stellar connector's `disconnect()` is empty (read in source), so it never reaches our module. Details below the table |
 | Our wallet in Sodax's Stellar wallet list | **Needs a change in Sodax's kit**: its Stellar Wallets Kit can't take an extra module. The change is written and tested locally, **not sent** (section 2, D923) |
 | Signing through Sodax's own wallet providers | **Works** on EVM and (with the change above) on Stellar; a test app is refused on mainnets, as designed; with the change, Sodax keeps our Stellar error code |
 | Inside Sodax's swap widget (an iframe on the partner's page) | **Works only if every page around the widget is a registered web address of the app**; decided: one app per partner listing the widget's address and the partner's pages (D926); the approval window names the widget's address, not the partner's page (section 12) |
@@ -54,6 +54,24 @@ talked to Sodax (D913); the spec is `partner-platform-spec.md`.
 | Our SDK on npm | **No** (tarballs, D706) |
 | Real swaps for Sodax partners | Only through the staff-only mainnet demo (Base and Stellar, $9.99 a transaction); real launch needs live keys |
 | Sodax's chains | EVM chains (all 14 named in our windows, D910) and Stellar covered; Solana, Sui, Bitcoin, Injective, ICON and Stacks planned (below); NEAR: not planned for the swap |
+
+**Disconnect, chain by chain (D949; read in source of `@sodax/wallet-sdk-react` 2.3.0 as the sample patches it, not
+run against Sodax's kit).** `useXDisconnect({ xChainType })` disconnects one chain type at a time.
+
+- EVM: `EvmActions.disconnect` calls wagmi's `disconnect(config, { connector })` for each connection (10 s deadline
+  each, `dist/index.mjs`); wagmi sends `wallet_revokePermissions`, and our provider signs the user out: the one session,
+  so Stellar and NEAR end too.
+- Stellar: the default action calls `StellarWalletsKitXConnector.disconnect()`, which is empty
+  (`dist/chunk-4L24R6KS.mjs`), then forgets the Stellar connection. It never calls the kit's or our module's
+  `disconnect()`, so it doesn't sign out. (SWK 1.9.x's own `kit.disconnect()` would only forget the address too.)
+- After an EVM-only disconnect, Sodax's store keeps the Stellar connection and its address (`xwagmi-store`): nothing
+  in the kit watches our session (SWK 1.9.x modules send no events, and the Stellar connector listens to none), so the
+  Stellar side still shows connected. A Stellar signature then fails with `4100` "Not logged in" (the vault's
+  `sign()`), with no sign-in window. After a reload, Sodax's `reconnectStellar` calls `getAddress()` on our module,
+  which, signed out, starts a sign-in outside any click: the browser blocks the window, so our "Sign in with Journear
+  Passport" button appears on the page.
+- The sample's widget disconnects every chain at once (`src/widget/WalletPicker.tsx`), so there the Stellar
+  connection is forgotten in the same click, and the EVM half signs the user out.
 
 ## 1. What we checked, and how
 

@@ -10,7 +10,7 @@
 import { type Page } from '@playwright/test';
 import { type TransactionSerialized, keccak256, parseTransaction, recoverTransactionAddress } from 'viem';
 import { EVM_CHAIN_ID } from '../src/stack.ts';
-import { approve, chooseAccount, clickAction, clickLauncher, closeOf, errorCode, evmBroadcasts, expect, login, newApp, okValue, openPartner, runAction, status, test } from './fixtures.ts';
+import { approve, chooseAccount, clickAction, clickLauncher, closeOf, errorCode, evmBroadcasts, expect, login, newApp, okValue, openPartner, runAction, shares, status, test, vaultRecordKeys, waitReady } from './fixtures.ts';
 
 /**
  * Runs a connect action from a click, then finishes the login it starts: through the login popup, or (WebKit) through
@@ -108,6 +108,31 @@ test.describe('EVM', () => {
     await connectFromClick(page, 'again', 'wagmiConnect', webkit);
     expect((await okValue<{ accounts: string[] }>(page, 'again')).accounts).toEqual(accounts);
     expect(await status(page)).toBe('logged_in');
+  });
+
+  test("wagmi's Disconnect in one tab signs the site's other tabs out too, and the stored session goes (D949)", async ({ context }) => {
+    const app = await newApp();
+    const a = await context.newPage();
+    await openPartner(a, app);
+    const { evm } = await login(a); // waits until the session is stored, so the second tab unlocks
+    await clickAction(a, 'connect', 'wagmiConnect');
+    expect((await okValue<{ accounts: string[] }>(a, 'connect')).accounts).toEqual([evm]);
+    const b = await context.newPage();
+    await openPartner(b, app);
+    expect(await status(b)).toBe('logged_in');
+
+    await runAction(a, 'off', 'wagmiDisconnect');
+    await okValue(a, 'off');
+    await expect.poll(() => status(a)).toBe('logged_out');
+    await expect.poll(() => status(b)).toBe('logged_out');
+    // In the other tab it is another tab's logout: a disconnect with no reason, as for hana.logout().
+    expect(await b.evaluate(() => (window as any).e2e.events.filter((e: { name: string }) => e.name === 'disconnect').map((e: { data: unknown }) => e.data))).toEqual([{ code: 4900 }]);
+    expect(await sdkDisconnects(a)).toEqual([]);
+    expect(await vaultRecordKeys(a)).toEqual([]);
+    expect((await shares(app)).every((x) => x.revoked)).toBe(true);
+    await b.reload();
+    await waitReady(b);
+    expect(await status(b)).toBe('logged_out');
   });
 
   test("wagmi's Disconnect while an approval window is open: the window closes and the request ends, as on a sign-out in another tab (D949)", async ({ page }) => {

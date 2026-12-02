@@ -266,6 +266,8 @@ export class HanaClient extends Emitter<HanaEvents> {
   #disconnectReason: DisconnectReason | null = null;
   /** Whether `ready` resolved: the vault has said whatever it was going to say about the demo. */
   #mainnetDemoKnown = false;
+  /** Every logout() in flight on this client (any caller), settling when they all have; null when none (D949). */
+  #loggingOut: Promise<void> | null = null;
   /** The chains the vault's `ready` said it sponsors (`sponsoredChains`, a build property), or none. */
   #sponsoredChains: readonly number[] = [];
   readonly #windows: ApprovalWindows;
@@ -310,6 +312,8 @@ export class HanaClient extends Emitter<HanaEvents> {
         login: () => this.login(),
         // wallet_revokePermissions (wagmi's disconnect) is this app's logout on this device, the same call (D949).
         logout: () => this.logout(),
+        // Account requests wait for any sign-out in flight (bounded in the provider).
+        signingOut: () => this.#loggingOut,
         request: (m, p) => this.#request(m, p),
         prepareApproval: () => this.prepareApproval(),
         fetch: deps.fetch,
@@ -526,7 +530,22 @@ export class HanaClient extends Emitter<HanaEvents> {
     this.#attempt?.cancel();
   }
 
-  async logout(): Promise<void> {
+  logout(): Promise<void> {
+    const run = this.#logout();
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    const prev = this.#loggingOut;
+    const all = prev === null ? settled : Promise.all([prev, settled]).then(() => undefined);
+    this.#loggingOut = all;
+    void all.then(() => {
+      if (this.#loggingOut === all) this.#loggingOut = null;
+    });
+    return run;
+  }
+
+  async #logout(): Promise<void> {
     await this.#request('hana_logout');
     this.#setIdentity(null);
     this.#setAddresses(null);

@@ -126,7 +126,10 @@ describe('the scope’s email client as an owner action (D447)', () => {
   it('refused before the sign-in: not an on-chain owner, another org’s scope, no email app yet, already added or pending', async () => {
     const { m, app } = await ownerWithApp({ onChain: false });
     const params = (scopeId: string) => ({ scopeId, method: 'propose_change', change: { kind: 'AddEmailClient' } });
-    expect((await postAs(m, `/api/orgs/${m.org}/actions`, { kind: 'owner_action', params: params(app.scope) })).status).toBe(403);
+    const refused = await postAs<{ error: { code: string; message: string } }>(m, `/api/orgs/${m.org}/actions`, { kind: 'owner_action', params: params(app.scope) });
+    expect(refused.status).toBe(403);
+    // D954: the detail under the console's not_owner text, in plain words (no "SetOwners", no "staff proposal").
+    expect(refused.body.error).toEqual({ code: 'not_owner', message: 'The on-chain owners page lists who can do this; if none of them is an owner of your organisation, contact Journear.' });
 
     const other = await seedHotApp();
     await setScope({ id: other.scope, owners: [oidc(m.sub)], action_nonce: 1 });

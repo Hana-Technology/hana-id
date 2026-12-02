@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-02 (SDK 0.5.1: disconnect signs out; logout local first); 2026-12-01 (signing after activate(); Firefox frames); 2026-11-26 (wallet off/on), SDK 0.5.1.
+Last verified against code: 2026-12-02 (SDK 0.5.1: disconnect signs out; logout local first; not-an-on-chain-owner note); 2026-12-01 (signing after activate(); Firefox frames), SDK 0.5.1.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -143,13 +143,15 @@ test and live apps never share addresses.
 <a id="on-chain-owners"></a>**On-chain owners.** Your scope lives on Journear Passport's contract, and its owners there are the
 Google accounts that may change it: add origins to its apps, propose an auto-approve policy, turn raw signing on, add
 a Google client, change its owners. The portal checks this with your **Confirm with Google** sign-in, so an owner in
-the portal who isn't an on-chain owner sees, instead of those forms, one line naming the on-chain owners. Removing an
+the portal who isn't an on-chain owner sees, instead of those forms, a short note: why, and whom to ask (an owner of
+yours who is an on-chain owner), or, when none of your owners is one, to contact Journear, which adds origins for that
+app for now (they take effect after the security delay). Removing an
 origin or the policy, turning raw signing off, suspending and revoking keys work for every owner. An owner invited
 after your scope was set up becomes an on-chain owner like this: an on-chain owner opens the scope's page ("Google
-clients and on-chain owners", linked from that line and from **Login & sessions**), which lists the owners missing on
+clients and on-chain owners", linked from that note and from **Login & sessions**), which lists the owners missing on
 chain, and clicks **Propose: set the on-chain owners to your organisation's owners** (confirmed with Google). The
 change waits the contract's timelock, then any owner clicks **Execute** on the same page. A scope has at most 5
-on-chain owners. If none of your owners is an on-chain owner, ask Journear.
+on-chain owners. If none of your owners is an on-chain owner, contact Journear.
 
 ### Signing in to the portal
 

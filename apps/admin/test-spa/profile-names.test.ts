@@ -6,6 +6,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Answer, type Call, boot, closeWindow } from './boot.ts';
 
+/**
+ * The Users screen opened: its first read is everyone's newest page (D947), awaited and then cleared from the calls, so
+ * a test sees only what its own steps read.
+ */
+async function usersOpened(answer: (c: Call) => Answer) {
+  const s = boot('/users', answer);
+  await vi.waitFor(() => expect(s.api()).toHaveLength(1));
+  expect(s.api()[0]).toMatchObject({ path: '/api/users/search', body: { limit: 25 } });
+  await vi.waitFor(() => expect(s.text()).not.toContain('Searching…'));
+  s.calls.length = 0;
+  return s;
+}
+
+
 const T = Date.UTC(2026, 10, 1, 12, 0, 0);
 const DAY = 86_400_000;
 const MARKUP = '<img src=x onerror=alert(1)>';
@@ -69,8 +83,7 @@ const fact = (root: Root, label: string): string | undefined => {
 };
 
 async function search(answer: (c: Call) => Answer) {
-  const s = boot('/users', answer);
-  await vi.waitFor(() => expect(s.field('q')).toBeTruthy());
+  const s = await usersOpened(answer);
   s.field('q').value = 'acme';
   s.submit();
   await vi.waitFor(() => expect(s.text()).toContain('ann@acme.example'));
@@ -145,8 +158,7 @@ describe('the wallet directory’s user: the account name and each identity’s'
   const user = walletUser({ givenName: 'Ann', familyName: 'Lee' }, [identity('google', '2001', 'root', { givenName: 'Ann', familyName: 'Lee' }), identity('email', 'e1.ann', 'member', null), identity('google', null, 'member', null)]);
 
   it('in the Users screen’s block (a find)', async () => {
-    const s = boot('/users', (c) => (c.path === '/api/users/find' ? { body: { users: [user] } } : { body: { users: [], unverifiedWarning: 'x' } }));
-    await vi.waitFor(() => expect(s.field('q')).toBeTruthy());
+    const s = await usersOpened((c) => (c.path === '/api/users/find' ? { body: { users: [user] } } : { body: { users: [], unverifiedWarning: 'x' } }));
     s.field('q').value = 'u1_AAAAAAAAAAAAAAAAAAAA4A';
     s.field('ticket').value = 'ZD-2';
     s.submit();
@@ -158,8 +170,7 @@ describe('the wallet directory’s user: the account name and each identity’s'
   it('an API without names (no `name` fields): "unknown", never "not set"', async () => {
     const { name: _, ...older } = user;
     const ids = older.identities.map(({ name: __, ...i }) => i);
-    const s = boot('/users', (c) => (c.path === '/api/users/find' ? { body: { users: [{ ...older, identities: ids }] } } : { body: { users: [], unverifiedWarning: 'x' } }));
-    await vi.waitFor(() => expect(s.field('q')).toBeTruthy());
+    const s = await usersOpened((c) => (c.path === '/api/users/find' ? { body: { users: [{ ...older, identities: ids }] } } : { body: { users: [], unverifiedWarning: 'x' } }));
     s.field('q').value = 'u1_AAAAAAAAAAAAAAAAAAAA4A';
     s.field('ticket').value = 'ZD-3';
     s.submit();

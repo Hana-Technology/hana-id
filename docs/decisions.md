@@ -26236,7 +26236,14 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   `platform-guide-java.test.ts` "compiles as printed …": two JVM runs, 1.3 s alone and up to 4.9 s of vitest's 5 s in the
   same loaded runs (10 at a time, load average about 120): nothing to remove, so a limit of its own, 30 s, with the
   measurements in a comment.
-- **The API's whole suite, before and after.** SUITE_NUMBERS
+- **The API's whole suite, before and after** (its main config, as `pnpm verify` runs it first; the old and the new
+  suite one at a time, alternately, twice each, beside 16 CPU burners; load average mean 85, max 132; every run
+  passed): the suite 254–268 s before, 135–151 s after. Inside it, before → after: "six orgs …" 64.5 s and 97.1 s (of
+  its 120 s) → 45 and 72 ms; "an alert whose write fails …" 6.5 s and 18.9 s → 0.54 s; "an org: 1000 …" 15.1 s and
+  35.3 s → 0.58 and 0.88 s; "with 19 other orgs" 25.7 s and 32.9 s → 0.52 and 0.67 s; console-kill-limits' "sustained"
+  35.0 s and 73.4 s → 45 and 74 ms; surface-buckets' console flood of 3 orgs 72.5 s and 76.2 s → 68 and 82 ms. This is
+  where the failures happened: the same tests run alone beside burners never failed (as D944 found, a plain loop
+  doesn't give the suite's own contention).
 - **No product fault.** The time was the tests' own round trips and processes. In production each request makes one
   call to each limiter object it needs; `admitLinkLookup`'s two sequential calls (the member's count is given back if
   the org's refuses) and its alert write behaved as designed in every run, and under contention nothing was admitted

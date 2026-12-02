@@ -8196,7 +8196,7 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     2026-12-01 under other agents' load (load averages 30–100; quiet-machine runs will be shorter) (D942):
     `--full` 11m33s (from 23–26 min on the Tech Lead's runs, about 30 min under the same load): phases 0–1 about 30 s
     warm (the contract and the sandbox suite's compile 1.5 min each from cold, side by side), the unit tests 3–4.5 min
-    (the API's suite is the long pole: 2m56s–4m36s under load, about 2.3 min quiet), then the sandbox suite's lanes
+    (the API's suite is the long pole: 2m56s–4m36s under load, about 2.3 min quiet; since D953 about half that: 135–151 s for its main config beside 16 CPU burners, from 254–268 s), then the sandbox suite's lanes
     (tests/e2e.rs 2m36s, the stamps tests then the API's 2m39s, governance 2m30s–5m51s: its upgrade test slows most
     when the machine is short of CPU) beside Playwright, each browser on its own stack with 5 workers (Chromium 4m49s,
     WebKit 4m50s, Firefox 6m24s); peak memory of the run about 27 GB. The default tier with every job (`verify --base

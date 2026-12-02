@@ -5,7 +5,7 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OTHER_APPS_NAMES_MAX, readOtherApps } from '../src/other-apps.ts';
-import { ORIGIN, appHeaders, call, chain, seedApp, uid } from './helpers.ts';
+import { ORIGIN, appHeaders, call, chain, minuteHeadroom, seedApp, uid } from './helpers.ts';
 import { AUTH, VAULT, hanaHeaders } from './login-helpers.ts';
 
 afterEach(() => vi.restoreAllMocks());
@@ -125,6 +125,9 @@ describe('GET /v1/app otherApps (D912)', () => {
     chain({ [`${uid()}.apps.googleusercontent.com`]: me!.scope });
     const ip = `10.9.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
     const get = (headers: Record<string, string>) => call('/v1/app', { method: 'GET', headers: { ...headers, 'cf-connecting-ip': ip } });
+    // Every read below in one clock minute (the windows are clock minutes): a new minute mid-loop gave the partner a
+    // fresh 20 (38 reads before a 429, D942).
+    await minuteHeadroom(20_000);
     // The partner page reads its own config until its window is used up (the free plan's 20 a minute).
     let partner = 0;
     for (; partner < 40; partner++) if ((await get(appHeaders(me!))).status === 429) break;
@@ -136,7 +139,8 @@ describe('GET /v1/app otherApps (D912)', () => {
     expect((await body(vault)).otherApps).toEqual({ count: 1, names: [nameOf(other!)] });
     // The export window (the auth origin) counts with the Journear pages too.
     expect((await get(hanaHeaders(me!, AUTH))).status).toBe(200);
-  });
+    // Up to ~20 s of the minute's headroom wait, then 44 reads: more than the suite's 30 s.
+  }, 90_000);
 
   it('a failed read leaves the field out (no answer, never “alone”), and the rest of the answer stands', async () => {
     const scope = `s${uid()}`;

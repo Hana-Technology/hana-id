@@ -3,7 +3,7 @@
 // CI's commands; and the pre-push hook's branch filter and refusals, as functions and as the shell hook git runs, in
 // temp git repositories.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -15,7 +15,8 @@ type Pkg = { name: string; dir: string; deps: string[] };
 type Reads = Map<string, { code: Set<string>; test: Set<string> }>;
 type Selection = { all: true; reason: string } | { all: false; names: string[]; reason: string };
 type Cmd = { cmd: string; args: string[]; cwd: string; env: Record<string, string> };
-type Step = { id: string; title: string; phase: number; lane: string; run: Cmd[]; skip: string | null };
+type Stack = { browser: string; base: number; ports: number[] };
+type Step = { id: string; title: string; phase: number; lane: string; run: Cmd[]; skip: string | null; stack?: Stack; after?: string[] };
 type Result = { result: string; ms: number; start: number };
 type Run = { done: Promise<{ ok: boolean; ms: number; failed?: string; cwd?: string }>; stop: () => void };
 type Plan = { mode: string; selection: Selection; jobs: { rust: boolean; web: boolean; evm: boolean }; steps: Step[] };
@@ -35,7 +36,7 @@ interface VerifyModule {
   hasForge(): boolean;
   hasAnvil(): boolean;
   hasEvmDeps(root?: string): boolean;
-  plan(o: { mode: Mode; files: string[] | null; pkgs: Pkg[]; reads: Reads; dirty?: boolean; cpus?: number; forge?: boolean; evmDeps?: boolean; anvil?: boolean }): Plan;
+  plan(o: { mode: Mode; files: string[] | null; pkgs: Pkg[]; reads: Reads; dirty?: boolean; cpus?: number; forge?: boolean; evmDeps?: boolean; anvil?: boolean; portBase?: number | (() => number); sandboxTests?: string[] }): Plan;
   parseArgs(argv: string[]): { mode: Mode; all: boolean; base: string; plan: boolean; json: boolean; files: string[] | null };
   summaryTable(rows: string[][]): string;
   summaryRows(steps: Step[], results: Map<string, Result>, failed: object | null, wallMs: number): string[][];
@@ -47,6 +48,25 @@ interface VerifyModule {
   fmt(ms: number): string;
   failureHint(stepId: string, log: string): string | null;
   SANDBOX_TEST_THREADS: number;
+  SANDBOX_SOLO_BINARIES: string[];
+  UNIT_CONCURRENCY: number;
+  UNIT_LEAD: string;
+  E2E_WORKERS_PER_CORE: number;
+  e2eWorkers(cpus: number, stacks: number): number | null;
+  sandboxBinaries(root?: string): string[];
+  STACK_PORT_OFFSETS: readonly number[];
+  STACK_SPAN: number;
+  LANE_STRIDE: number;
+  DEFAULT_PORT_BASE: number;
+  BROWSER_BLOCKED_PORTS: readonly number[];
+  PORT_BASE_SPACING: { default: number; full: number };
+  BROWSERS: string[];
+  checkoutPortBase(root?: string): number;
+  runPortBase(value?: string, root?: string): number;
+  browserLanes(base: number, browsers: string[]): Stack[];
+  lanesSpan(lanes: Stack[]): string;
+  descendants(pid: number, table?: string): number[];
+  checkLanePorts(lanes: Stack[], deps?: { isListening?: (port: number) => Promise<boolean>; health?: (apiPort: number) => Promise<boolean> }): Promise<string | null>;
 }
 type Update = { localRef: string; localSha: string; remoteRef: string; remoteSha: string };
 type Decision = { action: 'skip' | 'refuse' | 'run'; message: string; args?: string[] };
@@ -221,7 +241,7 @@ describe('the plan', () => {
   const pkgs = V.workspacePackages();
   const reads = V.scanReads(pkgs);
   const plan = (mode: Mode, files: string[] | null, dirty = false, tools: { forge: boolean; evmDeps: boolean; anvil?: boolean } = { forge: true, evmDeps: true }) =>
-    V.plan({ mode, files, pkgs, reads, dirty, cpus: 8, anvil: true, ...tools });
+    V.plan({ mode, files, pkgs, reads, dirty, cpus: 8, anvil: true, portBase: 4830, ...tools });
   const step = (p: Plan, id: string) => {
     const s = p.steps.find((x) => x.id === id);
     if (!s) throw new Error(`no step ${id}`);
@@ -232,25 +252,29 @@ describe('the plan', () => {
 
   it('--quick: lockfile, gitleaks, typecheck, unit tests and docs checks, never the Rust, pack or browser jobs', () => {
     const p = plan('quick', ['packages/web/src/index.ts', 'contracts/hana-signer/src/lib.rs']);
-    expect(ran(p)).toEqual(['install', 'secrets', 'typecheck', 'unit', 'docs']);
-    for (const id of ['contract', 'evm', 'sandbox', 'anvil', 'pack', 'e2e']) expect(step(p, id).skip, id).toBe('not in --quick');
+    expect(ran(p)).toEqual(['install', 'secrets', 'typecheck', 'unit-api', 'unit', 'docs']);
+    for (const id of ['contract', 'sandbox-build', 'evm', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest', 'anvil', 'pack', 'e2e']) expect(step(p, id).skip, id).toBe('not in --quick');
   });
 
   it('default: what CI runs on a PR, by CI’s rules (scripts/ci-changes.mjs)', () => {
     const web = plan('default', ['packages/web/src/index.ts']);
-    expect(ran(web)).toEqual(['install', 'secrets', 'typecheck', 'unit', 'docs', 'pack', 'e2e']);
+    expect(ran(web)).toEqual(['install', 'secrets', 'typecheck', 'unit-api', 'unit', 'docs', 'pack', 'e2e']);
     expect(step(web, 'e2e').run.map(line)).toEqual(['pnpm --filter @hana-id/e2e run e2e --forbid-only --project chromium']);
+    // On the run's own base (HANA_E2E_PORT_BASE, else the checkout's), one stack.
+    // Never a stack it didn't start (HANA_E2E_NO_REUSE: playwright.config.ts then doesn't reuse a listening server).
+    expect(step(web, 'e2e').run[0]!.env).toEqual({ HANA_E2E_PORT_BASE: '4830', HANA_E2E_NO_REUSE: '1' });
+    expect(step(web, 'e2e').title).toBe('Playwright (chromium)');
     expect(step(web, 'contract').skip).toBe('no Rust change');
 
     const rust = plan('default', ['contracts/hana-signer/src/lib.rs']);
-    expect(ran(rust)).toEqual(['install', 'secrets', 'typecheck', 'contract', 'unit', 'docs', 'sandbox']);
+    expect(ran(rust)).toEqual(['install', 'secrets', 'typecheck', 'contract', 'sandbox-build', 'unit-api', 'unit', 'docs', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest']);
     expect(step(rust, 'pack').skip).toBe('no web change');
 
     // The demo guestbook is a contract too (D744): its change runs the contract and sandbox lanes.
     const guestbook = plan('default', ['contracts/hana-guestbook/src/lib.rs']);
-    expect(ran(guestbook)).toEqual(['install', 'secrets', 'typecheck', 'contract', 'unit', 'docs', 'sandbox']);
+    expect(ran(guestbook)).toEqual(ran(rust));
     // And the stamps contract (D796).
-    expect(ran(plan('default', ['contracts/hana-stamps/src/lib.rs']))).toEqual(['install', 'secrets', 'typecheck', 'contract', 'unit', 'docs', 'sandbox']);
+    expect(ran(plan('default', ['contracts/hana-stamps/src/lib.rs']))).toEqual(ran(rust));
 
     const both = plan('default', ['apps/api/src/gas.ts']);
     expect(ran(both)).toContain('contract');
@@ -258,13 +282,15 @@ describe('the plan', () => {
 
     const docs = plan('default', ['docs/operations.md']);
     expect(ran(docs)).toEqual(['install', 'secrets', 'typecheck', 'unit', 'docs']);
+    // A doc the API's suite doesn't read: no lane of its own.
+    expect(step(docs, 'unit').title).not.toContain('but');
     expect(step(docs, 'evm').skip).toBe('no EVM delegate change');
   });
 
   it('the EVM delegate (D841): its change runs forge and the artifacts check, not the Rust lanes', () => {
     const evm = plan('default', ['contracts/evm-delegate/src/HanaDelegateExecutor.sol']);
     // The anvil lane deploys the delegate's artifacts, so it runs too (D868).
-    expect(ran(evm)).toEqual(['install', 'secrets', 'typecheck', 'evm', 'unit', 'docs', 'anvil']);
+    expect(ran(evm)).toEqual(['install', 'secrets', 'typecheck', 'evm', 'unit-api', 'unit', 'docs', 'anvil']);
     expect(step(evm, 'contract').skip).toBe('no Rust change');
     expect(step(evm, 'evm').run.map((c) => [c.cwd, line(c)])).toEqual([
       ['contracts/evm-delegate', 'forge fmt --check'],
@@ -308,45 +334,115 @@ describe('the plan', () => {
 
   it('--full: every package and job whatever changed, Playwright on all three browsers', () => {
     const p = plan('full', ['docs/operations.md']);
-    expect(ran(p)).toEqual(['install', 'secrets', 'typecheck', 'contract', 'reviewed-near', 'evm', 'audit', 'unit', 'docs', 'sandbox', 'anvil', 'pack', 'e2e']);
+    expect(ran(p)).toEqual(['install', 'secrets', 'typecheck', 'contract', 'reviewed-near', 'sandbox-build', 'evm', 'audit', 'unit-api', 'unit', 'docs', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest', 'anvil', 'pack', 'e2e', 'e2e-firefox', 'e2e-webkit']);
     expect(p.selection.all).toBe(true);
     // D885: the reviewed NEAR rebuild, in the contract lane after its builds, only in --full.
     expect(step(p, 'reviewed-near').run.map(line)).toEqual(['pnpm --filter @hana-id/scripts run reviewed-near-rebuild']);
     expect(step(plan('default', ['contracts/hana-stamps/src/lib.rs']), 'reviewed-near').skip).toBe('only in --full');
     expect(step(p, 'typecheck').run.map(line)).toEqual(['pnpm -r --workspace-concurrency=4 --reporter=append-only typecheck']);
-    expect(step(p, 'e2e').run.map(line)).toEqual(['pnpm --filter @hana-id/e2e run e2e --forbid-only --project chromium --project firefox --project webkit']);
+    // A stack per browser (D942): every browser still runs, each on its own ports, LANE_STRIDE apart.
+    expect(['e2e', 'e2e-firefox', 'e2e-webkit'].map((id) => [step(p, id).title, ...step(p, id).run.map((c) => `${c.env.HANA_E2E_PORT_BASE} ${line(c)}`)])).toEqual([
+      ['Playwright (chromium)', '4830 pnpm --filter @hana-id/e2e run e2e --forbid-only --project chromium --workers=2'],
+      ['Playwright (firefox)', '4890 pnpm --filter @hana-id/e2e run e2e --forbid-only --project firefox --workers=2'],
+      ['Playwright (webkit)', '4950 pnpm --filter @hana-id/e2e run e2e --forbid-only --project webkit --workers=2'],
+    ]);
+    expect(p.steps.filter((s) => s.stack).map((s) => s.stack!.browser)).toEqual(V.BROWSERS);
+    // Workers: the default tier's one stack keeps Playwright's own default; the three stacks share the cores.
+    expect(V.e2eWorkers(16, 1)).toBeNull();
+    expect(V.e2eWorkers(16, 3)).toBe(Math.floor(16 * V.E2E_WORKERS_PER_CORE / 3));
+    expect(V.e2eWorkers(4, 3)).toBe(2);
   });
 
-  it('cheapest first: lockfile; gitleaks + typecheck + contract; unit + docs; sandbox beside pack then browsers (D423)', () => {
+  it('cheapest first: lockfile; gitleaks + typecheck + the builds; unit + docs; sandbox lanes beside pack; then a stack per browser (D423, D942)', () => {
     const p = plan('full', null);
-    expect(Object.fromEntries(p.steps.map((s) => [s.id, s.phase]))).toEqual({ install: 0, secrets: 1, typecheck: 1, contract: 1, 'reviewed-near': 1, evm: 1, audit: 1, unit: 2, docs: 2, sandbox: 3, anvil: 3, pack: 3, e2e: 4 });
+    expect(Object.fromEntries(p.steps.map((s) => [s.id, s.phase]))).toEqual({
+      install: 0, secrets: 1, typecheck: 1, contract: 1, 'reviewed-near': 1, 'sandbox-build': 1, evm: 1, audit: 1, 'unit-api': 2, unit: 2, docs: 2,
+      'sandbox-e2e': 3, 'sandbox-governance': 3, sandbox: 3, 'sandbox-rest': 3, anvil: 3, pack: 3, e2e: 3, 'e2e-firefox': 3, 'e2e-webkit': 3,
+    });
     const laneIds = (ph: number) => V.lanes(p.steps, ph).map(([lane, steps]) => [lane, steps.map((s) => s.id)]);
-    expect(laneIds(1)).toEqual([['secrets', ['secrets']], ['typecheck', ['typecheck']], ['contract', ['contract', 'reviewed-near']], ['evm', ['evm']], ['audit', ['audit']]]);
-    // The pack check and Playwright one after the other (both build @hana-id/web), beside the sandbox nodes.
-    expect(laneIds(3)).toEqual([['sandbox', ['sandbox']], ['anvil', ['anvil']], ['web', ['pack']]]);
-    // Playwright alone, after the sandbox nodes are gone (Firefox timed out beside them, 2026-11-06).
-    expect(laneIds(4)).toEqual([['e2e', ['e2e']]]);
-    // The table lists the steps in the order they start.
-    expect(p.steps.map((s) => s.id)).toEqual(['install', 'secrets', 'typecheck', 'contract', 'reviewed-near', 'evm', 'audit', 'unit', 'docs', 'sandbox', 'anvil', 'pack', 'e2e']);
+    expect(laneIds(1)).toEqual([['secrets', ['secrets']], ['typecheck', ['typecheck']], ['contract', ['contract', 'reviewed-near']], ['sandbox-build', ['sandbox-build']], ['evm', ['evm']], ['audit', ['audit']]]);
+    // The sandbox suite's lanes, the anvil lane, the pack check and a stack per browser, side by side; each browser
+    // after the pack check (it rewrites @hana-id/web's generated envs and dist/ while a stack's build bundles them).
+    expect(laneIds(3)).toEqual([
+      ['sandbox-e2e', ['sandbox-e2e']], ['sandbox-governance', ['sandbox-governance']], ['sandbox', ['sandbox']], ['sandbox-rest', ['sandbox-rest']],
+      ['anvil', ['anvil']], ['pack', ['pack']], ['e2e', ['e2e']], ['e2e-firefox', ['e2e-firefox']], ['e2e-webkit', ['e2e-webkit']],
+    ]);
+    for (const id of ['e2e', 'e2e-firefox', 'e2e-webkit']) expect(step(p, id).after, id).toEqual(['pack']);
+    expect(laneIds(4)).toEqual([]);
   });
 
   it('the unit tests share their phase with the docs checks only, in every tier (D140: PGlite and workerd time out under load)', () => {
     for (const p of [plan('full', null), plan('default', ['apps/api/src/gas.ts']), plan('quick', ['apps/api/src/gas.ts'])]) {
       const unit = step(p, 'unit');
-      expect(p.steps.filter((s) => s.phase === unit.phase).map((s) => s.id).sort()).toEqual(['docs', 'unit']);
+      expect(p.steps.filter((s) => s.phase === unit.phase).map((s) => s.id).sort()).toEqual(['docs', 'unit', 'unit-api']);
     }
   });
 
   it('skipped steps leave their lane: a web-only change runs the pack check then Playwright alone in the last phase', () => {
     const web = plan('default', ['packages/web/src/index.ts']);
-    expect(V.lanes(web.steps, 3).map(([lane, steps]) => [lane, steps.map((s) => s.id)])).toEqual([['web', ['pack']]]);
-    expect(V.lanes(web.steps, 4).map(([lane, steps]) => [lane, steps.map((s) => s.id)])).toEqual([['e2e', ['e2e']]]);
+    expect(V.lanes(web.steps, 3).map(([lane, steps]) => [lane, steps.map((s) => s.id)])).toEqual([['pack', ['pack']], ['e2e', ['e2e']]]);
+    expect(step(web, 'e2e').after).toEqual(['pack']);
     expect(V.lanes(plan('quick', null).steps, 3)).toEqual([]);
   });
 
-  it(`sandbox e2e: ${V.SANDBOX_TEST_THREADS} tests at a time, each on its own sandbox node`, () => {
-    expect(step(plan('full', null), 'sandbox').run.map(line)).toEqual([`cargo test --locked -- --test-threads=${V.SANDBOX_TEST_THREADS}`, 'pnpm --filter @hana-id/api run test:sandbox']);
-    expect(step(plan('full', null), 'sandbox').run[1]!.env).toEqual({ HANA_SANDBOX_REQUIRED: '1' });
+  it(`sandbox e2e: built in phase 1, then its long binaries in lanes of their own, ${V.SANDBOX_TEST_THREADS} tests at a time each, the API's tests after the stamps tests`, () => {
+    const p = plan('full', null);
+    const T = `-- --test-threads=${V.SANDBOX_TEST_THREADS}`;
+    expect(step(p, 'sandbox-build').run.map(line)).toEqual(['cargo test --locked --no-run']);
+    expect(step(p, 'sandbox-e2e').run.map(line)).toEqual([`cargo test --locked --test e2e ${T}`]);
+    expect(step(p, 'sandbox-governance').run.map(line)).toEqual([`cargo test --locked --test governance ${T}`]);
+    // The API's tests read the stamps wasm the stamps tests build: one after the other in a lane.
+    expect(step(p, 'sandbox').run.map(line)).toEqual([`cargo test --locked --test stamps ${T}`, 'pnpm --filter @hana-id/api run test:sandbox']);
+    expect(step(p, 'sandbox').run[1]!.env).toEqual({ HANA_SANDBOX_REQUIRED: '1' });
+    expect(step(p, 'sandbox-rest').run.map(line)).toEqual([`cargo test --locked --lib --bins --test email --test guestbook --test layouts ${T}`, 'cargo test --locked --doc']);
+    for (const id of ['sandbox-build', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest']) expect(step(p, id).run[0]!.cwd).toBe('contracts/integration-tests');
+  });
+
+  it('sandbox e2e without a working cargo: tests/*.rs and tests/*/main.rs, as Cargo discovers them', () => {
+    const root = testTempDir('hana-verify-sandbox-');
+    const tests = join(root, 'contracts/integration-tests/tests');
+    mkdirSync(join(tests, 'big'), { recursive: true });
+    mkdirSync(join(tests, 'common'));
+    writeFileSync(join(tests, 'one.rs'), '');
+    writeFileSync(join(tests, 'big', 'main.rs'), '');
+    writeFileSync(join(tests, 'common', 'mod.rs'), '');
+    expect(V.sandboxBinaries(root)).toEqual(['big', 'one']);
+  });
+
+  it("sandbox e2e: every target `cargo test` runs (CI's one command), exactly once across the lanes; a new tests/*.rs joins the last lane", () => {
+    // What Cargo itself reports as the crate's targets (asked here, not through verify): every test target must be in
+    // a lane, and the other kinds must be ones the lanes run (`--lib`, `--bins`).
+    const meta = spawnSync('cargo', ['metadata', '--no-deps', '--offline', '--format-version', '1'], { cwd: join(repoRoot, 'contracts/integration-tests'), encoding: 'utf8' });
+    const crate = join(repoRoot, 'contracts/integration-tests/tests');
+    const cargoTargets: { kind: string[]; name: string }[] =
+      meta.status === 0
+        ? (JSON.parse(meta.stdout) as { packages: { targets: { kind: string[]; name: string }[] }[] }).packages.flatMap((p) => p.targets)
+        : // No cargo here (a TypeScript-only machine): Cargo's auto-discovery, from the files.
+          [{ kind: ['lib'], name: 'integration_tests' }, ...readdirSync(crate).filter((f) => f.endsWith('.rs') || existsSync(join(crate, f, 'main.rs'))).map((f) => ({ kind: ['test'], name: f.replace(/\.rs$/u, '') }))];
+    const cargoTests = cargoTargets.filter((t) => t.kind.includes('test')).map((t) => t.name).sort();
+    expect(cargoTests.length).toBeGreaterThan(0);
+    expect(V.sandboxBinaries()).toEqual(cargoTests);
+    expect(cargoTargets.flatMap((t) => t.kind).filter((k) => !['lib', 'bin', 'test'].includes(k))).toEqual([]);
+    expect(V.SANDBOX_SOLO_BINARIES.every((b) => cargoTests.includes(b))).toBe(true);
+    const targets = (sandboxTests: string[]) => {
+      const p = V.plan({ mode: 'full', files: null, pkgs, reads, cpus: 8, forge: true, evmDeps: true, anvil: true, portBase: 4830, sandboxTests });
+      const out: string[] = [];
+      for (const s of p.steps.filter((x) => x.phase === 3 && x.id.startsWith('sandbox'))) {
+        for (const c of s.run.filter((x) => x.cmd === 'cargo')) {
+          const a = c.args;
+          if (a.includes('--doc')) out.push('doc');
+          if (a.includes('--lib')) out.push('lib');
+          if (a.includes('--bins')) out.push('bins');
+          a.forEach((x, i) => x === '--test' && out.push(`test ${a[i + 1]}`));
+          if (!a.includes('--doc')) expect(a.slice(a.indexOf('--'))).toEqual(['--', `--test-threads=${V.SANDBOX_TEST_THREADS}`]);
+        }
+      }
+      return out.sort();
+    };
+    expect(targets(cargoTests)).toEqual(['bins', 'doc', 'lib', ...cargoTests.map((b) => `test ${b}`)].sort());
+    // The plan's default reads them the same way.
+    expect(targets(V.sandboxBinaries())).toEqual(targets(cargoTests));
+    expect(targets([...V.sandboxBinaries(), 'new_suite'])).toContain('test new_suite');
   });
 
   it('unit tests: the selected packages but the docs ones, 4 at a time, CI=true (vitest refuses a stray .only)', () => {
@@ -355,6 +451,7 @@ describe('the plan', () => {
     expect(unit).toHaveLength(1);
     expect(unit[0]!.env).toEqual({ CI: 'true' });
     expect(unit[0]!.args).toContain('--workspace-concurrency=4');
+    expect(p.steps.some((s) => s.id === 'unit-api')).toBe(false);
     expect(unit[0]!.args).toContain('@hana-id/scripts');
     for (const d of V.DOCS_PACKAGES) expect(unit[0]!.args).not.toContain(d);
     expect(step(p, 'typecheck').run[0]!.args).toContain('@hana-id/playbooks');
@@ -362,6 +459,21 @@ describe('the plan', () => {
       'pnpm --filter @hana-id/playbooks --filter @hana-id/example-identity-verify --reporter=append-only test',
       'pnpm --filter @hana-id/core exec vitest run test/integration-doc.test.ts',
     ]);
+  });
+
+  it(`unit tests: the API's suite first, in a lane of its own; the rest ${V.UNIT_CONCURRENCY - 1} at a time beside it (${V.UNIT_CONCURRENCY} packages in all, D140, D942)`, () => {
+    const all = plan('full', null);
+    expect(step(all, 'unit-api').run.map((c) => [line(c), c.env])).toEqual([[`pnpm --filter ${V.UNIT_LEAD} --reporter=append-only test`, { CI: 'true' }]]);
+    expect(step(all, 'unit').run.map(line)).toEqual([`pnpm -r --filter !${V.UNIT_LEAD} --workspace-concurrency=${V.UNIT_CONCURRENCY - 1} --reporter=append-only test`]);
+    expect(step(all, 'unit').title).toBe(`unit tests (all packages but ${V.UNIT_LEAD})`);
+    // A selection with the API in it: the API alone, the rest by name without it, every one of them once.
+    const some = plan('default', ['apps/api/src/gas.ts']);
+    const rest = step(some, 'unit').run[0]!.args;
+    expect(rest).not.toContain(V.UNIT_LEAD);
+    expect(rest).toContain(`--workspace-concurrency=${V.UNIT_CONCURRENCY - 1}`);
+    const named = rest.filter((a, i) => rest[i - 1] === '--filter');
+    if (some.selection.all) throw new Error('a change to the API selects some packages, not all');
+    expect([...named, V.UNIT_LEAD].sort()).toEqual(some.selection.names.filter((n) => !V.DOCS_PACKAGES.includes(n)).sort());
   });
 
   it('nothing changed: typecheck and unit tests skip; gitleaks and the docs checks still run', () => {
@@ -388,11 +500,11 @@ describe('the plan', () => {
 describe('.github/workflows/ci.yml: every job has its step, with the same commands', () => {
   const yml = readFileSync(join(repoRoot, '.github', 'workflows', 'ci.yml'), 'utf8');
   const jobs = [...yml.slice(yml.indexOf('\njobs:\n')).matchAll(/\n {2}([a-z0-9-]+):\n/gu)].map((m) => m[1]);
-  const p = V.plan({ mode: 'full', files: null, pkgs: V.workspacePackages(), reads: V.scanReads(V.workspacePackages()), cpus: 8 });
+  const p = V.plan({ mode: 'full', files: null, pkgs: V.workspacePackages(), reads: V.scanReads(V.workspacePackages()), cpus: 8, portBase: 4830 });
   const cmds = (...ids: string[]) => p.steps.filter((s) => ids.includes(s.id)).flatMap((s) => s.run.map((c) => [c.cmd, ...c.args].join(' ')));
 
   it('knows every CI job (a new job needs a verify step, or a reason here)', () => {
-    const covered: Record<string, string[]> = { audit: ['audit'], changes: [], secrets: ['secrets'], contract: ['contract'], evm: ['evm'], typescript: ['install', 'typecheck', 'unit', 'anvil'], packages: ['pack'], playwright: ['e2e'], e2e: ['sandbox'] };
+    const covered: Record<string, string[]> = { audit: ['audit'], changes: [], secrets: ['secrets'], contract: ['contract'], evm: ['evm'], typescript: ['install', 'typecheck', 'unit', 'anvil'], packages: ['pack'], playwright: ['e2e', 'e2e-firefox', 'e2e-webkit'], e2e: ['sandbox-build', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest'] };
     expect(jobs.sort()).toEqual(Object.keys(covered).sort());
   });
 
@@ -405,8 +517,9 @@ describe('.github/workflows/ci.yml: every job has its step, with the same comman
       expect(yml, c).toContain(`run: ${c}`);
     }
     expect(cmds('contract')).toEqual(['cargo test --locked', 'cargo near build non-reproducible-wasm', 'cargo test --locked', 'cargo near build non-reproducible-wasm', 'cargo test --locked', 'cargo near build non-reproducible-wasm']);
-    // CI's e2e job runs both, the second required (HANA_SANDBOX_REQUIRED, D857).
-    expect(cmds('sandbox')).toEqual([`cargo test --locked -- --test-threads=${V.SANDBOX_TEST_THREADS}`, 'pnpm --filter @hana-id/api run test:sandbox']);
+    // CI's e2e job runs both, the second required (HANA_SANDBOX_REQUIRED, D857); verify runs the same targets in lanes
+    // (the plan's test above: each target once, at the same thread count) and the same API command, last.
+    expect(cmds('sandbox').at(-1)).toBe('pnpm --filter @hana-id/api run test:sandbox');
     expect(yml).toContain('run: pnpm --filter @hana-id/api run test:sandbox');
     expect(yml).toContain("HANA_SANDBOX_REQUIRED: '1'");
     // The anvil lane (D868) in the TypeScript job, which has Foundry: required there, as verify runs it.
@@ -432,6 +545,110 @@ describe('.github/workflows/ci.yml: every job has its step, with the same comman
     expect(yml).toContain('working-directory: contracts/hana-guestbook');
     expect(yml).toContain('working-directory: contracts/hana-stamps');
     expect(p.steps.find((s) => s.id === 'sandbox')!.run[0]!.cwd).toBe('contracts/integration-tests');
+  });
+});
+
+describe("the Playwright stacks' ports (D942)", () => {
+  it("knows the stack's ports, its default base and the browsers' bad ports as apps/e2e does", async () => {
+    const ports = (await import(pathToFileURL(join(repoRoot, 'apps/e2e/src/ports.ts')).href)) as { portsFrom(b: number): Record<string, number>; DEFAULT_PORT_BASE: number; BROWSER_BLOCKED_PORTS: ReadonlySet<number> };
+    expect([...V.STACK_PORT_OFFSETS]).toEqual(Object.values(ports.portsFrom(0)).sort((a, b) => a - b));
+    expect(V.STACK_SPAN).toBe(51);
+    expect(V.DEFAULT_PORT_BASE).toBe(ports.DEFAULT_PORT_BASE);
+    expect([...V.BROWSER_BLOCKED_PORTS]).toEqual([...ports.BROWSER_BLOCKED_PORTS]);
+  });
+
+  it("picks a checkout's default base as apps/e2e/src/checkout-port.ts does: 4410 in the main checkout, a hashed one in a worktree", async () => {
+    const cp = (await import(pathToFileURL(join(repoRoot, 'apps/e2e/src/checkout-port.ts')).href)) as { checkoutPortBase(root: string, linked?: boolean): number };
+    const dir = testTempDir('hana-verify-ports-');
+    const main = join(dir, 'main');
+    mkdirSync(join(main, '.git'), { recursive: true });
+    expect(V.checkoutPortBase(main)).toBe(4410);
+    for (let i = 0; i < 12; i++) {
+      const linked = join(dir, `wt-${i}`);
+      mkdirSync(linked);
+      writeFileSync(join(linked, '.git'), 'gitdir: elsewhere\n');
+      expect(V.checkoutPortBase(linked), linked).toBe(cp.checkoutPortBase(linked, true));
+    }
+    expect(V.checkoutPortBase(repoRoot)).toBe(cp.checkoutPortBase(repoRoot));
+  });
+
+  it('takes HANA_E2E_PORT_BASE when set, refusing what the stack refuses', () => {
+    expect(V.runPortBase('4830')).toBe(4830);
+    expect(V.runPortBase(' 5430 ')).toBe(5430);
+    expect(V.runPortBase('', repoRoot)).toBe(V.checkoutPortBase(repoRoot));
+    // With no argument it reads HANA_E2E_PORT_BASE (unset: the checkout's).
+    const env = process.env.HANA_E2E_PORT_BASE;
+    expect(V.runPortBase()).toBe(env?.trim() ? Number(env) : V.checkoutPortBase());
+    for (const bad of ['abc', '1000', '65500', '4830.5', '-4830']) expect(() => V.runPortBase(bad), bad).toThrow(/HANA_E2E_PORT_BASE must be an integer/u);
+  });
+
+  it('puts each browser on its own stack, LANE_STRIDE apart, never sharing a port', () => {
+    const lanes = V.browserLanes(4830, V.BROWSERS);
+    expect(lanes.map((l) => [l.browser, l.base])).toEqual([['chromium', 4830], ['firefox', 4890], ['webkit', 4950]]);
+    expect(V.LANE_STRIDE).toBeGreaterThanOrEqual(V.STACK_SPAN);
+    const all = lanes.flatMap((l) => l.ports);
+    expect(new Set(all).size).toBe(all.length);
+    expect(lanes[0]!.ports).toEqual(V.STACK_PORT_OFFSETS.map((o) => 4830 + o));
+    expect(V.lanesSpan(lanes)).toBe('4830 … 5000');
+    // The default tier: Chromium alone, on the base itself.
+    expect(V.browserLanes(4830, ['chromium']).map((l) => l.base)).toEqual([4830]);
+  });
+
+  it('refuses a base whose stacks would land on a port browsers refuse, or past 65535, naming the stack', () => {
+    // 4950: Firefox's stack on 5010 would put its EVM RPC on 5060 (SIP).
+    expect(() => V.browserLanes(4950, V.BROWSERS)).toThrow(/firefox's stack \(base 5010\) would use port 5060/u);
+    expect(() => V.browserLanes(4950, ['chromium'])).not.toThrow();
+    expect(() => V.browserLanes(65_400, V.BROWSERS)).toThrow(/past 65535/u);
+  });
+
+  it('two runs side by side never meet when their bases are PORT_BASE_SPACING apart', () => {
+    const full = V.LANE_STRIDE * (V.BROWSERS.length - 1) + V.STACK_SPAN;
+    expect(V.PORT_BASE_SPACING.full).toBeGreaterThanOrEqual(full);
+    expect(V.PORT_BASE_SPACING.default).toBeGreaterThanOrEqual(V.STACK_SPAN);
+    const a = V.browserLanes(5430, V.BROWSERS).flatMap((l) => l.ports);
+    const b = V.browserLanes(5430 + V.PORT_BASE_SPACING.full, V.BROWSERS).flatMap((l) => l.ports);
+    expect(a.filter((p) => b.includes(p))).toEqual([]);
+    // 100 apart (the habit before D942) is enough for the default tier, not for two --full runs.
+    const c = V.browserLanes(5130, V.BROWSERS).flatMap((l) => l.ports);
+    const d = V.browserLanes(5230, V.BROWSERS).flatMap((l) => l.ports);
+    expect(c.some((p) => d.includes(p))).toBe(true);
+    expect(V.browserLanes(5130, ['chromium'])[0]!.ports.some((p) => V.browserLanes(5230, ['chromium'])[0]!.ports.includes(p))).toBe(false);
+  });
+
+  it('checks before the run that every port of every stack is free', async () => {
+    const lanes = V.browserLanes(4830, V.BROWSERS);
+    expect(await V.checkLanePorts(lanes, { isListening: async () => false, health: async () => false })).toBeNull();
+    // A stack already up on Firefox's own base (one a stopped run left behind): refused too, saying what it is.
+    const upOn4890 = (p: number) => p >= 4890 && p <= 4940;
+    const left = await V.checkLanePorts(lanes, { isListening: async (p) => upOn4890(p), health: async (api) => api === 4920 });
+    expect(left).toMatch(/firefox's stack \(base 4890 … 4940\): ports 4890, .* in use \(an e2e stack is up on base 4890: stop it/u);
+    // Another run's stack on an overlapping base (here 4910 … 4960): an error at once, naming the ports and the way out.
+    const other = new Set(V.STACK_PORT_OFFSETS.map((o) => 4910 + o));
+    const err = await V.checkLanePorts(lanes, { isListening: async (p) => other.has(p), health: async () => false });
+    expect(err).toMatch(/firefox's stack \(base 4890 … 4940\): ports 4910, 4911, 4920, 4921, 4930, 4931, 4940 in use/u);
+    expect(err).toMatch(/webkit's stack \(base 4950 … 5000\): ports 4950, 4951, 4952, 4953, 4960/u);
+    expect(err).toContain('4830 … 5000');
+    expect(err).toContain(`at least ${V.PORT_BASE_SPACING.full} apart`);
+    expect(err).not.toContain('chromium');
+  });
+
+  it('finds every descendant of a process, also those in another process group (a stopped step leaves none behind)', () => {
+    const table = ['  1     0', ' 10     1', ' 11    10', ' 12    11', ' 13    10', ' 20     1', ' 21    20'].join('\n');
+    expect(V.descendants(10, table).sort((a, b) => a - b)).toEqual([11, 12, 13]);
+    expect(V.descendants(12, table)).toEqual([]);
+  });
+
+  it('sees a real listener on a stack port', async () => {
+    const { createServer } = await import('node:net');
+    const server = createServer();
+    const port = await new Promise<number>((res) => server.listen(0, '127.0.0.1', () => res((server.address() as { port: number }).port)));
+    const lane = { browser: 'chromium', base: port, ports: [port] };
+    try {
+      expect(await V.checkLanePorts([lane], { health: async () => false })).toMatch(new RegExp(`port ${port} in use`, 'u'));
+    } finally {
+      await new Promise((res) => server.close(res));
+    }
+    expect(await V.checkLanePorts([lane], { health: async () => false })).toBeNull();
   });
 });
 
@@ -563,6 +780,27 @@ describe('the run: phases in order, lanes side by side, a lane one step at a tim
     expect(out.results.get('pack')!.result).toBe('stopped');
     expect(out.results.has('e2e')).toBe(false);
     expect(out.results.has('later')).toBe(false);
+  });
+
+  it('a step that waits on another lane\'s step (`after`) starts when it ends, beside the rest of its phase', async () => {
+    const f = fake({ sandbox: 80, pack: 10, e2e: 10, firefox: 10 });
+    const withAfter = [st('install', 0), st('sandbox', 1), st('pack', 1), { ...st('e2e', 1, 'e2e'), after: ['pack'] }, { ...st('firefox', 1, 'firefox'), after: ['pack'] }];
+    const out = await scheduled({ steps: withAfter }, { ...quiet, run: f.run });
+    expect(out.failed).toBeNull();
+    expect(f.events).toEqual(['start install', 'end install', 'start sandbox', 'start pack', 'end pack', 'start e2e', 'start firefox', 'end e2e', 'end firefox', 'end sandbox']);
+    expect(out.results.get('e2e')!.start).toBe(15);
+    // A skipped step is no wait.
+    const g = fake({ e2e: 10 });
+    await scheduled({ steps: [st('pack', 0, 'pack', 'no web change'), { ...st('e2e', 0), after: ['pack'] }] }, { ...quiet, run: g.run });
+    expect(g.events).toEqual(['start e2e', 'end e2e']);
+  });
+
+  it('a failure while a step waits on another lane: the waiting step never starts', async () => {
+    const f = fake({ sandbox: 5, pack: 1_000 }, ['sandbox']);
+    const out = await scheduled({ steps: [st('sandbox', 0), st('pack', 0), { ...st('e2e', 0, 'e2e'), after: ['pack'] }] }, { ...quiet, run: f.run });
+    expect(out.failed?.s.id).toBe('sandbox');
+    expect(f.events).toEqual(['start sandbox', 'start pack', 'end sandbox', 'stop pack', 'end pack']);
+    expect(out.results.has('e2e')).toBe(false);
   });
 
   it('a failure in an early phase starts nothing after it', async () => {

@@ -275,8 +275,22 @@ fn build_wasm(crate_dir: &str, wasm_name: &str, override_var: &str) -> Result<Ve
     build_wasm_at(&contracts_dir().join(crate_dir), wasm_name, &Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("wasm"), &[])
 }
 
-/// `cargo near build non-reproducible-wasm <extra>` in `dir`, into `target`.
+/// An exclusive lock on `<dir>.lock`, a file beside `dir`, held until the returned file is dropped. The test binaries
+/// may run side by side (`pnpm verify` runs them in lanes, D942), each building into, extracting into or downloading
+/// into the same folders under `target/`: whatever writes or reads one of them holds its lock, so no process reads a
+/// file another is rewriting. The OS releases the lock when the process ends, so a killed run leaves none behind.
+fn lock_beside(dir: &Path) -> Result<std::fs::File> {
+    let parent = dir.parent().context("a lock beside a folder with no parent")?;
+    std::fs::create_dir_all(parent)?;
+    let name = format!("{}.lock", dir.file_name().context("a lock beside a folder with no name")?.to_string_lossy());
+    let file = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(parent.join(&name)).with_context(|| format!("opening {name}"))?;
+    file.lock().with_context(|| format!("locking {name}"))?;
+    Ok(file)
+}
+
+/// `cargo near build non-reproducible-wasm <extra>` in `dir`, into `target` (under `target`'s lock).
 fn build_wasm_at(dir: &Path, wasm_name: &str, target: &Path, extra: &[&str]) -> Result<Vec<u8>> {
+    let _lock = lock_beside(target)?;
     let crate_dir = dir.display().to_string();
     let mut cmd = Command::new("cargo");
     cmd.args(["near", "build", "non-reproducible-wasm"]).args(extra).current_dir(dir);
@@ -384,6 +398,8 @@ fn build_v3() -> Result<Vec<u8>> {
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
     let src = target.join("v3-src").join(V3_COMMIT);
     let crate_dir = src.join("contracts").join("hana-signer");
+    // The export and the manifest edit under the copy's lock (another test binary may be making the same copy).
+    let _lock = lock_beside(&target.join("v3-src"))?;
     if !crate_dir.join("Cargo.toml").exists() {
         std::fs::create_dir_all(&src)?;
         let tar = target.join("v3-src").join(format!("{V3_COMMIT}.tar"));
@@ -441,6 +457,8 @@ fn fetch_sputnik() -> Result<Vec<u8>> {
         return check(std::fs::read(&path).with_context(|| format!("reading SPUTNIK_DAO_WASM={path}"))?, &path);
     }
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("sputnik");
+    // The cache read and the download under the cache's lock (another test binary may be downloading it).
+    let _lock = lock_beside(&dir)?;
     let cached = dir.join(format!("{want}.wasm"));
     if let Ok(bytes) = std::fs::read(&cached) {
         return check(bytes, &cached.display().to_string());

@@ -106,7 +106,9 @@ test.describe('signing in (Cloudflare Access, the staff list)', () => {
   test('staff sign in through Access and land on System status, named in the sidebar', async ({ page, lane }, info) => {
     await signIn(page, lane, 'staff', '/');
     await expect(page.getByRole('heading', { name: 'System status', exact: true })).toBeVisible();
-    await expect(page.locator('#who')).toHaveText(`Signed in as ${STAFF}`);
+    // The name, then the low-key link to the staff member's own page (D951).
+    await expect(page.locator('#who > span')).toHaveText(`Signed in as ${STAFF}`);
+    await expect(page.locator('#who')).toHaveText(`Signed in as ${STAFF}Your account`);
     await expect(page.locator('#env')).toHaveText('local-e2e');
     await shot(page, info, 'signed-in-status');
   });

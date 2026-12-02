@@ -115,8 +115,13 @@ test.describe('EVM', () => {
     const a = await context.newPage();
     await openPartner(a, app);
     const { evm } = await login(a); // waits until the session is stored, so the second tab unlocks
-    await clickAction(a, 'connect', 'wagmiConnect');
-    expect((await okValue<{ accounts: string[] }>(a, 'connect')).accounts).toEqual([evm]);
+    // wagmi connects by itself on the sign-in (its EIP-6963 connector hears accountsChanged).
+    await expect
+      .poll(async () => {
+        await runAction(a, 'shown', 'wagmiAccount');
+        return okValue(a, 'shown');
+      })
+      .toEqual({ status: 'connected', address: evm });
     const b = await context.newPage();
     await openPartner(b, app);
     expect(await status(b)).toBe('logged_in');

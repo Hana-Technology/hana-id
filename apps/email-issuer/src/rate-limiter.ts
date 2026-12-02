@@ -25,8 +25,11 @@
 // - `staffAction` / `unstaffAction`: the per-mailbox cap on staff actions (1 a day, 3 in 30 days per kind; a mail the
 //   provider refused gives its place back); `issueGrant`, `activateGrant`, `revokeTickets`;
 // - `reserveDomain` / `domainVerified` (a `dom:` object): one code mail to a recipient domain, within its day (which
-//   grows with its verified logins) and the requester prefixes' shares of it; a verified challenge's mails come back.
+//   grows with its verified logins) and the requester prefixes' shares of it; a verified challenge's mails come back;
+// - `takeDirectoryRows` / `settleDirectoryRows` / `directoryAlertSent` / `directoryReadCount` (a `staff-dir:` object per
+//   staff member, D951): the staff directory's sliding read window, which refuses, and its UTC day, which only alerts.
 import { DurableObject } from 'cloudflare:workers';
+import type { DirectoryDailyAlert, DirectoryReadCount } from '@hana-id/console-core';
 import type { Env } from './env.ts';
 import {
   BUDGET_LOG_AT,
@@ -96,8 +99,19 @@ export type Reserved = { ok: true; reservation: Reservation; owner: 'ticket' | '
 export type Guess = { ok: true; reservation: Reservation; tripped?: 'backstop' | 'ceiling' } | { ok: false; reason: 'locked'; retryAfterMs: number };
 export type DomainReserved = { ok: true; reservation: Reservation; filled: boolean; cap: number } | { ok: false; limit: 'domain' | 'prefix' };
 export type Budget = { ok: true; reservation: Reservation; crossed: string[] } | { ok: false; limit: 'global' | 'app' | 'reserve' | 'owner' | 'staff' };
-/** A row grant of `takeRows`: how many rows the read may return, or the window that is full. */
-export type RowGrant = { ok: true; granted: number; keys: string[] } | { ok: false; limit: string; max: number; retryAfterMs: number };
+/** The staff directory's read limit and daily alert (limits.ts DIRECTORY_READ_POLICY, D951). */
+export interface DirectoryReadPolicy {
+  limit: number;
+  windowMs: number;
+  alertAfter: number;
+  alertRetryMs: number;
+}
+/** A grant of `takeDirectoryRows`: how many rows the read may return and its instant, or when a read fits again. */
+export type DirectoryGrant = { ok: true; granted: number; at: number } | { ok: false; limit: number; windowMs: number; retryAfterMs: number };
+/** What settling a grant found: the day's alert, when this read is the one that hands it out. */
+export interface DirectorySettled {
+  alert: DirectoryDailyAlert | null;
+}
 /**
  * Which pool a mail may draw on: a user's (the general pool); an owner's (the owner pool, a fresh ticket's only below
  * half of it, then the general pool like a user's; `owner_aged`: a ticket ≥ 7 days old or an unlock grant); staff's.
@@ -137,6 +151,17 @@ const staffLog = (kind: string) => `staff-log:${kind}`;
 const ticketsKey = (addrKey: string) => `tickets:${addrKey}`;
 /** A recipient domain's verified logins per UTC day (kept for the trailing window). */
 const verifiedKey = (day: number) => `verified@${day}`;
+/**
+ * The staff directory's read window (D951): `[at ms, rows]`, one entry per instant, pruned to the window on each take
+ * (so at most `limit` entries: each holds at least one row). No `@`: the alarm keeps it a day past its newest entry.
+ */
+const DIR_RECENT_KEY = 'directory:recent';
+/** The UTC day's rows: the key D275's day window used, so the day's count carries over the change (and a rollback). */
+const dirDayKey = (day: number) => `directory:rows:1d@${day}`;
+/** The day's alert: handed out at `claimedAt`, or confirmed sent at `sentAt`. */
+const dirAlertKey = (day: number) => `directory:alert@${day}`;
+type DirAlertState = { claimedAt: number } | { sentAt: number };
+const isoDay = (day: number): string => new Date(day).toISOString().slice(0, 10);
 
 interface Slot {
   l: Limit;
@@ -202,36 +227,94 @@ export class RateLimiter extends DurableObject<Env> {
     }
   }
 
-  // ---- the user directory's row budget (a `staff-dir:` object per staff member, DirectoryRpc) ----
+  // ---- the staff directory's read limit and daily alert (a `staff-dir:` object per staff member, DirectoryRpc; D951) ----
 
-  /**
-   * Takes up to `want` rows from every window at once: as many as the fullest window has left (at least one), or none
-   * and the first full window when any has nothing left. The caller reads at most `granted` rows and gives back what it
-   * didn't return (`returnRows`).
-   */
-  async takeRows(limits: readonly Limit[], want: number, now: number = Date.now()): Promise<RowGrant> {
-    if (!Number.isSafeInteger(want) || want < 1) throw new RangeError('want must be a positive integer');
-    const slots = limits.map((l) => this.slot(l, now));
-    const full = this.firstFull(slots, now);
-    if (full) {
-      const l = limits.find((x) => x.name === full.limit)!;
-      return { ok: false, limit: full.limit, max: l.max, retryAfterMs: full.retryAfterMs };
-    }
-    const granted = Math.min(want, ...slots.map((s) => s.l.max - s.count));
-    for (const s of slots) this.kv().put(s.key, s.count + granted);
-    await this.sweepAt(now + DAY);
-    return { ok: true, granted, keys: slots.map((s) => s.key) };
+  /** The read limit's sliding window at `now`: its `[at, rows]` entries younger than `windowMs`, oldest first. */
+  private dirRecent(windowMs: number, now: number): [number, number][] {
+    return (this.kv().get<[number, number][]>(DIR_RECENT_KEY) ?? []).filter(([at, n]) => n > 0 && now - at < windowMs).sort((a, b) => a[0] - b[0]);
   }
 
-  /** Gives back `n` rows of a grant to the windows it counted (a window that ended since is gone anyway). */
-  returnRows(keys: readonly string[], n: number): void {
-    if (!Number.isSafeInteger(n) || n < 1) return;
-    const kv = this.kv();
-    for (const key of keys) {
-      const c = kv.get<number>(key) ?? 0;
-      if (c > n) kv.put(key, c - n);
-      else if (c > 0) kv.delete(key);
+  /** How long until the window holds fewer than `limit` rows: when enough of its oldest entries have left it. */
+  private dirRetryAfter(recent: readonly [number, number][], used: number, p: DirectoryReadPolicy, now: number): number {
+    let left = used;
+    for (const [at, n] of recent) {
+      left -= n;
+      if (left < p.limit) return Math.max(1, at + p.windowMs - now);
     }
+    return 1;
+  }
+
+  /**
+   * Takes up to `want` rows (D951): as many as the last `windowMs` has left under `limit` (at least one), counted in the
+   * window and in the UTC day before anything awaits, so concurrent reads can never be granted more than `limit` in any
+   * window; or none, with when a read fits again, when the window is full. The day's count never refuses. The caller
+   * reads at most `granted` rows and then settles the grant with what it returned (`settleDirectoryRows`).
+   */
+  async takeDirectoryRows(p: DirectoryReadPolicy, want: number, now: number = Date.now()): Promise<DirectoryGrant> {
+    if (!Number.isSafeInteger(want) || want < 1) throw new RangeError('want must be a positive integer');
+    const kv = this.kv();
+    const recent = this.dirRecent(p.windowMs, now);
+    const used = recent.reduce((t, [, n]) => t + n, 0);
+    if (used >= p.limit) return { ok: false, limit: p.limit, windowMs: p.windowMs, retryAfterMs: this.dirRetryAfter(recent, used, p, now) };
+    const granted = Math.min(want, p.limit - used);
+    const same = recent.find(([at]) => at === now);
+    if (same) same[1] += granted;
+    else recent.push([now, granted]);
+    kv.put(DIR_RECENT_KEY, recent.sort((a, b) => a[0] - b[0]));
+    const dayKey = dirDayKey(this.day(now));
+    kv.put(dayKey, (kv.get<number>(dayKey) ?? 0) + granted);
+    await this.sweepAt(now + DAY);
+    return { ok: true, granted, at: now };
+  }
+
+  /**
+   * Settles a grant: the rows it didn't return go back to its window entry and its day (a refused or failed read costs
+   * nothing). Then, when the grant's UTC day has passed `alertAfter`, hands out that day's alert: once, unless the
+   * admin Worker hasn't confirmed it sent (`directoryAlertSent`) within `alertRetryMs`, when a later read gets it again.
+   */
+  async settleDirectoryRows(p: DirectoryReadPolicy, grant: { at: number; granted: number }, returned: number, now: number = Date.now()): Promise<DirectorySettled> {
+    const kv = this.kv();
+    const day = this.day(grant.at);
+    const unused = Math.min(grant.granted, Math.max(0, grant.granted - (Number.isSafeInteger(returned) ? returned : 0)));
+    if (unused > 0) {
+      const all = kv.get<[number, number][]>(DIR_RECENT_KEY) ?? [];
+      const e = all.find(([at]) => at === grant.at);
+      if (e) {
+        e[1] = Math.max(0, e[1] - unused);
+        const kept = all.filter(([, n]) => n > 0);
+        if (kept.length) kv.put(DIR_RECENT_KEY, kept);
+        else kv.delete(DIR_RECENT_KEY);
+      }
+      const dayKey = dirDayKey(day);
+      const c = kv.get<number>(dayKey) ?? 0;
+      if (c > unused) kv.put(dayKey, c - unused);
+      else if (c > 0) kv.delete(dayKey);
+    }
+    const count = kv.get<number>(dirDayKey(day)) ?? 0;
+    if (count <= p.alertAfter) return { alert: null };
+    const st = kv.get<DirAlertState>(dirAlertKey(day));
+    if (st && ('sentAt' in st || now - st.claimedAt < p.alertRetryMs)) return { alert: null };
+    kv.put(dirAlertKey(day), { claimedAt: now });
+    await this.sweepAt(now + DAY);
+    return { alert: { day: isoDay(day), count, alertAfter: p.alertAfter } };
+  }
+
+  /** The admin Worker sent the alert of the UTC day starting `day` (ms): it isn't handed out again that day. */
+  async directoryAlertSent(day: number, now: number = Date.now()): Promise<void> {
+    this.kv().put(dirAlertKey(day), { sentAt: now });
+    await this.sweepAt(now + DAY);
+  }
+
+  /** The staff member's own counts (the admin's Your account page): the window and the UTC day, read only. */
+  directoryReadCount(p: DirectoryReadPolicy, now: number = Date.now()): DirectoryReadCount {
+    const recent = this.dirRecent(p.windowMs, now);
+    const used = recent.reduce((t, [, n]) => t + n, 0);
+    const day = this.day(now);
+    const st = this.kv().get<DirAlertState>(dirAlertKey(day));
+    return {
+      recent: { count: used, limit: p.limit, windowMs: p.windowMs, retryAfterMs: used >= p.limit ? this.dirRetryAfter(recent, used, p, now) : null },
+      today: { day: isoDay(day), count: this.kv().get<number>(dirDayKey(day)) ?? 0, alertAfter: p.alertAfter, alerted: st !== undefined && 'sentAt' in st },
+    };
   }
 
   // ---- the global send budget (the `global` object) ----
@@ -709,6 +792,11 @@ export class RateLimiter extends DurableObject<Env> {
         } else kv.delete(key);
       }
       else if (key.startsWith('verified@')) keepUntil(key, Number(key.slice(9)) + (DOMAIN_VERIFIED_DAYS + 1) * DAY);
+      else if (key === DIR_RECENT_KEY) {
+        const ats = Array.isArray(value) ? (value as [number, number][]).map(([at]) => at).filter((at) => Number.isFinite(at)) : [];
+        if (ats.length) keepUntil(key, Math.max(...ats) + DAY);
+        else kv.delete(key);
+      }
       else {
         // Every other entry is keyed `…@<window start>` with a window of at most a day.
         const start = Number(key.slice(key.lastIndexOf('@') + 1));

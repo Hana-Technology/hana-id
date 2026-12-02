@@ -2,7 +2,8 @@
 // the BFF over the real email issuer's DirectoryRpc (which checks the staff JWT itself and audits every read in its own
 // D1), the real API's wallet directory (AdminRpc.findUsers, appNames) and the chain's get_identity / get_account (the
 // suite's fake RPC). The ticket is required to open a user, to search by sub or a full address and to find a user in
-// the wallet directory (audited first in the console, D410), and optional to browse; budget refusals email the alias;
+// the wallet directory (audited first in the console, D410), and optional to browse; the read limit's refusals say
+// when to try again (no email) and the read that passes the day's alert number emails the alias once (D951);
 // a failed chain read is "chain unavailable", never a guessed path; unverified Google claims carry the CLI's warning.
 // The Hana Home names (D714): a list's in one AdminRpc.profileNames call, an opened identity's too, a failed read
 // leaving the page up and marked.
@@ -166,25 +167,117 @@ describe('POST /api/users/search (the issuer’s directory)', () => {
     }
   });
 
-  it('a budget refusal is 429 with Retry-After, and the security alias is emailed (directory_budget), once per window', async () => {
-    // One instant for both requests: the alert's window is the minute it opens, rounded (users.ts budgetAlert), so two
-    // requests on a running clock can fall either side of a rounding edge and count as two windows.
-    const t = Date.now();
+  it('a read-limit refusal is 429 with Retry-After and retryAt, in plain words; nobody is emailed (D951)', async () => {
+    const t = Date.UTC(2026, 11, 2, 14, 0, 30);
     vi.spyOn(Date, 'now').mockReturnValue(t);
     const fake = useFakeEmail();
-    const budget = { window: '1h', limit: 500, retryAfterMs: 20 * 60_000 };
-    const e = envWith({ ISSUER: overrideBinding(env.ISSUER!, { search: async () => ({ ok: false, code: 'rate_limited', budget }) }) });
+    const rate = { limit: 300, windowMs: 5 * 60_000, retryAfterMs: 4 * 60_000 + 30_000 };
+    const e = envWith({ ISSUER: overrideBinding(env.ISSUER!, { search: async () => ({ ok: false, code: 'rate_limited', error: 'issuer words', rate }) }) });
     const res = await requestWith(e, '/api/users/search', {});
     expect(res.status).toBe(429);
-    expect(res.headers.get('retry-after')).toBe(String(20 * 60));
-    expect((await json<{ error: { message: string } }>(res)).error.message).toMatch(/500 identities an hour/u);
+    expect(res.headers.get('retry-after')).toBe(String(4 * 60 + 30));
+    expect((await json<{ error: unknown }>(res)).error).toEqual({
+      code: 'rate_limited',
+      message: 'You’ve read 300 user records in the last 5 minutes, the most allowed. Try again at 14:05 UTC.',
+      retryAt: t + rate.retryAfterMs,
+    });
+    expect(fake.attempts).toEqual([]);
+    // An issuer from before D951 (`budget`, no `rate`): its own words, a minute, no time to show, still no email.
+    const old = envWith({ ISSUER: overrideBinding(env.ISSUER!, { search: async () => ({ ok: false, code: 'rate_limited', error: 'This staff member’s directory row budget is used up', budget: { window: '1h', limit: 500, retryAfterMs: 20 * 60_000 } }) }) });
+    const o = await requestWith(old, '/api/users/search', {});
+    expect(o.status).toBe(429);
+    expect(o.headers.get('retry-after')).toBe('60');
+    expect((await json<{ error: unknown }>(o)).error).toEqual({ code: 'rate_limited', message: 'This staff member’s directory row budget is used up' });
+    expect(fake.attempts).toEqual([]);
+  });
+
+  it('the read that passes the day’s alert number emails the alias in plain words, then confirms it to the issuer; the page is unchanged (D951)', async () => {
+    await seedDirectory({ provider: 'email', sub: 'e1.daily', email: 'daily@example.com' });
+    const fake = useFakeEmail();
+    const confirmed: unknown[] = [];
+    const alert = { day: '2026-12-02', count: 2017, alertAfter: 2000 };
+    const e = envWith({
+      ISSUER: overrideBinding(env.ISSUER!, {
+        search: async (c: unknown) => ({ ...(await env.ISSUER!.search(c)), dailyAlert: alert }),
+        dailyAlertSent: async (c: unknown) => (confirmed.push(c), { ok: true }),
+      }),
+    });
+    const res = await requestWith(e, '/api/users/search', { q: 'daily@' });
+    expect(res.status).toBe(200);
+    const body = await json<Record<string, unknown>>(res);
+    expect(body).not.toHaveProperty('dailyAlert');
+    expect((body.users as unknown[]).length).toBe(1);
     expect(fake.sent.map((m) => m.to)).toEqual([ALIAS]);
-    expect(fake.sent[0]!.subject).toContain(`User directory budget reached by ${STAFF_EMAIL}`);
-    expect(fake.sent[0]!.text).toMatch(/500 identities an hour/u);
-    await requestWith(e, '/api/users/search', {});
-    // The repeat (same staff member and window) is not sent again from this isolate (D401: SendGrid has no idempotency
-    // key); a fresh isolate may send it once more.
+    const m = fake.sent[0]!;
+    expect(m.subject).toContain(`${STAFF_EMAIL} has read over 2 000 user records today`);
+    expect(m.text).toContain(`${STAFF_EMAIL} has read 2 017 user records today (2026-12-02, UTC)`);
+    expect(m.text).toContain('Their reads were not stopped. This email is a heads-up, not a block.');
+    expect(m.text).toContain('up to 300 records every 5 minutes');
+    expect(m.text).toContain('What to do: ask them whether this was their own support work.');
+    expect(m.text).not.toMatch(/daily@example|e1\.daily/u);
+    expect(confirmed).toHaveLength(1);
+    expect(confirmed[0]).toMatchObject({ day: '2026-12-02' });
+  });
+
+  it('a daily alert whose email fails is not confirmed (the issuer hands it out again later); the read still answers', async () => {
+    const fake = useFakeEmail();
+    fake.failFor.add(ALIAS);
+    const confirmed: unknown[] = [];
+    const e = envWith({
+      ISSUER: overrideBinding(env.ISSUER!, {
+        search: async (c: unknown) => ({ ...(await env.ISSUER!.search(c)), dailyAlert: { day: '2026-12-02', count: 2001, alertAfter: 2000 } }),
+        dailyAlertSent: async (c: unknown) => (confirmed.push(c), { ok: true }),
+      }),
+    });
+    const res = await requestWith(e, '/api/users/search', {});
+    expect(res.status).toBe(200);
     expect(fake.attempts).toHaveLength(1);
+    expect(confirmed).toEqual([]);
+    // A confirmation the issuer can't take is logged, never the read's failure.
+    const down = envWith({
+      ISSUER: overrideBinding(env.ISSUER!, {
+        search: async (c: unknown) => ({ ...(await env.ISSUER!.search(c)), dailyAlert: { day: '2026-12-03', count: 2001, alertAfter: 2000 } }),
+        dailyAlertSent: async () => Promise.reject(new Error('down')),
+      }),
+    });
+    fake.failFor.clear();
+    expect((await requestWith(down, '/api/users/search', {})).status).toBe(200);
+  });
+});
+
+describe('GET /api/me/directory-reads (the Your account page, D951)', () => {
+  const reads = (e?: typeof env) => (e ? worker.fetch(new Request(`${ADMIN}/api/me/directory-reads`, { headers: { 'cf-access-jwt-assertion': '' } }), e) : adminRequest('/api/me/directory-reads'));
+  const readsWith = async (e: typeof env) => worker.fetch(new Request(`${ADMIN}/api/me/directory-reads`, { headers: { 'cf-access-jwt-assertion': await staffJwt() } }), e);
+
+  it('the signed-in staff member’s own counts from the issuer: reading them costs nothing and writes no audit row', async () => {
+    await seedDirectory({ provider: 'email', sub: 'e1.c1', email: 'c1@counts.example' }, { provider: 'email', sub: 'e1.c2', email: 'c2@counts.example' });
+    const before = await json<{ recent: { count: number; limit: number; windowMs: number; retryAt: number | null }; today: { count: number; alertAfter: number; day: string; alerted: boolean } }>(await reads());
+    expect(before.recent).toMatchObject({ limit: 300, windowMs: 5 * 60_000 });
+    expect(before.today).toMatchObject({ alertAfter: 2000, day: new Date().toISOString().slice(0, 10) });
+    expect((await adminRequest('/api/users/search', { body: { q: 'counts.example' } })).status).toBe(200);
+    const audit = (await env.ISSUER_TEST_DB.prepare('SELECT COUNT(*) AS n FROM email_admin_audit').first<{ n: number }>())!.n;
+    const after = await json<typeof before>(await reads());
+    expect(after.recent.count - before.recent.count).toBe(2);
+    expect(after.today.count - before.today.count).toBe(2);
+    // Reading the counts again changes nothing and is not audited.
+    expect((await json<typeof before>(await reads())).today.count).toBe(after.today.count);
+    expect((await env.ISSUER_TEST_DB.prepare('SELECT COUNT(*) AS n FROM email_admin_audit').first<{ n: number }>())!.n).toBe(audit);
+  });
+
+  it('when blocked, retryAt says when a read fits again; no issuer, or one that fails, is directory_unavailable', async () => {
+    const t = Date.UTC(2026, 11, 2, 9, 0, 0);
+    vi.spyOn(Date, 'now').mockReturnValue(t);
+    const blocked = envWith({ ISSUER: overrideBinding(env.ISSUER!, { readCount: async () => ({ ok: true, recent: { count: 300, limit: 300, windowMs: 300_000, retryAfterMs: 90_000 }, today: { day: '2026-12-02', count: 1200, alertAfter: 2000, alerted: false } }) }) });
+    expect(await json(await readsWith(blocked))).toEqual({ recent: { count: 300, limit: 300, windowMs: 300_000, retryAt: t + 90_000 }, today: { day: '2026-12-02', count: 1200, alertAfter: 2000, alerted: false } });
+    vi.restoreAllMocks();
+    await stubNetwork();
+    expect((await readsWith(envWith({ ISSUER: undefined }))).status).toBe(503);
+    const down = await readsWith(envWith({ ISSUER: downBinding() }));
+    expect([down.status, (await json<{ error: { code: string } }>(down)).error.code]).toEqual([503, 'directory_unavailable']);
+    const drift = await readsWith(envWith({ ISSUER: overrideBinding(env.ISSUER!, { readCount: async () => ({ ok: false, code: 'not_staff' }) }) }));
+    expect(drift.status).toBe(502);
+    // Without a staff sign-in nothing is asked.
+    expect((await reads(env)).status).toBe(401);
   });
 });
 
@@ -377,12 +470,24 @@ describe('POST /api/users/get (one identity, the ticket required)', () => {
     expect(['name' in dd, dd.nameError, dd.user.email]).toEqual([false, 'upstream_unavailable', 'named@example.com']);
   });
 
-  it('a rate-limited view emails the alias and answers 429', async () => {
+  it('a rate-limited view answers 429 with when to try again and emails nobody; a view that passes the day’s alert number emails the alias (D951)', async () => {
     const fake = useFakeEmail();
-    const e = envWith({ ISSUER: overrideBinding(env.ISSUER!, { get: async () => ({ ok: false, code: 'rate_limited', budget: { window: '1d', limit: 2000, retryAfterMs: 3_600_000 } }) }) });
+    const e = envWith({ ISSUER: overrideBinding(env.ISSUER!, { get: async () => ({ ok: false, code: 'rate_limited', rate: { limit: 300, windowMs: 300_000, retryAfterMs: 60_000 } }) }) });
     const res = await requestWith(e, '/api/users/get', { provider: 'email', sub: 'e1.x', ticket: 'T-6' });
     expect(res.status).toBe(429);
-    expect(fake.sent[0]!.text).toMatch(/2000 identities a UTC day/u);
+    expect((await json<{ error: { message: string } }>(res)).error.message).toMatch(/^You’ve read 300 user records in the last 5 minutes, the most allowed\. Try again at \d\d:\d\d UTC\.$/u);
+    expect(fake.attempts).toEqual([]);
+    await seedDirectory({ provider: 'email', sub: 'e1.viewalert', email: 'view@alert.example' });
+    const alerting = envWith({
+      ISSUER: overrideBinding(env.ISSUER!, {
+        get: async (c: unknown) => ({ ...(await env.ISSUER!.get(c)), dailyAlert: { day: '2026-12-02', count: 2001, alertAfter: 2000 } }),
+        dailyAlertSent: async () => ({ ok: true }),
+      }),
+    });
+    const v = await requestWith(alerting, '/api/users/get', { provider: 'email', sub: 'e1.viewalert', ticket: 'T-7' });
+    expect(v.status).toBe(200);
+    expect((await json<{ user: { email: string } }>(v)).user.email).toBe('view@alert.example');
+    expect(fake.sent.map((m) => [m.to, m.subject.includes('has read over 2 000 user records today')])).toEqual([[ALIAS, true]]);
   });
 });
 

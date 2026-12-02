@@ -1,16 +1,20 @@
 // DirectoryRpc's shared inputs and constants (src/directory.ts; D275 as confirmed 2026-11-05): the ticket required to
-// open one identity and optional to search, the page and budget bounds, the cursor, the audit actions.
+// open one identity and optional to search, the page bounds, the read limit and daily alert (D951), the cursor, the audit actions.
 import { describe, expect, it } from 'vitest';
 import {
   DIRECTORY_AUDIT_ACTIONS,
   DIRECTORY_GET_PURPOSES,
   DIRECTORY_PAGE_MAX,
-  DIRECTORY_ROWS_PER_DAY,
-  DIRECTORY_ROWS_PER_HOUR,
+  DIRECTORY_ALERT_RETRY_MS,
+  DIRECTORY_DAILY_ALERT_AFTER,
+  DIRECTORY_READ_LIMIT,
+  DIRECTORY_READ_WINDOW_MS,
   SUPPORT_TICKET_RE,
   UNVERIFIED_CLAIM_WARNING,
+  directoryAlertSentInput,
   directoryAuditInput,
   directoryGetInput,
+  directoryReadCountInput,
   directorySearchInput,
   isFullAddress,
   searchNamesIdentity,
@@ -52,6 +56,14 @@ describe('DirectoryRpc inputs', () => {
     expect(directorySearchInput.safeParse({ requestId: 'req_12345678', accessJwt: 'short' }).success).toBe(false);
   });
 
+  it('the read count takes the staff call only; the alert confirmation a UTC day (D951)', () => {
+    expect(directoryReadCountInput.safeParse(call).success).toBe(true);
+    expect(directoryReadCountInput.safeParse({ ...call, staff: 'other@hana.example' }).success).toBe(false);
+    expect(directoryAlertSentInput.safeParse({ ...call, day: '2026-12-02' }).success).toBe(true);
+    for (const day of ['', '2026-12-2', '02-12-2026', '2026-12-02T00:00:00Z', 20261202]) expect(directoryAlertSentInput.safeParse({ ...call, day }).success, String(day)).toBe(false);
+    expect(directoryAlertSentInput.safeParse({ ...call, day: '2026-12-02', staff: 'x@hana.example' }).success).toBe(false);
+  });
+
   it('the audit walk takes id or before, exactly one, and the known actions', () => {
     expect(directoryAuditInput.safeParse({ ...call, id: 0, limit: 10 }).success).toBe(true);
     expect(directoryAuditInput.safeParse({ ...call, before: 5, limit: 10 }).success).toBe(true);
@@ -61,8 +73,8 @@ describe('DirectoryRpc inputs', () => {
     expect(DIRECTORY_AUDIT_ACTIONS).toEqual(['client_proof', 'unlock', 'unsuppress', 'revoke_tickets', 'user_search', 'user_view', 'support_lookup']);
   });
 
-  it('the budget and the warning are the confirmed (provisional) numbers and the CLI’s words', () => {
-    expect([DIRECTORY_ROWS_PER_HOUR, DIRECTORY_ROWS_PER_DAY]).toEqual([500, 2000]);
+  it('the read limit, the daily alert and the warning are the Tech Lead’s numbers (D951) and the CLI’s words', () => {
+    expect([DIRECTORY_READ_LIMIT, DIRECTORY_READ_WINDOW_MS, DIRECTORY_DAILY_ALERT_AFTER, DIRECTORY_ALERT_RETRY_MS]).toEqual([300, 5 * 60_000, 2000, 10 * 60_000]);
     expect(UNVERIFIED_CLAIM_WARNING).toBe('UNVERIFIED: this Google account claims the address but Google hasn’t verified it; don’t treat it as the owner');
   });
 

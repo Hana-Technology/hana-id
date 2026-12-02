@@ -23,6 +23,11 @@
 // Partner labels (D894): /labels and /labels/<change id> answer from test-spa/preview-labels.ts (a change in each
 // state, the switches) through the Worker's own routes; Block, Allow and the switches change that set in memory, and
 // /preview/labels/reset puts it back.
+//
+// The user directory's read limit (D951): Your account (/account) answers one of three states, normal (12 of 300),
+// near (251 of 300, today past the daily alert, which was sent) and paused (300 of 300: the Users screen's reads are
+// refused with when to try again, as the real route answers). /preview/reads/<normal|near|paused> picks it and opens
+// the page; PREVIEW_READS sets it at start (normal by default).
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname } from 'node:path';
@@ -58,6 +63,24 @@ const SESSION_MIN = Number(process.env.PREVIEW_SESSION_MIN ?? 60);
 /** When the fake Access sign-in ends (ms); a load of /signed-in signs in again for 60 minutes. */
 let sessionEndsAt = Date.now() + SESSION_MIN * 60_000;
 const FAKE_ACCESS_LOGIN = 'https://preview-team.cloudflareaccess.invalid/cdn-cgi/access/login/127.0.0.1';
+const READS = ['normal', 'near', 'paused'] as const;
+type Reads = (typeof READS)[number];
+let readsScenario: Reads = (READS as readonly string[]).includes(process.env.PREVIEW_READS ?? '') ? (process.env.PREVIEW_READS as Reads) : 'normal';
+/** When the paused scenario's reads open again: 3 min 20 s from its pick. */
+let pausedUntil = Date.now() + 200_000;
+/** Your account's counts in the picked scenario, as GET /api/me/directory-reads answers them. */
+function directoryReads(): Answer {
+  const day = new Date().toISOString().slice(0, 10);
+  const recent = { normal: 12, near: 251, paused: 300 }[readsScenario];
+  const today = { normal: 140, near: 2251, paused: 1180 }[readsScenario];
+  return ok({ recent: { count: recent, limit: 300, windowMs: 300_000, retryAt: readsScenario === 'paused' ? pausedUntil : null }, today: { day, count: today, alertAfter: 2000, alerted: today > 2000 } });
+}
+/** The Users routes' refusal in the paused scenario (the real route's words and fields, src/users.ts). */
+function readsRefusal(): Answer | null {
+  if (readsScenario !== 'paused') return null;
+  const at = `${new Date(Math.ceil(pausedUntil / 60_000) * 60_000).toISOString().slice(11, 16)} UTC`;
+  return { status: 429, body: { error: { code: 'rate_limited', message: `You’ve read 300 user records in the last 5 minutes, the most allowed. Try again at ${at}.`, retryAt: pausedUntil } } };
+}
 let statusScenario: Scenario = (SCENARIOS as readonly string[]).includes(process.env.PREVIEW_STATUS ?? '') ? (process.env.PREVIEW_STATUS as Scenario) : 'green';
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
 
@@ -82,6 +105,7 @@ async function apiAnswer(method: string, url: URL, body: Record<string, unknown>
   let m: RegExpExecArray | null;
   if (method === 'GET') {
     if (p === '/api/me') return ok({ ...data.me, accessExp: Math.floor(sessionEndsAt / 1000) });
+    if (p === '/api/me/directory-reads') return directoryReads();
     if (p === '/api/status') return ok(await previewStatus(feesResumed ? 'fees-working' : statusScenario));
     if (p === '/api/evm-relay/84532') return previewEvmDetail(feesResumed ? 'fees-resumed' : statusScenario);
     if (p === '/api/labels') return labels.previewLabels();
@@ -128,6 +152,7 @@ async function apiAnswer(method: string, url: URL, body: Record<string, unknown>
     if (a.resumed) feesResumed = true;
     return a;
   }
+  if (/^\/api\/users\/(search|get)$/u.test(p) && readsRefusal()) return readsRefusal()!;
   if (p === '/api/users/search') return ok(data.userSearch);
   if (p === '/api/users/find') return body.ticket ? ok({ users: [data.walletUser] }) : refuse(400, 'bad_request', 'A support reference (ticket: 1–64 letters, digits or ._#:-) is required to find a user');
   if (p === '/api/users/get') return body.ticket ? ok(data.userGet(String(body.provider), String(body.sub))) : refuse(400, 'bad_request', 'A support reference (ticket: 1–64 letters, digits or ._#:-) is required to open a user');
@@ -167,6 +192,14 @@ const server = createServer((req, res) => {
       res.end();
       return;
     }
+    const reads = /^\/preview\/reads\/([a-z]+)$/u.exec(url.pathname);
+    if (reads && (READS as readonly string[]).includes(reads[1]!)) {
+      readsScenario = reads[1] as Reads;
+      pausedUntil = Date.now() + 200_000;
+      res.writeHead(302, { ...securityHeaders('https://files.preview.invalid'), location: '/account' });
+      res.end();
+      return;
+    }
     const pick = /^\/preview\/status\/([a-z-]+)$/u.exec(url.pathname);
     if (pick && (SCENARIOS as readonly string[]).includes(pick[1]!)) {
       statusScenario = pick[1] as Scenario;
@@ -197,4 +230,5 @@ const server = createServer((req, res) => {
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`admin SPA preview (fake data): http://127.0.0.1:${PORT}/`);
   console.log(`System status scenario: ${statusScenario} (switch: /preview/status/<${SCENARIOS.join('|')}>)`);
+  console.log(`Your account's read counts: ${readsScenario} (switch: /preview/reads/<${READS.join('|')}>)`);
 });

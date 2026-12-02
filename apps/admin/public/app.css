@@ -657,6 +657,11 @@ ul, ol { padding-left: 1.25rem; }
 #nav a[aria-current=page] { background: var(--jp-primary-soft); color: var(--jp-ink-link); font-weight: 600; box-shadow: inset 2px 0 0 var(--jp-ink-link); }
 #who { padding: var(--jp-space-3) 10px 0; border-top: 1px solid var(--jp-ink-border); font-size: var(--jp-text-xs); color: var(--jp-ink-muted); overflow-wrap: anywhere; }
 #who:empty { display: none; }
+/* D951: "Your account" under "Signed in as": low-key, out of the menu, the menu's colours. */
+#who span { display: block; }
+#who a { display: inline-flex; align-items: center; min-height: 24px; margin-top: var(--jp-space-1); padding: 2px 0; color: var(--jp-ink-fg); font-size: var(--jp-text-xs); text-decoration: underline; text-underline-offset: 2px; }
+#who a:hover { color: var(--jp-ink-link); }
+#who a[aria-current=page] { color: var(--jp-ink-link); font-weight: 600; }
 
 main { padding: var(--jp-space-8) var(--jp-space-10) var(--jp-space-16); max-width: 88rem; outline: none; min-width: 0; }
 .page { min-width: 0; }

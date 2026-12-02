@@ -9,7 +9,7 @@ import { SENDGRID_URL } from '@hana-id/sendgrid';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mailLabel } from '../src/env.ts';
 import { auditDigest, changePending, changesDigest, inviteLink, inviteNotice, loginMethodsChanged, onChainChanged, onChainPending, ownerGrantNotice, securityDigest } from '../src/email/messages.ts';
-import { retentionFailed, statementIssued } from '../src/email/ledger-messages.ts';
+import { directoryDailyAlert, retentionFailed, statementIssued } from '../src/email/ledger-messages.ts';
 import { DIGEST_HTML_BUDGET, consoleLink, cut, isoTime, oneLine, readableTime, render, rowTime } from '../src/email/render.ts';
 import { FEED_PAGE } from '../src/feed.ts';
 import { ADMIN_CATEGORY, outbound, sendgridSender } from '../src/email/sender.ts';
@@ -153,7 +153,7 @@ describe('sending to many', () => {
   });
 
   it('alerts and blocking notices bypass the suppression lists; invitations, statements and the audit digest keep them (D401 as amended)', async () => {
-    for (const p of ['change_pending:c1', 'login_methods_changed:1', 'invite_notice:i1', 'owner_grant:g1', 'watch_pending:s:1', 'watch_changed:s:x', 'feed:security_events:1,2', 'feed:app_changes:org_1:1-2', 'nonce_unexplained:x', 'rejection_rate:x', 'settlement_mismatch:x', 'retention_failed:x', 'retention_overdue:2026-10', 'retention_skipped:2026-10', 'directory_budget:sandbox:a@hana.example:1h:1'])
+    for (const p of ['change_pending:c1', 'login_methods_changed:1', 'invite_notice:i1', 'owner_grant:g1', 'watch_pending:s:1', 'watch_changed:s:x', 'feed:security_events:1,2', 'feed:app_changes:org_1:1-2', 'nonce_unexplained:x', 'rejection_rate:x', 'settlement_mismatch:x', 'retention_failed:x', 'retention_overdue:2026-10', 'retention_skipped:2026-10', 'directory_daily:sandbox:a@hana.example:2026-12-02'])
       expect(bypassesSuppressions(p), p).toBe(true);
     for (const p of ['invite_link:i1', 'statement_issued:org_1:2026-10:abc', 'feed:audit_log:org_1:1-2']) expect(bypassesSuppressions(p), p).toBe(false);
     // An unknown kind fails towards delivery.
@@ -712,6 +712,20 @@ describe('rendering', () => {
     }
     const overdue = retentionFailed(ctx, { kind: 'overdue', month: '2026-10', dueAt: Date.UTC(2026, 10, 1, 3), latest: null });
     expect(overdue.text).toContain('The monthly retention job for 2026-10 was due at 1 November 2026, 03:00 UTC and no run has completed since.');
+  });
+
+  it('the staff directory’s daily alert (D951): what happened and that reads were not stopped, in plain words; what to do; no user data', () => {
+    const at = Date.UTC(2026, 11, 2, 15, 4, 0);
+    const m = directoryDailyAlert({ ...ctx, label: '[SANDBOX]' }, { staff: 'ana@journear.example', day: '2026-12-02', count: 2017, alertAfter: 2000, limit: 300, windowMinutes: 5, at });
+    expect(m.subject).toBe('[SANDBOX] [Journear Passport sandbox-test] ana@journear.example has read over 2 000 user records today');
+    expect(m.text).toContain('ana@journear.example has read 2 017 user records today (2026-12-02, UTC) in the admin console: more than 2 000, the number that sends this email. Their reads were not stopped. This email is a heads-up, not a block.');
+    for (const row of ['Staff member: ana@journear.example', 'Records read today: 2 017 so far (when this email was sent)', 'This email is sent after: 2 000 records in one UTC day, once a day per staff member', 'Still allowed: up to 300 records every 5 minutes', 'Sent at: 2026-12-02T15:04:00Z']) expect(m.text.replace(/: +/gu, ': ')).toContain(row);
+    expect(m.text).toContain('What to do: ask them whether this was their own support work.');
+    expect(m.text).toContain('treat their sign-in as stolen: remove them from the admin console’s Cloudflare Access policy and from admin.staffEmails');
+    expect(m.html.startsWith('<!doctype html><html><body>')).toBe(true);
+    // A staff address can't break the subject onto two lines.
+    expect(directoryDailyAlert(ctx, { staff: 'a@b.example\nBcc: x@y.example', day: '2026-12-02', count: 12345, alertAfter: 2000, limit: 300, windowMinutes: 5, at }).subject).not.toContain('\n');
+    expect(directoryDailyAlert(ctx, { staff: 's@b.example', day: '2026-12-02', count: 12345, alertAfter: 2000, limit: 300, windowMinutes: 5, at }).text).toContain('12 345 user records today');
   });
 
   it('operational mails keep the plain HTML (no designed layout)', () => {

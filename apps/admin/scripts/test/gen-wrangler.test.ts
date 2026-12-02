@@ -362,11 +362,13 @@ describe('source checks', () => {
     expect([...sources.find(({ f }) => f.endsWith('/email-views.ts'))!.text.matchAll(/issuer\.(\w+)\(/gu)].map((m) => m[1])).toEqual(['issuerStats']);
     const status = sources.find(({ f }) => f.endsWith('/status.ts'))!.text;
     expect([...status.matchAll(/ISSUER!?\.(\w+)\(/gu)].map((m) => m[1])).toEqual(['health']);
-    // The only email it causes is the security alias's directory_budget.
+    // The only email it causes is the security alias's directory_daily (D951).
     const users = sources.find(({ f }) => f.endsWith('/users.ts'))!.text;
     expect([...users.matchAll(/recipients\(([^)]*)\)/gu)].map((m) => m[1])).toEqual(['c.env.SECURITY_ALIAS']);
+    // The Users routes' issuer calls: the reads, the staff member's own counts and the daily alert's confirmation (D951).
+    expect([...users.matchAll(/\b(?:ISSUER|issuer)\.(\w+)\(/gu)].map((m) => m[1]).sort()).toEqual(['dailyAlertSent', 'get', 'readCount', 'search']);
     // The lookup opens identities only (`get`), always as `support_lookup` with the lookup's ticket, and emails through
-    // the Users routes' budgetAlert only.
+    // the Users routes' dailyAlert only.
     const support = sources.find(({ f }) => f.endsWith('/support.ts'))!.text;
     expect([...support.matchAll(/\bissuer\.(\w+)\(/gu)].map((m) => m[1])).toEqual(['get']);
     expect(support).toMatch(/issuer\.get\(\{ \.\.\.call, ticket, provider: k\.provider, sub: k\.sub, purpose: 'support_lookup' \}\)/u);

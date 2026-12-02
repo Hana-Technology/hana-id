@@ -13,7 +13,8 @@
 // leak steps, no refill asked, Resume refused without the engineer's word, then Close, Set the next slot number and
 // Fill a gap, each with its confirmation); a stale page and a second tab; every action in the audit log with who, when
 // and the note; the sponsorship's security events with their playbooks; and the staff side of the support pages
-// (unlock and unsuppress are the email issuer's staff routes, with no admin page: their audit rows here).
+// (unlock and unsuppress are the email issuer's staff routes, with no admin page: their audit rows here); the staff
+// member's own directory read count on Your account, from the stack's real issuer, linked under "Signed in as" (D951).
 //
 // With HANA_SHOTS_DIR=<dir> (Chromium only) it saves the Tech Lead's screenshots there (desktop, light theme).
 import { createPrivateKey, generateKeyPairSync, sign } from 'node:crypto';
@@ -617,5 +618,29 @@ test.describe('the support pages, staff side (D866)', () => {
     // The filter by action, as staff use it.
     await page.goto(`${lane}/audit?dirAction=unlock&dirStaff=${encodeURIComponent(STAFF)}`);
     await expect(page.locator('tbody tr').filter({ hasText: ticket })).toHaveCount(1);
+  });
+});
+
+test.describe('Your account: the staff member’s own user-record reads (D951)', () => {
+  test('linked under “Signed in as”, it reads the real issuer’s count; the Users screen names no limit', async ({ page, lane }, info) => {
+    await signIn(page, lane, 'staff', '/users');
+    await expect(page.getByRole('heading', { name: 'Users', level: 1 })).toBeVisible();
+    // The Search panel's hint names no limit or count (the count is out of the way, on Your account).
+    await expect(page.locator('main .panel .hint').first()).toContainText('Every search and every opened user is audited');
+    await expect(page.locator('main .panel .hint').first()).not.toContainText(/\d/u);
+    const link = page.locator('#who').getByRole('link', { name: 'Your account' });
+    await expect(page.locator('#who')).toContainText(`Signed in as ${STAFF}`);
+    await expect(page.locator('#nav')).not.toContainText('Your account');
+    await link.click();
+    await expect(page).toHaveURL(`${lane}/account`);
+    await expect(page.getByRole('heading', { name: 'Your account', level: 1 })).toBeVisible();
+    await expect(link).toHaveAttribute('aria-current', 'page');
+    const facts = page.locator('.panel', { has: page.getByRole('heading', { name: 'User records you’ve read' }) });
+    await expect(facts).toContainText(/Last 5 minutes\s*\d[\d ]* of 300/u);
+    await expect(facts).toContainText('After 2 000 in a day');
+    // Check again reads it again, in place.
+    await page.getByRole('button', { name: 'Check again' }).click();
+    await expect(facts).toContainText(/Last 5 minutes\s*\d[\d ]* of 300/u);
+    await shot(page, info, 'your-account');
   });
 });

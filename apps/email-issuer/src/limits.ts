@@ -5,8 +5,8 @@
 // The named constants below are the production values. Dev envs (`local*`, `sandbox*`: `isDevEnv`) raise the per-mailbox
 // and per-IP code limits (D340): `limitsFor(envName)` picks the set, and every caller takes its limits from it.
 import { isDevEnv } from '@hana-id/env/origins';
-import { DIRECTORY_ROWS_PER_DAY, DIRECTORY_ROWS_PER_HOUR } from '@hana-id/console-core';
-import type { Limit } from './rate-limiter.ts';
+import { DIRECTORY_ALERT_RETRY_MS, DIRECTORY_DAILY_ALERT_AFTER, DIRECTORY_READ_LIMIT, DIRECTORY_READ_WINDOW_MS } from '@hana-id/console-core';
+import type { DirectoryReadPolicy, Limit } from './rate-limiter.ts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -142,14 +142,17 @@ export const IP_WEBHOOK_LIMITS: Limit[] = [{ name: 'ip:webhook:10m', windowMs: 1
 /** Staff actions (client proofs, unlocks, unsuppressions, revocations together) per staff member. */
 export const STAFF_LIMITS: Limit[] = [{ name: 'staff:actions:1h', windowMs: HOUR, max: 20 }];
 /**
- * Identities each staff email can get back from the user directory through `DirectoryRpc` (search rows and opened
- * details, D275 as confirmed 2026-11-05; provisional numbers, console-core's constants so the admin Worker's budget
- * email quotes the same), on a `staff-dir:<sha256 hex of the email>` object per staff member.
+ * The staff directory's read limit and daily alert (D951; console-core's constants, so the admin Worker's words quote
+ * the same), on a `staff-dir:<sha256 hex of the email>` object per staff member: at most `limit` identities back in any
+ * `windowMs` (a sliding window: refused past it), and the UTC day's count past `alertAfter` hands out one alert a day
+ * (never a refusal), handed out again after `alertRetryMs` until the admin Worker confirms it sent.
  */
-export const DIRECTORY_ROW_LIMITS: Limit[] = [
-  { name: 'directory:rows:1h', windowMs: HOUR, max: DIRECTORY_ROWS_PER_HOUR },
-  { name: 'directory:rows:1d', windowMs: DAY, max: DIRECTORY_ROWS_PER_DAY },
-];
+export const DIRECTORY_READ_POLICY: DirectoryReadPolicy = Object.freeze({
+  limit: DIRECTORY_READ_LIMIT,
+  windowMs: DIRECTORY_READ_WINDOW_MS,
+  alertAfter: DIRECTORY_DAILY_ALERT_AFTER,
+  alertRetryMs: DIRECTORY_ALERT_RETRY_MS,
+});
 
 /**
  * Code mails per recipient registrable domain per UTC day (H1, M4), except the large consumer providers in
@@ -199,7 +202,8 @@ export const HINT_PRUNE_BATCH = 50;
  * The limits that differ between dev and production envs: the mailbox object's (sent with every call to it, so a
  * changed set applies to the counters already there: they are keyed by window name, never by max) and the per-IP
  * `start`, `resend` and `verify` limits, and a ticketed start's own allowance. Everything else (aggregate prefix,
- * recipient domain, grant allowances, google-match and google-record, webhook, staff, the budget) is the same in every env.
+ * recipient domain, grant allowances, google-match and google-record, webhook, staff, the directory's read limit) is the
+ * same in every env.
  */
 export interface MailboxLimits {
   ipCodes: readonly Limit[];

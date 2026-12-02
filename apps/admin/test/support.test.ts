@@ -270,18 +270,45 @@ describe('POST /api/support/lookup: the email join (D399)', () => {
     }
   });
 
-  it('past the staff member’s row budget: rate_limited, the alias emailed once, a note with the window', async () => {
+  it('past the staff member’s read limit: rate_limited, a note with when to try again, nobody emailed (D951)', async () => {
     const fake = useFakeEmail();
     const app = await seedHotApp();
     const u = await directoryUser(app.scope, code(), [
       { provider: 'google', sub: `g-${uid()}` },
       { provider: 'email', sub: `e1.${uid()}` },
     ]);
-    const e = envWith({ ISSUER: overrideBinding(env.ISSUER!, { get: async () => ({ ok: false, code: 'rate_limited', budget: { window: '1h', limit: 500, retryAfterMs: 10 * 60_000 } }) }) });
+    const t = Date.UTC(2026, 11, 2, 16, 58, 10);
+    vi.spyOn(Date, 'now').mockReturnValue(t);
+    const e = envWith({ ISSUER: overrideBinding(env.ISSUER!, { get: async () => ({ ok: false, code: 'rate_limited', rate: { limit: 300, windowMs: 300_000, retryAfterMs: 3 * 60_000 } }) }) });
     const v = await json<SupportLookupView>(await lookupWith(e, { query: u.userId, ticket: 'T-15' }));
     expect(v.emails.map((x) => x.found || x.reason)).toEqual(['rate_limited', 'rate_limited']);
-    expect(v.emailsNote).toMatch(/500 identities an hour.*10 min/u);
+    expect(v.emailsNote).toBe('You’ve read 300 user records in the last 5 minutes, the most allowed. Try again at 17:02 UTC');
+    expect(fake.attempts).toEqual([]);
+    // An issuer from before D951 (no `rate`): plain words without a time.
+    const old = envWith({ ISSUER: overrideBinding(env.ISSUER!, { get: async () => ({ ok: false, code: 'rate_limited', budget: { window: '1h', limit: 500, retryAfterMs: 1 } }) }) });
+    expect((await json<SupportLookupView>(await lookupWith(old, { query: u.userId, ticket: 'T-15' }))).emailsNote).toBe('You’ve read the most user records allowed for now. Try again in a few minutes');
+  });
+
+  it('a lookup whose reads pass the day’s alert number emails the alias once, however many reads carry it (D951)', async () => {
+    const fake = useFakeEmail();
+    const app = await seedHotApp();
+    const u = await directoryUser(app.scope, code(), [
+      { provider: 'google', sub: `g-${uid()}` },
+      { provider: 'email', sub: `e1.${uid()}` },
+    ]);
+    const confirmed: unknown[] = [];
+    const user = { provider: 'email', sub: 'x', email: 'someone@example.com', emailVerified: true, hosted: null, unverifiedClaim: false, firstSeenMs: 1, lastSeenMs: 2, appCount: 0 };
+    const e = envWith({
+      ISSUER: overrideBinding(env.ISSUER!, {
+        get: async () => ({ ok: true, user, apps: [], dailyAlert: { day: '2026-12-02', count: 2001, alertAfter: 2000 } }),
+        dailyAlertSent: async (c: unknown) => (confirmed.push(c), { ok: true }),
+      }),
+    });
+    const v = await json<SupportLookupView>(await lookupWith(e, { query: u.userId, ticket: 'T-16' }));
+    expect(v.emails.every((x) => x.found)).toBe(true);
     expect(fake.sent.map((m) => m.to)).toEqual([ALIAS]);
+    expect(fake.sent[0]!.text).toContain('Their reads were not stopped.');
+    expect(confirmed).toHaveLength(1);
   });
 
   it(`reads at most ${SUPPORT_EMAILS_MAX} identities per lookup (the request's call budget); the rest are not_read`, async () => {

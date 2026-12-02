@@ -84,6 +84,8 @@ const btn = (kind, opts = {}) => ['jp-btn', `jp-btn-${kind}`, opts.small ? 'jp-b
 
 /** A time as `2026-11-06 04:28 UTC` (staff work across time zones: always UTC, to the minute). */
 const time = (ms) => (typeof ms === 'number' ? `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC` : '');
+/** `14:05 UTC`: when something opens again, rounded up to the minute (never a minute too early). */
+const clockAt = (ms) => time(Math.ceil(ms / 60_000) * 60_000).slice(11);
 /** A short span: `4 min`, `3 h 5 min`, `2 d 4 h`. */
 function span(ms) {
   // Rounded to the minute first, so 23 h 59 min 40 s reads "24 h 0 min", never "23 h 60 min".
@@ -105,10 +107,12 @@ const mono = (s) => (s === null || s === undefined || s === '' ? '' : h('code', 
 const named = (name, id) => h('span', {}, name, id ? h('span', { class: 'sub' }, h('code', {}, id)) : '');
 
 class ApiError extends Error {
-  constructor(status, code, message) {
+  /** `retryAt`: when a refused read fits again (ms; the user directory's read limit, D951), else null. */
+  constructor(status, code, message, retryAt = null) {
     super(message);
     this.status = status;
     this.code = code;
+    this.retryAt = typeof retryAt === 'number' && Number.isFinite(retryAt) ? retryAt : null;
   }
 }
 
@@ -148,7 +152,7 @@ async function api(method, path, body) {
     }
     session.answered();
     const data = await res.json().catch(() => null);
-    if (!res.ok) throw new ApiError(res.status, data?.error?.code || 'error', data?.error?.message || `HTTP ${res.status}`);
+    if (!res.ok) throw new ApiError(res.status, data?.error?.code || 'error', data?.error?.message || `HTTP ${res.status}`, data?.error?.retryAt);
     return data;
   }
 }
@@ -450,6 +454,8 @@ function explain(err) {
   if (/org_legacy has no members/u.test(msg)) return { ...base, title: 'Legacy apps has no members', hint: LEGACY_HINT };
   if (/org_legacy can['’]t be frozen/u.test(msg)) return { ...base, title: 'Legacy apps can’t be frozen', hint: 'To stop its apps, suspend them instead (the danger zone at the bottom of the page).' };
   if (/assigned to org_legacy/u.test(msg)) return { ...base, title: 'A scope can’t be moved into Legacy apps', hint: 'Choose the partner’s organisation instead.' };
+  // The user directory's read limit (D951): the server's words say when to try again; nothing else to do.
+  if (err.code === 'rate_limited' && err.retryAt !== null) return { ...base, title: 'Too many user records read in a few minutes', hint: `This pause ends by itself at ${clockAt(err.retryAt)}. Your count is on Your account (the link under your name).` };
   const known = ERRORS[err.code];
   if (known) return { ...base, title: known[0], hint: known[1] };
   return { ...base, title: err.status ? `The server refused the request (HTTP ${err.status})` : 'The request failed', hint: 'Read the details, then reload the page and try again.' };
@@ -1211,7 +1217,22 @@ const NAV_GROUPS = [
 ];
 const NAV = NAV_GROUPS.flatMap((g) => g.items);
 
+/** The path of the signed-in staff member's own page (D951), linked under "Signed in as", not in the menu. */
+const ACCOUNT_PATH = '/account';
+
+/** "Signed in as" under the menu, with the low-key link to Your account (marked current on that page). */
+function renderWho() {
+  const who = document.getElementById('who');
+  if (!who || !me) return;
+  const here = location.pathname === ACCOUNT_PATH;
+  who.replaceChildren(
+    h('span', {}, `Signed in as ${me.email}`),
+    h('a', { href: ACCOUNT_PATH, 'data-link': true, class: here ? 'active' : undefined, 'aria-current': here ? 'page' : undefined }, 'Your account'),
+  );
+}
+
 function renderNav() {
+  renderWho();
   const nav = document.getElementById('nav');
   // The longest nav path the current path is under is the active one (/security/playbooks/x → Playbooks).
   const under = (p) => location.pathname === p || location.pathname.startsWith(`${p}/`) || (p === '/status' && location.pathname === '/');
@@ -4205,7 +4226,8 @@ async function emailLinksPage(main) {
 /**
  * The Users screen's memory in this tab: the form, the answer shown, and the directory pages read so far for it
  * (`pages`, `page`: Previous and Next show a page already read without reading it again, so it doesn't count twice
- * against the staff member's row budget). `result` null: nothing read yet, so opening the screen lists everyone (D947).
+ * against the staff member's read limit, D951). `result` null: nothing read yet, so opening the screen lists everyone
+ * (D947).
  */
 const usersState = { form: {}, result: null, kind: null, ticket: '', opened: new Map(), seq: 0, query: null, browsing: false, pages: [], page: 0 };
 /** A directory page's rows (D947): the newest people a screen opening reads, and every search's page. */
@@ -4447,7 +4469,7 @@ async function usersPage(main) {
   );
   main.append(
     pageHead('Users', { subtitle: 'Everyone the user directory has seen sign in, most recently seen first. Find a person by email, id or wallet, then open them to see their apps, wallets and on-chain accounts. Journear staff only: partners never see addresses.' }),
-    panel('Search', { hint: 'Every search and every opened user is audited by the email issuer under your Access identity. Each staff member can read at most 500 people an hour and 2 000 a day; past that the reads stop and Journear security is emailed. There is no export: bulk reads stay with `admin <env> user:list --json`.' }, el),
+    panel('Search', { hint: 'Every search and every opened user is audited by the email issuer under your Access identity. There is no export: bulk reads stay with `admin <env> user:list --json`.' }, el),
     results,
   );
   // Nothing read yet in this tab: the newest people, as an empty search (D947). Coming back shows what was read.
@@ -4599,7 +4621,7 @@ const EMAIL_MISSING = {
   no_directory: 'no directory for this account kind',
   directory_unavailable: 'directory unavailable',
   directory_refused: 'the directory refused your staff identity (config drift: see the log)',
-  rate_limited: 'not read: your directory row budget is used up',
+  rate_limited: 'not read: too many user records read in a few minutes (the note above says when to try again)',
   failed: 'the directory read failed',
 };
 const emailKey = (provider, sub) => `${provider}\n${sub}`;
@@ -4832,7 +4854,7 @@ async function supportPage(main) {
   );
   main.append(
     pageHead('Support ID lookup', { subtitle: 'What happened to one user: their ids, sign-ins with the directory’s emails, wallets, live sessions, the scope’s app changes, their ledger events, and the events of the request IDs a partner escalates (errors included).' }),
-    panel('Look up a user', { hint: 'Journear staff only. Every lookup is audited before anything is read; each email is read from the issuer’s directory under your Access identity and row budget. There is no export: the operator’s path is the CLI’s `admin <env> support:lookup`.' }, el),
+    panel('Look up a user', { hint: 'Journear staff only. Every lookup is audited before anything is read; each email is read from the issuer’s directory under your Access identity and counts towards your read limit. There is no export: the operator’s path is the CLI’s `admin <env> support:lookup`.' }, el),
     out,
   );
   show();
@@ -4857,6 +4879,53 @@ async function signedInPage(main) {
   main.append(
     pageHead('You’re signed in', { subtitle: 'Go back to the tab you were working in and press Try again there: what you typed is still in that tab, and nothing was sent while you were signed out. You can close this tab.' }),
     h('p', {}, link('/orgs', 'Organisations')),
+  );
+}
+
+/** Thousands grouped with a space, as the console writes them (2 000). */
+const grouped = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/gu, ' ');
+
+/**
+ * Your account (D951): the signed-in staff member's own page, reached from "Signed in as" under the menu. It shows
+ * their own user-record reads only (GET /api/me/directory-reads: counts, never anyone else's, not counted itself):
+ * the last 5 minutes against the limit that pauses reads, and today against the daily alert, which never does.
+ */
+async function accountPage(main) {
+  main.append(pageHead('Your account', { subtitle: `Signed in as ${me.email}. Only you see the numbers on this page, and opening it doesn’t count as reading anything.` }));
+  let r;
+  try {
+    r = await api('GET', '/api/me/directory-reads');
+  } catch (err) {
+    main.append(panel('User records you’ve read', {}, errorBox(err)));
+    return;
+  }
+  const { recent, today } = r;
+  const mins = Math.round(recent.windowMs / 60_000);
+  const paused = typeof recent.retryAt === 'number';
+  // "Near": the last fifth before the pause (240 of 300).
+  const near = !paused && recent.count >= Math.ceil(recent.limit * 0.8);
+  main.append(
+    panel(
+      'User records you’ve read',
+      {
+        hint: 'A record counts each time the Users screen or the Support ID lookup shows you a person’s email: every row of a list, every person you open. Pages you go back to don’t count again.',
+        actions: [h('button', { type: 'button', class: btn('secondary', { small: true }), onclick: () => render() }, 'Check again')],
+      },
+      paused
+        ? note('warn', `Reads are paused until ${clockAt(recent.retryAt)}`, `You’ve read ${grouped(recent.limit)} records in the last ${mins} minutes, the most allowed. They start again by themselves; nothing else is needed.`)
+        : near
+          ? note('info', 'Close to the limit', `At ${grouped(recent.limit)} records in ${mins} minutes, reads pause for a few minutes and then start again by themselves.`)
+          : '',
+      facts([
+        [`Last ${mins} minutes`, h('span', {}, `${grouped(recent.count)} of ${grouped(recent.limit)}`, h('span', { class: 'sub' }, `Reads pause at ${grouped(recent.limit)} and start again by themselves within ${mins} minutes.`))],
+        ['Today', h('span', {}, grouped(today.count), h('span', { class: 'sub' }, `Since midnight UTC (${today.day}).`))],
+        [
+          'Daily alert',
+          h('span', {}, `After ${grouped(today.alertAfter)} in a day`, h('span', { class: 'sub' }, `Past this, ${BRAND.company} security gets an email, once a day. Your reads keep working.`)),
+        ],
+      ]),
+      today.alerted ? note('info', '', `${BRAND.company} security was emailed about today’s count.`) : '',
+    ),
   );
 }
 
@@ -4885,7 +4954,7 @@ async function render() {
       me = await api('GET', '/api/me');
       noteExp(me);
       renderSession();
-      document.getElementById('who').textContent = `Signed in as ${me.email}`;
+      renderWho();
       document.getElementById('env').textContent = me.env;
       document.title = `${BRAND.product} admin (${me.env})`;
     }
@@ -4914,6 +4983,7 @@ async function render() {
     else if (path === '/support') await supportPage(main);
     else if (path === USER_OPEN_PATH) await userPage(main);
     else if (path === SIGNED_IN_PATH) await signedInPage(main);
+    else if (path === ACCOUNT_PATH) await accountPage(main);
     else if (/^\/users\/(email|google)\//u.test(path)) {
       // The old detail path held the sub (before D410): this entry is rewritten to the search, and nothing is read.
       history.replaceState(null, '', '/users');

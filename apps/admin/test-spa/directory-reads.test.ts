@@ -1,0 +1,103 @@
+// The user directory's read limit in the staff SPA (D951), run as the browser runs public/app.js: the quiet count on
+// Your account (reached from "Signed in as" under the menu, never from the menu or the Users screen), and the Users
+// screen's refusal, which says when to try again. The routes themselves: test/users.test.ts.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type Answer, type Call, boot, closeWindow } from './boot.ts';
+
+afterEach(closeWindow);
+
+const reads = (recent: Partial<{ count: number; retryAt: number | null }> = {}, today: Partial<{ count: number; alerted: boolean }> = {}) => ({
+  recent: { count: 12, limit: 300, windowMs: 300_000, retryAt: null, ...recent },
+  today: { day: '2026-12-02', count: 140, alertAfter: 2000, alerted: false, ...today },
+});
+
+/** Answers the count page's one call with `body` (or `fail`), and anything else with an empty list. */
+const answering =
+  (body: unknown, fail?: Answer) =>
+  (c: Call): Answer =>
+    c.path === '/api/me/directory-reads' ? (fail ?? { body }) : { body: { users: [], unverifiedWarning: 'x' } };
+
+describe('Your account: the staff member’s own read count, out of the way (D951)', () => {
+  it('is linked from “Signed in as” under the menu, not from the menu; the link marks the page it opens', async () => {
+    const s = boot('/status', answering(reads()));
+    const who = s.doc.getElementById('who')!;
+    await vi.waitFor(() => expect(who.textContent).toContain('Signed in as staff@hana.example'));
+    const link = who.querySelector('a')!;
+    expect([link.textContent, link.getAttribute('href'), link.hasAttribute('data-link')]).toEqual(['Your account', '/account', true]);
+    expect(link.getAttribute('aria-current')).toBeNull();
+    expect(s.doc.getElementById('nav')!.textContent).not.toContain('Your account');
+    link.click();
+    await vi.waitFor(() => expect(s.text()).toContain('User records you’ve read'));
+    expect(s.w.location.pathname).toBe('/account');
+    expect(s.doc.getElementById('who')!.querySelector('a')!.getAttribute('aria-current')).toBe('page');
+    expect(s.main().querySelector('h1')!.textContent).toBe('Your account');
+  });
+
+  it('shows the last 5 minutes against the limit, today, and the daily alert in plain words; reads the staff member’s own counts once', async () => {
+    const s = boot('/account', answering(reads({ count: 12 }, { count: 1400 })));
+    await vi.waitFor(() => expect(s.text()).toContain('12 of 300'));
+    const t = s.text();
+    expect(t).toContain('Signed in as staff@hana.example. Only you see the numbers on this page, and opening it doesn’t count as reading anything.');
+    expect(t).toContain('Last 5 minutes12 of 300Reads pause at 300 and start again by themselves within 5 minutes.');
+    expect(t).toContain('Today1 400Since midnight UTC (2026-12-02).');
+    expect(t).toContain('Daily alertAfter 2 000 in a dayPast this, Journear security gets an email, once a day. Your reads keep working.');
+    expect(t).not.toMatch(/paused|Close to the limit|was emailed/u);
+    expect(s.api().map((c) => [c.method, c.path, c.body])).toEqual([['GET', '/api/me/directory-reads', undefined]]);
+    // Check again reads them again (it is free); nothing else is read.
+    s.button('Check again').click();
+    await vi.waitFor(() => expect(s.api()).toHaveLength(2));
+    expect(s.api().every((c) => c.path === '/api/me/directory-reads')).toBe(true);
+  });
+
+  it('near the limit says so; at it, says until when reads are paused; a day past the alert says security was emailed', async () => {
+    const near = boot('/account', answering(reads({ count: 251 }, { count: 2251, alerted: true })));
+    await vi.waitFor(() => expect(near.text()).toContain('251 of 300'));
+    expect(near.text()).toContain('Close to the limitAt 300 records in 5 minutes, reads pause for a few minutes and then start again by themselves.');
+    expect(near.text()).toContain('Journear security was emailed about today’s count.');
+    await closeWindow();
+    const retryAt = Date.UTC(2026, 11, 2, 14, 4, 10);
+    const paused = boot('/account', answering(reads({ count: 300, retryAt })));
+    await vi.waitFor(() => expect(paused.text()).toContain('300 of 300'));
+    // Rounded up to the minute: never a time at which reads are still paused.
+    expect(paused.text()).toContain('Reads are paused until 14:05 UTCYou’ve read 300 records in the last 5 minutes, the most allowed. They start again by themselves; nothing else is needed.');
+    expect(paused.text()).not.toContain('Close to the limit');
+    expect(paused.main().querySelector('.jp-alert-warning')).not.toBeNull();
+  });
+
+  it('a count that can’t be read says so in place, under the page’s title', async () => {
+    const s = boot('/account', answering(null, { status: 503, body: { error: { code: 'directory_unavailable', message: 'The user directory (the email issuer) is unavailable in this environment or did not answer' } } }));
+    await vi.waitFor(() => expect(s.text()).toContain('The user directory isn’t available'));
+    expect(s.main().querySelector('h1')!.textContent).toBe('Your account');
+  });
+});
+
+describe('the Users screen when the read limit refuses (D951)', () => {
+  const retryAt = Date.UTC(2026, 11, 2, 14, 4, 10);
+  const refused: Answer = { status: 429, body: { error: { code: 'rate_limited', message: 'You’ve read 300 user records in the last 5 minutes, the most allowed. Try again at 14:05 UTC.', retryAt } } };
+
+  it('says what happened and when to try again; shows no count or limit otherwise, and never reads the count', async () => {
+    const s = boot('/users', () => refused);
+    await vi.waitFor(() => expect(s.text()).toContain('Too many user records read in a few minutes'));
+    const t = s.text();
+    expect(t).toContain('You’ve read 300 user records in the last 5 minutes, the most allowed. Try again at 14:05 UTC.');
+    expect(t).toContain('This pause ends by itself at 14:05 UTC. Your count is on Your account (the link under your name).');
+    expect(s.main().querySelector('[role=alert]')).not.toBeNull();
+    expect(s.api().map((c) => c.path)).toEqual(['/api/users/search']);
+    // Beyond the refusal, the screen names no limit or count (the Search panel's hint included).
+    const hint = s.main().querySelector('.panel .hint')!.textContent!;
+    expect(hint).toContain('Every search and every opened user is audited');
+    expect(hint).not.toMatch(/\d/u);
+  });
+
+  it('a screen that read fine shows no limit or count at all', async () => {
+    const s = boot('/users', () => ({ body: { users: [], unverifiedWarning: 'x' } }));
+    await vi.waitFor(() => expect(s.text()).toContain('Nobody matches'));
+    expect(s.text()).not.toMatch(/\b(300|500|2 000)\b|an hour|a day|read limit/u);
+  });
+
+  it('another rate limit (no retryAt) keeps the plain “Too many requests” words', async () => {
+    const s = boot('/users', () => ({ status: 429, body: { error: { code: 'rate_limited', message: 'slow down' } } }));
+    await vi.waitFor(() => expect(s.text()).toContain('Too many requests'));
+    expect(s.text()).toContain('Wait a few minutes, then try again.');
+  });
+});

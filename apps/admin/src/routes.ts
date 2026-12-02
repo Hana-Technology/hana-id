@@ -9,7 +9,8 @@
 //
 // C12's reports, statements, rates and exports (report-routes.ts); C14's "Security & monitoring" (the watchdog through
 // monitoring.ts, the governance snapshot), the pending-upgrades page and the playbooks (playbooks.ts); C13's retention
-// screen (retention-routes.ts); C8b's Users screen (users.ts: `/api/users/search`, `/find`, `/get`, D275); C15's
+// screen (retention-routes.ts); C8b's Users screen (users.ts: `/api/users/search`, `/find`, `/get`, D275, and the
+// staff member's own read counts, `/api/me/directory-reads`, D951); C15's
 // Support ID lookup (`POST /api/support/lookup`, support.ts). D843's "Gas sponsorship" (evm-relay.ts). D894's
 // "Partner labels" (partner-labels.ts).
 import { ACCESS_JWT_HEADER } from '@hana-id/oidc';
@@ -26,7 +27,7 @@ import { securityView } from './security.ts';
 import { statusRoute } from './status.ts';
 import { evmRelayActRoute, evmRelayDetailRoute } from './evm-relay.ts';
 import { labelActRoute, labelControlRoute, labelRoute, labelsRoute } from './partner-labels.ts';
-import { usersFindRoute, usersGetRoute, usersSearchRoute } from './users.ts';
+import { directoryReadsRoute, usersFindRoute, usersGetRoute, usersSearchRoute } from './users.ts';
 import { supportLookupRoute } from './support.ts';
 import { issuerViewRoute, linksViewRoute } from './email-views.ts';
 import { type StaffRequest, staffCtx } from './rpc.ts';
@@ -452,6 +453,8 @@ const ROUTES: Route[] = [
   { method: 'POST', pattern: '/api/users/search', handler: usersSearchRoute },
   { method: 'POST', pattern: '/api/users/find', handler: usersFindRoute },
   { method: 'POST', pattern: '/api/users/get', handler: usersGetRoute },
+  // D951: the signed-in staff member's own directory read counts (the Your account page); counts only.
+  { method: 'GET', pattern: '/api/me/directory-reads', handler: directoryReadsRoute },
   // ---- C15: the Support ID lookup (support.ts) ----
   { method: 'POST', pattern: '/api/support/lookup', handler: supportLookupRoute },
 ];

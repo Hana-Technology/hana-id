@@ -2,8 +2,9 @@
 // docs/batch-c-spec.md "Users and Support ID"): `DirectoryRpc`, a WorkerEntrypoint the issuer exports with no route and
 // only the admin Worker binds (`ISSUER`). Every call carries the staff request's Cloudflare Access JWT, which the issuer
 // verifies itself (the admin application's AUD, the team domain, the staff list) and records as the actor; every read
-// writes its `email_admin_audit` row in the same D1 batch; each staff email gets at most DIRECTORY_ROWS_PER_HOUR and
-// DIRECTORY_ROWS_PER_DAY identities back. A support reference (`ticket`) is required to open one identity (`get`) and
+// writes its `email_admin_audit` row in the same D1 batch; each staff email gets at most DIRECTORY_READ_LIMIT identities
+// back in any DIRECTORY_READ_WINDOW_MS, and past DIRECTORY_DAILY_ALERT_AFTER in a UTC day the security alias is emailed
+// once that day while reads go on (D951). A support reference (`ticket`) is required to open one identity (`get`) and
 // for a search that names one (a `sub` filter or a full address, D410); a browsing search (a part of an address,
 // provider, app, unverified only, or nothing) takes it optionally. A `get` is audited as `user_view` (the Users detail) or `support_lookup` (the Support ID
 // lookup's email join, D399).
@@ -22,12 +23,21 @@ export const DIRECTORY_AUDIT_ACTIONS = ['client_proof', 'unlock', 'unsuppress', 
 export type DirectoryAuditAction = (typeof DIRECTORY_AUDIT_ACTIONS)[number];
 
 /**
- * Identities one staff email can get back from the directory (search rows and opened details), per hour and per UTC
- * day, counted in the issuer's RateLimiter (provisional numbers, D275 as confirmed 2026-11-05). Past either, the call
- * answers `rate_limited` with `budget` and the admin Worker emails the security alias (`directory_budget`).
+ * The staff directory's read limit (D951, the Tech Lead's decision 2026-12-02; replaced D275's 500 an hour and 2 000 a
+ * day): each staff email gets at most DIRECTORY_READ_LIMIT identities back (search rows and opened details) in any
+ * DIRECTORY_READ_WINDOW_MS, a sliding window counted in the issuer's RateLimiter; past it the call answers
+ * `rate_limited` with `rate` (when to try again), and the limit clears by itself as the oldest reads leave the window.
+ * The UTC day's count never refuses: the read that takes it past DIRECTORY_DAILY_ALERT_AFTER answers `dailyAlert`, and
+ * the admin Worker emails the security alias (`directory_daily`, once per staff member and UTC day).
  */
-export const DIRECTORY_ROWS_PER_HOUR = 500;
-export const DIRECTORY_ROWS_PER_DAY = 2000;
+export const DIRECTORY_READ_LIMIT = 300;
+export const DIRECTORY_READ_WINDOW_MS = 5 * 60_000;
+export const DIRECTORY_DAILY_ALERT_AFTER = 2000;
+/**
+ * A daily alert the issuer handed out but the admin Worker never confirmed sent (`dailyAlertSent`) is handed out again
+ * by a later read after this long, so a failed send is retried rather than lost.
+ */
+export const DIRECTORY_ALERT_RETRY_MS = 10 * 60_000;
 
 export const DIRECTORY_PAGE_DEFAULT = 50;
 export const DIRECTORY_PAGE_MAX = 100;
@@ -67,7 +77,7 @@ export const staffCall = z.object({ requestId, accessJwt });
  * Whether a search names one identity, and so needs a support reference as `get` does (D410): a `sub` filter (at most
  * one identity per provider: the address of a known sub, `get` without its ticket otherwise) or a full address (an
  * exact match: the subs and history of a known address). A part of an address, a provider, an app or "unverified only"
- * browse and stay ticketless (D392), bounded by the row budget and audited with the term's keyed hash.
+ * browse and stay ticketless (D392), bounded by the read limit and audited with the term's keyed hash.
  */
 export const searchNamesIdentity = (s: { sub?: string | undefined; q?: string | undefined }): boolean => s.sub !== undefined || (s.q !== undefined && isFullAddress(s.q));
 
@@ -157,24 +167,48 @@ export interface DirectoryAuditRow {
 export const DIRECTORY_CODES = ['bad_request', 'not_found', 'rate_limited', 'internal', 'unauthenticated', 'not_staff', 'access_unavailable'] as const;
 export type DirectoryCode = (typeof DIRECTORY_CODES)[number];
 
-/** The window a budget refusal names, and when it opens again. */
-export interface DirectoryBudgetRefusal {
-  window: '1h' | '1d';
+/** A read-limit refusal (D951): the limit, its window, and when a read fits again. */
+export interface DirectoryRateRefusal {
   limit: number;
+  windowMs: number;
   retryAfterMs: number;
 }
 
-export type DirectoryFail = { ok: false; code: DirectoryCode; error?: string; budget?: DirectoryBudgetRefusal };
+/**
+ * Handed to the read that took the staff member's UTC day past DIRECTORY_DAILY_ALERT_AFTER (D951): the admin Worker
+ * emails the security alias and then confirms it (`dailyAlertSent`). `day` is the UTC day, `YYYY-MM-DD`.
+ */
+export interface DirectoryDailyAlert {
+  day: string;
+  count: number;
+  alertAfter: number;
+}
+
+/** The staff member's own reads (the admin console's Your account page, D951): counts only, no user data. */
+export interface DirectoryReadCount {
+  recent: { count: number; limit: number; windowMs: number; retryAfterMs: number | null };
+  today: { day: string; count: number; alertAfter: number; alerted: boolean };
+}
+
+export type DirectoryFail = { ok: false; code: DirectoryCode; error?: string; rate?: DirectoryRateRefusal };
 export type DirectoryAnswer<T extends object> = Promise<({ ok: true } & T) | DirectoryFail>;
+
+export const DIRECTORY_DAY_RE = /^\d{4}-\d{2}-\d{2}$/u;
+export const directoryAlertSentInput = staffCall.extend({ day: z.string().regex(DIRECTORY_DAY_RE) }).strict();
+export const directoryReadCountInput = staffCall.strict();
 
 /** The issuer's entrypoint as the admin Worker calls it over `ISSUER` (apps/email-issuer/src/directory-rpc.ts). */
 export interface DirectoryRpcClient {
-  search(c: unknown): DirectoryAnswer<{ users: DirectoryUserRow[]; next?: string }>;
-  get(c: unknown): DirectoryAnswer<{ user: DirectoryUserRow; apps: DirectoryUserApp[] }>;
+  search(c: unknown): DirectoryAnswer<{ users: DirectoryUserRow[]; next?: string; dailyAlert?: DirectoryDailyAlert }>;
+  get(c: unknown): DirectoryAnswer<{ user: DirectoryUserRow; apps: DirectoryUserApp[]; dailyAlert?: DirectoryDailyAlert }>;
+  /** The staff member's own read counts (D951): no user data, no audit row, nothing counted. */
+  readCount(c: unknown): DirectoryAnswer<DirectoryReadCount>;
+  /** The admin Worker sent the day's alert (D951): the issuer stops handing it out for that day. */
+  dailyAlertSent(c: unknown): DirectoryAnswer<object>;
   auditSince(c: unknown): DirectoryAnswer<{ rows: DirectoryAuditRow[] }>;
   /** The System status page's probe (D425): the issuer's build and its D1, no user data, no audit row. */
   health(c: unknown): DirectoryAnswer<{ build: string | null; db: { ok: boolean; latencyMs: number } }>;
-  /** The admin's Email issuer page (batch 9, D446): counts only (no personal data, no audit row, no row budget). */
+  /** The admin's Email issuer page (batch 9, D446): counts only (no personal data, no audit row, not counted). */
   issuerStats(c: unknown): DirectoryAnswer<IssuerStats>;
 }
 

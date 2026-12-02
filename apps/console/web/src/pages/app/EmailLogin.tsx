@@ -13,7 +13,7 @@ import { useToast } from '../../toast.tsx';
 import { Badge, Callout, ConfirmButton, Empty, ErrorNote, IconMail, Loading, Panel, Stats, StepUpHint, Why, WriteNote } from '../../ui.tsx';
 import { clockOffset, useApp, useReloadAt } from '../Apps.tsx';
 import { useIds } from '../../route-ids.tsx';
-import { ON_CHAIN_OWNER } from './ChainOwner.tsx';
+import { ON_CHAIN_OWNER, SETTINGS_ARE, SETTINGS_PAGE } from './ChainOwner.tsx';
 
 const pct = (a: number, b: number): string => (b > 0 ? `${((a / b) * 100).toFixed(1)}%` : 'none sent');
 
@@ -103,7 +103,7 @@ export function EmailLogin() {
     ) : state === 'off' ? (
       <Badge tone="neutral">Off</Badge>
     ) : state === 'waiting' ? (
-      <Badge tone="warn">Waiting for the chain</Badge>
+      <Badge tone="warn">Waiting period</Badge>
     ) : state === 'ready' ? (
       <Badge tone="warn">Ready to execute</Badge>
     ) : state === 'almost' ? (
@@ -121,8 +121,8 @@ export function EmailLogin() {
           <dt>Status</dt>
           <dd>{label}</dd>
         </dl>
-        {!scope && <Why>Journear couldn’t read your scope’s settings from the NEAR blockchain just now: try again in a moment.</Why>}
-        {a.otherAppsEmailOn > 0 && <p className="muted small">{`${a.otherAppsEmailOn} other ${a.otherAppsEmailOn === 1 ? 'app' : 'apps'} of this scope also ${a.otherAppsEmailOn === 1 ? 'uses' : 'use'} email login.`}</p>}
+        {!scope && <Why>Journear couldn’t read your wallet settings from the NEAR blockchain just now: try again in a moment.</Why>}
+        {a.otherAppsEmailOn > 0 && <p className="muted small">{`${a.otherAppsEmailOn} other ${a.otherAppsEmailOn === 1 ? 'app' : 'apps'} sharing these wallet settings also ${a.otherAppsEmailOn === 1 ? 'uses' : 'use'} email login.`}</p>}
         {state !== 'on' && (
           <ol className="checklist">
             <li className={`step-item step-${a.emailOn ? 'done' : 'todo'}`}>
@@ -153,11 +153,10 @@ export function EmailLogin() {
                 {scope?.clientOnChain ? '✓' : 2}
               </span>
               <div className="check-body">
-                <p className="check-title">Add the scope’s email client on chain</p>
+                <p className="check-title">Add email sign-in to your wallet settings</p>
                 <p>
-                  Your apps’ <Link to={scopePage}>scope</Link> (the apps that share each user’s wallet) keeps the sign-in methods it accepts on the NEAR blockchain. This step adds Journear’s email sign-in there, as the client{' '}
-                  <span className="mono small">email:{a.scopeId}</span> (<span className="mono small">{a.scopeId}</span> is your scope’s ID). One of the scope’s on-chain owners proposes it; the chain then holds it for a set time (the timelock), so
-                  the other owners can cancel it; after that, any owner executes it.
+                  Your wallet settings ({SETTINGS_ARE}) list the ways users can sign in, kept on the NEAR blockchain and shown on the <Link to={scopePage}>{SETTINGS_PAGE}</Link>. This step adds Journear’s email sign-in there (client
+                  ID: <span className="mono small">email:{a.scopeId}</span>). An on-chain owner proposes it; it then waits a set period, during which any on-chain owner can cancel it; after that, any owner clicks “Execute the change”.
                 </p>
                 {!a.emailOn && scope && !scope.clientOnChain && !scope.pending && <p className="muted small">Do step 1 first.</p>}
                 {a.emailOn &&
@@ -170,7 +169,7 @@ export function EmailLogin() {
                     <Why>This can’t be proposed while Journear has frozen the organisation.</Why>
                   ) : !scope.youAreOnChainOwner ? (
                     <Why>
-                      You can’t do this step here. Only an {ON_CHAIN_OWNER} can, and your Google account isn’t one. Ask one of the people listed on the <Link to={scopePage}>on-chain owners page</Link>; if none of them is an owner of your organisation, contact Journear.
+                      You can’t do this step here. Only an {ON_CHAIN_OWNER} can, and your Google account isn’t one. Ask one of the on-chain owners listed on the <Link to={scopePage}>{SETTINGS_PAGE}</Link>; if none of them is an owner of your organisation, contact Journear.
                     </Why>
                   ) : (
                     <>
@@ -184,7 +183,7 @@ export function EmailLogin() {
                 {scope?.pending && (
                   <>
                     {scope.pending.executable ? (
-                      <p>The timelock has passed: the change can be executed now.</p>
+                      <p>The waiting period is over: the change can be executed now.</p>
                     ) : (
                       <>
                         <p className="strong">You can execute this from {clockTime(scope.pending.unlockAt, Date.now() + offset)}.</p>
@@ -204,7 +203,7 @@ export function EmailLogin() {
                           onClick={() =>
                             void exec.run(async () => {
                               await postJson(apiPath`/api/orgs/${org}/scopes/${a.scopeId}/execute`, { changeId: scope.pending!.changeId });
-                              toast(a.emailOn ? 'Executed: users of this app can now sign in with email.' : 'Executed: the scope now accepts email sign-in. This app still needs step 1 before its users are offered email.');
+                              toast(a.emailOn ? 'Executed: users of this app can now sign in with email.' : 'Executed: your wallet settings now accept email sign-in. This app still needs step 1 before its users are offered email.');
                               r.reload();
                             })
                           }
@@ -247,19 +246,19 @@ export function EmailLogin() {
         {!a.emailOn && scope?.clientOnChain && (
           <div className="form-actions">
             {a.otherAppsEmailOn > 0 ? (
-              <Why>Email sign-in stays on the scope while another app of the scope uses it.</Why>
+              <Why>Email sign-in stays in your wallet settings while another app sharing them uses it.</Why>
             ) : !owner ? (
-              <Why>Only owners can remove email sign-in from the scope.</Why>
+              <Why>Only owners can remove email sign-in from your wallet settings.</Why>
             ) : !scope.youAreOnChainOwner ? (
               <Why>
-                You can’t remove email sign-in here. Only an {ON_CHAIN_OWNER} can, and your Google account isn’t one. Ask one of the people listed on the <Link to={scopePage}>on-chain owners page</Link>, or contact Journear.
+                You can’t remove email sign-in here. Only an {ON_CHAIN_OWNER} can, and your Google account isn’t one. Ask one of the on-chain owners listed on the <Link to={scopePage}>{SETTINGS_PAGE}</Link>, or contact Journear.
               </Why>
             ) : (
               <>
                 <ConfirmButton
-                  label="Remove the scope’s email client from the chain"
+                  label="Remove email sign-in from your wallet settings"
                   confirm="Continue"
-                  detail="At once, for every app of this scope. Adding it back takes the timelock again."
+                  detail="At once, for every app sharing these wallet settings. Adding it back means another waiting period."
                   busy={step.busy}
                   onConfirm={() => void step.start('owner_action', { scopeId: a.scopeId, method: 'remove_client', aud: `email:${a.scopeId}` })}
                 />

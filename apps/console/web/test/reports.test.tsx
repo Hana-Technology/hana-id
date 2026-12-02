@@ -380,7 +380,10 @@ describe('pending upgrades', () => {
           anyPending: true,
           ownerTransfer: { owner: 'council.sputnik-dao.near', acceptableAtMs: Date.now() - 600_000, due: true },
           withdrawal: { receiver: 'treasury.near', amountYocto: '2500000000000000000000000', executableAtMs: soon, due: false },
-          delayDecreases: [{ delay: 'governance', currentMs: 86_400_000, valueMs: 3_600_000, effectiveAtMs: soon }],
+          delayDecreases: [
+            { delay: 'governance', currentMs: 86_400_000, valueMs: 3_600_000, effectiveAtMs: soon },
+            { delay: 'change', currentMs: 86_400_000, valueMs: 43_200_000, effectiveAtMs: soon },
+          ],
           consoleAudienceAdditions: [{ provider: 'google', aud: '123-new.apps.googleusercontent.com', effectiveAtMs: soon }],
         },
       },
@@ -392,6 +395,8 @@ describe('pending upgrades', () => {
     expect(screen.getByText('Can be executed in 5 h 7 min')).toBeTruthy();
     const delay = screen.getByText('Governance (upgrades, owner, withdrawals)').closest('tr')!;
     expect(within(delay).getAllByRole('cell').map((c) => c.textContent?.replace(/\d{1,2}:\d{2}.*$/u, ''))).toEqual(['Governance (upgrades, owner, withdrawals)', '1 d', '1 h', expect.stringMatching(/^Can apply in 5 h 7 min/u)]);
+    // D955: the console's word for a scope.
+    expect(screen.getByText('Wallet settings changes and console audiences')).toBeTruthy();
     expect(screen.getByText('123-new.apps.googleusercontent.com')).toBeTruthy();
     expect(screen.getByText(/The contract is paused/u)).toBeTruthy();
     expect(screen.queryByText('Nothing is pending.')).toBeNull();

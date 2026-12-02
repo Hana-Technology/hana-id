@@ -160,9 +160,16 @@ describe('registration', () => {
     expect(r.body.error.message).toMatch(/private key/u);
     expect(await db.prepare("SELECT COUNT(*) AS n FROM pending_actions WHERE org_id = ? AND kind = 'platform.key_add'").bind(m.org).first('n')).toBe(0);
     await setScope({ id: app.scope, owners: [oidc('someone-else')] });
-    expect((await postAs<{ error: { code: string } }>(m, `/api/orgs/${m.org}/actions`, { kind: 'platform.key_add', params: { scopeIds: [app.scope], label: 'K', publicKey: await newPublicKey() } })).body.error.code).toBe('not_owner');
+    // D955: the server's words say "wallet settings", never "scope".
+    expect((await postAs<{ error: { code: string; message: string } }>(m, `/api/orgs/${m.org}/actions`, { kind: 'platform.key_add', params: { scopeIds: [app.scope], label: 'K', publicKey: await newPublicKey() } })).body.error).toEqual({
+      code: 'not_owner',
+      message: 'Your Google account isn’t an on-chain owner of all the wallet settings this key is for. Ask an on-chain owner of each, or Journear.',
+    });
     const other = await seedHotApp();
-    expect((await postAs<{ error: { code: string } }>(m, `/api/orgs/${m.org}/actions`, { kind: 'platform.key_add', params: { scopeIds: [other.scope], label: 'K', publicKey: await newPublicKey() } })).body.error.code).toBe('not_found');
+    expect((await postAs<{ error: { code: string; message: string } }>(m, `/api/orgs/${m.org}/actions`, { kind: 'platform.key_add', params: { scopeIds: [other.scope], label: 'K', publicKey: await newPublicKey() } })).body.error).toEqual({
+      code: 'not_found',
+      message: `No wallet settings with ID ${other.scope} in this organisation`,
+    });
     const viewer = await member('viewer', { org: m.org });
     expect((await postAs<{ error: { code: string } }>(viewer, `/api/orgs/${m.org}/actions`, { kind: 'platform.key_add', params: { scopeIds: [app.scope], label: 'K', publicKey: await newPublicKey() } })).status).toBe(403);
   });

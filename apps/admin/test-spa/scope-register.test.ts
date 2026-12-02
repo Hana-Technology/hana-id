@@ -81,7 +81,7 @@ describe('Register a scope for this organisation', () => {
       expect(c).toContain('--allow-shared');
       expect(c).not.toContain('--client');
     }
-    expect(p.textContent).toContain('A partner who wants their own Google client adds it from their console’s scope page once the scope exists');
+    expect(p.textContent).toContain('A partner who wants their own Google client adds it from the scope’s wallet settings page in their console once the scope exists');
     expect(p.textContent).toContain('Journear never registers a client id a partner sends');
   });
 

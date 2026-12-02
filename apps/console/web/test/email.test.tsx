@@ -84,12 +84,15 @@ describe('EmailLogin', () => {
     at(PAGE);
     await screen.findByRole('heading', { name: 'Email login' });
     expect(screen.getByText('Off')).toBeTruthy();
-    // The scope's id is not a fact row of this page; step 2 names it once, saying what it is, and links the scope.
+    // The wallet settings' id is not a fact row of this page; step 2 says what wallet settings are, once, names the
+    // client as a labelled value and links the wallet settings page by its one name (D955).
     expect(screen.queryByText('Scope')).toBeNull();
-    const step2 = screen.getByText('Add the scope’s email client on chain').closest('li')!;
-    expect(step2.textContent).toContain('as the client email:s1 (s1 is your scope’s ID)');
-    expect(step2.textContent).toContain('(the apps that share each user’s wallet)');
-    expect(within(step2).getByRole('link', { name: 'scope' }).getAttribute('href')).toBe('/orgs/org_a/scopes/s1');
+    const step2 = screen.getByText('Add email sign-in to your wallet settings').closest('li')!;
+    expect(step2.textContent).toBe(
+      '2Add email sign-in to your wallet settingsYour wallet settings (shared by the apps that give each user the same wallet) list the ways users can sign in, kept on the NEAR blockchain and shown on the wallet settings page. This step adds Journear’s email sign-in there (client ID: email:s1). An on-chain owner proposes it; it then waits a set period, during which any on-chain owner can cancel it; after that, any owner clicks “Execute the change”.Do step 1 first.',
+    );
+    expect(step2.textContent).not.toMatch(/scope|timelock|contract/iu);
+    expect(within(step2).getByRole('link', { name: 'wallet settings page' }).getAttribute('href')).toBe('/orgs/org_a/scopes/s1');
     expect(within(step2).getByText('Do step 1 first.')).toBeTruthy();
     expect(screen.getByRole('cell', { name: '40' })).toBeTruthy();
     expect(screen.getByText('5.0%')).toBeTruthy();
@@ -108,9 +111,9 @@ describe('EmailLogin', () => {
     at(PAGE);
     const why = await screen.findByText(/^You can’t do this step here\./u);
     expect(why.textContent).toBe(
-      'You can’t do this step here. Only an on-chain owner (an account allowed to change this app’s wallet settings) can, and your Google account isn’t one. Ask one of the people listed on the on-chain owners page; if none of them is an owner of your organisation, contact Journear.',
+      'You can’t do this step here. Only an on-chain owner (an account allowed to change this app’s wallet settings) can, and your Google account isn’t one. Ask one of the on-chain owners listed on the wallet settings page; if none of them is an owner of your organisation, contact Journear.',
     );
-    expect(screen.getByRole('link', { name: 'on-chain owners page' }).getAttribute('href')).toBe('/orgs/org_a/scopes/s1');
+    expect(within(why).getByRole('link', { name: 'wallet settings page' }).getAttribute('href')).toBe('/orgs/org_a/scopes/s1');
     expect(screen.queryByRole('button', { name: /Review and confirm/u })).toBeNull();
   });
 
@@ -118,7 +121,7 @@ describe('EmailLogin', () => {
     const unlockAt = Date.now() + 3 * 3_600_000;
     signedIn({ ...base, emailOn: true, scope: { ...owner, pending: { changeId: 12, unlockAt, executable: false } } });
     at(PAGE);
-    await screen.findByText('Waiting for the chain');
+    await screen.findByText('Waiting period');
     expect(await screen.findByText(`You can execute this from ${clockTime(unlockAt, Date.now())}.`)).toBeTruthy();
     expect(clockTime(unlockAt, Date.now())).toMatch(/^\d{2}:\d{2}( on .+)?$/u);
     expect(screen.queryByRole('button', { name: /Execute the change/u })).toBeNull();
@@ -127,6 +130,7 @@ describe('EmailLogin', () => {
     signedIn({ ...base, emailOn: true, scope: { ...owner, pending: { changeId: 12, unlockAt: Date.now() - 1000, executable: true } } });
     at(PAGE);
     expect(await screen.findByText('Ready to execute')).toBeTruthy();
+    expect(screen.getByText('The waiting period is over: the change can be executed now.')).toBeTruthy();
     fireEvent.click(await screen.findByRole('button', { name: /Execute the change/u }));
     await waitFor(() => expect(bodyOf('/api/orgs/org_a/scopes/s1/execute')).toEqual({ changeId: 12 }));
     cleanup();
@@ -148,7 +152,7 @@ describe('EmailLogin', () => {
     };
     vi.spyOn(Date, 'now').mockImplementation(() => real() - 3 * H);
     at(PAGE);
-    expect(await screen.findByText('Waiting for the chain')).toBeTruthy();
+    expect(await screen.findByText('Waiting period')).toBeTruthy();
     // The time is the unlock instant (the reader's clock being off doesn't move it), and "today" is the server's.
     expect(screen.getByText(`You can execute this from ${clockTime(unlockAt, serverT)}.`)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Execute the change' })).toBeNull();
@@ -168,7 +172,7 @@ describe('EmailLogin', () => {
       return { body: { ...base, emailOn: true, scope: { ...owner, pending: { changeId: 12, unlockAt: Date.now() - 60_000, executable: false } }, now: Date.now() } };
     };
     at(PAGE);
-    expect(await screen.findByText('Waiting for the chain')).toBeTruthy();
+    expect(await screen.findByText('Waiting period')).toBeTruthy();
     expect(screen.queryByText('Ready to execute')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Execute the change' })).toBeNull();
     await new Promise((r) => setTimeout(r, 1500));
@@ -188,7 +192,7 @@ describe('EmailLogin', () => {
     signedIn({ ...base, emailOn: false, scope: ready });
     at(PAGE);
     fireEvent.click(await screen.findByRole('button', { name: 'Execute the change' }));
-    expect(await screen.findByText('Executed: the scope now accepts email sign-in. This app still needs step 1 before its users are offered email.')).toBeTruthy();
+    expect(await screen.findByText('Executed: your wallet settings now accept email sign-in. This app still needs step 1 before its users are offered email.')).toBeTruthy();
     expect(screen.queryByText(/users of this app can now sign in/u)).toBeNull();
   });
 
@@ -223,7 +227,7 @@ describe('EmailLogin', () => {
       return { body: { ...base, emailOn: true, scope: { ...owner, pending: { changeId: 12, unlockAt, executable: Date.now() >= unlockAt } }, now: Date.now() } };
     };
     at(PAGE);
-    expect(await screen.findByText('Waiting for the chain')).toBeTruthy();
+    expect(await screen.findByText('Waiting period')).toBeTruthy();
     // Visible again before the time: nothing is read.
     document.dispatchEvent(new Event('visibilitychange'));
     await new Promise((r) => setTimeout(r, 50));
@@ -267,28 +271,30 @@ describe('EmailLogin', () => {
     signedIn({ ...base, emailOn: false, scope: { ...owner, clientOnChain: true } });
     routes['/api/orgs/org_a/actions'] = { body: { id: 'act_222222222222', kind: 'owner_action', decoded: {}, expiresAt: Date.now() + 60_000 } };
     at(PAGE);
-    fireEvent.click(await screen.findByRole('button', { name: /Remove the scope’s email client/u }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove email sign-in from your wallet settings' }));
+    expect(screen.getByText('At once, for every app sharing these wallet settings. Adding it back means another waiting period.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await waitFor(() => expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'owner_action', params: { scopeId: 's1', method: 'remove_client', aud: 'email:s1' }, returnTo: { page: 'email', appId: 'app_1' } }));
     cleanup();
     signedIn({ ...base, otherAppsEmailOn: 2, emailOn: false, scope: { ...owner, clientOnChain: true } });
     at(PAGE);
-    expect(await screen.findByText(/stays on the scope while another app/u)).toBeTruthy();
+    expect(await screen.findByText('Email sign-in stays in your wallet settings while another app sharing them uses it.')).toBeTruthy();
+    expect(screen.getByText('2 other apps sharing these wallet settings also use email login.')).toBeTruthy();
     cleanup();
     // D954: an owner who isn't an on-chain owner is told why and whom to ask, with no Remove.
     signedIn({ ...base, emailOn: false, scope: { ...owner, clientOnChain: true, youAreOnChainOwner: false } });
     at(PAGE);
     expect((await screen.findByText(/^You can’t remove email sign-in here\./u)).textContent).toBe(
-      'You can’t remove email sign-in here. Only an on-chain owner (an account allowed to change this app’s wallet settings) can, and your Google account isn’t one. Ask one of the people listed on the on-chain owners page, or contact Journear.',
+      'You can’t remove email sign-in here. Only an on-chain owner (an account allowed to change this app’s wallet settings) can, and your Google account isn’t one. Ask one of the on-chain owners listed on the wallet settings page, or contact Journear.',
     );
-    expect(screen.queryByRole('button', { name: /Remove the scope’s email client/u })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Remove email sign-in from your wallet settings' })).toBeNull();
   });
 
   it('empty and unavailable numbers, an unreadable chain, a missing issuer, and an error say so', async () => {
     signedIn({ ...base, deliverability: { days: [] }, emailOn: false, scope: { unavailable: true } });
     at(PAGE);
     expect(await screen.findByText('No mail sent yet')).toBeTruthy();
-    expect(screen.getByText(/couldn’t read your scope’s settings from the NEAR blockchain/u)).toBeTruthy();
+    expect(screen.getByText('Journear couldn’t read your wallet settings from the NEAR blockchain just now: try again in a moment.')).toBeTruthy();
     cleanup();
     signedIn({ ...base, deliverability: { unavailable: true }, emailOn: false, scope: owner });
     at(PAGE);
@@ -322,7 +328,7 @@ describe('the fresh sign-in page goes back to the page that started the action (
       ['origin.add', { ...app, add: [], remove: [] }, '/orgs/org_a/apps/app_1/origins', 'Back to Web addresses (origins)'],
       ['raw_sign.on', app, '/orgs/org_a/apps/app_1/signing', 'Back to Signing'],
       ['app.resume', app, '/orgs/org_a/apps/app_1/suspend', 'Back to Suspend'],
-      ['owner_action', { scopeId: 's1', method: 'disable_shared_login', immediate: true }, '/orgs/org_a/scopes/s1', 'Back to the scope'],
+      ['owner_action', { scopeId: 's1', method: 'disable_shared_login', immediate: true }, '/orgs/org_a/scopes/s1', 'Back to wallet settings'],
       ['member.invite', { email: 'b@partner.example', role: 'viewer' }, '/orgs/org_a/members', 'Back to members'],
       ['org.policy', { requiredHd: null }, '/orgs/org_a/members', 'Back to members'],
     ];

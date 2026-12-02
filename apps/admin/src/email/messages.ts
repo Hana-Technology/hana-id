@@ -566,7 +566,7 @@ export function onChainPending(c: MailContext, p: PendingOnChain): Rendered {
     blocks.push({ kind: 'pre', text: cut(JSON.stringify(p.change, null, 2), 5000) });
   }
   blocks.unshift({ kind: 'kv', rows: [['Scope', `${p.scopeId} (${p.orgId})`], ['Change', String(p.changeId)], ['Can execute from', readableTime(p.unlockAtMs)]] });
-  blocks.push({ kind: 'p', text: `Any owner of the scope can cancel it before then (cancel_change, in the console's scope page), or ask Journear security. If you made this proposal, no action is needed.` });
+  blocks.push({ kind: 'p', text: `Any on-chain owner of the scope can cancel it before then, on its wallet settings page in the partner console, or ask Journear security. If you made this proposal, no action is needed.` });
   return render(c.env, `On-chain proposal for ${p.scopeId}: ${what}`, blocks, c.consoleOrigin, c.label, notice(c, 'A change to your scope was proposed on chain', 'An on-chain proposal for your scope is waiting. It can be cancelled before it executes.'));
 }
 

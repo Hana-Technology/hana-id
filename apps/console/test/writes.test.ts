@@ -364,6 +364,19 @@ describe('the on-chain view and the client-proof helper', () => {
     expect(JSON.parse(new TextDecoder().decode(new Uint8Array(stored.near_args)))).toEqual({ scope_id: app.scope, change: { SetOwners: { owners: [{ Near: { account_id: 'alice.testnet' } }, oidc(m.sub), oidc(other.sub)] } }, client_proof: null });
   });
 
+  it('SetOwners above 5 on-chain owners (the org’s owners plus the scope’s Near owners) is refused before the sign-in, in plain words (D955)', async () => {
+    const m = await member('owner');
+    for (let i = 0; i < 4; i++) await member('owner', { org: m.org });
+    const app = await seedHotApp(m.org);
+    await setScope({ id: app.scope, owners: [oidc(m.sub), { Near: { account_id: 'alice.testnet' } }], action_nonce: 2 });
+    const r = await postAs<{ error: { code: string; message: string } }>(m, `/api/orgs/${m.org}/actions`, { kind: 'owner_action', params: { scopeId: app.scope, method: 'propose_change', change: { kind: 'SetOwners' } } });
+    expect(r.status).toBe(409);
+    expect(r.body.error).toEqual({ code: 'conflict', message: 'There can be at most 5 on-chain owners, and your organisation’s owners plus any NEAR account owners come to more: remove owners in the organisation first' });
+    // Five in all: built.
+    await setScope({ id: app.scope, owners: [oidc(m.sub)], action_nonce: 3 });
+    expect((await createAction(m, 'owner_action', { scopeId: app.scope, method: 'propose_change', change: { kind: 'SetOwners' } })).decoded).toMatchObject({ change: { kind: 'SetOwners' } });
+  });
+
   it('the helper is only a download, with the scope’s client-proof nonce at its action_nonce; an owner-only route', async () => {
     const { clientProofNonce } = await import('@hana-id/console-core');
     const m = await member('owner');
@@ -378,6 +391,10 @@ describe('the on-chain view and the client-proof helper', () => {
     expect(html).toContain("'response_type', 'id_token'");
     expect(html).toContain("'scope', 'openid'");
     expect(html).toMatch(/public on the NEAR blockchain/u);
+    // D955: the partner reads "wallet settings" with the ID as a labelled value, not "scope".
+    expect(html).toContain(`so it can be added to your wallet settings (ID: <code>${app.scope}</code>; held by <code>signer.test.near</code>; action nonce: 9).`);
+    expect(html).toContain('This proof works only until an on-chain owner next proposes, cancels or makes a change in these wallet settings.');
+    expect(html.replace(/'scope', 'openid'/u, '')).not.toMatch(/\bscope\b/u);
     expect(html).not.toMatch(/accounts\.google\.com\/gsi/u);
     for (const bad of ['?clientId=', '?clientId=not-a-client', '']) expect((await request(`/api/orgs/${m.org}/scopes/${app.scope}/client-proof-helper${bad}`, { headers: { cookie: `__Host-hana_cs=${m.cs}` } })).status, bad).toBe(400);
   });

@@ -119,7 +119,7 @@ export async function scopeRoute(env: Env, ctx: RpcCtx, orgId: string, scopeId: 
     if (err instanceof NearUnavailable) return errorResponse('near_unavailable', 'NEAR RPC is unavailable: try again');
     throw err;
   }
-  if (!s) return errorResponse('not_found', 'The scope is not registered on chain');
+  if (!s) return errorResponse('not_found', 'These wallet settings aren’t set up on the NEAR blockchain');
   const now = Date.now();
   return json(200, scopeAnswer(s, await orgOwnerSet(env, orgId, now), mySub, now));
 }
@@ -151,14 +151,14 @@ export function helperHtml(i: { clientId: string; scopeId: string; nonce: string
 </head>
 <body>
 <h1>Client proof</h1>
-<p>This page proves to Journear Passport that the Google client <code>${escapeHtml(i.clientId)}</code> belongs to you, so it can be added to scope <code>${escapeHtml(i.scopeId)}</code> on <code>${escapeHtml(i.signer)}</code> (action nonce ${i.actionNonce}).</p>
+<p>This page proves to Journear Passport that the Google client <code>${escapeHtml(i.clientId)}</code> belongs to you, so it can be added to your wallet settings (ID: <code>${escapeHtml(i.scopeId)}</code>; held by <code>${escapeHtml(i.signer)}</code>; action nonce: ${i.actionNonce}).</p>
 <ol>
 <li>Host this file on one of the client's own origins and add this page's exact address to the client's <strong>Authorized redirect URIs</strong> in Google Cloud (remove it again afterwards).</li>
 <li>Open it there and press <strong>Sign in with Google</strong>.</li>
 <li>Copy the token shown and paste it into the console.</li>
 </ol>
 <p class="warn">The token becomes <strong>public on the NEAR blockchain</strong>, with the Google account id of whoever signs in here for this client. It is asked for <code>openid</code> only, so it carries no email address or name; Journear refuses one that does. Sign in with an account you are content to have recorded publicly (for example a team account).</p>
-<p class="warn">This proof works only until the scope's next owner action. If the console says the proof is out of date, download a new helper.</p>
+<p class="warn">This proof works only until an on-chain owner next proposes, cancels or makes a change in these wallet settings. If the console says the proof is out of date, download a new helper.</p>
 <p><button id="go" type="button">Sign in with Google</button></p>
 <div id="out" hidden><h2>Your client proof</h2><textarea id="token" readonly></textarea><p id="claims"></p></div>
 <p id="err" class="bad" hidden></p>
@@ -212,7 +212,7 @@ export async function helperRoute(env: Env, ctx: RpcCtx, orgId: string, scopeId:
     if (err instanceof NearUnavailable) return errorResponse('near_unavailable', 'NEAR RPC is unavailable: try again');
     throw err;
   }
-  if (!s) return errorResponse('not_found', 'The scope is not registered on chain');
+  if (!s) return errorResponse('not_found', 'These wallet settings aren’t set up on the NEAR blockchain');
   const nonce = await clientProofNonce({ signer: env.SIGNER_ACCOUNT, scopeId, actionNonce: s.action_nonce });
   const html = helperHtml({ clientId: ids[0]!, scopeId, nonce, actionNonce: s.action_nonce, signer: env.SIGNER_ACCOUNT });
   return new Response(html, {

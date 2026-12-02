@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-02 (not-an-on-chain-owner note); 2026-12-01 (signing after activate(); Firefox frames); 2026-11-26 (wallet off/on; frame-only; origins tab); SDK 0.5.0.
+Last verified against code: 2026-12-02 (portal: "wallet settings" page); 2026-12-01 (signing after activate(); Firefox frames); 2026-11-26 (wallet off/on; frame-only; origins tab); SDK 0.5.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -140,18 +140,22 @@ either, but your page never sees it (the SDK takes only the publishable key), so
 backend's configuration; never take it from a token you are about to verify. A scope is test or live for good, so
 test and live apps never share addresses.
 
+**In the portal** a scope is called your app's **wallet settings** (shared by the apps that give each user the same
+wallet), and its page is the **Wallet settings** page; this guide and the API say `scope`.
+
 <a id="on-chain-owners"></a>**On-chain owners.** Your scope lives on Journear Passport's contract, and its owners there are the
 Google accounts that may change it: add origins to its apps, propose an auto-approve policy, turn raw signing on, add
 a Google client, change its owners. The portal checks this with your **Confirm with Google** sign-in, so an owner in
 the portal who isn't an on-chain owner sees, instead of those forms, a short note: why, and whom to ask (an owner of
 yours who is an on-chain owner), or, when none of your owners is one, to contact Journear, which adds origins for that
-app for now (they take effect after the security delay). Removing an
+app for now (they take effect after the security delay, up to 24 hours). Removing an
 origin or the policy, turning raw signing off, suspending and revoking keys work for every owner. An owner invited
-after your scope was set up becomes an on-chain owner like this: an on-chain owner opens the scope's page ("Google
-clients and on-chain owners", linked from that note and from **Login & sessions**), which lists the owners missing on
-chain, and clicks **Propose: set the on-chain owners to your organisation's owners** (confirmed with Google). The
-change waits the contract's timelock, then any owner clicks **Execute** on the same page. A scope has at most 5
-on-chain owners. If none of your owners is an on-chain owner, contact Journear.
+after your scope was set up becomes an on-chain owner like this: an on-chain owner opens the **Wallet settings** page
+(linked from that note and from **Login & sessions**), which lists the owners missing on chain, and clicks **Propose:
+set the on-chain owners to your organisation's owners** (confirmed with Google). The change waits the contract's
+timelock, then any owner clicks **Execute** on the same page. A scope has at most 5 on-chain owners: that proposal
+keeps any NEAR account owners and is refused while they and your owners come to more than 5 (the page says so). If
+none of your owners is an on-chain owner, contact Journear.
 
 ### Signing in to the portal
 
@@ -179,7 +183,7 @@ changes are waiting. An app's page shows the **App ID** and the **Publishable ke
 | **Overview** | a getting-started checklist, and every change waiting to take effect, with **Cancel** |
 | **Web addresses (origins)** | the allowed origins, called web addresses on the page ([below](#allowed-origins)) |
 | **Keys** | **Create a key** (at most 5 active), **Rotate** (you get a new key now; the old one keeps working 24 hours), **Revoke** (at once; a page already open notices within 30 s) |
-| **Login & sessions** | persistence, the session and idle limits and the Google web client ([section 7](#7-app-settings)), confirmed with Google and in force at once; a link to your scope's page ("Google clients and on-chain owners") for your own Google client ([section 6](#6-google-client-shared-or-your-own)) |
+| **Login & sessions** | persistence, the session and idle limits and the Google web client ([section 7](#7-app-settings)), confirmed with Google and in force at once; a link to the **Wallet settings** page (your scope's) for your own Google client ([section 6](#6-google-client-shared-or-your-own)) |
 | **Signing** | the auto-approve policy ([section 9](#9-auto-approve-policies)) and raw signing ([Raw signing](#raw-signing)) |
 | **Request labels** | your own words for your app's requests in the approval window ([Request labels](#request-labels-your-words-in-the-approval-window)): what users see now, changes waiting, **Cancel**, **Remove**, and the editor with its preview |
 | **Branding** | the name users see in Journear Passport's popups and sign-in emails (up to 64 characters; see "App names" below), and your logo: PNG, JPEG or WebP, at most 512 KiB, 128 to 2048 px a side, nearly square, not animated; Journear Passport re-encodes it to a 256 × 256 PNG and shows it next to the name in its popups |
@@ -834,8 +838,8 @@ application":
 - **Authorized JavaScript origins**: none.
 - On the OAuth consent screen, add Journear Passport's domain as an authorized domain.
 
-Then add it to your scope: in the portal, an app's **Login & sessions** tab links to your scope's page ("Google
-clients and on-chain owners"), whose **Add your own Google client** steps take a client proof: a helper page you
+Then add it to your scope: in the portal, an app's **Login & sessions** tab links to the **Wallet settings** page
+(your scope's), whose **Add your own Google client** steps take a client proof: a helper page you
 download, host on one of the client's origins and sign in on once, whose token becomes public on chain (use a team
 account). The addition is timelocked by Journear Passport's contract. Return the client to the settings above (remove the helper's
 redirect URI and origin) once the change is proposed. Only an on-chain owner can propose it

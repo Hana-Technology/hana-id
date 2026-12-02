@@ -281,7 +281,7 @@ async function scopeNow(env: Env, scopeId: string): Promise<ScopeView> {
     if (err instanceof NearUnavailable) return no('near_unavailable', 'NEAR RPC is unavailable: try again');
     throw err;
   }
-  return s ?? no('not_found', `Scope ${scopeId} is not registered on chain`);
+  return s ?? no('not_found', `The wallet settings with ID ${scopeId} aren’t set up on the NEAR blockchain`);
 }
 
 /** Builds one action (no write). Throws BuildRefusal. */
@@ -412,7 +412,7 @@ async function build(env: Env, c: OrgCaller, ctx: RpcCtx, kind: StepUpKind, raw:
     case 'labels.remove': {
       const r = await env.API.listLabels({ ...ctx, orgId: c.orgId, scopeId: p.scopeId as string });
       if (!r.ok) return no(r.code, r.error ?? r.code);
-      const entry = r.entries.find((e) => e.id === p.labelId) ?? no('not_found', 'No such request labels in this scope');
+      const entry = r.entries.find((e) => e.id === p.labelId) ?? no('not_found', 'No such request labels here');
       // D899: the list also has entries removed in the last 14 days; removing one again is refused before any Google step.
       if (entry.removedAt !== null) no('not_found', 'These request labels were removed already');
       const digest = await labelChangeDigest({ signer: env.SIGNER_ACCOUNT, scopeId: p.scopeId as string, kind: 'labels_remove', labelId: entry.id, appIds: [], labelsVersion: r.labelsVersion });
@@ -437,14 +437,14 @@ async function build(env: Env, c: OrgCaller, ctx: RpcCtx, kind: StepUpKind, raw:
       const parsed = await parsePlatformPublicKey(p.publicKey as string);
       if (!parsed.ok) return no('bad_request', parsed.problem);
       const scopes = [...new Set(p.scopeIds as string[])].sort();
-      if (scopes.length !== (p.scopeIds as string[]).length) no('bad_request', 'A scope is listed twice');
+      if (scopes.length !== (p.scopeIds as string[]).length) no('bad_request', 'The same wallet settings are listed twice');
       const apps = await env.API.listApps({ ...ctx, orgId: c.orgId });
       if (!apps.ok) return no(apps.code, apps.error ?? apps.code);
       for (const s of scopes) {
-        const app = apps.apps.find((a) => a.scopeId === s) ?? no('not_found', `No such scope in this organisation: ${s}`);
-        if (app.environment !== 'test') no('env_mismatch', 'Platform keys are for test scopes only for now');
+        const app = apps.apps.find((a) => a.scopeId === s) ?? no('not_found', `No wallet settings with ID ${s} in this organisation`);
+        if (app.environment !== 'test') no('env_mismatch', 'Platform keys are for the wallet settings of test apps only for now');
         const view = await scopeNow(env, s);
-        if (!oidcOwners(view).some((o) => o.provider === 'google' && o.sub === c.session.sub)) no('not_owner', 'Your Google account isn’t an on-chain owner of every scope this key names. Ask an owner of each one, or Journear.');
+        if (!oidcOwners(view).some((o) => o.provider === 'google' && o.sub === c.session.sub)) no('not_owner', 'Your Google account isn’t an on-chain owner of all the wallet settings this key is for. Ask an on-chain owner of each, or Journear.');
       }
       const thumbprint = parsed.key.thumbprint;
       const digest = await platformKeyDigest({ kind: 'add', signer: env.SIGNER_ACCOUNT, env: env.ENV_NAME, orgId: c.orgId, keyId: '', thumbprint, scopes, label: label.label });
@@ -496,10 +496,10 @@ async function build(env: Env, c: OrgCaller, ctx: RpcCtx, kind: StepUpKind, raw:
 
 /** The pending changes' and owner-action views share scopes.ts; here the owner action itself. */
 async function buildOwnerAction(env: Env, c: OrgCaller, ctx: RpcCtx, p: z.infer<(typeof params)['owner_action']>, now: number): Promise<Built> {
-  if (!(await scopeOfOrg(env, ctx, c.orgId, p.scopeId))) return no('not_found', 'No such scope in this organisation');
+  if (!(await scopeOfOrg(env, ctx, c.orgId, p.scopeId))) return no('not_found', 'No such wallet settings in this organisation');
   const scope = await scopeNow(env, p.scopeId);
   if (!oidcOwners(scope).some((o) => o.provider === 'google' && o.sub === c.session.sub)) {
-    no('not_owner', 'The on-chain owners page lists who can do this; if none of them is an owner of your organisation, contact Journear.');
+    no('not_owner', 'The wallet settings page lists who can do this; if none of them is an owner of your organisation, contact Journear.');
   }
   const owners: OwnerSet = await orgOwnerSet(env, c.orgId, now);
   const args: Record<string, unknown> = { scope_id: p.scopeId };
@@ -508,7 +508,7 @@ async function buildOwnerAction(env: Env, c: OrgCaller, ctx: RpcCtx, p: z.infer<
     case 'propose_change': {
       const ch = p.change ?? no('bad_request', 'propose_change needs a change');
       if (ch.kind === 'AddClient') {
-        if (scope.clients.some(([pr, a]) => pr === 'google' && a === ch.aud)) no('conflict', 'That client is already one of the scope’s');
+        if (scope.clients.some(([pr, a]) => pr === 'google' && a === ch.aud)) no('conflict', 'That client is already in these wallet settings');
         const nonce = await clientProofNonce({ signer: env.SIGNER_ACCOUNT, scopeId: p.scopeId, actionNonce: scope.action_nonce });
         const proof = await verifyClientProof(ch.clientProof, { provider: 'google', aud: ch.aud, nonce, now });
         if (!proof.ok) {
@@ -520,29 +520,29 @@ async function buildOwnerAction(env: Env, c: OrgCaller, ctx: RpcCtx, p: z.infer<
       } else if (ch.kind === 'AddEmailClient') {
         const aud = emailClientAudOf(p.scopeId);
         if (!env.ISSUER) no('bad_request', 'Email login isn’t offered in this environment');
-        if (scope.clients.some(([pr, a]) => pr === 'email' && a === aud)) no('conflict', 'This scope already has its email client');
+        if (scope.clients.some(([pr, a]) => pr === 'email' && a === aud)) no('conflict', 'These wallet settings already have the email client');
         const waiting = scope.pending.find((x) => {
           const add = (x.change as { AddClient?: { provider?: unknown; aud?: unknown } }).AddClient;
           return add?.provider === 'email' && add.aud === aud;
         });
-        if (waiting) no('conflict', 'Adding the email client is already pending on chain');
+        if (waiting) no('conflict', 'Adding the email client is already waiting to take effect');
         const answer = await env.ISSUER!.clientProof({ requestId: ctx.requestId, actorId: c.session.userId, orgId: c.orgId, scopeId: p.scopeId, actionNonce: scope.action_nonce });
         if (!answer.ok) {
-          if (answer.code === 'email_not_enabled') no('conflict', 'Turn email login on for an app of this scope first');
-          if (answer.code === 'rate_limited') no('rate_limited', 'Too many email client proofs today for this scope: try again tomorrow');
+          if (answer.code === 'email_not_enabled') no('conflict', 'Turn email login on for one of the apps sharing these wallet settings first');
+          if (answer.code === 'rate_limited') no('rate_limited', 'Too many email client proofs today for these wallet settings: try again tomorrow');
           no('near_unavailable', 'Journear’s email issuer could not make the client proof: try again');
         }
         args.change = { AddClient: { provider: 'email', aud } };
         args.client_proof = (answer as { token: string }).token;
       } else if (ch.kind === 'SetAllowShared') {
-        if (scope.allow_shared) no('conflict', 'Shared login is already on for this scope');
+        if (scope.allow_shared) no('conflict', 'Shared login is already on for these wallet settings');
         args.change = { SetAllowShared: { allow: true } };
         args.client_proof = null;
       } else {
         // SetOwners: the org's usable owners as `Oidc{google, sub}`, plus every `Near` owner the scope has (D353).
         const list = [...scope.owners.filter((o) => 'Near' in o), ...owners.subs.map((sub) => ({ Oidc: { provider: 'google', sub } }))];
         if (list.length === 0) no('conflict', 'The organisation has no owner to set');
-        if (list.length > 5) no('conflict', 'A scope has at most 5 owners: remove owners in the organisation first');
+        if (list.length > 5) no('conflict', 'There can be at most 5 on-chain owners, and your organisation’s owners plus any NEAR account owners come to more: remove owners in the organisation first');
         args.change = { SetOwners: { owners: list } };
         args.client_proof = null;
       }
@@ -560,7 +560,7 @@ async function buildOwnerAction(env: Env, c: OrgCaller, ctx: RpcCtx, p: z.infer<
       const aud = p.aud ?? no('bad_request', 'remove_client needs aud');
       // The scope's email client is removed the same way (spec: "removal immediate through remove_client"; D447).
       const provider = aud === emailClientAudOf(p.scopeId) ? 'email' : 'google';
-      if (!scope.clients.some(([pr, a]) => pr === provider && a === aud)) no('not_found', 'That client isn’t one of the scope’s');
+      if (!scope.clients.some(([pr, a]) => pr === provider && a === aud)) no('not_found', 'That client isn’t in these wallet settings');
       if (scope.clients.length <= 1 && !scope.allow_shared) no('conflict', 'The last client can’t be removed while shared login is off');
       args.provider = provider;
       args.aud = aud;
@@ -569,7 +569,7 @@ async function buildOwnerAction(env: Env, c: OrgCaller, ctx: RpcCtx, p: z.infer<
     }
     case 'disable_shared_login': {
       if (!scope.allow_shared) no('conflict', 'Shared login is already off');
-      if (scope.clients.length === 0) no('conflict', 'A scope without its own client must keep shared login');
+      if (scope.clients.length === 0) no('conflict', 'Shared login must stay on while there is no Google client of your own');
       decoded = { method: p.method, immediate: true };
       break;
     }
@@ -928,7 +928,7 @@ async function runApiKind(env: Env, w: Writer, a: LiveAction, act: Record<string
       } catch {
         return failed('near_unavailable', 'NEAR RPC is unavailable: start again');
       }
-      if (!scope || scope.action_nonce !== a.near_action_nonce) return failed('nonce_moved', 'The scope changed since this action was built (another owner action ran): build it again');
+      if (!scope || scope.action_nonce !== a.near_action_nonce) return failed('nonce_moved', 'These wallet settings changed since this was started (someone else changed them): start again');
       const argsText = new TextDecoder().decode(a.near_args instanceof Uint8Array ? a.near_args : new Uint8Array(a.near_args!));
       const args = JSON.parse(argsText) as Record<string, unknown>;
       const body: OwnerActionBody = { method: act.method as OwnerActionBody['method'], args: { ...args, auth: { Oidc: { jwt } } } };

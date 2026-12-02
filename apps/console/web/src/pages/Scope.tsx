@@ -3,14 +3,15 @@
 // with a SetOwners proposal, and the owner actions (each a fresh sign-in whose token the contract checks). AddClient
 // needs a client proof from the client itself: the helper is a download the partner opens on one of the client's own
 // origins, and the pasted token is accepted only after the warning that it becomes public on chain. A pending change is
-// judged on the server's clock, and the page re-reads once when the next one unlocks (D701, D713).
+// judged on the server's clock, and the page re-reads once when the next one unlocks (D701, D713). Partners read it as
+// the "wallet settings page" (D955): no "scope", "contract" or "timelock" in what it says; the ID is a labelled value.
 import { useMemo, useState } from 'react';
 import { postJson, apiPath, withQuery } from '../api.ts';
 import { relative, useApi, useNow, useOrg, useStepUp, useWrite, when } from '../lib.tsx';
 import { Callout, ConfirmButton, CopyButton, ErrorNote, Loading, PageHeader, Panel, StepUpHint, Why, WriteNote } from '../ui.tsx';
 import { clockOffset, useReloadAt } from './Apps.tsx';
 import { useIds } from '../route-ids.tsx';
-import { anyOf, ownersWhoCanAct } from './app/ChainOwner.tsx';
+import { SETTINGS_ARE, SETTINGS_TITLE, anyOf, ownersWhoCanAct, tooManyOwners } from './app/ChainOwner.tsx';
 
 type Owner = { kind: 'near'; accountId: string } | { kind: 'member'; userId: string; email: string; orgOwner: boolean } | { kind: 'other_google' } | { kind: 'other'; provider: string };
 
@@ -38,9 +39,9 @@ function ownerText(o: Owner): string {
 
 function changeText(c: Record<string, unknown>): string {
   if (c.kind === 'AddClient' && c.provider === 'email') return `Add Journear’s email client ${String(c.aud)}`;
-  if (c.kind === 'AddClient') return `Add client ${String(c.aud)}`;
+  if (c.kind === 'AddClient') return `Add the Google client ${String(c.aud)}`;
   if (c.kind === 'SetAllowShared') return 'Turn shared login on';
-  if (c.kind === 'SetOwners') return `Set owners: ${((c.owners as Owner[]) ?? []).map(ownerText).join('; ')}`;
+  if (c.kind === 'SetOwners') return `Set the on-chain owners to: ${((c.owners as Owner[]) ?? []).map(ownerText).join('; ')}`;
   return 'Unknown change';
 }
 
@@ -53,7 +54,7 @@ function AddClient({ org, scopeId, start, busy }: { org: string; scopeId: string
   return (
     <div className="editor">
       <h3>Add your own Google client</h3>
-      <p className="muted small">Your own client shows your app on Google’s consent screen (partner guide, section 6). Adding it is timelocked by the contract.</p>
+      <p className="muted small">Your own client shows your app on Google’s consent screen (partner guide, section 6). Adding it waits a set period first; then any owner clicks Execute below.</p>
       <ol className="steps">
         <li>
           <label>
@@ -77,12 +78,12 @@ function AddClient({ org, scopeId, start, busy }: { org: string; scopeId: string
         </li>
       </ol>
       <Callout tone="warn" role="note">
-        This token becomes <strong>public on the NEAR blockchain</strong> once the change is relayed. It identifies the Google account that signed in on the helper page (its account id for your client).
+        This token becomes <strong>public on the NEAR blockchain</strong> once the change is sent. It identifies the Google account that signed in on the helper page (its account id for your client).
         Journear accepts it only without an email address, name or Workspace domain in it, but the account id stays public for good: use an account you are content to have recorded, such as a team
         account.
       </Callout>
       <label className="jp-check">
-        <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} /> I understand the token becomes public on chain
+        <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} /> I understand the token becomes public on the NEAR blockchain
       </label>
       <button
         type="button"
@@ -111,8 +112,8 @@ export function ScopePage() {
   const head = (
     <PageHeader
       back={{ to: `/orgs/${org}`, label: 'Apps' }}
-      title="Google clients and on-chain owners"
-      description="Your apps’ scope as the hana-signer contract holds it: who may change it, which Google clients sign users in, and changes waiting on chain. Every change here is timelocked by the contract unless it says “at once”, and any on-chain owner can cancel it meanwhile."
+      title={SETTINGS_TITLE}
+      description={`Settings ${SETTINGS_ARE}, kept on the NEAR blockchain: who can change them, which Google clients users sign in through, and changes waiting to take effect. A change made here waits a set period, during which any on-chain owner can cancel it; then any owner clicks Execute to make it take effect. A change marked “at once” takes effect straight away.`}
     />
   );
   if (r.error)
@@ -126,7 +127,7 @@ export function ScopePage() {
     return (
       <>
         {head}
-        <Loading label="Reading the chain…" />
+        <Loading label="Reading the wallet settings…" />
       </>
     );
   const { scope: s, drift, youAreOnChainOwner } = r.data;
@@ -134,36 +135,37 @@ export function ScopePage() {
   const can = owner && youAreOnChainOwner;
   const act = (params: Record<string, unknown>) => void step.start('owner_action', { scopeId: s.id, ...params });
   const now = Date.now() + offset;
+  const limit = tooManyOwners(s.owners, drift.missingOnChain.length);
   return (
     <>
       {head}
       <p className="muted small">
-        Scope <code>{s.id}</code> <CopyButton value={s.id} label="scope ID" /> · read from the chain now (action nonce {s.actionNonce})
+        ID: <code>{s.id}</code> <CopyButton value={s.id} label="wallet settings ID" /> · read from the NEAR blockchain just now
       </p>
       {owner && !youAreOnChainOwner && (
         <Callout tone="info">
           {ownersWhoCanAct(s.owners).length > 0
-            ? `You can’t make changes on this page: only the on-chain owners below (the accounts allowed to change these wallet settings) can, and your Google account isn’t one. Ask ${anyOf(ownersWhoCanAct(s.owners))} to add you with “Propose: set the on-chain owners to your organisation’s owners”; after a waiting period, any owner, you too, clicks Execute under “Pending on-chain changes”.`
+            ? `You can’t make changes on this page: only the on-chain owners below (the accounts allowed to change these wallet settings) can, and your Google account isn’t one. Ask ${anyOf(ownersWhoCanAct(s.owners))} to add you with “Propose: set the on-chain owners to your organisation’s owners”; after a waiting period, any owner, you too, clicks Execute under “Changes waiting to take effect”.${limit ? ` ${limit}` : ''}`
             : 'You can’t make changes on this page: only the on-chain owners below (the accounts allowed to change these wallet settings) can, and no owner of your organisation is one. For now, contact Journear about any change you need; Journear adds new web addresses for your apps.'}
         </Callout>
       )}
-      {ctx?.role !== 'owner' && <Why>You’re a viewer: only owners who are also on-chain owners can change the scope.</Why>}
-      {ctx?.role === 'owner' && ctx.frozen && <Why>Owner actions are paused while Journear has frozen the organisation.</Why>}
+      {ctx?.role !== 'owner' && <Why>You’re a viewer: only owners who are also on-chain owners can change these wallet settings.</Why>}
+      {ctx?.role === 'owner' && ctx.frozen && <Why>Changes are paused while Journear has frozen the organisation.</Why>}
       <div className="stack">
-        <Panel title="On-chain owners" description="The Google accounts and NEAR accounts that may change this scope on chain.">
+        <Panel title="On-chain owners" description="The Google accounts and NEAR accounts allowed to change these wallet settings.">
           <ul className="plain-list">
             {s.owners.map((o, i) => (
               <li key={i}>{ownerText(o)}</li>
             ))}
           </ul>
           {drift.hasDrift && (
-            <Callout tone="warn" title="The scope’s on-chain owners differ from your organisation’s owners:">
+            <Callout tone="warn" title="The on-chain owners differ from your organisation’s owners:">
               <ul>
                 {drift.missingOnChain.map((m) => (
-                  <li key={m.userId}>{m.email} is an owner here but not on chain</li>
+                  <li key={m.userId}>{m.email} is an owner of your organisation but not an on-chain owner</li>
                 ))}
                 {drift.notOrgOwners.map((m) => (
-                  <li key={m.userId}>{m.email} is an owner on chain but not an owner here</li>
+                  <li key={m.userId}>{m.email} is an on-chain owner but not an owner of your organisation</li>
                 ))}
                 {drift.unknownOnChain > 0 && <li>{drift.unknownOnChain} on-chain owner(s) aren’t members of this organisation</li>}
               </ul>
@@ -175,7 +177,7 @@ export function ScopePage() {
             </Callout>
           )}
         </Panel>
-        <Panel title="Google clients" description="The Google OAuth clients users of this scope sign in through.">
+        <Panel title="Google clients" description="Your own Google clients that users sign in through (and Journear’s email client, once added).">
           <ul className="plain-list">
             {s.clients.map((c) => (
               <li key={`${c.provider}:${c.aud}`} className="row-between">
@@ -186,8 +188,8 @@ export function ScopePage() {
             {s.clients.length === 0 && <li className="muted">None of its own.</li>}
           </ul>
           <p>Shared login (Journear’s shared Google clients): {s.allowShared ? 'on' : 'off'}</p>
-          {can && s.allowShared && s.clients.length > 0 && <ConfirmButton label="Turn shared login off" confirm="Turn it off at once (confirm with Google)" detail="Users of Journear’s shared clients can’t sign in to this scope any more." busy={step.busy} onConfirm={() => act({ method: 'disable_shared_login' })} />}
-          {can && s.allowShared && s.clients.length === 0 && <Why>Shared login can’t be turned off while the scope has no Google client of its own: users would have no way to sign in.</Why>}
+          {can && s.allowShared && s.clients.length > 0 && <ConfirmButton label="Turn shared login off" confirm="Turn it off at once (confirm with Google)" detail="Users can’t sign in through Journear’s shared clients any more." busy={step.busy} onConfirm={() => act({ method: 'disable_shared_login' })} />}
+          {can && s.allowShared && s.clients.length === 0 && <Why>Shared login can’t be turned off while there is no Google client of your own: users would have no way to sign in.</Why>}
           {can && !s.allowShared && (
             <button type="button" className="jp-btn jp-btn-secondary" disabled={step.busy} onClick={() => act({ method: 'propose_change', change: { kind: 'SetAllowShared' } })}>
               Propose turning shared login on (confirm with Google)
@@ -195,7 +197,7 @@ export function ScopePage() {
           )}
           {can && <AddClient org={org} scopeId={s.id} start={step.start} busy={step.busy} />}
         </Panel>
-        <Panel title="Pending on-chain changes">
+        <Panel title="Changes waiting to take effect">
           {s.pending.length === 0 ? (
             <p className="muted">None.</p>
           ) : (
@@ -205,7 +207,7 @@ export function ScopePage() {
                 <tr>
                   <th scope="col">#</th>
                   <th scope="col">Change</th>
-                  <th scope="col">Unlocks</th>
+                  <th scope="col">Ready from</th>
                   {owner && (
                     <th scope="col">
                       <span className="visually-hidden">Actions</span>
@@ -220,7 +222,7 @@ export function ScopePage() {
                     <td>{changeText(p.change)}</td>
                     <td>
                       {when(p.unlockAt)}
-                      <div className="muted small">{p.executable ? 'Unlocked: any owner can execute it' : relative(p.unlockAt, now)}</div>
+                      <div className="muted small">{p.executable ? 'Ready: any owner can click Execute' : relative(p.unlockAt, now)}</div>
                     </td>
                     {owner && (
                       <td className="cell-actions">

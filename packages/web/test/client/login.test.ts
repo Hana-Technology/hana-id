@@ -334,3 +334,47 @@ describe('cancel and supersede', () => {
     expect((await rejection(p)).code).toBe('coop_blocks_popup');
   });
 });
+
+describe('a logout answered late', () => {
+  it('does not sign out a login that finished while the logout was still being answered', async () => {
+    s = setup();
+    await s.vault.connect(LOGGED_IN);
+    s.vault.handle('hana_logout', () => 'manual');
+    s.vault.handle('hana_login', () => 'manual');
+    const out = s.client.logout();
+    await flush();
+    const logoutReq = s.vault.last('hana_logout');
+    // The vault signs out at once (its event comes before its answer)...
+    s.vault.emit('accountsChanged', { addresses: null });
+    await flush();
+    expect(s.client.addresses).toBeNull();
+    expect(s.client.status).toBe('logged_out');
+    // ...but its answer is slow (it couldn't delete the saved sign-in, and waits on the servers). Meanwhile a login.
+    const login = s.client.login();
+    await flush();
+    s.vault.emit('loginProgress', { stage: 'popup_connected' });
+    s.vault.emit('accountsChanged', { addresses: { stellar: STELLAR_2, evm: EVM_2 } });
+    s.vault.reply(s.vault.last('hana_login').id, { ...LOGIN_RESULT, addresses: { stellar: STELLAR_2, evm: EVM_2 } });
+    await expect(login).resolves.toEqual({ stellar: STELLAR_2, evm: EVM_2 });
+    s.vault.reply(logoutReq.id, null);
+    await expect(out).resolves.toBeUndefined();
+    await flush();
+    expect(s.client.status).toBe('logged_in');
+    expect(s.client.addresses).toEqual({ stellar: STELLAR_2, evm: EVM_2 });
+  });
+
+  it('a logout answered with no sign-in in between still clears everything', async () => {
+    s = setup();
+    await s.vault.connect(LOGGED_IN);
+    s.vault.handle('hana_logout', () => 'manual');
+    const seen: unknown[] = [];
+    s.client.on('accountsChanged', (a) => seen.push(a));
+    const out = s.client.logout();
+    await flush();
+    s.vault.reply(s.vault.last('hana_logout').id, null);
+    await out;
+    expect(s.client.status).toBe('logged_out');
+    expect(s.client.addresses).toBeNull();
+    expect(seen).toEqual([null]);
+  });
+});

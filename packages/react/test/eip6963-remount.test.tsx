@@ -58,12 +58,26 @@ function Grab({ name }: { name: string }) {
 }
 const latest = (name: string) => seen[name]!.at(-1)!;
 
-/** Connects the newest vault frame as the signed-in user, answering eth_accounts. */
-async function signedIn(): Promise<void> {
+/**
+ * Connects the newest vault frame as the signed-in user, answering eth_accounts, and logout and login as the real vault
+ * does: wagmi's disconnect is a logout, its next connect a new sign-in (D949).
+ */
+async function signedIn(): Promise<ReturnType<typeof attachVault>> {
   const vault = attachVault();
-  vault.handle('eth_accounts', () => ({ result: [EVM] }));
+  let signed = true;
+  vault.handle('eth_accounts', () => ({ result: signed ? [EVM] : [] }));
+  vault.handle('hana_logout', () => {
+    signed = false;
+    vault.emit('accountsChanged', { addresses: null });
+    return { result: null };
+  });
+  vault.handle('hana_login', () => {
+    signed = true;
+    return { result: { addresses: LOGGED_IN.addresses, expiresAtMs: LOGGED_IN.expiresAtMs, persistence: 'session' } };
+  });
   await act(() => vault.connect(LOGGED_IN));
   await settle();
+  return vault;
 }
 
 const wagmi = () => createConfig({ chains: [sepolia], transports: { [sepolia.id]: http('https://sepolia.rpc.test') }, storage: null });
@@ -91,7 +105,7 @@ describe.each([false, true])('a key remount a → b → c (StrictMode: %s)', (st
       expect(seen[key]).toHaveLength(1);
       const client = latest(key);
       expect(client.destroyed).toBe(false);
-      await signedIn();
+      const vault = await signedIn();
       const detail = client.eip6963!;
       uuid ??= detail.info.uuid;
       expect(detail.info.uuid).toBe(uuid);
@@ -103,6 +117,9 @@ describe.each([false, true])('a key remount a → b → c (StrictMode: %s)', (st
       expect(getAccount(config)).toMatchObject({ status: 'connected', address: EVM });
       await disconnect(config);
       await expect(connect(config, { connector })).resolves.toMatchObject({ accounts: [EVM] });
+      // The disconnect signed out, and the connect was a new sign-in (D949).
+      expect(vault.seen('hana_logout')).toHaveLength(1);
+      expect(vault.seen('hana_login')).toHaveLength(1);
     }
     expect(new Set(announced.map((d) => d.info.uuid))).toEqual(new Set([uuid]));
     view.unmount();
@@ -204,13 +221,14 @@ describe.each([false, true])('wagmi: mount and unmount the provider ×3 (StrictM
         await settle();
       }
       expect(vaultFrames()).toBe(1);
-      await signedIn();
+      const vault = await signedIn();
       expect(oursIn(config)).toHaveLength(1);
       first ??= oursIn(config)[0];
       expect(oursIn(config)[0]).toBe(first);
       expect(getAccount(config)).toMatchObject({ status: 'connected', address: EVM });
       await disconnect(config);
       await expect(connect(config, { connector: oursIn(config)[0]! })).resolves.toMatchObject({ accounts: [EVM] });
+      expect(vault.seen('hana_login')).toHaveLength(1); // a new sign-in after the disconnect's sign-out (D949)
       act(() => setOn(false));
       await settle();
       expect(vaultFrames()).toBe(0);

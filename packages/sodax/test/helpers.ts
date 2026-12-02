@@ -69,6 +69,9 @@ export function evmHana(port: FakePort, net: FakeNetwork, evm: EvmConfig | undef
   const host: EthereumHost = {
     evmAddress: () => session.addresses?.evm ?? null,
     login: () => session.login(),
+    logout: async () => {
+      session.addresses = null;
+    },
     request: port.request as EthereumHost['request'],
     fetch: net.fetch,
   };

@@ -1,0 +1,143 @@
+// A disconnect signs the device out before the API is told (D949, local first): wagmi waits only 100 ms for
+// wallet_revokePermissions, and a page may reload or navigate right after `await disconnect(config)`. The stored session
+// must already be gone then, whatever the API does: slow, failing, or never reached. The server revoke follows,
+// detached and best effort.
+import { type BrowserContext, type Page, type Route } from '@playwright/test';
+import { API_URL } from '../src/stack.ts';
+import { chooseAccount, clickAction, clickLauncher, closeOf, errorCode, expect, login, newApp, okValue, openPartner, runAction, shares, status, test, vaultRecordKeys, waitPersisted, waitReady } from './fixtures.ts';
+
+const REVOKE = `${API_URL}/v1/vault/revoke`;
+
+async function disconnectThenReload(page: Page): Promise<void> {
+  // As a page doing `await disconnect(config); location.reload()`.
+  await Promise.all([
+    page.waitForEvent('load'),
+    page
+      .evaluate(async () => {
+        const e2e = (window as any).e2e;
+        e2e.run('off', 'wagmiDisconnect');
+        while (e2e.results.off.state === 'pending') await new Promise((r) => setTimeout(r, 0));
+        location.reload();
+      })
+      .catch(() => {}), // the reload ends the evaluate's context
+  ]);
+  await waitReady(page);
+}
+
+/** Holds every revoke request on `target` until `release()` (then sends it on), counting them. */
+async function holdRevokes(target: Page | BrowserContext): Promise<{ readonly hits: number; release: () => void }> {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  const held = { hits: 0, release: () => release() };
+  await target.route(REVOKE, async (route: Route) => {
+    held.hits++;
+    await released;
+    await route.continue().catch(() => {});
+  });
+  return held;
+}
+
+/** wagmi connected through a real sign-in, with the session stored (so a reload would unlock it). */
+async function wagmiSignedIn(page: Page): Promise<string> {
+  const popupP = page.waitForEvent('popup');
+  await clickAction(page, 'connect', 'wagmiConnect');
+  await chooseAccount(await popupP);
+  const { accounts } = await okValue<{ accounts: string[] }>(page, 'connect');
+  await waitPersisted(page, accounts[0]!);
+  return accounts[0]!;
+}
+
+async function nextConnectOpensSignIn(page: Page): Promise<void> {
+  const popups: Page[] = [];
+  page.on('popup', (p) => popups.push(p));
+  await clickAction(page, 'again', 'wagmiConnect');
+  await expect.poll(() => popups.length, { timeout: 10_000 }).toBe(1);
+  await chooseAccount(popups[0]!);
+  await okValue(page, 'again');
+}
+
+for (const held of [false, true]) {
+  test(`wagmi disconnect, then an immediate reload${held ? ', with the API revoke held back' : ''}: logged out, and the next connect opens the sign-in window`, async ({ page, browserName }) => {
+    const app = await newApp();
+    await openPartner(page, app);
+    await wagmiSignedIn(page);
+    const revokes = held ? await holdRevokes(page) : null;
+    await disconnectThenReload(page);
+    expect(await status(page)).toBe('logged_out');
+    expect(await vaultRecordKeys(page)).toEqual([]);
+    if (revokes) {
+      // The device signed out without waiting for the API, which still hasn't answered.
+      expect(revokes.hits).toBeLessThanOrEqual(1);
+      expect((await shares(app)).some((x) => !x.revoked)).toBe(true);
+      revokes.release();
+      // The revoke is sent with keepalive, so once sent it outlives the reload. (On a slow machine the reload can come
+      // before it is sent at all: then it is lost, as when the frame goes.) WebKit drops it (at least under Playwright's
+      // interception): there the share is left to its idle limit, which opens nothing without the stored session.
+      if (revokes.hits === 1 && browserName !== 'webkit') await expect.poll(async () => (await shares(app)).every((x) => x.revoked), { timeout: 10_000 }).toBe(true);
+    }
+    await nextConnectOpensSignIn(page);
+  });
+}
+
+test('wagmi disconnect while an approval window is open in another tab: the window closes before the API answers', async ({ context }) => {
+  const app = await newApp();
+  const a = await context.newPage();
+  await openPartner(a, app);
+  const { evm } = await login(a);
+  await expect
+    .poll(async () => {
+      await runAction(a, 'shown', 'wagmiAccount');
+      return okValue(a, 'shown');
+    })
+    .toEqual({ status: 'connected', address: evm });
+  const b = await context.newPage();
+  await openPartner(b, app);
+  expect(await status(b)).toBe('logged_in');
+  await runAction(b, 'msg', 'viemSignMessage', 'never signed');
+  const popup = await clickLauncher(b, 'Review in Journear Passport');
+  await expect(popup.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
+  const closed = closeOf(popup);
+
+  const revokes = await holdRevokes(context);
+  await runAction(a, 'off', 'wagmiDisconnect');
+  await okValue(a, 'off');
+  await closed;
+  expect(await errorCode(b, 'msg')).toBe(4900);
+  expect(await status(b)).toBe('logged_out');
+  // All of that while the API's revoke is still held back.
+  await expect.poll(() => revokes.hits).toBeGreaterThanOrEqual(1);
+  expect((await shares(app)).some((x) => !x.revoked)).toBe(true);
+  revokes.release();
+  await expect.poll(async () => (await shares(app)).every((x) => x.revoked)).toBe(true);
+});
+
+test('wagmi disconnect when the API revoke fails: the device is still signed out, and nothing sensitive is logged', async ({ page }) => {
+  const app = await newApp();
+  const said: string[] = [];
+  page.on('console', (m) => said.push(m.text()));
+  await openPartner(page, app);
+  await wagmiSignedIn(page);
+  let failed = 0;
+  await page.route(REVOKE, async (route) => {
+    failed++;
+    await route.abort('failed');
+  });
+  said.length = 0;
+  await runAction(page, 'off', 'wagmiDisconnect');
+  await okValue(page, 'off');
+  await expect.poll(() => status(page)).toBe('logged_out');
+  await expect.poll(() => failed).toBeGreaterThanOrEqual(1);
+  expect(await vaultRecordKeys(page)).toEqual([]);
+  // The share is left to its idle limit; without the stored session nothing opens it.
+  expect((await shares(app)).some((x) => !x.revoked)).toBe(true);
+  await page.reload();
+  await waitReady(page);
+  expect(await status(page)).toBe('logged_out');
+  // The browser may report the failed request itself; nothing the page or the vault prints carries a key, a token,
+  // a share id or a signature (long hex or base64url runs, a JWT's start).
+  for (const line of said) {
+    expect(line).not.toMatch(/[0-9a-f]{32}|[A-Za-z0-9_-]{43}|eyJ/u);
+    expect(line).not.toContain('[Journear Passport vault]');
+  }
+  await nextConnectOpensSignIn(page);
+});

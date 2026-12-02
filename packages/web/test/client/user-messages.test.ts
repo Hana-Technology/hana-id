@@ -70,6 +70,11 @@ describe('userMessage (D861)', () => {
     expect(userMessageFor('link_pending', { effectiveAtMs: 1 })).toBe('This sign-in is waiting to be linked to a wallet, so it can’t open one yet. Sign in again and follow the steps in the Journear Passport window.');
   });
 
+  it('storage_unavailable from a logout the browser and the network both stopped says the user is signed out in this tab only (D949)', () => {
+    expect(userMessageFor('storage_unavailable', { reason: 'logout_incomplete' })).toBe('You’re signed out in this tab, but your browser kept your sign-in and Journear Passport couldn’t be reached. Try signing out again.');
+    expect(userMessageFor('storage_unavailable', undefined)).toBe('Your browser didn’t let Journear Passport save what it needs. Allow this site to store data, or use another browser.');
+  });
+
   it('login_cancelled when the user chose to remove this sign-in from a wallet (D865): true before and after the removal is confirmed', () => {
     expect(userMessageFor('login_cancelled', { reason: 'link_remove' })).toBe('You chose to remove this sign-in from that wallet. Finish it in the Journear Passport window. Then sign in again when you’re ready.');
     // D871: the user's own close, and a new Google user who didn't share the email address.

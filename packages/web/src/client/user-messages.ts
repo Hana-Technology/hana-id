@@ -74,6 +74,10 @@ const BY_REASON: Readonly<Record<string, Readonly<Record<string, string>>>> = Ob
     email_consent_declined: 'You didn’t share your Google email address, so no wallet was opened. Sign in with email instead, or try Google again.',
     google_account_mismatch: 'You picked a different Google account, so nothing changed. Try again with the same account, or sign in with email instead.',
   },
+  // The browser kept the saved sign-in and Journear Passport couldn't be reached: signed out in this tab only.
+  storage_unavailable: {
+    logout_incomplete: `You’re signed out in this tab, but your browser kept your sign-in and ${P} couldn’t be reached. Try signing out again.`,
+  },
   [ErrorCode.unauthorized]: {
     mainnet_not_allowed: TEST_APP,
     raw_not_allowed_for_test_apps: TEST_APP,

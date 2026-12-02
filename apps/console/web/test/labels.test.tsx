@@ -5,7 +5,7 @@
 // `labels.set` action with the document the form wrote), the refusals in plain words, "not switched on here", a viewer,
 // the confirmation page's review, and partner text always as text.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { BrowserRouter } from 'react-router-dom';
+import { BrowserRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseLabelDocument } from '@hana-id/core/partner-labels';
 import { nav, resetSession } from '../src/api.ts';

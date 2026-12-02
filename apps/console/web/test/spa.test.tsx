@@ -3,7 +3,7 @@
 // `/signin#error=`; a 401 sending the browser to sign-in; the read-only screens (apps, an app's origins, changes, keys and
 // settings, members, the audit's pages).
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { BrowserRouter } from 'react-router-dom';
+import { BrowserRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nav, resetSession } from '../src/api.ts';
 import { App } from '../src/App.tsx';

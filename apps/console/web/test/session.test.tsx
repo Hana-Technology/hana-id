@@ -4,7 +4,7 @@
 // the same request. GET /api/me's `sessionExpiresAt` (the 12 h absolute end) drives a warning 5 minutes before. A
 // visitor who never had a session still goes to /signin; a real network failure keeps its own words.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { BrowserRouter } from 'react-router-dom';
+import { BrowserRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetSession } from '../src/api.ts';
 import { App } from '../src/App.tsx';

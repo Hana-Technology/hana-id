@@ -8,7 +8,7 @@
 // addresses tab's new lines and its "Check and confirm" entry point. The SPA's copy of the words equals console-core's.
 import { CONFIRM_WORDS as CORE_WORDS } from '@hana-id/console-core';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { BrowserRouter } from 'react-router-dom';
+import { BrowserRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetSession } from '../src/api.ts';
 import { App } from '../src/App.tsx';

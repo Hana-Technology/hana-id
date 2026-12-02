@@ -8,7 +8,7 @@
 import { StrictMode } from 'react';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { ACTOR_KINDS, AUDIT_LOG_ACTOR_KINDS, type AppDetail, type GuardedChange, PROPOSER_KINDS, type PartnerAuditEntry } from '@hana-id/console-core';
-import { BrowserRouter } from 'react-router-dom';
+import { BrowserRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, nav, resetSession } from '../src/api.ts';
 import { App } from '../src/App.tsx';
@@ -531,6 +531,23 @@ describe('navigation', () => {
   it('an unknown page inside an org says so and links back to the apps', async () => {
     signedIn();
     at('/orgs/org_a/nothing-here');
+    expect(await screen.findByText('There’s no page here')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Go to your apps' }).getAttribute('href')).toBe('/orgs/org_a');
+  });
+
+  it('a link straight to an app’s tab opens it, with or without a slash at the end; an unknown tab says so (D948)', async () => {
+    signedIn();
+    for (const path of ['/orgs/org_a/apps/app_1/origins', '/orgs/org_a/apps/app_1/origins/']) {
+      at(path);
+      expect(await screen.findByLabelText(/Web addresses to add/u)).toBeTruthy();
+      const tabs = within(screen.getByRole('navigation', { name: 'App sections' }));
+      // The tab is marked as the current one; Overview (the app's own URL, `end`) is not.
+      expect(tabs.getByRole('link', { name: 'Web addresses (origins)' }).getAttribute('aria-current')).toBe('page');
+      expect(tabs.getByRole('link', { name: 'Overview' }).getAttribute('aria-current')).toBeNull();
+      expect(window.location.pathname).toBe(path);
+      cleanup();
+    }
+    at('/orgs/org_a/apps/app_1/no-such-tab/');
     expect(await screen.findByText('There’s no page here')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Go to your apps' }).getAttribute('href')).toBe('/orgs/org_a');
   });

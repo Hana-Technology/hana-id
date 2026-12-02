@@ -7,7 +7,7 @@
 // and no person's address on any of them (no staff address, no end user).
 import { formatNear, formatUsd } from '@hana-id/console-core';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { BrowserRouter } from 'react-router-dom';
+import { BrowserRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetSession } from '../src/api.ts';
 import { App } from '../src/App.tsx';

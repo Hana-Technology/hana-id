@@ -5,7 +5,7 @@
 // statements and pending-upgrades sections are reads for any member, frozen orgs included (D370).
 import type { MeAnswer, OrgAnswer } from '@hana-id/console-core';
 import { type ReactNode, useEffect } from 'react';
-import { Link, NavLink, Outlet, useNavigate, useParams } from 'react-router-dom';
+import { Link, NavLink, Outlet, useNavigate, useParams } from 'react-router';
 import { postJson } from '../api.ts';
 import { type OrgContext, useApi } from '../lib.tsx';
 import { SessionBanner } from '../session.tsx';

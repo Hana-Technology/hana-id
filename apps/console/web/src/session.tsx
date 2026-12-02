@@ -3,7 +3,7 @@
 // and once it has ended ("Your session has ended": Sign in again opens sign-in in a new tab, so this tab keeps what was
 // typed; Try again sends what was waiting, exactly as it was). The requests themselves wait in api.ts.
 import { useEffect, useSyncExternalStore } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router';
 import { session, sessionStore } from './api.ts';
 import { relative, useNow } from './lib.tsx';
 

@@ -4,7 +4,7 @@
 // The rows check the limits the console checks (1 h to 23 h 50 min; idle 15 min up to the session length) when a field
 // is left, and Save stays off while one is out of range. A viewer, or an owner of a frozen org, sees the values in force.
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { duration, useStepUp, useTouched } from '../../lib.tsx';
 import { type Choice, ChoiceCards, Panel, SaveBar, SettingRow, StepUpHint, ToggleRow, Why, WriteNote } from '../../ui.tsx';
 import { useApp } from '../Apps.tsx';

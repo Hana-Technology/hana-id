@@ -4,7 +4,7 @@
 // one re-read at the unlock time on the server's clock (D713); each fresh sign-in's way back to the page that started
 // it, and a hostile return value ignored (D711).
 import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
-import { BrowserRouter } from 'react-router-dom';
+import { BrowserRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetSession } from '../src/api.ts';
 import { App } from '../src/App.tsx';

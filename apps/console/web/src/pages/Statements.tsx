@@ -7,7 +7,7 @@
 // Any member, frozen orgs included (reads; D356). Statements are issued by Hana: shown as Hana, never a staff address.
 import type { StatementMeta, StatementTotals, StatementView } from '@hana-id/console-core';
 import { Fragment, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router';
 import { useApi, utcMonth, when } from '../lib.tsx';
 import { Callout, CopyButton, Empty, ErrorNote, Field, Loading, PageHeader, Panel } from '../ui.tsx';
 

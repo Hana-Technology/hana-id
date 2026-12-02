@@ -6,7 +6,7 @@
 // owner can change everything); the Workspace domain is a setting row with the save bar.
 import type { MembersAnswer, OrgAnswer } from '@hana-id/console-core';
 import { useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams } from 'react-router';
 import { postJson } from '../api.ts';
 import { relative, useApi, useOrg, useStepUp, useTouched, useWrite, when } from '../lib.tsx';
 import { type Choice, ChoiceCards, Badge, ConfirmButton, Empty, ErrorNote, Field, Loading, PageHeader, Panel, SaveBar, SettingRow, StepUpHint, Why, WriteNote } from '../ui.tsx';

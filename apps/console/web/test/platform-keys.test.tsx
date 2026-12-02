@@ -4,7 +4,7 @@
 // member may, and the reason otherwise (four eyes: the registrant reads "another owner must confirm it"); the email's
 // Confirm link only opens the page (GETs, no POST); the emailed cancel and stop pages send the token only after a click.
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { BrowserRouter } from 'react-router-dom';
+import { ConsoleRouter } from '../src/router.tsx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetSession } from '../src/api.ts';
 import { App } from '../src/App.tsx';
@@ -33,9 +33,9 @@ afterEach(() => {
 function at(url: string) {
   window.history.replaceState(null, '', url);
   return render(
-    <BrowserRouter>
+    <ConsoleRouter>
       <App />
-    </BrowserRouter>,
+    </ConsoleRouter>,
   );
 }
 

@@ -1,5 +1,5 @@
 // An unknown page inside an organisation: say so and offer the way back (top-level unknown paths go to Home).
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router';
 import { Empty } from '../ui.tsx';
 
 export function NotFound() {

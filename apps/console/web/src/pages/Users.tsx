@@ -15,7 +15,7 @@
 // their own. Owners can open "This person on your apps" in a person's detail, and find a person by any app's ID; both
 // ask the server, which records each look-up in the org's Audit first. Viewers see neither (the server refuses them).
 import { useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams } from 'react-router';
 import { ApiError, postJson } from '../api.ts';
 import { useApi, useOrg, when } from '../lib.tsx';
 import { Callout, CopyButton, Empty, ErrorNote, Field, Loading, PageHeader, Panel, ShortValue } from '../ui.tsx';

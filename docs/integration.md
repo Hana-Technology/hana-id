@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-11-26 (turning the wallet off and on, again; frame-only addresses; lone surrogates; origins tab; NEAR relay limits; own `sub`); 2026-11-23, SDK 0.5.0.
+Last verified against code: 2026-12-01 (Firefox and frames); 2026-11-26 (wallet off and on; frame-only; lone surrogates; origins tab; NEAR relay limits; own `sub`); 2026-11-23, SDK 0.5.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -216,9 +216,9 @@ and so are `http://localhost:5173` and `http://127.0.0.1:5173`). At most 20 per 
   own again, remove it and add it again (that waits like any new address). Ticking, or adding only ticked addresses,
   is refused when your app would have no working (not waiting) address without the tick; removing or cancelling an
   address never is, and can leave none. Journear's windows still name the widget's address as the site asking and
-  add "Shown inside a page at {your page}." In Firefox without `location.ancestorOrigins` (not confirmed in release
-  builds, so possibly every Firefox user), any script on the widget's own address can get round the tick with one
-  inner frame of its own.
+  add "Shown inside a page at {your page}." In a browser that doesn't say which page is around a frame (older Firefox
+  releases without `location.ancestorOrigins`; current Firefox releases have it, Firefox 161.0 confirmed on
+  2026-12-01), any script on the widget's own address can get round the tick with one inner frame of its own.
 - Live apps must use `https://` and can't use loopback origins. Wildcard hosts, IP addresses (other than loopback for
   test apps) and Journear Passport's own origins are refused ("A Journear origin can't be an app's origin").
 

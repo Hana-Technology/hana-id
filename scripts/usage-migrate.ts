@@ -8,7 +8,7 @@ import { loadEnv, repoRoot } from '@hana-id/env';
 import pg from 'pg';
 import { run } from './lib/cli.ts';
 import { readSecretJson, secretsDir } from './lib/secrets.ts';
-import { USAGE_MIGRATE_USAGE, usageMigrate } from './lib/usage-migrate.ts';
+import { USAGE_MIGRATE_USAGE, usageMigrate, verifyFullTls } from './lib/usage-migrate.ts';
 
 run(async () => {
   await usageMigrate(
@@ -16,7 +16,7 @@ run(async () => {
     {
       readNeonSecrets: (env) => readSecretJson<{ DATABASE_URL_DIRECT?: unknown }>(join(secretsDir(env), 'neon.json')),
       async connect(url) {
-        const client = new pg.Client({ connectionString: url, application_name: 'hana-id usage-migrate' });
+        const client = new pg.Client({ connectionString: verifyFullTls(url), application_name: 'hana-id usage-migrate' });
         await client.connect();
         return {
           exec: async (sql) => void (await client.query(sql)),

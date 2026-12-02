@@ -317,7 +317,7 @@ export function Labels() {
       {data.reviewRequired && <Callout tone="info">{reviewOn(data.delayMs)}</Callout>}
       {ctx.role !== 'owner' && <Why>You’re a viewer: only owners can propose, cancel or remove request labels.</Why>}
       {ctx.role === 'owner' && ctx.frozen && <Why>Proposing is paused while Journear has frozen the organisation; cancelling still works.</Why>}
-      {owner && chain.state !== 'yes' && chain.state !== 'off' && <ChainOwnerGate chain={chain} org={org} scopeId={app.scopeId} what="Proposing or removing request labels" />}
+      {owner && chain.state !== 'yes' && chain.state !== 'off' && <ChainOwnerGate chain={chain} org={org} scopeId={app.scopeId} cant="You can’t propose or remove request labels here" doIt="do it" />}
     </>
   );
 
@@ -325,7 +325,7 @@ export function Labels() {
     if (labelId !== 'new' && !entry) return <ErrorNote error={new ApiError(404, 'not_found', 'No such request labels in this scope')} />;
     const startText = entry?.waiting?.text ?? entry?.current?.text;
     const startApps = (entry?.current ?? entry?.waiting)?.apps.map((a) => a.id) ?? [app.id];
-    const whyNot = !owner ? 'Only owners can propose request labels.' : !data.enabled ? `${NOT_ENABLED} ${NOT_ENABLED_PROPOSE}` : data.orgOff ? ORG_OFF[data.orgOff] : chain.state !== 'yes' ? 'Proposing needs an on-chain owner of this app’s scope.' : undefined;
+    const whyNot = !owner ? 'Only owners can propose request labels.' : !data.enabled ? `${NOT_ENABLED} ${NOT_ENABLED_PROPOSE}` : data.orgOff ? ORG_OFF[data.orgOff] : chain.state !== 'yes' ? 'Only an on-chain owner of this app’s wallet settings can propose request labels: the note above says who can.' : undefined;
     return (
       <div className="labels-page">
         <p>

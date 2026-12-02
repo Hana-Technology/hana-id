@@ -327,9 +327,27 @@ export function members(now: number): MembersAnswer {
   };
 }
 
-/** The scope page's answer; `mine` false: the signed-in owner (Aiko) isn't an on-chain owner, Dmitri is. */
-export function scope(now: number, mine = true) {
-  if (!mine) {
+/**
+ * The scope page's answer. `other-member`: the signed-in owner (Aiko) isn't an on-chain owner, Dmitri (an owner here)
+ * is. `near`: only a NEAR account is (D954: a scope moved in from before the console, like sandbox-dev's legacy ones).
+ */
+export function scope(now: number, who: 'mine' | 'other-member' | 'near' = 'mine') {
+  if (who === 'near') {
+    return {
+      scope: {
+        id: 's_lumen_live',
+        actionNonce: 2,
+        allowShared: true,
+        clients: [],
+        owners: [{ kind: 'near', accountId: 'hana-id-admin-dev1.testnet' }],
+        pending: [],
+      },
+      drift: { hasDrift: true, missingOnChain: [{ userId: 'usr_Ak3Pz8Qw2n', email: 'aiko.tanaka@examplelabs.example' }, { userId: 'usr_Dm7Vx2Kp4r', email: 'dmitri.volkov@examplelabs.example' }], notOrgOwners: [], unknownOnChain: 1 },
+      youAreOnChainOwner: false,
+      now,
+    };
+  }
+  if (who === 'other-member') {
     return {
       scope: {
         id: 's_lumen_live',

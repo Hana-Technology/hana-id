@@ -10,6 +10,7 @@ import { postJson } from '../api.ts';
 import { relative, useApi, useNow, useOrg, useStepUp, useWrite, when } from '../lib.tsx';
 import { Callout, ConfirmButton, CopyButton, ErrorNote, Loading, PageHeader, Panel, StepUpHint, Why, WriteNote } from '../ui.tsx';
 import { clockOffset, useReloadAt } from './Apps.tsx';
+import { anyOf, ownersWhoCanAct } from './app/ChainOwner.tsx';
 
 type Owner = { kind: 'near'; accountId: string } | { kind: 'member'; userId: string; email: string; orgOwner: boolean } | { kind: 'other_google' } | { kind: 'other'; provider: string };
 
@@ -139,7 +140,13 @@ export function ScopePage() {
       <p className="muted small">
         Scope <code>{s.id}</code> <CopyButton value={s.id} label="scope ID" /> · read from the chain now (action nonce {s.actionNonce})
       </p>
-      {owner && !youAreOnChainOwner && <Callout tone="info">Your Google account isn’t an on-chain owner of this scope, so you can’t sign owner actions. Ask an on-chain owner to add you (Set owners), or ask Journear.</Callout>}
+      {owner && !youAreOnChainOwner && (
+        <Callout tone="info">
+          {ownersWhoCanAct(s.owners).length > 0
+            ? `You can’t make changes on this page: only the on-chain owners below (the accounts allowed to change these wallet settings) can, and your Google account isn’t one. Ask ${anyOf(ownersWhoCanAct(s.owners))} to add you with “Propose: set the on-chain owners to your organisation’s owners”; that takes effect after a waiting period.`
+            : 'You can’t make changes on this page: only the on-chain owners below (the accounts allowed to change these wallet settings) can, and no owner of your organisation is one. For now, contact Journear about any change you need; Journear adds new web addresses for your apps.'}
+        </Callout>
+      )}
       {ctx?.role !== 'owner' && <Why>You’re a viewer: only owners who are also on-chain owners can change the scope.</Why>}
       {ctx?.role === 'owner' && ctx.frozen && <Why>Owner actions are paused while Journear has frozen the organisation.</Why>}
       <div className="stack">

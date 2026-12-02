@@ -10,7 +10,7 @@ and every signature needs the user's Approve in a Journear Passport window. This
 > `hana.*`), error codes, event names and the addresses below keep their old names, so no code change is needed.
 > Match on error codes, never on messages.
 
-Last verified against code: 2026-11-26 (the Web addresses (origins) tab); 2026-11-23 (gas sponsorship named so); 2026-11-18 (SDK 0.5.0: userMessage, a stopped sign-in, email codes).
+Last verified against code: 2026-12-02 (the note for an owner who isn't an on-chain owner); 2026-11-26 (the Web addresses tab); 2026-11-18 (SDK 0.5.0).
 
 > **This environment, `sandbox-dev`, is testnet only.** Its wallets are test wallets: until Journear Passport's address
 > freeze, Journear may still change how keys are made, which gives every user new addresses. Never keep real funds in them. A test
@@ -145,7 +145,8 @@ out, sign in again"; no reload is needed (guide section 3).
 limits, email sharing); **Signing** (the auto-approve policy); **Branding** (name and logo); **Suspend**; **Members**
 (invite owners and viewers); **Users** (find a user by wallet address, User ID or Support ID); **Usage**;
 **Statements**; **Audit**. Changes that matter ask you to **Confirm with Google**. Origins, policies and email login's
-second step need an on-chain owner; anyone else sees one line naming them.
+second step need an on-chain owner (an account allowed to change your app's wallet settings); anyone else sees a note
+saying whom to ask, or, if none of your owners is one, to contact Journear, which adds web addresses for you for now.
 
 **Journear, during the pilot**: creates your organisation and your apps, registers your scope (the on-chain record that
 holds your users' wallets and names your on-chain owners), sets your security contacts and adds Google test users.

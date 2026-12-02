@@ -106,7 +106,11 @@ describe('EmailLogin', () => {
     cleanup();
     signedIn({ ...base, emailOn: true, scope: { ...owner, youAreOnChainOwner: false } });
     at(PAGE);
-    await screen.findByText(/Only an on-chain owner of the scope can propose this, and your Google account isn’t one/u);
+    const why = await screen.findByText(/^You can’t do this step here\./u);
+    expect(why.textContent).toBe(
+      'You can’t do this step here. Only an on-chain owner (an account allowed to change this app’s wallet settings) can, and your Google account isn’t one. Ask one of the people listed on the on-chain owners page; if none of them is in your organisation, contact Journear.',
+    );
+    expect(screen.getByRole('link', { name: 'on-chain owners page' }).getAttribute('href')).toBe('/orgs/org_a/scopes/s1');
     expect(screen.queryByRole('button', { name: /Review and confirm/u })).toBeNull();
   });
 
@@ -270,6 +274,14 @@ describe('EmailLogin', () => {
     signedIn({ ...base, otherAppsEmailOn: 2, emailOn: false, scope: { ...owner, clientOnChain: true } });
     at(PAGE);
     expect(await screen.findByText(/stays on the scope while another app/u)).toBeTruthy();
+    cleanup();
+    // D954: an owner who isn't an on-chain owner is told why and whom to ask, with no Remove.
+    signedIn({ ...base, emailOn: false, scope: { ...owner, clientOnChain: true, youAreOnChainOwner: false } });
+    at(PAGE);
+    expect((await screen.findByText(/^You can’t remove email sign-in here\./u)).textContent).toBe(
+      'You can’t remove email sign-in here. Only an on-chain owner (an account allowed to change this app’s wallet settings) can, and your Google account isn’t one. Ask one of the people listed on the on-chain owners page, or contact Journear.',
+    );
+    expect(screen.queryByRole('button', { name: /Remove the scope’s email client/u })).toBeNull();
   });
 
   it('empty and unavailable numbers, an unreadable chain, a missing issuer, and an error say so', async () => {

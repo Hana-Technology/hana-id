@@ -12,6 +12,7 @@ import { clockTime, useApi, useStepUp, useWrite } from '../../lib.tsx';
 import { useToast } from '../../toast.tsx';
 import { Badge, Callout, ConfirmButton, Empty, ErrorNote, IconMail, Loading, Panel, Stats, StepUpHint, Why, WriteNote } from '../../ui.tsx';
 import { clockOffset, useApp, useReloadAt } from '../Apps.tsx';
+import { ON_CHAIN_OWNER } from './ChainOwner.tsx';
 
 const pct = (a: number, b: number): string => (b > 0 ? `${((a / b) * 100).toFixed(1)}%` : 'none sent');
 
@@ -169,7 +170,7 @@ export function EmailLogin() {
                     <Why>This can’t be proposed while Journear has frozen the organisation.</Why>
                   ) : !scope.youAreOnChainOwner ? (
                     <Why>
-                      Only an on-chain owner of the scope can propose this, and your Google account isn’t one. <Link to={scopePage}>The scope’s page</Link> lists its on-chain owners: ask one of them.
+                      You can’t do this step here. Only an {ON_CHAIN_OWNER} can, and your Google account isn’t one. Ask one of the people listed on the <Link to={scopePage}>on-chain owners page</Link>; if none of them is in your organisation, contact Journear.
                     </Why>
                   ) : (
                     <>
@@ -250,7 +251,9 @@ export function EmailLogin() {
             ) : !owner ? (
               <Why>Only owners can remove email sign-in from the scope.</Why>
             ) : !scope.youAreOnChainOwner ? (
-              <Why>Only an on-chain owner of this scope can remove email sign-in from it.</Why>
+              <Why>
+                You can’t remove email sign-in here. Only an {ON_CHAIN_OWNER} can, and your Google account isn’t one. Ask one of the people listed on the <Link to={scopePage}>on-chain owners page</Link>, or contact Journear.
+              </Why>
             ) : (
               <>
                 <ConfirmButton

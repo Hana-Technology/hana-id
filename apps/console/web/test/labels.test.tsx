@@ -159,10 +159,26 @@ describe('the list', () => {
     expect(screen.getByText('You’re a viewer: only owners can propose, cancel or remove request labels.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Cancel this change' })).toBeNull();
     cleanup();
+    // D954 (a): another owner here is an on-chain owner: ask them, or to be added.
     signedIn({ onChain: false });
+    routes['/api/orgs/org_a/scopes/s1'] = { body: { scope: { id: 's1', actionNonce: 1, allowShared: true, clients: [], owners: [{ kind: 'member', userId: 'usr_b', email: 'boss@partner.example', orgOwner: true }], pending: [] }, drift: { hasDrift: true, missingOnChain: [], notOrgOwners: [], unknownOnChain: 0 }, youAreOnChainOwner: false } };
     at('/orgs/org_a/apps/app_1/labels');
     await tab();
-    expect(await screen.findByText(/Proposing or removing request labels needs an on-chain owner/u)).toBeTruthy();
+    const why = await screen.findByText(/^You can’t propose or remove request labels here\./u);
+    expect(why.textContent).toBe(
+      'You can’t propose or remove request labels here. Only an on-chain owner (an account allowed to change this app’s wallet settings) can, and your Google account isn’t one. Ask boss@partner.example to do it, or to make you an on-chain owner on the on-chain owners page; that takes effect after a waiting period.',
+    );
+    expect(screen.queryByRole('link', { name: 'New request labels' })).toBeNull();
+    cleanup();
+    // D954 (b): only a NEAR account is; Journear has no staff route for labels, so the note says to contact Journear.
+    signedIn({ onChain: false });
+    routes['/api/orgs/org_a/scopes/s1'] = { body: { scope: { id: 's1', actionNonce: 1, allowShared: true, clients: [], owners: [{ kind: 'near', accountId: 'hana-smoke.testnet' }], pending: [] }, drift: { hasDrift: true, missingOnChain: [], notOrgOwners: [], unknownOnChain: 1 }, youAreOnChainOwner: false } };
+    at('/orgs/org_a/apps/app_1/labels');
+    await tab();
+    expect((await screen.findByText(/^You can’t propose or remove request labels here\./u)).textContent).toBe(
+      'You can’t propose or remove request labels here. Only an on-chain owner (an account allowed to change this app’s wallet settings) can, and no owner of your organisation is one: this app’s on-chain owner is the NEAR account hana-smoke.testnet. For now, contact Journear about it.',
+    );
+    expect(screen.queryByRole('link', { name: 'New request labels' })).toBeNull();
   });
 });
 

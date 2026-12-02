@@ -1,7 +1,7 @@
 // An app's allowed web addresses (origins): each with its state (active, or waiting with its timeline and Cancel), Remove for an owner
 // (immediate, a kill switch: open in a frozen org), and the add form (a fresh sign-in: `origin.add`, announced, then
 // active after the delay; at most 20 per request), shown only to an on-chain owner of the app's scope (the API refuses
-// anyone else, `not_owner`; ChainOwner.tsx says who can instead). The form flags a path or too many origins once the
+// anyone else, `not_owner`; ChainOwner.tsx says who can instead, D954). The form flags a path or too many origins once the
 // field is left (validate on blur), and never sends either.
 // D931: a web address that came into force by a confirmation says when, and whether an owner or Journear staff
 // confirmed it; the waiting list (Changes.tsx) links each one that waits for a confirmation to its page.
@@ -60,7 +60,7 @@ export function Origins() {
       >
         {app.origins.length === 0 ? (
           <Empty title="No web addresses yet">
-            <p>{chain.state === 'yes' ? 'Add the web address your app runs on below.' : chain.state === 'no' ? 'An on-chain owner of the app’s scope adds the web addresses your app runs on.' : 'An owner adds the web addresses your app runs on.'} Until one is active, the wallet won’t load anywhere.</p>
+            <p>{chain.state === 'yes' ? 'Add the web address your app runs on below.' : chain.state === 'no' ? 'The note under “Add web addresses” below says who can add the web address your app runs on.' : 'An owner adds the web addresses your app runs on.'} Until one is active, the wallet won’t load anywhere.</p>
           </Empty>
         ) : (
           <div className="jp-table-wrap">
@@ -160,7 +160,7 @@ export function Origins() {
         ) : frozen ? (
           <Why>Adding web addresses is paused while Journear has frozen the organisation. Removing one still works.</Why>
         ) : chain.state !== 'yes' ? (
-          <ChainOwnerGate chain={chain} org={org} scopeId={app.scopeId} what="Adding web addresses" />
+          <ChainOwnerGate chain={chain} org={org} scopeId={app.scopeId} cant="You can’t add web addresses here" doIt="add them" journear="For now, contact Journear with the web addresses you need: Journear adds them for this app, and they become active after the security delay." />
         ) : (
           <form
             className="form"

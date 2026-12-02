@@ -124,18 +124,31 @@ describe('the shared module (D904): the same rule as before, on every code point
   const OLD_MULTILINE = new RegExp(String.raw`[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f${OLD_INVISIBLE}]`, 'u');
   const OLD_LINE = new RegExp(String.raw`[\p{Cc}${OLD_INVISIBLE}]`, 'u');
 
+  // D953: the two sweeps below call the rule 4.4 million and 2.2 million times, every call the subject: pure CPU, so
+  // their time is the CPU share they get. Measured (dev Mac, 16 cores, `vitest run` of this file): this one 0.44 s on a
+  // quiet machine before D953 and 0.35 s after; under deliberate load (the file 5 at a time beside 48 CPU burners) up to
+  // 5.1 s before (1 run of 20 past vitest's 5 s, as in `pnpm verify` at a load average of 112 on 2026-12-02), and side by
+  // side with the old version, before up to 3.3 s and after up to 2.9 s; the next one 0.18 s quiet and up to 2.3 s
+  // loaded. The work is already the least that checks every code point, so each has a limit of its own, 30 s (about
+  // six times the slowest run seen).
   it('accepts and refuses exactly what the old patterns did, alone and inside text, but for lone surrogates, now refused (PR 160’s review)', () => {
+    // The old patterns are each one character class and neither holds `a` or `b`, so their answer for `a${c}b` is their
+    // answer for c: asked once a code point (D953; before, once for each string, half of this test's regex calls).
+    expect([OLD_MULTILINE.test('ab'), OLD_LINE.test('ab')]).toEqual([false, false]);
     const differ: string[] = [];
     for (let cp = 0; cp <= 0x10ffff; cp++) {
       const lone = cp >= 0xd800 && cp <= 0xdfff;
       const c = lone ? String.fromCharCode(cp) : String.fromCodePoint(cp);
-      for (const s of [c, `a${c}b`]) {
-        if (isDisplaySafeText(s) !== (!lone && !OLD_MULTILINE.test(s))) differ.push(`text U+${cp.toString(16)}`);
-        if (isDisplaySafeLine(s) !== (!lone && !OLD_LINE.test(s))) differ.push(`line U+${cp.toString(16)}`);
-      }
+      const text = !lone && !OLD_MULTILINE.test(c);
+      const line = !lone && !OLD_LINE.test(c);
+      const inside = `a${c}b`;
+      if (isDisplaySafeText(c) !== text) differ.push(`text U+${cp.toString(16)}`);
+      if (isDisplaySafeText(inside) !== text) differ.push(`text U+${cp.toString(16)} inside`);
+      if (isDisplaySafeLine(c) !== line) differ.push(`line U+${cp.toString(16)}`);
+      if (isDisplaySafeLine(inside) !== line) differ.push(`line U+${cp.toString(16)} inside`);
     }
     expect(differ).toEqual([]);
-  });
+  }, 30_000);
 
   it('is served on its own subpath, the same functions as the root entry', async () => {
     const sub = await import('@hana-id/core/display-safe');
@@ -156,5 +169,5 @@ describe('the shared module (D904): the same rule as before, on every code point
     expect(displaySafeLine('\u001b]0;pwned\u0007\u001b[2J')).toBe('?]0;pwned??[2J');
     expect(displaySafeLine('ünï “q” Coffee Club')).toBe('ünï “q” Coffee Club');
     expect(isDisplaySafeLine(displaySafeLine('x\u202ey\u200bz\u0085'))).toBe(true);
-  });
+  }, 30_000);
 });

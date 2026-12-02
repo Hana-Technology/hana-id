@@ -6,7 +6,10 @@
 //
 //   node scripts/secret-scan-selftest.mjs [path to gitleaks]     (default: `gitleaks` on PATH)
 //
-// It scans with `gitleaks dir` (the same rule engine and config as the hook's `--staged` mode and CI's history scan).
+// It scans with `gitleaks dir` (the same rule engine and config as the hook's `--staged` mode and CI's history scan),
+// once over every case's folder and the look-alikes' (D953: before, once a case, 40 gitleaks processes a run, which
+// under a busy machine's process and CPU contention took the test past its limit); each finding is the case's whose
+// folder holds the file, and the path a rule sees is the same as when each folder was scanned on its own.
 //
 // No dependencies beyond Node's standard library, so the CI `secrets` job runs it with the same pinned gitleaks binary
 // and config as the full-history scan. Exit 0 when every case is caught and the negatives pass, 1 otherwise.
@@ -14,7 +17,7 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -166,12 +169,17 @@ const NEGATIVE = {
   'docs/usage.md': 'postgresql://usage_writer:<password>@<host>/neondb?sslmode=require\nUSER_ID_KEY=<base64 of 32 bytes>\npostgresql://usage_writer:unused@usage-db.test.invalid:5432/usage\nAuthorization: Bearer napi_<key>; napi_…\n',
 };
 
+/** Every finding in `dir` (its rule id and file), from one gitleaks run; the report is written beside `dir`, not in it. */
 function scan(dir) {
-  const report = join(dir, '..', `${dir.split('/').pop()}.report.json`);
-  const res = spawnSync(gitleaks, ['dir', dir, '--config', config, '--no-banner', '--redact', '--exit-code', '0', '--report-format', 'json', '--report-path', report, '--log-level', 'error'], { encoding: 'utf8' });
-  if (res.error) throw new Error(`could not run ${gitleaks}: ${res.error.message}`);
-  if (res.status !== 0) throw new Error(`gitleaks exited ${res.status}: ${(res.stderr || '').slice(0, 500)}`);
-  return JSON.parse(readFileSync(report, 'utf8')).map((f) => f.RuleID);
+  const report = `${dir}.report.json`;
+  try {
+    const res = spawnSync(gitleaks, ['dir', dir, '--config', config, '--no-banner', '--redact', '--exit-code', '0', '--report-format', 'json', '--report-path', report, '--log-level', 'error'], { encoding: 'utf8' });
+    if (res.error) throw new Error(`could not run ${gitleaks}: ${res.error.message}`);
+    if (res.status !== 0) throw new Error(`gitleaks exited ${res.status}: ${(res.stderr || '').slice(0, 500)}`);
+    return JSON.parse(readFileSync(report, 'utf8')).map((f) => ({ rule: f.RuleID, file: f.File }));
+  } finally {
+    rmSync(report, { force: true });
+  }
 }
 
 function writeAll(dir, files) {
@@ -184,19 +192,25 @@ function writeAll(dir, files) {
 const root = mkdtempSync(join(tmpdir(), 'hana-gitleaks-selftest-'));
 let failed = 0;
 try {
+  CASES.forEach((c, i) => writeAll(join(root, `case${i}`), c.files));
+  const neg = join(root, 'negative');
+  writeAll(neg, NEGATIVE);
+  const findings = scan(root);
+  /** The rule ids of the findings in one folder of the scan. */
+  const rulesIn = (dir) => findings.filter((f) => f.file.startsWith(`${dir}${sep}`)).map((f) => f.rule);
+  // Every finding belongs to a folder the scan was given (a file elsewhere would mean the paths aren't what we think).
+  const folders = [...CASES.map((_, i) => join(root, `case${i}`)), neg];
+  const stray = findings.filter((f) => !folders.some((d) => f.file.startsWith(`${d}${sep}`)));
+  if (stray.length) throw new Error(`findings outside every case's folder: ${stray.map((f) => f.rule).join(', ')}`);
   CASES.forEach((c, i) => {
-    const dir = join(root, `case${i}`);
-    writeAll(dir, c.files);
-    const found = new Set(scan(dir));
+    const found = new Set(rulesIn(join(root, `case${i}`)));
     const missing = c.expect.filter((id) => !found.has(id));
     if (missing.length) {
       failed++;
       console.log(`FAIL  ${c.name}: not caught by ${missing.join(', ')} (found: ${[...found].join(', ') || 'nothing'})`);
     } else console.log(`ok    ${c.name}: ${[...found].sort().join(', ')}`);
   });
-  const neg = join(root, 'negative');
-  writeAll(neg, NEGATIVE);
-  const flagged = scan(neg);
+  const flagged = rulesIn(neg);
   if (flagged.length) {
     failed++;
     console.log(`FAIL  public look-alikes flagged: ${flagged.join(', ')}`);

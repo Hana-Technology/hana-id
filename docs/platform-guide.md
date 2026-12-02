@@ -6,21 +6,22 @@ creates and manages a Journear Passport app for that partner, with no person at 
 is Sodax's backend team. Everything your backend needs is in this guide; the integration guide (`integration.md`,
 sent with our SDK) covers the partner's page and our SDK.
 
-Last verified: 2026-12-01 (current Firefox releases name the page around a frame); 2026-11-26 (web addresses marked
-`frameOnly`), against the platform API's code and tests (built, not deployed anywhere yet); 2026-11-26 again for the off
-switches' limits (section 8: each organisation's own budget for its off switches, about 13 a minute; the removal limit's
-per-organisation floor; suspensions and key revocations outside it with limits of their own; each key's reserve for off
-switches; the body sent at once; a `stale_request` after a delay); 2026-11-26 again for the toggle off and on (section
-10: one EIP-6963 entry per page); 2026-11-26 again for section 8's database budget for everything else (the partner
-portal's traffic no longer uses it, so its refusal names one limit fewer); 2026-12-01 for the limit on requests per IP
-address (sections 8, 11 and 13: 100 in 10 seconds, every request counted, `platform:ip:requests`), and again for IPv6
-(section 8's row and section 11: a /48 is shared, so a dedicated IPv4 address).
+Last verified: 2026-12-02 (deployed on the test setup, not switched on for any organisation); 2026-12-01 (current
+Firefox releases name the page around a frame); 2026-11-26 (web addresses marked `frameOnly`), against the platform
+API's code and tests (built, before it was deployed); 2026-11-26 again for the off switches' limits (section 8: each
+organisation's own budget for its off switches, about 13 a minute; the removal limit's per-organisation floor;
+suspensions and key revocations outside it with limits of their own; each key's reserve for off switches; the body sent
+at once; a `stale_request` after a delay); 2026-11-26 again for the toggle off and on (section 10: one EIP-6963 entry
+per page); 2026-11-26 again for section 8's database budget for everything else (the partner portal's traffic no longer
+uses it, so its refusal names one limit fewer); 2026-12-01 for the limit on requests per IP address (sections 8, 11 and
+13: 100 in 10 seconds, every request counted, `platform:ip:requests`), and again for IPv6 (section 8's row and section
+11: a /48 is shared, so a dedicated IPv4 address).
 
-> **Not available yet.** The platform API is built and tested, but it is **not deployed** in any environment and
-> **not switched on** for any organisation. Journear switches it on per organisation. The API's address and the
-> values you sign with come from Journear for each environment: keep them in configuration, never in code, and
-> don't treat any address in this guide as final. Marking a wallet as shared (below) is for **test apps only** for
-> now: everything here is testnet, `pk_test_…` keys, no real money.
+> **Not available yet.** The platform API is built and tested. It is **deployed** on the test setup (`sandbox-dev`), but
+> it is **not switched on** for any organisation. Journear switches it on per organisation. The API's address and the
+> values you sign with come from Journear for each environment: keep them in configuration, never in code, and don't
+> treat any address in this guide as final. Marking a wallet as shared (below) is for **test apps only** for now:
+> everything here is testnet, `pk_test_…` keys, no real money.
 
 ## Contents
 
@@ -96,11 +97,11 @@ Journear also gives you, for each environment, three values your code needs:
 | Env name | The environment's name: line 2 of every signed message | Your configuration |
 | Signer account | The environment's contract account: line 3 of every signed message | Your configuration |
 
-For `sandbox-dev`, the test environment partners use today, these would be
+For `sandbox-dev`, the test environment partners use today, these are
 `https://hana-id-api-sandbox-dev.tingtc.workers.dev`, `sandbox-dev` and `hana-id-signer-dev1.testnet`. The platform
-API is not deployed there yet: Journear confirms the values when it is, and the API's address changes to a stable
-Journear address before any partner goes live. Because the env name and account are inside every signature, a
-request signed for one environment never works in another.
+API is deployed there but not switched on for any organisation: Journear confirms the values when it switches it on
+for you, and the API's address changes to a stable Journear address before any partner goes live. Because the env
+name and account are inside every signature, a request signed for one environment never works in another.
 
 ## 3. Your platform key
 

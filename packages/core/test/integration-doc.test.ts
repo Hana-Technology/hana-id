@@ -121,7 +121,10 @@ describe('docs/integration.md', () => {
     const m = JSON.parse(readText('../../../envs/sandbox-dev.json')) as { name: string; signer: string; apiUrl: string; network: string };
     expect(m.network).toBe('testnet');
     expect(platformGuide).toContain(`\`${m.apiUrl}\`, \`${m.name}\` and \`${m.signer}\``);
-    expect(platformGuide).toContain('**not deployed** in any environment');
+    // Since the 2026-12-01 deploy: on the test setup, switched off for every organisation (approved 2026-12-02).
+    expect(platformGuide).toContain('It is **deployed** on the test setup (`sandbox-dev`)');
+    expect(platformGuide).toContain('it is **not switched on** for any organisation');
+    expect(platformGuide).not.toMatch(/not deployed/u);
     expect(platformGuide).toContain("the API's address changes to a stable");
     expect(platformGuide.match(/[–—]/u)?.[0] ?? null).toBeNull();
     const lines = platformGuide.split('\n').filter((l) => l.startsWith('Last verified'));

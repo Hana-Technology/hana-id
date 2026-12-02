@@ -119,8 +119,13 @@ describe('the email’s Confirm link', () => {
     expect(await screen.findByText(/couldn’t find these web addresses in your organisations/u)).toBeTruthy();
   });
 
-  it('a malformed link is incomplete, and nothing is fetched for it', async () => {
+  it('a malformed link and a label version’s id are incomplete Confirm links; nothing is fetched for either (D952)', async () => {
     at('/confirm/not-a-change');
+    expect(await screen.findByText('This link is incomplete. Open the whole Confirm link from the email again.')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Confirm web addresses' })).toBeTruthy();
+    expect(calls).toHaveLength(0);
+    cleanup();
+    at('/confirm/lc_1');
     expect(await screen.findByText(/This link is incomplete/u)).toBeTruthy();
     expect(calls.filter((c) => c.url.startsWith('/api/confirmations'))).toHaveLength(0);
   });
@@ -146,8 +151,8 @@ describe('the confirmation page', () => {
   it('one tick box per waiting web address, none ticked; no “confirm all”; Confirm off until one is ticked, then only the ticked ones are sent', async () => {
     signedIn();
     routes[PAGE] = page({ allowed: true });
-    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_c', kind: 'origin.confirm', decoded: {}, expiresAt: NOW + 300_000 } };
-    routes['/api/actions/act_c'] = { body: { id: 'act_c', kind: 'origin.confirm', status: 'pending', decoded: { appId: 'app_1', appName: 'Coffee Club', proposedByKind: 'platform', keyLabel: 'Production backend', changes: [change('gc_2', { origin: 'https://xn--caf-8la.partner.example', display: 'https://café.partner.example', idn: true })] }, expiresAt: NOW + 300_000 } };
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_cccccccccccc', kind: 'origin.confirm', decoded: {}, expiresAt: NOW + 300_000 } };
+    routes['/api/actions/act_cccccccccccc'] = { body: { id: 'act_cccccccccccc', kind: 'origin.confirm', status: 'pending', decoded: { appId: 'app_1', appName: 'Coffee Club', proposedByKind: 'platform', keyLabel: 'Production backend', changes: [change('gc_2', { origin: 'https://xn--caf-8la.partner.example', display: 'https://café.partner.example', idn: true })] }, expiresAt: NOW + 300_000 } };
     at('/orgs/org_a/apps/app_1/confirm/gc_1');
     const confirm = (await screen.findByRole('button', { name: 'Confirm' })) as HTMLButtonElement;
     const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[];
@@ -164,7 +169,7 @@ describe('the confirmation page', () => {
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(bodyOf(posts()[0]!)).toEqual({ kind: 'origin.confirm', params: { appId: 'app_1', changeIds: ['gc_2'] }, returnTo: { page: 'origins', appId: 'app_1' } });
     expect(await screen.findByRole('heading', { name: 'Confirm web addresses' })).toBeTruthy();
-    expect(window.location.pathname).toBe('/actions/act_c');
+    expect(window.location.pathname).toBe('/actions/act_cccccccccccc');
   });
 
   it('a viewer sees the page with the reason: no tick boxes, no Confirm, no Cancel', async () => {
@@ -230,12 +235,12 @@ describe('the confirmation page', () => {
 
 describe('the action page for origin.confirm', () => {
   const decoded = { appId: 'app_1', appName: 'Coffee Club', scopeId: 's1', proposedByKind: 'platform', keyLabel: 'Production backend', changes: [change('gc_1'), change('gc_2', { origin: 'https://xn--caf-8la.partner.example', display: 'https://café.partner.example', idn: true })] };
-  const action = (o: Record<string, unknown>) => ({ body: { id: 'act_c', kind: 'origin.confirm', decoded, expiresAt: NOW + 300_000, returnTo: '/orgs/org_a/apps/app_1/origins', ...o } });
+  const action = (o: Record<string, unknown>) => ({ body: { id: 'act_cccccccccccc', kind: 'origin.confirm', decoded, expiresAt: NOW + 300_000, returnTo: '/orgs/org_a/apps/app_1/origins', ...o } });
 
   it('says what is confirmed (the app, each web address in full and decoded), and when it takes effect', async () => {
     signedIn();
-    routes['/api/actions/act_c'] = action({ status: 'pending' });
-    at('/actions/act_c');
+    routes['/api/actions/act_cccccccccccc'] = action({ status: 'pending' });
+    at('/actions/act_cccccccccccc');
     expect(await screen.findByRole('heading', { name: 'Confirm web addresses' })).toBeTruthy();
     expect(screen.getByText('Coffee Club')).toBeTruthy();
     expect(screen.getByText(/Asked for by your backend \(platform key “Production backend”\)/u)).toBeTruthy();
@@ -250,13 +255,13 @@ describe('the action page for origin.confirm', () => {
 
   it('after the sign-in: “Done: 2 web addresses work for Coffee Club now.”; a refusal in plain words', async () => {
     signedIn();
-    routes['/api/actions/act_c'] = action({ status: 'ok', outcome: { status: 'ok', confirmedAt: NOW, confirmed: 2 } });
-    at('/actions/act_c');
+    routes['/api/actions/act_cccccccccccc'] = action({ status: 'ok', outcome: { status: 'ok', confirmedAt: NOW, confirmed: 2 } });
+    at('/actions/act_cccccccccccc');
     expect(await screen.findByText('Done: 2 web addresses work for Coffee Club now.')).toBeTruthy();
     expect(screen.getAllByRole('link', { name: 'Back to Web addresses (origins)' })[0]!.getAttribute('href')).toBe('/orgs/org_a/apps/app_1/origins');
     cleanup();
-    routes['/api/actions/act_c'] = action({ status: 'failed', outcome: { status: 'failed', code: 'not_owner' } });
-    at('/actions/act_c');
+    routes['/api/actions/act_cccccccccccc'] = action({ status: 'failed', outcome: { status: 'failed', code: 'not_owner' } });
+    at('/actions/act_cccccccccccc');
     expect(await screen.findByText(/Only an owner of this wallet’s settings can confirm\. Nothing was confirmed\./u)).toBeTruthy();
   });
 });

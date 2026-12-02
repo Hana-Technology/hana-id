@@ -22,6 +22,7 @@
 // SECURITY: the ID token is never stored, logged or returned. `pending_actions.action_json` holds the canonical action
 // and what the screen showed (no token, no cookie, no `sub`).
 import {
+  ACTION_ID_RE,
   type Actor,
   type AppDetail,
   type OwnerActionBody,
@@ -673,8 +674,6 @@ async function returnPath(env: Env, c: OrgCaller, ctx: RpcCtx, kind: StepUpKind,
 function defaultReturn(orgId: string, kind: StepUpKind, decoded: Record<string, unknown>): string {
   return pagePath(orgId, RETURN_PAGES[kind][0] as ReturnPage, { appId: idOf(decoded.appId), scopeId: idOf(decoded.scopeId) }) ?? `/orgs/${orgId}`;
 }
-
-const ACTION_ID_RE = /^act_[1-9A-HJ-NP-Za-km-z]{12,17}$/u;
 
 interface ActionRow {
   id: string;

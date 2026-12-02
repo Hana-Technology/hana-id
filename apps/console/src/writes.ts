@@ -13,7 +13,7 @@
 // the logo (C11). No route here takes a Google token: the guarded changes, settings, resume, member changes and owner
 // actions go through `POST …/actions` and a fresh sign-in (actions.ts). The read routes of C12 (usage, statements, the
 // ledger CSV; reports.ts) and C14 (`/governance/pending-upgrades`; governance.ts) are routed here too, for any member.
-import { type Actor, type RpcFail, changeIdInput, inviteIdInput, keyIdInput, ownerGrantIdInput, scopeIdInput } from '@hana-id/console-core';
+import { APP_ID_RE, type Actor, type RpcFail, changeIdInput, inviteIdInput, keyIdInput, ownerGrantIdInput, patternBody, scopeIdInput } from '@hana-id/console-core';
 import { z } from '@hana-id/env/zod';
 import { type AuditAction, type Writer, auditInsert, entry } from './audit.ts';
 import { appEmailRoute } from './email.ts';
@@ -60,7 +60,7 @@ interface OrgRouteDef {
   run: (c: RouteCall) => Promise<Response>;
 }
 
-const APP = 'app_[A-Za-z0-9]{1,64}';
+const APP = patternBody(APP_ID_RE);
 const version = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 
 const ctxOf = (c: RouteCall) => ({ actor: actorOf(c.caller.session) as Actor, requestId: c.info.requestId, clientIp: c.info.clientIp });
@@ -382,7 +382,7 @@ const ROUTES: OrgRouteDef[] = [
   },
 ];
 
-const ORG_PREFIX = /^\/api\/orgs\/(org_[A-Za-z0-9]{1,64})(\/.*)$/u;
+export const ORG_PREFIX = /^\/api\/orgs\/(org_[A-Za-z0-9]{1,64})(\/.*)$/u;
 
 /** The routes a path names (every method), for the 404 / 405 answers; empty when none. */
 export function writeRoutesFor(pathname: string, env: Env): { orgId: string; rest: string; defs: OrgRouteDef[] } | null {
@@ -410,5 +410,5 @@ export async function runOrgRoute(def: OrgRouteDef, rest: string, request: Reque
 
 /** For the role-matrix test: every route's method, pattern, role and frozen rule. */
 export const ROUTE_TABLE = ROUTES.map((r) => ({ method: r.method, pattern: r.re.source, role: r.role, frozenOk: r.frozenOk }));
-/** The app id pattern of the routes (a test checks it accepts exactly what console-core's appIdInput accepts). */
+/** The app id part of the routes (test/id-patterns.test.ts checks it is console-core's APP_ID_RE). */
 export const APP_PATTERN = APP;

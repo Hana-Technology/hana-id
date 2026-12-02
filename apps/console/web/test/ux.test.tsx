@@ -222,7 +222,7 @@ describe('no control that can’t work: one line says why', () => {
 
   it('session settings: values outside the limits are flagged on blur and not sent; a valid change sends only what changed', async () => {
     signedIn();
-    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_s', kind: 'app.settings', decoded: {}, expiresAt: Date.now() + 300_000 } };
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_ssssssssssss', kind: 'app.settings', decoded: {}, expiresAt: Date.now() + 300_000 } };
     at('/orgs/org_a/apps/app_1/sessions');
     const length = await screen.findByLabelText(/^Session length/u);
     // Nothing changed: no save bar, so nothing to send.
@@ -245,7 +245,7 @@ describe('no control that can’t work: one line says why', () => {
     fireEvent.change(idle, { target: { value: '45' } });
     expect(within(bar).getByText('2 unsaved changes')).toBeTruthy();
     fireEvent.click(button);
-    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_s'));
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_ssssssssssss'));
     expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'app.settings', params: { appId: 'app_1', sessionTtlMs: 8 * H, idleTtlMs: 45 * 60_000 }, returnTo: { page: 'sessions', appId: 'app_1' } });
   });
 
@@ -492,8 +492,8 @@ describe('empty states and the app overview', () => {
 describe('the fresh sign-in page', () => {
   it('says when the change takes effect, which account to use, and goes back to the app’s section', async () => {
     routes['/api/me'] = { body: ME };
-    routes['/api/actions/act_1'] = { body: { id: 'act_1', kind: 'origin.add', status: 'pending', decoded: { appId: 'app_1', appName: 'Wallet', add: [{ origin: 'https://a.partner.example', display: 'https://a.partner.example', idn: false }], remove: [] }, expiresAt: Date.now() + 4 * 60_000 } };
-    at('/actions/act_1');
+    routes['/api/actions/act_111111111111'] = { body: { id: 'act_111111111111', kind: 'origin.add', status: 'pending', decoded: { appId: 'app_1', appName: 'Wallet', add: [{ origin: 'https://a.partner.example', display: 'https://a.partner.example', idn: false }], remove: [] }, expiresAt: Date.now() + 4 * 60_000 } };
+    at('/actions/act_111111111111');
     expect(await screen.findByText(/Not at once\. After you confirm, it is announced by email/u)).toBeTruthy();
     expect(await screen.findByText('me@partner.example', { selector: 'strong' })).toBeTruthy();
     expect(screen.getByRole('link', { name: /Back to Wallet/u }).getAttribute('href')).toBe('/orgs/org_a/apps/app_1/origins');
@@ -501,8 +501,8 @@ describe('the fresh sign-in page', () => {
 
   it('once the 5 minutes are up on the reader’s clock, the confirm button is gone', async () => {
     routes['/api/me'] = { body: ME };
-    routes['/api/actions/act_2'] = { body: { id: 'act_2', kind: 'member.remove', status: 'pending', decoded: { userId: 'usr_b', email: 'b@partner.example' }, expiresAt: Date.now() - 1000 } };
-    at('/actions/act_2');
+    routes['/api/actions/act_222222222222'] = { body: { id: 'act_222222222222', kind: 'member.remove', status: 'pending', decoded: { userId: 'usr_b', email: 'b@partner.example' }, expiresAt: Date.now() - 1000 } };
+    at('/actions/act_222222222222');
     expect(await screen.findByText(/This confirmation expired/u)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Confirm with Google' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Back to members' }).getAttribute('href')).toBe('/orgs/org_a/members');
@@ -510,8 +510,8 @@ describe('the fresh sign-in page', () => {
 
   it('a settings change shows each value now and after', async () => {
     routes['/api/me'] = { body: ME };
-    routes['/api/actions/act_3'] = { body: { id: 'act_3', kind: 'app.settings', status: 'pending', decoded: { appId: 'app_1', appName: 'Wallet', from: APP.settings, changes: { sessionTtlMs: 8 * H } }, expiresAt: Date.now() + 60_000 } };
-    at('/actions/act_3');
+    routes['/api/actions/act_333333333333'] = { body: { id: 'act_333333333333', kind: 'app.settings', status: 'pending', decoded: { appId: 'app_1', appName: 'Wallet', from: APP.settings, changes: { sessionTtlMs: 8 * H } }, expiresAt: Date.now() + 60_000 } };
+    at('/actions/act_333333333333');
     const row = (await screen.findByText('Session length')).closest('tr')!;
     expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual(['Session length', '12 h', '8 h']);
   });

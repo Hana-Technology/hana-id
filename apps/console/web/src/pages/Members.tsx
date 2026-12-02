@@ -6,10 +6,10 @@
 // owner can change everything); the Workspace domain is a setting row with the save bar.
 import type { MembersAnswer, OrgAnswer } from '@hana-id/console-core';
 import { useState } from 'react';
-import { useParams } from 'react-router';
-import { postJson } from '../api.ts';
+import { postJson, apiPath, type ApiPath } from '../api.ts';
 import { relative, useApi, useOrg, useStepUp, useTouched, useWrite, when } from '../lib.tsx';
 import { type Choice, ChoiceCards, Badge, ConfirmButton, Empty, ErrorNote, Field, Loading, PageHeader, Panel, SaveBar, SettingRow, StepUpHint, Why, WriteNote } from '../ui.tsx';
+import { useIds } from '../route-ids.tsx';
 
 const MAX_OPEN_INVITES = 10;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
@@ -20,12 +20,12 @@ const ROLES: readonly Choice<'viewer' | 'owner'>[] = [
 ];
 
 export function Members() {
-  const { org } = useParams();
+  const { org } = useIds('org');
   const ctx = useOrg();
-  const r = useApi<MembersAnswer>(`/api/orgs/${org}/members`);
-  const o = useApi<OrgAnswer>(`/api/orgs/${org}`);
+  const r = useApi<MembersAnswer>(apiPath`/api/orgs/${org}/members`);
+  const o = useApi<OrgAnswer>(apiPath`/api/orgs/${org}`);
   const w = useWrite();
-  const step = useStepUp(org!, { page: 'members' });
+  const step = useStepUp(org, { page: 'members' });
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<'viewer' | 'owner'>('viewer');
   const [hd, setHd] = useState<string | null>(null);
@@ -50,7 +50,7 @@ export function Members() {
   const writes = owner && !ctx?.frozen;
   const now = Date.now();
   const usableOwners = members.filter((m) => m.role === 'owner' && !m.disabled).length;
-  const cancel = (path: string, msg: string) =>
+  const cancel = (path: ApiPath, msg: string) =>
     void w.run(async () => {
       await postJson(path, {});
       r.reload();
@@ -179,7 +179,7 @@ export function Members() {
                     <td>{when(i.expiresAt)}</td>
                     {owner && (
                       <td className="cell-actions">
-                        <ConfirmButton label="Revoke" confirm="Revoke the invite" detail="The link stops working at once." busy={w.busy} onConfirm={() => cancel(`/api/orgs/${org}/invites/${i.id}/revoke`, 'Invite revoked.')} />
+                        <ConfirmButton label="Revoke" confirm="Revoke the invite" detail="The link stops working at once." busy={w.busy} onConfirm={() => cancel(apiPath`/api/orgs/${org}/invites/${i.id}/revoke`, 'Invite revoked.')} />
                       </td>
                     )}
                   </tr>
@@ -238,7 +238,7 @@ export function Members() {
                     <td>{g.ownerFrom === undefined ? (g.notifiedAt === undefined ? 'after the notice is sent' : 'after the invite is accepted') : `${when(g.ownerFrom)} (${relative(g.ownerFrom, now)})`}</td>
                     {owner && (
                       <td className="cell-actions">
-                        <ConfirmButton label="Cancel" confirm="Cancel (they stay a viewer)" busy={w.busy} onConfirm={() => cancel(`/api/orgs/${org}/owner-grants/${g.id}/cancel`, 'Owner grant cancelled.')} />
+                        <ConfirmButton label="Cancel" confirm="Cancel (they stay a viewer)" busy={w.busy} onConfirm={() => cancel(apiPath`/api/orgs/${org}/owner-grants/${g.id}/cancel`, 'Owner grant cancelled.')} />
                       </td>
                     )}
                   </tr>

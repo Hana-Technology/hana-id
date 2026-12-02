@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-02 (SDK 0.5.1: disconnect signs out; logout local first; not-an-on-chain-owner note); 2026-12-01 (signing after activate(); Firefox frames), SDK 0.5.1.
+Last verified against code: 2026-12-02 (SDK 0.5.1: disconnect signs out; logout local first; missed sign-outs; owner note); 2026-12-01 (signing after activate(); Firefox frames), SDK 0.5.1.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -298,7 +298,9 @@ behaviour changed: an EVM disconnect now signs the user out (step 2 below). Repl
   your site is told; Journear Passport's servers are told right after, in the background. A page that reloads or
   leaves straight after a sign-out stays signed out. Before, `logout()` also waited for the servers. A sign-in still
   running in another tab of your site ends too (`login_cancelled`), and a tab that missed the sign-out (asleep, or
-  kept by the browser's back and forward buttons) signs out when it is shown again or before it signs anything.
+  kept by the browser's back and forward buttons) signs out when it is shown again or before it signs anything, even
+  if the user has signed in again since (that tab then gets `disconnect` with `signed_out`). If a sign-in finishes
+  before a slow `logout()` does, the new sign-in is kept.
   Rarely, `logout()` now rejects with `storage_unavailable` and `data.reason: 'logout_incomplete'`: the browser
   wouldn't delete the saved sign-in and Journear Passport couldn't be reached either. The user is signed out in that
   tab; show `error.userMessage` and let them try again.

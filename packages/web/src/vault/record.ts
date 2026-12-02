@@ -174,6 +174,11 @@ export interface RecordStore {
   update(key: string, record: RecordV1): Promise<boolean>;
   /** Reads and deletes `key` in one transaction; the value it held, or undefined. */
   take(key: string): Promise<unknown>;
+  /**
+   * Deletes `key` only if its stored value passes `match`, read in the same transaction: a delete meant for one record
+   * never removes a newer one written since (another tab's sign-in). True when deleted.
+   */
+  deleteIf(key: string, match: (stored: unknown) => boolean): Promise<boolean>;
 }
 
 /** Whether `stored` (as read from the store) is a record of the same session as `record`. */
@@ -243,6 +248,21 @@ export async function openRecordStore(factory: IDBFactory | undefined): Promise<
         const get = store.get(key);
         get.onsuccess = () => {
           value = get.result;
+          store.delete(key);
+        };
+      }),
+    deleteIf: (key, match) =>
+      new Promise<boolean>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        let deleted = false;
+        tx.oncomplete = () => resolve(deleted);
+        tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'));
+        tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+        const get = store.get(key);
+        get.onsuccess = () => {
+          if (get.result === undefined || !match(get.result)) return;
+          deleted = true;
           store.delete(key);
         };
       }),

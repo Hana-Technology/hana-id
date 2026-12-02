@@ -268,6 +268,8 @@ export class HanaClient extends Emitter<HanaEvents> {
   #mainnetDemoKnown = false;
   /** Every logout() in flight on this client (any caller), settling when they all have; null when none (D949). */
   #loggingOut: Promise<void> | null = null;
+  /** Moves on at each sign-in this client learns of (a login's result, or addresses arriving): see #logout. */
+  #signIns = 0;
   /** The chains the vault's `ready` said it sponsors (`sponsoredChains`, a build property), or none. */
   #sponsoredChains: readonly number[] = [];
   readonly #windows: ApprovalWindows;
@@ -551,7 +553,12 @@ export class HanaClient extends Emitter<HanaEvents> {
   }
 
   async #logout(): Promise<void> {
+    const signIns = this.#signIns;
     await this.#request('hana_logout');
+    // The vault signed out before it answered (its accountsChanged came first). An answer can take a while when the
+    // device couldn't delete the saved sign-in (up to the revoke's limit): a sign-in that finished meanwhile is newer
+    // than this logout and is kept.
+    if (this.#signIns !== signIns) return;
     this.#setIdentity(null);
     this.#setAddresses(null);
     this.#expiresAtMs = null;
@@ -779,6 +786,7 @@ export class HanaClient extends Emitter<HanaEvents> {
   }
 
   #applyLogin(r: LoginResult): void {
+    this.#signIns += 1;
     this.#lastLogin = r;
     this.#persistence = r.persistence;
     this.#warning = r.warning ?? this.#warning;
@@ -938,6 +946,7 @@ export class HanaClient extends Emitter<HanaEvents> {
   #setAddresses(next: HanaAddresses | null): void {
     const prev = this.#addresses;
     if (prev?.stellar === next?.stellar && prev?.evm === next?.evm && prev?.near === next?.near) return;
+    if (next !== null) this.#signIns += 1;
     this.#addresses = next === null ? null : { stellar: next.stellar, evm: next.evm, ...(next.near !== undefined ? { near: next.near } : {}) };
     this.emit('accountsChanged', next === null ? null : { ...next });
     this.ethereum.accountsChanged(next?.evm ?? null);

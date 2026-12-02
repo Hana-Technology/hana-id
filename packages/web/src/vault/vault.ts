@@ -138,6 +138,7 @@ import {
   recordKey,
   rootPinKey,
   sameSession,
+  sameStoredSession,
   sealConsent,
   sealPrk,
 } from './record.ts';
@@ -1708,8 +1709,10 @@ export class Vault {
       } else {
         this.noteActivity();
       }
+      // A tab that missed a logout's broadcast (frozen, in the back/forward cache) must not sign on, nor wake a dormant
+      // session whose record is gone or another session's (D949).
+      await this.checkRecordKept();
       await this.wake();
-      // A tab that missed a logout's broadcast (frozen, in the back/forward cache) must not sign on (D949).
       await this.checkRecordKept();
     } else if (r.method === 'hana_identityToken') {
       // Nor mint identity tokens on it: it answers as logged out instead.
@@ -2566,8 +2569,15 @@ export class Vault {
     await store.delete(nearRecordedKey(this.recordId)).catch(() => undefined);
   }
 
-  private async deleteRecord(): Promise<void> {
-    await (this.store ? this.dropRecordAt(this.store) : undefined);
+  /**
+   * Deletes the record only if it is still the one `match` accepts, checked in the delete's own transaction (D949): an
+   * unlock deletes without the lock after it, and a sign-in in another tab may have written a newer record meanwhile.
+   * Its NEAR record mark goes with it.
+   */
+  private async deleteRecordWhile(match: (stored: unknown) => boolean): Promise<void> {
+    const store = this.store;
+    if (!store) return;
+    if (await store.deleteIf(this.recordId, match)) await store.delete(nearRecordedKey(this.recordId)).catch(() => undefined);
   }
 
   /** Deletes the record if it is still `s`'s (not a newer login's from another tab). */
@@ -2612,7 +2622,9 @@ export class Vault {
     }
     if (read === null) return;
     if (read === 'invalid' || !this.recordUsable(read)) {
-      await this.deleteRecord().catch(() => undefined);
+      // Still this record (a new sign-in's is left): an unreadable one while it stays unreadable, else the same session.
+      const bad = read;
+      await this.deleteRecordWhile((v) => (bad === 'invalid' ? parseRecord(v) === null : sameStoredSession(v, bad))).catch(() => undefined);
       return;
     }
     const first: RecordV1 = read;
@@ -2680,7 +2692,7 @@ export class Vault {
     try {
       prk = await openPrk(ks, record);
     } catch {
-      await this.deleteRecord().catch(() => undefined);
+      await this.deleteRecordWhile((v) => sameStoredSession(v, record)).catch(() => undefined);
       return;
     } finally {
       ks.fill(0);
@@ -2701,7 +2713,7 @@ export class Vault {
     }
     if (!consentOk) {
       prk.fill(0);
-      await this.deleteRecord().catch(() => undefined);
+      await this.deleteRecordWhile((v) => sameStoredSession(v, record)).catch(() => undefined);
       return;
     }
     // A logout while the record or consent was opened: never adopted (D949).
@@ -2840,10 +2852,14 @@ export class Vault {
   }
 
   /**
-   * D949: a 'session'-mode session whose record is gone was logged out by another tab whose broadcast this tab missed
-   * (it was frozen or in the back/forward cache): it ends here, with no key request served first. Checked when the tab
-   * is shown or restored, and before each request that uses the key. A record of another session (a newer sign-in) is
-   * left to the share check, which says why (D695). A read that fails changes nothing.
+   * D949: a 'session'-mode session whose record is gone, or now another session's, ended in another tab whose broadcast
+   * this tab missed (it was frozen or in the back/forward cache): a logout, or a logout and a new sign-in. It ends
+   * here, with no key request served first, `signed_out` when another session's record replaced it (as a newer sign-in
+   * is, D695), and its own share (never the record's) is revoked, detached and best effort, in case the other tab's
+   * revoke was lost. Checked when the tab is shown or restored, before each request that uses the key and before an
+   * identity token. Never during this tab's own sign-in: a session whose share and record are still being made
+   * (`persist`) or that has no share yet is skipped, and its share is set only once its record is written. A read
+   * that fails changes nothing.
    */
   private async checkRecordKept(): Promise<void> {
     const store = this.store;
@@ -2852,18 +2868,22 @@ export class Vault {
     const d = s ? null : this.dormant;
     if (s && (s.persistence !== 'session' || !s.share || s.persist)) return;
     if (!s && !d) return;
+    const mine = s ? { keyPair: s.keyPair, sessionPk: s.sessionPk, shareId: Uint8Array.from(s.share!.shareId), counter: s.share!.counter } : { keyPair: d!.keyPair, sessionPk: d!.sessionPk, shareId: Uint8Array.from(d!.shareId), counter: 0 };
     let raw: unknown;
     try {
       raw = await store.get(this.recordId);
     } catch {
       return;
     }
-    if (raw !== undefined && raw !== null) return;
-    if (s && this.session === s) {
-      this.endSession(true);
-      throw disconnected('Logged out');
-    }
-    if (d && this.dormant === d) this.dropDormant(true);
+    const gone = raw === undefined || raw === null;
+    if (!gone && sameStoredSession(raw, { sessionPk: mine.sessionPk, shareId: mine.shareId })) return;
+    // Only if this tab is still on that session (no sign-in of its own finished while the record was read).
+    if (s ? this.session !== s : this.dormant !== d) return;
+    const reason: DisconnectReason | undefined = gone ? undefined : 'signed_out';
+    void this.startLogoutRevoke({ keyPair: mine.keyPair, share: { shareId: mine.shareId, counter: mine.counter } }).catch(() => undefined);
+    if (s) this.endSession(true, reason ? { reason } : {});
+    else this.dropDormant(true, reason);
+    throw reason ? new VaultError(ErrorCode.disconnected, 'This session was signed out', { reason }) : disconnected('Logged out');
   }
 
   // ---- logout and lost device ----
@@ -2935,7 +2955,16 @@ export class Vault {
         note(await take());
         removed = true;
       } catch {
-        // Once more, as a plain delete (a read that failed may be what failed).
+        // Once more, as a plain read then a plain delete (the one transaction may be what failed): the record read is
+        // revoked as above when it is another session's. One written between the two is deleted unread; it is left
+        // to the detached take below if it comes back, else to its share's idle limit (it opens nothing here: its
+        // record is gone).
+        note(
+          await store.get(this.recordId).then(
+            (raw) => (raw === undefined || raw === null ? null : parseRecord(raw)),
+            () => null,
+          ),
+        );
         removed = await this.dropRecordAt(store).then(
           () => true,
           () => false,

@@ -177,6 +177,26 @@ export function resetSession(): void {
 
 // ---- requests ----
 
+/**
+ * An API path, with each interpolated value made one path segment (D952), as in apiPath`/api/orgs/${org}/apps/${app}`.
+ * Every value is `encodeURIComponent`-ed, so a `/`, `?`, `#` or `%` in it can't reach another path, a query or a
+ * fragment; a value that is empty, `.` or `..` (a dot segment the URL parser would resolve) is refused outright. Ids
+ * from the address are checked against the server's shapes first (route-ids.ts), so in practice this changes nothing
+ * for a real id; it is what keeps any other value in its segment. A query string is added after it by the caller,
+ * already encoded.
+ */
+export function apiPath(parts: TemplateStringsArray, ...values: readonly (string | number)[]): string {
+  if (!parts[0]!.startsWith('/api/')) throw new Error('apiPath: an API path starts with /api/');
+  let out = parts[0]!;
+  values.forEach((value, i) => {
+    const s = String(value);
+    if (s === '' || s === '.' || s === '..') throw new Error('apiPath: an empty or dot segment');
+    out += encodeURIComponent(s) + parts[i + 1]!;
+  });
+  return out;
+}
+
+
 export async function getJson<T>(path: string): Promise<T> {
   const res = await request(path, { credentials: 'same-origin', headers: { accept: 'application/json' } });
   if (!res.ok) throw await errorOf(res);
@@ -236,10 +256,10 @@ export interface ReturnTo {
 }
 
 /** Builds an action on the server; the caller sends the member to `/actions/:id` to review and confirm it. */
-export const createAction = (org: string, kind: string, params: unknown, returnTo?: ReturnTo): Promise<CreatedAction> => postJson<CreatedAction>(`/api/orgs/${org}/actions`, { kind, params, ...(returnTo ? { returnTo } : {}) });
+export const createAction = (org: string, kind: string, params: unknown, returnTo?: ReturnTo): Promise<CreatedAction> => postJson<CreatedAction>(apiPath`/api/orgs/${org}/actions`, { kind, params, ...(returnTo ? { returnTo } : {}) });
 
 /** Starts the action's fresh sign-in: the whole window goes to the auth origin, then Google. */
 export async function confirmWithGoogle(actionId: string): Promise<void> {
-  const { startUrl } = await postJson<{ startUrl: string }>(`/api/actions/${actionId}/google`, {});
+  const { startUrl } = await postJson<{ startUrl: string }>(apiPath`/api/actions/${actionId}/google`, {});
   nav.assign(startUrl);
 }

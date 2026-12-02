@@ -2,7 +2,7 @@
 // their time; Revoke now), and the revoked ones folded away. Create, Rotate and Revoke are immediate writes behind a
 // second click; Revoke is a kill switch (open in a frozen org). At most 5 unrevoked keys (the API's `key_limit`).
 import type { KeyView } from '@hana-id/console-core';
-import { postJson } from '../../api.ts';
+import { postJson, apiPath } from '../../api.ts';
 import { relative, useNow, useWrite, when } from '../../lib.tsx';
 import { Badge, ConfirmButton, CopyButton, Panel, Why, WriteNote } from '../../ui.tsx';
 import { useApp } from '../Apps.tsx';
@@ -14,7 +14,8 @@ export function Keys() {
   const { app, owner, frozen, org } = ctl;
   const now = useNow(30_000);
   const w = useWrite();
-  const base = `/api/orgs/${org}/apps/${app.id}/keys`;
+  const base = apiPath`/api/orgs/${org}/apps/${app.id}/keys`;
+  const keyPath = (keyId: string, what: 'revoke' | 'rotate') => apiPath`/api/orgs/${org}/apps/${app.id}/keys/${keyId}/${what}`;
   const unrevoked = app.keys.filter((k) => k.revokedAt === undefined);
   const retiring = app.keys.filter((k) => k.revokedAt !== undefined && k.revokedAt > now);
   const revoked = app.keys.filter((k) => k.revokedAt !== undefined && k.revokedAt <= now);
@@ -28,7 +29,7 @@ export function Keys() {
       busy={w.busy}
       onConfirm={() =>
         void w.run(async () => {
-          await postJson(`${base}/${k.id}/revoke`, {});
+          await postJson(keyPath(k.id, 'revoke'), {});
           ctl.reload();
           return 'Revoked: the key no longer works.';
         })
@@ -85,7 +86,7 @@ export function Keys() {
                       busy={w.busy}
                       onConfirm={() =>
                         void w.run(async () => {
-                          await postJson(`${base}/${k.id}/rotate`, {});
+                          await postJson(keyPath(k.id, 'rotate'), {});
                           ctl.reload();
                           return 'Rotated: ship the new key within 24 hours.';
                         })

@@ -4,12 +4,13 @@
 // failures by code), the settled gas with its relayed-then-rejected and error parts, NEAR and USD as exact decimals,
 // latencies and the unsettled events. Any member, frozen orgs included (a read; D356). Aggregates only: no end user is
 // named (the report has no per-user field). The figures are the server's: the page adds nothing up (D373).
+import { apiPath } from '../api.ts';
 import type { AppSummary, UsageRow } from '@hana-id/console-core';
 import { useState } from 'react';
-import { useParams } from 'react-router';
 import { useApi, utcDay } from '../lib.tsx';
 import { Empty, ErrorNote, Field, Loading, PageHeader } from '../ui.tsx';
 import { near, usd } from '../units.ts';
+import { useIds } from '../route-ids.tsx';
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/u;
 
@@ -23,7 +24,7 @@ interface Query {
 export function usagePath(org: string, q: Query): string {
   const p = new URLSearchParams({ from: q.from, to: q.to, by: q.by });
   if (q.apps.length) p.set('apps', q.apps.join(','));
-  return `/api/orgs/${org}/usage?${p.toString()}`;
+  return `${apiPath`/api/orgs/${org}/usage`}?${p.toString()}`;
 }
 
 const failures = (f: Record<string, number>): string =>
@@ -34,14 +35,14 @@ const failures = (f: Record<string, number>): string =>
 const ms = (v: number | undefined): string => (v === undefined ? '—' : String(v));
 
 export function Usage() {
-  const { org } = useParams();
+  const { org } = useIds('org');
   const now = Date.now();
   const initial: Query = { from: `${utcDay(now).slice(0, 7)}-01`, to: utcDay(now), by: 'day', apps: [] };
   const [form, setForm] = useState<Query>(initial);
   const [query, setQuery] = useState<Query>(initial);
-  const apps = useApi<{ apps: AppSummary[] }>(`/api/orgs/${org}/apps`);
+  const apps = useApi<{ apps: AppSummary[] }>(apiPath`/api/orgs/${org}/apps`);
   const valid = DAY_RE.test(form.from) && DAY_RE.test(form.to) && form.from <= form.to;
-  const r = useApi<{ rows: UsageRow[] }>(usagePath(org!, query));
+  const r = useApi<{ rows: UsageRow[] }>(usagePath(org, query));
   const names = new Map((apps.data?.apps ?? []).map((a) => [a.id, a.name]));
   const rows = r.data?.rows ?? [];
   const late = rows.some((x) => (x.afterStatement ?? 0) > 0);

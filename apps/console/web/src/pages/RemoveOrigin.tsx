@@ -4,13 +4,14 @@
 // sent only in a POST body: first to `POST /api/remove/preview`, which only reads (the app, the web address, who
 // confirmed it and when, until when the link works), then to `POST /api/remove` when the person presses the one
 // button. Opening the page never removes anything. The link works for 7 days and once.
+import { GUARDED_CHANGE_ID_RE } from '@hana-id/console-core/id-patterns';
 import { useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router';
 import { ApiError, postJson } from '../api.ts';
 import { CONFIRM_WORDS } from '../confirm-words.ts';
 import { useFragmentToken, when } from '../lib.tsx';
 import { Callout, IdnWarning, Loading, OriginText } from '../ui.tsx';
 import { AuthCard } from './SignIn.tsx';
+import { useIds } from '../route-ids.tsx';
 
 export interface RemovalPreview {
   changeId: string;
@@ -41,8 +42,9 @@ const refusal = (err: unknown): { error: string; code: string } =>
   err instanceof ApiError ? { error: REMOVE_MESSAGES[err.code] ?? 'Something went wrong. Try again in a few minutes, or contact Journear security.', code: err.code } : { error: 'The partner portal could not be reached. Try again, or contact Journear security.', code: 'network' };
 
 export function RemoveOrigin() {
-  const { changeId } = useParams();
-  const idOk = /^gc_[A-Za-z0-9]{1,64}$/u.test(changeId ?? '');
+  const { changeId } = useIds('changeId');
+  // CheckIds took `gc_` or `lc_`; only a guarded change's web address is removed by link.
+  const idOk = GUARDED_CHANGE_ID_RE.test(changeId);
   const token = useFragmentToken('t');
   const [preview, setPreview] = useState<RemovalPreview | { error: string; code: string } | undefined>();
   const [state, setState] = useState<'ready' | 'busy' | 'done' | { error: string; code: string }>('ready');

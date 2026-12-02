@@ -6,12 +6,13 @@
 // (so does coming back to a hidden tab after that time), so Execute appears without a reload and without polling (D713).
 import type { AppEmailAnswer, DeliverabilityDay } from '@hana-id/console-core';
 import { useMemo } from 'react';
-import { Link, useParams } from 'react-router';
-import { postJson } from '../../api.ts';
+import { Link } from 'react-router';
+import { postJson, apiPath } from '../../api.ts';
 import { clockTime, useApi, useStepUp, useWrite } from '../../lib.tsx';
 import { useToast } from '../../toast.tsx';
 import { Badge, Callout, ConfirmButton, Empty, ErrorNote, IconMail, Loading, Panel, Stats, StepUpHint, Why, WriteNote } from '../../ui.tsx';
 import { clockOffset, useApp, useReloadAt } from '../Apps.tsx';
+import { useIds } from '../../route-ids.tsx';
 
 const pct = (a: number, b: number): string => (b > 0 ? `${((a / b) * 100).toFixed(1)}%` : 'none sent');
 
@@ -65,17 +66,17 @@ function Deliverability({ d }: { d: AppEmailAnswer['deliverability'] }) {
 }
 
 export function EmailLogin() {
-  const { org } = useParams();
+  const { org } = useIds('org');
   const ctl = useApp();
   const { app, owner, frozen } = ctl;
-  const r = useApi<AppEmailAnswer>(`/api/orgs/${org}/apps/${app.id}/email`);
+  const r = useApi<AppEmailAnswer>(apiPath`/api/orgs/${org}/apps/${app.id}/email`);
   // Both steps' confirmations come back to this tab (D711).
-  const step = useStepUp(org!, { page: 'email', appId: app.id });
+  const step = useStepUp(org, { page: 'email', appId: app.id });
   const off = useWrite();
   const exec = useWrite();
   const toast = useToast();
   const a = r.data;
-  const base = `/api/orgs/${org}/apps/${app.id}`;
+  const base = apiPath`/api/orgs/${org}/apps/${app.id}`;
   // The server's clock, measured against this answer as it arrives; without its `now`, the app read's (D701).
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const offset = useMemo(() => (a && typeof a.now === 'number' ? clockOffset(a.now, Date.now()) : ctl.serverNow() - Date.now()), [a]);
@@ -202,7 +203,7 @@ export function EmailLogin() {
                           disabled={executing}
                           onClick={() =>
                             void exec.run(async () => {
-                              await postJson(`/api/orgs/${org}/scopes/${a.scopeId}/execute`, { changeId: scope.pending!.changeId });
+                              await postJson(apiPath`/api/orgs/${org}/scopes/${a.scopeId}/execute`, { changeId: scope.pending!.changeId });
                               toast(a.emailOn ? 'Executed: users of this app can now sign in with email.' : 'Executed: the scope now accepts email sign-in. This app still needs step 1 before its users are offered email.');
                               r.reload();
                             })

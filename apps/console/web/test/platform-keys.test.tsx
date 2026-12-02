@@ -89,8 +89,8 @@ describe('the Platform keys list', () => {
   it('registering builds the platform.key_add action and goes to its review; a pasted private key is refused before anything is sent', async () => {
     signedIn();
     routes['/api/orgs/org_a/platform-keys'] = { body: { keys: [], platform: { enabled: true, frozen: false }, scopes: ['s1'], people: {}, role: 'owner', now: NOW } };
-    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_x', kind: 'platform.key_add', decoded: {}, expiresAt: NOW + 300_000, returnTo: '/orgs/org_a/platform-keys' } };
-    routes['/api/actions/act_x'] = { body: { id: 'act_x', kind: 'platform.key_add', status: 'pending', decoded: { scopeIds: ['s1'], label: 'Prod', thumbprint: T, fourEyes: false }, expiresAt: NOW + 300_000, returnTo: '/orgs/org_a/platform-keys' } };
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_xxxxxxxxxxxx', kind: 'platform.key_add', decoded: {}, expiresAt: NOW + 300_000, returnTo: '/orgs/org_a/platform-keys' } };
+    routes['/api/actions/act_xxxxxxxxxxxx'] = { body: { id: 'act_xxxxxxxxxxxx', kind: 'platform.key_add', status: 'pending', decoded: { scopeIds: ['s1'], label: 'Prod', thumbprint: T, fourEyes: false }, expiresAt: NOW + 300_000, returnTo: '/orgs/org_a/platform-keys' } };
     at('/orgs/org_a/platform-keys');
     fireEvent.change(await screen.findByLabelText(/^Label/u), { target: { value: 'Prod' } });
     fireEvent.click(screen.getByRole('checkbox'));
@@ -120,7 +120,7 @@ describe('one key’s page', () => {
   it('offers Confirm only when the server says this member may', async () => {
     signedIn();
     routes['/api/orgs/org_a/platform-keys/pkc_Kq2Lm9Xc4PzWb7'] = { body: { key: KEY({ proposedBy: 'usr_b' }), people: { usr_b: 'boss@partner.example' }, role: 'owner', accept: { allowed: false, reason: 'x' }, confirm: { allowed: true }, now: NOW } };
-    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_c', kind: 'platform.key_confirm', decoded: {}, expiresAt: NOW + 300_000 } };
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_cccccccccccc', kind: 'platform.key_confirm', decoded: {}, expiresAt: NOW + 300_000 } };
     at('/orgs/org_a/platform-keys/pkc_Kq2Lm9Xc4PzWb7');
     expect(await screen.findByText(T)).toBeTruthy();
     expect(screen.getByText(/Starts working on .* if nobody confirms it/u)).toBeTruthy();

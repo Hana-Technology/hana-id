@@ -3,8 +3,8 @@
 // a "Confirm with Google" button while it is pending, and its outcome after the callback sends the browser back here.
 // The confirmation is a Google sign-in whose nonce commits to this one action, so it can't be used for anything else.
 import type { MeAnswer } from '@hana-id/console-core';
-import { Link, useParams } from 'react-router';
-import { confirmWithGoogle } from '../api.ts';
+import { Link } from 'react-router';
+import { confirmWithGoogle, apiPath } from '../api.ts';
 import { duration, relative, useApi, useNow, useWrite, when } from '../lib.tsx';
 import { explain } from '../messages.ts';
 import { CONFIRM_WORDS, confirmedLine } from '../confirm-words.ts';
@@ -13,6 +13,7 @@ import { Callout, ErrorNote, IconShield, IdnWarning, Loading, OriginText, PageHe
 import { identityEmailLabel } from './app/Sessions.tsx';
 import { ConsentPreview } from './Consent.tsx';
 import { type DiffLine, DiffList, afterEmail, AccountLines } from '../labels/Diff.tsx';
+import { useIds } from '../route-ids.tsx';
 
 interface ActionAnswer {
   id: string;
@@ -380,8 +381,8 @@ function backTo(a: ActionAnswer, me: MeAnswer | undefined): { to: string; label:
 }
 
 export function ActionPage({ me }: { me?: MeAnswer | undefined }) {
-  const { id } = useParams();
-  const r = useApi<ActionAnswer>(`/api/actions/${id}`);
+  const { id } = useIds('id');
+  const r = useApi<ActionAnswer>(apiPath`/api/actions/${id}`);
   const w = useWrite();
   const now = useNow(1_000);
   if (r.error)

@@ -4,10 +4,11 @@ import type { AuditAnswer, PartnerAuditEntry } from '@hana-id/console-core';
 // The subpath, not the package root: the SPA bundles only these functions, not the schemas.
 import { actionLabel, detailFields as coreDetailFields, detailValue as coreDetailValue, entryLabel } from '@hana-id/console-core/audit-words';
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
-import { ApiError, getJson } from '../api.ts';
+import { useNavigate } from 'react-router';
+import { ApiError, getJson, apiPath } from '../api.ts';
 import { when } from '../lib.tsx';
 import { Badge, Empty, ErrorNote, Loading, PageHeader } from '../ui.tsx';
+import { useIds } from '../route-ids.tsx';
 
 /** Who did it, as the Who column says it. Exhaustive over the actor kinds, so a new kind can't show as "a member". */
 export function who(e: PartnerAuditEntry, keyLabels?: Record<string, string>): string {
@@ -53,7 +54,7 @@ export function detail(e: PartnerAuditEntry): string {
 }
 
 export function Audit() {
-  const { org } = useParams();
+  const { org } = useIds('org');
   const navigate = useNavigate();
   const [entries, setEntries] = useState<PartnerAuditEntry[]>([]);
   const [keyLabels, setKeyLabels] = useState<Record<string, string>>({});
@@ -65,7 +66,7 @@ export function Audit() {
   const load = async (cursor?: string) => {
     setLoading(true);
     try {
-      const page = await getJson<AuditAnswer>(`/api/orgs/${org}/audit${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+      const page = await getJson<AuditAnswer>(`${apiPath`/api/orgs/${org}/audit`}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
       setEntries((prev) => (cursor ? [...prev, ...page.entries] : page.entries));
       if (page.keyLabels) setKeyLabels((prev) => ({ ...prev, ...page.keyLabels }));
       setNext(page.next);

@@ -308,8 +308,9 @@ describe('statements', () => {
     cleanup();
     calls = [];
     at('/orgs/org_a/statements/2026-13');
-    expect(await screen.findByRole('alert')).toHaveProperty('textContent', expect.stringContaining('isn’t a month'));
-    expect(calls.some((c) => c.url.includes('/statements/2026-13'))).toBe(false);
+    // D952: a malformed month is a malformed address: no page, nothing fetched.
+    expect(await screen.findByText('There’s no page here')).toBeTruthy();
+    expect(calls).toHaveLength(0);
   });
 });
 

@@ -3,12 +3,14 @@
 // a time, narrowed to one app if you like. Any member reads it, as the Audit; it changes nothing. Requests that failed
 // before Journear could tell which key sent them aren't recorded here (they are only counted, docs/partner-platform-spec.md
 // A7 "What isn't stored"). Plain words: what each request did, whether it worked, and its request ID for support.
+import { apiPath } from '../api.ts';
 import type { PlatformCallView } from '@hana-id/console-core';
 import { platformRouteWords } from '@hana-id/console-core/platform-words';
 import { useState } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link } from 'react-router';
 import { when, useApi } from '../lib.tsx';
 import { Badge, Callout, Empty, ErrorNote, Loading, PageHeader } from '../ui.tsx';
+import { useIds } from '../route-ids.tsx';
 
 interface ActivityAnswer {
   calls: PlatformCallView[];
@@ -27,14 +29,14 @@ export function outcome(c: PlatformCallView): { label: string; tone: 'ok' | 'war
 }
 
 export function PlatformActivity() {
-  const { org } = useParams();
+  const { org } = useIds('org');
   const [app, setApp] = useState('');
   const [before, setBefore] = useState<number[]>([]);
   const cursor = before[before.length - 1];
   const q = new URLSearchParams();
   if (app) q.set('app', app);
   if (cursor !== undefined) q.set('before', String(cursor));
-  const r = useApi<ActivityAnswer>(`/api/orgs/${org}/platform-activity${q.size ? `?${q.toString()}` : ''}`);
+  const r = useApi<ActivityAnswer>(`${apiPath`/api/orgs/${org}/platform-activity`}${q.size ? `?${q.toString()}` : ''}`);
   const head = (
     <PageHeader
       title="Platform activity"

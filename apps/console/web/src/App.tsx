@@ -28,6 +28,7 @@ import { NotFound } from './pages/NotFound.tsx';
 import { Upgrades } from './pages/Upgrades.tsx';
 import { Usage } from './pages/Usage.tsx';
 import { Users } from './pages/Users.tsx';
+import { CheckIds } from './route-ids.tsx';
 import { ToastProvider } from './toast.tsx';
 import { Loading } from './ui.tsx';
 
@@ -46,48 +47,51 @@ export function App() {
   return (
     <ToastProvider>
     <Routes>
-      <Route path="/signin" element={<SignIn />} />
-      <Route path="/invite" element={<Invite />} />
-      <Route path="/cancel/:changeId" element={<CancelChange />} />
-      <Route path="/cancel-owner/:grantId" element={<CancelOwner />} />
-      <Route path="/cancel-platform-key/:keyId" element={<CancelPlatformKey />} />
-      <Route path="/revoke-platform-key/:keyId" element={<RevokePlatformKey />} />
-      <Route path="/confirm-platform-key/:keyId" element={<Framed>{() => <ConfirmPlatformKey />}</Framed>} />
-      {/* D931: the email's Confirm link (finds the org, then the page below) and the confirmation notice's removal link. */}
-      <Route path="/confirm/:changeId" element={<FindConfirmation />} />
-      <Route path="/remove/:changeId" element={<RemoveOrigin />} />
-      <Route path="/actions/:id" element={<Framed>{(me) => <ActionPage me={me} />}</Framed>} />
-      <Route path="/" element={<Home />} />
-      <Route path="/orgs/:org" element={<OrgShell />}>
-        <Route index element={<AppsList />} />
-        <Route path="apps/:app" element={<AppLayout />}>
-          <Route index element={<Overview />} />
-          <Route path="origins" element={<Origins />} />
-          <Route path="keys" element={<Keys />} />
-          <Route path="sessions" element={<Sessions />} />
-          <Route path="email" element={<EmailLogin />} />
-          <Route path="signing" element={<Signing />} />
-          <Route path="labels" element={labels} />
-          <Route path="labels/:labelId" element={labels} />
-          <Route path="branding" element={<Branding />} />
-          <Route path="suspend" element={<Suspend />} />
+      {/* D952: every id in the address is checked (route-ids.tsx) before a page reads it or anything is fetched. */}
+      <Route element={<CheckIds />}>
+        <Route path="/signin" element={<SignIn />} />
+        <Route path="/invite" element={<Invite />} />
+        <Route path="/cancel/:changeId" element={<CancelChange />} />
+        <Route path="/cancel-owner/:grantId" element={<CancelOwner />} />
+        <Route path="/cancel-platform-key/:keyId" element={<CancelPlatformKey />} />
+        <Route path="/revoke-platform-key/:keyId" element={<RevokePlatformKey />} />
+        <Route path="/confirm-platform-key/:keyId" element={<Framed>{() => <ConfirmPlatformKey />}</Framed>} />
+        {/* D931: the email's Confirm link (finds the org, then the page below) and the confirmation notice's removal link. */}
+        <Route path="/confirm/:changeId" element={<FindConfirmation />} />
+        <Route path="/remove/:changeId" element={<RemoveOrigin />} />
+        <Route path="/actions/:id" element={<Framed>{(me) => <ActionPage me={me} />}</Framed>} />
+        <Route path="/" element={<Home />} />
+        <Route path="/orgs/:org" element={<OrgShell />}>
+          <Route index element={<AppsList />} />
+          <Route path="apps/:app" element={<AppLayout />}>
+            <Route index element={<Overview />} />
+            <Route path="origins" element={<Origins />} />
+            <Route path="keys" element={<Keys />} />
+            <Route path="sessions" element={<Sessions />} />
+            <Route path="email" element={<EmailLogin />} />
+            <Route path="signing" element={<Signing />} />
+            <Route path="labels" element={labels} />
+            <Route path="labels/:labelId" element={labels} />
+            <Route path="branding" element={<Branding />} />
+            <Route path="suspend" element={<Suspend />} />
+            <Route path="*" element={<NotFound />} />
+          </Route>
+          <Route path="apps/:app/confirm/:changeId" element={<ConfirmOrigins />} />
+          <Route path="scopes/:scope" element={<ScopePage />} />
+          <Route path="members" element={<Members />} />
+          <Route path="platform-keys" element={<PlatformKeys />} />
+          <Route path="platform-keys/:keyId" element={<PlatformKeyPage />} />
+          <Route path="platform-activity" element={<PlatformActivity />} />
+          <Route path="usage" element={<Usage />} />
+          <Route path="statements" element={<Statements />} />
+          <Route path="statements/:month" element={<StatementPage />} />
+          <Route path="upgrades" element={<Upgrades />} />
+          <Route path="users" element={<Users />} />
+          <Route path="audit" element={<Audit />} />
           <Route path="*" element={<NotFound />} />
         </Route>
-        <Route path="apps/:app/confirm/:changeId" element={<ConfirmOrigins />} />
-        <Route path="scopes/:scope" element={<ScopePage />} />
-        <Route path="members" element={<Members />} />
-        <Route path="platform-keys" element={<PlatformKeys />} />
-        <Route path="platform-keys/:keyId" element={<PlatformKeyPage />} />
-        <Route path="platform-activity" element={<PlatformActivity />} />
-        <Route path="usage" element={<Usage />} />
-        <Route path="statements" element={<Statements />} />
-        <Route path="statements/:month" element={<StatementPage />} />
-        <Route path="upgrades" element={<Upgrades />} />
-        <Route path="users" element={<Users />} />
-        <Route path="audit" element={<Audit />} />
-        <Route path="*" element={<NotFound />} />
+        <Route path="*" element={<Home />} />
       </Route>
-      <Route path="*" element={<Home />} />
     </Routes>
     </ToastProvider>
   );

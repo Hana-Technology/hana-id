@@ -15,10 +15,10 @@
 // their own. Owners can open "This person on your apps" in a person's detail, and find a person by any app's ID; both
 // ask the server, which records each look-up in the org's Audit first. Viewers see neither (the server refuses them).
 import { useState } from 'react';
-import { useParams } from 'react-router';
-import { ApiError, postJson } from '../api.ts';
+import { ApiError, postJson, apiPath } from '../api.ts';
 import { useApi, useOrg, when } from '../lib.tsx';
 import { Callout, CopyButton, Empty, ErrorNote, Field, Loading, PageHeader, Panel, ShortValue } from '../ui.tsx';
+import { useIds } from '../route-ids.tsx';
 
 interface PartnerUser {
   userId: string;
@@ -151,7 +151,7 @@ function useLink(org: string): { busy: boolean; error: ApiError | undefined; lin
       setError(undefined);
       setLink(undefined);
       try {
-        setLink((await postJson<{ link: UserLink }>(`/api/orgs/${org}/users/link`, { query, purpose })).link);
+        setLink((await postJson<{ link: UserLink }>(apiPath`/api/orgs/${org}/users/link`, { query, purpose })).link);
       } catch (err) {
         setError(err instanceof ApiError ? err : new ApiError(0, 'network', 'The console couldn’t be reached'));
       } finally {
@@ -304,7 +304,7 @@ function EmailText({ email }: { email: string }) {
 
 /** One user's detail: the list's fields and, per app, the address the user shared with it. */
 function UserDetail({ org, userId, owner, onClose }: { org: string; userId: string; owner: boolean; onClose: () => void }) {
-  const r = useApi<{ user: PartnerUser }>(`/api/orgs/${org}/users/${encodeURIComponent(userId)}`);
+  const r = useApi<{ user: PartnerUser }>(apiPath`/api/orgs/${org}/users/${userId}`);
   const all = r.data?.user.sharedScope ? <AllApps /> : null;
   return (
     <Panel
@@ -370,10 +370,10 @@ function UserDetail({ org, userId, owner, onClose }: { org: string; userId: stri
 }
 
 export function Users() {
-  const { org } = useParams();
+  const { org } = useIds('org');
   const owner = useOrg()?.role === 'owner';
   // Owners of an org with a shared wallet get the cross-app search (D925); the apps list says whether there is one.
-  const apps = useApi<{ apps: { sharedScope?: boolean }[] }>(owner ? `/api/orgs/${org}/apps` : null);
+  const apps = useApi<{ apps: { sharedScope?: boolean }[] }>(owner ? apiPath`/api/orgs/${org}/apps` : null);
   const shared = (apps.data?.apps ?? []).some((a) => a.sharedScope === true);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
@@ -383,7 +383,7 @@ export function Users() {
   if (query) params.set('search', query);
   if (cursor) params.set('cursor', cursor);
   const qs = params.toString();
-  const r = useApi<{ users: PartnerUser[]; next?: string }>(`/api/orgs/${org}/users${qs ? `?${qs}` : ''}`);
+  const r = useApi<{ users: PartnerUser[]; next?: string }>(`${apiPath`/api/orgs/${org}/users`}${qs ? `?${qs}` : ''}`);
   return (
     <>
       <PageHeader title="Users" description="The people who have signed in to your apps. Each has a User ID (the ID your backend receives when they sign in, and keeps for them) and a short Support ID to quote to Journear. An email address or a name appears only once the user shares it with one of your apps." />

@@ -6,15 +6,17 @@
 // month, as of now). Every download is a plain link to the console's own route: the browser builds no file (D372).
 // Any member, frozen orgs included (reads; D356). Statements are issued by Hana: shown as Hana, never a staff address.
 import type { StatementMeta, StatementTotals, StatementView } from '@hana-id/console-core';
+import { STATEMENT_MONTH_RE as MONTH_RE } from '@hana-id/console-core/id-patterns';
 import { Fragment, useState } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link } from 'react-router';
+import { apiPath } from '../api.ts';
 import { useApi, utcMonth, when } from '../lib.tsx';
-import { Callout, CopyButton, Empty, ErrorNote, Field, Loading, PageHeader, Panel } from '../ui.tsx';
+import { CopyButton, Empty, ErrorNote, Field, Loading, PageHeader, Panel } from '../ui.tsx';
+import { useIds } from '../route-ids.tsx';
 
-const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/u;
 
-export const statementFile = (org: string, month: string, ext: 'csv' | 'pdf'): string => `/api/orgs/${org}/statements/${month}.${ext}`;
-export const ledgerFile = (org: string, month: string, asOf?: number): string => `/api/orgs/${org}/ledger/${month}.csv${asOf === undefined ? '' : `?asOf=${asOf}`}`;
+export const statementFile = (org: string, month: string, ext: 'csv' | 'pdf'): string => apiPath`/api/orgs/${org}/statements/${month}.${ext}`;
+export const ledgerFile = (org: string, month: string, asOf?: number): string => `${apiPath`/api/orgs/${org}/ledger/${month}.csv`}${asOf === undefined ? '' : `?asOf=${asOf}`}`;
 
 const VERIFY = (
   <>
@@ -49,8 +51,8 @@ function Downloads({ org, s }: { org: string; s: StatementMeta }) {
 }
 
 export function Statements() {
-  const { org } = useParams();
-  const list = useApi<{ statements: StatementMeta[] }>(`/api/orgs/${org}/statements`);
+  const { org } = useIds('org');
+  const list = useApi<{ statements: StatementMeta[] }>(apiPath`/api/orgs/${org}/statements`);
   const [month, setMonth] = useState(() => utcMonth(Date.now()));
   const sorted = [...(list.data?.statements ?? [])].sort((a, b) => (a.month < b.month ? 1 : -1));
   const issued = sorted.find((s) => s.month === month);
@@ -89,7 +91,7 @@ export function Statements() {
                   <td>{when(s.issuedAt)} by Journear</td>
                   <td className="mono small hash-cell">{s.csvSha256}</td>
                   <td>
-                    <Downloads org={org!} s={s} />
+                    <Downloads org={org} s={s} />
                   </td>
                 </tr>
               ))}
@@ -106,7 +108,7 @@ export function Statements() {
         <div className="form form-inline">
           <Field label="Month">{(c) => <input {...c} className="jp-input" type="month" value={month} onChange={(e) => setMonth(e.target.value)} />}</Field>
           {MONTH_RE.test(month) ? (
-            <a href={ledgerFile(org!, month, issued?.asOf)} download>
+            <a href={ledgerFile(org, month, issued?.asOf)} download>
               Download the {month} ledger CSV{issued ? ' (as of its statement)' : ''}
             </a>
           ) : (
@@ -119,20 +121,11 @@ export function Statements() {
 }
 
 export function StatementPage() {
-  const { org, month } = useParams();
-  const ok = MONTH_RE.test(month ?? '');
-  const r = useApi<{ statement: StatementMeta & { totals: StatementTotals }; view: StatementView }>(ok ? `/api/orgs/${org}/statements/${month}` : null);
+  const { org, month } = useIds('org', 'month');
+  // A malformed month never gets here: CheckIds shows "There's no page here" for it (D952).
+  const r = useApi<{ statement: StatementMeta & { totals: StatementTotals }; view: StatementView }>(apiPath`/api/orgs/${org}/statements/${month}`);
   const backTo = { to: `/orgs/${org}/statements`, label: 'Statements' };
-  const back = <PageHeader title={`Statement ${ok ? month : ''}`.trim()} back={backTo} />;
-  if (!ok)
-    return (
-      <>
-        {back}
-        <Callout tone="danger" role="alert">
-          That isn’t a month (YYYY-MM). Pick a statement from the list.
-        </Callout>
-      </>
-    );
+  const back = <PageHeader title={`Statement ${month}`} back={backTo} />;
   if (r.error)
     return (
       <>
@@ -217,7 +210,7 @@ export function StatementPage() {
       <Panel title="Download">
         <Hash label="CSV SHA-256 (the statement hash)" sha={s.csvSha256} />
         {s.pdfSha256 && <Hash label="PDF SHA-256" sha={s.pdfSha256} />}
-        <Downloads org={org!} s={s} />
+        <Downloads org={org} s={s} />
         <p className="muted">The ledger CSV is read as of this statement’s time, so its final gas sums to the Tgas and NEAR above. {VERIFY}</p>
       </Panel>
     </>

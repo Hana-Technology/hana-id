@@ -5,12 +5,13 @@
 import { z } from '@hana-id/env/zod';
 import { ACTOR_KINDS, ORG_KINDS, ctx, inviteView, ownerGrantView, requestId, role } from './types.ts';
 import { orgIdInput } from './rpc.ts';
+import { OWNER_GRANT_ID_RE } from './id-patterns.ts';
 import { isPlainNote } from './evm-relay.ts';
 import { LINK_AUDIT_REF_RE } from './linking.ts';
 
 export const userIdInput = z.string().regex(/^usr_[A-Za-z0-9]{1,64}$/u);
 export const inviteIdInput = z.string().regex(/^inv_[A-Za-z0-9]{1,64}$/u);
-export const ownerGrantIdInput = z.string().regex(/^og_[A-Za-z0-9]{1,64}$/u);
+export const ownerGrantIdInput = z.string().regex(OWNER_GRANT_ID_RE);
 /** b64url, no padding, of exactly 32 bytes (a link token or its sha256). */
 const b64url32 = z.string().regex(/^[A-Za-z0-9_-]{43}$/u);
 const limit = (max: number) => z.number().int().min(1).max(max);

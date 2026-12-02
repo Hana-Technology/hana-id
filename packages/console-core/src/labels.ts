@@ -5,8 +5,9 @@
 import { z } from '@hana-id/env/zod';
 import { appIdInput, orgIdInput, scopeIdInput } from './rpc.ts';
 import { b64url32, ctx } from './types.ts';
+import { LABEL_ID_RE } from './id-patterns.ts';
 
-export const labelIdInput = z.string().regex(/^pl_[A-Za-z0-9]{1,64}$/u);
+export const labelIdInput = z.string().regex(LABEL_ID_RE);
 export const labelChangeIdInput = z.string().regex(/^lc_[A-Za-z0-9]{1,64}$/u);
 
 /**

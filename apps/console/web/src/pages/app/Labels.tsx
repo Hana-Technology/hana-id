@@ -12,7 +12,7 @@ import type { AppSummary, LabelChangeView, LabelEntryView, LabelListAnswer } fro
 import { type LabelDocument, addressBookLines, parseLabelDocument, previewLabelDocument } from '@hana-id/core/partner-labels';
 import { useMemo } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { ApiError, getJson, postJson } from '../../api.ts';
+import { ApiError, getJson, postJson, apiPath } from '../../api.ts';
 import { clockTime, relative, useApi, useNow, useStepUp, useWrite, when } from '../../lib.tsx';
 import { Badge, Callout, ConfirmButton, Empty, ErrorNote, Loading, Panel, StepUpHint, Why, WriteNote } from '../../ui.tsx';
 import { AccountLines, DiffList, afterEmail } from '../../labels/Diff.tsx';
@@ -181,7 +181,7 @@ function Entry({ e, ctl, chain }: { e: LabelEntryView; ctl: Ctl; chain: ChainOwn
               busy={w.busy}
               onConfirm={() =>
                 void w.run(async () => {
-                  await postJson(`/api/orgs/${ctl.org}/changes/${e.waiting!.id}/cancel`, {});
+                  await postJson(apiPath`/api/orgs/${ctl.org}/changes/${e.waiting!.id}/cancel`, {});
                   ctl.reload();
                   return 'Cancelled. It won’t go live.';
                 })
@@ -284,10 +284,11 @@ function ListView({ data, ctl, chain, scopeApps }: { data: View; ctl: Ctl; chain
 export function Labels() {
   const ctx = useApp();
   const { app, org } = ctx;
+  // Optional (`labels` or `labels/:labelId`), so read as is: CheckIds has already refused a malformed one (D952).
   const { labelId } = useParams();
   const navigate = useNavigate();
-  const r = useApi<View>(`/api/orgs/${org}/scopes/${app.scopeId}/labels`);
-  const apps = useApi<{ apps: AppSummary[] }>(`/api/orgs/${org}/apps`);
+  const r = useApi<View>(apiPath`/api/orgs/${org}/scopes/${app.scopeId}/labels`);
+  const apps = useApi<{ apps: AppSummary[] }>(apiPath`/api/orgs/${org}/apps`);
   const owner = ctx.role === 'owner' && !ctx.frozen && !app.deleted;
   const chain = useChainOwner(org, app.scopeId, owner);
   const step = useStepUp(org, { page: 'labels', appId: app.id });
@@ -344,7 +345,7 @@ export function Labels() {
           whyNot={whyNot}
           busy={step.busy}
           onCancel={() => navigate(base)}
-          readNearCode={(account) => getJson<NearCodeAnswer>(`/api/orgs/${org}/near-code/${encodeURIComponent(account)}`)}
+          readNearCode={(account) => getJson<NearCodeAnswer>(apiPath`/api/orgs/${org}/near-code/${account}`)}
           onReview={(text, appIds) => {
             void step.start('labels.set', { scopeId: app.scopeId, ...(entry ? { labelId: entry.id } : {}), document: text, appIds });
           }}

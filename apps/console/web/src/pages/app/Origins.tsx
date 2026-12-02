@@ -11,7 +11,7 @@
 import type { GuardedChange } from '@hana-id/console-core';
 import { FRAME_WORDS } from '../../frame-words.ts';
 import { useState } from 'react';
-import { postJson } from '../../api.ts';
+import { postJson, apiPath } from '../../api.ts';
 import { useNow, useStepUp, useTouched, useWrite, when } from '../../lib.tsx';
 import { Badge, ConfirmButton, Empty, Field, OriginText, Panel, StepUpHint, Why, WriteNote } from '../../ui.tsx';
 import { useApp } from '../Apps.tsx';
@@ -36,7 +36,7 @@ export function Origins() {
   const [text, setText] = useState('');
   const [frameOnly, setFrameOnly] = useState(false);
   const touched = useTouched<'origins'>();
-  const base = `/api/orgs/${org}/apps/${app.id}`;
+  const base = apiPath`/api/orgs/${org}/apps/${app.id}`;
   const add = text
     .split(/[\s,]+/u)
     .map((s) => s.trim())

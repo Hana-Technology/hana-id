@@ -6,15 +6,17 @@
 // review page, where the fresh Google sign-in confirms them. Reading the page never confirms anything; the server
 // checks everything again at the confirmation. Beside each waiting one, an owner's Cancel (the Web addresses (origins) tab's).
 import type { ConfirmationChange, ConfirmationView } from '@hana-id/console-core';
+import { GUARDED_CHANGE_ID_RE } from '@hana-id/console-core/id-patterns';
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
-import { ApiError, getJson, postJson } from '../api.ts';
+import { useNavigate } from 'react-router';
+import { ApiError, getJson, postJson, apiPath } from '../api.ts';
 import { CONFIRM_WORDS, appNames } from '../confirm-words.ts';
 import { FRAME_WORDS } from '../frame-words.ts';
 import { useApi, useOrg, useStepUp, useWrite, when } from '../lib.tsx';
 import { Badge, Callout, ConfirmButton, ErrorNote, IdnWarning, Loading, OriginText, PageHeader, Panel, StepUpHint, Why, WriteNote } from '../ui.tsx';
 import { Framed } from './Shell.tsx';
 import { AuthCard, SignInButton } from './SignIn.tsx';
+import { IncompleteLink, useIds } from '../route-ids.tsx';
 
 type Ability = { allowed: true } | { allowed: false; reason: string; code: string };
 interface Answer {
@@ -24,7 +26,10 @@ interface Answer {
   now: number;
 }
 
-const CHANGE_ID = /^gc_[A-Za-z0-9]{1,64}$/u;
+/** The Confirm link with a malformed id (also shown by CheckIds, App.tsx). */
+export const CONFIRM_INCOMPLETE = 'This link is incomplete. Open the whole Confirm link from the email again.';
+/** The Confirm link names a guarded change (CheckIds took `gc_` or `lc_`). */
+const CHANGE_ID = GUARDED_CHANGE_ID_RE;
 
 /** Who asked for the request, in words: the platform key by its label (else its id), or Journear staff. */
 export function askedBy(v: Pick<ConfirmationView, 'proposedByKind' | 'keyId' | 'keyLabel'>): string {
@@ -51,14 +56,14 @@ function stateOf(c: ConfirmationChange): { badge: string; tone: 'warn' | 'ok' | 
 
 /** `/confirm/:changeId` (the email's Confirm link): finds the organisation, then opens the page. A GET only. */
 export function FindConfirmation() {
-  const { changeId } = useParams();
+  const { changeId } = useIds('changeId');
   const navigate = useNavigate();
-  const ok = CHANGE_ID.test(changeId ?? '');
+  const ok = CHANGE_ID.test(changeId);
   const [state, setState] = useState<'loading' | 'signed-out' | ApiError>('loading');
   useEffect(() => {
     if (!ok) return;
     let live = true;
-    getJson<{ orgId: string; appId: string }>(`/api/confirmations/${encodeURIComponent(changeId!)}/org`).then(
+    getJson<{ orgId: string; appId: string }>(apiPath`/api/confirmations/${changeId}/org`).then(
       (r) => live && navigate(`/orgs/${r.orgId}/apps/${r.appId}/confirm/${changeId}`, { replace: true }),
       (err: unknown) => {
         if (!live) return;
@@ -71,13 +76,7 @@ export function FindConfirmation() {
     };
   }, [ok, changeId, navigate]);
   if (!ok)
-    return (
-      <AuthCard title={CONFIRM_WORDS.pageTitle}>
-        <Callout tone="danger" role="alert">
-          This link is incomplete. Open the whole Confirm link from the email again.
-        </Callout>
-      </AuthCard>
-    );
+    return <IncompleteLink title={CONFIRM_WORDS.pageTitle}>{CONFIRM_INCOMPLETE}</IncompleteLink>;
   // Signed out: sign-in always lands on the console's start page, so the visitor is told to come back by the link.
   if (state === 'signed-out')
     return (
@@ -101,11 +100,11 @@ export function FindConfirmation() {
 
 /** `/orgs/:org/apps/:app/confirm/:changeId`: the request's web addresses, and Confirm for a member who may. */
 export function ConfirmOrigins() {
-  const { org, app, changeId } = useParams();
+  const { org, app, changeId } = useIds('org', 'app', 'changeId');
   const ctx = useOrg();
-  const r = useApi<Answer>(`/api/orgs/${org}/confirmations/${changeId}`);
-  const appId = r.data?.confirmation.app.id ?? app!;
-  const step = useStepUp(org!, { page: 'origins', appId });
+  const r = useApi<Answer>(apiPath`/api/orgs/${org}/confirmations/${changeId}`);
+  const appId = r.data?.confirmation.app.id ?? app;
+  const step = useStepUp(org, { page: 'origins', appId });
   const w = useWrite();
   const [ticked, setTicked] = useState<string[]>([]);
   const back = { to: `/orgs/${org}/apps/${appId}/origins`, label: 'Web addresses (origins)' };
@@ -196,7 +195,7 @@ export function ConfirmOrigins() {
                           busy={w.busy}
                           onConfirm={() =>
                             void w.run(async () => {
-                              await postJson(`/api/orgs/${org}/changes/${c.changeId}/cancel`, {});
+                              await postJson(apiPath`/api/orgs/${org}/changes/${c.changeId}/cancel`, {});
                               setTicked((t) => t.filter((x) => x !== c.changeId));
                               r.reload();
                               return 'Cancelled. It won’t start working.';

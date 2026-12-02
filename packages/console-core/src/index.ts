@@ -7,6 +7,7 @@ export * from './governance.ts';
 export * from './health.ts';
 export * from './neon-compute.ts';
 export * from './ids.ts';
+export * from './id-patterns.ts';
 export * from './issuer-apps.ts';
 export * from './jcs.ts';
 export * from './labels.ts';

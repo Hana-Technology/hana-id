@@ -5,11 +5,12 @@
 // statements and pending-upgrades sections are reads for any member, frozen orgs included (D370).
 import type { MeAnswer, OrgAnswer } from '@hana-id/console-core';
 import { type ReactNode, useEffect } from 'react';
-import { Link, NavLink, Outlet, useNavigate, useParams } from 'react-router';
-import { postJson } from '../api.ts';
+import { Link, NavLink, Outlet, useNavigate } from 'react-router';
+import { postJson, apiPath } from '../api.ts';
 import { type OrgContext, useApi } from '../lib.tsx';
 import { SessionBanner } from '../session.tsx';
 import { Badge, Callout, Empty, ErrorNote, Loading, Lockup } from '../ui.tsx';
+import { useIds } from '../route-ids.tsx';
 
 function SkipLink() {
   return (
@@ -23,7 +24,7 @@ function Account({ me }: { me: MeAnswer | undefined }) {
   const navigate = useNavigate();
   const signOut = async () => {
     try {
-      await postJson('/api/auth/logout', {});
+      await postJson(apiPath`/api/auth/logout`, {});
     } finally {
       navigate('/signin', { replace: true });
     }
@@ -89,12 +90,12 @@ function Layout({ me, side, children }: { me: MeAnswer | undefined; side?: React
 
 /** A signed-in page outside an org (a fresh sign-in's action page). */
 export function Framed({ children }: { children: (me: MeAnswer | undefined) => ReactNode }) {
-  const me = useApi<MeAnswer>('/api/me');
+  const me = useApi<MeAnswer>(apiPath`/api/me`);
   return <Layout me={me.data}>{children(me.data)}</Layout>;
 }
 
 export function Home() {
-  const me = useApi<MeAnswer>('/api/me');
+  const me = useApi<MeAnswer>(apiPath`/api/me`);
   const navigate = useNavigate();
   const only = me.data?.memberships.length === 1 ? me.data.memberships[0] : undefined;
   useEffect(() => {
@@ -135,13 +136,13 @@ export function Home() {
 }
 
 export function OrgShell() {
-  const { org } = useParams();
-  const me = useApi<MeAnswer>('/api/me');
-  const o = useApi<OrgAnswer>(`/api/orgs/${org}`);
+  const { org } = useIds('org');
+  const me = useApi<MeAnswer>(apiPath`/api/me`);
+  const o = useApi<OrgAnswer>(apiPath`/api/orgs/${org}`);
   const base = `/orgs/${org}`;
   const nav = (
     <>
-      <OrgSwitcher me={me.data} org={org!} name={o.data?.org.name} />
+      <OrgSwitcher me={me.data} org={org} name={o.data?.org.name} />
       {o.data && (
         <p className="org-role">
           {o.data.role === 'owner' ? 'You’re an owner' : 'You’re a viewer'}
@@ -176,7 +177,7 @@ export function OrgShell() {
               <p>Journear has frozen this organisation. Until it is unfrozen, only cancels and kill switches work: removing an origin, turning the policy or raw signing off, suspending, revoking a key. Everything stays readable. Contact Journear to find out why.</p>
             </Callout>
           )}
-          <Outlet context={{ org: org!, role: o.data.role, frozen: o.data.org.status === 'frozen', email: me.data?.user.email, envName: me.data?.envName } satisfies OrgContext} />
+          <Outlet context={{ org: org, role: o.data.role, frozen: o.data.org.status === 'frozen', email: me.data?.user.email, envName: me.data?.envName } satisfies OrgContext} />
         </>
       )}
     </Layout>

@@ -22,7 +22,7 @@
 // the raw 64 bytes r ‖ s in base64url without padding. Both S values are accepted; a DER signature is refused.
 import { z } from '@hana-id/env/zod';
 import { b64url, fromB64url, hex, randomBytes, sha256, utf8 } from './bytes.ts';
-import { PLATFORM_KEY_ID_RE } from './platform-keys.ts';
+import { PLATFORM_KEY_ID_RE } from './id-patterns.ts';
 
 /** The message's first line: the format's name and version. */
 export const PLATFORM_REQUEST_VERSION = 'journear-platform-v1';

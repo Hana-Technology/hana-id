@@ -356,8 +356,8 @@ describe('the editor', () => {
 
   it('Review: the labels.set action with exactly the document the form wrote, its apps, and the tab to come back to', async () => {
     signedIn();
-    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_1', kind: 'labels.set', decoded: {}, expiresAt: NOW + 300_000 } };
-    routes['/api/actions/act_1'] = { body: { id: 'act_1', kind: 'labels.set', status: 'pending', decoded: { apps: [{ id: 'app_1', name: 'Coffee Club' }], diff: [], preview: { formats: [] }, reviewRequired: false }, expiresAt: NOW + 300_000 } };
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_111111111111', kind: 'labels.set', decoded: {}, expiresAt: NOW + 300_000 } };
+    routes['/api/actions/act_111111111111'] = { body: { id: 'act_111111111111', kind: 'labels.set', status: 'pending', decoded: { apps: [{ id: 'app_1', name: 'Coffee Club' }], diff: [], preview: { formats: [] }, reviewRequired: false }, expiresAt: NOW + 300_000 } };
     await newEditor();
     fill();
     fireEvent.click(screen.getByLabelText(/Coffee Club Beta/u));
@@ -391,6 +391,19 @@ describe('the editor', () => {
     refuse(409, 'conflict', 'A change of these request labels is already waiting (lc_1): cancel it first');
     fireEvent.click(screen.getByRole('button', { name: 'Review the change' }));
     expect(await screen.findByText('A change of these request labels is already waiting (lc_1): cancel it first.')).toBeTruthy();
+  });
+
+  it('a NEAR program’s account typed as `.`, `..` or another malformed id (D952): no program, nothing asked, the button free again', async () => {
+    signedIn();
+    await newEditor();
+    fireEvent.click(screen.getByLabelText(/A NEAR program/u));
+    for (const account of ['.', '..', '../x', 'Bad.Account']) {
+      fireEvent.change(screen.getByLabelText('Its account'), { target: { value: account } });
+      fireEvent.click(screen.getByRole('button', { name: 'Read it from the network' }));
+      expect(await screen.findByText('This account has no program on the NEAR test network.')).toBeTruthy();
+      expect((screen.getByRole('button', { name: 'Read it from the network' }) as HTMLButtonElement).disabled).toBe(false);
+    }
+    expect(calls.filter((c) => c.url.includes('/near-code/'))).toEqual([]);
   });
 
   it('a NEAR program (D900): tied to its code, the code read from the network to confirm, the real window for a match and after a code change', async () => {
@@ -461,9 +474,9 @@ describe('the confirmation page: the review of the change', () => {
   });
   it('what changes against what users see now (as text), and when it goes live', async () => {
     routes['/api/me'] = { body: ME };
-    routes['/api/actions/act_1'] = { body: { id: 'act_1', kind: 'labels.set', status: 'pending', decoded: decoded(), expiresAt: NOW + 300_000, returnTo: '/orgs/org_a/apps/app_1/labels' } };
+    routes['/api/actions/act_111111111111'] = { body: { id: 'act_111111111111', kind: 'labels.set', status: 'pending', decoded: decoded(), expiresAt: NOW + 300_000, returnTo: '/orgs/org_a/apps/app_1/labels' } };
     vi.spyOn(nav, 'assign').mockImplementation(() => {});
-    at('/actions/act_1');
+    at('/actions/act_111111111111');
     await screen.findByText('Propose request labels');
     expect(screen.getByText('Changed')).toBeTruthy();
     expect(document.body.textContent).toContain('pay for <script>alert(1)</script>');
@@ -474,16 +487,16 @@ describe('the confirmation page: the review of the change', () => {
   });
   it('with Journear’s review on: the true sentence', async () => {
     routes['/api/me'] = { body: ME };
-    routes['/api/actions/act_2'] = { body: { id: 'act_2', kind: 'labels.set', status: 'pending', decoded: decoded({ reviewRequired: true, delayMs: 60_000 }), expiresAt: NOW + 300_000 } };
-    at('/actions/act_2');
+    routes['/api/actions/act_222222222222'] = { body: { id: 'act_222222222222', kind: 'labels.set', status: 'pending', decoded: decoded({ reviewRequired: true, delayMs: 60_000 }), expiresAt: NOW + 300_000 } };
+    at('/actions/act_222222222222');
     await screen.findByText('Propose request labels');
     expect(screen.getByText(labelsWaitReview(60_000))).toBeTruthy();
     expect(labelsWaitReview(60_000)).toContain('at the earliest 1 minute after the email');
   });
   it('a removal: at once and final; its outcome', async () => {
     routes['/api/me'] = { body: ME };
-    routes['/api/actions/act_3'] = { body: { id: 'act_3', kind: 'labels.remove', status: 'ok', decoded: { apps: [{ id: 'app_1', name: 'Coffee Club' }], waiting: 'lc_1' }, expiresAt: NOW + 300_000, outcome: { status: 'ok' } } };
-    at('/actions/act_3');
+    routes['/api/actions/act_333333333333'] = { body: { id: 'act_333333333333', kind: 'labels.remove', status: 'ok', decoded: { apps: [{ id: 'app_1', name: 'Coffee Club' }], waiting: 'lc_1' }, expiresAt: NOW + 300_000, outcome: { status: 'ok' } } };
+    at('/actions/act_333333333333');
     await screen.findByText('Remove request labels');
     expect(document.body.textContent).toContain('The change waiting to go live is cancelled too.');
     expect(document.body.textContent).toContain('Removed: your users see the plain approval window for these requests.');
@@ -580,8 +593,8 @@ describe('after PR 126’s review', () => {
 
   it('a text naming another network: said before the form rewrites it; Review sends it on this environment’s network', async () => {
     signedIn();
-    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_1', kind: 'labels.set', decoded: {}, expiresAt: NOW + 300_000 } };
-    routes['/api/actions/act_1'] = { body: { id: 'act_1', kind: 'labels.set', status: 'pending', decoded: { apps: [], diff: [], preview: { formats: [] }, reviewRequired: false, delayMs: DAY }, expiresAt: NOW + 300_000 } };
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_111111111111', kind: 'labels.set', decoded: {}, expiresAt: NOW + 300_000 } };
+    routes['/api/actions/act_111111111111'] = { body: { id: 'act_111111111111', kind: 'labels.set', status: 'pending', decoded: { apps: [], diff: [], preview: { formats: [] }, reviewRequired: false, delayMs: DAY }, expiresAt: NOW + 300_000 } };
     await newEditor();
     fill();
     fireEvent.click(screen.getByText('Advanced: the document’s text'));

@@ -6,10 +6,11 @@
 // scope is "wallet settings".
 import type { PlatformKeyView } from '@hana-id/console-core';
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
-import { ApiError, getJson, postJson } from '../api.ts';
+import { Link, useNavigate } from 'react-router';
+import { ApiError, getJson, postJson, apiPath, type ApiPath } from '../api.ts';
 import { relative, useApi, useOrg, useStepUp, useWrite, when } from '../lib.tsx';
 import { Badge, Callout, ConfirmButton, Empty, ErrorNote, Field, Loading, PageHeader, Panel, StepUpHint, Why, WriteNote } from '../ui.tsx';
+import { useIds } from '../route-ids.tsx';
 
 interface ListAnswer {
   keys: PlatformKeyView[];
@@ -66,11 +67,11 @@ export function stateWords(k: PlatformKeyView, now: number): { label: string; to
 export const personOf = (kind: string | undefined, id: string | undefined, people: Record<string, string>): string => (kind === 'hana' || id === 'hana' ? 'Journear staff' : id ? (people[id] ?? 'a former member') : '—');
 
 export function PlatformKeys() {
-  const { org } = useParams();
+  const { org } = useIds('org');
   const ctx = useOrg();
-  const r = useApi<ListAnswer>(`/api/orgs/${org}/platform-keys`);
+  const r = useApi<ListAnswer>(apiPath`/api/orgs/${org}/platform-keys`);
   const w = useWrite();
-  const step = useStepUp(org!, { page: 'platform-keys' });
+  const step = useStepUp(org, { page: 'platform-keys' });
   const [label, setLabel] = useState('');
   const [publicKey, setPublicKey] = useState('');
   const [scopes, setScopes] = useState<string[]>([]);
@@ -101,7 +102,7 @@ export function PlatformKeys() {
   const pasted = publicKey.trim();
   const looksPrivate = /PRIVATE KEY|"d"\s*:/u.test(pasted);
   const ready = label.trim().length > 0 && pasted.length > 0 && !looksPrivate && scopes.length >= 1 && scopes.length <= 2;
-  const act = (path: string, msg: string) =>
+  const act = (path: ApiPath, msg: string) =>
     void w.run(async () => {
       await postJson(path, {});
       r.reload();
@@ -167,7 +168,7 @@ export function PlatformKeys() {
                           <Link className="jp-btn jp-btn-secondary jp-btn-sm" to={`/orgs/${org}/platform-keys/${k.id}`}>
                             {k.state === 'awaiting_acceptance' || (k.state === 'waiting' && k.notifiedAt !== undefined) ? 'Review' : 'Open'}
                           </Link>
-                          {owner && live && <ConfirmButton label="Stop" confirm="Stop the key" detail="It stops working at once, for good." busy={w.busy} onConfirm={() => act(`/api/orgs/${org}/platform-keys/${k.id}/revoke`, 'Key stopped.')} />}
+                          {owner && live && <ConfirmButton label="Stop" confirm="Stop the key" detail="It stops working at once, for good." busy={w.busy} onConfirm={() => act(apiPath`/api/orgs/${org}/platform-keys/${k.id}/revoke`, 'Key stopped.')} />}
                         </td>
                       </tr>
                     );
@@ -233,11 +234,11 @@ export function PlatformKeys() {
 
 /** One key: what it is, its state, who registered, accepted and confirmed it; Accept, Confirm, Cancel or Stop. */
 export function PlatformKeyPage() {
-  const { org, keyId } = useParams();
+  const { org, keyId } = useIds('org', 'keyId');
   const ctx = useOrg();
-  const r = useApi<KeyAnswer>(`/api/orgs/${org}/platform-keys/${keyId}`);
+  const r = useApi<KeyAnswer>(apiPath`/api/orgs/${org}/platform-keys/${keyId}`);
   const w = useWrite();
-  const step = useStepUp(org!, { page: 'platform-keys' });
+  const step = useStepUp(org, { page: 'platform-keys' });
   const back = { to: `/orgs/${org}/platform-keys`, label: 'Platform keys' };
   if (r.error)
     return (
@@ -256,7 +257,7 @@ export function PlatformKeyPage() {
   const { key: k, people, accept, confirm, owners, now } = r.data;
   const owner = ctx?.role === 'owner';
   const s = stateWords(k, now);
-  const act = (path: string, msg: string) =>
+  const act = (path: ApiPath, msg: string) =>
     void w.run(async () => {
       await postJson(path, {});
       r.reload();
@@ -352,12 +353,12 @@ export function PlatformKeyPage() {
             {waiting ? (
               <>
                 <p>Not yours? Cancel it. It never starts working.</p>
-                <ConfirmButton label="Cancel this key" confirm="Cancel the key" detail="It never starts working." busy={w.busy} onConfirm={() => act(`/api/orgs/${org}/platform-keys/${k.id}/cancel`, 'Key cancelled.')} />
+                <ConfirmButton label="Cancel this key" confirm="Cancel the key" detail="It never starts working." busy={w.busy} onConfirm={() => act(apiPath`/api/orgs/${org}/platform-keys/${k.id}/cancel`, 'Key cancelled.')} />
               </>
             ) : (
               <>
                 <p>Stopping a key works at once and can’t be undone. Web addresses your backend asked for that are still waiting are cancelled with it.</p>
-                <ConfirmButton label="Stop this key" confirm="Stop the key" detail="It stops working at once, for good." busy={w.busy} onConfirm={() => act(`/api/orgs/${org}/platform-keys/${k.id}/revoke`, 'Key stopped.')} />
+                <ConfirmButton label="Stop this key" confirm="Stop the key" detail="It stops working at once, for good." busy={w.busy} onConfirm={() => act(apiPath`/api/orgs/${org}/platform-keys/${k.id}/revoke`, 'Key stopped.')} />
               </>
             )}
             <WriteNote error={w.error} />
@@ -370,12 +371,12 @@ export function PlatformKeyPage() {
 
 /** `/confirm-platform-key/:id` (the announcement's Confirm link): finds the key's organisation, then opens its page. A GET only. */
 export function ConfirmPlatformKey() {
-  const { keyId } = useParams();
+  const { keyId } = useIds('keyId');
   const navigate = useNavigate();
   const [error, setError] = useState<ApiError | null>(null);
   useEffect(() => {
     let live = true;
-    getJson<{ orgId: string }>(`/api/platform-keys/${encodeURIComponent(keyId ?? '')}/org`).then(
+    getJson<{ orgId: string }>(apiPath`/api/platform-keys/${keyId}/org`).then(
       (r) => live && navigate(`/orgs/${r.orgId}/platform-keys/${keyId}`, { replace: true }),
       (err: unknown) => {
         if (!live) return;

@@ -4,7 +4,7 @@ The partner console: one Worker (`hana-id-console-<env>`) on `console.origin` th
 `/api/*` backend, with partner sign-in through console-auth. Routes, sessions, CSRF, fresh sign-in and the write paths
 are in `docs/api.md` ("Console Worker"); the security properties in `docs/security.md` ("Console Worker").
 
-Last verified: 2026-12-02 (branch `fix/console-react-router-advisories`, merged with `next` @ `29e19ec5` (PR 178), not merged, not deployed: `web/` on React Router 7 (`react-router` 7.18.5 in place of `react-router-dom` 6.30.6), `web/src/router.tsx`, D948); 2026-12-02 (branch `feat/console-legibility-users-list`, not merged, not deployed: the console's text scale and the sidebar's address wrapped, never cut, D946); 2026-11-26 (branch `feat/widget-frames`, after PR 162's second review: the refusal counts only addresses in force; removals never refused); 2026-11-26 (branch `feat/widget-frames`, not merged, not deployed: frame-only web addresses on the Web addresses (origins) tab, the `origin.add` tick box, `POST …/origins/frame-only`, the waiting list, the review and the confirmation page, the preview's widget app, D934); 2026-11-26 (branch `feat/owner-confirmation`, merged with `next` after PR 158: the confirmation page's back link and sign-in note and the fresh sign-in's line name the tab "Web addresses (origins)", D931); 2026-11-26 (branch `feat/platform-screens`: the tab and its heading "Web addresses (origins)", the Tech Lead's choice, D930); 2026-11-26 (branch `feat/owner-confirmation`, not merged, not deployed: the confirmation page, the removal page, `origin.confirm` on the fresh sign-in's page, the Web addresses tab's Check and confirm, the preview's `staff-proposer` scenario and pages, D931); 2026-11-25 (branch `feat/platform-screens`, not merged, not deployed: the platform's screens, the Web addresses tab, the Users intro's wording, phone width, the preview's platform apps and activity, D930); 2026-11-25 (branch `feat/app-user-linking`, not merged, not deployed: "Users": the linking view for owners, the "(all your apps)" labels, D925); 2026-11-25 (branch `feat/platform-keys`, from `next`, not merged, not deployed: "Layout"'s platform key files, the preview's platform keys answers and demo actions `act_demo_key_add` and `act_demo_key_confirm`, D918); 2026-11-25 (branch `feat/platform-actor`, not merged, not deployed: the Audit's and a waiting change's words for the `platform` actor, the preview's platform rows, D916); 2026-11-12 (branch `feat/journear-new-mark`, not merged, not deployed: the new mark, the lockup drawn
+Last verified: 2026-12-02 (branch `fix/console-param-ids`, from `next` @ `519bafc7`, not merged, not deployed: "The SPA's rules" ids from the address, emailed links' wording and token, `apiPath`, `withQuery` and `ApiPath`, the error boundary, `web/src/route-ids.tsx` and `web/src/boundary.tsx` in "Layout", the preview's demo action and scope ids in their real shapes, D952); 2026-12-02 (branch `fix/console-react-router-advisories`, merged with `next` @ `29e19ec5` (PR 178), not merged, not deployed: `web/` on React Router 7 (`react-router` 7.18.5 in place of `react-router-dom` 6.30.6), `web/src/router.tsx`, D948); 2026-12-02 (branch `feat/console-legibility-users-list`, not merged, not deployed: the console's text scale and the sidebar's address wrapped, never cut, D946); 2026-11-26 (branch `feat/widget-frames`, after PR 162's second review: the refusal counts only addresses in force; removals never refused); 2026-11-26 (branch `feat/widget-frames`, not merged, not deployed: frame-only web addresses on the Web addresses (origins) tab, the `origin.add` tick box, `POST …/origins/frame-only`, the waiting list, the review and the confirmation page, the preview's widget app, D934); 2026-11-26 (branch `feat/owner-confirmation`, merged with `next` after PR 158: the confirmation page's back link and sign-in note and the fresh sign-in's line name the tab "Web addresses (origins)", D931); 2026-11-26 (branch `feat/platform-screens`: the tab and its heading "Web addresses (origins)", the Tech Lead's choice, D930); 2026-11-26 (branch `feat/owner-confirmation`, not merged, not deployed: the confirmation page, the removal page, `origin.confirm` on the fresh sign-in's page, the Web addresses tab's Check and confirm, the preview's `staff-proposer` scenario and pages, D931); 2026-11-25 (branch `feat/platform-screens`, not merged, not deployed: the platform's screens, the Web addresses tab, the Users intro's wording, phone width, the preview's platform apps and activity, D930); 2026-11-25 (branch `feat/app-user-linking`, not merged, not deployed: "Users": the linking view for owners, the "(all your apps)" labels, D925); 2026-11-25 (branch `feat/platform-keys`, from `next`, not merged, not deployed: "Layout"'s platform key files, the preview's platform keys answers and demo actions `act_demo_key_add` and `act_demo_key_confirm`, D918); 2026-11-25 (branch `feat/platform-actor`, not merged, not deployed: the Audit's and a waiting change's words for the `platform` actor, the preview's platform rows, D916); 2026-11-12 (branch `feat/journear-new-mark`, not merged, not deployed: the new mark, the lockup drawn
 from `@hana-id/brand`'s `LOCKUP`, outlined, D789); 2026-11-12 (branch `feat/journear-design-console`, not merged, not deployed: the SPA on the Journear
 Passport design system, "Brand" and "Patterns" below, D765: its tokens, component classes, self-hosted Archivo and IBM
 Plex and the Journear lockup; toasts, the save bar, setting rows, choice cards, validate on blur, the stats strip; the
@@ -24,8 +24,10 @@ the 12 h end, `GET /api/me` `sessionExpiresAt`, the preview's two session scenar
 | `web/src/ui.tsx` | The UI kit: errors and notes, panels, badges, copy buttons, the in-page confirm, the fresh sign-in hint, the guarded-change timeline |
 | `web/src/messages.ts` | Every API error code in plain language, with what to do next |
 | `web/src/lib.tsx` | The data, write and fresh-sign-in hooks, the fragment-token reader, formatting |
+| `web/src/route-ids.tsx` | The address's ids (D952): each route param's shape (console-core's `id-patterns`), `CheckIds` ("There's no page here", or an emailed link's own "This link is incomplete", for a malformed one; nothing fetched, the fragment dropped) around every route, and `useIds`, how a page reads them |
+| `web/src/boundary.tsx` | The error boundary around the whole SPA: a page that throws while it draws shows "Something went wrong" and a reload button, never the error's text (D952) |
 | `web/src/router.tsx` | The router (React Router 7's `BrowserRouter` with navigations drawn at once, not as React transitions; D948), used by `main.tsx` and the SPA tests |
-| `web/src/api.ts`, `web/src/session.tsx` | The requests (CSRF header, the wait for a new sign-in) and the session banner above every signed-in page |
+| `web/src/api.ts`, `web/src/session.tsx` | The requests (CSRF header, the wait for a new sign-in, `apiPath`, `withQuery` and the `ApiPath` type the request helpers take) and the session banner above every signed-in page |
 | `preview/` | The local preview harness (dev only, below) |
 | `test/`, `web/test/`, `scripts/test/` | Worker tests (workerd), SPA tests (happy-dom), build, source and harness checks (Node) |
 
@@ -41,6 +43,18 @@ the 12 h end, `GET /api/me` `sessionExpiresAt`, the preview's two session scenar
 - **No HTML injection, no browser storage, same origin only**: checked over `web/src` by `scripts/test/spa-build.test.ts`.
 - **Requests**: every write is `postJson`/`postBytes` (`web/src/api.ts`) with the CSRF header; a change marked
   "fresh sign-in" is built by `POST /api/orgs/:org/actions` and confirmed on `/actions/:id`.
+- **Ids from the address** (D952): every route param (`:org`, `:app`, `:changeId`, `:grantId`, `:keyId`, `:id`,
+  `:scope`, `:month`, `:labelId`) is checked against the shape the server issues before any page reads it
+  (`CheckIds`, `web/src/route-ids.tsx`, around every route); a malformed or encoded one (`..%2F`, `%3F`, `%23`, a wrong
+  prefix) shows "There's no page here" on its own card and nothing is fetched. The emailed links' routes (`/cancel`,
+  `/cancel-owner`, `/cancel-platform-key`, `/revoke-platform-key`, `/confirm`, `/remove`) keep their page's own title
+  and "This link is incomplete" words for one instead, and on any refusal the fragment (an emailed link's `#t=`
+  token) is dropped from the address bar and history first. Pages read ids with `useIds`. Every API path is built by
+  `apiPath` (`web/src/api.ts`), which encodes each value as one path segment and refuses an empty or dot one, plus
+  `withQuery` for a query; `getJson`, `postJson`, `postBytes` and `useApi` take only the `ApiPath` they return, so a
+  path concatenated by hand doesn't compile (a `@ts-expect-error` test holds that). A source scan in
+  `web/test/route-ids.test.tsx` stays as a second line, and another fails on a route param with no shape. The preview's
+  demo ids have the real shapes for the same reason.
 - **A fresh sign-in returns to the page that started it** (D711): each page passes its own page to `useStepUp(org,
   {page, appId?})` (Origins, Signing, Login & sessions, Email login, Suspend, the scope page, Members; Keys and
   Branding have no fresh sign-in, their writes are immediate), the server checks it against the kind's allowlist and
@@ -250,12 +264,12 @@ owner signed in with the email of the staff member who added a shared wallet's w
 `session-ending` (4 min before the session's 12 h end: the warning) and `session-ended` (reads work, every write
 answers 401: the "Your session has ended" banner; switch to `owner` in another tab, then Try again). D931's pages: the confirmation page `/orgs/org_7Hq2Lm9Xc4/apps/app_Pk3Cf8Ld2w/confirm/gc_Pk4Ws9Ra1` (and the
 email's link `/confirm/gc_Pk4Ws9Ra1`), a staff one `/orgs/org_7Hq2Lm9Xc4/apps/app_Rw2Bt7Kd5c/confirm/gc_Hs4Rb8Tq2`, the
-removal page `/remove/gc_Pk9Cf4Mn3#t=` + 43 `A`s, the fresh sign-in's `act_demo_confirm`, `act_demo_confirm_ok` and
-`act_demo_confirm_failed`. The org is
+removal page `/remove/gc_Pk9Cf4Mn3#t=` + 43 `A`s, the fresh sign-in's `act_democonfirmnow`, `act_democonfirmok` and
+`act_democonfirmerror`. The org is
 `org_7Hq2Lm9Xc4`; its apps `app_Lm4Pq9Zs2v` (live, with changes waiting), `app_Ts6Ry1Hn8b` (test), `app_Rw2Bt7Kd5c`
-(new, no origins), `app_Lg5Yn3Wq8d` (suspended). The fresh sign-in page's states: `/actions/act_demo_origin`,
-`act_demo_policy`, `act_demo_settings`, `act_demo_invite`, `act_demo_owner`, `act_demo_ok`, `act_demo_failed`,
-`act_demo_expired`. "Confirm with Google" in the preview marks the action done and comes straight back (no Google).
+(new, no origins), `app_Lg5Yn3Wq8d` (suspended). The fresh sign-in page's states: `/actions/act_demoaddorigin`,
+`act_demoautoapprove`, `act_demosettings`, `act_demoinvitation`, `act_demoowneraction`, `act_demoaddoriginok`, `act_demoremoveerror`,
+`act_demotimedout`. "Confirm with Google" in the preview marks the action done and comes straight back (no Google).
 The invite and cancel pages: `/invite#t=<43 characters>`, `/cancel/gc_Ch4kq81Ns#t=<43 characters>`. The Users page
 (`/orgs/org_7Hq2Lm9Xc4/users`) lists four made-up users, the first on the shared wallet of `app_Rw2Bt7Kd5c` (D925:
 "Find a person by an app’s ID" answers `HANA-7Q2M-K4XP`, that app's own code, or the person's `HANA-1K8D-W3QA`; their

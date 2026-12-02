@@ -5,10 +5,13 @@
 // so every User ID and Support ID here is the one the mint would give.
 import { LINK_ALERT_MEMBER_PER_HOUR, LINK_ALERT_ORG_PER_DAY, LINK_ALERT_ORG_PER_WEEK, linkAuditRef, LINK_APPS_MAX, LINK_MEMBER_PER_DAY, LINK_MEMBER_PER_HOUR, LINK_ORG_PER_DAY, formatSupportId, newId, supportCodeOf } from '@hana-id/console-core';
 import { appSub, identitySub, identitySubBytes } from '@hana-id/core/identity';
+import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { prepare } from '../src/changes/sql.ts';
-import { admitLinkLookup, linkStatement } from '../src/directory/link.ts';
+import { LINK_MEMBER_LIMITS, LINK_ORG_LIMITS, admitLinkLookup, linkMemberObject, linkOrgObject, linkStatement } from '../src/directory/link.ts';
+import { placedStub } from '../src/placement.ts';
+import type { HitResult, Limit, RateLimiter } from '../src/rate-limiter.ts';
 import { userAppsStatement } from '../src/directory/support.ts';
 import { directoryUser, upsertUser, upsertUserApp, userAppIds } from '../src/directory/store.ts';
 import { identitySubKey } from '../src/identity/signer.ts';
@@ -212,6 +215,31 @@ describe('the limits and the volume alert (counted before the read)', () => {
       return (err as { code?: string }).code ?? 'threw';
     }
   };
+  /**
+   * D953: the hundreds of look-ups a test makes only to bring an org's day or week up to a threshold, counted straight
+   * on the limiter objects admitLinkLookup counts them on (`hit` with the same limits and times, in the same order
+   * within each object; each member's object, then the org's), one invocation per object. Through admitLinkLookup each
+   * look-up cost two Worker round trips, and the round trips were these tests' whole time: under the API suite's own
+   * load they grew past the suite's 30 s ("an alert whose write fails …", 0.6 s alone). Gives each look-up's two
+   * answers. A look-up both objects admit with no soft window named is exactly one admitLinkLookup answers 'ok' with
+   * nothing more to do (no count to give back, no event, no marker); the look-ups that cross a threshold, and every
+   * write, still go through admitLinkLookup.
+   */
+  const countLookups = async (lookups: { memberId: string; orgId: string; at: number }[]): Promise<{ member: HitResult; org: HitResult }[]> => {
+    const inObject = async (name: string, limits: Limit[], idx: number[]) =>
+      [idx, await runInDurableObject(placedStub(env, env.RATE_LIMITER, name), (o: RateLimiter) => idx.map((i) => o.hit(limits, lookups[i]!.at)))] as const;
+    const byObject = (key: (l: (typeof lookups)[number]) => string) => {
+      const m = new Map<string, number[]>();
+      lookups.forEach((l, i) => m.set(key(l), [...(m.get(key(l)) ?? []), i]));
+      return [...m];
+    };
+    const out = lookups.map(() => ({}) as { member: HitResult; org: HitResult });
+    for (const [idx, rs] of await Promise.all(byObject((l) => l.memberId).map(([id, idx]) => inObject(linkMemberObject(id), LINK_MEMBER_LIMITS, idx)))) idx.forEach((i, j) => (out[i]!.member = rs[j]!));
+    for (const [idx, rs] of await Promise.all(byObject((l) => l.orgId).map(([id, idx]) => inObject(linkOrgObject(id), LINK_ORG_LIMITS, idx)))) idx.forEach((i, j) => (out[i]!.org = rs[j]!));
+    return out;
+  };
+  /** Each look-up admitted by both objects, with no soft window named. */
+  const quiet = (n: number) => Array.from({ length: n }, () => ({ member: { ok: true }, org: { ok: true } }));
 
   it(`a member: ${LINK_MEMBER_PER_HOUR} an hour, then rate_limited until the next clock hour; ${LINK_MEMBER_PER_DAY} a UTC day`, async () => {
     const m = `usr_${uid()}`;
@@ -229,8 +257,21 @@ describe('the limits and the volume alert (counted before the read)', () => {
 
   it(`an org: ${LINK_ORG_PER_DAY} a UTC day across its members; a refusal by the org gives the member its count back`, async () => {
     const org = newOrg();
-    let k = 0;
-    for (let mi = 0; k < LINK_ORG_PER_DAY; mi++) for (let i = 0; i < LINK_MEMBER_PER_HOUR && k < LINK_ORG_PER_DAY; i++, k++) expect(await admit(`usr_o${org}${mi}`, org, T + i)).toBe('ok');
+    // The day's 1 000, counted on the objects (D953; before, ~1 060 look-ups one after another took up to 120 s under
+    // load, D942): each admitted by its member (60 each, its hour's limit) and by the org, the alerts' soft windows named
+    // past 30 a member and past 200 and 500 for the org (their writes are the alert tests' subject, not this one's).
+    const fill: { memberId: string; orgId: string; at: number }[] = [];
+    const admitted: { member: HitResult; org: HitResult }[] = [];
+    const named = (names: string[]): HitResult => (names.length ? { ok: true, soft: names } : { ok: true });
+    for (let mi = 0, k = 0; k < LINK_ORG_PER_DAY; mi++)
+      for (let i = 0; i < LINK_MEMBER_PER_HOUR && k < LINK_ORG_PER_DAY; i++, k++) {
+        fill.push({ memberId: `usr_o${org}${mi}`, orgId: org, at: T + i });
+        admitted.push({
+          member: named(i >= LINK_ALERT_MEMBER_PER_HOUR ? ['alert-hour'] : []),
+          org: named([...(k >= LINK_ALERT_ORG_PER_DAY ? ['alert-day'] : []), ...(k >= LINK_ALERT_ORG_PER_WEEK ? ['alert-week'] : [])]),
+        });
+      }
+    expect(await countLookups(fill)).toEqual(admitted);
     const fresh = `usr_${uid()}`;
     expect(await admit(fresh, org, T + 1000)).toBe('rate_limited');
     // The fresh member's own hour wasn't spent by the refusal: a lookup for another org still has all 60.
@@ -238,9 +279,7 @@ describe('the limits and the volume alert (counted before the read)', () => {
     for (let i = 0; i < LINK_MEMBER_PER_HOUR; i++) expect(await admit(fresh, other, T + 2000 + i)).toBe('ok');
     expect(await admit(fresh, other, T + 3000)).toBe('rate_limited');
     expect(await admit(`usr_${uid()}`, org, T + DAY)).toBe('ok');
-    // About 1 060 look-ups through the limiter objects and D1, one after another: real work that outran the suite's 30 s
-    // on a loaded machine (D942), not a wait.
-  }, 120_000);
+  });
 
   it(`the alert: one event per member past ${LINK_ALERT_MEMBER_PER_HOUR} in a clock hour (under no org, naming the member and the org that crossed it), one per org past ${LINK_ALERT_ORG_PER_DAY} in a UTC day and ${LINK_ALERT_ORG_PER_WEEK} in a week; only the crossing writes; never a refusal`, async () => {
     const org = newOrg();
@@ -265,8 +304,9 @@ describe('the limits and the volume alert (counted before the read)', () => {
     for (let i = 0; i <= LINK_ALERT_MEMBER_PER_HOUR; i++) await admit(m, other, T + HOUR + i);
     expect((await memberEvents()).map((e) => JSON.parse(e.detail_json).crossedInOrg)).toEqual([org, other]);
     // The org's day: past 200 (the member made 41 here today; others make the rest, under their own 30).
-    let k = LINK_ALERT_MEMBER_PER_HOUR + 11;
-    for (let mi = 0; k < LINK_ALERT_ORG_PER_DAY; mi++) for (let i = 0; i < 20 && k < LINK_ALERT_ORG_PER_DAY; i++, k++) await admit(`usr_a${org}${mi}`, org, T + 2 * HOUR + i);
+    const dayFill: { memberId: string; orgId: string; at: number }[] = [];
+    for (let mi = 0, k = LINK_ALERT_MEMBER_PER_HOUR + 11; k < LINK_ALERT_ORG_PER_DAY; mi++) for (let i = 0; i < 20 && k < LINK_ALERT_ORG_PER_DAY; i++, k++) dayFill.push({ memberId: `usr_a${org}${mi}`, orgId: org, at: T + 2 * HOUR + i });
+    expect(await countLookups(dayFill)).toEqual(quiet(dayFill.length));
     expect(await events(org)).toEqual([]);
     await admit(`usr_${uid()}`, org, T + 3 * HOUR);
     expect((await events(org)).map((e) => JSON.parse(e.detail_json))).toEqual([{ limit: 'org_day', windowStart: T - (T % DAY), windowMs: DAY, threshold: LINK_ALERT_ORG_PER_DAY }]);
@@ -307,7 +347,8 @@ describe('the limits and the volume alert (counted before the read)', () => {
     const WEEK = 7 * DAY;
     const weekStart = Math.floor(T / WEEK) * WEEK + 2 * WEEK;
     const o2 = newOrg();
-    for (let n = 0; n < LINK_ALERT_ORG_PER_WEEK; n++) await admit(`usr_f${o2}${Math.floor(n / 20)}`, o2, weekStart + Math.floor(n / 150) * DAY + HOUR + (n % 150));
+    const weekFill = Array.from({ length: LINK_ALERT_ORG_PER_WEEK }, (_, n) => ({ memberId: `usr_f${o2}${Math.floor(n / 20)}`, orgId: o2, at: weekStart + Math.floor(n / 150) * DAY + HOUR + (n % 150) }));
+    expect(await countLookups(weekFill)).toEqual(quiet(LINK_ALERT_ORG_PER_WEEK));
     failNext = 1;
     await admit(`usr_${uid()}`, o2, weekStart + 4 * DAY);
     expect(await events(o2)).toEqual([]);
@@ -323,10 +364,12 @@ describe('the limits and the volume alert (counted before the read)', () => {
     const org = newOrg();
     const WEEK = 7 * DAY;
     const weekStart = Math.floor(T / WEEK) * WEEK;
-    let n = 0;
-    // 150 a day (no daily alert), from the week's first day, by many members under their own thresholds.
-    for (let d = 0; n < LINK_ALERT_ORG_PER_WEEK; d++)
-      for (let i = 0; i < 150 && n < LINK_ALERT_ORG_PER_WEEK; i++, n++) expect(await admit(`usr_w${org}${d}_${Math.floor(i / 20)}`, org, weekStart + d * DAY + HOUR + i)).toBe('ok');
+    // 150 a day (no daily alert), from the week's first day, by many members under their own thresholds: each admitted,
+    // no soft window named (so admitLinkLookup would have written nothing), counted on the objects (D953).
+    const fill: { memberId: string; orgId: string; at: number }[] = [];
+    for (let d = 0, n = 0; n < LINK_ALERT_ORG_PER_WEEK; d++)
+      for (let i = 0; i < 150 && n < LINK_ALERT_ORG_PER_WEEK; i++, n++) fill.push({ memberId: `usr_w${org}${d}_${Math.floor(i / 20)}`, orgId: org, at: weekStart + d * DAY + HOUR + i });
+    expect(await countLookups(fill)).toEqual(quiet(LINK_ALERT_ORG_PER_WEEK));
     expect(await events(org)).toEqual([]);
     await admit(`usr_${uid()}`, org, weekStart + 4 * DAY);
     expect((await events(org)).map((e) => JSON.parse(e.detail_json))).toEqual([{ limit: 'org_week', windowStart: weekStart, windowMs: WEEK, threshold: LINK_ALERT_ORG_PER_WEEK }]);

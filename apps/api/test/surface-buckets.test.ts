@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CONSOLE_LIMITS, admitMemberCall } from '../src/changes/guard.ts';
 import { PLATFORM_LIMITS } from '../src/platform/request.ts';
 import { PLATFORM_ROUTES } from '../src/platform/routes.ts';
-import type { ConsoleAdmission, PlatformAdmission } from '../src/rate-limiter.ts';
+import type { ConsoleAdmission, PlatformAdmission, RateLimiter } from '../src/rate-limiter.ts';
 import { CONSOLE_COSTS } from '../src/rpc/console.ts';
 import { freshNow, seedKey, send } from './platform-helpers.ts';
 import { orgApp } from './rpc-helpers.ts';
@@ -38,14 +38,25 @@ const pOrdinary = (s: Stub, org: string, cost: number, at: number) => s.platform
 const pKill = (s: Stub, org: string, cost: number, at: number) => s.platformAdmit({ org, cost, killSwitch: true, limits: P }, at);
 const cOrdinary = (s: Stub, org: string, cost: number, at: number) => s.consoleAdmit({ org, cost, limits: C }, at);
 const cKill = (s: Stub, org: string, cost: number, at: number) => s.consoleAdmit({ org, cost, killSwitch: true, limits: C }, at);
+/**
+ * D953 (as platform-limits.test.ts): a test of thousands of calls runs them inside the object, straight to the
+ * instance: the same methods on the same storage, in the same order and at the same simulated times as through the
+ * stub, without a Worker round trip per call (the round trips were these tests' whole cost, and grew 30-fold and more
+ * under the API suite's own load). The tests of a few calls, and the real handlers', still go through the stub.
+ */
+const inside = <R>(s: Stub, body: (o: RateLimiter, st: DurableObjectState) => R): Promise<R> => runInDurableObject(s, (o: RateLimiter, st) => body(o, st));
+const pOrdinaryIn = (o: RateLimiter, org: string, cost: number, at: number) => o.platformAdmit({ org, cost, limits: P }, at);
+const pKillIn = (o: RateLimiter, org: string, cost: number, at: number) => o.platformAdmit({ org, cost, killSwitch: true, limits: P }, at);
+const cOrdinaryIn = (o: RateLimiter, org: string, cost: number, at: number) => o.consoleAdmit({ org, cost, limits: C }, at);
+const cKillIn = (o: RateLimiter, org: string, cost: number, at: number) => o.consoleAdmit({ org, cost, killSwitch: true, limits: C }, at);
 type Bk = { tokens: number; at: number } | null;
 /** Every bucket, list and marker the object holds (but its clock), and the clock. */
-const snapshot = (s: Stub) =>
-  runInDurableObject(s, (_i, st) => {
-    const all: Record<string, unknown> = {};
-    for (const [k, v] of st.storage.kv.list()) if (k !== 'clock') all[k] = v;
-    return { clock: st.storage.kv.get<number>('clock') ?? 0, all };
-  });
+const snapshotIn = (st: DurableObjectState) => {
+  const all: Record<string, unknown> = {};
+  for (const [k, v] of st.storage.kv.list()) if (k !== 'clock') all[k] = v;
+  return { clock: st.storage.kv.get<number>('clock') ?? 0, all };
+};
+const snapshot = (s: Stub) => runInDurableObject(s, (_i, st) => snapshotIn(st));
 const held = (b: Bk, def: { ratePerS: number; burst: number }, at: number) => (b ? Math.min(def.burst, b.tokens + (Math.max(0, at - b.at) / 1000) * def.ratePerS) : def.burst);
 const onlyPrefix = (all: Record<string, unknown>, prefix: string) => Object.fromEntries(Object.entries(all).filter(([k]) => k.startsWith(prefix)));
 
@@ -96,20 +107,22 @@ describe('a console ordinary flood leaves the platform’s ordinary calls at the
     const t0 = start();
     const rs = orgsOf(readers, 'reader');
     const nets = orgsOf(networks, 'network');
-    const perNetwork = nets.map(() => 0);
-    let consoleOk = 0;
-    let consoleLow = 0;
-    for (let tick = 0; tick < 300; tick++) {
-      const t = t0 + tick * 200;
-      for (const r of rs) for (let i = 0; i < 3; i++) if ((await cOrdinary(stub, r, CONSOLE_READ, t)).ok) consoleOk++;
-      if (readers > 0) {
-        const b = (await snapshot(stub)).all['console:bucket'] as Bk;
-        // Below what the old gate needed for a platform read (its cost plus the floor of 30).
-        if (held(b, C.global, t) < PLATFORM_READ + 30) consoleLow++;
+    return inside(stub, (o, st) => {
+      const perNetwork = nets.map(() => 0);
+      let consoleOk = 0;
+      let consoleLow = 0;
+      for (let tick = 0; tick < 300; tick++) {
+        const t = t0 + tick * 200;
+        for (const r of rs) for (let i = 0; i < 3; i++) if (cOrdinaryIn(o, r, CONSOLE_READ, t).ok) consoleOk++;
+        if (readers > 0) {
+          const b = snapshotIn(st).all['console:bucket'] as Bk;
+          // Below what the old gate needed for a platform read (its cost plus the floor of 30).
+          if (held(b, C.global, t) < PLATFORM_READ + 30) consoleLow++;
+        }
+        for (const [j, net] of nets.entries()) if (pOrdinaryIn(o, net, PLATFORM_READ, t).ok) perNetwork[j]!++;
       }
-      for (const [j, net] of nets.entries()) if ((await pOrdinary(stub, net, PLATFORM_READ, t)).ok) perNetwork[j]!++;
-    }
-    return { perNetwork, consoleOk, consoleLow };
+      return { perNetwork, consoleOk, consoleLow };
+    });
   }
 
   for (const readers of [3, 10]) {
@@ -130,7 +143,7 @@ describe('a console ordinary flood leaves the platform’s ordinary calls at the
       expect(total).toBeGreaterThan(P.platform.burst + 60 * P.platform.ratePerS - 3 * PLATFORM_READ);
       // And the console's own reads exactly as without the platform's.
       expect(both.consoleOk).toBe(consoleOnly.consoleOk);
-    }, 180_000);
+    });
   }
 });
 
@@ -142,21 +155,23 @@ describe('a platform ordinary flood from 20 organisations leaves the console’s
     const t0 = start();
     const nets = orgsOf(networks, 'network');
     const readers = orgsOf(4, 'reader');
-    let platform = 0;
-    let consoleOk = 0;
-    let consoleNo = 0;
-    for (let tick = 0; tick < 300; tick++) {
-      const t = t0 + tick * 200;
-      for (const net of nets) if ((await pOrdinary(stub, net, PLATFORM_MAX, t)).ok) platform += PLATFORM_MAX;
-      if (tick % 5 === 0) for (const r of readers) ((await cOrdinary(stub, r, CONSOLE_READ, t)).ok ? consoleOk++ : consoleNo++);
-    }
-    // Six quiet seconds (the platform's bucket full again), then the 20 networks' burst and, at the same instant, the
-    // console's: as many reads as it admits, across the 4 orgs (their own 40 each).
-    const t = t0 + 300 * 200 + 6000;
-    for (const net of nets) await pOrdinary(stub, net, PLATFORM_MAX, t);
-    let burst = 0;
-    for (let i = 0; i < 40; i++) if ((await cOrdinary(stub, readers[i % 4]!, CONSOLE_READ, t)).ok) burst++;
-    return { platform, consoleOk, consoleNo, burst };
+    return inside(stub, (o) => {
+      let platform = 0;
+      let consoleOk = 0;
+      let consoleNo = 0;
+      for (let tick = 0; tick < 300; tick++) {
+        const t = t0 + tick * 200;
+        for (const net of nets) if (pOrdinaryIn(o, net, PLATFORM_MAX, t).ok) platform += PLATFORM_MAX;
+        if (tick % 5 === 0) for (const r of readers) (cOrdinaryIn(o, r, CONSOLE_READ, t).ok ? consoleOk++ : consoleNo++);
+      }
+      // Six quiet seconds (the platform's bucket full again), then the 20 networks' burst and, at the same instant, the
+      // console's: as many reads as it admits, across the 4 orgs (their own 40 each).
+      const t = t0 + 300 * 200 + 6000;
+      for (const net of nets) pOrdinaryIn(o, net, PLATFORM_MAX, t);
+      let burst = 0;
+      for (let i = 0; i < 40; i++) if (cOrdinaryIn(o, readers[i % 4]!, CONSOLE_READ, t).ok) burst++;
+      return { platform, consoleOk, consoleNo, burst };
+    });
   }
 
   it('the console’s reads and its whole burst as with no platform traffic (before D938: its burst cut to the floor’s 30); the platform at its own 10 a second', async () => {
@@ -171,7 +186,7 @@ describe('a platform ordinary flood from 20 organisations leaves the console’s
     // The platform's own global bucket caps 20 organisations' ordinary calls at 60 + 10 a second (660 in the minute).
     expect(both.platform).toBeLessThanOrEqual(P.platform.burst + 60 * P.platform.ratePerS);
     expect(both.platform).toBeGreaterThan(P.platform.burst + 60 * P.platform.ratePerS - PLATFORM_MAX);
-  }, 180_000);
+  });
 
   it('the platform’s ordinary load is the same 10 a second with 5 or 20 organisations', async () => {
     const totals: number[] = [];
@@ -179,16 +194,20 @@ describe('a platform ordinary flood from 20 organisations leaves the console’s
       const stub = fresh();
       const t0 = start();
       const nets = orgsOf(k, 'network');
-      let s = 0;
-      for (let tick = 0; tick < 150; tick++) for (const net of nets) if ((await pOrdinary(stub, net, PLATFORM_MAX, t0 + tick * 200)).ok) s += PLATFORM_MAX;
-      totals.push(s);
+      totals.push(
+        await inside(stub, (o) => {
+          let s = 0;
+          for (let tick = 0; tick < 150; tick++) for (const net of nets) if (pOrdinaryIn(o, net, PLATFORM_MAX, t0 + tick * 200).ok) s += PLATFORM_MAX;
+          return s;
+        }),
+      );
     }
     // 30 s: 60 + 300 statements whatever the number of organisations (each org's 8 a second is no bound at 5 × 8 = 40).
     for (const s of totals) {
       expect(s).toBeLessThanOrEqual(P.platform.burst + 30 * P.platform.ratePerS);
       expect(s).toBeGreaterThan(P.platform.burst + 30 * P.platform.ratePerS - PLATFORM_MAX);
     }
-  }, 120_000);
+  });
 });
 
 describe('both floods at once: the combined ordinary ceiling, and the kill switches of both sides unchanged', () => {
@@ -199,23 +218,25 @@ describe('both floods at once: the combined ordinary ceiling, and the kill switc
     const t0 = start();
     const readers = flood ? orgsOf(10, 'reader') : [];
     const nets = flood ? orgsOf(20, 'network') : [];
-    const ordinary = [
-      { console: 0, platform: 0 },
-      { console: 0, platform: 0 },
-    ];
-    const kills = [
-      { platform: 0, console: 0 },
-      { platform: 0, console: 0 },
-    ];
-    for (let tick = 0; tick < 600; tick++) {
-      const t = t0 + tick * 200;
-      const m = Math.floor(tick / 300);
-      for (const r of readers) if ((await cOrdinary(stub, r, 8, t)).ok) ordinary[m]!.console += 8;
-      for (const net of nets) if ((await pOrdinary(stub, net, PLATFORM_MAX, t)).ok) ordinary[m]!.platform += PLATFORM_MAX;
-      if ((await pKill(stub, 'platform_victim', 11, t)).ok) kills[m]!.platform++;
-      if ((await cKill(stub, 'console_victim', 6, t)).ok) kills[m]!.console++;
-    }
-    return { ordinary, kills };
+    return inside(stub, (o) => {
+      const ordinary = [
+        { console: 0, platform: 0 },
+        { console: 0, platform: 0 },
+      ];
+      const kills = [
+        { platform: 0, console: 0 },
+        { platform: 0, console: 0 },
+      ];
+      for (let tick = 0; tick < 600; tick++) {
+        const t = t0 + tick * 200;
+        const m = Math.floor(tick / 300);
+        for (const r of readers) if (cOrdinaryIn(o, r, 8, t).ok) ordinary[m]!.console += 8;
+        for (const net of nets) if (pOrdinaryIn(o, net, PLATFORM_MAX, t).ok) ordinary[m]!.platform += PLATFORM_MAX;
+        if (pKillIn(o, 'platform_victim', 11, t).ok) kills[m]!.platform++;
+        if (cKillIn(o, 'console_victim', 6, t).ok) kills[m]!.console++;
+      }
+      return { ordinary, kills };
+    });
   }
 
   it('ordinary: ≤ 1 860 + 660 in a first minute and ≤ 2 400 a minute after, and reached (before D938: 1 860 then 1 800, the platform’s inside the console’s); both victims’ kill switches as with no flood', async () => {
@@ -241,7 +262,7 @@ describe('both floods at once: the combined ordinary ceiling, and the kill switc
       { platform: 14, console: 10 },
     ]);
     expect(loud.kills).toEqual(quiet.kills);
-  }, 240_000);
+  });
 });
 
 describe('token conservation for the buckets of both surfaces', () => {
@@ -278,52 +299,54 @@ describe('token conservation for the buckets of both surfaces', () => {
       const pBreakers: { org: string; at: number }[] = [];
       const cBreakers: { org: string; at: number }[] = [];
       let clock = t0;
-      for (let step = 0; step < 500; step++) {
-        t += r() < 0.05 ? Math.floor(r() * 10 * MIN) : Math.floor(r() * 300);
-        const caller = r() < 0.3 ? t - Math.floor(r() * 20_000) : r() < 0.1 ? t + Math.floor(r() * 5000) : t;
-        const org = orgs[Math.floor(r() * orgs.length)]!;
-        const cost = [0, 1, 4, 8, 13, 44, 61, 1000][Math.floor(r() * 8)]!;
-        const surface = r() < 0.5 ? 'platform' : 'console';
-        const op = r();
-        if (op < 0.08) {
-          const list = surface === 'platform' ? pBreakers : cBreakers;
-          if (list.length > 0) {
-            const s = list[Math.floor(r() * list.length)]!;
-            if (surface === 'platform') await stub.platformSettle({ org: s.org, at: s.at, breaker: true });
-            else await stub.consoleSettle({ org: s.org, at: s.at, breaker: true });
+      await inside(stub, (o, st) => {
+        for (let step = 0; step < 500; step++) {
+          t += r() < 0.05 ? Math.floor(r() * 10 * MIN) : Math.floor(r() * 300);
+          const caller = r() < 0.3 ? t - Math.floor(r() * 20_000) : r() < 0.1 ? t + Math.floor(r() * 5000) : t;
+          const org = orgs[Math.floor(r() * orgs.length)]!;
+          const cost = [0, 1, 4, 8, 13, 44, 61, 1000][Math.floor(r() * 8)]!;
+          const surface = r() < 0.5 ? 'platform' : 'console';
+          const op = r();
+          if (op < 0.08) {
+            const list = surface === 'platform' ? pBreakers : cBreakers;
+            if (list.length > 0) {
+              const s = list[Math.floor(r() * list.length)]!;
+              if (surface === 'platform') o.platformSettle({ org: s.org, at: s.at, breaker: true });
+              else o.consoleSettle({ org: s.org, at: s.at, breaker: true });
+            }
+            continue;
           }
-          continue;
+          const killSwitch = op < 0.45;
+          const breaker = op < 0.2;
+          const before = snapshotIn(st);
+          const call = { org, cost, ...(killSwitch ? { killSwitch: true } : {}), ...(breaker ? { breaker: true } : {}) };
+          const a = surface === 'platform' ? o.platformAdmit({ ...call, limits: P } as PlatformAdmission, caller) : o.consoleAdmit({ ...call, limits: C } as ConsoleAdmission, caller);
+          clock = Math.max(clock, caller);
+          const after = snapshotIn(st);
+          // Nothing of the other surface changes (before D938 an ordinary platform call wrote `console:bucket`).
+          const other = surface === 'platform' ? 'console:' : 'platform:';
+          expect(onlyPrefix(after.all, other), `seed ${seed} step ${step}`).toEqual(onlyPrefix(before.all, other));
+          if (a.ok) {
+            clock = a.at;
+            const touched = keys.filter((k) => (after.all[k] ?? null) !== null && JSON.stringify(after.all[k]) !== JSON.stringify(before.all[k] ?? null));
+            // What each bucket gave: the cost, or what it held when a console kill switch passed on its org's floor.
+            for (const key of touched) given.set(key, (given.get(key) ?? 0) + Math.min(cost, held((before.all[key] as Bk) ?? null, defOf(key), a.at)));
+            if (breaker) (surface === 'platform' ? pBreakers : cBreakers).push({ org, at: a.at });
+          }
+          expect(after.clock).toBeGreaterThanOrEqual(clock);
+          for (const key of keys) {
+            const b = (after.all[key] as Bk) ?? null;
+            if (!b) continue;
+            const def = defOf(key);
+            const bound = def.burst + ((after.clock - t0) / 1000) * def.ratePerS - (given.get(key) ?? 0);
+            expect(held(b, def, after.clock), `seed ${seed} step ${step} ${key}`).toBeLessThanOrEqual(bound + 1e-3);
+            expect(b.tokens, key).toBeGreaterThanOrEqual(0);
+            expect(b.at, key).toBeLessThanOrEqual(after.clock);
+          }
         }
-        const killSwitch = op < 0.45;
-        const breaker = op < 0.2;
-        const before = await snapshot(stub);
-        const call = { org, cost, ...(killSwitch ? { killSwitch: true } : {}), ...(breaker ? { breaker: true } : {}) };
-        const a = surface === 'platform' ? await stub.platformAdmit({ ...call, limits: P } as PlatformAdmission, caller) : await stub.consoleAdmit({ ...call, limits: C } as ConsoleAdmission, caller);
-        clock = Math.max(clock, caller);
-        const after = await snapshot(stub);
-        // Nothing of the other surface changes (before D938 an ordinary platform call wrote `console:bucket`).
-        const other = surface === 'platform' ? 'console:' : 'platform:';
-        expect(onlyPrefix(after.all, other), `seed ${seed} step ${step}`).toEqual(onlyPrefix(before.all, other));
-        if (a.ok) {
-          clock = a.at;
-          const touched = keys.filter((k) => (after.all[k] ?? null) !== null && JSON.stringify(after.all[k]) !== JSON.stringify(before.all[k] ?? null));
-          // What each bucket gave: the cost, or what it held when a console kill switch passed on its org's floor.
-          for (const key of touched) given.set(key, (given.get(key) ?? 0) + Math.min(cost, held((before.all[key] as Bk) ?? null, defOf(key), a.at)));
-          if (breaker) (surface === 'platform' ? pBreakers : cBreakers).push({ org, at: a.at });
-        }
-        expect(after.clock).toBeGreaterThanOrEqual(clock);
-        for (const key of keys) {
-          const b = (after.all[key] as Bk) ?? null;
-          if (!b) continue;
-          const def = defOf(key);
-          const bound = def.burst + ((after.clock - t0) / 1000) * def.ratePerS - (given.get(key) ?? 0);
-          expect(held(b, def, after.clock), `seed ${seed} step ${step} ${key}`).toBeLessThanOrEqual(bound + 1e-3);
-          expect(b.tokens, key).toBeGreaterThanOrEqual(0);
-          expect(b.at, key).toBeLessThanOrEqual(after.clock);
-        }
-      }
+      });
     }
-  }, 240_000);
+  });
 });
 
 describe('honest retry-afters on both surfaces, per stage', () => {
@@ -335,26 +358,28 @@ describe('honest retry-afters on both surfaces, per stage', () => {
       const nets = orgsOf(8, 'network');
       const orgs = orgsOf(8, 'org');
       let t = start();
-      for (let step = 0; step < 500; step++) {
-        t += Math.floor(r() * 150);
-        const platform = r() < 0.5;
-        const few = step % 100 < 50;
-        const org = (platform ? nets : orgs)[Math.floor(r() * (few ? 1 : 8))]!;
-        const kind = r();
-        const cost = platform ? [1, 4, 13][Math.floor(r() * 3)]! : [1, 4, 8, 30][Math.floor(r() * 4)]!;
-        const call = kind < 0.15 ? { org, cost: platform ? 11 : 6, killSwitch: true } : { org, cost };
-        const admit = (at: number) => (platform ? stub.platformAdmit({ ...call, limits: P }, at) : stub.consoleAdmit({ ...call, limits: C }, at));
-        const a = await admit(t);
-        if (a.ok) continue;
-        seen.add(`${platform ? 'platform' : 'console'}:${a.limit}`);
-        t += a.retryAfterS * 1000;
-        expect(await admit(t), `seed ${seed} step ${step}: ${a.limit} after ${a.retryAfterS} s`).toMatchObject({ ok: true });
-      }
+      await inside(stub, (o) => {
+        for (let step = 0; step < 500; step++) {
+          t += Math.floor(r() * 150);
+          const platform = r() < 0.5;
+          const few = step % 100 < 50;
+          const org = (platform ? nets : orgs)[Math.floor(r() * (few ? 1 : 8))]!;
+          const kind = r();
+          const cost = platform ? [1, 4, 13][Math.floor(r() * 3)]! : [1, 4, 8, 30][Math.floor(r() * 4)]!;
+          const call = kind < 0.15 ? { org, cost: platform ? 11 : 6, killSwitch: true } : { org, cost };
+          const admit = (at: number) => (platform ? o.platformAdmit({ ...call, limits: P }, at) : o.consoleAdmit({ ...call, limits: C }, at));
+          const a = admit(t);
+          if (a.ok) continue;
+          seen.add(`${platform ? 'platform' : 'console'}:${a.limit}`);
+          t += a.retryAfterS * 1000;
+          expect(admit(t), `seed ${seed} step ${step}: ${a.limit} after ${a.retryAfterS} s`).toMatchObject({ ok: true });
+        }
+      });
     }
     for (const l of ['platform:budget_org', 'platform:budget_platform', 'console:budget_org', 'console:budget']) expect(seen.has(l), l).toBe(true);
     // No platform refusal names a console bucket (before D938: `budget_shared`).
     expect([...seen].filter((l) => l.startsWith('platform:') && !['platform:budget_org', 'platform:budget_platform', 'platform:budget_kill'].includes(l))).toEqual([]);
-  }, 120_000);
+  });
 
   it('the other surface’s empty bucket asks for no wait: a platform read passes at once beside an empty `console:bucket`, a console read beside an empty `platform:bucket`', async () => {
     const stub = fresh();

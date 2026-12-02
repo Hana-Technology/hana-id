@@ -1212,6 +1212,29 @@ actor only, its input can't even name a platform actor), and staff never confirm
   logo upload's raw body, which must be exactly `application/octet-stream` on that path (D300): not a CORS-safelisted
   type either, so it still needs a preflight the console never answers. A GET never changes anything (the emailed
   links' pages only POST).
+- **Ids in the SPA's addresses** (D952): React Router decodes a route param (`%2F` becomes `/`), so before D952 an
+  address like `/orgs/org_a/apps/..%2F..%2Forg_b%2Fapps%2Fapp_2` put `../../org_b/apps/app_2` into an API path, which
+  the browser resolved to another console endpoint, with the member's session. Assessed (D952): the server held
+  throughout (every org route checks the member's role in the org its path names, and the API finds an app, change,
+  key, scope or label only within that org, so a steered path is authorised exactly as that member for that resource);
+  no POST could be steered (writes are sent only on a button press, to fixed suffixes with ids from the server's own
+  answers, and a steered org prefix lands on the same org for the page's reads and its writes); and every GET is a read
+  the member could open by typing its address. What remained was the page's labels: another organisation's app shown
+  under this organisation's name and role (writes from it refused `not_found`), and, for a member of several
+  organisations, the sidebar's organisation picker naming another organisation than the one the page reads and writes.
+  Low. Now every param (`:org`, `:app`, `:changeId`, `:grantId`, `:keyId`, `:id`, `:scope`, `:month`, `:labelId`) is
+  checked against the shape the server issues (console-core `id-patterns.ts`, which the server's own schemas are built
+  from; the Worker's route regexes that still spell a shape out are held to it by `apps/console/test/id-patterns.test.ts`)
+  in one layout route around every route (`CheckIds`, `apps/console/web/src/route-ids.tsx`); a malformed or encoded
+  one shows "There's no page here" (on an emailed link's route: that page's own title and "This link is incomplete")
+  and nothing is fetched, not even the session, and the address's fragment is dropped from the address bar and
+  history at once, so an emailed link's `#t=` token is never kept whatever its id. Every API path with a value in it
+  is built by `apiPath` (`web/src/api.ts`), which `encodeURIComponent`s each value into one segment and refuses an
+  empty or dot one, and a query by `withQuery`; the request helpers (`getJson`, `postJson`, `postBytes`, `useApi`)
+  take only the branded `ApiPath` they return, so a path built by hand doesn't compile. A source scan stays as a
+  second line, and another fails on a route param without a shape (tests `apps/console/web/test/route-ids.test.tsx`).
+  A page that throws while it draws shows one plain "Something went wrong" card (`web/src/boundary.tsx`), never the
+  error's text.
 - **Logo uploads** (C11; backend only, routed by C10 for owners): type by magic bytes (PNG, JPEG, WebP; never SVG),
   ≤ 512 KiB, one well-formed static image ending where its format says (polyglots, APNG and animated WebP refused,
   D302), the decoder's type and size held against the header, 128–2048 px, aspect ≤ 1.25; then re-encoded through the

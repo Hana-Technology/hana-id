@@ -1,14 +1,13 @@
-// An unknown page inside an organisation: say so and offer the way back (top-level unknown paths go to Home).
-import { Link, useParams } from 'react-router';
+// An unknown page inside an organisation: say so and offer the way back (top-level unknown paths go to Home). A
+// malformed id in the address gets the same words from CheckIds (route-ids.tsx), before any page or request.
+import { NoPageWords, useIds } from '../route-ids.tsx';
 import { Empty } from '../ui.tsx';
 
 export function NotFound() {
-  const { org } = useParams();
+  const { org } = useIds('org');
   return (
     <Empty title="There’s no page here">
-      <p>
-        The link may be mistyped or out of date. <Link to={`/orgs/${org}`}>Go to your apps</Link>
-      </p>
+      <NoPageWords org={org} />
     </Empty>
   );
 }

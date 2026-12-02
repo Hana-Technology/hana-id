@@ -8,6 +8,7 @@
 import { z } from '@hana-id/env/zod';
 import { ORIGIN_CONFIRM_MAX } from './layouts.ts';
 import { appIdInput, guardedChangeIdInput, orgIdInput } from './rpc.ts';
+import { ACTION_ID_RE } from './id-patterns.ts';
 import { ctx, environment, ms, requestId } from './types.ts';
 
 const DAY = 86_400_000;
@@ -36,7 +37,7 @@ const b64url32 = z.string().regex(/^[A-Za-z0-9_-]{43}$/u);
 
 /** ConsoleRpc.confirmOrigins: an owner's step-up of kind `origin.confirm` over exactly these changes of one app. */
 export const confirmOriginsInput = ctx
-  .extend({ orgId: orgIdInput, appId: appIdInput, changeIds, stepUpJwt: jwt, stepUpId: z.string().regex(/^act_[1-9A-HJ-NP-Za-km-z]{12,17}$/u).optional() })
+  .extend({ orgId: orgIdInput, appId: appIdInput, changeIds, stepUpJwt: jwt, stepUpId: z.string().regex(ACTION_ID_RE).optional() })
   .strict();
 /** AdminRpc.confirmStaffOrigins: a second staff member (never the proposer), with a reason. */
 export const confirmStaffOriginsInput = ctx

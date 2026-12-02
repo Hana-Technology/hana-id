@@ -26048,7 +26048,8 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   current one (Overview not), and an unknown tab shows "There's no page here". The partner-console e2e specs and
   before-and-after screenshots in Chromium on the e2e stack's console lane: the apps list, the Web addresses (origins)
   tab by a direct link and with a slash at the end, Members with a slash at the end, an unknown page in the
-  organisation and an unknown tab in an app, at 1280 and 390 px: identical apart from seeded data (an app id made at
+  organisation and an unknown tab in an app, at 1280 and 390 px, both sets retaken after the merge with `next` @
+  `29e19ec5` (D946's larger text on both sides): identical apart from seeded data (an app id made at
   random per run, a member's join time); same headings, same current tab, same address. `deps:audit` after: 22
   advisories, 22 triaged, 0 failing (before: 26, 24 triaged, 2 failing).
 - **Not changed.** `docs/hackathon.md`'s dependency table (a snapshot as of 2026-11-13) still says

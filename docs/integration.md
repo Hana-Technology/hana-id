@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-01 (signing after activate(); Firefox and frames); 2026-11-26 (wallet off and on; frame-only; lone surrogates; origins tab; NEAR relay limits; own `sub`); 2026-11-23, SDK 0.5.0.
+Last verified against code: 2026-12-01 (signing after activate(); Firefox frames); 2026-11-26 (wallet off/on; frame-only; surrogates; origins tab; NEAR relay limits; own sub); 2026-11-23, SDK 0.5.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works

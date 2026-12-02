@@ -155,9 +155,38 @@ export async function usageMigrate(argv: string[], deps: UsageMigrateDeps, valid
   }
 }
 
-/** An error message with the URL and its password removed (a driver error may quote either). */
+/**
+ * `url` as the scripts hand it to node-postgres: an `sslmode` of `require`, `prefer` or `verify-ca` becomes
+ * `verify-full`; anything else (no sslmode, `disable`, `verify-full`) is unchanged. pg 8 already treats those three as
+ * `verify-full` (the certificate and the host name checked) and warns on each connect that pg 9 will give them libpq's
+ * weaker meaning; saying `verify-full` keeps today's check and ends the warning. The URLs on file and the ones
+ * `usage-setup` writes keep `sslmode=require` (Hyperdrive and the Workers read those); only the scripts' own Node
+ * connections go through here. Not a URL: returned as it is (the driver's own error names it, redacted).
+ */
+export function verifyFullTls(url: string): string {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return url;
+  }
+  // pg reads the query's pairs in order, so a repeated `sslmode` counts by its last value: judge that one, and leave
+  // exactly one `sslmode=verify-full` behind (`set` keeps the first's place and drops the rest). Anything else,
+  // `disable` last included, is returned untouched: this never changes what pg would do, only how it is said.
+  const mode = u.searchParams.getAll('sslmode').at(-1);
+  if (mode !== 'require' && mode !== 'prefer' && mode !== 'verify-ca') return url;
+  u.searchParams.set('sslmode', 'verify-full');
+  return u.toString();
+}
+
+/**
+ * An error message with the URL and its password removed (a driver error may quote either). Both forms of the URL go:
+ * as on file, and as node-postgres was handed it (`verifyFullTls`).
+ */
 export function redact(message: string, url: string): string {
   let out = message.split(url).join('<url>');
+  const handed = verifyFullTls(url);
+  if (handed !== url) out = out.split(handed).join('<url>');
   try {
     const { password } = new URL(url);
     if (password) out = out.split(decodeURIComponent(password)).join('<password>').split(password).join('<password>');

@@ -4,7 +4,7 @@ import type { AuditAnswer, PartnerAuditEntry } from '@hana-id/console-core';
 // The subpath, not the package root: the SPA bundles only these functions, not the schemas.
 import { actionLabel, detailFields as coreDetailFields, detailValue as coreDetailValue, entryLabel } from '@hana-id/console-core/audit-words';
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router';
 import { ApiError, getJson } from '../api.ts';
 import { when } from '../lib.tsx';
 import { Badge, Empty, ErrorNote, Loading, PageHeader } from '../ui.tsx';

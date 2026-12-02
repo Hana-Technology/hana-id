@@ -282,6 +282,50 @@ describe('collecting', () => {
     expect(h.root.querySelector('[data-stamp="arrival"]')?.getAttribute('data-status')).toBe('collected');
   });
 
+  it('D941: a brand-new account’s first stamp takes one click; the slot says “Setting up your account…” while it settles', async () => {
+    const h = boot({ signedIn: true, realUi: true, chain: (c) => (c.key = null) });
+    await flush();
+    // Held as the vault holds it while the new account settles on NEAR (up to 10 s), before the approval shows.
+    let release!: () => void;
+    const settled = new Promise<void>((r) => (release = r));
+    const real = h.fake.near.signDelegateAction.getMockImplementation()!;
+    h.fake.near.signDelegateAction.mockImplementationOnce(async (p) => {
+      await settled;
+      return real(p);
+    });
+    const button = () => h.root.querySelector('[data-stamp="arrival"] [data-action="collect"]') as HTMLButtonElement;
+    button().dispatchEvent(new Event('pointerover', { bubbles: true }));
+    await flush();
+    button().click();
+    expect(h.fake.near.signDelegateAction).toHaveBeenCalledTimes(1);
+    expect(h.stamp('arrival')).toEqual({ id: 'arrival', status: 'working', stage: STAGES.settling });
+    expect(h.root.querySelector('[data-stamp="arrival"]')?.textContent).toContain('Setting up your account… this takes a few seconds the first time.');
+    release();
+    await flush();
+    expect(h.root.querySelector('[data-stamp="arrival"]')?.getAttribute('data-status')).toBe('collected');
+    expect(h.fake.near.activate).toHaveBeenCalledTimes(1);
+    expect(h.fake.near.signDelegateAction).toHaveBeenCalledTimes(1);
+    expect(h.fake.near.relay).toHaveBeenCalledTimes(1);
+    expect(h.last().notice?.kind).toBe('info');
+  });
+
+  it('D941: still not set up after the wait: the slot says so plainly (no “testnet”, no “NEAR account”), and the next click works', async () => {
+    const h = boot({ signedIn: true, realUi: true, chain: (c) => (c.key = null) });
+    await flush();
+    h.fake.near.signDelegateAction.mockRejectedValueOnce(hanaError(4100, { reason: 'near_key_unknown', chain: 'near' }));
+    h.handlers().collect('arrival');
+    await flush();
+    const message = 'Your account is still being set up. Nothing was lost. Wait a few seconds, then try again.';
+    expect(h.stamp('arrival')).toEqual({ id: 'arrival', status: 'failed', message });
+    expect(message).not.toMatch(/testnet|NEAR account/u);
+    expect(h.fake.near.relay).not.toHaveBeenCalled();
+    h.handlers().collect('arrival');
+    await flush();
+    expect(h.stamp('arrival').status).toBe('collected');
+    expect(h.fake.near.activate).toHaveBeenCalledTimes(1);
+    expect(h.fake.near.relay).toHaveBeenCalledTimes(1);
+  });
+
   it('every relayed stamp, the signature and the postcard; one collect at a time', async () => {
     const h = boot({ signedIn: true });
     await flush();

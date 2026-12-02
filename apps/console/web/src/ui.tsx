@@ -6,7 +6,7 @@
 import { BRAND, LOCKUP, MARK_BRACKET, MARK_CARD } from '@hana-id/brand';
 import type { GuardedChange } from '@hana-id/console-core';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import type { ApiError } from './api.ts';
 import { IconAlert, IconBack, IconCheck, IconCheckCircle, IconCopy, IconInfo, IconShield } from './icons.tsx';
 import { relative, when } from './lib.tsx';

@@ -6,7 +6,7 @@
 import type { PlatformCallView } from '@hana-id/console-core';
 import { platformRouteWords } from '@hana-id/console-core/platform-words';
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router';
 import { when, useApi } from '../lib.tsx';
 import { Badge, Callout, Empty, ErrorNote, Loading, PageHeader } from '../ui.tsx';
 

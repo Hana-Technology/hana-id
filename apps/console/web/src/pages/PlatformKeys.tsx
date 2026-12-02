@@ -6,7 +6,7 @@
 // scope is "wallet settings".
 import type { PlatformKeyView } from '@hana-id/console-core';
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError, getJson, postJson } from '../api.ts';
 import { relative, useApi, useOrg, useStepUp, useWrite, when } from '../lib.tsx';
 import { Badge, Callout, ConfirmButton, Empty, ErrorNote, Field, Loading, PageHeader, Panel, StepUpHint, Why, WriteNote } from '../ui.tsx';

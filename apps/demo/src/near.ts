@@ -118,6 +118,11 @@ export const GUESTBOOK_GAS = 10_000_000_000_000n;
 /** A delegate action's lifetime: the latest final height plus this many blocks (about 6 minutes at testnet's ~1.7 blocks a second); the relayer takes at most its head + 1000. */
 export const DELEGATE_TTL_BLOCKS = 600n;
 /**
+ * D941: how long after a page's activation created the account its first request says the account is still being set
+ * up: Journear Passport waits up to 10 s for the new account to settle on NEAR before the approval shows.
+ */
+export const SETTLING_HINT_MS = 30_000;
+/**
  * The balance from which "Sign a transaction" also sends it: the 10 Tgas it prepays cost about 0.001 NEAR at testnet's
  * gas price, so 0.01 NEAR leaves a margin. Below it the transaction is signed and shown, not sent.
  */

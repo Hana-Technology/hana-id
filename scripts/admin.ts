@@ -62,7 +62,7 @@ import { observe } from './lib/deploy-check.ts';
 import { localBuild } from '@hana-id/env/local-build';
 import { secretsDir } from './lib/secrets.ts';
 import { ROLE_FILES, readRoleUrl } from './lib/usage-setup.ts';
-import { redact } from './lib/usage-migrate.ts';
+import { redact, verifyFullTls } from './lib/usage-migrate.ts';
 import pg from 'pg';
 import { NearRpc } from './lib/near.ts';
 
@@ -240,7 +240,7 @@ async function usageAdminLedger(env: string): Promise<SupportLedgerConn | null> 
   const file = join(secretsDir(env), ROLE_FILES.usage_admin);
   if (!existsSync(file)) return null;
   const { url } = readRoleUrl(file, 'usage_admin', `.secrets/${env}/${ROLE_FILES.usage_admin}`);
-  const client = new pg.Client({ connectionString: url, application_name: 'hana-id support:lookup' });
+  const client = new pg.Client({ connectionString: verifyFullTls(url), application_name: 'hana-id support:lookup' });
   try {
     await client.connect();
   } catch (e) {

@@ -1,4 +1,4 @@
-// Builds everything the suite serves into apps/e2e/.build (gitignored):
+// Builds everything the suite serves into apps/e2e/.build/base-<port base> (gitignored; src/stack.ts BUILD_DIR):
 //
 //   pages/local-e2e/vault, pages/local-e2e/auth   the vault bundle and the auth pages, built for the e2e env by
 //                                                 @hana-id/web's own per-env build scripts (the deployed pipeline)

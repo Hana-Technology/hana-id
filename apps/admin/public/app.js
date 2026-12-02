@@ -16,7 +16,11 @@ const BRAND = Object.freeze({ company: 'Journear', product: 'Journear Passport',
 
 // ---- helpers ----
 
-/** An element with attributes and children (strings become text nodes). */
+/**
+ * An element with attributes and children (strings become text nodes). Children may be nested arrays to any depth: they
+ * are flattened, never stringified (one level only once rendered the playbook page's alert kinds and the pending
+ * upgrades' release commands as "[object HTMLElement]").
+ */
 function h(tag, attrs, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -26,7 +30,7 @@ function h(tag, attrs, ...children) {
     else if (v === true) el.setAttribute(k, '');
     else el.setAttribute(k, String(v));
   }
-  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  for (const c of children.flat(Infinity)) if (c !== null && c !== undefined && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
   return el;
 }
 
@@ -3633,7 +3637,7 @@ async function upgradesPage(main) {
           ? [
               h('p', {}, `Release ${u.release.version}, source commit `, mono(u.release.commit), '. Rebuild it and compare the hash:'),
               commandBlock(u.release.buildCommand),
-              u.release.diffCommand ? [h('p', {}, 'What changed since the last release:'), commandBlock(u.release.diffCommand)] : h('p', { class: 'muted' }, 'The first published release: no earlier release to compare with.'),
+              ...(u.release.diffCommand ? [h('p', {}, 'What changed since the last release:'), commandBlock(u.release.diffCommand)] : [h('p', { class: 'muted' }, 'The first published release: no earlier release to compare with.')]),
             ]
           : note('warn', 'Not a published release', 'No source commit or reproducible-build command is on record for this code hash. Treat it as unexplained until it is published.'),
       ),
@@ -3674,18 +3678,21 @@ async function playbooksPage(main) {
       {},
       table(
         ['Playbook', 'Severity', 'What it covers', 'Alert kinds'],
-        d.playbooks.map((p) => tr(h('span', {}, link(`/security/playbooks/${encodeURIComponent(p.id)}`, p.title), h('span', { class: 'sub' }, p.kind === 'incident' ? 'Incident' : 'Alert', p.status === 'planned' ? [' ', badge('planned: not built yet', 'warning')] : '')), sev(p.severity), p.summary, h('span', {}, p.alertKinds.map((k, i) => [i ? ', ' : '', h('code', {}, k)])))),
+        d.playbooks.map((p) => tr(h('span', {}, link(`/security/playbooks/${encodeURIComponent(p.id)}`, p.title), h('span', { class: 'sub' }, p.kind === 'incident' ? 'Incident' : 'Alert', p.status === 'planned' ? [' ', badge('planned: not built yet', 'warning')] : '')), sev(p.severity), p.summary, h('span', {}, codeList(p.alertKinds)))),
         { empty: 'No playbook matches. Try fewer words.' },
       ),
     ),
   );
 }
 
+/** Codes as text, each in a `code` element, separated by ", " (one flat list of children for h()). */
+const codeList = (codes) => codes.flatMap((k, i) => [i ? ', ' : '', h('code', {}, k)]);
+
 async function playbookPage(main, id) {
   const { notes, playbook: p } = await api('GET', `/api/playbooks/${encodeURIComponent(id)}`);
   const list = (items) => (items.length ? h('ul', {}, items.map((x) => h('li', {}, richText(x)))) : h('p', { class: 'muted' }, 'None'));
   main.append(
-    pageHead(p.title, { back: { href: '/security/playbooks', text: 'Playbooks' }, subtitle: p.summary, meta: [sev(p.severity), badge(p.kind === 'incident' ? 'Incident' : 'Alert'), p.status === 'planned' ? badge('planned: not built yet', 'warning') : '', p.alertKinds.length ? h('span', {}, 'Alert kinds: ', p.alertKinds.map((k, i) => [i ? ', ' : '', h('code', {}, k)])) : ''] }),
+    pageHead(p.title, { back: { href: '/security/playbooks', text: 'Playbooks' }, subtitle: p.summary, meta: [sev(p.severity), badge(p.kind === 'incident' ? 'Incident' : 'Alert'), p.status === 'planned' ? badge('planned: not built yet', 'warning') : '', p.alertKinds.length ? h('span', { class: 'alert-kinds' }, 'Alert kinds: ', codeList(p.alertKinds)) : ''] }),
     note('info', 'Before you start', h('ul', {}, notes.map((n) => h('li', {}, richText(n))))),
     h('div', { class: 'cols' }, panel('Signals', {}, list(p.signals)), panel('Impact', {}, list(p.impact))),
     panel('Steps', {}, h('ol', { class: 'steps' }, p.steps.map((s) => h('li', {}, h('p', {}, badge(s.who, 'who'), ' ', h('strong', {}, s.title)), h('p', {}, richText(s.detail)), s.commands.map(commandBlock))))),

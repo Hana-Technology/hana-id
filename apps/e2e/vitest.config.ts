@@ -10,6 +10,11 @@ export default defineConfig({
   test: {
     include: ['test/**/*.test.ts'],
     environment: 'node',
+    // The stack's tests load apps/api's and the issuer's Workers in-process and make RSA keys: real work that outran
+    // vitest's 5 s / 10 s defaults while the unit tests' other lanes ran beside them on a loaded machine (D942: a
+    // beforeAll and an issuer test, at load averages of 40–70). apps/api's suite has the same limits for that reason.
+    testTimeout: 30_000,
+    hookTimeout: 60_000,
     // apps/api's structured JSON request logs are noise in test output (set LOG=1 to see them).
     onConsoleLog: (log: string) => (process.env.LOG || !log.startsWith('{"level"') ? undefined : false),
   },

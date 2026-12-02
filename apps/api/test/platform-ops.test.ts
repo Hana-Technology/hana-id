@@ -140,10 +140,12 @@ describe('the key expiring inside a write', () => {
     for (const op of WRITES.filter((o) => ['create', 'propose', 'suspend'].includes(o.name))) {
       const site = await orgApp();
       await env.DB.prepare('UPDATE scopes SET app_user_ids = 1 WHERE scope_id = ?1').bind(site.scope).run();
-      const k = await seedKey({ org: site, activeFrom: Date.now() - PLATFORM_KEY_LIFETIME_MS + 2500 });
-      const net = { k, org: site.org, s1: site.scope, s2: site.scope, s3: site.scope, site, other: site, unnamed: site } as Net;
-      // Set up without the API (its requests run at the real time, before any of this file's clocks moves on).
+      // Set up without the API (its requests run at the real time, before any of this file's clocks moves on), then
+      // the key, expiring 6 s on: in force at the request's checks, expired at its batch. (Made before the setup with
+      // 2.5 s to spare, it expired before the request on a loaded machine: 404 not_found, D942.)
       const s = { app: op.name === 'create' ? '' : (await bareApp(site.org, site.scope)).id, version: 0, change: '', key: '' };
+      const k = await seedKey({ org: site, activeFrom: Date.now() - PLATFORM_KEY_LIFETIME_MS + 6000 });
+      const net = { k, org: site.org, s1: site.scope, s2: site.scope, s3: site.scope, site, other: site, unnamed: site } as Net;
       const expiry = (await one<{ expires_at: number }>('SELECT expires_at FROM platform_keys WHERE id = ?1', k.id)).expires_at;
       const before = await written();
       const wait = beforeFirstBatch(async () => {
@@ -153,7 +155,9 @@ describe('the key expiring inside a write', () => {
       expect([r.status, r.body.code], op.name).toEqual([409, 'version_conflict']);
       expect(await written(), op.name).toEqual(before);
     }
-  });
+    // Three writes, each waiting out its key's 6 s: about 18 s of waiting alone, more than the suite's 30 s allows
+    // under load.
+  }, 90_000);
 
 });
 

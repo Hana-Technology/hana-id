@@ -143,8 +143,11 @@ function start(chain: Chain, who: HomeSignInsWho | null, o: { gesture?: boolean 
     if (!el) throw new Error(`No #${id} on the page: ${pageText()}`);
     (el as HTMLElement).click();
   };
+  // Time-bound, not a count of turns (as home-profile.test.ts, D924): on a loaded machine a few hundred turns of the
+  // event loop can pass before a signed request's WebCrypto settles on the thread pool (D942: failed so under verify).
   h.idle = async () => {
-    for (let i = 0; i < 200; i++) {
+    const until = Date.now() + 10_000;
+    while (Date.now() < until) {
       await new Promise((r) => setImmediate(r));
       if (running.size === 0) return;
     }

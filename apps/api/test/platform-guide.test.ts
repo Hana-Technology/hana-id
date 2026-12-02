@@ -8,12 +8,13 @@
 // and the client's DER conversion gives the vectors' raw signatures. Its numbers are the code's.
 import { PLATFORM_BODY_MAX, PLATFORM_CLOCK_SKEW_MS, PLATFORM_OPS_LIMITS, PLATFORM_REQUEST_LIMITS, jwkThumbprint } from '@hana-id/console-core';
 import { env } from 'cloudflare:workers';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import vectors from '../../../packages/console-core/test/platform-request-vectors.json' with { type: 'json' };
 import guide from '../../../docs/platform-guide.md?raw';
 import sample from '../../../examples/platform-signer/platform-client.ts?raw';
 import { type PlatformConfig, callPlatform, derToRaw, importPrivateKeyPem, newIdempotencyKey, platformMessage, signHeaders } from '../../../examples/platform-signer/platform-client.ts';
-import { PLATFORM_LIMITS } from '../src/platform/request.ts';
+import { PLATFORM_IP_PERIOD_S, PLATFORM_IP_REQUESTS, PLATFORM_IP_REVOKES } from '../src/platform/ip-limit.ts';
+import { FLOOD_LIMIT, PLATFORM_LIMITS } from '../src/platform/request.ts';
 import { PLATFORM_ROUTES } from '../src/platform/routes.ts';
 import { deliver, freshIp, freshNow, keyRow, seedKey, switchOff } from './platform-helpers.ts';
 import { orgApp } from './rpc-helpers.ts';
@@ -42,7 +43,7 @@ async function pemPair() {
 }
 
 /** A network: an org with a test scope marked as a shared wallet, a key in force for it, and the client's config. */
-async function network() {
+async function network(bindings?: Partial<typeof env>) {
   const site = await orgApp();
   await env.DB.prepare('UPDATE scopes SET app_user_ids = 1 WHERE scope_id = ?1').bind(site.scope).run();
   const pair = await pemPair();
@@ -53,6 +54,12 @@ async function network() {
   const sent: Request[] = [];
   let dropNext = 0;
   let stallNext = 0;
+  /** Stalls that began with the headers sent (the case), and attempts that timed out before them (not the case). */
+  const stalls = { inBody: 0, early: 0 };
+  /** The attempts' limits while a test stands in for `AbortSignal.timeout` (`timeoutsFromStall`), by signal. */
+  const timeouts = new Map<AbortSignal, { ms: number; fire: () => void }>();
+  /** The limit (ms) of each attempt that reached the network with a stood-in signal. */
+  const limits: number[] = [];
   const cfg: PlatformConfig = {
     apiBase: 'https://api.test',
     envName: env.ENV_NAME,
@@ -61,12 +68,17 @@ async function network() {
     privateKey,
     now: () => clock.now,
     fetch: async (url, init) => {
+      // As real fetch: an attempt whose signal has already fired never goes out (so a client that made one limit for
+      // all its attempts fails here).
+      if (init?.signal?.aborted) throw init.signal.reason;
       const req = new Request(url as string, init);
       req.headers.set('cf-connecting-ip', ip);
+      const limit = init?.signal ? timeouts.get(init.signal) : undefined;
+      if (limit) limits.push(limit.ms);
       sent.push(req.clone());
       // Two seconds pass on the way (the org's hot-DB bucket refills as it would between real calls).
       clock.now += 2000;
-      const res = await deliver(req, clock.now);
+      const res = await deliver(req, clock.now, bindings);
       // A lost answer: the request reached the API, the answer never came back.
       if (dropNext > 0) {
         dropNext--;
@@ -77,18 +89,44 @@ async function network() {
         stallNext--;
         const signal = init?.signal;
         if (!signal) throw new Error('the client sent no signal');
+        // The case is a stall in the body's read: an attempt that already timed out on its way (a loaded machine) would
+        // never see the abort below and hang the test, so it fails at once, saying so, and is counted: the client
+        // retries it, so the test asserts there was none (`stalls.early`).
+        if (signal.aborted) {
+          stalls.early++;
+          throw new Error('the attempt timed out before its answer arrived: raise the test’s timeoutMs');
+        }
+        stalls.inBody++;
         const stalled = new ReadableStream<Uint8Array>({
           start(c) {
             signal.addEventListener('abort', () => c.error(signal.reason));
           },
         });
+        // A stood-in limit starts now, with the stall: the API's work before the headers took its own time.
+        if (limit) setTimeout(limit.fire, limit.ms);
         return new Response(stalled, { status: res.status, headers: res.headers });
       }
       return res;
     },
   };
-  return { k, site, cfg, clock, sent, dropAnswers: (n: number) => (dropNext = n), stallAnswers: (n: number) => (stallNext = n) };
+  /**
+   * Stands in for `AbortSignal.timeout`, the client's per-attempt limit, until `restore`: each signal fires its limit
+   * after its stalled body starts (a `TimeoutError`, as the real one), so it times the stall, never the API's own work
+   * before the headers, whose real time grows with the machine's load (over 3 s under pnpm verify, D944).
+   */
+  const timeoutsFromStall = () => {
+    const spy = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+      const c = new AbortController();
+      timeouts.set(c.signal, { ms, fire: () => c.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')) });
+      return c.signal;
+    });
+    return { restore: () => spy.mockRestore() };
+  };
+  return { k, site, cfg, clock, sent, stalls, limits, timeoutsFromStall, dropAnswers: (n: number) => (dropNext = n), stallAnswers: (n: number) => (stallNext = n) };
 }
+
+// The `AbortSignal.timeout` stand-in (`timeoutsFromStall`) goes even when a test times out before its `finally`.
+afterEach(() => vi.restoreAllMocks());
 
 describe('docs/platform-guide.md', () => {
   it('quotes the reference client exactly', () => {
@@ -177,14 +215,52 @@ describe('docs/platform-guide.md', () => {
 
   it('a stalled answer: the attempt times out inside the body’s read, counts as no answer, and the retry is the replay', async () => {
     const n = await network();
-    n.stallAnswers(1);
-    const r = await callPlatform(n.cfg, { method: 'POST', path: '/v1/platform/apps', body: { scopeId: n.k.scope, name: 'Partner C Swaps' }, idempotencyKey: newIdempotencyKey() }, { timeoutMs: 300 });
-    expect([r.status, r.body.replayed]).toEqual([200, true]);
-    expect(n.sent).toHaveLength(2);
-    expect(n.sent[0]!.headers.get('journear-nonce')).not.toBe(n.sent[1]!.headers.get('journear-nonce'));
-    // With one attempt only, the timeout is the caller's error.
-    n.stallAnswers(1);
-    await expect(callPlatform(n.cfg, { method: 'GET', path: '/v1/platform/credential' }, { timeoutMs: 300, attempts: 1 })).rejects.toThrow();
+    // Each attempt's limit counts from its stall's start (`timeoutsFromStall`). On the real clock it counted from the
+    // request, the API's own work before the headers included, which took over 3 s under pnpm verify's load: D942's
+    // 3 s limit still fired before the stall then (`early`), on either call (D944).
+    const timeouts = n.timeoutsFromStall();
+    try {
+      const timeoutMs = 300;
+      n.stallAnswers(1);
+      const r = await callPlatform(n.cfg, { method: 'POST', path: '/v1/platform/apps', body: { scopeId: n.k.scope, name: 'Partner C Swaps' }, idempotencyKey: newIdempotencyKey() }, { timeoutMs });
+      expect([r.status, r.body.replayed]).toEqual([200, true]);
+      expect(n.sent).toHaveLength(2);
+      expect(n.sent[0]!.headers.get('journear-nonce')).not.toBe(n.sent[1]!.headers.get('journear-nonce'));
+      // The first attempt really stalled in its body (not timed out before its answer, which the client would also retry).
+      expect(n.stalls).toEqual({ inBody: 1, early: 0 });
+      // With one attempt only, the timeout is the caller's error: the read's TimeoutError.
+      n.stallAnswers(1);
+      await expect(callPlatform(n.cfg, { method: 'GET', path: '/v1/platform/credential' }, { timeoutMs, attempts: 1 })).rejects.toThrow(/timeout/iu);
+      expect(n.stalls).toEqual({ inBody: 2, early: 0 });
+      // Each of the three attempts went out with the caller's limit.
+      expect(n.limits).toEqual([timeoutMs, timeoutMs, timeoutMs]);
+    } finally {
+      timeouts.restore();
+    }
+  });
+
+  it('the per-IP flood brake’s 429 (`platform:ip:requests`, D943): the client waits out its retry-after, 10 s, and signs again', async () => {
+    let asked = 0;
+    // The brake refuses the first request from the network's address, then lets it through.
+    const n = await network({ PLATFORM_IP_LIMIT: { limit: async () => ({ success: asked++ > 0 }) } as never });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const p = callPlatform(n.cfg, { method: 'GET', path: '/v1/platform/credential' });
+      // The first answer is in and the client is waiting.
+      await vi.waitFor(() => expect([n.sent.length, vi.getTimerCount()]).toEqual([1, 1]));
+      vi.advanceTimersByTime(PLATFORM_IP_PERIOD_S * 1000 - 1);
+      expect(n.sent).toHaveLength(1);
+      vi.advanceTimersByTime(1);
+      const r = await p;
+      expect([r.status, n.sent.length]).toEqual([200, 2]);
+      expect(n.sent[0]!.headers.get('journear-nonce')).not.toBe(n.sent[1]!.headers.get('journear-nonce'));
+    } finally {
+      vi.useRealTimers();
+    }
+    // With one attempt, the refusal comes back as it is: read `limit`.
+    const once = await network({ PLATFORM_IP_LIMIT: { limit: async () => ({ success: false }) } as never });
+    const r = await callPlatform(once.cfg, { method: 'GET', path: '/v1/platform/credential' }, { attempts: 1 });
+    expect([r.status, r.body.code, r.body.limit, r.body.retryAfterS]).toEqual([429, 'rate_limited', FLOOD_LIMIT, 10]);
   });
 
   it('refuses a bad attempts, timeout or base URL before sending anything, and drops a trailing slash from the base', async () => {
@@ -259,6 +335,7 @@ describe('docs/platform-guide.md', () => {
     expect(Math.floor(PLATFORM_LIMITS.kill.burst / costliest)).toBe(4);
     expect(PLATFORM_LIMITS.maxOrgs).toBe(20);
     expect(L.bodyDeadlineMs).toBe(5000);
+    expect([PLATFORM_IP_REQUESTS, PLATFORM_IP_PERIOD_S, PLATFORM_IP_REVOKES]).toEqual([100, 10, 20]);
     expect([PLATFORM_CLOCK_SKEW_MS, PLATFORM_BODY_MAX]).toEqual([60_000, 16 * 1024]);
     const O = PLATFORM_OPS_LIMITS;
     expect([O.creationsPerHour, O.proposalsPerHour, O.waitingPerOrg, O.keyCreationsPerHour, O.keyCreationsPerDay, O.listPage, O.suspensionsPerHour, O.keyRevokesPerHour]).toEqual([2, 20, 30, 20, 50, 50, 60, 20]);
@@ -284,6 +361,10 @@ describe('docs/platform-guide.md', () => {
       '`platform:budget_kill`',
       '`platform:kill_orgs`',
       'one that hasn\'t all arrived 5 seconds after the request is refused',
+      // D943: the per-IP flood brake, every request counted, and the self-revoke's own allowance past it.
+      '| Requests per IP address | 100 in 10 seconds, every request counted',
+      '20 more self-revokes in those 10 seconds',
+      `\`${FLOOD_LIMIT}\``,
     ]) {
       expect(guide, s).toContain(s);
     }

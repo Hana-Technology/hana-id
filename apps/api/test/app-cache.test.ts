@@ -81,9 +81,13 @@ describe('getAppByKeyCached', () => {
 describe('the vault gate', () => {
   it('a suspension reaches unlock within APP_CACHE_TTL_MS', async () => {
     const { app, near } = await vaultSetup();
-    const share = await createShare(app, near);
     const realNow = Date.now.bind(Date);
+    // Before the first request through the vault gate, createShare's: its read fills this app's entry, stamped then, so
+    // every time below counts from no later than the stamp. Taken after it, a createShare that spent over a second
+    // past its gate (pnpm verify's load) left the entry older than "within the bound" assumed, and the gate rightly
+    // read D1 again: 403 (D944).
     const start = realNow();
+    const share = await createShare(app, near);
     expect((await act(app, share, 'unlock', 1)).status).toBe(200);
     await setStatus(app.id, 'suspended');
     // Within the bound this isolate may still answer from the read before the suspension.

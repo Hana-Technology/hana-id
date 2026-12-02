@@ -10,13 +10,14 @@
 //   change). The heading, Back, Continue and a Copy button focused by Tab are each the element at their own centre with
 //   the notice up and after the end; the end keeps the warning's height; Continue is off again after each change and
 //   after signing in again, then can be armed.
-// - "an email account …" (390 and 320 px): the end by the API's 401 (the address masked: the who line keeps its
-//   height), a sign-in again by code in the bar (its controls reachable down to 320 x 300; a toast stays in the
+// - "an email account …" (390 and 320 px, and both again with the address's font failing to load, D944): the end by
+//   the API's 401 (the address masked: the who line keeps its height, each of its lines 20 px whatever face draws the
+//   address), a sign-in again by code in the bar (its controls reachable down to 320 x 300; a toast stays in the
 //   window at 320 x 568 and 640 x 360), then the notice; the page's clock only moves forward.
 // - "one header, no nav, a skip link": the landmarks, and the skip link moving focus without changing the address.
 import type { BrowserContext, Page, TestInfo } from '@playwright/test';
 import { API_URL, AUTH_ORIGIN, GOOGLE_CLIENT_ID, ISSUER_URL } from '../src/stack.ts';
-import { chooseAccount, clickAction, clickClosing, clickUntilTaken, expect, login, newApp, okValue, openPartner, test, waitPersisted } from './fixtures.ts';
+import { chooseAccount, clickAction, clickClosing, clickUntilTaken, expect, fontsLoaded, login, newApp, okValue, openPartner, test, waitPersisted } from './fixtures.ts';
 import { HOME_CORS, homeTab, routeApps, signIn } from './home-steps.ts';
 
 const MIN = 60_000;
@@ -311,8 +312,14 @@ async function toastInView(home: Page, s: { width: number; height: number }): Pr
 for (const size of [
   { width: 390, height: 844 },
   { width: 320, height: 568 },
+  // D944: the address drawn in a fallback face, its font (IBM Plex Sans 600) failed to load, beside "Signed in as" in
+  // the page's own face. Its box used to make each line 21 px or more (42 for two lines, 63 for three, in Chromium on
+  // macOS) against the 20 px a line the page keeps at the end: the bar shrank.
+  { width: 390, height: 844, fontFailed: true },
+  { width: 320, height: 568, fontFailed: true },
 ] as const) {
-  test(`an email account at ${size.width} px: the end (the address masked), a sign-in again by code in the bar, then the notice, cover nothing and move nothing in view; the code screens are usable down to 320 x 300; a toast stays in the window`, async ({ page, context, browserName }, info: TestInfo) => {
+  const fontFailed = 'fontFailed' in size;
+  test(`an email account at ${size.width} px${fontFailed ? ', the address’s font failed to load' : ''}: the end (the address masked), a sign-in again by code in the bar, then the notice, cover nothing and move nothing in view; the code screens are usable down to 320 x 300; a toast stays in the window`, async ({ page, context, browserName }, info: TestInfo) => {
     test.setTimeout(240_000);
     const scopeId = `shellmail${browserName}${rand()}`;
     const app = await newApp({ name: 'Sodax', scopeId, loginMethods: 'google,email' });
@@ -326,7 +333,8 @@ for (const size of [
     // The page's clock only ever moves forward here (no setSystemTime back): the guard's waits stay true.
     await context.clock.install();
     const home = await context.newPage();
-    await home.setViewportSize(size);
+    if (fontFailed) await home.route(/\/ibm-plex-sans-600[^/]*\.woff2$/u, (route) => route.abort());
+    await home.setViewportSize({ width: size.width, height: size.height });
     await home.goto(`${AUTH_ORIGIN}/home`);
     await home.getByRole('button', { name: 'Continue with email' }).click();
     await home.fill('#home-email-address', to);
@@ -335,10 +343,27 @@ for (const size of [
     await home.fill('#home-email-code', await codeFor(to, sent));
     await home.locator('#home-email-verify').click();
     await expect(home.locator('#home-who')).toHaveText(`Signed in as ${to}`);
+    // Measured once no font is still loading and the bar has settled. The address may be drawn in a fallback face all
+    // the same (its font failed, or came late: under load, seen drawn in the fallback after its face said loaded), so
+    // waiting for fonts (D942) didn't make this pass: each line is 20 px whatever face draws it (D944).
+    await fontsLoaded(home);
+    await settled(home);
     const who = () => box(home, '#home-who');
     const bar = () => box(home, 'header');
     const m: Record<string, unknown> = { whoSignedIn: (await who()).height, barSignedIn: (await bar()).height };
     expect(m.whoSignedIn as number, 'the long address wraps').toBeGreaterThan(20);
+    expect((m.whoSignedIn as number) % 20, `each line of the who line is 20 px (${m.whoSignedIn as number})`).toBe(0);
+    if (fontFailed) {
+      // The case is real: the address's face failed, so the address is drawn in a fallback face.
+      const failed = await home.evaluate(() => {
+        let status = 'none';
+        document.fonts.forEach((f) => {
+          if (f.family.replace(/["']/gu, '') === 'IBM Plex Sans' && f.weight === '600') status = f.status;
+        });
+        return status;
+      });
+      expect(failed).toBe('error');
+    }
 
     // The end, by the API's 401 on a search (the front page's Search button in view): the address masked, the who line
     // keeps its height, what is in view stays put.
@@ -376,7 +401,7 @@ for (const size of [
     await reachable(home, '#home-email-verify', 'Verify');
     m.toast320 = await toastInView(home, { width: 320, height: 568 });
     m.toast640 = await toastInView(home, { width: 640, height: 360 });
-    await home.setViewportSize(size);
+    await home.setViewportSize({ width: size.width, height: size.height });
     await home.fill('#home-email-code', await codeFor(to, sent));
     await home.locator('#home-email-verify').click();
     await expect(home.locator('#home-ended')).toHaveCount(0);

@@ -6,7 +6,7 @@
 // (so does coming back to a hidden tab after that time), so Execute appears without a reload and without polling (D713).
 import type { AppEmailAnswer, DeliverabilityDay } from '@hana-id/console-core';
 import { useMemo } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router';
 import { postJson } from '../../api.ts';
 import { clockTime, useApi, useStepUp, useWrite } from '../../lib.tsx';
 import { useToast } from '../../toast.tsx';

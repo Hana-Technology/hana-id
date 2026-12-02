@@ -503,6 +503,35 @@ export async function reject(popup: Page): Promise<void> {
   await popup.getByRole('button', { name: 'Reject', exact: true }).click();
 }
 
+/** How long an answered approval window stays open by itself (packages/web/src/auth/approve-page.ts KEEP_OPEN_MS). */
+export const KEEP_OPEN_MS = 15_000;
+
+/**
+ * After an answer: closes the approval window with Close now, as the user may, once its 1 s guard has passed, and waits
+ * until it has closed, so the next request opens a window of its own. For specs whose subject is the next window
+ * (D942): waiting out the 15 s countdown there tested nothing more (approval.spec.ts checks the countdown, Close now and
+ * the window closing by itself; packages/web's approve-page.test.ts the timing). A window that closes without its
+ * answered screen (an auto-approved request) is waited for as before.
+ */
+export async function closeAnswered(popup: Page): Promise<void> {
+  if (popup.isClosed()) return;
+  const closed = closeOf(popup, KEEP_OPEN_MS + 5_000);
+  closed.catch(() => undefined);
+  const closeNow = popup.locator('#approve-close');
+  const shown = await closeNow.waitFor({ state: 'visible', timeout: 10_000 }).then(
+    () => true,
+    () => false,
+  );
+  if (!shown) {
+    await closed.catch(() => undefined);
+    return;
+  }
+  // The button's guard: a press within 1 s of the answered screen is the rest of the Approve or Reject click.
+  await popup.waitForTimeout(1_100);
+  await clickMayClose(popup, '#approve-close');
+  await closed;
+}
+
 
 // ---- freezes ----
 

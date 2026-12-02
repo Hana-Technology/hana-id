@@ -19,23 +19,29 @@
 //   --plan         print what would run and exit; with --json as JSON; with --files <path>... (only with --plan, the
 //                  rest of the arguments) for that list of changed files instead of the diff
 //
-// Phases run one after another; a phase's lanes run side by side, a lane's steps one after another (D423):
+// Phases run one after another; a phase's lanes run side by side, a lane's steps one after another, and a step may
+// wait for another lane's step (`after`) (D423, D942):
 //
 //   0  lockfile
-//   1  gitleaks | typecheck | contract (cargo test + wasm, then the reviewed NEAR rebuild in --full) | EVM delegate (forge)
-//      | dependency advisories (--full)
-//   2  unit tests | docs checks                          (alone: see below)
-//   3  sandbox e2e | anvil lane | SDK pack check         (local nodes beside a short build)
-//   4  Playwright                                        (alone: browsers beside 8 sandbox nodes made Firefox's
-//                                                         timing-sensitive specs time out, 2026-11-06)
+//   1  gitleaks | typecheck | contract (cargo test + wasm, then the reviewed NEAR rebuild in --full) | the sandbox
+//      suite's compile | EVM delegate (forge) | dependency advisories (--full)          (every heavy build is here)
+//   2  unit tests: @hana-id/api's suite | the rest, 3 at a time | docs checks           (alone: see below)
+//   3  sandbox e2e: tests/e2e.rs | tests/governance.rs | tests/stamps.rs, then the API's test:sandbox | the rest
+//      | anvil lane | SDK pack check | Playwright, a stack per browser, each after the pack check
+//
+// Playwright's stacks (D942): Chromium on the run's base (HANA_E2E_PORT_BASE, else the checkout's default); in --full
+// Firefox on base + 60 and WebKit on base + 120, each built into apps/e2e/.build/base-<base>/. A run uses base … base
+// + 50, or base … base + 170 in --full: every one of those ports is checked before anything runs, and a run on taken
+// ports stops at once. Runs side by side: bases 200 apart when any of them is --full, 100 otherwise.
 //
 // Each step's output goes to a log in the system temp dir; a failing step's tail is printed, its running siblings are
-// stopped and nothing after it starts. Unit tests run at pnpm's default of 4 packages at a time and never beside
-// another heavy step: the PGlite suites start a WASM Postgres per test file (30 s / 60 s timeouts, D140) and time out
-// on a loaded machine.
+// stopped and nothing after it starts. Unit tests run 4 packages at a time in all and never beside another heavy step:
+// the PGlite suites start a WASM Postgres per test file (30 s / 60 s timeouts, D140) and time out on a loaded machine.
 // No dependencies beyond Node's standard library.
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, closeSync, existsSync, mkdtempSync, openSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { appendFileSync, closeSync, existsSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { createConnection } from 'node:net';
 import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -317,8 +323,201 @@ export function hasEvmDeps(root = ROOT) {
   return ['@openzeppelin/contracts/package.json', 'forge-std/src/Test.sol'].every((f) => existsSync(join(root, EVM_DIR, 'node_modules', f)));
 }
 
+/** The unit tests run this many packages at a time in all (pnpm's default: the PGlite and workerd suites time out on a
+ * loaded machine, D140). */
+export const UNIT_CONCURRENCY = 4;
+/** The longest unit suite, started first in a lane of its own (D942). */
+export const UNIT_LEAD = '@hana-id/api';
+
 /** Sandbox tests run this many at a time, each with its own sandbox node (D423; CI's e2e job runs the same). */
 export const SANDBOX_TEST_THREADS = 8;
+
+/** The sandbox suite's crate (contracts/integration-tests). */
+export const SANDBOX_CRATE = 'contracts/integration-tests';
+
+/**
+ * The sandbox suite's lanes (D942): its two long test binaries each alone; the stamps tests, then the API's
+ * meta-transaction tests (they read the stamps wasm those tests build); and the rest with the library's and the doc
+ * tests. A new file under tests/ joins the last by itself.
+ */
+export const SANDBOX_SOLO_BINARIES = ['e2e', 'governance'];
+/** The test binary the API's sandbox tests follow in their lane. */
+export const SANDBOX_BEFORE_API = 'stamps';
+
+/** The sandbox suite's integration-test targets as Cargo reports them (`cargo metadata --no-deps --offline`, kind
+ * `test`), so a target in any form (`tests/x.rs`, `tests/x/main.rs`, a `[[test]]` table) is in a lane. Without a
+ * working `cargo`, the auto-discovered ones: each `.rs` file under `tests/`, and each folder there with a `main.rs`. */
+export function sandboxBinaries(root = ROOT) {
+  const meta = spawnSync('cargo', ['metadata', '--no-deps', '--offline', '--format-version', '1'], { cwd: join(root, SANDBOX_CRATE), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  if (meta.status === 0) {
+    try {
+      return JSON.parse(meta.stdout).packages.flatMap((p) => p.targets.filter((t) => t.kind.includes('test')).map((t) => t.name)).sort();
+    } catch {
+      // not JSON: fall through to the files
+    }
+  }
+  try {
+    const dir = join(root, SANDBOX_CRATE, 'tests');
+    return readdirSync(dir)
+      .filter((f) => (f.endsWith('.rs') ? true : existsSync(join(dir, f, 'main.rs'))))
+      .map((f) => f.replace(/\.rs$/u, ''))
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The Playwright stacks' ports (D942). Each browser runs against a stack of its own: base, base + 60, base + 120.
+
+/** The stack's ports are its base plus these (apps/e2e/src/ports.ts `portsFrom`; scripts/test/verify.test.ts keeps
+ * the two equal). */
+export const STACK_PORT_OFFSETS = Object.freeze([0, 1, 2, 3, 10, 11, 20, 21, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 50]);
+/** A stack's span: base … base + 50. */
+export const STACK_SPAN = Math.max(...STACK_PORT_OFFSETS) + 1;
+/** The distance between the stacks of one run: more than a stack's span, so they never meet. */
+export const LANE_STRIDE = 60;
+/** The default base in the main checkout (apps/e2e/src/ports.ts `DEFAULT_PORT_BASE`). */
+export const DEFAULT_PORT_BASE = 4410;
+/** The Fetch standard's bad ports at or above 1024 (apps/e2e/src/ports.ts `BROWSER_BLOCKED_PORTS`). */
+export const BROWSER_BLOCKED_PORTS = Object.freeze([1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080]);
+
+/** The bases a linked worktree can get by default (apps/e2e/src/checkout-port.ts `WORKTREE_PORT_BASES`). */
+const WORKTREE_PORT_BASES = Array.from({ length: 446 }, (_, k) => DEFAULT_PORT_BASE + 100 * (k + 1)).filter(
+  (b) => b + 50 < 49_152 && !STACK_PORT_OFFSETS.some((o) => BROWSER_BLOCKED_PORTS.includes(b + o)),
+);
+
+/** A checkout's default port base, as apps/e2e/src/checkout-port.ts picks it: 4410 in the main checkout, a hashed one
+ * in a linked worktree (its `.git` is a file). */
+export function checkoutPortBase(root = ROOT) {
+  let linked = false;
+  try {
+    linked = statSync(join(root, '.git')).isFile();
+  } catch {
+    // no .git: the main checkout's default
+  }
+  if (!linked) return DEFAULT_PORT_BASE;
+  let path = root;
+  try {
+    path = realpathSync(root);
+  } catch {
+    // hashed as given
+  }
+  const h = createHash('sha256').update(path.replace(/\/+$/u, '')).digest().readUInt32BE(0);
+  return WORKTREE_PORT_BASES[h % WORKTREE_PORT_BASES.length];
+}
+
+/**
+ * The run's port base: HANA_E2E_PORT_BASE when set (checked as apps/e2e/src/ports.ts checks it), else the checkout's.
+ * Throws with the reason on a value the stack would refuse.
+ */
+export function runPortBase(value = process.env.HANA_E2E_PORT_BASE, root = ROOT) {
+  if (value === undefined || value.trim() === '') return checkoutPortBase(root);
+  const n = Number(value);
+  if (!/^\d+$/u.test(value.trim()) || !Number.isSafeInteger(n) || n < 1024 || n + STACK_SPAN - 1 > 65535) {
+    throw new Error(`HANA_E2E_PORT_BASE must be an integer from 1024 to ${65536 - STACK_SPAN} (a stack uses base … base + ${STACK_SPAN - 1}), not ${JSON.stringify(value)}`);
+  }
+  return n;
+}
+
+/**
+ * The browsers' stacks for a run: browser k on base + k × LANE_STRIDE, every port checked. Throws when two stacks
+ * would share a port, a port is past 65535, or one is a port browsers refuse.
+ *
+ * @returns {{ browser: string, base: number, ports: number[] }[]}
+ */
+export function browserLanes(base, browsers) {
+  const lanes = browsers.map((browser, k) => {
+    const b = base + k * LANE_STRIDE;
+    return { browser, base: b, ports: STACK_PORT_OFFSETS.map((o) => b + o) };
+  });
+  const owner = new Map();
+  for (const l of lanes) {
+    for (const p of l.ports) {
+      if (p > 65535) throw new Error(`base ${base}: ${l.browser}'s stack (base ${l.base}) would need port ${p}, past 65535: pick a lower HANA_E2E_PORT_BASE`);
+      if (BROWSER_BLOCKED_PORTS.includes(p)) {
+        throw new Error(`base ${base}: ${l.browser}'s stack (base ${l.base}) would use port ${p}, which browsers refuse (the Fetch standard's bad ports): pick another HANA_E2E_PORT_BASE`);
+      }
+      if (owner.has(p)) throw new Error(`base ${base}: ${owner.get(p)}'s and ${l.browser}'s stacks would both use port ${p}`);
+      owner.set(p, l.browser);
+    }
+  }
+  return lanes;
+}
+
+/** Whether the browsers' stacks run beside the sandbox suite's lanes (after the pack check), or after them. */
+export const BROWSERS_BESIDE_SANDBOX = true;
+
+/**
+ * Playwright workers per stack: null keeps Playwright's default (half the cores) for one stack; several stacks share
+ * E2E_WORKERS_PER_CORE × cores between them, at least 2 each.
+ */
+export const E2E_WORKERS_PER_CORE = 1;
+export function e2eWorkers(cpus, stacks) {
+  if (stacks <= 1) return null;
+  return Math.max(2, Math.floor((cpus * E2E_WORKERS_PER_CORE) / stacks));
+}
+
+/** The ports a run's stacks use, as a range for messages: `base … last`. */
+export const lanesSpan = (lanes) => `${lanes[0].base} … ${lanes.at(-1).base + STACK_SPAN - 1}`;
+
+/** Whether something listens on 127.0.0.1:`port` (a connection is accepted). */
+function listening(port) {
+  return new Promise((res) => {
+    const s = createConnection({ host: '127.0.0.1', port });
+    s.setTimeout(1000);
+    s.once('connect', () => {
+      s.destroy();
+      res(true);
+    });
+    s.once('timeout', () => {
+      s.destroy();
+      res(false);
+    });
+    s.once('error', () => res(false));
+  });
+}
+
+/**
+ * Checks before the run that the browsers' stacks can have their ports: every one must be free. Each run starts its
+ * own stacks: a stack already up, even this checkout's on exactly that base, is refused too (one left running by a
+ * stopped run kept its ports and health check but died at its next log line, its stdout gone, D942), and anything
+ * else (another run's stack on an overlapping base, the machine's own servers) is an error now, not a timeout or a
+ * wrong stack 15 minutes in.
+ *
+ * @returns {Promise<string | null>} the error, or null
+ */
+export async function checkLanePorts(lanes, { isListening = listening, health = stackHealth } = {}) {
+  const problems = [];
+  for (const l of lanes) {
+    const busy = [];
+    for (const p of l.ports) if (await isListening(p)) busy.push(p);
+    if (busy.length === 0) continue;
+    const stack = await health(l.base + 30);
+    problems.push(`${l.browser}'s stack (base ${l.base} … ${l.base + STACK_SPAN - 1}): port${busy.length > 1 ? 's' : ''} ${busy.join(', ')} in use${stack ? ` (an e2e stack is up on base ${l.base}: stop it, \`node --import tsx src/server/main.ts\` in apps/e2e)` : ''}`);
+  }
+  if (problems.length === 0) return null;
+  return [
+    `the Playwright stacks' ports are taken: ${problems.join('; ')}.`,
+    `This run's stacks use ${lanesSpan(lanes)} (${lanes.length} stack${lanes.length === 1 ? '' : 's'} ${LANE_STRIDE} apart, each base … base + ${STACK_SPAN - 1}).`,
+    'Another run, a stack left running or another server is on them: stop it, or set HANA_E2E_PORT_BASE to a base whose range is free',
+    `(runs side by side: bases at least ${PORT_BASE_SPACING.full} apart when any of them is --full, ${PORT_BASE_SPACING.default} for the default tier).`,
+  ].join('\n');
+}
+
+/** How far apart two runs' HANA_E2E_PORT_BASE must be so their stacks never meet (docs/operations.md, D942). */
+export const PORT_BASE_SPACING = Object.freeze({ default: 100, full: 200 });
+
+/** Whether an e2e stack answers its health check on `apiPort`. */
+async function stackHealth(apiPort) {
+  try {
+    const res = await fetch(`http://127.0.0.1:${apiPort}/__e2e/health`, { signal: AbortSignal.timeout(2000) });
+    const body = await res.json();
+    return res.ok && typeof body?.fingerprint === 'string';
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The steps of a run, in phases, cheapest first: phases one after another; in a phase, lanes side by side and a
@@ -329,7 +528,19 @@ export const SANDBOX_TEST_THREADS = 8;
  *   forge?: boolean, evmDeps?: boolean, anvil?: boolean }} o forge, evmDeps, anvil: whether Foundry's forge, the delegate's
  *   dependencies and anvil (with cast) are there
  */
-export function plan({ mode, files, pkgs, reads, dirty = false, cpus = availableParallelism(), forge = hasForge(), evmDeps = hasEvmDeps(), anvil = hasAnvil() }) {
+export function plan({
+  mode,
+  files,
+  pkgs,
+  reads,
+  dirty = false,
+  cpus = availableParallelism(),
+  forge = hasForge(),
+  evmDeps = hasEvmDeps(),
+  anvil = hasAnvil(),
+  portBase = runPortBase,
+  sandboxTests = sandboxBinaries(),
+}) {
   const scope = mode === 'full' ? null : files;
   const sel = selectPackages(scope, pkgs, reads);
   const jobs = scope === null || scope.some((f) => VERIFY_FILES.includes(f)) ? { rust: true, web: true, evm: true } : { ...classify(scope), evm: evmChanged(scope) };
@@ -337,6 +548,17 @@ export function plan({ mode, files, pkgs, reads, dirty = false, cpus = available
   const unit = sel.all ? sel : { ...sel, names: sel.names.filter((n) => !DOCS_PACKAGES.includes(n)) };
   const notQuick = mode === 'quick' ? 'not in --quick' : null;
   const browsers = mode === 'full' ? BROWSERS : ['chromium'];
+  const webSkip = notQuick ?? (jobs.web ? null : 'no web change');
+  const sandboxSkip = notQuick ?? (jobs.rust ? null : 'no Rust change');
+  // The ports are worked out (and checked) only when the browsers run: a bad base fails a run that needs it.
+  const stacks = webSkip ? browsers.map((browser) => ({ browser, base: null, ports: [] })) : browserLanes(typeof portBase === 'function' ? portBase() : portBase, browsers);
+  const threads = ['--', `--test-threads=${SANDBOX_TEST_THREADS}`];
+  const sandboxSolo = SANDBOX_SOLO_BINARIES.filter((b) => sandboxTests.includes(b));
+  const sandboxBeforeApi = sandboxTests.includes(SANDBOX_BEFORE_API) ? [SANDBOX_BEFORE_API] : [];
+  const sandboxRest = sandboxTests.filter((b) => !sandboxSolo.includes(b) && !sandboxBeforeApi.includes(b));
+  const perStack = e2eWorkers(cpus, stacks.length);
+  const unitLead = unit.all || unit.names.includes(UNIT_LEAD);
+  const unitRest = unit.all ? unit : { ...unit, names: unit.names.filter((n) => n !== UNIT_LEAD) };
 
   const step = (id, title, phase, run, skip = null, lane = id) => ({ id, title, phase, lane, run, skip });
   const cmd = (c, args, cwd = '.', env = {}) => ({ cmd: c, args, cwd, env });
@@ -364,6 +586,9 @@ export function plan({ mode, files, pkgs, reads, dirty = false, cpus = available
     // tests, D140), into its own target directory. Before a deploy, not each merge. Skips (passing) without cargo-near
     // or Rust at the recorded versions, and says so in its log.
     step('reviewed-near', 'reviewed NEAR rebuild (code hashes)', 1, [cmd('pnpm', ['--filter', '@hana-id/scripts', 'run', 'reviewed-near-rebuild'])], mode === 'full' ? null : 'only in --full', 'contract'),
+    // The sandbox suite's test binaries, compiled here beside the other builds (from cold every core for a minute or
+    // two), so its lanes later only run them.
+    step('sandbox-build', 'sandbox e2e build (cargo test --no-run)', 1, [cmd('cargo', ['test', '--locked', '--no-run'], SANDBOX_CRATE)], sandboxSkip),
     // The EVM delegate (D841): the formatting, its Foundry tests, then the checked-in artifacts and test vector against the build. An
     // optional toolchain, as the browsers are: without forge, or before `pnpm install`, it skips and says why.
     step('evm', 'EVM delegate (forge fmt, test + artifacts check)', 1, [
@@ -375,28 +600,52 @@ export function plan({ mode, files, pkgs, reads, dirty = false, cpus = available
         : !evmDeps ? 'its Solidity dependencies are not installed (run `corepack pnpm install`, then verify again)' : null)),
     // Needs the network and cargo-audit, and an advisory can fail it with no change here: before a deploy, not each merge.
     step('audit', 'dependency advisories', 1, [cmd('node', ['scripts/dep-audit.mjs'])], mode === 'full' ? null : 'only in --full'),
-    // CI=true as in CI: vitest then fails on a stray `.only`. pnpm's default 4 at a time, for the PGlite suites; a
-    // phase of their own with the light docs checks.
-    step('unit', `unit tests (${count(unit)})`, 2, [recursive('test', unit, 4, { CI: 'true' })], empty(unit)),
+    // CI=true as in CI: vitest then fails on a stray `.only`. 4 packages at a time (pnpm's default), for the PGlite and
+    // workerd suites; a phase of their own with the light docs checks. The API's suite, the longest by far, starts at
+    // once in a lane of its own (D942: pnpm's dependency order started it last, after core, env and console-core), and
+    // the rest share the other 3.
+    ...(unitLead
+      ? [step('unit-api', `unit tests (${UNIT_LEAD})`, 2, [cmd('pnpm', ['--filter', UNIT_LEAD, '--reporter=append-only', 'test'], '.', { CI: 'true' })])]
+      : []),
+    step('unit', `unit tests (${unitLead ? `${unitRest.all ? 'all packages' : `${unitRest.names.length} package${unitRest.names.length === 1 ? '' : 's'}`} but ${UNIT_LEAD}` : count(unit)})`, 2,
+      [unitLead && unitRest.all ? cmd('pnpm', ['-r', '--filter', `!${UNIT_LEAD}`, `--workspace-concurrency=${UNIT_CONCURRENCY - 1}`, '--reporter=append-only', 'test'], '.', { CI: 'true' }) : recursive('test', unitRest, UNIT_CONCURRENCY - (unitLead ? 1 : 0), { CI: 'true' })],
+      empty(unitRest)),
     step('docs', 'docs checks (playbooks, integration guide)', 2, [
       cmd('pnpm', [...DOCS_PACKAGES.flatMap((n) => ['--filter', n]), '--reporter=append-only', 'test'], '.', { CI: 'true' }),
       ...DOCS_FILES.map((d) => cmd('pnpm', ['--filter', d.pkg, 'exec', 'vitest', 'run', d.file], '.', { CI: 'true' })),
     ]),
-    // The sandbox nodes take ephemeral ports (near-sandbox asks the OS for free ones); the Playwright stack its fixed
-    // HANA_E2E_PORT_BASE … +50 (4410 by default), below the ephemeral range. The pack check and Playwright share a
-    // lane, one after the other as before: pack's `build:lib` rewrites packages/web/src/envs.generated.ts and the SDK's
-    // dist/ while the stack's build bundles @hana-id/web's pages.
-    // Then the API's NEAR meta-transaction tests on the binary that run downloaded (apps/api test-sandbox/, D731).
-    step('sandbox', 'sandbox e2e (near-workspaces)', 3, [
-      cmd('cargo', ['test', '--locked', '--', `--test-threads=${SANDBOX_TEST_THREADS}`], 'contracts/integration-tests'),
+    // The sandbox nodes take ephemeral ports (near-sandbox asks the OS for free ones); the Playwright stacks their fixed
+    // HANA_E2E_PORT_BASE … +50 each (below the ephemeral range). The suite's long binaries run in lanes of their own
+    // (D942: each test binary is bound by its longest test while its nodes mostly wait for blocks); the wasm builds
+    // the binaries share are locked across processes (tests/common/mod.rs `lock_beside`). Its last lane then runs the
+    // API's NEAR meta-transaction tests on the same near-sandbox binary (apps/api test-sandbox/, D731).
+    ...sandboxSolo.map((b) => step(`sandbox-${b}`, `sandbox e2e (tests/${b}.rs)`, 3, [cmd('cargo', ['test', '--locked', '--test', b, ...threads], SANDBOX_CRATE)], sandboxSkip)),
+    step('sandbox', `sandbox e2e (${sandboxBeforeApi.map((b) => `tests/${b}.rs, then `).join('')}API test:sandbox)`, 3, [
+      ...sandboxBeforeApi.map((b) => cmd('cargo', ['test', '--locked', '--test', b, ...threads], SANDBOX_CRATE)),
       cmd('pnpm', ['--filter', '@hana-id/api', 'run', 'test:sandbox'], '.', { HANA_SANDBOX_REQUIRED: '1' }),
-    ], notQuick ?? (jobs.rust ? null : 'no Rust change')),
+    ], sandboxSkip),
+    step('sandbox-rest', `sandbox e2e (${sandboxRest.length ? `tests/{${sandboxRest.join(',')}}.rs, ` : ''}lib, doc)`, 3, [
+      cmd('cargo', ['test', '--locked', '--lib', '--bins', ...sandboxRest.flatMap((b) => ['--test', b]), ...threads], SANDBOX_CRATE),
+      cmd('cargo', ['test', '--locked', '--doc'], SANDBOX_CRATE),
+    ], sandboxSkip),
     // EVM gas sponsorship on a local anvil (D868): the real handlers and relayer object (Workers pool) and the delegate's
     // real bytecode, on its own free loopback port. Required once it runs (anvil is there): a missing node fails it.
     step('anvil', 'anvil lane (EVM sponsorship on a local node)', 3, [cmd('pnpm', ['--filter', '@hana-id/api', 'run', 'test:anvil'], '.', { HANA_ANVIL_REQUIRED: '1' })],
       notQuick ?? (!sponsor ? 'no EVM sponsorship change' : !anvil ? 'anvil not installed (no `anvil`/`cast` on PATH; contracts/evm-delegate/README.md)' : null)),
-    step('pack', 'SDK pack check', 3, [cmd('pnpm', ['run', 'pack:check'])], notQuick ?? (jobs.web ? null : 'no web change'), 'web'),
-    step('e2e', `Playwright (${browsers.join(', ')})`, 4, [cmd('pnpm', ['--filter', '@hana-id/e2e', 'run', 'e2e', '--forbid-only', ...browsers.flatMap((b) => ['--project', b])])], notQuick ?? (jobs.web ? null : 'no web change')),
+    // Before the browsers: pack's `build:lib` rewrites packages/web/src/envs.generated.ts and the SDK's dist/ while a
+    // stack's build bundles @hana-id/web's pages.
+    step('pack', 'SDK pack check', 3, [cmd('pnpm', ['run', 'pack:check'])], webSkip),
+    // One stack per browser (D942), each on its own ports and with its own build (apps/e2e/.build/base-<base>/), side
+    // by side: each stack serves the load one stack served before, and no browser's tests share another's state.
+    ...stacks.map((l, k) =>
+      Object.assign(
+        step(k === 0 ? 'e2e' : `e2e-${l.browser}`, `Playwright (${l.browser})`, BROWSERS_BESIDE_SANDBOX ? 3 : 4, [
+          cmd('pnpm', ['--filter', '@hana-id/e2e', 'run', 'e2e', '--forbid-only', '--project', l.browser, ...(perStack ? [`--workers=${perStack}`] : [])], '.', l.base === null ? {} : { HANA_E2E_PORT_BASE: String(l.base), HANA_E2E_NO_REUSE: '1' }),
+        ], webSkip),
+        { stack: l },
+        BROWSERS_BESIDE_SANDBOX ? { after: ['pack'] } : {},
+      ),
+    ),
   ];
   return { mode, selection: sel, jobs, steps };
 }
@@ -444,15 +693,39 @@ function runStep(s, logPath) {
   })();
   const stop = () => {
     stopped = true;
-    if (child?.pid) {
-      try {
-        process.kill(-child.pid, 'SIGTERM');
-      } catch {
-        // already gone
-      }
-    }
+    if (child?.pid) stopTree(child.pid);
   };
   return { done, stop };
+}
+
+/** Every descendant of `pid` (from one `ps` listing), children before their own children. */
+export function descendants(pid, table = spawnSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' }).stdout ?? '') {
+  const kids = new Map();
+  for (const line of table.split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s*$/u.exec(line);
+    if (m) kids.set(Number(m[2]), [...(kids.get(Number(m[2])) ?? []), Number(m[1])]);
+  }
+  const out = [];
+  const queue = [pid];
+  while (queue.length) for (const k of kids.get(queue.shift()) ?? []) (out.push(k), queue.push(k));
+  return out;
+}
+
+/**
+ * Stops a step's command and everything it started: its process group, and every descendant by pid, since some leave
+ * the group (Playwright starts its webServer, the e2e stack, in a group of its own). A stack left running after its
+ * Playwright run was stopped kept its ports, answered the health check, and died at its next log line (its stdout
+ * gone), failing the next run's tests (D942).
+ */
+function stopTree(pid) {
+  const all = descendants(pid);
+  for (const target of [-pid, ...all]) {
+    try {
+      process.kill(target, 'SIGTERM');
+    } catch {
+      // already gone
+    }
+  }
 }
 
 /** A phase's lanes, of its steps that run (not skipped), in plan order: [lane, steps][]. */
@@ -509,8 +782,17 @@ export async function schedule(p, { run = runStep, log = console.log, logDir } =
     if (running.size) log(`  …      still running: ${[...running.keys()].join(', ')} (${fmt(Date.now() - t0)} in)`);
   }, 60_000);
 
+  // Each step's end (whatever its result), for the steps that wait on another lane's step (`after`, D942).
+  const ended = new Map(p.steps.map((s) => {
+    let resolve;
+    const promise = new Promise((r) => (resolve = r));
+    if (s.skip) resolve();
+    return [s.id, { promise, resolve }];
+  }));
   const runLane = async (steps) => {
     for (const s of steps) {
+      if (failed) return;
+      if (s.after?.length) await Promise.all(s.after.map((id) => ended.get(id)?.promise));
       if (failed) return;
       const logPath = join(dir, `${s.id}.log`);
       const start = Date.now() - t0;
@@ -530,7 +812,10 @@ export async function schedule(p, { run = runStep, log = console.log, logDir } =
         results.set(s.id, { result: 'FAIL', ms: out.ms, start });
         log(`  FAIL   ${s.title} (${fmt(out.ms)})`);
         for (const [id, other] of running) if (id !== s.id) other.stop();
+        // Nothing else starts: a step waiting on another lane's step stops waiting.
+        for (const e of ended.values()) e.resolve();
       }
+      ended.get(s.id).resolve();
     }
   };
   try {
@@ -552,13 +837,21 @@ export async function schedule(p, { run = runStep, log = console.log, logDir } =
  * binary another checkout already has can be reused (docs/operations.md "CI and git", the sandbox e2e).
  */
 export function failureHint(stepId, log) {
-  if (stepId === 'sandbox' && /Could not install sandbox|failed to run custom build command for `near-workspaces/u.test(log)) {
+  if (/^sandbox(?:-|$)/u.test(stepId) && /Could not install sandbox|failed to run custom build command for `near-workspaces/u.test(log)) {
     return 'hint: the near-sandbox binary did not download; set NEAR_SANDBOX_BIN_PATH to one another checkout has and run again (docs/operations.md "CI and git", the sandbox e2e).';
   }
   return null;
 }
 
 async function execute(p) {
+  const stacks = p.steps.filter((s) => s.stack && !s.skip).map((s) => s.stack);
+  if (stacks.length) {
+    const taken = await checkLanePorts(stacks);
+    if (taken) {
+      console.log(`verify: ${taken}\nNothing was run.`);
+      return 1;
+    }
+  }
   const { results, failed, ms, logDir } = await schedule(p);
   if (failed) {
     console.log(`\n--- ${failed.s.title}: \`${failed.out.failed}\`${failed.out.cwd === '.' ? '' : ` (in ${failed.out.cwd})`} failed. Last lines of ${failed.log}:\n`);
@@ -627,7 +920,13 @@ async function main() {
       ? { files: null, reason: 'everything (--all or --full)' }
       : changedFiles(o.base);
   const dirty = !o.files && git(['status', '--porcelain']).stdout.trim() !== '';
-  const p = plan({ mode: o.mode, files: change.files, pkgs, reads, dirty });
+  let p;
+  try {
+    p = plan({ mode: o.mode, files: change.files, pkgs, reads, dirty });
+  } catch (e) {
+    console.error(`verify: ${e.message}`);
+    process.exit(2);
+  }
   if (o.json) {
     console.log(JSON.stringify({ mode: p.mode, change: change.reason, files: change.files, selection: p.selection, jobs: p.jobs, steps: p.steps }, null, 2));
     return;
@@ -636,7 +935,9 @@ async function main() {
   console.log(`verify ${o.mode === 'default' ? '(default)' : `--${o.mode}`} at ${head}${dirty ? ' + uncommitted changes' : ''}`);
   console.log(`  change:   ${change.reason}`);
   console.log(`  packages: ${p.selection.all ? 'all' : p.selection.names.join(', ') || 'none'} (${p.selection.reason})`);
-  console.log(`  jobs:     Rust ${p.jobs.rust ? 'affected' : 'not affected'}, web ${p.jobs.web ? 'affected' : 'not affected'}, EVM ${p.jobs.evm ? 'affected' : 'not affected'}\n`);
+  console.log(`  jobs:     Rust ${p.jobs.rust ? 'affected' : 'not affected'}, web ${p.jobs.web ? 'affected' : 'not affected'}, EVM ${p.jobs.evm ? 'affected' : 'not affected'}`);
+  const stacks = p.steps.filter((s) => s.stack && !s.skip).map((s) => s.stack);
+  console.log(stacks.length ? `  ports:    ${lanesSpan(stacks)} (${stacks.map((l) => `${l.browser} ${l.base}`).join(', ')}; HANA_E2E_PORT_BASE)\n` : '');
   if (o.plan) {
     for (const s of p.steps) {
       console.log(`${s.skip ? 'skip   ' : `phase ${s.phase}`}  ${s.title}${s.skip ? ` (${s.skip})` : s.lane === s.id ? '' : ` (lane ${s.lane}: one step after another)`}`);

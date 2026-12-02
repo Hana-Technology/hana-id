@@ -6,7 +6,7 @@
 // named (the report has no per-user field). The figures are the server's: the page adds nothing up (D373).
 import type { AppSummary, UsageRow } from '@hana-id/console-core';
 import { useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams } from 'react-router';
 import { useApi, utcDay } from '../lib.tsx';
 import { Empty, ErrorNote, Field, Loading, PageHeader } from '../ui.tsx';
 import { near, usd } from '../units.ts';

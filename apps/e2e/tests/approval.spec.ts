@@ -9,8 +9,10 @@ import {
   type App,
   VAULT_FRAME,
   approve,
+  KEEP_OPEN_MS,
   clickClosing,
   clickLauncher,
+  closeOf,
   errorCode,
   errorOf,
   launcher,
@@ -142,6 +144,26 @@ test('after an answer the popup says what happened, counts down, and Close now e
   await expect(next.locator('header.app p').first()).toHaveText('From E2E Partner');
   await reject(next);
   expect(await errorCode(page, 'third')).toBe(4001);
+});
+
+// The specs whose subject is the next window close each answered one with Close now (fixtures.ts closeAnswered, D942);
+// this is where the window's own close is checked in the browsers.
+test('an answered popup closes by itself when its countdown ends, and the next request opens a new one (D471)', async ({ page }) => {
+  await loggedIn(page);
+  await runAction(page, 'first', 'personalSign', 'one');
+  const popup = await clickLauncher(page, 'Review in Journear Passport');
+  await approve(popup);
+  expect(await okValue(page, 'first')).toMatchObject({ valid: true });
+  await expect(popup.locator('p.countdown')).toHaveText(/^Closing in \d+ s$/u);
+  const answeredAt = Date.now();
+  await closeOf(popup, KEEP_OPEN_MS + 10_000);
+  // By itself, at the end of the countdown: not at once, and not by the test (it touches nothing in the window).
+  expect(Date.now() - answeredAt).toBeGreaterThan(KEEP_OPEN_MS - 3_000);
+  await runAction(page, 'second', 'personalSign', 'two');
+  const next = await clickLauncher(page, 'Review in Journear Passport');
+  expect(next).not.toBe(popup);
+  await reject(next);
+  expect(await errorCode(page, 'second')).toBe(4001);
 });
 
 test('a follow-up request appears in the same open popup and needs its own guarded Approve', async ({ page }) => {

@@ -121,11 +121,12 @@ sits 16 px under the stuck bar when the sign-in's notice comes: it moves down by
 On the phones Continue keeps its place in the window. The end keeps the warning's height; Continue is off again after
 each change and after signing in again, then can be armed; the heading, Back, Continue and a Copy button focused by Tab
 (Option+Tab in WebKit) are each the element at their own centre; a failed copy's line moves nothing. An email account
-with a long address, at 390 and 320 px: the end by the API's 401 on a search (the who line keeps its height when the
-address is masked), a sign-in again by code in the bar (its controls reachable at 390 × 844, 320 × 568, 640 × 360 and
-320 × 300; a toast stays in the window at 320 × 568 and 640 × 360), then the notice; the page's clock only moves
-forward. The page has one `header`, no `nav`, and a skip link that moves focus to `main#app` without changing the
-page's address.
+with a long address, at 390 and 320 px, and both again with the address's font (IBM Plex Sans 600) failing to load: the
+end by the API's 401 on a search (the who line keeps its height when the address is masked, each of its lines 20 px
+whatever face draws the address, D944), a sign-in again by code in the bar (its controls reachable at 390 × 844,
+320 × 568, 640 × 360 and 320 × 300; a toast stays in the window at 320 × 568 and 640 × 360), then the notice; the
+page's clock only moves forward. The page has one `header`, no `nav`, and a skip link that moves focus to `main#app`
+without changing the page's address.
 
 A wallet used on more apps than one answer carries (D922): `tests/home.spec.ts` "more apps than the list carries" routes
 a list of 10 of 24 apps with `appsTotal`, checks the row's "and 14 more apps", the wallet page's line and "Show all apps"
@@ -468,10 +469,18 @@ the fingerprint check below then refuses, and `HANA_E2E_PORT_BASE` picks another
 `apps/e2e`. A base
 whose ports include one of the Fetch standard's blocked ports (5060, 5061, 6000, 6665–6669, 10080, …) is refused, since
 no browser connects there. Outside CI
-Playwright reuses a stack that is already listening on them. `tests/global-setup.ts` fails the run unless that stack
+Playwright reuses a stack that is already listening on them (not under `pnpm verify`, which sets `HANA_E2E_NO_REUSE=1`:
+its stacks are always its own, and a taken port fails the run at the stack's start, D942). `tests/global-setup.ts` fails the run unless that stack
 is this checkout's current code (`src/fingerprint.ts`: this package's path, the port base and the sources the stack
 is built from), so another worktree's stack, an unrelated server, or one started before an edit, is never tested by
-mistake; the error says to stop it or pick another base. In
+mistake; the error says to stop it or pick another base. Each base builds into a folder of its own,
+`.build/base-<base>/` (`src/stack.ts` `BUILD_DIR`: the bundles inline the origins), so stacks on different bases in one
+checkout never build over each other; the relayer key stays in `.build/` itself, shared. Playwright's output (traces of
+failed tests) goes to `test-results/base-<base>/` the same way: a run empties its output folder when it starts and
+each worker's artifacts folder when it ends, so two runs sharing one deleted each other's traces mid-test. `pnpm verify --full` uses this
+to run one stack per browser side by side, on the base, base + 60 and base + 120 (`scripts/verify.mjs`
+`browserLanes`, D942; the default tier runs Chromium alone on the base): such a run needs base … base + 170 free, and
+verify checks every one of those ports before it starts. In
 CI a test that fails and then passes on its retry fails the run (`failOnFlakyTests`): the Approve-guard and
 origin cases are timing-dependent security checks.
 
@@ -607,7 +616,7 @@ HANA_SHOTS_DIR=<dir> corepack pnpm --filter @hana-id/e2e e2e tests/partner-label
 ```
 
 **The partner console in the lanes (D899, `src/server/lane-console.ts`).** Each browser lane also serves apps/console's
-real Worker and its SPA (built by `src/build.ts` into `.build/console/`) on an origin of its own
+real Worker and its SPA (built by `src/build.ts` into `.build/base-<base>/console/`) on an origin of its own
 (`http://127.0.0.1:<base+37 | +38 | +39>`, chromium, firefox, webkit) and its auth origin (`<base+42 | +43 | +44>`),
 over the lane's own API and console D1. Two stand-ins sit at its edge, as the Access stand-in does for the admin
 portal: `GET /__e2e/console/sign-in?to=/path` makes the lane labels org's owner (the scope's on-chain owner on the lane's

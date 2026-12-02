@@ -71,14 +71,35 @@ export interface Sandbox {
   stop(): void;
 }
 
-/** Starts a node and waits until it answers `status` with a block. */
+/** A node that ended before it answered (its ports taken in between). */
+class EarlyExit extends Error {}
+
+/**
+ * Starts a node and waits until it answers `status` with a block. A node that ends before it answers is started once
+ * more on fresh ports, and the test's output says so (D942: the files and the Rust lanes take ports side by side, and a
+ * port picked free can be taken before the node binds it); a second early end fails.
+ */
 export async function startSandbox(bin: string): Promise<Sandbox> {
+  try {
+    return await startOnce(bin);
+  } catch (e) {
+    if (!(e instanceof EarlyExit)) throw e;
+    console.warn(`near-sandbox start RETRIED on fresh ports: ${e.message}`);
+    return startOnce(bin);
+  }
+}
+
+async function startOnce(bin: string): Promise<Sandbox> {
   const home = mkdtempSync(join(tmpdir(), 'hana-meta-sandbox-'));
   const init = spawn(bin, ['--home', home, 'init'], { stdio: 'ignore' });
   await new Promise<void>((res, rej) => init.on('exit', (code) => (code === 0 ? res() : rej(new Error(`near-sandbox init exited ${code}`)))));
   const rpcPort = await freePort();
   const netPort = await freePort();
   const node: ChildProcess = spawn(bin, ['--home', home, 'run', '--rpc-addr', `127.0.0.1:${rpcPort}`, '--network-addr', `127.0.0.1:${netPort}`], { stdio: 'ignore' });
+  // A node that ends before it answers (its port taken in between, by another file's node or the Rust lanes': the
+  // files and those lanes run side by side, D942) fails here at once, saying so, not after the minute below.
+  let exited: string | null = null;
+  node.once('exit', (code, signal) => (exited = `near-sandbox exited (${signal ?? code}) before answering on 127.0.0.1:${rpcPort} (network ${netPort})`));
   const rpcUrl = `http://127.0.0.1:${rpcPort}`;
   const stop = () => {
     node.kill('SIGKILL');
@@ -92,6 +113,10 @@ export async function startSandbox(bin: string): Promise<Sandbox> {
       if ((j.result?.header?.height ?? 0) > 1) break;
     } catch {
       // not up yet
+    }
+    if (exited) {
+      stop();
+      throw new EarlyExit(exited);
     }
     if (Date.now() > deadline) {
       stop();

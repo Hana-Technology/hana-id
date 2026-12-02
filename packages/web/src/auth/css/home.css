@@ -343,8 +343,13 @@ body.home-page > main:focus {
   flex: none;
 }
 
+/* The address may be drawn in another face than the rest of its line (seen with its font late or failed to load):
+   with the line's own 20 px its box sat on that face's baseline and made each of its lines 21 px or more, so the lines
+   kept below (20 px each) came up short and the bar shrank at the end (D944). A box no taller than the line's keeps
+   every line at 20 px whatever face draws the address; with the font loaded nothing moves. */
 .home-who .mail-address {
   color: var(--jp-fg);
+  line-height: 0;
 }
 
 /* The line keeps the lines it took when its words get shorter (home-page.ts replaceWho, a class on the bar's account

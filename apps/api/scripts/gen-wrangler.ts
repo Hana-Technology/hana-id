@@ -35,6 +35,7 @@ import { IDENTITY_SECRET_FILES, identitySealKeyId, type Manifest, type PinnedSpo
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { IDENTITY_RATE_LIMITS } from '../src/identity/limits.ts';
+import { PLATFORM_RATE_LIMITS } from '../src/platform/ip-limit.ts';
 import { VAULT_RATE_LIMITS } from '../src/vault/limits.ts';
 import { nearRelayVar } from '../src/near/relay-config.ts';
 import { checksumEvmAddress, evmSponsorVar, parseEvmSponsorConfig } from '../src/evm/sponsor-config.ts';
@@ -224,9 +225,10 @@ export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriv
     ...(opts.usageHyperdriveId ? { hyperdrive: [{ binding: 'USAGE_DB', id: opts.usageHyperdriveId, localConnectionString: LOCAL_USAGE_CONNECTION_STRING }] } : {}),
     // The EVM relayer only with evm.sponsor (durableObjectsConfig).
     ...durableObjectsConfig(m.evm?.sponsor !== undefined),
-    // The vault's per-IP and per-share flood limits and the identity token's per-session one, counted where the
-    // request runs with no network hop (D95).
-    ratelimits: [...VAULT_RATE_LIMITS, ...IDENTITY_RATE_LIMITS].map((r) => ({ name: r.name, namespace_id: r.namespace_id, simple: { ...r.simple } })),
+    // The vault's per-IP and per-share flood limits, the identity token's per-session and per-root ones, and the
+    // platform API's per-IP flood brake and its self-revoke allowance (D943), counted where the request runs with no
+    // network hop (D95).
+    ratelimits: [...VAULT_RATE_LIMITS, ...IDENTITY_RATE_LIMITS, ...PLATFORM_RATE_LIMITS].map((r) => ({ name: r.name, namespace_id: r.namespace_id, simple: { ...r.simple } })),
     // Every 15 min, one trigger (the free plan allows 5 per account): every run syncs Google's JWKS with hana-signer
     // (proposals and matured executions, src/issuer-keys.ts) and records the JWKS kids; the run at :00 also does
     // vault maintenance (src/index.ts isHourlyRun).

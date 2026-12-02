@@ -40,7 +40,11 @@ the page.
   The relayed flow is the hosted demo's guestbook write (D750, D751, D788): the account's key nonce, the latest final
   block and the balance are read before the click (when the passport shows, on pointer or focus over a collect button
   or the note box, which also activates a new account, and every 30 s), so the click signs at once and the approval
-  opens in it; without a fresh read the click calls `hana.prepareApproval()` first. Activate and relay are retried for
+  opens in it; without a fresh read the click calls `hana.prepareApproval()` first. The first stamp right after the
+  page created the account says "Setting up your account… this takes a few seconds the first time. Then approve the stamp in
+  the Journear Passport window." while Journear Passport waits (up to 10 s) for the new account to show on NEAR, so one
+  click is enough (D941); if it still doesn't show, the slot says "Your account is still being set up. Nothing was
+  lost. Wait a few seconds, then try again." and the next click reads afresh. Activate and relay are retried for
   about 20 s while the API answers `409 near_account_unrecorded`; a `delegate_nonce_used` is rebuilt above the
   relayer's nonce and asked once more. A relay that timed out with its transaction sent shows "Sent, still confirming"
   with the NearBlocks link (D788). Gas on each `collect` is the manifest's relay cap (`near.relay.maxGasTgas`, 10 Tgas

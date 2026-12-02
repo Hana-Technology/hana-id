@@ -54,6 +54,9 @@
 //   POST /__e2e/near-code             {account, codeHash, fallbackCodeHash?}: the account's code on the mocked chain as
 //                                     `view_account` answers it on the env's rpc, and on its rpcFallback (the same unless
 //                                     given: D900's two providers agreeing or not); codeHash null forgets the account
+//   POST /__e2e/near-final-lag        {account, primaryMs, fallbackMs}: D941: once the account is created on the mocked
+//                                     chain, its key stays invisible at final finality this long on the env's rpc and
+//                                     its rpcFallback (optimistic reads see it at once), as testnet's providers lag
 //   GET  /__e2e/app-reads?pk=<pk>     {reads: [ms…]}: when the vault's GET /v1/app reads of that app arrived (D896: a test
 //                                     waits for the vault's labels read to be older than its freshness window)
 //   GET  /__e2e/wallets?address=<a>   [{userId, supportCode, internalId, scopeId, wallets: [{chain, address}],
@@ -251,6 +254,8 @@ export class MockApi {
       VAULT_STATUS_SHARE_LIMIT: allowAllRateLimit,
       IDENTITY_SESSION_LIMIT: allowAllRateLimit,
       IDENTITY_ROOT_LIMIT: allowAllRateLimit,
+      PLATFORM_IP_LIMIT: allowAllRateLimit,
+      PLATFORM_REVOKE_IP_LIMIT: allowAllRateLimit,
       ...identityBindings(serves.apiUrl),
       // The wallet directory's user ids (D312): a throwaway uid key, as usage-setup sets it on a real env.
       USER_ID_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'),
@@ -709,6 +714,13 @@ export class MockApi {
       if (typeof account !== 'string' || !(codeHash === null || typeof codeHash === 'string') || !(fallbackCodeHash === undefined || typeof fallbackCodeHash === 'string')) return json(400, { error: 'bad_request' });
       if (codeHash === null) this.chain.contractCode.delete(account);
       else this.chain.contractCode.set(account, { primary: codeHash, fallback: fallbackCodeHash ?? codeHash });
+      return json(200, {});
+    }
+    if (p === '/__e2e/near-final-lag' && req.method === 'POST') {
+      const { account, primaryMs, fallbackMs } = (await req.json()) as { account?: unknown; primaryMs?: unknown; fallbackMs?: unknown };
+      const ms = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= 60_000;
+      if (typeof account !== 'string' || !ms(primaryMs) || !ms(fallbackMs)) return json(400, { error: 'bad_request' });
+      this.chain.finalLag.set(account, { primaryMs, fallbackMs });
       return json(200, {});
     }
     if (p === '/__e2e/app-reads' && req.method === 'GET') return json(200, { reads: this.appReads.get(url.searchParams.get('pk') ?? '') ?? [] });

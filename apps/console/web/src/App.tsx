@@ -2,7 +2,7 @@
 // for every path that isn't an asset or `/api/*`. An app's sections are nested routes under `/orgs/:org/apps/:app`
 // (its overview is the app's own URL, as before). Every page shares one toast stack (toast.tsx).
 import { Suspense, lazy } from 'react';
-import { Route, Routes } from 'react-router-dom';
+import { Route, Routes } from 'react-router';
 import { ActionPage } from './pages/Action.tsx';
 import { AppLayout, AppsList } from './pages/Apps.tsx';
 import { Branding } from './pages/app/Branding.tsx';

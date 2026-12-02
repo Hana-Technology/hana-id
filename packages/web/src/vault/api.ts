@@ -250,7 +250,7 @@ export class VaultApi {
 
   /**
    * POST /v1/vault/revoke. `o.signal` ends the wait; `o.keepalive` lets the request finish after this frame is gone (a
-   * logout's revoke runs after the reply, D949): the body is a few hundred bytes, far under the browser's keepalive cap.
+   * logout's revoke is not awaited, D949): the body is a few hundred bytes, far under the browser's keepalive cap.
    */
   async revoke(body: ShareActionBody, o: { signal?: AbortSignal; keepalive?: boolean } = {}): Promise<void> {
     await this.post('/v1/vault/revoke', body, isRevokeShareResponse, undefined, { ...(o.signal ? { signal: o.signal } : {}), ...(o.keepalive ? { keepalive: true } : {}) });

@@ -294,7 +294,16 @@ behaviour changed: an EVM disconnect now signs the user out (step 2 below). Repl
 - From Journear Passport's side, with every SDK version: `await hana.logout()` (and so a disconnect) finishes as soon
   as this device is signed out. The saved sign-in is gone, open Journear Passport windows are closed and every tab of
   your site is told; Journear Passport's servers are told right after, in the background. A page that reloads or
-  leaves straight after a sign-out stays signed out. Before, `logout()` also waited for the servers.
+  leaves straight after a sign-out stays signed out. Before, `logout()` also waited for the servers. A sign-in still
+  running in another tab of your site ends too (`login_cancelled`), and a tab that missed the sign-out (asleep, or
+  kept by the browser's back and forward buttons) signs out when it is shown again or before it signs anything.
+  Rarely, `logout()` now rejects with `storage_unavailable` and `data.reason: 'logout_incomplete'`: the browser
+  wouldn't delete the saved sign-in and Journear Passport couldn't be reached either. The user is signed out in that
+  tab; show `error.userMessage` and let them try again.
+- What stays, if Journear Passport's servers never hear of a sign-out (the network failed, the page closed first):
+  the sign-in can't be used on this device any more, but until it times out (2 hours unused, by default) Passport Home
+  still lists it as active, and someone who copied this browser's stored data in that time could still use it. A
+  sign-out that hangs makes `eth_accounts` and `eth_requestAccounts` wait up to 5 seconds.
 
 **Upgrading from 0.5.0 to 0.5.1:**
 
@@ -772,7 +781,9 @@ button.addEventListener('click', async () => {
   know).
 - `await hana.logout()` signs this app out on this device, in every tab, for every chain. It sends no transaction. It
   finishes once this device is signed out (the saved sign-in gone, every tab told), without waiting for Journear
-  Passport's servers, which are told right after; so a reload or a new page straight after it stays signed out. A
+  Passport's servers, which are told right after; so a reload or a new page straight after it stays signed out. It
+  rejects only if the browser keeps the saved sign-in and the servers can't be reached (`storage_unavailable`,
+  `logout_incomplete`; 0.5.1's notes). A
   wallet library's disconnect does the same: the Stellar Wallets Kit module's `disconnect()`, and on EVM
   `wallet_revokePermissions` for `eth_accounts`, which wagmi's `disconnect` sends (SDK 0.5.1). The next sign-in shows
   Google's account chooser, so the user can pick another account.
@@ -2278,7 +2289,7 @@ window, not returned.
 | `session_consumed` | Someone replayed the login transaction first | the vault offers "Continue signing in" |
 | `rate_limited`, `app_suspended`, `origin_not_allowed`, `api_unavailable` | From Journear Passport's API (`rate_limited` also after 3 key exports of one account in an hour), or NEAR's RPC couldn't be read. `api_unavailable` with `data.reason`: `mainnet_demo_unconfirmed` (Journear's sandbox mainnet demo couldn't be confirmed on, section 12), `email_match_unavailable` (Journear Passport's email service didn't answer for a new Google user), `path_unconfirmed` (a linked sign-in method's wallet couldn't be confirmed on both of Journear Passport's NEAR providers), `path_disputed` (they disagree: report it), `share_unconfirmed` (a signature or an identity token: Journear Passport's API couldn't confirm for 3 minutes that this device is still signed in, "Signed out from Journear Passport" in section 4) | back off, or contact Journear |
 | `near_*` reasons, and the codes of `hana.near.relay` and `hana.near.activate` | NEAR: refusals before Journear Passport's window, and Journear Passport's relay (`4100`, `rate_limited` or `api_unavailable` with the API's code in `data.reason`) | the table in [section 8, NEAR](#near-errors) |
-| `storage_unavailable` | The Journear Passport popup couldn't store what its next step needs (blocked or full browser storage) | ask the user to allow site data, or try another browser |
+| `storage_unavailable` | The Journear Passport popup couldn't store what its next step needs (blocked or full browser storage). From `logout()` with `data.reason: 'logout_incomplete'`: the browser kept the saved sign-in and Journear Passport couldn't be reached; the user is signed out in that tab | ask the user to allow site data, or try another browser; after a `logout_incomplete`, let them sign out again |
 | `busy` | An export is already running, or a sponsored action of the same user (`data.reason: 'sponsor_in_flight'`) | wait |
 | `identity_unavailable` | `getIdentityToken()`: Journear Passport's API or signer is unavailable, or this browser couldn't keep the session (`data.reason: 'no_share'`) | retry later |
 | `session_ended` | `getIdentityToken()`: the Journear Passport session is over (`sessionExpired` fires too; `data.reason: 'signed_out'` when Journear Passport signed this device out), or ends within 30 s (`data.reason: 'session_ending'`) | treat as logged out |

@@ -4,9 +4,9 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { bls12_381 as bls } from '@noble/curves/bls12-381';
 import { base58 } from '@scure/base';
 import { toHex } from '@hana-id/core';
-import { openRecordStore, recordKey } from '../../src/vault/record.ts';
+import { type RecordV1, openRecordStore, recordKey } from '../../src/vault/record.ts';
 import { bytesEqual } from '@hana-id/core';
-import type { Channel } from '../../src/vault/runtime.ts';
+import type { Channel, Locks } from '../../src/vault/runtime.ts';
 import { LOGOUT_REVOKE_TIMEOUT_MS, TOUCH_EVERY_MS } from '../../src/vault/vault.ts';
 import { OTHER as OTHER_STELLAR, PASSPHRASE } from './chains.ts';
 import {
@@ -813,6 +813,223 @@ describe('logout is local first: the device is signed out before the API answers
     expect(browser.backend.count('/v1/login')).toBe(0);
     expect(await statusOf(t)).toBe('logged_out');
     expect(await stored(browser)).toBeUndefined();
+  });
+});
+
+/** Holds every POST /v1/vault/unlock until `release()`. */
+function holdUnlocks(browser: Browser): { release: () => void; calls: () => number } {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let n = 0;
+  browser.backend.overrides.set('/v1/vault/unlock', async () => {
+    n += 1;
+    await released;
+    return undefined;
+  });
+  return {
+    release: () => {
+      browser.backend.overrides.delete('/v1/vault/unlock');
+      release();
+    },
+    calls: () => n,
+  };
+}
+
+/** Locks that work until `fail` is set, then reject every request (a broken or missing Web Locks implementation). */
+function breakableLocks(browser: Browser): { locks: Locks; fail: () => void } {
+  let failing = false;
+  return {
+    locks: {
+      request: (name, cb) => (failing ? Promise.reject(new Error('locks broken')) : browser.locks.request(name, cb)),
+      requestIfAvailable: (name, cb) => (failing ? Promise.reject(new Error('locks broken')) : browser.locks.requestIfAvailable(name, cb)),
+    },
+    fail: () => {
+      failing = true;
+    },
+  };
+}
+
+/** A store whose deletes (and read-and-delete) fail once `fail` is set: the saved sign-in can't be removed. */
+function stuckStore(browser: Browser): { fail: () => void } {
+  let failing = false;
+  browser.openStore = async () => {
+    const store = await openRecordStore(browser.idb);
+    return {
+      ...store,
+      delete: (key) => (failing && !key.startsWith('pin|') ? Promise.reject(new Error('delete refused')) : store.delete(key)),
+      take: (key) => (failing ? Promise.reject(new Error('delete refused')) : store.take(key)),
+    };
+  };
+  return {
+    fail: () => {
+      failing = true;
+    },
+  };
+}
+
+describe('the record store: updates never bring back a deleted record (D949)', () => {
+  it('update writes only over the same session, take reads and deletes in one step', async () => {
+    const { browser } = await loggedIn();
+    const store = await openRecordStore(browser.idb);
+    const r = (await store.get(KEY)) as RecordV1;
+    // Same session: written.
+    expect(await store.update(KEY, { ...r, counter: r.counter + 5 })).toBe(true);
+    expect(((await store.get(KEY)) as RecordV1).counter).toBe(r.counter + 5);
+    // Another session's record (another share id): left alone.
+    expect(await store.update(KEY, { ...r, shareId: new Uint8Array(16).fill(7), counter: 99 })).toBe(false);
+    expect(((await store.get(KEY)) as RecordV1).counter).toBe(r.counter + 5);
+    // take: the value it held, and nothing left.
+    expect(((await store.take(KEY)) as RecordV1).counter).toBe(r.counter + 5);
+    expect(await store.get(KEY)).toBeUndefined();
+    expect(await store.take(KEY)).toBeUndefined();
+    // After a delete an update writes nothing.
+    expect(await store.update(KEY, r)).toBe(false);
+    expect(await store.get(KEY)).toBeUndefined();
+  });
+});
+
+describe('logout overtakes unlocks, and fails only when nothing ended the session (D949)', () => {
+  it('a dormant session waking for a request when the logout comes: never adopted, the request ends 4900, no window, the share revoked', async () => {
+    const { browser, first } = await loggedIn();
+    browser.timers.advance(2 * HOUR);
+    expect(liveShares(browser)).toHaveLength(1);
+    const held = holdUnlocks(browser);
+    const sign = first.request('stellar_signMessage', { message: 'after logout' });
+    await until(() => held.calls() === 1, 'the wake unlock sent');
+    expect((await first.request('hana_logout')).result).toBeNull();
+    expect(await stored(browser)).toBeUndefined();
+    held.release();
+    expect((await sign).error?.code).toBe(4900);
+    expect(prkOf(first)).toBeUndefined();
+    expect(await statusOf(first)).toBe('logged_out');
+    expect(first.launcher.label).toBeNull();
+    expect(first.opened).toHaveLength(0);
+    expect((await first.request('eth_accounts')).result).toEqual([]);
+    await until(() => liveShares(browser).length === 0, 'the unlocked share revoked');
+  });
+
+  it("another tab's unlock on load holds the lock: the logout still replies with the record gone, and that tab ends logged out", async () => {
+    const { browser, first } = await loggedIn();
+    const held = holdUnlocks(browser);
+    const b = openTab(browser, { googleJwk: g.jwk });
+    tabs.push(b);
+    b.hello();
+    await until(() => held.calls() === 1, "the other tab's unlock sent");
+    expect((await first.request('hana_logout')).result).toBeNull();
+    expect(await stored(browser)).toBeUndefined();
+    // A reload now finds nothing (its own unlock never starts: no record).
+    expect((await (await tab(browser)).ready()).status).toBe('logged_out');
+    held.release();
+    expect((await b.ready()).status).toBe('logged_out');
+    expect(await statusOf(b)).toBe('logged_out');
+    expect(prkOf(b)).toBeUndefined();
+    expect(await stored(browser)).toBeUndefined();
+    await until(() => liveShares(browser).length === 0, 'the share revoked');
+  });
+
+  it('a tab that missed the broadcast, unlocking when the logout comes, writes nothing back and is not signed in', async () => {
+    const { browser, first } = await loggedIn();
+    const held = holdUnlocks(browser);
+    const b = openTab(browser, { googleJwk: g.jwk, options: deaf(browser) });
+    tabs.push(b);
+    b.hello();
+    await until(() => held.calls() === 1, "the other tab's unlock sent");
+    expect((await first.request('hana_logout')).result).toBeNull();
+    held.release();
+    expect((await b.ready()).status).toBe('logged_out');
+    // Its counter write found the record gone: nothing came back.
+    expect(await stored(browser)).toBeUndefined();
+    expect((await (await tab(browser)).ready()).status).toBe('logged_out');
+    await until(() => liveShares(browser).length === 0, 'the share revoked');
+  });
+
+  it('a sign-in running in another tab ends when this tab logs out', async () => {
+    const { browser, first } = await loggedIn();
+    const b = await tab(browser);
+    const pending = b.request('hana_login');
+    await popupHello(b);
+    await first.request('hana_logout');
+    expect((await pending).error?.code).toBe('login_cancelled');
+    expect(await statusOf(b)).toBe('logged_out');
+  });
+
+  it('the revoke is already sent when the reply comes', async () => {
+    const { browser, first } = await loggedIn();
+    const held = holdRevokes(browser);
+    await first.request('hana_logout');
+    expect(held.calls()).toHaveLength(1);
+    held.release();
+  });
+
+  it('with the Web Locks broken, the logout still deletes the record and replies', async () => {
+    const browser = new Browser();
+    const broken = breakableLocks(browser);
+    const first = await tab(browser, { options: { locks: broken.locks } });
+    await login(first, g);
+    await until(async () => (await stored(browser)) !== undefined, 'the record');
+    broken.fail();
+    expect((await first.request('hana_logout')).result).toBeNull();
+    expect(await stored(browser)).toBeUndefined();
+    await until(() => liveShares(browser).length === 0, 'the share revoked');
+  });
+
+  it('a record the browser will not delete: the reply waits for the revoke, which makes the record useless', async () => {
+    const browser = new Browser();
+    const stuck = stuckStore(browser);
+    const { first } = await loggedIn(browser);
+    stuck.fail();
+    expect((await first.request('hana_logout')).result).toBeNull();
+    // Revoked before the reply.
+    expect(liveShares(browser)).toHaveLength(0);
+    expect(await stored(browser)).toBeDefined();
+    // The next load's unlock is refused (410) and drops it.
+    expect((await (await tab(browser)).ready()).status).toBe('logged_out');
+  });
+
+  it('a record the browser will not delete and an API that fails: the logout fails, plainly, and logs nothing', async () => {
+    const browser = new Browser();
+    const stuck = stuckStore(browser);
+    const { first } = await loggedIn(browser);
+    const quiet = spyConsole();
+    try {
+      stuck.fail();
+      browser.backend.overrides.set('/v1/vault/revoke', () => apiError(503, 'config_unavailable'));
+      const r = await first.request('hana_logout');
+      expect(r.error).toMatchObject({ code: 'storage_unavailable', data: { reason: 'logout_incomplete' } });
+      // This tab is still signed out.
+      expect(await statusOf(first)).toBe('logged_out');
+      expect(quiet.said()).toEqual([]);
+    } finally {
+      quiet.restore();
+    }
+  });
+
+  it('a tab that missed the broadcast ends before signing, and when it is shown again or restored', async () => {
+    const browser = new Browser();
+    const a = await tab(browser);
+    await login(a, g);
+    await until(async () => (await stored(browser)) !== undefined, 'the record');
+    const b = await tab(browser, { options: deaf(browser) });
+    const c = await tab(browser, { options: deaf(browser) });
+    const d = await tab(browser, { options: deaf(browser) });
+    const e = await tab(browser, { options: deaf(browser) });
+    expect(await statusOf(b)).toBe('logged_in');
+    await a.request('hana_logout');
+    // e: no identity token on it either; it answers as logged out.
+    expect((await e.request('hana_identityToken')).result).toMatchObject({ identityToken: null });
+    expect(await statusOf(e)).toBe('logged_out');
+    // b: a sign request is refused before any window, with no key used.
+    const r = await b.request('stellar_signMessage', { message: 'stale' });
+    expect(r.error?.code).toBe(4900);
+    expect(b.launcher.label).toBeNull();
+    expect(await statusOf(b)).toBe('logged_out');
+    expect(prkOf(b)).toBeUndefined();
+    // c: shown again; d: restored from the back/forward cache.
+    c.setVisibility('hidden');
+    c.setVisibility('visible');
+    d.pageRestore();
+    await until(async () => (await statusOf(c)) === 'logged_out' && (await statusOf(d)) === 'logged_out', 'c and d to end');
+    expect(await c.waitEvent('disconnect')).toEqual({ code: 4900 });
   });
 });
 

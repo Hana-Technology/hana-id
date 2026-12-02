@@ -166,6 +166,21 @@ export interface RecordStore {
   get(key: string): Promise<unknown>;
   put(key: string, record: RecordV1 | RootPinRecord | NearRecordedMark): Promise<void>;
   delete(key: string): Promise<void>;
+  /**
+   * Writes `record` over a stored record of the same session (`sessionPk` and `shareId`) in one transaction, and
+   * nothing when the key is empty or holds another session's: an update can never bring back a record a logout deleted
+   * without the lock (D949). True when written.
+   */
+  update(key: string, record: RecordV1): Promise<boolean>;
+  /** Reads and deletes `key` in one transaction; the value it held, or undefined. */
+  take(key: string): Promise<unknown>;
+}
+
+/** Whether `stored` (as read from the store) is a record of the same session as `record`. */
+export function sameStoredSession(stored: unknown, record: Pick<RecordV1, 'sessionPk' | 'shareId'>): boolean {
+  if (typeof stored !== 'object' || stored === null) return false;
+  const v = stored as { sessionPk?: unknown; shareId?: unknown };
+  return v.sessionPk instanceof Uint8Array && v.shareId instanceof Uint8Array && bytesEqual(v.sessionPk, record.sessionPk) && bytesEqual(v.shareId, record.shareId);
 }
 
 const promisify = <T>(req: IDBRequest<T>): Promise<T> =>
@@ -201,6 +216,36 @@ export async function openRecordStore(factory: IDBFactory | undefined): Promise<
     delete: async (key) => {
       await run('readwrite', (s) => s.delete(key));
     },
+    update: (key, record) =>
+      new Promise<boolean>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        let written = false;
+        tx.oncomplete = () => resolve(written);
+        tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'));
+        tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+        const get = store.get(key);
+        // The put is queued from the get's callback, so it is in the same transaction: nothing can delete in between.
+        get.onsuccess = () => {
+          if (!sameStoredSession(get.result, record)) return;
+          written = true;
+          store.put(record, key);
+        };
+      }),
+    take: (key) =>
+      new Promise<unknown>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        let value: unknown;
+        tx.oncomplete = () => resolve(value);
+        tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'));
+        tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+        const get = store.get(key);
+        get.onsuccess = () => {
+          value = get.result;
+          store.delete(key);
+        };
+      }),
   };
 }
 

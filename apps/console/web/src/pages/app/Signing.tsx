@@ -8,7 +8,7 @@
 // only the line saying auto-approve is off; Remove stays, as a kill switch, should a policy ever be found there.
 import { SHARED_WALLET_NO_AUTO_APPROVE } from '@hana-id/console-core/shared-scope';
 import { useState } from 'react';
-import { ApiError, postJson } from '../../api.ts';
+import { ApiError, postJson, apiPath } from '../../api.ts';
 import { useStepUp, useWrite } from '../../lib.tsx';
 import { Badge, ConfirmButton, CopyButton, Field, Panel, StepUpHint, Why, WriteNote } from '../../ui.tsx';
 import { useApp } from '../Apps.tsx';
@@ -31,7 +31,6 @@ function Policy({ chain }: { chain: ChainOwner }) {
   const step = useStepUp(org, { page: 'signing', appId: app.id });
   const [text, setText] = useState(s.policy ? JSON.stringify(s.policy.json, null, 2) : '');
   const [checked, setChecked] = useState<Checked | undefined>();
-  const base = `/api/orgs/${org}/apps/${app.id}`;
   const parentOrigin = app.origins.find((o) => o.activeFrom !== null && o.activeFrom <= ctl.serverNow())?.display ?? null;
   const pending = app.changes.some((c) => c.kind === 'policy_set' && isWaiting(c, ctl.serverNow()));
   return (
@@ -62,7 +61,7 @@ function Policy({ chain }: { chain: ChainOwner }) {
             busy={w.busy}
             onConfirm={() =>
               void w.run(async () => {
-                await postJson(`${base}/off`, { what: 'policy', expectedVersion: app.settingsVersion });
+                await postJson(apiPath`/api/orgs/${org}/apps/${app.id}/off`, { what: 'policy', expectedVersion: app.settingsVersion });
                 ctl.reload();
                 return 'The policy is off: open tabs stop auto-signing within seconds.';
               })
@@ -98,7 +97,7 @@ function Policy({ chain }: { chain: ChainOwner }) {
                   } catch {
                     throw new ApiError(400, 'bad_request', 'That isn’t valid JSON: check for a missing comma, quote or bracket.');
                   }
-                  setChecked(await postJson<Checked>(`${base}/policy/check`, { policy }));
+                  setChecked(await postJson<Checked>(apiPath`/api/orgs/${org}/apps/${app.id}/policy/check`, { policy }));
                 })
               }
             >
@@ -149,7 +148,7 @@ function RawSigning({ chain }: { chain: ChainOwner }) {
             busy={w.busy}
             onConfirm={() =>
               void w.run(async () => {
-                await postJson(`/api/orgs/${org}/apps/${app.id}/off`, { what: 'raw_sign', expectedVersion: app.settingsVersion });
+                await postJson(apiPath`/api/orgs/${org}/apps/${app.id}/off`, { what: 'raw_sign', expectedVersion: app.settingsVersion });
                 ctl.reload();
                 return 'Raw signing is off.';
               })

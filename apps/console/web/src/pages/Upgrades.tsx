@@ -5,6 +5,7 @@
 // withdrawal, delay decreases and new console audiences, each with a countdown on the reader's clock (D374), and the
 // pause state. Everything here is contract-wide and public on chain; nothing is any org's or any user's. Any member,
 // frozen orgs included (a read).
+import { apiPath } from '../api.ts';
 import type { PendingUpgradesView } from '@hana-id/console-core';
 import { countdown, duration, useApi, useNow, useOrg, when } from '../lib.tsx';
 import { Callout, CopyButton, ErrorNote, Loading, PageHeader, Panel } from '../ui.tsx';
@@ -36,7 +37,7 @@ function Command({ text }: { text: string }) {
 
 export function Upgrades() {
   const { org } = useOrg();
-  const r = useApi<{ pendingUpgrades: PendingUpgradesView }>(`/api/orgs/${org}/governance/pending-upgrades`);
+  const r = useApi<{ pendingUpgrades: PendingUpgradesView }>(apiPath`/api/orgs/${org}/governance/pending-upgrades`);
   const now = useNow(30_000);
   const head = <PageHeader title="Pending upgrades" description="Changes Journear has queued on the Journear Passport contract that every app depends on. Each one waits a public delay first, so you and your users can react before it applies." />;
   if (r.error)

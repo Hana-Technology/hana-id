@@ -13,7 +13,7 @@
 // Who may confirm (D914, A15): an `owner` of an active org (the role read fresh on each request, and again in the
 // step-up's callback) who is an on-chain owner of the app's scope (read here, uncached, to hide Confirm from an owner
 // who isn't, as `buildOwnerAction` does; the API's own check at the commit is the one that counts).
-import { type Actor, type ConfirmationView, CONFIRM_WORDS, originConfirmDigest, removeOriginByLinkInput } from '@hana-id/console-core';
+import { type Actor, type ConfirmationView, CONFIRM_WORDS, GUARDED_CHANGE_ID_RE, originConfirmDigest, patternBody, removeOriginByLinkInput } from '@hana-id/console-core';
 import { z } from '@hana-id/env/zod';
 import { type OrgCaller, actorOf } from './actions.ts';
 import { type Writer, auditInsert, entry } from './audit.ts';
@@ -28,7 +28,7 @@ import { NearUnavailable, oidcOwners, viewScope } from './near.ts';
 import { peopleOf } from './platform-keys.ts';
 import type { Session } from './sessions.ts';
 
-export const CHANGE_ID = 'gc_[A-Za-z0-9]{1,64}';
+export const CHANGE_ID = patternBody(GUARDED_CHANGE_ID_RE);
 
 /** Why this member can't confirm now (shown on the page), or allowed. */
 export type ConfirmAbility = { allowed: true } | { allowed: false; reason: string; code: 'forbidden' | 'not_owner' | 'not_pending' | 'near_unavailable' };

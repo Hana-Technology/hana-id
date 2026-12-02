@@ -167,7 +167,7 @@ describe('the save bar', () => {
 
   it('Login & sessions: the switch, the optional client and Discard; Save keeps the fresh sign-in', async () => {
     signedIn();
-    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_x', kind: 'app.settings', decoded: {}, expiresAt: Date.now() + 300_000 } };
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_xxxxxxxxxxxx', kind: 'app.settings', decoded: {}, expiresAt: Date.now() + 300_000 } };
     at('/orgs/org_a/apps/app_1/sessions');
     const keep = (await screen.findByRole('switch', { name: /Stay signed in across reloads/u })) as HTMLInputElement;
     expect(keep.checked).toBe(true);
@@ -182,7 +182,7 @@ describe('the save bar', () => {
     expect(bar()).toBeNull();
     fireEvent.click(keep);
     fireEvent.click(within(bar()!).getByRole('button', { name: 'Review and confirm with Google' }));
-    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_x'));
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_xxxxxxxxxxxx'));
     expect(JSON.parse(String(posted('/api/orgs/org_a/actions')[0]!.init!.body))).toEqual({ kind: 'app.settings', params: { appId: 'app_1', persistence: 'none' }, returnTo: { page: 'sessions', appId: 'app_1' } });
   });
 });
@@ -206,13 +206,13 @@ describe('forms', () => {
 
   it('the Workspace domain is a setting row with the save bar, and Save starts the fresh sign-in', async () => {
     signedIn();
-    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_d', kind: 'org.policy', decoded: {}, expiresAt: Date.now() + 300_000 } };
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_dddddddddddd', kind: 'org.policy', decoded: {}, expiresAt: Date.now() + 300_000 } };
     at('/orgs/org_a/members');
     const domain = await screen.findByLabelText(/^Required domain/u);
     expect(bar()).toBeNull();
     fireEvent.change(domain, { target: { value: 'partner.example' } });
     fireEvent.click(within(bar()!).getByRole('button', { name: 'Review and confirm with Google' }));
-    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_d'));
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_dddddddddddd'));
     expect(JSON.parse(String(posted('/api/orgs/org_a/actions')[0]!.init!.body))).toMatchObject({ kind: 'org.policy', params: { requiredHd: 'partner.example' } });
   });
 });

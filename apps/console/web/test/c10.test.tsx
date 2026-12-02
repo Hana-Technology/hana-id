@@ -83,13 +83,13 @@ describe('a fresh sign-in, end to end in the SPA', () => {
     signedIn();
     const assign = vi.spyOn(nav, 'assign').mockImplementation(() => {});
     const decoded = { appId: 'app_1', appName: 'Wallet', add: [{ origin: 'https://xn--bcher-kva.example', display: 'https://bücher.example', idn: true }], remove: [] };
-    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_1', kind: 'origin.add', decoded, expiresAt: Date.now() + 300_000 } };
-    routes['/api/actions/act_1'] = { body: { id: 'act_1', kind: 'origin.add', status: 'pending', decoded, expiresAt: Date.now() + 300_000 } };
-    routes['/api/actions/act_1/google'] = { body: { startUrl: 'https://console-auth.test/start?f=xyz' } };
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_111111111111', kind: 'origin.add', decoded, expiresAt: Date.now() + 300_000 } };
+    routes['/api/actions/act_111111111111'] = { body: { id: 'act_111111111111', kind: 'origin.add', status: 'pending', decoded, expiresAt: Date.now() + 300_000 } };
+    routes['/api/actions/act_111111111111/google'] = { body: { startUrl: 'https://console-auth.test/start?f=xyz' } };
     at('/orgs/org_a/apps/app_1/origins');
     fireEvent.change(await screen.findByPlaceholderText('https://app.example.com'), { target: { value: 'https://bücher.example' } });
     fireEvent.click(screen.getAllByRole('button', { name: 'Review and confirm with Google' })[0]!);
-    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_1'));
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_111111111111'));
     expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'origin.add', params: { appId: 'app_1', add: ['https://bücher.example'] }, returnTo: { page: 'origins', appId: 'app_1' } });
     expect(headerOf('/api/orgs/org_a/actions', 'x-hana-console')).toBe('1');
     expect(await screen.findByText('Add web addresses')).toBeTruthy();
@@ -103,7 +103,7 @@ describe('a fresh sign-in, end to end in the SPA', () => {
   it('email sharing (D411): shown as off when the API omits it; the choice cards send identityEmail in the settings action, and only when changed', async () => {
     signedIn();
     vi.spyOn(nav, 'assign').mockImplementation(() => {});
-    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_5', kind: 'app.settings', decoded: {}, expiresAt: Date.now() + 300_000 } };
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_555555555555', kind: 'app.settings', decoded: {}, expiresAt: Date.now() + 300_000 } };
     at('/orgs/org_a/apps/app_1/sessions');
     const group = await screen.findByRole('group', { name: 'Email sharing' });
     const radios = within(group).getAllByRole('radio') as HTMLInputElement[];
@@ -118,7 +118,7 @@ describe('a fresh sign-in, end to end in the SPA', () => {
     fireEvent.click(within(group).getByRole('radio', { name: /^At first login/u }));
     const submit = within(screen.getByRole('region', { name: 'Unsaved changes' })).getByRole('button', { name: 'Review and confirm with Google' });
     fireEvent.click(submit);
-    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_5'));
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_555555555555'));
     expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'app.settings', params: { appId: 'app_1', identityEmail: 'at_login' }, returnTo: { page: 'sessions', appId: 'app_1' } });
   });
 
@@ -129,8 +129,8 @@ describe('a fresh sign-in, end to end in the SPA', () => {
     const group = await screen.findByRole('group', { name: 'Email sharing' });
     expect((within(group).getByRole('radio', { name: /^When the app asks/u }) as HTMLInputElement).checked).toBe(true);
     cleanup();
-    routes['/api/actions/act_6'] = { body: { id: 'act_6', kind: 'app.settings', status: 'pending', decoded: { appId: 'app_1', appName: 'Wallet', from: { identityEmail: 'on_request' }, changes: { identityEmail: 'off' } }, expiresAt: Date.now() + 300_000 } };
-    at('/actions/act_6');
+    routes['/api/actions/act_666666666666'] = { body: { id: 'act_666666666666', kind: 'app.settings', status: 'pending', decoded: { appId: 'app_1', appName: 'Wallet', from: { identityEmail: 'on_request' }, changes: { identityEmail: 'off' } }, expiresAt: Date.now() + 300_000 } };
+    at('/actions/act_666666666666');
     expect(await screen.findByRole('cell', { name: 'Email sharing' })).toBeTruthy();
     expect(screen.getByRole('cell', { name: 'off' })).toBeTruthy();
     expect(screen.getByRole('cell', { name: 'when the app asks' })).toBeTruthy();
@@ -138,8 +138,8 @@ describe('a fresh sign-in, end to end in the SPA', () => {
 
   it('the outcome page: a refused confirmation says why, and no confirm button is left', async () => {
     routes['/api/me'] = { body: ME };
-    routes['/api/actions/act_2'] = { body: { id: 'act_2', kind: 'member.remove', status: 'failed', decoded: { userId: 'usr_b', email: 'b@partner.example' }, expiresAt: 0, outcome: { status: 'failed', code: 'sub_mismatch' } } };
-    at('/actions/act_2');
+    routes['/api/actions/act_222222222222'] = { body: { id: 'act_222222222222', kind: 'member.remove', status: 'failed', decoded: { userId: 'usr_b', email: 'b@partner.example' }, expiresAt: 0, outcome: { status: 'failed', code: 'sub_mismatch' } } };
+    at('/actions/act_222222222222');
     expect(await screen.findByRole('alert')).toHaveProperty('textContent', expect.stringContaining('another Google account'));
     expect(screen.queryByRole('button', { name: 'Confirm with Google' })).toBeNull();
   });
@@ -150,7 +150,7 @@ describe('a fresh sign-in, end to end in the SPA', () => {
     if (!v.ok) throw new Error('fixture');
     const policy = JSON.parse(JSON.stringify(v.policy)) as unknown;
     routes['/api/orgs/org_a/apps/app_1/policy/check'] = { body: { policyId: 'a'.repeat(64), label: 'Swaps on Example', policy } };
-    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_3', kind: 'policy.set', decoded: {}, expiresAt: Date.now() + 300_000 } };
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_333333333333', kind: 'policy.set', decoded: {}, expiresAt: Date.now() + 300_000 } };
     at('/orgs/org_a/apps/app_1/signing');
     fireEvent.change(await screen.findByLabelText(/Policy \(JSON/u), { target: { value: JSON.stringify(policyJson()) } });
     fireEvent.click(screen.getByRole('button', { name: 'Check and preview' }));
@@ -164,7 +164,7 @@ describe('a fresh sign-in, end to end in the SPA', () => {
     expect(consent.querySelector('.consent-frame .example-mark')?.textContent).toBe('Example: not a real request');
     expect(bodyOf('/api/orgs/org_a/apps/app_1/policy/check')).toEqual({ policy: policyJson() });
     fireEvent.click(screen.getByRole('button', { name: /Propose this policy/u }));
-    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_3'));
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_333333333333'));
     expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'policy.set', params: { appId: 'app_1', policy }, returnTo: { page: 'signing', appId: 'app_1' } });
   });
 
@@ -451,7 +451,7 @@ describe('the scope page', () => {
     routes['/api/me'] = { body: ME };
     routes['/api/orgs/org_a'] = { body: org() };
     routes['/api/orgs/org_a/scopes/s1'] = { body: SCOPE };
-    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_9', kind: 'owner_action', decoded: {}, expiresAt: Date.now() + 300_000 } };
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_999999999999', kind: 'owner_action', decoded: {}, expiresAt: Date.now() + 300_000 } };
     at('/orgs/org_a/scopes/s1');
     expect(await screen.findByText('A Google account that isn’t a member of this organisation')).toBeTruthy();
     fireEvent.change(screen.getByPlaceholderText('123-abc.apps.googleusercontent.com'), { target: { value: '123-abc.apps.googleusercontent.com' } });
@@ -465,7 +465,7 @@ describe('the scope page', () => {
     fireEvent.click(screen.getByRole('checkbox'));
     expect(propose).toHaveProperty('disabled', false);
     fireEvent.click(propose);
-    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_9'));
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_999999999999'));
     expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'owner_action', params: { scopeId: 's1', method: 'propose_change', change: { kind: 'AddClient', aud: '123-abc.apps.googleusercontent.com', clientProof: 'a.b.c', piiWarningAccepted: true } }, returnTo: { page: 'scope' } });
   });
 

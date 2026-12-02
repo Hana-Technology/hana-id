@@ -71,7 +71,7 @@ function signedIn(answer: unknown, role = 'owner', status = 'active') {
   routes['/api/orgs/org_a/apps/app_1'] = { body: { app: APP } };
   routes['/api/orgs/org_a/members'] = { body: { members: [], invites: [], grants: [] } };
   routes[API] = { body: answer };
-  routes['/api/orgs/org_a/actions'] = { body: { id: 'act_9', kind: 'x', decoded: {}, expiresAt: Date.now() + 60_000 } };
+  routes['/api/orgs/org_a/actions'] = { body: { id: 'act_999999999999', kind: 'x', decoded: {}, expiresAt: Date.now() + 60_000 } };
 }
 
 const base = { scopeId: 's1', available: true, otherAppsEmailOn: 0, deliverability: { days: [{ day: '2026-11-08', sent: 40, bounced: 2, complained: 1, refused: 3 }] } };
@@ -265,7 +265,7 @@ describe('EmailLogin', () => {
 
   it('the email client can be removed only when no other app uses it and the caller is an on-chain owner', async () => {
     signedIn({ ...base, emailOn: false, scope: { ...owner, clientOnChain: true } });
-    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_2', kind: 'owner_action', decoded: {}, expiresAt: Date.now() + 60_000 } };
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_222222222222', kind: 'owner_action', decoded: {}, expiresAt: Date.now() + 60_000 } };
     at(PAGE);
     fireEvent.click(await screen.findByRole('button', { name: /Remove the scope’s email client/u }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
@@ -327,7 +327,7 @@ describe('the fresh sign-in page goes back to the page that started the action (
       ['org.policy', { requiredHd: null }, '/orgs/org_a/members', 'Back to members'],
     ];
     for (const [i, [kind, decoded, path, label]] of cases.entries()) {
-      action(`act_r${i}`, kind, decoded, path);
+      action(`act_rrrrrrrrrrrr${i + 1}`, kind, decoded, path);
       expect(await screen.findByText(/^Done\./u)).toBeTruthy();
       // The header's back link and the one under the outcome.
       expect(backLinks(), `${kind} ${path}`).toEqual([
@@ -337,14 +337,14 @@ describe('the fresh sign-in page goes back to the page that started the action (
       cleanup();
     }
     // While pending, "Not now" goes there too.
-    action('act_rp', 'app.settings', { ...app, from: {}, changes: { loginMethods: 'google,email' } }, '/orgs/org_a/apps/app_1/email', 'pending');
+    action('act_rprprprprprp', 'app.settings', { ...app, from: {}, changes: { loginMethods: 'google,email' } }, '/orgs/org_a/apps/app_1/email', 'pending');
     expect((await screen.findByRole('link', { name: 'Not now' })).getAttribute('href')).toBe('/orgs/org_a/apps/app_1/email');
   });
 
   it('a hostile returnTo is never a link: another origin, a protocol-relative URL, a script, a path out of the console; the kind’s own page instead', async () => {
     const hostile: unknown[] = ['https://evil.example/phish', '//evil.example/x', 'javascript:alert(1)', '/orgs/org_a/../../evil', '/orgs/org_a/apps/app_1/email?next=//evil.example', '/orgs/org_a/apps/app_1/email#evil', '/orgs/org_a/apps/app_1/billing', '/\\evil.example', ' /orgs/org_a/members', 42, null];
     for (const [i, v] of hostile.entries()) {
-      action(`act_h${i}`, 'app.settings', { appId: 'app_1', appName: 'Wallet' }, v);
+      action(`act_hhhhhhhhhhhh${'ABCDEFGHJKLMN'[i]}`, 'app.settings', { appId: 'app_1', appName: 'Wallet' }, v);
       expect(await screen.findByText(/^Done\./u)).toBeTruthy();
       for (const l of screen.getAllByRole('link')) expect(l.getAttribute('href'), String(v)).not.toMatch(/evil|javascript|billing|\.\.|^ /u);
       expect(backLinks()[0], String(v)).toEqual(['Back to Wallet', '/orgs/org_a/apps/app_1/sessions']);

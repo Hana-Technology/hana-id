@@ -17,7 +17,7 @@ import { PLATFORM_ORGS_FULL } from '../src/platform/keys.ts';
 import { PLATFORM_LIMITS, PLATFORM_WINDOWS, handlePlatform } from '../src/platform/request.ts';
 import { PLATFORM_ROUTES } from '../src/platform/routes.ts';
 import { AdminRpc } from '../src/rpc/admin.ts';
-import type { PlatformAdmission } from '../src/rate-limiter.ts';
+import type { PlatformAdmission, RateLimiter } from '../src/rate-limiter.ts';
 import { read, seedKey, send, switchOn } from './platform-helpers.ts';
 import { hana, orgApp, rows } from './rpc-helpers.ts';
 
@@ -35,6 +35,16 @@ const start = () => Math.ceil(Date.now() / HOUR) * HOUR + (++n % 1000) * 4 * HOU
 const ordinary = (stub: Stub, org: string, cost: number, at: number) => stub.platformAdmit({ org, cost, limits: L }, at);
 const kill = (stub: Stub, org: string, cost: number, at: number) => stub.platformAdmit({ org, cost, killSwitch: true, limits: L }, at);
 const removal = (stub: Stub, org: string, at: number) => stub.platformAdmit({ org, cost: 11, killSwitch: true, breaker: true, limits: L }, at);
+/**
+ * D953: a test of hundreds to tens of thousands of calls runs them inside the object, straight to the instance: the same
+ * methods on the same storage, in the same order and at the same simulated times as through the stub, without a Worker
+ * round trip per call. The round trips were these tests' whole cost (0.25–0.4 ms each on a quiet machine, about 0.007 ms
+ * a call inside), and under the API suite's own load they grew 30-fold and more ("six orgs …": 1.7 s alone, 48 s in a
+ * full run of the suite, past its 120 s once). The tests of a few calls still go through the stub.
+ */
+const inside = <R>(stub: Stub, body: (o: RateLimiter, state: DurableObjectState) => R): Promise<R> => runInDurableObject(stub, (o: RateLimiter, state) => body(o, state));
+const ordinaryIn = (o: RateLimiter, org: string, cost: number, at: number) => o.platformAdmit({ org, cost, limits: L }, at);
+const killIn = (o: RateLimiter, org: string, cost: number, at: number) => o.platformAdmit({ org, cost, killSwitch: true, limits: L }, at);
 const orgsOf = (k: number, tag = 'org') => Array.from({ length: k }, (_, i) => `${tag}_${n}_${i}`);
 /** A seeded pseudo-random stream. */
 const rng = (seed: number) => () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
@@ -105,13 +115,16 @@ describe('H1: the object’s monotone clock (the reviewer’s three scenarios)',
     const stub = fresh();
     const t = start();
     const [org] = orgsOf(1);
-    let ordinaryCost = 0;
-    let killCost = 0;
-    for (let i = 0; i < 200; i++) {
-      const at = i % 2 === 0 ? t + i * 5 : t + i * 5 - 10_000;
-      if ((await ordinary(stub, org!, 11, at)).ok) ordinaryCost += 11;
-      if ((await kill(stub, org!, 11, at)).ok) killCost += 11;
-    }
+    const { ordinaryCost, killCost } = await inside(stub, (o) => {
+      let ordinaryCost = 0;
+      let killCost = 0;
+      for (let i = 0; i < 200; i++) {
+        const at = i % 2 === 0 ? t + i * 5 : t + i * 5 - 10_000;
+        if (ordinaryIn(o, org!, 11, at).ok) ordinaryCost += 11;
+        if (killIn(o, org!, 11, at).ok) killCost += 11;
+      }
+      return { ordinaryCost, killCost };
+    });
     // Within t … t + 1 s: the org's ordinary bucket 40 + 8 (D938: before, also the console's 30 above its floor, and a
     // second's refill); the kill bucket 44 + 2.5.
     expect(ordinaryCost).toBeLessThanOrEqual(L.perOrg.burst + L.perOrg.ratePerS);
@@ -122,19 +135,22 @@ describe('H1: the object’s monotone clock (the reviewer’s three scenarios)',
     const stub = fresh();
     const t = start();
     const orgs = orgsOf(6);
-    let ordinaryCost = 0;
-    const killCost = new Map<string, number>();
-    for (let tick = 0; tick < 600; tick++) {
-      for (const [i, org] of orgs.entries()) {
-        const at = (tick + i) % 2 === 0 ? t + tick * 100 : t + tick * 100 - 10_000;
-        if ((await ordinary(stub, org, 13, at)).ok) ordinaryCost += 13;
-        if ((await kill(stub, org, 11, at)).ok) killCost.set(org, (killCost.get(org) ?? 0) + 11);
+    const { ordinaryCost, killCost } = await inside(stub, (o) => {
+      let ordinaryCost = 0;
+      const killCost = new Map<string, number>();
+      for (let tick = 0; tick < 600; tick++) {
+        for (const [i, org] of orgs.entries()) {
+          const at = (tick + i) % 2 === 0 ? t + tick * 100 : t + tick * 100 - 10_000;
+          if (ordinaryIn(o, org, 13, at).ok) ordinaryCost += 13;
+          if (killIn(o, org, 11, at).ok) killCost.set(org, (killCost.get(org) ?? 0) + 11);
+        }
       }
-    }
+      return { ordinaryCost, killCost };
+    });
     expect(ordinaryCost).toBeLessThanOrEqual(L.platform.burst + 60 * L.platform.ratePerS);
     for (const org of orgs) expect(killCost.get(org) ?? 0).toBeLessThanOrEqual(L.kill.burst + 60 * L.kill.ratePerS);
     expect(ordinaryCost + [...killCost.values()].reduce((x, y) => x + y, 0)).toBeLessThanOrEqual(660 + 6 * 194);
-  }, 120_000);
+  });
 
   it('a key’s windows can’t be dodged by a stale time: counted, and undone, only in the window now current', async () => {
     const kobj = fresh();
@@ -158,25 +174,27 @@ describe('isolation: another org’s calls never slow an org’s kill switches, 
     const victim = `victim_${n}`;
     const others = orgsOf(neighbours, 'neighbour');
     const order = rng(935 + neighbours);
-    const killPerMinute = [0, 0, 0];
-    let victimOrdinary = 0;
-    for (let tick = 0; tick < 3 * 300; tick++) {
-      const t = t0 + tick * 200;
-      const calls: (() => Promise<unknown>)[] = others.map((org) => async () => {
-        await ordinary(stub, org, 13, t);
-        if (withKills) await kill(stub, org, 11, t);
-      });
-      calls.push(async () => {
-        if ((await kill(stub, victim, 11, t)).ok) killPerMinute[Math.floor(tick / 300)]!++;
-        if ((await ordinary(stub, victim, 5, t)).ok) victimOrdinary++;
-      });
-      for (let i = calls.length - 1; i > 0; i--) {
-        const j = Math.floor(order() * (i + 1));
-        [calls[i], calls[j]] = [calls[j]!, calls[i]!];
+    return inside(stub, (o) => {
+      const killPerMinute = [0, 0, 0];
+      let victimOrdinary = 0;
+      for (let tick = 0; tick < 3 * 300; tick++) {
+        const t = t0 + tick * 200;
+        const calls: (() => void)[] = others.map((org) => () => {
+          ordinaryIn(o, org, 13, t);
+          if (withKills) killIn(o, org, 11, t);
+        });
+        calls.push(() => {
+          if (killIn(o, victim, 11, t).ok) killPerMinute[Math.floor(tick / 300)]!++;
+          if (ordinaryIn(o, victim, 5, t).ok) victimOrdinary++;
+        });
+        for (let i = calls.length - 1; i > 0; i--) {
+          const j = Math.floor(order() * (i + 1));
+          [calls[i], calls[j]] = [calls[j]!, calls[i]!];
+        }
+        for (const c of calls) c();
       }
-      for (const c of calls) await c();
-    }
-    return { killPerMinute, victimOrdinary };
+      return { killPerMinute, victimOrdinary };
+    });
   }
 
   for (const neighbours of [5, 19]) {
@@ -191,7 +209,7 @@ describe('isolation: another org’s calls never slow an org’s kill switches, 
       expect(everything.victimOrdinary).toBe(ordinaryOnly.victimOrdinary);
       // Under an ordinary flood its share is about one org's in the platform's global bucket's 600 a minute: at least a twentieth of it.
       expect(ordinaryOnly.victimOrdinary * 5).toBeGreaterThanOrEqual(Math.floor((3 * 60 * L.platform.ratePerS) / (neighbours + 1) / 4));
-    }, 180_000);
+    });
   }
 });
 
@@ -200,16 +218,19 @@ describe('the hard ceilings with the 20 organisations the cap allows', () => {
     const stub = fresh();
     const t0 = start() + 10 * MIN; // ten idle minutes: every bucket full
     const orgs = orgsOf(20);
-    const ordinaryCost = [0, 0];
-    const killCost = [0, 0];
-    for (let tick = 0; tick < 2 * 600; tick++) {
-      const t = t0 + tick * 100;
-      const m = Math.floor(tick / 600);
-      for (const org of orgs) {
-        if ((await ordinary(stub, org, 13, t)).ok) ordinaryCost[m]! += 13;
-        if ((await kill(stub, org, 11, t)).ok) killCost[m]! += 11;
+    const { ordinaryCost, killCost } = await inside(stub, (o) => {
+      const ordinaryCost = [0, 0];
+      const killCost = [0, 0];
+      for (let tick = 0; tick < 2 * 600; tick++) {
+        const t = t0 + tick * 100;
+        const m = Math.floor(tick / 600);
+        for (const org of orgs) {
+          if (ordinaryIn(o, org, 13, t).ok) ordinaryCost[m]! += 13;
+          if (killIn(o, org, 11, t).ok) killCost[m]! += 11;
+        }
       }
-    }
+      return { ordinaryCost, killCost };
+    });
     expect(ordinaryCost[0]).toBeLessThanOrEqual(660);
     expect(ordinaryCost[1]).toBeLessThanOrEqual(600 + 13);
     expect(killCost[0]).toBeLessThanOrEqual(20 * (44 + 150));
@@ -217,7 +238,7 @@ describe('the hard ceilings with the 20 organisations the cap allows', () => {
     // And they are reached, not merely bounded: the platform's global bucket's minute and every org's kill rate used.
     expect(ordinaryCost[1]).toBeGreaterThanOrEqual(600 - 13);
     expect(killCost[1]).toBeGreaterThanOrEqual(20 * 13 * 11);
-  }, 240_000);
+  });
 
   it('a 21st organisation’s kill switches in a minute are refused (failing closed for it alone), until the oldest of the 20 is a minute old; its ordinary calls go on', async () => {
     const stub = fresh();
@@ -282,31 +303,33 @@ describe('L3: every refusal’s retry-after is honest', () => {
       const r = rng(seed);
       const orgs = orgsOf(22);
       let t = start();
-      for (let step = 0; step < 400; step++) {
-        t += Math.floor(r() * 300);
-        // First four orgs, mostly removals (the breaker's paths); then 22 orgs, mostly kill switches (the 21st org's).
-        const early = step < 250;
-        const org = orgs[Math.floor(r() * (early ? 4 : 22))]!;
-        const kind = r();
-        const removalShare = early ? 0.6 : 0.1;
-        const call: Omit<PlatformAdmission, 'limits'> =
-          kind < removalShare
-            ? { org, cost: 11, killSwitch: true, breaker: true }
-            : kind < removalShare + (1 - removalShare) / 2
-              ? { org, cost: [1, 11][Math.floor(r() * 2)]!, killSwitch: true }
-              : { org, cost: [1, 5, 11, 13][Math.floor(r() * 4)]! };
-        const a = await stub.platformAdmit({ ...call, limits: L }, t);
-        if (a.ok) continue;
-        seen.add(a.limit);
-        t += a.retryAfterS * 1000;
-        const again = await stub.platformAdmit({ ...call, limits: L }, t);
-        expect(again, `seed ${seed} step ${step}: ${a.limit} after ${a.retryAfterS} s`).toMatchObject({ ok: true });
-      }
+      await inside(stub, (o) => {
+        for (let step = 0; step < 400; step++) {
+          t += Math.floor(r() * 300);
+          // First four orgs, mostly removals (the breaker's paths); then 22 orgs, mostly kill switches (the 21st org's).
+          const early = step < 250;
+          const org = orgs[Math.floor(r() * (early ? 4 : 22))]!;
+          const kind = r();
+          const removalShare = early ? 0.6 : 0.1;
+          const call: Omit<PlatformAdmission, 'limits'> =
+            kind < removalShare
+              ? { org, cost: 11, killSwitch: true, breaker: true }
+              : kind < removalShare + (1 - removalShare) / 2
+                ? { org, cost: [1, 11][Math.floor(r() * 2)]!, killSwitch: true }
+                : { org, cost: [1, 5, 11, 13][Math.floor(r() * 4)]! };
+          const a = o.platformAdmit({ ...call, limits: L }, t);
+          if (a.ok) continue;
+          seen.add(a.limit);
+          t += a.retryAfterS * 1000;
+          const again = o.platformAdmit({ ...call, limits: L }, t);
+          expect(again, `seed ${seed} step ${step}: ${a.limit} after ${a.retryAfterS} s`).toMatchObject({ ok: true });
+        }
+      });
     }
     // D938: `budget_shared` (the console's bucket) is gone; the platform's own global bucket is met instead.
     for (const l of ['budget_platform', 'budget_kill', 'breaker_org', 'breaker_global', 'kill_orgs']) expect(seen.has(l), l).toBe(true);
     expect(seen.has('budget_shared')).toBe(false);
-  }, 120_000);
+  });
 
   it('the ordinary paths one at a time: the org’s bucket, the platform’s bucket', async () => {
     // The org's own: one org a second, its 8 a second short.
@@ -368,45 +391,47 @@ describe('token conservation on the object’s clock', () => {
       const spent = new Map<string, number>();
       const removals: { org: string; at: number }[] = [];
       let clock = t0;
-      for (let step = 0; step < 500; step++) {
-        const jump = r();
-        t += jump < 0.05 ? Math.floor(r() * 10 * MIN) : Math.floor(r() * 400);
-        const caller = r() < 0.3 ? t - Math.floor(r() * 20_000) : r() < 0.1 ? t + Math.floor(r() * 5000) : t;
-        const org = orgs[Math.floor(r() * orgs.length)]!;
-        const cost = [0, 1, 11, 44, 45, 1000][Math.floor(r() * 6)]!;
-        const op = r();
-        if (op < 0.1 && removals.length > 0) {
-          const s = removals[Math.floor(r() * removals.length)]!;
-          await stub.platformSettle({ org: s.org, at: s.at, breaker: true });
-          continue;
+      await inside(stub, (o, st) => {
+        for (let step = 0; step < 500; step++) {
+          const jump = r();
+          t += jump < 0.05 ? Math.floor(r() * 10 * MIN) : Math.floor(r() * 400);
+          const caller = r() < 0.3 ? t - Math.floor(r() * 20_000) : r() < 0.1 ? t + Math.floor(r() * 5000) : t;
+          const org = orgs[Math.floor(r() * orgs.length)]!;
+          const cost = [0, 1, 11, 44, 45, 1000][Math.floor(r() * 6)]!;
+          const op = r();
+          if (op < 0.1 && removals.length > 0) {
+            const s = removals[Math.floor(r() * removals.length)]!;
+            o.platformSettle({ org: s.org, at: s.at, breaker: true });
+            continue;
+          }
+          const killSwitch = op < 0.55;
+          const breaker = killSwitch && op < 0.25;
+          const a = o.platformAdmit({ org, cost, ...(killSwitch ? { killSwitch: true } : {}), ...(breaker ? { breaker: true } : {}), limits: L }, caller);
+          clock = Math.max(clock, caller);
+          if (a.ok) {
+            clock = a.at;
+            for (const key of killSwitch ? [`platform:kill:org:${org}`] : [`platform:bucket:org:${org}`, 'platform:bucket']) spent.set(key, (spent.get(key) ?? 0) + cost);
+            if (breaker) removals.push({ org, at: a.at });
+          }
+          // Every bucket, read now, against its start plus its refill on the object's clock less what was taken.
+          const state = { clock: st.storage.kv.get<number>('clock') ?? 0, all: keys.map((k) => st.storage.kv.get<{ tokens: number; at: number }>(k) ?? null), console: st.storage.kv.get('console:bucket') ?? null };
+          expect(state.clock).toBeGreaterThanOrEqual(clock);
+          // D938: no platform call touches the console's bucket (before, an ordinary one took its cost from it).
+          expect(state.console).toBeNull();
+          for (const [i, key] of keys.entries()) {
+            const b = state.all[i];
+            if (!b) continue;
+            const def = bucketOf(key);
+            const now = Math.min(def.burst, b.tokens + (Math.max(0, state.clock - b.at) / 1000) * def.ratePerS);
+            const bound = def.burst + ((state.clock - t0) / 1000) * def.ratePerS - (spent.get(key) ?? 0);
+            expect(now, `seed ${seed} step ${step} ${key}`).toBeLessThanOrEqual(bound + 1e-3);
+            expect(b.tokens, key).toBeGreaterThanOrEqual(0);
+            expect(b.at, key).toBeLessThanOrEqual(state.clock);
+          }
         }
-        const killSwitch = op < 0.55;
-        const breaker = killSwitch && op < 0.25;
-        const a = await stub.platformAdmit({ org, cost, ...(killSwitch ? { killSwitch: true } : {}), ...(breaker ? { breaker: true } : {}), limits: L }, caller);
-        clock = Math.max(clock, caller);
-        if (a.ok) {
-          clock = a.at;
-          for (const key of killSwitch ? [`platform:kill:org:${org}`] : [`platform:bucket:org:${org}`, 'platform:bucket']) spent.set(key, (spent.get(key) ?? 0) + cost);
-          if (breaker) removals.push({ org, at: a.at });
-        }
-        // Every bucket, read now, against its start plus its refill on the object's clock less what was taken.
-        const state = await runInDurableObject(stub, (_i, st) => ({ clock: st.storage.kv.get<number>('clock') ?? 0, all: keys.map((k) => st.storage.kv.get<{ tokens: number; at: number }>(k) ?? null), console: st.storage.kv.get('console:bucket') ?? null }));
-        expect(state.clock).toBeGreaterThanOrEqual(clock);
-        // D938: no platform call touches the console's bucket (before, an ordinary one took its cost from it).
-        expect(state.console).toBeNull();
-        for (const [i, key] of keys.entries()) {
-          const b = state.all[i];
-          if (!b) continue;
-          const def = bucketOf(key);
-          const now = Math.min(def.burst, b.tokens + (Math.max(0, state.clock - b.at) / 1000) * def.ratePerS);
-          const bound = def.burst + ((state.clock - t0) / 1000) * def.ratePerS - (spent.get(key) ?? 0);
-          expect(now, `seed ${seed} step ${step} ${key}`).toBeLessThanOrEqual(bound + 1e-3);
-          expect(b.tokens, key).toBeGreaterThanOrEqual(0);
-          expect(b.at, key).toBeLessThanOrEqual(state.clock);
-        }
-      }
+      });
     }
-  }, 120_000);
+  });
 });
 
 describe('the body: read within 5 s, and the clock read again once it is in', () => {

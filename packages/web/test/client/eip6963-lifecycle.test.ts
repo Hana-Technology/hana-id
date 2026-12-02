@@ -61,7 +61,10 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-/** A client of user n with `evm` (default chain `chain`), its vault on its own frame answering eth_accounts. */
+/**
+ * A client of user n with `evm` (default chain `chain`), its vault on its own frame answering eth_accounts, and logout
+ * and login as the real vault does (wagmi's disconnect is a logout, its next connect a new sign-in: D949).
+ */
 const claimed = new WeakSet<Element>();
 function client(n = 1, chain = SEPOLIA): Setup {
   const first = document.querySelector('iframe[name^="hana-vault-"]');
@@ -76,7 +79,12 @@ function client(n = 1, chain = SEPOLIA): Setup {
   const frame = mine[0]!;
   claimed.add(frame);
   const s = frame === made.frame ? made : { ...made, frame, vault: new FakeVault(frame) };
-  s.vault.handle('eth_accounts', () => ({ result: [addr(n)] }));
+  s.vault.handle('eth_accounts', () => ({ result: s.client.addresses ? [addr(n)] : [] }));
+  s.vault.handle('hana_logout', () => {
+    s.vault.emit('accountsChanged', { addresses: null });
+    return { result: null };
+  });
+  s.vault.handle('hana_login', () => ({ result: { addresses: loggedIn(n).addresses, expiresAtMs: loggedIn(n).expiresAtMs, persistence: 'session' } }));
   alive.push(s);
   return s;
 }
@@ -139,6 +147,7 @@ function strictHost(): EthereumHost & { calls: string[] } {
       return addr(1);
     },
     login: touch('login') as EthereumHost['login'],
+    logout: touch('logout') as EthereumHost['logout'],
     request: touch('request') as EthereumHost['request'],
     fetch: touch('fetch') as EthereumHost['fetch'],
   };
@@ -355,6 +364,8 @@ describe('after destroy()', () => {
     for (const method of ['eth_chainId', 'eth_accounts', 'eth_requestAccounts', 'eth_call', 'eth_sendTransaction', 'wallet_sendCalls', 'wallet_getCallsStatus']) {
       await refused(eth.request({ method, params: [] }), 4900);
     }
+    // A disconnect (wagmi's revoke) can't reach the client's logout either (D949).
+    await refused(eth.request({ method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] }), 4900);
     eth.connected();
     eth.accountsChanged(addr(1));
     eth.disconnected();
@@ -619,8 +630,14 @@ describe('real wallet lists', () => {
       expect(await providerOf(connector)).toBe(s.client.eip6963!.provider);
       // The session was restored and its accountsChanged reached wagmi: wagmi connects on its own.
       expect(getAccount(config)).toMatchObject({ status: 'connected', address: addr(1), chainId: SEPOLIA, connector });
+      // wagmi's disconnect signs the app out (D949); its next connect is a new sign-in.
       await disconnect(config);
+      await flush();
+      expect(s.vault.seen('hana_logout')).toHaveLength(1);
+      expect(s.client.status).toBe('logged_out');
+      expect(getAccount(config).status).toBe('disconnected');
       await expect(connect(config, { connector })).resolves.toMatchObject({ accounts: [addr(1)], chainId: SEPOLIA });
+      expect(s.vault.seen('hana_login')).toHaveLength(1);
       s.client.destroy();
       await flush();
       expect(getAccount(config).status).toBe('disconnected');
@@ -645,6 +662,10 @@ describe('real wallet lists', () => {
     await disconnect(config);
     await expect(connect(config, { connector: connector! })).resolves.toMatchObject({ accounts: [addr(2)] });
     expect(a.vault.seen('eth_accounts')).toHaveLength(seenByA);
+    // The disconnect signed out B, the client the entry follows, and the connect signed in to B again: A untouched.
+    expect(b.vault.seen('hana_logout')).toHaveLength(1);
+    expect(b.vault.seen('hana_login')).toHaveLength(1);
+    expect(a.vault.seen('hana_logout')).toHaveLength(0);
     b.client.destroy();
     await flush();
     expect(getAccount(config)).toMatchObject({ status: 'connected', address: addr(1), chainId: SEPOLIA, connector });
@@ -675,6 +696,7 @@ describe('real wallet lists', () => {
       expect(getAccount(config)).toMatchObject({ status: 'connected', address: addr(1), connector });
       await disconnect(config);
       await expect(connect(config, { connector: connector! })).resolves.toMatchObject({ accounts: [addr(1)] });
+      expect(next!.vault.seen('hana_login')).toHaveLength(1); // a new sign-in after the disconnect's sign-out (D949)
       cur = next!;
     }
     expect(new Set(announced.map((d) => d.info.uuid))).toEqual(new Set([uuid]));

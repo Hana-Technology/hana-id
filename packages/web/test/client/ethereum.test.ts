@@ -561,7 +561,9 @@ describe('signing', () => {
 
   it('eth_sign and other signing or wallet methods are 4200, and never reach the vault or the RPC', async () => {
     const rpc = await loggedIn();
-    for (const method of ['eth_sign', 'eth_signTypedData', 'eth_signTypedData_v3', 'wallet_showCallsStatus', 'eth_sendUserOperation', 'wallet_requestPermissions', 'eth_coinbase']) {
+    // wallet_requestPermissions and wallet_getPermissions too (D949): wagmi's connect asks for the first, takes 4200 as
+    // "not supported" and goes on with eth_requestAccounts.
+    for (const method of ['eth_sign', 'eth_signTypedData', 'eth_signTypedData_v3', 'wallet_showCallsStatus', 'eth_sendUserOperation', 'wallet_requestPermissions', 'wallet_getPermissions', 'eth_coinbase']) {
       await refused(s.client.ethereum.request({ method, params: [] }), 4200);
     }
     expect(s.vault.requests).toEqual([]);
@@ -583,5 +585,255 @@ describe('signing', () => {
     expect(rpc.calls).toEqual([{ method: 'eth_sendRawTransaction', params: ['0x02f8'] }]);
     // Nothing went to the vault: Hana signs nothing for it.
     expect(s.vault.requests.filter((r) => r.method === 'eth_signTransaction')).toEqual([]);
+  });
+});
+
+describe('wallet_revokePermissions: a disconnect signs this app out (D949)', () => {
+  const REVOKE = { method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] } as const;
+  const LOGIN_RESULT = { addresses: { stellar: STELLAR, evm: EVM }, expiresAtMs: 1_900_000_000_000, persistence: 'session' as const };
+
+  /** The vault's logout as the page sees it: `accountsChanged null` (when it had a session), then the reply. */
+  function vaultLogsOut(manual = false): void {
+    s.vault.handle('hana_logout', () => {
+      if (manual) return 'manual';
+      s.vault.emit('accountsChanged', { addresses: null });
+      return { result: null };
+    });
+  }
+
+  function finishLogout(): void {
+    s.vault.emit('accountsChanged', { addresses: null });
+    s.vault.reply(s.vault.last('hana_logout').id, null);
+  }
+
+  /** Every event the client and its provider gave, in order. */
+  function record(): unknown[] {
+    const events: unknown[] = [];
+    for (const name of ['statusChanged', 'accountsChanged', 'disconnect', 'identityTokenChanged', 'supportIdChanged', 'sessionExpired'] as const) {
+      s.client.on(name, (...args: unknown[]) => events.push(['hana', name, args[0] ?? null]));
+    }
+    for (const name of ['accountsChanged', 'disconnect', 'connect', 'chainChanged'] as const) {
+      s.client.ethereum.on(name, (...args: unknown[]) => events.push(['ethereum', name, args[0] ?? null]));
+    }
+    return events;
+  }
+
+  it('[{eth_accounts: {}}] is hana.logout(): the same call, null back, no window, accountsChanged [] and no disconnect', async () => {
+    await loggedIn();
+    vaultLogsOut();
+    const logout = vi.spyOn(s.client, 'logout');
+    const events = record();
+    // Through the EIP-6963 entry, as wagmi sends it.
+    await expect(s.client.eip6963!.provider.request(REVOKE)).resolves.toBeNull();
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(logout).toHaveBeenCalledWith();
+    expect(s.vault.seen('hana_logout')).toHaveLength(1);
+    // Nothing of the request reaches the vault: hana_logout takes no params.
+    expect(s.vault.last('hana_logout').params).toBeUndefined();
+    expect(s.open).not.toHaveBeenCalled();
+    expect(s.client.status).toBe('logged_out');
+    expect(s.client.addresses).toBeNull();
+    expect(events).toEqual([
+      ['hana', 'accountsChanged', null],
+      ['ethereum', 'accountsChanged', []],
+      ['hana', 'statusChanged', 'logged_out'],
+    ]);
+  });
+
+  it('gives exactly the events hana.logout() gives', async () => {
+    const run = async (signOut: () => Promise<unknown>) => {
+      await loggedIn();
+      vaultLogsOut();
+      const events = record();
+      await signOut();
+      await flush();
+      const seen = s.vault.requests.map((r) => r.method);
+      s.client.destroy();
+      return { events, seen };
+    };
+    const byLogout = await run(() => s.client.logout());
+    const byRevoke = await run(() => s.client.ethereum.request(REVOKE));
+    expect(byRevoke).toEqual(byLogout);
+  });
+
+  it('the next connect is a real sign-in: eth_requestAccounts opens the sign-in window', async () => {
+    await loggedIn();
+    vaultLogsOut();
+    expect(await s.client.ethereum.request({ method: 'eth_requestAccounts' })).toEqual([EVM]);
+    expect(s.open).not.toHaveBeenCalled(); // signed in: answered at once
+    await s.client.ethereum.request(REVOKE);
+    s.vault.handle('hana_login', () => 'manual');
+    const again = s.client.ethereum.request({ method: 'eth_requestAccounts' });
+    expect(s.open).toHaveBeenCalledTimes(1);
+    expect(String(s.open.mock.calls[0]![0])).toMatch(/^https:\/\/auth\.hana\.test\/login/u);
+    await flush();
+    s.vault.reply(s.vault.last('hana_login').id, LOGIN_RESULT);
+    await expect(again).resolves.toEqual([EVM]);
+  });
+
+  it('validates the params strictly: anything malformed is -32602 and signs nothing out', async () => {
+    await loggedIn();
+    vaultLogsOut();
+    const bad: unknown[] = [
+      undefined,
+      [],
+      [{}],
+      [null],
+      ['eth_accounts'],
+      [[{ eth_accounts: {} }]],
+      [{ eth_accounts: true }],
+      [{ eth_accounts: null }],
+      [{ eth_accounts: [] }],
+      [{ eth_accounts: {}, other: 'x' }],
+      [{ '': {} }],
+      [{ eth_accounts: {} }, { eth_accounts: {} }],
+      { eth_accounts: {} },
+      'eth_accounts',
+    ];
+    for (const params of bad) {
+      await refused(s.client.ethereum.request({ method: 'wallet_revokePermissions', ...(params === undefined ? {} : { params: params as never }) }), -32602);
+    }
+    expect(s.vault.seen('hana_logout')).toEqual([]);
+    expect(s.client.status).toBe('logged_in');
+  });
+
+  it("naming only other permissions revokes nothing (none is held): null, and the session stays", async () => {
+    await loggedIn();
+    vaultLogsOut();
+    await expect(s.client.ethereum.request({ method: 'wallet_revokePermissions', params: [{ snap_dialog: {} }] })).resolves.toBeNull();
+    await expect(s.client.ethereum.request({ method: 'wallet_revokePermissions', params: [{ endowment: {}, personal_sign: {} }] })).resolves.toBeNull();
+    expect(s.vault.seen('hana_logout')).toEqual([]);
+    expect(s.client.status).toBe('logged_in');
+    // eth_accounts among others, with caveats (ignored): signed out.
+    await expect(s.client.ethereum.request({ method: 'wallet_revokePermissions', params: [{ snap_dialog: {}, eth_accounts: { caveats: [] } }] })).resolves.toBeNull();
+    expect(s.vault.seen('hana_logout')).toHaveLength(1);
+    expect(s.client.status).toBe('logged_out');
+  });
+
+  it('already signed out: null, the same logout call (it changes nothing), no event and no window', async () => {
+    s = setup({ config: { evm: EVM_CONFIG }, fetch: rpcFetch(CHAIN) });
+    await s.vault.connect(LOGGED_OUT);
+    s.vault.handle('hana_logout', () => ({ result: null }));
+    const events = record();
+    await expect(s.client.ethereum.request(REVOKE)).resolves.toBeNull();
+    expect(s.vault.seen('hana_logout')).toHaveLength(1);
+    expect(events).toEqual([]);
+    expect(s.open).not.toHaveBeenCalled();
+  });
+
+  it('two at once: one sign-out, both get its outcome; a later one signs out again', async () => {
+    await loggedIn();
+    vaultLogsOut(true);
+    const a = s.client.ethereum.request(REVOKE);
+    const b = s.client.eip6963!.provider.request(REVOKE);
+    await flush();
+    expect(s.vault.seen('hana_logout')).toHaveLength(1);
+    finishLogout();
+    await expect(Promise.all([a, b])).resolves.toEqual([null, null]);
+    vaultLogsOut();
+    await s.client.ethereum.request(REVOKE);
+    expect(s.vault.seen('hana_logout')).toHaveLength(2);
+  });
+
+  it('two at once share a failure too, as a ProviderRpcError each', async () => {
+    await loggedIn();
+    vaultLogsOut(true);
+    const a = s.client.ethereum.request(REVOKE);
+    const b = s.client.ethereum.request(REVOKE);
+    await flush();
+    s.vault.replyError(s.vault.last('hana_logout').id, 'api_unavailable');
+    const [ea, eb] = await Promise.all([a.catch((e: unknown) => e), b.catch((e: unknown) => e)]);
+    expect(ea).toBeInstanceOf(ProviderRpcError);
+    expect(eb).toBeInstanceOf(ProviderRpcError);
+    expect((ea as ProviderRpcError).code).toBe((eb as ProviderRpcError).code);
+    expect(s.vault.seen('hana_logout')).toHaveLength(1);
+  });
+
+  it('account requests made while it signs out wait for it: no answer from the session being ended', async () => {
+    await loggedIn();
+    vaultLogsOut(true);
+    s.vault.handle('eth_accounts', () => ({ result: s.client.addresses ? [EVM] : [] }));
+    s.vault.handle('hana_login', () => 'manual');
+    const revoke = s.client.ethereum.request(REVOKE);
+    const accounts = s.client.ethereum.request({ method: 'eth_accounts' });
+    const connect = s.client.ethereum.request({ method: 'eth_requestAccounts' });
+    let connected: unknown = 'pending';
+    void connect.then((v) => (connected = v), (e: unknown) => (connected = e));
+    await flush();
+    expect(s.vault.seen('eth_accounts')).toEqual([]);
+    expect(connected).toBe('pending');
+    expect(s.open).not.toHaveBeenCalled();
+    finishLogout();
+    await revoke;
+    await expect(accounts).resolves.toEqual([]);
+    await flush();
+    // The connect then runs as any connect does when signed out: a new sign-in.
+    expect(connected).toBe('pending');
+    expect(s.vault.seen('hana_login')).toHaveLength(1);
+    s.vault.reply(s.vault.last('hana_login').id, LOGIN_RESULT);
+    await expect(connect).resolves.toEqual([EVM]);
+  });
+
+  it('while a sign-in window is open: the sign-in ends as on hana.logout() (4001 login_cancelled), and nothing else opens', async () => {
+    s = setup({ config: { evm: EVM_CONFIG }, fetch: rpcFetch(CHAIN) });
+    await s.vault.connect(LOGGED_OUT);
+    s.vault.handle('hana_login', () => 'manual');
+    const connect = s.client.ethereum.request({ method: 'eth_requestAccounts' });
+    connect.catch(() => {});
+    await flush();
+    expect(s.open).toHaveBeenCalledTimes(1);
+    const login = s.vault.last('hana_login');
+    // The vault's logout ends its pending sign-in first (login_cancelled), then answers.
+    s.vault.handle('hana_logout', () => {
+      s.vault.replyError(login.id, 'login_cancelled', 'Logged out');
+      return { result: null };
+    });
+    await expect(s.client.ethereum.request(REVOKE)).resolves.toBeNull();
+    const e = await refused(connect, 4001);
+    expect((e.data as { code?: unknown }).code).toBe('login_cancelled');
+    expect(s.open).toHaveBeenCalledTimes(1);
+    expect(s.client.status).toBe('logged_out');
+  });
+
+  it('while an approval waits: the request ends as a logout from another tab ends it (4900), and the session is gone', async () => {
+    await loggedIn();
+    s.vault.handle('personal_sign', () => 'manual');
+    const sign = s.client.ethereum.request({ method: 'personal_sign', params: ['0x68', EVM] });
+    sign.catch(() => {});
+    await flush();
+    const pending = s.vault.last('personal_sign');
+    s.vault.handle('hana_logout', () => {
+      s.vault.replyError(pending.id, 4900, 'The session ended');
+      s.vault.emit('accountsChanged', { addresses: null });
+      return { result: null };
+    });
+    await expect(s.client.ethereum.request(REVOKE)).resolves.toBeNull();
+    await refused(sign, 4900);
+    expect(s.client.status).toBe('logged_out');
+  });
+
+  it('turned off: 4900 and no logout, from hana.ethereum after destroy() and from the entry with no client', async () => {
+    await loggedIn();
+    const entry = s.client.eip6963!.provider;
+    vaultLogsOut();
+    s.client.destroy();
+    await refused(s.client.ethereum.request(REVOKE), 4900);
+    const e = await refused(entry.request(REVOKE), 4900);
+    expect(e.message).toBe('Journear Passport is turned off on this page.');
+    expect(s.vault.seen('hana_logout')).toEqual([]);
+  });
+
+  it('destroyed while it signs out: it and the account requests waiting on it reject with 4900', async () => {
+    await loggedIn();
+    vaultLogsOut(true);
+    const revoke = s.client.ethereum.request(REVOKE);
+    const accounts = s.client.ethereum.request({ method: 'eth_accounts' });
+    const connect = s.client.ethereum.request({ method: 'eth_requestAccounts' });
+    await flush();
+    s.client.destroy();
+    await refused(revoke, 4900);
+    await refused(accounts, 4900);
+    await refused(connect, 4900);
+    expect(s.open).not.toHaveBeenCalled();
   });
 });

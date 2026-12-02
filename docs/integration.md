@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-01 (signing after activate(); Firefox frames); 2026-11-26 (wallet off/on; frame-only; surrogates; origins tab; NEAR relay limits; own sub); 2026-11-23, SDK 0.5.0.
+Last verified against code: 2026-12-02 (EVM disconnect signs out); 2026-12-01 (signing after activate(); Firefox frames); 2026-11-26 (wallet off/on; frame-only; origins tab); 2026-11-23, SDK 0.5.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -277,9 +277,10 @@ at the top). A new environment means a new release.
 ### Release notes
 
 **0.5.0** (after 0.4.1, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same environments:
-`sandbox-dev`). Code written for 0.4.x builds as it is: every change to the types is an addition. Two behaviours
-changed: EIP-5792 batches (step 3 below), and the EIP-6963 announcement with `hana.destroy()` (step 5). Replace all
-the tarballs you use together (they depend on each other at `^0.5.0`).
+`sandbox-dev`). Code written for 0.4.x builds as it is: every change to the types is an addition. Three behaviours
+changed: EIP-5792 batches (step 3 below), the EIP-6963 announcement with `hana.destroy()` (step 5), and an EVM
+disconnect, which now signs the user out (step 6). Replace all the tarballs you use together (they depend on each
+other at `^0.5.0`).
 
 - New: errors carry a plain sentence to show your users, `error.userMessage`, on `HanaError`, `HanaSponsorError` and
   the EIP-1193 provider's `ProviderRpcError`, and `userMessageFor(code, data)` for a code read elsewhere
@@ -311,6 +312,12 @@ the tarballs you use together (they depend on each other at `^0.5.0`).
   at once on one environment no longer announce themselves separately. After `hana.destroy()`, `hana.ethereum`
   rejects every request with `4900` and emits `accountsChanged []` and `disconnect` (`4900`); 0.4.x still answered
   `eth_chainId` and read-only calls, and emitted nothing.
+- Changed: a disconnect on EVM signs the user out of Journear Passport for your site, as one on Stellar already did.
+  `hana.ethereum` answers `wallet_revokePermissions` with `[{ eth_accounts: {} }]`, which wagmi's `disconnect` sends,
+  by doing what `hana.logout()` does (this device, every tab of your site; `accountsChanged []`, no `disconnect`
+  event) and returning `null`. The next connect opens the sign-in window, where Google shows its account chooser, so
+  the user can pick another account. 0.4.x answered `4200`, so a disconnect only forgot the connection on the page and
+  the next connect came back at once with the same account ([EVM](#evm-eip-1193)).
 - `wallet_sendCalls`, `wallet_getCapabilities` and `wallet_getCallsStatus` are no longer `4200`. On a chain without
   gas sponsorship, `wallet_getCapabilities` answers no capabilities and `wallet_sendCalls` is `5710` (unsupported
   chain). `eth_sendTransaction` is unchanged (never sponsored).
@@ -342,7 +349,11 @@ the tarballs you use together (they depend on each other at `^0.5.0`).
    lists (resetting wagmi's EIP-6963 store, removing its Journear Passport connector); it is no longer needed. If you
    compared the provider a wallet list found with `hana.ethereum`, compare it with `hana.eip6963.provider` instead.
    A page that never destroys its client needs no change.
-6. Nothing else: sign-in, Stellar, EVM, NEAR, the policies and the identity token behave as in 0.4.1.
+6. If your "Disconnect" button calls wagmi's `disconnect` (or anything else that sends `wallet_revokePermissions`
+   for `eth_accounts`): it now signs the user out of your site, in every tab, and the next "Connect" asks them to sign
+   in again. That is usually what users expect from "Disconnect". If you want to keep them signed in, don't send it:
+   hide the wallet on your side instead.
+7. Nothing else: sign-in, Stellar, EVM, NEAR, the policies and the identity token behave as in 0.4.1.
 
 **0.4.1** (after 0.4.0; same environments: `sandbox-dev`). **Nothing to change** unless you find Journear Passport's
 wallet by its display name: code written for 0.4.0 builds and runs as it is. Replace all the tarballs you use together
@@ -534,7 +545,7 @@ app logged out, the session expired on Journear Passport's side, a stored sessio
 build ended it). When `hana.status` is `'logged_out'`, the vault is fine and a new login is all that's needed. The
 request that was waiting when it happened (a signature, an export) rejects with 4900 and the same `data.reason:
 'signed_out'`, so show one message for both. Your own `logout()` sends no `disconnect` (only `accountsChanged` with
-null).
+null), and neither does a disconnect from a wallet library, which is the same sign-out.
 
 `loginProgress: key_pending` means Google has just started signing with a new key that Journear Passport hasn't activated yet
 (it goes live within minutes): the vault waits up to 30 s and tries once more, then reports `chain` again. Show
@@ -591,8 +602,9 @@ twice). The order doesn't matter: the new client may be created before or after 
   `4900`. wagmi lists "Journear Passport" once, through the same connector, so don't reset its EIP-6963 store or
   remove the connector. Its connection ends when the wallet goes.
 - **When the wallet comes back** with the user still signed in, wagmi connects again by itself, as it does for an
-  unlocked browser extension, even if the user had pressed your "Disconnect" before (wagmi does the same on a plain
-  reload of the page). To honour that choice, keep your own flag and don't show the wallet as connected.
+  unlocked browser extension (wagmi does the same on a plain reload of the page). A "Disconnect" through wagmi signed
+  the user out (SDK 0.5.0), so after one there is no session to come back to. A "Disconnect" of your own that doesn't
+  go through wagmi leaves the user signed in: keep your own flag then, and don't show the wallet as connected.
 - **While the wallet is off,** wagmi still lists that connector (its `id` is `hana.eip6963.info.rdns`), and
   connecting through it fails with `4900` and the message "Journear Passport is turned off on this page.". To hide it,
   leave the connector with that `id` out of the list you show; a kit that can't filter its list shows that error when
@@ -738,7 +750,10 @@ button.addEventListener('click', async () => {
   session: `null` for a session saved before this release (until the user's next login) and on an environment that
   can't compute it. An SDK older than 0.2.0 never receives it (the vault gives older SDKs exactly the answers they
   know).
-- `await hana.logout()` signs this app out on this device, in every tab. It sends no transaction.
+- `await hana.logout()` signs this app out on this device, in every tab. It sends no transaction. A wallet library's
+  disconnect does the same: the Stellar Wallets Kit module's `disconnect()`, and on EVM `wallet_revokePermissions`
+  for `eth_accounts`, which wagmi's `disconnect` sends (SDK 0.5.0). The next sign-in shows Google's account chooser,
+  so the user can pick another account.
 - `await hana.revokeOtherDevices()` signs the user out of your app everywhere else. It works only within 5 min of a
   fresh login, so offer it right after one.
 - `await hana.exportKey('stellar' | 'evm' | 'near')` lets the user take their key elsewhere. Journear Passport shows a button; the key
@@ -1182,7 +1197,8 @@ own web address (see [EVM](#evm-eip-1193)).
 
 `isAvailable()` is true once the vault is up, `getAddress()` logs in when
 needed (with the button fallback when SWK's own awaits cost the popup), the sign methods open the approval popup in
-your click the same way, `disconnect()` is `hana.logout()`. Errors are
+your click the same way, `disconnect()` is `hana.logout()` (Stellar Wallets Kit 2.x calls it from its own
+`disconnect()`; 1.9.x's `disconnect()` only forgets the address, so call `hana.logout()` yourself there). Errors are
 SWK's `{code, message, ext}`, with `4001` for a rejection and the Journear Passport code in `ext`. Journear Passport only signs, so
 `submit: true` is refused.
 
@@ -1210,7 +1226,8 @@ const provider = new BrowserProvider(hana.ethereum);
 | `eth_signTransaction` | the SDK fills a missing nonce, gas and fees from your RPC as for `eth_sendTransaction` (fields you set are kept as given; a `chainId` must be the current chain), the user approves, and you get the signed raw transaction; nothing is broadcast. It isn't queued with sends, and its nonce comes from the RPC's `pending` count (never below one past this page's last `eth_sendTransaction`), so set `nonce` yourself when you sign several before broadcasting them |
 | `personal_sign`, `eth_signTypedData_v4` | approval |
 | `wallet_getCapabilities`, `wallet_sendCalls`, `wallet_getCallsStatus` | EIP-5792, for sponsored actions only (SDK 0.5.0; [Gas sponsorship](#gas-sponsorship-not-live)); `5710` on a chain without them |
-| `eth_sign` and other signing or wallet methods | `4200` |
+| `wallet_revokePermissions` | `[{ eth_accounts: {} }]` signs the user out of your app on this device, in every tab, exactly as `hana.logout()` does, and returns `null` (SDK 0.5.0). wagmi's `disconnect` sends it, so its next `connect` opens the sign-in window instead of coming back silently. No window opens for it. Naming only other permissions changes nothing (`null`: Journear Passport gives a site no other); malformed params are `-32602`; with the wallet turned off it is `4900` and signs nothing out |
+| `eth_sign` and other signing or wallet methods (`wallet_requestPermissions` and `wallet_getPermissions` too: wagmi then goes on with `eth_requestAccounts`) | `4200` |
 | read-only methods (`eth_call`, `eth_getBalance`, …) | forwarded to the current chain's `rpcUrl` |
 | `eth_sendRawTransaction` | forwarded to the current chain's `rpcUrl` (it broadcasts a transaction you already hold signed; Journear Passport signs nothing) |
 
@@ -1220,7 +1237,11 @@ one your RPC reports.
 
 One key covers every EVM chain. Contract creation (an empty `to`) works with approval, but no policy ever
 auto-approves it. Errors are `ProviderRpcError` with numeric codes. A sign-in that didn't complete is `4001`, and the
-Journear Passport code is in `error.data.code`. Logging out emits `accountsChanged []`, as wallets do.
+Journear Passport code is in `error.data.code`. Logging out emits `accountsChanged []`, as wallets do, and so does a
+disconnect (`wallet_revokePermissions`). A sign-in or approval window open at that moment ends as with
+`hana.logout()`: the waiting `eth_requestAccounts` rejects with `4001` (`login_cancelled`), a waiting signature with
+`4900`. Account requests made while the sign-out runs wait for it, so a connect right after a disconnect is a new
+sign-in (it may then need the button fallback, as after any await).
 
 **Gas sponsorship (not live).** `eth_sendTransaction` is never sponsored; ask for a sponsored action by name with
 `hana.evm.sendSponsored` or EIP-5792 `wallet_sendCalls` (next section).

@@ -10,7 +10,7 @@
 // Playwright's page.evaluate runs with an emulated user gesture, so `e2e.run` (an action outside any click) hides the
 // page's user activation from the SDK until the next `e2e.arm`; armed actions run inside a real click on #act.
 import { Account, Asset, Keypair, Networks, Operation, TransactionBuilder } from '@stellar/stellar-base';
-import { connect, createConfig, getConnectors, http, signMessage as wagmiSignMessage } from '@wagmi/core';
+import { connect, createConfig, disconnect, getAccount, getConnectors, http, signMessage as wagmiSignMessage } from '@wagmi/core';
 import { StellarWalletsKit as Kit1 } from 'swk1/stellar-wallets-kit.mjs';
 import { StellarWalletsKit as Kit2 } from 'swk2/sdk';
 import { createWalletClient, custom, defineChain, toHex, verifyMessage } from 'viem';
@@ -253,6 +253,16 @@ const actions: Record<string, (...args: never[]) => Promise<unknown>> = {
     const r = await connect(wagmi, { connector: hanaConnector() });
     return { accounts: r.accounts, chainId: r.chainId };
   },
+  /** wagmi's own disconnect, as a site's "Disconnect" button calls it (it sends wallet_revokePermissions, D949). */
+  wagmiDisconnect: async () => {
+    await disconnect(wagmi);
+    return null;
+  },
+  /** What wagmi shows: its account status and address. */
+  wagmiAccount: async () => {
+    const a = getAccount(wagmi);
+    return { status: a.status, address: a.address ?? null };
+  },
   wagmiSignMessage: async (message: string) => {
     const signature = await wagmiSignMessage(wagmi, { message });
     const address = hana.addresses?.evm as `0x${string}`;
@@ -261,7 +271,17 @@ const actions: Record<string, (...args: never[]) => Promise<unknown>> = {
   swk1Connect: () => kit1.getAddress(),
   swk1SignTx: () => swkSign(kit1, stellarAddress()),
   swk2Connect: () => Kit2.fetchAddress(),
+  /** After SWK 2.x's disconnect no wallet is selected: picking ours again (as the kit's list does), then connecting. */
+  swk2Reconnect: () => {
+    Kit2.setWallet('hana-id');
+    return Kit2.fetchAddress();
+  },
   swk2SignTx: () => swkSign(Kit2, stellarAddress()),
+  /** SWK 2.x's disconnect calls the active module's: HanaIdModule's is hana.logout() (1.9.x's only forgets the address). */
+  swk2Disconnect: async () => {
+    await Kit2.disconnect();
+    return null;
+  },
 };
 
 let armed: (() => void) | null = null;

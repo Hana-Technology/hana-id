@@ -308,6 +308,8 @@ export class HanaClient extends Emitter<HanaEvents> {
         sendSponsored: (p) => this.evm.sendSponsored(p),
         ready: () => this.ready,
         login: () => this.login(),
+        // wallet_revokePermissions (wagmi's disconnect) is this app's logout on this device, the same call (D949).
+        logout: () => this.logout(),
         request: (m, p) => this.#request(m, p),
         prepareApproval: () => this.prepareApproval(),
         fetch: deps.fetch,

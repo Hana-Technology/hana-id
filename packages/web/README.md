@@ -76,6 +76,11 @@ await hana.logout();
 
 Create one client per page and keep it; `hana.destroy()` removes it.
 
+`hana.logout()` signs the user out of your site on this device, in every tab. A wallet library's disconnect does the
+same (0.5.0): wagmi's `disconnect` (it sends `wallet_revokePermissions` for `eth_accounts`, which answers `null`) and
+the Stellar Wallets Kit module's `disconnect()`. The next connect opens the sign-in window, with Google's account
+chooser.
+
 ### Turning the wallet off and on (0.5.0)
 
 `hana.destroy()` turns the wallet off on the page; a new `createHana` turns it on again, in either order (a
@@ -88,7 +93,8 @@ Create one client per page and keep it; `hana.destroy()` removes it.
   `hana.eip6963` (`{ info, provider }`, frozen): the same `uuid` and `provider` for every client, forwarding to the
   newest live client's `hana.ethereum` (`4900` while the wallet is off). wagmi lists "Journear Passport" once,
   through the same connector: don't reset its EIP-6963 store or remove the connector. When the wallet comes back with
-  the user still signed in, wagmi reconnects by itself, even after the user's "Disconnect" (as on a plain reload).
+  the user still signed in, wagmi reconnects by itself (as on a plain reload); a "Disconnect" through wagmi signed
+  the user out, so after one there is nothing to reconnect to.
 - While the wallet is off, wagmi still lists that connector (`id` is `hana.eip6963.info.rdns`) and connecting through
   it fails with `4900`, "Journear Passport is turned off on this page.": leave it out of the list you show.
 - One entry per environment: two apps alive at once on one environment share it (the newest one's; the older is

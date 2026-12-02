@@ -4195,7 +4195,14 @@ async function emailLinksPage(main) {
 // sub or code in a URL; the server's routes are POST). An opened user is too (D410): its page is the fixed path
 // USER_OPEN_PATH, and the history entry holds only an opaque number into `opened` (this page's memory), so back and
 // forward move between the users opened in this tab, and a reload or a copied link opens nobody.
-const usersState = { form: {}, result: null, kind: null, ticket: '', opened: new Map(), seq: 0 };
+/**
+ * The Users screen's memory in this tab: the form, the answer shown, and the directory pages read so far for it
+ * (`pages`, `page`: Previous and Next show a page already read without reading it again, so it doesn't count twice
+ * against the staff member's row budget). `result` null: nothing read yet, so opening the screen lists everyone (D947).
+ */
+const usersState = { form: {}, result: null, kind: null, ticket: '', opened: new Map(), seq: 0, query: null, browsing: false, pages: [], page: 0 };
+/** A directory page's rows (D947): the newest people a screen opening reads, and every search's page. */
+const USERS_PAGE = 25;
 const USER_OPEN_PATH = '/users/open';
 /** Users kept for back and forward in this tab (the oldest forgotten past it). */
 const OPENED_MAX = 50;
@@ -4324,44 +4331,80 @@ async function usersPage(main) {
       results.replaceChildren(panel('Wallet directory', {}, r.users.length ? h('div', {}, r.users.map(walletUserBlock)) : emptyState('Nobody has this id or wallet', 'A Support ID resolves only for users who logged in since the wallet directory’s deploy.')));
       return undefined;
     }
-    results.replaceChildren(panel(`Directory: ${r.users.length}${r.next ? '+' : ''} ${r.users.length === 1 ? 'person' : 'people'}`, {}, ...directoryRows(r.users, r.unverifiedWarning, r.namesError), r.next ? pager([{ text: 'Next page', onclick: () => runSearch(r.next) }]) : ''));
+    const page = usersState.page;
+    const title = usersState.browsing ? 'Everyone, most recently seen first' : `Directory: ${r.users.length}${r.next ? '+' : ''} ${r.users.length === 1 ? 'person' : 'people'}`;
+    results.replaceChildren(
+      panel(
+        page > 0 ? `${title} (page ${page + 1})` : title,
+        {},
+        ...directoryRows(r.users, r.unverifiedWarning, r.namesError),
+        pager([page > 0 ? { text: 'Previous page', first: true, onclick: () => showPage(page - 1) } : null, r.next ? { text: 'Next page', onclick: () => (usersState.pages[page + 1] ? showPage(page + 1) : listDirectory(null, r.next)) } : null]),
+      ),
+    );
     return undefined;
   };
-  const runSearch = async (cursor) => {
-    results.replaceChildren(loading('Searching…'));
+  /** A directory page already read, from memory. */
+  const showPage = (i) => {
+    usersState.page = i;
+    usersState.result = usersState.pages[i];
+    showResults();
+  };
+  /**
+   * One directory page: `cursor` null starts a list (its filters kept for its next pages), else the page after the one
+   * shown. Each page read is kept, so Previous and Next show it again without reading it again.
+   */
+  const listDirectory = async (filters, cursor) => {
+    results.replaceChildren(loading(cursor ? 'Loading the next page…' : 'Searching…'));
     try {
-      const q = (f.q || '').trim();
-      // A Support ID goes to the lookup (activity, shares, emails; D399), run at once when a support reference is given.
-      // The wallet directory alone stays a click away there ("Wallet directory only", `/api/users/find`).
-      if (q && supportIdQuery(q)) {
-        openLookup(q, (f.ticket || '').trim(), true);
-        return;
+      const query = cursor ? usersState.query : { limit: USERS_PAGE, ...filters };
+      const r = await api('POST', '/api/users/search', cursor ? { ...query, cursor } : query);
+      usersState.kind = 'directory';
+      if (cursor) usersState.page += 1;
+      else {
+        usersState.page = 0;
+        usersState.query = query;
+        usersState.browsing = Object.keys(query).length === 1;
       }
-      const ticket = (f.ticket || '').trim();
-      // The reference typed here is the one an opened user or the lookup is offered next (memory only).
-      if (ticket) usersState.ticket = ticket;
-      // A search that names one user (an id, a wallet, a sub or a full address) needs the support reference (D410).
-      if (!ticket && ((q && (walletQuery(q) || fullAddress(q))) || (f.sub || '').trim())) {
-        results.replaceChildren(note('warn', 'Add a support reference', 'A support reference is required to search by User ID, internal id, wallet, sub or a full address: it is recorded in the audit. Browsing (a part of an address, the account kind, an app, unverified claims) needs none.'));
-        el.elements.ticket.focus();
-        return;
-      }
-      if (q && walletQuery(q)) {
-        usersState.kind = 'wallet';
-        usersState.result = await api('POST', '/api/users/find', { query: q, ticket });
-      } else {
-        usersState.kind = 'directory';
-        const body = { limit: 50 };
-        if (q) body.q = q;
-        for (const k of ['provider', 'appId', 'sub', 'ticket']) if (f[k] && f[k].trim()) body[k] = f[k].trim();
-        if (f.unverifiedOnly) body.unverifiedOnly = true;
-        if (cursor) body.cursor = cursor;
-        usersState.result = await api('POST', '/api/users/search', body);
-      }
+      usersState.pages = [...usersState.pages.slice(0, usersState.page), r];
+      usersState.result = r;
       showResults();
     } catch (err) {
       results.replaceChildren(errorBox(err));
     }
+  };
+  const runSearch = async () => {
+    const q = (f.q || '').trim();
+    // A Support ID goes to the lookup (activity, shares, emails; D399), run at once when a support reference is given.
+    // The wallet directory alone stays a click away there ("Wallet directory only", `/api/users/find`).
+    if (q && supportIdQuery(q)) {
+      openLookup(q, (f.ticket || '').trim(), true);
+      return;
+    }
+    const ticket = (f.ticket || '').trim();
+    // The reference typed here is the one an opened user or the lookup is offered next (memory only).
+    if (ticket) usersState.ticket = ticket;
+    // A search that names one user (an id, a wallet, a sub or a full address) needs the support reference (D410).
+    if (!ticket && ((q && (walletQuery(q) || fullAddress(q))) || (f.sub || '').trim())) {
+      results.replaceChildren(note('warn', 'Add a support reference', 'A support reference is required to search by User ID, internal id, wallet, sub or a full address: it is recorded in the audit. Browsing (a part of an address, the account kind, an app, unverified claims) needs none.'));
+      el.elements.ticket.focus();
+      return;
+    }
+    if (q && walletQuery(q)) {
+      results.replaceChildren(loading('Searching…'));
+      try {
+        usersState.kind = 'wallet';
+        usersState.result = await api('POST', '/api/users/find', { query: q, ticket });
+        showResults();
+      } catch (err) {
+        results.replaceChildren(errorBox(err));
+      }
+      return;
+    }
+    const filters = {};
+    if (q) filters.q = q;
+    for (const k of ['provider', 'appId', 'sub', 'ticket']) if (f[k] && f[k].trim()) filters[k] = f[k].trim();
+    if (f.unverifiedOnly) filters.unverifiedOnly = true;
+    await listDirectory(filters, null);
   };
   const filtersOpen = !!(f.provider || f.appId || f.sub || f.unverifiedOnly);
   const el = h(
@@ -4375,10 +4418,10 @@ async function usersPage(main) {
         if (!checkForm(el)) return;
         for (const k of ['q', 'provider', 'appId', 'sub', 'ticket']) f[k] = el.elements[k].value;
         f.unverifiedOnly = el.elements.unverifiedOnly.checked;
-        await runSearch(null);
+        await runSearch();
       },
     },
-    field({ name: 'q', type: 'search', label: 'Email, User ID, Support ID or wallet', optional: false, value: f.q || '', placeholder: 'farah@ or HANA-2750-G5HM', help: 'Part of an email (3+ characters) browses. A full email, User ID (u1_…), internal id (hu_…) or wallet (G…, 0x… or a 64-hex NEAR account) finds one person. A Support ID opens the Support ID lookup.' }),
+    field({ name: 'q', type: 'search', label: 'Email, User ID, Support ID or wallet', optionalText: 'empty lists everyone', value: f.q || '', placeholder: 'farah@ or HANA-2750-G5HM', help: 'Part of an email (3+ characters) browses. A full email, User ID (u1_…), internal id (hu_…) or wallet (G…, 0x… or a 64-hex NEAR account) finds one person. A Support ID opens the Support ID lookup.' }),
     field({ name: 'ticket', label: 'Support reference', optionalText: 'needed to find one person', value: f.ticket || '', placeholder: 'ZD-4127', help: TICKET_HELP }),
     h(
       'details',
@@ -4396,11 +4439,13 @@ async function usersPage(main) {
     h('div', { class: 'form-actions' }, h('button', { type: 'submit', class: btn('primary') }, icon('search'), 'Search')),
   );
   main.append(
-    pageHead('Users', { subtitle: 'Find a person by email, id or wallet, then open them to see their apps, wallets and on-chain accounts. Journear staff only: partners never see addresses.' }),
+    pageHead('Users', { subtitle: 'Everyone the user directory has seen sign in, most recently seen first. Find a person by email, id or wallet, then open them to see their apps, wallets and on-chain accounts. Journear staff only: partners never see addresses.' }),
     panel('Search', { hint: 'Every search and every opened user is audited by the email issuer under your Access identity. Each staff member can read at most 500 people an hour and 2 000 a day; past that the reads stop and Journear security is emailed. There is no export: bulk reads stay with `admin <env> user:list --json`.' }, el),
     results,
   );
-  showResults();
+  // Nothing read yet in this tab: the newest people, as an empty search (D947). Coming back shows what was read.
+  if (usersState.result === null) await listDirectory({}, null);
+  else showResults();
 }
 
 function standingBlock(s) {

@@ -3,7 +3,7 @@
 // a "Confirm with Google" button while it is pending, and its outcome after the callback sends the browser back here.
 // The confirmation is a Google sign-in whose nonce commits to this one action, so it can't be used for anything else.
 import type { MeAnswer } from '@hana-id/console-core';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router';
 import { confirmWithGoogle } from '../api.ts';
 import { duration, relative, useApi, useNow, useWrite, when } from '../lib.tsx';
 import { explain } from '../messages.ts';

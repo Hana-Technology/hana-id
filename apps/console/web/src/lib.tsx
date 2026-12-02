@@ -3,7 +3,7 @@
 // formatting, and the messages for sign-in's error codes. The UI components are ui.tsx.
 import type { SignInError } from '@hana-id/console-core';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useOutletContext } from 'react-router-dom';
+import { useNavigate, useOutletContext } from 'react-router';
 import { ApiError, type ReturnTo, createAction, getJson } from './api.ts';
 import { useToast } from './toast.tsx';
 

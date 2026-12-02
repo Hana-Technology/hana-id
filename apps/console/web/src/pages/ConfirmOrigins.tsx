@@ -7,7 +7,7 @@
 // checks everything again at the confirmation. Beside each waiting one, an owner's Cancel (the Web addresses (origins) tab's).
 import type { ConfirmationChange, ConfirmationView } from '@hana-id/console-core';
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router';
 import { ApiError, getJson, postJson } from '../api.ts';
 import { CONFIRM_WORDS, appNames } from '../confirm-words.ts';
 import { FRAME_WORDS } from '../frame-words.ts';

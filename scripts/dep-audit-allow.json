@@ -6,20 +6,6 @@
     "reviewBy": "2026-12-31",
     "reason": "elliptic 6.6.1 through @near-js/crypto > secp256k1, no fixed release published. The Workers replace secp256k1 with a shim (apps/api/src/shims/secp256k1.ts); Hana ID only signs NEAR transactions with ed25519, so the code is never called."
   },
-  "GHSA-wrjc-x8rr-h8h6": {
-    "where": [
-      "npm"
-    ],
-    "reviewBy": "2026-12-31",
-    "reason": "react-router 6.30.4 (apps/console), fixed only in 7.18. Every Link and navigate target in the console SPA is a fixed path or a server-listed id, never a URL or path from the query string, so the backslash open redirect has no input."
-  },
-  "GHSA-337j-9hxr-rhxg": {
-    "where": [
-      "npm"
-    ],
-    "reviewBy": "2026-12-31",
-    "reason": "react-router 6.30.4 (apps/console), fixed only in 7.18. deserializeErrors runs on SSR hydration data; the console is a client-only BrowserRouter SPA with no hydrationData."
-  },
   "RUSTSEC-2026-0009": {
     "where": [
       "contracts/hana-signer/Cargo.lock",

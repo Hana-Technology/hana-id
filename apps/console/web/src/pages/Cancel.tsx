@@ -4,7 +4,7 @@
 // the button: a GET never cancels, so a mail scanner that opens the link changes nothing. The token is single use: the
 // server answers a second confirm `not_pending`.
 import { useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams } from 'react-router';
 import { ApiError, postJson } from '../api.ts';
 import { useFragmentToken } from '../lib.tsx';
 import { Callout } from '../ui.tsx';

@@ -3,7 +3,7 @@
 // the scope's owners on chain (an organisation owner who isn't one is refused, `not_owner`), so a form that would end
 // that way is replaced by one line saying who the on-chain owners are and how to be added. Read from the scope page's
 // own route (`GET /api/orgs/:org/scopes/:scope`, one NEAR view), and only for an owner of an active organisation.
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import type { ApiError } from '../../api.ts';
 import { useApi } from '../../lib.tsx';
 import { ErrorNote, Loading, Why } from '../../ui.tsx';

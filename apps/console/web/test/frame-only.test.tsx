@@ -5,7 +5,7 @@
 // add form's tick box, off by default, marks every address of its request; the waiting list, the fresh sign-in's
 // review and the confirmation page say which addresses are frame-only.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { BrowserRouter } from 'react-router-dom';
+import { ConsoleRouter } from '../src/router.tsx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetSession } from '../src/api.ts';
 import { App } from '../src/App.tsx';
@@ -35,9 +35,9 @@ afterEach(() => {
 function at(url: string) {
   window.history.replaceState(null, '', url);
   return render(
-    <BrowserRouter>
+    <ConsoleRouter>
       <App />
-    </BrowserRouter>,
+    </ConsoleRouter>,
   );
 }
 

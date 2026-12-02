@@ -4,7 +4,7 @@
 // wallet, waits for someone to confirm it: "Check and confirm" opens its confirmation page (for everyone: the page
 // says who can confirm).
 import type { GuardedChange } from '@hana-id/console-core';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { postJson } from '../../api.ts';
 import { CONFIRM_WORDS } from '../../confirm-words.ts';
 import { useNow, useWrite, when } from '../../lib.tsx';

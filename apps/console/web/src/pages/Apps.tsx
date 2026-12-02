@@ -8,7 +8,7 @@
 // switches; where a control isn't offered, one line says why.
 import type { AppDetail, AppSummary, MembersAnswer } from '@hana-id/console-core';
 import { useEffect, useMemo } from 'react';
-import { Link, NavLink, Outlet, useOutletContext, useParams } from 'react-router-dom';
+import { Link, NavLink, Outlet, useOutletContext, useParams } from 'react-router';
 import { type OrgContext, useApi, useOrg } from '../lib.tsx';
 import { Badge, CopyField, Empty, ErrorNote, Loading, PageHeader, Why } from '../ui.tsx';
 import { isWaiting } from './app/Changes.tsx';

@@ -5,7 +5,7 @@
 // confirmed it and when, until when the link works), then to `POST /api/remove` when the person presses the one
 // button. Opening the page never removes anything. The link works for 7 days and once.
 import { useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams } from 'react-router';
 import { ApiError, postJson } from '../api.ts';
 import { CONFIRM_WORDS } from '../confirm-words.ts';
 import { useFragmentToken, when } from '../lib.tsx';

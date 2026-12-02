@@ -2,7 +2,7 @@
 // guide's steps, docs/integration.md, with what the console can see ticked: origins, a key, a logo) and a summary of
 // the app's settings with links to their sections.
 import type { ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { duration } from '../../lib.tsx';
 import { Badge, Callout, Panel, Snippet, Stats } from '../../ui.tsx';
 import { keyWords, suspension, useApp } from '../Apps.tsx';

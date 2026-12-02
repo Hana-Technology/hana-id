@@ -138,6 +138,7 @@ import {
   recordKey,
   rootPinKey,
   sameSession,
+  sameStoredSession,
   sealConsent,
   sealPrk,
 } from './record.ts';
@@ -539,6 +540,8 @@ export const STATUS_IDLE_READ_MS = 5 * 60_000;
  * can't hold the one check in flight, and with it every later check and the background timer, for good.
  */
 export const STATUS_READ_TIMEOUT_MS = 15_000;
+/** D949: how long a logout's detached server revoke may take (both attempts) before it is given up. */
+export const LOGOUT_REVOKE_TIMEOUT_MS = 15_000;
 /** After the API showed it lacks POST /v1/vault/share-status, the light read is tried again this much later. */
 export const SHARE_STATUS_REPROBE_MS = 30 * 60_000;
 /** The pre-signature re-read is waited for this long at most; a slower one counts as no answer (the grace applies). */
@@ -660,6 +663,11 @@ export class Vault {
   private session: Session | null = null;
   private dormant: Dormant | null = null;
   private waking: Promise<void> | null = null;
+  /**
+   * D949: moves on at every logout on this device (this tab's `logout()`, another tab's `logout` broadcast). An unlock
+   * (reload or dormant wake) that began before one never becomes the session: its key material is zeroed instead.
+   */
+  private logoutEpoch = 0;
   private pending: PendingLogin | null = null;
   /** `hana.linkAccount` in its popup (build plan batch 8b); one at a time, never beside a login. */
   private pendingLink: PendingLink | null = null;
@@ -1591,6 +1599,7 @@ export class Vault {
    * back/forward cache is shown the same way.
    */
   private onVisibilityChange(): void {
+    if (this.visible()) void this.checkRecordKept().catch(() => undefined);
     if (!this.visible()) {
       if (!this.statusReadWanted()) {
         this.timers.clearTimeout(this.statusTimer);
@@ -1700,7 +1709,14 @@ export class Vault {
       } else {
         this.noteActivity();
       }
+      // A tab that missed a logout's broadcast (frozen, in the back/forward cache) must not sign on, nor wake a dormant
+      // session whose record is gone or another session's (D949).
+      await this.checkRecordKept();
       await this.wake();
+      await this.checkRecordKept();
+    } else if (r.method === 'hana_identityToken') {
+      // Nor mint identity tokens on it: it answers as logged out instead.
+      await this.checkRecordKept().catch(() => undefined);
     }
     // A sponsored action has its own flow (D855): its subject comes from the API's prepare answer and the build.
     if (r.method === 'evm_sendSponsored') return this.sendSponsored(r);
@@ -2248,6 +2264,61 @@ export class Vault {
   }
 
   /**
+   * A logout's server revoke (D949), best effort. It resolves once the request is signed and sent (`fetch` called with
+   * `keepalive`, so it can finish after this frame is gone), never later; `done` then says whether the share ended:
+   * revoked now, or already (404, 410). Both attempts (one retry on 409 bad_counter) end at LOGOUT_REVOKE_TIMEOUT_MS.
+   * The session key is held by this call only, never stored, and dropped when it settles. Nothing is logged: a share
+   * whose revoke fails dies at its idle limit and, with the record deleted, opens nothing.
+   */
+  private async startLogoutRevoke(t: { keyPair: CryptoKeyPair; share: { shareId: Uint8Array; counter: number } }): Promise<{ done: Promise<boolean> }> {
+    const api = this.api;
+    if (!api) return { done: Promise.resolve(false) };
+    const ctl = new AbortController();
+    let timer: unknown = null;
+    const deadline = new Promise<boolean>((resolve) => {
+      timer = this.timers.setTimeout(() => {
+        ctl.abort();
+        resolve(false);
+      }, LOGOUT_REVOKE_TIMEOUT_MS);
+    });
+    const ended = (e: unknown): boolean => e instanceof ApiError && (e.status === 404 || e.status === 410);
+    // Wrapped, so awaiting `send` waits for the signature only, never for the answer.
+    const send = async (counter: number): Promise<{ sent: Promise<void> }> => {
+      const body = await this.shareBody(t.keyPair, t.share.shareId, counter, 'revoke');
+      return { sent: api.revoke(body, { signal: ctl.signal, keepalive: true }) };
+    };
+    let first: Promise<void>;
+    try {
+      first = (await send(t.share.counter + 1)).sent;
+    } catch {
+      this.timers.clearTimeout(timer);
+      return { done: Promise.resolve(false) };
+    }
+    const run = first.then(
+      () => true,
+      async (e: unknown) => {
+        if (ended(e)) return true;
+        const expected = e instanceof ApiError ? badCounterExpected(e) : null;
+        if (expected === null || ctl.signal.aborted) return false;
+        return (await send(expected)).sent.then(
+          () => true,
+          (e2: unknown) => ended(e2),
+        );
+      },
+    );
+    const done = Promise.race([run.catch(() => false), deadline]).finally(() => this.timers.clearTimeout(timer));
+    return { done };
+  }
+
+  /**
+   * An unlock a logout overtook (D949): its key material is already zeroed and it never becomes the session; the share
+   * it just unlocked is revoked, as the logout's own revoke does (whichever lands first, the other finds it ended).
+   */
+  private discardUnlock(r: RecordV1): void {
+    void this.startLogoutRevoke({ keyPair: r.sessionKeyPair, share: { shareId: r.shareId, counter: r.counter } }).catch(() => undefined);
+  }
+
+  /**
    * The session, or null once it has passed expiresAtMs: it is then ended here, so a timer delayed by background-tab
    * throttling or device sleep never keeps PRK alive (or signing) after the session's end.
    */
@@ -2396,6 +2467,7 @@ export class Vault {
    */
   private async wake(): Promise<void> {
     if (this.session || !this.liveDormant()) return;
+    const epoch = this.logoutEpoch;
     this.waking ??= (async () => {
       const d = this.dormant!;
       try {
@@ -2413,6 +2485,8 @@ export class Vault {
       this.waking = null;
     });
     await this.waking;
+    // A logout while it woke: the unlock was discarded (D949), and the request that waited ends as on a logout.
+    if (this.logoutEpoch !== epoch) throw disconnected('Logged out');
   }
 
   /**
@@ -2495,8 +2569,15 @@ export class Vault {
     await store.delete(nearRecordedKey(this.recordId)).catch(() => undefined);
   }
 
-  private async deleteRecord(): Promise<void> {
-    await (this.store ? this.dropRecordAt(this.store) : undefined);
+  /**
+   * Deletes the record only if it is still the one `match` accepts, checked in the delete's own transaction (D949): an
+   * unlock deletes without the lock after it, and a sign-in in another tab may have written a newer record meanwhile.
+   * Its NEAR record mark goes with it.
+   */
+  private async deleteRecordWhile(match: (stored: unknown) => boolean): Promise<void> {
+    const store = this.store;
+    if (!store) return;
+    if (await store.deleteIf(this.recordId, match)) await store.delete(nearRecordedKey(this.recordId)).catch(() => undefined);
   }
 
   /** Deletes the record if it is still `s`'s (not a newer login's from another tab). */
@@ -2531,6 +2612,7 @@ export class Vault {
   private async unlock(onlyShare?: Uint8Array, t?: Laps): Promise<void> {
     const store = this.store;
     if (!store) return;
+    const epoch = this.logoutEpoch;
     let read: RecordV1 | null | 'invalid';
     try {
       read = await this.readRecord();
@@ -2540,7 +2622,9 @@ export class Vault {
     }
     if (read === null) return;
     if (read === 'invalid' || !this.recordUsable(read)) {
-      await this.deleteRecord().catch(() => undefined);
+      // Still this record (a new sign-in's is left): an unreadable one while it stays unreadable, else the same session.
+      const bad = read;
+      await this.deleteRecordWhile((v) => (bad === 'invalid' ? parseRecord(v) === null : sameStoredSession(v, bad))).catch(() => undefined);
       return;
     }
     const first: RecordV1 = read;
@@ -2548,7 +2632,10 @@ export class Vault {
     // Another parent origin on this top-level site: not this parent's record (left alone).
     if (first.parentOrigin !== this.parentOrigin || !parentAllowed(this.config, first.parentOrigin, this.env.devEnv)) return;
 
+    // An unlock whose record a logout took meanwhile (D949): its share, just unlocked, is revoked as the logout's is.
+    const discarded: { record: RecordV1 | null } = { record: null };
     const unlocked = await this.o.locks.request(this.lockName, async () => {
+      if (this.logoutEpoch !== epoch) return null;
       const r = await this.readRecord();
       if (r === null || r === 'invalid' || !sameSession(r, first) || !this.recordUsable(r)) return null;
       t?.mark('record');
@@ -2567,8 +2654,13 @@ export class Vault {
           const ks = Uint8Array.from(res.ks);
           res.ks.fill(0);
           r.counter = res.counter;
-          // The counter is written before the lock is released.
-          await store.put(this.recordId, r);
+          // The counter is written before the lock is released, and only over this session's record: a logout deletes
+          // it without the lock (D949), and an unlock must never bring it back.
+          if (this.logoutEpoch !== epoch || !(await store.update(this.recordId, r))) {
+            ks.fill(0);
+            discarded.record = r;
+            return null;
+          }
           t?.mark('counter');
           return { record: r, ks, absExpiresAtMs: res.absExpiresAtMs, liveAt: sentAt, livePerf: sent };
         } catch (e) {
@@ -2586,13 +2678,21 @@ export class Vault {
         }
       }
     });
-    if (!unlocked) return;
+    if (!unlocked) {
+      if (discarded.record) this.discardUnlock(discarded.record);
+      return;
+    }
     const { record, ks, absExpiresAtMs, liveAt, livePerf } = unlocked;
+    if (this.logoutEpoch !== epoch) {
+      ks.fill(0);
+      this.discardUnlock(record);
+      return;
+    }
     let prk: Bytes;
     try {
       prk = await openPrk(ks, record);
     } catch {
-      await this.deleteRecord().catch(() => undefined);
+      await this.deleteRecordWhile((v) => sameStoredSession(v, record)).catch(() => undefined);
       return;
     } finally {
       ks.fill(0);
@@ -2613,7 +2713,13 @@ export class Vault {
     }
     if (!consentOk) {
       prk.fill(0);
-      await this.deleteRecord().catch(() => undefined);
+      await this.deleteRecordWhile((v) => sameStoredSession(v, record)).catch(() => undefined);
+      return;
+    }
+    // A logout while the record or consent was opened: never adopted (D949).
+    if (this.logoutEpoch !== epoch) {
+      prk.fill(0);
+      this.discardUnlock(record);
       return;
     }
     // A format-1 record gets its identity proofs now (PRK is here), written back if the record is still this session's.
@@ -2645,13 +2751,18 @@ export class Vault {
     if (this.session) this.recordWallets(this.session, true);
   }
 
+  /** The signed body of a share action with an explicit counter. */
+  private async shareBody(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock' | 'touch' | 'revoke' | 'revoke-all'): Promise<{ shareId: number[]; counter: number; signature: number[] }> {
+    const payload = action === 'unlock' ? vaultPayload.unlock() : action === 'touch' ? vaultPayload.touch() : action === 'revoke' ? vaultPayload.revoke() : vaultPayload.revokeAll();
+    const signature = await signVaultMessage(keyPair.privateKey, { signer: this.env.signer, appId: this.config.appId, shareId, counter, payload });
+    return { shareId: Array.from(shareId), counter, signature: Array.from(signature) };
+  }
+
   /** One signed share call with an explicit counter. */
   private callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock'): Promise<{ ks: number[]; counter: number; absExpiresAtMs: number; timings?: unknown }>;
   private callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'touch' | 'revoke' | 'revoke-all'): Promise<unknown>;
   private async callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock' | 'touch' | 'revoke' | 'revoke-all'): Promise<unknown> {
-    const payload = action === 'unlock' ? vaultPayload.unlock() : action === 'touch' ? vaultPayload.touch() : action === 'revoke' ? vaultPayload.revoke() : vaultPayload.revokeAll();
-    const signature = await signVaultMessage(keyPair.privateKey, { signer: this.env.signer, appId: this.config.appId, shareId, counter, payload });
-    const body = { shareId: Array.from(shareId), counter, signature: Array.from(signature) };
+    const body = await this.shareBody(keyPair, shareId, counter, action);
     const api = this.api!;
     switch (action) {
       case 'unlock':
@@ -2692,7 +2803,8 @@ export class Vault {
           share.counter = counter;
           if (record) {
             record.counter = counter;
-            await this.store!.put(this.recordId, record);
+            // Only over the same session's record: a logout's lockless delete (D949) is never undone.
+            await this.store!.update(this.recordId, record);
           }
           await after?.(record);
           this.channel?.postMessage({ v: 1, t: 'counter', shareId: Uint8Array.from(share.shareId), counter });
@@ -2730,22 +2842,74 @@ export class Vault {
       if (this.dormant && bytesEqual(this.dormant.shareId, m.shareId)) this.dropDormant(true, reason);
       return;
     }
-    // logout: the user logged out of this app on this device.
+    // logout: the user logged out of this app on this device. An unlock in flight here is discarded (D949), and a
+    // sign-in or link still running in this tab ends, as it would in the tab that logged out.
+    this.logoutEpoch++;
+    this.pending?.abort(new VaultError('login_cancelled', 'Logged out in another tab'));
+    this.pendingLink?.abort(new VaultError('login_cancelled', 'Logged out in another tab'));
     if (s) this.endSession(true);
     this.dropDormant(true);
+  }
+
+  /**
+   * D949: a 'session'-mode session whose record is gone, or now another session's, ended in another tab whose broadcast
+   * this tab missed (it was frozen or in the back/forward cache): a logout, or a logout and a new sign-in. It ends
+   * here, with no key request served first, `signed_out` when another session's record replaced it (as a newer sign-in
+   * is, D695), and its own share (never the record's) is revoked, detached and best effort, in case the other tab's
+   * revoke was lost. Checked when the tab is shown or restored, before each request that uses the key and before an
+   * identity token. Never during this tab's own sign-in: a session whose share and record are still being made
+   * (`persist`) or that has no share yet is skipped, and its share is set only once its record is written. A read
+   * that fails changes nothing.
+   */
+  private async checkRecordKept(): Promise<void> {
+    const store = this.store;
+    if (!store) return;
+    const s = this.session;
+    const d = s ? null : this.dormant;
+    if (s && (s.persistence !== 'session' || !s.share || s.persist)) return;
+    if (!s && !d) return;
+    const mine = s ? { keyPair: s.keyPair, sessionPk: s.sessionPk, shareId: Uint8Array.from(s.share!.shareId), counter: s.share!.counter } : { keyPair: d!.keyPair, sessionPk: d!.sessionPk, shareId: Uint8Array.from(d!.shareId), counter: 0 };
+    let raw: unknown;
+    try {
+      raw = await store.get(this.recordId);
+    } catch {
+      return;
+    }
+    const gone = raw === undefined || raw === null;
+    if (!gone && sameStoredSession(raw, { sessionPk: mine.sessionPk, shareId: mine.shareId })) return;
+    // Only if this tab is still on that session (no sign-in of its own finished while the record was read).
+    if (s ? this.session !== s : this.dormant !== d) return;
+    const reason: DisconnectReason | undefined = gone ? undefined : 'signed_out';
+    void this.startLogoutRevoke({ keyPair: mine.keyPair, share: { shareId: mine.shareId, counter: mine.counter } }).catch(() => undefined);
+    if (s) this.endSession(true, reason ? { reason } : {});
+    else this.dropDormant(true, reason);
+    throw reason ? new VaultError(ErrorCode.disconnected, 'This session was signed out', { reason }) : disconnected('Logged out');
   }
 
   // ---- logout and lost device ----
 
   /**
-   * Logout (docs/batch-b-spec.md "Logout") is app-wide on this device. Under the per-app lock: this tab's share is
-   * revoked, so is the record's when it belongs to another session (a newer login in another tab, with the record's own
-   * session key), and the record is deleted. Then PRK is zeroed and `logout` is broadcast, so every tab of the app ends
-   * its session. 404 and 410 mean already revoked; anything else (network) still ends the session here: a share left
-   * live dies at its idle limit, and without the record its K_s opens nothing.
+   * Logout (docs/batch-b-spec.md "Logout") is app-wide on this device, and local first (D949): the device is signed out
+   * before the reply, and the API is told after it, without waiting for its answer.
+   *
+   *  1. The logout epoch moves on (an unlock in flight in this tab is never adopted), a sign-in or link pending in
+   *     this tab is aborted (`login_cancelled`), and a share still being made is cancelled.
+   *  2. This tab's session (or dormant session) ends at once: PRK zeroed, open approval windows and an export ended.
+   *  3. The record is read and deleted in one transaction, without the per-app lock: another holder may be waiting on
+   *     the network (an unlock, a touch), and every record write checks in its own transaction that the record is
+   *     still this session's (RecordStore.update), so nothing brings it back. `logout` is broadcast to the other tabs.
+   *  4. The server revokes are signed and sent (keepalive), not awaited: this tab's share and the share of the record
+   *     taken if it is another session's (a newer sign-in in another tab).
+   *  5. The reply. If the record couldn't be deleted, the reply waits for the revokes (at most
+   *     LOGOUT_REVOKE_TIMEOUT_MS): a revoked share makes the record useless (its next unlock is refused and deletes it).
+   *     If they fail too, the logout fails (`storage_unavailable`, `data.reason: 'logout_incomplete'`).
+   *  6. After the reply, under the lock, the record is taken once more: one a sign-in in another tab wrote meanwhile
+   *     (that tab ends on the broadcast; this is for a tab that missed it). Its share is revoked the same way.
    */
   private async logout(): Promise<void> {
+    this.logoutEpoch++;
     const s = this.live();
+    const d = s ? null : this.dormant;
     // A share still being made for this login is revoked by its own job once it exists, and no record is written for
     // it (D79): logout doesn't wait for it.
     if (s?.persist) s.persist.cancelled = true;
@@ -2760,27 +2924,74 @@ export class Vault {
       s.consent = null;
       if (id) this.sendConsentRevoke({ keyPair: s.keyPair, sessionPk: s.sessionPk, share: null }, id);
     }
-    const store = this.store;
-    const own = s?.share ? { keyPair: s.keyPair, sessionPk: s.sessionPk, share: s.share } : null;
-    if (store || own) {
-      await this.o.locks
-        .request(this.lockName, async () => {
-          const read = store ? await this.readRecord().catch(() => null) : null;
-          const record = read && read !== 'invalid' ? read : null;
-          const mine = own && record && sameSession(record, { sessionPk: own.sessionPk, shareId: own.share.shareId }) ? record : null;
-          if (own) await this.revokeDetached({ keyPair: own.keyPair, share: { ...own.share, counter: Math.max(own.share.counter, mine?.counter ?? 0) } }).catch(() => undefined);
-          if (record && !mine) {
-            await this.revokeDetached({ keyPair: record.sessionKeyPair, share: { shareId: record.shareId, counter: record.counter, createdAt: null } }).catch(() => undefined);
-          }
-          if (store) await this.dropRecordAt(store).catch(() => undefined);
-        })
-        .catch(() => undefined);
-    }
+    // What the server revoke needs (the session key and the share), kept only until that call settles.
+    const own: { keyPair: CryptoKeyPair; sessionPk: Uint8Array; share: { shareId: Uint8Array; counter: number } } | null = s?.share
+      ? { keyPair: s.keyPair, sessionPk: s.sessionPk, share: { shareId: Uint8Array.from(s.share.shareId), counter: s.share.counter } }
+      : d
+        ? { keyPair: d.keyPair, sessionPk: d.sessionPk, share: { shareId: Uint8Array.from(d.shareId), counter: 0 } }
+        : null;
     if (s && this.session === s) this.endSession(false);
     const wasDormant = this.dormant !== null;
     this.dropDormant(false);
+
+    const store = this.store;
+    const targets: { keyPair: CryptoKeyPair; share: { shareId: Uint8Array; counter: number } }[] = [];
+    // The shares already set to be revoked, so a record taken twice (or this tab's own) is revoked once.
+    const planned = (shareId: Uint8Array): boolean => (own !== null && bytesEqual(own.share.shareId, shareId)) || targets.some((x) => bytesEqual(x.share.shareId, shareId));
+    const take = async (): Promise<RecordV1 | null> => {
+      const raw = await store!.take(this.recordId);
+      await store!.delete(nearRecordedKey(this.recordId)).catch(() => undefined);
+      return raw === undefined || raw === null ? null : parseRecord(raw);
+    };
+    const note = (r: RecordV1 | null): void => {
+      if (!r) return;
+      if (own && sameSession(r, { sessionPk: own.sessionPk, shareId: own.share.shareId })) own.share.counter = Math.max(own.share.counter, r.counter);
+      else if (!planned(r.shareId)) targets.push({ keyPair: r.sessionKeyPair, share: { shareId: r.shareId, counter: r.counter } });
+    };
+    // Without a store nothing is stored.
+    let removed = store === null;
+    if (store) {
+      try {
+        note(await take());
+        removed = true;
+      } catch {
+        // Once more, as a plain read then a plain delete (the one transaction may be what failed): the record read is
+        // revoked as above when it is another session's. One written between the two is deleted unread; it is left
+        // to the detached take below if it comes back, else to its share's idle limit (it opens nothing here: its
+        // record is gone).
+        note(
+          await store.get(this.recordId).then(
+            (raw) => (raw === undefined || raw === null ? null : parseRecord(raw)),
+            () => null,
+          ),
+        );
+        removed = await this.dropRecordAt(store).then(
+          () => true,
+          () => false,
+        );
+      }
+    }
     this.channel?.postMessage({ v: 1, t: 'logout' });
     if (s || wasDormant) this.emit('accountsChanged', { addresses: null });
+
+    // Signed and sent before the reply, so a page that goes away right after it has already sent them.
+    const started = await Promise.all([...(own ? [own] : []), ...targets].map((x) => this.startLogoutRevoke(x).catch(() => ({ done: Promise.resolve(false) }))));
+    if (store) {
+      // Detached, after the reply: a record a sign-in in another tab wrote meanwhile (it waited for the lock).
+      void this.o.locks
+        .request(this.lockName, async () => {
+          const before = targets.length;
+          note(await take().catch(() => null));
+          for (const x of targets.slice(before)) void this.startLogoutRevoke(x).catch(() => undefined);
+        })
+        .catch(() => undefined);
+    }
+    if (removed) return;
+    // The record is still on this device: the logout counts only if its share is revoked.
+    const ended = started.length > 0 && (await Promise.all(started.map((x) => x.done))).every(Boolean);
+    if (!ended) {
+      throw new VaultError('storage_unavailable', 'Signed out in this tab, but this browser kept the saved sign-in and Journear Passport could not be reached. Try again.', { reason: 'logout_incomplete' });
+    }
   }
 
   private async revokeOtherDevices(): Promise<PortResultMap['hana_revokeOtherDevices']> {
@@ -2938,7 +3149,7 @@ export class Vault {
     await this.o.locks.request(this.lockName, async () => {
       const r = await this.readRecord();
       if (r === null || r === 'invalid' || !sameSession(r, of) || r.walletProofs) return;
-      await store.put(this.recordId, { ...r, v: RECORD_VERSION, walletProofs: copyProofs(walletProofs) });
+      await store.update(this.recordId, { ...r, v: RECORD_VERSION, walletProofs: copyProofs(walletProofs) });
     });
   }
 
@@ -3019,7 +3230,7 @@ export class Vault {
           if (!store || this.session !== s) return;
           const r = await this.readRecord().catch(() => null);
           if (r === null || r === 'invalid' || !bytesEqual(r.sessionPk, s.sessionPk) || r.sealedEmail) return;
-          await store.put(this.recordId, { ...r, sealedEmail: blob });
+          await store.update(this.recordId, { ...r, sealedEmail: blob });
         }),
       )
       .catch(() => undefined);
@@ -3694,7 +3905,7 @@ export class Vault {
         if (consent && !consent.consentId) {
           consent = null;
           delete record.consent;
-          await store.put(this.recordId, record).catch(() => undefined);
+          await store.update(this.recordId, record).catch(() => undefined);
         }
       }
       s.consent = consent;
@@ -3709,7 +3920,7 @@ export class Vault {
         if (record) {
           if (out.write === null) delete record.consent;
           else record.consent = await sealConsent(s.prk, record, out.write);
-          await store.put(this.recordId, record);
+          await store.update(this.recordId, record);
         }
       }
       return { v: out.value };
@@ -3934,7 +4145,7 @@ export class Vault {
           const read = await this.readRecord().catch(() => null);
           if (!read || read === 'invalid' || !sameSession(read, { sessionPk: d.sessionPk, shareId: d.shareId }) || !read.consent) return;
           delete read.consent;
-          await store.put(this.recordId, read);
+          await store.update(this.recordId, read);
         })
         .catch(() => undefined);
     }

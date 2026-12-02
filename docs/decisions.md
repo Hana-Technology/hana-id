@@ -25956,6 +25956,7 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   after the user's Disconnect" is rewritten), D99 (popups in the click), D923 (Sodax's kit) · Built:
   `packages/web/src/client/ethereum.ts` (`wallet_revokePermissions`, the host's `logout`), `client.ts` (wires
   `hana.logout()`), tests in `packages/web/test/client/ethereum.test.ts`, `eip6963-lifecycle.test.ts` (real wagmi),
+  `packages/react/test/eip6963-remount.test.tsx`,
   `packages/sodax/test/helpers.ts`, `apps/e2e/tests/interfaces.spec.ts` (+ `apps/e2e/partner/app.ts`); docs
   `integration.md` (0.5.0's notes, upgrade step 6, sections 3, 4 and 8), `architecture.md` ("Revoke and logout"),
   `security.md` (invariants), `sodax-sdk-integration.md` (summary), `packages/web/README.md`
@@ -26002,7 +26003,8 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   repacked (a later step); the Tech Lead may prefer a new number so two different 0.5.0 builds never exist.
 - **Tests.** Unit: the cases above, through `hana.ethereum` and the EIP-6963 entry, with event equality against
   `hana.logout()`; real wagmi (`eip6963-lifecycle.test.ts`): disconnect then connect is a logout then a login (the three
-  wagmi tests previously expected a silent reconnect). e2e (`interfaces.spec.ts`, real `@wagmi/core` in three
+  wagmi tests previously expected a silent reconnect), and the same in `packages/react/test/eip6963-remount.test.tsx`
+  (real React and wagmi, also run on React 18). e2e (`interfaces.spec.ts`, real `@wagmi/core` in three
   browsers): Disconnect signs out with no window and no `disconnect` event, wagmi shows disconnected, and Connect
   opens the sign-in window (WebKit: the launcher); Disconnect with an approval window open closes it (4900); SWK 2.x's
   disconnect still signs out (unchanged). SWK 1.9.x's own `disconnect()` only forgets the address (read in source):

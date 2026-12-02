@@ -91,7 +91,7 @@ describe('plainMessage', () => {
       }
     }
     expect(seen.size).toBe(reasons.length);
-    expect(plainMessage(new HanaError(4100, 'x', { reason: 'near_key_unknown' }), 'near')).toBe('Your NEAR account isn’t set up yet, so nothing was signed. Click “Write to the guestbook (no NEAR needed)” again: the demo sets up your account first.');
+    expect(plainMessage(new HanaError(4100, 'x', { reason: 'near_key_unknown' }), 'near')).toBe('Your NEAR account is still being set up, so nothing was signed. Wait a few seconds, then click “Write to the guestbook (no NEAR needed)” again.');
     expect(plainMessage(new HanaError('api_unavailable', 'x', { reason: 'near_rpc_unavailable' }), 'sign')).toBe('Journear Passport couldn’t reach NEAR’s test network to check this request, so nothing was signed. Try again in a minute.');
     // The page's own reads.
     expect(plainMessage({ code: 'near_page_rpc_failed', message: 'x' }, 'near')).toBe('This page couldn’t reach NEAR’s test network. Check your connection and try again.');

@@ -1,9 +1,17 @@
 # Go-live checklist: the first sandbox-dev deploy after the freeze
 
-Last verified against code: 2026-12-01 (branch `chore/verify-speed`, from `next`, not merged, nothing run against any service: 1.5's duration after D942); 2026-12-01 (branch `chore/deploy-prep-1201`, from `next` @ `1c85a86f`, not merged, nothing run against any service: phase 2 lists the 13 API D1 migrations 0022 to 0035 and the console's 0004 to 0007, their checks, the deploy refusing until they are applied, 1.5's duration, phase 3's rollback cautions for 0033 to 0035, D939); 2026-11-25 (branch `fix/deploy-readiness`, with PR 150 merged in: 2.4's re-parse of stored labels by `admin labels:check`, D922, D924); 2026-11-25 (branch `fix/deploy-readiness`, after PR 151's review: 1.4's migrations check, 1.7's id from `wrangler hyperdrive list`, 0.10's export offline and row count, 2.0's retention on any day, 2.7's new verdicts, the restore to 2.6's bookmark and re-run steps 2 to 5 only, 0030 additive, D924); 2026-11-25 (branch `fix/deploy-readiness`, from `next` @ `ca37652b` with `4776f6af` merged in, not merged, nothing run against any service: 0.10 the rehearsal; 1.1 and 1.1a done on `next`; phase 2 rewritten for ledger 0009 to 0011, D1 0022 to 0027 and 0030 with the snapshot, bookmark and comparison, console 0004, the retention wait; where P2's and P6's migrations go; `gen`'s refusal in 1.7; the rollback rows, the admin's `*/30`; "If Neon's allowance is used up", D924); 2026-11-24 (branch `feat/dev-wording-reduced-motion`, from `next`, not merged, not deployed: "sponsored action" for "gas-free action" in phase 4's row, the glossary, its heading and 4.15, D905); 2026-11-24 (branch `feat/home-cancel-waiting-sign-in`, from `next`, not merged, not deployed: ledger migration 0011 listed in 1.1, not applied anywhere, D902); 2026-11-24 (branch `feat/labels-line-names-provider-rule`, from `next`, not merged, not deployed: question 7 settled, D903); 2026-11-23 (branch `feat/partner-labels-contracts`, from `next`, not merged, not deployed: question 7, a second NEAR testnet provider, D900); 2026-11-23 (branch `feat/partner-labels-storage`, from `next`, not merged, not deployed: 2.1's list may also show `0025_partner_labels.sql` and the console's `0004_label_step_ups.sql`, both additive and unused while `partnerLabels.enabled` stays absent, D894); 2026-11-23 (branch `feat/evm-relayer-auto-resume`, from `next`, not merged, not deployed: 4.16's out-of-money pause that restarts by itself after a refill, the tile's Check again, migration 0024, the alerts table's `evm_relay_auto_resumed`, D890); 2026-11-23 (branch `feat/demo-plain-wording-2`, from `next`, not merged, not deployed: 1.1a, the NEAR relay's limits back with this deploy, D793's note; 1.6a run once on 2026-11-23; phase 4 named gas sponsorship); 2026-11-19 (branch `feat/near-reviewed-calls`, from `next`, not merged, not deployed: 1.6a, the reviewed NEAR contracts checked on chain before the pages deploy, and 3.12's stamps approval reads as reviewed, D885); 2026-11-19 (branch `feat/free-fee-in-details`, from `next`, not merged, not deployed: 3.12's stamps check and 5.5's quoted heading after D884); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, from `next`, not merged, not deployed: 4.16, the alerts table and question 5 name the staff tile, page and alerts "Gas sponsorship", D879; after its review: the relayer wallet's and the NEAR relay's billing alert titles in the alerts table and phase 3's step 6; its "gas-free" wording, the partner-side term, unchanged); 2026-11-19 (branch `feat/unbroken-address-copy`, not merged: the hand-test step's fee row words, D877); 2026-11-19 (branch `feat/remove-added-sign-in-any-age`, not merged: phase 3's note on deploying the vault and the sign-in pages together, D875); 2026-11-19 (branch `fix/neon-compute-wakeups`, after review: the deploy waits for Neon's reset (expected 2026-12-01), your decision of 2026-11-19; 2.0's pre-flight; "If Neon's allowance is used up" rewritten (only 2.4–2.6 and 3.11a need Neon; options (a) chosen and (b) the fallback, its frozen-files warning); 0.9 and 5.3: the NEAR relay's limits a separate API deploy on 2026-11-26, to plan; D872); 2026-11-19 (branch `fix/neon-compute-wakeups`, from `next`, not merged, not deployed: 1.11 and 3.11a Neon's compute before and after, 2.4's "can't connect", phase 3 row 7 resets the hand-edited triggers, "If Neon's allowance is used up", D872); 2026-11-18 (branch `test/evm-sponsor-anvil-lane`: 4.6's `cast` commands, written in the runbook and rehearsed on anvil; what the anvil lane already rehearsed and what still needs Base Sepolia, D868); 2026-11-18 (branch `feat/admin-evm-sponsor`, from `next`, not merged, not deployed: 4.16, the relayer's state on the admin portal's Free network fees tile and page, and their deploy order, D843); 2026-11-18 (branch `fix/deploy-check-sponsor-rpc`: 4.12 and 4.14 with the read endpoint
+Last verified against code: 2026-12-02 (branch `fix/near-first-send`, merged with `next`, nothing run against any service: 5.3's check after the deploy recorded as done by the Tech Lead on 2026-12-02, D940); 2026-12-01 (branch `chore/verify-speed`, from `next`, not merged, nothing run against any service: 1.5's duration after D942); 2026-12-01 (branch `chore/post-deploy-1201`, from `next` with `develop`'s go-live merge, not merged: phases 0.10 and 1 to 3 marked done on 2026-12-01, the checklist kept as the record of that deploy, phases 4 and 5 still to do, D940); 2026-12-01 (branch `chore/deploy-prep-1201`, from `next` @ `1c85a86f`, not merged, nothing run against any service: phase 2 lists the 13 API D1 migrations 0022 to 0035 and the console's 0004 to 0007, their checks, the deploy refusing until they are applied, 1.5's duration, phase 3's rollback cautions for 0033 to 0035, D939); 2026-11-25 (branch `fix/deploy-readiness`, with PR 150 merged in: 2.4's re-parse of stored labels by `admin labels:check`, D922, D924); 2026-11-25 (branch `fix/deploy-readiness`, after PR 151's review: 1.4's migrations check, 1.7's id from `wrangler hyperdrive list`, 0.10's export offline and row count, 2.0's retention on any day, 2.7's new verdicts, the restore to 2.6's bookmark and re-run steps 2 to 5 only, 0030 additive, D924); 2026-11-25 (branch `fix/deploy-readiness`, from `next` @ `ca37652b` with `4776f6af` merged in, not merged, nothing run against any service: 0.10 the rehearsal; 1.1 and 1.1a done on `next`; phase 2 rewritten for ledger 0009 to 0011, D1 0022 to 0027 and 0030 with the snapshot, bookmark and comparison, console 0004, the retention wait; where P2's and P6's migrations go; `gen`'s refusal in 1.7; the rollback rows, the admin's `*/30`; "If Neon's allowance is used up", D924); 2026-11-24 (branch `feat/dev-wording-reduced-motion`, from `next`, not merged, not deployed: "sponsored action" for "gas-free action" in phase 4's row, the glossary, its heading and 4.15, D905); 2026-11-24 (branch `feat/home-cancel-waiting-sign-in`, from `next`, not merged, not deployed: ledger migration 0011 listed in 1.1, not applied anywhere, D902); 2026-11-24 (branch `feat/labels-line-names-provider-rule`, from `next`, not merged, not deployed: question 7 settled, D903); 2026-11-23 (branch `feat/partner-labels-contracts`, from `next`, not merged, not deployed: question 7, a second NEAR testnet provider, D900); 2026-11-23 (branch `feat/partner-labels-storage`, from `next`, not merged, not deployed: 2.1's list may also show `0025_partner_labels.sql` and the console's `0004_label_step_ups.sql`, both additive and unused while `partnerLabels.enabled` stays absent, D894); 2026-11-23 (branch `feat/evm-relayer-auto-resume`, from `next`, not merged, not deployed: 4.16's out-of-money pause that restarts by itself after a refill, the tile's Check again, migration 0024, the alerts table's `evm_relay_auto_resumed`, D890); 2026-11-23 (branch `feat/demo-plain-wording-2`, from `next`, not merged, not deployed: 1.1a, the NEAR relay's limits back with this deploy, D793's note; 1.6a run once on 2026-11-23; phase 4 named gas sponsorship); 2026-11-19 (branch `feat/near-reviewed-calls`, from `next`, not merged, not deployed: 1.6a, the reviewed NEAR contracts checked on chain before the pages deploy, and 3.12's stamps approval reads as reviewed, D885); 2026-11-19 (branch `feat/free-fee-in-details`, from `next`, not merged, not deployed: 3.12's stamps check and 5.5's quoted heading after D884); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, from `next`, not merged, not deployed: 4.16, the alerts table and question 5 name the staff tile, page and alerts "Gas sponsorship", D879; after its review: the relayer wallet's and the NEAR relay's billing alert titles in the alerts table and phase 3's step 6; its "gas-free" wording, the partner-side term, unchanged); 2026-11-19 (branch `feat/unbroken-address-copy`, not merged: the hand-test step's fee row words, D877); 2026-11-19 (branch `feat/remove-added-sign-in-any-age`, not merged: phase 3's note on deploying the vault and the sign-in pages together, D875); 2026-11-19 (branch `fix/neon-compute-wakeups`, after review: the deploy waits for Neon's reset (expected 2026-12-01), your decision of 2026-11-19; 2.0's pre-flight; "If Neon's allowance is used up" rewritten (only 2.4–2.6 and 3.11a need Neon; options (a) chosen and (b) the fallback, its frozen-files warning); 0.9 and 5.3: the NEAR relay's limits a separate API deploy on 2026-11-26, to plan; D872); 2026-11-19 (branch `fix/neon-compute-wakeups`, from `next`, not merged, not deployed: 1.11 and 3.11a Neon's compute before and after, 2.4's "can't connect", phase 3 row 7 resets the hand-edited triggers, "If Neon's allowance is used up", D872); 2026-11-18 (branch `test/evm-sponsor-anvil-lane`: 4.6's `cast` commands, written in the runbook and rehearsed on anvil; what the anvil lane already rehearsed and what still needs Base Sepolia, D868); 2026-11-18 (branch `feat/admin-evm-sponsor`, from `next`, not merged, not deployed: 4.16, the relayer's state on the admin portal's Free network fees tile and page, and their deploy order, D843); 2026-11-18 (branch `fix/deploy-check-sponsor-rpc`: 4.12 and 4.14 with the read endpoint
 enforced, D851 as amended); 2026-11-18 (branch `docs/go-live-checklist`, with `next` @ 9a4db48f merged in (PRs 71, 77,
 85 and 86 merged), docs only, nothing run against any service, testnet or account; every command, flag, path,
 migration, secret and alert name checked against the scripts and the runbook on that commit).
+
+**Status: phases 0.10 and 1 to 3 done on 2026-12-01 (D940); phases 4 and 5 still to do.** sandbox-dev runs `develop`
+@ `0db0232781b3` (tag `sandbox-dev-2026-12-01`) since that day: `operations.md` "What sandbox-dev runs" is the current
+state. Phases 0.10 to 3 below are now the record of that deploy, kept as written (their commits, migration lists and
+expected outputs are that day's): don't follow them again for a later deploy; take the runbook's sections instead.
+Phase 0's other items (0.1 to 0.9) belong to phases 4 and 5 and are not recorded as done here. Phase 4 (gas
+sponsorship) and phase 5 (5.1 and 5.2 CI, 5.3's check after the deploy, 5.4 the email budget, 5.5 the hackathon docs,
+5.6 the first week) are still current.
 
 One ordered list for the first deploy of `next` to sandbox-dev after the hackathon freeze. It is written so you can
 follow it literally, one step at a time. For the reasons behind a step, follow its link into
@@ -195,6 +203,10 @@ Tell the assistant your choice; it prepares the PR. Nothing changes until it is 
 
 ### 0.10 Rehearse the ledger rebuild on a scratch copy (you, with the assistant; required before phase 2)
 
+**Done 2026-12-01** (D940), on Cloudflare at the deploy commit's migrations: `Verdict: identical`, the Time Travel
+restore (the first ever), `Verdict: migration 0027 is not applied`, apply again, `Verdict: identical`; the scratch
+database, the export and the rehearsal folder deleted afterwards.
+
 Migration 0027 rebuilds the audit ledger, and its rollback is a Time Travel restore, never yet done on sandbox-dev
 (D152, D916). So once `next` holds everything for this deploy (the commit you will deploy), rehearse every pending D1
 migration on a scratch copy of sandbox-dev's D1, restore drill included: the runbook's
@@ -218,6 +230,12 @@ You see: step c `Verdict: identical`, step d `Verdict: migration 0027 is not app
 rehearsal (P2, P6), rehearse again on the new commit.
 
 ## Phase 1: the day's preparation
+
+**Done 2026-12-01** (D940): PR 167 merged `next` into `develop` as `0db0232781b3`, tagged `sandbox-dev-2026-12-01`;
+the rollback point read (`f9c82e44e5d6` on every stamped piece and the watchdog); the reviewed NEAR contracts checked
+(1.6a, D885); restore points noted; the demos checked. The gate (1.5): `verify --full` passed on `4dfd6203` (the same
+tree); on the merge commit one Playwright test failed by chance (`[firefox] tests/home.spec.ts:274`, fixed in D940)
+and passed 5 of 5 on rerun, and the Tech Lead decided to continue.
 
 Start only on or after the day Neon's allowance resets (expected 2026-12-01: check the date in Neon's console, 1.11),
 and only after you have said "go ahead deploy".
@@ -421,6 +439,9 @@ grow, the System status estimate is only a floor). Phase 2 starts with its own c
 
 ## Phase 2: database changes
 
+**Done 2026-12-01** (D940): the ledger's 0009 to 0011 (11 applied); the API's thirteen in one apply, `ledger-check`
+`Verdict: identical` (32 `app_changes`, 6 `guarded_changes`, 0 `security_events`); the console's 0004 to 0007.
+
 What `next` brings (D939, read from `next` @ `1c85a86f`): the API's D1 `0022_evm_sponsor.sql` to
 `0028_platform_keys.sql` and `0030_app_user_ids.sql` to `0035_frame_only_origins.sql` (thirteen files; there is no
 0029; sandbox-dev's D1 is at 0021), the console's D1 `0004_label_step_ups.sql` to `0007_origin_confirm_step_up.sql`
@@ -562,6 +583,9 @@ gives one row, `scope` with every app); the console's `gen` with no placeholder;
 applied: 3.11's `deploy-check --d1` fails while any D1 lacks a migration of the checkout.
 
 ## Phase 3: deploy the new code, sponsorship still off
+
+**Done 2026-12-01** (D940): every Worker and site on `0db0232781b3`, `deploy-check sandbox-dev --d1` OK, sponsorship,
+partner labels, the platform switch and the shared-wallet mark off; the three demos worked after as before.
 
 **This phase changes what both demos look like.** The approval windows get their plain-language summary and wording,
 the sign-in gets its new screens, and the stamps site's messages change (for example "It was free for you." where the
@@ -976,6 +1000,13 @@ To switch CI off again: `gh workflow disable CI -R Hana-Technology/hana-id`.
 
 ### 5.3 The NEAR relay's limits back to normal (D793): done with the deploy
 
+The limits went out with phase 3 on 2026-12-01 (D940). **The check below is not recorded and still owed:** nobody
+has written down that the NEAR relay tile read On after the deploy or that the relay account held at least 10 NEAR.
+
+**Done 2026-12-02.** The Tech Lead checked the admin (staff) portal's **System status** page. The **NEAR relay** tile
+reads On: 29.7492 NEAR available (at least 10 needed), 0 of 5 NEAR spent that UTC day, keys 2 of 2 on the account as
+full-access keys. Nothing more is owed for 5.3.
+
 Decided 2026-11-23: not a separate step any more. 1.1a put the four `near.relay` values back on `next` and phase 3
 deployed them with the API. Check once, after phase 3: the admin portal's **System status** page, **NEAR relay** tile
 On, and the relay account holding at least 10 NEAR (1.9's command).
@@ -1004,7 +1035,8 @@ corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --only issu
 - `docs/hackathon-public-checklist.md` step 9 and `docs/hackathon.md` "The hosted demos": the sites are no longer
   frozen.
 - [`operations.md`](operations.md) "Hosted stamps demo": drop the "(the deployed judging site: …)" asides.
-- "What sandbox-dev runs": the commits, migrations and the sponsorship state.
+- "What sandbox-dev runs": the commits, migrations and the sponsorship state. **Done 2026-12-01** (D940); the items
+  above it are still to do.
 
 ### 5.6 The first week: what to watch
 

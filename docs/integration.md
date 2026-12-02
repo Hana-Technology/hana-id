@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-11-26 (turning the wallet off and on, again; frame-only addresses; lone surrogates; origins tab; NEAR relay limits; own `sub`); 2026-11-23, SDK 0.5.0.
+Last verified against code: 2026-12-01 (signing after activate(); Firefox frames); 2026-11-26 (wallet off/on; frame-only; surrogates; origins tab; NEAR relay limits; own sub); 2026-11-23, SDK 0.5.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -216,9 +216,9 @@ and so are `http://localhost:5173` and `http://127.0.0.1:5173`). At most 20 per 
   own again, remove it and add it again (that waits like any new address). Ticking, or adding only ticked addresses,
   is refused when your app would have no working (not waiting) address without the tick; removing or cancelling an
   address never is, and can leave none. Journear's windows still name the widget's address as the site asking and
-  add "Shown inside a page at {your page}." In Firefox without `location.ancestorOrigins` (not confirmed in release
-  builds, so possibly every Firefox user), any script on the widget's own address can get round the tick with one
-  inner frame of its own.
+  add "Shown inside a page at {your page}." In a browser that doesn't say which page is around a frame (older Firefox
+  releases without `location.ancestorOrigins`; current Firefox releases have it, Firefox 161.0 confirmed on
+  2026-12-01), any script on the widget's own address can get round the tick with one inner frame of its own.
 - Live apps must use `https://` and can't use loopback origins. Wildcard hosts, IP addresses (other than loopback for
   test apps) and Journear Passport's own origins are refused ("A Journear origin can't be an app's origin").
 
@@ -1536,7 +1536,13 @@ button.addEventListener('click', () => {
    the new key back): then read `view_access_key` yourself, as `readKey` does. Call it once per account and session,
    before the click (when the gasless button appears or the user starts typing), not at every login: every request
    counts against your app's per-minute activation limit, and every account created against its daily one
-   ([below](#near-relay)).
+   ([below](#near-relay)). You can sign the first delegate action straight after `activate()` resolves: the new account
+   takes a block or two to show everywhere on NEAR, and Journear Passport waits for it (up to about 10 seconds, with
+   "Loading the request…" in its window, before anything is signed) instead of refusing. Tell the user meanwhile, for
+   example "Setting up your account… this takes a few seconds the first time." A window opened with `prepareApproval`
+   before activating closes itself if no request reaches it within 8 seconds; activation plus this wait can pass that
+   on a slow day, and the request then waits behind the "Review in Journear Passport" button: one more click for the
+   user, not an error.
 2. **Right after a login**, Journear Passport may not have recorded the user's NEAR account yet (it does so in the background,
    usually within a second, at most about 15 s). Until then `activate` and `relay` reject with `4100`, `data.reason:
    'near_account_unrecorded'` and `data.retryable: true`: retry for about 20 s, as `whileUnrecorded` does.
@@ -1555,7 +1561,9 @@ as `lastUsed` (`nearDelegateNonce({ keyNonce, blockHeight, lastUsed })`), or rea
 key must be the user's (`4100` otherwise). For a **test app**, a delegate action names no block hash, so Journear Passport ties it
 to testnet another way, reading testnet's RPC (both of the environment's providers, when it has two):
 
-- the account must exist there with this key (`near_key_unknown`: activate it first);
+- the account must exist there with this key (`near_key_unknown`: activate it first). An account created a moment ago
+  that NEAR already shows (but not yet on both providers' final blocks) is waited for, up to about 10 seconds, before
+  this refusal; an account that doesn't exist at all is refused at once;
 - the nonce must be above the key's current one (`near_delegate_nonce_used`), above (testnet's height − 10,000) ×
   10^6 (`near_delegate_nonce_stale`: the key's nonce + 1, as near-api-js picks, is usually too low) and below height ×
   10^6 (`near_delegate_nonce_too_large`). `nearDelegateNonce({ keyNonce, blockHeight })` from `@hana-id/core/near`
@@ -1742,7 +1750,7 @@ answers a copy it may already have sent with `delegate_nonce_used` without count
 | `4100` `mainnet_not_allowed` | vault | a test app asked to sign for `mainnet` | use testnet |
 | `4100` `near_block_unknown`, `near_network_mismatch` | vault | the transaction's block hash isn't a block of the network you named | read a recent block from that network's RPC |
 | `4100` `near_relayed_delegate` | vault | the transaction carries someone else's delegate action | relay through a relayer, not the user's account |
-| `4100` `near_key_unknown` | vault | a test app's delegate action for an account that doesn't exist on testnet yet | `activate()` first |
+| `4100` `near_key_unknown` | vault | a test app's delegate action for an account that doesn't exist on testnet yet, or one created a moment ago that still didn't show everywhere after about 10 seconds | `activate()` first; just activated: ask the user to wait a few seconds and try again |
 | `4100` `near_delegate_nonce_used`, `near_delegate_nonce_stale`, `near_delegate_nonce_too_large`, `near_delegate_expiry` | vault | the nonce or expiry doesn't fit testnet's current key and height | read the key again, build with `nearDelegateNonce` and 600 blocks |
 | `4100` `near_delegate_test_app_action`, `near_delegate_test_app_receiver` | vault | a test app's delegate action does something other than call or pay a `*.testnet` account | change the call |
 | `api_unavailable` `near_rpc_unavailable`, `near_rpc_single_provider` | vault | Journear Passport couldn't check the request on NEAR testnet | try again later; report the second |

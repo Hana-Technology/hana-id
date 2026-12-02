@@ -26,7 +26,7 @@ import {
   verifyWalletRecordSession,
 } from '@hana-id/core';
 import { NEAR_RECORD_CONFLICT_DEFER_MS, NEAR_RECORD_DEFER_MS, nearRecordedKey, openRecordStore, recordKey } from '../../src/vault/record.ts';
-import { NEAR_DELEGATE_MAX_BLOCKS, nearLocalEnv } from '../../src/vault/vault.ts';
+import { NEAR_DELEGATE_MAX_BLOCKS, NEAR_KEY_SETTLE_MS, NEAR_KEY_SETTLE_PAUSES_MS, NEAR_KEY_SETTLE_READ_MS, nearLocalEnv } from '../../src/vault/vault.ts';
 import { NEAR_RELAYED_DELEGATE_RULE } from '../../src/vault/signing.ts';
 import { APP_ID, Browser, ENV, type Google, RPC_FALLBACK, SCOPE, type Tab, answer, google, login, makeConfig, openApproval, readyTab, waitLauncher } from './harness.ts';
 
@@ -254,6 +254,209 @@ describe('near_signDelegateAction', () => {
     s.t.browser.backend.rpcLies.delete(RPC_FALLBACK);
     s.t.browser.backend.rpcDown.add(RPC_FALLBACK);
     expect((await s.t.request('near_signDelegateAction', { network: 'testnet', delegateAction: base64Encode(delegateBytes(s)) })).error).toMatchObject({ code: 'api_unavailable', data: { reason: 'near_rpc_unavailable' } });
+  });
+
+  describe('D941: a key created a moment ago (shows at optimistic finality, not yet final on both providers)', () => {
+    const UNKNOWN = { error: { name: 'HANDLER_ERROR', cause: { name: 'UNKNOWN_ACCESS_KEY', info: {} } } };
+    /** Each provider's final key read misses the key its first `misses` times (then answers as the chain does). */
+    function settling(s: NearSession, misses: Record<string, number>): void {
+      for (const [url, n] of Object.entries(misses)) {
+        let left = n;
+        s.t.browser.backend.rpcLies.set(url, (b) => (b.params.request_type === 'view_access_key' && b.params.finality === 'final' && left-- > 0 ? UNKNOWN : undefined));
+      }
+    }
+    const keyReads = (s: NearSession, finality: 'final' | 'optimistic') => s.t.browser.backend.rpcCalls.filter((c) => c.params.request_type === 'view_access_key' && c.params.finality === finality);
+
+    it('the bound: one 10 s deadline, at most 8 re-reads after growing pauses, each read at most 3 s', () => {
+      expect(NEAR_KEY_SETTLE_MS).toBe(10_000);
+      expect(NEAR_KEY_SETTLE_READ_MS).toBe(3_000);
+      expect(NEAR_KEY_SETTLE_PAUSES_MS).toHaveLength(8);
+      expect(NEAR_KEY_SETTLE_PAUSES_MS.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(NEAR_KEY_SETTLE_MS);
+      expect([...NEAR_KEY_SETTLE_PAUSES_MS].sort((a, b) => a - b)).toEqual([...NEAR_KEY_SETTLE_PAUSES_MS]);
+    });
+
+    it('a slow provider can’t stretch the wait: no read starts past the 10 s deadline (the vault’s monotonic clock)', async () => {
+      const s = await session({ fakePerf: true });
+      withKey(s);
+      // The fallback answers each final read 2.9 s late (on the vault's clock), never with the key: the primary has it.
+      const starts: number[] = [];
+      s.t.browser.backend.rpcLies.set(RPC_FALLBACK, (b) => {
+        if (b.params.request_type !== 'view_access_key' || b.params.finality !== 'final') return undefined;
+        starts.push(s.t.browser.timers.perf);
+        s.t.browser.timers.perf += 2_900;
+        return UNKNOWN;
+      });
+      const reply = await s.t.request('near_signDelegateAction', { network: 'testnet', delegateAction: base64Encode(delegateBytes(s)) });
+      expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'near_key_unknown' } });
+      // The wait starts after the first read: every re-read starts before its deadline, so far fewer than 8 of them.
+      const waitStart = starts[0]! + 2_900;
+      const reReads = starts.slice(1);
+      expect(reReads.length).toBeGreaterThan(0);
+      expect(reReads.length).toBeLessThan(NEAR_KEY_SETTLE_PAUSES_MS.length);
+      for (const t of reReads) expect(t).toBeLessThan(waitStart + NEAR_KEY_SETTLE_MS);
+      expect(s.t.launcher.label).toBeNull();
+    });
+
+    it('a provider that stops answering with the full 3 s left: that read gets 3 s (not the 8 s default), then api_unavailable', async () => {
+      const s = await session();
+      withKey(s);
+      let n = 0;
+      let hungAt = 0;
+      s.t.browser.backend.rpcLies.set(RPC_FALLBACK, (b) => {
+        if (b.params.request_type !== 'view_access_key' || b.params.finality !== 'final') return undefined;
+        n += 1;
+        if (n === 1) {
+          s.t.browser.backend.rpcHang.add(RPC_FALLBACK);
+          hungAt = Date.now();
+        }
+        return UNKNOWN;
+      });
+      const reply = await s.t.request('near_signDelegateAction', { network: 'testnet', delegateAction: base64Encode(delegateBytes(s)) });
+      expect(reply.error).toMatchObject({ code: 'api_unavailable', data: { reason: 'near_rpc_unavailable' } });
+      const waited = Date.now() - hungAt;
+      expect(waited).toBeGreaterThanOrEqual(2_500);
+      expect(waited).toBeLessThan(4_500);
+    }, 15_000);
+
+    it('the optimistic read gets half its budget per provider: a primary that hangs on it, the fallback asked within ~1.5 s', async () => {
+      const s = await session();
+      withKey(s);
+      const started = Date.now();
+      let fallbackAskedAt = 0;
+      let primaryMisses = 2;
+      s.t.browser.backend.rpcLies.set(ENV.rpc, (b) => {
+        if (b.params.request_type !== 'view_access_key' || b.params.finality !== 'final') return undefined;
+        if (primaryMisses-- <= 0) return undefined;
+        // After its first final answer the primary hangs (the optimistic read is the next thing asked of it).
+        if (primaryMisses === 1) s.t.browser.backend.rpcHang.add(ENV.rpc);
+        return UNKNOWN;
+      });
+      let fallbackMisses = 2;
+      s.t.browser.backend.rpcLies.set(RPC_FALLBACK, (b) => {
+        if (b.params.request_type !== 'view_access_key') return undefined;
+        if (b.params.finality === 'optimistic') {
+          fallbackAskedAt = Date.now();
+          s.t.browser.backend.rpcHang.delete(ENV.rpc);
+          return undefined;
+        }
+        return fallbackMisses-- > 0 ? UNKNOWN : undefined;
+      });
+      const { reply } = await approved(s, 'near_signDelegateAction', { network: 'testnet', delegateAction: base64Encode(delegateBytes(s)) });
+      expect(reply.error).toBeUndefined();
+      // Half of min(10 s, 3 s) on the primary, then the fallback: not the whole 3 s, nor the 8 s default.
+      expect(fallbackAskedAt - started).toBeGreaterThanOrEqual(1_200);
+      expect(fallbackAskedAt - started).toBeLessThan(2_400);
+    }, 15_000);
+
+    it('a provider that stops answering when the deadline is near: that read gets only the time left (not the 8 s default), then near_key_unknown (not api_unavailable)', async () => {
+      const s = await session({ fakePerf: true });
+      withKey(s);
+      let n = 0;
+      let hungAt = 0;
+      s.t.browser.backend.rpcLies.set(RPC_FALLBACK, (b) => {
+        if (b.params.request_type !== 'view_access_key' || b.params.finality !== 'final') return undefined;
+        n += 1;
+        // The second read takes 8 s on the vault's clock: 2 s of the wait are left; the next read never answers.
+        if (n === 2) {
+          s.t.browser.timers.perf += 8_000;
+          s.t.browser.backend.rpcHang.add(RPC_FALLBACK);
+          hungAt = Date.now();
+        }
+        return UNKNOWN;
+      });
+      const reply = await s.t.request('near_signDelegateAction', { network: 'testnet', delegateAction: base64Encode(delegateBytes(s)) });
+      // Cut short by the deadline: the account is still being set up, not "couldn't reach NEAR".
+      expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'near_key_unknown' } });
+      // The hanging read was aborted after about the 2 s left (real time here), well before the 8 s default.
+      const waited = Date.now() - hungAt;
+      expect(waited).toBeGreaterThanOrEqual(1_500);
+      expect(waited).toBeLessThan(2_900);
+      expect(s.t.launcher.label).toBeNull();
+    });
+
+    it('the session ending mid-wait stops it: no more reads, the request ends signed out, no popup', async () => {
+      const s = await session();
+      withKey(s);
+      let n = 0;
+      s.t.browser.backend.rpcLies.set(RPC_FALLBACK, (b) => {
+        if (b.params.request_type !== 'view_access_key' || b.params.finality !== 'final') return undefined;
+        n += 1;
+        if (n === 1) void s.t.request('hana_logout');
+        return UNKNOWN;
+      });
+      const reply = await s.t.request('near_signDelegateAction', { network: 'testnet', delegateAction: base64Encode(delegateBytes(s)) });
+      expect(reply.error).toMatchObject({ code: 4900 });
+      // Fewer than the 9 reads a full wait makes: it stopped once the sign-out landed.
+      expect(n).toBeLessThan(1 + NEAR_KEY_SETTLE_PAUSES_MS.length);
+      expect(s.t.launcher.label).toBeNull();
+    });
+
+    it('waits until both providers show the key at final, then opens the approval and signs once', async () => {
+      const s = await session();
+      withKey(s);
+      // The primary misses it twice, the fallback (behind it) three times.
+      settling(s, { [ENV.rpc]: 2, [RPC_FALLBACK]: 3 });
+      const { m, reply } = await approved(s, 'near_signDelegateAction', { network: 'testnet', delegateAction: base64Encode(delegateBytes(s)) });
+      expect(m).toMatchObject({ kind: 'near_delegate', context: { nearNetwork: 'testnet' } });
+      expect(reply.error).toBeUndefined();
+      // The first read and three more, each on both providers; one optimistic read said the key was on its way.
+      expect(keyReads(s, 'final').map((c) => c.endpoint).sort()).toEqual([...Array<string>(4).fill(ENV.rpc), ...Array<string>(4).fill(RPC_FALLBACK)].sort());
+      expect(keyReads(s, 'optimistic')).toHaveLength(1);
+    });
+
+    it('one provider showing the key at final is enough to wait for the other (no optimistic read)', async () => {
+      const s = await session();
+      withKey(s);
+      settling(s, { [RPC_FALLBACK]: 1 });
+      const { reply } = await approved(s, 'near_signDelegateAction', { network: 'testnet', delegateAction: base64Encode(delegateBytes(s)) });
+      expect(reply.error).toBeUndefined();
+      expect(keyReads(s, 'final')).toHaveLength(4);
+      expect(keyReads(s, 'optimistic')).toHaveLength(0);
+    });
+
+    it('never final within the bound: refused near_key_unknown before any popup, after exactly the bounded re-reads', async () => {
+      const s = await session();
+      withKey(s);
+      settling(s, { [ENV.rpc]: 1_000, [RPC_FALLBACK]: 1_000 });
+      const reply = await s.t.request('near_signDelegateAction', { network: 'testnet', delegateAction: base64Encode(delegateBytes(s)) });
+      expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'near_key_unknown', chain: 'near' } });
+      expect(keyReads(s, 'final')).toHaveLength(2 * (1 + NEAR_KEY_SETTLE_PAUSES_MS.length));
+      expect(s.t.launcher.label).toBeNull();
+    });
+
+    it('a key that shows nowhere (the account was never activated) is refused at once: no wait', async () => {
+      const s = await session();
+      const reply = await s.t.request('near_signDelegateAction', { network: 'testnet', delegateAction: base64Encode(delegateBytes(s)) });
+      expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'near_key_unknown' } });
+      expect(keyReads(s, 'final')).toHaveLength(2);
+      expect(keyReads(s, 'optimistic')).toHaveLength(1);
+    });
+
+    it('an optimistic read that fails says nothing is on its way: refused at once', async () => {
+      const s = await session();
+      for (const url of [ENV.rpc, RPC_FALLBACK]) s.t.browser.backend.rpcLies.set(url, (b) => (b.params.request_type !== 'view_access_key' ? undefined : b.params.finality === 'final' ? UNKNOWN : { error: { name: 'INTERNAL_ERROR', cause: { name: 'INTERNAL_ERROR' } } }));
+      const reply = await s.t.request('near_signDelegateAction', { network: 'testnet', delegateAction: base64Encode(delegateBytes(s)) });
+      expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'near_key_unknown' } });
+      expect(keyReads(s, 'final')).toHaveLength(2);
+    });
+
+    it('a key already final everywhere: one read per provider, no optimistic read, no wait', async () => {
+      const s = await session();
+      withKey(s);
+      const { reply } = await approved(s, 'near_signDelegateAction', { network: 'testnet', delegateAction: base64Encode(delegateBytes(s)) });
+      expect(reply.error).toBeUndefined();
+      expect(keyReads(s, 'final')).toHaveLength(2);
+      expect(keyReads(s, 'optimistic')).toHaveLength(0);
+    });
+
+    it('the checks after the wait run on the final reads made after it (a used nonce is still refused)', async () => {
+      const s = await session();
+      withKey(s, 276_999_950_000_000);
+      settling(s, { [ENV.rpc]: 1, [RPC_FALLBACK]: 1 });
+      const reply = await s.t.request('near_signDelegateAction', { network: 'testnet', delegateAction: base64Encode(delegateBytes(s, { nonce: 276_999_950_000_000n })) });
+      expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'near_delegate_nonce_used' } });
+      expect(keyReads(s, 'final')).toHaveLength(4);
+    });
   });
 
   it('a live app’s delegate action needs no testnet key (its network is the app’s claim, shown as such)', async () => {

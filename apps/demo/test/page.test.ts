@@ -797,11 +797,21 @@ describe('the NEAR card', () => {
     expect(fake.near.signDelegateAction).not.toHaveBeenCalled();
     expect($('near-stage').textContent).toBe('Reading your NEAR account…');
     await settle();
-    expect($('near-stage').textContent).toBe('Preparing your NEAR account…');
+    expect($('near-stage').textContent).toBe('Setting up your account… this takes a few seconds the first time.');
     rpc.key = { nonce: 5_000_000 };
+    // D941: the vault holds the request while the new account settles (up to 10 s): the card says so meanwhile.
+    const signing = deferred<void>();
+    const realSign = fake.near.signDelegateAction.getMockImplementation()!;
+    fake.near.signDelegateAction.mockImplementationOnce(async (p: Parameters<typeof realSign>[0]) => {
+      await signing.promise;
+      return realSign(p);
+    });
     activation.resolve({ created: true });
     await settle();
     expect(fake.near.signDelegateAction).toHaveBeenCalledTimes(1);
+    expect($('near-stage').textContent).toBe('Setting up your account… this takes a few seconds the first time. Then approve your message in the Journear Passport window.');
+    signing.resolve();
+    await settle();
     // The key's nonce is far below testnet's window: the nonce is the floor, (height − 100) × 10^6 (core’s nearDelegateNonce).
     expect(signedDelegate().nonce).toBe(199_999_900_000_000n);
     expect($('near-done-text').textContent).toBe('Written to the guestbook on NEAR’s test network. Your NEAR account was created for it. Journear paid the network fee, so it cost you nothing.');
@@ -928,6 +938,33 @@ describe('the NEAR card', () => {
     await settle();
     expect(fake.near.signDelegateAction).toHaveBeenCalledTimes(2);
     expect($('near-done-text').textContent).toBe('Written to the guestbook on NEAR’s test network. Journear paid the network fee, so it cost you nothing.');
+  });
+
+  it('D941: a new account’s retry after delegate_nonce_used keeps the retry line through the second approval (not the settling line)', async () => {
+    boot();
+    rpc.key = null;
+    await loginFlow();
+    await settle();
+    rpc.messages = [];
+    fake.near.activate.mockImplementationOnce(async () => {
+      rpc.key = { nonce: 199_999_999_000_000 };
+      return { created: true };
+    });
+    fake.near.relay.mockRejectedValueOnce(hanaError(4100, { status: 409, reason: 'delegate_nonce_used', accessKeyNonce: '199999999000007' }));
+    const realSign = fake.near.signDelegateAction.getMockImplementation()!;
+    const second = deferred<void>();
+    fake.near.signDelegateAction.mockImplementationOnce(realSign).mockImplementationOnce(async (p: Parameters<typeof realSign>[0]) => {
+      await second.promise;
+      return realSign(p);
+    });
+    type('first words');
+    click('near-write-button');
+    await settle();
+    expect(fake.near.signDelegateAction).toHaveBeenCalledTimes(2);
+    expect($('near-stage').textContent).toBe('Another request took this one’s place. The demo is preparing a new one: approve it once more in the Journear Passport window…');
+    second.resolve();
+    await settle();
+    expect($('near-done-text').textContent).toContain('Written to the guestbook');
   });
 
   it.each([
@@ -1091,7 +1128,7 @@ describe('the NEAR card', () => {
   });
 
   it.each([
-    ['the vault refuses an unknown key', 'signDelegateAction', hanaError(4100, { reason: 'near_key_unknown' }), /^Your NEAR account isn’t set up yet, so nothing was signed\. /u],
+    ['the vault refuses an unknown key', 'signDelegateAction', hanaError(4100, { reason: 'near_key_unknown' }), /^Your NEAR account is still being set up, so nothing was signed\. /u],
     ['the vault refuses an expired action', 'signDelegateAction', hanaError(4100, { reason: 'near_delegate_expiry' }), /ran out of time before it was approved.*nothing was signed/u],
     ['the user rejects', 'signDelegateAction', hanaError(4001), /^Rejected in the Journear Passport window: nothing was signed\.$/u],
     ['the relayer refuses the receiver', 'relay', hanaError(4100, { status: 403, reason: 'receiver_not_allowed' }), /^Journear isn’t set up to pay for this guestbook, so it refused this request\. Nothing was sent\./u],

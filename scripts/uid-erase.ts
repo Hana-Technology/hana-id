@@ -17,7 +17,7 @@ import { readSubKeyFile } from './lib/identity-key.ts';
 import { NearRpc } from './lib/near.ts';
 import { assertPrivate, secretsDir } from './lib/secrets.ts';
 import { ROLE_FILES, USER_ID_KEY_FILE, readRoleUrl } from './lib/usage-setup.ts';
-import { redact } from './lib/usage-migrate.ts';
+import { redact, verifyFullTls } from './lib/usage-migrate.ts';
 import { UID_ERASE_USAGE, uidErase } from './lib/uid-erase.ts';
 
 run(async () => {
@@ -45,7 +45,7 @@ run(async () => {
       const file = join(secretsDir(env), ROLE_FILES.usage_admin);
       if (!existsSync(file)) return null;
       const { url } = readRoleUrl(file, 'usage_admin', `.secrets/${env}/${ROLE_FILES.usage_admin}`);
-      const client = new pg.Client({ connectionString: url, application_name: 'hana-id uid-erase' });
+      const client = new pg.Client({ connectionString: verifyFullTls(url), application_name: 'hana-id uid-erase' });
       try {
         await client.connect();
       } catch (e) {

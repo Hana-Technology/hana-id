@@ -10,13 +10,14 @@ import pg from 'pg';
 import { run } from './lib/cli.ts';
 import { readSecretJson, secretsDir } from './lib/secrets.ts';
 import { type NeonSecrets, USAGE_SETUP_USAGE, defaultUsageSetupDeps, usageSetup } from './lib/usage-setup.ts';
+import { verifyFullTls } from './lib/usage-migrate.ts';
 
 run(async () => {
   await usageSetup(
     process.argv.slice(2),
     defaultUsageSetupDeps(
       async (url) => {
-        const client = new pg.Client({ connectionString: url, application_name: 'hana-id usage-setup' });
+        const client = new pg.Client({ connectionString: verifyFullTls(url), application_name: 'hana-id usage-setup' });
         await client.connect();
         return {
           exec: async (sql) => void (await client.query(sql)),

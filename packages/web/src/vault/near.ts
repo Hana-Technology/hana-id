@@ -217,15 +217,17 @@ export class NearView {
    * `view_access_key` at final finality, one answer per provider asked (see `reads`): the key's nonce and the height it
    * was read at, or null when the account or the key doesn't exist on this env's network. Throws when a provider gives
    * neither answer. A lying provider could report a height or nonce that lets a test app's delegate action through on
-   * mainnet: for test apps the vault asks both providers and checks every answer.
+   * mainnet: for test apps the vault asks both providers and checks every answer. `finality` 'optimistic' is only for
+   * D941's question "is a new key on its way?" (vault.ts `nearKeySettling`), never for a check; `timeoutMs` bounds each
+   * provider's answer (D941's wait gives a short one).
    */
-  async accessKey(accountId: string, publicKey: string, independent = false): Promise<({ nonce: bigint; blockHeight: bigint } | null)[]> {
+  async accessKey(accountId: string, publicKey: string, independent = false, finality: 'final' | 'optimistic' = 'final', timeoutMs?: number): Promise<({ nonce: bigint; blockHeight: bigint } | null)[]> {
     const missing = (b: Record<string, unknown>) =>
       (isObj(b.error) && isObj(b.error.cause) && (b.error.cause.name === 'UNKNOWN_ACCESS_KEY' || b.error.cause.name === 'UNKNOWN_ACCOUNT')) ||
       // Older nodes answer a missing key inside `result`.
       (isObj(b.result) && typeof b.result.error === 'string' && /does not exist/u.test(b.result.error));
     const answered = (b: Record<string, unknown>) => b.error === undefined && isObj(b.result) && Number.isSafeInteger(b.result.nonce) && Number.isSafeInteger(b.result.block_height);
-    const bodies = await this.reads('query', { request_type: 'view_access_key', finality: 'final', account_id: accountId, public_key: publicKey }, (b) => answered(b) || missing(b), independent);
+    const bodies = await this.reads('query', { request_type: 'view_access_key', finality, account_id: accountId, public_key: publicKey }, (b) => answered(b) || missing(b), independent, timeoutMs ?? this.timeoutMs);
     return bodies.map((body) => {
       if (missing(body)) return null;
       const r = body.result as { nonce: number; block_height: number };

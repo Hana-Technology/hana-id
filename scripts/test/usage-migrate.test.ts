@@ -1,10 +1,11 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { repoRoot } from '@hana-id/env';
 import { afterEach, describe, expect, it } from 'vitest';
-import { applyMigrations, ownerUrlProblem, pendingMigrations, readMigrations, redact, type SqlConn, usageMigrate } from '../lib/usage-migrate.ts';
+import { applyMigrations, ownerUrlProblem, pendingMigrations, readMigrations, redact, type SqlConn, usageMigrate, verifyFullTls } from '../lib/usage-migrate.ts';
 import { PGLITE } from './pglite.ts';
 
 const REPO_MIGRATIONS = join(repoRoot, 'apps', 'api', 'migrations-usage');
@@ -91,6 +92,60 @@ describe('the owner URL', () => {
   it('redact removes the URL and the password from a message', () => {
     expect(redact(`connect failed for ${URL_OK}`, URL_OK)).toBe('connect failed for <url>');
     expect(redact('password not-a-real-password rejected', URL_OK)).toBe('password <password> rejected');
+  });
+});
+
+describe('verifyFullTls (the scripts\' node-postgres URLs)', () => {
+  const VF = URL_OK.replace('sslmode=require', 'sslmode=verify-full');
+  /** Runs `code` in a node process of its own with node-postgres and `url` as `process.argv[1]`; its stdout. */
+  const inChild = (code: string, url: string, flags: string[] = []) =>
+    execFileSync(process.execPath, [...flags, '--input-type=module', '-e', `import pg from 'pg'; ${code}`, url], { cwd: join(repoRoot, 'scripts'), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+
+  it('says verify-full for require, prefer and verify-ca, and changes nothing else', () => {
+    expect(verifyFullTls(URL_OK)).toBe(VF);
+    for (const mode of ['prefer', 'verify-ca']) expect(verifyFullTls(URL_OK.replace('sslmode=require', `sslmode=${mode}`))).toBe(VF);
+    for (const same of [VF, URL_OK.replace('sslmode=require', 'sslmode=disable'), 'postgresql://u:p@localhost:5432/db', 'not a url']) expect(verifyFullTls(same)).toBe(same);
+  });
+
+  it('a repeated sslmode counts by its last value, as pg reads it; a rewrite leaves exactly one, never a weaker one', () => {
+    const base = 'postgresql://o:p@ep-x.ap-southeast-2.aws.neon.tech/neondb';
+    // disable last: pg connects without TLS, so nothing to say differently; the URL is left exactly as it is.
+    expect(verifyFullTls(`${base}?sslmode=require&sslmode=disable`)).toBe(`${base}?sslmode=require&sslmode=disable`);
+    // require last (after disable or after verify-full): one sslmode, verify-full.
+    for (const first of ['disable', 'verify-full']) {
+      const out = new URL(verifyFullTls(`${base}?sslmode=${first}&channel_binding=require&sslmode=require`));
+      expect(out.searchParams.getAll('sslmode')).toEqual(['verify-full']);
+      expect(out.searchParams.get('channel_binding')).toBe('require');
+    }
+    // verify-full last: untouched.
+    expect(verifyFullTls(`${base}?sslmode=require&sslmode=verify-full`)).toBe(`${base}?sslmode=require&sslmode=verify-full`);
+    // What pg itself reads from both orders, before and after (a process each: its TLS settings, never weaker).
+    const tls = (url: string) => inChild("const p = new pg.Client({ connectionString: process.argv[1] }).connectionParameters; console.log(JSON.stringify({ ssl: p.ssl }));", url, ['--no-warnings']).trim();
+    for (const url of [`${base}?sslmode=disable&sslmode=require`, `${base}?sslmode=require&sslmode=disable`]) expect(tls(verifyFullTls(url))).toBe(tls(url));
+    expect(tls(`${base}?sslmode=require&sslmode=disable`)).toBe('{"ssl":false}');
+  });
+
+  it('node-postgres reads the same connection from it (a password with escaped characters included)', () => {
+    const before = URL_OK.replace('not-a-real-password', 'np%2Fa%40b%3Ac%25d%23e');
+    const after = verifyFullTls(before);
+    // In a process of its own with warnings off: `require` makes pg print its SSL-mode warning, which isn't a failure.
+    const params = (url: string) =>
+      JSON.parse(inChild("const p = new pg.Client({ connectionString: process.argv[1] }).connectionParameters; console.log(JSON.stringify({ user: p.user, password: p.password, host: p.host, port: p.port, database: p.database, ssl: p.ssl }));", url, ['--no-warnings'])) as Record<string, unknown>;
+    expect(params(after)).toEqual(params(before));
+    expect(params(after).password).toBe('np/a@b:c%d#e');
+    expect(new URL(after).searchParams.get('channel_binding')).toBe('require');
+  });
+
+  it('ends pg\'s sslmode warning (seen in usage-migrate on 2026-12-01): require warns, the rewritten URL doesn\'t', () => {
+    // pg warns once a process, so each URL gets a process of its own; the warning is caught there, never printed.
+    const warned = (url: string) => inChild("let w = false; process.on('warning', (x) => { if (/SSL modes/u.test(x.message)) w = true; }); new pg.Client({ connectionString: process.argv[1] }); await new Promise((r) => setTimeout(r, 50)); console.log(w);", url, ['--no-warnings']).trim() === 'true';
+    expect(warned(URL_OK)).toBe(true);
+    expect(warned(verifyFullTls(URL_OK))).toBe(false);
+  });
+
+  it('redact removes both forms of the URL: as on file and as handed to pg', () => {
+    expect(redact(`connect failed for ${VF}`, URL_OK)).toBe('connect failed for <url>');
+    expect(redact(`connect failed for ${URL_OK}`, URL_OK)).toBe('connect failed for <url>');
   });
 });
 

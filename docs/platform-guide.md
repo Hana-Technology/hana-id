@@ -6,15 +6,15 @@ creates and manages a Journear Passport app for that partner, with no person at 
 is Sodax's backend team. Everything your backend needs is in this guide; the integration guide (`integration.md`,
 sent with our SDK) covers the partner's page and our SDK.
 
-Last verified: 2026-11-26 (web addresses marked `frameOnly`), against the platform API's code and tests (built, not
-deployed anywhere yet); 2026-11-26 again for the off switches' limits (section 8: each organisation's own budget for
-its off switches, about 13 a minute; the removal limit's per-organisation floor; suspensions and key revocations
-outside it with limits of their own; each key's reserve for off switches; the body sent at once; a `stale_request`
-after a delay); 2026-11-26 again for the toggle off and on (section 10: one EIP-6963 entry per page); 2026-11-26 again
-for section 8's database budget for everything else (the partner portal's traffic no longer uses it, so its refusal
-names one limit fewer); 2026-12-01 for the limit on requests per IP address (sections 8, 11 and 13: 100 in 10
-seconds, every request counted, `platform:ip:requests`), and again for IPv6 (section 8's row and section 11: a /48 is
-shared, so a dedicated IPv4 address).
+Last verified: 2026-12-01 (current Firefox releases name the page around a frame); 2026-11-26 (web addresses marked
+`frameOnly`), against the platform API's code and tests (built, not deployed anywhere yet); 2026-11-26 again for the off
+switches' limits (section 8: each organisation's own budget for its off switches, about 13 a minute; the removal limit's
+per-organisation floor; suspensions and key revocations outside it with limits of their own; each key's reserve for off
+switches; the body sent at once; a `stale_request` after a delay); 2026-11-26 again for the toggle off and on (section
+10: one EIP-6963 entry per page); 2026-11-26 again for section 8's database budget for everything else (the partner
+portal's traffic no longer uses it, so its refusal names one limit fewer); 2026-12-01 for the limit on requests per IP
+address (sections 8, 11 and 13: 100 in 10 seconds, every request counted, `platform:ip:requests`), and again for IPv6
+(section 8's row and section 11: a /48 is shared, so a dedicated IPv4 address).
 
 > **Not available yet.** The platform API is built and tested, but it is **not deployed** in any environment and
 > **not switched on** for any organisation. Journear switches it on per organisation. The API's address and the
@@ -1093,8 +1093,8 @@ address `frameOnly`** (in the create or the proposal): then anyone opening the w
 partner's pages, with the partner's settings, gets nothing (our wallet answers as for a site the app doesn't list).
 Unmarked, it works there too, as before. Our sign-in and approval windows still name the widget's address as the
 site asking, and add, read from the browser itself, "Shown inside a page at https://swap.acme.example."; in a browser
-that doesn't say which page is around a frame (Firefox without `location.ancestorOrigins`; whether release Firefox has
-it is not confirmed), they say "Shown inside another page. Check your browser's address bar shows a site you trust."
+that doesn't say which page is around a frame (older Firefox releases without `location.ancestorOrigins`; current
+Firefox releases have it, Firefox 161.0 confirmed on 2026-12-01), they say "Shown inside another page. Check your browser's address bar shows a site you trust."
 **In such a browser the mark can be defeated by any script running on the widget's own address**: one inner frame of
 its own (a plain frame or an `about:srcdoc` one) makes the widget look framed, and the browser doesn't say by whom. Keep
 the widget's own pages free of anything that frames them, and of third-party scripts you don't control.

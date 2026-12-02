@@ -12,6 +12,17 @@
 :host {
   display: block;
   max-width: 100%;
+  /* The popup's own text scale, the brand's, not the console's larger one (D946): the preview shows the popup's sizes. */
+  --jp-text-xs: 12px;
+  --jp-text-sm: 13px;
+  --jp-text-md: 15px;
+}
+@media (pointer: coarse) {
+  :host {
+    --jp-text-xs: 13px;
+    --jp-text-sm: 14px;
+    --jp-text-md: 16px;
+  }
 }
 
 /* The frame: a phone's width, the popup's surface and shadow, in the scheme the preview asks for. */

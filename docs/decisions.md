@@ -26151,7 +26151,7 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   fixed at their cause": the 120 s limit it gave `user-linking.test.ts` "an org: 1000 a UTC day…" is gone, the test now
   well inside the suite's 30 s; its note that `platform-limits.test.ts` "with 5 other orgs…" once ran past 180 s is
   answered by the same fix) · Relates to D944 (the same method) · Built: `apps/api/test/platform-limits.test.ts`,
-  `user-linking.test.ts`, `surface-buckets.test.ts`, `console-kill-limits.test.ts`; `packages/core/test/display-safe.test.ts`;
+  `user-linking.test.ts`, `surface-buckets.test.ts`, `console-kill-limits.test.ts`, `platform-request.test.ts`; `packages/core/test/display-safe.test.ts`;
   `scripts/secret-scan-selftest.mjs`, `scripts/test/platform-guide-java.test.ts`; `docs/operations.md` ("CI and git",
   the unit tests' bullet) · Number note: D949, D951 and D952 are held by work in flight; on `next` the last is D950
 - **Method.** For each test: what it spends its time on (read from the test, then measured), its time alone on this
@@ -26236,6 +26236,15 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   `platform-guide-java.test.ts` "compiles as printed …": two JVM runs, 1.3 s alone and up to 4.9 s of vitest's 5 s in the
   same loaded runs (10 at a time, load average about 120): nothing to remove, so a limit of its own, 30 s, with the
   measurements in a comment.
+- **Found by this branch's own verify (first attempt): `platform-request.test.ts` "invalid self-revokes go through the
+  key's windows like any call …" timed out at 30 s** (0.38 s alone; its file took 153 s in that run against 40 s in a
+  whole-suite run earlier, the other agents' load back to about 80 during it). The same cause through the real handler:
+  120 signed requests one after another, each several limiter round trips, D1 and a signature check, to show 60 recorded
+  and "the rest 429"; the 60 past the limit were the same four invalid bodies 15 times each. **Fix:** 64 requests, the
+  minute's 60 and then one of each invalid body, which must be exactly `[429, 429, 429, 429]`; the limit, the 60
+  recorded, nothing stored past it and the valid stop after it all asserted as before. 0.27 s alone. Mutation check:
+  with the self-revoke's path let through a full key window, it fails. Through the real handler, it stays on the
+  stub: that path is its subject.
 - **The API's whole suite, before and after** (its main config, as `pnpm verify` runs it first; the old and the new
   suite one at a time, alternately, twice each, beside 16 CPU burners; load average mean 85, max 132; every run
   passed): the suite 254–268 s before, 135–151 s after. Inside it, before → after: "six orgs …" 64.5 s and 97.1 s (of

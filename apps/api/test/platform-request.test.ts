@@ -931,9 +931,12 @@ describe('F1: the self-revoke skips the limits only when it can stop the key', (
     const now = freshNow();
     const bodies = ['{"bad":1}', '[]', 'not json', JSON.stringify({ reason: 'x'.repeat(201) })];
     const statuses: number[] = [];
-    for (let i = 0; i < 120; i++) statuses.push((await send(k, { now: now + i * 300, method: 'POST', path: '/v1/platform/credential/revoke', body: bodies[i % 4] })).status);
+    // D953: the minute's 60, then one more of each invalid body (before, 120 requests: the 60 past the limit were the
+    // same four bodies 15 times each, and the real handler's requests timed the test out at 30 s in a loaded verify).
+    const tries = PLATFORM_REQUEST_LIMITS.perKeyPerMinute + bodies.length;
+    for (let i = 0; i < tries; i++) statuses.push((await send(k, { now: now + i * 300, method: 'POST', path: '/v1/platform/credential/revoke', body: bodies[i % 4] })).status);
     expect(statuses.filter((x) => x === 400)).toHaveLength(PLATFORM_REQUEST_LIMITS.perKeyPerMinute);
-    expect(statuses.filter((x) => x === 429)).toHaveLength(120 - PLATFORM_REQUEST_LIMITS.perKeyPerMinute);
+    expect(statuses.slice(PLATFORM_REQUEST_LIMITS.perKeyPerMinute)).toEqual(bodies.map(() => 429));
     expect(await callsOf(k.id)).toHaveLength(PLATFORM_REQUEST_LIMITS.perKeyPerMinute);
     expect((await keyRow(k.id)).status).toBe('active');
     // A valid self-revoke still stops it at once, the key's minute full or not.

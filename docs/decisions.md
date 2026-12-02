@@ -26493,7 +26493,8 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   login, the review page (title "Change wallet settings", what each owner action does, when, refusals, back link),
   Apps, Overview, Request labels, Pending upgrades' delay label, two error texts, two Audit titles (console-core
   `audit-words.ts`), 23 server texts (`actions.ts`, `scopes.ts`, `platform-keys.ts`, the client-proof helper page), the
-  partner email's cancel line (admin `onChainPending`), the staff app's two hints. Tests pin the name in every link, the
+  partner email's cancel line (admin `onChainPending`), the staff app's two hints and its copy of the two Audit titles
+  (`apps/admin/public/app.js`, which a test keeps equal to console-core's). Tests pin the name in every link, the
   page's header and notes, each changed server text, and that no text a partner reads on these pages says "scope",
   "timelock", "contract" or "nonce". The console preview's `owner` scope gains a ready change beside its waiting one.
 - **Kept** (each with its reason in `wording.txt`): "On-chain owner(s)" (the defined term, D954); "Execute", "Ready to

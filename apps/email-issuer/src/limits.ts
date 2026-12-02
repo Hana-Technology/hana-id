@@ -5,7 +5,7 @@
 // The named constants below are the production values. Dev envs (`local*`, `sandbox*`: `isDevEnv`) raise the per-mailbox
 // and per-IP code limits (D340): `limitsFor(envName)` picks the set, and every caller takes its limits from it.
 import { isDevEnv } from '@hana-id/env/origins';
-import { DIRECTORY_DAILY_ALERT_AFTER, DIRECTORY_READ_LIMIT, DIRECTORY_READ_WINDOW_MS } from '@hana-id/console-core';
+import { DIRECTORY_CALL_LIMIT, DIRECTORY_DAILY_ALERT_AFTER, DIRECTORY_READ_LIMIT, DIRECTORY_READ_WINDOW_MS } from '@hana-id/console-core';
 import type { DirectoryAlertDelivery, DirectoryReadPolicy, Limit } from './rate-limiter.ts';
 
 const MIN = 60_000;
@@ -143,12 +143,14 @@ export const IP_WEBHOOK_LIMITS: Limit[] = [{ name: 'ip:webhook:10m', windowMs: 1
 export const STAFF_LIMITS: Limit[] = [{ name: 'staff:actions:1h', windowMs: HOUR, max: 20 }];
 /**
  * The staff directory's read limit and daily alert (D951; console-core's constants, so the admin Worker's words quote
- * the same), on a `staff-dir:<sha256 hex of the email>` object per staff member: at most `limit` identities back in any
- * `windowMs` (a sliding window: refused past it), and the UTC day's count past `alertAfter` raises one alert a day
+ * the same), on a `staff-dir:<sha256 hex of the email>` object per staff member: at most `limit` identities back and
+ * at most `calls` calls (whatever they return; never given back) in any `windowMs` (one sliding window for both:
+ * refused past either, and a refused call writes nothing), and the UTC day's count past `alertAfter` raises one alert a day
  * (never a refusal), which the object emails to the security alias itself (DIRECTORY_ALERT_DELIVERY).
  */
 export const DIRECTORY_READ_POLICY: DirectoryReadPolicy = Object.freeze({
   limit: DIRECTORY_READ_LIMIT,
+  calls: DIRECTORY_CALL_LIMIT,
   windowMs: DIRECTORY_READ_WINDOW_MS,
   alertAfter: DIRECTORY_DAILY_ALERT_AFTER,
 });
@@ -158,8 +160,9 @@ export const DIRECTORY_READ_POLICY: DirectoryReadPolicy = Object.freeze({
  * bulk copy, so it must not depend on a later read). The staff member's object claims it the moment the day passes
  * `alertAfter` and sends it from its own alarm, independent of any read: the first try at once, then after 1, 2, 4,
  * 8, 16 and 32 minutes and every hour, `attempts` tries in all (about a day). From `stuckAfter` failed tries each
- * failure logs `directory_alert_stuck` (error); after the last, `directory_alert_not_sent` (error) and the Email issuer
- * page's `alert:directory_daily:not_sent` count. A read that could have passed `alertAfter` but whose settle never
+ * failure logs `directory_alert_stuck` (error) and the Email issuer page shows `alert:directory_daily:retrying` ("not
+ * sent yet, still trying"; at once when the sender is `misconfigured`: no alias, no key, SendGrid 401 or 403), taken
+ * away when it is sent; after the last, `directory_alert_not_sent` (error) and `alert:directory_daily:not_sent`. A read that could have passed `alertAfter` but whose settle never
  * arrived is checked by the alarm `checkAfterMs` later. The day's alert state is kept `keepMs` after its day starts.
  */
 export const DIRECTORY_ALERT_DELIVERY: DirectoryAlertDelivery = Object.freeze({

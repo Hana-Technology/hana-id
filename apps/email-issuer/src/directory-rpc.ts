@@ -144,23 +144,24 @@ type Grant = { ok: true; granted: number; at: number };
 
 /** The refusal's words: the issuer's own, shown as they are by an admin Worker from before D951. */
 const limitWords = (r: DirectoryRateRefusal): string =>
-  `Read limit reached: ${r.limit} user records in ${Math.round(r.windowMs / 60_000)} minutes. Try again in ${Math.max(1, Math.ceil(r.retryAfterMs / 60_000))} min.`;
+  `${r.kind === 'calls' ? `Look-up limit reached: ${r.limit} user look-ups` : `Read limit reached: ${r.limit} user records`} in ${Math.round(r.windowMs / 60_000)} minutes. Try again in ${Math.max(1, Math.ceil(r.retryAfterMs / 60_000))} min.`;
 
 /**
- * Takes up to `want` rows from the read limit. A limiter that doesn't answer throws (as before D951): nothing is read
- * and the admin Worker answers `directory_unavailable`, so reads fail closed, never open.
+ * Takes one call and up to `want` rows from the read limits. A limiter that doesn't answer throws (as before D951):
+ * nothing is read and the admin Worker answers `directory_unavailable`, so reads fail closed, never open. The object
+ * reckons the window on its own clock (D951 after PR 183's review): no time taken here before the staff check's awaits.
  */
-async function takeRows(env: Env, staff: string, want: number, requestId: string, now: number): Promise<Grant | Fail> {
+async function takeRows(env: Env, staff: string, want: number, requestId: string): Promise<Grant | Fail> {
   let g: Awaited<ReturnType<ReturnType<typeof limiterStub>['takeDirectoryRows']>>;
   try {
-    g = await limiterStub(env, staff).takeDirectoryRows(DIRECTORY_READ_POLICY, want, now, staff);
+    g = await limiterStub(env, staff).takeDirectoryRows(DIRECTORY_READ_POLICY, want, undefined, staff);
   } catch (err) {
     log({ event: 'directory_unavailable', requestId, outcome: 'error', code: 'rate_limiter' }, 'error');
     throw err;
   }
   if (g.ok) return g;
-  const rate: DirectoryRateRefusal = { limit: g.limit, windowMs: g.windowMs, retryAfterMs: g.retryAfterMs };
-  log({ event: 'directory_rate_limited', requestId, outcome: 'rejected', code: 'rate_limited', limit: 'directory:read:5m' }, 'warn');
+  const rate: DirectoryRateRefusal = { limit: g.limit, windowMs: g.windowMs, retryAfterMs: g.retryAfterMs, kind: g.kind };
+  log({ event: 'directory_rate_limited', requestId, outcome: 'rejected', code: 'rate_limited', limit: g.kind === 'calls' ? 'directory:calls:5m' : 'directory:read:5m' }, 'warn');
   return fail('rate_limited', limitWords(rate), rate);
 }
 
@@ -171,7 +172,7 @@ async function takeRows(env: Env, staff: string, want: number, requestId: string
  */
 async function settleRows(env: Env, staff: string, grant: Grant, returned: number, requestId: string): Promise<void> {
   try {
-    const s = await limiterStub(env, staff).settleDirectoryRows(DIRECTORY_READ_POLICY, { at: grant.at, granted: grant.granted }, returned, Date.now(), staff);
+    const s = await limiterStub(env, staff).settleDirectoryRows(DIRECTORY_READ_POLICY, { at: grant.at, granted: grant.granted }, returned, undefined, staff);
     if (s.claimed) log({ event: 'directory_daily_alert', requestId, outcome: 'ok', code: 'claimed', count: s.claimed.count }, 'warn');
   } catch {
     log({ event: 'directory_settle_failed', requestId, outcome: 'error', code: 'rate_limiter' }, 'warn');
@@ -320,7 +321,7 @@ export class DirectoryRpc extends WorkerEntrypoint<Env> {
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
     const limit = i.limit ?? DIRECTORY_PAGE_DEFAULT;
-    const grant = await takeRows(this.env, who.email, limit, i.requestId, now);
+    const grant = await takeRows(this.env, who.email, limit, i.requestId);
     if (!grant.ok) return grant;
 
     // `detail`: the filters, the address term only as its keyed hash, whether this is a later page, and (in SQL, from
@@ -357,7 +358,7 @@ export class DirectoryRpc extends WorkerEntrypoint<Env> {
     const now = Date.now();
     const who = await staffOf(this.env, i.accessJwt, i.requestId, now);
     if (!who.ok) return who;
-    const grant = await takeRows(this.env, who.email, 1, i.requestId, now);
+    const grant = await takeRows(this.env, who.email, 1, i.requestId);
     if (!grant.ok) return grant;
     // The row's action says why the identity was read: the Users detail (`user_view`) or a Support ID lookup's email
     // join (`support_lookup`, D399), whose `lookup` is the admin request's id: the console's `support.lookup` row of the
@@ -498,7 +499,7 @@ export class DirectoryRpc extends WorkerEntrypoint<Env> {
     const now = Date.now();
     const who = await staffOf(this.env, parsed.data.accessJwt, parsed.data.requestId, now);
     if (!who.ok) return who;
-    const r = await limiterStub(this.env, who.email).directoryReadCount(DIRECTORY_READ_POLICY, now);
+    const r = await limiterStub(this.env, who.email).directoryReadCount(DIRECTORY_READ_POLICY);
     return { ok: true, ...r };
   }
 

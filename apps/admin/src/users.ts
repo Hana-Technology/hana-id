@@ -112,8 +112,11 @@ const utcClock = (ms: number): string => `${new Date(Math.ceil(ms / 60_000) * 60
  * The read-limit refusal's words (D951): what happened and when to try again, in plain words. The SPA shows the same
  * from `retryAt`.
  */
-export function readLimitMessage(r: { limit: number; windowMs: number }, retryAt: number): string {
-  return `You’ve read ${r.limit} user records in the last ${Math.round(r.windowMs / 60_000)} minutes, the most allowed. Try again at ${utcClock(retryAt)}.`;
+export function readLimitMessage(r: { limit: number; windowMs: number; kind?: 'records' | 'calls' }, retryAt: number): string {
+  const mins = Math.round(r.windowMs / 60_000);
+  // D951 after PR 183's review: the look-up limit (calls, whatever they found) in its own words.
+  if (r.kind === 'calls') return `You’ve made ${r.limit} user look-ups in the last ${mins} minutes, the most allowed. Try again at ${utcClock(retryAt)}.`;
+  return `You’ve read ${r.limit} user records in the last ${mins} minutes, the most allowed. Try again at ${utcClock(retryAt)}.`;
 }
 
 /** The issuer's refusal as this BFF's answer. */
@@ -133,7 +136,7 @@ async function directoryFailure(c: RouteCtx, route: string, f: DirectoryFail): P
       if (!rate) return errorResponse('rate_limited', f.error, { 'retry-after': '60' });
       const retryMs = Math.max(1000, rate.retryAfterMs);
       const retryAt = Date.now() + retryMs;
-      return errorResponse('rate_limited', readLimitMessage(rate, retryAt), { 'retry-after': String(Math.ceil(retryMs / 1000)) }, { retryAt });
+      return errorResponse('rate_limited', readLimitMessage(rate, retryAt), { 'retry-after': String(Math.ceil(retryMs / 1000)) }, { retryAt, limitKind: rate.kind === 'calls' ? 'calls' : 'records' });
     }
     default:
       return errorResponse(f.code as ErrorCode, f.error);
@@ -154,6 +157,8 @@ export async function directoryReadsRoute(c: RouteCtx): Promise<Response> {
   const now = Date.now();
   return json(200, {
     recent: { count: r.recent.count, limit: r.recent.limit, windowMs: r.recent.windowMs, retryAt: r.recent.retryAfterMs === null ? null : now + r.recent.retryAfterMs },
+    // The look-ups (D951's call limit); null from an issuer before it.
+    calls: r.calls ? { count: r.calls.count, limit: r.calls.limit, windowMs: r.calls.windowMs, retryAt: r.calls.retryAfterMs === null ? null : now + r.calls.retryAfterMs } : null,
     today: r.today,
   });
 }

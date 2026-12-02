@@ -6,6 +6,7 @@ import {
   DIRECTORY_GET_PURPOSES,
   DIRECTORY_PAGE_MAX,
   DIRECTORY_DAILY_ALERT_AFTER,
+  DIRECTORY_CALL_LIMIT,
   DIRECTORY_READ_LIMIT,
   DIRECTORY_READ_WINDOW_MS,
   SUPPORT_TICKET_RE,
@@ -69,7 +70,7 @@ describe('DirectoryRpc inputs', () => {
   });
 
   it('the read limit, the daily alert and the warning are the Tech Lead’s numbers (D951) and the CLI’s words', () => {
-    expect([DIRECTORY_READ_LIMIT, DIRECTORY_READ_WINDOW_MS, DIRECTORY_DAILY_ALERT_AFTER]).toEqual([300, 5 * 60_000, 2000]);
+    expect([DIRECTORY_READ_LIMIT, DIRECTORY_CALL_LIMIT, DIRECTORY_READ_WINDOW_MS, DIRECTORY_DAILY_ALERT_AFTER]).toEqual([300, 30, 5 * 60_000, 2000]);
     expect(UNVERIFIED_CLAIM_WARNING).toBe('UNVERIFIED: this Google account claims the address but Google hasn’t verified it; don’t treat it as the owner');
   });
 

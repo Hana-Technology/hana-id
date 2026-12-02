@@ -30,6 +30,7 @@ describe('Email issuer', () => {
     // D951: the staff directory's daily alert, and its email that was never sent, in plain words.
     expect(text).toContain('A staff member read over 2 000 user records today');
     expect(text).toContain('NOT SENT: the email about a staff member reading over 2 000 user records today kept failing for a day. Security wasn’t told');
+    expect(text).toContain('NOT SENT YET, STILL TRYING: the email about a staff member reading over 2 000 user records today keeps failing. Security hasn’t been told yet: see docs/operations.md, directory_alert_stuck');
     expect(text).not.toContain('@');
     expect(s.doc.querySelector('#nav .nav-group:nth-child(5) h2')!.textContent).toBe('Email login');
     expect(s.api().every((c) => c.method === 'GET')).toBe(true);

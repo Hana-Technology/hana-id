@@ -661,6 +661,9 @@ export function emailIssuer(days: number) {
   metrics.push({ day: dayAgo(3), appId: null as unknown as string, metric: 'alert:directory_daily', count: 1 });
   metrics.push({ day: dayAgo(4), appId: null as unknown as string, metric: 'alert:directory_daily', count: 1 });
   metrics.push({ day: dayAgo(5), appId: null as unknown as string, metric: 'alert:directory_daily:not_sent', count: 1 });
+  // After PR 183's review: today's email still being retried (shown until it is sent).
+  metrics.push({ day: dayAgo(0), appId: null as unknown as string, metric: 'alert:directory_daily', count: 1 });
+  metrics.push({ day: dayAgo(0), appId: null as unknown as string, metric: 'alert:directory_daily:retrying', count: 1 });
   return {
     days,
     appNames: { [apps[0]!]: 'Lumen Pay', [apps[1]!]: 'Example Wallet' },

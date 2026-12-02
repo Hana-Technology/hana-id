@@ -42,6 +42,21 @@ export function countDaily(deps: Pick<Deps, 'env' | 'now' | 'waitUntil'>, appId:
   deps.waitUntil(write);
 }
 
+/**
+ * Takes one back from a metric of `day` (`YYYY-MM-DD`, app-less), dropping its row at zero: a "still trying" count once
+ * what it counted is over (D951's alert, sent or given up). Never throws.
+ */
+export function uncountDaily(db: D1Database, day: string, metric: string): Promise<void> {
+  const m = metric.slice(0, 96);
+  return db
+    .batch([
+      db.prepare("DELETE FROM email_daily WHERE day = ?1 AND app_id = '' AND metric = ?2 AND count <= 1").bind(day, m),
+      db.prepare("UPDATE email_daily SET count = count - 1 WHERE day = ?1 AND app_id = '' AND metric = ?2 AND count > 1").bind(day, m),
+    ])
+    .then(() => undefined)
+    .catch(() => log({ event: 'daily_count_failed', outcome: 'error', code: m.slice(0, 48) }, 'error'));
+}
+
 /** One bounce or complaint a verified webhook batch carries, with the event's dedupe key (never an address). */
 export type WebhookCount = { eventKey: string; reason: 'bounce' | 'complaint'; appId: string | null };
 

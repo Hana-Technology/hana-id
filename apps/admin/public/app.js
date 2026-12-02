@@ -107,12 +107,16 @@ const mono = (s) => (s === null || s === undefined || s === '' ? '' : h('code', 
 const named = (name, id) => h('span', {}, name, id ? h('span', { class: 'sub' }, h('code', {}, id)) : '');
 
 class ApiError extends Error {
-  /** `retryAt`: when a refused read fits again (ms; the user directory's read limit, D951), else null. */
-  constructor(status, code, message, retryAt = null) {
+  /**
+   * `retryAt`: when a refused read fits again (ms; the user directory's read limits, D951), else null; `limitKind`:
+   * which of them refused (`records` or `calls`), else null.
+   */
+  constructor(status, code, message, retryAt = null, limitKind = null) {
     super(message);
     this.status = status;
     this.code = code;
     this.retryAt = typeof retryAt === 'number' && Number.isFinite(retryAt) ? retryAt : null;
+    this.limitKind = limitKind === 'calls' || limitKind === 'records' ? limitKind : null;
   }
 }
 
@@ -152,7 +156,7 @@ async function api(method, path, body) {
     }
     session.answered();
     const data = await res.json().catch(() => null);
-    if (!res.ok) throw new ApiError(res.status, data?.error?.code || 'error', data?.error?.message || `HTTP ${res.status}`, data?.error?.retryAt);
+    if (!res.ok) throw new ApiError(res.status, data?.error?.code || 'error', data?.error?.message || `HTTP ${res.status}`, data?.error?.retryAt, data?.error?.limitKind);
     return data;
   }
 }
@@ -454,8 +458,9 @@ function explain(err) {
   if (/org_legacy has no members/u.test(msg)) return { ...base, title: 'Legacy apps has no members', hint: LEGACY_HINT };
   if (/org_legacy can['’]t be frozen/u.test(msg)) return { ...base, title: 'Legacy apps can’t be frozen', hint: 'To stop its apps, suspend them instead (the danger zone at the bottom of the page).' };
   if (/assigned to org_legacy/u.test(msg)) return { ...base, title: 'A scope can’t be moved into Legacy apps', hint: 'Choose the partner’s organisation instead.' };
-  // The user directory's read limit (D951): the server's words say when to try again; nothing else to do.
-  if (err.code === 'rate_limited' && err.retryAt !== null) return { ...base, title: 'Too many user records read in a few minutes', hint: `This pause ends by itself at ${clockAt(err.retryAt)}. Your count is on Your account (the link under your name).` };
+  // The user directory's read limits (D951): the server's words say when to try again (the time once, there);
+  // nothing else to do. Which limit it was is the title.
+  if (err.code === 'rate_limited' && err.retryAt !== null) return { ...base, title: err.limitKind === 'calls' ? 'Too many user look-ups in a few minutes' : 'Too many user records read in a few minutes', hint: 'Your count is on Your account (the link under your name).' };
   const known = ERRORS[err.code];
   if (known) return { ...base, title: known[0], hint: known[1] };
   return { ...base, title: err.status ? `The server refused the request (HTTP ${err.status})` : 'The request failed', hint: 'Read the details, then reload the page and try again.' };
@@ -4107,6 +4112,9 @@ const ALERT_EVENTS = {
 /** Whole metrics with words of their own: the failure staff must act on is said plainly, not as a code. */
 const ALERT_METRICS = {
   'alert:directory_daily:not_sent': 'NOT SENT: the email about a staff member reading over 2 000 user records today kept failing for a day. Security wasn’t told: see docs/operations.md, directory_alert_not_sent',
+  // After PR 183's review: shown within about half an hour of the first failed try (at once when the sender can't
+  // work at all), and taken off once it is sent.
+  'alert:directory_daily:retrying': 'NOT SENT YET, STILL TRYING: the email about a staff member reading over 2 000 user records today keeps failing. Security hasn’t been told yet: see docs/operations.md, directory_alert_stuck',
 };
 const alertLabel = (metric) => {
   if (ALERT_METRICS[metric]) return ALERT_METRICS[metric];
@@ -4894,8 +4902,9 @@ const grouped = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/gu, ' ');
 
 /**
  * Your account (D951): the signed-in staff member's own page, reached from "Signed in as" under the menu. It shows
- * their own user-record reads only (GET /api/me/directory-reads: counts, never anyone else's, not counted itself):
- * the last 5 minutes against the limit that pauses reads, and today against the daily alert, which never does.
+ * their own user-directory reads only (GET /api/me/directory-reads: counts, never anyone else's, not counted itself):
+ * the last 5 minutes' look-ups and records against the two limits that pause reads, and today against the daily
+ * alert, which never does. An issuer from before the look-up limit sends no `calls`: only records are shown.
  */
 async function accountPage(main) {
   main.append(pageHead('Your account', { subtitle: `Signed in as ${me.email}. Only you see the numbers on this page, and opening it doesn’t count as reading anything.` }));
@@ -4907,25 +4916,36 @@ async function accountPage(main) {
     return;
   }
   const { recent, today } = r;
+  const calls = r.calls || null;
   const mins = Math.round(recent.windowMs / 60_000);
-  const paused = typeof recent.retryAt === 'number';
-  // "Near": the last fifth before the pause (240 of 300).
-  const near = !paused && recent.count >= Math.ceil(recent.limit * 0.8);
+  // Paused by either limit: a look-up needs room in both, so the later time is when reads start again.
+  const pauses = [
+    typeof recent.retryAt === 'number' ? { at: recent.retryAt, title: 'Reads are paused', text: `You’ve read ${grouped(recent.limit)} records in the last ${mins} minutes, the most allowed.` } : null,
+    calls && typeof calls.retryAt === 'number' ? { at: calls.retryAt, title: 'Look-ups are paused', text: `You’ve made ${grouped(calls.limit)} look-ups in the last ${mins} minutes, the most allowed.` } : null,
+  ].filter(Boolean);
+  const pause = pauses.sort((a, b) => b.at - a.at)[0] || null;
+  // "Near": the last fifth before a pause (240 of 300 records, 24 of 30 look-ups).
+  const nearRecords = recent.count >= Math.ceil(recent.limit * 0.8);
+  const nearCalls = !!calls && calls.count >= Math.ceil(calls.limit * 0.8);
+  const nearText = nearCalls && !nearRecords
+    ? `At ${grouped(calls.limit)} look-ups in ${mins} minutes, reads pause for a few minutes and then start again by themselves.`
+    : `At ${grouped(recent.limit)} records${calls ? ` or ${grouped(calls.limit)} look-ups` : ''} in ${mins} minutes, reads pause for a few minutes and then start again by themselves.`;
   main.append(
     panel(
       'User records you’ve read',
       {
-        hint: 'A record counts each time the Users screen or the Support ID lookup shows you a person’s email: every row of a list, every person you open. Pages you go back to don’t count again.',
+        hint: 'A look-up is each list, search or person you open on the Users screen or in the Support ID lookup, even one that finds nobody. A record counts each time you’re shown a person’s email: every row of a list, every person you open. Pages you go back to don’t count again.',
         actions: [h('button', { type: 'button', class: btn('secondary', { small: true }), onclick: () => render() }, 'Check again')],
       },
-      paused
-        ? note('warn', `Reads are paused until ${clockAt(recent.retryAt)}`, `You’ve read ${grouped(recent.limit)} records in the last ${mins} minutes, the most allowed. They start again by themselves; nothing else is needed.`)
-        : near
-          ? note('info', 'Close to the limit', `At ${grouped(recent.limit)} records in ${mins} minutes, reads pause for a few minutes and then start again by themselves.`)
+      pause
+        ? note('warn', `${pause.title} until ${clockAt(pause.at)}`, `${pause.text} They start again by themselves; nothing else is needed.`)
+        : nearRecords || nearCalls
+          ? note('info', 'Close to the limit', nearText)
           : '',
       facts([
-        [`Last ${mins} minutes`, h('span', {}, `${grouped(recent.count)} of ${grouped(recent.limit)}`, h('span', { class: 'sub' }, `Reads pause at ${grouped(recent.limit)} and start again by themselves within ${mins} minutes.`))],
-        ['Today', h('span', {}, grouped(today.count), h('span', { class: 'sub' }, `Since midnight UTC (${today.day}).`))],
+        ...(calls ? [[`Look-ups in the last ${mins} minutes`, h('span', {}, `${grouped(calls.count)} of ${grouped(calls.limit)}`, h('span', { class: 'sub' }, `Look-ups pause at ${grouped(calls.limit)} and start again by themselves within ${mins} minutes.`))]] : []),
+        [`Records in the last ${mins} minutes`, h('span', {}, `${grouped(recent.count)} of ${grouped(recent.limit)}`, h('span', { class: 'sub' }, `Reads pause at ${grouped(recent.limit)} and start again by themselves within ${mins} minutes.`))],
+        ['Records today', h('span', {}, grouped(today.count), h('span', { class: 'sub' }, `Since midnight UTC (${today.day}).`))],
         [
           'Daily alert',
           h('span', {}, `After ${grouped(today.alertAfter)} in a day`, h('span', { class: 'sub' }, `Past this, ${BRAND.company} security gets an email, once a day. Your reads keep working.`)),

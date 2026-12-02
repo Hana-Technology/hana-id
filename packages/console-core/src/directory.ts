@@ -3,7 +3,7 @@
 // only the admin Worker binds (`ISSUER`). Every call carries the staff request's Cloudflare Access JWT, which the issuer
 // verifies itself (the admin application's AUD, the team domain, the staff list) and records as the actor; every read
 // writes its `email_admin_audit` row in the same D1 batch; each staff email gets at most DIRECTORY_READ_LIMIT identities
-// back in any DIRECTORY_READ_WINDOW_MS, and past DIRECTORY_DAILY_ALERT_AFTER in a UTC day the security alias is emailed
+// back and makes at most DIRECTORY_CALL_LIMIT calls in any DIRECTORY_READ_WINDOW_MS, and past DIRECTORY_DAILY_ALERT_AFTER in a UTC day the security alias is emailed
 // once that day while reads go on (D951). A support reference (`ticket`) is required to open one identity (`get`) and
 // for a search that names one (a `sub` filter or a full address, D410); a browsing search (a part of an address,
 // provider, app, unverified only, or nothing) takes it optionally. A `get` is audited as `user_view` (the Users detail) or `support_lookup` (the Support ID
@@ -27,11 +27,17 @@ export type DirectoryAuditAction = (typeof DIRECTORY_AUDIT_ACTIONS)[number];
  * day): each staff email gets at most DIRECTORY_READ_LIMIT identities back (search rows and opened details) in any
  * DIRECTORY_READ_WINDOW_MS, a sliding window counted in the issuer's RateLimiter; past it the call answers
  * `rate_limited` with `rate` (when to try again), and the limit clears by itself as the oldest reads leave the window.
+ * Beside it, at most DIRECTORY_CALL_LIMIT calls (searches, opened details, Support ID lookups' reads, the Users screen's
+ * own list) in the same window, whatever they return (D951 after PR 183's review, the Tech Lead 2026-12-02: each call
+ * writes an audit row and limiter state, so a loop of tiny calls would otherwise use up the account's free daily D1 and
+ * Durable Object writes; 30, not the 60 first proposed, because 60 would let one session write about 69 000 D1 rows a
+ * day, docs/decisions.md D951). A refused call writes nothing.
  * The UTC day's count never refuses: once it passes DIRECTORY_DAILY_ALERT_AFTER, the staff member's own limiter object
  * in the issuer emails the security alias itself, once per staff member and UTC day, from its alarm, retried until sent
  * (apps/email-issuer/src/directory-alert.ts); the read that passes it is never slowed by the email.
  */
 export const DIRECTORY_READ_LIMIT = 300;
+export const DIRECTORY_CALL_LIMIT = 30;
 export const DIRECTORY_READ_WINDOW_MS = 5 * 60_000;
 export const DIRECTORY_DAILY_ALERT_AFTER = 2000;
 
@@ -163,16 +169,23 @@ export interface DirectoryAuditRow {
 export const DIRECTORY_CODES = ['bad_request', 'not_found', 'rate_limited', 'internal', 'unauthenticated', 'not_staff', 'access_unavailable'] as const;
 export type DirectoryCode = (typeof DIRECTORY_CODES)[number];
 
-/** A read-limit refusal (D951): the limit, its window, and when a read fits again. */
+/**
+ * A read-limit refusal (D951): which limit (`records`, the identities read, or `calls`, the look-ups made; absent from
+ * an issuer before the call limit: `records`), that limit, its window, and when a call fits again (when both are full,
+ * the later of the two).
+ */
 export interface DirectoryRateRefusal {
   limit: number;
   windowMs: number;
   retryAfterMs: number;
+  kind?: 'records' | 'calls';
 }
 
 /** The staff member's own reads (the admin console's Your account page, D951): counts only, no user data. */
 export interface DirectoryReadCount {
   recent: { count: number; limit: number; windowMs: number; retryAfterMs: number | null };
+  /** The look-ups in the same window (D951's call limit); absent from an issuer before it. */
+  calls?: { count: number; limit: number; windowMs: number; retryAfterMs: number | null };
   today: { day: string; count: number; alertAfter: number; alerted: boolean };
 }
 

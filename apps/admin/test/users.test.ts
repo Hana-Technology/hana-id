@@ -180,6 +180,19 @@ describe('POST /api/users/search (the issuer’s directory)', () => {
       code: 'rate_limited',
       message: 'You’ve read 300 user records in the last 5 minutes, the most allowed. Try again at 14:05 UTC.',
       retryAt: t + rate.retryAfterMs,
+      limitKind: 'records',
+    });
+    expect(fake.attempts).toEqual([]);
+    // The look-up limit (D951 after PR 183's review): its own words, the same Retry-After and retryAt, still no email.
+    const calls = { limit: 30, windowMs: 5 * 60_000, retryAfterMs: 61_000, kind: 'calls' };
+    const byCalls = envWith({ ISSUER: overrideBinding(env.ISSUER!, { get: async () => ({ ok: false, code: 'rate_limited', error: 'issuer words', rate: calls }) }) });
+    const c = await requestWith(byCalls, '/api/users/get', { provider: 'email', sub: 'e1.x', ticket: 'T-1' });
+    expect([c.status, c.headers.get('retry-after')]).toEqual([429, '61']);
+    expect((await json<{ error: unknown }>(c)).error).toEqual({
+      code: 'rate_limited',
+      message: 'You’ve made 30 user look-ups in the last 5 minutes, the most allowed. Try again at 14:02 UTC.',
+      retryAt: t + 61_000,
+      limitKind: 'calls',
     });
     expect(fake.attempts).toEqual([]);
     // An issuer from before D951 (`budget`, no `rate`): its own words, a minute, no time to show, still no email.
@@ -214,8 +227,15 @@ describe('GET /api/me/directory-reads (the Your account page, D951)', () => {
   it('when blocked, retryAt says when a read fits again; no issuer, or one that fails, is directory_unavailable', async () => {
     const t = Date.UTC(2026, 11, 2, 9, 0, 0);
     vi.spyOn(Date, 'now').mockReturnValue(t);
-    const blocked = envWith({ ISSUER: overrideBinding(env.ISSUER!, { readCount: async () => ({ ok: true, recent: { count: 300, limit: 300, windowMs: 300_000, retryAfterMs: 90_000 }, today: { day: '2026-12-02', count: 1200, alertAfter: 2000, alerted: false } }) }) });
-    expect(await json(await readsWith(blocked))).toEqual({ recent: { count: 300, limit: 300, windowMs: 300_000, retryAt: t + 90_000 }, today: { day: '2026-12-02', count: 1200, alertAfter: 2000, alerted: false } });
+    const blocked = envWith({ ISSUER: overrideBinding(env.ISSUER!, { readCount: async () => ({ ok: true, recent: { count: 300, limit: 300, windowMs: 300_000, retryAfterMs: 90_000 }, calls: { count: 30, limit: 30, windowMs: 300_000, retryAfterMs: 30_000 }, today: { day: '2026-12-02', count: 1200, alertAfter: 2000, alerted: false } }) }) });
+    expect(await json(await readsWith(blocked))).toEqual({
+      recent: { count: 300, limit: 300, windowMs: 300_000, retryAt: t + 90_000 },
+      calls: { count: 30, limit: 30, windowMs: 300_000, retryAt: t + 30_000 },
+      today: { day: '2026-12-02', count: 1200, alertAfter: 2000, alerted: false },
+    });
+    // An issuer from before the look-up limit sends no `calls`: null, and the page shows records only.
+    const older = envWith({ ISSUER: overrideBinding(env.ISSUER!, { readCount: async () => ({ ok: true, recent: { count: 3, limit: 300, windowMs: 300_000, retryAfterMs: null }, today: { day: '2026-12-02', count: 3, alertAfter: 2000, alerted: false } }) }) });
+    expect(await json(await readsWith(older))).toMatchObject({ calls: null });
     vi.restoreAllMocks();
     await stubNetwork();
     expect((await readsWith(envWith({ ISSUER: undefined }))).status).toBe(503);

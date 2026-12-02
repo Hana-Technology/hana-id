@@ -78,7 +78,7 @@ const MESSAGES: Partial<Record<ErrorCode, string>> = {
  * `{error: {code, message}}`. An upstream `error` text is ours (the RPCs write their own messages, never input).
  * `extra`: named fields a code carries beside them (`rate_limited`: `retryAt`, ms, D951).
  */
-export function errorResponse(code: ErrorCode, message?: string, headers: Record<string, string> = {}, extra: { retryAt?: number } = {}): Response {
+export function errorResponse(code: ErrorCode, message?: string, headers: Record<string, string> = {}, extra: { retryAt?: number; limitKind?: 'records' | 'calls' } = {}): Response {
   return json(statusOf(code), { error: { code, message: (message ?? MESSAGES[code] ?? code).slice(0, 500), ...extra } }, headers);
 }
 

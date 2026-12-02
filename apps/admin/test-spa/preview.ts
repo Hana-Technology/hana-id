@@ -24,10 +24,12 @@
 // state, the switches) through the Worker's own routes; Block, Allow and the switches change that set in memory, and
 // /preview/labels/reset puts it back.
 //
-// The user directory's read limit (D951): Your account (/account) answers one of three states, normal (12 of 300),
-// near (251 of 300, today past the daily alert, which was sent) and paused (300 of 300: the Users screen's reads are
-// refused with when to try again, as the real route answers). /preview/reads/<normal|near|paused> picks it and opens
-// the page; PREVIEW_READS sets it at start (normal by default).
+// The user directory's read limits (D951): Your account (/account) answers one of five states, normal (4 of 30
+// look-ups, 12 of 300 records), near (251 of 300 records, today past the daily alert, which was sent), paused (300 of
+// 300 records: the Users screen's reads are refused with when to try again, as the real route answers), near-calls
+// (25 of 30 look-ups) and paused-calls (30 of 30 look-ups, refused in the look-up limit's words).
+// /preview/reads/<normal|near|paused|near-calls|paused-calls> picks it and opens the page; PREVIEW_READS sets it at
+// start (normal by default).
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname } from 'node:path';
@@ -63,7 +65,7 @@ const SESSION_MIN = Number(process.env.PREVIEW_SESSION_MIN ?? 60);
 /** When the fake Access sign-in ends (ms); a load of /signed-in signs in again for 60 minutes. */
 let sessionEndsAt = Date.now() + SESSION_MIN * 60_000;
 const FAKE_ACCESS_LOGIN = 'https://preview-team.cloudflareaccess.invalid/cdn-cgi/access/login/127.0.0.1';
-const READS = ['normal', 'near', 'paused'] as const;
+const READS = ['normal', 'near', 'paused', 'near-calls', 'paused-calls'] as const;
 type Reads = (typeof READS)[number];
 let readsScenario: Reads = (READS as readonly string[]).includes(process.env.PREVIEW_READS ?? '') ? (process.env.PREVIEW_READS as Reads) : 'normal';
 /** When the paused scenario's reads open again: 3 min 20 s from its pick. */
@@ -71,15 +73,21 @@ let pausedUntil = Date.now() + 200_000;
 /** Your account's counts in the picked scenario, as GET /api/me/directory-reads answers them. */
 function directoryReads(): Answer {
   const day = new Date().toISOString().slice(0, 10);
-  const recent = { normal: 12, near: 251, paused: 300 }[readsScenario];
-  const today = { normal: 140, near: 2251, paused: 1180 }[readsScenario];
-  return ok({ recent: { count: recent, limit: 300, windowMs: 300_000, retryAt: readsScenario === 'paused' ? pausedUntil : null }, today: { day, count: today, alertAfter: 2000, alerted: today > 2000 } });
+  const recent = { normal: 12, near: 251, paused: 300, 'near-calls': 41, 'paused-calls': 52 }[readsScenario];
+  const calls = { normal: 4, near: 12, paused: 14, 'near-calls': 25, 'paused-calls': 30 }[readsScenario];
+  const today = { normal: 140, near: 2251, paused: 1180, 'near-calls': 610, 'paused-calls': 730 }[readsScenario];
+  return ok({
+    recent: { count: recent, limit: 300, windowMs: 300_000, retryAt: readsScenario === 'paused' ? pausedUntil : null },
+    calls: { count: calls, limit: 30, windowMs: 300_000, retryAt: readsScenario === 'paused-calls' ? pausedUntil : null },
+    today: { day, count: today, alertAfter: 2000, alerted: today > 2000 },
+  });
 }
 /** The Users routes' refusal in the paused scenario (the real route's words and fields, src/users.ts). */
 function readsRefusal(): Answer | null {
-  if (readsScenario !== 'paused') return null;
+  if (readsScenario !== 'paused' && readsScenario !== 'paused-calls') return null;
   const at = `${new Date(Math.ceil(pausedUntil / 60_000) * 60_000).toISOString().slice(11, 16)} UTC`;
-  return { status: 429, body: { error: { code: 'rate_limited', message: `You’ve read 300 user records in the last 5 minutes, the most allowed. Try again at ${at}.`, retryAt: pausedUntil } } };
+  if (readsScenario === 'paused-calls') return { status: 429, body: { error: { code: 'rate_limited', message: `You’ve made 30 user look-ups in the last 5 minutes, the most allowed. Try again at ${at}.`, retryAt: pausedUntil, limitKind: 'calls' } } };
+  return { status: 429, body: { error: { code: 'rate_limited', message: `You’ve read 300 user records in the last 5 minutes, the most allowed. Try again at ${at}.`, retryAt: pausedUntil, limitKind: 'records' } } };
 }
 let statusScenario: Scenario = (SCENARIOS as readonly string[]).includes(process.env.PREVIEW_STATUS ?? '') ? (process.env.PREVIEW_STATUS as Scenario) : 'green';
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
@@ -192,7 +200,7 @@ const server = createServer((req, res) => {
       res.end();
       return;
     }
-    const reads = /^\/preview\/reads\/([a-z]+)$/u.exec(url.pathname);
+    const reads = /^\/preview\/reads\/([a-z-]+)$/u.exec(url.pathname);
     if (reads && (READS as readonly string[]).includes(reads[1]!)) {
       readsScenario = reads[1] as Reads;
       pausedUntil = Date.now() + 200_000;

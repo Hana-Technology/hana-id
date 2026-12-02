@@ -20,6 +20,8 @@ export interface DirectoryAlertFacts {
   count: number;
   alertAfter: number;
   limit: number;
+  /** The look-ups allowed in the same window (D951's call limit). */
+  calls: number;
   windowMinutes: number;
   /** When it is sent (ms). */
   at: number;
@@ -52,12 +54,14 @@ export function directoryAlertMail(f: DirectoryAlertFacts, envName: string, to: 
     ['Staff member', staff],
     ['Records read today', `${grouped(f.count)} so far (when this email was sent)`],
     ['This email is sent after', `${grouped(f.alertAfter)} records in one UTC day, once a day per staff member`],
-    ['Still allowed', `up to ${grouped(f.limit)} records every ${f.windowMinutes} minutes`],
+    ['Still allowed', `up to ${grouped(f.limit)} records and ${grouped(f.calls)} look-ups every ${f.windowMinutes} minutes`],
     ['Environment', env],
     ['Sent at', new Date(f.at).toISOString().replace(/\.\d{3}Z$/u, 'Z')],
   ];
   const what = 'What to do: ask them, not by email, whether this was their own support work. Reading this many records in a day is unusual.';
-  const stolen = `If it wasn’t them, or you can’t reach them soon, treat their sign-in as stolen: remove them from the admin console’s Cloudflare Access policy and from admin.staffEmails, then check what they read in the admin console’s Audit log (issuer directory reads). Until they are removed, their sign-in can keep reading, up to ${grouped(f.limit)} records every ${f.windowMinutes} minutes.`;
+  // After PR 183's review: removing someone from the Access policy doesn't end a sign-in they already have, so the mail
+  // points at the runbook's steps that do (docs/operations.md), by name.
+  const stolen = `If it wasn’t them, or you can’t reach them soon, stop their access now: follow “Stopping a staff member’s access at once” in docs/operations.md. Removing them from the Access policy alone doesn’t end a sign-in they already have. Until their access is stopped, they can keep reading, up to ${grouped(f.limit)} records and ${grouped(f.calls)} look-ups every ${f.windowMinutes} minutes.`;
   const width = Math.max(...rows.map(([k]) => k.length)) + 1;
   const text = [`WARNING: ${warn}`, '', ...rows.map(([k, v]) => `${`${k}:`.padEnd(width + 1)}${v}`), '', what, '', stolen].join('\n');
   const html = [

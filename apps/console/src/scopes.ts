@@ -158,7 +158,7 @@ export function helperHtml(i: { clientId: string; scopeId: string; nonce: string
 <li>Copy the token shown and paste it into the console.</li>
 </ol>
 <p class="warn">The token becomes <strong>public on the NEAR blockchain</strong>, with the Google account id of whoever signs in here for this client. It is asked for <code>openid</code> only, so it carries no email address or name; Journear refuses one that does. Sign in with an account you are content to have recorded publicly (for example a team account).</p>
-<p class="warn">This proof works only until an on-chain owner next proposes, cancels or makes a change in these wallet settings. If the console says the proof is out of date, download a new helper.</p>
+<p class="warn">This proof works only until these wallet settings next change (anyone proposing, cancelling or executing a change there, or making one at once). If the console says the proof is out of date, download a new helper.</p>
 <p><button id="go" type="button">Sign in with Google</button></p>
 <div id="out" hidden><h2>Your client proof</h2><textarea id="token" readonly></textarea><p id="claims"></p></div>
 <p id="err" class="bad" hidden></p>

@@ -66,13 +66,29 @@ export const MAX_CHAIN_OWNERS = 5;
  * organisation's owners who aren't on-chain owners; null (not known) or 5 or fewer: no line.
  */
 export function tooManyOwners(owners: Owner[], missing: number | null): string | null {
-  if (missing === null) return null;
+  const n = ownersAfterSet(owners, missing);
+  if (n === null || n <= MAX_CHAIN_OWNERS) return null;
   const near = owners.filter((o) => o.kind === 'near').length;
-  const n = near + missing + ownersWhoCanAct(owners).length;
-  if (n <= MAX_CHAIN_OWNERS) return null;
   return near > 0
     ? `There can be at most ${MAX_CHAIN_OWNERS} on-chain owners, and your organisation’s owners plus the NEAR accounts that are on-chain owners come to ${n}, so making you one is refused until there are fewer.`
     : `There can be at most ${MAX_CHAIN_OWNERS} on-chain owners, and your organisation has ${n} owners, so making you one is refused until it has ${MAX_CHAIN_OWNERS} or fewer.`;
+}
+
+/**
+ * How many on-chain owners "set the on-chain owners to your organisation's owners" would make, counted as the server
+ * counts them (actions.ts): the scope's NEAR owners plus the organisation's owners now (on chain already, or `missing`
+ * from it). Null when the answer doesn't say.
+ */
+export function ownersAfterSet(owners: Owner[], missing: number | null): number | null {
+  if (missing === null) return null;
+  return owners.filter((o) => o.kind === 'near').length + missing + ownersWhoCanAct(owners).length;
+}
+
+/** The same limit, for the on-chain owner who would propose it (D955): null at 5 or fewer. */
+export function tooManyToSet(owners: Owner[], missing: number | null): string | null {
+  const n = ownersAfterSet(owners, missing);
+  if (n === null || n <= MAX_CHAIN_OWNERS) return null;
+  return `There can be at most ${MAX_CHAIN_OWNERS} on-chain owners, and that would make ${n}, so this is refused until your organisation has fewer owners.`;
 }
 
 /** The owners of the organisation who are on-chain owners too: they can do it, or add you (D954 case a). */

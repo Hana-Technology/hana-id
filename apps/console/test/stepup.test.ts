@@ -393,7 +393,7 @@ describe('owner actions (spec "On-chain owner actions")', () => {
     await stepUp(google, m, a.id, { beforeCallback: () => setScope({ id: app.scope, owners: [oidc(m.sub)], action_nonce: 2, allow_shared: true, clients: [['google', 'c-1.apps.googleusercontent.com']] }) });
     expect((await actionOf(m, a.id)).body).toMatchObject({ status: 'failed', outcome: { code: 'nonce_moved' } });
     // D955: if its message is shown, in plain words.
-    expect((await actionOf(m, a.id)).body).toMatchObject({ outcome: { message: 'These wallet settings changed since this was started (someone else changed them): start again' } });
+    expect((await actionOf(m, a.id)).body).toMatchObject({ outcome: { message: 'These wallet settings changed since this was started: start again' } });
     expect(await auditRows("action = 'owner_action.relayed' AND org_id = ?", m.org)).toEqual([]);
   });
 

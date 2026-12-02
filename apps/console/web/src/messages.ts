@@ -31,7 +31,7 @@ export const ERROR_TEXT: Record<string, string> = {
   env_mismatch: 'That doesn’t fit this app’s environment (test or live).',
   scope_conflict: 'That clashes with the app’s wallet settings. Contact Journear.',
   token_used: 'That confirmation was already used. Start the change again.',
-  owner_nonce_mismatch: 'Someone else changed these wallet settings meanwhile. Reload the page and start again.',
+  owner_nonce_mismatch: 'These wallet settings changed meanwhile. Reload the page and start again.',
   key_limit: 'An app can have at most 5 active keys. Revoke one you no longer ship, then create the new one.',
   origin_refused: 'Journear can’t accept that origin.',
   policy_invalid: 'The policy has problems. Fix them, then check it again.',
@@ -48,6 +48,14 @@ export const ERROR_TEXT: Record<string, string> = {
   invite_invalid: 'This invite can’t be used: it was used, revoked or has expired, or it was sent to another address. Ask for a new one.',
   already_member: 'You’re already a member of that organisation. Sign in without the invite.',
   user_disabled: 'This account is disabled. Contact Journear.',
+};
+
+/**
+ * The API's own refusals the console passes on as "code: text" under a broader console code (an owner action's
+ * Execute, D955): in plain words, replacing both the console code's text and the API's. Only the words change.
+ */
+const UPSTREAM_TEXT: Record<string, string> = {
+  change_locked: 'This change isn’t ready yet. Try again in a minute.',
 };
 
 /** Server messages that only restate the code: not worth a second line. */
@@ -69,6 +77,8 @@ const GENERIC = new Set([
 
 /** The plain text for `code`, and the server's message when it adds something. */
 export function explain(code: string, message: string, status = 0): { text: string; detail: string | undefined } {
+  const upstream = /^([a-z_]{1,64}): /u.exec(message ?? '')?.[1];
+  if (upstream && Object.hasOwn(UPSTREAM_TEXT, upstream)) return { text: UPSTREAM_TEXT[upstream]!, detail: undefined };
   const text = ERROR_TEXT[code] ?? (message && message !== code ? message : ERROR_TEXT.internal!);
   const adds = message && message !== code && !GENERIC.has(message) && message !== text;
   // A 404 on a page is "not found or not yours"; elsewhere the server's own words.

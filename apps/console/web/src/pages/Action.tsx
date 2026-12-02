@@ -272,7 +272,7 @@ export function Decoded({ kind, d }: { kind: string; d: Record<string, unknown> 
             </>
           )}
           {d.method === 'remove_client' && <Callout tone="warn">{d.provider === 'email' ? 'Remove Journear’s email client from these wallet settings, at once: users of the apps sharing them stop being able to sign in with email.' : `Remove the Google client ${str(d.aud)} from these wallet settings, at once.`}</Callout>}
-          {d.method === 'disable_shared_login' && <Callout tone="warn">Turn shared login off, at once: users can’t sign in through Journear’s shared clients any more.</Callout>}
+          {d.method === 'disable_shared_login' && <Callout tone="warn">Turn shared login off, at once: users can’t sign in through Journear’s shared clients to the apps sharing these wallet settings any more.</Callout>}
         </>
       );
     case 'member.invite':
@@ -330,7 +330,7 @@ const OUTCOME_TEXT: Record<string, string> = {
   sub_mismatch: 'You confirmed with another Google account than the one signed in to the console. Nothing was changed.',
   session_ended: 'Your console session ended before the confirmation. Nothing was changed: sign in and start again.',
   step_up_expired: 'The confirmation took longer than 5 minutes. Nothing was changed: start again.',
-  nonce_moved: 'Someone else changed these wallet settings meanwhile. Nothing was sent: start again.',
+  nonce_moved: 'These wallet settings changed meanwhile. Nothing was sent: start again.',
   not_owner: 'Your Google account isn’t an on-chain owner of these wallet settings (an account allowed to change them). Nothing was changed. The wallet settings page lists who can.',
   version_conflict: 'The app changed meanwhile. Nothing was changed: start again from the app’s page.',
 };

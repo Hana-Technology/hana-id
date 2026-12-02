@@ -928,7 +928,7 @@ async function runApiKind(env: Env, w: Writer, a: LiveAction, act: Record<string
       } catch {
         return failed('near_unavailable', 'NEAR RPC is unavailable: start again');
       }
-      if (!scope || scope.action_nonce !== a.near_action_nonce) return failed('nonce_moved', 'These wallet settings changed since this was started (someone else changed them): start again');
+      if (!scope || scope.action_nonce !== a.near_action_nonce) return failed('nonce_moved', 'These wallet settings changed since this was started: start again');
       const argsText = new TextDecoder().decode(a.near_args instanceof Uint8Array ? a.near_args : new Uint8Array(a.near_args!));
       const args = JSON.parse(argsText) as Record<string, unknown>;
       const body: OwnerActionBody = { method: act.method as OwnerActionBody['method'], args: { ...args, auth: { Oidc: { jwt } } } };

@@ -12,7 +12,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { policyJson } from '../../../../packages/core/test/policy-fixtures.ts';
 import { nav, resetSession } from '../src/api.ts';
 import { App } from '../src/App.tsx';
-import { ERROR_TEXT } from '../src/messages.ts';
+import { ERROR_TEXT, explain } from '../src/messages.ts';
 
 type Answer = { status?: number; body: unknown };
 let routes: Record<string, Answer | ((init?: RequestInit) => Answer)>;
@@ -625,6 +625,45 @@ describe('the scope page', () => {
     expect((await screen.findByText(/^You can’t make changes on this page/u)).textContent).not.toContain('at most 5');
   });
 
+  it('D955: an on-chain owner who can propose it sees the limit under the button (the button stays); 5 or fewer: no line', async () => {
+    routes['/api/me'] = { body: ME };
+    routes['/api/orgs/org_a'] = { body: org() };
+    routes['/api/orgs/org_a/scopes/s1'] = { body: { ...SCOPE, drift: { ...SCOPE.drift, missingOnChain: many(5) } } };
+    at('/orgs/org_a/scopes/s1');
+    const button = await screen.findByRole('button', { name: /Propose: set the on-chain owners/u });
+    expect(screen.getByText('There can be at most 5 on-chain owners, and that would make 6, so this is refused until your organisation has fewer owners.')).toBeTruthy();
+    expect(button).toHaveProperty('disabled', false);
+    expect(screen.queryByText(/making you one is refused/u)).toBeNull();
+    cleanup();
+    routes['/api/orgs/org_a/scopes/s1'] = { body: { ...SCOPE, scope: { ...SCOPE.scope, owners: [...SCOPE.scope.owners, { kind: 'near', accountId: 'ops.testnet' }] }, drift: { ...SCOPE.drift, missingOnChain: many(4) } } };
+    at('/orgs/org_a/scopes/s1');
+    expect(await screen.findByText('There can be at most 5 on-chain owners, and that would make 6, so this is refused until your organisation has fewer owners.')).toBeTruthy();
+    cleanup();
+    routes['/api/orgs/org_a/scopes/s1'] = { body: { ...SCOPE, drift: { ...SCOPE.drift, missingOnChain: many(4) } } };
+    at('/orgs/org_a/scopes/s1');
+    await screen.findByRole('button', { name: /Propose: set the on-chain owners/u });
+    expect(screen.queryByText(/at most 5 on-chain owners/u)).toBeNull();
+  });
+
+  it('D955: Cancel says “at once”, as the header promises; Execute too early reads in plain words, not “timelocked”', async () => {
+    routes['/api/me'] = { body: ME };
+    routes['/api/orgs/org_a'] = { body: org() };
+    const now = Date.now();
+    routes['/api/orgs/org_a/scopes/s1'] = { body: { ...SCOPE, scope: { ...SCOPE.scope, clients: [{ provider: 'google', aud: '123-abc.apps.googleusercontent.com' }], pending: [{ id: 2, change: { kind: 'SetAllowShared', allow: true }, unlockAt: now - 1000, executable: true }] }, now } };
+    routes['/api/orgs/org_a/scopes/s1/execute'] = { status: 409, body: { error: { code: 'conflict', message: 'change_locked: Change is still timelocked' } } };
+    at('/orgs/org_a/scopes/s1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Cancel it at once (confirm with Google)' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Turn shared login off' }));
+    expect(screen.getByText('Users can’t sign in through Journear’s shared clients to the apps sharing these wallet settings any more.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Execute' }));
+    expect(await screen.findByText('This change isn’t ready yet. Try again in a minute.')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/timelock|clashes/iu);
+    expect(explain('conflict', 'change_locked: Change is still timelocked')).toEqual({ text: 'This change isn’t ready yet. Try again in a minute.', detail: undefined });
+    // Only that upstream code: anything else keeps the console's text and the server's detail.
+    expect(explain('conflict', 'last_client: The last client can’t be removed').text).toBe('That clashes with something already in place.');
+  });
+
   it('D955: the same line under an app’s note, where the owners are read the same way', async () => {
     signedIn('owner', 'active', false);
     routes['/api/orgs/org_a/scopes/s1'] = { body: crowded(5) };
@@ -683,7 +722,7 @@ describe('D955: the wallet settings page by one name, from every page that links
     const shared = await screen.findByText(/^Shared: people get the same wallet/u);
     expect(shared.textContent).toBe('Shared: people get the same wallet on every app sharing these wallet settings (ID: s1). Auto-approve is off.');
     expect(ERROR_TEXT.scope_conflict).toBe('That clashes with the app’s wallet settings. Contact Journear.');
-    expect(ERROR_TEXT.owner_nonce_mismatch).toBe('Someone else changed these wallet settings meanwhile. Reload the page and start again.');
+    expect(ERROR_TEXT.owner_nonce_mismatch).toBe('These wallet settings changed meanwhile. Reload the page and start again.');
     for (const [code, text] of Object.entries(ERROR_TEXT)) expect(text, code).not.toMatch(/\bscopes?\b|timelock|contract/iu);
   });
 
@@ -713,7 +752,7 @@ describe('D955: the wallet settings page by one name, from every page that links
     expect(screen.getByText('At once, when you confirm.')).toBeTruthy();
     cleanup();
     ownerAction('act_777777777777', { scopeId: 's1', actionNonce: 3, method: 'disable_shared_login', immediate: true });
-    expect(await screen.findByText('Turn shared login off, at once: users can’t sign in through Journear’s shared clients any more.')).toBeTruthy();
+    expect(await screen.findByText('Turn shared login off, at once: users can’t sign in through Journear’s shared clients to the apps sharing these wallet settings any more.')).toBeTruthy();
     expect(screen.getByRole('link', { name: /Back to wallet settings/u }).getAttribute('href')).toBe('/orgs/org_a/scopes/s1');
     expect(document.querySelector('main')!.textContent).not.toMatch(ACTION_JARGON);
   });

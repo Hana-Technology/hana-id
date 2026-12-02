@@ -393,7 +393,7 @@ describe('the on-chain view and the client-proof helper', () => {
     expect(html).toMatch(/public on the NEAR blockchain/u);
     // D955: the partner reads "wallet settings" with the ID as a labelled value, not "scope".
     expect(html).toContain(`so it can be added to your wallet settings (ID: <code>${app.scope}</code>; held by <code>signer.test.near</code>; action nonce: 9).`);
-    expect(html).toContain('This proof works only until an on-chain owner next proposes, cancels or makes a change in these wallet settings.');
+    expect(html).toContain('This proof works only until these wallet settings next change (anyone proposing, cancelling or executing a change there, or making one at once).');
     expect(html.replace(/'scope', 'openid'/u, '')).not.toMatch(/\bscope\b/u);
     expect(html).not.toMatch(/accounts\.google\.com\/gsi/u);
     for (const bad of ['?clientId=', '?clientId=not-a-client', '']) expect((await request(`/api/orgs/${m.org}/scopes/${app.scope}/client-proof-helper${bad}`, { headers: { cookie: `__Host-hana_cs=${m.cs}` } })).status, bad).toBe(400);

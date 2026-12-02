@@ -27,17 +27,13 @@ export type DirectoryAuditAction = (typeof DIRECTORY_AUDIT_ACTIONS)[number];
  * day): each staff email gets at most DIRECTORY_READ_LIMIT identities back (search rows and opened details) in any
  * DIRECTORY_READ_WINDOW_MS, a sliding window counted in the issuer's RateLimiter; past it the call answers
  * `rate_limited` with `rate` (when to try again), and the limit clears by itself as the oldest reads leave the window.
- * The UTC day's count never refuses: the read that takes it past DIRECTORY_DAILY_ALERT_AFTER answers `dailyAlert`, and
- * the admin Worker emails the security alias (`directory_daily`, once per staff member and UTC day).
+ * The UTC day's count never refuses: once it passes DIRECTORY_DAILY_ALERT_AFTER, the staff member's own limiter object
+ * in the issuer emails the security alias itself, once per staff member and UTC day, from its alarm, retried until sent
+ * (apps/email-issuer/src/directory-alert.ts); the read that passes it is never slowed by the email.
  */
 export const DIRECTORY_READ_LIMIT = 300;
 export const DIRECTORY_READ_WINDOW_MS = 5 * 60_000;
 export const DIRECTORY_DAILY_ALERT_AFTER = 2000;
-/**
- * A daily alert the issuer handed out but the admin Worker never confirmed sent (`dailyAlertSent`) is handed out again
- * by a later read after this long, so a failed send is retried rather than lost.
- */
-export const DIRECTORY_ALERT_RETRY_MS = 10 * 60_000;
 
 export const DIRECTORY_PAGE_DEFAULT = 50;
 export const DIRECTORY_PAGE_MAX = 100;
@@ -174,16 +170,6 @@ export interface DirectoryRateRefusal {
   retryAfterMs: number;
 }
 
-/**
- * Handed to the read that took the staff member's UTC day past DIRECTORY_DAILY_ALERT_AFTER (D951): the admin Worker
- * emails the security alias and then confirms it (`dailyAlertSent`). `day` is the UTC day, `YYYY-MM-DD`.
- */
-export interface DirectoryDailyAlert {
-  day: string;
-  count: number;
-  alertAfter: number;
-}
-
 /** The staff member's own reads (the admin console's Your account page, D951): counts only, no user data. */
 export interface DirectoryReadCount {
   recent: { count: number; limit: number; windowMs: number; retryAfterMs: number | null };
@@ -193,18 +179,14 @@ export interface DirectoryReadCount {
 export type DirectoryFail = { ok: false; code: DirectoryCode; error?: string; rate?: DirectoryRateRefusal };
 export type DirectoryAnswer<T extends object> = Promise<({ ok: true } & T) | DirectoryFail>;
 
-export const DIRECTORY_DAY_RE = /^\d{4}-\d{2}-\d{2}$/u;
-export const directoryAlertSentInput = staffCall.extend({ day: z.string().regex(DIRECTORY_DAY_RE) }).strict();
 export const directoryReadCountInput = staffCall.strict();
 
 /** The issuer's entrypoint as the admin Worker calls it over `ISSUER` (apps/email-issuer/src/directory-rpc.ts). */
 export interface DirectoryRpcClient {
-  search(c: unknown): DirectoryAnswer<{ users: DirectoryUserRow[]; next?: string; dailyAlert?: DirectoryDailyAlert }>;
-  get(c: unknown): DirectoryAnswer<{ user: DirectoryUserRow; apps: DirectoryUserApp[]; dailyAlert?: DirectoryDailyAlert }>;
+  search(c: unknown): DirectoryAnswer<{ users: DirectoryUserRow[]; next?: string }>;
+  get(c: unknown): DirectoryAnswer<{ user: DirectoryUserRow; apps: DirectoryUserApp[] }>;
   /** The staff member's own read counts (D951): no user data, no audit row, nothing counted. */
   readCount(c: unknown): DirectoryAnswer<DirectoryReadCount>;
-  /** The admin Worker sent the day's alert (D951): the issuer stops handing it out for that day. */
-  dailyAlertSent(c: unknown): DirectoryAnswer<object>;
   auditSince(c: unknown): DirectoryAnswer<{ rows: DirectoryAuditRow[] }>;
   /** The System status page's probe (D425): the issuer's build and its D1, no user data, no audit row. */
   health(c: unknown): DirectoryAnswer<{ build: string | null; db: { ok: boolean; latencyMs: number } }>;

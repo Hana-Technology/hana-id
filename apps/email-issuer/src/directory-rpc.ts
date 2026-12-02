@@ -11,14 +11,15 @@
 //   - `auditSince`: the issuer's `email_admin_audit` rows (no directory value in them), for the admin's audit view;
 //   - `issuerStats`: the admin console's Email issuer page (build plan batch 9, D446): issuance and the daily counters
 //     per app and day; counts only (no personal data, so no audit row and nothing counted);
-//   - `readCount`: the staff member's own read counts (the admin's Your account page, D951); `dailyAlertSent`: the
-//     admin Worker sent the day's alert. Counts only, the caller's own object only, no audit row, nothing counted.
+//   - `readCount`: the staff member's own read counts (the admin's Your account page, D951). Counts only, the caller's
+//     own object only, no audit row, nothing counted.
 //
 // Every call checks the staff member itself: the request's Cloudflare Access JWT (the admin application's AUD tag and
 // team domain, `@hana-id/oidc`), and its email on the admin's staff list. That email is the actor. Every `search` and
 // `get` writes its audit row in the same D1 batch as the read (a failed audit write returns no rows), and takes its
 // rows from the staff member's read limit (DIRECTORY_READ_POLICY, D951) first: at most 300 in any 5 minutes, refused
-// past it; the read that takes the UTC day past 2 000 answers `dailyAlert` and the admin Worker emails security. A source test
+// past it; once the UTC day passes 2 000 the staff member's limiter object emails security itself, from its alarm (this
+// module only names who the object counts for; it sends nothing). A source test
 // (scripts/test/directory-rpc-source.test.ts) holds this module to SELECTs on user_emails, user_email_apps,
 // email_admin_audit, email_issuance and email_daily, INSERTs only into email_admin_audit, the DB and RATE_LIMITER
 // bindings and EMAIL_RL_KEY only, and no import of the signer, keys, challenge or mail modules.
@@ -31,15 +32,12 @@ import {
   SEARCH_TICKET_REQUIRED,
   type DirectoryAuditRow,
   type DirectoryCode,
-  type DirectoryDailyAlert,
   type DirectoryFail,
   type DirectoryRateRefusal,
   type DirectoryReadCount,
   type DirectoryUserApp,
   type DirectoryUserRow,
   type IssuerStats,
-  DIRECTORY_DAY_RE,
-  directoryAlertSentInput,
   directoryAuditInput,
   directoryIssuerStatsInput,
   directoryReadCountInput,
@@ -155,7 +153,7 @@ const limitWords = (r: DirectoryRateRefusal): string =>
 async function takeRows(env: Env, staff: string, want: number, requestId: string, now: number): Promise<Grant | Fail> {
   let g: Awaited<ReturnType<ReturnType<typeof limiterStub>['takeDirectoryRows']>>;
   try {
-    g = await limiterStub(env, staff).takeDirectoryRows(DIRECTORY_READ_POLICY, want, now);
+    g = await limiterStub(env, staff).takeDirectoryRows(DIRECTORY_READ_POLICY, want, now, staff);
   } catch (err) {
     log({ event: 'directory_unavailable', requestId, outcome: 'error', code: 'rate_limiter' }, 'error');
     throw err;
@@ -167,18 +165,16 @@ async function takeRows(env: Env, staff: string, want: number, requestId: string
 }
 
 /**
- * Settles a grant with the rows the read returned (the rest go back) and gets the day's alert when this read is the
- * one that hands it out. Best effort: a settle that fails leaves the rows counted (never fewer) and the alert for a
- * later read.
+ * Settles a grant with the rows the read returned (the rest go back); the object claims the day's alert when this read
+ * took the day past 2 000 and sends it from its alarm (nothing here waits for the email). Best effort: a settle that
+ * fails leaves the rows counted (never fewer), and the object's alarm checks the day by itself (the take asked it to).
  */
-async function settleRows(env: Env, staff: string, grant: Grant, returned: number, requestId: string): Promise<DirectoryDailyAlert | null> {
+async function settleRows(env: Env, staff: string, grant: Grant, returned: number, requestId: string): Promise<void> {
   try {
-    const s = await limiterStub(env, staff).settleDirectoryRows(DIRECTORY_READ_POLICY, { at: grant.at, granted: grant.granted }, returned, Date.now());
-    if (s.alert) log({ event: 'directory_daily_alert', requestId, outcome: 'ok', code: 'handed_out', count: s.alert.count }, 'warn');
-    return s.alert;
+    const s = await limiterStub(env, staff).settleDirectoryRows(DIRECTORY_READ_POLICY, { at: grant.at, granted: grant.granted }, returned, Date.now(), staff);
+    if (s.claimed) log({ event: 'directory_daily_alert', requestId, outcome: 'ok', code: 'claimed', count: s.claimed.count }, 'warn');
   } catch {
     log({ event: 'directory_settle_failed', requestId, outcome: 'error', code: 'rate_limiter' }, 'warn');
-    return null;
   }
 }
 
@@ -254,7 +250,7 @@ const AUDIT_INSERT = 'INSERT INTO email_admin_audit (at_ms, staff, action, ticke
 
 export class DirectoryRpc extends WorkerEntrypoint<Env> {
   /** Identities matching the filters, newest first (an address search: verified rows first), at most `limit` (≤ 100). */
-  async search(c: unknown): Promise<({ ok: true; users: DirectoryUserRow[]; next?: string; dailyAlert?: DirectoryDailyAlert }) | Fail> {
+  async search(c: unknown): Promise<({ ok: true; users: DirectoryUserRow[]; next?: string }) | Fail> {
     const parsed = directorySearchInput.safeParse(c);
     // A search naming one identity without a ticket (D410) says so; anything else malformed is just that.
     if (!parsed.success) return fail('bad_request', parsed.error.issues.some((x) => x.message === SEARCH_TICKET_REQUIRED) ? SEARCH_TICKET_REQUIRED : 'Malformed search');
@@ -347,14 +343,14 @@ export class DirectoryRpc extends WorkerEntrypoint<Env> {
       return fail('internal', 'The directory read or its audit row failed');
     }
     // Only the rows returned are counted; the rest of the grant goes back.
-    const alert = await settleRows(this.env, who.email, grant, rows.length, i.requestId);
+    await settleRows(this.env, who.email, grant, rows.length, i.requestId);
     log({ event: 'directory_read', requestId: i.requestId, outcome: 'ok', code: 'user_search', count: rows.length });
     const last = rows[rows.length - 1];
-    return { ok: true, users: rows.map(userRow), ...(rows.length === grant.granted && last ? { next: cursorOf(last, byClaim) } : {}), ...(alert ? { dailyAlert: alert } : {}) };
+    return { ok: true, users: rows.map(userRow), ...(rows.length === grant.granted && last ? { next: cursorOf(last, byClaim) } : {}) };
   }
 
   /** One identity and its apps; the support reference is required. */
-  async get(c: unknown): Promise<({ ok: true; user: DirectoryUserRow; apps: DirectoryUserApp[]; appsTruncated?: true; dailyAlert?: DirectoryDailyAlert }) | Fail> {
+  async get(c: unknown): Promise<({ ok: true; user: DirectoryUserRow; apps: DirectoryUserApp[]; appsTruncated?: true }) | Fail> {
     const parsed = directoryGetInput.safeParse(c);
     if (!parsed.success) return fail('bad_request', 'Malformed lookup (a support reference is required to open a user)');
     const i = parsed.data;
@@ -393,7 +389,7 @@ export class DirectoryRpc extends WorkerEntrypoint<Env> {
       log({ event: 'directory_read', requestId: i.requestId, outcome: 'rejected', code: 'not_found' });
       return fail('not_found', 'No directory row for this identity');
     }
-    const alert = await settleRows(this.env, who.email, grant, 1, i.requestId);
+    await settleRows(this.env, who.email, grant, 1, i.requestId);
     log({ event: 'directory_read', requestId: i.requestId, outcome: 'ok', code: action, count: 1 });
     const truncated = apps.length > DIRECTORY_APPS_MAX;
     return {
@@ -401,7 +397,6 @@ export class DirectoryRpc extends WorkerEntrypoint<Env> {
       user: userRow(user),
       apps: apps.slice(0, DIRECTORY_APPS_MAX).map((r) => ({ appId: r.app_id, scopeId: r.scope_id, firstSeenMs: r.first_seen_ms, lastSeenMs: r.last_seen_ms })),
       ...(truncated ? { appsTruncated: true as const } : {}),
-      ...(alert ? { dailyAlert: alert } : {}),
     };
   }
 
@@ -505,22 +500,6 @@ export class DirectoryRpc extends WorkerEntrypoint<Env> {
     if (!who.ok) return who;
     const r = await limiterStub(this.env, who.email).directoryReadCount(DIRECTORY_READ_POLICY, now);
     return { ok: true, ...r };
-  }
-
-  /**
-   * The admin Worker sent the caller's daily alert for `day` (D951): the limiter stops handing it out that day. Only the
-   * admin Worker calls it, after the provider accepted every message (no route reaches it).
-   */
-  async dailyAlertSent(c: unknown): Promise<{ ok: true } | Fail> {
-    const parsed = directoryAlertSentInput.safeParse(c);
-    if (!parsed.success || !DIRECTORY_DAY_RE.test(parsed.data.day)) return fail('bad_request', 'Malformed alert confirmation');
-    const day = Date.parse(`${parsed.data.day}T00:00:00Z`);
-    if (!Number.isFinite(day)) return fail('bad_request', 'Malformed alert confirmation');
-    const who = await staffOf(this.env, parsed.data.accessJwt, parsed.data.requestId, Date.now());
-    if (!who.ok) return who;
-    await limiterStub(this.env, who.email).directoryAlertSent(day);
-    log({ event: 'directory_daily_alert', requestId: parsed.data.requestId, outcome: 'ok', code: 'sent' });
-    return { ok: true };
   }
 
   /**

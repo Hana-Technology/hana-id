@@ -4,12 +4,15 @@
 // the searches and their order (verified rows first on an address search), the keyed hash in place of the address,
 // and the per-staff read limit and daily alert (D951). The entrypoint runs on the Worker's real D1 and RateLimiter objects; only the Access
 // certs fetch is stubbed.
-import { createExecutionContext, runInDurableObject } from 'cloudflare:test';
+import { createExecutionContext, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
-import { DIRECTORY_ALERT_RETRY_MS, DIRECTORY_DAILY_ALERT_AFTER, DIRECTORY_READ_LIMIT, DIRECTORY_READ_WINDOW_MS, UNVERIFIED_CLAIM_WARNING } from '@hana-id/console-core';
+import { DIRECTORY_DAILY_ALERT_AFTER, DIRECTORY_READ_LIMIT, DIRECTORY_READ_WINDOW_MS, UNVERIFIED_CLAIM_WARNING } from '@hana-id/console-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DIRECTORY_APPS_MAX, DirectoryRpc, limiterObjectName, resetDirectoryAccess, termHash } from '../src/directory-rpc.ts';
-import { DIRECTORY_READ_POLICY } from '../src/limits.ts';
+import { directoryAlertMail } from '../src/directory-alert.ts';
+import { DIRECTORY_ALERT_DELIVERY, DIRECTORY_READ_POLICY } from '../src/limits.ts';
+import { type DirAlertState, type DirectoryAlertOutlet, RateLimiter } from '../src/rate-limiter.ts';
+import type { EmailSender, MailMessage } from '../src/sender.ts';
 
 const TEAM = 'hana-admin-test.cloudflareaccess.com';
 const AUD = 'cd'.repeat(32);
@@ -361,7 +364,10 @@ describe('get', () => {
 
 describe('the read limit (D951: 300 records in any 5 minutes per staff email, refused past it)', () => {
   it('the Tech Lead’s numbers, the same in every env', () => {
-    expect(DIRECTORY_READ_POLICY).toEqual({ limit: 300, windowMs: 5 * MIN, alertAfter: 2000, alertRetryMs: 10 * MIN });
+    expect(DIRECTORY_READ_POLICY).toEqual({ limit: 300, windowMs: 5 * MIN, alertAfter: 2000 });
+    // The alert's delivery: tried at once, then after 1, 2, 4 … minutes, hourly, 30 tries (about a day).
+    expect(DIRECTORY_ALERT_DELIVERY).toEqual({ firstRetryMs: MIN, maxRetryMs: HOUR, attempts: 30, stuckAfter: 6, checkAfterMs: MIN, keepMs: 3 * DAY });
+    expect(Object.isFrozen(DIRECTORY_ALERT_DELIVERY)).toBe(true);
     expect(Object.isFrozen(DIRECTORY_READ_POLICY)).toBe(true);
   });
 
@@ -405,7 +411,7 @@ describe('the read limit (D951: 300 records in any 5 minutes per staff email, re
     const t = Date.UTC(2026, 11, 2, 12, 0, 0);
     const g = await lim.takeDirectoryRows(DIRECTORY_READ_POLICY, 25, t);
     if (!g.ok) throw new Error('refused');
-    expect(await lim.settleDirectoryRows(DIRECTORY_READ_POLICY, g, 3, t + 10)).toEqual({ alert: null });
+    expect(await lim.settleDirectoryRows(DIRECTORY_READ_POLICY, g, 3, t + 10)).toEqual({ claimed: null });
     expect(await lim.directoryReadCount(DIRECTORY_READ_POLICY, t + 10)).toMatchObject({ recent: { count: 3 }, today: { count: 3 } });
     // Two grants at one instant share an entry: each gives back its own unused rows.
     const a = await lim.takeDirectoryRows(DIRECTORY_READ_POLICY, 10, t + 20);
@@ -535,107 +541,299 @@ describe('the read limit (D951: 300 records in any 5 minutes per staff email, re
 });
 
 describe('the daily alert (D951: past 2 000 records in a UTC day the security contact is emailed, reads go on)', () => {
-  /** Reads `n` rows at `t` (a grant settled in full). */
-  const read = async (lim: ReturnType<typeof limiter>, n: number, t: number) => {
-    const g = await lim.takeDirectoryRows(DIRECTORY_READ_POLICY, n, t);
+  // Days far ahead of the real clock: the alarms these tests set never ring by themselves while they run (each test
+  // runs the delivery itself, or the alarm through runDurableObjectAlarm).
+  const DAY0 = Date.UTC(2030, 0, 15);
+  const ALIAS = 'security@hana.example';
+  const uniq = (tag: string) => `${tag}-${crypto.randomUUID().slice(0, 8)}@hana.example`;
+  /** A sender that refuses its first `failures` sends (Infinity: every one), keeping each message it accepts. */
+  const fakeSender = (failures = 0, delayMs = 0) => {
+    const sent: MailMessage[] = [];
+    let tries = 0;
+    const sender: EmailSender = {
+      name: 'fake',
+      send: async (m) => {
+        tries++;
+        if (delayMs) await new Promise((res) => setTimeout(res, delayMs));
+        if (tries <= failures) return { ok: false, reason: 'unavailable', providerStatus: 503 };
+        sent.push(m);
+        return { ok: true };
+      },
+    };
+    return { sent, sender, tries: () => tries };
+  };
+  /** Points an object's alert at `sender` and the alias (the test env has no SECURITY_ALIAS). */
+  const outletOn = (o: RateLimiter, sender: EmailSender, to: string | undefined = ALIAS) => {
+    (o as unknown as { alertOutlet: () => DirectoryAlertOutlet }).alertOutlet = () => ({ sender, to, envName: 'local-test' });
+  };
+  /** Runs the object's delivery at `now` with `sender`, as its alarm does. */
+  const deliver = (staff: string, now: number, sender: EmailSender, to?: string) =>
+    runInDurableObject(limiter(staff), async (o: RateLimiter) => {
+      outletOn(o, sender, to ?? ALIAS);
+      await o.directoryAlerts(now);
+    });
+  const alertOf = (staff: string, day: number) => runInDurableObject(limiter(staff), (_o, st) => st.storage.kv.get<DirAlertState>(`directory:alert@${day}`));
+  const alarmOf = (staff: string) => runInDurableObject(limiter(staff), (_o, st) => st.storage.getAlarm());
+  /** Reads `n` rows at `t` as DirectoryRpc does (a grant taken and settled in full, naming the staff member). */
+  const read = async (staff: string, n: number, t: number) => {
+    const lim = limiter(staff);
+    const g = await lim.takeDirectoryRows(DIRECTORY_READ_POLICY, n, t, staff);
     if (!g.ok) throw new Error(`refused at ${t}`);
-    return lim.settleDirectoryRows(DIRECTORY_READ_POLICY, g, n, t);
+    return lim.settleDirectoryRows(DIRECTORY_READ_POLICY, g, n, t, staff);
+  };
+  /** 2 000 records in the UTC day starting `day`, 300 every 5 minutes from an hour in; answers the next free instant. */
+  const upTo2000 = async (staff: string, day: number) => {
+    let t = day + HOUR;
+    for (let k = 0; k < 6; k++, t += WINDOW) expect(await read(staff, 300, t)).toEqual({ claimed: null });
+    expect(await read(staff, 200, t)).toEqual({ claimed: null });
+    return t + WINDOW;
   };
 
-  it('fires once on the read that passes 2 000, never refuses, and fires again the next UTC day', async () => {
-    const lim = limiter('daily@hana.example');
-    const day = Date.UTC(2026, 11, 2);
-    // 2 000 exactly, 300 per 5 minutes: no alert.
-    let t = day + HOUR;
-    for (let k = 0; k < 6; k++, t += WINDOW) expect(await read(lim, 300, t)).toEqual({ alert: null });
-    expect(await read(lim, 200, t)).toEqual({ alert: null });
-    t += WINDOW;
-    // The 2 001st record: the alert, with the day and the count.
-    expect(await read(lim, 1, t)).toEqual({ alert: { day: '2026-12-02', count: 2001, alertAfter: ALERT_AFTER } });
-    expect(await lim.directoryReadCount(DIRECTORY_READ_POLICY, t)).toMatchObject({ today: { day: '2026-12-02', count: 2001, alertAfter: ALERT_AFTER, alerted: false } });
-    await lim.directoryAlertSent(day, t + 1);
-    expect((await lim.directoryReadCount(DIRECTORY_READ_POLICY, t + 1)).today.alerted).toBe(true);
-    // Reads go on; no second alert that day, even after the retry time.
-    for (let k = 0; k < 4; k++) expect(await read(lim, 300, t + (k + 1) * WINDOW)).toEqual({ alert: null });
-    expect(await read(lim, 1, t + 2 * HOUR)).toEqual({ alert: null });
+  it('the read that passes 2 000 claims it (never refuses, sends nothing itself); the object sends it with no further read; once a day, and again the next day', async () => {
+    const staff = uniq('daily');
+    const t = await upTo2000(staff, DAY0);
+    expect(await read(staff, 1, t)).toEqual({ claimed: { day: '2030-01-15', count: 2001 } });
+    // Claimed in the object's storage, first try due now, the alarm set for it: no email was sent by the read.
+    expect(await alertOf(staff, DAY0)).toEqual({ staff, count: 2001, alertAfter: ALERT_AFTER, limit: LIMIT, windowMs: WINDOW, claimedAt: t, attempts: 0, nextAt: t });
+    expect(await alarmOf(staff)).toBeLessThanOrEqual(t);
+    expect((await counts(staff, t)).today.alerted).toBe(false);
+    // No read ever comes again: the object's delivery sends it.
+    const f = fakeSender();
+    await deliver(staff, t + 1, f.sender);
+    expect(f.sent).toHaveLength(1);
+    const m = f.sent[0]!;
+    expect([m.to, m.kind, m.subject]).toEqual([ALIAS, 'alert', `[Journear Passport local-test] ${staff} has read over 2 000 user records today`]);
+    expect(m.text).toContain(`${staff} has read 2 001 user records today (2030-01-15, UTC) in the admin console: more than 2 000, the number that sends this email. Their reads were not stopped. This email is a heads-up, not a block.`);
+    expect(m.text).toMatch(/Still allowed: +up to 300 records every 5 minutes/u);
+    expect(m.text).toContain('treat their sign-in as stolen: remove them from the admin console’s Cloudflare Access policy and from admin.staffEmails');
+    expect(m.html).toContain('Their reads were not stopped.');
+    expect(await alertOf(staff, DAY0)).toMatchObject({ attempts: 1, nextAt: null, sentAt: expect.any(Number) });
+    expect((await counts(staff, t + 1)).today.alerted).toBe(true);
+    // Never twice: later deliveries and reads that day send and claim nothing.
+    await deliver(staff, t + DAY / 2, f.sender);
+    for (let k = 1; k <= 4; k++) expect(await read(staff, 300, t + k * WINDOW)).toEqual({ claimed: null });
+    expect(f.tries()).toBe(1);
     // The next UTC day starts at zero and alerts again past 2 000.
-    const next = day + DAY;
-    expect((await lim.directoryReadCount(DIRECTORY_READ_POLICY, next)).today).toEqual({ day: '2026-12-03', count: 0, alertAfter: ALERT_AFTER, alerted: false });
-    t = next + HOUR;
-    for (let k = 0; k < 6; k++, t += WINDOW) await read(lim, 300, t);
-    expect(await read(lim, 201, t)).toEqual({ alert: { day: '2026-12-03', count: 2001, alertAfter: ALERT_AFTER } });
+    const next = DAY0 + DAY;
+    expect((await counts(staff, next)).today).toEqual({ day: '2030-01-16', count: 0, alertAfter: ALERT_AFTER, alerted: false });
+    const t2 = await upTo2000(staff, next);
+    expect(await read(staff, 201, t2)).toEqual({ claimed: { day: '2030-01-16', count: 2201 } });
+    await deliver(staff, t2 + 1, f.sender);
+    expect(f.sent.map((x) => x.text.match(/\((\d{4}-\d{2}-\d{2}), UTC\)/u)?.[1])).toEqual(['2030-01-15', '2030-01-16']);
   });
 
-  it('an alert not confirmed sent is handed out again after 10 minutes, to one read only; concurrent reads get it once', async () => {
-    const lim = limiter('retry@hana.example');
-    const day = Date.UTC(2026, 11, 2);
-    let t = day + HOUR;
-    for (let k = 0; k < 7; k++, t += WINDOW) await read(lim, 300, t);
-    // 2 100 read, the alert went to the 7th read.
-    const settles = await Promise.all(Array.from({ length: 5 }, () => read(lim, 1, t)));
-    expect(settles.filter((s) => s.alert)).toHaveLength(0);
-    expect(await read(lim, 1, t + DIRECTORY_ALERT_RETRY_MS - WINDOW - 1)).toEqual({ alert: null });
-    const again = await Promise.all(Array.from({ length: 5 }, () => read(lim, 1, t + DIRECTORY_ALERT_RETRY_MS)));
-    expect(again.filter((s) => s.alert)).toHaveLength(1);
+  it('the mail: plain words, a one-line subject, numbers grouped, an alert kind (it bypasses suppression lists), no user data', () => {
+    const m = directoryAlertMail({ staff: 'a@b.example\nBcc: x@y.example', day: '2030-01-15', count: 12345, alertAfter: 2000, limit: 300, windowMinutes: 5, at: Date.UTC(2030, 0, 15, 14, 7) }, 'sandbox-dev', ALIAS);
+    expect(m.subject).toBe('[Journear Passport sandbox-dev] a@b.example Bcc: x@y.example has read over 2 000 user records today');
+    expect([m.to, m.kind]).toEqual([ALIAS, 'alert']);
+    expect(m.text).toContain('12 345 user records today (2030-01-15, UTC)');
+    expect(m.text).toContain('What to do: ask them, not by email, whether this was their own support work.');
+    expect(m.text).toMatch(/Sent at: +2030-01-15T14:07:00Z/u);
+    expect(m.html).not.toMatch(/<script|<a /u);
+    expect(directoryAlertMail({ staff: '<b>s</b>@x', day: '2030-01-15', count: 1, alertAfter: 2000, limit: 300, windowMinutes: 5, at: 0 }, 'e', ALIAS).html).toContain('&#60;b&#62;s&#60;/b&#62;@x');
   });
 
-  it('counts only rows returned: a grant that takes the day past 2 000 but returns nothing doesn’t alert', async () => {
-    const lim = limiter('returned@hana.example');
-    const day = Date.UTC(2026, 11, 2);
-    let t = day + HOUR;
-    for (let k = 0; k < 6; k++, t += WINDOW) await read(lim, 300, t);
-    await read(lim, 200, t);
-    t += WINDOW;
-    const g = await lim.takeDirectoryRows(DIRECTORY_READ_POLICY, 25, t);
+  it('through the real alarm: it rings for the claim and sends the alert, then keeps only the sweep', async () => {
+    const staff = uniq('alarm');
+    const t = await upTo2000(staff, DAY0);
+    await read(staff, 5, t);
+    const f = fakeSender();
+    await runInDurableObject(limiter(staff), (o: RateLimiter) => outletOn(o, f.sender));
+    clockAt(t + 1000);
+    expect(await runDurableObjectAlarm(limiter(staff))).toBe(true);
+    expect(f.sent).toHaveLength(1);
+    expect(await alertOf(staff, DAY0)).toMatchObject({ sentAt: t + 1000, nextAt: null });
+    // The next alarm is the sweep's, after the day (nothing is due any more).
+    expect(await alarmOf(staff)).toBeGreaterThan(t + HOUR);
+  });
+
+  it('a failed send is retried by the alarm with a growing wait and sent exactly once; the alarm follows the next try', async () => {
+    const staff = uniq('retry');
+    const t = await upTo2000(staff, DAY0);
+    await read(staff, 1, t);
+    const f = fakeSender(3);
+    const warns: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation((...a: unknown[]) => void warns.push(a.map(String).join(' ')));
+    await deliver(staff, t, f.sender);
+    expect(await alertOf(staff, DAY0)).toMatchObject({ attempts: 1, nextAt: t + MIN, lastError: 'unavailable' });
+    expect(warns.some((l) => l.includes('directory_alert_retry'))).toBe(true);
+    // Not due yet: nothing is tried.
+    await deliver(staff, t + MIN - 1, f.sender);
+    expect(f.tries()).toBe(1);
+    // The alarm is set for the next try, never past it (a read's sweep doesn't move it later).
+    await runInDurableObject(limiter(staff), async (o: RateLimiter) => {
+      outletOn(o, f.sender);
+      clockAt(t + 10);
+      await o.alarm();
+    });
+    expect(await alarmOf(staff)).toBe(t + MIN);
+    await read(staff, 1, t + 20);
+    expect(await alarmOf(staff)).toBe(t + MIN);
+    await deliver(staff, t + MIN, f.sender);
+    expect(await alertOf(staff, DAY0)).toMatchObject({ attempts: 2, nextAt: t + 3 * MIN });
+    await deliver(staff, t + 3 * MIN, f.sender);
+    expect(await alertOf(staff, DAY0)).toMatchObject({ attempts: 3, nextAt: t + 7 * MIN });
+    await deliver(staff, t + 7 * MIN, f.sender);
+    expect(f.sent).toHaveLength(1);
+    expect(await alertOf(staff, DAY0)).toMatchObject({ attempts: 4, nextAt: null, sentAt: expect.any(Number) });
+    // The count in the mail is the day's when it was sent (2 002), never fewer than at the claim.
+    expect(f.sent[0]!.text).toContain('2 002 user records today');
+    await deliver(staff, t + DAY / 2, f.sender);
+    expect(f.tries()).toBe(4);
+  });
+
+  it('two deliveries at once send it once: the try is recorded before the send', async () => {
+    const staff = uniq('race');
+    const t = await upTo2000(staff, DAY0);
+    // Five reads at once pass 2 000: one claim.
+    const settles = await Promise.all(Array.from({ length: 5 }, () => read(staff, 1, t)));
+    expect(settles.filter((x) => x.claimed)).toHaveLength(1);
+    const f = fakeSender(0, 30);
+    await Promise.all([deliver(staff, t, f.sender), deliver(staff, t, f.sender)]);
+    expect(f.tries()).toBe(1);
+    expect(f.sent).toHaveLength(1);
+  });
+
+  it('a send that never works ends not sent after the last try: an error line, and the Email issuer page’s count', async () => {
+    const staff = uniq('never');
+    // A day of its own: the Email issuer page's counts below are this test's only.
+    const day = DAY0 + 40 * DAY;
+    const t = await upTo2000(staff, day);
+    await read(staff, 1, t);
+    const f = fakeSender(Infinity);
+    const errors: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => void errors.push(a.map(String).join(' ')));
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let now = t;
+    for (let k = 0; k < DIRECTORY_ALERT_DELIVERY.attempts + 5; k++) {
+      await deliver(staff, now, f.sender);
+      const st = await alertOf(staff, day);
+      if (st?.nextAt === null) break;
+      now = st!.nextAt!;
+    }
+    expect(f.tries()).toBe(30);
+    expect(await alertOf(staff, day)).toMatchObject({ attempts: 30, nextAt: null, failedAt: expect.any(Number), lastError: 'unavailable' });
+    expect((await counts(staff, now)).today.alerted).toBe(false);
+    // About a day of tries: 1, 2, 4, 8, 16, 32 minutes, then hourly.
+    expect(now - t).toBe((1 + 2 + 4 + 8 + 16 + 32) * MIN + 23 * HOUR);
+    // Stuck from the 6th failed try, each an error; then not sent.
+    expect(errors.filter((l) => l.includes('directory_alert_stuck'))).toHaveLength(30 - 6);
+    expect(errors.filter((l) => l.includes('directory_alert_not_sent'))).toHaveLength(1);
+    expect(errors.every((l) => !l.includes(staff))).toBe(true);
+    // The Email issuer page's alert counts: the alert, and that it was never sent.
+    const rows = (await env.DB.prepare("SELECT metric, SUM(count) AS n FROM email_daily WHERE metric LIKE 'alert:directory_daily%' AND day >= ?1 GROUP BY metric ORDER BY metric").bind(new Date(day).toISOString().slice(0, 10)).all<{ metric: string; n: number }>()).results;
+    expect(rows).toEqual([
+      { metric: 'alert:directory_daily', n: 1 },
+      { metric: 'alert:directory_daily:not_sent', n: 1 },
+    ]);
+    // Nothing more is tried.
+    await deliver(staff, now + DAY, f.sender);
+    expect(f.tries()).toBe(30);
+  });
+
+  it('with no security alias configured it is not lost silently: each try fails as misconfigured and is retried', async () => {
+    const staff = uniq('noalias');
+    const t = await upTo2000(staff, DAY0);
+    await read(staff, 1, t);
+    const f = fakeSender();
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await runInDurableObject(limiter(staff), async (o: RateLimiter) => {
+      // No alias (as an env whose manifest has none).
+      (o as unknown as { alertOutlet: () => DirectoryAlertOutlet }).alertOutlet = () => ({ sender: f.sender, to: undefined, envName: 'local-test' });
+      await o.directoryAlerts(t);
+    });
+    expect(f.tries()).toBe(0);
+    expect(await alertOf(staff, DAY0)).toMatchObject({ attempts: 1, nextAt: t + MIN, lastError: 'misconfigured' });
+    // Configured again: the next try sends it.
+    await deliver(staff, t + MIN, f.sender);
+    expect(f.sent).toHaveLength(1);
+  });
+
+  it('the claim survives the object restarting: a new instance over the same storage sends it from the alarm', async () => {
+    const staff = uniq('restart');
+    const t = await upTo2000(staff, DAY0);
+    await read(staff, 3, t);
+    expect(await alarmOf(staff)).toBeLessThanOrEqual(t);
+    const f = fakeSender();
+    await runInDurableObject(limiter(staff), async (_o, state) => {
+      // A fresh object, as after an eviction: nothing in memory, only the storage and its alarm.
+      const fresh = new RateLimiter(state, env);
+      outletOn(fresh, f.sender);
+      clockAt(t + 5000);
+      await fresh.alarm();
+    });
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0]!.text).toContain('2 003 user records today');
+    expect(await alertOf(staff, DAY0)).toMatchObject({ sentAt: t + 5000 });
+  });
+
+  it('a read whose settle never arrives: the alarm checks the day by itself a minute later and sends it', async () => {
+    const staff = uniq('nosettle');
+    const t = await upTo2000(staff, DAY0);
+    // Taken (and counted) past 2 000, then the caller dies before settling.
+    expect(await limiter(staff).takeDirectoryRows(DIRECTORY_READ_POLICY, 25, t, staff)).toMatchObject({ ok: true, granted: 25 });
+    expect(await alertOf(staff, DAY0)).toBeUndefined();
+    expect(await alarmOf(staff)).toBe(t + DIRECTORY_ALERT_DELIVERY.checkAfterMs);
+    const f = fakeSender();
+    await deliver(staff, t + MIN, f.sender);
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0]!.text).toContain('2 025 user records today');
+  });
+
+  it('counts only rows returned: a grant that takes the day past 2 000 but returns nothing doesn’t alert, even at the check', async () => {
+    const staff = uniq('returned');
+    const t = await upTo2000(staff, DAY0);
+    const g = await limiter(staff).takeDirectoryRows(DIRECTORY_READ_POLICY, 25, t, staff);
     if (!g.ok) throw new Error('refused');
-    expect(await lim.settleDirectoryRows(DIRECTORY_READ_POLICY, g, 0, t)).toEqual({ alert: null });
-    expect((await lim.directoryReadCount(DIRECTORY_READ_POLICY, t)).today.count).toBe(ALERT_AFTER);
+    expect(await limiter(staff).settleDirectoryRows(DIRECTORY_READ_POLICY, g, 0, t, staff)).toEqual({ claimed: null });
+    expect((await counts(staff, t)).today.count).toBe(ALERT_AFTER);
+    const f = fakeSender();
+    await deliver(staff, t + MIN, f.sender);
+    expect(f.tries()).toBe(0);
+    expect(await alertOf(staff, DAY0)).toBeUndefined();
   });
 
   it('UTC midnight: the day restarts at zero, the 5-minute window doesn’t; a read settled after midnight counts on its own day', async () => {
-    const lim = limiter('midnight@hana.example');
-    const midnight = Date.UTC(2026, 11, 3);
-    let t = midnight - DAY + HOUR;
-    for (let k = 0; k < 6; k++, t += WINDOW) await read(lim, 300, t);
-    await read(lim, 200, t);
+    const staff = uniq('midnight');
+    const midnight = DAY0 + DAY;
+    await upTo2000(staff, DAY0);
     // 250 a second before midnight: the old day passes 2 000 (taken before midnight, settled after: still that day's).
-    const g = await lim.takeDirectoryRows(DIRECTORY_READ_POLICY, 250, midnight - 1000);
+    const g = await limiter(staff).takeDirectoryRows(DIRECTORY_READ_POLICY, 250, midnight - 1000, staff);
     if (!g.ok) throw new Error('refused');
-    expect(await lim.settleDirectoryRows(DIRECTORY_READ_POLICY, g, 250, midnight + 1000)).toEqual({ alert: { day: '2026-12-02', count: 2250, alertAfter: ALERT_AFTER } });
+    expect(await limiter(staff).settleDirectoryRows(DIRECTORY_READ_POLICY, g, 250, midnight + 1000, staff)).toEqual({ claimed: { day: '2030-01-15', count: 2250 } });
     // After midnight: the window still holds the 250, so 50 are left; the new day counts only its own.
-    expect(await lim.takeDirectoryRows(DIRECTORY_READ_POLICY, 100, midnight + 2000)).toMatchObject({ ok: true, granted: 50 });
-    expect(await lim.directoryReadCount(DIRECTORY_READ_POLICY, midnight + 2000)).toMatchObject({ recent: { count: LIMIT }, today: { day: '2026-12-03', count: 50, alerted: false } });
+    expect(await limiter(staff).takeDirectoryRows(DIRECTORY_READ_POLICY, 100, midnight + 2000, staff)).toMatchObject({ ok: true, granted: 50 });
+    expect(await counts(staff, midnight + 2000)).toMatchObject({ recent: { count: LIMIT }, today: { day: '2030-01-16', count: 50, alerted: false } });
+    // The old day's alert is still sent after midnight.
+    const f = fakeSender();
+    await deliver(staff, midnight + 3000, f.sender);
+    expect(f.sent.map((m) => m.subject)).toHaveLength(1);
+    expect(f.sent[0]!.text).toContain('(2030-01-15, UTC)');
   });
 
-  it('through the RPC: the read that passes 2 000 answers dailyAlert; dailyAlertSent stops it for the day', async () => {
+  it('through the RPC: the read that passes 2 000 answers as usual (nothing about the alert, no email in the read); the object sends it', async () => {
     const { email: staff, env: e } = newStaff();
-    const day = Math.floor(Date.now() / DAY) * DAY;
     // The day so far: 2 000 read (straight into the object, at the day's start).
-    const lim = limiter(staff);
     for (let k = 0; k < 7; k++) {
-      const g = await lim.takeDirectoryRows(DIRECTORY_READ_POLICY, k < 6 ? 300 : 200, day + k * WINDOW);
+      const g = await limiter(staff).takeDirectoryRows(DIRECTORY_READ_POLICY, k < 6 ? 300 : 200, DAY0 + k * WINDOW, staff);
       if (!g.ok) throw new Error('refused');
-      await lim.settleDirectoryRows(DIRECTORY_READ_POLICY, g, g.granted, day + k * WINDOW);
+      await limiter(staff).settleDirectoryRows(DIRECTORY_READ_POLICY, g, g.granted, DAY0 + k * WINDOW, staff);
     }
-    clockAt(day + 7 * WINDOW + 1000);
+    const t = DAY0 + 7 * WINDOW + 1000;
+    clockAt(t);
     await seed({ email: 'over@alert.example' }, { email: 'over2@alert.example' });
-    const as = await accessJwt({ email: staff });
-    const r = await rpc(e).search(await call({ q: 'alert.example' }, as));
-    const today = new Date(day).toISOString().slice(0, 10);
-    expect(r).toMatchObject({ ok: true, dailyAlert: { day: today, count: 2002, alertAfter: ALERT_AFTER } });
-    // Not confirmed yet: no second one within the retry time.
-    expect(await rpc(e).search(await call({ q: 'alert.example' }, as))).not.toHaveProperty('dailyAlert');
-    expect(await rpc(e).dailyAlertSent(await call({ day: today }, as))).toEqual({ ok: true });
-    clockAt(day + 7 * WINDOW + 1000 + DIRECTORY_ALERT_RETRY_MS + 1);
-    const later = await rpc(e).search(await call({ q: 'alert.example' }, await accessJwt({ email: staff })));
-    expect(later.ok && later.users.length).toBe(2);
-    expect(later).not.toHaveProperty('dailyAlert');
+    const lines: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation((...a: unknown[]) => void lines.push(a.map(String).join(' ')));
+    const r = await rpc(e).search(await call({ q: 'alert.example' }, await accessJwt({ email: staff })));
+    expect(r.ok && r.users.length).toBe(2);
+    expect(Object.keys(r).sort()).toEqual(['ok', 'users']);
+    expect(lines.some((l) => l.includes('directory_daily_alert') && l.includes('claimed') && !l.includes(staff))).toBe(true);
+    expect(await alertOf(staff, DAY0)).toMatchObject({ staff, count: 2002, attempts: 0, nextAt: t });
+    const f = fakeSender();
+    await deliver(staff, t + 1, f.sender);
+    expect(f.sent).toHaveLength(1);
     expect((await rpc(e).readCount(await call({}, await accessJwt({ email: staff })))).ok).toBe(true);
-    expect(await counts(staff)).toMatchObject({ today: { count: 2006, alerted: true } });
-    // The confirmation is checked like every call; it touches only the caller's own object.
-    expect(await rpc(e).dailyAlertSent(await call({ day: '2026-13-45' }, as))).toMatchObject({ ok: false, code: 'bad_request' });
-    expect(await rpc(e).dailyAlertSent(await call({ day: today, staff: 'x@hana.example' }, as))).toMatchObject({ ok: false, code: 'bad_request' });
-    expect(await rpc(e).dailyAlertSent(await call({ day: today }, await accessJwt({ email: 'intruder@hana.example' })))).toMatchObject({ ok: false, code: 'not_staff' });
+    expect(await counts(staff, t + 1)).toMatchObject({ today: { count: 2002, alerted: true } });
   });
 });
 

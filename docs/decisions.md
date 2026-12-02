@@ -9560,7 +9560,7 @@ suspended app's Home logins (D586's `suspended` line, built as "Hana pays"), to 
 
 | Was | Now | Source |
 |---|---|---|
-| D275 and D390 (and D947's arithmetic): each staff member capped at 500 user records an hour and 2 000 a UTC day, a read past either refused and the security alias emailed `directory_budget` | At most 300 records in any 5 minutes (a sliding window, refused with when to try again, nobody emailed); the UTC day's count only alerts: past 2 000 the alias gets `directory_daily` once that day and reads go on; each staff member sees their own counts on Your account (D951, the Tech Lead 2026-12-02) | `packages/console-core/src/directory.ts`, `apps/email-issuer/src/rate-limiter.ts`, `src/directory-rpc.ts`, `apps/admin/src/users.ts`, `public/app.js` |
+| D275 and D390 (and D947's arithmetic): each staff member capped at 500 user records an hour and 2 000 a UTC day, a read past either refused and the security alias emailed `directory_budget` | At most 300 records in any 5 minutes (a sliding window, refused with when to try again, nobody emailed); the UTC day's count only alerts: past 2 000 the issuer emails the alias once that day from the staff member's limiter object (retried for about a day, a visible failure if it never goes) and reads go on, so a staff session reads up to 86 400 a day instead of 2 000; each staff member sees their own counts on Your account (D951, the Tech Lead 2026-12-02, for the testnet stage) | `packages/console-core/src/directory.ts`, `apps/email-issuer/src/rate-limiter.ts`, `src/directory-alert.ts`, `src/directory-rpc.ts`, `apps/admin/src/users.ts`, `public/app.js` |
 | D914 (proposal 5): a staff proposal on a platform-created app or a flagged shared scope waits the 24 h platform minimum, with no waiver and no expedite | Four eyes: in force at once when a different staff member (admin portal) or an owner of the org (console, fresh sign-in) confirms it, else after 24 h; the proposer never confirms (D917, the Tech Lead 2026-11-25 "four eyes") | `docs/partner-platform-spec.md` A15, P10 (not built) |
 | D913 (question 8): staff may restore, without the 24 h wait, an origin a stolen platform key removed (to re-confirm) | Refused: no staff restore; the network proposes it again and an owner confirms it, or a member adds it (D914, the Tech Lead 2026-11-25) | `docs/partner-platform-spec.md` A14 (not built) |
 | D913 (point 6): a site the network's backend adds waits the usual delay (60 s on the dev testnet env) | In force at once when an owner of the org confirms it, else after a 24 h platform minimum in every env but `local*` (D914, N3) | `docs/partner-platform-spec.md` A15 (not built) |
@@ -26149,12 +26149,12 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
 - Date 2026-12-02 · Status: **built** (branch `feat/staff-directory-rate-limit`, from `next`, not merged, not
   deployed); **decided and accepted by the Tech Lead 2026-12-02**; to revisit before mainnet · Amends D275, D390
   (row of "Superseded or amended"), and D947's arithmetic · Built: console-core `src/directory.ts`
-  (`DIRECTORY_READ_LIMIT`, `DIRECTORY_READ_WINDOW_MS`, `DIRECTORY_DAILY_ALERT_AFTER`, `DIRECTORY_ALERT_RETRY_MS`,
-  `directoryReadCountInput`, `directoryAlertSentInput`); `apps/email-issuer/src/rate-limiter.ts`
-  (`takeDirectoryRows`, `settleDirectoryRows`, `directoryAlertSent`, `directoryReadCount`), `src/limits.ts`
-  (`DIRECTORY_READ_POLICY`), `src/directory-rpc.ts` (`readCount`, `dailyAlertSent`); `apps/admin/src/users.ts`
-  (`readLimitMessage`, `dailyAlert`, `directoryReadsRoute`), `src/support.ts`, `src/email/ledger-messages.ts`
-  (`directoryDailyAlert`), `src/mail.ts`, `src/routes.ts`, `public/app.js` (Your account), `public/app.css`
+  (`DIRECTORY_READ_LIMIT`, `DIRECTORY_READ_WINDOW_MS`, `DIRECTORY_DAILY_ALERT_AFTER`, `directoryReadCountInput`);
+  `apps/email-issuer/src/rate-limiter.ts` (`takeDirectoryRows`, `settleDirectoryRows`, `directoryAlerts`, `alarm`,
+  `directoryReadCount`), `src/directory-alert.ts` (the mail, its sender, the back-off), `src/limits.ts`
+  (`DIRECTORY_READ_POLICY`, `DIRECTORY_ALERT_DELIVERY`), `src/directory-rpc.ts` (`readCount`);
+  `apps/admin/src/users.ts` (`readLimitMessage`, `directoryReadsRoute`), `src/support.ts`, `src/routes.ts`,
+  `public/app.js` (Your account; the Email issuer page's two alert labels), `public/app.css`
 - **What was there.** Since D275 and D390 each staff member had two fixed windows in their own `RateLimiter` object
   (`staff-dir:<sha256 of the email>`): 500 user records a clock hour and 2 000 a UTC day (provisional). A read past
   either was refused (`rate_limited`) and the admin Worker emailed the security alias `directory_budget`. So a stolen
@@ -26169,8 +26169,8 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
     again at HH:MM UTC." (the time rounded up to the minute, so it is never one at which reads are still paused). The
     Users screen titles it "Too many user records read in a few minutes" and adds "This pause ends by itself at HH:MM
     UTC. Your count is on Your account (the link under your name)." Nobody is emailed for it.
-  - **The daily count only alerts**: past **2 000 records in a UTC day** the security contact (the alias's
-    recipients, as every security alert) gets one email per staff member per day, "`<staff>` has read over 2 000
+  - **The daily count only alerts**: past **2 000 records in a UTC day** the security contact (the security alias, the
+    same address as every security alert) gets one email per staff member per day, "`<staff>` has read over 2 000
     user records today", which says in plain words that their reads were not stopped and what to do. Reads go on.
   - **The staff member's own count** is on an out-of-the-way page, **Your account** (`/account`), linked as "Your
     account" under "Signed in as …" at the foot of the menu, not from the menu and not on the Users screen: the last
@@ -26190,35 +26190,64 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
     miss, an empty page or a failed batch costs nothing); a refused read reads, audits and counts nothing. Pages the
     Users screen shows again from the tab's memory (D947) aren't read, so they cost nothing.
   - **The day's count** keeps its old key (`directory:rows:1d@<day>`), so no count is lost on deploy and a rollback
-    reads it. **The alert** is claimed and confirmed: the read that takes the day past 2 000 is handed `dailyAlert`;
-    the admin Worker emails the alias (purpose `directory_daily`, bypassing SendGrid's suppression lists like the
-    other alerts) and, when every recipient's message was accepted, calls `dailyAlertSent`. An unconfirmed claim is
-    handed out again after 10 minutes, so a failed send is retried by a later read and a sent one is not repeated.
+    reads it. **The alert** is sent by the email issuer itself, from the staff member's limiter object (after the
+    security review below; the first build had the admin Worker send it, which a failed send left to a later read):
+    - **Claimed in storage**: the settle that takes the day past 2 000 writes the day's alert state
+      (`directory:alert@<day>`: the staff email, the count, `attempts: 0`) and sets the object's alarm for now. The
+      read answers at once: it neither waits for nor carries the email, and no later read is needed.
+    - **Sent from the alarm**: the alarm records each try (`attempts + 1`, the next try's time) **before** it calls
+      the provider, then sends to `SECURITY_ALIAS` (`kind: 'alert'`, bypassing SendGrid's suppression lists like the
+      issuer's other alerts; the same manifest address, `email.securityAlias`, as the admin's alerts). On success it
+      writes `sentAt` and never sends that day's alert again. Concurrent alarm runs see the recorded try and skip it.
+    - **Retried with back-off**: a failure waits 1, 2, 4, 8, 16, 32 minutes, then hourly: **30 tries, about a day**
+      (`DIRECTORY_ALERT_DELIVERY` in `src/limits.ts`). Each failure logs `directory_alert_retry` (warn), from the 6th
+      `directory_alert_stuck` (error). After the 30th it writes `failedAt`, logs `directory_alert_not_sent` (error)
+      and counts `alert:directory_daily:not_sent` in `email_daily`, which the admin's Email issuer page shows in its
+      Alerts table as "NOT SENT: …" (the `notice_stuck` / `notice_not_sent` pattern of the admin's notices: error
+      logs while it retries, a named failure when it gives up). `docs/operations.md` has what to do.
+    - **A settle that never arrives**: a take that could pass 2 000 also stores a check a minute later; the alarm
+      then claims from the stored count, so the alert doesn't depend on the read finishing.
+    - **Survives eviction**: the claim, the tries and the staff email are in the object's storage and the alarm is
+      durable, so a restarted object carries on where it was.
+    - **At least once, not exactly once**: if the object stops after SendGrid accepted the email but before `sentAt`
+      is written, the next alarm sends it again. Every other path sends it once.
   - **Fails closed**: a staff check that can't run, a limiter that doesn't answer or a D1 that is down reads
     nothing (`503 directory_unavailable` / `500`), as before. A settle that fails leaves the rows counted.
   - Unchanged: the staff identity checks in both Workers, the audit row in every read's D1 batch, the support
     reference rule (D410), the Support ID lookup's 20 per lookup, the alert recipients.
   - **No migration.** Deploy the issuer first, then the admin Worker (Your account needs `readCount`). Either order
-    is safe: an older admin Worker shows the issuer's own refusal words and sends no alert; a newer admin Worker on an
-    older issuer keeps the old caps, says "Try again in a few minutes" and its Your account answers `503`.
+    is safe: an older admin Worker shows the issuer's own refusal words (the alert is the issuer's either way); a newer
+    admin Worker on an older issuer keeps the old caps, says "Try again in a few minutes" and its Your account answers
+    `503`. The issuer needs `SECURITY_ALIAS` and its SendGrid key, as for its other alerts.
     **Rollback**: the older issuer reads the same day count, so a staff member already past 2 000 that day is
     refused until midnight UTC (fail closed); its alarm drops the new window's key, which is harmless.
-- **Honest numbers.** Before: at most 500 records an hour and 2 000 a day per staff member, so a stolen staff sign-in
-  read at most 2 000 a day. Now: up to 300 every 5 minutes, so a script on a stolen sign-in reads about 3 600 an
-  hour and up to 86 400 in a UTC day (more than the directory holds today), with an alert after 2 000. The alert
-  depends on someone reading it: the email says to remove the person from Access and `admin.staffEmails`; until then
-  their sign-in keeps reading (1 h Access sessions; 8 h on sandbox-dev, D437). `docs/security.md` "What a compromise
-  gives" has the row.
-- **Accepted by the Tech Lead 2026-12-02. To revisit before mainnet** (with real users in the directory): whether 300
+- **Honest numbers.** **Before, one staff session could read at most 2 000 records a UTC day** (and 500 an hour).
+  **Now it can read up to 300 every 5 minutes, that is up to 86 400 a UTC day** (3 600 an hour; more than the
+  directory holds today), **with one alert email once 2 000 is passed**, and nothing stops the reads. The day count
+  never refuses: that is the Tech Lead's explicit decision, not an oversight. The alert depends on someone reading it:
+  the email says to remove the person from Access and `admin.staffEmails`; until then their sign-in keeps reading (1 h
+  Access sessions; 8 h on sandbox-dev, D437). `docs/security.md` "What a compromise gives" has the row.
+- **Security review (2026-12-02), two findings on the first build.** (1) "The day count never refuses": kept as
+  decided; the arithmetic above is now stated plainly here and in `docs/security.md`. (2) "Alert delivery fails open":
+  the first build had the read hand the admin Worker the alert, so a failed send was retried only if the same staff
+  member read again, and a script that stopped right after passing 2 000 might never be reported. Fixed as above: the
+  issuer's object claims the alert durably and its alarm sends it, retries and, if it never goes, says so.
+- **Accepted by the Tech Lead 2026-12-02 for the testnet stage. To revisit before mainnet** (with real users in the directory): whether 300
   in 5 minutes and an alert at 2 000 still fit, and whether the alert should also page someone.
 - **Tests.** Issuer (`test/directory-rpc.test.ts`): exactly 300 and one over; a page cut to what is left; the window
   sliding (and its try-again time); a refused read costs nothing and writes no audit row; concurrent reads never pass
-  300; only returned rows counted; the alert once a day, again the next UTC day, again after 10 minutes unconfirmed,
-  never after a confirm; UTC midnight; a removed staff member refused, re-added with the count kept; the limiter or
-  the staff check unavailable fails closed; `readCount` own counts only, no audit. Admin (`test/users.test.ts`,
-  `support.test.ts`, `email.test.ts`, `routes.test.ts`): the 429 with `Retry-After`, `retryAt` and its words, nobody
-  emailed; the alert emailed once and confirmed, a failed send not confirmed; `GET /api/me/directory-reads`; the
-  lookup's note. SPA (`test-spa/directory-reads.test.ts`): the link's place, the page's states, the refusal's words,
-  nothing about limits on a screen that read fine. E2E (`apps/e2e/tests/admin-portal.spec.ts`): the link and the
+  300; only returned rows counted; UTC midnight; a removed staff member refused, re-added with the count kept; the
+  limiter or the staff check unavailable fails closed; `readCount` own counts only, no audit. The alert: claimed and
+  sent with no further read (also through the real alarm, `runDurableObjectAlarm`); once a day, again the next UTC
+  day; a failed send retried by the alarm after 1, 2, 4 minutes and sent exactly once; concurrent alarm runs send
+  once; 30 failures end in `failedAt`, `directory_alert_not_sent` and the `not_sent` count, never sent after; no alias
+  retried until one is set; a restarted object (a new instance over the same storage, as after eviction) sends the
+  claimed alert once; a settle that never arrives still alerts; the read's answer carries nothing of the alert; the
+  mail's words, one-line subject and escaped HTML. Admin (`test/users.test.ts`, `support.test.ts`, `email.test.ts`,
+  `routes.test.ts`): the 429 with `Retry-After`, `retryAt` and its words, nobody emailed; `GET
+  /api/me/directory-reads`; the lookup's note. Scripts: the Users routes send no email and call only `get`,
+  `readCount`, `search`. SPA (`test-spa/directory-reads.test.ts`, `email.test.ts`): the link's place, the page's
+  states, the refusal's words, nothing about limits on a screen that read fine; the Email issuer page's two alert
+  labels. E2E (`apps/e2e/tests/admin-portal.spec.ts`): the link and the
   page against the stack's real issuer. Screenshots for the Tech Lead (desktop and phone) outside the repository.
 - Address impact: **none.** Staff portal limits only; no contract, key, path or derivation change.

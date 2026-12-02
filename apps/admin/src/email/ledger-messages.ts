@@ -122,35 +122,3 @@ export function linkJumpMessage(c: MailContext, rows: LinkJumpAlert[]): Rendered
   return render(c.env, `Link rate jump: ${rows.length} app${rows.length === 1 ? '' : 's'}`, blocks, c.consoleOrigin, c.label);
 }
 
-/**
- * `directory_daily` (D951; a Direct kind to the security alias): a staff member read more than the daily alert's
- * number of user records (DIRECTORY_DAILY_ALERT_AFTER) in a UTC day. Reads were NOT stopped: the 5-minute limit is the
- * only one that refuses. Sent once per staff member and UTC day. The staff address is Journear's own (an Access
- * identity), never an end user's; no search term, sub or row is in it.
- */
-export function directoryDailyAlert(c: MailContext, o: { staff: string; day: string; count: number; alertAfter: number; limit: number; windowMinutes: number; at: number }): Rendered {
-  const staff = oneLine(o.staff, 120);
-  // Thousands grouped with a space, as the consoles write them (2 000).
-  const n = (v: number) => String(Math.trunc(v)).replace(/\B(?=(\d{3})+(?!\d))/gu, ' ');
-  return render(
-    c.env,
-    `${staff} has read over ${n(o.alertAfter)} user records today`,
-    [
-      { kind: 'warn', text: `${staff} has read ${n(o.count)} user records today (${o.day}, UTC) in the admin console: more than ${n(o.alertAfter)}, the number that sends this email. Their reads were not stopped. This email is a heads-up, not a block.` },
-      {
-        kind: 'kv',
-        rows: [
-          ['Staff member', staff],
-          ['Records read today', `${n(o.count)} so far (when this email was sent)`],
-          ['This email is sent after', `${n(o.alertAfter)} records in one UTC day, once a day per staff member`],
-          ['Still allowed', `up to ${n(o.limit)} records every ${o.windowMinutes} minutes`],
-          ['Sent at', isoTime(o.at)],
-        ],
-      },
-      { kind: 'p', text: 'What to do: ask them whether this was their own support work. Reading this many records in a day is unusual.' },
-      { kind: 'p', text: 'If it wasn’t them, or you can’t reach them soon, treat their sign-in as stolen: remove them from the admin console’s Cloudflare Access policy and from admin.staffEmails, then check what they read in the admin console’s Audit log (issuer directory reads). Until they are removed, their sign-in can keep reading.' },
-    ],
-    c.consoleOrigin,
-    c.label,
-  );
-}

@@ -12,7 +12,7 @@ import { type LedgerStore, ledgerSource } from '../src/ledger.ts';
 import type { RouteCtx } from '../src/routes.ts';
 import worker from '../src/index.ts';
 import { SUPPORT_EMAILS_MAX, type SupportLookupAnswer as SupportLookupView, supportLookupRoute } from '../src/support.ts';
-import { ADMIN, ALIAS, CSRF, STAFF_EMAIL, STAFF_SUB, adminRequest, downBinding, envWith, json, overrideBinding, seedHotApp, staffJwt, stubNetwork, uid, useFakeEmail } from './helpers.ts';
+import { ADMIN, CSRF, STAFF_EMAIL, STAFF_SUB, adminRequest, downBinding, envWith, json, overrideBinding, seedHotApp, staffJwt, stubNetwork, uid, useFakeEmail } from './helpers.ts';
 
 beforeEach(async () => {
   await stubNetwork();
@@ -287,28 +287,6 @@ describe('POST /api/support/lookup: the email join (D399)', () => {
     // An issuer from before D951 (no `rate`): plain words without a time.
     const old = envWith({ ISSUER: overrideBinding(env.ISSUER!, { get: async () => ({ ok: false, code: 'rate_limited', budget: { window: '1h', limit: 500, retryAfterMs: 1 } }) }) });
     expect((await json<SupportLookupView>(await lookupWith(old, { query: u.userId, ticket: 'T-15' }))).emailsNote).toBe('You’ve read the most user records allowed for now. Try again in a few minutes');
-  });
-
-  it('a lookup whose reads pass the day’s alert number emails the alias once, however many reads carry it (D951)', async () => {
-    const fake = useFakeEmail();
-    const app = await seedHotApp();
-    const u = await directoryUser(app.scope, code(), [
-      { provider: 'google', sub: `g-${uid()}` },
-      { provider: 'email', sub: `e1.${uid()}` },
-    ]);
-    const confirmed: unknown[] = [];
-    const user = { provider: 'email', sub: 'x', email: 'someone@example.com', emailVerified: true, hosted: null, unverifiedClaim: false, firstSeenMs: 1, lastSeenMs: 2, appCount: 0 };
-    const e = envWith({
-      ISSUER: overrideBinding(env.ISSUER!, {
-        get: async () => ({ ok: true, user, apps: [], dailyAlert: { day: '2026-12-02', count: 2001, alertAfter: 2000 } }),
-        dailyAlertSent: async (c: unknown) => (confirmed.push(c), { ok: true }),
-      }),
-    });
-    const v = await json<SupportLookupView>(await lookupWith(e, { query: u.userId, ticket: 'T-16' }));
-    expect(v.emails.every((x) => x.found)).toBe(true);
-    expect(fake.sent.map((m) => m.to)).toEqual([ALIAS]);
-    expect(fake.sent[0]!.text).toContain('Their reads were not stopped.');
-    expect(confirmed).toHaveLength(1);
   });
 
   it(`reads at most ${SUPPORT_EMAILS_MAX} identities per lookup (the request's call budget); the rest are not_read`, async () => {

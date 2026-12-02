@@ -11,7 +11,7 @@ import { UNVERIFIED_CLAIM_WARNING, internalIdOf, supportIdOf } from '@hana-id/co
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index.ts';
-import { ADMIN, ALIAS, CSRF, STAFF_EMAIL, adminRequest, downBinding, envWith, identityViews, json, nearCalls, overrideBinding, seedHotApp, setNearDown, staffJwt, stubNetwork, useFakeEmail, viewKey } from './helpers.ts';
+import { ADMIN, CSRF, STAFF_EMAIL, adminRequest, downBinding, envWith, identityViews, json, nearCalls, overrideBinding, seedHotApp, setNearDown, staffJwt, stubNetwork, useFakeEmail, viewKey } from './helpers.ts';
 
 beforeEach(async () => {
   await stubNetwork();
@@ -189,59 +189,6 @@ describe('POST /api/users/search (the issuer’s directory)', () => {
     expect(o.headers.get('retry-after')).toBe('60');
     expect((await json<{ error: unknown }>(o)).error).toEqual({ code: 'rate_limited', message: 'This staff member’s directory row budget is used up' });
     expect(fake.attempts).toEqual([]);
-  });
-
-  it('the read that passes the day’s alert number emails the alias in plain words, then confirms it to the issuer; the page is unchanged (D951)', async () => {
-    await seedDirectory({ provider: 'email', sub: 'e1.daily', email: 'daily@example.com' });
-    const fake = useFakeEmail();
-    const confirmed: unknown[] = [];
-    const alert = { day: '2026-12-02', count: 2017, alertAfter: 2000 };
-    const e = envWith({
-      ISSUER: overrideBinding(env.ISSUER!, {
-        search: async (c: unknown) => ({ ...(await env.ISSUER!.search(c)), dailyAlert: alert }),
-        dailyAlertSent: async (c: unknown) => (confirmed.push(c), { ok: true }),
-      }),
-    });
-    const res = await requestWith(e, '/api/users/search', { q: 'daily@' });
-    expect(res.status).toBe(200);
-    const body = await json<Record<string, unknown>>(res);
-    expect(body).not.toHaveProperty('dailyAlert');
-    expect((body.users as unknown[]).length).toBe(1);
-    expect(fake.sent.map((m) => m.to)).toEqual([ALIAS]);
-    const m = fake.sent[0]!;
-    expect(m.subject).toContain(`${STAFF_EMAIL} has read over 2 000 user records today`);
-    expect(m.text).toContain(`${STAFF_EMAIL} has read 2 017 user records today (2026-12-02, UTC)`);
-    expect(m.text).toContain('Their reads were not stopped. This email is a heads-up, not a block.');
-    expect(m.text).toContain('up to 300 records every 5 minutes');
-    expect(m.text).toContain('What to do: ask them whether this was their own support work.');
-    expect(m.text).not.toMatch(/daily@example|e1\.daily/u);
-    expect(confirmed).toHaveLength(1);
-    expect(confirmed[0]).toMatchObject({ day: '2026-12-02' });
-  });
-
-  it('a daily alert whose email fails is not confirmed (the issuer hands it out again later); the read still answers', async () => {
-    const fake = useFakeEmail();
-    fake.failFor.add(ALIAS);
-    const confirmed: unknown[] = [];
-    const e = envWith({
-      ISSUER: overrideBinding(env.ISSUER!, {
-        search: async (c: unknown) => ({ ...(await env.ISSUER!.search(c)), dailyAlert: { day: '2026-12-02', count: 2001, alertAfter: 2000 } }),
-        dailyAlertSent: async (c: unknown) => (confirmed.push(c), { ok: true }),
-      }),
-    });
-    const res = await requestWith(e, '/api/users/search', {});
-    expect(res.status).toBe(200);
-    expect(fake.attempts).toHaveLength(1);
-    expect(confirmed).toEqual([]);
-    // A confirmation the issuer can't take is logged, never the read's failure.
-    const down = envWith({
-      ISSUER: overrideBinding(env.ISSUER!, {
-        search: async (c: unknown) => ({ ...(await env.ISSUER!.search(c)), dailyAlert: { day: '2026-12-03', count: 2001, alertAfter: 2000 } }),
-        dailyAlertSent: async () => Promise.reject(new Error('down')),
-      }),
-    });
-    fake.failFor.clear();
-    expect((await requestWith(down, '/api/users/search', {})).status).toBe(200);
   });
 });
 
@@ -470,24 +417,13 @@ describe('POST /api/users/get (one identity, the ticket required)', () => {
     expect(['name' in dd, dd.nameError, dd.user.email]).toEqual([false, 'upstream_unavailable', 'named@example.com']);
   });
 
-  it('a rate-limited view answers 429 with when to try again and emails nobody; a view that passes the day’s alert number emails the alias (D951)', async () => {
+  it('a rate-limited view answers 429 with when to try again and emails nobody (D951)', async () => {
     const fake = useFakeEmail();
     const e = envWith({ ISSUER: overrideBinding(env.ISSUER!, { get: async () => ({ ok: false, code: 'rate_limited', rate: { limit: 300, windowMs: 300_000, retryAfterMs: 60_000 } }) }) });
     const res = await requestWith(e, '/api/users/get', { provider: 'email', sub: 'e1.x', ticket: 'T-6' });
     expect(res.status).toBe(429);
     expect((await json<{ error: { message: string } }>(res)).error.message).toMatch(/^You’ve read 300 user records in the last 5 minutes, the most allowed\. Try again at \d\d:\d\d UTC\.$/u);
     expect(fake.attempts).toEqual([]);
-    await seedDirectory({ provider: 'email', sub: 'e1.viewalert', email: 'view@alert.example' });
-    const alerting = envWith({
-      ISSUER: overrideBinding(env.ISSUER!, {
-        get: async (c: unknown) => ({ ...(await env.ISSUER!.get(c)), dailyAlert: { day: '2026-12-02', count: 2001, alertAfter: 2000 } }),
-        dailyAlertSent: async () => ({ ok: true }),
-      }),
-    });
-    const v = await requestWith(alerting, '/api/users/get', { provider: 'email', sub: 'e1.viewalert', ticket: 'T-7' });
-    expect(v.status).toBe(200);
-    expect((await json<{ user: { email: string } }>(v)).user.email).toBe('view@alert.example');
-    expect(fake.sent.map((m) => [m.to, m.subject.includes('has read over 2 000 user records today')])).toEqual([[ALIAS, true]]);
   });
 });
 

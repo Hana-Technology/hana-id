@@ -30,18 +30,14 @@
 // The issuer checks the staff member itself from the request's Access JWT (passed as it came; this Worker verified it
 // too), writes the audit row, and keeps the per-staff read limit (D951): past 300 records in 5 minutes it answers
 // `rate_limited` with `rate`, which this Worker answers 429 with `retryAt` (no email: the limit clears by itself).
-// The read that takes the staff member's UTC day past 2 000 records comes back with `dailyAlert`: this Worker emails
-// the security alias (`directory_daily`) and, once every message was accepted, tells the issuer (`dailyAlertSent`), so
-// it is sent once per staff member and day (a failed send is handed out again by a later read). A detail's outbound
+// Past 2 000 records in a UTC day the issuer itself emails the security alias, from the staff member's limiter object
+// (nothing here: this Worker isn't in the alert's path, so a read is never slowed or failed by it). A detail's outbound
 // calls come out of one D380 budget (40 calls, at most 30 RPCs), so the page never passes the plan's subrequest limit:
 // what doesn't fit is marked "not read".
 import { ACCESS_JWT_HEADER } from '@hana-id/oidc';
 import {
   type AppNameView,
   DIRECTORY_PAGE_MAX,
-  DIRECTORY_READ_LIMIT,
-  DIRECTORY_READ_WINDOW_MS,
-  type DirectoryDailyAlert,
   type DirectoryFail,
   type DirectoryUserApp,
   type DirectoryUserRow,
@@ -55,13 +51,10 @@ import {
   parseUserSearch,
   searchNamesIdentity,
 } from '@hana-id/console-core';
-import { directoryDailyAlert } from './email/ledger-messages.ts';
-import { outbound } from './email/sender.ts';
 import type { Env } from './env.ts';
-import { mailLabel } from './env.ts';
 import { type ErrorCode, errorResponse, json } from './http.ts';
 import { errorName, log } from './log.ts';
-import { Budget, metered, recipients, sendToAll } from './mail.ts';
+import { Budget, metered } from './mail.ts';
 import { type ChainAccount, type ChainIdentity, getAccount, getIdentity } from './near.ts';
 import type { RouteCtx } from './routes.ts';
 import { staffCtx } from './rpc.ts';
@@ -147,35 +140,6 @@ async function directoryFailure(c: RouteCtx, route: string, f: DirectoryFail): P
   }
 }
 
-/**
- * `directory_daily` to the security alias (D951): the staff member passed the day's alert number. Sent once per staff
- * member and UTC day: the issuer hands the alert to one read, and stops once this Worker confirms every message was
- * accepted (`dailyAlertSent`); a send that failed is handed out again by a later read after 10 minutes. Never fails the
- * read it came with.
- */
-export async function dailyAlert(c: RouteCtx, a: DirectoryDailyAlert): Promise<void> {
-  const now = Date.now();
-  const to = recipients(c.env.SECURITY_ALIAS);
-  try {
-    const r = await sendToAll(
-      outbound.email(c.env),
-      new Budget(to.length, 0),
-      to,
-      directoryDailyAlert(
-        { env: c.env.ENV_NAME, consoleOrigin: c.env.CONSOLE_ORIGIN, label: mailLabel(c.env) },
-        { staff: c.staff.actor.email, day: a.day, count: a.count, alertAfter: a.alertAfter, limit: DIRECTORY_READ_LIMIT, windowMinutes: Math.round(DIRECTORY_READ_WINDOW_MS / 60_000), at: now },
-      ),
-      `directory_daily:${c.env.ENV_NAME}:${c.staff.actor.email}:${a.day}`,
-    );
-    log({ event: 'directory_daily_alert', requestId: c.staff.requestId, outcome: r.allAccepted ? 'ok' : 'error', sent: r.sent, failed: r.failed }, r.allAccepted ? 'warn' : 'error');
-    if (!r.allAccepted || !c.env.ISSUER) return;
-    const ack = await c.env.ISSUER.dailyAlertSent({ ...staffCall(c), day: a.day });
-    if (!ack.ok) log({ event: 'directory_daily_alert', requestId: c.staff.requestId, outcome: 'error', code: ack.code }, 'error');
-  } catch (err) {
-    log({ event: 'directory_daily_alert', requestId: c.staff.requestId, outcome: 'error', error: errorName(err) }, 'error');
-  }
-}
-
 /** GET /api/me/directory-reads: the staff member's own read counts (D951), for the Your account page. Counts nothing. */
 export async function directoryReadsRoute(c: RouteCtx): Promise<Response> {
   const route = 'GET /api/me/directory-reads';
@@ -218,7 +182,6 @@ export async function usersSearchRoute(c: RouteCtx): Promise<Response> {
     return unavailable(c, route, err);
   }
   if (!r.ok) return directoryFailure(c, route, r);
-  if (r.dailyAlert) await dailyAlert(c, r.dailyAlert);
   // The page's Hana Home names (D714), one call for every row (the identities are the issuer's own rows: no new read
   // of the directory, so nothing more counts against the staff member's read limit).
   const identities = [...new Map(r.users.map((u) => [identityKey(u.provider, u.sub), { provider: u.provider, sub: u.sub }])).values()];
@@ -356,7 +319,6 @@ export async function usersGetRoute(c: RouteCtx): Promise<Response> {
   let apps: DirectoryUserApp[] = [];
   let appsTruncated = false;
   if (dir.ok) {
-    if (dir.dailyAlert) await dailyAlert(c, dir.dailyAlert);
     user = dir.user;
     apps = dir.apps;
     appsTruncated = (dir as { appsTruncated?: boolean }).appsTruncated === true;

@@ -22,14 +22,13 @@
 // read and names this request (the console row's request id). Without USAGE_DB (a dev env with usage capture off, as
 // sandbox-dev today) or when Neon doesn't answer, the answer still comes with the directory part and `ledger:
 // {available: false, reason: "ledger unavailable…"}`; without the issuer, or past the staff member's read limit (D951),
-// each identity's email says why it wasn't read. Never a guess, never an error page. A read that takes the staff
-// member's day past the daily alert's number emails security through the Users routes' `dailyAlert`.
+// each identity's email says why it wasn't read. Never a guess, never an error page. (Past 2 000 records in a UTC day
+// the issuer emails security itself, D951: nothing here.)
 //
 // POST so no code lands in a URL (the spec's BFF table). Nothing here logs the query, a sub, an address or a row: the
 // bff log line has counts only.
 import {
   DIRECTORY_PROVIDERS,
-  type DirectoryDailyAlert,
   type DirectoryRateRefusal,
   type DirectoryUserRow,
   LEDGER_UNAVAILABLE,
@@ -48,7 +47,7 @@ import { errorName, log } from './log.ts';
 import { openTracked } from './neon.ts';
 import type { RouteCtx } from './routes.ts';
 import { staffCtx } from './rpc.ts';
-import { dailyAlert, readLimitMessage, staffCall } from './users.ts';
+import { readLimitMessage, staffCall } from './users.ts';
 
 const ROUTE = 'POST /api/support/lookup';
 
@@ -97,7 +96,6 @@ async function lookupEmails(c: RouteCtx, result: SupportLookupResult, ticket: st
   const call = staffCall(c);
   let rate: DirectoryRateRefusal | null = null;
   let limited = false;
-  let alert: DirectoryDailyAlert | null = null;
   let refused = false;
   let read = 0;
   const emails = await Promise.all(
@@ -108,7 +106,6 @@ async function lookupEmails(c: RouteCtx, result: SupportLookupResult, ticket: st
       try {
         const r = await issuer.get({ ...call, ticket, provider: k.provider, sub: k.sub, purpose: 'support_lookup' });
         if (r.ok) {
-          alert ??= r.dailyAlert ?? null;
           const u = r.user;
           return { ...k, found: true, email: u.email, emailVerified: u.emailVerified, hosted: u.hosted, unverifiedClaim: u.unverifiedClaim, firstSeenMs: u.firstSeenMs, lastSeenMs: u.lastSeenMs };
         }
@@ -135,8 +132,6 @@ async function lookupEmails(c: RouteCtx, result: SupportLookupResult, ticket: st
   );
   // The issuer refusing a staff identity this Worker accepted is config drift between the two (D388): an error line.
   if (refused) log({ event: 'directory_refused', route: ROUTE, requestId: c.staff.requestId, outcome: 'error', code: 'directory_refused' }, 'error');
-  const a = alert as DirectoryDailyAlert | null;
-  if (a) await dailyAlert(c, a);
   const notes: string[] = [];
   // The 5-minute limit (D951): when to try again, in plain words (an issuer from before D951 sends no `rate`).
   const r = rate as DirectoryRateRefusal | null;

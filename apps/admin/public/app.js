@@ -4101,8 +4101,15 @@ const ALERT_EVENTS = {
   email_owner_pool: 'Owner pool 50% or 80%',
   email_domain_cap: 'Recipient domain cap',
   mailbox_guess_limit: 'Codes being guessed',
+  // D951: a staff member read over 2 000 user records in a UTC day; the issuer emails security itself.
+  directory_daily: 'A staff member read over 2 000 user records today',
+};
+/** Whole metrics with words of their own: the failure staff must act on is said plainly, not as a code. */
+const ALERT_METRICS = {
+  'alert:directory_daily:not_sent': 'NOT SENT: the email about a staff member reading over 2 000 user records today kept failing for a day. Security wasn’t told: see docs/operations.md, directory_alert_not_sent',
 };
 const alertLabel = (metric) => {
+  if (ALERT_METRICS[metric]) return ALERT_METRICS[metric];
   const [, event, ...code] = metric.split(':');
   return `${ALERT_EVENTS[event] ?? event}${code.length ? ` (${code.join(':')})` : ''}`;
 };

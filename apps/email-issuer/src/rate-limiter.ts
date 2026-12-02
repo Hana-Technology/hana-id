@@ -26,11 +26,17 @@
 //   provider refused gives its place back); `issueGrant`, `activateGrant`, `revokeTickets`;
 // - `reserveDomain` / `domainVerified` (a `dom:` object): one code mail to a recipient domain, within its day (which
 //   grows with its verified logins) and the requester prefixes' shares of it; a verified challenge's mails come back;
-// - `takeDirectoryRows` / `settleDirectoryRows` / `directoryAlertSent` / `directoryReadCount` (a `staff-dir:` object per
-//   staff member, D951): the staff directory's sliding read window, which refuses, and its UTC day, which only alerts.
+// - `takeDirectoryRows` / `settleDirectoryRows` / `directoryReadCount` (a `staff-dir:` object per staff member, D951):
+//   the staff directory's sliding read window, which refuses, and its UTC day, which only alerts: the object claims the
+//   day's alert in its storage when the day passes the number and emails the security alias itself from its alarm
+//   (`directoryAlerts`), retried until sent, so the alert depends on no later read and no other Worker.
 import { DurableObject } from 'cloudflare:workers';
-import type { DirectoryDailyAlert, DirectoryReadCount } from '@hana-id/console-core';
+import type { DirectoryReadCount } from '@hana-id/console-core';
+import { countDaily, REFUSAL_COUNT_CAP } from './daily.ts';
+import { type DirectoryAlertFacts, directoryAlertBackoffMs, directoryAlertMail, directoryAlertSender } from './directory-alert.ts';
 import type { Env } from './env.ts';
+import { log } from './log.ts';
+import type { EmailSender, SendResult } from './sender.ts';
 import {
   BUDGET_LOG_AT,
   BUDGET_OWNER_AGED_FROM,
@@ -58,6 +64,7 @@ import {
   RETURNING_MAILBOX_MS,
   UNLOCK_GRANT_TTL_MS,
   type MailboxLimits,
+  DIRECTORY_ALERT_DELIVERY,
   generalPool,
   ownerPool,
   staffPool,
@@ -104,13 +111,44 @@ export interface DirectoryReadPolicy {
   limit: number;
   windowMs: number;
   alertAfter: number;
-  alertRetryMs: number;
+}
+/** How the daily alert is delivered (limits.ts DIRECTORY_ALERT_DELIVERY). */
+export interface DirectoryAlertDelivery {
+  firstRetryMs: number;
+  maxRetryMs: number;
+  attempts: number;
+  stuckAfter: number;
+  checkAfterMs: number;
+  keepMs: number;
 }
 /** A grant of `takeDirectoryRows`: how many rows the read may return and its instant, or when a read fits again. */
 export type DirectoryGrant = { ok: true; granted: number; at: number } | { ok: false; limit: number; windowMs: number; retryAfterMs: number };
-/** What settling a grant found: the day's alert, when this read is the one that hands it out. */
+/** What settling a grant did: whether it claimed the day's alert (the object then sends it from its alarm). */
 export interface DirectorySettled {
-  alert: DirectoryDailyAlert | null;
+  claimed: { day: string; count: number } | null;
+}
+/**
+ * A UTC day's alert, from the moment the day passed `alertAfter`: who, the count then, the tries so far and when the
+ * next is due (`nextAt`, null once settled); `sentAt` once the provider accepted it, or `failedAt` after the last try.
+ */
+export interface DirAlertState {
+  staff: string;
+  count: number;
+  alertAfter: number;
+  limit: number;
+  windowMs: number;
+  claimedAt: number;
+  attempts: number;
+  nextAt: number | null;
+  sentAt?: number;
+  failedAt?: number;
+  lastError?: string;
+}
+/** Where the alert goes and how (the env's sender and security alias); tests replace it on an object. */
+export interface DirectoryAlertOutlet {
+  sender: EmailSender;
+  to: string | undefined;
+  envName: string;
 }
 /**
  * Which pool a mail may draw on: a user's (the general pool); an owner's (the owner pool, a fresh ticket's only below
@@ -158,9 +196,17 @@ const verifiedKey = (day: number) => `verified@${day}`;
 const DIR_RECENT_KEY = 'directory:recent';
 /** The UTC day's rows: the key D275's day window used, so the day's count carries over the change (and a rollback). */
 const dirDayKey = (day: number) => `directory:rows:1d@${day}`;
-/** The day's alert: handed out at `claimedAt`, or confirmed sent at `sentAt`. */
-const dirAlertKey = (day: number) => `directory:alert@${day}`;
-type DirAlertState = { claimedAt: number } | { sentAt: number };
+/** The UTC day's alert (DirAlertState); kept DIRECTORY_ALERT_DELIVERY.keepMs after the day starts. */
+const DIR_ALERT_PREFIX = 'directory:alert@';
+const dirAlertKey = (day: number) => `${DIR_ALERT_PREFIX}${day}`;
+/** Who this object counts for and its policy, from the last take: the alarm's check claims an alert with them. */
+const DIR_WHO_KEY = 'directory:who';
+type DirWho = { staff: string; alertAfter: number; limit: number; windowMs: number };
+/** When the alarm must check the day by itself (ms): a take passed `alertAfter` and its settle may never arrive. */
+const DIR_CHECK_KEY = 'directory:check';
+const isAlertState = (v: unknown): v is DirAlertState => typeof v === 'object' && v !== null && typeof (v as DirAlertState).staff === 'string' && typeof (v as DirAlertState).attempts === 'number';
+/** Still to be sent: claimed, neither sent nor given up. */
+const alertPending = (s: DirAlertState): boolean => s.sentAt === undefined && s.failedAt === undefined && s.nextAt !== null;
 const isoDay = (day: number): string => new Date(day).toISOString().slice(0, 10);
 
 interface Slot {
@@ -250,9 +296,14 @@ export class RateLimiter extends DurableObject<Env> {
    * window; or none, with when a read fits again, when the window is full. The day's count never refuses. The caller
    * reads at most `granted` rows and then settles the grant with what it returned (`settleDirectoryRows`).
    */
-  async takeDirectoryRows(p: DirectoryReadPolicy, want: number, now: number = Date.now()): Promise<DirectoryGrant> {
+  async takeDirectoryRows(p: DirectoryReadPolicy, want: number, now: number = Date.now(), staff?: string): Promise<DirectoryGrant> {
     if (!Number.isSafeInteger(want) || want < 1) throw new RangeError('want must be a positive integer');
     const kv = this.kv();
+    if (staff !== undefined) {
+      const who: DirWho = { staff, alertAfter: p.alertAfter, limit: p.limit, windowMs: p.windowMs };
+      const was = kv.get<DirWho>(DIR_WHO_KEY);
+      if (!was || was.staff !== who.staff || was.alertAfter !== who.alertAfter || was.limit !== who.limit || was.windowMs !== who.windowMs) kv.put(DIR_WHO_KEY, who);
+    }
     const recent = this.dirRecent(p.windowMs, now);
     const used = recent.reduce((t, [, n]) => t + n, 0);
     if (used >= p.limit) return { ok: false, limit: p.limit, windowMs: p.windowMs, retryAfterMs: this.dirRetryAfter(recent, used, p, now) };
@@ -262,17 +313,26 @@ export class RateLimiter extends DurableObject<Env> {
     else recent.push([now, granted]);
     kv.put(DIR_RECENT_KEY, recent.sort((a, b) => a[0] - b[0]));
     const dayKey = dirDayKey(this.day(now));
-    kv.put(dayKey, (kv.get<number>(dayKey) ?? 0) + granted);
+    const dayCount = (kv.get<number>(dayKey) ?? 0) + granted;
+    kv.put(dayKey, dayCount);
+    // This read may take the day past the alert's number: the settle claims the alert at once; should the settle never
+    // arrive (the caller failed), the alarm checks the day by itself shortly after.
+    if (staff !== undefined && dayCount > p.alertAfter && kv.get(dirAlertKey(this.day(now))) === undefined) {
+      const check = now + DIRECTORY_ALERT_DELIVERY.checkAfterMs;
+      const was = kv.get<number>(DIR_CHECK_KEY);
+      if (was === undefined || was > check) kv.put(DIR_CHECK_KEY, check);
+    }
     await this.sweepAt(now + DAY);
     return { ok: true, granted, at: now };
   }
 
   /**
    * Settles a grant: the rows it didn't return go back to its window entry and its day (a refused or failed read costs
-   * nothing). Then, when the grant's UTC day has passed `alertAfter`, hands out that day's alert: once, unless the
-   * admin Worker hasn't confirmed it sent (`directoryAlertSent`) within `alertRetryMs`, when a later read gets it again.
+   * nothing). Then, when the grant's UTC day has passed `alertAfter` and its alert isn't claimed yet, claims it: stored
+   * here with its first try due now, and the alarm set, which sends it (`directoryAlerts`). The read isn't slowed by the
+   * email: nothing here awaits it.
    */
-  async settleDirectoryRows(p: DirectoryReadPolicy, grant: { at: number; granted: number }, returned: number, now: number = Date.now()): Promise<DirectorySettled> {
+  async settleDirectoryRows(p: DirectoryReadPolicy, grant: { at: number; granted: number }, returned: number, now: number = Date.now(), staff?: string): Promise<DirectorySettled> {
     const kv = this.kv();
     const day = this.day(grant.at);
     const unused = Math.min(grant.granted, Math.max(0, grant.granted - (Number.isSafeInteger(returned) ? returned : 0)));
@@ -290,19 +350,87 @@ export class RateLimiter extends DurableObject<Env> {
       if (c > unused) kv.put(dayKey, c - unused);
       else if (c > 0) kv.delete(dayKey);
     }
-    const count = kv.get<number>(dirDayKey(day)) ?? 0;
-    if (count <= p.alertAfter) return { alert: null };
-    const st = kv.get<DirAlertState>(dirAlertKey(day));
-    if (st && ('sentAt' in st || now - st.claimedAt < p.alertRetryMs)) return { alert: null };
-    kv.put(dirAlertKey(day), { claimedAt: now });
+    const who = staff ?? kv.get<DirWho>(DIR_WHO_KEY)?.staff;
+    const claimed = who === undefined ? null : this.claimDirectoryAlert(day, { staff: who, alertAfter: p.alertAfter, limit: p.limit, windowMs: p.windowMs }, now);
+    // The day's alert is claimed (now or before): the check a take asked for has nothing left to do.
+    if (kv.get(dirAlertKey(day)) !== undefined) kv.delete(DIR_CHECK_KEY);
+    if (claimed) await this.alarmBy(now);
     await this.sweepAt(now + DAY);
-    return { alert: { day: isoDay(day), count, alertAfter: p.alertAfter } };
+    return { claimed };
   }
 
-  /** The admin Worker sent the alert of the UTC day starting `day` (ms): it isn't handed out again that day. */
-  async directoryAlertSent(day: number, now: number = Date.now()): Promise<void> {
-    this.kv().put(dirAlertKey(day), { sentAt: now });
-    await this.sweepAt(now + DAY);
+  /** Claims the alert of the UTC day starting `day` when its count is past `alertAfter` and none is claimed (sync). */
+  private claimDirectoryAlert(day: number, who: DirWho, now: number): { day: string; count: number } | null {
+    const kv = this.kv();
+    const count = kv.get<number>(dirDayKey(day)) ?? 0;
+    if (count <= who.alertAfter || kv.get(dirAlertKey(day)) !== undefined) return null;
+    const st: DirAlertState = { staff: who.staff, count, alertAfter: who.alertAfter, limit: who.limit, windowMs: who.windowMs, claimedAt: now, attempts: 0, nextAt: now };
+    kv.put(dirAlertKey(day), st);
+    return { day: isoDay(day), count };
+  }
+
+  /** The env's sender and security alias; a test replaces this on its object to make sends fail. */
+  protected alertOutlet(): DirectoryAlertOutlet {
+    return { sender: directoryAlertSender(this.env), to: this.env.SECURITY_ALIAS?.trim() || undefined, envName: this.env.ENV_NAME };
+  }
+
+  /**
+   * The daily alert's delivery (the alarm runs it; D951 after the security review). First the check a take asked for:
+   * a day past `alertAfter` with no alert claims one. Then every claimed alert whose try is due is sent: the try is
+   * recorded before the send (an object stopped mid-send tries again after the back-off), the sender is awaited, and
+   * then the alert is `sentAt`, or due again after the back-off, or, after the last try, `failedAt`
+   * (`directory_alert_not_sent`, and the Email issuer page's `alert:directory_daily:not_sent`). Never throws.
+   */
+  async directoryAlerts(now: number = Date.now()): Promise<void> {
+    const kv = this.kv();
+    const d = DIRECTORY_ALERT_DELIVERY;
+    const who = kv.get<DirWho>(DIR_WHO_KEY);
+    if (who) for (const day of [this.day(now) - DAY, this.day(now)]) this.claimDirectoryAlert(day, who, now);
+    const check = kv.get<number>(DIR_CHECK_KEY);
+    if (check !== undefined && check <= now) kv.delete(DIR_CHECK_KEY);
+    const due = [...kv.list<unknown>({ prefix: DIR_ALERT_PREFIX })].filter((e): e is [string, DirAlertState] => isAlertState(e[1]) && alertPending(e[1]) && (e[1].nextAt ?? Infinity) <= now);
+    const writes: Promise<unknown>[] = [];
+    const count = (metric: string) =>
+      countDaily({ env: this.env, now: () => now, waitUntil: (p) => void writes.push(p) }, null, metric, { cap: REFUSAL_COUNT_CAP });
+    for (const [key, s] of due) {
+      const day = Number(key.slice(DIR_ALERT_PREFIX.length));
+      const attempts = s.attempts + 1;
+      kv.put(key, { ...s, attempts, nextAt: now + directoryAlertBackoffMs(attempts, d.firstRetryMs, d.maxRetryMs) });
+      if (attempts === 1) count('alert:directory_daily');
+      const out = this.alertOutlet();
+      const facts: DirectoryAlertFacts = { staff: s.staff, day: isoDay(day), count: Math.max(s.count, kv.get<number>(dirDayKey(day)) ?? 0), alertAfter: s.alertAfter, limit: s.limit, windowMinutes: Math.round(s.windowMs / 60_000), at: now };
+      let res: SendResult;
+      if (!out.to) res = { ok: false, reason: 'misconfigured' };
+      else {
+        try {
+          res = await out.sender.send(directoryAlertMail(facts, out.envName, out.to));
+        } catch {
+          res = { ok: false, reason: 'unavailable' };
+        }
+      }
+      const cur = kv.get<unknown>(key);
+      const base: DirAlertState = isAlertState(cur) ? cur : { ...s, attempts };
+      if (res.ok) {
+        kv.put(key, { ...base, sentAt: Date.now(), nextAt: null });
+        log({ event: 'directory_alert_sent', outcome: 'ok', code: 'directory_daily', count: attempts });
+      } else if (attempts >= d.attempts) {
+        kv.put(key, { ...base, failedAt: Date.now(), nextAt: null, lastError: res.reason });
+        log({ event: 'directory_alert_not_sent', outcome: 'error', code: res.reason, count: attempts }, 'error');
+        count('alert:directory_daily:not_sent');
+      } else {
+        kv.put(key, { ...base, lastError: res.reason });
+        const stuck = attempts >= d.stuckAfter;
+        log({ event: stuck ? 'directory_alert_stuck' : 'directory_alert_retry', outcome: 'error', code: res.reason, count: attempts, ...(res.ok ? {} : res.providerStatus ? { providerStatus: res.providerStatus } : {}) }, stuck ? 'error' : 'warn');
+      }
+    }
+    await Promise.all(writes);
+  }
+
+  /** The earliest try due of a claimed alert still to be sent, or the day's check a take asked for, or null. */
+  private dirAlertDue(): number | null {
+    let due: number | null = this.kv().get<number>(DIR_CHECK_KEY) ?? null;
+    for (const [, v] of this.kv().list<unknown>({ prefix: DIR_ALERT_PREFIX })) if (isAlertState(v) && alertPending(v) && v.nextAt !== null) due = due === null ? v.nextAt : Math.min(due, v.nextAt);
+    return due;
   }
 
   /** The staff member's own counts (the admin's Your account page): the window and the UTC day, read only. */
@@ -310,10 +438,10 @@ export class RateLimiter extends DurableObject<Env> {
     const recent = this.dirRecent(p.windowMs, now);
     const used = recent.reduce((t, [, n]) => t + n, 0);
     const day = this.day(now);
-    const st = this.kv().get<DirAlertState>(dirAlertKey(day));
+    const st = this.kv().get<unknown>(dirAlertKey(day));
     return {
       recent: { count: used, limit: p.limit, windowMs: p.windowMs, retryAfterMs: used >= p.limit ? this.dirRetryAfter(recent, used, p, now) : null },
-      today: { day: isoDay(day), count: this.kv().get<number>(dirDayKey(day)) ?? 0, alertAfter: p.alertAfter, alerted: st !== undefined && 'sentAt' in st },
+      today: { day: isoDay(day), count: this.kv().get<number>(dirDayKey(day)) ?? 0, alertAfter: p.alertAfter, alerted: isAlertState(st) && st.sentAt !== undefined },
     };
   }
 
@@ -757,12 +885,26 @@ export class RateLimiter extends DurableObject<Env> {
 
   private async sweepAt(untilMs: number): Promise<void> {
     const current = await this.ctx.storage.getAlarm();
+    // A claimed alert's next try comes first: the alarm is never moved past it (the alarm sets the sweep again after).
+    const due = this.dirAlertDue();
+    if (due !== null) {
+      if (current === null || current > due) await this.ctx.storage.setAlarm(due);
+      return;
+    }
     if (current === null || current < untilMs) await this.ctx.storage.setAlarm(untilMs + 1);
+  }
+
+  /** Makes the alarm ring by `at` at the latest (an earlier one stays: the alarm always sets the next one itself). */
+  private async alarmBy(at: number): Promise<void> {
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null || current > at) await this.ctx.storage.setAlarm(at);
   }
 
   /** Deletes ended windows, locks, challenges, staff logs, revocations and old verified counts; an empty object holds nothing. */
   override async alarm(): Promise<void> {
     const kv = this.kv();
+    // The staff directory's daily alert first (a `staff-dir:` object only has these keys): it never throws.
+    if (kv.get(DIR_WHO_KEY) !== undefined || this.dirAlertDue() !== null) await this.directoryAlerts(Date.now());
     const now = Date.now();
     let next = 0;
     const keepUntil = (key: string, until: number) => {
@@ -792,6 +934,16 @@ export class RateLimiter extends DurableObject<Env> {
         } else kv.delete(key);
       }
       else if (key.startsWith('verified@')) keepUntil(key, Number(key.slice(9)) + (DOMAIN_VERIFIED_DAYS + 1) * DAY);
+      else if (key === DIR_CHECK_KEY) next = Math.max(next, value as number);
+      else if (key === DIR_WHO_KEY) {
+        // Kept as long as anything else is (an object left with nothing else is deleted whole below).
+      }
+      else if (key.startsWith(DIR_ALERT_PREFIX)) {
+        // Kept while it is still to be sent, and DIRECTORY_ALERT_DELIVERY.keepMs after its day starts.
+        const until = Number(key.slice(DIR_ALERT_PREFIX.length)) + DIRECTORY_ALERT_DELIVERY.keepMs;
+        if (isAlertState(value) && alertPending(value)) next = Math.max(next, until);
+        else keepUntil(key, until);
+      }
       else if (key === DIR_RECENT_KEY) {
         const ats = Array.isArray(value) ? (value as [number, number][]).map(([at]) => at).filter((at) => Number.isFinite(at)) : [];
         if (ats.length) keepUntil(key, Math.max(...ats) + DAY);
@@ -804,7 +956,9 @@ export class RateLimiter extends DurableObject<Env> {
         else keepUntil(key, start + DAY);
       }
     }
-    if (next > 0) await this.ctx.storage.setAlarm(next + 1);
+    const due = this.dirAlertDue();
+    if (due !== null) await this.ctx.storage.setAlarm(Math.max(now, Math.min(due, next > 0 ? next + 1 : due)));
+    else if (next > 0) await this.ctx.storage.setAlarm(next + 1);
     else await this.ctx.storage.deleteAll();
   }
 }

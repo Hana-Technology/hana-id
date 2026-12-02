@@ -27,6 +27,9 @@ describe('Email issuer', () => {
     expect(text).toContain('session');
     expect(text).toMatch(/\d+\.\d%/u);
     expect(text).toContain('ip:start:10m');
+    // D951: the staff directory's daily alert, and its email that was never sent, in plain words.
+    expect(text).toContain('A staff member read over 2 000 user records today');
+    expect(text).toContain('NOT SENT: the email about a staff member reading over 2 000 user records today kept failing for a day. Security wasn’t told');
     expect(text).not.toContain('@');
     expect(s.doc.querySelector('#nav .nav-group:nth-child(5) h2')!.textContent).toBe('Email login');
     expect(s.api().every((c) => c.method === 'GET')).toBe(true);

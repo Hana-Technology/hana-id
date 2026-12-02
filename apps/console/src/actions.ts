@@ -499,7 +499,7 @@ async function buildOwnerAction(env: Env, c: OrgCaller, ctx: RpcCtx, p: z.infer<
   if (!(await scopeOfOrg(env, ctx, c.orgId, p.scopeId))) return no('not_found', 'No such scope in this organisation');
   const scope = await scopeNow(env, p.scopeId);
   if (!oidcOwners(scope).some((o) => o.provider === 'google' && o.sub === c.session.sub)) {
-    no('not_owner', 'The on-chain owners page lists who can do this; if none of them is in your organisation, contact Journear');
+    no('not_owner', 'The on-chain owners page lists who can do this; if none of them is an owner of your organisation, contact Journear.');
   }
   const owners: OwnerSet = await orgOwnerSet(env, c.orgId, now);
   const args: Record<string, unknown> = { scope_id: p.scopeId };

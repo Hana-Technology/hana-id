@@ -335,7 +335,7 @@ export function scope(now: number, who: 'mine' | 'other-member' | 'near' = 'mine
   if (who === 'near') {
     return {
       scope: {
-        id: 's_lumen_live',
+        id: 'slumenlive',
         actionNonce: 2,
         allowShared: true,
         clients: [],

@@ -62,7 +62,7 @@ describe('the scenarios', () => {
 
   it('near-chain-owner (D954): an owner in the console; only a NEAR account is an on-chain owner, so no owner here can act', () => {
     expect((get('near-chain-owner', `/api/orgs/${F.ORG_ID}`).body as { role: string }).role).toBe('owner');
-    const sc = get('near-chain-owner', `/api/orgs/${F.ORG_ID}/scopes/s_lumen_live`).body as { youAreOnChainOwner: boolean; scope: { owners: unknown[] } };
+    const sc = get('near-chain-owner', `/api/orgs/${F.ORG_ID}/scopes/slumenlive`).body as { youAreOnChainOwner: boolean; scope: { owners: unknown[] } };
     expect(sc.youAreOnChainOwner).toBe(false);
     expect(sc.scope.owners).toEqual([{ kind: 'near', accountId: 'hana-id-admin-dev1.testnet' }]);
   });

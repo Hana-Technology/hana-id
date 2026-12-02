@@ -166,7 +166,7 @@ describe('the list', () => {
     await tab();
     const why = await screen.findByText(/^You can’t propose or remove request labels here\./u);
     expect(why.textContent).toBe(
-      'You can’t propose or remove request labels here. Only an on-chain owner (an account allowed to change this app’s wallet settings) can, and your Google account isn’t one. Ask boss@partner.example to do it, or to make you an on-chain owner on the on-chain owners page; that takes effect after a waiting period.',
+      'You can’t propose or remove request labels here. Only an on-chain owner (an account allowed to change this app’s wallet settings) can, and your Google account isn’t one. Ask boss@partner.example to do it, or to make you an on-chain owner on the on-chain owners page; after a waiting period, any owner (you too) clicks Execute on that page.',
     );
     expect(screen.queryByRole('link', { name: 'New request labels' })).toBeNull();
     cleanup();
@@ -179,6 +179,33 @@ describe('the list', () => {
       'You can’t propose or remove request labels here. Only an on-chain owner (an account allowed to change this app’s wallet settings) can, and no owner of your organisation is one: this app’s on-chain owner is the NEAR account hana-smoke.testnet. For now, contact Journear about it.',
     );
     expect(screen.queryByRole('link', { name: 'New request labels' })).toBeNull();
+  });
+
+  it('D954: not switched on, or switched off by Journear: those notes speak alone, no “Ask …” note', async () => {
+    for (const list of [listOf([], { enabled: false }), listOf([], { orgOff: 'org' })]) {
+      signedIn({ onChain: false, list });
+      routes['/api/orgs/org_a/scopes/s1'] = { body: { scope: { id: 's1', actionNonce: 1, allowShared: true, clients: [], owners: [{ kind: 'member', userId: 'usr_b', email: 'boss@partner.example', orgOwner: true }], pending: [] }, drift: { hasDrift: true, missingOnChain: [], notOrgOwners: [], unknownOnChain: 0 }, youAreOnChainOwner: false } };
+      at('/orgs/org_a/apps/app_1/labels');
+      await tab();
+      expect(screen.getAllByText(list.enabled ? ORG_OFF.org : NOT_ENABLED).length).toBeGreaterThan(0);
+      await waitFor(() => expect(calls.some((c) => c.url === '/api/orgs/org_a/scopes/s1')).toBe(true));
+      await new Promise((r) => setTimeout(r, 100)); // the owners' answer has been drawn
+      expect(screen.queryByText(/You can’t propose or remove request labels here/u)).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('D954: the editor points at the note above only when there is one (not while it is read, nor on an error)', async () => {
+    signedIn({ onChain: false });
+    await newEditor();
+    expect(await screen.findByText('Only an on-chain owner of this app’s wallet settings can propose request labels: the note above says who can.')).toBeTruthy();
+    expect(screen.getByText(/^You can’t propose or remove request labels here\./u)).toBeTruthy();
+    cleanup();
+    signedIn({ onChain: false });
+    routes['/api/orgs/org_a/scopes/s1'] = { status: 503, body: { error: { code: 'near_unavailable', message: 'NEAR RPC is unavailable: try again' } } };
+    await newEditor();
+    expect(await screen.findByText('Only an on-chain owner of this app’s wallet settings can propose request labels.')).toBeTruthy();
+    expect(screen.queryByText(/the note above says who can/u)).toBeNull();
   });
 });
 

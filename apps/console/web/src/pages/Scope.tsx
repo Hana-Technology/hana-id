@@ -143,7 +143,7 @@ export function ScopePage() {
       {owner && !youAreOnChainOwner && (
         <Callout tone="info">
           {ownersWhoCanAct(s.owners).length > 0
-            ? `You can’t make changes on this page: only the on-chain owners below (the accounts allowed to change these wallet settings) can, and your Google account isn’t one. Ask ${anyOf(ownersWhoCanAct(s.owners))} to add you with “Propose: set the on-chain owners to your organisation’s owners”; that takes effect after a waiting period.`
+            ? `You can’t make changes on this page: only the on-chain owners below (the accounts allowed to change these wallet settings) can, and your Google account isn’t one. Ask ${anyOf(ownersWhoCanAct(s.owners))} to add you with “Propose: set the on-chain owners to your organisation’s owners”; after a waiting period, any owner, you too, clicks Execute under “Pending on-chain changes”.`
             : 'You can’t make changes on this page: only the on-chain owners below (the accounts allowed to change these wallet settings) can, and no owner of your organisation is one. For now, contact Journear about any change you need; Journear adds new web addresses for your apps.'}
         </Callout>
       )}

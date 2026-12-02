@@ -3,7 +3,8 @@
 // users will see before proposing it with a fresh sign-in (`policy.set`, announced, then active after the delay). Raw
 // signing: off at once (a kill switch), on through a fresh sign-in (live apps only: test apps never sign raw). Proposing
 // a policy or turning raw signing on needs an on-chain owner of the app's scope (the API refuses anyone else,
-// `not_owner`): for an owner who isn't one, ChainOwner.tsx's line stands in for the editor and the button. An app that
+// `not_owner`): for an owner who isn't one, ChainOwner.tsx's note (D954: why, and whom to ask or to contact Journear) stands
+// in for the editor and the button. An app that
 // shares a wallet with other apps (its scope is marked shared, or the platform created it: D915) has no editor at all,
 // only the line saying auto-approve is off; Remove stays, as a kill switch, should a policy ever be found there.
 import { SHARED_WALLET_NO_AUTO_APPROVE } from '@hana-id/console-core/shared-scope';

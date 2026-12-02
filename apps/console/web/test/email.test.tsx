@@ -108,7 +108,7 @@ describe('EmailLogin', () => {
     at(PAGE);
     const why = await screen.findByText(/^You can’t do this step here\./u);
     expect(why.textContent).toBe(
-      'You can’t do this step here. Only an on-chain owner (an account allowed to change this app’s wallet settings) can, and your Google account isn’t one. Ask one of the people listed on the on-chain owners page; if none of them is in your organisation, contact Journear.',
+      'You can’t do this step here. Only an on-chain owner (an account allowed to change this app’s wallet settings) can, and your Google account isn’t one. Ask one of the people listed on the on-chain owners page; if none of them is an owner of your organisation, contact Journear.',
     );
     expect(screen.getByRole('link', { name: 'on-chain owners page' }).getAttribute('href')).toBe('/orgs/org_a/scopes/s1');
     expect(screen.queryByRole('button', { name: /Review and confirm/u })).toBeNull();

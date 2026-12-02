@@ -170,7 +170,7 @@ export function EmailLogin() {
                     <Why>This can’t be proposed while Journear has frozen the organisation.</Why>
                   ) : !scope.youAreOnChainOwner ? (
                     <Why>
-                      You can’t do this step here. Only an {ON_CHAIN_OWNER} can, and your Google account isn’t one. Ask one of the people listed on the <Link to={scopePage}>on-chain owners page</Link>; if none of them is in your organisation, contact Journear.
+                      You can’t do this step here. Only an {ON_CHAIN_OWNER} can, and your Google account isn’t one. Ask one of the people listed on the <Link to={scopePage}>on-chain owners page</Link>; if none of them is an owner of your organisation, contact Journear.
                     </Why>
                   ) : (
                     <>

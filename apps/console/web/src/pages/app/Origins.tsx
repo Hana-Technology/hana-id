@@ -60,7 +60,7 @@ export function Origins() {
       >
         {app.origins.length === 0 ? (
           <Empty title="No web addresses yet">
-            <p>{chain.state === 'yes' ? 'Add the web address your app runs on below.' : chain.state === 'no' ? 'Add web addresses, below, says who can add the web address your app runs on.' : 'An owner adds the web addresses your app runs on.'} Until one is active, the wallet won’t load anywhere.</p>
+            <p>{chain.state === 'yes' ? 'Add the web address your app runs on below.' : chain.state === 'no' ? 'The note under “Add web addresses” below says who can add the web address your app runs on.' : 'An owner adds the web addresses your app runs on.'} Until one is active, the wallet won’t load anywhere.</p>
           </Empty>
         ) : (
           <div className="jp-table-wrap">

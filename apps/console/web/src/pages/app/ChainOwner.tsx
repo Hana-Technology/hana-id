@@ -66,7 +66,7 @@ export function ChainOwnerGate({ chain, org, scopeId, cant, doIt, journear }: { 
   if (able.length > 0)
     return (
       <Why>
-        {cant}. Only an {ON_CHAIN_OWNER} can, and your Google account isn’t one. Ask {anyOf(able)} to {doIt}, or to make you an on-chain owner on the {scopeLink}; that takes effect after a waiting period.
+        {cant}. Only an {ON_CHAIN_OWNER} can, and your Google account isn’t one. Ask {anyOf(able)} to {doIt}, or to make you an on-chain owner on the {scopeLink}; after a waiting period, any owner (you too) clicks Execute on that page.
       </Why>
     );
   const names = chain.owners.map(ownerName);

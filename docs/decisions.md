@@ -25955,8 +25955,8 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   advisories") · Relates to D297 (the SPA's stack), D451 (the first audit: 6.30.1 → 6.30.6, react-router's two
   advisories fixed only in 7.18 triaged), D454 (the audit script and its allow list) · Built: `apps/console/package.json`
   (`react-router` 7.18.5, exact, in place of `react-router-dom` 6.30.6), `pnpm-lock.yaml`, every import in
-  `apps/console/web/src` and `web/test` (`react-router-dom` → `react-router`), `apps/console/web/test/ux.test.tsx`
-  (one test), `scripts/dep-audit-allow.json` (two entries removed), `docs/security.md` (OPER-9), `docs/architecture.md`
+  `apps/console/web/src` and `web/test` (`react-router-dom` → `react-router`), `apps/console/web/src/router.tsx` (the
+  console's router, used by `main.tsx` and every web test), `apps/console/web/test/ux.test.tsx` (one test), `scripts/dep-audit-allow.json` (two entries removed), `docs/security.md` (OPER-9), `docs/architecture.md`
   and `apps/console/README.md` (React Router 7) · Number note: D946 and D947 are held by the unmerged branch
   `feat/console-legibility-users-list`; on `next` the last is D945
 - **What was found.** `corepack pnpm deps:audit` on 2026-12-02 failed on two advisories published 2026-12-01:
@@ -25984,10 +25984,19 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   import). The future flags, each against the console's routes: **relative splat paths** (a splat route's relative
   links now resolve from the full matched path): the console's only splats are `*` (unknown pages), and every `Link`,
   `NavLink` and `navigate` target in the SPA is an absolute path built from ids, so nothing resolves differently.
-  **Navigations as React transitions** (`BrowserRouter` now updates its location inside `React.startTransition`, the
-  default in v7, kept): the guide's only code change is for `React.lazy` called inside a component; the console's two
-  lazy chunks (the Request labels tab, the consent preview) are made at module scope, and no code reads the location
-  right after `navigate`. **Fetcher persistence, form-method case, partial hydration, skipped revalidation after an
+  **Navigations as React transitions** (v7's default: `BrowserRouter` updates its location inside
+  `React.startTransition`): **opted out** with `useTransitions={false}`, the guide's documented switch, in one
+  `ConsoleRouter` (`web/src/router.tsx`) that `main.tsx` and all twelve web test files use, so the tests run the
+  router as it ships. Two reasons. The session banner reads its state with `useSyncExternalStore` (`session.tsx`),
+  whose updates can't be transitions: React Router's own "React Transitions" page gives exactly that as the case for
+  opting out. And the first `pnpm verify --full` run with the default failed `c10.test.tsx` "adding an origin: built on
+  the server, reviewed with its IDN flag, confirmed with Google": after Review, the address bar was already
+  `/actions/act_1` but the transition had not drawn the action page yet, so "Add web addresses" was found on the
+  Origins page still on screen and "IDN" was not. With the default, that file and three others like it (82 tests)
+  failed 1 run in 8 under a load average of about 27; with `useTransitions={false}`, 16 runs of 16 passed at about 70.
+  The console's two lazy chunks are made at module scope anyway (the guide's one code change for transitions). With
+  the opt-out, a navigation draws the next page at once, as on 6.30.6: no change for users.
+  **Fetcher persistence, form-method case, partial hydration, skipped revalidation after an
   action error, `json`/`defer`**: data-router or loader features the console doesn't use. Removed exports (`defer`,
   history helpers, the `@remix-run/router` types): none imported.
 - **What was checked.** Typecheck (`tsc` for the Worker, scripts, web and preview); the console's three unit suites

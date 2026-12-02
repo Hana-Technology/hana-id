@@ -8,7 +8,7 @@
 import { StrictMode } from 'react';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { ACTOR_KINDS, AUDIT_LOG_ACTOR_KINDS, type AppDetail, type GuardedChange, PROPOSER_KINDS, type PartnerAuditEntry } from '@hana-id/console-core';
-import { BrowserRouter } from 'react-router';
+import { ConsoleRouter } from '../src/router.tsx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, nav, resetSession } from '../src/api.ts';
 import { App } from '../src/App.tsx';
@@ -45,9 +45,9 @@ afterEach(() => {
 function at(url: string, strict = false) {
   window.history.replaceState(null, '', url);
   const tree = (
-    <BrowserRouter>
+    <ConsoleRouter>
       <App />
-    </BrowserRouter>
+    </ConsoleRouter>
   );
   return render(strict ? <StrictMode>{tree}</StrictMode> : tree);
 }

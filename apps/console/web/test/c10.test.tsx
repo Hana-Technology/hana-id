@@ -7,7 +7,7 @@
 // a Hana Home name likewise (D714), as text only.
 import { validateAutoApprovePolicy } from '@hana-id/core/policy';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { BrowserRouter } from 'react-router';
+import { ConsoleRouter } from '../src/router.tsx';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { policyJson } from '../../../../packages/core/test/policy-fixtures.ts';
 import { nav, resetSession } from '../src/api.ts';
@@ -46,9 +46,9 @@ afterEach(() => {
 function at(url: string) {
   window.history.replaceState(null, '', url);
   return render(
-    <BrowserRouter>
+    <ConsoleRouter>
       <App />
-    </BrowserRouter>,
+    </ConsoleRouter>,
   );
 }
 

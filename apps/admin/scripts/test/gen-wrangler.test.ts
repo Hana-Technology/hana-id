@@ -465,7 +465,7 @@ describe('source checks', () => {
     for (const t of ['ZD-1234', 'T', 'a.b_c#d:e-f', 'x'.repeat(64), '', 'x'.repeat(65), 'ZD 1234', 'a@b.example', 'é', ' T']) expect(html.test(t), t).toBe(SUPPORT_TICKET_RE.test(t));
     // The Users search sends a Support ID to the lookup; User IDs, internal ids and wallets still go to /find.
     expect(spa).toMatch(/if \(q && supportIdQuery\(q\)\) \{\s+openLookup\(q, \(f\.ticket \|\| ''\)\.trim\(\), true\);/u);
-    expect(spa).toMatch(/if \(q && walletQuery\(q\)\) \{\s+usersState\.kind = 'wallet';\s+usersState\.result = await api\('POST', '\/api\/users\/find'/u);
+    expect(spa).toMatch(/if \(q && walletQuery\(q\)\) \{\s+results\.replaceChildren\(loading\('Searching…'\)\);\s+try \{\s+usersState\.kind = 'wallet';\s+usersState\.result = await api\('POST', '\/api\/users\/find'/u);
   });
 
   it('the SPA writes text only: no innerHTML, outerHTML, insertAdjacentHTML, document.write, eval or remote URL', () => {

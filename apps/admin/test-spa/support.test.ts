@@ -8,6 +8,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Answer, type Call, boot, closeWindow } from './boot.ts';
 
+/**
+ * The Users screen opened: its first read is everyone's newest page (D947), awaited and then cleared from the calls, so
+ * a test sees only what its own steps read.
+ */
+async function usersOpened(answer: (c: Call) => Answer) {
+  const s = boot('/users', answer);
+  await vi.waitFor(() => expect(s.api()).toHaveLength(1));
+  expect(s.api()[0]).toMatchObject({ path: '/api/users/search', body: { limit: 25 } });
+  await vi.waitFor(() => expect(s.text()).not.toContain('Searching…'));
+  s.calls.length = 0;
+  return s;
+}
+
+
 const T = Date.UTC(2026, 10, 1, 12, 0, 0);
 const DAY = 86_400_000;
 
@@ -268,8 +282,7 @@ describe('the Users screen’s ways into the lookup', () => {
   const usersAnswer = (c: Call): Answer => (c.path === '/api/support/lookup' ? { body: unboundView() } : c.path === '/api/users/find' ? { body: { users: [staffUser(4)] } } : { body: { users: [], unverifiedWarning: 'x' } });
 
   it('a Support ID searched with a support reference runs the lookup on its screen; without one it waits for it', async () => {
-    const s = boot('/users', usersAnswer);
-    await vi.waitFor(() => expect(s.field('q')).toBeTruthy());
+    const s = await usersOpened(usersAnswer);
     s.field('q').value = 'HANA-2750-G5HM';
     s.field('ticket').value = 'ZD-77';
     s.submit();
@@ -278,8 +291,7 @@ describe('the Users screen’s ways into the lookup', () => {
     expect(s.w.location.search).toBe('');
     expect(s.api().map((c) => [c.path, c.body])).toEqual([['/api/support/lookup', { query: 'HANA-2750-G5HM', ticket: 'ZD-77' }]]);
 
-    const t = boot('/users', usersAnswer);
-    await vi.waitFor(() => expect(t.field('q')).toBeTruthy());
+    const t = await usersOpened(usersAnswer);
     t.field('q').value = 'hana-2750-g5hm';
     t.submit();
     await vi.waitFor(() => expect(t.text()).toContain('Support ID lookup'));
@@ -290,8 +302,7 @@ describe('the Users screen’s ways into the lookup', () => {
   });
 
   it('a User ID still goes to /api/users/find, with the ticket (D410); its block links to the lookup by User ID with the ticket carried over, run only on "Look up"', async () => {
-    const s = boot('/users', usersAnswer);
-    await vi.waitFor(() => expect(s.field('q')).toBeTruthy());
+    const s = await usersOpened(usersAnswer);
     s.field('q').value = 'u1_AAAAAAAAAAAAAAAAAAAA4A';
     s.field('ticket').value = 'ZD-78';
     s.submit();
@@ -309,8 +320,7 @@ describe('the Users screen’s ways into the lookup', () => {
 
   it('the detail page (opened with a ticket) offers the lookup for its wallet-directory user, the ticket filled in', async () => {
     const detail = { provider: 'google', sub: '1004', user: null, apps: [], walletUsers: [staffUser(4)], chain: [] };
-    const s = boot('/users', (c) => (c.path === '/api/users/get' ? { body: detail } : usersAnswer(c)));
-    await vi.waitFor(() => expect(s.field('q')).toBeTruthy());
+    const s = await usersOpened((c) => (c.path === '/api/users/get' ? { body: detail } : usersAnswer(c)));
     s.field('q').value = 'u1_AAAAAAAAAAAAAAAAAAAA4A';
     s.field('ticket').value = 'ZD-89';
     s.submit();
@@ -330,6 +340,70 @@ describe('the Users screen’s ways into the lookup', () => {
   });
 });
 
+describe('the Users screen lists everyone without a search, 25 a page (D947)', () => {
+  const person = (i: number) => ({ provider: 'google', sub: String(3000 + i), email: `p${i}@acme.example`, emailVerified: true, hosted: false, unverifiedClaim: false, firstSeenMs: T - DAY, lastSeenMs: T - i, appCount: 1 });
+  const CURSOR = (i: number) => `0:${T - i}:google:${3000 + i}`;
+  // Three pages of everyone (p0–p24, p25–p49, p50–p51); a search's own pages say so in their emails.
+  const answer = (c: Call): Answer => {
+    const b = c.body as { q?: string; cursor?: string };
+    const from = b.cursor ? Number(b.cursor.split(':')[3]) - 3000 + 1 : 0;
+    const total = b.q ? 27 : 52;
+    const users = Array.from({ length: Math.min(25, total - from) }, (_, k) => ({ ...person(from + k), email: `${b.q ? 'found' : 'p'}${from + k}@acme.example` }));
+    return { body: { users, unverifiedWarning: 'x', ...(from + 25 < total ? { next: CURSOR(from + 24) } : {}) } };
+  };
+
+  it('opening the screen reads the newest 25 people with no filter and no ticket; Next reads on, Previous and Next again read nothing', async () => {
+    const s = boot('/users', answer);
+    await vi.waitFor(() => expect(s.text()).toContain('p0@acme.example'));
+    expect(s.text()).toContain('Everyone, most recently seen first');
+    expect(s.text()).not.toContain('p25@acme.example');
+    expect(s.api().map((c) => [c.path, c.body])).toEqual([['/api/users/search', { limit: 25 }]]);
+    expect(s.buttons('Previous page')).toHaveLength(0);
+    s.button('Next page').click();
+    await vi.waitFor(() => expect(s.text()).toContain('p25@acme.example'));
+    expect(s.text()).toContain('Everyone, most recently seen first (page 2)');
+    expect(s.api().map((c) => c.body)).toEqual([{ limit: 25 }, { limit: 25, cursor: CURSOR(24) }]);
+    s.button('Previous page').click();
+    await vi.waitFor(() => expect(s.text()).toContain('p0@acme.example'));
+    s.button('Next page').click();
+    await vi.waitFor(() => expect(s.text()).toContain('p25@acme.example'));
+    expect(s.api()).toHaveLength(2);
+    s.button('Next page').click();
+    await vi.waitFor(() => expect(s.text()).toContain('p51@acme.example'));
+    expect(s.text()).toContain('(page 3)');
+    expect(s.buttons('Next page')).toHaveLength(0);
+    expect(s.api()).toHaveLength(3);
+  });
+
+  it('coming back to the screen shows what was read, without reading it again', async () => {
+    const s = boot('/users', answer);
+    await vi.waitFor(() => expect(s.text()).toContain('p0@acme.example'));
+    [...s.main().querySelectorAll('a')].find((a) => a.textContent === 'Open')!.click();
+    await vi.waitFor(() => expect(s.w.location.pathname).toBe('/users/open'));
+    s.w.history.back();
+    await vi.waitFor(() => expect(s.text()).toContain('p0@acme.example'));
+    expect(s.api().map((c) => c.path)).toEqual(['/api/users/search']);
+  });
+
+  it('a search starts its own pages: its Next carries its filters, and an empty search lists everyone again', async () => {
+    const s = boot('/users', answer);
+    await vi.waitFor(() => expect(s.text()).toContain('p0@acme.example'));
+    s.button('Next page').click();
+    await vi.waitFor(() => expect(s.text()).toContain('p25@acme.example'));
+    s.field('q').value = 'acme';
+    s.submit();
+    await vi.waitFor(() => expect(s.text()).toContain('found0@acme.example'));
+    expect(s.text()).toContain('Directory: 25+ people');
+    expect(s.buttons('Previous page')).toHaveLength(0);
+    s.button('Next page').click();
+    await vi.waitFor(() => expect(s.text()).toContain('found25@acme.example'));
+    s.field('q').value = '';
+    s.submit();
+    await vi.waitFor(() => expect(s.text()).toContain('p0@acme.example'));
+    expect(s.api().map((c) => c.body)).toEqual([{ limit: 25 }, { limit: 25, cursor: CURSOR(24) }, { limit: 25, q: 'acme' }, { limit: 25, q: 'acme', cursor: CURSOR(24) }, { limit: 25 }]);
+  });
+});
+
 describe('the Users screen: the ticket for a search naming one user, nobody in the URL (D410)', () => {
   const row = (provider: string, sub: string, email: string) => ({ provider, sub, email, emailVerified: true, hosted: false, unverifiedClaim: false, firstSeenMs: T - DAY, lastSeenMs: T, appCount: 1 });
   const rows = [row('google', '2001', 'ann@acme.example'), row('email', 'e1.bob', 'bob@acme.example')];
@@ -337,8 +411,7 @@ describe('the Users screen: the ticket for a search naming one user, nobody in t
   const answer = (c: Call): Answer => (c.path === '/api/users/get' ? { body: detailOf(c) } : { body: { users: rows, unverifiedWarning: 'x' } });
 
   it('a full address, a sub, an id or a wallet without a support reference reads nothing and says why; browsing needs none', async () => {
-    const s = boot('/users', answer);
-    await vi.waitFor(() => expect(s.field('q')).toBeTruthy());
+    const s = await usersOpened(answer);
     for (const [q, sub] of [['ann@acme.example', ''], ['', '2001'], ['u1_AAAAAAAAAAAAAAAAAAAA4A', ''], [`G${'A'.repeat(55)}`, ''], ['hu_00000000000000000000000001', '']]) {
       s.field('q').value = q!;
       s.field('sub').value = sub!;
@@ -355,12 +428,11 @@ describe('the Users screen: the ticket for a search naming one user, nobody in t
     s.field('ticket').value = 'ZD-11';
     s.submit();
     await vi.waitFor(() => expect(s.api()).toHaveLength(2));
-    expect(s.api().map((c) => c.body)).toEqual([{ limit: 50, q: 'acme' }, { limit: 50, q: 'ann@acme.example', ticket: 'ZD-11' }]);
+    expect(s.api().map((c) => c.body)).toEqual([{ limit: 25, q: 'acme' }, { limit: 25, q: 'ann@acme.example', ticket: 'ZD-11' }]);
   });
 
   it('opens a user at the fixed path from memory; back and forward move between the users opened; the ticket asked first', async () => {
-    const s = boot('/users', answer);
-    await vi.waitFor(() => expect(s.field('q')).toBeTruthy());
+    const s = await usersOpened(answer);
     s.field('q').value = 'acme';
     s.submit();
     await vi.waitFor(() => expect(s.text()).toContain('ann@acme.example'));
@@ -402,7 +474,9 @@ describe('the Users screen: the ticket for a search naming one user, nobody in t
     const t = boot('/users/google/1004', answer);
     await vi.waitFor(() => expect(t.field('q')).toBeTruthy());
     expect([t.w.location.pathname, t.w.location.search]).toEqual(['/users', '']);
+    // Only everyone's newest page is read (D947): never the old path's identity.
+    await vi.waitFor(() => expect(t.api()).toHaveLength(1));
+    expect(t.api()[0]!.body).toEqual({ limit: 25 });
     expect(t.text()).not.toContain('1004');
-    expect(t.api()).toEqual([]);
   });
 });

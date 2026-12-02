@@ -9,6 +9,11 @@
 
 :root {
   color-scheme: light;
+  /* The console's text scale (D946): one step above the brand's desktop scale, as the brand's touch scale already is
+     (body 14 px, ids and hints 13 px, page text 16 px); nothing under 12 px (the brand's smaller pieces below). */
+  --jp-text-xs: 13px;
+  --jp-text-sm: 14px;
+  --jp-text-md: 16px;
   /* The console's layout measures. */
   --side-w: 248px;
   --gutter: 40px;
@@ -17,6 +22,21 @@
 
 * {
   box-sizing: border-box;
+}
+/* The brand's 10–11 px pieces (badges, table headers, the listbox's group and key labels, the modal's footer) at the
+   console's 12 px floor (D946); this sheet comes after components.css, so these win at equal specificity. */
+.jp-badge,
+.jp-badge-sec,
+.jp-avatar.sm,
+.jp-table th,
+.jp-modal footer,
+.jp-count,
+.jp-listbox .g,
+.jp-listbox li .m small,
+.jp-listbox li .k,
+.jp-listbox .foot,
+.jp-listbox .foot kbd {
+  font-size: 12px;
 }
 html {
   -webkit-text-size-adjust: 100%;
@@ -240,7 +260,7 @@ textarea {
 }
 .side-nav-group {
   margin: 18px 10px 4px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: var(--jp-weight-semibold);
   letter-spacing: var(--jp-tracking-caps);
   text-transform: uppercase;
@@ -259,9 +279,8 @@ textarea {
   font-size: var(--jp-text-xs);
   color: var(--jp-fg-muted);
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* Wrapped, never cut: at the console's text scale (D946) a long address would otherwise lose its domain. */
+  overflow-wrap: anywhere;
 }
 .account .jp-btn {
   margin-left: -12px;
@@ -935,7 +954,7 @@ tr.failed td {
   min-width: 0;
 }
 .copy-label {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: var(--jp-weight-semibold);
   letter-spacing: var(--jp-tracking-caps);
   text-transform: uppercase;

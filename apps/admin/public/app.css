@@ -612,6 +612,13 @@ textarea.jp-input{overflow:hidden;transition:height var(--jp-dur-fast)}
  * both themes and their AA pairs come from packages/brand). The components themselves are the brand's .jp-* classes.
  */
 * { box-sizing: border-box; }
+/*
+ * The console's text scale (D946): one step above the brand's desktop scale, as the brand's touch scale already is
+ * (body 14 px, ids and hints 13 px, page text 16 px), and nothing under 12 px: the brand's 10–11 px pieces (badges,
+ * table headers, the listbox's group and key labels, the modal's footer) are lifted here, after the copy above.
+ */
+:root { --jp-text-xs: 13px; --jp-text-sm: 14px; --jp-text-md: 16px; }
+.jp-badge, .jp-badge-sec, .jp-avatar.sm, .jp-table th, .jp-modal footer, .jp-count, .jp-listbox .g, .jp-listbox li .m small, .jp-listbox li .k, .jp-listbox .foot, .jp-listbox .foot kbd { font-size: 12px; }
 /* `hidden` wins over every display rule below (a button hidden while its confirmation is open, closed panels). */
 [hidden] { display: none !important; }
 html { font-family: var(--jp-font-body); font-size: var(--jp-text-md); line-height: var(--jp-leading-body); color: var(--jp-fg); background: var(--jp-bg-subtle); -webkit-text-size-adjust: 100%; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
@@ -639,12 +646,12 @@ ul, ol { padding-left: 1.25rem; }
 .brand { display: flex; flex-direction: column; align-items: flex-start; gap: var(--jp-space-2); padding: var(--jp-space-1) var(--jp-space-2) var(--jp-space-4); border-bottom: 1px solid var(--jp-ink-border); }
 /* The lockup at 196 px (the system's minimum is 120), with clear space below it. */
 .lockup { display: block; width: 196px; height: auto; margin-bottom: var(--jp-space-1); }
-.product { font-size: 11px; font-weight: 600; letter-spacing: var(--jp-tracking-caps); text-transform: uppercase; color: var(--jp-ink-muted); }
+.product { font-size: 12px; font-weight: 600; letter-spacing: var(--jp-tracking-caps); text-transform: uppercase; color: var(--jp-ink-muted); }
 .env::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .env:empty { display: none; }
 #nav { display: flex; flex-direction: column; gap: var(--jp-space-4); flex: 1; }
 .nav-group { display: flex; flex-direction: column; gap: 1px; }
-.nav-group h2 { margin: 0 0 var(--jp-space-1); padding: 0 10px; font-size: 11px; font-weight: 600; letter-spacing: var(--jp-tracking-caps); text-transform: uppercase; color: var(--jp-ink-muted); }
+.nav-group h2 { margin: 0 0 var(--jp-space-1); padding: 0 10px; font-size: 12px; font-weight: 600; letter-spacing: var(--jp-tracking-caps); text-transform: uppercase; color: var(--jp-ink-muted); }
 #nav a { display: block; padding: 6px 10px; border-radius: var(--jp-radius-sm); color: var(--jp-ink-fg); text-decoration: none; font-size: var(--jp-text-sm); font-weight: 500; transition: background var(--jp-dur-fast) var(--jp-ease), color var(--jp-dur-fast); }
 #nav a:hover { background: var(--jp-ink-raised); }
 #nav a[aria-current=page] { background: var(--jp-primary-soft); color: var(--jp-ink-link); font-weight: 600; box-shadow: inset 2px 0 0 var(--jp-ink-link); }
@@ -793,6 +800,8 @@ a.jp-btn { text-decoration: none; }
 /* ---- badges: the brand's ---- */
 .jp-badge { vertical-align: 0.05em; }
 .jp-badge.long { white-space: normal; height: auto; min-height: 22px; padding-block: 2px; max-width: 13rem; }
+/* The dot keeps its 6 px circle when a long badge wraps: a flex item would otherwise give up its width to the text. */
+.jp-badge .dot { flex: none; }
 .jp-badge-danger.solid { background: var(--jp-danger); color: var(--jp-on-danger); }
 
 /* ---- toasts: bottom right on a desktop, at the top on a phone; at most three ---- */

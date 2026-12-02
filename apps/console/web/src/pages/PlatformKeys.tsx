@@ -7,7 +7,7 @@
 import type { PlatformKeyView } from '@hana-id/console-core';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { ApiError, getJson, postJson, apiPath } from '../api.ts';
+import { ApiError, getJson, postJson, apiPath, type ApiPath } from '../api.ts';
 import { relative, useApi, useOrg, useStepUp, useWrite, when } from '../lib.tsx';
 import { Badge, Callout, ConfirmButton, Empty, ErrorNote, Field, Loading, PageHeader, Panel, StepUpHint, Why, WriteNote } from '../ui.tsx';
 import { useIds } from '../route-ids.tsx';
@@ -102,7 +102,7 @@ export function PlatformKeys() {
   const pasted = publicKey.trim();
   const looksPrivate = /PRIVATE KEY|"d"\s*:/u.test(pasted);
   const ready = label.trim().length > 0 && pasted.length > 0 && !looksPrivate && scopes.length >= 1 && scopes.length <= 2;
-  const act = (path: string, msg: string) =>
+  const act = (path: ApiPath, msg: string) =>
     void w.run(async () => {
       await postJson(path, {});
       r.reload();
@@ -257,7 +257,7 @@ export function PlatformKeyPage() {
   const { key: k, people, accept, confirm, owners, now } = r.data;
   const owner = ctx?.role === 'owner';
   const s = stateWords(k, now);
-  const act = (path: string, msg: string) =>
+  const act = (path: ApiPath, msg: string) =>
     void w.run(async () => {
       await postJson(path, {});
       r.reload();

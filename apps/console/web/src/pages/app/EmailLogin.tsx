@@ -76,7 +76,6 @@ export function EmailLogin() {
   const exec = useWrite();
   const toast = useToast();
   const a = r.data;
-  const base = apiPath`/api/orgs/${org}/apps/${app.id}`;
   // The server's clock, measured against this answer as it arrives; without its `now`, the app read's (D701).
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const offset = useMemo(() => (a && typeof a.now === 'number' ? clockOffset(a.now, Date.now()) : ctl.serverNow() - Date.now()), [a]);
@@ -233,7 +232,7 @@ export function EmailLogin() {
                 busy={off.busy}
                 onConfirm={() =>
                   void off.run(async () => {
-                    await postJson(`${base}/off`, { what: 'email', expectedVersion: app.settingsVersion });
+                    await postJson(apiPath`/api/orgs/${org}/apps/${app.id}/off`, { what: 'email', expectedVersion: app.settingsVersion });
                     toast('Email login is off for this app.');
                     r.reload();
                     ctl.reload();

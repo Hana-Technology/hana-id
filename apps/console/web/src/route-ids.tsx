@@ -5,8 +5,10 @@
 // browser would resolve it to another endpoint. A malformed id shows "There's no page here" and nothing is fetched.
 // API paths are then built by api.ts `apiPath`, which encodes every segment as well.
 import { ACTION_ID_RE, APP_ID_RE, CHANGE_ID_RE, LABEL_ID_RE, ORG_ID_RE, OWNER_GRANT_ID_RE, PLATFORM_KEY_ID_RE, SCOPE_ID_RE, STATEMENT_MONTH_RE } from '@hana-id/console-core/id-patterns';
+import { type ReactNode, useLayoutEffect } from 'react';
 import { Link, Outlet, useParams } from 'react-router';
 import { AuthCard } from './pages/SignIn.tsx';
+import { Callout } from './ui.tsx';
 
 /** Each route param's name (App.tsx) and the shape its value must have. A param named in no entry is refused. */
 export const PARAM_SHAPES = {
@@ -58,13 +60,37 @@ export function NoPageWords({ org }: { org: string | undefined }) {
   );
 }
 
+/** An emailed link that can't be used as it is (no token, or an id cut short or with something after it). */
+export function IncompleteLink({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <AuthCard title={title}>
+      <Callout tone="danger" role="alert">
+        {children}
+      </Callout>
+    </AuthCard>
+  );
+}
+
 /**
- * The layout route around every route (App.tsx): the page when every id in the address is well formed, else "There's
- * no page here" on its own card, with no request at all (not even the session's: the frame isn't drawn).
+ * The layout route around every route (App.tsx): the page when every id in the address is well formed. Else no
+ * request at all (not even the session's: the frame isn't drawn), the fragment dropped from the address bar and
+ * history (an emailed link's `#t=` token is never kept, whatever its id), and either "There's no page here" on its
+ * own card or, for an emailed link's route, `incomplete`: that page's own title and "This link is incomplete" words.
+ *
+ * It sees the ids of the routes inside it because React Router gives a layout route the params of the whole match
+ * (each match's `params` is the one object filled from the outermost route to the innermost). If a router version
+ * ever stopped doing that, a nested id (`:app`, `:labelId`, `:changeId` under an app) would reach its page unchecked:
+ * `web/test/route-ids.test.tsx` "a malformed or encoded id in the address" would then see requests for those
+ * addresses and fail.
  */
-export function CheckIds() {
+export function CheckIds({ incomplete }: { incomplete?: ReactNode }) {
   const params = useParams();
-  if (paramsWellFormed(params)) return <Outlet />;
+  const ok = paramsWellFormed(params);
+  useLayoutEffect(() => {
+    if (!ok && window.location.hash) window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+  }, [ok]);
+  if (ok) return <Outlet />;
+  if (incomplete !== undefined) return incomplete;
   const org = params.org !== undefined && PARAM_SHAPES.org(params.org) ? params.org : undefined;
   return (
     <AuthCard title={NO_PAGE}>

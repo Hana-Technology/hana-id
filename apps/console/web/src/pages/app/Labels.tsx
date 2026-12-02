@@ -9,6 +9,7 @@
 // Everything a member reads here is `GET /api/orgs/:org/scopes/:scope/labels` (ConsoleRpc.listLabels), judged on the
 // server's clock (D701). Partner text is always rendered as text.
 import type { AppSummary, LabelChangeView, LabelEntryView, LabelListAnswer } from '@hana-id/console-core';
+import { isNearAccountId } from '@hana-id/core';
 import { type LabelDocument, addressBookLines, parseLabelDocument, previewLabelDocument } from '@hana-id/core/partner-labels';
 import { useMemo } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -345,7 +346,11 @@ export function Labels() {
           whyNot={whyNot}
           busy={step.busy}
           onCancel={() => navigate(base)}
-          readNearCode={(account) => getJson<NearCodeAnswer>(apiPath`/api/orgs/${org}/near-code/${account}`)}
+          readNearCode={async (account) =>
+            // Not a NEAR account id (`.` or `..` included, which apiPath refuses): no such account, so no program; nothing
+            // is asked. Async, so anything thrown is a rejection the form shows, never a button left busy (D952).
+            isNearAccountId(account) ? getJson<NearCodeAnswer>(apiPath`/api/orgs/${org}/near-code/${account}`) : { account, exists: false }
+          }
           onReview={(text, appIds) => {
             void step.start('labels.set', { scopeId: app.scopeId, ...(entry ? { labelId: entry.id } : {}), document: text, appIds });
           }}

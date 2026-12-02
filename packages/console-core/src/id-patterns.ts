@@ -1,7 +1,11 @@
-// The shapes of the ids the console's addresses and API paths carry (D952), as plain regular expressions: the server's
-// zod schemas (rpc.ts, staff.ts, labels.ts, platform-keys.ts) and route checks are built from these, and the partner
-// console's SPA (no zod in its bundle) checks every id it reads from the address against the same ones before it
-// puts it in a request. Lookup keys only: an id of the right shape still has to be found in the member's own org.
+// The shapes of the ids the console's addresses and API paths carry (D952), as plain regular expressions. Built from
+// these: the server's zod schemas (rpc.ts, staff.ts, labels.ts, platform-keys.ts), the Worker's action and month
+// checks (actions.ts, reports.ts, users.ts), the routes' app, guarded-change and platform-key parts (writes.ts APP,
+// confirmations.ts CHANGE_ID, platform-keys.ts PLATFORM_KEY_ID, via `patternBody`), and the partner console's SPA
+// (no zod in its bundle), which checks every id it reads from the address against them before it puts it in a
+// request. The Worker's other route regexes (writes.ts ORG_PREFIX and its route table, csrf.ts LOGO_UPLOAD_PATH_RE)
+// still spell the shapes out: apps/console/test/id-patterns.test.ts fails if any of them drifts from these. Lookup
+// keys only: an id of the right shape still has to be found in the member's own org.
 //
 // Generated ids are a prefix + base58 (ids.ts); the org and app patterns also take the ids older rows carry
 // (`org_legacy`, apps' `app_<base58>`) and stay alphanumeric.
@@ -23,3 +27,6 @@ export const PLATFORM_KEY_ID_RE = /^pkc_[1-9A-HJ-NP-Za-km-z]{12,17}$/u;
 export const ACTION_ID_RE = /^act_[1-9A-HJ-NP-Za-km-z]{12,17}$/u;
 /** A statement's month, `YYYY-MM` (UTC). */
 export const STATEMENT_MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/u;
+
+/** A pattern above without its `^` and `$`, to build a longer route regex from (`patternBody(APP_ID_RE)`). */
+export const patternBody = (re: RegExp): string => re.source.slice(1, -1);

@@ -4,9 +4,10 @@
 // builds one by hand.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiPath, resetSession } from '../src/api.ts';
+import { type ApiPath, apiPath, getJson, postBytes, postJson, resetSession, withQuery } from '../src/api.ts';
+import { useApi } from '../src/lib.tsx';
 import { App } from '../src/App.tsx';
 import { PARAM_SHAPES, paramsWellFormed } from '../src/route-ids.tsx';
 import { ConsoleRouter } from '../src/router.tsx';
@@ -73,6 +74,8 @@ describe('apiPath', () => {
     expect(() => apiPath`/orgs/${'org_a'}`).toThrow(/starts with \/api\//u);
   });
 
+  // A second line behind the ApiPath type (below), which also covers what this scan can't see: a concatenation, a raw
+  // segment appended after an apiPath result, a constant prefix.
   it('builds every API path with a value in it in the SPA: no page interpolates one by hand', () => {
     const files = (dir: string): string[] => readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? files(join(dir, f)) : /\.tsx?$/u.test(f) ? [join(dir, f)] : []));
     const handBuilt = files(SRC).flatMap((f) => {
@@ -82,6 +85,34 @@ describe('apiPath', () => {
     expect(handBuilt).toEqual([]);
     // The scan finds what it looks for.
     expect(files(SRC).some((f) => readFileSync(f, 'utf8').includes('apiPath`/api/orgs/${org}/apps/${app}`'))).toBe(true);
+  });
+});
+
+describe('ApiPath (compile time)', () => {
+  it('the request helpers take only a path apiPath built: a plain or hand-built string doesn’t compile', () => {
+    // Never run: `tsc -p web` (verify's typecheck) checks that each line below is refused. These are the source scan's
+    // blind spots (a concatenation, a raw segment after an apiPath result, a constant prefix), now type errors.
+    const never = (org: string, base: ApiPath) => {
+      // @ts-expect-error a plain string is no ApiPath
+      void getJson('/api/me');
+      // @ts-expect-error a hand-built template is no ApiPath
+      void postJson(`/api/orgs/${org}/apps`, {});
+      // @ts-expect-error a raw segment appended after an apiPath result is a plain string again
+      void postJson(`${base}/${org}`, {});
+      // @ts-expect-error concatenation, likewise
+      void postBytes('/api/orgs/' + org, new Uint8Array(1));
+      // @ts-expect-error useApi too
+      useApi(`/api/orgs/${org}`);
+    };
+    expect(typeof never).toBe('function');
+  });
+
+  it('withQuery adds an encoded query, leaves undefined values out, and adds no `?` for none', () => {
+    const p = apiPath`/api/orgs/${'org_a'}/audit`;
+    expect(withQuery(p, { cursor: undefined })).toBe('/api/orgs/org_a/audit');
+    expect(withQuery(p, { cursor: '12.34' })).toBe('/api/orgs/org_a/audit?cursor=12.34');
+    expect(withQuery(p, { clientId: 'a b&c=d#e', asOf: 7 })).toBe('/api/orgs/org_a/audit?clientId=a+b%26c%3Dd%23e&asOf=7');
+    expect(withQuery(p, new URLSearchParams())).toBe('/api/orgs/org_a/audit');
   });
 });
 
@@ -135,15 +166,10 @@ describe('a malformed or encoded id in the address', () => {
     ['app', '/orgs/org_a/apps/app_1%2F..%2F..%2F..%2F..%2Fx/origins'],
     ['app', '/orgs/org_a/apps/app_1%3Fx/keys'],
     ['changeId', '/orgs/org_a/apps/app_1/confirm/gc_1%2F..%2F..%2Fapps%2Fapp_2'],
-    ['changeId', `/cancel/gc_1%2F..${TOKEN}`],
-    ['changeId', `/remove/..%2Fx${TOKEN}`],
-    ['changeId', '/confirm/gc_1%3Fx'],
-    ['grantId', `/cancel-owner/og_1%2F..${TOKEN}`],
     ['keyId', '/orgs/org_a/platform-keys/..%2F..%2Forg_b%2Fplatform-keys'],
     ['keyId', '/confirm-platform-key/pkc_x%2F..'],
-    ['keyId', `/cancel-platform-key/not-a-key${TOKEN}`],
-    ['keyId', `/revoke-platform-key/${PKC}%2F..${TOKEN}`],
     ['id', '/actions/..%2Forgs%2Forg_a'],
+    ['id', `/actions/act_1${TOKEN}`],
     ['id', '/actions/act_1'],
     ['scope', '/orgs/org_a/scopes/s1%2F..%2F..%2Fapps'],
     ['month', '/orgs/org_a/statements/2026-01%2F..'],
@@ -151,10 +177,34 @@ describe('a malformed or encoded id in the address', () => {
     ['labelId', '/orgs/org_a/apps/app_1/labels/newer'],
   ];
 
-  it.each(cases)('%s: %s has no page, and nothing is fetched', async (_param, address) => {
+  it.each(cases)('%s: %s has no page, nothing is fetched and no fragment is kept', async (_param, address) => {
     at(address);
     expect(await screen.findByRole('heading', { name: 'There’s no page here' })).toBeTruthy();
     expect(calls).toEqual([]);
+    expect(window.location.hash).toBe('');
+  });
+
+  // The emailed links: a link wrapped mid-id by a mail client, or copied with a full stop after it, keeps the page's
+  // own title and "incomplete" words, and its token leaves the address bar and history at once all the same.
+  const CANCEL = 'This link is incomplete. Open the whole link from the email, or contact Journear security.';
+  const emailed: [string, string, string][] = [
+    [`/cancel/gc_1%2F..${TOKEN}`, 'Cancel this change', CANCEL],
+    [`/cancel/gc_1.${TOKEN}`, 'Cancel this change', CANCEL],
+    [`/cancel-owner/og_1%2F..${TOKEN}`, 'Cancel this new owner', CANCEL],
+    [`/cancel-platform-key/pkc_Kq2Lm9${TOKEN}`, 'Cancel this platform key', CANCEL],
+    [`/revoke-platform-key/${PKC}%2F..${TOKEN}`, 'Stop this platform key', CANCEL],
+    [`/remove/gc_1)${TOKEN}`, 'Remove a web address', 'This link is incomplete. Open the whole link from the email again, or contact Journear security.'],
+    ['/confirm/gc_1%3Fx', 'Confirm web addresses', 'This link is incomplete. Open the whole Confirm link from the email again.'],
+  ];
+
+  it.each(emailed)('an emailed link, %s: “%s”, incomplete, nothing fetched, the token dropped', async (address, title, words) => {
+    at(address);
+    expect(await screen.findByRole('heading', { name: title })).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toBe(words);
+    expect(screen.queryByText('There’s no page here')).toBeNull();
+    expect(calls).toEqual([]);
+    expect(window.location.hash).toBe('');
+    expect(window.location.href).not.toContain('TTTT');
   });
 
   it('the way back goes to the org’s apps when the org is well formed, else to the console’s start', async () => {
@@ -175,6 +225,8 @@ describe('a well-formed id', () => {
     routes['/api/orgs/org_a/apps'] = { body: { apps: [] } };
     at('/orgs/org_a');
     expect(await screen.findByRole('heading', { name: 'Apps' })).toBeTruthy();
+    // The heading can draw before the list's request goes out: wait for it, then the set is exact.
+    await waitFor(() => expect(calls).toContain('/api/orgs/org_a/apps'));
     expect(new Set(calls)).toEqual(new Set(['/api/me', '/api/orgs/org_a', '/api/orgs/org_a/apps']));
   });
 

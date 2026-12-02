@@ -24,7 +24,7 @@ function Account({ me }: { me: MeAnswer | undefined }) {
   const navigate = useNavigate();
   const signOut = async () => {
     try {
-      await postJson('/api/auth/logout', {});
+      await postJson(apiPath`/api/auth/logout`, {});
     } finally {
       navigate('/signin', { replace: true });
     }
@@ -90,12 +90,12 @@ function Layout({ me, side, children }: { me: MeAnswer | undefined; side?: React
 
 /** A signed-in page outside an org (a fresh sign-in's action page). */
 export function Framed({ children }: { children: (me: MeAnswer | undefined) => ReactNode }) {
-  const me = useApi<MeAnswer>('/api/me');
+  const me = useApi<MeAnswer>(apiPath`/api/me`);
   return <Layout me={me.data}>{children(me.data)}</Layout>;
 }
 
 export function Home() {
-  const me = useApi<MeAnswer>('/api/me');
+  const me = useApi<MeAnswer>(apiPath`/api/me`);
   const navigate = useNavigate();
   const only = me.data?.memberships.length === 1 ? me.data.memberships[0] : undefined;
   useEffect(() => {
@@ -137,7 +137,7 @@ export function Home() {
 
 export function OrgShell() {
   const { org } = useIds('org');
-  const me = useApi<MeAnswer>('/api/me');
+  const me = useApi<MeAnswer>(apiPath`/api/me`);
   const o = useApi<OrgAnswer>(apiPath`/api/orgs/${org}`);
   const base = `/orgs/${org}`;
   const nav = (

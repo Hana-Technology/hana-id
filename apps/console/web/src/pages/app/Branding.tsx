@@ -4,7 +4,7 @@
 // checks the type and size the console checks before sending, and previews the chosen file from a data: URL (the
 // CSP's img-src allows data:, never blob:). Journear re-encodes it to a 256 × 256 PNG.
 import { useEffect, useState } from 'react';
-import { postBytes, postJson, apiPath } from '../../api.ts';
+import { postBytes, postJson, apiPath, withQuery } from '../../api.ts';
 import { useTouched, useWrite } from '../../lib.tsx';
 import { ConfirmButton, Field, Panel, SaveBar, SettingRow, Why, WriteNote } from '../../ui.tsx';
 import { AppTile, useApp } from '../Apps.tsx';
@@ -52,7 +52,6 @@ export function Branding() {
   const nameBad = !name.trim();
   const renamed = name.trim() !== app.name;
   const [file, setFile] = useState<File | null>(null);
-  const base = apiPath`/api/orgs/${org}/apps/${app.id}`;
   const problem = file ? logoProblem(file) : null;
   const preview = usePreview(file);
   const can = owner && !frozen;
@@ -71,7 +70,7 @@ export function Branding() {
               touched.all();
               if (nameBad || !renamed) return;
               void named.run(async () => {
-                await postJson(`${base}/profile`, { name, expectedVersion: app.settingsVersion });
+                await postJson(apiPath`/api/orgs/${org}/apps/${app.id}/profile`, { name, expectedVersion: app.settingsVersion });
                 ctl.reload();
                 return 'Renamed.';
               });
@@ -123,7 +122,7 @@ export function Branding() {
                 onClick={() =>
                   void w.run(async () => {
                     const bytes = new Uint8Array(await file!.arrayBuffer());
-                    await postBytes(`${base}/logo?expectedVersion=${app.settingsVersion}`, bytes);
+                    await postBytes(withQuery(apiPath`/api/orgs/${org}/apps/${app.id}/logo`, { expectedVersion: app.settingsVersion }), bytes);
                     ctl.reload();
                     setFile(null);
                     return 'Logo uploaded.';
@@ -140,7 +139,7 @@ export function Branding() {
                   busy={w.busy}
                   onConfirm={() =>
                     void w.run(async () => {
-                      await postJson(`${base}/logo/remove`, { expectedVersion: app.settingsVersion });
+                      await postJson(apiPath`/api/orgs/${org}/apps/${app.id}/logo/remove`, { expectedVersion: app.settingsVersion });
                       ctl.reload();
                       return 'Logo removed.';
                     })

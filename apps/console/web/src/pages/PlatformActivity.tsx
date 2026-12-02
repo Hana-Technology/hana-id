@@ -3,7 +3,7 @@
 // a time, narrowed to one app if you like. Any member reads it, as the Audit; it changes nothing. Requests that failed
 // before Journear could tell which key sent them aren't recorded here (they are only counted, docs/partner-platform-spec.md
 // A7 "What isn't stored"). Plain words: what each request did, whether it worked, and its request ID for support.
-import { apiPath } from '../api.ts';
+import { apiPath, withQuery } from '../api.ts';
 import type { PlatformCallView } from '@hana-id/console-core';
 import { platformRouteWords } from '@hana-id/console-core/platform-words';
 import { useState } from 'react';
@@ -36,7 +36,7 @@ export function PlatformActivity() {
   const q = new URLSearchParams();
   if (app) q.set('app', app);
   if (cursor !== undefined) q.set('before', String(cursor));
-  const r = useApi<ActivityAnswer>(`${apiPath`/api/orgs/${org}/platform-activity`}${q.size ? `?${q.toString()}` : ''}`);
+  const r = useApi<ActivityAnswer>(withQuery(apiPath`/api/orgs/${org}/platform-activity`, q));
   const head = (
     <PageHeader
       title="Platform activity"

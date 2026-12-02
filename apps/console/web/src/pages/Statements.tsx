@@ -9,14 +9,14 @@ import type { StatementMeta, StatementTotals, StatementView } from '@hana-id/con
 import { STATEMENT_MONTH_RE as MONTH_RE } from '@hana-id/console-core/id-patterns';
 import { Fragment, useState } from 'react';
 import { Link } from 'react-router';
-import { apiPath } from '../api.ts';
+import { apiPath, type ApiPath, withQuery } from '../api.ts';
 import { useApi, utcMonth, when } from '../lib.tsx';
 import { CopyButton, Empty, ErrorNote, Field, Loading, PageHeader, Panel } from '../ui.tsx';
 import { useIds } from '../route-ids.tsx';
 
 
-export const statementFile = (org: string, month: string, ext: 'csv' | 'pdf'): string => apiPath`/api/orgs/${org}/statements/${month}.${ext}`;
-export const ledgerFile = (org: string, month: string, asOf?: number): string => `${apiPath`/api/orgs/${org}/ledger/${month}.csv`}${asOf === undefined ? '' : `?asOf=${asOf}`}`;
+export const statementFile = (org: string, month: string, ext: 'csv' | 'pdf'): ApiPath => apiPath`/api/orgs/${org}/statements/${month}.${ext}`;
+export const ledgerFile = (org: string, month: string, asOf?: number): ApiPath => withQuery(apiPath`/api/orgs/${org}/ledger/${month}.csv`, { asOf });
 
 const VERIFY = (
   <>

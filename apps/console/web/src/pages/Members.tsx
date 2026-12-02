@@ -6,7 +6,7 @@
 // owner can change everything); the Workspace domain is a setting row with the save bar.
 import type { MembersAnswer, OrgAnswer } from '@hana-id/console-core';
 import { useState } from 'react';
-import { postJson, apiPath } from '../api.ts';
+import { postJson, apiPath, type ApiPath } from '../api.ts';
 import { relative, useApi, useOrg, useStepUp, useTouched, useWrite, when } from '../lib.tsx';
 import { type Choice, ChoiceCards, Badge, ConfirmButton, Empty, ErrorNote, Field, Loading, PageHeader, Panel, SaveBar, SettingRow, StepUpHint, Why, WriteNote } from '../ui.tsx';
 import { useIds } from '../route-ids.tsx';
@@ -50,7 +50,7 @@ export function Members() {
   const writes = owner && !ctx?.frozen;
   const now = Date.now();
   const usableOwners = members.filter((m) => m.role === 'owner' && !m.disabled).length;
-  const cancel = (path: string, msg: string) =>
+  const cancel = (path: ApiPath, msg: string) =>
     void w.run(async () => {
       await postJson(path, {});
       r.reload();

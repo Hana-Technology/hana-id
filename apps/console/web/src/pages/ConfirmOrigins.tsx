@@ -16,7 +16,7 @@ import { useApi, useOrg, useStepUp, useWrite, when } from '../lib.tsx';
 import { Badge, Callout, ConfirmButton, ErrorNote, IdnWarning, Loading, OriginText, PageHeader, Panel, StepUpHint, Why, WriteNote } from '../ui.tsx';
 import { Framed } from './Shell.tsx';
 import { AuthCard, SignInButton } from './SignIn.tsx';
-import { useIds } from '../route-ids.tsx';
+import { IncompleteLink, useIds } from '../route-ids.tsx';
 
 type Ability = { allowed: true } | { allowed: false; reason: string; code: string };
 interface Answer {
@@ -26,6 +26,8 @@ interface Answer {
   now: number;
 }
 
+/** The Confirm link with a malformed id (also shown by CheckIds, App.tsx). */
+export const CONFIRM_INCOMPLETE = 'This link is incomplete. Open the whole Confirm link from the email again.';
 /** The Confirm link names a guarded change (CheckIds took `gc_` or `lc_`). */
 const CHANGE_ID = GUARDED_CHANGE_ID_RE;
 
@@ -74,13 +76,7 @@ export function FindConfirmation() {
     };
   }, [ok, changeId, navigate]);
   if (!ok)
-    return (
-      <AuthCard title={CONFIRM_WORDS.pageTitle}>
-        <Callout tone="danger" role="alert">
-          This link is incomplete. Open the whole Confirm link from the email again.
-        </Callout>
-      </AuthCard>
-    );
+    return <IncompleteLink title={CONFIRM_WORDS.pageTitle}>{CONFIRM_INCOMPLETE}</IncompleteLink>;
   // Signed out: sign-in always lands on the console's start page, so the visitor is told to come back by the link.
   if (state === 'signed-out')
     return (

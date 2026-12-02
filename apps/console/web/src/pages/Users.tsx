@@ -15,7 +15,7 @@
 // their own. Owners can open "This person on your apps" in a person's detail, and find a person by any app's ID; both
 // ask the server, which records each look-up in the org's Audit first. Viewers see neither (the server refuses them).
 import { useState } from 'react';
-import { ApiError, postJson, apiPath } from '../api.ts';
+import { ApiError, postJson, apiPath, withQuery } from '../api.ts';
 import { useApi, useOrg, when } from '../lib.tsx';
 import { Callout, CopyButton, Empty, ErrorNote, Field, Loading, PageHeader, Panel, ShortValue } from '../ui.tsx';
 import { useIds } from '../route-ids.tsx';
@@ -382,8 +382,7 @@ export function Users() {
   const params = new URLSearchParams();
   if (query) params.set('search', query);
   if (cursor) params.set('cursor', cursor);
-  const qs = params.toString();
-  const r = useApi<{ users: PartnerUser[]; next?: string }>(`${apiPath`/api/orgs/${org}/users`}${qs ? `?${qs}` : ''}`);
+  const r = useApi<{ users: PartnerUser[]; next?: string }>(withQuery(apiPath`/api/orgs/${org}/users`, params));
   return (
     <>
       <PageHeader title="Users" description="The people who have signed in to your apps. Each has a User ID (the ID your backend receives when they sign in, and keeps for them) and a short Support ID to quote to Journear. An email address or a name appears only once the user shares it with one of your apps." />

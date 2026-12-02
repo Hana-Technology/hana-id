@@ -119,9 +119,10 @@ describe('the email’s Confirm link', () => {
     expect(await screen.findByText(/couldn’t find these web addresses in your organisations/u)).toBeTruthy();
   });
 
-  it('a malformed link has no page; a label version’s id is no Confirm link; nothing is fetched for either (D952)', async () => {
+  it('a malformed link and a label version’s id are incomplete Confirm links; nothing is fetched for either (D952)', async () => {
     at('/confirm/not-a-change');
-    expect(await screen.findByText('There’s no page here')).toBeTruthy();
+    expect(await screen.findByText('This link is incomplete. Open the whole Confirm link from the email again.')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Confirm web addresses' })).toBeTruthy();
     expect(calls).toHaveLength(0);
     cleanup();
     at('/confirm/lc_1');

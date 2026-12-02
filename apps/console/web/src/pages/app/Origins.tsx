@@ -36,7 +36,6 @@ export function Origins() {
   const [text, setText] = useState('');
   const [frameOnly, setFrameOnly] = useState(false);
   const touched = useTouched<'origins'>();
-  const base = apiPath`/api/orgs/${org}/apps/${app.id}`;
   const add = text
     .split(/[\s,]+/u)
     .map((s) => s.trim())
@@ -119,7 +118,7 @@ export function Origins() {
                           busy={w.busy}
                           onConfirm={() =>
                             void w.run(async () => {
-                              await postJson(`${base}/origins/frame-only`, { origins: [o.origin], expectedVersion: app.originsVersion });
+                              await postJson(apiPath`/api/orgs/${org}/apps/${app.id}/origins/frame-only`, { origins: [o.origin], expectedVersion: app.originsVersion });
                               ctl.reload();
                               return FRAME_WORDS.tightenDone(o.display);
                             })
@@ -134,7 +133,7 @@ export function Origins() {
                           busy={w.busy}
                           onConfirm={() =>
                             void w.run(async () => {
-                              await postJson(`${base}/origins/remove`, { remove: [o.origin], expectedVersion: app.originsVersion });
+                              await postJson(apiPath`/api/orgs/${org}/apps/${app.id}/origins/remove`, { remove: [o.origin], expectedVersion: app.originsVersion });
                               ctl.reload();
                               return `Removed ${o.display}.`;
                             })

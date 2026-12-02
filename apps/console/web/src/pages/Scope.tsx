@@ -5,7 +5,7 @@
 // origins, and the pasted token is accepted only after the warning that it becomes public on chain. A pending change is
 // judged on the server's clock, and the page re-reads once when the next one unlocks (D701, D713).
 import { useMemo, useState } from 'react';
-import { postJson, apiPath } from '../api.ts';
+import { postJson, apiPath, withQuery } from '../api.ts';
 import { relative, useApi, useNow, useOrg, useStepUp, useWrite, when } from '../lib.tsx';
 import { Callout, ConfirmButton, CopyButton, ErrorNote, Loading, PageHeader, Panel, StepUpHint, Why, WriteNote } from '../ui.tsx';
 import { clockOffset, useReloadAt } from './Apps.tsx';
@@ -61,7 +61,7 @@ function AddClient({ org, scopeId, start, busy }: { org: string; scopeId: string
         </li>
         <li>
           {valid ? (
-            <a href={`${apiPath`/api/orgs/${org}/scopes/${scopeId}/client-proof-helper`}?clientId=${encodeURIComponent(aud.trim())}`} download>
+            <a href={withQuery(apiPath`/api/orgs/${org}/scopes/${scopeId}/client-proof-helper`, { clientId: aud.trim() })} download>
               Download the client-proof helper
             </a>
           ) : (

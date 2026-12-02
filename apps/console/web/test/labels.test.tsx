@@ -393,6 +393,19 @@ describe('the editor', () => {
     expect(await screen.findByText('A change of these request labels is already waiting (lc_1): cancel it first.')).toBeTruthy();
   });
 
+  it('a NEAR program’s account typed as `.`, `..` or another malformed id (D952): no program, nothing asked, the button free again', async () => {
+    signedIn();
+    await newEditor();
+    fireEvent.click(screen.getByLabelText(/A NEAR program/u));
+    for (const account of ['.', '..', '../x', 'Bad.Account']) {
+      fireEvent.change(screen.getByLabelText('Its account'), { target: { value: account } });
+      fireEvent.click(screen.getByRole('button', { name: 'Read it from the network' }));
+      expect(await screen.findByText('This account has no program on the NEAR test network.')).toBeTruthy();
+      expect((screen.getByRole('button', { name: 'Read it from the network' }) as HTMLButtonElement).disabled).toBe(false);
+    }
+    expect(calls.filter((c) => c.url.includes('/near-code/'))).toEqual([]);
+  });
+
   it('a NEAR program (D900): tied to its code, the code read from the network to confirm, the real window for a match and after a code change', async () => {
     signedIn();
     const H = 'GKot5hBsd81kMupNCXHaqbhv3huEbxAFMLnpcX2hniwn';

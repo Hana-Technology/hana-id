@@ -4,7 +4,7 @@
 import type { SignInError } from '@hana-id/console-core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useOutletContext } from 'react-router';
-import { ApiError, type ReturnTo, createAction, getJson } from './api.ts';
+import { ApiError, type ApiPath, type ReturnTo, createAction, getJson } from './api.ts';
 import { useToast } from './toast.tsx';
 
 export interface Loaded<T> {
@@ -16,7 +16,7 @@ export interface Loaded<T> {
 const unreachable = () => new ApiError(0, 'network', 'The console could not be reached');
 
 /** GETs `path` (null: nothing yet). A 401 (no session, or it ended) goes to /signin. */
-export function useApi<T>(path: string | null): Loaded<T> {
+export function useApi<T>(path: ApiPath | null): Loaded<T> {
   const navigate = useNavigate();
   const [state, setState] = useState<{ path: string | null; data?: T; error?: ApiError }>({ path: null });
   const [tick, setTick] = useState(0);

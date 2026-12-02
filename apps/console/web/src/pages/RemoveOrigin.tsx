@@ -6,12 +6,12 @@
 // button. Opening the page never removes anything. The link works for 7 days and once.
 import { GUARDED_CHANGE_ID_RE } from '@hana-id/console-core/id-patterns';
 import { useEffect, useRef, useState } from 'react';
-import { ApiError, postJson } from '../api.ts';
+import { ApiError, postJson, apiPath } from '../api.ts';
 import { CONFIRM_WORDS } from '../confirm-words.ts';
 import { useFragmentToken, when } from '../lib.tsx';
 import { Callout, IdnWarning, Loading, OriginText } from '../ui.tsx';
 import { AuthCard } from './SignIn.tsx';
-import { useIds } from '../route-ids.tsx';
+import { IncompleteLink, useIds } from '../route-ids.tsx';
 
 export interface RemovalPreview {
   changeId: string;
@@ -27,7 +27,9 @@ export interface RemovalPreview {
   removable: boolean;
 }
 
-const TITLE = 'Remove a web address';
+export const TITLE = 'Remove a web address';
+/** A link with no token or a malformed id (also shown by CheckIds, App.tsx). */
+export const REMOVE_INCOMPLETE = 'This link is incomplete. Open the whole link from the email again, or contact Journear security.';
 
 /** The refusals, in plain words. */
 export const REMOVE_MESSAGES: Record<string, string> = {
@@ -53,17 +55,11 @@ export function RemoveOrigin() {
   useEffect(() => {
     if (!token || !idOk || asked.current) return;
     asked.current = true;
-    postJson<RemovalPreview>('/api/remove/preview', { changeId, token }).then(setPreview, (err: unknown) => setPreview(refusal(err)));
+    postJson<RemovalPreview>(apiPath`/api/remove/preview`, { changeId, token }).then(setPreview, (err: unknown) => setPreview(refusal(err)));
   }, [token, idOk, changeId]);
   if (token === undefined) return null;
   if (!token || !idOk)
-    return (
-      <AuthCard title={TITLE}>
-        <Callout tone="danger" role="alert">
-          This link is incomplete. Open the whole link from the email again, or contact Journear security.
-        </Callout>
-      </AuthCard>
-    );
+    return <IncompleteLink title={TITLE}>{REMOVE_INCOMPLETE}</IncompleteLink>;
   if (preview === undefined)
     return (
       <AuthCard title={TITLE}>
@@ -121,7 +117,7 @@ export function RemoveOrigin() {
             disabled={state === 'busy'}
             onClick={() => {
               setState('busy');
-              postJson('/api/remove', { changeId, token }).then(
+              postJson(apiPath`/api/remove`, { changeId, token }).then(
                 () => setState('done'),
                 (err: unknown) => setState(refusal(err)),
               );

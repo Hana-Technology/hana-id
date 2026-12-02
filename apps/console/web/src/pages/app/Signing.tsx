@@ -31,7 +31,6 @@ function Policy({ chain }: { chain: ChainOwner }) {
   const step = useStepUp(org, { page: 'signing', appId: app.id });
   const [text, setText] = useState(s.policy ? JSON.stringify(s.policy.json, null, 2) : '');
   const [checked, setChecked] = useState<Checked | undefined>();
-  const base = apiPath`/api/orgs/${org}/apps/${app.id}`;
   const parentOrigin = app.origins.find((o) => o.activeFrom !== null && o.activeFrom <= ctl.serverNow())?.display ?? null;
   const pending = app.changes.some((c) => c.kind === 'policy_set' && isWaiting(c, ctl.serverNow()));
   return (
@@ -62,7 +61,7 @@ function Policy({ chain }: { chain: ChainOwner }) {
             busy={w.busy}
             onConfirm={() =>
               void w.run(async () => {
-                await postJson(`${base}/off`, { what: 'policy', expectedVersion: app.settingsVersion });
+                await postJson(apiPath`/api/orgs/${org}/apps/${app.id}/off`, { what: 'policy', expectedVersion: app.settingsVersion });
                 ctl.reload();
                 return 'The policy is off: open tabs stop auto-signing within seconds.';
               })
@@ -98,7 +97,7 @@ function Policy({ chain }: { chain: ChainOwner }) {
                   } catch {
                     throw new ApiError(400, 'bad_request', 'That isn’t valid JSON: check for a missing comma, quote or bracket.');
                   }
-                  setChecked(await postJson<Checked>(`${base}/policy/check`, { policy }));
+                  setChecked(await postJson<Checked>(apiPath`/api/orgs/${org}/apps/${app.id}/policy/check`, { policy }));
                 })
               }
             >

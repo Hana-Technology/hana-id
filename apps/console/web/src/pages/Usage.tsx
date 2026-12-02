@@ -4,7 +4,7 @@
 // failures by code), the settled gas with its relayed-then-rejected and error parts, NEAR and USD as exact decimals,
 // latencies and the unsettled events. Any member, frozen orgs included (a read; D356). Aggregates only: no end user is
 // named (the report has no per-user field). The figures are the server's: the page adds nothing up (D373).
-import { apiPath } from '../api.ts';
+import { apiPath, type ApiPath, withQuery } from '../api.ts';
 import type { AppSummary, UsageRow } from '@hana-id/console-core';
 import { useState } from 'react';
 import { useApi, utcDay } from '../lib.tsx';
@@ -21,10 +21,10 @@ interface Query {
   apps: string[];
 }
 
-export function usagePath(org: string, q: Query): string {
+export function usagePath(org: string, q: Query): ApiPath {
   const p = new URLSearchParams({ from: q.from, to: q.to, by: q.by });
   if (q.apps.length) p.set('apps', q.apps.join(','));
-  return `${apiPath`/api/orgs/${org}/usage`}?${p.toString()}`;
+  return withQuery(apiPath`/api/orgs/${org}/usage`, p);
 }
 
 const failures = (f: Record<string, number>): string =>

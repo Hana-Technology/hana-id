@@ -177,6 +177,13 @@ export function resetSession(): void {
 
 // ---- requests ----
 
+declare const API_PATH: unique symbol;
+/**
+ * A path built by `apiPath` (and `withQuery`): the only kind of path the request helpers (`getJson`, `postJson`,
+ * `postBytes`, lib.tsx `useApi`) take, so a path concatenated or interpolated by hand doesn't compile (D952).
+ */
+export type ApiPath = string & { readonly [API_PATH]: true };
+
 /**
  * An API path, with each interpolated value made one path segment (D952), as in apiPath`/api/orgs/${org}/apps/${app}`.
  * Every value is `encodeURIComponent`-ed, so a `/`, `?`, `#` or `%` in it can't reach another path, a query or a
@@ -185,7 +192,7 @@ export function resetSession(): void {
  * for a real id; it is what keeps any other value in its segment. A query string is added after it by the caller,
  * already encoded.
  */
-export function apiPath(parts: TemplateStringsArray, ...values: readonly (string | number)[]): string {
+export function apiPath(parts: TemplateStringsArray, ...values: readonly (string | number)[]): ApiPath {
   if (!parts[0]!.startsWith('/api/')) throw new Error('apiPath: an API path starts with /api/');
   let out = parts[0]!;
   values.forEach((value, i) => {
@@ -193,11 +200,21 @@ export function apiPath(parts: TemplateStringsArray, ...values: readonly (string
     if (s === '' || s === '.' || s === '..') throw new Error('apiPath: an empty or dot segment');
     out += encodeURIComponent(s) + parts[i + 1]!;
   });
-  return out;
+  return out as ApiPath;
+}
+
+/**
+ * `path` with a query string: each value (`undefined` left out) encoded by URLSearchParams; no `?` when there is none.
+ * The query is the only thing added to an ApiPath after `apiPath` built it.
+ */
+export function withQuery(path: ApiPath, query: URLSearchParams | Readonly<Record<string, string | number | undefined>>): ApiPath {
+  const q = query instanceof URLSearchParams ? query : new URLSearchParams(Object.entries(query).flatMap(([k, v]) => (v === undefined ? [] : [[k, String(v)]])));
+  const s = q.toString();
+  return (s ? `${path}?${s}` : path) as ApiPath;
 }
 
 
-export async function getJson<T>(path: string): Promise<T> {
+export async function getJson<T>(path: ApiPath): Promise<T> {
   const res = await request(path, { credentials: 'same-origin', headers: { accept: 'application/json' } });
   if (!res.ok) throw await errorOf(res);
   const body = (await res.json()) as T;
@@ -205,7 +222,7 @@ export async function getJson<T>(path: string): Promise<T> {
   return body;
 }
 
-export async function postJson<T>(path: string, body: unknown): Promise<T> {
+export async function postJson<T>(path: ApiPath, body: unknown): Promise<T> {
   // Serialised once: a retry after a new sign-in sends these same bytes.
   const res = await request(path, {
     method: 'POST',
@@ -222,12 +239,12 @@ export const nav = { assign: (url: string): void => window.location.assign(url) 
 
 /** Starts a Google sign-in: asks the backend for a flow, then sends the whole window to the auth origin. */
 export async function startSignIn(invite?: string): Promise<void> {
-  const { startUrl } = await postJson<{ startUrl: string }>('/api/auth/start', { purpose: 'login', ...(invite ? { invite } : {}) });
+  const { startUrl } = await postJson<{ startUrl: string }>(apiPath`/api/auth/start`, { purpose: 'login', ...(invite ? { invite } : {}) });
   nav.assign(startUrl);
 }
 
 /** A raw-body POST (the logo upload: `application/octet-stream`, the one non-JSON write the console takes). */
-export async function postBytes<T>(path: string, bytes: Uint8Array<ArrayBuffer>, contentType = 'application/octet-stream'): Promise<T> {
+export async function postBytes<T>(path: ApiPath, bytes: Uint8Array<ArrayBuffer>, contentType = 'application/octet-stream'): Promise<T> {
   const res = await request(path, {
     method: 'POST',
     credentials: 'same-origin',

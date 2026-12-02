@@ -5,7 +5,7 @@ import type { AuditAnswer, PartnerAuditEntry } from '@hana-id/console-core';
 import { actionLabel, detailFields as coreDetailFields, detailValue as coreDetailValue, entryLabel } from '@hana-id/console-core/audit-words';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { ApiError, getJson, apiPath } from '../api.ts';
+import { ApiError, getJson, apiPath, withQuery } from '../api.ts';
 import { when } from '../lib.tsx';
 import { Badge, Empty, ErrorNote, Loading, PageHeader } from '../ui.tsx';
 import { useIds } from '../route-ids.tsx';
@@ -66,7 +66,7 @@ export function Audit() {
   const load = async (cursor?: string) => {
     setLoading(true);
     try {
-      const page = await getJson<AuditAnswer>(`${apiPath`/api/orgs/${org}/audit`}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+      const page = await getJson<AuditAnswer>(withQuery(apiPath`/api/orgs/${org}/audit`, { cursor }));
       setEntries((prev) => (cursor ? [...prev, ...page.entries] : page.entries));
       if (page.keyLabels) setKeyLabels((prev) => ({ ...prev, ...page.keyLabels }));
       setNext(page.next);

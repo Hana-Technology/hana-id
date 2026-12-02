@@ -14,12 +14,13 @@ import { Sessions } from './pages/app/Sessions.tsx';
 import { Signing } from './pages/app/Signing.tsx';
 import { Suspend } from './pages/app/Suspend.tsx';
 import { Audit } from './pages/Audit.tsx';
-import { CancelChange, CancelOwner, CancelPlatformKey, RevokePlatformKey } from './pages/Cancel.tsx';
-import { ConfirmOrigins, FindConfirmation } from './pages/ConfirmOrigins.tsx';
+import { CANCEL_INCOMPLETE, CANCEL_TITLES, CancelChange, CancelOwner, CancelPlatformKey, RevokePlatformKey } from './pages/Cancel.tsx';
+import { CONFIRM_INCOMPLETE, ConfirmOrigins, FindConfirmation } from './pages/ConfirmOrigins.tsx';
+import { CONFIRM_WORDS } from './confirm-words.ts';
 import { ConfirmPlatformKey, PlatformKeyPage, PlatformKeys } from './pages/PlatformKeys.tsx';
 import { PlatformActivity } from './pages/PlatformActivity.tsx';
 import { Members } from './pages/Members.tsx';
-import { RemoveOrigin } from './pages/RemoveOrigin.tsx';
+import { REMOVE_INCOMPLETE, RemoveOrigin, TITLE as REMOVE_TITLE } from './pages/RemoveOrigin.tsx';
 import { ScopePage } from './pages/Scope.tsx';
 import { StatementPage, Statements } from './pages/Statements.tsx';
 import { Framed, Home, OrgShell } from './pages/Shell.tsx';
@@ -28,7 +29,8 @@ import { NotFound } from './pages/NotFound.tsx';
 import { Upgrades } from './pages/Upgrades.tsx';
 import { Usage } from './pages/Usage.tsx';
 import { Users } from './pages/Users.tsx';
-import { CheckIds } from './route-ids.tsx';
+import { CheckIds, IncompleteLink } from './route-ids.tsx';
+import { ErrorBoundary } from './boundary.tsx';
 import { ToastProvider } from './toast.tsx';
 import { Loading } from './ui.tsx';
 
@@ -45,20 +47,14 @@ const labels = (
 
 export function App() {
   return (
+    <ErrorBoundary>
     <ToastProvider>
     <Routes>
       {/* D952: every id in the address is checked (route-ids.tsx) before a page reads it or anything is fetched. */}
       <Route element={<CheckIds />}>
         <Route path="/signin" element={<SignIn />} />
         <Route path="/invite" element={<Invite />} />
-        <Route path="/cancel/:changeId" element={<CancelChange />} />
-        <Route path="/cancel-owner/:grantId" element={<CancelOwner />} />
-        <Route path="/cancel-platform-key/:keyId" element={<CancelPlatformKey />} />
-        <Route path="/revoke-platform-key/:keyId" element={<RevokePlatformKey />} />
         <Route path="/confirm-platform-key/:keyId" element={<Framed>{() => <ConfirmPlatformKey />}</Framed>} />
-        {/* D931: the email's Confirm link (finds the org, then the page below) and the confirmation notice's removal link. */}
-        <Route path="/confirm/:changeId" element={<FindConfirmation />} />
-        <Route path="/remove/:changeId" element={<RemoveOrigin />} />
         <Route path="/actions/:id" element={<Framed>{(me) => <ActionPage me={me} />}</Framed>} />
         <Route path="/" element={<Home />} />
         <Route path="/orgs/:org" element={<OrgShell />}>
@@ -92,7 +88,28 @@ export function App() {
         </Route>
         <Route path="*" element={<Home />} />
       </Route>
+      {/* The emailed links: an id CheckIds refuses gets the page's own title and "This link is incomplete" (D952). */}
+      <Route element={<CheckIds incomplete={<IncompleteLink title={CANCEL_TITLES.change}>{CANCEL_INCOMPLETE}</IncompleteLink>} />}>
+        <Route path="/cancel/:changeId" element={<CancelChange />} />
+      </Route>
+      <Route element={<CheckIds incomplete={<IncompleteLink title={CANCEL_TITLES.owner}>{CANCEL_INCOMPLETE}</IncompleteLink>} />}>
+        <Route path="/cancel-owner/:grantId" element={<CancelOwner />} />
+      </Route>
+      <Route element={<CheckIds incomplete={<IncompleteLink title={CANCEL_TITLES.key}>{CANCEL_INCOMPLETE}</IncompleteLink>} />}>
+        <Route path="/cancel-platform-key/:keyId" element={<CancelPlatformKey />} />
+      </Route>
+      <Route element={<CheckIds incomplete={<IncompleteLink title={CANCEL_TITLES.stopKey}>{CANCEL_INCOMPLETE}</IncompleteLink>} />}>
+        <Route path="/revoke-platform-key/:keyId" element={<RevokePlatformKey />} />
+      </Route>
+      {/* D931: the email's Confirm link (finds the org, then its page) and the confirmation notice's removal link. */}
+      <Route element={<CheckIds incomplete={<IncompleteLink title={CONFIRM_WORDS.pageTitle}>{CONFIRM_INCOMPLETE}</IncompleteLink>} />}>
+        <Route path="/confirm/:changeId" element={<FindConfirmation />} />
+      </Route>
+      <Route element={<CheckIds incomplete={<IncompleteLink title={REMOVE_TITLE}>{REMOVE_INCOMPLETE}</IncompleteLink>} />}>
+        <Route path="/remove/:changeId" element={<RemoveOrigin />} />
+      </Route>
     </Routes>
     </ToastProvider>
+    </ErrorBoundary>
   );
 }

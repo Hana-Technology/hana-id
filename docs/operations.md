@@ -4221,8 +4221,8 @@ which Hana can’t allow here until passkeys are available. Contact Hana."). A c
 **An owner who joins later** (an owner invited after step 5) isn't an on-chain owner: their console shows a note
 instead of the Origins and Signing forms, naming the owners who are on-chain owners ("Ask … to add them, or to make you
 an on-chain owner on the wallet settings page", D954, D955). An existing on-chain owner opens the scope's page (the
-partner console's **Wallet settings** page), which lists them as missing on chain, and clicks **Propose: set the
-on-chain owners to your organisation's owners**; after the scope's timelock (`changeDelayMs`) any owner clicks
+partner console's **Wallet settings** page), which lists them as missing on chain, and clicks
+**Propose: set the on-chain owners to your organisation's owners**; after the scope's timelock (`changeDelayMs`) any owner clicks
 **Execute** there. No staff step. That proposal keeps the scope's NEAR owners and is refused above 5 in all ("There can
 be at most 5 on-chain owners, …: remove owners in the organisation first"); the page and the app tabs' notes say so
 beforehand when the organisation's owners plus those NEAR owners come to more than 5 (D955).

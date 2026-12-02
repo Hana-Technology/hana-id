@@ -151,9 +151,9 @@ yours who is an on-chain owner), or, when none of your owners is one, to contact
 app for now (they take effect after the security delay, up to 24 hours). Removing an
 origin or the policy, turning raw signing off, suspending and revoking keys work for every owner. An owner invited
 after your scope was set up becomes an on-chain owner like this: an on-chain owner opens the **Wallet settings** page
-(linked from that note and from **Login & sessions**), which lists the owners missing on chain, and clicks **Propose:
-set the on-chain owners to your organisation's owners** (confirmed with Google). The change waits the contract's
-timelock, then any owner clicks **Execute** on the same page. A scope has at most 5 on-chain owners: that proposal
+(linked from that note and from **Login & sessions**), which lists the owners missing on chain, and clicks
+**Propose: set the on-chain owners to your organisation's owners** (confirmed with Google). The change waits the
+contract's timelock, then any owner clicks **Execute** on the same page. A scope has at most 5 on-chain owners: that proposal
 keeps any NEAR account owners and is refused while they and your owners come to more than 5 (the page says so). If
 none of your owners is an on-chain owner, contact Journear.
 

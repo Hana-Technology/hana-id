@@ -539,6 +539,8 @@ export const STATUS_IDLE_READ_MS = 5 * 60_000;
  * can't hold the one check in flight, and with it every later check and the background timer, for good.
  */
 export const STATUS_READ_TIMEOUT_MS = 15_000;
+/** D949: how long a logout's detached server revoke may take (both attempts) before it is given up. */
+export const LOGOUT_REVOKE_TIMEOUT_MS = 15_000;
 /** After the API showed it lacks POST /v1/vault/share-status, the light read is tried again this much later. */
 export const SHARE_STATUS_REPROBE_MS = 30 * 60_000;
 /** The pre-signature re-read is waited for this long at most; a slower one counts as no answer (the grace applies). */
@@ -2234,17 +2236,30 @@ export class Vault {
       .catch(() => undefined);
   }
 
-  /** Revokes a share this tab no longer uses (best effort; one retry on 409 bad_counter). No record change. */
-  private async revokeDetached(s: { keyPair: CryptoKeyPair; share: Share | null }): Promise<void> {
+  /**
+   * Revokes a share this tab no longer uses (best effort; one retry on 409 bad_counter). No record change. `o` is for a
+   * logout's revoke (`revokeAfterLogout`): its deadline's signal, and keepalive.
+   */
+  private async revokeDetached(s: { keyPair: CryptoKeyPair; share: Share | null }, o: { signal?: AbortSignal; keepalive?: boolean } = {}): Promise<void> {
     const share = s.share;
     if (!share) return;
     try {
-      await this.callShare(s.keyPair, share.shareId, share.counter + 1, 'revoke');
+      await this.callShare(s.keyPair, share.shareId, share.counter + 1, 'revoke', o);
     } catch (e) {
       const expected = e instanceof ApiError ? badCounterExpected(e) : null;
-      if (expected === null) throw e;
-      await this.callShare(s.keyPair, share.shareId, expected, 'revoke');
+      if (expected === null || o.signal?.aborted) throw e;
+      await this.callShare(s.keyPair, share.shareId, expected, 'revoke', o);
     }
+  }
+
+  /**
+   * A logout's server revoke (D949): detached from the reply, which has already gone, and best effort. It ends at
+   * LOGOUT_REVOKE_TIMEOUT_MS; keepalive lets a request already sent finish after this frame is gone (a reload or
+   * navigation right after the logout). The session key is held by this call only, never stored, and dropped when it
+   * settles. A failure is not logged: the share dies at its idle limit and, with the record deleted, opens nothing.
+   */
+  private revokeAfterLogout(s: { keyPair: CryptoKeyPair; share: Share }): Promise<void> {
+    return this.withTimeout(LOGOUT_REVOKE_TIMEOUT_MS, (signal) => this.revokeDetached(s, { signal, keepalive: true })).catch(() => undefined);
   }
 
   /**
@@ -2647,8 +2662,14 @@ export class Vault {
 
   /** One signed share call with an explicit counter. */
   private callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock'): Promise<{ ks: number[]; counter: number; absExpiresAtMs: number; timings?: unknown }>;
-  private callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'touch' | 'revoke' | 'revoke-all'): Promise<unknown>;
-  private async callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock' | 'touch' | 'revoke' | 'revoke-all'): Promise<unknown> {
+  private callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'touch' | 'revoke' | 'revoke-all', o?: { signal?: AbortSignal; keepalive?: boolean }): Promise<unknown>;
+  private async callShare(
+    keyPair: CryptoKeyPair,
+    shareId: Uint8Array,
+    counter: number,
+    action: 'unlock' | 'touch' | 'revoke' | 'revoke-all',
+    o: { signal?: AbortSignal; keepalive?: boolean } = {},
+  ): Promise<unknown> {
     const payload = action === 'unlock' ? vaultPayload.unlock() : action === 'touch' ? vaultPayload.touch() : action === 'revoke' ? vaultPayload.revoke() : vaultPayload.revokeAll();
     const signature = await signVaultMessage(keyPair.privateKey, { signer: this.env.signer, appId: this.config.appId, shareId, counter, payload });
     const body = { shareId: Array.from(shareId), counter, signature: Array.from(signature) };
@@ -2659,7 +2680,7 @@ export class Vault {
       case 'touch':
         return api.touch(body);
       case 'revoke':
-        return api.revoke(body);
+        return api.revoke(body, o);
       case 'revoke-all':
         return api.revokeAll(body);
     }
@@ -2738,11 +2759,18 @@ export class Vault {
   // ---- logout and lost device ----
 
   /**
-   * Logout (docs/batch-b-spec.md "Logout") is app-wide on this device. Under the per-app lock: this tab's share is
-   * revoked, so is the record's when it belongs to another session (a newer login in another tab, with the record's own
-   * session key), and the record is deleted. Then PRK is zeroed and `logout` is broadcast, so every tab of the app ends
-   * its session. 404 and 410 mean already revoked; anything else (network) still ends the session here: a share left
-   * live dies at its idle limit, and without the record its K_s opens nothing.
+   * Logout (docs/batch-b-spec.md "Logout") is app-wide on this device, and local first (D949): the device is signed out
+   * before the reply, and the API is told after it.
+   *
+   *  1. A sign-in or link pending in this tab is aborted (`login_cancelled`), and a share still being made is cancelled.
+   *  2. This tab's session ends at once: PRK zeroed, open approval windows and an export ended (endSession).
+   *  3. Under the per-app lock, with no network call: the record is read (a newer session's share, from a login in
+   *     another tab, is kept with the record's session key for its revoke), deleted, and `logout` is broadcast, so
+   *     every tab of the app ends its session.
+   *  4. The reply (`accountsChanged` null, then hana_logout's answer).
+   *  5. The shares are revoked on the API, detached and best effort (revokeAfterLogout). 404 and 410 mean already
+   *     revoked; a failure, a timeout or this frame going away leaves a share that dies at its idle limit, and without
+   *     the record its K_s opens nothing.
    */
   private async logout(): Promise<void> {
     const s = this.live();
@@ -2760,27 +2788,38 @@ export class Vault {
       s.consent = null;
       if (id) this.sendConsentRevoke({ keyPair: s.keyPair, sessionPk: s.sessionPk, share: null }, id);
     }
-    const store = this.store;
-    const own = s?.share ? { keyPair: s.keyPair, sessionPk: s.sessionPk, share: s.share } : null;
-    if (store || own) {
-      await this.o.locks
-        .request(this.lockName, async () => {
-          const read = store ? await this.readRecord().catch(() => null) : null;
-          const record = read && read !== 'invalid' ? read : null;
-          const mine = own && record && sameSession(record, { sessionPk: own.sessionPk, shareId: own.share.shareId }) ? record : null;
-          if (own) await this.revokeDetached({ keyPair: own.keyPair, share: { ...own.share, counter: Math.max(own.share.counter, mine?.counter ?? 0) } }).catch(() => undefined);
-          if (record && !mine) {
-            await this.revokeDetached({ keyPair: record.sessionKeyPair, share: { shareId: record.shareId, counter: record.counter, createdAt: null } }).catch(() => undefined);
-          }
-          if (store) await this.dropRecordAt(store).catch(() => undefined);
-        })
-        .catch(() => undefined);
-    }
+    // What the server revoke needs (the session key and the share), kept only until that call settles.
+    const own = s?.share ? { keyPair: s.keyPair, sessionPk: s.sessionPk, share: { ...s.share } } : null;
     if (s && this.session === s) this.endSession(false);
     const wasDormant = this.dormant !== null;
     this.dropDormant(false);
-    this.channel?.postMessage({ v: 1, t: 'logout' });
+    const store = this.store;
+    // Set under the lock (a closure, so typed by hand): a newer session's share found in the record, and this one's counter.
+    const found: { other: { keyPair: CryptoKeyPair; share: Share } | null; counter: number } = { other: null, counter: 0 };
+    let announced = false;
+    const announce = (): void => {
+      if (announced) return;
+      announced = true;
+      this.channel?.postMessage({ v: 1, t: 'logout' });
+    };
+    if (store) {
+      await this.o.locks
+        .request(this.lockName, async () => {
+          const read = await this.readRecord().catch(() => null);
+          const record = read && read !== 'invalid' ? read : null;
+          const mine = own && record && sameSession(record, { sessionPk: own.sessionPk, shareId: own.share.shareId }) ? record : null;
+          if (mine) found.counter = mine.counter;
+          if (record && !mine) found.other = { keyPair: record.sessionKeyPair, share: { shareId: record.shareId, counter: record.counter, createdAt: null } };
+          await this.dropRecordAt(store).catch(() => undefined);
+          announce();
+        })
+        .catch(() => undefined);
+    }
+    // Without a store, or if the lock failed: the other tabs still end.
+    announce();
     if (s || wasDormant) this.emit('accountsChanged', { addresses: null });
+    if (own) void this.revokeAfterLogout({ keyPair: own.keyPair, share: { ...own.share, counter: Math.max(own.share.counter, found.counter) } });
+    if (found.other) void this.revokeAfterLogout(found.other);
   }
 
   private async revokeOtherDevices(): Promise<PortResultMap['hana_revokeOtherDevices']> {

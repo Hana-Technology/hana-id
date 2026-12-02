@@ -530,6 +530,11 @@ export class HanaClient extends Emitter<HanaEvents> {
     this.#attempt?.cancel();
   }
 
+  /**
+   * Signs this app out on this device, in every tab, for every chain. Resolves once the device is signed out (the saved
+   * sign-in deleted, keys wiped, open windows ended, the other tabs told); Journear Passport's servers are told right
+   * after, in the background, so a reload straight after it stays signed out.
+   */
   logout(): Promise<void> {
     const run = this.#logout();
     const settled = run.then(

@@ -547,7 +547,7 @@ export function startVaultPage(deps: VaultPageDeps): void {
     const c = client;
     if (!c) return;
     await c.logout();
-    logEvent('Logged out: share revoked, record deleted; other tabs of this app should log out too');
+    logEvent('Logged out on this device: record deleted, other tabs told; the share is revoked on the API in the background');
   }
 
   async function revokeOthers(): Promise<void> {

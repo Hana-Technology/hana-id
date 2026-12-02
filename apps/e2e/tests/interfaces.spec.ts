@@ -134,7 +134,8 @@ test.describe('EVM', () => {
     expect(await b.evaluate(() => (window as any).e2e.events.filter((e: { name: string }) => e.name === 'disconnect').map((e: { data: unknown }) => e.data))).toEqual([{ code: 4900 }]);
     expect(await sdkDisconnects(a)).toEqual([]);
     expect(await vaultRecordKeys(a)).toEqual([]);
-    expect((await shares(app)).every((x) => x.revoked)).toBe(true);
+    // The API is told after the device is signed out (D949).
+    await expect.poll(async () => (await shares(app)).every((x) => x.revoked)).toBe(true);
     await b.reload();
     await waitReady(b);
     expect(await status(b)).toBe('logged_out');

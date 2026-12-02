@@ -11,7 +11,8 @@
 // | wallet_revokePermissions | MetaMask's MIP-2, `[{ eth_accounts: {} }]` → null (D949): signs this app out on this device, exactly as hana.logout() (wagmi's disconnect sends it). Naming only other permissions revokes nothing (none is held) → null; malformed params are -32602. No popup. A second call while one runs joins it. A host without `logout` answers 4200 |
 //
 // eth_accounts and eth_requestAccounts made while any sign-out of this client runs (hana.logout(), the SWK module's
-// disconnect, wallet_revokePermissions) wait for it, at most SIGN_OUT_WAIT_MS, then answer as usual (D949).
+// disconnect, wallet_revokePermissions) wait for it, at most SIGN_OUT_WAIT_MS, then answer as usual (D949). The vault's
+// logout replies once the device is signed out, before the API is told, so the wait is normally a few milliseconds.
 // | eth_sign and other signing or wallet methods (wallet_requestPermissions, wallet_getPermissions included) | 4200 |
 // | read-only methods (READ_ONLY_METHODS) | forwarded to the current chain's rpcUrl |
 // | eth_sendRawTransaction | forwarded to the current chain's rpcUrl: it broadcasts what the dapp already signed |
@@ -117,7 +118,8 @@ export const CALLS_VERSION = '2.0.0';
 
 /**
  * How long eth_accounts and eth_requestAccounts wait for a sign-out in flight before answering as usual, so a stalled
- * network can't hang them.
+ * vault can't hang them. A sign-out answers once the device is signed out, without waiting for the network, so the
+ * wait is normally short.
  */
 export const SIGN_OUT_WAIT_MS = 5_000;
 

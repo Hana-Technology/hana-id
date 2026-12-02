@@ -113,8 +113,14 @@ export class VaultApi {
     return { res, body };
   }
 
-  private async post<T>(path: string, payload: object, check: (v: unknown) => v is T, pick: (body: Record<string, unknown>) => unknown = (b) => b): Promise<{ value: T; nearTx: string | null }> {
-    const { res, body } = await this.request(path, { method: 'POST', headers: this.headers(true), body: JSON.stringify(payload) });
+  private async post<T>(
+    path: string,
+    payload: object,
+    check: (v: unknown) => v is T,
+    pick: (body: Record<string, unknown>) => unknown = (b) => b,
+    extra: Pick<RequestInit, 'signal' | 'keepalive'> = {},
+  ): Promise<{ value: T; nearTx: string | null }> {
+    const { res, body } = await this.request(path, { method: 'POST', headers: this.headers(true), body: JSON.stringify(payload), ...extra });
     const value = pick(body);
     if (!check(value)) throw new ApiError(res.status, 'bad_response', `Unexpected ${path} response`, str(body.nearTx), str(body.requestId));
     return { value, nearTx: str(body.nearTx) };
@@ -242,8 +248,12 @@ export class VaultApi {
     return (await this.post('/v1/vault/touch', body, isTouchResponse)).value;
   }
 
-  async revoke(body: ShareActionBody): Promise<void> {
-    await this.post('/v1/vault/revoke', body, isRevokeShareResponse);
+  /**
+   * POST /v1/vault/revoke. `o.signal` ends the wait; `o.keepalive` lets the request finish after this frame is gone (a
+   * logout's revoke runs after the reply, D949): the body is a few hundred bytes, far under the browser's keepalive cap.
+   */
+  async revoke(body: ShareActionBody, o: { signal?: AbortSignal; keepalive?: boolean } = {}): Promise<void> {
+    await this.post('/v1/vault/revoke', body, isRevokeShareResponse, undefined, { ...(o.signal ? { signal: o.signal } : {}), ...(o.keepalive ? { keepalive: true } : {}) });
   }
 
   async revokeAll(body: ShareActionBody): Promise<RevokeAllResponse> {

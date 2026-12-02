@@ -7,7 +7,7 @@ import { toHex } from '@hana-id/core';
 import { openRecordStore, recordKey } from '../../src/vault/record.ts';
 import { bytesEqual } from '@hana-id/core';
 import type { Channel } from '../../src/vault/runtime.ts';
-import { TOUCH_EVERY_MS } from '../../src/vault/vault.ts';
+import { LOGOUT_REVOKE_TIMEOUT_MS, TOUCH_EVERY_MS } from '../../src/vault/vault.ts';
 import { OTHER as OTHER_STELLAR, PASSPHRASE } from './chains.ts';
 import {
   APP_ID,
@@ -32,6 +32,7 @@ import {
   popupHello,
   readyTab,
   sleepReal,
+  type ApiCall,
 } from './harness.ts';
 
 let g: Google;
@@ -456,6 +457,8 @@ describe('the share and record after the login is reported (D79)', () => {
     const browser = new Browser();
     const old = await loggedIn(browser);
     await old.first.request('hana_logout');
+    // The logout's server revoke follows its reply (D949): let it land before the share is made live again.
+    await until(() => liveShares(browser).length === 0, 'the old share revoked');
     for (const s of browser.backend.shares.values()) s.revoked = false;
     const gate = gateShares(browser);
     const t = await tab(browser);
@@ -548,9 +551,10 @@ describe('tabs', () => {
     expect((await first.request('hana_logout')).result).toBeNull();
     expect(prk1.every((b) => b === 0)).toBe(true);
     expect(await stored(browser)).toBeUndefined();
+    // The server revoke follows the reply (D949).
+    await until(() => [...browser.backend.shares.values()][0]!.revoked, 'the share revoked');
     const revoke = browser.backend.calls.find((c) => c.path === '/v1/vault/revoke')!;
     expect((revoke.body as { counter: number }).counter).toBe(2);
-    expect([...browser.backend.shares.values()][0]!.revoked).toBe(true);
     expect(await first.waitEvent('accountsChanged', 1)).toEqual({ addresses: null });
     expect(await second.waitEvent('disconnect')).toEqual({ code: 4900 });
     expect(prk2.every((b) => b === 0)).toBe(true);
@@ -602,7 +606,7 @@ describe('tabs', () => {
     // A logs out with no session of its own: still app-wide on this device.
     expect((await a.request('hana_logout')).result).toBeNull();
     expect(await stored(browser)).toBeUndefined();
-    expect(liveShares(browser)).toHaveLength(0);
+    await until(() => liveShares(browser).length === 0, 'every share revoked');
     expect(await b.waitEvent('disconnect')).toEqual({ code: 4900 });
     expect(await statusOf(b)).toBe('logged_out');
     // A reload stays logged out.
@@ -656,6 +660,159 @@ describe('tabs', () => {
     await first.request('hana_logout');
     expect(await stored(browser)).toBeUndefined();
     expect((await first.request('hana_status')).result).toMatchObject({ status: 'logged_out' });
+  });
+});
+
+/** Holds every POST /v1/vault/revoke until `release()`; each one ends early, as a network error, if its signal aborts. */
+function holdRevokes(browser: Browser): { release: () => void; calls: () => ApiCall[] } {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  const calls: ApiCall[] = [];
+  browser.backend.overrides.set('/v1/vault/revoke', async (call) => {
+    calls.push(call);
+    await new Promise<void>((resolve, reject) => {
+      void released.then(resolve);
+      call.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    });
+    return undefined;
+  });
+  return { release, calls: () => calls };
+}
+
+/** Every console method, spied and silenced: a logout's revoke must log nothing at all. */
+function spyConsole(): { said: () => unknown[][]; restore: () => void } {
+  const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => undefined));
+  return { said: () => spies.flatMap((sp) => sp.mock.calls), restore: () => spies.forEach((sp) => sp.mockRestore()) };
+}
+
+describe('logout is local first: the device is signed out before the API answers (D949)', () => {
+  it('replies before the server revoke answers: record deleted, PRK zeroed, other tabs ended; the revoke lands after', async () => {
+    const { browser, first } = await loggedIn();
+    const second = await tab(browser);
+    const prk1 = prkOf(first)!;
+    const prk2 = prkOf(second)!;
+    const held = holdRevokes(browser);
+    expect((await first.request('hana_logout')).result).toBeNull();
+    // Signed out on this device while the API has not answered.
+    expect(prk1.every((b) => b === 0)).toBe(true);
+    expect(await stored(browser)).toBeUndefined();
+    expect(await statusOf(first)).toBe('logged_out');
+    expect(await second.waitEvent('disconnect')).toEqual({ code: 4900 });
+    expect(prk2.every((b) => b === 0)).toBe(true);
+    await until(() => held.calls().length === 1, 'the revoke sent');
+    expect(liveShares(browser)).toHaveLength(1);
+    // Sent with keepalive (it may outlive the frame) and a deadline.
+    expect(held.calls()[0]!.keepalive).toBe(true);
+    expect(held.calls()[0]!.signal).toBeDefined();
+    // A reload in the meantime finds nothing.
+    expect((await (await tab(browser)).ready()).status).toBe('logged_out');
+    held.release();
+    await until(() => liveShares(browser).length === 0, 'the share revoked');
+  });
+
+  it('an approval window open in another tab ends before the server answers', async () => {
+    const { browser, first } = await loggedIn();
+    const second = await tab(browser);
+    const reply = second.request('stellar_signMessage', { message: 'hello' });
+    await until(() => second.launcher.label === 'Review in Journear Passport', 'the launcher');
+    const popup = openApproval(second);
+    await popup.next('hana:approve-request');
+    const held = holdRevokes(browser);
+    await first.request('hana_logout');
+    expect((await reply).error?.code).toBe(4900);
+    expect(popup.closed).toBe(true);
+    // Nothing was signed, and the API still hasn't answered.
+    expect(liveShares(browser)).toHaveLength(1);
+    held.release();
+    await until(() => liveShares(browser).length === 0, 'the share revoked');
+  });
+
+  it('the per-app lock is not held across the revoke: a sign-in in another tab is stored while it is in flight', async () => {
+    const { browser, first } = await loggedIn();
+    const held = holdRevokes(browser);
+    await first.request('hana_logout');
+    await until(() => held.calls().length === 1, 'the revoke sent');
+    const b = await tab(browser);
+    await login(b, g, { sub: '220000000000000000001' });
+    // persistLogin writes the record under the same lock.
+    await until(async () => (await stored(browser))?.path === `${SCOPE}#google#220000000000000000001#0`, 'the new record');
+    browser.backend.overrides.delete('/v1/vault/revoke');
+    held.release();
+    await until(() => liveShares(browser).length === 1, 'the old share revoked');
+    expect(await statusOf(b)).toBe('logged_in');
+    expect(bytesEqual(liveShares(browser)[0]!.shareId, shareIdOf(b)!)).toBe(true);
+  });
+
+  it('a revoke that fails leaves the device signed out and logs nothing', async () => {
+    const { browser, first } = await loggedIn();
+    const quiet = spyConsole();
+    try {
+      browser.backend.overrides.set('/v1/vault/revoke', () => {
+        throw new TypeError('Failed to fetch');
+      });
+      expect((await first.request('hana_logout')).result).toBeNull();
+      await until(() => browser.backend.count('/v1/vault/revoke') === 1, 'the revoke tried');
+      await sleepReal(20);
+      expect(await stored(browser)).toBeUndefined();
+      expect(await statusOf(first)).toBe('logged_out');
+      expect((await (await tab(browser)).ready()).status).toBe('logged_out');
+      expect(quiet.said()).toEqual([]);
+    } finally {
+      quiet.restore();
+    }
+  });
+
+  it('a revoke that never answers is given up at its deadline; the device stays signed out and nothing is logged', async () => {
+    const { browser, first } = await loggedIn();
+    const quiet = spyConsole();
+    try {
+      const held = holdRevokes(browser);
+      expect((await first.request('hana_logout')).result).toBeNull();
+      await until(() => held.calls().length === 1, 'the revoke sent');
+      const signal = held.calls()[0]!.signal!;
+      browser.timers.advance(LOGOUT_REVOKE_TIMEOUT_MS - 1);
+      expect(signal.aborted).toBe(false);
+      browser.timers.advance(1);
+      expect(signal.aborted).toBe(true);
+      await sleepReal(20);
+      // No second attempt after the deadline; the share is left to its idle limit.
+      expect(held.calls()).toHaveLength(1);
+      expect(liveShares(browser)).toHaveLength(1);
+      expect(await stored(browser)).toBeUndefined();
+      expect(await statusOf(first)).toBe('logged_out');
+      expect(quiet.said()).toEqual([]);
+    } finally {
+      quiet.restore();
+    }
+  });
+
+  it('two logouts at once, in two tabs and twice in one tab: all answer, nothing stays stored or live', async () => {
+    const { browser, first } = await loggedIn();
+    const second = await tab(browser);
+    const held = holdRevokes(browser);
+    const replies = await Promise.all([first.request('hana_logout'), second.request('hana_logout'), first.request('hana_logout')]);
+    expect(replies.map((r) => r.result)).toEqual([null, null, null]);
+    expect(await stored(browser)).toBeUndefined();
+    expect(await statusOf(first)).toBe('logged_out');
+    expect(await statusOf(second)).toBe('logged_out');
+    browser.backend.overrides.delete('/v1/vault/revoke');
+    held.release();
+    await until(() => liveShares(browser).length === 0, 'the share revoked');
+  });
+
+  it('a sign-in pending in this tab is cancelled and cannot complete after the logout', async () => {
+    const browser = new Browser();
+    const t = await tab(browser);
+    const pending = t.request('hana_login');
+    const run = await popupHello(t);
+    expect((await t.request('hana_logout')).result).toBeNull();
+    expect((await pending).error?.code).toBe('login_cancelled');
+    // The sign-in window finishing afterwards changes nothing.
+    await deliverToken(t, g, run);
+    await sleepReal(60);
+    expect(browser.backend.count('/v1/login')).toBe(0);
+    expect(await statusOf(t)).toBe('logged_out');
+    expect(await stored(browser)).toBeUndefined();
   });
 });
 
@@ -845,7 +1002,7 @@ describe('in-memory idle limit (Q28)', () => {
     second.browser.timers.advance(IDLE);
     expect(liveShares(second.browser)).toHaveLength(1);
     await second.first.request('hana_logout');
-    expect(liveShares(second.browser)).toHaveLength(0);
+    await until(() => liveShares(second.browser).length === 0, 'the share revoked');
     expect(await stored(second.browser)).toBeUndefined();
     expect(await statusOf(second.first)).toBe('logged_out');
   });
@@ -915,6 +1072,7 @@ describe('lost device', () => {
     // An older device's share.
     const old = await loggedIn(browser);
     await old.first.request('hana_logout');
+    await until(() => liveShares(browser).length === 0, 'the old share revoked');
     for (const s of browser.backend.shares.values()) s.revoked = false;
     const t = await tab(browser);
     await login(t, g);

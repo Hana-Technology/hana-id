@@ -3890,10 +3890,10 @@ Fixed:
   that backend only on a nightly rustc on x86_64, which no crate here uses; fixed only in 5.1.0, out of ed25519-dalek
   2's reach. 2026-12-02: GHSA-7m2v-44vx-v55w (moderate: an open redirect through a tab character in `redirect()`
   paths) and GHSA-x8j4-g9rr-8j87 (high: slow, polynomial-time pattern matching in `matchPath`/`matchRoutes` on
-  trailing slashes), both in every react-router 6.x with no fixed 6.x release: not triaged; the partner console moved
-  from `react-router-dom` 6.30.6 to `react-router` 7.18.5 (D948), which also fixes the two react-router advisories
-  triaged since the first run (GHSA-wrjc-x8rr-h8h6, GHSA-337j-9hxr-rhxg), so their allow-list entries are gone; the
-  audit then read 22 advisories, 22 triaged, 0 failing. The console SPA is no longer on a router line without fixes.
+  trailing slashes), from react-router 6.4.0 and 6.0.0 respectively to below 7.18.3, with no fixed 6.x release:
+  not triaged; the partner console moved from `react-router-dom` 6.30.6 to `react-router` 7.18.5 (D948), which also
+  fixes the two react-router advisories triaged since the first run (GHSA-wrjc-x8rr-h8h6, GHSA-337j-9hxr-rhxg), so
+  their allow-list entries are gone; the audit then read 22 advisories, 22 triaged, 0 failing. The console SPA is no longer on a router line without fixes.
   **Still to do by a person**: turn on Dependabot alerts (off on 2026-11-09). Open decision: zod
   3 → 4 (D451).
 - **APIW-4, APIV-3, APIV-7, OPER-5, OPER-6, OPER-11 (Low/Info)**: as in D100. APIV-5: a "KEK compromised" runbook

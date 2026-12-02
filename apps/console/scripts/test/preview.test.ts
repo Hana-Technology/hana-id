@@ -60,6 +60,13 @@ describe('the scenarios', () => {
     expect((get('owner', `/api/orgs/${F.ORG_ID}/scopes/slumenlive`).body as { youAreOnChainOwner: boolean }).youAreOnChainOwner).toBe(true);
   });
 
+  it('near-chain-owner (D954): an owner in the console; only a NEAR account is an on-chain owner, so no owner here can act', () => {
+    expect((get('near-chain-owner', `/api/orgs/${F.ORG_ID}`).body as { role: string }).role).toBe('owner');
+    const sc = get('near-chain-owner', `/api/orgs/${F.ORG_ID}/scopes/slumenlive`).body as { youAreOnChainOwner: boolean; scope: { owners: unknown[] } };
+    expect(sc.youAreOnChainOwner).toBe(false);
+    expect(sc.scope.owners).toEqual([{ kind: 'near', accountId: 'hana-id-admin-dev1.testnet' }]);
+  });
+
   it('the session scenarios: the warning’s end time, and a session that ended under the page’s writes', () => {
     expect((get('session-ending', '/api/me').body as { sessionExpiresAt: number }).sessionExpiresAt).toBe(now + 4 * 60_000);
     expect(meAnswer.safeParse(get('session-ending', '/api/me').body).success).toBe(true);

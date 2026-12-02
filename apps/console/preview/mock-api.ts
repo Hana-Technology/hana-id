@@ -8,7 +8,7 @@ import { canonicalJson, policyId, validateAutoApprovePolicy } from '@hana-id/cor
 import * as F from './fixtures.ts';
 
 // `staff-proposer` (D931): an owner signed in with the email of the staff member who added a four-eyes web address.
-export const SCENARIOS = ['owner', 'viewer', 'frozen', 'multi', 'new-org', 'signed-out', 'errors', 'session-ending', 'session-ended', 'not-chain-owner', 'staff-proposer'] as const;
+export const SCENARIOS = ['owner', 'viewer', 'frozen', 'multi', 'new-org', 'signed-out', 'errors', 'session-ending', 'session-ended', 'not-chain-owner', 'near-chain-owner', 'staff-proposer'] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 export interface Answer {
@@ -281,10 +281,11 @@ export function answer(scenario: Scenario, method: string, url: URL, body: unkno
     // D934: marked as the API's getConfirmation marks them (its `frameOnly`), on top of the fixtures' view.
     const framed = framedIds(now);
     const shown = { ...v, changes: v.changes.map((c) => (framed.has(c.changeId) ? { ...c, frameOnly: true as const } : c)) };
-    return ok({ confirmation: shown, ability: F.confirmAbility(v, { role, frozen, chainOwner: scenario !== 'not-chain-owner' }), role, now });
+    return ok({ confirmation: shown, ability: F.confirmAbility(v, { role, frozen, chainOwner: scenario !== 'not-chain-owner' && scenario !== 'near-chain-owner' }), role, now });
   }
-  // `not-chain-owner`: an owner in the console whose Google account isn't an on-chain owner of the scope (D652).
-  if (rest.startsWith('/scopes/')) return ok(F.scope(now, scenario !== 'not-chain-owner'));
+  // `not-chain-owner`: an owner in the console whose Google account isn't an on-chain owner of the scope, another owner
+  // here is (D652); `near-chain-owner`: no owner here is, only a NEAR account (D954).
+  if (rest.startsWith('/scopes/')) return ok(F.scope(now, scenario === 'not-chain-owner' ? 'other-member' : scenario === 'near-chain-owner' ? 'near' : 'mine'));
   if (rest === '/usage') {
     const by = url.searchParams.get('by') === 'month' ? 'month' : 'day';
     const ids = (url.searchParams.get('apps') ?? '').split(',').filter(Boolean);

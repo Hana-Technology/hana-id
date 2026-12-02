@@ -331,7 +331,7 @@ const OUTCOME_TEXT: Record<string, string> = {
   session_ended: 'Your console session ended before the confirmation. Nothing was changed: sign in and start again.',
   step_up_expired: 'The confirmation took longer than 5 minutes. Nothing was changed: start again.',
   nonce_moved: 'Another owner action ran on the scope meanwhile. Nothing was sent: build the action again.',
-  not_owner: 'Your Google account isn’t an on-chain owner of this scope. Nothing was changed.',
+  not_owner: 'Your Google account isn’t an on-chain owner of these wallet settings (an account allowed to change them). Nothing was changed. The on-chain owners page lists who can.',
   version_conflict: 'The app changed meanwhile. Nothing was changed: start again from the app’s page.',
 };
 

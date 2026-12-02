@@ -20,7 +20,7 @@ export const ERROR_TEXT: Record<string, string> = {
   // Who may do what
   forbidden: 'Only an owner of this organisation can do this. Ask an owner to do it, or to make you an owner.',
   org_frozen: 'Journear has frozen this organisation: only cancels and kill switches work until it is unfrozen. Contact Journear.',
-  not_owner: 'Your Google account isn’t an on-chain owner of this scope, so it can’t sign this. Ask an on-chain owner, or Journear.',
+  not_owner: 'Your Google account isn’t an on-chain owner of these wallet settings (an account allowed to change them), so it can’t confirm this. Ask an on-chain owner.',
   passkeys_required: 'Joining a second organisation needs passkeys, which Journear hasn’t turned on yet. Contact Journear.',
   // Changes
   version_conflict: 'This changed while you were looking at it. Reload the page to see the current state, then try again.',

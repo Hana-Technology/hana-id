@@ -1069,7 +1069,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       mark('chain');
 
       // Step 10: decrypt with the pairing check against the pinned key, for the path the vault computed (a link that
-      // activated meanwhile moved the session to the root's path: re-read once, D-spec "Sessions").
+      // changed meanwhile moved the session's path: re-read once, D-spec "Sessions"; only a move back to the identity's
+      // own path is taken, D962).
       let s: Bytes;
       let pathMoved = false;
       try {
@@ -1077,6 +1078,12 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       } catch {
         const moved = link ? null : await this.movedPath(sessionKey, who.ref, path);
         if (!moved) throw fail('pairing_failed', 'The key failed its check against the pinned network key');
+        // D962: a path that moved to another identity's wallet (a link that took effect meanwhile, or a primary RPC
+        // that said "own" at first) would open that shared wallet without the member's notice. Refuse instead, before
+        // the key is read: the next sign-in reads the member view and asks.
+        if (!sameRef(pathOwner(moved) as IdentityRef, who.ref)) {
+          throw fail('api_unavailable', 'The wallet this sign-in opens changed during the sign-in; try again', { reason: 'identity_unchecked' });
+        }
         try {
           s = decryptCkd(result, appKey.a, ckdAppId(env.signer, moved), env.ckdNetworkKey);
           path = moved;
@@ -1476,7 +1483,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
 
   /**
    * After a pairing failure: the path the contract gave the session, if `get_identity` now names it for this
-   * identity (a link activated between the read and the transaction); else null.
+   * identity (a link changed between the read and the transaction); else null. The caller takes it only when it is
+   * the identity's own (D962: a root's path would open the shared wallet without the member's notice).
    */
   private async movedPath(sessionKey: SessionKey, self: IdentityRef, used: string): Promise<string | null> {
     let s: SessionView | null;

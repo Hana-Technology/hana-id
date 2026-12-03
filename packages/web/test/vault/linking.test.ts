@@ -815,6 +815,11 @@ describe('D865: an active member’s own notice, and its removal of itself', () 
     b.backend.opened.add(hex(ik(G)));
     b.backend.link(G, E, { active: true, effectiveAtMs: SINCE });
     setup(b);
+    return memberLoginOn(b);
+  }
+
+  /** An email login of E in a new tab of `b`. */
+  async function memberLoginOn(b: Browser) {
     const t = await tab(b);
     const pending = t.request('hana_login', { method: 'email' });
     pending.catch(() => undefined);
@@ -846,6 +851,30 @@ describe('D865: an active member’s own notice, and its removal of itself', () 
     // No read of the member's identity of the notice's own.
     expect(reads).toBe(OK);
     expect(b.backend.count('/v1/login')).toBe(0);
+  });
+
+  it('D962: a primary that says own at first can’t skip the notice through the moved path: refused, and the next sign-in asks', async () => {
+    // The member's first read on the primary says "own": no notice, and the vault asks for its own path. The contract
+    // derives the wallet's (G's) path, the key fails its check, and the re-read (now true, on both providers) names
+    // G's path. Before D962 that path was taken and the shared wallet opened with no notice.
+    let lied = false;
+    const lieOnce = (b: Browser) =>
+      b.backend.viewLies.set(ENV.rpc, (method, args) => {
+        if (lied || method !== 'get_identity' || args.provider !== E.provider || args.sub !== E.sub) return undefined;
+        lied = true;
+        return { key: hex(ik(E)), status: 'own', opened: false, account_epoch: 0 };
+      });
+    const { b, pending } = await memberLoginWith(lieOnce);
+    const reply = await pending;
+    expect(lied).toBe(true);
+    expect(reply.error).toMatchObject({ code: 'api_unavailable', data: { reason: 'identity_unchecked' } });
+    expect(reply.result).toBeUndefined();
+    expect(b.backend.count('/v1/login')).toBe(1);
+    // The next sign-in reads the member view and asks before anything opens.
+    const again = await memberLoginOn(b);
+    const n = (await notice(again.t, again.run, 2)) as Extract<FollowNotice, { t: 'member_link' }>;
+    expect(n).toMatchObject({ t: 'member_link', method: 'email', rootProvider: 'google', sinceMs: SINCE });
+    expect(b.backend.count('/v1/login')).toBe(1);
   });
 
   it('D962: a confirmed view that doesn’t say since when the member opens the wallet refuses the sign-in (api_unavailable), never skips the notice', async () => {
@@ -1582,15 +1611,20 @@ describe('D263: a link that activates between the read and the transaction (move
   }
   const fallbackIdentityReads = (b: Browser) => b.backend.rpcCalls.filter((c) => c.endpoint === RPC_FALLBACK && c.params.method_name === 'get_identity').length;
 
-  it('both providers agree the identity is now a member: the root’s path is taken', async () => {
+  it('D962: both providers agree the identity is now a member: refused (api_unavailable), no key; the next sign-in takes the root’s path', async () => {
+    // Before D962 this login opened E's wallet at once, so the member's notice was never shown. The next sign-in reads
+    // the member view (and asks, where the login has the follow-up channel).
     const b = new Browser();
     activateOnLogin(b);
     const t = await tab(b, ENV2);
     const { reply } = await login(t, g);
-    expect((reply.result as { addresses: unknown }).addresses).toEqual(addressesOf(pathOf(E)));
+    expect(reply.error).toMatchObject({ code: 'api_unavailable', data: { reason: 'identity_unchecked' } });
+    expect(reply.result).toBeUndefined();
     expect(b.backend.count('/v1/login')).toBe(1);
-    // The moved path was confirmed on the second provider, not taken from the primary's word.
+    // The moved path was confirmed on the second provider first, not taken from the primary's word.
     expect(fallbackIdentityReads(b)).toBeGreaterThan(0);
+    expect(((await login(t, g)).reply.result as { addresses: unknown }).addresses).toEqual(addressesOf(pathOf(E)));
+    expect(b.backend.count('/v1/login')).toBe(2);
   });
 
   it('the second provider disputes it (still own): path_disputed, no key', async () => {

@@ -6,7 +6,7 @@ sign-in with Google or email with a switch. This page says what works today, wha
 the risks and the questions to settle with Sodax. Decisions: D909, D913 and D923 in `decisions.md`. The build spec
 for the portal connection (the platform API) and per-app User IDs: `partner-platform-spec.md`.
 
-Last verified: 2026-12-02 (branch `feat/evm-disconnect-signs-out`, from `next`, not merged, not deployed, after PR 177's review: "Disconnect, chain by chain" in Sodax's kit, D949); 2026-11-26 (branch `feat/sdk-stable-announce`, after PR 163's second review: one EIP-6963 entry per environment, D936); 2026-11-26 (branch `feat/sdk-stable-announce`: the EIP-6963 uuid and the toggle-off step, D936); 2026-11-26 (branch `feat/widget-frames`, after PR 162's review: the windows' wording and the Firefox residual, D934); 2026-11-26 (branch `feat/widget-frames`: section 12 and "Open", P11 and P12 built, D934); 2026-11-26 (branch `docs/platform-guide`, after PRs 158 and 159 merged: "Open" and section 12, the Tech Lead's settled module id and approved P11 and P12, D923, D926); 2026-11-26 (branch `docs/platform-guide`, from `feat/owner-confirmation`, not merged, docs only: the summary's portal-switch row and a pointer at the top of section 3 to `platform-guide.md`, D932; no other text changed); 2026-11-26 (branch `docs/confirmations-1126`, docs only: the fork's Actions switched off and its commit email, the worked example's branch pushed to the sample repository, D928; no other text changed); 2026-11-25 (branch `feat/app-user-linking`, from `next`, not merged, not deployed: section 4's item 2, the linking built, D925); 2026-11-25 (branch `docs/sodax-decisions`, from `next`, not merged, docs only: the Tech Lead's
+Last verified: 2026-12-03 (branch `fix/two-tab-sign-out`, from `next`, after PR 190's review, not merged, not deployed: a sign-out in another tab, another account, a reload after it, "Disconnect, chain by chain", D959); 2026-12-02 (branch `feat/evm-disconnect-signs-out`, from `next`, not merged, not deployed, after PR 177's review: "Disconnect, chain by chain" in Sodax's kit, D949); 2026-11-26 (branch `feat/sdk-stable-announce`, after PR 163's second review: one EIP-6963 entry per environment, D936); 2026-11-26 (branch `feat/sdk-stable-announce`: the EIP-6963 uuid and the toggle-off step, D936); 2026-11-26 (branch `feat/widget-frames`, after PR 162's review: the windows' wording and the Firefox residual, D934); 2026-11-26 (branch `feat/widget-frames`: section 12 and "Open", P11 and P12 built, D934); 2026-11-26 (branch `docs/platform-guide`, after PRs 158 and 159 merged: "Open" and section 12, the Tech Lead's settled module id and approved P11 and P12, D923, D926); 2026-11-26 (branch `docs/platform-guide`, from `feat/owner-confirmation`, not merged, docs only: the summary's portal-switch row and a pointer at the top of section 3 to `platform-guide.md`, D932; no other text changed); 2026-11-26 (branch `docs/confirmations-1126`, docs only: the fork's Actions switched off and its commit email, the worked example's branch pushed to the sample repository, D928; no other text changed); 2026-11-25 (branch `feat/app-user-linking`, from `next`, not merged, not deployed: section 4's item 2, the linking built, D925); 2026-11-25 (branch `docs/sodax-decisions`, from `next`, not merged, docs only: the Tech Lead's
 answers to D923 (D926): the fork holding the Stellar change (section 2, "The Stellar change, on our fork"), the
 widget decided as one app per partner (section 12), switching off decided, the worked example's home (section 2), "Open";
 nothing else re-checked); 2026-11-25 (branch `chore/tidy-1125`, from `next`, not merged, not deployed: "Chains", the window's details
@@ -68,10 +68,25 @@ run against Sodax's kit).** `useXDisconnect({ xChainType })` disconnects one cha
   in the kit watches our session (SWK 1.9.x modules send no events, and the Stellar connector listens to none), so the
   Stellar side still shows connected. A Stellar signature then fails with `4100` "Not logged in" (the vault's
   `sign()`), with no sign-in window. After a reload, Sodax's `reconnectStellar` calls `getAddress()` on our module,
-  which, signed out, starts a sign-in outside any click: the browser blocks the window, so our "Sign in with Journear
-  Passport" button appears on the page.
+  which, signed out, starts a sign-in outside any click. Until D959 a browser that allowed popups for the site
+  (Chrome, once the user allows them) opened our sign-in window by itself; others blocked it and our "Sign in with
+  Journear Passport" button appeared. Since D959 the SDK opens no window outside a click: the button, everywhere.
+- The same happens with **two tabs** (found by the Tech Lead on the hosted demo, 2026-12-03, D959): Disconnect in one
+  tab signs the site out in every tab, but the other tab's kit keeps its Stellar connection, and Sodax's store is one
+  `localStorage` entry that each tab rewrites whole on every change of its state, so the other tab writes the Stellar
+  connection back; the next reload of either tab then reconnects it as above.
 - The sample's widget disconnects every chain at once (`src/widget/WalletPicker.tsx`), so there the Stellar
   connection is forgotten in the same click, and the EVM half signs the user out.
+- The sample's add-on (the Journear entry Sodax would ship, `src/journear/index.tsx`, branch `fix/two-tab-sign-out` of
+  the sample repository, D959) now ends the kit's Stellar connection to our wallet whenever our client says the user
+  signed out (`hana.on('accountsChanged')` with `null`: this tab, another tab, the session's end) or another account
+  signed in, and on a page load where the user is signed out (`hana.addresses` null once `ready`) forgets a remembered
+  one before the kit reconnects it, both through the Stellar change's own `removeStellarWalletModules` /
+  `addStellarWalletModules`. After a sign-out it heard of, it keeps a note in the site's storage and forgets the
+  remembered connection as its module loads, so the page never shows "Connected" first. The general problem (other
+  Stellar wallets, and every tab rewriting the kit's whole stored state, MetaMask's connection included) stays one to
+  raise with Sodax; the sample README has a plain note for them (rehydrate on `storage` events).
+- Disconnect ending both chains together (EVM and Stellar) was decided by the Tech Lead on 2026-12-03 (D959).
 
 ## 1. What we checked, and how
 

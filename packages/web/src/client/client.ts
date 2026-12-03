@@ -41,7 +41,7 @@ import {
 } from '@hana-id/core';
 import { MAINNET_DEMO_ASSETS, type MainnetDemoAsset, type MainnetDemoPriceBook, type MainnetDemoPriceSource, usdMicrosToString } from '@hana-id/core/mainnet-demo-prices';
 import { VERSION } from '../version.ts';
-import { APPROVE_POPUP_FEATURES, type ApprovalTicket, ApprovalWindows } from './approval-window.ts';
+import { APPROVE_POPUP_FEATURES, type ApprovalTicket, ApprovalWindows, hasUserActivation } from './approval-window.ts';
 import { randomHex } from './random.ts';
 import { Emitter } from './emitter.ts';
 import { HanaError, RpcCode, asHanaError, hanaError } from './errors.ts';
@@ -599,7 +599,8 @@ export class HanaClient extends Emitter<HanaEvents> {
   /**
    * Asks the user to share their email with this app, on Hana's sheet (the app's name and the exact address,
    * "Share email" / "Not now"); when it is already shared, the sheet offers "Stop sharing". Call it synchronously in a
-   * click handler, like login(): the sheet opens in a Hana popup (the vault's launcher when the browser blocks it). Resolves
+   * click handler, like login(): the sheet opens in a Hana popup (the vault's launcher when the browser blocks it or the
+   * call isn't in a click). Resolves
    * `'granted'`, `'declined'` (Not now, or stopped) or `'dismissed'` (the window was closed: nothing changed). Rejects
    * with `email_sharing_unavailable` (`data.reason`: `off` when the app's `identity_email` setting is off, `no_address`
    * when Hana has no address for this session, `unavailable`) or 4100 when logged out. Once granted, identity tokens
@@ -609,10 +610,13 @@ export class HanaClient extends Emitter<HanaEvents> {
     if (this.#destroyed) return Promise.reject(hanaError(ErrorCode.disconnected));
     if (this.#status !== 'logged_in') return Promise.reject(hanaError(ErrorCode.unauthorized));
     let popup: Window | null = null;
-    try {
-      popup = this.#win.open(`${this.authOrigin}/share-email?from=partner&v=${encodeURIComponent(this.#conn.frameName)}`, `hana-share-${randomHex(16)}`, APPROVE_POPUP_FEATURES) ?? null;
-    } catch {
-      popup = null;
+    // Only in the user's click, as the sign-in and approval windows: otherwise the vault's launcher asks for the click.
+    if (hasUserActivation(this.#win)) {
+      try {
+        popup = this.#win.open(`${this.authOrigin}/share-email?from=partner&v=${encodeURIComponent(this.#conn.frameName)}`, `hana-share-${randomHex(16)}`, APPROVE_POPUP_FEATURES) ?? null;
+      } catch {
+        popup = null;
+      }
     }
     return this.#request('hana_requestEmailSharing', popup ? undefined : { popupBlocked: true }).then(
       (r) => r.state,

@@ -137,8 +137,9 @@ export const ACTION_TITLES: Readonly<Record<string, string>> = {
   'org.policy': 'Organisation policy changed',
   'org.frozen': 'Organisation frozen',
   'org.unfrozen': 'Organisation unfrozen',
-  'scope.assigned': 'Scope moved to this organisation',
-  'scope.app_user_ids': 'Scope marked as a shared wallet',
+  // D955: partners read a scope as "wallet settings".
+  'scope.assigned': 'Wallet settings moved to this organisation',
+  'scope.app_user_ids': 'Wallet settings marked as a shared wallet',
   // Platform keys (D918): a network's backend's keys, and Journear's switch for the organisation.
   'platform.key_proposed': 'Platform key registered',
   'platform.key_accepted': 'Platform key accepted',

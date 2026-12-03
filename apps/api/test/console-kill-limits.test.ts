@@ -10,7 +10,7 @@ import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CONSOLE_KEY_REVOKES, CONSOLE_LIMITS, CONSOLE_LIMITER, CONSOLE_SUSPENSIONS } from '../src/changes/guard.ts';
 import { placedStub } from '../src/placement.ts';
-import type { ConsoleAdmission } from '../src/rate-limiter.ts';
+import type { ConsoleAdmission, RateLimiter } from '../src/rate-limiter.ts';
 import { CONSOLE_COSTS, ConsoleRpc } from '../src/rpc/console.ts';
 import { ORIGIN } from './helpers.ts';
 import { autoApprovePolicy } from './vault-helpers.ts';
@@ -37,7 +37,17 @@ const orgsOf = (k: number, tag = 'org') => Array.from({ length: k }, (_, i) => `
 const rng = (seed: number) => () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
 type Bk = { tokens: number; at: number } | null;
 /** Buckets' stored states and the object's clock. */
-const stored = (stub: Stub, keys: string[]) => runInDurableObject(stub, (_i, st) => ({ clock: st.storage.kv.get<number>('clock') ?? 0, all: keys.map((k) => st.storage.kv.get<{ tokens: number; at: number }>(k) ?? null) as Bk[] }));
+const storedIn = (st: DurableObjectState, keys: string[]) => ({ clock: st.storage.kv.get<number>('clock') ?? 0, all: keys.map((k) => st.storage.kv.get<{ tokens: number; at: number }>(k) ?? null) as Bk[] });
+const stored = (stub: Stub, keys: string[]) => runInDurableObject(stub, (_i, st) => storedIn(st, keys));
+/**
+ * D953 (as platform-limits.test.ts): a test of thousands of calls runs them inside the object, straight to the
+ * instance: the same methods on the same storage, in the same order and at the same simulated times as through the
+ * stub, without a Worker round trip per call (the round trips were these tests' whole cost, and grew 30-fold and more
+ * under the API suite's own load). The tests of a few calls, and the real handlers', still go through the stub.
+ */
+const inside = <R>(stub: Stub, body: (o: RateLimiter, st: DurableObjectState) => R): Promise<R> => runInDurableObject(stub, (o: RateLimiter, st) => body(o, st));
+const ordinaryIn = (o: RateLimiter, org: string, cost: number, at: number) => o.consoleAdmit({ org, cost, limits: L }, at);
+const killIn = (o: RateLimiter, org: string, cost: number, at: number) => o.consoleAdmit({ org, cost, killSwitch: true, limits: L }, at);
 const held = (b: Bk, def: { ratePerS: number; burst: number }, at: number) => (b ? Math.min(def.burst, b.tokens + (Math.max(0, at - b.at) / 1000) * def.ratePerS) : def.burst);
 
 /** The console's kill switches and their costs (rpc/console.ts: `killSwitch`). */
@@ -60,6 +70,7 @@ function wrapStubs(over: (real: Stub) => Partial<Record<string, (...a: never[]) 
 }
 /** A breaker slot and nothing else (cost 0): fills the breaker's lists without touching a bucket. */
 const slot = (stub: Stub, org: string, at: number) => stub.consoleAdmit({ org, cost: 0, breaker: true, limits: L }, at);
+const slotIn = (o: RateLimiter, org: string, at: number) => o.consoleAdmit({ org, cost: 0, breaker: true, limits: L }, at);
 const stops = (org: string) => placedStub(env, env.RATE_LIMITER, `console-stops:${org}`);
 const consoleObject = () => placedStub(env, env.RATE_LIMITER, CONSOLE_LIMITER);
 const liveKey = async (appId: string) => (await rows<{ id: string }>('SELECT id FROM app_keys WHERE app_id = ?1 AND revoked_at IS NULL ORDER BY id', appId))[0]!.id;
@@ -163,20 +174,23 @@ describe('the bucket-level starvation found before D937 (D935 residual risk (g))
       const t0 = start();
       const flooders = orgsOf(4, 'reader');
       const killers = orgsOf(kills, 'killer');
-      let victimOk = 0;
-      let victimNo = 0;
-      for (let tick = 0; tick < 600; tick++) {
-        const t = t0 + tick * 100;
-        for (const f of flooders) await ordinary(stub, f, 1, t);
-        for (const k of killers) if (tick % 10 === 0) await kill(stub, k, 6, t);
-        if (tick % 50 === 25) {
-          if ((await kill(stub, 'victim', 5, t)).ok) victimOk++;
-          else victimNo++;
+      const victim = await inside(stub, (o) => {
+        let victimOk = 0;
+        let victimNo = 0;
+        for (let tick = 0; tick < 600; tick++) {
+          const t = t0 + tick * 100;
+          for (const f of flooders) ordinaryIn(o, f, 1, t);
+          for (const k of killers) if (tick % 10 === 0) killIn(o, k, 6, t);
+          if (tick % 50 === 25) {
+            if (killIn(o, 'victim', 5, t).ok) victimOk++;
+            else victimNo++;
+          }
         }
-      }
-      expect([victimOk, victimNo], `${kills} orgs flooding kill switches`).toEqual([12, 0]);
+        return [victimOk, victimNo];
+      });
+      expect(victim, `${kills} orgs flooding kill switches`).toEqual([12, 0]);
     }
-  }, 180_000);
+  });
 });
 
 describe('a victim beside 4, 20, then 40 organisations exhausting their breaker and limits (the real handlers)', () => {
@@ -253,8 +267,12 @@ describe('the console breakerâ€™s hard ceiling: the global 20 and the overflowâ€
   it('100 orgs each trying 5 at once: exactly 80 pass (20, then 60 on floors), the rest refused `breaker_global`', async () => {
     const stub = fresh();
     const t = start();
-    let ok = 0;
-    for (const [i, o] of orgsOf(100, 'many').entries()) for (let k = 0; k < 5; k++) if ((await slot(stub, o, t + i)).ok) ok++;
+    const orgs = orgsOf(100, 'many');
+    const ok = await inside(stub, (o) => {
+      let ok = 0;
+      for (const [i, org] of orgs.entries()) for (let k = 0; k < 5; k++) if (slotIn(o, org, t + i).ok) ok++;
+      return ok;
+    });
     expect(ok).toBe(80);
   });
 
@@ -265,11 +283,13 @@ describe('the console breakerâ€™s hard ceiling: the global 20 and the overflowâ€
     const orgs = orgsOf(100, 'spread');
     const admitted: number[] = [];
     let t = t0;
-    for (let step = 0; step < 3000; step++) {
-      t += Math.floor(r() * 7000);
-      const a = await slot(stub, orgs[Math.floor(r() * orgs.length)]!, t);
-      if (a.ok) admitted.push(a.at);
-    }
+    await inside(stub, (o) => {
+      for (let step = 0; step < 3000; step++) {
+        t += Math.floor(r() * 7000);
+        const a = slotIn(o, orgs[Math.floor(r() * orgs.length)]!, t);
+        if (a.ok) admitted.push(a.at);
+      }
+    });
     expect(t - t0).toBeGreaterThan(2 * HOUR);
     for (const at of admitted) expect(admitted.filter((x) => x > at - HOUR && x <= at).length).toBeLessThanOrEqual(80);
     // And it is reached: some hour holds all 80.
@@ -509,33 +529,35 @@ describe('honest retry-afters, per stage', () => {
       const r = rng(seed);
       const orgs = orgsOf(30);
       let t = start();
-      for (let step = 0; step < 500; step++) {
-        t += Math.floor(r() * 200);
-        // First five orgs, mostly breaker calls and large costs; then 30 orgs, mostly kill switches (the global kill bucket).
-        const early = step < 250;
-        const org = orgs[Math.floor(r() * (early ? 5 : 30))]!;
-        const kind = r();
-        const call: Omit<ConsoleAdmission, 'limits'> = early
-          ? kind < 0.35
-            ? { org, cost: 6, killSwitch: true, breaker: true }
-            : kind < 0.6
-              ? { org, cost: 6, breaker: true }
-              : kind < 0.8
-                ? { org, cost: [5, 30, 60][Math.floor(r() * 3)]!, killSwitch: true }
-                : { org, cost: [1, 8, 40][Math.floor(r() * 3)]! }
-          : kind < 0.8
-            ? { org, cost: [2, 5, 6][Math.floor(r() * 3)]!, killSwitch: true }
-            : { org, cost: [1, 8, 30][Math.floor(r() * 3)]! };
-        const a = await stub.consoleAdmit({ ...call, limits: L }, t);
-        if (a.ok) continue;
-        seen.add(a.limit);
-        t += a.retryAfterS * 1000;
-        const again = await stub.consoleAdmit({ ...call, limits: L }, t);
-        expect(again, `seed ${seed} step ${step}: ${a.limit} after ${a.retryAfterS} s`).toMatchObject({ ok: true });
-      }
+      await inside(stub, (o) => {
+        for (let step = 0; step < 500; step++) {
+          t += Math.floor(r() * 200);
+          // First five orgs, mostly breaker calls and large costs; then 30 orgs, mostly kill switches (the global kill bucket).
+          const early = step < 250;
+          const org = orgs[Math.floor(r() * (early ? 5 : 30))]!;
+          const kind = r();
+          const call: Omit<ConsoleAdmission, 'limits'> = early
+            ? kind < 0.35
+              ? { org, cost: 6, killSwitch: true, breaker: true }
+              : kind < 0.6
+                ? { org, cost: 6, breaker: true }
+                : kind < 0.8
+                  ? { org, cost: [5, 30, 60][Math.floor(r() * 3)]!, killSwitch: true }
+                  : { org, cost: [1, 8, 40][Math.floor(r() * 3)]! }
+            : kind < 0.8
+              ? { org, cost: [2, 5, 6][Math.floor(r() * 3)]!, killSwitch: true }
+              : { org, cost: [1, 8, 30][Math.floor(r() * 3)]! };
+          const a = o.consoleAdmit({ ...call, limits: L }, t);
+          if (a.ok) continue;
+          seen.add(a.limit);
+          t += a.retryAfterS * 1000;
+          const again = o.consoleAdmit({ ...call, limits: L }, t);
+          expect(again, `seed ${seed} step ${step}: ${a.limit} after ${a.retryAfterS} s`).toMatchObject({ ok: true });
+        }
+      });
     }
     for (const l of ['budget_org', 'budget', 'budget_kill', 'budget_kill_global', 'breaker_org', 'breaker_global']) expect(seen.has(l), l).toBe(true);
-  }, 120_000);
+  });
 
   it('the breaker past the floor: the sooner of the two expiries, whichever it is; one second earlier still refused', async () => {
     for (const orgFirst of [true, false]) {
@@ -607,45 +629,47 @@ describe('token conservation on the objectâ€™s clock', () => {
       const given = new Map<string, number>();
       const breakers: { org: string; at: number }[] = [];
       let clock = t0;
-      for (let step = 0; step < 500; step++) {
-        const jump = r();
-        t += jump < 0.05 ? Math.floor(r() * 10 * MIN) : Math.floor(r() * 400);
-        const caller = r() < 0.3 ? t - Math.floor(r() * 20_000) : r() < 0.1 ? t + Math.floor(r() * 5000) : t;
-        const org = orgs[Math.floor(r() * orgs.length)]!;
-        const cost = [0, 1, 5, 6, 60, 61, 300, 301, 1000][Math.floor(r() * 9)]!;
-        const op = r();
-        if (op < 0.1 && breakers.length > 0) {
-          const s = breakers[Math.floor(r() * breakers.length)]!;
-          await stub.consoleSettle({ org: s.org, at: s.at, breaker: true });
-          continue;
+      await inside(stub, (o, st) => {
+        for (let step = 0; step < 500; step++) {
+          const jump = r();
+          t += jump < 0.05 ? Math.floor(r() * 10 * MIN) : Math.floor(r() * 400);
+          const caller = r() < 0.3 ? t - Math.floor(r() * 20_000) : r() < 0.1 ? t + Math.floor(r() * 5000) : t;
+          const org = orgs[Math.floor(r() * orgs.length)]!;
+          const cost = [0, 1, 5, 6, 60, 61, 300, 301, 1000][Math.floor(r() * 9)]!;
+          const op = r();
+          if (op < 0.1 && breakers.length > 0) {
+            const s = breakers[Math.floor(r() * breakers.length)]!;
+            o.consoleSettle({ org: s.org, at: s.at, breaker: true });
+            continue;
+          }
+          const killSwitch = op < 0.6;
+          const breaker = op < 0.35 || (op > 0.85 && op < 0.95);
+          const touched = killSwitch ? [`console:kill:org:${org}`, 'console:kill'] : [`console:bucket:org:${org}`, 'console:bucket'];
+          const before = storedIn(st, touched);
+          const a = o.consoleAdmit({ org, cost, ...(killSwitch ? { killSwitch: true } : {}), ...(breaker ? { breaker: true } : {}), limits: L }, caller);
+          clock = Math.max(clock, caller);
+          if (a.ok) {
+            clock = a.at;
+            // What each bucket gave: the cost, or what it held when a kill switch passed on its org's floor.
+            for (const [i, key] of touched.entries()) given.set(key, (given.get(key) ?? 0) + Math.min(cost, held(before.all[i]!, defOf(key), a.at)));
+            if (breaker) breakers.push({ org, at: a.at });
+          }
+          const state = storedIn(st, keys);
+          expect(state.clock).toBeGreaterThanOrEqual(clock);
+          for (const [i, key] of keys.entries()) {
+            const b = state.all[i];
+            if (!b) continue;
+            const def = defOf(key);
+            const now = held(b, def, state.clock);
+            const bound = def.burst + ((state.clock - t0) / 1000) * def.ratePerS - (given.get(key) ?? 0);
+            expect(now, `seed ${seed} step ${step} ${key}`).toBeLessThanOrEqual(bound + 1e-3);
+            expect(b.tokens, key).toBeGreaterThanOrEqual(0);
+            expect(b.at, key).toBeLessThanOrEqual(state.clock);
+          }
         }
-        const killSwitch = op < 0.6;
-        const breaker = op < 0.35 || (op > 0.85 && op < 0.95);
-        const touched = killSwitch ? [`console:kill:org:${org}`, 'console:kill'] : [`console:bucket:org:${org}`, 'console:bucket'];
-        const before = await stored(stub, touched);
-        const a = await stub.consoleAdmit({ org, cost, ...(killSwitch ? { killSwitch: true } : {}), ...(breaker ? { breaker: true } : {}), limits: L }, caller);
-        clock = Math.max(clock, caller);
-        if (a.ok) {
-          clock = a.at;
-          // What each bucket gave: the cost, or what it held when a kill switch passed on its org's floor.
-          for (const [i, key] of touched.entries()) given.set(key, (given.get(key) ?? 0) + Math.min(cost, held(before.all[i]!, defOf(key), a.at)));
-          if (breaker) breakers.push({ org, at: a.at });
-        }
-        const state = await stored(stub, keys);
-        expect(state.clock).toBeGreaterThanOrEqual(clock);
-        for (const [i, key] of keys.entries()) {
-          const b = state.all[i];
-          if (!b) continue;
-          const def = defOf(key);
-          const now = held(b, def, state.clock);
-          const bound = def.burst + ((state.clock - t0) / 1000) * def.ratePerS - (given.get(key) ?? 0);
-          expect(now, `seed ${seed} step ${step} ${key}`).toBeLessThanOrEqual(bound + 1e-3);
-          expect(b.tokens, key).toBeGreaterThanOrEqual(0);
-          expect(b.at, key).toBeLessThanOrEqual(state.clock);
-        }
-      }
+      });
     }
-  }, 180_000);
+  });
 });
 
 describe('the hard ceiling on console kill switches', () => {
@@ -657,18 +681,21 @@ describe('the hard ceiling on console kill switches', () => {
       const stub = fresh();
       const t0 = start() + 10 * MIN;
       const orgs = orgsOf(orgCount, 'burst');
-      const cost = [0, 0];
-      for (let tick = 0; tick < 2 * 120; tick++) {
-        const t = t0 + tick * 500;
-        const m = Math.floor(tick / 120);
-        for (const org of orgs) if ((await kill(stub, org, 6, t)).ok) cost[m]! += 6;
-      }
+      const cost = await inside(stub, (o) => {
+        const cost = [0, 0];
+        for (let tick = 0; tick < 2 * 120; tick++) {
+          const t = t0 + tick * 500;
+          const m = Math.floor(tick / 120);
+          for (const org of orgs) if (killIn(o, org, 6, t).ok) cost[m]! += 6;
+        }
+        return cost;
+      });
       const N = orgCount;
       expect(cost[0]).toBeLessThanOrEqual(Math.min(120 * N, 900 + 30 * N));
       expect(cost[1]).toBeLessThanOrEqual(Math.min(60 * N, 600 + 30 * N) + 6);
       // Each org's floor is reached whatever the others do: at least its 5 a rolling minute (less one call at the edges).
       expect(cost[1]).toBeGreaterThanOrEqual((L.kill.floor.calls - 1) * 6 * N);
-    }, 240_000);
+    });
   }
 });
 

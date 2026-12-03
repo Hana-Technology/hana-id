@@ -17,7 +17,7 @@
 // (here against the registrant's address, and in the API against the one it stored), and an owner since before the key
 // was registered (here only: the API doesn't hold roles). These person checks run when the action is built and again
 // in the callback, so a change of role in between is caught.
-import { type Actor, PLATFORM_CALLS_PAGE, type PlatformKeyView, appIdInput, personEmailKey, platformKeyByLinkInput } from '@hana-id/console-core';
+import { type Actor, PLATFORM_CALLS_PAGE, PLATFORM_KEY_ID_RE, type PlatformKeyView, appIdInput, patternBody, personEmailKey, platformKeyByLinkInput } from '@hana-id/console-core';
 import { z } from '@hana-id/env/zod';
 import { type Writer, auditInsert, entry } from './audit.ts';
 import { type OrgCaller, actorOf } from './actions.ts';
@@ -32,7 +32,7 @@ import { lit, ownerNow } from './sql.ts';
 import type { Session } from './sessions.ts';
 import { memberships } from './bff.ts';
 
-export const PLATFORM_KEY_ID = 'pkc_[1-9A-HJ-NP-Za-km-z]{12,17}';
+export const PLATFORM_KEY_ID = patternBody(PLATFORM_KEY_ID_RE);
 
 /** Why this member can't accept or confirm a key now (shown on the page; null: they may). */
 export type Ability = { allowed: true } | { allowed: false; reason: string };
@@ -127,7 +127,7 @@ export async function abilityFor(env: Env, c: OrgCaller, key: PlatformKeyView, w
   }
   const owns = await ownsEveryScope(env, key.scopes, c.session.sub);
   if (owns === 'unavailable') return no('We couldn’t check the wallet settings’ owners just now. Try again in a minute.');
-  if (!owns) return no('Only an owner of this wallet’s settings can do this (an on-chain owner of every scope the key names).');
+  if (!owns) return no('Only an owner of this wallet’s settings can do this (an on-chain owner of all the wallet settings the key is for).');
   return { allowed: true };
 }
 

@@ -8,6 +8,7 @@ import { Link } from 'react-router';
 import { duration, useStepUp, useTouched } from '../../lib.tsx';
 import { type Choice, ChoiceCards, Panel, SaveBar, SettingRow, StepUpHint, ToggleRow, Why, WriteNote } from '../../ui.tsx';
 import { useApp } from '../Apps.tsx';
+import { SETTINGS_PAGE } from './ChainOwner.tsx';
 
 const H = 3_600_000;
 const MIN = 60_000;
@@ -74,7 +75,7 @@ export function Sessions() {
   };
   const scopeLine = (
     <p className="muted small">
-      The Google clients and on-chain owners of this app’s scope are on <Link to={`/orgs/${org}/scopes/${app.scopeId}`}>the scope’s page</Link>.
+      The Google clients and on-chain owners of this app’s wallet settings are on the <Link to={`/orgs/${org}/scopes/${app.scopeId}`}>{SETTINGS_PAGE}</Link>.
     </p>
   );
 
@@ -137,7 +138,7 @@ export function Sessions() {
               </>
             )}
           </SettingRow>
-          <SettingRow title="Google web client" optional description="Only when your scope has several Google web clients: the one this app signs in with (partner guide, section 6). Empty: Journear’s shared client.">
+          <SettingRow title="Google web client" optional description="Only when your wallet settings have several Google web clients: the one this app signs in with (partner guide, section 6). Empty: Journear’s shared client.">
             {(c) => <input {...c} className="jp-input mono wide" value={client} onChange={(e) => setClient(e.target.value)} placeholder="Journear’s shared client" />}
           </SettingRow>
           <div className="setting-block">

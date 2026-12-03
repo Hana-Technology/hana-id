@@ -6,22 +6,24 @@ import { z } from '@hana-id/env/zod';
 import { ctx, environment, ownerActionBody } from './types.ts';
 import { APP_NAME_MAX } from './names.ts';
 import { MAX_APP_ORIGINS } from './origins.ts';
+import { APP_ID_RE, CHANGE_ID_RE, GUARDED_CHANGE_ID_RE, ORG_ID_RE, SCOPE_ID_RE } from './id-patterns.ts';
 
 // ---- ids at the RPC boundary ----
 //
 // Lookup keys only (always bound as parameters). Generated ids are a prefix + base58 (ids.ts); the patterns here also
 // take the ids older rows carry (`org_legacy`, `key_legacy_<app id>`, apps' `app_<base58>`) and stay alphanumeric.
+// The org, app, change and scope shapes are id-patterns.ts's, which the partner console's SPA checks its addresses by.
 
-export const orgIdInput = z.string().regex(/^org_[A-Za-z0-9]{1,64}$/u);
-export const appIdInput = z.string().regex(/^app_[A-Za-z0-9]{1,64}$/u);
+export const orgIdInput = z.string().regex(ORG_ID_RE);
+export const appIdInput = z.string().regex(APP_ID_RE);
 /** A guarded change (`gc_`) or a partner label version (`lc_`, D894): the cancel paths take either. */
-export const changeIdInput = z.string().regex(/^(?:gc|lc)_[A-Za-z0-9]{1,64}$/u);
+export const changeIdInput = z.string().regex(CHANGE_ID_RE);
 /** A guarded change only (`gc_`): the expedite and the guarded notice's ack never take a label version (D894). */
-export const guardedChangeIdInput = z.string().regex(/^gc_[A-Za-z0-9]{1,64}$/u);
+export const guardedChangeIdInput = z.string().regex(GUARDED_CHANGE_ID_RE);
 export const keyIdInput = z.string().regex(/^key_[A-Za-z0-9_]{1,96}$/u);
 export const securityEventIdInput = z.string().regex(/^se_[A-Za-z0-9]{1,64}$/u);
 /** Scope ids: "global" or the contract's "s" + base36. */
-export const scopeIdInput = z.string().regex(/^(global|s[0-9a-z]{1,32})$/u);
+export const scopeIdInput = z.string().regex(SCOPE_ID_RE);
 /** A Google `sub` (on-chain `Owner::Oidc`). */
 export const subInput = z.string().min(1).max(255);
 const version = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);

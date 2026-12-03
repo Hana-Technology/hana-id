@@ -5,7 +5,7 @@
 // (as logo.ts). Every read is `ConsoleRpc.usage` / `statements` / `ledger` (Neon only on the API side, limited per
 // member there); the statement files come from STATEMENTS with `get` only (D74: read only by code), each checked
 // against the sha256 the statement froze in Neon before it is served, with the hash beside it.
-import { type Actor, LEDGER_CSV_COLUMNS, type LedgerRow, type StatementWithTotals, csvLine, ledgerCsvCells, statementView } from '@hana-id/console-core';
+import { type Actor, LEDGER_CSV_COLUMNS, STATEMENT_MONTH_RE as MONTH_RE, type LedgerRow, type StatementWithTotals, csvLine, ledgerCsvCells, statementView } from '@hana-id/console-core';
 import type { Env } from './env.ts';
 import { type ErrorCode, errorResponse, json } from './http.ts';
 import type { RequestInfo } from './links.ts';
@@ -17,7 +17,6 @@ export interface ReportCaller {
   actor: Extract<Actor, { kind: 'member' }>;
 }
 
-const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/u;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/u;
 /** The most ledger pages one CSV download reads (1000 rows each): past it the CSV ends with a truncation line. */
 export const LEDGER_CSV_MAX_PAGES = 200;

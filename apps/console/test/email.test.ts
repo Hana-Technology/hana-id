@@ -126,7 +126,11 @@ describe('the scope’s email client as an owner action (D447)', () => {
   it('refused before the sign-in: not an on-chain owner, another org’s scope, no email app yet, already added or pending', async () => {
     const { m, app } = await ownerWithApp({ onChain: false });
     const params = (scopeId: string) => ({ scopeId, method: 'propose_change', change: { kind: 'AddEmailClient' } });
-    expect((await postAs(m, `/api/orgs/${m.org}/actions`, { kind: 'owner_action', params: params(app.scope) })).status).toBe(403);
+    const refused = await postAs<{ error: { code: string; message: string } }>(m, `/api/orgs/${m.org}/actions`, { kind: 'owner_action', params: params(app.scope) });
+    expect(refused.status).toBe(403);
+    // D954: the detail under the console's not_owner text, in plain words (no "SetOwners", no "staff proposal"); D955:
+    // the page by the one name the console gives it.
+    expect(refused.body.error).toEqual({ code: 'not_owner', message: 'The wallet settings page lists who can do this; if none of them is an owner of your organisation, contact Journear.' });
 
     const other = await seedHotApp();
     await setScope({ id: other.scope, owners: [oidc(m.sub)], action_nonce: 1 });
@@ -136,13 +140,17 @@ describe('the scope’s email client as an owner action (D447)', () => {
     await putIssuer('issuer:clientProof', { ok: false, code: 'email_not_enabled' });
     const notEnabled = await postAs<{ error: { code: string; message: string } }>(o2, `/api/orgs/${o2.org}/actions`, { kind: 'owner_action', params: params(a2.scope) });
     expect(notEnabled.status).toBe(409);
-    expect(notEnabled.body.error.message).toMatch(/Turn email login on/u);
+    expect(notEnabled.body.error.message).toBe('Turn email login on for one of the apps sharing these wallet settings first');
     await env.FAKE_UPSTREAM.prepare("DELETE FROM upstream WHERE key = 'issuer:clientProof'").run();
 
     await setScope({ id: a2.scope, owners: [oidc(o2.sub)], action_nonce: 3, clients: [['email', emailAud(a2.scope)]] });
-    expect((await postAs(o2, `/api/orgs/${o2.org}/actions`, { kind: 'owner_action', params: params(a2.scope) })).status).toBe(409);
+    const added = await postAs<{ error: { code: string; message: string } }>(o2, `/api/orgs/${o2.org}/actions`, { kind: 'owner_action', params: params(a2.scope) });
+    expect(added.status).toBe(409);
+    expect(added.body.error.message).toBe('These wallet settings already have the email client');
     await setScope({ id: a2.scope, owners: [oidc(o2.sub)], action_nonce: 3, pending: [{ id: 1, change: { AddClient: { provider: 'email', aud: emailAud(a2.scope) } }, unlock_at_ms: Date.now() + 1000 }] });
-    expect((await postAs(o2, `/api/orgs/${o2.org}/actions`, { kind: 'owner_action', params: params(a2.scope) })).status).toBe(409);
+    const waiting = await postAs<{ error: { code: string; message: string } }>(o2, `/api/orgs/${o2.org}/actions`, { kind: 'owner_action', params: params(a2.scope) });
+    expect(waiting.status).toBe(409);
+    expect(waiting.body.error.message).toBe('Adding the email client is already waiting to take effect');
   });
 
   it('remove_client takes the email aud, as provider email; the last client rule holds', async () => {

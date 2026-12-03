@@ -122,6 +122,14 @@ describe('the list', () => {
     expect(within(e1).getByText('A change is already waiting: cancel it to propose another.')).toBeTruthy();
   });
 
+  it('no labels yet: the apps sharing these wallet settings are named, in the console’s word for a scope (D955)', async () => {
+    signedIn();
+    at('/orgs/org_a/apps/app_1/labels');
+    await tab();
+    expect(await screen.findByText('Apps sharing these wallet settings: Coffee Club, Coffee Club Beta.')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/scope/iu);
+  });
+
   it('Cancel a waiting change: a second click, then at once, and the list read again', async () => {
     signedIn({ list: listOf([entry({ waiting: version({ id: 'lc_wait', state: 'announced', activeFrom: NOW + 3_600_000, text: paymentDoc() }) })]) });
     routes['/api/orgs/org_a/changes/lc_wait/cancel'] = { body: { id: 'lc_wait', state: 'cancelled' } };
@@ -159,10 +167,53 @@ describe('the list', () => {
     expect(screen.getByText('You’re a viewer: only owners can propose, cancel or remove request labels.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Cancel this change' })).toBeNull();
     cleanup();
+    // D954 (a): another owner here is an on-chain owner: ask them, or to be added.
     signedIn({ onChain: false });
+    routes['/api/orgs/org_a/scopes/s1'] = { body: { scope: { id: 's1', actionNonce: 1, allowShared: true, clients: [], owners: [{ kind: 'member', userId: 'usr_b', email: 'boss@partner.example', orgOwner: true }], pending: [] }, drift: { hasDrift: true, missingOnChain: [], notOrgOwners: [], unknownOnChain: 0 }, youAreOnChainOwner: false } };
     at('/orgs/org_a/apps/app_1/labels');
     await tab();
-    expect(await screen.findByText(/Proposing or removing request labels needs an on-chain owner/u)).toBeTruthy();
+    const why = await screen.findByText(/^You can’t propose or remove request labels here\./u);
+    expect(why.textContent).toBe(
+      'You can’t propose or remove request labels here. Only an on-chain owner (an account allowed to change this app’s wallet settings) can, and your Google account isn’t one. Ask boss@partner.example to do it, or to make you an on-chain owner on the wallet settings page; after a waiting period, any owner (you too) clicks Execute on that page.',
+    );
+    expect(screen.queryByRole('link', { name: 'New request labels' })).toBeNull();
+    cleanup();
+    // D954 (b): only a NEAR account is; Journear has no staff route for labels, so the note says to contact Journear.
+    signedIn({ onChain: false });
+    routes['/api/orgs/org_a/scopes/s1'] = { body: { scope: { id: 's1', actionNonce: 1, allowShared: true, clients: [], owners: [{ kind: 'near', accountId: 'hana-smoke.testnet' }], pending: [] }, drift: { hasDrift: true, missingOnChain: [], notOrgOwners: [], unknownOnChain: 1 }, youAreOnChainOwner: false } };
+    at('/orgs/org_a/apps/app_1/labels');
+    await tab();
+    expect((await screen.findByText(/^You can’t propose or remove request labels here\./u)).textContent).toBe(
+      'You can’t propose or remove request labels here. Only an on-chain owner (an account allowed to change this app’s wallet settings) can, and no owner of your organisation is one: this app’s on-chain owner is the NEAR account hana-smoke.testnet. For now, contact Journear about it.',
+    );
+    expect(screen.queryByRole('link', { name: 'New request labels' })).toBeNull();
+  });
+
+  it('D954: not switched on, or switched off by Journear: those notes speak alone, no “Ask …” note', async () => {
+    for (const list of [listOf([], { enabled: false }), listOf([], { orgOff: 'org' })]) {
+      signedIn({ onChain: false, list });
+      routes['/api/orgs/org_a/scopes/s1'] = { body: { scope: { id: 's1', actionNonce: 1, allowShared: true, clients: [], owners: [{ kind: 'member', userId: 'usr_b', email: 'boss@partner.example', orgOwner: true }], pending: [] }, drift: { hasDrift: true, missingOnChain: [], notOrgOwners: [], unknownOnChain: 0 }, youAreOnChainOwner: false } };
+      at('/orgs/org_a/apps/app_1/labels');
+      await tab();
+      expect(screen.getAllByText(list.enabled ? ORG_OFF.org : NOT_ENABLED).length).toBeGreaterThan(0);
+      await waitFor(() => expect(calls.some((c) => c.url === '/api/orgs/org_a/scopes/s1')).toBe(true));
+      await new Promise((r) => setTimeout(r, 100)); // the owners' answer has been drawn
+      expect(screen.queryByText(/You can’t propose or remove request labels here/u)).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('D954: the editor points at the note above only when there is one (not while it is read, nor on an error)', async () => {
+    signedIn({ onChain: false });
+    await newEditor();
+    expect(await screen.findByText('Only an on-chain owner of this app’s wallet settings can propose request labels: the note above says who can.')).toBeTruthy();
+    expect(screen.getByText(/^You can’t propose or remove request labels here\./u)).toBeTruthy();
+    cleanup();
+    signedIn({ onChain: false });
+    routes['/api/orgs/org_a/scopes/s1'] = { status: 503, body: { error: { code: 'near_unavailable', message: 'NEAR RPC is unavailable: try again' } } };
+    await newEditor();
+    expect(await screen.findByText('Only an on-chain owner of this app’s wallet settings can propose request labels.')).toBeTruthy();
+    expect(screen.queryByText(/the note above says who can/u)).toBeNull();
   });
 });
 
@@ -356,8 +407,8 @@ describe('the editor', () => {
 
   it('Review: the labels.set action with exactly the document the form wrote, its apps, and the tab to come back to', async () => {
     signedIn();
-    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_1', kind: 'labels.set', decoded: {}, expiresAt: NOW + 300_000 } };
-    routes['/api/actions/act_1'] = { body: { id: 'act_1', kind: 'labels.set', status: 'pending', decoded: { apps: [{ id: 'app_1', name: 'Coffee Club' }], diff: [], preview: { formats: [] }, reviewRequired: false }, expiresAt: NOW + 300_000 } };
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_111111111111', kind: 'labels.set', decoded: {}, expiresAt: NOW + 300_000 } };
+    routes['/api/actions/act_111111111111'] = { body: { id: 'act_111111111111', kind: 'labels.set', status: 'pending', decoded: { apps: [{ id: 'app_1', name: 'Coffee Club' }], diff: [], preview: { formats: [] }, reviewRequired: false }, expiresAt: NOW + 300_000 } };
     await newEditor();
     fill();
     fireEvent.click(screen.getByLabelText(/Coffee Club Beta/u));
@@ -391,6 +442,19 @@ describe('the editor', () => {
     refuse(409, 'conflict', 'A change of these request labels is already waiting (lc_1): cancel it first');
     fireEvent.click(screen.getByRole('button', { name: 'Review the change' }));
     expect(await screen.findByText('A change of these request labels is already waiting (lc_1): cancel it first.')).toBeTruthy();
+  });
+
+  it('a NEAR program’s account typed as `.`, `..` or another malformed id (D952): no program, nothing asked, the button free again', async () => {
+    signedIn();
+    await newEditor();
+    fireEvent.click(screen.getByLabelText(/A NEAR program/u));
+    for (const account of ['.', '..', '../x', 'Bad.Account']) {
+      fireEvent.change(screen.getByLabelText('Its account'), { target: { value: account } });
+      fireEvent.click(screen.getByRole('button', { name: 'Read it from the network' }));
+      expect(await screen.findByText('This account has no program on the NEAR test network.')).toBeTruthy();
+      expect((screen.getByRole('button', { name: 'Read it from the network' }) as HTMLButtonElement).disabled).toBe(false);
+    }
+    expect(calls.filter((c) => c.url.includes('/near-code/'))).toEqual([]);
   });
 
   it('a NEAR program (D900): tied to its code, the code read from the network to confirm, the real window for a match and after a code change', async () => {
@@ -461,9 +525,9 @@ describe('the confirmation page: the review of the change', () => {
   });
   it('what changes against what users see now (as text), and when it goes live', async () => {
     routes['/api/me'] = { body: ME };
-    routes['/api/actions/act_1'] = { body: { id: 'act_1', kind: 'labels.set', status: 'pending', decoded: decoded(), expiresAt: NOW + 300_000, returnTo: '/orgs/org_a/apps/app_1/labels' } };
+    routes['/api/actions/act_111111111111'] = { body: { id: 'act_111111111111', kind: 'labels.set', status: 'pending', decoded: decoded(), expiresAt: NOW + 300_000, returnTo: '/orgs/org_a/apps/app_1/labels' } };
     vi.spyOn(nav, 'assign').mockImplementation(() => {});
-    at('/actions/act_1');
+    at('/actions/act_111111111111');
     await screen.findByText('Propose request labels');
     expect(screen.getByText('Changed')).toBeTruthy();
     expect(document.body.textContent).toContain('pay for <script>alert(1)</script>');
@@ -474,16 +538,16 @@ describe('the confirmation page: the review of the change', () => {
   });
   it('with Journear’s review on: the true sentence', async () => {
     routes['/api/me'] = { body: ME };
-    routes['/api/actions/act_2'] = { body: { id: 'act_2', kind: 'labels.set', status: 'pending', decoded: decoded({ reviewRequired: true, delayMs: 60_000 }), expiresAt: NOW + 300_000 } };
-    at('/actions/act_2');
+    routes['/api/actions/act_222222222222'] = { body: { id: 'act_222222222222', kind: 'labels.set', status: 'pending', decoded: decoded({ reviewRequired: true, delayMs: 60_000 }), expiresAt: NOW + 300_000 } };
+    at('/actions/act_222222222222');
     await screen.findByText('Propose request labels');
     expect(screen.getByText(labelsWaitReview(60_000))).toBeTruthy();
     expect(labelsWaitReview(60_000)).toContain('at the earliest 1 minute after the email');
   });
   it('a removal: at once and final; its outcome', async () => {
     routes['/api/me'] = { body: ME };
-    routes['/api/actions/act_3'] = { body: { id: 'act_3', kind: 'labels.remove', status: 'ok', decoded: { apps: [{ id: 'app_1', name: 'Coffee Club' }], waiting: 'lc_1' }, expiresAt: NOW + 300_000, outcome: { status: 'ok' } } };
-    at('/actions/act_3');
+    routes['/api/actions/act_333333333333'] = { body: { id: 'act_333333333333', kind: 'labels.remove', status: 'ok', decoded: { apps: [{ id: 'app_1', name: 'Coffee Club' }], waiting: 'lc_1' }, expiresAt: NOW + 300_000, outcome: { status: 'ok' } } };
+    at('/actions/act_333333333333');
     await screen.findByText('Remove request labels');
     expect(document.body.textContent).toContain('The change waiting to go live is cancelled too.');
     expect(document.body.textContent).toContain('Removed: your users see the plain approval window for these requests.');
@@ -580,8 +644,8 @@ describe('after PR 126’s review', () => {
 
   it('a text naming another network: said before the form rewrites it; Review sends it on this environment’s network', async () => {
     signedIn();
-    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_1', kind: 'labels.set', decoded: {}, expiresAt: NOW + 300_000 } };
-    routes['/api/actions/act_1'] = { body: { id: 'act_1', kind: 'labels.set', status: 'pending', decoded: { apps: [], diff: [], preview: { formats: [] }, reviewRequired: false, delayMs: DAY }, expiresAt: NOW + 300_000 } };
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_111111111111', kind: 'labels.set', decoded: {}, expiresAt: NOW + 300_000 } };
+    routes['/api/actions/act_111111111111'] = { body: { id: 'act_111111111111', kind: 'labels.set', status: 'pending', decoded: { apps: [], diff: [], preview: { formats: [] }, reviewRequired: false, delayMs: DAY }, expiresAt: NOW + 300_000 } };
     await newEditor();
     fill();
     fireEvent.click(screen.getByText('Advanced: the document’s text'));

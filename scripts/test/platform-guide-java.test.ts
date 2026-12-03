@@ -83,6 +83,9 @@ describe('docs/platform-guide.md: the Java signer', () => {
     expect(haveJdk).toBe(false);
   });
 
+  // D953: two JVM runs (javac, then the harness), nothing less checks the guide's code: 1.3 s on a quiet machine, and
+  // up to 4.9 s with this file 10 at a time beside 48 CPU burners (load average about 120), at vitest's 5 s; hence a
+  // limit of its own, 30 s (about six times the slowest run seen). The spawns keep their own longer limits.
   it.runIf(haveJdk)('compiles as printed; its message for the vector is the vector’s and its raw signature verifies', () => {
     const dir = mkdtempSync(join(tmpdir(), 'platform-guide-java-'));
     dirs.push(dir);
@@ -102,5 +105,5 @@ describe('docs/platform-guide.md: the Java signer', () => {
     const pub = createPublicKey({ key: vectors.key.jwk, format: 'jwk' });
     expect(verify('sha256', Buffer.from(c.message, 'utf8'), { key: pub, dsaEncoding: 'ieee-p1363' }, sig)).toBe(true);
     expect(out[2]).toBe(`${c.headers['Journear-Nonce']} ${vectors.timestampMs} ${c.headers['Idempotency-Key']} application/json`);
-  });
+  }, 30_000);
 });

@@ -9,10 +9,11 @@
 // Everything a member reads here is `GET /api/orgs/:org/scopes/:scope/labels` (ConsoleRpc.listLabels), judged on the
 // server's clock (D701). Partner text is always rendered as text.
 import type { AppSummary, LabelChangeView, LabelEntryView, LabelListAnswer } from '@hana-id/console-core';
+import { isNearAccountId } from '@hana-id/core';
 import { type LabelDocument, addressBookLines, parseLabelDocument, previewLabelDocument } from '@hana-id/core/partner-labels';
 import { useMemo } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { ApiError, getJson, postJson } from '../../api.ts';
+import { ApiError, getJson, postJson, apiPath } from '../../api.ts';
 import { clockTime, relative, useApi, useNow, useStepUp, useWrite, when } from '../../lib.tsx';
 import { Badge, Callout, ConfirmButton, Empty, ErrorNote, Loading, Panel, StepUpHint, Why, WriteNote } from '../../ui.tsx';
 import { AccountLines, DiffList, afterEmail } from '../../labels/Diff.tsx';
@@ -181,7 +182,7 @@ function Entry({ e, ctl, chain }: { e: LabelEntryView; ctl: Ctl; chain: ChainOwn
               busy={w.busy}
               onConfirm={() =>
                 void w.run(async () => {
-                  await postJson(`/api/orgs/${ctl.org}/changes/${e.waiting!.id}/cancel`, {});
+                  await postJson(apiPath`/api/orgs/${ctl.org}/changes/${e.waiting!.id}/cancel`, {});
                   ctl.reload();
                   return 'Cancelled. It won’t go live.';
                 })
@@ -258,7 +259,7 @@ function ListView({ data, ctl, chain, scopeApps }: { data: View; ctl: Ctl; chain
         {live.length === 0 ? (
           <Empty title="No request labels yet">
             <p>Users see Journear’s plain approval window for your app’s requests. {ctl.owner ? 'Add labels to say, in your words, what a request is for.' : ''}</p>
-            <p className="muted small">The scope’s apps: {scopeApps.map((a) => a.name).join(', ')}.</p>
+            <p className="muted small">Apps sharing these wallet settings: {scopeApps.map((a) => a.name).join(', ')}.</p>
           </Empty>
         ) : (
           <ul className="labels-entries">
@@ -284,10 +285,11 @@ function ListView({ data, ctl, chain, scopeApps }: { data: View; ctl: Ctl; chain
 export function Labels() {
   const ctx = useApp();
   const { app, org } = ctx;
+  // Optional (`labels` or `labels/:labelId`), so read as is: CheckIds has already refused a malformed one (D952).
   const { labelId } = useParams();
   const navigate = useNavigate();
-  const r = useApi<View>(`/api/orgs/${org}/scopes/${app.scopeId}/labels`);
-  const apps = useApi<{ apps: AppSummary[] }>(`/api/orgs/${org}/apps`);
+  const r = useApi<View>(apiPath`/api/orgs/${org}/scopes/${app.scopeId}/labels`);
+  const apps = useApi<{ apps: AppSummary[] }>(apiPath`/api/orgs/${org}/apps`);
   const owner = ctx.role === 'owner' && !ctx.frozen && !app.deleted;
   const chain = useChainOwner(org, app.scopeId, owner);
   const step = useStepUp(org, { page: 'labels', appId: app.id });
@@ -317,15 +319,15 @@ export function Labels() {
       {data.reviewRequired && <Callout tone="info">{reviewOn(data.delayMs)}</Callout>}
       {ctx.role !== 'owner' && <Why>You’re a viewer: only owners can propose, cancel or remove request labels.</Why>}
       {ctx.role === 'owner' && ctx.frozen && <Why>Proposing is paused while Journear has frozen the organisation; cancelling still works.</Why>}
-      {owner && chain.state !== 'yes' && chain.state !== 'off' && <ChainOwnerGate chain={chain} org={org} scopeId={app.scopeId} what="Proposing or removing request labels" />}
+      {owner && data.enabled && !data.orgOff && chain.state !== 'yes' && chain.state !== 'off' && <ChainOwnerGate chain={chain} org={org} scopeId={app.scopeId} cant="You can’t propose or remove request labels here" doIt="do it" />}
     </>
   );
 
   if (editing) {
-    if (labelId !== 'new' && !entry) return <ErrorNote error={new ApiError(404, 'not_found', 'No such request labels in this scope')} />;
+    if (labelId !== 'new' && !entry) return <ErrorNote error={new ApiError(404, 'not_found', 'No such request labels here')} />;
     const startText = entry?.waiting?.text ?? entry?.current?.text;
     const startApps = (entry?.current ?? entry?.waiting)?.apps.map((a) => a.id) ?? [app.id];
-    const whyNot = !owner ? 'Only owners can propose request labels.' : !data.enabled ? `${NOT_ENABLED} ${NOT_ENABLED_PROPOSE}` : data.orgOff ? ORG_OFF[data.orgOff] : chain.state !== 'yes' ? 'Proposing needs an on-chain owner of this app’s scope.' : undefined;
+    const whyNot = !owner ? 'Only owners can propose request labels.' : !data.enabled ? `${NOT_ENABLED} ${NOT_ENABLED_PROPOSE}` : data.orgOff ? ORG_OFF[data.orgOff] : chain.state === 'no' ? 'Only an on-chain owner of this app’s wallet settings can propose request labels: the note above says who can.' : chain.state !== 'yes' ? 'Only an on-chain owner of this app’s wallet settings can propose request labels.' : undefined;
     return (
       <div className="labels-page">
         <p>
@@ -344,7 +346,11 @@ export function Labels() {
           whyNot={whyNot}
           busy={step.busy}
           onCancel={() => navigate(base)}
-          readNearCode={(account) => getJson<NearCodeAnswer>(`/api/orgs/${org}/near-code/${encodeURIComponent(account)}`)}
+          readNearCode={async (account) =>
+            // Not a NEAR account id (`.` or `..` included, which apiPath refuses): no such account, so no program; nothing
+            // is asked. Async, so anything thrown is a rejection the form shows, never a button left busy (D952).
+            isNearAccountId(account) ? getJson<NearCodeAnswer>(apiPath`/api/orgs/${org}/near-code/${account}`) : { account, exists: false }
+          }
           onReview={(text, appIds) => {
             void step.start('labels.set', { scopeId: app.scopeId, ...(entry ? { labelId: entry.id } : {}), document: text, appIds });
           }}

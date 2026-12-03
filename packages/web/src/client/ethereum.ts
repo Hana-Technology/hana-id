@@ -8,7 +8,12 @@
 // | eth_sendTransaction | fill (evm-tx.ts) from the current chain's RPC → vault eth_signTransaction (approval) → eth_sendRawTransaction, one at a time per chain; a filled nonce is never below one past the last one broadcast here. A test app on a mainnet chain is refused before anything is filled (4100 `mainnet_not_allowed`; the vault refuses it too) |
 // | eth_signTransaction, personal_sign, eth_signTypedData_v4 | the vault, with approval (the transaction is filled first) |
 // | wallet_getCapabilities, wallet_sendCalls, wallet_getCallsStatus | EIP-5792 (version 2.0.0) over the sponsored actions only (`hana.evm.sendSponsored`, D838): `atomic: supported` on the configured chains the vault sponsors; a batch on any other chain is 5710. `eth_sendTransaction` is never sponsored |
-// | eth_sign and other signing or wallet methods | 4200 |
+// | wallet_revokePermissions | MetaMask's MIP-2, `[{ eth_accounts: {} }]` → null (D949): signs this app out on this device, exactly as hana.logout() (wagmi's disconnect sends it). Naming only other permissions revokes nothing (none is held) → null; malformed params are -32602. No popup. A second call while one runs joins it. A host without `logout` answers 4200 |
+//
+// eth_accounts and eth_requestAccounts made while any sign-out of this client runs (hana.logout(), the SWK module's
+// disconnect, wallet_revokePermissions) wait for it, at most SIGN_OUT_WAIT_MS, then answer as usual (D949). The vault's
+// logout replies once the device is signed out, before the API is told, so the wait is normally a few milliseconds.
+// | eth_sign and other signing or wallet methods (wallet_requestPermissions, wallet_getPermissions included) | 4200 |
 // | read-only methods (READ_ONLY_METHODS) | forwarded to the current chain's rpcUrl |
 // | eth_sendRawTransaction | forwarded to the current chain's rpcUrl: it broadcasts what the dapp already signed |
 //
@@ -18,7 +23,7 @@
 //
 // Errors are ProviderRpcError with numeric codes (errors.ts maps Hana's string codes). Events: `connect {chainId}`
 // once the vault is ready, `chainChanged`, `accountsChanged`, and `disconnect` (4900) when the vault connection dies.
-// Logging out is `accountsChanged []`, as wallets do, not `disconnect`.
+// Logging out is `accountsChanged []`, as wallets do, not `disconnect`; so is wallet_revokePermissions' sign-out.
 //
 // `hana.destroy()` retires the provider for good (D936): every request rejects with 4900 from then on, then
 // `accountsChanged []` and `disconnect` (4900, unless it already said so), and it lets go of its client and listeners.
@@ -73,6 +78,13 @@ export interface EthereumHost {
   evmAddress(): string | null;
   /** hana.login(): opens the popup synchronously. */
   login(): Promise<{ evm: string }>;
+  /**
+   * hana.logout(): signs this app out on this device, in every tab (what wallet_revokePermissions does). Without it,
+   * wallet_revokePermissions is 4200.
+   */
+  logout?(): Promise<void>;
+  /** The sign-outs of this client in flight (any caller), settling when they have; null when none. Never rejects. */
+  signingOut?(): Promise<void> | null;
   request<M extends PortMethod>(method: M, params?: PortParamsMap[M]): Promise<PortResultMap[M]>;
   /** hana.prepareApproval(): opens the approval popup now, for a request sent after an await. */
   prepareApproval?(): ApprovalTicket;
@@ -103,6 +115,13 @@ export const EIP5792 = Object.freeze({
 
 /** The EIP-5792 version this provider speaks (the request's `version` must be it). */
 export const CALLS_VERSION = '2.0.0';
+
+/**
+ * How long eth_accounts and eth_requestAccounts wait for a sign-out in flight before answering as usual, so a stalled
+ * vault can't hang them. A sign-out answers once the device is signed out, without waiting for the network, so the
+ * wait is normally short.
+ */
+export const SIGN_OUT_WAIT_MS = 5_000;
 
 /** At most this many batch ids are remembered for wallet_getCallsStatus (oldest forgotten first). */
 export const CALLS_REMEMBERED = 256;
@@ -180,6 +199,7 @@ const disconnectedError = (): ProviderRpcError => toProviderRpcError(hanaError(E
 const RETIRED_HOST: EthereumHost = Object.freeze({
   evmAddress: () => null,
   login: () => Promise.reject(disconnectedError()),
+  logout: () => Promise.reject(disconnectedError()),
   request: () => Promise.reject(disconnectedError()),
   fetch: () => Promise.reject(disconnectedError()),
 });
@@ -245,6 +265,8 @@ export class HanaEthereumProvider extends Emitter<EthereumEvents> {
   readonly #nextNonce = new Map<string, bigint>();
   /** EIP-5792 batches sent from this page: id → chain and the relayer's transaction (CALLS_REMEMBERED at most). */
   readonly #batches = new Map<string, { chainId: number; transactionHash: Hex | null }>();
+  /** The sign-out a wallet_revokePermissions started (hana.logout()), until it settles: another revoke joins it. */
+  #signingOut: Promise<void> | null = null;
 
   constructor(host: EthereumHost, evm: EvmConfig | undefined) {
     super();
@@ -291,8 +313,14 @@ export class HanaEthereumProvider extends Emitter<EthereumEvents> {
       return Promise.reject(err(RpcCode.invalidParams, 'request() takes {method, params?}'));
     }
     const params = (args.params ?? []) as unknown;
-    // Synchronous up to window.open, so a call from a click keeps the browser's user activation.
-    if (args.method === 'eth_requestAccounts') return this.#requestAccounts();
+    // Synchronous up to window.open, so a call from a click keeps the browser's user activation. While a sign-out
+    // runs, it waits for it (at most SIGN_OUT_WAIT_MS): the sign-in then can't open in the click, and the vault's
+    // launcher is the fallback, as for any blocked popup.
+    if (args.method === 'eth_requestAccounts') {
+      const wait = this.#signOutWait();
+      if (wait === null) return this.#requestAccounts();
+      return wait.then(() => (this.#retired ? Promise.reject(disconnectedError()) : this.#requestAccounts()));
+    }
     return this.#dispatch(args.method, params).catch((e: unknown) => {
       throw toProviderRpcError(e);
     });
@@ -311,8 +339,16 @@ export class HanaEthereumProvider extends Emitter<EthereumEvents> {
 
   async #dispatch(method: string, params: unknown): Promise<unknown> {
     switch (method) {
-      case 'eth_accounts':
+      case 'eth_accounts': {
+        const wait = this.#signOutWait();
+        if (wait !== null) {
+          await wait;
+          if (this.#retired) throw disconnectedError(); // destroyed while waiting
+        }
         return this.#host.request('eth_accounts');
+      }
+      case 'wallet_revokePermissions':
+        return this.#revokePermissions(params);
       case 'eth_chainId':
         return chainHex(this.#current().id);
       case 'wallet_switchEthereumChain':
@@ -357,6 +393,57 @@ export class HanaEthereumProvider extends Emitter<EthereumEvents> {
         if (READ_ONLY_METHODS.has(method)) return this.#rpc(method, Array.isArray(params) ? params : [params]);
         throw err(ErrorCode.unsupportedMethod, `Journear Passport does not support ${method}`);
     }
+  }
+
+  /**
+   * wallet_revokePermissions([{ eth_accounts: {} }]) → null (MetaMask's MIP-2; wagmi's disconnect sends exactly this,
+   * D949). Journear Passport gives a site one permission, its account, so revoking `eth_accounts` signs this app out on
+   * this device, exactly as hana.logout() does (every tab of the app; `accountsChanged []`, no `disconnect`; a sign-in
+   * or approval window open for the app ends as logout ends it). Nothing of the request reaches the vault: it can sign
+   * out only the session hana.logout() would. Other permission names hold nothing here, so revoking them changes
+   * nothing (null). The params must be `[object]` with at least one name, each mapped to an object (its contents, MIP-2
+   * caveats, are ignored): anything else is -32602 and signs nothing out.
+   */
+  #revokePermissions(params: unknown): Promise<null> | null {
+    const p = Array.isArray(params) && params.length === 1 ? params[0] : undefined;
+    if (!isObject(p)) throw err(RpcCode.invalidParams, 'wallet_revokePermissions takes [{ eth_accounts: {} }]');
+    const names = Object.keys(p);
+    if (names.length === 0 || names.some((n) => n.length === 0 || !isObject(p[n]))) {
+      throw err(RpcCode.invalidParams, 'wallet_revokePermissions takes [{ <permission>: {} }] with at least one permission');
+    }
+    if (!Object.hasOwn(p, 'eth_accounts')) return null;
+    return this.#signOut().then(() => null);
+  }
+
+  /** hana.logout(), once at a time: a call while one runs gets the same outcome. */
+  #signOut(): Promise<void> {
+    if (this.#signingOut !== null) return this.#signingOut;
+    const logout = this.#host.logout;
+    if (!logout) return Promise.reject(err(ErrorCode.unsupportedMethod, 'Journear Passport does not support wallet_revokePermissions here'));
+    const run = logout.call(this.#host);
+    this.#signingOut = run;
+    const done = () => {
+      if (this.#signingOut === run) this.#signingOut = null;
+    };
+    run.then(done, done);
+    return run;
+  }
+
+  /**
+   * Settles when the sign-outs in flight have (the client's, any caller, and this provider's own), or after
+   * SIGN_OUT_WAIT_MS, whichever comes first; null when none runs. Never rejects.
+   */
+  #signOutWait(): Promise<void> | null {
+    const pending = [this.#signingOut, this.#host.signingOut?.() ?? null].filter((p): p is Promise<void> => p !== null);
+    if (pending.length === 0) return null;
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, SIGN_OUT_WAIT_MS);
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      Promise.allSettled(pending).then(done, done);
+    });
   }
 
   #current(): EvmChainConfig {

@@ -6,12 +6,14 @@
 // Google; the immediate ones (removing an origin, turning the policy or raw signing off, cancelling a pending change,
 // suspending, keys, the name and the logo) are a second click. A frozen org shows only the cancels and the kill
 // switches; where a control isn't offered, one line says why.
+import { apiPath } from '../api.ts';
 import type { AppDetail, AppSummary, MembersAnswer } from '@hana-id/console-core';
 import { useEffect, useMemo } from 'react';
-import { Link, NavLink, Outlet, useOutletContext, useParams } from 'react-router';
+import { Link, NavLink, Outlet, useOutletContext } from 'react-router';
 import { type OrgContext, useApi, useOrg } from '../lib.tsx';
 import { Badge, CopyField, Empty, ErrorNote, Loading, PageHeader, Why } from '../ui.tsx';
 import { isWaiting } from './app/Changes.tsx';
+import { useIds } from '../route-ids.tsx';
 
 const SUSPENDED = [
   [1, 'by Journear'],
@@ -84,11 +86,11 @@ function FirstApp() {
 }
 
 export function AppsList() {
-  const { org } = useParams();
-  const apps = useApi<{ apps: AppSummary[] }>(`/api/orgs/${org}/apps`);
+  const { org } = useIds('org');
+  const apps = useApi<{ apps: AppSummary[] }>(apiPath`/api/orgs/${org}/apps`);
   return (
     <>
-      <PageHeader title="Apps" description="Each app has its own origins, keys and settings. Users get the same wallet in every app that shares a scope." />
+      <PageHeader title="Apps" description="Each app has its own origins, keys and settings. Apps that share wallet settings give each user the same wallet." />
       {apps.error && <ErrorNote error={apps.error} onRetry={apps.reload} />}
       {!apps.data && !apps.error && <Loading />}
       {apps.data && apps.data.apps.length === 0 && (
@@ -198,10 +200,10 @@ export function clockOffset(serverNow: unknown, readerNow: number): number {
 }
 
 export function AppLayout() {
-  const { org, app } = useParams();
+  const { org, app } = useIds('org', 'app');
   const ctx = useOrg();
-  const r = useApi<{ app: AppDetail; now?: number; keyLabels?: Record<string, string> }>(`/api/orgs/${org}/apps/${app}`);
-  const m = useApi<MembersAnswer>(`/api/orgs/${org}/members`);
+  const r = useApi<{ app: AppDetail; now?: number; keyLabels?: Record<string, string> }>(apiPath`/api/orgs/${org}/apps/${app}`);
+  const m = useApi<MembersAnswer>(apiPath`/api/orgs/${org}/members`);
   // Measured once per answer: the answer's server time against the reader's clock as it arrives.
   const offset = useMemo(() => clockOffset(r.data?.now, Date.now()), [r.data]);
   useReloadAtNextEffect(r.data?.app, r.reload, offset);

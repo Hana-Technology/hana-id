@@ -3,8 +3,8 @@
 // a "Confirm with Google" button while it is pending, and its outcome after the callback sends the browser back here.
 // The confirmation is a Google sign-in whose nonce commits to this one action, so it can't be used for anything else.
 import type { MeAnswer } from '@hana-id/console-core';
-import { Link, useParams } from 'react-router';
-import { confirmWithGoogle } from '../api.ts';
+import { Link } from 'react-router';
+import { confirmWithGoogle, apiPath } from '../api.ts';
 import { duration, relative, useApi, useNow, useWrite, when } from '../lib.tsx';
 import { explain } from '../messages.ts';
 import { CONFIRM_WORDS, confirmedLine } from '../confirm-words.ts';
@@ -13,6 +13,7 @@ import { Callout, ErrorNote, IconShield, IdnWarning, Loading, OriginText, PageHe
 import { identityEmailLabel } from './app/Sessions.tsx';
 import { ConsentPreview } from './Consent.tsx';
 import { type DiffLine, DiffList, afterEmail, AccountLines } from '../labels/Diff.tsx';
+import { useIds } from '../route-ids.tsx';
 
 interface ActionAnswer {
   id: string;
@@ -31,7 +32,7 @@ const TITLES: Record<string, string> = {
   'raw_sign.on': 'Turn raw signing on',
   'app.resume': 'Resume the app',
   'app.settings': 'Change the app’s session settings',
-  owner_action: 'On-chain owner action',
+  owner_action: 'Change wallet settings',
   'member.invite': 'Invite a member',
   'member.role': 'Change a member’s role',
   'member.remove': 'Remove a member',
@@ -50,14 +51,14 @@ type O = { origin: string; display: string; idn: boolean; frameOnly?: boolean };
 const str = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v));
 
 function OwnerChange({ change }: { change: Record<string, unknown> }) {
-  if (change.kind === 'AddClient' && change.provider === 'email') return <p>Add Journear’s email client <span className="mono">{str(change.aud)}</span> to the scope (timelocked): users of this scope can then sign in with email.</p>;
-  if (change.kind === 'AddClient') return <p>Add the Google client <span className="mono">{str(change.aud)}</span> to the scope (timelocked).</p>;
-  if (change.kind === 'SetAllowShared') return <p>Turn on shared login: users may sign in through Journear’s shared Google clients (timelocked).</p>;
+  if (change.kind === 'AddClient' && change.provider === 'email') return <p>Add Journear’s email client <span className="mono">{str(change.aud)}</span> to these wallet settings: users of the apps sharing them can then sign in with email.</p>;
+  if (change.kind === 'AddClient') return <p>Add the Google client <span className="mono">{str(change.aud)}</span> to these wallet settings.</p>;
+  if (change.kind === 'SetAllowShared') return <p>Turn on shared login: users may sign in through Journear’s shared Google clients.</p>;
   if (change.kind === 'SetOwners') {
     const owners = (change.owners as Record<string, unknown>[]) ?? [];
     return (
       <>
-        <p>Replace the scope’s on-chain owners with (timelocked):</p>
+        <p>Replace the on-chain owners with:</p>
         <ul>
           {owners.map((o, i) => (
             <li key={i}>{o.kind === 'member' ? `${str(o.email)} (member)` : o.kind === 'near' ? `NEAR account ${str(o.accountId)}` : 'a Google account that isn’t a member of this organisation'}</li>
@@ -260,8 +261,8 @@ export function Decoded({ kind, d }: { kind: string; d: Record<string, unknown> 
       return (
         <>
           <p>
-            Scope <span className="mono">{str(d.scopeId)}</span>, method <span className="mono">{str(d.method)}</span>. Journear relays it to the hana-signer contract; the confirmation token becomes public on chain (it carries no
-            email address).
+            Wallet settings ID: <span className="mono">{str(d.scopeId)}</span>. Journear sends it to the NEAR blockchain, where your confirmation with Google becomes public (it carries no email
+            address).
           </p>
           {d.change !== undefined && d.method === 'propose_change' && <OwnerChange change={d.change as Record<string, unknown>} />}
           {d.method === 'cancel_change' && (
@@ -270,8 +271,8 @@ export function Decoded({ kind, d }: { kind: string; d: Record<string, unknown> 
               <OwnerChange change={d.change as Record<string, unknown>} />
             </>
           )}
-          {d.method === 'remove_client' && <Callout tone="warn">{d.provider === 'email' ? 'Remove Journear’s email client from the scope, at once: users of this scope stop being able to sign in with email.' : `Remove the Google client ${str(d.aud)} from the scope, at once.`}</Callout>}
-          {d.method === 'disable_shared_login' && <Callout tone="warn">Turn shared login off, at once: users of Journear’s shared clients can’t sign in to this scope any more.</Callout>}
+          {d.method === 'remove_client' && <Callout tone="warn">{d.provider === 'email' ? 'Remove Journear’s email client from these wallet settings, at once: users of the apps sharing them stop being able to sign in with email.' : `Remove the Google client ${str(d.aud)} from these wallet settings, at once.`}</Callout>}
+          {d.method === 'disable_shared_login' && <Callout tone="warn">Turn shared login off, at once: users can’t sign in through Journear’s shared clients to the apps sharing these wallet settings any more.</Callout>}
         </>
       );
     case 'member.invite':
@@ -318,10 +319,10 @@ function takesEffect(kind: string, d: Record<string, unknown>): string {
   if (kind === 'platform.key_confirm') return 'At once, when you confirm. Journear then emails your security contacts and owners, with a link that stops the key.';
   if (kind === 'origin.confirm') return 'At once: they start working as soon as you confirm. Journear then emails your security contacts and owners, with a link to remove each one that works for 7 days. Any owner can also remove them on the app’s Web addresses (origins) tab.';
   if (GUARDED.has(kind))
-    return 'Not at once. After you confirm, it is announced by email to your organisation’s security contacts and takes effect after the security delay (24 hours on production deployments). Any owner can cancel it until then, from the app’s page or the email.';
+    return 'Not at once. After you confirm, it is announced by email to your organisation’s security contacts and takes effect after the security delay (up to 24 hours). Any owner can cancel it until then, from the app’s page or the email.';
   if (kind === 'member.invite') return 'The invite email goes out after every owner and your security contacts have been told. The link works once, for that address only.';
   if (kind === 'member.role' && d.role === 'owner') return 'They become an owner after 24 hours as a viewer; any owner can cancel that meanwhile.';
-  if (kind === 'owner_action') return d.immediate === true ? 'At once, when the contract runs it.' : 'After the contract’s timelock. Any on-chain owner can cancel it meanwhile; once it unlocks, any owner can execute it in the console.';
+  if (kind === 'owner_action') return d.immediate === true || d.method === 'cancel_change' ? 'At once, when you confirm.' : 'Not at once. It waits a set period, during which any on-chain owner can cancel it; then any owner clicks Execute on the wallet settings page to make it take effect.';
   return 'At once, when you confirm.';
 }
 
@@ -329,8 +330,8 @@ const OUTCOME_TEXT: Record<string, string> = {
   sub_mismatch: 'You confirmed with another Google account than the one signed in to the console. Nothing was changed.',
   session_ended: 'Your console session ended before the confirmation. Nothing was changed: sign in and start again.',
   step_up_expired: 'The confirmation took longer than 5 minutes. Nothing was changed: start again.',
-  nonce_moved: 'Another owner action ran on the scope meanwhile. Nothing was sent: build the action again.',
-  not_owner: 'Your Google account isn’t an on-chain owner of this scope. Nothing was changed.',
+  nonce_moved: 'These wallet settings changed meanwhile. Nothing was sent: start again.',
+  not_owner: 'Your Google account isn’t an on-chain owner of these wallet settings (an account allowed to change them). Nothing was changed. The wallet settings page lists who can.',
   version_conflict: 'The app changed meanwhile. Nothing was changed: start again from the app’s page.',
 };
 
@@ -362,7 +363,7 @@ const SAFE_RETURN = /^\/orgs\/[A-Za-z0-9_]{1,128}(?:\/apps\/[A-Za-z0-9_]{1,128}\
 export function safeReturn(v: unknown): { to: string; label: string } | null {
   const m = typeof v === 'string' ? SAFE_RETURN.exec(v) : null;
   if (!m) return null;
-  const label = m[1] ? `Back to ${TAB_LABEL[m[1]]}` : m[2] ? 'Back to the scope' : m[4] ? 'Back to platform keys' : 'Back to members';
+  const label = m[1] ? `Back to ${TAB_LABEL[m[1]]}` : m[2] ? 'Back to wallet settings' : m[4] ? 'Back to platform keys' : 'Back to members';
   return { to: v as string, label };
 }
 
@@ -375,13 +376,13 @@ function backTo(a: ActionAnswer, me: MeAnswer | undefined): { to: string; label:
   const d = a.decoded;
   if (typeof d.appId === 'string' && /^[A-Za-z0-9_]{1,128}$/u.test(d.appId)) return { to: `/orgs/${only}/apps/${d.appId}/${APP_TAB[a.kind] ?? ''}`.replace(/\/$/u, ''), label: `Back to ${typeof d.appName === 'string' ? d.appName : 'the app'}` };
   if (a.kind.startsWith('member.') || a.kind === 'org.policy') return { to: `/orgs/${only}/members`, label: 'Back to members' };
-  if (a.kind === 'owner_action' && typeof d.scopeId === 'string' && /^[A-Za-z0-9_.-]{1,128}$/u.test(d.scopeId)) return { to: `/orgs/${only}/scopes/${d.scopeId}`, label: 'Back to the scope' };
+  if (a.kind === 'owner_action' && typeof d.scopeId === 'string' && /^[A-Za-z0-9_.-]{1,128}$/u.test(d.scopeId)) return { to: `/orgs/${only}/scopes/${d.scopeId}`, label: 'Back to wallet settings' };
   return { to: `/orgs/${only}`, label: 'Back to the console' };
 }
 
 export function ActionPage({ me }: { me?: MeAnswer | undefined }) {
-  const { id } = useParams();
-  const r = useApi<ActionAnswer>(`/api/actions/${id}`);
+  const { id } = useIds('id');
+  const r = useApi<ActionAnswer>(apiPath`/api/actions/${id}`);
   const w = useWrite();
   const now = useNow(1_000);
   if (r.error)

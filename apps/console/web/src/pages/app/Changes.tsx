@@ -5,7 +5,7 @@
 // says who can confirm).
 import type { GuardedChange } from '@hana-id/console-core';
 import { Link } from 'react-router';
-import { postJson } from '../../api.ts';
+import { postJson, apiPath } from '../../api.ts';
 import { CONFIRM_WORDS } from '../../confirm-words.ts';
 import { useNow, useWrite, when } from '../../lib.tsx';
 import { Badge, ChangeTrack, ConfirmButton, WriteNote, proposer } from '../../ui.tsx';
@@ -94,7 +94,7 @@ export function PendingChanges({ ctl, kinds, title = 'Waiting to take effect' }:
                     busy={w.busy}
                     onConfirm={() =>
                       void w.run(async () => {
-                        await postJson(`/api/orgs/${ctl.org}/changes/${c.id}/cancel`, {});
+                        await postJson(apiPath`/api/orgs/${ctl.org}/changes/${c.id}/cancel`, {});
                         ctl.reload();
                         return 'Cancelled. It won’t take effect.';
                       })

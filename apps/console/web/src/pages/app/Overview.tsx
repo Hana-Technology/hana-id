@@ -100,7 +100,7 @@ export function Overview() {
             {a.sharedWallet && (
               <>
                 <dt>Wallet</dt>
-                <dd>Shared: people get the same wallet on every app of these wallet settings (scope <span className="mono small">{a.scopeId}</span>). Auto-approve is off.</dd>
+                <dd>Shared: people get the same wallet on every app sharing these wallet settings (ID: <span className="mono small">{a.scopeId}</span>). Auto-approve is off.</dd>
               </>
             )}
             {a.userIds !== undefined && (

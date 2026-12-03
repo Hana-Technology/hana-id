@@ -9,6 +9,7 @@ import { b64url, borshString, borshStringVec, compareBytes, concatBytes, fromB64
 import { DOMAINS } from './layouts.ts';
 import { brandNameIn, isDisplaySafeName, looksLikeAddress } from './names.ts';
 import { ctx } from './types.ts';
+import { PLATFORM_KEY_ID_RE } from './id-patterns.ts';
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -93,8 +94,7 @@ export const PLATFORM_KEY_WORDS = {
 
 // ---- the id ----
 
-/** A platform key's id: `pkc_` and the body of every console-core id (ids.ts `newId`). */
-export const PLATFORM_KEY_ID_RE = /^pkc_[1-9A-HJ-NP-Za-km-z]{12,17}$/u;
+/** A platform key's id: id-patterns.ts's PLATFORM_KEY_ID_RE. */
 export const platformKeyIdInput = z.string().regex(PLATFORM_KEY_ID_RE);
 
 // ---- the public key ----

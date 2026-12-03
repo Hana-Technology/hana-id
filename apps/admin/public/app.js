@@ -1121,8 +1121,8 @@ const LOG_KIND = {
   'origin.removed': 'Web address removed',
   'origin.frame_only': 'Web address set to work only inside your other pages',
   'org.security_contacts': 'Security contacts replaced',
-  'scope.assigned': 'Scope moved to this organisation',
-  'scope.app_user_ids': 'Scope marked as a shared wallet',
+  'scope.assigned': 'Wallet settings moved to this organisation',
+  'scope.app_user_ids': 'Wallet settings marked as a shared wallet',
   'labels.proposed': 'Request labels proposed',
   'labels.removed': 'Request labels removed',
   'labels.activated': 'Request labels in force',
@@ -1650,7 +1650,7 @@ function scopePanel(o, d) {
           'ol',
           { class: 'steps' },
           h('li', {}, `${d.flags.noSecurityContacts ? 'Add a security contact (below), then use' : 'Use'} “Create an app” under Apps with the scope id the command printed. Its first app makes the scope a test or a live scope for good, so a live app later gets a scope of its own.`),
-          h('li', {}, 'Give the partner the app id and the publishable key. An on-chain owner adds their origins and signing policy in their console, and their own Google client from its scope page if they want one.'),
+          h('li', {}, 'Give the partner the app id and the publishable key. An on-chain owner adds their origins and signing policy in their console, and their own Google client from the scope’s wallet settings page in their console if they want one.'),
         ),
       );
     }
@@ -1676,7 +1676,7 @@ function scopePanel(o, d) {
       { class: 'choices' },
       h('legend', {}, 'How users sign in'),
       h('p', {}, `Through ${BRAND.company}’s shared Google login (`, h('code', {}, '--allow-shared'), '): it works at once, and Google’s consent screen shows our name, not the partner’s.'),
-      h('p', { class: 'hint' }, 'A partner who wants their own Google client adds it from their console’s scope page once the scope exists: that takes a sign-in with their client, which proves they control it, and the contract’s timelock. They can then turn shared login off there. Journear never registers a client id a partner sends, since nothing would prove it is theirs.'),
+      h('p', { class: 'hint' }, 'A partner who wants their own Google client adds it from the scope’s wallet settings page in their console once the scope exists: that takes a sign-in with their client, which proves they control it, and the contract’s timelock. They can then turn shared login off there. Journear never registers a client id a partner sends, since nothing would prove it is theirs.'),
     ),
     councilProposes
       ? h(

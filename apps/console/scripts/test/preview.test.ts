@@ -54,10 +54,17 @@ describe('the fixtures have the console’s shapes', () => {
 describe('the scenarios', () => {
   it('not-chain-owner: an owner in the console, not an on-chain owner of the scope (the Origins and Signing lines)', () => {
     expect((get('not-chain-owner', `/api/orgs/${F.ORG_ID}`).body as { role: string }).role).toBe('owner');
-    const sc = get('not-chain-owner', `/api/orgs/${F.ORG_ID}/scopes/s_lumen_live`).body as { youAreOnChainOwner: boolean; drift: { missingOnChain: { email: string }[] } };
+    const sc = get('not-chain-owner', `/api/orgs/${F.ORG_ID}/scopes/slumenlive`).body as { youAreOnChainOwner: boolean; drift: { missingOnChain: { email: string }[] } };
     expect(sc.youAreOnChainOwner).toBe(false);
     expect(sc.drift.missingOnChain.map((m) => m.email)).toEqual(['aiko.tanaka@examplelabs.example']);
-    expect((get('owner', `/api/orgs/${F.ORG_ID}/scopes/s_lumen_live`).body as { youAreOnChainOwner: boolean }).youAreOnChainOwner).toBe(true);
+    expect((get('owner', `/api/orgs/${F.ORG_ID}/scopes/slumenlive`).body as { youAreOnChainOwner: boolean }).youAreOnChainOwner).toBe(true);
+  });
+
+  it('near-chain-owner (D954): an owner in the console; only a NEAR account is an on-chain owner, so no owner here can act', () => {
+    expect((get('near-chain-owner', `/api/orgs/${F.ORG_ID}`).body as { role: string }).role).toBe('owner');
+    const sc = get('near-chain-owner', `/api/orgs/${F.ORG_ID}/scopes/slumenlive`).body as { youAreOnChainOwner: boolean; scope: { owners: unknown[] } };
+    expect(sc.youAreOnChainOwner).toBe(false);
+    expect(sc.scope.owners).toEqual([{ kind: 'near', accountId: 'hana-id-admin-dev1.testnet' }]);
   });
 
   it('the session scenarios: the warning’s end time, and a session that ended under the page’s writes', () => {
@@ -90,7 +97,7 @@ describe('the scenarios', () => {
     expect(google(1)).toBe(409);
     // Its way back, as the console builds it (D711): the page that started it, a known page name only.
     expect((read.body as { returnTo: string }).returnTo).toBe(`/orgs/${F.ORG_ID}/apps/app_Lm4Pq9Zs2v/origins`);
-    const email = answer('owner', 'POST', new URL(`http://127.0.0.1/api/orgs/${F.ORG_ID}/actions`), { kind: 'owner_action', params: { scopeId: 's_lumen_live', method: 'propose_change', change: { kind: 'AddEmailClient' } }, returnTo: { page: 'email', appId: 'app_Lm4Pq9Zs2v' } }, state, now).body as { returnTo: string };
+    const email = answer('owner', 'POST', new URL(`http://127.0.0.1/api/orgs/${F.ORG_ID}/actions`), { kind: 'owner_action', params: { scopeId: 'slumenlive', method: 'propose_change', change: { kind: 'AddEmailClient' } }, returnTo: { page: 'email', appId: 'app_Lm4Pq9Zs2v' } }, state, now).body as { returnTo: string };
     expect(email.returnTo).toBe(`/orgs/${F.ORG_ID}/apps/app_Lm4Pq9Zs2v/email`);
     const odd = answer('owner', 'POST', new URL(`http://127.0.0.1/api/orgs/${F.ORG_ID}/actions`), { kind: 'member.invite', params: {}, returnTo: { page: 'https://evil.example' } }, state, now).body as { returnTo: string };
     expect(odd.returnTo).toBe(`/orgs/${F.ORG_ID}/members`);
@@ -126,8 +133,8 @@ describe('the scenarios', () => {
     expect(built.decoded.appName).toBe('Coffee Club');
     expect(built.decoded.changes).toEqual([expect.objectContaining({ changeId: 'gc_Pk6Id3Ka7', idn: true })]);
     expect(built.returnTo).toBe(`/orgs/${F.ORG_ID}/apps/app_Pk3Cf8Ld2w/origins`);
-    expect((get('owner', '/api/actions/act_demo_confirm').body as { status: string }).status).toBe('pending');
-    expect((get('owner', '/api/actions/act_demo_confirm_ok').body as { outcome: { confirmed: number } }).outcome.confirmed).toBe(2);
+    expect((get('owner', '/api/actions/act_democonfirmnow').body as { status: string }).status).toBe('pending');
+    expect((get('owner', '/api/actions/act_democonfirmok').body as { outcome: { confirmed: number } }).outcome.confirmed).toBe(2);
   });
 
   it('D931: the removal link works signed out; a preview, a removal, one already removed, and an expired link', () => {

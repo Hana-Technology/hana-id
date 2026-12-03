@@ -3,12 +3,13 @@
 // users will see before proposing it with a fresh sign-in (`policy.set`, announced, then active after the delay). Raw
 // signing: off at once (a kill switch), on through a fresh sign-in (live apps only: test apps never sign raw). Proposing
 // a policy or turning raw signing on needs an on-chain owner of the app's scope (the API refuses anyone else,
-// `not_owner`): for an owner who isn't one, ChainOwner.tsx's line stands in for the editor and the button. An app that
+// `not_owner`): for an owner who isn't one, ChainOwner.tsx's note (D954: why, and whom to ask or to contact Journear) stands
+// in for the editor and the button. An app that
 // shares a wallet with other apps (its scope is marked shared, or the platform created it: D915) has no editor at all,
 // only the line saying auto-approve is off; Remove stays, as a kill switch, should a policy ever be found there.
 import { SHARED_WALLET_NO_AUTO_APPROVE } from '@hana-id/console-core/shared-scope';
 import { useState } from 'react';
-import { ApiError, postJson } from '../../api.ts';
+import { ApiError, postJson, apiPath } from '../../api.ts';
 import { useStepUp, useWrite } from '../../lib.tsx';
 import { Badge, ConfirmButton, CopyButton, Field, Panel, StepUpHint, Why, WriteNote } from '../../ui.tsx';
 import { useApp } from '../Apps.tsx';
@@ -31,7 +32,6 @@ function Policy({ chain }: { chain: ChainOwner }) {
   const step = useStepUp(org, { page: 'signing', appId: app.id });
   const [text, setText] = useState(s.policy ? JSON.stringify(s.policy.json, null, 2) : '');
   const [checked, setChecked] = useState<Checked | undefined>();
-  const base = `/api/orgs/${org}/apps/${app.id}`;
   const parentOrigin = app.origins.find((o) => o.activeFrom !== null && o.activeFrom <= ctl.serverNow())?.display ?? null;
   const pending = app.changes.some((c) => c.kind === 'policy_set' && isWaiting(c, ctl.serverNow()));
   return (
@@ -62,7 +62,7 @@ function Policy({ chain }: { chain: ChainOwner }) {
             busy={w.busy}
             onConfirm={() =>
               void w.run(async () => {
-                await postJson(`${base}/off`, { what: 'policy', expectedVersion: app.settingsVersion });
+                await postJson(apiPath`/api/orgs/${org}/apps/${app.id}/off`, { what: 'policy', expectedVersion: app.settingsVersion });
                 ctl.reload();
                 return 'The policy is off: open tabs stop auto-signing within seconds.';
               })
@@ -79,7 +79,7 @@ function Policy({ chain }: { chain: ChainOwner }) {
       ) : frozen ? (
         <Why>A new policy can’t be proposed while Journear has frozen the organisation. Removing the policy still works.</Why>
       ) : chain.state !== 'yes' ? (
-        <ChainOwnerGate chain={chain} org={org} scopeId={app.scopeId} what="Setting a policy" />
+        <ChainOwnerGate chain={chain} org={org} scopeId={app.scopeId} cant="You can’t set a policy here" doIt="set it" />
       ) : (
         <div className="editor">
           <Field label="Policy (JSON, v: 1)" hint="Checked exactly as the wallet checks it. The format is in the partner guide, section 9.">
@@ -98,7 +98,7 @@ function Policy({ chain }: { chain: ChainOwner }) {
                   } catch {
                     throw new ApiError(400, 'bad_request', 'That isn’t valid JSON: check for a missing comma, quote or bracket.');
                   }
-                  setChecked(await postJson<Checked>(`${base}/policy/check`, { policy }));
+                  setChecked(await postJson<Checked>(apiPath`/api/orgs/${org}/apps/${app.id}/policy/check`, { policy }));
                 })
               }
             >
@@ -149,7 +149,7 @@ function RawSigning({ chain }: { chain: ChainOwner }) {
             busy={w.busy}
             onConfirm={() =>
               void w.run(async () => {
-                await postJson(`/api/orgs/${org}/apps/${app.id}/off`, { what: 'raw_sign', expectedVersion: app.settingsVersion });
+                await postJson(apiPath`/api/orgs/${org}/apps/${app.id}/off`, { what: 'raw_sign', expectedVersion: app.settingsVersion });
                 ctl.reload();
                 return 'Raw signing is off.';
               })
@@ -161,7 +161,7 @@ function RawSigning({ chain }: { chain: ChainOwner }) {
       {!on && app.environment === 'test' && <Why>Test apps never sign raw: their keys come from the testnet signing network, so Journear refuses anything that could move real funds.</Why>}
       {!on && app.environment === 'live' && owner && frozen && <Why>Raw signing can’t be turned on while Journear has frozen the organisation.</Why>}
       {!on && app.environment === 'live' && !owner && <Why>Only owners can turn raw signing on or off.</Why>}
-      {owner && !on && !frozen && app.environment === 'live' && !pending && chain.state !== 'yes' && <ChainOwnerGate chain={chain} org={org} scopeId={app.scopeId} what="Turning raw signing on" />}
+      {owner && !on && !frozen && app.environment === 'live' && !pending && chain.state !== 'yes' && <ChainOwnerGate chain={chain} org={org} scopeId={app.scopeId} cant="You can’t turn raw signing on here" doIt="turn it on" />}
       {owner && !on && !frozen && app.environment === 'live' && !pending && chain.state === 'yes' && (
         <>
           <button type="button" className="jp-btn jp-btn-secondary" disabled={step.busy} onClick={() => void step.start('raw_sign.on', { appId: app.id })}>

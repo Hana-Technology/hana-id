@@ -68,7 +68,7 @@ export function appDetails(now: number): AppDetail[] {
     {
       id: 'app_Lm4Pq9Zs2v',
       name: 'Lumen Pay',
-      scopeId: 's_lumen_live',
+      scopeId: 'slumenlive',
       environment: 'live',
       suspendedBy: 0,
       deleted: false,
@@ -136,7 +136,7 @@ export function appDetails(now: number): AppDetail[] {
     {
       id: 'app_Ts6Ry1Hn8b',
       name: 'Lumen Pay staging',
-      scopeId: 's_lumen_test',
+      scopeId: 'slumentest',
       environment: 'test',
       suspendedBy: 0,
       deleted: false,
@@ -175,7 +175,7 @@ export function appDetails(now: number): AppDetail[] {
     {
       id: 'app_Rw2Bt7Kd5c',
       name: 'Rewards beta',
-      scopeId: 's_rewards_test',
+      scopeId: 'srewardstest',
       environment: 'test',
       suspendedBy: 0,
       deleted: false,
@@ -208,7 +208,7 @@ export function appDetails(now: number): AppDetail[] {
     {
       id: 'app_Pk3Cf8Ld2w',
       name: 'Coffee Club',
-      scopeId: 's_rewards_test',
+      scopeId: 'srewardstest',
       environment: 'test',
       suspendedBy: 0,
       deleted: false,
@@ -249,7 +249,7 @@ export function appDetails(now: number): AppDetail[] {
     {
       id: 'app_Pk9Sr4Mx7q',
       name: 'Stamp Rally',
-      scopeId: 's_rewards_test',
+      scopeId: 'srewardstest',
       environment: 'test',
       suspendedBy: 4,
       deleted: false,
@@ -273,7 +273,7 @@ export function appDetails(now: number): AppDetail[] {
     {
       id: 'app_Lg5Yn3Wq8d',
       name: 'Checkout widget (old)',
-      scopeId: 's_widget_live',
+      scopeId: 'swidgetlive',
       environment: 'live',
       suspendedBy: 5,
       deleted: false,
@@ -327,12 +327,31 @@ export function members(now: number): MembersAnswer {
   };
 }
 
-/** The scope page's answer; `mine` false: the signed-in owner (Aiko) isn't an on-chain owner, Dmitri is. */
-export function scope(now: number, mine = true) {
-  if (!mine) {
+/**
+ * The scope page's answer. `other-member`: the signed-in owner (Aiko) isn't an on-chain owner, Dmitri (an owner here)
+ * is. `near`: only a NEAR account is (D954: a scope moved in from before the console, like sandbox-dev's legacy ones).
+ * `mine`: one change waiting and one unlocked, ready for Execute (D955's screenshots).
+ */
+export function scope(now: number, who: 'mine' | 'other-member' | 'near' = 'mine') {
+  if (who === 'near') {
     return {
       scope: {
-        id: 's_lumen_live',
+        id: 'slumenlive',
+        actionNonce: 2,
+        allowShared: true,
+        clients: [],
+        owners: [{ kind: 'near', accountId: 'hana-id-admin-dev1.testnet' }],
+        pending: [],
+      },
+      drift: { hasDrift: true, missingOnChain: [{ userId: 'usr_Ak3Pz8Qw2n', email: 'aiko.tanaka@examplelabs.example' }, { userId: 'usr_Dm7Vx2Kp4r', email: 'dmitri.volkov@examplelabs.example' }], notOrgOwners: [], unknownOnChain: 1 },
+      youAreOnChainOwner: false,
+      now,
+    };
+  }
+  if (who === 'other-member') {
+    return {
+      scope: {
+        id: 'slumenlive',
         actionNonce: 6,
         allowShared: true,
         clients: [{ provider: 'google', aud: '204871935513-k2v9mq8d0w7hj1n3s6e4c5t0b8a2f9xg.apps.googleusercontent.com' }],
@@ -346,12 +365,15 @@ export function scope(now: number, mine = true) {
   }
   return {
     scope: {
-      id: 's_lumen_live',
+      id: 'slumenlive',
       actionNonce: 6,
       allowShared: true,
       clients: [{ provider: 'google', aud: '204871935513-k2v9mq8d0w7hj1n3s6e4c5t0b8a2f9xg.apps.googleusercontent.com' }],
       owners: [{ kind: 'member', userId: 'usr_Ak3Pz8Qw2n', email: 'aiko.tanaka@examplelabs.example', orgOwner: true }, { kind: 'other_google' }],
-      pending: [{ id: 3, change: { kind: 'SetOwners', owners: [{ kind: 'member', userId: 'usr_Ak3Pz8Qw2n', email: 'aiko.tanaka@examplelabs.example', orgOwner: true }, { kind: 'member', userId: 'usr_Dm7Vx2Kp4r', email: 'dmitri.volkov@examplelabs.example', orgOwner: true }] }, unlockAt: now + 21 * H, executable: false }],
+      pending: [
+        { id: 2, change: { kind: 'AddClient', provider: 'email', aud: 'email:slumenlive' }, unlockAt: now - 2 * H, executable: true },
+        { id: 3, change: { kind: 'SetOwners', owners: [{ kind: 'member', userId: 'usr_Ak3Pz8Qw2n', email: 'aiko.tanaka@examplelabs.example', orgOwner: true }, { kind: 'member', userId: 'usr_Dm7Vx2Kp4r', email: 'dmitri.volkov@examplelabs.example', orgOwner: true }] }, unlockAt: now + 21 * H, executable: false },
+      ],
     },
     drift: { hasDrift: true, missingOnChain: [{ userId: 'usr_Dm7Vx2Kp4r', email: 'dmitri.volkov@examplelabs.example' }], notOrgOwners: [], unknownOnChain: 1 },
     youAreOnChainOwner: true,
@@ -369,7 +391,7 @@ export function usage(now: number, by: 'day' | 'month', apps: string[]): UsageRo
     const k = i + 3;
     if (want('app_Lm4Pq9Zs2v'))
       rows.push({
-        orgId: ORG_ID, appId: 'app_Lm4Pq9Zs2v', scopeId: 's_lumen_live', period,
+        orgId: ORG_ID, appId: 'app_Lm4Pq9Zs2v', scopeId: 'slumenlive', period,
         logins: 140 + k * 23, derives: 96 + k * 11, revokes: k, unlocks: 210 + k * 9, ownerActions: 0, linkActions: 4 + (k % 3), identityTokens: 320 + k * 17,
         activeUsers: 88 + k * 6, newUsers: 9 + (k % 4), failuresByCode: k % 2 ? { rate_limited: 2, popup_closed: 5 } : { popup_closed: 3 },
         tgas: `${(41.3 + k * 2.17).toFixed(2)}`, relayedRejectedTgas: '0.3', errorTgas: '0.08',
@@ -379,7 +401,7 @@ export function usage(now: number, by: 'day' | 'month', apps: string[]): UsageRo
       });
     if (want('app_Ts6Ry1Hn8b'))
       rows.push({
-        orgId: ORG_ID, appId: 'app_Ts6Ry1Hn8b', scopeId: 's_lumen_test', period,
+        orgId: ORG_ID, appId: 'app_Ts6Ry1Hn8b', scopeId: 'slumentest', period,
         logins: 12 + k, derives: 8, revokes: 0, unlocks: 15, ownerActions: 0, linkActions: 0, identityTokens: 30 + k,
         activeUsers: 6, newUsers: 1, failuresByCode: {}, tgas: '3.92', relayedRejectedTgas: '0', errorTgas: '0',
         burntYocto: '392000000000000000000', ...(i < periods.length - 1 ? { usdMicros: '1372' } : {}),
@@ -388,7 +410,7 @@ export function usage(now: number, by: 'day' | 'month', apps: string[]): UsageRo
   });
   if (apps.length === 0)
     rows.push({
-      orgId: ORG_ID, scopeId: 's_lumen_live', period: periods[periods.length - 2] ?? periods[0]!,
+      orgId: ORG_ID, scopeId: 'slumenlive', period: periods[periods.length - 2] ?? periods[0]!,
       logins: 0, derives: 0, revokes: 0, unlocks: 0, ownerActions: 1, newUsers: 0, failuresByCode: {}, tgas: '2.8', relayedRejectedTgas: '0', errorTgas: '0',
       burntYocto: '280000000000000000000', usdMicros: '980', p50: {}, p95: {}, unsettled: 0,
     });
@@ -424,7 +446,7 @@ export function statementView(s: StatementMeta): StatementView {
     table: [
       { label: 'Lumen Pay (app_Lm4Pq9Zs2v)', cells: ['6214', '3870', '0', '2391', '412', '1288.41', '0.128841', '0.450944', '0'] },
       { label: 'Lumen Pay staging (app_Ts6Ry1Hn8b)', cells: ['433', '241', '0', '38', '12', '96.2', '0.00962', '0.03367', '0'] },
-      { label: 'Owner actions, scope s_lumen_live', cells: ['0', '0', '3', '', '0', '8.4', '0.00084', '0.00294', '0'] },
+      { label: 'Owner actions, scope slumenlive', cells: ['0', '0', '3', '', '0', '8.4', '0.00084', '0.00294', '0'] },
     ],
     summary: [
       ['Logins', '6647'],
@@ -469,7 +491,7 @@ export function users(now: number) {
   const u = (n: number, sup: string, kinds: { kind: string; status: 'active' | 'pending' }[], evm: string, stellar: string, seen: number, email: string | null = null, near: string | null = null) => ({
     userId: `u1_${hex(`user${n}`, 22).replace(/[0-9]/gu, (c) => 'AbCdEfGhIj'[Number(c)]!)}`,
     supportId: sup,
-    scopeId: 's_lumen_live',
+    scopeId: 'slumenlive',
     createdAt: now - (30 - n) * D,
     lastSeenAt: now - seen,
     accounts: kinds,
@@ -483,7 +505,7 @@ export function users(now: number) {
     sharedScope: false,
   });
   // D925: a person on the shared wallet of "Rewards beta" (a scope Journear marked), with that scope's IDs.
-  const shared = { ...u(4, 'HANA-1K8D-W3QA', [{ kind: 'google', status: 'active' }], '0x7d2E9a4B1c6F3e8A5b0D7c2F9e4A1b6C3d8E5f20', 'GA4D7F0H3K6M9P2R5T8V1X4Z7B0D3F6H9K2M5P8R1T4V7X0Z3B6D9F', 40 * 60_000), userId: 'u1_Jt4wN8pR2xK6mB9qZ3vL7a', scopeId: 's_rewards_test', sharedScope: true };
+  const shared = { ...u(4, 'HANA-1K8D-W3QA', [{ kind: 'google', status: 'active' }], '0x7d2E9a4B1c6F3e8A5b0D7c2F9e4A1b6C3d8E5f20', 'GA4D7F0H3K6M9P2R5T8V1X4Z7B0D3F6H9K2M5P8R1T4V7X0Z3B6D9F', 40 * 60_000), userId: 'u1_Jt4wN8pR2xK6mB9qZ3vL7a', scopeId: 'srewardstest', sharedScope: true };
   return [
     shared,
     u(1, 'HANA-7KQ2-M4XD', [{ kind: 'google', status: 'active' }], '0x4E2a9c1B7d3F6e8A0b5C9d2E7f1A3b6C8d0E2f41', 'GBX4K7QWZ2M5N8P3R6T9V2Y5B8E1H4K7N0Q3S6U9W2Z5C8F1J4L7P2', 14 * 60_000, null, 'a8f3c2d17e4b9056c1d2e3f40718293a4b5c6d7e8f9012a3b4c5d6e7f8091a2b'),
@@ -502,7 +524,7 @@ export function userLink(now: number, query: string) {
   return {
     userId: before.userId,
     supportId: before.supportId,
-    scopeId: 's_rewards_test',
+    scopeId: 'srewardstest',
     match: byOwn ? { kind: query.startsWith('u1_') ? 'userId' : 'supportId', of: 'app', appId: ownStamps.appId } : { kind: query.startsWith('u1_') ? 'userId' : 'supportId', of: 'scope', appId: null },
     apps: [ownStamps, before],
     truncated: false,
@@ -571,10 +593,10 @@ const THUMB = (s: string) => (s.repeat(43)).slice(0, 43);
 /** The org's platform keys: one working, one waiting for another owner (a real-money setup, registered by you), one awaiting your acceptance, one stopped. */
 export function platformKeys(now: number): import('@hana-id/console-core').PlatformKeyView[] {
   return [
-    { id: 'pkc_Wk7Hq2Lm9Xc4Pz', orgId: ORG_ID, label: 'Production backend', thumbprint: THUMB('Nq3vTz8kLm2Xb7Wp_'), scopes: ['s_lumen_test'], status: 'active', state: 'in_force', fourEyes: false, proposedByKind: 'member', proposedBy: 'usr_Dm7Vx2Kp4r', proposedAt: now - 40 * D, notifiedAt: now - 40 * D + 5 * 60_000, activeFrom: now - 40 * D + 20 * 60_000, expiresAt: now + 325 * D, confirmedKind: 'confirm', confirmedBy: 'usr_Ak3Pz8Qw2n', confirmedAt: now - 40 * D + 20 * 60_000, lastUsedAt: now - 6 * 60_000 },
-    { id: 'pkc_Ws4Bn8Rt5Wp1Qa', orgId: ORG_ID, label: 'Standby key', thumbprint: THUMB('Hc2Rk9Vd4Jt7Mx1-'), scopes: ['s_lumen_test', 's_rewards_test'], status: 'pending', state: 'waiting', fourEyes: true, proposedByKind: 'member', proposedBy: 'usr_Ak3Pz8Qw2n', proposedAt: now - 2 * H, notifiedAt: now - 2 * H + 4 * 60_000, activeFrom: now + 22 * H },
-    { id: 'pkc_Wa9Gh6Tn1sLk2V', orgId: ORG_ID, label: 'Key sent by email', thumbprint: THUMB('Pz5Lq8Wc3Nb6Vt0_'), scopes: ['s_rewards_test'], status: 'awaiting_acceptance', state: 'awaiting_acceptance', fourEyes: false, proposedByKind: 'hana', proposedBy: 'hana', proposedAt: now - 30 * 60_000 },
-    { id: 'pkc_Wr2Sm9Lk2Vb7qX', orgId: ORG_ID, label: 'Old laptop key', thumbprint: THUMB('Ty6Mn1Qx4Kc9Rb2-'), scopes: ['s_lumen_test'], status: 'revoked', state: 'revoked', fourEyes: false, proposedByKind: 'member', proposedBy: 'usr_Ak3Pz8Qw2n', proposedAt: now - 90 * D, activeFrom: now - 89 * D, expiresAt: now + 275 * D, revokedAt: now - 41 * D, revokedByKind: 'member', revokeReason: 'Laptop lost' },
+    { id: 'pkc_Wk7Hq2Lm9Xc4Pz', orgId: ORG_ID, label: 'Production backend', thumbprint: THUMB('Nq3vTz8kLm2Xb7Wp_'), scopes: ['slumentest'], status: 'active', state: 'in_force', fourEyes: false, proposedByKind: 'member', proposedBy: 'usr_Dm7Vx2Kp4r', proposedAt: now - 40 * D, notifiedAt: now - 40 * D + 5 * 60_000, activeFrom: now - 40 * D + 20 * 60_000, expiresAt: now + 325 * D, confirmedKind: 'confirm', confirmedBy: 'usr_Ak3Pz8Qw2n', confirmedAt: now - 40 * D + 20 * 60_000, lastUsedAt: now - 6 * 60_000 },
+    { id: 'pkc_Ws4Bn8Rt5Wp1Qa', orgId: ORG_ID, label: 'Standby key', thumbprint: THUMB('Hc2Rk9Vd4Jt7Mx1-'), scopes: ['slumentest', 'srewardstest'], status: 'pending', state: 'waiting', fourEyes: true, proposedByKind: 'member', proposedBy: 'usr_Ak3Pz8Qw2n', proposedAt: now - 2 * H, notifiedAt: now - 2 * H + 4 * 60_000, activeFrom: now + 22 * H },
+    { id: 'pkc_Wa9Gh6Tn1sLk2V', orgId: ORG_ID, label: 'Key sent by email', thumbprint: THUMB('Pz5Lq8Wc3Nb6Vt0_'), scopes: ['srewardstest'], status: 'awaiting_acceptance', state: 'awaiting_acceptance', fourEyes: false, proposedByKind: 'hana', proposedBy: 'hana', proposedAt: now - 30 * 60_000 },
+    { id: 'pkc_Wr2Sm9Lk2Vb7qX', orgId: ORG_ID, label: 'Old laptop key', thumbprint: THUMB('Ty6Mn1Qx4Kc9Rb2-'), scopes: ['slumentest'], status: 'revoked', state: 'revoked', fourEyes: false, proposedByKind: 'member', proposedBy: 'usr_Ak3Pz8Qw2n', proposedAt: now - 90 * D, activeFrom: now - 89 * D, expiresAt: now + 275 * D, revokedAt: now - 41 * D, revokedByKind: 'member', revokeReason: 'Laptop lost' },
   ];
 }
 

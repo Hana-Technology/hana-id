@@ -16,6 +16,10 @@ describe('codes in words', () => {
     expect(actionLabel('org.security_contacts')).toBe('Security contacts replaced');
     expect(actionLabel('change.announced')).toBe('Change announced by email');
     expect(actionLabel('step_up.failed')).toBe('Fresh sign-in failed');
+    // D955: a scope in the console's word for it.
+    expect(actionLabel('scope.assigned')).toBe('Wallet settings moved to this organisation');
+    expect(actionLabel('scope.app_user_ids')).toBe('Wallet settings marked as a shared wallet');
+    for (const [code, title] of Object.entries(ACTION_TITLES)) expect(title, code).not.toMatch(/\bscopes?\b/iu);
     expect(actionLabel('some_new.kind')).toBe('Some new kind');
     // Only the map's own keys: an inherited name is a code like any other.
     expect(actionLabel('constructor')).toBe('Constructor');

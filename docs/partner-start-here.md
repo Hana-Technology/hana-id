@@ -10,7 +10,7 @@ and every signature needs the user's Approve in a Journear Passport window. This
 > `hana.*`), error codes, event names and the addresses below keep their old names, so no code change is needed.
 > Match on error codes, never on messages.
 
-Last verified against code: 2026-11-26 (the Web addresses (origins) tab); 2026-11-23 (gas sponsorship named so); 2026-11-18 (SDK 0.5.0: userMessage, a stopped sign-in, email codes).
+Last verified against code: 2026-12-02 (the on-chain owner notes; the Wallet settings page); 2026-11-26 (the Web addresses tab); 2026-11-18 (SDK 0.5.0).
 
 > **This environment, `sandbox-dev`, is testnet only.** Its wallets are test wallets: until Journear Passport's address
 > freeze, Journear may still change how keys are made, which gives every user new addresses. Never keep real funds in them. A test
@@ -43,9 +43,9 @@ Google**, sign in with your console account, and the page says **Done.** with **
 to the tab.
 
 1. **Turn email login on for this app.** In force at once. Status: **One step left**.
-2. **Add the scope's email client on chain.** Only an on-chain owner (one of the owners Journear registered) can do this
-   step. Status: **Waiting for the chain**, with "You can execute this from" and the time: the chain makes everyone
-   wait 1 minute on sandbox-dev, so other owners could cancel it. Leave the tab open: at that time it checks again by
+2. **Add email sign-in to your wallet settings** (your scope). Only an on-chain owner (one of the owners Journear
+   registered) can do this step. Status: **Waiting period**, with "You can execute this from" and the time: everyone
+   waits 1 minute on sandbox-dev, so other owners could cancel it. Leave the tab open: at that time it checks again by
    itself (no reload needed), the status turns to **Ready to execute**, and any owner clicks **Execute the change**.
    Status: **On**.
 
@@ -145,10 +145,12 @@ out, sign in again"; no reload is needed (guide section 3).
 limits, email sharing); **Signing** (the auto-approve policy); **Branding** (name and logo); **Suspend**; **Members**
 (invite owners and viewers); **Users** (find a user by wallet address, User ID or Support ID); **Usage**;
 **Statements**; **Audit**. Changes that matter ask you to **Confirm with Google**. Origins, policies and email login's
-second step need an on-chain owner; anyone else sees one line naming them.
+second step need an on-chain owner (an account allowed to change your app's wallet settings); anyone else sees a note
+saying whom to ask, or, if none of your owners is one, to contact Journear, which adds web addresses for you for now
+(they become active after the security delay, up to 24 hours). The **Wallet settings** page lists your on-chain owners.
 
 **Journear, during the pilot**: creates your organisation and your apps, registers your scope (the on-chain record that
-holds your users' wallets and names your on-chain owners), sets your security contacts and adds Google test users.
+holds your users' wallets and names your on-chain owners; the console calls it your **wallet settings**), sets your security contacts and adds Google test users.
 
 ## Limits worth knowing in the first week
 

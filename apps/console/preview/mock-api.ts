@@ -8,7 +8,7 @@ import { canonicalJson, policyId, validateAutoApprovePolicy } from '@hana-id/cor
 import * as F from './fixtures.ts';
 
 // `staff-proposer` (D931): an owner signed in with the email of the staff member who added a four-eyes web address.
-export const SCENARIOS = ['owner', 'viewer', 'frozen', 'multi', 'new-org', 'signed-out', 'errors', 'session-ending', 'session-ended', 'not-chain-owner', 'staff-proposer'] as const;
+export const SCENARIOS = ['owner', 'viewer', 'frozen', 'multi', 'new-org', 'signed-out', 'errors', 'session-ending', 'session-ended', 'not-chain-owner', 'near-chain-owner', 'staff-proposer'] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 export interface Answer {
@@ -44,46 +44,47 @@ export class PreviewState {
   private n = 0;
   nextActionId(): string {
     this.n += 1;
-    return `act_Pv${String(this.n).padStart(10, 'x')}`;
+    // The real shape (base58: no 0), so the SPA's address check (D952) takes it.
+    return `act_Pv${String(this.n).replace(/0/gu, 'o').padStart(10, 'x')}`;
   }
 }
 
-/** A few fixed actions, so each state of the review page has a URL (`/actions/act_demo_…`). */
+/** A few fixed actions, so each state of the review page has a URL (`/actions/act_demo…`, ids of the real shape, D952). */
 function demoAction(id: string, now: number): ActionRecord | undefined {
   const app = F.appDetails(now)[0]!;
   const policy = F.livePolicy();
   const originDecoded = { appId: app.id, appName: app.name, environment: 'live', add: [{ origin: 'https://checkout.lumenpay.io', display: 'https://checkout.lumenpay.io', idn: false }, { origin: new URL('https://lumènpay.io').origin, display: 'https://lumènpay.io', idn: true }], remove: [], originsVersion: 7 };
   const expiresAt = now + 4 * 60_000 + 20_000;
   switch (id) {
-    case 'act_demo_origin':
+    case 'act_demoaddorigin':
       return { id, kind: 'origin.add', status: 'pending', decoded: originDecoded, expiresAt };
-    case 'act_demo_policy':
+    case 'act_demoautoapprove':
       return { id, kind: 'policy.set', status: 'pending', decoded: { appId: app.id, appName: app.name, policyId: policy.policyId, label: policy.label, policy: policy.json, parentOrigin: 'https://app.lumenpay.io', sessionTtlMs: app.settings.sessionTtlMs, settingsVersion: 12 }, expiresAt };
-    case 'act_demo_settings':
+    case 'act_demosettings':
       return { id, kind: 'app.settings', status: 'pending', decoded: { appId: app.id, appName: app.name, from: app.settings, changes: { sessionTtlMs: 8 * 3_600_000, idleTtlMs: 45 * 60_000 }, settingsVersion: 12 }, expiresAt };
-    case 'act_demo_invite':
+    case 'act_demoinvitation':
       return { id, kind: 'member.invite', status: 'pending', decoded: { email: 'noor.haddad@examplelabs.example', role: 'owner', ownerWait: true }, expiresAt };
-    case 'act_demo_owner':
-      return { id, kind: 'owner_action', status: 'pending', decoded: { scopeId: 's_lumen_live', actionNonce: 6, method: 'remove_client', provider: 'google', aud: '204871935513-k2v9mq8d0w7hj1n3s6e4c5t0b8a2f9xg.apps.googleusercontent.com', immediate: true }, expiresAt };
-    case 'act_demo_ok':
+    case 'act_demoowneraction':
+      return { id, kind: 'owner_action', status: 'pending', decoded: { scopeId: 'slumenlive', actionNonce: 6, method: 'remove_client', provider: 'google', aud: '204871935513-k2v9mq8d0w7hj1n3s6e4c5t0b8a2f9xg.apps.googleusercontent.com', immediate: true }, expiresAt };
+    case 'act_demoaddoriginok':
       return { id, kind: 'origin.add', status: 'ok', decoded: originDecoded, expiresAt: now - 60_000, outcome: { status: 'ok', version: 8, changeId: 'gc_Ch4kq81Ns' } };
-    case 'act_demo_failed':
+    case 'act_demoremoveerror':
       return { id, kind: 'member.remove', status: 'failed', decoded: { userId: 'usr_Sm9Lk2Vb7q', email: 'sam.okafor@examplelabs.example' }, expiresAt: now - 60_000, outcome: { status: 'failed', code: 'sub_mismatch' } };
-    case 'act_demo_key_add':
-      return { id, kind: 'platform.key_add', status: 'pending', decoded: { scopeIds: ['s_lumen_test'], label: 'Production backend', thumbprint: F.platformKeys(now)[0]!.thumbprint, fourEyes: false }, expiresAt, returnTo: `/orgs/${F.ORG_ID}/platform-keys` };
-    case 'act_demo_key_confirm':
-      return { id, kind: 'platform.key_confirm', status: 'pending', decoded: { keyId: 'pkc_Ws4Bn8Rt5Wp1Qa', label: 'Standby key', thumbprint: F.platformKeys(now)[1]!.thumbprint, scopeIds: ['s_lumen_test', 's_rewards_test'], proposedByKind: 'member', fourEyes: true }, expiresAt, returnTo: `/orgs/${F.ORG_ID}/platform-keys` };
+    case 'act_demoregisterkey':
+      return { id, kind: 'platform.key_add', status: 'pending', decoded: { scopeIds: ['slumentest'], label: 'Production backend', thumbprint: F.platformKeys(now)[0]!.thumbprint, fourEyes: false }, expiresAt, returnTo: `/orgs/${F.ORG_ID}/platform-keys` };
+    case 'act_demokeyconfirm':
+      return { id, kind: 'platform.key_confirm', status: 'pending', decoded: { keyId: 'pkc_Ws4Bn8Rt5Wp1Qa', label: 'Standby key', thumbprint: F.platformKeys(now)[1]!.thumbprint, scopeIds: ['slumentest', 'srewardstest'], proposedByKind: 'member', fourEyes: true }, expiresAt, returnTo: `/orgs/${F.ORG_ID}/platform-keys` };
     // D931: an owner's confirmation of two of Coffee Club's web addresses (one an IDN), before and after the sign-in.
-    case 'act_demo_confirm':
+    case 'act_democonfirmnow':
       return { id, kind: 'origin.confirm', status: 'pending', decoded: decodedFor('origin.confirm', { appId: 'app_Pk3Cf8Ld2w', changeIds: ['gc_Pk4Ws9Ra1', 'gc_Pk6Id3Ka7'] }, now), expiresAt, returnTo: `/orgs/${F.ORG_ID}/apps/app_Pk3Cf8Ld2w/origins` };
-    case 'act_demo_confirm_ok':
+    case 'act_democonfirmok':
       return { id, kind: 'origin.confirm', status: 'ok', decoded: decodedFor('origin.confirm', { appId: 'app_Pk3Cf8Ld2w', changeIds: ['gc_Pk4Ws9Ra1', 'gc_Pk6Id3Ka7'] }, now), expiresAt: now - 60_000, returnTo: `/orgs/${F.ORG_ID}/apps/app_Pk3Cf8Ld2w/origins`, outcome: { status: 'ok', confirmedAt: now - 90_000, confirmed: 2 } };
-    case 'act_demo_confirm_failed':
+    case 'act_democonfirmerror':
       return { id, kind: 'origin.confirm', status: 'failed', decoded: decodedFor('origin.confirm', { appId: 'app_Pk3Cf8Ld2w', changeIds: ['gc_Pk4Ws9Ra1'] }, now), expiresAt: now - 60_000, returnTo: `/orgs/${F.ORG_ID}/apps/app_Pk3Cf8Ld2w/origins`, outcome: { status: 'failed', code: 'not_owner' } };
     // D934: adding the network's widget (only inside Coffee Club's other web addresses) and a kiosk page.
-    case 'act_demo_frame_origin':
+    case 'act_demoframeorigin':
       return { id, kind: 'origin.add', status: 'pending', decoded: decodedFor('origin.add', { appId: 'app_Pk3Cf8Ld2w', add: ['https://pay.lumenpay.example', 'https://tables.coffeeclub.example'], frameOnly: ['https://pay.lumenpay.example'] }, now), expiresAt, returnTo: `/orgs/${F.ORG_ID}/apps/app_Pk3Cf8Ld2w/origins` };
-    case 'act_demo_expired':
+    case 'act_demotimedout':
       return { id, kind: 'raw_sign.on', status: 'expired', decoded: { appId: app.id, appName: app.name, settingsVersion: 12 }, expiresAt: now - 30_000 };
     default:
       return undefined;
@@ -280,10 +281,11 @@ export function answer(scenario: Scenario, method: string, url: URL, body: unkno
     // D934: marked as the API's getConfirmation marks them (its `frameOnly`), on top of the fixtures' view.
     const framed = framedIds(now);
     const shown = { ...v, changes: v.changes.map((c) => (framed.has(c.changeId) ? { ...c, frameOnly: true as const } : c)) };
-    return ok({ confirmation: shown, ability: F.confirmAbility(v, { role, frozen, chainOwner: scenario !== 'not-chain-owner' }), role, now });
+    return ok({ confirmation: shown, ability: F.confirmAbility(v, { role, frozen, chainOwner: scenario !== 'not-chain-owner' && scenario !== 'near-chain-owner' }), role, now });
   }
-  // `not-chain-owner`: an owner in the console whose Google account isn't an on-chain owner of the scope (D652).
-  if (rest.startsWith('/scopes/')) return ok(F.scope(now, scenario !== 'not-chain-owner'));
+  // `not-chain-owner`: an owner in the console whose Google account isn't an on-chain owner of the scope, another owner
+  // here is (D652); `near-chain-owner`: no owner here is, only a NEAR account (D954).
+  if (rest.startsWith('/scopes/')) return ok(F.scope(now, scenario === 'not-chain-owner' ? 'other-member' : scenario === 'near-chain-owner' ? 'near' : 'mine'));
   if (rest === '/usage') {
     const by = url.searchParams.get('by') === 'month' ? 'month' : 'day';
     const ids = (url.searchParams.get('apps') ?? '').split(',').filter(Boolean);

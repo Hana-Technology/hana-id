@@ -1,7 +1,7 @@
 // An app's allowed web addresses (origins): each with its state (active, or waiting with its timeline and Cancel), Remove for an owner
 // (immediate, a kill switch: open in a frozen org), and the add form (a fresh sign-in: `origin.add`, announced, then
 // active after the delay; at most 20 per request), shown only to an on-chain owner of the app's scope (the API refuses
-// anyone else, `not_owner`; ChainOwner.tsx says who can instead). The form flags a path or too many origins once the
+// anyone else, `not_owner`; ChainOwner.tsx says who can instead, D954). The form flags a path or too many origins once the
 // field is left (validate on blur), and never sends either.
 // D931: a web address that came into force by a confirmation says when, and whether an owner or Journear staff
 // confirmed it; the waiting list (Changes.tsx) links each one that waits for a confirmation to its page.
@@ -11,7 +11,7 @@
 import type { GuardedChange } from '@hana-id/console-core';
 import { FRAME_WORDS } from '../../frame-words.ts';
 import { useState } from 'react';
-import { postJson } from '../../api.ts';
+import { postJson, apiPath } from '../../api.ts';
 import { useNow, useStepUp, useTouched, useWrite, when } from '../../lib.tsx';
 import { Badge, ConfirmButton, Empty, Field, OriginText, Panel, StepUpHint, Why, WriteNote } from '../../ui.tsx';
 import { useApp } from '../Apps.tsx';
@@ -36,7 +36,6 @@ export function Origins() {
   const [text, setText] = useState('');
   const [frameOnly, setFrameOnly] = useState(false);
   const touched = useTouched<'origins'>();
-  const base = `/api/orgs/${org}/apps/${app.id}`;
   const add = text
     .split(/[\s,]+/u)
     .map((s) => s.trim())
@@ -61,7 +60,7 @@ export function Origins() {
       >
         {app.origins.length === 0 ? (
           <Empty title="No web addresses yet">
-            <p>{chain.state === 'yes' ? 'Add the web address your app runs on below.' : chain.state === 'no' ? 'An on-chain owner of the app’s scope adds the web addresses your app runs on.' : 'An owner adds the web addresses your app runs on.'} Until one is active, the wallet won’t load anywhere.</p>
+            <p>{chain.state === 'yes' ? 'Add the web address your app runs on below.' : chain.state === 'no' ? 'The note under “Add web addresses” below says who can add the web address your app runs on.' : 'An owner adds the web addresses your app runs on.'} Until one is active, the wallet won’t load anywhere.</p>
           </Empty>
         ) : (
           <div className="jp-table-wrap">
@@ -119,7 +118,7 @@ export function Origins() {
                           busy={w.busy}
                           onConfirm={() =>
                             void w.run(async () => {
-                              await postJson(`${base}/origins/frame-only`, { origins: [o.origin], expectedVersion: app.originsVersion });
+                              await postJson(apiPath`/api/orgs/${org}/apps/${app.id}/origins/frame-only`, { origins: [o.origin], expectedVersion: app.originsVersion });
                               ctl.reload();
                               return FRAME_WORDS.tightenDone(o.display);
                             })
@@ -134,7 +133,7 @@ export function Origins() {
                           busy={w.busy}
                           onConfirm={() =>
                             void w.run(async () => {
-                              await postJson(`${base}/origins/remove`, { remove: [o.origin], expectedVersion: app.originsVersion });
+                              await postJson(apiPath`/api/orgs/${org}/apps/${app.id}/origins/remove`, { remove: [o.origin], expectedVersion: app.originsVersion });
                               ctl.reload();
                               return `Removed ${o.display}.`;
                             })
@@ -155,13 +154,13 @@ export function Origins() {
         <PendingChanges ctl={ctl} kinds={['origin_add']} title="Web addresses waiting to take effect" />
       </Panel>
 
-      <Panel title="Add web addresses" description="A new web address is announced by email to your organisation’s security contacts and becomes active after the security delay (24 hours on production deployments). Any owner can cancel it until then.">
+      <Panel title="Add web addresses" description="A new web address is announced by email to your organisation’s security contacts and becomes active after the security delay (up to 24 hours). Any owner can cancel it until then.">
         {!owner ? (
           <Why>Only owners can add or remove web addresses.</Why>
         ) : frozen ? (
           <Why>Adding web addresses is paused while Journear has frozen the organisation. Removing one still works.</Why>
         ) : chain.state !== 'yes' ? (
-          <ChainOwnerGate chain={chain} org={org} scopeId={app.scopeId} what="Adding web addresses" />
+          <ChainOwnerGate chain={chain} org={org} scopeId={app.scopeId} cant="You can’t add web addresses here" doIt="add them" journear="For now, contact Journear with the web addresses you need: Journear adds them for this app, and they become active after the security delay (up to 24 hours)." />
         ) : (
           <form
             className="form"

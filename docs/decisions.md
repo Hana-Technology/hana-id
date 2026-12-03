@@ -26504,7 +26504,9 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   19 other orgs 37.8 s → 0.69 s (max 44 s → 1.06 s), 5 other orgs 12.0 s → 0.24 s, 20 orgs 29.8 s → 0.69 s, token
   conservation 3.2 s → 1.8 s. `user-linking.test.ts`: "an org: 1000 a UTC day …" (D942's 120 s removed; its 1 000
   filler look-ups counted on the objects, each answer asserted, the alerts' soft windows named past 30 a member and past
-  200 and 500 for the org; loaded 6.5 s → 0.81 s median, 7.3 s → 1.1 s max), "the alert …" (its org-day filler, 159
+  200 and 500 for the org; unlike the old look-ups through `admitLinkLookup`, it no longer writes those alert events
+  while filling: their writes are the subject of the alert tests, which still go through `admitLinkLookup`, D956;
+  loaded 6.5 s → 0.81 s median, 7.3 s → 1.1 s max), "the alert …" (its org-day filler, 159
   look-ups) and "the week …" (its 500, each asserted admitted with no soft window: the same claim as "no daily alert";
   2.2 s → 0.25 s). `console-kill-limits.test.ts` and `surface-buckets.test.ts`, the same simulated-time loops on the
   limiter through the stub (in a whole suite run the second- and third-slowest tests of the API, 38.5 s and 28.4 s):
@@ -26688,3 +26690,113 @@ the shared breaker". D933 is unused and D934 is PR 162's, so this is D935.
   later", "Staff Propose origins"), `apps/console/README.md`. Developer docs (`api.md`, integration.md's reference
   sections) keep `scope`.
 - Address impact: **none.** Console wording only; no contract, key, path or derivation change.
+
+## The remaining chance test failures of 2026-12-02, fixed at their cause (branch `fix/flaky-tests-1203`), 2026-12-03
+
+### D956. Four more chance test failures, each fixed at its cause: migration 0033's test compares rows, not D1's timing metadata; Passport Home's failed-read test keeps one network route for the whole test (a route removed under a request still in it ended the test); the CI-changes tests call the script's rules in their own process and the SDK build tests compile a fixture without the DOM library; `popup-close.spec.ts`' quick-close cases on a paused clock (D942's open case); no product fault found
+- Date 2026-12-03 · Status: **built** (branch `fix/flaky-tests-1203`, from `next` @ `86d29403`, not merged, nothing
+  deployed); **asked for by the Tech Lead 2026-12-03** (the tests seen failing by chance on 2026-12-02 on branches
+  that did not touch the code under test, and three review nits from PR 181) · Amends D942 (closes its "To confirm" 7,
+  the quick-close cases on the real clock) and D953 (a clause on "an org: 1000", from PR 181's review) · Relates to
+  D944 and D953 (the same method) · Built: `apps/api/test/migration-0033.test.ts`; `apps/e2e/tests/home-sign-ins.spec.ts`,
+  `apps/e2e/tests/popup-close.spec.ts`, `apps/e2e/README.md`; `scripts/ci-changes.mjs` (`decide` takes a `cwd`,
+  `outputsOf` exported; nothing else changes), `scripts/test/ci-changes.test.ts`, `scripts/test/sdk-pack.test.ts`;
+  `apps/api/test/limiter-helpers.ts` (new) with `platform-limits.test.ts`, `console-kill-limits.test.ts`,
+  `surface-buckets.test.ts`; `docs/operations.md` ("CI and git", the unit tests' bullet and the timings) · Number note:
+  D951 is held by a branch in flight; on `next` the last is D955
+- **Method** (as D944 and D953): each failure's own log first (verify keeps every step's log in the system temp dir),
+  then what the test spends its time on or what it races, a deliberate reproduction that gives the failure's exact
+  signature, the fix, and the same reproduction passing; then each changed file 20 times under deliberate load, the
+  old (`origin/next` @ `86d29403`, a worktree of its own) and the new side by side, beside `yes` CPU burners, with the
+  other agents' work on the dev Mac (16 cores) as well. Load averages are the 1-minute figure sampled during the runs.
+- **1. `migration-0033.test.ts` "platform_requests: a row only beside its own credential’s ledger row …": D1's timing
+  in a deep compare.** The test read `SELECT * FROM platform_requests` before and after five refused writes and
+  compared the two D1 results whole with `toEqual`. A D1 result carries `meta`, and `meta.duration` and
+  `meta.timings.sql_duration_ms` are each query's own time in whole milliseconds: 0 or 1 for this query. Measured
+  with a probe (the same query 300 times against the first answer): 3 of 300 differed on a quiet machine, 1 of 300 at a
+  load average of 71, always only in those two fields. So the test failed whenever the two reads straddled a
+  millisecond, load or not (more often under load), and its subject (the rows, and the refusals) was never in
+  question. **Fix:** it compares the rows (`rowsOf`, the file's own helper), and asserts there is exactly the one row
+  first. Searched for the same pattern: every other migration test, and every API, console and admin test, compares
+  `.results`, a `.first()` row, counts, or uses `toMatchObject({ results })`; the scripts' `better-sqlite3` reads
+  return plain rows. This was the only one. Mutation check: with the update trigger dropped and the row's
+  `body_sha256` changed before the second read, the test fails on that field. Loaded (5 at a time a side, 24 burners,
+  load average mean 92, max 131): before 20 of 20 passed (the chance is about 1 in 100 a run), after 20 of 20.
+- **2. `home-sign-ins.spec.ts` "a failed read (both providers, or only one) … Try again reads it": a route removed
+  under a request still in it; a test fault, not a race in Home.** The failure's log (verify, base 5530, 2026-12-02)
+  has two errors, the first `route.fulfill: Route is already handled!` in the test's own route handler, the second the
+  "expected 1 row, got 0" reported, whose call log ends "Test ended" after 3.5 s of the test, not the 10 s wait: the
+  first error ended the test while the last check was still waiting for the list. Cause: a read asks both providers
+  for both views at once and fails at its first error (`readOne`'s `Promise.all`), so when the test sees the failure,
+  the other view's request can still be in the test's handler (`route.fetch()`, then `route.fulfill()`). The test then
+  called `unroute`, which left the page with no route; Playwright then lets every request still in a removed handler
+  go on to the network (`removeRequestInterceptor` continues the routes in flight), and the handler's later
+  `fulfill` throws, failing the test wherever it then is. Under load the handler's fetch is slow enough for that to
+  land during the last steps. **Reproduction:** each `get_account` view held 300 ms in the handler, and the test kept
+  open 3 s after its last check (as a slow final read keeps it open): before, 10 of 10 failed with the same two errors;
+  after, 10 of 10 passed. **Home itself:** a retry starts only from the failed state (`load` returns at once while a
+  read is in progress, and the button exists only once one has ended), each read's answer is checked against the
+  sign-in it began in (`epoch`, the scope), a failed read is never kept, and a stale request's answer has nowhere to
+  go: the page can't show an empty list after a successful read. **Fix (the test):** one route for both providers for
+  the whole test; which providers answer with an error is a value the test changes between steps (`downNow`), read
+  when a request reaches the handler, so a request of an earlier read is answered as before and never orphaned; at the
+  end `unrouteAll({ behavior: 'wait' })` lets any such request finish before the page closes; and the last step also
+  checks the problem text is gone. Mutation checks (Chromium): with one provider's word taken when the other fails,
+  the second step fails (`sign_ins_unreadable` not shown); with Try again not reading, the last step fails (0 rows).
+  Loaded (the whole spec file, 9 tests, 20 times a side side by side, 6 workers each, Chromium, 16 burners, load
+  average mean 83, max 115): before 179 of 180 passed, the one failure this test with the same two errors as
+  2026-12-02's; after 180 of 180 (this test 20 of 20).
+- **3. `ci-changes.test.ts` "the EVM delegate (Foundry, D841) …" and `sdk-pack.test.ts` "buildPackage cleans the
+  outDir …" (each timed out at vitest's 5 s): processes.** `ci-changes.test.ts` started a Node process for every list
+  it classified (16 in its path rules, 2 in the EVM test besides the script's import) and one for every CI run it
+  checked (each then running git 2–4 times). `buildPackage` runs `tsc` twice (`--showConfig`, then the build), each a
+  Node process loading TypeScript; the fixture compiled against the default library for ES2022, the DOM included: 65
+  files, 0.7–1 s of type-checking TypeScript's own declarations a compile on a loaded machine, for two one-line source
+  files. **Fixes.** (a) `ci-changes.test.ts` imports the script once and calls its rules (`classify`, `evmChanged`)
+  in the test's process, and its CI runs call `decide` (which now takes the repository's folder, `cwd`; CI's own run
+  is unchanged) and `outputsOf` (the outputs `main` writes, now one function): the same code; git still runs for real
+  in a real repository, which is what those tests are about. The command line is checked once a section: `--classify`
+  prints the rules' answer, and the CI path (CI_EVENT, CI_REF and CI_BASE in, `$GITHUB_OUTPUT` and the log out) gives
+  the decision's outputs, the log checked exactly. (b) The SDK build fixture sets `lib: ['ES2022']` and `skipLibCheck`:
+  59 files and no declaration checking, about a third of the compile's time; what `buildPackage` does with tsc's
+  output, these tests' subject, is unchanged, and a type error in the fixture's source is still refused (TS2322). What
+  remains is two real `tsc` runs a test (the release build's own), so the two `buildPackage` tests get a limit of
+  their own, 30 s, with the measurements in a comment, as D953 gave `platform-guide-java.test.ts`. Mutation checks:
+  the EVM folder counted as Rust (2 tests fail), `outputsOf` without the Playwright projects (3), `decide` ignoring
+  `cwd` (6), `--classify` dropping a file (1), `main` ignoring CI_EVENT (1); `buildPackage` not cleaning the outDir,
+  not fixing the declarations, or taking tsc's error exit as success (1 each). Loaded (both files together, 5 at a time
+  a side, 32 burners, load average mean 274–284, max 343–364): before 10 of 20 runs passed: "cleans the outDir" failed
+  7 times and "fails on a type error" 5 (medians 4.76 s and 4.71 s, max 6.34 s and 5.30 s, against the 5 s limit);
+  the EVM test median 0.26 s, max 0.56 s; after 20 of 20: the two `buildPackage` tests medians 2.04 s and 2.35 s, max
+  3.60 s and 3.12 s; the EVM path-rules test 0 ms; the CI-run tests 0.44–1.22 s median (from 0.62–1.66 s), the two
+  command-line checks 1.06 s and 2.57 s median, max 2.57 s and 3.43 s.
+- **4. `popup-close.spec.ts`' quick-close cases (D942's open case): fixed.** "closed within 8 s on Google’s page" (from
+  the chooser's click and from a Google-only app, every browser) closed the popup 2 s after Google's page in real
+  time and expected the vault's watch to take it for a COOP switch, which it does only within 8 s of the popup's
+  `google` signal on the vault's clock (`performance.now()`, `POPUP_WATCH.severWindowMs`): the steps between (the
+  trip to Google, the wait for the partner's `loginProgress`) took over 6 s once under load, and the vault rightly took
+  the close for a real one. The test also waited 5 s in real time and then fast-forwarded to 5 s short of the 90 s
+  deadline, so over 10 s of real steps there would have fired the deadline early too. **Fix:** the test pauses the
+  pages' clock (Playwright's clock is every frame's and window's, the vault's and the popup's included) before the
+  login starts, 10 s ahead (a pause can't be set in the clock's past), and from then on moves it only itself: 2 s on
+  Google's page (`runFor`), the close, 5 s of the watch's reads (`runFor`: a close taken for a real one would end the
+  login in these), the fast-forward to 5 s short of the deadline, past it, then the close's 1 s grace (`runFor`). The
+  flow itself needs no timer while paused (the popup leaves for Google on the vault's ack, D400). No real-time wait is
+  left in these cases; each now takes about 1–2 s, from about 8 s. **Reproduction:** 7 s of real time added before the
+  close: the old test fails in both cases (the login ended `login_cancelled` at once), the new one passes. Mutation
+  check: with the vault's COOP window switched off (every close a real one), both new cases fail at the "pending"
+  check. Loaded (the whole spec file, 20 times a side side by side, Chromium, 6 workers each, 16 burners): PC_RESULT.
+  The other cases ("closed on Google’s page" after 8.5 s, "within seconds") keep their real waits: those waits and
+  the seconds a cancel takes are their subject.
+- **Review nits from PR 181.** (a) D953's "Neighbours" says that "an org: 1000" no longer writes its alert events
+  while filling (the alert tests still go through `admitLinkLookup`). (b) `inside` and the in-object call helpers
+  (`platformIn`, `consoleIn`) are in one file, `apps/api/test/limiter-helpers.ts`, with D953's reason, instead of
+  written out in three. (c) Two lines of `docs/operations.md` ("CI and git": the unit tests' bullet and the timings)
+  re-wrapped to the file's width.
+- **No product fault.** Items 1 and 3 were the tests' own comparison and processes; item 2 was the test's route
+  removed under a request; item 4 the test's real-time steps against the vault's clock, which behaved as designed.
+- **verify's unit step (a recommendation, not changed).** VERIFY_WORKERS_NOTE
+- **Not done, and why.** No retries, no blanket limits, no longer waits. The other real-clock waits in the e2e suite
+  that D942's "Not done" (3) lists stay (their real timing is their subject).
+- Address impact: **none.** Tests, a test-only parameter of the CI-changes script and docs; no contract, key, path or
+  derivation change.

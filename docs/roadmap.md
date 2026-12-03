@@ -1,0 +1,125 @@
+# Roadmap
+
+What is planned, deferred or parked for Journear Passport (Hana ID), in one place. Each row points to where the item
+is decided or studied; this page holds no decision of its own (D957).
+
+**The order is proposed, not yet confirmed by the Tech Lead.** The horizons and the order within them were proposed on
+2026-12-03 and are for the Tech Lead to correct.
+
+Last verified: 2026-12-03 (branch `feat/deploy-env-script`, from `next` @ `f93c085c`, merged with `next` @ `ce6473e6` and `01ad348a`, not merged: the Later row "Automatic deploys" names its first step, `pnpm deploy:env`, D958, and says a person runs it, the watchdog included, after PR 188's review); 2026-12-03 (branch `docs/audit-decisions`, from `next` @ `ce6473e6`, docs only, not merged: the external audit row, its paragraph, blocker 7 and open decision 4 brought to D960 (Q1 2027, the code freeze, gas sponsorship left out, the report published); the Staff directory limit row says PR 183 merged into `next` on 2026-12-03); 2026-12-03 (branch `feat/staff-directory-rate-limit`, merged with `next` @ `f93c085c`, not merged: the Staff directory limit row brought to D951 as built (the look-up and broad-search limits, the search index's due point), PR 183 still open); 2026-12-03 (branch `docs/roadmap`, merged with `next` @ `ee2f1f2f`, docs only, not merged: the Now rows
+for the deploy of `develop` @ `0488016a` (prepared, not run), the sample app on SDK 0.5.1 and D956 merged); 2026-12-03
+(branch `docs/roadmap`, from `next` @ `86d29403`, docs only, not merged: written from
+`decisions.md` to D955 (D951 and D956 from their open branches), `mainnet-readiness.md`, `architecture.md` "Key
+derivation", `sodax-sdk-integration.md`, `partner-platform-spec.md`, `go-live-after-freeze.md`, the batch C, email
+login, Hana Home, Apple and native apps specs and plans, and two studies of 2026-12-03 kept outside the repository: end-user
+passkey sign-in, and the external audit's scope).
+
+**Status words:** **decided** (recorded as decided in the decision log) · **recommended** (a study or spec recommends it;
+nothing decided) · **idea** (written down as possible, no recommendation yet) · **deferred** (decided not now, with a
+trigger to revisit) · **parked** (set aside until someone raises it again).
+
+**Contract change?** means a change to the `hana-signer` contract on NEAR, which on mainnet goes through a governed,
+delayed upgrade (`governance-spec.md`). "No" also means no existing address moves.
+
+## Now
+
+| Item | Status | Waits on | Contract change? | Recorded in |
+|---|---|---|---|---|
+| **Sodax's first look**: the change that signs a user out when a site disconnects the EVM wallet (SDK 0.5.1) goes to sandbox-dev with the deploy of `develop` @ `0488016a` (tag `sandbox-dev-2026-12-03`: D949, D952 to D955), prepared and awaiting the Tech Lead's run; the sample partner app's repository is already on SDK 0.5.1 on its main branch (2026-12-03); the hosted demo's rebuild is still owed; then act on what Sodax reports | decided | the Tech Lead's run of the deploy; the hosted demo's rebuild; then Sodax's feedback | no | D949 (SDK 0.5.1, "Sample repository"), D950 |
+| **Staff directory limit**: in any 5 minutes, each staff member reads at most 300 user records in at most 30 look-ups, of which at most 5 broad searches (by part of an email, or by a filter alone); past 2 000 records in a day the security contact is emailed once. The user directory's search index is due before it reaches 300 identities or a third staff member is added (`mainnet-readiness.md` 4.26) | decided (built; PR 183 merged into `next` 2026-12-03, not yet deployed) | the next deploy; revisit before mainnet | no | D951, D947 |
+| **Test stability**: chance test failures under load fixed at their cause, no retries; the latest batch, D956, merged into `next` 2026-12-03 (PR 187), and closes D942's "To confirm" 7 | decided | nothing for D956; any new chance failure is fixed the same way | no | D942, D944, D953, D956 |
+| **Rest of the first post-freeze deploy**: switch CI on, review the email budget, refresh the hackathon docs, a week of watching | decided | the Tech Lead's steps in the checklist | no | `go-live-after-freeze.md` phase 5, D940, D950 |
+
+## Next
+
+| Item | Status | Waits on | Contract change? | Recorded in |
+|---|---|---|---|---|
+| **Passkey sign-in for users** (open the wallet with Face ID, a fingerprint or a device PIN) | recommended, not decided (feasibility study only) | the Tech Lead's answers to the 8 questions below | depends: none before the address freeze; a passkey confirmation step in Journear's own pages needs none; passkeys checked by the contract are a separately audited upgrade | passkey study (2026-12-03, outside the repo); D957 |
+| **More chains** (Solana, Sui, Bitcoin, Injective, ICON, Stacks are Sodax's chains we lack; which ones, and in what order, is open) | decided as a direction ("as many chains that Sodax supports as possible in the long run"), no dates | the Tech Lead's choice, checked with Sodax's usage numbers | no (see below) | D909, D910, `sodax-sdk-integration.md` section 6, D957 |
+| **One wallet across Sodax's partner sites**: Sodax's backend creates its partners' test apps on Sodax's one shared scope (the platform API) | decided; built (pieces P0 to P8, P10 to P12), on sandbox-dev, switched off for every organisation | the Tech Lead's talk with Sodax about who vouches for each partner's web address (built on the recommendation); the live check of the per-IP address before the switch goes on; Sodax's Stellar change in its own kit; P9 (unused-address report) later | no | D909, D913, D914, D926, D943, D950, `partner-platform-spec.md` |
+| **Simpler approvals, next steps**: approvals already lead with a plain summary (on sandbox-dev). Written down as possible: a partner setting that starts the details open; a passkey confirmation before exports and large approvals; "one more approval is coming" between linked requests | idea (what comes next is to be confirmed) | the Tech Lead's choice | no | D808 to D814, D807, passkey study option C |
+| **Gas sponsorship on more EVM chains** (users pay no network fee) | decided for Base Sepolia only, "for now"; built, not yet switched on | switching Base Sepolia on first (checklist phase 4), then the choice of chains; it is refused outside testnet today | no (each chain needs the existing EVM delegate deployed there, an entry in core's pinned delegate table and its own relayer; details to be confirmed when chosen) | D831 to D852 (section "EVM gas sponsorship"), D834, D846, `go-live-after-freeze.md` phase 4 |
+
+**Passkey sign-in: the study's 8 open questions, each with its recommendation (recommended, not decided):**
+
+1. In the mainnet launch, and so in the first audit? Recommended: no; after it, as its own audited upgrade.
+2. Must a passkey wallet be safe even from Journear (the contract checks the passkey) or may Journear's server check it,
+   as for email today? Recommended: the contract checks it on mainnet; a server check only on testnet, as a bridge.
+3. Passkey as the only way in, or only as an added sign-in method? Recommended: added method first, passkey-only later
+   with a firm "add a backup" step.
+4. Which web domain do passkeys belong to? Recommended: the production auth domain (D38), chosen before any passkey
+   ships and never changed.
+5. Fix the identity rule now (provider `passkey`, the identity a hash of the passkey's public key, the same whoever
+   checks it)? Recommended: yes, as a decision now.
+6. Biometric or PIN on every use, and accept the two common signature kinds (ES256 and RS256)? Recommended: yes to both.
+7. More than one passkey per account? Recommended: not at first; it is a later upgrade that moves no address.
+8. Build a passkey confirmation for exports and large approvals now, in Journear's pages only? Recommended: yes if
+   partners or the non-Web3 direction ask for it, worded as a confirmation, not as wallet protection.
+
+No contract change is needed before the address freeze: the wallet path `scope#provider#sub#key_index` already takes a
+new sign-in kind without moving any existing address (as planned for Apple, D124). Passkeys the contract checks itself
+would be a separately audited upgrade after the first audit. Worth recording early, because each is fixed once real
+users have passkeys: **the identity rule**, **the provider name** and **the passkey domain** (the auth domain).
+
+**More chains and the address freeze** (checked in `architecture.md` "Key derivation"): the NEAR MPC gives each user
+one secret, and the browser derives every chain's key from it, so a new chain needs no contract change and moves no
+existing address ("New chain tuples … no (additive)"). Each new chain adds a (name, curve) pair whose name, curve and
+key rule are final from the day it ships, or from the address freeze if it ships before it (D909). Every chain also
+needs a signer in the vault, an SDK provider, a plain approval window, its test-network rule, key export and, for Sodax,
+a decoder that binds a swap to the user's own wallet (`sodax-sdk-integration.md` section 6). NEAR is not planned for
+the Sodax swap (D909).
+
+## Later
+
+| Item | Status | Waits on | Contract change? | Recorded in |
+|---|---|---|---|---|
+| **External audit** (live keys are issued only after it), planned for **Q1 2027** with an outside firm. Scope in three tiers: core (must) about 16.7k lines, should about 26.8k, optional pentest-style about 71.5k; EVM gas sponsorship is left out. The contract and key-handling code are frozen at an agreed commit before it starts; fixes are re-reviewed; the report is published after the fixes | decided; the scope document goes to a firm for a rough quote, no firm chosen | the quote and the choice of firm; whether the audit comes before or after the address freeze (below) | no (it reviews the contract) | D960, D2, readiness 6.1, audit scope document (2026-12-03, outside the repo) |
+| **Mainnet preparation**: everything on the checklist (138 rows); its top 9 blockers are below | decided (D2) | the blockers below | depends (the freeze deploys the final accounts; row 1.11 offers one later contract change) | `mainnet-readiness.md` |
+| **Production domains**: the auth domain users see and a separate vault domain | decided in shape; names not chosen | company accounts and zone (readiness 4.1, 4.2) | no (but passkeys and own-client redirect registrations bind to the auth domain) | D38, readiness 4.1, 4.2 |
+| **Sign in with Apple** | deferred (paused): built when partners ask | partner demand; questions Q6 to Q18; the Apple team is provisional and confirmed before the freeze | depends: the issuer is added by owner calls; the spec also proposes a per-provider cap on pending key changes (Q8, open), which would be an upgrade | D124, D160, `apple-login-spec.md` |
+| **Native apps** (iOS, Android, React Native and Expo): Journear's pages in the system browser sheet first | recommended (draft spec, 19 open questions, nothing decided) | the Tech Lead's answers | no (and no derivation change, for the recommended option) | `native-apps-spec.md`; readiness (not a blocker) |
+| **SDK on npm** (partners get tarballs today) | deferred / parked | the company accounts; the registry and the core package's licence | no | D706, D913 point 4, readiness 1.13, 4.17 |
+| **Auto-approved Sodax swaps** | deferred | a commercial agreement with Sodax to build on | no | D708, D909 |
+| **Console passkeys for partner members** (a second factor on console sign-in) | deferred; required on mainnet before a second partner joins | the build | no | batch C spec "Deferred", D34, D242, D698, readiness 7.8 |
+| **Other console extras**: second-owner approval of guarded changes; Journear restoring revoked keys and removed web addresses; a partner app-request queue; partner secret keys (`sk_…`); off-Cloudflare copies of the audit log and metrics (R2, Analytics Engine); billing tools (billing stays manual, D31) | deferred | demand (secret keys: an endpoint that accepts them) | no | batch C spec "Deferred" |
+| **Automatic deploys** for the parts that can be automated safely (never the contract, the watchdog, secrets or keys) | decided as intent; not designed. A first step is built: `pnpm deploy:env <env>` runs the hand deploy of an env's Workers, the watchdog included, as one command that a person starts and watches on their own machine with their own login: not an automatic deploy (D958, not yet run against Cloudflare) | CI back on (off since D387), then the company accounts | no | D415, D958, readiness 4.20, 4.22 |
+| **Account move**: testnet's Cloudflare, Neon and the Google Cloud project of the sign-in clients to company accounts | decided; timing open | agreement on timing | no, if the Google Cloud project is transferred (a new project means new client ids to register) | D404, D414, readiness 4.21, `operations.md` "Moving an env to another Cloudflare account" |
+
+**The audit and the address freeze: which comes first is open.** Both are listed before mainnet (D2, readiness 6.1
+and 8.1) and no doc orders them. After the freeze nothing that changes derivation may change, so if the audit comes
+after it, a finding in the key derivation code could only be fixed by moving addresses or adding a second scheme. The
+audit notes suggest running the core tier before the freeze, or defining the freeze as "after the audit's fixes".
+D960 adds a **code freeze** for the audit: the contract and key-handling code stay at an agreed commit from before the
+audit starts, and only fixes for findings are re-reviewed. That is a separate step from the address freeze and does
+not settle their order.
+
+**Mainnet's top 9 blockers** (in the checklist's order; each row there has its status and owner):
+
+1. Company Cloudflare account, zone, the two production domains, and every production service on company accounts.
+2. Mainnet support in the manifest schema and the scripts (both accept only testnet today).
+3. The address freeze: final accounts deployed, the mainnet MPC pinned, the Apple team and governance question 17 settled.
+4. AWS account and KMS signers for the email issuer and the identity token (the code is merged; the AWS side isn't started).
+5. Passport Home (D40): H12, its links and real testnet runs, not started (the checklist's own count of live batches is out of date).
+6. A paging app and live alert channels.
+7. The external audit (planned for Q1 2027, D960).
+8. A staging rehearsal, which needs a staging environment.
+9. Batch C and email login set up on production.
+
+## Open decisions for the Tech Lead
+
+1. Confirm or correct this order and the horizons.
+2. Passkey sign-in: the 8 questions above; at least the identity rule, the provider name and the passkey domain early.
+3. Which chains come next, and in what order (to confirm with Sodax's numbers).
+4. The audit (Q1 2027, D960): before or after the address freeze.
+5. The production auth domain (D38), which passkeys and the freeze both depend on.
+6. Gas sponsorship: when to switch on Base Sepolia, and which EVM chains follow.
+7. Simpler approvals: which of the recorded next steps, if any.
+8. Who vouches for a Sodax partner's web address, after the talk with Sodax (D913 point 6).
+
+## How to keep this current
+
+- When a decision changes an item, update its row (status, what it waits on, where it is recorded) in the same branch
+  as the decision, and bump the "Last verified" line.
+- An item leaves this page when it ships; the decision log keeps its history.
+- A new plan, deferral or parked item gets a row here when it is decided, with its decision number.
+- The detail stays in its source: link to it, don't copy it here.

@@ -1,0 +1,802 @@
+// deploy-env.ts's body (D958): the Workers of one testnet env deployed by one command, run by a person on their machine
+// (a step toward D415's automatic deploys, which stay to be designed). It runs exactly the commands of the manual
+// procedure (docs/operations.md "One-command deploy"), in the same order, each through the app's own `gen` / `run
+// deploy` scripts, and stops at the first failure:
+//
+//   1. install    corepack pnpm install --frozen-lockfile
+//   2. gen        corepack pnpm --filter @hana-id/<app> gen <env>: api, console, email-issuer, watchdog, files,
+//                 console-auth, admin (local config files only)
+//      pre-flight read-only, before anything is deployed: the tree is still clean; what the env runs now (the
+//                 rollback point, `deploy-check <env> --skip-head`); every D1's migrations (`wrangler d1 migrations list
+//                 <db> --remote`, as `deploy-check --d1`); the Neon ledger's (`usage-migrate <env>`, which lists
+//                 without --yes); the reviewed NEAR contracts (`deploy-check <env> --only near-reviewed`)
+//   3. deploy     files, api (`run deploy`), pages (`run deploy:pages`: vault, then sign-in), email-issuer, console,
+//                 console-auth, admin, demo, stamps, watchdog
+//   4. checks     deploy-check <env> --d1; --only watchdog --d1; --only near-reviewed
+//
+// It never applies a migration, deploys a contract or uploads a secret: those stay manual by design (a pending
+// migration or a reviewed contract out of place stops the run before the first deploy). Before anything runs it
+// refuses an env that isn't testnet, a dirty tree, a HEAD that is neither origin/develop nor tagged `<env>-YYYY-MM-DD`,
+// CLOUDFLARE_ENV or WRANGLER_CI_OVERRIDE_NAME set, and a tree without a recorded `pnpm verify --full` pass
+// (../verify-stamp.mjs; `--skip-verify-check "<reason>"` overrides it, loudly). A step's output is streamed and kept
+// in a log folder; a known refusal text fails the step whatever its exit code ("Deploy refused", a gen's
+// "placeholder" or ": off", the admin's gen without "feed and watcher: on").
+import { spawn } from 'node:child_process';
+import { chmodSync, createWriteStream, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { constants as osConstants, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline/promises';
+import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
+import { type Manifest, isDevEnv, parseManifest, repoRoot } from '@hana-id/env';
+import { WRANGLER_ENV_REFUSED } from '@hana-id/env/local-build';
+import { type Stamp, checkoutState, gitIn, readStamp, stampProblem } from '../verify-stamp.mjs';
+import { CliError, parseCli } from './cli.ts';
+import { GROUPS, d1Targets, pendingMigrations } from './deploy-check.ts';
+
+export const DEPLOY_ENV_USAGE = `Usage: pnpm deploy:env <env> [--dry-run] [--yes] [--from <step> | --only <step,…>] [--skip-verify-check "<reason>"]
+  Deploys every Worker of envs/<env>.json (testnet only) from this checkout, in the runbook's order, then checks
+  them (docs/operations.md "One-command deploy"). Migrations, contracts and secrets stay manual: it stops before the
+  first deploy when one is due.
+  --dry-run   print the checks, the plan and every command; run nothing
+  --yes       skip the one question (type the env name)
+  --from <s>  deploy from step <s> on (after a stop: the command it prints)
+  --only <s,…> deploy only these steps (comma-separated or repeated)
+  --skip-verify-check "<reason>"  deploy without a recorded \`pnpm verify --full\` pass on this tree; the reason is
+              printed and kept in the summary
+  Steps: ${['files', 'api', 'pages', 'email-issuer', 'console', 'console-auth', 'admin', 'demo', 'stamps', 'watchdog', 'check', 'check-watchdog', 'check-near-reviewed'].join(', ')}`;
+
+/** The deploy steps, in the runbook's order (D950). */
+export const DEPLOY_STEPS = ['files', 'api', 'pages', 'email-issuer', 'console', 'console-auth', 'admin', 'demo', 'stamps', 'watchdog'] as const;
+/** The checks after them. */
+export const CHECK_STEPS = ['check', 'check-watchdog', 'check-near-reviewed'] as const;
+/** What `--from` and `--only` name. Install, gen and the pre-flight always run (local files and reads only). */
+export const SELECTABLE: readonly string[] = [...DEPLOY_STEPS, ...CHECK_STEPS];
+/** The gens, in the runbook's order. */
+export const GEN_APPS = ['api', 'console', 'email-issuer', 'watchdog', 'files', 'console-auth', 'admin'] as const;
+
+/** A deploy tag: `<env>-YYYY-MM-DD` (go-live-after-freeze.md 1.3). */
+export const deployTagRe = (env: string): RegExp => {
+  if (!/^[a-z0-9-]+$/u.test(env)) throw new Error(`Invalid env name: ${env}`); // nothing to escape in such a name
+  return new RegExp(`^${env}-\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])$`, 'u');
+};
+
+export type StepKind = 'prep' | 'gen' | 'preflight' | 'deploy' | 'check';
+
+export interface Cmd {
+  /** The program and its arguments; run from the repository root. */
+  argv: string[];
+  /** Extra environment for this command. */
+  env: Record<string, string>;
+}
+
+export interface RunResult {
+  /** Exit status (128 + n for a signal). */
+  code: number;
+  /** Its stdout and stderr together. */
+  output: string;
+  /** True when the output was not seen (a deploy on the terminal without script(1)): judged by exit status only. */
+  unseen?: boolean;
+}
+
+export type Verdict = { ok: true; note?: string } | { ok: false; why: string; pending?: string[] };
+
+export interface Step {
+  id: string;
+  title: string;
+  kind: StepKind;
+  /** The command, or null for a check this script makes itself. */
+  cmd: Cmd | null;
+  /** For cmd null: the check. */
+  internal?: () => Verdict;
+  skip: string | null;
+  judge: (r: RunResult) => Verdict;
+  /** Runs on the terminal (a deploy: wrangler must see a terminal to ask its questions, H1 of PR 188's review). */
+  terminal: boolean;
+}
+
+// ---- reading what a command printed ----
+
+/** The first line of `output` matching `re`, trimmed and cut to 200 characters. */
+const lineOf = (output: string, re: RegExp): string | null => {
+  const line = output.split('\n').find((l) => re.test(l));
+  return line === undefined ? null : line.trim().slice(0, 200);
+};
+
+/**
+ * Texts that fail a step even when its exit status is 0 (D958). The deploy wrapper's refusals (packages/env
+ * stamped-deploy.ts: "Deploy refused: …", exit 1) and, from a gen (exit 0 with each; the lines are
+ * @hana-id/env/gen-report's): a local placeholder D1 id, the API's D1 left on a rehearsal database and, for an env with
+ * a usage ledger (`usage` in the manifest), a ledger binding switched off ("usage capture: off", "feed and watcher:
+ * off"). A deploy step's output is read from its terminal log when there is one (`terminalRunner`); without one only
+ * its exit status counts.
+ */
+export const DEPLOY_REFUSED = /\bDeploy refused\b/u;
+export const GEN_REFUSALS: readonly RegExp[] = [/placeholder/iu, /rehearsal database/u];
+/** With a usage ledger: a gen's ledger binding off. */
+export const GEN_LEDGER_OFF = /^(?:usage capture|feed and watcher): off\b/mu;
+/** The admin's gen must say this when the env has a usage ledger (the 5-minute feed and watcher bound to it). */
+export const ADMIN_FEED_ON = /^feed and watcher: on\b/mu;
+
+/** A command's verdict: its exit status, then the refusal texts. `ledger`: the env has a usage ledger. */
+export function judgeCommand(r: RunResult, kind: StepKind, o: { ledger?: boolean } = {}): Verdict {
+  const refused = lineOf(r.output, DEPLOY_REFUSED);
+  if (refused) return { ok: false, why: `refused: ${refused}${r.code === 0 ? ' (exit 0)' : ''}` };
+  if (kind === 'gen') {
+    for (const re of [...GEN_REFUSALS, ...(o.ledger === false ? [] : [GEN_LEDGER_OFF])]) {
+      const line = lineOf(r.output, re);
+      if (line) return { ok: false, why: `gen said: ${line}` };
+    }
+  }
+  if (kind === 'check') {
+    const fail = lineOf(r.output, /^FAIL:/u);
+    if (fail) return { ok: false, why: fail };
+  }
+  if (r.code === 130) return { ok: false, why: 'interrupted (exit 130, Ctrl-C)' };
+  if (r.code !== 0) return { ok: false, why: `exit ${r.code}` };
+  return { ok: true };
+}
+
+/**
+ * What a completed `wrangler deploy` prints last (wrangler 4.151.1, `deploy()`: after the upload and the triggers,
+ * `logger.log("Current Version ID:", versionId)`). A deploy that a person declined at one of wrangler's questions
+ * exits 0 without it: the dashboard-change questions return `aborted` before any upload, the gradual-rollout question
+ * prints "Aborting deploy..." (`cancel`) and returns. So a deploy step needs this line once per `wrangler deploy` it
+ * runs (pages runs two: the vault, then the sign-in pages).
+ */
+export const DEPLOY_DONE = /Current Version ID:/gu;
+export const DEPLOY_ABORTED = /\bAborting deploy\b/u;
+/** Said when a deploy's output can't be read (no script(1)): a declined question then goes unnoticed. */
+export const UNSEEN_NOTE = 'output not read (no script(1) here): a wrangler question answered "no" can\'t be detected';
+
+/** A deploy step's verdict: as any command, then wrangler's own evidence that each of its `deploys` finished. */
+export function judgeDeploy(r: RunResult, deploys: number): Verdict {
+  const v = judgeCommand(r, 'deploy');
+  if (!v.ok) return v;
+  if (r.unseen) return { ok: true, note: UNSEEN_NOTE };
+  const aborted = lineOf(r.output, DEPLOY_ABORTED);
+  if (aborted) return { ok: false, why: `wrangler stopped the deploy: ${aborted}${r.code === 0 ? ' (exit 0)' : ''}` };
+  const done = (r.output.match(DEPLOY_DONE) ?? []).length;
+  if (done < deploys) {
+    const of = deploys > 1 ? ` (${done} of ${deploys} deploys)` : '';
+    return { ok: false, why: `wrangler did not print "Current Version ID:"${of}, so it did not finish${deploys > 1 ? ' them all' : ''} (a question answered "no", exit ${r.code})` };
+  }
+  return v;
+}
+
+/** The admin's gen: as any gen, and with a usage ledger it must print "feed and watcher: on". */
+export function judgeAdminGen(r: RunResult, o: { ledger?: boolean } = {}): Verdict {
+  const v = judgeCommand(r, 'gen', o);
+  if (!v.ok) return v;
+  if (o.ledger !== false && !ADMIN_FEED_ON.test(r.output)) return { ok: false, why: 'the admin gen did not print "feed and watcher: on" (its feed and watcher would be off)' };
+  return v;
+}
+
+/** A D1's `wrangler d1 migrations list … --remote`: nothing pending, or which. */
+export function judgeD1List(db: string): (r: RunResult) => Verdict {
+  return (r) => {
+    if (r.code !== 0) return { ok: false, why: `wrangler d1 migrations list ${db} --remote failed (exit ${r.code}): logged in to the env's Cloudflare account?` };
+    const pending = pendingMigrations(r.output);
+    if (pending === null) return { ok: false, why: `wrangler d1 migrations list ${db} --remote printed something unexpected` };
+    if (pending.length > 0) return { ok: false, why: `${db} lacks ${pending.length} migration(s) of this checkout: ${pending.join(', ')}`, pending };
+    return { ok: true, note: `${db}: every migration applied` };
+  };
+}
+
+/** `usage-migrate <env>` without --yes (it only lists): nothing pending, or which. */
+export function judgeLedgerList(env: string): (r: RunResult) => Verdict {
+  return (r) => {
+    const pending = new RegExp(`^pending on ${env}: (.+?) \\(run again with --yes to apply\\)`, 'mu').exec(r.output);
+    if (pending) {
+      const files = pending[1]!.split(', ');
+      return { ok: false, why: `the Neon usage ledger lacks ${files.length} migration(s) of this checkout: ${files.join(', ')}`, pending: files };
+    }
+    if (r.code !== 0) return { ok: false, why: `usage-migrate ${env} failed (exit ${r.code}): .secrets/${env}/neon.json there, and Neon reachable (its allowance)?` };
+    if (!new RegExp(`^${env} is up to date`, 'mu').test(r.output)) return { ok: false, why: `usage-migrate ${env} printed something unexpected` };
+    return { ok: true, note: 'ledger: every migration applied' };
+  };
+}
+
+/** `deploy-check <env> --skip-head` before the deploy: what the env runs now. Never fails the run. */
+export function judgeRollbackPoint(env: string): (r: RunResult) => Verdict {
+  return (r) => {
+    const m = new RegExp(`^OK: every piece of ${env} runs ([0-9a-f]{12}(?:-dirty)?)`, 'mu').exec(r.output);
+    return { ok: true, note: m ? `rollback point: every piece on ${m[1]}` : 'rollback point: not one commit, or not read (see its log)' };
+  };
+}
+
+/** The rollback point's build id from its step's note, or null. */
+const rollbackOf = (note: string | undefined): string | null => /every piece on (\S+)/u.exec(note ?? '')?.[1] ?? null;
+
+// ---- the plan ----
+
+const pnpm = (...args: string[]): string[] => ['corepack', 'pnpm', ...args];
+const cmd = (argv: string[], env: Record<string, string> = {}): Cmd => ({ argv, env });
+
+/** Whether core records reviewed NEAR contracts for the env (deploy-check's near-reviewed group). */
+export const hasReviewedNear = (env: string): boolean => Object.keys(REVIEWED_NEAR_DEPLOYS[env] ?? {}).length > 0;
+
+/**
+ * Every step for the env, in order, each skipped (with why) when the manifest has no such piece. The stamps site's
+ * public key comes from the manifest (`near.demoStampsPublishableKey`, D958). `treeClean`: whether git status is empty.
+ */
+export function planSteps(m: Manifest, o: { treeClean: () => boolean }): Step[] {
+  const env = m.name;
+  const steps: Step[] = [];
+  const ledger = m.usage !== undefined;
+  const add = (id: string, title: string, kind: StepKind, c: Cmd | null, skip: string | null, judge: (r: RunResult) => Verdict = kind === 'deploy' ? (r) => judgeDeploy(r, 1) : (r) => judgeCommand(r, kind, { ledger })) =>
+    steps.push({ id, title, kind, cmd: c, skip, judge, terminal: kind === 'deploy' });
+  const missing = (what: string) => `envs/${env}.json has no ${what}`;
+
+  add('install', 'install (frozen lockfile)', 'prep', cmd(pnpm('install', '--frozen-lockfile')), null);
+
+  const genSkip: Record<(typeof GEN_APPS)[number], string | null> = {
+    api: null,
+    console: m.console ? null : missing('console block'),
+    'email-issuer': m.emailIssuer ? null : missing('emailIssuer block'),
+    watchdog: m.watchdog ? null : missing('watchdog block'),
+    files: m.files ? null : missing('files block'),
+    'console-auth': m.console ? null : missing('console block'),
+    admin: m.admin ? null : missing('admin block'),
+  };
+  for (const app of GEN_APPS) {
+    add(`gen-${app}`, `gen ${app}`, 'gen', cmd(pnpm('--filter', `@hana-id/${app}`, 'gen', env)), genSkip[app], app === 'admin' ? (r) => judgeAdminGen(r, { ledger }) : undefined);
+  }
+
+  steps.push({
+    id: 'tree-clean',
+    title: 'tree still clean after gen',
+    kind: 'preflight',
+    cmd: null,
+    internal: () => (o.treeClean() ? { ok: true } : { ok: false, why: 'the tree has uncommitted or untracked changes after gen: a deploy from it would be stamped -dirty' }),
+    skip: null,
+    judge: () => ({ ok: true }),
+    terminal: false,
+  });
+  add('rollback-point', 'what the env runs now (rollback point)', 'preflight', cmd(pnpm('--filter', '@hana-id/scripts', 'run', 'deploy-check', env, '--skip-head')), null, judgeRollbackPoint(env));
+  for (const t of d1Targets(m, [...GROUPS])) {
+    const dir = t.dir.slice(repoRoot.length + 1);
+    add(`migrations-${t.group}`, `pending migrations: ${t.name}`, 'preflight', cmd(pnpm('--dir', dir, 'exec', 'wrangler', 'd1', 'migrations', 'list', t.db, '--remote'), { WRANGLER_SEND_METRICS: 'false', CI: '1' }), null, judgeD1List(t.db));
+  }
+  add('migrations-ledger', 'pending migrations: Neon usage ledger', 'preflight', cmd(pnpm('--filter', '@hana-id/scripts', 'run', 'usage-migrate', env)), m.usage ? null : missing('usage block'), judgeLedgerList(env));
+  add('reviewed-near-before', 'reviewed NEAR contracts (before the pages)', 'preflight', cmd(pnpm('--filter', '@hana-id/scripts', 'run', 'deploy-check', env, '--only', 'near-reviewed')), hasReviewedNear(env) ? null : `core records no reviewed NEAR contracts for ${env}`, (r) => judgeCommand(r, 'check'));
+
+  const deploy = (app: string, script = 'deploy') => pnpm('--filter', `@hana-id/${app}`, 'run', script);
+  add('files', 'deploy files', 'deploy', cmd(deploy('files')), genSkip.files);
+  add('api', 'deploy api', 'deploy', cmd(deploy('api')), null);
+  add('pages', 'deploy pages (vault, then sign-in)', 'deploy', cmd(deploy('api', 'deploy:pages')), m.vaultOrigin && m.authOrigin ? null : missing('vaultOrigin and authOrigin'), (r) => judgeDeploy(r, 2));
+  add('email-issuer', 'deploy email-issuer', 'deploy', cmd(deploy('email-issuer')), genSkip['email-issuer']);
+  add('console', 'deploy console', 'deploy', cmd(deploy('console')), genSkip.console);
+  add('console-auth', 'deploy console-auth', 'deploy', cmd(deploy('console-auth')), genSkip['console-auth']);
+  add('admin', 'deploy admin', 'deploy', cmd(deploy('admin')), genSkip.admin);
+  const devOnly = isDevEnv(env) ? null : `${env} is not a sandbox*/local* env: the demo sites run on those only`;
+  add('demo', 'deploy demo', 'deploy', cmd(deploy('demo'), { HANA_DEMO_ENV: env }), devOnly);
+  const key = m.near?.demoStampsPublishableKey;
+  add('stamps', 'deploy stamps', 'deploy', cmd(deploy('stamps'), { HANA_STAMPS_ENV: env, ...(key ? { HANA_STAMPS_PUBLISHABLE_KEY: key } : {}) }), devOnly ?? (m.near?.demoStamps ? null : missing('near.demoStamps')));
+  add('watchdog', 'deploy watchdog', 'deploy', cmd(deploy('watchdog')), genSkip.watchdog);
+
+  const check = (...args: string[]) => cmd(pnpm('--filter', '@hana-id/scripts', 'run', 'deploy-check', env, ...args));
+  add('check', 'check: every piece on this commit, D1 migrations', 'check', check('--d1'), null);
+  add('check-watchdog', 'check: watchdog', 'check', check('--only', 'watchdog', '--d1'), genSkip.watchdog);
+  add('check-near-reviewed', 'check: reviewed NEAR contracts', 'check', check('--only', 'near-reviewed'), hasReviewedNear(env) ? null : `core records no reviewed NEAR contracts for ${env}`);
+  return steps;
+}
+
+/** Skips the deploy and check steps `--from` / `--only` leave out. */
+export function selectSteps(steps: Step[], sel: { from?: string; only?: string[] }): Step[] {
+  if (sel.from === undefined && sel.only === undefined) return steps;
+  const order = steps.filter((s) => SELECTABLE.includes(s.id)).map((s) => s.id);
+  const keep = sel.only ? new Set(sel.only) : new Set(order.slice(order.indexOf(sel.from!)));
+  const why = sel.only ? 'not in --only' : `before --from ${sel.from}`;
+  // The watchdog's D1 is read with its deploy or its check only: on an env whose watchdog has its own Cloudflare login
+  // (D86), a run without both leaves it out entirely.
+  const watchdogOut = !keep.has('watchdog') && !keep.has('check-watchdog');
+  return steps.map((s) => {
+    if (s.skip !== null) return s;
+    if (SELECTABLE.includes(s.id) && !keep.has(s.id)) return { ...s, skip: why };
+    if (s.id === 'migrations-watchdog' && watchdogOut) return { ...s, skip: 'the watchdog is neither deployed nor checked in this run' };
+    return s;
+  });
+}
+
+/** A command as the person would type it (an env value whose name holds KEY shown cut, as the gens show keys). */
+export function showCmd(c: Cmd): string {
+  const env = Object.entries(c.env)
+    .filter(([k]) => k !== 'WRANGLER_SEND_METRICS' && k !== 'CI')
+    .map(([k, v]) => `${k}=${/KEY/u.test(k) ? `${v.slice(0, 12)}…` : v} `)
+    .join('');
+  return `${env}${c.argv.join(' ')}`;
+}
+
+// ---- the checks before anything runs ----
+
+export type GitRun = (args: string[]) => { status: number; stdout: string };
+
+export interface Preflight {
+  refusals: string[];
+  warnings: string[];
+  manifest: Manifest | null;
+  head: string | null;
+  tree: string | null;
+  /** How HEAD qualifies: origin/develop, or the deploy tags on it. */
+  why: string | null;
+  stamp: Stamp | null;
+  /** Notes for the plan (what changed since the env's last deploy tag). */
+  notes: string[];
+}
+
+const git1 = (git: GitRun, args: string[]): string | null => {
+  const r = git(args);
+  return r.status === 0 ? r.stdout.trim() : null;
+};
+
+/** The paths a deploy can't do by itself: a contract upgrade (manual, the council) and migrations (manual). */
+export const MANUAL_PATHS = ['contracts/hana-signer', 'apps/api/migrations', 'apps/api/migrations-usage', 'apps/console/migrations', 'apps/email-issuer/migrations', 'apps/watchdog/migrations'];
+
+/** The newest `<env>-YYYY-MM-DD` tag below HEAD (not on it), or null. */
+export function previousDeployTag(git: GitRun, env: string, head: string): string | null {
+  const re = deployTagRe(env);
+  const onHead = new Set((git1(git, ['tag', '--points-at', head]) ?? '').split('\n').filter(Boolean));
+  const tags = (git1(git, ['tag', '--list', `${env}-*`, '--merged', head, '--sort=-v:refname']) ?? '').split('\n').filter((t) => re.test(t) && !onHead.has(t));
+  return tags[0] ?? null;
+}
+
+/**
+ * Everything checked before anything runs, from local files and git only (so a dry run checks it too): the manifest
+ * (exists, testnet, the schema), the environment, the tree, the commit, the verify record and the stamps key.
+ */
+export function preflight(o: {
+  env: string;
+  manifestText: string | null;
+  processEnv: NodeJS.ProcessEnv;
+  git: GitRun;
+  readStamp: (tree: string) => Stamp | null;
+  now: number;
+  skipVerifyReason: string | undefined;
+  stampsSelected: boolean;
+}): Preflight {
+  const out: Preflight = { refusals: [], warnings: [], manifest: null, head: null, tree: null, why: null, stamp: null, notes: [] };
+  const { env } = o;
+  if (o.manifestText === null) out.refusals.push(`envs/${env}.json does not exist`);
+  else {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(o.manifestText);
+    } catch {
+      raw = undefined;
+      out.refusals.push(`envs/${env}.json is not JSON`);
+    }
+    const network = (raw as { network?: unknown } | undefined)?.network;
+    if (raw !== undefined && network !== 'testnet') out.refusals.push(`envs/${env}.json is on ${JSON.stringify(network)}, not testnet: deploy:env deploys testnet envs only, never mainnet`);
+    else if (raw !== undefined) {
+      try {
+        out.manifest = parseManifest(env, o.manifestText);
+      } catch (e) {
+        out.refusals.push(`envs/${env}.json does not pass the manifest schema: ${(e instanceof Error ? e.message : String(e)).split('\n')[0]!.slice(0, 300)}`);
+      }
+    }
+    // The schema allows testnet only today; checked again on what it returned, so a schema that one day admits another
+    // network doesn't let this script deploy to it (D958).
+    if (out.manifest && out.manifest.network !== 'testnet') {
+      out.refusals.push(`envs/${env}.json is not testnet`);
+      out.manifest = null;
+    }
+  }
+
+  for (const k of WRANGLER_ENV_REFUSED) if (o.processEnv[k] !== undefined) out.refusals.push(`${k} is set: it changes what wrangler deploys from a config; unset it`);
+
+  const key = out.manifest?.near?.demoStampsPublishableKey;
+  const shell = o.processEnv.HANA_STAMPS_PUBLISHABLE_KEY;
+  if (o.stampsSelected && out.manifest?.near?.demoStamps && isDevEnv(env) && !key) {
+    out.refusals.push(`envs/${env}.json has near.demoStamps but no near.demoStampsPublishableKey: add the stamps site's public pk_test_ key there (docs/operations.md "Hosted stamps demo"), or leave stamps out with --only`);
+  }
+  if (shell !== undefined && key !== undefined && shell.trim() !== key) {
+    out.refusals.push(`HANA_STAMPS_PUBLISHABLE_KEY is set to another key than envs/${env}.json's near.demoStampsPublishableKey: unset it (the manifest's is used)`);
+  }
+
+  const head = git1(o.git, ['rev-parse', '--verify', 'HEAD']);
+  const tree = git1(o.git, ['rev-parse', '--verify', 'HEAD^{tree}']);
+  const status = git1(o.git, ['status', '--porcelain=v1', '--untracked-files=normal']);
+  if (head === null || tree === null || status === null) {
+    out.refusals.push('not a git checkout (git rev-parse HEAD / git status failed)');
+    return out;
+  }
+  out.head = head;
+  out.tree = tree;
+  if (status !== '') out.refusals.push('the tree has uncommitted or untracked changes (git status): deploy from a clean checkout');
+
+  const develop = git1(o.git, ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/develop^{commit}']);
+  const tags = (git1(o.git, ['tag', '--points-at', head]) ?? '').split('\n').filter((t) => deployTagRe(env).test(t));
+  const reasons = [...(develop === head ? ['origin/develop (as of your last git fetch)'] : []), ...tags.map((t) => `tag ${t}`)];
+  if (reasons.length === 0) {
+    out.refusals.push(
+      `HEAD ${head.slice(0, 12)} is neither origin/develop${develop ? ` (${develop.slice(0, 12)} as of your last git fetch)` : ' (no such ref: git fetch origin)'} nor tagged ${env}-YYYY-MM-DD: check out what goes live (git fetch origin, then develop with git pull --ff-only, or the tag)`,
+    );
+  } else out.why = reasons.join(', ');
+
+  if (o.skipVerifyReason !== undefined) {
+    out.warnings.push(`--skip-verify-check: deploying without a recorded \`pnpm verify --full\` pass on this tree. Reason given: ${o.skipVerifyReason}`);
+  } else {
+    out.stamp = o.readStamp(tree);
+    const problem = stampProblem(out.stamp, { tree, now: o.now });
+    if (problem) out.refusals.push(`${problem} (or, knowingly, --skip-verify-check "<reason>")`);
+  }
+
+  const prev = previousDeployTag(o.git, env, head);
+  if (prev) {
+    const changed = (git1(o.git, ['diff', '--name-only', '--no-renames', prev, head, '--', ...MANUAL_PATHS]) ?? '').split('\n').filter(Boolean);
+    const contract = changed.filter((f) => f.startsWith('contracts/hana-signer/'));
+    const migrations = changed.filter((f) => /\/migrations(?:-usage)?\/\d{4}_[^/]+\.sql$/u.test(f));
+    if (contract.length) out.warnings.push(`contracts/hana-signer changed since ${prev} (${contract.length} file(s)): a contract upgrade is manual (deploy-contract, the council; docs/operations.md "Governance"). This script doesn't deploy or detect it: make sure it is done, or not needed, before you go on`);
+    out.notes.push(migrations.length ? `migration files changed since ${prev}: ${migrations.join(', ')} (the pre-flight asks each database which are pending)` : `no migration file changed since ${prev}`);
+  } else out.notes.push(`no earlier ${env}-YYYY-MM-DD tag below HEAD to compare with`);
+  return out;
+}
+
+// ---- the run ----
+
+export const fmt = (ms: number): string => (ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.floor(ms / 60_000)}m${String(Math.floor((ms % 60_000) / 1000)).padStart(2, '0')}s`);
+
+/** The summary table: step, result, duration. */
+export function summaryTable(rows: string[][]): string {
+  const head = ['step', 'result', 'duration'];
+  const w = head.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i]!.length)));
+  const line = (r: string[]) => r.map((c, i) => c.padEnd(w[i]!)).join('  ').trimEnd();
+  return [line(head), line(w.map((n) => '-'.repeat(n))), ...rows.map(line)].join('\n');
+}
+
+/** Quotes a value for a POSIX shell. */
+const sh = (v: string): string => (/^[\w@%+=:,./-]+$/u.test(v) ? v : `'${v.replace(/'/gu, `'\\''`)}'`);
+
+export interface RunOptions {
+  /** Run on the terminal (deploy steps): see `terminalRunner`. */
+  terminal: boolean;
+}
+
+export interface DeployEnvDeps {
+  /** envs/<env>.json's text, or null when there is none. */
+  readManifestText?: (env: string) => string | null;
+  git?: GitRun;
+  /** The recorded `verify --full` pass of a tree. */
+  readStamp?: (tree: string) => Stamp | null;
+  env?: NodeJS.ProcessEnv;
+  /** Runs one command from the repository root; its output to the terminal and to `logPath`. */
+  run?: (c: Cmd, logPath: string, o: RunOptions) => Promise<RunResult>;
+  /** Asks the one question; returns the answer. */
+  ask?: (question: string) => Promise<string>;
+  log?: (line: string) => void;
+  /** The log folder (made on first use). */
+  logDir?: () => string;
+  now?: () => number;
+  /** True once the person pressed Ctrl-C. */
+  interrupted?: () => boolean;
+}
+
+/** The exit status for a child ended by a signal: 128 + its number, as a shell reports it. */
+export function signalStatus(signal: NodeJS.Signals | null): number {
+  if (!signal) return 1;
+  const n = (osConstants.signals as Record<string, number | undefined>)[signal];
+  return n === undefined ? 1 : 128 + n;
+}
+
+/** A child process's environment: this one without WRANGLER_ENV_REFUSED, plus the command's own. */
+function childEnv(base: NodeJS.ProcessEnv, c: Cmd): NodeJS.ProcessEnv {
+  const out = { ...base };
+  for (const k of WRANGLER_ENV_REFUSED) delete out[k];
+  return { ...out, ...c.env };
+}
+
+/**
+ * The runner for the steps that don't deploy (install, the gens, the pre-flight, the checks): no shell (the argv as
+ * given), stdin inherited, stdout and stderr teed to the terminal and the step's log and kept for the verdict. None of
+ * these asks a question: the gens don't run wrangler, and the pre-flight's and the checks' wrangler runs only read.
+ */
+export function spawnRunner(c: Cmd, logPath: string, opts: { cwd?: string; env?: NodeJS.ProcessEnv; out?: NodeJS.WritableStream; err?: NodeJS.WritableStream } = {}): Promise<RunResult> {
+  return new Promise((resolve) => {
+    const file = createWriteStream(logPath, { flags: 'a', mode: 0o600 });
+    file.write(`$ ${showCmd(c)}\n`);
+    const chunks: string[] = [];
+    const child = spawn(c.argv[0]!, c.argv.slice(1), { cwd: opts.cwd ?? repoRoot, env: childEnv(opts.env ?? process.env, c), stdio: ['inherit', 'pipe', 'pipe'] });
+    const tee = (to: NodeJS.WritableStream) => (b: Buffer) => {
+      to.write(b);
+      file.write(b);
+      chunks.push(b.toString('utf8'));
+    };
+    child.stdout!.on('data', tee(opts.out ?? process.stdout));
+    child.stderr!.on('data', tee(opts.err ?? process.stderr));
+    let started = true;
+    child.on('error', (e) => {
+      started = false;
+      chunks.push(`deploy:env: could not start ${c.argv[0]}: ${e.message}\n`);
+      file.end(() => resolve({ code: 127, output: chunks.join('') }));
+    });
+    child.on('close', (code, signal) => {
+      if (!started) return;
+      file.end(() => resolve({ code: code ?? signalStatus(signal), output: chunks.join('') }));
+    });
+  });
+}
+
+/** Removes terminal colour and cursor codes and carriage returns from a terminal log. */
+export const plainText = (raw: string): string =>
+  raw
+    // eslint-disable-next-line no-control-regex
+    .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/gu, '')
+    // eslint-disable-next-line no-control-regex
+    .replace(/\u001b\][^\u0007]*\u0007/gu, '')
+    .replace(/\r/gu, '');
+
+/** BSD script(1), which macOS ships: runs a command on a new pseudo-terminal and copies everything to a file. */
+export const SCRIPT_BIN = '/usr/bin/script';
+
+/**
+ * The runner for the deploy steps (H1 of PR 188's review). wrangler asks before it overwrites what was changed in the
+ * dashboard or a gradual rollout, but only when its stdin and stdout are both terminals; with its output piped it
+ * answers its own questions "yes" (wrangler 4.151.1 `confirm`: `fallbackValue: true` when `isNonInteractiveOrCI()`).
+ * So a deploy runs on the terminal, as by hand:
+ *
+ * - on macOS, through `script -q <log> <argv…>` (no shell: script runs the argv itself): the command gets a terminal of
+ *   its own, everything it prints is shown and copied to the step's log (0600), and script exits with the command's
+ *   status. The log is then read back, so "Deploy refused", "Aborting deploy" and the missing "Current Version ID:"
+ *   of a declined question are still recognised (`judgeDeploy`);
+ * - elsewhere (no BSD script), with stdin, stdout and stderr inherited: the step is judged by its exit status only
+ *   (`unseen`), and its log says the output went to the terminal (the wrapper's refusals exit 1, so they still stop
+ *   the run; a question answered "no" exits 0 and is NOT noticed: the summary says so).
+ */
+export function terminalRunner(
+  c: Cmd,
+  logPath: string,
+  opts: { cwd?: string; env?: NodeJS.ProcessEnv; useScript?: boolean; stdio?: 'inherit' | 'ignore'; readLog?: (path: string) => string } = {},
+): Promise<RunResult> {
+  const useScript = opts.useScript ?? (process.platform === 'darwin' && existsSync(SCRIPT_BIN));
+  return new Promise((resolve) => {
+    // script(1) opens the log with the default mode (0644): made 0600 first, and script truncates it in place.
+    writeFileSync(logPath, useScript ? '' : `$ ${showCmd(c)}\n(its output went to the terminal only: no script(1) here to copy it)\n`, { mode: 0o600 });
+    const argv = useScript ? [SCRIPT_BIN, '-q', logPath, ...c.argv] : c.argv;
+    const child = spawn(argv[0]!, argv.slice(1), { cwd: opts.cwd ?? repoRoot, env: childEnv(opts.env ?? process.env, c), stdio: opts.stdio ?? 'inherit' });
+    let done = false;
+    const finish = (code: number, extra = '') => {
+      if (done) return;
+      done = true;
+      let output = extra;
+      try {
+        chmodSync(logPath, 0o600);
+      } catch {
+        // no log
+      }
+      if (!useScript) return resolve({ code, output, unseen: true });
+      try {
+        output = plainText((opts.readLog ?? ((p: string) => readFileSync(p, 'utf8')))(logPath)) + extra;
+      } catch {
+        // no log: no "Current Version ID:" either, so a deploy fails
+      }
+      resolve({ code, output });
+    };
+    child.on('error', (e) => finish(127, `deploy:env: could not start ${argv[0]}: ${e.message}\n`));
+    child.on('close', (code, signal) => finish(code ?? signalStatus(signal)));
+  });
+}
+
+async function askOnTerminal(question: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const abort = new AbortController();
+  rl.on('SIGINT', () => abort.abort()); // Ctrl-C at the question: stop, nothing run
+  try {
+    return await rl.question(question, { signal: abort.signal });
+  } catch {
+    return '';
+  } finally {
+    rl.close();
+  }
+}
+
+/** Shell variables that change where a deploy goes or who it acts as; the plan names any that are set (never values). */
+export const NOTED_VARIABLES = ['HANA_STAMPS_ORIGIN', 'HANA_DEMO_ORIGIN', 'HANA_DEMO_PUBLISHABLE_KEY', 'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN'] as const;
+
+/** Runs deploy:env; returns the exit code (0: every step passed and the checks say every piece runs this commit). */
+export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {}): Promise<number> {
+  const args = parseCli(argv, { booleans: ['dry-run', 'yes'], strings: ['from', 'skip-verify-check'], multiple: ['only'] });
+  if (args.positionals.length !== 1) throw new CliError('Name one env');
+  const env = args.positionals[0]!;
+  if (!/^[a-z0-9-]+$/u.test(env)) throw new CliError(`Invalid env name: ${env}`);
+  if (env.startsWith('local')) throw new CliError('local* envs run on wrangler dev, never deployed');
+  const from = args.str('from');
+  const only = args.list('only').flatMap((v) => v.split(',')).map((v) => v.trim()).filter(Boolean);
+  if (from !== undefined && only.length) throw new CliError('Pass --from or --only, not both');
+  for (const s of [...(from !== undefined ? [from] : []), ...only]) if (!SELECTABLE.includes(s)) throw new CliError(`Unknown step "${s}" (one of ${SELECTABLE.join(', ')})`);
+  const skipVerify = args.str('skip-verify-check');
+  if (skipVerify !== undefined && skipVerify.trim() === '') throw new CliError('--skip-verify-check needs a reason');
+  const dryRun = args.flag('dry-run');
+
+  const log = deps.log ?? ((l: string) => console.log(l));
+  const git = deps.git ?? gitIn(repoRoot);
+  const now = deps.now ?? Date.now;
+  const processEnv = deps.env ?? process.env;
+  const stampsSelected = only.length ? only.includes('stamps') : from === undefined || SELECTABLE.indexOf(from) <= SELECTABLE.indexOf('stamps');
+
+  const pre = preflight({
+    env,
+    manifestText: (deps.readManifestText ?? defaultManifestText)(env),
+    processEnv,
+    git,
+    readStamp: deps.readStamp ?? defaultReadStamp,
+    now: now(),
+    skipVerifyReason: skipVerify?.trim(),
+    stampsSelected,
+  });
+
+  const treeClean = () => git1(git, ['status', '--porcelain=v1', '--untracked-files=normal']) === '';
+  const steps = pre.manifest ? selectSteps(planSteps(pre.manifest, { treeClean }), { ...(from !== undefined ? { from } : {}), ...(only.length ? { only } : {}) }) : [];
+  const build = pre.head ? `${pre.head.slice(0, 12)}` : '?';
+
+  // The plan.
+  log(`deploy:env ${env}${dryRun ? ' (dry run: nothing runs)' : ''}`);
+  log(`  env:      ${env} (${pre.manifest ? 'testnet' : 'manifest refused'})`);
+  log(`  commit:   ${pre.head ?? '?'}${pre.why ? ` (${pre.why})` : ''}`);
+  if (pre.stamp) {
+    log(`  verify:   \`verify --full\` passed on ${pre.stamp.commit.slice(0, 12)} (this tree) at ${pre.stamp.finishedAt}`);
+    for (const k of pre.stamp.skipped) log(`  verify:   that run skipped ${k}`);
+  }
+  const key = pre.manifest?.near?.demoStampsPublishableKey;
+  if (key) log(`  stamps:   app key ${key.slice(0, 12)}… from envs/${env}.json near.demoStampsPublishableKey (a public pk_test_ key)`);
+  const noted = NOTED_VARIABLES.filter((k) => processEnv[k] !== undefined);
+  if (noted.length) log(`  shell:    set here, and passed to every command: ${noted.join(', ')} (values not shown): check they are meant for ${env}`);
+  for (const n of pre.notes) log(`  note:     ${n}`);
+  for (const w of pre.warnings) log(`\n!!! WARNING: ${w}\n`);
+  if (steps.length) {
+    log('\nSteps (in order; a step stops the run when it fails; deploys run on the terminal):');
+    steps.forEach((s, i) => {
+      const what = s.cmd ? showCmd(s.cmd) : '(git status: nothing uncommitted or untracked)';
+      log(`  ${String(i + 1).padStart(2)}  ${s.kind.padEnd(9)} ${s.id.padEnd(22)} ${s.skip ? `skip: ${s.skip}` : what}`);
+    });
+  }
+  if (pre.refusals.length) {
+    log('');
+    for (const r of pre.refusals) log(`REFUSED: ${r}`);
+    log(`\n${dryRun ? 'Dry run: a real run would refuse. ' : ''}Nothing was run.`);
+    return 1;
+  }
+  if (dryRun) {
+    log('\nDry run: nothing was run. Migrations, contract deploys and secret uploads are never run by this script.');
+    return 0;
+  }
+  if (!args.flag('yes')) {
+    const answer = (await (deps.ask ?? askOnTerminal)(`\nThis deploys ${build} to ${env}. Type the env name (${env}) to go on: `)).trim();
+    if (answer !== env) {
+      log('Stopped: nothing was run.');
+      return 1;
+    }
+  }
+
+  const dir = (deps.logDir ?? (() => mkdtempSync(join(tmpdir(), `hana-deploy-${env}-`))))();
+  const run = deps.run ?? ((c: Cmd, p: string, o: RunOptions) => (o.terminal ? terminalRunner(c, p) : spawnRunner(c, p)));
+  const t0 = now();
+  const results = new Map<string, { result: string; ms: number }>();
+  const deployed: string[] = [];
+  let failed: { step: Step; why: string; pending?: string[] } | null = null;
+  let rollback: string | null = null;
+  /** Why the checkout isn't the one planned any more, or null (M1 of PR 188's review). */
+  const drift = (): string | null => {
+    const head = git1(git, ['rev-parse', '--verify', 'HEAD']);
+    if (head !== pre.head) return `HEAD is now ${head ? head.slice(0, 12) : 'unreadable'}, not the planned ${build}: nothing more is deployed from it`;
+    if (!treeClean()) return 'the tree has uncommitted or untracked changes now: a deploy from it would be stamped -dirty';
+    return null;
+  };
+
+  for (const [i, s] of steps.entries()) {
+    if (failed) break;
+    if (s.skip) {
+      results.set(s.id, { result: `skip: ${s.skip}`, ms: 0 });
+      continue;
+    }
+    if (deps.interrupted?.()) {
+      results.set(s.id, { result: 'FAIL', ms: 0 });
+      failed = { step: s, why: 'interrupted (Ctrl-C) before it started' };
+      break;
+    }
+    if (s.kind === 'deploy' || s.kind === 'check') {
+      const moved = drift();
+      if (moved) {
+        results.set(s.id, { result: 'FAIL', ms: 0 });
+        failed = { step: s, why: `before it started: ${moved}` };
+        break;
+      }
+    }
+    const started = now();
+    log(`\n── ${s.title}${s.cmd ? `\n$ ${showCmd(s.cmd)}` : ''}`);
+    let v: Verdict;
+    if (s.cmd) {
+      const r = await run(s.cmd, join(dir, `${String(i + 1).padStart(2, '0')}-${s.id}.log`), { terminal: s.terminal });
+      v = deps.interrupted?.() ? { ok: false, why: 'interrupted (Ctrl-C)' } : s.judge(r);
+    } else v = s.internal!();
+    const ms = now() - started;
+    if (v.ok) {
+      results.set(s.id, { result: v.note ? `pass (${v.note})` : 'pass', ms });
+      if (s.id === 'rollback-point') rollback = rollbackOf(v.note);
+      if (s.kind === 'deploy') deployed.push(s.id);
+      log(`   pass   ${s.title} (${fmt(ms)})${v.note ? `: ${v.note}` : ''}`);
+    } else {
+      results.set(s.id, { result: s.kind === 'deploy' ? 'FAIL (may be partly deployed)' : 'FAIL', ms });
+      failed = { step: s, why: v.why, ...(v.pending ? { pending: v.pending } : {}) };
+      log(`   FAIL   ${s.title} (${fmt(ms)}): ${v.why}`);
+    }
+  }
+  // The OK line names the commit every step ran on: checked once more after the last one.
+  if (!failed) {
+    const moved = drift();
+    if (moved) {
+      const last = [...steps].reverse().find((s) => !s.skip)!;
+      failed = { step: last, why: `after the last step: ${moved}` };
+    }
+  }
+
+  const rows = steps.map((s) => {
+    const r = results.get(s.id);
+    return [s.id, r?.result ?? 'not run', r && !r.result.startsWith('skip') ? fmt(r.ms) : ''];
+  });
+  rows.push(['total', failed ? 'FAIL' : 'pass', fmt(now() - t0)]);
+  const lines: string[] = [];
+  const say = (l = '') => lines.push(l);
+  /** The deploy step that failed after it started: it may have deployed part of what it deploys (M2). */
+  const partly = failed && failed.step.kind === 'deploy' && results.get(failed.step.id)?.result.startsWith('FAIL (may') ? failed.step.id : null;
+  const partlyWhat = partly === 'pages' ? 'pages (the vault may already be live, the sign-in pages not)' : partly;
+
+  if (failed) {
+    say();
+    say(`FAILED at ${failed.step.id}: ${failed.why}`);
+    if (failed.pending) {
+      say(`Nothing was deployed: migrations are manual by design. Apply them from this checkout first, as the runbook says (docs/operations.md "Checking a deploy", "Migrations: apply from the deployed commit", and the section of each migration), then run this again:`);
+      say(`  corepack pnpm deploy:env ${env}${resumeFlags({ only, from, skipVerify })}`);
+    } else if (deployed.length === 0 && !partly && failed.step.kind !== 'deploy' && failed.step.kind !== 'check') {
+      say('Nothing was deployed by this run. Fix the cause, then run the same command again:');
+      say(`  corepack pnpm deploy:env ${env}${resumeFlags({ only, from, skipVerify })}`);
+    } else {
+      say(deployed.length ? `Deployed by this run, on ${build}: ${deployed.join(', ')}.` : partly ? 'No deploy step of this run finished.' : 'Nothing was deployed by this run.');
+      if (partlyWhat) say(`May be partly deployed: ${partlyWhat}. Treat it as deployed when rolling back.`);
+      if (failed.step.kind === 'check') say('The deploys finished; the check found a problem: its FAIL lines are above (docs/operations.md "Checking a deploy").');
+      else if (deployed.length || partly) say(`The env is now on mixed commits: those on ${build}, the rest on what they ran before${rollback ? ` (${rollback})` : ''}.`);
+      const rest = steps.filter((s) => SELECTABLE.includes(s.id) && !s.skip).map((s) => s.id);
+      const remaining = rest.slice(Math.max(0, rest.indexOf(failed.step.id)));
+      say('Resume, once the cause is fixed (from the same checkout, on the same commit):');
+      say(`  corepack pnpm deploy:env ${env}${only.length ? ` --only ${remaining.join(',')}` : ` --from ${failed.step.id}`}${resumeFlags({ skipVerify })}`);
+      const back = [...deployed, ...(partly ? [partly] : [])].reverse();
+      if (back.length) say(`Or roll back these, newest first: ${back.join(', ')}${rollback ? `, to ${rollback}` : ''} (docs/operations.md "One-command deploy", "If it stops": each Worker's \`wrangler rollback\`).`);
+    }
+  }
+  say();
+  say(summaryTable(rows));
+  const unseen = steps.filter((s) => results.get(s.id)?.result.includes(UNSEEN_NOTE)).map((s) => s.id);
+  if (unseen.length) say(`\n!!! Not checked: ${unseen.join(', ')} ran without script(1), so their output wasn't read. A wrangler question answered "no" there ends the deploy with exit 0 and shows here as pass: read their output above, or run on macOS.`);
+  if (skipVerify !== undefined) say(`\n!!! Deployed WITHOUT a recorded \`pnpm verify --full\` pass (--skip-verify-check): ${skipVerify.trim()}`);
+  if (rollback) say(`Rollback point (read before the deploy): every piece on ${rollback}`);
+  say(`Logs: ${dir}`);
+  say(failed ? `FAILED: ${env} at ${failed.step.id}: ${failed.why}` : `OK: every piece of ${env} runs ${build}`);
+  for (const l of lines) log(l);
+  try {
+    writeFileSync(join(dir, 'summary.txt'), `${lines.join('\n')}\n`, { mode: 0o600 });
+  } catch {
+    // the summary is on the terminal anyway
+  }
+  return failed ? 1 : 0;
+}
+
+/** The flags a resume repeats. */
+function resumeFlags(o: { only?: string[]; from?: string | undefined; skipVerify?: string | undefined }): string {
+  const parts: string[] = [];
+  if (o.only?.length) parts.push(`--only ${o.only.join(',')}`);
+  if (o.from !== undefined) parts.push(`--from ${o.from}`);
+  if (o.skipVerify !== undefined) parts.push(`--skip-verify-check ${sh(o.skipVerify.trim())}`);
+  return parts.length ? ` ${parts.join(' ')}` : '';
+}
+
+function defaultManifestText(env: string): string | null {
+  try {
+    return readFileSync(join(repoRoot, 'envs', `${env}.json`), 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+function defaultReadStamp(tree: string): Stamp | null {
+  const state = checkoutState(gitIn(repoRoot), repoRoot);
+  return state ? readStamp(state.dir, tree) : null;
+}

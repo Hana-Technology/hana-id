@@ -128,12 +128,14 @@ describe('migration 0033_platform_ops', () => {
       expect(await ins({ [col]: v }), col).toMatch(/CHECK constraint failed|no ledger row/u);
     }
     expect(await ins()).toBe('accepted');
-    const row = await db.prepare('SELECT * FROM platform_requests').all();
+    // The rows, not D1's whole result: its `meta` carries each query's own timing (`duration`, `sql_duration_ms`).
+    const row = await rowsOf('platform_requests');
+    expect(row).toHaveLength(1);
     expect(await refusal("UPDATE platform_requests SET body_sha256 = ?1", 'c'.repeat(64))).toMatch(/append-only/u);
     expect(await refusal("INSERT OR REPLACE INTO platform_requests (org_id, idem_hash, key_id, method, path, body_sha256, request_id, at) VALUES ('org_a', ?1, 'pkc_Mmmmmmmmmmmmm', 'POST', '/v1/platform/apps/x', ?2, 'pf_before', 1)", h, 'c'.repeat(64))).toMatch(/never replaced/u);
     expect(await refusal("INSERT INTO platform_requests (org_id, idem_hash, key_id, method, path, body_sha256, request_id, at) VALUES ('org_a', ?1, 'pkc_Mmmmmmmmmmmmm', 'POST', '/v1/platform/apps/x', ?2, 'pf_before', 1) ON CONFLICT DO UPDATE SET body_sha256 = excluded.body_sha256", h, 'c'.repeat(64))).toMatch(/never replaced|append-only/u);
     expect(await refusal('DELETE FROM platform_requests')).toMatch(/kept 7 days/u);
-    expect(await db.prepare('SELECT * FROM platform_requests').all()).toEqual(row);
+    expect(await rowsOf('platform_requests')).toEqual(row);
     // Past 7 days a row may go (the purge's): one 8 days old.
     await db.prepare("INSERT INTO app_changes (at, org_id, app_id, kind, detail_json, actor_kind, actor_id, request_id) VALUES (1, 'org_a', 'app_p', 'key.created', '{}', 'platform', 'pkc_Mmmmmmmmmmmmm', 'pf_old')").run();
     expect(await ins({ idem_hash: 'd'.repeat(64), request_id: 'pf_old', at: Date.now() - 8 * DAY })).toBe('accepted');

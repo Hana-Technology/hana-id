@@ -45,6 +45,21 @@ describe('HanaClient.requestEmailSharing', () => {
     expect(s.vault.last('hana_requestEmailSharing').params).toEqual({ popupBlocked: true });
   });
 
+  it('outside a click (no user activation): no window, even where popups are allowed; the vault is asked with popupBlocked (D959)', async () => {
+    Object.defineProperty(window.navigator, 'userActivation', { configurable: true, get: () => ({ isActive: false, hasBeenActive: true }) });
+    try {
+      s = setup();
+      await s.vault.connect(LOGGED_IN);
+      s.vault.handle('hana_requestEmailSharing', () => ({ result: { state: 'dismissed' } }));
+      const p = s.client.requestEmailSharing();
+      expect(s.open).not.toHaveBeenCalled();
+      expect(await p).toBe('dismissed');
+      expect(s.vault.last('hana_requestEmailSharing').params).toEqual({ popupBlocked: true });
+    } finally {
+      Reflect.deleteProperty(window.navigator, 'userActivation');
+    }
+  });
+
   it('logged out: 4100 and no popup; a refusal closes the popup it opened', async () => {
     s = setup();
     await s.vault.connect(LOGGED_OUT);

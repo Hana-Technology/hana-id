@@ -387,7 +387,7 @@ export async function mailboxObject(h: Harness, email: string) {
 }
 
 /**
- * For tests of fixed windows (the directory's row budget, hour and UTC day): shifts this isolate's clock (the Worker
+ * For tests of fixed windows (a UTC day's count, such as the directory's daily alert): shifts this isolate's clock (the Worker
  * and its objects share it with the test) to a second into a minute that isn't its hour's last, with time still
  * running, so a run never straddles a window boundary (apps/api/test/helpers.ts startOfMinuteClock). Call it first;
  * undone by vi.restoreAllMocks().

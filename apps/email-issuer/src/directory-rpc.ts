@@ -10,12 +10,16 @@
 //     Support ID lookup's email join (`purpose`, D399);
 //   - `auditSince`: the issuer's `email_admin_audit` rows (no directory value in them), for the admin's audit view;
 //   - `issuerStats`: the admin console's Email issuer page (build plan batch 9, D446): issuance and the daily counters
-//     per app and day; counts only (no personal data, so no audit row and no row budget).
+//     per app and day; counts only (no personal data, so no audit row and nothing counted);
+//   - `readCount`: the staff member's own read counts (the admin's Your account page, D951). Counts only, the caller's
+//     own object only, no audit row, nothing counted.
 //
 // Every call checks the staff member itself: the request's Cloudflare Access JWT (the admin application's AUD tag and
 // team domain, `@hana-id/oidc`), and its email on the admin's staff list. That email is the actor. Every `search` and
 // `get` writes its audit row in the same D1 batch as the read (a failed audit write returns no rows), and takes its
-// rows from the staff member's row budget (DIRECTORY_ROW_LIMITS) first. A source test
+// rows from the staff member's read limit (DIRECTORY_READ_POLICY, D951) first: at most 300 in any 5 minutes, refused
+// past it; once the UTC day passes 2 000 the staff member's limiter object emails security itself, from its alarm (this
+// module only names who the object counts for; it sends nothing). A source test
 // (scripts/test/directory-rpc-source.test.ts) holds this module to SELECTs on user_emails, user_email_apps,
 // email_admin_audit, email_issuance and email_daily, INSERTs only into email_admin_audit, the DB and RATE_LIMITER
 // bindings and EMAIL_RL_KEY only, and no import of the signer, keys, challenge or mail modules.
@@ -27,25 +31,29 @@ import {
   DIRECTORY_SUBSTRING_MIN,
   SEARCH_TICKET_REQUIRED,
   type DirectoryAuditRow,
-  type DirectoryBudgetRefusal,
   type DirectoryCode,
   type DirectoryFail,
+  type DirectoryRateRefusal,
+  type DirectoryReadCount,
   type DirectoryUserApp,
   type DirectoryUserRow,
   type IssuerStats,
   directoryAuditInput,
   directoryIssuerStatsInput,
+  directoryReadCountInput,
   directoryGetInput,
   directoryHealthInput,
   directorySearchInput,
   isFullAddress,
+  directorySearchShape,
+  type DirectorySearchShape,
 } from '@hana-id/console-core';
 import { normalizeEmail } from '@hana-id/email';
 import { BUILD_ID_RE } from '@hana-id/env/build-id';
 import { AccessJwtVerifier, JwksUnavailableError } from '@hana-id/oidc';
 import { base64Decode, base64UrlEncode, concatBytes, sha256, toHex, utf8 } from './bytes.ts';
 import type { Env } from './env.ts';
-import { DIRECTORY_ROW_LIMITS } from './limits.ts';
+import { DIRECTORY_READ_POLICY } from './limits.ts';
 import { log } from './log.ts';
 
 /** An identity's apps listed in one `get` (newest first; an identity with more is cut, `appsTruncated`). */
@@ -58,7 +66,7 @@ export const DAILY_ROWS_MAX = 6000;
 const AUD_RE = /^[0-9a-f]{64}$/u;
 
 type Fail = DirectoryFail;
-const fail = (code: DirectoryCode, error?: string, budget?: DirectoryBudgetRefusal): Fail => ({ ok: false, code, ...(error ? { error } : {}), ...(budget ? { budget } : {}) });
+const fail = (code: DirectoryCode, error?: string, rate?: DirectoryRateRefusal): Fail => ({ ok: false, code, ...(error ? { error } : {}), ...(rate ? { rate } : {}) });
 
 // ---- the staff check ----
 
@@ -125,25 +133,57 @@ async function staffOf(env: Env, jwt: string, requestId: string, now: number): P
   return { ok: true, email };
 }
 
-// ---- the row budget ----
+// ---- the read limit (D951) ----
 
 /**
- * The staff member's budget object: `staff-dir:` + hex sha256 of the email (a limiter key never holds an address, as the
- * issuer's other staff bucket, `staff:<sha256 hex>`).
+ * The staff member's limiter object: `staff-dir:` + hex sha256 of the email (a limiter key never holds an address, as
+ * the issuer's other staff bucket, `staff:<sha256 hex>`).
  */
-export const budgetObjectName = (envName: string, staff: string): string => `${envName}:staff-dir:${toHex(sha256(utf8(staff)))}`;
-const budgetStub = (env: Env, staff: string) => env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(budgetObjectName(env.ENV_NAME, staff)));
+export const limiterObjectName = (envName: string, staff: string): string => `${envName}:staff-dir:${toHex(sha256(utf8(staff)))}`;
+const limiterStub = (env: Env, staff: string) => env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(limiterObjectName(env.ENV_NAME, staff)));
 
-async function takeRows(env: Env, staff: string, want: number, requestId: string, now: number): Promise<{ ok: true; granted: number; keys: string[] } | Fail> {
-  const g = await budgetStub(env, staff).takeRows(DIRECTORY_ROW_LIMITS, want, now);
+type Grant = { ok: true; granted: number; at: number };
+
+/** The refusal's words: the issuer's own, shown as they are by an admin Worker that doesn't know the refusal's kind. */
+const limitWords = (r: DirectoryRateRefusal): string => {
+  const mins = Math.round(r.windowMs / 60_000);
+  const again = `Try again in ${Math.max(1, Math.ceil(r.retryAfterMs / 60_000))} min.`;
+  if (r.kind === 'wide') return `Broad search limit reached: ${r.limit} searches by part of an email or with a filter in ${mins} minutes. A full email address can still be searched. ${again}`;
+  return `${r.kind === 'calls' ? `Look-up limit reached: ${r.limit} user look-ups` : `Read limit reached: ${r.limit} user records`} in ${mins} minutes. ${again}`;
+};
+const LIMIT_LOG = { records: 'directory:read:5m', calls: 'directory:calls:5m', wide: 'directory:wide:5m' } as const;
+
+/**
+ * Takes one call and up to `want` rows from the read limits. A limiter that doesn't answer throws (as before D951):
+ * nothing is read and the admin Worker answers `directory_unavailable`, so reads fail closed, never open. The object
+ * reckons the window on its own clock (D951 after PR 183's review): no time taken here before the staff check's awaits.
+ */
+async function takeRows(env: Env, staff: string, want: number, requestId: string, wide = false): Promise<Grant | Fail> {
+  let g: Awaited<ReturnType<ReturnType<typeof limiterStub>['takeDirectoryRows']>>;
+  try {
+    g = await limiterStub(env, staff).takeDirectoryRows(DIRECTORY_READ_POLICY, want, undefined, staff, wide);
+  } catch (err) {
+    log({ event: 'directory_unavailable', requestId, outcome: 'error', code: 'rate_limiter' }, 'error');
+    throw err;
+  }
   if (g.ok) return g;
-  // The admin Worker emails the security alias on this answer (a Direct kind, `directory_budget`).
-  log({ event: 'directory_budget', requestId, outcome: 'rejected', code: 'rate_limited', limit: g.limit }, 'warn');
-  return fail('rate_limited', 'This staff member’s directory row budget is used up', { window: g.limit.endsWith(':1h') ? '1h' : '1d', limit: g.max, retryAfterMs: g.retryAfterMs });
+  const rate: DirectoryRateRefusal = { limit: g.limit, windowMs: g.windowMs, retryAfterMs: g.retryAfterMs, kind: g.kind };
+  log({ event: 'directory_rate_limited', requestId, outcome: 'rejected', code: 'rate_limited', limit: LIMIT_LOG[g.kind] }, 'warn');
+  return fail('rate_limited', limitWords(rate), rate);
 }
 
-async function returnRows(env: Env, staff: string, keys: string[], n: number): Promise<void> {
-  if (n > 0) await budgetStub(env, staff).returnRows(keys, n).catch(() => undefined);
+/**
+ * Settles a grant with the rows the read returned (the rest go back); the object claims the day's alert when this read
+ * took the day past 2 000 and sends it from its alarm (nothing here waits for the email). Best effort: a settle that
+ * fails leaves the rows counted (never fewer), and the object's alarm checks the day by itself (the take asked it to).
+ */
+async function settleRows(env: Env, staff: string, grant: Grant, returned: number, requestId: string): Promise<void> {
+  try {
+    const s = await limiterStub(env, staff).settleDirectoryRows(DIRECTORY_READ_POLICY, { at: grant.at, granted: grant.granted }, returned, undefined, staff);
+    if (s.claimed) log({ event: 'directory_daily_alert', requestId, outcome: 'ok', code: 'claimed', count: s.claimed.count }, 'warn');
+  } catch {
+    log({ event: 'directory_settle_failed', requestId, outcome: 'error', code: 'rate_limiter' }, 'warn');
+  }
 }
 
 // ---- the address term's keyed hash (the audit's `detail`) ----
@@ -213,6 +253,21 @@ function parseCursor(c: string): { claim: number; seen: number; provider: string
   return { claim: Number(claim), seen: Number(seen), provider: provider!, sub: rest.join(':') };
 }
 
+/**
+ * The index each narrow directory search reads `user_emails` through (D951, option a), pinned with `INDEXED BY`: the
+ * planner can't pick a scan instead (without `sqlite_stat1` it took the primary key's `provider = ?` over the `email`
+ * index for a full address with a provider filter, every row of that provider), and a missing index fails the read
+ * rather than scanning. `sqlite_autoindex_user_emails_1` is the primary key (provider, sub) of migration 0002.
+ * A search with no shape is wide: limited to 5 in 5 minutes and left to the planner.
+ */
+export const USER_EMAILS_INDEX: Readonly<Record<DirectorySearchShape, string>> = {
+  address: 'user_emails_email',
+  identity: 'sqlite_autoindex_user_emails_1',
+  list: 'user_emails_last_seen',
+};
+/** `user_email_apps`' primary key (provider, sub, app_id), pinned for an opened user's apps. */
+const USER_EMAIL_APPS_PK = 'sqlite_autoindex_user_email_apps_1';
+
 /** The audit row's INSERT; `detailSql` is a JSON expression over `?` binds that come after the row's own. */
 const AUDIT_INSERT = 'INSERT INTO email_admin_audit (at_ms, staff, action, ticket, detail) VALUES (?, ?, ?, ?, ';
 
@@ -280,37 +335,44 @@ export class DirectoryRpc extends WorkerEntrypoint<Env> {
         where.push(`(${CLAIM} > ? OR (${CLAIM} = ? AND ${after}))`);
         binds.push(k.claim, k.claim, k.seen, k.seen, k.provider, k.provider, k.sub);
       } else {
-        where.push(after);
-        binds.push(k.seen, k.seen, k.provider, k.provider, k.sub);
+        // `last_seen_ms <= ?` first (implied by `after`): it lets the `last_seen_ms` index start at the cursor, so a later
+        // page of the list reads about a page of rows, not the whole table twice (D951, option a: measured).
+        where.push(`ue.last_seen_ms <= ? AND ${after}`);
+        binds.push(k.seen, k.seen, k.seen, k.provider, k.provider, k.sub);
       }
     }
     const order = `ORDER BY ${byClaim ? `${CLAIM} ASC, ` : ''}ue.last_seen_ms DESC, ue.provider ASC, ue.sub ASC`;
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
     const limit = i.limit ?? DIRECTORY_PAGE_DEFAULT;
-    const grant = await takeRows(this.env, who.email, limit, i.requestId, now);
+    // A search no index narrows (a part of an address, a sub alone, a filter without a full address) is a wide search
+    // (D951, option a): refused past its own limit before any D1 query. A narrow one reads through its pinned index.
+    const shape = directorySearchShape(i);
+    const grant = await takeRows(this.env, who.email, limit, i.requestId, shape === null);
     if (!grant.ok) return grant;
 
     // `detail`: the filters, the address term only as its keyed hash, whether this is a later page, and (in SQL, from
     // the same query) the number of rows the read returns. Never the address.
     const detail = JSON.stringify({ filters, ...(q ? { q } : {}), page: i.cursor !== undefined ? 'next' : 'first', ...(grant.granted < limit ? { budgetCut: grant.granted } : {}) });
-    const pageSql = `SELECT ${USER_COLUMNS} FROM user_emails ue ${whereSql} ${order} LIMIT ?`;
+    const from = `user_emails ue${shape ? ` INDEXED BY ${USER_EMAILS_INDEX[shape]}` : ''}`;
+    const pageSql = `SELECT ${USER_COLUMNS} FROM ${from} ${whereSql} ${order} LIMIT ?`;
     const db = this.env.DB;
     let rows: UserSqlRow[];
     try {
       const [, read] = await db.batch<UserSqlRow>([
         db
-          .prepare(`${AUDIT_INSERT}json_set(?, '$.rows', (SELECT COUNT(*) FROM (SELECT 1 FROM user_emails ue ${whereSql} LIMIT ?))))`)
+          .prepare(`${AUDIT_INSERT}json_set(?, '$.rows', (SELECT COUNT(*) FROM (SELECT 1 FROM ${from} ${whereSql} LIMIT ?))))`)
           .bind(now, who.email, 'user_search', i.ticket ?? null, detail, ...binds, grant.granted),
         db.prepare(pageSql).bind(...binds, grant.granted),
       ]);
       rows = read!.results;
     } catch {
-      await returnRows(this.env, who.email, grant.keys, grant.granted);
+      await settleRows(this.env, who.email, grant, 0, i.requestId);
       log({ event: 'directory_read_failed', requestId: i.requestId, outcome: 'error', code: 'user_search' }, 'error');
       return fail('internal', 'The directory read or its audit row failed');
     }
-    await returnRows(this.env, who.email, grant.keys, grant.granted - rows.length);
+    // Only the rows returned are counted; the rest of the grant goes back.
+    await settleRows(this.env, who.email, grant, rows.length, i.requestId);
     log({ event: 'directory_read', requestId: i.requestId, outcome: 'ok', code: 'user_search', count: rows.length });
     const last = rows[rows.length - 1];
     return { ok: true, users: rows.map(userRow), ...(rows.length === grant.granted && last ? { next: cursorOf(last, byClaim) } : {}) };
@@ -324,7 +386,7 @@ export class DirectoryRpc extends WorkerEntrypoint<Env> {
     const now = Date.now();
     const who = await staffOf(this.env, i.accessJwt, i.requestId, now);
     if (!who.ok) return who;
-    const grant = await takeRows(this.env, who.email, 1, i.requestId, now);
+    const grant = await takeRows(this.env, who.email, 1, i.requestId);
     if (!grant.ok) return grant;
     // The row's action says why the identity was read: the Users detail (`user_view`) or a Support ID lookup's email
     // join (`support_lookup`, D399), whose `lookup` is the admin request's id: the console's `support.lookup` row of the
@@ -337,25 +399,26 @@ export class DirectoryRpc extends WorkerEntrypoint<Env> {
     try {
       const [, u, a] = await db.batch<Record<string, unknown>>([
         db
-          .prepare(`${AUDIT_INSERT}json_set(?, '$.found', (SELECT COUNT(*) FROM user_emails WHERE provider = ? AND sub = ?)))`)
+          .prepare(`${AUDIT_INSERT}json_set(?, '$.found', (SELECT COUNT(*) FROM user_emails INDEXED BY ${USER_EMAILS_INDEX.identity} WHERE provider = ? AND sub = ?)))`)
           .bind(now, who.email, action, i.ticket, JSON.stringify(detail), i.provider, i.sub),
-        db.prepare(`SELECT ${USER_COLUMNS} FROM user_emails ue WHERE ue.provider = ? AND ue.sub = ?`).bind(i.provider, i.sub),
+        db.prepare(`SELECT ${USER_COLUMNS} FROM user_emails ue INDEXED BY ${USER_EMAILS_INDEX.identity} WHERE ue.provider = ? AND ue.sub = ?`).bind(i.provider, i.sub),
         db
-          .prepare('SELECT app_id, scope_id, first_seen_ms, last_seen_ms FROM user_email_apps WHERE provider = ? AND sub = ? ORDER BY last_seen_ms DESC, app_id ASC LIMIT ?')
+          .prepare(`SELECT app_id, scope_id, first_seen_ms, last_seen_ms FROM user_email_apps INDEXED BY ${USER_EMAIL_APPS_PK} WHERE provider = ? AND sub = ? ORDER BY last_seen_ms DESC, app_id ASC LIMIT ?`)
           .bind(i.provider, i.sub, DIRECTORY_APPS_MAX + 1),
       ]);
       user = u!.results[0] as unknown as UserSqlRow | undefined;
       apps = a!.results as unknown as typeof apps;
     } catch {
-      await returnRows(this.env, who.email, grant.keys, grant.granted);
+      await settleRows(this.env, who.email, grant, 0, i.requestId);
       log({ event: 'directory_read_failed', requestId: i.requestId, outcome: 'error', code: action }, 'error');
       return fail('internal', 'The directory read or its audit row failed');
     }
     if (!user) {
-      await returnRows(this.env, who.email, grant.keys, grant.granted);
+      await settleRows(this.env, who.email, grant, 0, i.requestId);
       log({ event: 'directory_read', requestId: i.requestId, outcome: 'rejected', code: 'not_found' });
       return fail('not_found', 'No directory row for this identity');
     }
+    await settleRows(this.env, who.email, grant, 1, i.requestId);
     log({ event: 'directory_read', requestId: i.requestId, outcome: 'ok', code: action, count: 1 });
     const truncated = apps.length > DIRECTORY_APPS_MAX;
     return {
@@ -369,7 +432,7 @@ export class DirectoryRpc extends WorkerEntrypoint<Env> {
   /**
    * The issuer's staff audit (`email_admin_audit`: the directory reads above and the issuer's own staff routes): after
    * `id` oldest first, or before `before` newest first; by staff email and action. Its rows hold no end user's address,
-   * so the read takes no row budget and writes no audit row of its own.
+   * so the read isn't counted against the read limit and writes no audit row of its own.
    */
   async auditSince(c: unknown): Promise<({ ok: true; rows: DirectoryAuditRow[] }) | Fail> {
     const parsed = directoryAuditInput.safeParse(c);
@@ -426,8 +489,8 @@ export class DirectoryRpc extends WorkerEntrypoint<Env> {
 
   /**
    * The Email issuer page (build plan batch 9, D446): tokens issued per day, app and purpose (`email_issuance`) and the
-   * daily counters (`email_daily`) over the last `days`. Counts only: no address, sub or key, so like `health` it takes
-   * no row budget and writes no audit row. Capped; past the caps `truncated` says the page was cut.
+   * daily counters (`email_daily`) over the last `days`. Counts only: no address, sub or key, so like `health` it isn't
+   * counted against the read limit and writes no audit row. Capped; past the caps `truncated` says the page was cut.
    */
   async issuerStats(c: unknown): Promise<({ ok: true } & IssuerStats) | Fail> {
     const parsed = directoryIssuerStatsInput.safeParse(c);
@@ -454,9 +517,24 @@ export class DirectoryRpc extends WorkerEntrypoint<Env> {
   }
 
   /**
+   * The staff member's own read counts (the admin console's Your account page, D951): the read limit's window and the
+   * UTC day, from the caller's own limiter object (the staff identity is the Access JWT's, never a parameter). Counts
+   * only: no directory row read, no audit row, nothing counted.
+   */
+  async readCount(c: unknown): Promise<({ ok: true } & DirectoryReadCount) | Fail> {
+    const parsed = directoryReadCountInput.safeParse(c);
+    if (!parsed.success) return fail('bad_request', 'Malformed read-count call');
+    const now = Date.now();
+    const who = await staffOf(this.env, parsed.data.accessJwt, parsed.data.requestId, now);
+    if (!who.ok) return who;
+    const r = await limiterStub(this.env, who.email).directoryReadCount(DIRECTORY_READ_POLICY);
+    return { ok: true, ...r };
+  }
+
+  /**
    * The admin console's System status page (D425): the build this issuer runs and a timed `SELECT 1` on its D1. The
    * same staff check as every other method first (nothing is read before it); it reads no directory row, writes no
-   * audit row, takes nothing from the row budget and answers no user data.
+   * audit row, isn't counted against the read limit and answers no user data.
    */
   async health(c: unknown): Promise<{ ok: true; build: string | null; db: { ok: boolean; latencyMs: number } } | Fail> {
     const parsed = directoryHealthInput.safeParse(c);

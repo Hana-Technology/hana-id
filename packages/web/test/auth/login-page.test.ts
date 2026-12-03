@@ -223,11 +223,12 @@ describe('/login', () => {
     expect(s.fetch).not.toHaveBeenCalled();
   });
 
-  it('shows the COOP error when window.opener is null, and posts nothing', async () => {
+  it('window.opener null: coop_blocks_popup, the page says the window lost its link to the app, and posts nothing', async () => {
     const win = new FakeWindow('/login', `?v=${VAULT_FRAME}`);
     const page = startLoginPage({ win, env: ENV });
     expect(await page.done).toEqual({ stage: 'error', code: 'coop_blocks_popup' });
-    expect(pageText()).toContain('This site’s settings block the Journear Passport window');
+    expect(pageText()).toContain('This window lost its link to the app');
+    expect(pageText()).toContain('Close this window and start again from the app.');
     expect(win.listenerCount('message')).toBe(0);
   });
 

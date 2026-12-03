@@ -103,6 +103,38 @@ describe('HanaIdModule', () => {
     await expect(p).resolves.toEqual({ address: STELLAR });
   });
 
+  it('getAddress outside a click (a kit reconnecting a remembered connection on load), signed out: no window, the launcher (D959)', async () => {
+    Object.defineProperty(window.navigator, 'userActivation', { configurable: true, get: () => ({ isActive: false, hasBeenActive: false }) });
+    try {
+      s = setup();
+      await s.vault.connect(LOGGED_OUT);
+      s.vault.handle('hana_login', () => 'manual');
+      const m = new HanaIdModule(s.client);
+      const p = m.getAddress();
+      p.catch(() => {});
+      expect(s.open).not.toHaveBeenCalled();
+      await flush();
+      expect(s.vault.last('hana_login').params).toEqual({ popupBlocked: true });
+    } finally {
+      Reflect.deleteProperty(window.navigator, 'userActivation');
+    }
+  });
+
+  it('getAddress outside a click, signed in: the address, silently', async () => {
+    Object.defineProperty(window.navigator, 'userActivation', { configurable: true, get: () => ({ isActive: false, hasBeenActive: false }) });
+    try {
+      s = setup();
+      await s.vault.connect(LOGGED_IN);
+      s.vault.handle('stellar_getAddress', () => ({ result: { address: STELLAR } }));
+      const m = new HanaIdModule(s.client);
+      await expect(m.getAddress()).resolves.toEqual({ address: STELLAR });
+      expect(s.open).not.toHaveBeenCalled();
+      expect(s.vault.seen('hana_login')).toHaveLength(0);
+    } finally {
+      Reflect.deleteProperty(window.navigator, 'userActivation');
+    }
+  });
+
   it('signs through hana.stellar with the networkPassphrase and address SWK passes; ignores path', async () => {
     s = setup({ config: { stellar: { networkPassphrase: TESTNET } } });
     await s.vault.connect(LOGGED_IN);

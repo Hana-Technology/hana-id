@@ -362,11 +362,13 @@ describe('source checks', () => {
     expect([...sources.find(({ f }) => f.endsWith('/email-views.ts'))!.text.matchAll(/issuer\.(\w+)\(/gu)].map((m) => m[1])).toEqual(['issuerStats']);
     const status = sources.find(({ f }) => f.endsWith('/status.ts'))!.text;
     expect([...status.matchAll(/ISSUER!?\.(\w+)\(/gu)].map((m) => m[1])).toEqual(['health']);
-    // The only email it causes is the security alias's directory_budget.
+    // It causes no email: the daily alert past 2 000 records is the issuer's own (D951, sent by the staff member's
+    // limiter object), and the 5-minute limit emails nobody.
     const users = sources.find(({ f }) => f.endsWith('/users.ts'))!.text;
-    expect([...users.matchAll(/recipients\(([^)]*)\)/gu)].map((m) => m[1])).toEqual(['c.env.SECURITY_ALIAS']);
-    // The lookup opens identities only (`get`), always as `support_lookup` with the lookup's ticket, and emails through
-    // the Users routes' budgetAlert only.
+    expect(users).not.toMatch(/recipients\(|sendToAll\(/u);
+    // The Users routes' issuer calls: the reads and the staff member's own counts (D951).
+    expect([...users.matchAll(/\b(?:ISSUER|issuer)\.(\w+)\(/gu)].map((m) => m[1]).sort()).toEqual(['get', 'readCount', 'search']);
+    // The lookup opens identities only (`get`), always as `support_lookup` with the lookup's ticket, and emails nobody.
     const support = sources.find(({ f }) => f.endsWith('/support.ts'))!.text;
     expect([...support.matchAll(/\bissuer\.(\w+)\(/gu)].map((m) => m[1])).toEqual(['get']);
     expect(support).toMatch(/issuer\.get\(\{ \.\.\.call, ticket, provider: k\.provider, sub: k\.sub, purpose: 'support_lookup' \}\)/u);

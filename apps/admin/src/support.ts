@@ -21,14 +21,15 @@
 // Access JWT, the same ticket and `purpose: 'support_lookup'`, so the issuer's own audit row says why the address was
 // read and names this request (the console row's request id). Without USAGE_DB (a dev env with usage capture off, as
 // sandbox-dev today) or when Neon doesn't answer, the answer still comes with the directory part and `ledger:
-// {available: false, reason: "ledger unavailable…"}`; without the issuer, or past the staff member's row budget, each
-// identity's email says why it wasn't read. Never a guess, never an error page.
+// {available: false, reason: "ledger unavailable…"}`; without the issuer, or past the staff member's read limit (D951),
+// each identity's email says why it wasn't read. Never a guess, never an error page. (Past 2 000 records in a UTC day
+// the issuer emails security itself, D951: nothing here.)
 //
 // POST so no code lands in a URL (the spec's BFF table). Nothing here logs the query, a sub, an address or a row: the
 // bff log line has counts only.
 import {
   DIRECTORY_PROVIDERS,
-  type DirectoryBudgetRefusal,
+  type DirectoryRateRefusal,
   type DirectoryUserRow,
   LEDGER_UNAVAILABLE,
   SUPPORT_DAYS_DEFAULT,
@@ -46,7 +47,7 @@ import { errorName, log } from './log.ts';
 import { openTracked } from './neon.ts';
 import type { RouteCtx } from './routes.ts';
 import { staffCtx } from './rpc.ts';
-import { budgetAlert, staffCall } from './users.ts';
+import { readLimitMessage, staffCall } from './users.ts';
 
 const ROUTE = 'POST /api/support/lookup';
 
@@ -69,7 +70,7 @@ export type SupportEmail = { provider: string; sub: string } & (
 /** The route's answer: the lookup and the email join. */
 export type SupportLookupAnswer = SupportLookupView & {
   emails: SupportEmail[];
-  /** Why some or all addresses weren't read (no issuer, the row budget), for the screen; never an address. */
+  /** Why some or all addresses weren't read (no issuer, the read limit), for the screen; never an address. */
   emailsNote?: string;
   /** console-core UNVERIFIED_CLAIM_WARNING, when an address is a Google account's unverified claim. */
   unverifiedWarning?: string;
@@ -93,7 +94,8 @@ async function lookupEmails(c: RouteCtx, result: SupportLookupResult, ticket: st
   const issuer = c.env.ISSUER;
   if (!issuer) return { emails: keys.map((k) => ({ ...k, found: false, reason: 'directory_unavailable' })), emailsNote: 'No email issuer is bound in this environment: addresses not read' };
   const call = staffCall(c);
-  let budget: DirectoryBudgetRefusal | null = null;
+  let rate: DirectoryRateRefusal | null = null;
+  let limited = false;
   let refused = false;
   let read = 0;
   const emails = await Promise.all(
@@ -111,7 +113,8 @@ async function lookupEmails(c: RouteCtx, result: SupportLookupResult, ticket: st
           case 'not_found':
             return { ...k, found: false, reason: 'not_found' };
           case 'rate_limited':
-            budget ??= r.budget ?? null;
+            limited = true;
+            rate ??= r.rate ?? null;
             return { ...k, found: false, reason: 'rate_limited' };
           case 'unauthenticated':
           case 'not_staff':
@@ -129,10 +132,11 @@ async function lookupEmails(c: RouteCtx, result: SupportLookupResult, ticket: st
   );
   // The issuer refusing a staff identity this Worker accepted is config drift between the two (D388): an error line.
   if (refused) log({ event: 'directory_refused', route: ROUTE, requestId: c.staff.requestId, outcome: 'error', code: 'directory_refused' }, 'error');
-  const b = budget as DirectoryBudgetRefusal | null;
-  if (b) await budgetAlert(c, b);
   const notes: string[] = [];
-  if (b) notes.push(`Directory row budget reached (${b.limit} identities ${b.window === '1h' ? 'an hour' : 'a day'} per staff member); Journear security has been emailed. Reads open again in ${Math.max(1, Math.ceil(b.retryAfterMs / 60_000))} min`);
+  // The 5-minute limit (D951): when to try again, in plain words (an issuer from before D951 sends no `rate`).
+  const r = rate as DirectoryRateRefusal | null;
+  if (r) notes.push(readLimitMessage(r, Date.now() + Math.max(1000, r.retryAfterMs)).replace(/\.$/u, ''));
+  else if (limited) notes.push('You’ve read the most user records allowed for now. Try again in a few minutes');
   if (emails.some((e) => !e.found && e.reason === 'not_read')) notes.push(`Only the first ${SUPPORT_EMAILS_MAX} identities' addresses are read per lookup`);
   return { emails, ...(notes.length ? { emailsNote: notes.join('. ') } : {}) };
 }

@@ -25,7 +25,7 @@ function tsxExecArgv(): { execArgv?: string[] } {
   return { execArgv: [...process.execArgv, '--import', pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href] };
 }
 /** DirectoryRpc's methods the admin Worker calls (apps/admin src/env.ts DirectoryRpcClient). */
-const ISSUER_METHODS = new Set(['search', 'get', 'auditSince', 'issuerStats', 'health']);
+const ISSUER_METHODS = new Set(['search', 'get', 'auditSince', 'issuerStats', 'health', 'readCount']);
 
 interface HttpAnswer {
   status: number;

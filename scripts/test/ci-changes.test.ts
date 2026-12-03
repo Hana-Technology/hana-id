@@ -10,14 +10,33 @@ import { repoRoot } from '@hana-id/env';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const SCRIPT = join(repoRoot, 'scripts', 'ci-changes.mjs');
+type Classification = { rust: boolean; web: boolean };
+type Decision = { rust: boolean; web: boolean; evm: boolean; reason: string; files: string[] | null };
+const script = (await import(pathToFileURL(SCRIPT).href)) as {
+  classify(f: string[]): Classification;
+  evmChanged(f: string[]): boolean;
+  EVM_DIR: string;
+  decide(o: { event: string; ref: string; base: string | undefined; cwd: string }): Decision;
+  outputsOf(event: string, d: Decision): Record<string, string>;
+};
 
-function classify(...files: string[]): { rust: boolean; web: boolean } {
+/** The script's own rules, called in this process: a Node process per list was most of this file's time under load. */
+const classify = (...files: string[]): Classification => script.classify(files);
+
+/** The same lists through the command line, as CI's `changes` job and verify run it. */
+function classifyCli(...files: string[]): Classification {
   const res = spawnSync(process.execPath, [SCRIPT, '--classify', ...files], { encoding: 'utf8' });
   expect(res.status, res.stderr).toBe(0);
-  return JSON.parse(res.stdout) as { rust: boolean; web: boolean };
+  return JSON.parse(res.stdout) as Classification;
 }
 
 describe('path rules', () => {
+  it('the command line prints the same classification as the rules', () => {
+    const files = ['contracts/hana-signer/src/lib.rs', 'docs/a.md'];
+    expect(classifyCli(...files)).toEqual({ rust: true, web: false });
+    expect(classify(...files)).toEqual({ rust: true, web: false });
+  });
+
   it('docs only: neither the Rust jobs nor the web jobs', () => {
     expect(classify('docs/operations.md', 'docs/decisions.md', 'README.md', 'apps/e2e/README.md')).toEqual({ rust: false, web: false });
   });
@@ -32,10 +51,10 @@ describe('path rules', () => {
     expect(classify('contracts/integration-tests/README.md')).toEqual({ rust: true, web: false });
   });
 
-  it('the EVM delegate (Foundry, D841): neither the Rust jobs nor the web jobs; verify runs its own step', async () => {
+  it('the EVM delegate (Foundry, D841): neither the Rust jobs nor the web jobs; verify runs its own step', () => {
     expect(classify('contracts/evm-delegate/src/HanaDelegateExecutor.sol')).toEqual({ rust: false, web: false });
     expect(classify('contracts/evm-delegate/README.md', 'contracts/evm-delegate/artifacts/CheckIn.json')).toEqual({ rust: false, web: false });
-    const { evmChanged, EVM_DIR } = (await import(pathToFileURL(SCRIPT).href)) as { evmChanged(f: string[]): boolean; EVM_DIR: string };
+    const { evmChanged, EVM_DIR } = script;
     expect(EVM_DIR).toBe('contracts/evm-delegate');
     expect(evmChanged(['contracts/evm-delegate/foundry.toml'])).toBe(true);
     expect(evmChanged(['pnpm-lock.yaml'])).toBe(true);
@@ -86,7 +105,13 @@ describe('base commit', () => {
     git('commit', '-q', '-m', file);
     return git('rev-parse', 'HEAD');
   };
-  function run(env: Record<string, string>) {
+  /** The script's decision and outputs for a CI run in `dir`, made in this process (its git calls are still real). */
+  function run(env: { CI_EVENT: string; CI_REF: string; CI_BASE: string }) {
+    const d = script.decide({ event: env.CI_EVENT, ref: env.CI_REF, base: env.CI_BASE, cwd: dir });
+    return { outputs: script.outputsOf(env.CI_EVENT, d), log: d.reason };
+  }
+  /** The same run as CI's `changes` job makes it: the script in `dir`, its outputs read back from $GITHUB_OUTPUT. */
+  function runCli(env: Record<string, string>) {
     const out = join(dir, '.out');
     writeFileSync(out, '');
     const res = spawnSync(process.execPath, [SCRIPT], { cwd: dir, encoding: 'utf8', env: { ...process.env, GITHUB_OUTPUT: out, ...env } });
@@ -106,6 +131,17 @@ describe('base commit', () => {
     commit('contracts/hana-signer/src/lib.rs'); // its run was cancelled by the next push
     commit('docs/b.md');
     expect(run({ ...push, CI_BASE: good }).outputs).toEqual({ rust: 'true', web: 'false', evm: 'false', playwright_args: '' });
+  });
+
+  it('the command line (CI_EVENT, CI_REF, CI_BASE in; $GITHUB_OUTPUT and the log out) gives the decision’s outputs', () => {
+    const good = repo();
+    commit('contracts/hana-signer/src/lib.rs');
+    commit('docs/b.md');
+    const env = { CI_EVENT: 'pull_request', CI_REF: 'refs/pull/1/merge', CI_BASE: good };
+    const cli = runCli(env);
+    expect(cli.outputs).toEqual({ rust: 'true', web: 'false', evm: 'false', playwright_args: '--project chromium' });
+    expect(run(env).outputs).toEqual(cli.outputs);
+    expect(cli.log).toBe(`2 file(s) changed since ${good}\n  contracts/hana-signer/src/lib.rs\n  docs/b.md\nrust=true\nweb=false\nevm=false\nplaywright_args=--project chromium\n`);
   });
 
   it('a develop push of docs only, measured from the last good run, skips both', () => {

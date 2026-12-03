@@ -74,9 +74,12 @@ const MESSAGES: Partial<Record<ErrorCode, string>> = {
   directory_refused: 'The email issuer refused this staff identity: its admin Access config (ADMIN_ACCESS_AUD, ADMIN_STAFF_EMAILS) differs from the admin Worker’s',
 };
 
-/** `{error: {code, message}}`. An upstream `error` text is ours (the RPCs write their own messages, never input). */
-export function errorResponse(code: ErrorCode, message?: string, headers: Record<string, string> = {}): Response {
-  return json(statusOf(code), { error: { code, message: (message ?? MESSAGES[code] ?? code).slice(0, 500) } }, headers);
+/**
+ * `{error: {code, message}}`. An upstream `error` text is ours (the RPCs write their own messages, never input).
+ * `extra`: named fields a code carries beside them (`rate_limited`: `retryAt`, ms, D951).
+ */
+export function errorResponse(code: ErrorCode, message?: string, headers: Record<string, string> = {}, extra: { retryAt?: number; limitKind?: 'records' | 'calls' | 'wide' } = {}): Response {
+  return json(statusOf(code), { error: { code, message: (message ?? MESSAGES[code] ?? code).slice(0, 500), ...extra } }, headers);
 }
 
 /** The biggest JSON body a staff route takes (a policy is the largest, well under this). */

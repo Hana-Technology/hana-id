@@ -67,6 +67,9 @@ export default defineConfig(async () => {
             ADMIN_ACCESS_TEAM_DOMAIN: 'hana-admin-test.cloudflareaccess.com',
             ADMIN_ACCESS_AUD: 'cd'.repeat(32),
             ADMIN_STAFF_EMAILS: JSON.stringify(['staff@hana.example', 'other-staff@hana.example', 'budget@hana.example', 'budget2@hana.example']),
+            // D951 after PR 183's review (as the API's D935): the staff directory's limiter takes the tests' simulated
+            // times only with this and ENV_NAME `local-test`; `gen` never sets it (scripts/test/gen-wrangler.test.ts).
+            LIMITER_TRUST_CALLER_CLOCK: '1',
           },
           d1Databases: { DB: 'hana-id-email-issuer-test', API_TEST_DB: API_DB_ID },
           workers: [

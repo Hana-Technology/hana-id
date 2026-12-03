@@ -18,6 +18,7 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EMAIL_ISSUER_SECRET_FILES, IDENTITY_SECRET_FILES, identitySealKeyId, type Manifest, accountIdFields, customDomainPlacement, envAlertLabel, isLocalEnv, loadEnv, repoRoot, rsaJwkThumbprint } from '@hana-id/env';
+import { LOCAL_D1_PLACEHOLDER } from '@hana-id/env/gen-report';
 import { assertPrivate, secretsDir } from '../../../scripts/lib/secrets.ts';
 
 const appDir = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -239,7 +240,7 @@ export function main(argv: string[], opts: { root?: string; dir?: string; loadMa
   const manifest = (opts.loadManifest ?? loadEnv)(envName);
   const { path, d1Id } = writeWranglerConfig(manifest, { d1: flag('--d1-id') }, opts.dir);
   const placeholder = d1Id === LOCAL_D1_ID;
-  console.log(`wrote ${path} (env ${manifest.name}, worker ${manifest.emailIssuer?.cloudflare.workerName}, API ${manifest.cloudflare.workerName}:IssuerRpc${placeholder ? ', local D1 placeholder id' : ''})`);
+  console.log(`wrote ${path} (env ${manifest.name}, worker ${manifest.emailIssuer?.cloudflare.workerName}, API ${manifest.cloudflare.workerName}:IssuerRpc${placeholder ? LOCAL_D1_PLACEHOLDER : ''})`);
   if (argv.includes('--dev-vars')) {
     const { content, names } = devVarsContent(manifest, opts.root);
     const devVars = join(opts.dir ?? appDir, '.dev.vars');

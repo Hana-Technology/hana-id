@@ -269,6 +269,9 @@ export const nearRelaySchema = z
   })
   .strict();
 
+/** A publishable test key: @hana-id/core's `isPublishableKey` shape, `pk_test_` only (near.test.ts keeps them equal). */
+export const TEST_PUBLISHABLE_KEY_RE = /^pk_test_[1-9A-HJ-NP-Za-km-z]{16,64}$/u;
+
 /** NEAR wallet settings (D733, D740, D797): the demo contracts and the meta-transaction relay. */
 export const nearSchema = z
   .object({
@@ -276,6 +279,12 @@ export const nearSchema = z
     demoGuestbook: nearAccount.optional(),
     /** The Journear Passport stamps demo contract (contracts/hana-stamps); must be one of `relay.receivers`. */
     demoStamps: nearAccount.optional(),
+    /**
+     * The stamps site's app key (D958): the publishable key of the app the hosted stamps site (apps/stamps) signs in
+     * with, which `pnpm deploy:env` hands its deploy as HANA_STAMPS_PUBLISHABLE_KEY. Public by design (shipped in the
+     * page); a `pk_test_` key only, and only with `demoStamps`. Never a secret: nothing secret goes in a manifest.
+     */
+    demoStampsPublishableKey: z.string().regex(TEST_PUBLISHABLE_KEY_RE, 'near.demoStampsPublishableKey must be a publishable test key (pk_test_…): the stamps site is testnet only').optional(),
     relay: nearRelaySchema.optional(),
   })
   .strict();
@@ -676,7 +685,8 @@ export const manifestSchema = z
      * contract (`contracts/hana-guestbook`) a user's NEAR wallet writes to through a relayed meta transaction;
      * `deploy-guestbook` deploys it. `demoStamps`: the Journear Passport stamps contract (`contracts/hana-stamps`),
      * `deploy-stamps` deploys it, and it is one of `relay.receivers`. Each a named `.testnet` account of its own
-     * (`nearRules`). `relay`: the meta-transaction relay (`nearRelaySchema`, `nearRelayRules`).
+     * (`nearRules`). `demoStampsPublishableKey`: the stamps site's public `pk_test_` app key (D958), for `pnpm
+     * deploy:env`. `relay`: the meta-transaction relay (`nearRelaySchema`, `nearRelayRules`).
      */
     near: nearSchema.optional(),
     /**
@@ -874,7 +884,7 @@ function governance(m: GovernanceFields, ctx: z.RefinementCtx): void {
  */
 function nearRules(
   m: GovernanceFields & { mpc: string; watchdog?: { account: string } | undefined },
-  near: { demoGuestbook?: string | undefined; demoStamps?: string | undefined; relay?: { receivers: string[] } | undefined },
+  near: { demoGuestbook?: string | undefined; demoStamps?: string | undefined; demoStampsPublishableKey?: string | undefined; relay?: { receivers: string[] } | undefined },
   ctx: z.RefinementCtx,
 ): void {
   const demos = [
@@ -902,6 +912,9 @@ function nearRules(
     for (const [role, account] of taken) {
       if (account === demo) ctx.addIssue({ code: z.ZodIssueCode.custom, path, message: `near.${field} must be its own account, not ${role} (${demo}): ${tool} deploys code to it` });
     }
+  }
+  if (near.demoStampsPublishableKey !== undefined && near.demoStamps === undefined) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['near', 'demoStampsPublishableKey'], message: 'near.demoStampsPublishableKey needs near.demoStamps: it is the stamps site\'s key, and there is no stamps site without the contract' });
   }
   if (near.demoStamps !== undefined && !(near.relay?.receivers ?? []).includes(near.demoStamps)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['near', 'demoStamps'], message: `near.demoStamps ${near.demoStamps} must be one of near.relay.receivers: its stamps are relayed meta transactions` });

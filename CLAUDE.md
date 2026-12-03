@@ -35,3 +35,4 @@ Plan doc: an internal planning document (not in this repository).
 - Contract: `cd contracts/hana-signer && cargo test`; wasm: `cargo near build non-reproducible-wasm`
 - TS: `pnpm install`, `pnpm -r test`, `pnpm -r typecheck`
 - API dev: `pnpm --filter @hana-id/api gen <env> [--dev-vars]`, then `pnpm --filter @hana-id/api dev`
+- Deploy an env's Workers (testnet, by a person): `pnpm deploy:env <env> --dry-run`, then without `--dry-run` (docs/operations.md "One-command deploy")

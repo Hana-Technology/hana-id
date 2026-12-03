@@ -6,7 +6,7 @@ is decided or studied; this page holds no decision of its own (D957).
 **The order is proposed, not yet confirmed by the Tech Lead.** The horizons and the order within them were proposed on
 2026-12-03 and are for the Tech Lead to correct.
 
-Last verified: 2026-12-03 (branch `feat/staff-directory-rate-limit`, merged with `next` @ `f93c085c`, not merged: the Staff directory limit row brought to D951 as built (the look-up and broad-search limits, the search index's due point), PR 183 still open); 2026-12-03 (branch `docs/roadmap`, merged with `next` @ `ee2f1f2f`, docs only, not merged: the Now rows
+Last verified: 2026-12-03 (branch `feat/deploy-env-script`, from `next` @ `f93c085c`, merged with `next` @ `ce6473e6` and `01ad348a`, not merged: the Later row "Automatic deploys" names its first step, `pnpm deploy:env`, D958, and says a person runs it, the watchdog included, after PR 188's review); 2026-12-03 (branch `docs/audit-decisions`, from `next` @ `ce6473e6`, docs only, not merged: the external audit row, its paragraph, blocker 7 and open decision 4 brought to D960 (Q1 2027, the code freeze, gas sponsorship left out, the report published); the Staff directory limit row says PR 183 merged into `next` on 2026-12-03); 2026-12-03 (branch `feat/staff-directory-rate-limit`, merged with `next` @ `f93c085c`, not merged: the Staff directory limit row brought to D951 as built (the look-up and broad-search limits, the search index's due point), PR 183 still open); 2026-12-03 (branch `docs/roadmap`, merged with `next` @ `ee2f1f2f`, docs only, not merged: the Now rows
 for the deploy of `develop` @ `0488016a` (prepared, not run), the sample app on SDK 0.5.1 and D956 merged); 2026-12-03
 (branch `docs/roadmap`, from `next` @ `86d29403`, docs only, not merged: written from
 `decisions.md` to D955 (D951 and D956 from their open branches), `mainnet-readiness.md`, `architecture.md` "Key
@@ -26,7 +26,7 @@ delayed upgrade (`governance-spec.md`). "No" also means no existing address move
 | Item | Status | Waits on | Contract change? | Recorded in |
 |---|---|---|---|---|
 | **Sodax's first look**: the change that signs a user out when a site disconnects the EVM wallet (SDK 0.5.1) goes to sandbox-dev with the deploy of `develop` @ `0488016a` (tag `sandbox-dev-2026-12-03`: D949, D952 to D955), prepared and awaiting the Tech Lead's run; the sample partner app's repository is already on SDK 0.5.1 on its main branch (2026-12-03); the hosted demo's rebuild is still owed; then act on what Sodax reports | decided | the Tech Lead's run of the deploy; the hosted demo's rebuild; then Sodax's feedback | no | D949 (SDK 0.5.1, "Sample repository"), D950 |
-| **Staff directory limit**: in any 5 minutes, each staff member reads at most 300 user records in at most 30 look-ups, of which at most 5 broad searches (by part of an email, or by a filter alone); past 2 000 records in a day the security contact is emailed once. The user directory's search index is due before it reaches 300 identities or a third staff member is added (`mainnet-readiness.md` 4.26) | decided (built, PR 183 open) | merge; revisit before mainnet | no | D951 (branch `feat/staff-directory-rate-limit`), D947 |
+| **Staff directory limit**: in any 5 minutes, each staff member reads at most 300 user records in at most 30 look-ups, of which at most 5 broad searches (by part of an email, or by a filter alone); past 2 000 records in a day the security contact is emailed once. The user directory's search index is due before it reaches 300 identities or a third staff member is added (`mainnet-readiness.md` 4.26) | decided (built; PR 183 merged into `next` 2026-12-03, not yet deployed) | the next deploy; revisit before mainnet | no | D951, D947 |
 | **Test stability**: chance test failures under load fixed at their cause, no retries; the latest batch, D956, merged into `next` 2026-12-03 (PR 187), and closes D942's "To confirm" 7 | decided | nothing for D956; any new chance failure is fixed the same way | no | D942, D944, D953, D956 |
 | **Rest of the first post-freeze deploy**: switch CI on, review the email budget, refresh the hackathon docs, a week of watching | decided | the Tech Lead's steps in the checklist | no | `go-live-after-freeze.md` phase 5, D940, D950 |
 
@@ -73,7 +73,7 @@ the Sodax swap (D909).
 
 | Item | Status | Waits on | Contract change? | Recorded in |
 |---|---|---|---|---|
-| **External audit** (live keys are issued only after it). Scope drafted in three tiers: core (must) about 16.7k lines, should about 32.9k, optional pentest-style about 71.5k | decided; a quote is being sought | the quote; whether the core tier comes before or after the address freeze (below) | no (it reviews the contract) | D2, readiness 6.1, audit scope notes (2026-12-03, outside the repo) |
+| **External audit** (live keys are issued only after it), planned for **Q1 2027** with an outside firm. Scope in three tiers: core (must) about 16.7k lines, should about 26.8k, optional pentest-style about 71.5k; EVM gas sponsorship is left out. The contract and key-handling code are frozen at an agreed commit before it starts; fixes are re-reviewed; the report is published after the fixes | decided; the scope document goes to a firm for a rough quote, no firm chosen | the quote and the choice of firm; whether the audit comes before or after the address freeze (below) | no (it reviews the contract) | D960, D2, readiness 6.1, audit scope document (2026-12-03, outside the repo) |
 | **Mainnet preparation**: everything on the checklist (138 rows); its top 9 blockers are below | decided (D2) | the blockers below | depends (the freeze deploys the final accounts; row 1.11 offers one later contract change) | `mainnet-readiness.md` |
 | **Production domains**: the auth domain users see and a separate vault domain | decided in shape; names not chosen | company accounts and zone (readiness 4.1, 4.2) | no (but passkeys and own-client redirect registrations bind to the auth domain) | D38, readiness 4.1, 4.2 |
 | **Sign in with Apple** | deferred (paused): built when partners ask | partner demand; questions Q6 to Q18; the Apple team is provisional and confirmed before the freeze | depends: the issuer is added by owner calls; the spec also proposes a per-provider cap on pending key changes (Q8, open), which would be an upgrade | D124, D160, `apple-login-spec.md` |
@@ -82,13 +82,16 @@ the Sodax swap (D909).
 | **Auto-approved Sodax swaps** | deferred | a commercial agreement with Sodax to build on | no | D708, D909 |
 | **Console passkeys for partner members** (a second factor on console sign-in) | deferred; required on mainnet before a second partner joins | the build | no | batch C spec "Deferred", D34, D242, D698, readiness 7.8 |
 | **Other console extras**: second-owner approval of guarded changes; Journear restoring revoked keys and removed web addresses; a partner app-request queue; partner secret keys (`sk_…`); off-Cloudflare copies of the audit log and metrics (R2, Analytics Engine); billing tools (billing stays manual, D31) | deferred | demand (secret keys: an endpoint that accepts them) | no | batch C spec "Deferred" |
-| **Automatic deploys** for the parts that can be automated safely (never the contract, the watchdog, secrets or keys) | decided as intent; not designed | CI back on (off since D387), then the company accounts | no | D415, readiness 4.20, 4.22 |
+| **Automatic deploys** for the parts that can be automated safely (never the contract, the watchdog, secrets or keys) | decided as intent; not designed. A first step is built: `pnpm deploy:env <env>` runs the hand deploy of an env's Workers, the watchdog included, as one command that a person starts and watches on their own machine with their own login: not an automatic deploy (D958, not yet run against Cloudflare) | CI back on (off since D387), then the company accounts | no | D415, D958, readiness 4.20, 4.22 |
 | **Account move**: testnet's Cloudflare, Neon and the Google Cloud project of the sign-in clients to company accounts | decided; timing open | agreement on timing | no, if the Google Cloud project is transferred (a new project means new client ids to register) | D404, D414, readiness 4.21, `operations.md` "Moving an env to another Cloudflare account" |
 
 **The audit and the address freeze: which comes first is open.** Both are listed before mainnet (D2, readiness 6.1
 and 8.1) and no doc orders them. After the freeze nothing that changes derivation may change, so if the audit comes
 after it, a finding in the key derivation code could only be fixed by moving addresses or adding a second scheme. The
 audit notes suggest running the core tier before the freeze, or defining the freeze as "after the audit's fixes".
+D960 adds a **code freeze** for the audit: the contract and key-handling code stay at an agreed commit from before the
+audit starts, and only fixes for findings are re-reviewed. That is a separate step from the address freeze and does
+not settle their order.
 
 **Mainnet's top 9 blockers** (in the checklist's order; each row there has its status and owner):
 
@@ -98,7 +101,7 @@ audit notes suggest running the core tier before the freeze, or defining the fre
 4. AWS account and KMS signers for the email issuer and the identity token (the code is merged; the AWS side isn't started).
 5. Passport Home (D40): H12, its links and real testnet runs, not started (the checklist's own count of live batches is out of date).
 6. A paging app and live alert channels.
-7. The external audit.
+7. The external audit (planned for Q1 2027, D960).
 8. A staging rehearsal, which needs a staging environment.
 9. Batch C and email login set up on production.
 
@@ -107,7 +110,7 @@ audit notes suggest running the core tier before the freeze, or defining the fre
 1. Confirm or correct this order and the horizons.
 2. Passkey sign-in: the 8 questions above; at least the identity rule, the provider name and the passkey domain early.
 3. Which chains come next, and in what order (to confirm with Sodax's numbers).
-4. The audit's core tier: before or after the address freeze.
+4. The audit (Q1 2027, D960): before or after the address freeze.
 5. The production auth domain (D38), which passkeys and the freeze both depend on.
 6. Gas sponsorship: when to switch on Base Sepolia, and which EVM chains follow.
 7. Simpler approvals: which of the recorded next steps, if any.

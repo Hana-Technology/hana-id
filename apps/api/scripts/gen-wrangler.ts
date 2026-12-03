@@ -32,6 +32,7 @@ import { chmodSync, existsSync, readFileSync, renameSync, statSync, writeFileSyn
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IDENTITY_SECRET_FILES, identitySealKeyId, type Manifest, type PinnedSponsorDelegates, accountIdFields, apiRpcFallbacksOf, customDomainPlacement, emailIssuerUrl, evmSponsorDelegateProblems, hanaOwnOrigins, isLocalEnv, isLoopbackHost, loadEnv, neonPlanVar, p256Thumbprint, repoRoot } from '@hana-id/env';
+import { LOCAL_D1_PLACEHOLDER, rehearsalLine, usageCaptureLine } from '@hana-id/env/gen-report';
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { IDENTITY_RATE_LIMITS } from '../src/identity/limits.ts';
@@ -538,12 +539,12 @@ export function main(argv: string[], opts: { root?: string; dir?: string; loadMa
       `envs/${loaded.name}.json has a usage ledger (usage.writerHyperdrive ${loaded.usage.writerHyperdrive}), but no writer Hyperdrive id is known for this config: pass --usage-hyperdrive-id <writer id>: the id of the config named ${loaded.usage.writerHyperdrive} (never ${loaded.usage.adminHyperdrive}) in \`corepack pnpm --dir apps/api exec wrangler hyperdrive list\` (read-only), or --usage-hyperdrive-id off to write it with usage capture off. Nothing written.`,
     );
   }
-  if (d1Name) console.log(`The D1 binding points at the rehearsal database ${d1Name}: run gen ${loaded.name} again (with the env's own --d1-id) before any deploy or admin command on the env`);
+  if (d1Name) console.log(rehearsalLine(loaded.name, d1Name));
   // The page Workers first: they refuse more envs (workers.dev outside dev envs), and a refusal then writes nothing.
   const pages = writePagesWranglerConfigs(manifest, COMPATIBILITY_DATE, opts.dir);
   const { path, d1Id, usageHyperdriveId } = writeWranglerConfig(manifest, d1Arg, opts.dir, usageArg, opts.sponsorDelegates, loaded.cloudflare.d1Name);
-  console.log(`wrote ${path} (env ${manifest.name}, worker ${manifest.cloudflare.workerName}${d1Id === LOCAL_D1_ID ? ', local D1 placeholder id' : ''})`);
-  console.log(usageHyperdriveId ? `usage capture: on (USAGE_DB → Hyperdrive ${usageHyperdriveId})` : 'usage capture: off (no USAGE_DB binding; pass --usage-hyperdrive-id <id> to turn it on)');
+  console.log(`wrote ${path} (env ${manifest.name}, worker ${manifest.cloudflare.workerName}${d1Id === LOCAL_D1_ID ? LOCAL_D1_PLACEHOLDER : ''})`);
+  console.log(usageCaptureLine(usageHyperdriveId));
   for (const p of pages) console.log(`wrote ${p}`);
 
   if (argv.includes('--dev-vars')) {

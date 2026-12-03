@@ -12,6 +12,7 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type Manifest, accountIdFields, customDomainPlacement, emailJwksUrl, envAlertLabel, loadEnv, repoRoot } from '@hana-id/env';
+import { LOCAL_D1_PLACEHOLDER } from '@hana-id/env/gen-report';
 import { readWatchdogSecrets, SECRET_FILE } from './secrets.ts';
 
 const appDir = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -173,7 +174,7 @@ export function main(argv: string[], opts: { root?: string; dir?: string; loadMa
   if (idFlag >= 0 && (!d1Arg || !/^[0-9a-f-]{36}$/u.test(d1Arg))) throw new Error('--d1-id needs a D1 database uuid');
   const manifest = (opts.loadManifest ?? loadEnv)(envName);
   const { path, d1Id } = writeWranglerConfig(manifest, d1Arg, opts.dir);
-  console.log(`wrote ${path} (env ${manifest.name}, worker ${manifest.watchdog?.cloudflare.workerName}${d1Id === LOCAL_D1_ID ? ', local D1 placeholder id' : ''})`);
+  console.log(`wrote ${path} (env ${manifest.name}, worker ${manifest.watchdog?.cloudflare.workerName}${d1Id === LOCAL_D1_ID ? LOCAL_D1_PLACEHOLDER : ''})`);
   if (argv.includes('--dev-vars')) {
     const { path: devVars, count } = writeDevVars(manifest.name, opts.root, opts.dir);
     console.log(`wrote ${devVars} (${count} secret(s) from .secrets/${manifest.name}/${SECRET_FILE}, values not shown)`);

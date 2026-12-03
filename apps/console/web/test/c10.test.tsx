@@ -12,6 +12,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { policyJson } from '../../../../packages/core/test/policy-fixtures.ts';
 import { nav, resetSession } from '../src/api.ts';
 import { App } from '../src/App.tsx';
+import { ERROR_TEXT, explain } from '../src/messages.ts';
 
 type Answer = { status?: number; body: unknown };
 let routes: Record<string, Answer | ((init?: RequestInit) => Answer)>;
@@ -149,7 +150,7 @@ describe('a fresh sign-in, end to end in the SPA', () => {
     routes['/api/actions/act_333333333333'] = { body: { id: 'act_333333333333', kind: 'origin.add', status: 'failed', decoded: { appId: 'app_1', appName: 'Wallet', add: [], remove: [] }, expiresAt: 0, outcome: { status: 'failed', code: 'not_owner', message: 'The step-up token is not from an on-chain owner of scope s1' } } };
     at('/actions/act_333333333333');
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toContain('Your Google account isn’t an on-chain owner of these wallet settings (an account allowed to change them). Nothing was changed. The on-chain owners page lists who can.');
+    expect(alert.textContent).toContain('Your Google account isn’t an on-chain owner of these wallet settings (an account allowed to change them). Nothing was changed. The wallet settings page lists who can.');
     expect(alert.textContent).not.toContain('scope s1');
   });
 
@@ -295,21 +296,21 @@ describe('changes that need an on-chain owner of the scope (Origins, Signing)', 
   const TERM = 'Only an on-chain owner (an account allowed to change this app’s wallet settings) can';
   const noteOf = async (cant: string) => (await screen.findByText(new RegExp(`^${cant}\\.`, 'u'))).textContent;
 
-  it('(a) another owner here is an on-chain owner: name them, and the on-chain owners page; the kill switches stay', async () => {
+  it('(a) another owner here is an on-chain owner: name them, and the wallet settings page; the kill switches stay', async () => {
     signedIn('owner', 'active', false);
     routes['/api/orgs/org_a/apps/app_1'] = { body: { app: { ...APP, settings: { ...APP.settings, policy: { policyId: 'p'.repeat(64), label: 'Swaps', json: {} } } } } };
     await sections('/origins');
     expect(await noteOf('You can’t add web addresses here')).toBe(
-      `You can’t add web addresses here. ${TERM}, and your Google account isn’t one. Ask boss@partner.example to add them, or to make you an on-chain owner on the on-chain owners page; after a waiting period, any owner (you too) clicks Execute on that page.`,
+      `You can’t add web addresses here. ${TERM}, and your Google account isn’t one. Ask boss@partner.example to add them, or to make you an on-chain owner on the wallet settings page; after a waiting period, any owner (you too) clicks Execute on that page.`,
     );
-    expect(screen.getByRole('link', { name: 'on-chain owners page' }).getAttribute('href')).toBe('/orgs/org_a/scopes/s1');
+    expect(screen.getByRole('link', { name: 'wallet settings page' }).getAttribute('href')).toBe('/orgs/org_a/scopes/s1');
     expect(screen.queryByPlaceholderText('https://app.example.com')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Review and confirm with Google' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Remove' })).toBeTruthy();
     cleanup();
     await sections('/signing');
     expect(await noteOf('You can’t set a policy here')).toBe(
-      `You can’t set a policy here. ${TERM}, and your Google account isn’t one. Ask boss@partner.example to set it, or to make you an on-chain owner on the on-chain owners page; after a waiting period, any owner (you too) clicks Execute on that page.`,
+      `You can’t set a policy here. ${TERM}, and your Google account isn’t one. Ask boss@partner.example to set it, or to make you an on-chain owner on the wallet settings page; after a waiting period, any owner (you too) clicks Execute on that page.`,
     );
     expect(await noteOf('You can’t turn raw signing on here')).toContain('Ask boss@partner.example to turn it on, or to make you an on-chain owner');
     for (const absent of ['Check and preview', 'Turn raw signing on (confirm with Google)']) expect(screen.queryByRole('button', { name: absent })).toBeNull();
@@ -331,7 +332,7 @@ describe('changes that need an on-chain owner of the scope (Origins, Signing)', 
     routes['/api/orgs/org_a/scopes/s1'] = { body: scopeAnswer(false, [{ kind: 'near', accountId: 'hana-id-admin-dev1.testnet' }]) };
     await sections('/origins');
     expect(await noteOf('You can’t add web addresses here')).toBe(
-      `You can’t add web addresses here. ${TERM}, and no owner of your organisation is one: this app’s on-chain owner is the NEAR account hana-id-admin-dev1.testnet. For now, contact Journear with the web addresses you need: Journear adds them for this app, and they become active after the security delay.`,
+      `You can’t add web addresses here. ${TERM}, and no owner of your organisation is one: this app’s on-chain owner is the NEAR account hana-id-admin-dev1.testnet. For now, contact Journear with the web addresses you need: Journear adds them for this app, and they become active after the security delay (up to 24 hours).`,
     );
     expect(screen.queryByText(/ask Journear to add you/u)).toBeNull();
     expect(screen.queryByPlaceholderText('https://app.example.com')).toBeNull();
@@ -359,14 +360,14 @@ describe('changes that need an on-chain owner of the scope (Origins, Signing)', 
 
   it('a refusal anyway (not_owner): the console’s text says it once, the server’s detail says what to do, “contact Journear” once', async () => {
     signedIn();
-    routes['/api/orgs/org_a/actions'] = { status: 403, body: { error: { code: 'not_owner', message: 'The on-chain owners page lists who can do this; if none of them is an owner of your organisation, contact Journear.' } } };
+    routes['/api/orgs/org_a/actions'] = { status: 403, body: { error: { code: 'not_owner', message: 'The wallet settings page lists who can do this; if none of them is an owner of your organisation, contact Journear.' } } };
     await sections('/origins');
     fireEvent.change(await screen.findByPlaceholderText('https://app.example.com'), { target: { value: 'https://new.partner.example' } });
     fireEvent.click(screen.getAllByRole('button', { name: 'Review and confirm with Google' })[0]!);
     const note = await screen.findByText(/^Your Google account isn’t an on-chain owner of these wallet settings/u);
     const box = note.closest('[role="alert"]') ?? note.parentElement!.parentElement!;
     expect(box.textContent).toContain('Your Google account isn’t an on-chain owner of these wallet settings (an account allowed to change them), so it can’t confirm this. Ask an on-chain owner.');
-    expect(box.textContent).toContain('The on-chain owners page lists who can do this; if none of them is an owner of your organisation, contact Journear.');
+    expect(box.textContent).toContain('The wallet settings page lists who can do this; if none of them is an owner of your organisation, contact Journear.');
     expect(box.textContent!.match(/contact Journear/gu)).toHaveLength(1);
   });
 
@@ -466,7 +467,7 @@ describe('the scope page', () => {
     routes['/api/orgs/org_a/scopes/s1'] = { body: scopeAnswer(false) };
     at('/orgs/org_a/scopes/s1');
     expect((await screen.findByText(/^You can’t make changes on this page/u)).textContent).toBe(
-      'You can’t make changes on this page: only the on-chain owners below (the accounts allowed to change these wallet settings) can, and your Google account isn’t one. Ask boss@partner.example to add you with “Propose: set the on-chain owners to your organisation’s owners”; after a waiting period, any owner, you too, clicks Execute under “Pending on-chain changes”.',
+      'You can’t make changes on this page: only the on-chain owners below (the accounts allowed to change these wallet settings) can, and your Google account isn’t one. Ask boss@partner.example to add you with “Propose: set the on-chain owners to your organisation’s owners”; after a waiting period, any owner, you too, clicks Execute under “Changes waiting to take effect”.',
     );
     expect(screen.queryByRole('button', { name: /Propose: set the on-chain owners/u })).toBeNull();
     cleanup();
@@ -515,8 +516,164 @@ describe('the scope page', () => {
     expect(await screen.findByText('Turn shared login on')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Execute' })).toBeNull();
     expect(await screen.findByRole('button', { name: 'Execute' }, { timeout: 4000 })).toBeTruthy();
-    expect(screen.getByText('Unlocked: any owner can execute it')).toBeTruthy();
+    expect(screen.getByText('Ready: any owner can click Execute')).toBeTruthy();
     expect(reads).toBe(2);
+  });
+
+  // D955: one name for the page, one plain word for a scope; the ID a labelled value; no "scope", "timelock",
+  // "contract" or "nonce" in anything a partner reads here.
+  const JARGON = /\bscopes?\b|timelock|contract|nonce|SetOwners|relayed/iu;
+  const pageText = () => [...document.querySelectorAll('main')].map((m) => m.textContent).join(' ');
+
+  it('D955: the wallet settings page: its title and header, the ID as a labelled value, the panels, in plain words', async () => {
+    routes['/api/me'] = { body: ME };
+    routes['/api/orgs/org_a'] = { body: org() };
+    routes['/api/orgs/org_a/scopes/s1'] = { body: SCOPE };
+    at('/orgs/org_a/scopes/s1');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Wallet settings' })).toBeTruthy();
+    expect(
+      screen.getByText(
+        'Settings shared by the apps that give each user the same wallet, kept on the NEAR blockchain: who can change them, which Google clients users sign in through, and changes waiting to take effect. A change made here waits a set period, during which any on-chain owner can cancel it; then any owner clicks Execute to make it take effect. A change marked “at once” takes effect straight away.',
+      ),
+    ).toBeTruthy();
+    expect(await screen.findByText('A Google account that isn’t a member of this organisation')).toBeTruthy();
+    const id = screen.getByText('s1', { selector: 'code' }).parentElement!;
+    expect(id.textContent).toMatch(/^ID: s1 .*· read from the NEAR blockchain just now$/u);
+    expect(screen.getByRole('button', { name: /wallet settings ID/u })).toBeTruthy();
+    expect(screen.getByText('The Google accounts and NEAR accounts allowed to change these wallet settings.')).toBeTruthy();
+    expect(screen.getByText('The on-chain owners differ from your organisation’s owners:')).toBeTruthy();
+    expect(screen.getByText('Your own Google clients that users sign in through (and Journear’s email client, once added).')).toBeTruthy();
+    expect(screen.getByText(/Adding it waits a set period first; then any owner clicks Execute below\./u)).toBeTruthy();
+    expect(screen.getByText(/I understand the token becomes public on the NEAR blockchain/u)).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Changes waiting to take effect' })).toBeTruthy();
+    expect(pageText()).not.toMatch(JARGON);
+    expect(document.title).not.toMatch(JARGON);
+  });
+
+  it('D955: a waiting and a ready change, each in plain words, with when it is ready', async () => {
+    routes['/api/me'] = { body: ME };
+    routes['/api/orgs/org_a'] = { body: org() };
+    const now = Date.now();
+    routes['/api/orgs/org_a/scopes/s1'] = {
+      body: {
+        ...SCOPE,
+        scope: {
+          ...SCOPE.scope,
+          pending: [
+            { id: 2, change: { kind: 'AddClient', provider: 'google', aud: '123-abc.apps.googleusercontent.com' }, unlockAt: now - 60_000, executable: true },
+            { id: 3, change: { kind: 'SetOwners', owners: [{ kind: 'member', userId: 'usr_a', email: 'me@partner.example', orgOwner: true }, { kind: 'near', accountId: 'ops.testnet' }] }, unlockAt: now + 3_600_000, executable: false },
+          ],
+        },
+        now,
+      },
+    };
+    at('/orgs/org_a/scopes/s1');
+    expect(await screen.findByText('Add the Google client 123-abc.apps.googleusercontent.com')).toBeTruthy();
+    expect(screen.getByText('Set the on-chain owners to: me@partner.example; NEAR account ops.testnet')).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: 'Ready from' })).toBeTruthy();
+    expect(screen.getByText('Ready: any owner can click Execute')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Execute' })).toHaveLength(1);
+    expect(pageText()).not.toMatch(JARGON);
+  });
+
+  it('D955: a viewer, a frozen organisation and both notes for an owner who isn’t an on-chain owner say “wallet settings”, never “scope”', async () => {
+    routes['/api/me'] = { body: ME };
+    routes['/api/orgs/org_a'] = { body: org('viewer') };
+    routes['/api/orgs/org_a/scopes/s1'] = { body: SCOPE };
+    at('/orgs/org_a/scopes/s1');
+    expect(await screen.findByText('You’re a viewer: only owners who are also on-chain owners can change these wallet settings.')).toBeTruthy();
+    expect(pageText()).not.toMatch(JARGON);
+    cleanup();
+    routes['/api/orgs/org_a'] = { body: org('owner', 'frozen') };
+    at('/orgs/org_a/scopes/s1');
+    expect(await screen.findByText('Changes are paused while Journear has frozen the organisation.')).toBeTruthy();
+    expect(pageText()).not.toMatch(JARGON);
+    for (const owners of [undefined, [{ kind: 'near', accountId: 'hana-id-admin-dev1.testnet' }]]) {
+      cleanup();
+      routes['/api/orgs/org_a'] = { body: org() };
+      routes['/api/orgs/org_a/scopes/s1'] = { body: scopeAnswer(false, owners) };
+      at('/orgs/org_a/scopes/s1');
+      await screen.findByText(/^You can’t make changes on this page/u);
+      expect(pageText()).not.toMatch(JARGON);
+    }
+  });
+
+  // D955: "set the on-chain owners to your organisation's owners" keeps every NEAR owner and is refused above 5.
+  const many = (n: number) => Array.from({ length: n }, (_, i) => ({ userId: `usr_m${i}`, email: `m${i}@partner.example` }));
+  const crowded = (missing: number, near = false) => {
+    const a = scopeAnswer(false, [{ kind: 'member', userId: 'usr_b', email: 'boss@partner.example', orgOwner: true }, ...(near ? [{ kind: 'near', accountId: 'ops.testnet' }] : [])]);
+    return { ...a, drift: { ...a.drift, missingOnChain: many(missing) } };
+  };
+
+  it('D955: more than 5 owners: the note says making you an on-chain owner is refused until there are fewer; 5 or fewer: no line', async () => {
+    routes['/api/me'] = { body: ME };
+    routes['/api/orgs/org_a'] = { body: org() };
+    routes['/api/orgs/org_a/scopes/s1'] = { body: crowded(5) };
+    at('/orgs/org_a/scopes/s1');
+    expect((await screen.findByText(/^You can’t make changes on this page/u)).textContent).toBe(
+      'You can’t make changes on this page: only the on-chain owners below (the accounts allowed to change these wallet settings) can, and your Google account isn’t one. Ask boss@partner.example to add you with “Propose: set the on-chain owners to your organisation’s owners”; after a waiting period, any owner, you too, clicks Execute under “Changes waiting to take effect”. There can be at most 5 on-chain owners, and your organisation has 6 owners, so making you one is refused until it has 5 or fewer.',
+    );
+    cleanup();
+    routes['/api/orgs/org_a/scopes/s1'] = { body: crowded(4, true) };
+    at('/orgs/org_a/scopes/s1');
+    expect((await screen.findByText(/^You can’t make changes on this page/u)).textContent).toContain(
+      'There can be at most 5 on-chain owners, and your organisation’s owners plus the NEAR accounts that are on-chain owners come to 6, so making you one is refused until there are fewer.',
+    );
+    cleanup();
+    routes['/api/orgs/org_a/scopes/s1'] = { body: crowded(4) };
+    at('/orgs/org_a/scopes/s1');
+    expect((await screen.findByText(/^You can’t make changes on this page/u)).textContent).not.toContain('at most 5');
+  });
+
+  it('D955: an on-chain owner who can propose it sees the limit under the button (the button stays); 5 or fewer: no line', async () => {
+    routes['/api/me'] = { body: ME };
+    routes['/api/orgs/org_a'] = { body: org() };
+    routes['/api/orgs/org_a/scopes/s1'] = { body: { ...SCOPE, drift: { ...SCOPE.drift, missingOnChain: many(5) } } };
+    at('/orgs/org_a/scopes/s1');
+    const button = await screen.findByRole('button', { name: /Propose: set the on-chain owners/u });
+    expect(screen.getByText('There can be at most 5 on-chain owners, and that would make 6, so this is refused until your organisation has fewer owners.')).toBeTruthy();
+    expect(button).toHaveProperty('disabled', false);
+    expect(screen.queryByText(/making you one is refused/u)).toBeNull();
+    cleanup();
+    routes['/api/orgs/org_a/scopes/s1'] = { body: { ...SCOPE, scope: { ...SCOPE.scope, owners: [...SCOPE.scope.owners, { kind: 'near', accountId: 'ops.testnet' }] }, drift: { ...SCOPE.drift, missingOnChain: many(4) } } };
+    at('/orgs/org_a/scopes/s1');
+    expect(await screen.findByText('There can be at most 5 on-chain owners, and that would make 6, so this is refused until your organisation has fewer owners.')).toBeTruthy();
+    cleanup();
+    routes['/api/orgs/org_a/scopes/s1'] = { body: { ...SCOPE, drift: { ...SCOPE.drift, missingOnChain: many(4) } } };
+    at('/orgs/org_a/scopes/s1');
+    await screen.findByRole('button', { name: /Propose: set the on-chain owners/u });
+    expect(screen.queryByText(/at most 5 on-chain owners/u)).toBeNull();
+  });
+
+  it('D955: Cancel says “at once”, as the header promises; Execute too early reads in plain words, not “timelocked”', async () => {
+    routes['/api/me'] = { body: ME };
+    routes['/api/orgs/org_a'] = { body: org() };
+    const now = Date.now();
+    routes['/api/orgs/org_a/scopes/s1'] = { body: { ...SCOPE, scope: { ...SCOPE.scope, clients: [{ provider: 'google', aud: '123-abc.apps.googleusercontent.com' }], pending: [{ id: 2, change: { kind: 'SetAllowShared', allow: true }, unlockAt: now - 1000, executable: true }] }, now } };
+    routes['/api/orgs/org_a/scopes/s1/execute'] = { status: 409, body: { error: { code: 'conflict', message: 'change_locked: Change is still timelocked' } } };
+    at('/orgs/org_a/scopes/s1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Cancel it at once (confirm with Google)' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Turn shared login off' }));
+    expect(screen.getByText('Users can’t sign in through Journear’s shared clients to the apps sharing these wallet settings any more.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Execute' }));
+    expect(await screen.findByText('This change isn’t ready yet. Try again in a minute.')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/timelock|clashes/iu);
+    expect(explain('conflict', 'change_locked: Change is still timelocked')).toEqual({ text: 'This change isn’t ready yet. Try again in a minute.', detail: undefined });
+    // Only that upstream code: anything else keeps the console's text and the server's detail.
+    expect(explain('conflict', 'last_client: The last client can’t be removed').text).toBe('That clashes with something already in place.');
+  });
+
+  it('D955: the same line under an app’s note, where the owners are read the same way', async () => {
+    signedIn('owner', 'active', false);
+    routes['/api/orgs/org_a/scopes/s1'] = { body: crowded(5) };
+    at('/orgs/org_a/apps/app_1/origins');
+    const note = await screen.findByText(/^You can’t add web addresses here\./u);
+    expect(note.textContent).toContain('clicks Execute on that page. There can be at most 5 on-chain owners, and your organisation has 6 owners, so making you one is refused until it has 5 or fewer.');
+    cleanup();
+    routes['/api/orgs/org_a/scopes/s1'] = { body: crowded(4) };
+    at('/orgs/org_a/apps/app_1/origins');
+    expect((await screen.findByText(/^You can’t add web addresses here\./u)).textContent).not.toContain('at most 5');
   });
 
   it('owner drift offers the SetOwners proposal', async () => {
@@ -526,6 +683,78 @@ describe('the scope page', () => {
     at('/orgs/org_a/scopes/s1');
     expect(await screen.findByText(/aren’t members of this organisation/u)).toBeTruthy();
     expect(screen.getByRole('button', { name: /set the on-chain owners/u })).toBeTruthy();
+  });
+});
+
+describe('D955: the wallet settings page by one name, from every page that links to it or speaks of it', () => {
+  it('Login & sessions links it by its name, for an owner and a viewer, and says “wallet settings”', async () => {
+    signedIn();
+    at('/orgs/org_a/apps/app_1/sessions');
+    const line = await screen.findByText(/^The Google clients and on-chain owners of this app’s wallet settings are on the/u);
+    expect(line.textContent).toBe('The Google clients and on-chain owners of this app’s wallet settings are on the wallet settings page.');
+    expect(screen.getByRole('link', { name: 'wallet settings page' }).getAttribute('href')).toBe('/orgs/org_a/scopes/s1');
+    expect(screen.getByText(/^Only when your wallet settings have several Google web clients:/u)).toBeTruthy();
+    cleanup();
+    signedIn('viewer');
+    at('/orgs/org_a/apps/app_1/sessions');
+    expect(await screen.findByRole('link', { name: 'wallet settings page' })).toBeTruthy();
+  });
+
+  it('Web addresses: the wait is “up to 24 hours”, true for your own and for Journear’s additions', async () => {
+    signedIn();
+    at('/orgs/org_a/apps/app_1/origins');
+    expect(await screen.findByText('A new web address is announced by email to your organisation’s security contacts and becomes active after the security delay (up to 24 hours). Any owner can cancel it until then.')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('production deployments');
+    cleanup();
+    routes['/api/actions/act_888888888888'] = { body: { id: 'act_888888888888', kind: 'origin.add', status: 'pending', decoded: { appId: 'app_1', appName: 'Wallet', add: [{ origin: 'https://new.partner.example', display: 'https://new.partner.example', idn: false }], remove: [] }, expiresAt: Date.now() + 60_000 } };
+    at('/actions/act_888888888888');
+    expect(await screen.findByText('Not at once. After you confirm, it is announced by email to your organisation’s security contacts and takes effect after the security delay (up to 24 hours). Any owner can cancel it until then, from the app’s page or the email.')).toBeTruthy();
+  });
+
+  it('the Apps list and a shared wallet’s overview say “wallet settings”, the ID a labelled value; the error texts too', async () => {
+    signedIn();
+    routes['/api/orgs/org_a/apps'] = { body: { apps: [APP] } };
+    at('/orgs/org_a');
+    expect(await screen.findByText('Each app has its own origins, keys and settings. Apps that share wallet settings give each user the same wallet.')).toBeTruthy();
+    cleanup();
+    routes['/api/orgs/org_a/apps/app_1'] = { body: { app: { ...APP, sharedScope: true, createdByKind: 'hana', sharedWallet: true } } };
+    at('/orgs/org_a/apps/app_1');
+    const shared = await screen.findByText(/^Shared: people get the same wallet/u);
+    expect(shared.textContent).toBe('Shared: people get the same wallet on every app sharing these wallet settings (ID: s1). Auto-approve is off.');
+    expect(ERROR_TEXT.scope_conflict).toBe('That clashes with the app’s wallet settings. Contact Journear.');
+    expect(ERROR_TEXT.owner_nonce_mismatch).toBe('These wallet settings changed meanwhile. Reload the page and start again.');
+    for (const [code, text] of Object.entries(ERROR_TEXT)) expect(text, code).not.toMatch(/\bscopes?\b|timelock|contract/iu);
+  });
+
+  const ownerAction = (id: string, decoded: Record<string, unknown>) => {
+    routes['/api/me'] = { body: ME };
+    routes[`/api/actions/${id}`] = { body: { id, kind: 'owner_action', status: 'pending', decoded, expiresAt: Date.now() + 60_000 } };
+    return at(`/actions/${id}`);
+  };
+  const ACTION_JARGON = /\bscopes?\b|timelock|contract|nonce|relay|method/iu;
+
+  it('the review page of a wallet settings change: its title, the ID as a labelled value, what it does and when, in plain words', async () => {
+    ownerAction('act_444444444444', { scopeId: 's1', actionNonce: 3, method: 'propose_change', change: { kind: 'SetOwners', owners: [{ kind: 'member', userId: 'usr_a', email: 'me@partner.example', orgOwner: true }] } });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Change wallet settings' })).toBeTruthy();
+    expect(screen.getByText(/^Wallet settings ID:/u).textContent).toBe('Wallet settings ID: s1. Journear sends it to the NEAR blockchain, where your confirmation with Google becomes public (it carries no email address).');
+    expect(screen.getByText('Replace the on-chain owners with:')).toBeTruthy();
+    expect(screen.getByText('Not at once. It waits a set period, during which any on-chain owner can cancel it; then any owner clicks Execute on the wallet settings page to make it take effect.')).toBeTruthy();
+    expect(document.querySelector('main')!.textContent).not.toMatch(ACTION_JARGON);
+    cleanup();
+    ownerAction('act_555555555555', { scopeId: 's1', actionNonce: 3, method: 'cancel_change', changeId: 4, change: { kind: 'AddClient', provider: 'google', aud: '123-abc.apps.googleusercontent.com' }, unlockAt: Date.now() + 60_000 });
+    expect(await screen.findByText((_, el) => el?.tagName === 'P' && el.textContent === 'Add the Google client 123-abc.apps.googleusercontent.com to these wallet settings.')).toBeTruthy();
+    expect(screen.getByText('Cancel pending change #4:')).toBeTruthy();
+    expect(screen.getByText('At once, when you confirm.')).toBeTruthy();
+    expect(document.querySelector('main')!.textContent).not.toMatch(ACTION_JARGON);
+    cleanup();
+    ownerAction('act_666666666666', { scopeId: 's1', actionNonce: 3, method: 'remove_client', provider: 'email', aud: 'email:s1', immediate: true });
+    expect(await screen.findByText('Remove Journear’s email client from these wallet settings, at once: users of the apps sharing them stop being able to sign in with email.')).toBeTruthy();
+    expect(screen.getByText('At once, when you confirm.')).toBeTruthy();
+    cleanup();
+    ownerAction('act_777777777777', { scopeId: 's1', actionNonce: 3, method: 'disable_shared_login', immediate: true });
+    expect(await screen.findByText('Turn shared login off, at once: users can’t sign in through Journear’s shared clients to the apps sharing these wallet settings any more.')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Back to wallet settings/u }).getAttribute('href')).toBe('/orgs/org_a/scopes/s1');
+    expect(document.querySelector('main')!.textContent).not.toMatch(ACTION_JARGON);
   });
 });
 

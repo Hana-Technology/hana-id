@@ -351,6 +351,9 @@ describe('rendering', () => {
       expect(visibleText(mails.inviteNotice.html)).toContain('Invitednew.owner@evil.example');
       expect(visibleText(mails.onChainPending.html)).toContain('https://app.evil.example');
       expect(visibleText(mails.onChainPending.html)).toContain('Can execute from12 November 2026, 05:00 UTC');
+      // D955: the console page by the name the console gives it.
+      expect(mails.onChainPending.text).toContain('Any on-chain owner of the scope can cancel it before then, on its wallet settings page in the partner console, or ask Journear security.');
+      expect(mails.onChainPending.text).not.toContain('cancel_change');
     });
 
     it('a URL in a policy label or an unknown on-chain change is shown in the JSON as text, never one linkable node (D700)', () => {

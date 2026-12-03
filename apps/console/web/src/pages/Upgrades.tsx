@@ -14,7 +14,7 @@ import { near } from '../units.ts';
 const DELAY_LABEL: Record<PendingUpgradesView['delayDecreases'][number]['delay'], string> = {
   issuer_key: 'Issuer key changes',
   governance: 'Governance (upgrades, owner, withdrawals)',
-  change: 'Scope changes and console audiences',
+  change: 'Wallet settings changes and console audiences',
 };
 
 function When({ atMs, due, now, verb }: { atMs: number; due: boolean; now: number; verb: string }) {

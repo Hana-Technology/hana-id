@@ -8,6 +8,7 @@ import {
   DIRECTORY_DAILY_ALERT_AFTER,
   DIRECTORY_CALL_LIMIT,
   DIRECTORY_READ_LIMIT,
+  DIRECTORY_WIDE_SEARCH_LIMIT,
   DIRECTORY_READ_WINDOW_MS,
   SUPPORT_TICKET_RE,
   UNVERIFIED_CLAIM_WARNING,
@@ -16,6 +17,7 @@ import {
   directoryReadCountInput,
   directorySearchInput,
   isFullAddress,
+  isWideDirectorySearch,
   searchNamesIdentity,
 } from '../src/index.ts';
 
@@ -70,8 +72,15 @@ describe('DirectoryRpc inputs', () => {
   });
 
   it('the read limit, the daily alert and the warning are the Tech Lead’s numbers (D951) and the CLI’s words', () => {
-    expect([DIRECTORY_READ_LIMIT, DIRECTORY_CALL_LIMIT, DIRECTORY_READ_WINDOW_MS, DIRECTORY_DAILY_ALERT_AFTER]).toEqual([300, 30, 5 * 60_000, 2000]);
+    expect([DIRECTORY_READ_LIMIT, DIRECTORY_CALL_LIMIT, DIRECTORY_WIDE_SEARCH_LIMIT, DIRECTORY_READ_WINDOW_MS, DIRECTORY_DAILY_ALERT_AFTER]).toEqual([300, 30, 5, 5 * 60_000, 2000]);
     expect(UNVERIFIED_CLAIM_WARNING).toBe('UNVERIFIED: this Google account claims the address but Google hasn’t verified it; don’t treat it as the owner');
+  });
+
+  it('a wide search is one no index narrows (D951, option a): a part of an address, a sub alone, a filter without a full address', () => {
+    const wide = [{ q: 'corp' }, { q: 'a@b' }, { q: 'corp', provider: 'google' }, { sub: '1' }, { sub: '1', appId: 'app_x' }, { provider: 'email' }, { appId: 'app_x' }, { unverifiedOnly: true }, { provider: 'google', unverifiedOnly: true }];
+    const narrow = [{}, { unverifiedOnly: false }, { q: 'a@b.example' }, { q: ' A@B.example ' }, { q: 'a@b.example', provider: 'google', appId: 'app_x', unverifiedOnly: true }, { sub: 'e1.x', provider: 'email' }, { sub: 'e1.x', provider: 'email', appId: 'app_x' }];
+    for (const s of wide) expect([s, isWideDirectorySearch(s)]).toEqual([s, true]);
+    for (const s of narrow) expect([s, isWideDirectorySearch(s)]).toEqual([s, false]);
   });
 
   it('a search naming one identity (a sub, a full address) needs the ticket; a browsing search doesn’t (D410)', () => {

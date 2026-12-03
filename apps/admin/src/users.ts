@@ -112,12 +112,19 @@ const utcClock = (ms: number): string => `${new Date(Math.ceil(ms / 60_000) * 60
  * The read-limit refusal's words (D951): what happened and when to try again, in plain words. The SPA shows the same
  * from `retryAt`.
  */
-export function readLimitMessage(r: { limit: number; windowMs: number; kind?: 'records' | 'calls' }, retryAt: number): string {
+export function readLimitMessage(r: { limit: number; windowMs: number; kind?: 'records' | 'calls' | 'wide' }, retryAt: number): string {
   const mins = Math.round(r.windowMs / 60_000);
   // D951 after PR 183's review: the look-up limit (calls, whatever they found) in its own words.
   if (r.kind === 'calls') return `You’ve made ${r.limit} user look-ups in the last ${mins} minutes, the most allowed. Try again at ${utcClock(retryAt)}.`;
+  // D951 option a: broad searches (no index narrows them). The issuer names this limit only while a narrow look-up
+  // would pass, so the second sentence is true when it is shown.
+  if (r.kind === 'wide')
+    return `You’ve made ${r.limit} broad searches (by part of an email address, or with a filter) in the last ${mins} minutes, the most allowed. Searching by a full email address still works. Try again at ${utcClock(retryAt)}.`;
   return `You’ve read ${r.limit} user records in the last ${mins} minutes, the most allowed. Try again at ${utcClock(retryAt)}.`;
 }
+
+/** The refusal kinds this Worker has words for; an issuer newer than it may name another (its own words are shown). */
+const KNOWN_LIMIT_KINDS: ReadonlySet<string> = new Set(['records', 'calls', 'wide']);
 
 /** The issuer's refusal as this BFF's answer. */
 async function directoryFailure(c: RouteCtx, route: string, f: DirectoryFail): Promise<Response> {
@@ -136,7 +143,9 @@ async function directoryFailure(c: RouteCtx, route: string, f: DirectoryFail): P
       if (!rate) return errorResponse('rate_limited', f.error, { 'retry-after': '60' });
       const retryMs = Math.max(1000, rate.retryAfterMs);
       const retryAt = Date.now() + retryMs;
-      return errorResponse('rate_limited', readLimitMessage(rate, retryAt), { 'retry-after': String(Math.ceil(retryMs / 1000)) }, { retryAt, limitKind: rate.kind === 'calls' ? 'calls' : 'records' });
+      // A kind this Worker doesn't know (a newer issuer): the issuer's own words, still with when to try again.
+      if (rate.kind !== undefined && !KNOWN_LIMIT_KINDS.has(rate.kind)) return errorResponse('rate_limited', f.error, { 'retry-after': String(Math.ceil(retryMs / 1000)) }, { retryAt });
+      return errorResponse('rate_limited', readLimitMessage(rate, retryAt), { 'retry-after': String(Math.ceil(retryMs / 1000)) }, { retryAt, limitKind: rate.kind ?? 'records' });
     }
     default:
       return errorResponse(f.code as ErrorCode, f.error);
@@ -159,6 +168,8 @@ export async function directoryReadsRoute(c: RouteCtx): Promise<Response> {
     recent: { count: r.recent.count, limit: r.recent.limit, windowMs: r.recent.windowMs, retryAt: r.recent.retryAfterMs === null ? null : now + r.recent.retryAfterMs },
     // The look-ups (D951's call limit); null from an issuer before it.
     calls: r.calls ? { count: r.calls.count, limit: r.calls.limit, windowMs: r.calls.windowMs, retryAt: r.calls.retryAfterMs === null ? null : now + r.calls.retryAfterMs } : null,
+    // The broad searches (D951 option a); null from an issuer before it.
+    wide: r.wide ? { count: r.wide.count, limit: r.wide.limit, windowMs: r.wide.windowMs, retryAt: r.wide.retryAfterMs === null ? null : now + r.wide.retryAfterMs } : null,
     today: r.today,
   });
 }

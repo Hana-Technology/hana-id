@@ -109,14 +109,14 @@ const named = (name, id) => h('span', {}, name, id ? h('span', { class: 'sub' },
 class ApiError extends Error {
   /**
    * `retryAt`: when a refused read fits again (ms; the user directory's read limits, D951), else null; `limitKind`:
-   * which of them refused (`records` or `calls`), else null.
+   * which of them refused (`records`, `calls` or `wide`), else null.
    */
   constructor(status, code, message, retryAt = null, limitKind = null) {
     super(message);
     this.status = status;
     this.code = code;
     this.retryAt = typeof retryAt === 'number' && Number.isFinite(retryAt) ? retryAt : null;
-    this.limitKind = limitKind === 'calls' || limitKind === 'records' ? limitKind : null;
+    this.limitKind = limitKind === 'calls' || limitKind === 'records' || limitKind === 'wide' ? limitKind : null;
   }
 }
 
@@ -450,6 +450,13 @@ const ERRORS = {
   key_confirmation_required: ['Confirm what the engineer said first', 'Tick “An engineer has confirmed the key is safe or replaced” only when an engineer has told you so. Nothing was done.'],
 };
 
+/** The Users screen's refusal titles by the read limit that refused (D951). */
+const READ_LIMIT_TITLES = {
+  records: 'Too many user records read in a few minutes',
+  calls: 'Too many user look-ups in a few minutes',
+  wide: 'Too many broad searches in a few minutes',
+};
+
 /** An error as {title, detail, hint, code, status}: plain words first, the server's own text and the code underneath. */
 function explain(err) {
   if (!(err instanceof ApiError)) return { title: 'Something went wrong in this page', detail: String(err && err.message ? err.message : err), hint: 'Reload the page and try again.' };
@@ -460,7 +467,7 @@ function explain(err) {
   if (/assigned to org_legacy/u.test(msg)) return { ...base, title: 'A scope can’t be moved into Legacy apps', hint: 'Choose the partner’s organisation instead.' };
   // The user directory's read limits (D951): the server's words say when to try again (the time once, there);
   // nothing else to do. Which limit it was is the title.
-  if (err.code === 'rate_limited' && err.retryAt !== null) return { ...base, title: err.limitKind === 'calls' ? 'Too many user look-ups in a few minutes' : 'Too many user records read in a few minutes', hint: 'Your count is on Your account (the link under your name).' };
+  if (err.code === 'rate_limited' && err.retryAt !== null) return { ...base, title: READ_LIMIT_TITLES[err.limitKind] || 'Too many user records read in a few minutes', hint: 'Your count is on Your account (the link under your name).' };
   const known = ERRORS[err.code];
   if (known) return { ...base, title: known[0], hint: known[1] };
   return { ...base, title: err.status ? `The server refused the request (HTTP ${err.status})` : 'The request failed', hint: 'Read the details, then reload the page and try again.' };
@@ -4465,7 +4472,7 @@ async function usersPage(main) {
         await runSearch();
       },
     },
-    field({ name: 'q', type: 'search', label: 'Email, User ID, Support ID or wallet', optionalText: 'empty lists everyone', value: f.q || '', placeholder: 'farah@ or HANA-2750-G5HM', help: 'Part of an email (3+ characters) browses. A full email, User ID (u1_…), internal id (hu_…) or wallet (G…, 0x… or a 64-hex NEAR account) finds one person. A Support ID opens the Support ID lookup.' }),
+    field({ name: 'q', type: 'search', label: 'Email, User ID, Support ID or wallet', optionalText: 'empty lists everyone', value: f.q || '', placeholder: 'farah@ or HANA-2750-G5HM', help: 'Part of an email (3+ characters) browses. A full email, User ID (u1_…), internal id (hu_…) or wallet (G…, 0x… or a 64-hex NEAR account) finds one person. A Support ID opens the Support ID lookup. Part of an email, or any of More filters, is a broad search: only a few are allowed every few minutes. A full email isn’t limited this way.' }),
     field({ name: 'ticket', label: 'Support reference', optionalText: 'needed to find one person', value: f.ticket || '', placeholder: 'ZD-4127', help: TICKET_HELP }),
     h(
       'details',
@@ -4917,19 +4924,29 @@ async function accountPage(main) {
   }
   const { recent, today } = r;
   const calls = r.calls || null;
+  const wide = r.wide || null;
   const mins = Math.round(recent.windowMs / 60_000);
-  // Paused by either limit: a look-up needs room in both, so the later time is when reads start again.
+  // Paused by records or look-ups: every read waits, until the later of the two. Paused by broad searches only: those
+  // wait, and a full email or an opened user still work (D951 option a).
   const pauses = [
-    typeof recent.retryAt === 'number' ? { at: recent.retryAt, title: 'Reads are paused', text: `You’ve read ${grouped(recent.limit)} records in the last ${mins} minutes, the most allowed.` } : null,
-    calls && typeof calls.retryAt === 'number' ? { at: calls.retryAt, title: 'Look-ups are paused', text: `You’ve made ${grouped(calls.limit)} look-ups in the last ${mins} minutes, the most allowed.` } : null,
+    typeof recent.retryAt === 'number' ? { at: recent.retryAt, title: 'Reads are paused', text: `You’ve read ${grouped(recent.limit)} records in the last ${mins} minutes, the most allowed. They start again by themselves; nothing else is needed.` } : null,
+    calls && typeof calls.retryAt === 'number' ? { at: calls.retryAt, title: 'Look-ups are paused', text: `You’ve made ${grouped(calls.limit)} look-ups in the last ${mins} minutes, the most allowed. They start again by themselves; nothing else is needed.` } : null,
   ].filter(Boolean);
-  const pause = pauses.sort((a, b) => b.at - a.at)[0] || null;
-  // "Near": the last fifth before a pause (240 of 300 records, 24 of 30 look-ups).
+  const widePause = wide && typeof wide.retryAt === 'number'
+    ? { at: wide.retryAt, title: 'Broad searches are paused', text: `You’ve made ${grouped(wide.limit)} broad searches in the last ${mins} minutes, the most allowed. Searching by a full email and opening a user still work. They start again by themselves.` }
+    : null;
+  const pause = pauses.sort((a, b) => b.at - a.at)[0] || widePause;
+  // "Near": the last fifth before a pause (240 of 300 records, 24 of 30 look-ups, 4 of 5 broad searches).
   const nearRecords = recent.count >= Math.ceil(recent.limit * 0.8);
   const nearCalls = !!calls && calls.count >= Math.ceil(calls.limit * 0.8);
+  const nearWide = !!wide && wide.count >= Math.ceil(wide.limit * 0.8);
   const nearText = nearCalls && !nearRecords
     ? `At ${grouped(calls.limit)} look-ups in ${mins} minutes, reads pause for a few minutes and then start again by themselves.`
-    : `At ${grouped(recent.limit)} records${calls ? ` or ${grouped(calls.limit)} look-ups` : ''} in ${mins} minutes, reads pause for a few minutes and then start again by themselves.`;
+    : nearRecords
+      ? `At ${grouped(recent.limit)} records${calls ? ` or ${grouped(calls.limit)} look-ups` : ''} in ${mins} minutes, reads pause for a few minutes and then start again by themselves.`
+      : nearWide
+        ? `At ${grouped(wide.limit)} broad searches in ${mins} minutes, broad searches pause for a few minutes; searching by a full email still works.`
+        : '';
   main.append(
     panel(
       'User records you’ve read',
@@ -4937,13 +4954,10 @@ async function accountPage(main) {
         hint: 'A look-up is each list, search or person you open on the Users screen or in the Support ID lookup, even one that finds nobody. A record counts each time you’re shown a person’s email: every row of a list, every person you open. Pages you go back to don’t count again.',
         actions: [h('button', { type: 'button', class: btn('secondary', { small: true }), onclick: () => render() }, 'Check again')],
       },
-      pause
-        ? note('warn', `${pause.title} until ${clockAt(pause.at)}`, `${pause.text} They start again by themselves; nothing else is needed.`)
-        : nearRecords || nearCalls
-          ? note('info', 'Close to the limit', nearText)
-          : '',
+      pause ? note('warn', `${pause.title} until ${clockAt(pause.at)}`, pause.text) : nearText ? note('info', 'Close to the limit', nearText) : '',
       facts([
         ...(calls ? [[`Look-ups in the last ${mins} minutes`, h('span', {}, `${grouped(calls.count)} of ${grouped(calls.limit)}`, h('span', { class: 'sub' }, `Look-ups pause at ${grouped(calls.limit)} and start again by themselves within ${mins} minutes.`))]] : []),
+        ...(wide ? [[`Broad searches in the last ${mins} minutes`, h('span', {}, `${grouped(wide.count)} of ${grouped(wide.limit)}`, h('span', { class: 'sub' }, 'A search by part of an email, or with a filter. A full email doesn’t count.'))]] : []),
         [`Records in the last ${mins} minutes`, h('span', {}, `${grouped(recent.count)} of ${grouped(recent.limit)}`, h('span', { class: 'sub' }, `Reads pause at ${grouped(recent.limit)} and start again by themselves within ${mins} minutes.`))],
         ['Records today', h('span', {}, grouped(today.count), h('span', { class: 'sub' }, `Since midnight UTC (${today.day}).`))],
         [

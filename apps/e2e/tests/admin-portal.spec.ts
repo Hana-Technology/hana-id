@@ -638,9 +638,11 @@ test.describe('Your account: the staff member’s own user-record reads (D951)',
     await expect(page.getByRole('heading', { name: 'Your account', level: 1 })).toBeVisible();
     await expect(link).toHaveAttribute('aria-current', 'page');
     const facts = page.locator('.panel', { has: page.getByRole('heading', { name: 'User records you’ve read' }) });
-    // Both limits from the real issuer: the Users screen's list on opening was a look-up (so at least 1 of 30).
+    // The limits from the real issuer: the Users screen's list on opening was a look-up (so at least 1 of 30).
     await expect(facts).toContainText(/Look-ups in the last 5 minutes\s*[1-9]\d* of 30(?!\d)/u);
     await expect(facts).toContainText(/Records in the last 5 minutes\s*\d[\d ]* of 300/u);
+    // The broad-search limit too (D951 option a); the list on opening is not a broad search.
+    await expect(facts).toContainText(/Broad searches in the last 5 minutes\s*[0-5] of 5(?!\d)/u);
     await expect(facts).toContainText('After 2 000 in a day');
     // Check again reads it again, in place (reading the count is not a look-up).
     const calls = (await facts.textContent())!.match(/Look-ups in the last 5 minutes\s*(\d+)/u)![1];

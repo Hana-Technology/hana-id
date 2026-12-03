@@ -6,6 +6,7 @@ import { defineConfig } from 'vitest/config';
 import { TEST_MANIFEST as CONSOLE_MANIFEST } from '../console/scripts/gen-wrangler.ts';
 import { TEST_MANIFEST as ISSUER_MANIFEST } from '../email-issuer/scripts/gen-wrangler.ts';
 import { COMPATIBILITY_DATE, TEST_MANIFEST, testWranglerConfig } from './scripts/gen-wrangler.ts';
+import { DIRECTORY_TEST_STAFF } from './test/directory-staff.ts';
 
 // The admin Worker under test runs from its generated config (bindings, assets, cron), without Hyperdrive: the tests
 // swap in an in-memory ops store (src/ops.ts `opsSource`), and test-ops/ runs the store's SQL on PGlite. Its `API` and
@@ -125,7 +126,8 @@ export default defineConfig(async () => {
                 ENV_NAME: TEST_MANIFEST.name,
                 ADMIN_ACCESS_TEAM_DOMAIN: TEST_MANIFEST.admin!.accessTeamDomain,
                 ADMIN_ACCESS_AUD: TEST_MANIFEST.admin!.accessAud,
-                ADMIN_STAFF_EMAILS: JSON.stringify(TEST_MANIFEST.admin!.staffEmails),
+                // Beside the manifest's staff, the users tests' own readers (test/directory-staff.ts, D951 option a).
+                ADMIN_STAFF_EMAILS: JSON.stringify([...TEST_MANIFEST.admin!.staffEmails, ...DIRECTORY_TEST_STAFF]),
                 // The audit's keyed hash of an address term (a throwaway key per run).
                 EMAIL_RL_KEY: randomBytes(32).toString('base64'),
               },

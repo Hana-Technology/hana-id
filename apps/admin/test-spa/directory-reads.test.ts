@@ -10,9 +10,11 @@ const reads = (
   recent: Partial<{ count: number; retryAt: number | null }> = {},
   today: Partial<{ count: number; alerted: boolean }> = {},
   calls: Partial<{ count: number; retryAt: number | null }> | null = {},
+  wide: Partial<{ count: number; retryAt: number | null }> | null = {},
 ) => ({
   recent: { count: 12, limit: 300, windowMs: 300_000, retryAt: null, ...recent },
   calls: calls === null ? null : { count: 4, limit: 30, windowMs: 300_000, retryAt: null, ...calls },
+  wide: wide === null ? null : { count: 1, limit: 5, windowMs: 300_000, retryAt: null, ...wide },
   today: { day: '2026-12-02', count: 140, alertAfter: 2000, alerted: false, ...today },
 });
 
@@ -44,6 +46,7 @@ describe('Your account: the staff member’s own read count, out of the way (D95
     const t = s.text();
     expect(t).toContain('Signed in as staff@hana.example. Only you see the numbers on this page, and opening it doesn’t count as reading anything.');
     expect(t).toContain('Look-ups in the last 5 minutes4 of 30Look-ups pause at 30 and start again by themselves within 5 minutes.');
+    expect(t).toContain('Broad searches in the last 5 minutes1 of 5A search by part of an email, or with a filter. A full email doesn’t count.');
     expect(t).toContain('Records in the last 5 minutes12 of 300Reads pause at 300 and start again by themselves within 5 minutes.');
     expect(t).toContain('A look-up is each list, search or person you open on the Users screen or in the Support ID lookup, even one that finds nobody.');
     expect(t).toContain('Records today1 400Since midnight UTC (2026-12-02).');
@@ -88,10 +91,32 @@ describe('Your account: the staff member’s own read count, out of the way (D95
     expect(both.text()).not.toContain('Look-ups are paused');
   });
 
-  it('an issuer from before the look-up limit (no `calls`): records only, as before', async () => {
-    const s = boot('/account', answering(reads({ count: 12 }, {}, null)));
+  it('an issuer from before the look-up limit (no `calls`, no `wide`): records only, as before; one before the broad-search limit: no broad searches row', async () => {
+    const s = boot('/account', answering(reads({ count: 12 }, {}, null, null)));
     await vi.waitFor(() => expect(s.text()).toContain('12 of 300'));
     expect(s.text()).not.toContain('Look-ups in the last');
+    expect(s.text()).not.toContain('Broad searches');
+    await closeWindow();
+    const m = boot('/account', answering(reads({ count: 12 }, {}, {}, null)));
+    await vi.waitFor(() => expect(m.text()).toContain('4 of 30'));
+    expect(m.text()).not.toContain('Broad searches');
+  });
+
+  it('the broad-search limit (D951 option a): near it and at it in its own words, which say a full email still works; a pause of every read wins over it', async () => {
+    const near = boot('/account', answering(reads({ count: 60 }, {}, { count: 8 }, { count: 4 })));
+    await vi.waitFor(() => expect(near.text()).toContain('4 of 5'));
+    expect(near.text()).toContain('Close to the limitAt 5 broad searches in 5 minutes, broad searches pause for a few minutes; searching by a full email still works.');
+    await closeWindow();
+    const at = Date.UTC(2026, 11, 2, 14, 2, 5);
+    const paused = boot('/account', answering(reads({ count: 75 }, {}, { count: 9 }, { count: 5, retryAt: at })));
+    await vi.waitFor(() => expect(paused.text()).toContain('5 of 5'));
+    expect(paused.text()).toContain('Broad searches are paused until 14:03 UTCYou’ve made 5 broad searches in the last 5 minutes, the most allowed. Searching by a full email and opening a user still work. They start again by themselves.');
+    await closeWindow();
+    // Look-ups paused too (until earlier): every read waits for them, so theirs is the note, even though broad searches end later.
+    const both = boot('/account', answering(reads({ count: 75 }, {}, { count: 30, retryAt: Date.UTC(2026, 11, 2, 14, 1, 0) }, { count: 5, retryAt: at })));
+    await vi.waitFor(() => expect(both.text()).toContain('30 of 30'));
+    expect(both.text()).toContain('Look-ups are paused until 14:01 UTC');
+    expect(both.text()).not.toContain('Broad searches are paused');
   });
 
   it('a count that can’t be read says so in place, under the page’s title', async () => {
@@ -130,6 +155,21 @@ describe('the Users screen when the read limit refuses (D951)', () => {
     expect(t).toContain('Your count is on Your account (the link under your name).');
     expect(t.match(/14:05 UTC/gu)).toHaveLength(1);
     expect(t).not.toContain('Too many user records');
+  });
+
+  it('the broad-search limit refuses in its own words and title, the time once', async () => {
+    const byWide: Answer = { status: 429, body: { error: { code: 'rate_limited', message: 'You’ve made 5 broad searches (by part of an email address, or with a filter) in the last 5 minutes, the most allowed. Searching by a full email address still works. Try again at 14:05 UTC.', retryAt, limitKind: 'wide' } } };
+    const s = boot('/users', () => byWide);
+    await vi.waitFor(() => expect(s.text()).toContain('Too many broad searches in a few minutes'));
+    const t = s.text();
+    expect(t).toContain('Searching by a full email address still works. Try again at 14:05 UTC.');
+    expect(t.match(/14:05 UTC/gu)).toHaveLength(1);
+  });
+
+  it('the search box says beforehand which searches are broad, without a number', async () => {
+    const s = boot('/users', () => ({ body: { users: [], unverifiedWarning: 'x' } }));
+    await vi.waitFor(() => expect(s.text()).toContain('Nobody matches'));
+    expect(s.text()).toContain('Part of an email, or any of More filters, is a broad search: only a few are allowed every few minutes. A full email isn’t limited this way.');
   });
 
   it('a screen that read fine shows no limit or count at all', async () => {

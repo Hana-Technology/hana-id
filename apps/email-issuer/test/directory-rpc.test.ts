@@ -6,7 +6,7 @@
 // certs fetch is stubbed.
 import { createExecutionContext, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
-import { DIRECTORY_CALL_LIMIT, DIRECTORY_DAILY_ALERT_AFTER, DIRECTORY_READ_LIMIT, DIRECTORY_READ_WINDOW_MS, UNVERIFIED_CLAIM_WARNING } from '@hana-id/console-core';
+import { DIRECTORY_CALL_LIMIT, DIRECTORY_WIDE_SEARCH_LIMIT, DIRECTORY_DAILY_ALERT_AFTER, DIRECTORY_READ_LIMIT, DIRECTORY_READ_WINDOW_MS, UNVERIFIED_CLAIM_WARNING } from '@hana-id/console-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DIRECTORY_APPS_MAX, DirectoryRpc, limiterObjectName, resetDirectoryAccess, termHash } from '../src/directory-rpc.ts';
 import { directoryAlertMail } from '../src/directory-alert.ts';
@@ -25,6 +25,7 @@ const WINDOW = DIRECTORY_READ_WINDOW_MS;
 const LIMIT = DIRECTORY_READ_LIMIT;
 const ALERT_AFTER = DIRECTORY_DAILY_ALERT_AFTER;
 const CALLS = DIRECTORY_CALL_LIMIT;
+const WIDE = DIRECTORY_WIDE_SEARCH_LIMIT;
 
 const b64url = (data: string | Uint8Array): string => {
   const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
@@ -61,6 +62,14 @@ beforeEach(async () => {
   });
 });
 afterEach(() => vi.restoreAllMocks());
+// Each test starts with STAFF's limiter empty (its object outlives a test, and its wide-search limit, 5 in 5 minutes,
+// would otherwise carry one test's searches into the next): the limits themselves are tested on their own objects.
+beforeEach(async () => {
+  await runInDurableObject(limiter(STAFF), async (_o, state) => {
+    for (const [k] of state.storage.kv.list()) state.storage.kv.delete(k);
+    await state.storage.deleteAlarm();
+  });
+});
 
 const rpc = (e: Partial<typeof env> = {}) => new DirectoryRpc(createExecutionContext(), { ...env, ...e } as typeof env);
 let seq = 0;
@@ -233,8 +242,14 @@ describe('search', () => {
       { provider: 'google', sub: '2001', email: 'f2@x.example', apps: [{ appId: 'app_one', scopeId: 's1' }, { appId: 'app_two', scopeId: 's2' }] },
       { provider: 'google', sub: '2002', email: 'f3@x.example', verified: false },
     );
+    // Each by a staff member of its own: all seven are wide searches (D951, option a: 5 in 5 minutes), and the filters,
+    // not that limit, are what this test is about.
+    const byOwn = async (extra: Record<string, unknown>) => {
+      const { email, env: e } = newStaff();
+      return rpc(e).search(await call(extra, await accessJwt({ email })));
+    };
     const subs = async (extra: Record<string, unknown>) => {
-      const r = await rpc().search(await call(extra));
+      const r = await byOwn(extra);
       if (!r.ok) throw new Error(r.code);
       return r.users.map((u) => u.sub).sort();
     };
@@ -244,7 +259,7 @@ describe('search', () => {
     expect(await subs({ appId: 'app_two' })).toEqual(['2001']);
     expect(await subs({ unverifiedOnly: true })).toEqual(['2002']);
     expect(await subs({ q: 'x.example', provider: 'email' })).toEqual(['e1.f1']);
-    const r = await rpc().search(await call({ sub: '2001', ticket: 'T-1' }));
+    const r = await byOwn({ sub: '2001', ticket: 'T-1' });
     expect(r.ok && r.users[0]!.appCount).toBe(2);
   });
 
@@ -391,7 +406,7 @@ describe('get', () => {
 
 describe('the read limit (D951: 300 records in any 5 minutes per staff email, refused past it)', () => {
   it('the Tech Lead’s numbers, the same in every env', () => {
-    expect(DIRECTORY_READ_POLICY).toEqual({ limit: 300, calls: 30, windowMs: 5 * MIN, alertAfter: 2000 });
+    expect(DIRECTORY_READ_POLICY).toEqual({ limit: 300, calls: 30, wide: 5, windowMs: 5 * MIN, alertAfter: 2000 });
     // The alert's delivery: tried at once, then after 1, 2, 4 … minutes, hourly, 30 tries (about a day).
     expect(DIRECTORY_ALERT_DELIVERY).toEqual({ firstRetryMs: MIN, maxRetryMs: HOUR, attempts: 30, stuckAfter: 6, checkAfterMs: MIN, keepMs: 3 * DAY });
     expect(Object.isFrozen(DIRECTORY_ALERT_DELIVERY)).toBe(true);
@@ -710,6 +725,179 @@ describe('the call limit (D951 after PR 183’s review, the Tech Lead 2026-12-02
     const sim = limiter(uniqStaff('simclock'));
     await sim.takeDirectoryRows(DIRECTORY_READ_POLICY, LIMIT, stale);
     expect(await sim.takeDirectoryRows(DIRECTORY_READ_POLICY, 1)).toMatchObject({ ok: true });
+  });
+});
+
+describe('the wide-search limit (D951 option a, the Tech Lead 2026-12-03: 5 searches no index narrows in any 5 minutes)', () => {
+  const uniqStaff = (tag: string) => `${tag}-${crypto.randomUUID().slice(0, 8)}@hana.example`;
+  const take = (staff: string, t: number, wide: boolean, want = 1) => limiter(staff).takeDirectoryRows(DIRECTORY_READ_POLICY, want, t, staff, wide);
+  /** A D1 binding that counts the queries prepared and the rows each batch read (meta.rows_read), over the real one. */
+  const meteredDb = () => {
+    const m = { prepared: 0, batches: [] as number[] };
+    const db = env.DB;
+    const proxy = {
+      prepare: (q: string) => (m.prepared++, db.prepare(q)),
+      batch: async (st: D1PreparedStatement[]) => {
+        const r = await db.batch(st);
+        m.batches.push(r.reduce((t, x) => t + (x.meta.rows_read ?? 0), 0));
+        return r;
+      },
+    } as unknown as D1Database;
+    return { m, db: proxy };
+  };
+
+  it('exactly 5 wide searches pass in any 5 minutes, the 6th is refused with when to try again; narrow look-ups still pass; a wide search is never given back', async () => {
+    const staff = uniqStaff('wide');
+    const t = Date.UTC(2026, 11, 3, 10, 0, 0);
+    for (let k = 0; k < WIDE; k++) expect(await take(staff, t + k * 1000, true, 25)).toMatchObject({ ok: true });
+    expect(await take(staff, t + 10_000, true)).toEqual({ ok: false, kind: 'wide', limit: WIDE, windowMs: WINDOW, retryAfterMs: WINDOW - 10_000 });
+    // A narrow look-up (a full address, an opened user, the list) still passes, and isn't a wide search.
+    expect(await take(staff, t + 11_000, false)).toMatchObject({ ok: true });
+    // Settled with nothing found: the rows go back, the wide search doesn't.
+    const c = await limiter(staff).directoryReadCount(DIRECTORY_READ_POLICY, t + 12_000);
+    expect(c.wide).toEqual({ count: WIDE, limit: WIDE, windowMs: WINDOW, retryAfterMs: WINDOW - 12_000 });
+    expect(c.calls!.count).toBe(WIDE + 1);
+    await limiter(staff).settleDirectoryRows(DIRECTORY_READ_POLICY, { at: t, granted: 25 }, 0, t + 12_000, staff);
+    expect((await limiter(staff).directoryReadCount(DIRECTORY_READ_POLICY, t + 12_000)).wide!.count).toBe(WIDE);
+    // The first leaves the window 5 minutes after it: one more fits, then none until the second leaves.
+    expect(await take(staff, t + WINDOW - 1, true)).toMatchObject({ ok: false, kind: 'wide', retryAfterMs: 1 });
+    expect(await take(staff, t + WINDOW, true)).toMatchObject({ ok: true });
+    expect(await take(staff, t + WINDOW, true)).toMatchObject({ ok: false, kind: 'wide', retryAfterMs: 1000 });
+  });
+
+  it('concurrent wide searches can’t pass 5 by racing: 12 at once, 5 granted, while narrow ones pass beside them', async () => {
+    const staff = uniqStaff('widerace');
+    const t = Date.UTC(2026, 11, 3, 11, 0, 0);
+    const all = await Promise.all([...Array.from({ length: 12 }, () => take(staff, t, true)), ...Array.from({ length: 4 }, () => take(staff, t, false))]);
+    expect(all.slice(0, 12).filter((g) => g.ok)).toHaveLength(WIDE);
+    expect(all.slice(0, 12).filter((g) => !g.ok).every((g) => !g.ok && g.kind === 'wide')).toBe(true);
+    expect(all.slice(12).every((g) => g.ok)).toBe(true);
+  });
+
+  it('the three limits together: the refusal is in time for all of them (the latest wins), and names the wide one only while a narrow look-up would pass', async () => {
+    const staff = uniqStaff('three');
+    const t = Date.UTC(2026, 11, 3, 12, 0, 0);
+    // t: 25 narrow calls; t+1m: 5 wide searches. Calls (30) and wide searches (5) both full.
+    for (let k = 0; k < CALLS - WIDE; k++) await take(staff, t, false);
+    for (let k = 0; k < WIDE; k++) await take(staff, t + MIN, true);
+    // A wide search at t+2m: calls free at t+5m, wide at t+6m. Named by calls (a narrow one wouldn't pass either), at the later time.
+    expect(await take(staff, t + 2 * MIN, true)).toEqual({ ok: false, kind: 'calls', limit: CALLS, windowMs: WINDOW, retryAfterMs: 4 * MIN });
+    // A narrow one at t+2m: only calls apply.
+    expect(await take(staff, t + 2 * MIN, false)).toEqual({ ok: false, kind: 'calls', limit: CALLS, windowMs: WINDOW, retryAfterMs: 3 * MIN });
+    // At t+5m the 25 leave: calls have room, wide doesn't. Named by the wide limit, a narrow one passes.
+    expect(await take(staff, t + WINDOW, true)).toEqual({ ok: false, kind: 'wide', limit: WIDE, windowMs: WINDOW, retryAfterMs: MIN });
+    expect(await take(staff, t + WINDOW, false)).toMatchObject({ ok: true });
+    // Records full (295 at t, 5 with the wide searches at t+1m) and wide full: named by records, at the later time
+    // (records free at t+5m, wide searches at t+6m).
+    const r = uniqStaff('three-rec');
+    await take(r, t, false, LIMIT - WIDE);
+    for (let k = 0; k < WIDE; k++) await take(r, t + MIN, true);
+    expect(await take(r, t + 3 * MIN, true)).toEqual({ ok: false, kind: 'records', limit: LIMIT, windowMs: WINDOW, retryAfterMs: 3 * MIN });
+    expect(await take(r, t + 3 * MIN, false)).toEqual({ ok: false, kind: 'records', limit: LIMIT, windowMs: WINDOW, retryAfterMs: 2 * MIN });
+    // At t+5m the 295 leave: records have room, wide searches not until t+6m.
+    expect(await take(r, t + WINDOW, true)).toEqual({ ok: false, kind: 'wide', limit: WIDE, windowMs: WINDOW, retryAfterMs: MIN });
+    expect(await take(r, t + WINDOW, false)).toMatchObject({ ok: true });
+    expect(await take(r, t + 6 * MIN, true)).toMatchObject({ ok: true });
+  });
+
+  it('a refused wide search writes nothing (no object row, no alarm)', async () => {
+    const staff = uniqStaff('widecost');
+    const t = Date.UTC(2026, 11, 3, 13, 0, 0);
+    for (let k = 0; k < WIDE; k++) await take(staff, t, true);
+    const w = await countWrites(limiter(staff));
+    try {
+      for (let k = 0; k < 20; k++) expect(await take(staff, t + 1000 + k, true)).toMatchObject({ ok: false, kind: 'wide' });
+      expect(w.take()).toEqual({ puts: 0, deletes: 0, alarms: 0 });
+    } finally {
+      await w.stop();
+    }
+  });
+
+  it('through the RPC: the wide searches count (a part of an address, a sub alone, a provider, app or unverified filter), the narrow calls don’t; past 5 a wide search is refused in its own words before any D1 query, and a full address still works', async () => {
+    await seed({ provider: 'email', sub: 'e1.wrpc', email: 'wrpc@example.com', apps: [{ appId: 'app_w', scopeId: 's_w' }] }, { provider: 'google', sub: '7701', email: 'wrpc.g@example.com' });
+    const { email: staff, env: e } = newStaff();
+    const as = await accessJwt({ email: staff });
+    const wideCount = async () => (await counts(staff)).wide!.count;
+    // Narrow: the list (its first page and a later one), a full address, a sub with its provider, opening a user, a Support ID lookup's read.
+    const list = await rpc(e).search(await call({ limit: 1 }, as));
+    expect(list).toMatchObject({ ok: true, next: expect.any(String) });
+    expect(await rpc(e).search(await call({ limit: 1, cursor: list.ok ? list.next : '' }, as))).toMatchObject({ ok: true, users: [{}] });
+    expect(await rpc(e).search(await call({ q: 'wrpc@example.com', ticket: 'T-1' }, as))).toMatchObject({ ok: true, users: [{ sub: 'e1.wrpc' }] });
+    expect(await rpc(e).search(await call({ q: 'wrpc@example.com', ticket: 'T-1', provider: 'email', appId: 'app_w', unverifiedOnly: false }, as))).toMatchObject({ ok: true });
+    expect(await rpc(e).search(await call({ sub: '7701', provider: 'google', ticket: 'T-1' }, as))).toMatchObject({ ok: true, users: [{ sub: '7701' }] });
+    expect(await rpc(e).get(await call({ provider: 'email', sub: 'e1.wrpc', ticket: 'T-1' }, as))).toMatchObject({ ok: true });
+    expect(await rpc(e).get(await call({ provider: 'email', sub: 'e1.wrpc', ticket: 'T-1', purpose: 'support_lookup' }, as))).toMatchObject({ ok: true });
+    expect(await wideCount()).toBe(0);
+    // Wide: each one counts.
+    const wide: Record<string, unknown>[] = [{ q: 'wrpc' }, { sub: '7701', ticket: 'T-1' }, { provider: 'google' }, { appId: 'app_w' }, { unverifiedOnly: true }];
+    for (const [k, w] of wide.entries()) {
+      expect(await rpc(e).search(await call(w, as)), JSON.stringify(w)).toMatchObject({ ok: true });
+      expect(await wideCount()).toBe(k + 1);
+    }
+    expect((await counts(staff)).calls!.count).toBe(7 + WIDE);
+    // The 6th: refused in its own words, before any D1 query, no audit row; a full address still works.
+    const audited = (await auditRows()).length;
+    const metered = meteredDb();
+    const r = await rpc({ ...e, DB: metered.db }).search(await call({ q: 'example' }, as));
+    expect(r).toMatchObject({ ok: false, code: 'rate_limited', rate: { kind: 'wide', limit: WIDE, windowMs: WINDOW } });
+    if (!r.ok) expect(r.error).toMatch(/^Wide search limit reached: 5 searches by part of an email or by a filter in 5 minutes\. A full email address can still be searched\. Try again in [1-5] min\.$/u);
+    expect(metered.m).toEqual({ prepared: 0, batches: [] });
+    expect((await auditRows()).length).toBe(audited);
+    expect(await rpc(e).search(await call({ q: 'wrpc.g@example.com', ticket: 'T-1' }, as))).toMatchObject({ ok: true, users: [{ sub: '7701' }] });
+    expect(await wideCount()).toBe(WIDE);
+  });
+
+  it('what each kind of search reads from D1 (the Workers Free plan’s 5 million rows a day), with 1 000 identities: narrow ones a page’s worth, wide ones the whole table', async () => {
+    const T = 1000;
+    const base = Date.now() - T * 1000;
+    await seed(...Array.from({ length: T }, (_, k) => ({ provider: k % 2 ? ('email' as const) : ('google' as const), sub: `${k % 2 ? 'e1.' : ''}cost${k}`, email: `cost${k}@cost.example`, seen: base + k * 1000, apps: [{ appId: `app_c${k % 10}`, scopeId: 's_c' }] })));
+    const metered = meteredDb();
+    const read = async (extra: Record<string, unknown>, get = false) => {
+      const { email, env: e } = newStaff();
+      const as = await accessJwt({ email });
+      const before = metered.m.batches.length;
+      const r = get ? await rpc({ ...e, DB: metered.db }).get(await call(extra, as)) : await rpc({ ...e, DB: metered.db }).search(await call(extra, as));
+      expect(r, JSON.stringify(extra)).toMatchObject({ ok: true });
+      expect(metered.m.batches.length).toBe(before + 1);
+      return { rows: metered.m.batches.at(-1)!, next: 'next' in r ? r.next : undefined };
+    };
+    const first = await read({ limit: 25 });
+    const narrow: [string, number][] = [
+      ['the list', first.rows],
+      ['the list, a later page', (await read({ limit: 25, cursor: first.next })).rows],
+      ['a full address', (await read({ q: 'cost7@cost.example', ticket: 'T-1' })).rows],
+      ['a sub with its provider', (await read({ sub: 'e1.cost7', provider: 'email', ticket: 'T-1' })).rows],
+      ['an opened user', (await read({ provider: 'email', sub: 'e1.cost7', ticket: 'T-1' }, true)).rows],
+    ];
+    const wide: [string, number][] = [
+      ['a part of an address, found', (await read({ q: 'cost7' })).rows],
+      ['a part of an address, not found', (await read({ q: 'nobody' })).rows],
+      ['a sub alone', (await read({ sub: 'e1.cost7', ticket: 'T-1' })).rows],
+      ['a provider', (await read({ provider: 'email' })).rows],
+      ['an app nobody used', (await read({ appId: 'app_none' })).rows],
+      ['unverified only (none)', (await read({ unverifiedOnly: true })).rows],
+    ];
+    // Narrow: at most about two pages of rows, whatever the directory's size; wide: at least the table once.
+    for (const [name, rows] of narrow) expect([name, rows <= 200]).toEqual([name, true]);
+    for (const [name, rows] of wide) expect([name, rows >= T]).toEqual([name, true]);
+    // The arithmetic in D951 and docs/operations.md: a wide search reads at most about twice the table, plus a page.
+    // The arithmetic in D951 and docs/operations.md: a wide search reads at most about twice the table plus 60 (measured
+    // 2 053 at most here), a narrow one at most about 130.
+    for (const [name, rows] of wide) expect([name, rows <= 2 * T + 60]).toEqual([name, true]);
+    for (const [name, rows] of narrow) expect([name, rows <= 135]).toEqual([name, true]);
+    // eslint-disable-next-line no-console
+    console.log(`directory cost, ${T} identities: ${JSON.stringify(Object.fromEntries([...narrow, ...wide]))}`);
+  });
+
+  it('a state stored by the build before the wide-search limit (entries without it) reads as no wide searches, and keeps its calls and records', async () => {
+    const staff = uniqStaff('olderstate');
+    const t = Date.UTC(2026, 11, 3, 14, 0, 0);
+    const day = Date.UTC(2026, 11, 3);
+    await runInDurableObject(limiter(staff), (_o, state) => state.storage.kv.put('directory:state', { recent: [[t, 40, 3]], day, rows: 40 }));
+    const c = await limiter(staff).directoryReadCount(DIRECTORY_READ_POLICY, t + 1000);
+    expect([c.recent.count, c.calls!.count, c.wide!.count, c.today.count]).toEqual([40, 3, 0, 40]);
+    for (let k = 0; k < WIDE; k++) expect(await take(staff, t + 2000, true)).toMatchObject({ ok: true });
+    expect(await take(staff, t + 3000, true)).toMatchObject({ ok: false, kind: 'wide' });
   });
 });
 

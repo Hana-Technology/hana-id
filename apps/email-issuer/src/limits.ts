@@ -5,7 +5,7 @@
 // The named constants below are the production values. Dev envs (`local*`, `sandbox*`: `isDevEnv`) raise the per-mailbox
 // and per-IP code limits (D340): `limitsFor(envName)` picks the set, and every caller takes its limits from it.
 import { isDevEnv } from '@hana-id/env/origins';
-import { DIRECTORY_CALL_LIMIT, DIRECTORY_DAILY_ALERT_AFTER, DIRECTORY_READ_LIMIT, DIRECTORY_READ_WINDOW_MS } from '@hana-id/console-core';
+import { DIRECTORY_CALL_LIMIT, DIRECTORY_DAILY_ALERT_AFTER, DIRECTORY_READ_LIMIT, DIRECTORY_READ_WINDOW_MS, DIRECTORY_WIDE_SEARCH_LIMIT } from '@hana-id/console-core';
 import type { DirectoryAlertDelivery, DirectoryReadPolicy, Limit } from './rate-limiter.ts';
 
 const MIN = 60_000;
@@ -144,13 +144,15 @@ export const STAFF_LIMITS: Limit[] = [{ name: 'staff:actions:1h', windowMs: HOUR
 /**
  * The staff directory's read limit and daily alert (D951; console-core's constants, so the admin Worker's words quote
  * the same), on a `staff-dir:<sha256 hex of the email>` object per staff member: at most `limit` identities back and
- * at most `calls` calls (whatever they return; never given back) in any `windowMs` (one sliding window for both:
- * refused past either, and a refused call writes nothing), and the UTC day's count past `alertAfter` raises one alert a day
+ * at most `calls` calls (whatever they return; never given back), of which at most `wide` wide searches (a search no
+ * index narrows, console-core `isWideDirectorySearch`), in any `windowMs` (one sliding window for all three: refused
+ * past any, and a refused call writes nothing), and the UTC day's count past `alertAfter` raises one alert a day
  * (never a refusal), which the object emails to the security alias itself (DIRECTORY_ALERT_DELIVERY).
  */
 export const DIRECTORY_READ_POLICY: DirectoryReadPolicy = Object.freeze({
   limit: DIRECTORY_READ_LIMIT,
   calls: DIRECTORY_CALL_LIMIT,
+  wide: DIRECTORY_WIDE_SEARCH_LIMIT,
   windowMs: DIRECTORY_READ_WINDOW_MS,
   alertAfter: DIRECTORY_DAILY_ALERT_AFTER,
 });

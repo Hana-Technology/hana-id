@@ -108,10 +108,12 @@ export type Reserved = { ok: true; reservation: Reservation; owner: 'ticket' | '
 export type Guess = { ok: true; reservation: Reservation; tripped?: 'backstop' | 'ceiling' } | { ok: false; reason: 'locked'; retryAfterMs: number };
 export type DomainReserved = { ok: true; reservation: Reservation; filled: boolean; cap: number } | { ok: false; limit: 'domain' | 'prefix' };
 export type Budget = { ok: true; reservation: Reservation; crossed: string[] } | { ok: false; limit: 'global' | 'app' | 'reserve' | 'owner' | 'staff' };
-/** The staff directory's read limits and daily alert (limits.ts DIRECTORY_READ_POLICY, D951): records and calls per window. */
+/** The staff directory's read limits and daily alert (limits.ts DIRECTORY_READ_POLICY, D951): records, calls and wide searches per window. */
 export interface DirectoryReadPolicy {
   limit: number;
   calls: number;
+  /** Wide searches (console-core `isWideDirectorySearch`), each also a call. */
+  wide: number;
   windowMs: number;
   alertAfter: number;
 }
@@ -125,10 +127,11 @@ export interface DirectoryAlertDelivery {
   keepMs: number;
 }
 /**
- * A grant of `takeDirectoryRows`: how many rows the read may return and its instant; or which limit is full (`records`
- * or `calls`: when both are, the one that frees up later), that limit, and when a call fits again.
+ * A grant of `takeDirectoryRows`: how many rows the read may return and its instant; or which limit refused, that
+ * limit, and when this call fits again (the latest of the full limits'). `wide` only when the record and call limits
+ * have room (a narrow call would pass); else `records` or `calls`, whichever frees up later.
  */
-export type DirectoryGrant = { ok: true; granted: number; at: number } | { ok: false; kind: 'records' | 'calls'; limit: number; windowMs: number; retryAfterMs: number };
+export type DirectoryGrant = { ok: true; granted: number; at: number } | { ok: false; kind: 'records' | 'calls' | 'wide'; limit: number; windowMs: number; retryAfterMs: number };
 /** What settling a grant did: whether it claimed the day's alert (the object then sends it from its alarm). */
 export interface DirectorySettled {
   claimed: { day: string; count: number } | null;
@@ -201,13 +204,15 @@ const ticketsKey = (addrKey: string) => `tickets:${addrKey}`;
 const verifiedKey = (day: number) => `verified@${day}`;
 /**
  * The staff directory's state (D951; one key, so a call writes one row, after PR 183's review): `recent`, the sliding
- * window's `[at ms, rows, calls]` entries, one per instant, pruned to the window on each take (so at most `calls`
+ * window's `[at ms, rows, calls, wide searches]` entries, one per instant, pruned to the window on each take (so at most `calls`
  * entries); `day` (a UTC day's start) and `rows`, that day's identities; `prev`, the day before's, which the alarm may
  * still claim an alert for. No `@`: the alarm keeps it until two days after its `day` starts.
  */
 const DIR_STATE_KEY = 'directory:state';
+/** One instant's `[at ms, rows, calls, wide searches]` in the window. */
+type DirEntry = [number, number, number, number];
 interface DirState {
-  recent: [number, number, number][];
+  recent: DirEntry[];
   day: number;
   rows: number;
   prev?: { day: number; rows: number };
@@ -305,11 +310,11 @@ export class RateLimiter extends DurableObject<Env> {
     return Date.now();
   }
 
-  /** The stored state as it is (entries of the earlier two-field form read with no calls), or null. */
+  /** The stored state as it is (entries of an earlier, shorter form read with no calls or wide searches), or null. */
   private dirStored(): DirState | null {
     const raw = this.kv().get<DirState>(DIR_STATE_KEY);
     if (!raw || !Array.isArray(raw.recent) || !Number.isFinite(raw.day)) return null;
-    return { recent: raw.recent.map(([at, rows, calls]) => [at, rows, calls ?? 0]), day: raw.day, rows: raw.rows ?? 0, ...(raw.prev ? { prev: raw.prev } : {}) };
+    return { recent: raw.recent.map(([at, rows, calls, wide]) => [at, rows, calls ?? 0, wide ?? 0]), day: raw.day, rows: raw.rows ?? 0, ...(raw.prev ? { prev: raw.prev } : {}) };
   }
 
   /** The state at `now`, not stored: on `now`'s UTC day (yesterday's rows kept as `prev`), its window pruned. */
@@ -331,8 +336,8 @@ export class RateLimiter extends DurableObject<Env> {
     return st.day === day ? st.rows : st.prev?.day === day ? st.prev.rows : 0;
   }
 
-  /** How long until the window holds fewer than `limit` of column `col` (1 rows, 2 calls): when enough oldest entries leave it. */
-  private dirRetryAfter(recent: readonly [number, number, number][], col: 1 | 2, limit: number, windowMs: number, now: number): number {
+  /** How long until the window holds fewer than `limit` of column `col` (1 rows, 2 calls, 3 wide searches): when enough oldest entries leave it. */
+  private dirRetryAfter(recent: readonly DirEntry[], col: 1 | 2 | 3, limit: number, windowMs: number, now: number): number {
     let left = recent.reduce((t, e) => t + e[col], 0);
     for (const e of recent) {
       left -= e[col];
@@ -341,31 +346,36 @@ export class RateLimiter extends DurableObject<Env> {
     return 1;
   }
 
-  /** Whether the window refuses a call now: which limit (the one that frees up later when both are full), and when. */
-  private dirRefusal(st: DirState, p: DirectoryReadPolicy, now: number): Extract<DirectoryGrant, { ok: false }> | null {
-    const rows = st.recent.reduce((t, e) => t + e[1], 0);
-    const calls = st.recent.reduce((t, e) => t + e[2], 0);
-    const rowsWait = rows >= p.limit ? this.dirRetryAfter(st.recent, 1, p.limit, p.windowMs, now) : 0;
-    const callsWait = calls >= p.calls ? this.dirRetryAfter(st.recent, 2, p.calls, p.windowMs, now) : 0;
-    if (rowsWait === 0 && callsWait === 0) return null;
-    const kind = callsWait > rowsWait ? 'calls' : 'records';
-    return { ok: false, kind, limit: kind === 'calls' ? p.calls : p.limit, windowMs: p.windowMs, retryAfterMs: Math.max(rowsWait, callsWait) };
+  /**
+   * Whether the window refuses a call now (a wide search also by its own limit): when it fits all of them, and which to
+   * name: `wide` only while records and calls have room (then a narrow look-up still passes, as its words say), else
+   * the one of those two that frees up later.
+   */
+  private dirRefusal(st: DirState, p: DirectoryReadPolicy, now: number, wide: boolean): Extract<DirectoryGrant, { ok: false }> | null {
+    const sum = (col: 1 | 2 | 3) => st.recent.reduce((t, e) => t + e[col], 0);
+    const rowsWait = sum(1) >= p.limit ? this.dirRetryAfter(st.recent, 1, p.limit, p.windowMs, now) : 0;
+    const callsWait = sum(2) >= p.calls ? this.dirRetryAfter(st.recent, 2, p.calls, p.windowMs, now) : 0;
+    const wideWait = wide && sum(3) >= p.wide ? this.dirRetryAfter(st.recent, 3, p.wide, p.windowMs, now) : 0;
+    if (rowsWait === 0 && callsWait === 0 && wideWait === 0) return null;
+    const kind = rowsWait === 0 && callsWait === 0 ? 'wide' : callsWait > rowsWait ? 'calls' : 'records';
+    return { ok: false, kind, limit: kind === 'wide' ? p.wide : kind === 'calls' ? p.calls : p.limit, windowMs: p.windowMs, retryAfterMs: Math.max(rowsWait, callsWait, wideWait) };
   }
 
   /**
    * Takes one call and up to `want` rows (D951): refused, writing nothing, when the last `windowMs` already holds
-   * `calls` calls or `limit` rows, with when a call fits again; else granted as many rows as the window has left under
+   * `calls` calls or `limit` rows, or, for a `wide` search, `p.wide` wide searches, with when it fits again; else granted as many rows as the window has left under
    * `limit` (at least one), the call and the rows counted in the window and the rows in the UTC day in one stored row
    * before anything awaits, so concurrent calls can never pass either limit in any window. The day's count never
    * refuses. The caller reads at most `granted` rows and then settles the grant (`settleDirectoryRows`); the call stays
-   * counted whatever the read returns. `callerNow` is honoured only in the tests' env (`dirNow`).
+   * counted whatever the read returns, and so does a wide search. `callerNow` is honoured only in the tests' env
+   * (`dirNow`).
    */
-  async takeDirectoryRows(p: DirectoryReadPolicy, want: number, callerNow?: number, staff?: string): Promise<DirectoryGrant> {
+  async takeDirectoryRows(p: DirectoryReadPolicy, want: number, callerNow?: number, staff?: string, wide = false): Promise<DirectoryGrant> {
     if (!Number.isSafeInteger(want) || want < 1) throw new RangeError('want must be a positive integer');
     const kv = this.kv();
     const now = this.dirNow(callerNow);
     const st = this.dirState(p.windowMs, now);
-    const refused = this.dirRefusal(st, p, now);
+    const refused = this.dirRefusal(st, p, now, wide);
     if (refused) return refused;
     if (staff !== undefined) {
       const who: DirWho = { staff, alertAfter: p.alertAfter, limit: p.limit, calls: p.calls, windowMs: p.windowMs };
@@ -377,7 +387,8 @@ export class RateLimiter extends DurableObject<Env> {
     if (same) {
       same[1] += granted;
       same[2] += 1;
-    } else st.recent.push([now, granted, 1]);
+      same[3] += wide ? 1 : 0;
+    } else st.recent.push([now, granted, 1, wide ? 1 : 0]);
     st.rows += granted;
     kv.put(DIR_STATE_KEY, st);
     // This read may take the day past the alert's number: the settle claims the alert at once; should the settle never
@@ -518,16 +529,18 @@ export class RateLimiter extends DurableObject<Env> {
     } else if (current === null) await this.ctx.storage.setAlarm(now + DAY + 1);
   }
 
-  /** The staff member's own counts (the admin's Your account page): the window's records and calls and the UTC day, read only. */
+  /** The staff member's own counts (the admin's Your account page): the window's records, calls and wide searches and the UTC day, read only. */
   directoryReadCount(p: DirectoryReadPolicy, callerNow?: number): DirectoryReadCount {
     const now = this.dirNow(callerNow);
     const st = this.dirState(p.windowMs, now);
     const rows = st.recent.reduce((t, e) => t + e[1], 0);
     const calls = st.recent.reduce((t, e) => t + e[2], 0);
+    const wide = st.recent.reduce((t, e) => t + e[3], 0);
     const al = this.kv().get<unknown>(dirAlertKey(st.day));
     return {
       recent: { count: rows, limit: p.limit, windowMs: p.windowMs, retryAfterMs: rows >= p.limit ? this.dirRetryAfter(st.recent, 1, p.limit, p.windowMs, now) : null },
       calls: { count: calls, limit: p.calls, windowMs: p.windowMs, retryAfterMs: calls >= p.calls ? this.dirRetryAfter(st.recent, 2, p.calls, p.windowMs, now) : null },
+      wide: { count: wide, limit: p.wide, windowMs: p.windowMs, retryAfterMs: wide >= p.wide ? this.dirRetryAfter(st.recent, 3, p.wide, p.windowMs, now) : null },
       today: { day: isoDay(st.day), count: st.rows, alertAfter: p.alertAfter, alerted: isAlertState(al) && al.sentAt !== undefined },
     };
   }

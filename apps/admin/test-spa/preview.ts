@@ -27,9 +27,10 @@
 // The user directory's read limits (D951): Your account (/account) answers one of five states, normal (4 of 30
 // look-ups, 12 of 300 records), near (251 of 300 records, today past the daily alert, which was sent), paused (300 of
 // 300 records: the Users screen's reads are refused with when to try again, as the real route answers), near-calls
-// (25 of 30 look-ups) and paused-calls (30 of 30 look-ups, refused in the look-up limit's words).
-// /preview/reads/<normal|near|paused|near-calls|paused-calls> picks it and opens the page; PREVIEW_READS sets it at
-// start (normal by default).
+// (25 of 30 look-ups), paused-calls (30 of 30 look-ups, refused in the look-up limit's words), near-wide (4 of 5 broad
+// searches) and paused-wide (5 of 5: a search by part of an email or with a filter is refused in that limit's words,
+// a full email still answers). /preview/reads/<normal|near|paused|near-calls|paused-calls|near-wide|paused-wide> picks
+// it and opens the page; PREVIEW_READS sets it at start (normal by default).
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname } from 'node:path';
@@ -65,7 +66,7 @@ const SESSION_MIN = Number(process.env.PREVIEW_SESSION_MIN ?? 60);
 /** When the fake Access sign-in ends (ms); a load of /signed-in signs in again for 60 minutes. */
 let sessionEndsAt = Date.now() + SESSION_MIN * 60_000;
 const FAKE_ACCESS_LOGIN = 'https://preview-team.cloudflareaccess.invalid/cdn-cgi/access/login/127.0.0.1';
-const READS = ['normal', 'near', 'paused', 'near-calls', 'paused-calls'] as const;
+const READS = ['normal', 'near', 'paused', 'near-calls', 'paused-calls', 'near-wide', 'paused-wide'] as const;
 type Reads = (typeof READS)[number];
 let readsScenario: Reads = (READS as readonly string[]).includes(process.env.PREVIEW_READS ?? '') ? (process.env.PREVIEW_READS as Reads) : 'normal';
 /** When the paused scenario's reads open again: 3 min 20 s from its pick. */
@@ -73,19 +74,23 @@ let pausedUntil = Date.now() + 200_000;
 /** Your account's counts in the picked scenario, as GET /api/me/directory-reads answers them. */
 function directoryReads(): Answer {
   const day = new Date().toISOString().slice(0, 10);
-  const recent = { normal: 12, near: 251, paused: 300, 'near-calls': 41, 'paused-calls': 52 }[readsScenario];
-  const calls = { normal: 4, near: 12, paused: 14, 'near-calls': 25, 'paused-calls': 30 }[readsScenario];
-  const today = { normal: 140, near: 2251, paused: 1180, 'near-calls': 610, 'paused-calls': 730 }[readsScenario];
+  const recent = { normal: 12, near: 251, paused: 300, 'near-calls': 41, 'paused-calls': 52, 'near-wide': 60, 'paused-wide': 75 }[readsScenario];
+  const calls = { normal: 4, near: 12, paused: 14, 'near-calls': 25, 'paused-calls': 30, 'near-wide': 8, 'paused-wide': 9 }[readsScenario];
+  const wide = { normal: 1, near: 2, paused: 2, 'near-calls': 3, 'paused-calls': 3, 'near-wide': 4, 'paused-wide': 5 }[readsScenario];
+  const today = { normal: 140, near: 2251, paused: 1180, 'near-calls': 610, 'paused-calls': 730, 'near-wide': 320, 'paused-wide': 410 }[readsScenario];
   return ok({
     recent: { count: recent, limit: 300, windowMs: 300_000, retryAt: readsScenario === 'paused' ? pausedUntil : null },
     calls: { count: calls, limit: 30, windowMs: 300_000, retryAt: readsScenario === 'paused-calls' ? pausedUntil : null },
+    wide: { count: wide, limit: 5, windowMs: 300_000, retryAt: readsScenario === 'paused-wide' ? pausedUntil : null },
     today: { day, count: today, alertAfter: 2000, alerted: today > 2000 },
   });
 }
 /** The Users routes' refusal in the paused scenario (the real route's words and fields, src/users.ts). */
 function readsRefusal(): Answer | null {
-  if (readsScenario !== 'paused' && readsScenario !== 'paused-calls') return null;
+  if (readsScenario !== 'paused' && readsScenario !== 'paused-calls' && readsScenario !== 'paused-wide') return null;
   const at = `${new Date(Math.ceil(pausedUntil / 60_000) * 60_000).toISOString().slice(11, 16)} UTC`;
+  if (readsScenario === 'paused-wide')
+    return { status: 429, body: { error: { code: 'rate_limited', message: `You’ve made 5 broad searches (by part of an email address, or with a filter) in the last 5 minutes, the most allowed. Searching by a full email address still works. Try again at ${at}.`, retryAt: pausedUntil, limitKind: 'wide' } } };
   if (readsScenario === 'paused-calls') return { status: 429, body: { error: { code: 'rate_limited', message: `You’ve made 30 user look-ups in the last 5 minutes, the most allowed. Try again at ${at}.`, retryAt: pausedUntil, limitKind: 'calls' } } };
   return { status: 429, body: { error: { code: 'rate_limited', message: `You’ve read 300 user records in the last 5 minutes, the most allowed. Try again at ${at}.`, retryAt: pausedUntil, limitKind: 'records' } } };
 }
@@ -160,7 +165,10 @@ async function apiAnswer(method: string, url: URL, body: Record<string, unknown>
     if (a.resumed) feesResumed = true;
     return a;
   }
-  if (/^\/api\/users\/(search|get)$/u.test(p) && readsRefusal()) return readsRefusal()!;
+  // paused-wide refuses only a broad search (a part of an email or a filter), as the issuer does; the list and a full
+  // email still answer.
+  const broad = p === '/api/users/search' && ((typeof body.q === 'string' && body.q.trim() !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(body.q.trim())) || body.provider !== undefined || body.appId !== undefined || body.unverifiedOnly === true);
+  if (/^\/api\/users\/(search|get)$/u.test(p) && readsRefusal() && (readsScenario !== 'paused-wide' || broad)) return readsRefusal()!;
   if (p === '/api/users/search') return ok(data.userSearch);
   if (p === '/api/users/find') return body.ticket ? ok({ users: [data.walletUser] }) : refuse(400, 'bad_request', 'A support reference (ticket: 1–64 letters, digits or ._#:-) is required to find a user');
   if (p === '/api/users/get') return body.ticket ? ok(data.userGet(String(body.provider), String(body.sub))) : refuse(400, 'bad_request', 'A support reference (ticket: 1–64 letters, digits or ._#:-) is required to open a user');

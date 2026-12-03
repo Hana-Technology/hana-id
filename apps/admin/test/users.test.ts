@@ -11,6 +11,7 @@ import { UNVERIFIED_CLAIM_WARNING, internalIdOf, supportIdOf } from '@hana-id/co
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index.ts';
+import { DIRECTORY_TEST_STAFF } from './directory-staff.ts';
 import { ADMIN, CSRF, STAFF_EMAIL, adminRequest, downBinding, envWith, identityViews, json, nearCalls, overrideBinding, seedHotApp, setNearDown, staffJwt, stubNetwork, useFakeEmail, viewKey } from './helpers.ts';
 
 beforeEach(async () => {
@@ -82,10 +83,16 @@ async function seedName(provider: string, sub: string, givenName: string | null,
 const issuerAudit = async () => (await env.ISSUER_TEST_DB.prepare('SELECT staff, action, ticket, detail FROM email_admin_audit ORDER BY id').all<{ staff: string; action: string; ticket: string | null; detail: string }>()).results;
 
 /** A request to the Worker with another env (ISSUER replaced or removed). */
+/**
+ * A POST as a staff member of its own each time (test/directory-staff.ts): both Workers' staff lists include them, and
+ * each reader's broad searches (5 in any 5 minutes, D951 option a) stay out of the other tests' way.
+ */
+let ownStaff = 0;
 async function requestWith(e: typeof env, path: string, body: unknown): Promise<Response> {
+  const email = DIRECTORY_TEST_STAFF[ownStaff++ % DIRECTORY_TEST_STAFF.length]!;
   const headers = new Headers(CSRF);
-  headers.set('cf-access-jwt-assertion', await staffJwt());
-  return worker.fetch(new Request(`${ADMIN}${path}`, { method: 'POST', headers, body: JSON.stringify(body) }), e);
+  headers.set('cf-access-jwt-assertion', await staffJwt({ email }));
+  return worker.fetch(new Request(`${ADMIN}${path}`, { method: 'POST', headers, body: JSON.stringify(body) }), { ...e, STAFF_EMAILS: JSON.stringify([STAFF_EMAIL, email]) });
 }
 
 describe('POST /api/users/search (the issuer’s directory)', () => {
@@ -119,7 +126,7 @@ describe('POST /api/users/search (the issuer’s directory)', () => {
 
   it('passes the optional ticket and the filters through; refuses what the issuer refuses (a 2-character term)', async () => {
     await seedDirectory({ provider: 'email', sub: 'e1.q1', email: 'quinn@corp.example', apps: [{ appId: 'app_q', scopeId: 's1' }] }, { provider: 'google', sub: '9100', email: 'quinn@corp.example' });
-    const r = await json<{ users: { sub: string }[] }>(await adminRequest('/api/users/search', { body: { q: 'corp', provider: 'email', appId: 'app_q', ticket: 'ZD-77', limit: 500 } }));
+    const r = await json<{ users: { sub: string }[] }>(await requestWith(env, '/api/users/search', { q: 'corp', provider: 'email', appId: 'app_q', ticket: 'ZD-77', limit: 500 }));
     expect(r.users.map((u) => u.sub)).toEqual(['e1.q1']);
     expect((await issuerAudit())[0]).toMatchObject({ ticket: 'ZD-77' });
     const short = await adminRequest('/api/users/search', { body: { q: 'co' } });
@@ -135,9 +142,9 @@ describe('POST /api/users/search (the issuer’s directory)', () => {
       expect(JSON.stringify(await json(r))).not.toContain('sam@');
     }
     expect(await issuerAudit()).toEqual([]);
-    const ok = await json<{ users: { sub: string; email: string }[] }>(await adminRequest('/api/users/search', { body: { sub: '9300', ticket: 'ZD-93' } }));
+    const ok = await json<{ users: { sub: string; email: string }[] }>(await requestWith(env, '/api/users/search', { sub: '9300', ticket: 'ZD-93' }));
     expect(ok.users.map((u) => u.email)).toEqual(['sam@corp.example']);
-    const browse = await json<{ users: { sub: string }[] }>(await adminRequest('/api/users/search', { body: { q: 'corp' } }));
+    const browse = await json<{ users: { sub: string }[] }>(await requestWith(env, '/api/users/search', { q: 'corp' }));
     expect(browse.users.map((u) => u.sub)).toEqual(['9300']);
     expect((await issuerAudit()).map((a) => a.ticket)).toEqual(['ZD-93', null]);
     // The issuer holds the same rule on its own, for a caller that skips the BFF's check.
@@ -195,6 +202,24 @@ describe('POST /api/users/search (the issuer’s directory)', () => {
       limitKind: 'calls',
     });
     expect(fake.attempts).toEqual([]);
+    // The broad-search limit (D951 option a): its own words, which say a full email still works (the issuer names this
+    // limit only while that is true).
+    const wide = { limit: 5, windowMs: 5 * 60_000, retryAfterMs: 3 * 60_000, kind: 'wide' };
+    const byWide = envWith({ ISSUER: overrideBinding(env.ISSUER!, { search: async () => ({ ok: false, code: 'rate_limited', error: 'issuer words', rate: wide }) }) });
+    const w = await requestWith(byWide, '/api/users/search', { q: 'farah' });
+    expect([w.status, w.headers.get('retry-after')]).toEqual([429, '180']);
+    expect((await json<{ error: unknown }>(w)).error).toEqual({
+      code: 'rate_limited',
+      message: 'You’ve made 5 broad searches (by part of an email address, or with a filter) in the last 5 minutes, the most allowed. Searching by a full email address still works. Try again at 14:04 UTC.',
+      retryAt: t + 3 * 60_000,
+      limitKind: 'wide',
+    });
+    // A newer issuer's limit this Worker has no words for: the issuer's own words, still with when to try again.
+    const newer = envWith({ ISSUER: overrideBinding(env.ISSUER!, { search: async () => ({ ok: false, code: 'rate_limited', error: 'Some new limit reached. Try again in 2 min.', rate: { limit: 9, windowMs: 300_000, retryAfterMs: 120_000, kind: 'future' } }) }) });
+    const n = await requestWith(newer, '/api/users/search', {});
+    expect([n.status, n.headers.get('retry-after')]).toEqual([429, '120']);
+    expect((await json<{ error: unknown }>(n)).error).toEqual({ code: 'rate_limited', message: 'Some new limit reached. Try again in 2 min.', retryAt: t + 120_000 });
+    expect(fake.attempts).toEqual([]);
     // An issuer from before D951 (`budget`, no `rate`): its own words, a minute, no time to show, still no email.
     const old = envWith({ ISSUER: overrideBinding(env.ISSUER!, { search: async () => ({ ok: false, code: 'rate_limited', error: 'This staff member’s directory row budget is used up', budget: { window: '1h', limit: 500, retryAfterMs: 20 * 60_000 } }) }) });
     const o = await requestWith(old, '/api/users/search', {});
@@ -227,15 +252,19 @@ describe('GET /api/me/directory-reads (the Your account page, D951)', () => {
   it('when blocked, retryAt says when a read fits again; no issuer, or one that fails, is directory_unavailable', async () => {
     const t = Date.UTC(2026, 11, 2, 9, 0, 0);
     vi.spyOn(Date, 'now').mockReturnValue(t);
-    const blocked = envWith({ ISSUER: overrideBinding(env.ISSUER!, { readCount: async () => ({ ok: true, recent: { count: 300, limit: 300, windowMs: 300_000, retryAfterMs: 90_000 }, calls: { count: 30, limit: 30, windowMs: 300_000, retryAfterMs: 30_000 }, today: { day: '2026-12-02', count: 1200, alertAfter: 2000, alerted: false } }) }) });
+    const blocked = envWith({ ISSUER: overrideBinding(env.ISSUER!, { readCount: async () => ({ ok: true, recent: { count: 300, limit: 300, windowMs: 300_000, retryAfterMs: 90_000 }, calls: { count: 30, limit: 30, windowMs: 300_000, retryAfterMs: 30_000 }, wide: { count: 5, limit: 5, windowMs: 300_000, retryAfterMs: 60_000 }, today: { day: '2026-12-02', count: 1200, alertAfter: 2000, alerted: false } }) }) });
     expect(await json(await readsWith(blocked))).toEqual({
       recent: { count: 300, limit: 300, windowMs: 300_000, retryAt: t + 90_000 },
       calls: { count: 30, limit: 30, windowMs: 300_000, retryAt: t + 30_000 },
+      wide: { count: 5, limit: 5, windowMs: 300_000, retryAt: t + 60_000 },
       today: { day: '2026-12-02', count: 1200, alertAfter: 2000, alerted: false },
     });
     // An issuer from before the look-up limit sends no `calls`: null, and the page shows records only.
     const older = envWith({ ISSUER: overrideBinding(env.ISSUER!, { readCount: async () => ({ ok: true, recent: { count: 3, limit: 300, windowMs: 300_000, retryAfterMs: null }, today: { day: '2026-12-02', count: 3, alertAfter: 2000, alerted: false } }) }) });
-    expect(await json(await readsWith(older))).toMatchObject({ calls: null });
+    expect(await json(await readsWith(older))).toMatchObject({ calls: null, wide: null });
+    // An issuer with the look-up limit but before the broad-search one: `wide` null, the page shows two counts.
+    const middle = envWith({ ISSUER: overrideBinding(env.ISSUER!, { readCount: async () => ({ ok: true, recent: { count: 3, limit: 300, windowMs: 300_000, retryAfterMs: null }, calls: { count: 1, limit: 30, windowMs: 300_000, retryAfterMs: null }, today: { day: '2026-12-02', count: 3, alertAfter: 2000, alerted: false } }) }) });
+    expect(await json(await readsWith(middle))).toMatchObject({ calls: { count: 1 }, wide: null });
     vi.restoreAllMocks();
     await stubNetwork();
     expect((await readsWith(envWith({ ISSUER: undefined }))).status).toBe(503);

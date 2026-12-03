@@ -45,6 +45,7 @@ import {
   directoryHealthInput,
   directorySearchInput,
   isFullAddress,
+  isWideDirectorySearch,
 } from '@hana-id/console-core';
 import { normalizeEmail } from '@hana-id/email';
 import { BUILD_ID_RE } from '@hana-id/env/build-id';
@@ -142,26 +143,31 @@ const limiterStub = (env: Env, staff: string) => env.RATE_LIMITER.get(env.RATE_L
 
 type Grant = { ok: true; granted: number; at: number };
 
-/** The refusal's words: the issuer's own, shown as they are by an admin Worker from before D951. */
-const limitWords = (r: DirectoryRateRefusal): string =>
-  `${r.kind === 'calls' ? `Look-up limit reached: ${r.limit} user look-ups` : `Read limit reached: ${r.limit} user records`} in ${Math.round(r.windowMs / 60_000)} minutes. Try again in ${Math.max(1, Math.ceil(r.retryAfterMs / 60_000))} min.`;
+/** The refusal's words: the issuer's own, shown as they are by an admin Worker that doesn't know the refusal's kind. */
+const limitWords = (r: DirectoryRateRefusal): string => {
+  const mins = Math.round(r.windowMs / 60_000);
+  const again = `Try again in ${Math.max(1, Math.ceil(r.retryAfterMs / 60_000))} min.`;
+  if (r.kind === 'wide') return `Wide search limit reached: ${r.limit} searches by part of an email or by a filter in ${mins} minutes. A full email address can still be searched. ${again}`;
+  return `${r.kind === 'calls' ? `Look-up limit reached: ${r.limit} user look-ups` : `Read limit reached: ${r.limit} user records`} in ${mins} minutes. ${again}`;
+};
+const LIMIT_LOG = { records: 'directory:read:5m', calls: 'directory:calls:5m', wide: 'directory:wide:5m' } as const;
 
 /**
  * Takes one call and up to `want` rows from the read limits. A limiter that doesn't answer throws (as before D951):
  * nothing is read and the admin Worker answers `directory_unavailable`, so reads fail closed, never open. The object
  * reckons the window on its own clock (D951 after PR 183's review): no time taken here before the staff check's awaits.
  */
-async function takeRows(env: Env, staff: string, want: number, requestId: string): Promise<Grant | Fail> {
+async function takeRows(env: Env, staff: string, want: number, requestId: string, wide = false): Promise<Grant | Fail> {
   let g: Awaited<ReturnType<ReturnType<typeof limiterStub>['takeDirectoryRows']>>;
   try {
-    g = await limiterStub(env, staff).takeDirectoryRows(DIRECTORY_READ_POLICY, want, undefined, staff);
+    g = await limiterStub(env, staff).takeDirectoryRows(DIRECTORY_READ_POLICY, want, undefined, staff, wide);
   } catch (err) {
     log({ event: 'directory_unavailable', requestId, outcome: 'error', code: 'rate_limiter' }, 'error');
     throw err;
   }
   if (g.ok) return g;
   const rate: DirectoryRateRefusal = { limit: g.limit, windowMs: g.windowMs, retryAfterMs: g.retryAfterMs, kind: g.kind };
-  log({ event: 'directory_rate_limited', requestId, outcome: 'rejected', code: 'rate_limited', limit: g.kind === 'calls' ? 'directory:calls:5m' : 'directory:read:5m' }, 'warn');
+  log({ event: 'directory_rate_limited', requestId, outcome: 'rejected', code: 'rate_limited', limit: LIMIT_LOG[g.kind] }, 'warn');
   return fail('rate_limited', limitWords(rate), rate);
 }
 
@@ -313,15 +319,19 @@ export class DirectoryRpc extends WorkerEntrypoint<Env> {
         where.push(`(${CLAIM} > ? OR (${CLAIM} = ? AND ${after}))`);
         binds.push(k.claim, k.claim, k.seen, k.seen, k.provider, k.provider, k.sub);
       } else {
-        where.push(after);
-        binds.push(k.seen, k.seen, k.provider, k.provider, k.sub);
+        // `last_seen_ms <= ?` first (implied by `after`): it lets the `last_seen_ms` index start at the cursor, so a later
+        // page of the list reads about a page of rows, not the whole table twice (D951, option a: measured).
+        where.push(`ue.last_seen_ms <= ? AND ${after}`);
+        binds.push(k.seen, k.seen, k.seen, k.provider, k.provider, k.sub);
       }
     }
     const order = `ORDER BY ${byClaim ? `${CLAIM} ASC, ` : ''}ue.last_seen_ms DESC, ue.provider ASC, ue.sub ASC`;
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
     const limit = i.limit ?? DIRECTORY_PAGE_DEFAULT;
-    const grant = await takeRows(this.env, who.email, limit, i.requestId);
+    // A search no index narrows (a part of an address, a sub alone, a filter) is also a wide search (D951, option a):
+    // refused past its own limit before any D1 query.
+    const grant = await takeRows(this.env, who.email, limit, i.requestId, isWideDirectorySearch(i));
     if (!grant.ok) return grant;
 
     // `detail`: the filters, the address term only as its keyed hash, whether this is a later page, and (in SQL, from

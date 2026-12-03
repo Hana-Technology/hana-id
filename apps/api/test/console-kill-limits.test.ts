@@ -14,6 +14,7 @@ import type { ConsoleAdmission, RateLimiter } from '../src/rate-limiter.ts';
 import { CONSOLE_COSTS, ConsoleRpc } from '../src/rpc/console.ts';
 import { ORIGIN } from './helpers.ts';
 import { autoApprovePolicy } from './vault-helpers.ts';
+import { consoleIn, inside } from './limiter-helpers.ts';
 import { adminRpc, appRow, consoleRpc, hana, member, newOrg, orgApp, ownClock, rows } from './rpc-helpers.ts';
 
 afterEach(() => vi.restoreAllMocks());
@@ -39,15 +40,8 @@ type Bk = { tokens: number; at: number } | null;
 /** Buckets' stored states and the object's clock. */
 const storedIn = (st: DurableObjectState, keys: string[]) => ({ clock: st.storage.kv.get<number>('clock') ?? 0, all: keys.map((k) => st.storage.kv.get<{ tokens: number; at: number }>(k) ?? null) as Bk[] });
 const stored = (stub: Stub, keys: string[]) => runInDurableObject(stub, (_i, st) => storedIn(st, keys));
-/**
- * D953 (as platform-limits.test.ts): a test of thousands of calls runs them inside the object, straight to the
- * instance: the same methods on the same storage, in the same order and at the same simulated times as through the
- * stub, without a Worker round trip per call (the round trips were these tests' whole cost, and grew 30-fold and more
- * under the API suite's own load). The tests of a few calls, and the real handlers', still go through the stub.
- */
-const inside = <R>(stub: Stub, body: (o: RateLimiter, st: DurableObjectState) => R): Promise<R> => runInDurableObject(stub, (o: RateLimiter, st) => body(o, st));
-const ordinaryIn = (o: RateLimiter, org: string, cost: number, at: number) => o.consoleAdmit({ org, cost, limits: L }, at);
-const killIn = (o: RateLimiter, org: string, cost: number, at: number) => o.consoleAdmit({ org, cost, killSwitch: true, limits: L }, at);
+/** D953: the long simulated-time tests make their calls inside the object (limiter-helpers.ts says why). */
+const { ordinary: ordinaryIn, kill: killIn } = consoleIn;
 const held = (b: Bk, def: { ratePerS: number; burst: number }, at: number) => (b ? Math.min(def.burst, b.tokens + (Math.max(0, at - b.at) / 1000) * def.ratePerS) : def.burst);
 
 /** The console's kill switches and their costs (rpc/console.ts: `killSwitch`). */

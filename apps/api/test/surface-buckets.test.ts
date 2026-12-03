@@ -17,6 +17,7 @@ import type { ConsoleAdmission, PlatformAdmission, RateLimiter } from '../src/ra
 import { CONSOLE_COSTS } from '../src/rpc/console.ts';
 import { freshNow, seedKey, send } from './platform-helpers.ts';
 import { orgApp } from './rpc-helpers.ts';
+import { consoleIn, inside, platformIn } from './limiter-helpers.ts';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -38,17 +39,9 @@ const pOrdinary = (s: Stub, org: string, cost: number, at: number) => s.platform
 const pKill = (s: Stub, org: string, cost: number, at: number) => s.platformAdmit({ org, cost, killSwitch: true, limits: P }, at);
 const cOrdinary = (s: Stub, org: string, cost: number, at: number) => s.consoleAdmit({ org, cost, limits: C }, at);
 const cKill = (s: Stub, org: string, cost: number, at: number) => s.consoleAdmit({ org, cost, killSwitch: true, limits: C }, at);
-/**
- * D953 (as platform-limits.test.ts): a test of thousands of calls runs them inside the object, straight to the
- * instance: the same methods on the same storage, in the same order and at the same simulated times as through the
- * stub, without a Worker round trip per call (the round trips were these tests' whole cost, and grew 30-fold and more
- * under the API suite's own load). The tests of a few calls, and the real handlers', still go through the stub.
- */
-const inside = <R>(s: Stub, body: (o: RateLimiter, st: DurableObjectState) => R): Promise<R> => runInDurableObject(s, (o: RateLimiter, st) => body(o, st));
-const pOrdinaryIn = (o: RateLimiter, org: string, cost: number, at: number) => o.platformAdmit({ org, cost, limits: P }, at);
-const pKillIn = (o: RateLimiter, org: string, cost: number, at: number) => o.platformAdmit({ org, cost, killSwitch: true, limits: P }, at);
-const cOrdinaryIn = (o: RateLimiter, org: string, cost: number, at: number) => o.consoleAdmit({ org, cost, limits: C }, at);
-const cKillIn = (o: RateLimiter, org: string, cost: number, at: number) => o.consoleAdmit({ org, cost, killSwitch: true, limits: C }, at);
+/** D953: the long simulated-time tests make their calls inside the object (limiter-helpers.ts says why). */
+const { ordinary: pOrdinaryIn, kill: pKillIn } = platformIn;
+const { ordinary: cOrdinaryIn, kill: cKillIn } = consoleIn;
 type Bk = { tokens: number; at: number } | null;
 /** Every bucket, list and marker the object holds (but its clock), and the clock. */
 const snapshotIn = (st: DurableObjectState) => {

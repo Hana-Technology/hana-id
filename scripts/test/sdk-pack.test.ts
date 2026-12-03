@@ -59,8 +59,13 @@ describe('buildPackage', () => {
     writeFileSync(join(dir, 'tsconfig.build.json'), JSON.stringify(tsconfig));
     return dir;
   }
+  // `lib` and `skipLibCheck`: the fixture's two small files need no DOM and no check of TypeScript's own declarations,
+  // which were nearly all of each compile's time (65 files, 0.7–1 s of checking on a loaded machine; 59 files and none
+  // with these). What buildPackage does with the output, which these tests are about, is the same.
   const options = {
     target: 'ES2022',
+    lib: ['ES2022'],
+    skipLibCheck: true,
     module: 'ESNext',
     moduleResolution: 'Bundler',
     strict: true,
@@ -73,7 +78,13 @@ describe('buildPackage', () => {
     types: [],
   };
 
-  it('cleans the outDir, emits JS, declarations and inlined maps, and fixes the declarations', () => {
+  // Each buildPackage runs tsc twice (its config, then the build), a Node process loading TypeScript each time: about
+  // 0.2–0.45 s a test alone, and 2–3.6 s with five runs side by side beside 32 CPU burners (load average about 280;
+  // 4.7–6.3 s, past vitest's 5 s, before the fixture's `lib` and `skipLibCheck`). The processes are the subject (the
+  // release build runs the real compiler), so these two get a limit of their own (D956).
+  const TSC_TEST_MS = 30_000;
+
+  it('cleans the outDir, emits JS, declarations and inlined maps, and fixes the declarations', { timeout: TSC_TEST_MS }, () => {
     const dir = fixture({ compilerOptions: { ...options, outDir: 'dist' }, include: ['src'] });
     mkdirSync(join(dir, 'dist'));
     writeFileSync(join(dir, 'dist', 'stale.js'), '');
@@ -88,7 +99,7 @@ describe('buildPackage', () => {
     expect(map.sourcesContent).toEqual(['export const a = 1;\n']);
   });
 
-  it('fails on a type error, and refuses an outDir that is the package itself or outside it', () => {
+  it('fails on a type error, and refuses an outDir that is the package itself or outside it', { timeout: TSC_TEST_MS }, () => {
     const bad = fixture({ compilerOptions: { ...options, outDir: 'dist', noEmitOnError: true }, include: ['src'] });
     writeFileSync(join(bad, 'src', 'a.ts'), 'export const a: number = "x";\n');
     expect(() => buildPackage(bad)).toThrow(/TS2322/u);

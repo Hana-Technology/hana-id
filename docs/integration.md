@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-03 (the linked sign-in's question: "That was me" or "I didn't do this"; proposed, not deployed); 2026-12-03 (SDK 0.5.2: windows open only in a click; the window that lost its app); 2026-12-02 (SDK 0.5.1: disconnect signs out), SDK 0.5.2.
+Last verified against code: 2026-12-03 (a linked sign-in's question: "That was me" or "I didn't do this", not deployed; SDK 0.5.2), SDK 0.5.2.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works

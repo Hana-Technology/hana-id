@@ -81,7 +81,8 @@ describe('buildPackage', () => {
   // Each buildPackage runs tsc twice (its config, then the build), a Node process loading TypeScript each time: about
   // 0.2–0.45 s a test alone, and 2–3.6 s with five runs side by side beside 32 CPU burners (load average about 280;
   // 4.7–6.3 s, past vitest's 5 s, before the fixture's `lib` and `skipLibCheck`). The processes are the subject (the
-  // release build runs the real compiler), so these two get a limit of their own (D956).
+  // release build runs the real compiler), so these two get a limit of their own, 30 s (about eight times the
+  // slowest run seen; D956).
   const TSC_TEST_MS = 30_000;
 
   it('cleans the outDir, emits JS, declarations and inlined maps, and fixes the declarations', { timeout: TSC_TEST_MS }, () => {

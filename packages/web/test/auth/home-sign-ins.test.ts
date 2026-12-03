@@ -371,7 +371,7 @@ describe('what it shows', () => {
     await shown(h);
     const me = rows()[0]!;
     expect([me.kind, me.role, me.you]).toEqual(['email', 'member', true]);
-    expect(me.text).toContain('choose “Remove this email” when asked. After that, it no longer opens this wallet, and signing in with it opens a new, empty wallet.');
+    expect(me.text).toContain('then choose “I didn’t do this”. After that, it no longer opens this wallet, and signing in with it opens a new, empty wallet.');
     expect(me.text).toContain(SIGN_IN_TEXT.removeOwnMoney);
     expect(me.text).toContain(SIGN_IN_TEXT.removeOwnNotAsked);
   });
@@ -669,14 +669,18 @@ describe('the contract’s own rules, copied from links.rs (not from the page’
 });
 
 describe('the lines that send the user to sign in (D874 as amended)', () => {
-  it('an added sign-in’s own removal: two sentences, the money advice, and what to do when it isn’t asked (an automatic same-address link, or “Don’t ask again on this device”)', () => {
-    for (const kind of ['email', 'google'] as const) {
-      const lines = pointerText({ kind: 'remove_own' }, row('member', 'e', { kind, you: true })).lines;
-      const label = kind === 'email' ? 'Remove this email' : 'Remove this Google account';
-      expect(lines[0]).toBe(`To remove it, sign in to this app with it and choose “${label}” when asked. After that, it no longer opens this wallet, and signing in with it opens a new, empty wallet.`);
+  it('an added sign-in’s own removal: two sentences naming the notice’s answer (D961), the money advice, and what to do when it isn’t asked (an automatic same-address link, or “That was me” before)', () => {
+    for (const [kind, auto, label] of [
+      ['email', false, '“I didn’t do this”'],
+      ['email', true, '“I didn’t do this”'],
+      ['google', false, '“I didn’t do this”'],
+      ['google', true, '“I didn’t do this” or “I don’t recognise it”'],
+    ] as const) {
+      const lines = pointerText({ kind: 'remove_own' }, row('member', 'e', { kind, you: true, auto })).lines;
+      expect(lines[0]).toBe(`To remove it, sign in to this app with it, then choose ${label}. After that, it no longer opens this wallet, and signing in with it opens a new, empty wallet.`);
       for (const sentence of lines[0]!.split(/(?<=\.) /u)) expect(sentence.split(' ').length, sentence).toBeLessThanOrEqual(22);
       expect(lines).toContain(SIGN_IN_TEXT.removeOwnMoney);
-      expect(lines).toContain('Not asked? Try signing in in a private window. If this was added automatically because both use the same address, you won’t be asked.');
+      expect(lines).toContain('Not asked? You may have chosen “That was me” in that browser before. Try signing in in a private window. If this was added automatically because both use the same address, you won’t be asked.');
     }
   });
 

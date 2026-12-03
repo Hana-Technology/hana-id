@@ -898,7 +898,7 @@ describe('D865: an active member’s own notice, and its removal of itself', () 
     expect(m.b.backend.count('/v1/link/unlink')).toBe(0);
   });
 
-  it('a link older than 7 days is still offered (the contract sets no window on a member’s own removal)', async () => {
+  it('a link older than 7 days, or 30 (D961’s proposed end, not built), is still offered: the contract sets no window on a member’s own removal, and a time end would let whoever made the link wait it out', async () => {
     const b = emailBrowser();
     b.backend.opened.add(hex(ik(G)));
     b.backend.link(G, E, { active: true, effectiveAtMs: 1_000 });

@@ -145,12 +145,13 @@ test('case A, not hosted: “Link and continue” sends a code to the address fi
   await expect(popup.locator('#link-banners')).toContainText('made when you signed in with e…@mail-e2e.example.com. You confirmed that address with a code, so signing in with Google now opens that same wallet.');
   await clickClosing(popup, '#banner-done');
 
-  // Linked: the next Google login opens the email wallet, after the member's own notice (D865: Keep it); a later one on
-  // this device with no screen at all.
+  // Linked: the next Google login opens the email wallet, after the member's own notice (D865; D961: That was me); a
+  // later one on this device with no screen at all.
   await logout(page, 'out2');
   const again = await googleStart(page, 'again');
-  await expect(again.locator('h1')).toHaveText('This Google account now also opens another wallet');
-  await again.click('#member-dont-ask');
+  await expect(again.locator('h1')).toHaveText('This Google account and an email address open the same wallet');
+  await expect(again.locator('#member-link-what')).toContainText('Anyone who can sign in with that email address can use the money in this wallet.');
+  await again.click('#member-was-me');
   expect(await okValue(page, 'again')).toEqual(wallet);
   await logout(page, 'out3');
   const third = await googleStart(page, 'third');
@@ -211,7 +212,7 @@ test('case B, Google-hosted: a Google wallet, then the same Gmail by email: “L
   await clickAction(page, 'again', 'loginWith', { method: 'email' });
   const second = await p2;
   await emailCode(second, to);
-  await second.click('#member-dont-ask');
+  await second.click('#member-was-me');
   expect(await okValue(page, 'again')).toEqual(wallet);
   await logout(page, 'out3');
   expect(await emailLogin(page, to, 'third')).toEqual(wallet);
@@ -410,7 +411,8 @@ test('D864/D865: the waiting period ends before the code is typed: “can’t be
   expect(requests.count(`${API_URL}/v1/link/cancel`)).toBe(0);
   // The member's own removal from here: its confirmation, one more code, unlink_identity.
   await popup.click('#link-active-remove');
-  await expect(popup.locator('h1')).toHaveText('Remove this email from that wallet?');
+  await expect(popup.locator('h1')).toHaveText('Remove this email address from that wallet?');
+  await expect(popup.locator('#member-remove-later')).toHaveCount(0);
   const again = await codeCount(to);
   await popup.click('#member-remove-confirm');
   await enterCode(popup, to, again);
@@ -423,9 +425,10 @@ test('D864/D865: the waiting period ends before the code is typed: “can’t be
 // screens are saved at phone width.
 
 /** Case B, Google-hosted: a Google wallet, the Gmail address linked to it at once ("Link and continue"), logged out. */
-async function activeMember(page: Page, info: TestInfo, google: GoogleStub, tag: string): Promise<{ to: string; wallet: { stellar: string; evm: string } }> {
+async function activeMember(page: Page, info: TestInfo, google: GoogleStub, tag: string): Promise<{ to: string; sub: string; wallet: { stellar: string; evm: string } }> {
   const to = gmail(info, tag);
-  google.accounts = [{ sub: newSub(), label: tag.toUpperCase(), email: to, emailVerified: true }];
+  const sub = newSub();
+  google.accounts = [{ sub, label: tag.toUpperCase(), email: to, emailVerified: true }];
   await emailApp(page);
   const first = await googleStart(page, 'google');
   await closeOf(first);
@@ -442,7 +445,7 @@ async function activeMember(page: Page, info: TestInfo, google: GoogleStub, tag:
   expect(await okValue(page, 'link')).toEqual(wallet);
   await clickClosing(linking, '#banner-done');
   await logout(page, 'out2');
-  return { to, wallet };
+  return { to, sub, wallet };
 }
 
 /** An email login of `to` up to the member's own notice; the login waits on it. */
@@ -456,31 +459,53 @@ async function toMemberNotice(page: Page, to: string, name: string): Promise<Pag
   return popup;
 }
 
-test('D865: an active email member is asked first; Not now opens the shared wallet and asks again next time; Don’t ask again doesn’t', async ({ page, google, browserName }, info) => {
+test('D865, D961: an active email member is asked first; I didn’t do this, then Sign in for now, opens the shared wallet and asks again next time; That was me doesn’t', async ({ page, google, browserName }, info) => {
   const { to, wallet } = await activeMember(page, info, google, 'mk');
   const popup = await toMemberNotice(page, to, 'member');
-  await expect(popup.locator('h1')).toHaveText('This email now also opens another wallet');
-  await expect(popup.locator('#member-link-what')).toContainText('this email opens a wallet that a Google account also opens. Whoever holds that Google account can open it too.');
-  await expect(popup.locator('#member-dont-ask')).toHaveText('Don’t ask again on this device');
+  await expect(popup.locator('h1')).toHaveText('This email address and a Google account open the same wallet');
+  await expect(popup.locator('#member-link-what')).toContainText('Anyone who can sign in with that Google account can use the money in this wallet.');
+  await expect(popup.locator('#member-was-me')).toHaveText('That was me');
+  await expect(popup.locator('#member-not-me')).toHaveText('I didn’t do this');
+  await expect(popup.locator('#member-not-now, #member-dont-ask')).toHaveCount(0);
   await shot(popup, 'member-notice', browserName);
-  await popup.click('#member-not-now');
+  // To move money out first: I didn't do this, then Sign in for now (stores nothing).
+  await popup.click('#member-not-me');
+  await popup.click('#member-remove-later');
   expect(await okValue(page, 'member')).toEqual(wallet);
   await logout(page, 'out3');
-  // Not now stored nothing: asked again.
+  // Sign in for now stored nothing: asked again.
   const second = await toMemberNotice(page, to, 'member2');
-  await second.click('#member-dont-ask');
+  await second.click('#member-was-me');
   expect(await okValue(page, 'member2')).toEqual(wallet);
   await logout(page, 'out4');
-  // The same device after "Don't ask again": no question, the shared wallet as before.
+  // The same browser after "That was me": no question, the shared wallet as before.
   expect(await emailLogin(page, to, 'again')).toEqual(wallet);
+});
+
+test('D961: That was me is kept for that one link: after a removal and a new link of the same pair, the same browser is asked again', async ({ page, google }, info) => {
+  const { to, sub, wallet } = await activeMember(page, info, google, 'ml');
+  const first = await toMemberNotice(page, to, 'member');
+  await first.click('#member-was-me');
+  expect(await okValue(page, 'member')).toEqual(wallet);
+  const kept = await page.context().storageState();
+  expect(kept.origins.flatMap((o) => o.localStorage.map((x) => x.name)).filter((n) => n.startsWith('hana.ml.'))).toHaveLength(1);
+  await logout(page, 'out3');
+  // The same link, a second time: no question.
+  expect(await emailLogin(page, to, 'kept')).toEqual(wallet);
+  await logout(page, 'out4');
+  // The link's start time moves (the stack's chain, standing in for a removal and a new link of the same pair): a new
+  // start time, so a new id: asked again in this same browser.
+  expect((await (await fetch(`${API_URL}/__e2e/links/age`, { method: 'POST', body: JSON.stringify({ rootSub: sub, ageMs: 60_000 }) })).json()) as unknown).toEqual({ moved: 1 });
+  const popup = await toMemberNotice(page, to, 'member2');
+  await expect(popup.locator('#member-was-me')).toBeVisible();
 });
 
 test('D865: Remove (confirm, one more code): the email leaves the Google wallet; its next sign-in opens a new wallet of its own', async ({ page, google, requests, browserName }, info) => {
   const { to, wallet } = await activeMember(page, info, google, 'mr');
   const popup = await toMemberNotice(page, to, 'member');
-  await popup.click('#member-remove');
-  await expect(popup.locator('h1')).toHaveText('Remove this email from that wallet?');
-  await expect(popup.locator('#member-confirm-money')).toContainText('If you added money to that wallet, move it out first.');
+  await popup.click('#member-not-me');
+  await expect(popup.locator('h1')).toHaveText('Remove this email address from that wallet?');
+  await expect(popup.locator('#member-confirm-money')).toContainText('Added money to that wallet? Move it out first');
   await shot(popup, 'member-confirm', browserName);
   const before = await codeCount(to);
   await popup.click('#member-remove-confirm');
@@ -527,7 +552,7 @@ test('D865: a link that became active after its waiting period, long ago, is sti
   await logout(page, 'out2');
   expect((await (await fetch(`${API_URL}/__e2e/links/expire`, { method: 'POST', body: JSON.stringify({ rootSub: sub }) })).json()) as unknown).toEqual({ moved: 1 });
   const popup = await toMemberNotice(page, to, 'member');
-  await expect(popup.locator('#member-remove')).toHaveText('Remove this email');
+  await expect(popup.locator('#member-not-me')).toHaveText('I didn’t do this');
 });
 
 test('an email wallet’s key export: the export window’s child popup takes an email code, and the key is that wallet’s', async ({ page }, info) => {

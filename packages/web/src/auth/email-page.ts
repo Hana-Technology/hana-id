@@ -67,12 +67,13 @@
 //   commitment for this email only, answered `as: 'proof'`) or "Keep the link" (closes; nothing changes). Then
 //   `link_cancel`: the link was cancelled, was already gone, can't be cancelled any more (the waiting period ended:
 //   the notice mail's stronger advice), or wasn't cancelled (what to do next, with the code for support).
-// - `member_link` (D865): before the sign-in goes on, this sign-in is an active member of a wallet another sign-in
-//   opens: "Remove this email" (a confirmation step that says what removing costs, then `{choice: 'remove'}`: the
-//   sign-in stops, and `member_remove` asks for one more code, or Google, over the vault's `link_change` "unlink"
-//   commitment), "Not now" (`{choice: 'keep'}`: the sign-in goes on; asked again next time) or the smaller "Don't ask
-//   again on this device" (the same, and this device isn't asked again about this link: `localStorage` on
-//   authOrigin, `hana.ml.<linkId>`). Then `member_removed`: removed, already removed, not removed or not known.
+// - `member_link` (D865, words D961): before the sign-in goes on, this sign-in is an active member of a wallet another
+//   sign-in opens: "That was me" (`{choice: 'keep'}`: the sign-in goes on, and this browser isn't asked again about
+//   this link: `localStorage` on authOrigin, `hana.ml.<linkId>`) or "I didn't do this" (a confirmation step that says
+//   what removing does and doesn't do: "Yes, remove it" answers `{choice: 'remove'}`: the sign-in stops, and
+//   `member_remove` asks for one more code, or Google, over the vault's `link_change` "unlink" commitment; "Sign in
+//   for now" answers `{choice: 'keep'}` and stores nothing, so it asks again next time). Then `member_removed`:
+//   removed, already removed, not removed or not known.
 //
 // - pk_test_ apps (the login entry carries /login's timings): this step's stages ride in the relay slot with the token
 //   (timings.ts `emailLoad` … `emailVerify`), each a sum of durations on this page's clock. Nothing else is measured.
@@ -1932,7 +1933,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       });
       memberMethod = 'email';
       memberOther = waitingOther.replace(/^that /u, '');
-      removeB.addEventListener('click', () => showMemberConfirm({ method: 'email', otherAccount: memberOther }, slot, () => showLinkCancel(n, slot)));
+      removeB.addEventListener('click', () => showMemberConfirm({ method: 'email', otherAccount: memberOther, canSignIn: false }, slot, () => showLinkCancel(n, slot)));
       actions = [removeB, closeB];
     }
     d.show(
@@ -1951,7 +1952,11 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
 
   // ---- D865: an active member's own notice ----
 
-  /** The device remembers that the user kept this link (D865): authOrigin's localStorage, the link's opaque id only. */
+  /**
+   * The browser remembers "That was me" for this one link (D865, D961): authOrigin's localStorage, the link's opaque id
+   * only. The id is the vault's hash of the wallet's first sign-in, this sign-in and the time the link started working
+   * on chain, so another link (a new one of the same pair, or into another wallet) has another id and asks again.
+   */
   const KEPT_PREFIX = 'hana.ml.';
   const keptHere = (linkId: string): boolean => {
     try {
@@ -1969,20 +1974,26 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     }
   };
 
-  /** The words for this sign-in and the other one, by method. */
+  /**
+   * The words for this sign-in and the other one, by method (D961). The page knows the other sign-in by its kind only
+   * (the notice carries no address or account name), so it is "an email address" or "a Google account".
+   */
   const memberWords = (method: string, rootProvider: string) => {
-    const self = method === 'google' ? 'Google account' : 'email';
-    const other = rootProvider === 'google' ? 'Google account' : 'email';
-    const article = (w: string) => (w === 'email' ? 'an email' : 'a Google account');
+    const self = method === 'google' ? 'Google account' : 'email address';
+    const other = rootProvider === 'google' ? 'Google account' : 'email address';
+    const article = (w: string) => (w === 'email address' ? 'an email address' : 'a Google account');
     return { self, other, otherA: article(other) };
   };
 
   /**
-   * This sign-in opens a wallet that another sign-in (the wallet's first) also opens: whoever holds that one can open it
-   * too. "Remove this email" goes to a confirmation that says what removing costs; "Not now" goes on with the sign-in
-   * and stores nothing (asked again next time); the smaller "Don't ask again on this device" goes on and stores the
-   * link's id. A link that may have been made automatically (`how: 'automatic'`) is told in words that don't push
-   * removal, in a blue box, with Not now first and Remove not in red.
+   * D961 (proposed, awaiting the Tech Lead's ok; replaces D865's words): this sign-in and another (the wallet's first)
+   * open the same wallet, since the date the link started working; anyone who can sign in with the other can use the
+   * money in it. Two answers of equal weight: "That was me" goes on with the sign-in and remembers it for this link in
+   * this browser (`hana.ml.<linkId>`, as D865's "Don't ask again on this device" did); "I didn't do this" goes to the
+   * removal's confirmation, which says what removing does and doesn't do, and still lets the user sign in once to move
+   * money out first. A link that may have been made automatically (`how: 'automatic'`) gets a blue box, the likely
+   * reason, and "That's my email address" / "I don't recognise it". No time limit: the notice shows until "That was
+   * me" in this browser, however old the link (a hard end would let whoever made the link wait it out, D961).
    */
   function showMemberLink(n: Extract<FollowNotice, { t: 'member_link' }>, slot: number): void {
     if (keptHere(n.linkId)) {
@@ -1994,10 +2005,9 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     memberOther = w.other;
     const since = dateText(n.sinceMs);
     const automatic = n.how === 'automatic';
-    const removeB = d.h('button', { class: `${automatic ? BTN.secondary : BTN.danger} jp-btn-lg`, attrs: { type: 'button', id: 'member-remove' } }, `Remove this ${w.self}`);
-    const notNowB = d.h('button', { class: `${BTN.secondary} jp-btn-lg`, attrs: { type: 'button', id: 'member-not-now' } }, 'Not now');
-    const dontAskB = d.h('button', { class: 'link', attrs: { type: 'button', id: 'member-dont-ask' } }, 'Don’t ask again on this device');
-    const all = [removeB, notNowB, dontAskB];
+    const wasMeB = d.h('button', { class: `${BTN.secondary} jp-btn-lg`, attrs: { type: 'button', id: 'member-was-me' } }, automatic ? `That’s my ${w.other}` : 'That was me');
+    const notMeB = d.h('button', { class: `${BTN.secondary} jp-btn-lg`, attrs: { type: 'button', id: 'member-not-me' } }, automatic ? 'I don’t recognise it' : 'I didn’t do this');
+    const all = [wasMeB, notMeB];
     let chosen = false;
     const go = (f: () => void) => () => {
       if (chosen) return;
@@ -2005,9 +2015,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       for (const b of all) b.setAttribute('disabled', '');
       f();
     };
-    removeB.addEventListener('click', go(() => showMemberConfirm({ method: n.method, otherAccount: w.other }, slot, () => showMemberLink(n, slot))));
-    notNowB.addEventListener('click', go(() => void answer(slot, { choice: 'keep' })));
-    dontAskB.addEventListener(
+    notMeB.addEventListener('click', go(() => showMemberConfirm({ method: n.method, otherAccount: w.other, canSignIn: true }, slot, () => showMemberLink(n, slot))));
+    wasMeB.addEventListener(
       'click',
       go(() => {
         keepHere(n.linkId);
@@ -2018,54 +2027,62 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       d.h(
         'section',
         { class: 'panel', attrs: { id: 'member-link', 'data-how': n.how } },
-        d.h('h1', {}, `This ${w.self} now also opens another wallet`),
+        d.h('h1', {}, `This ${w.self} and ${w.otherA} open the same wallet`),
         header(),
-        alert(d, automatic ? 'info' : 'warning', { class: 'note', attrs: { role: automatic ? 'status' : 'alert', id: 'member-link-what' } }, `Since ${since}, this ${w.self} opens a wallet that ${w.otherA} also opens. Whoever holds that ${w.other} can open it too.`),
+        alert(d, automatic ? 'info' : 'warning', { class: 'note', attrs: { role: automatic ? 'status' : 'alert', id: 'member-link-what' } }, `The link started working on ${since}. Anyone who can sign in with that ${w.other} can use the money in this wallet.`),
         d.h(
           'p',
           { attrs: { id: 'member-link-advice' } },
           automatic
-            ? `This usually happens when that ${w.other} is your own Gmail or Google Workspace address. If you don’t recognise it, remove this ${w.self} from it.`
-            : `If you didn’t set this up, remove this ${w.self} from it.`,
+            ? `This usually happens when that ${w.other} is your own Gmail or Google Workspace address. If it’s yours, there’s nothing to do.`
+            : 'If you linked them, there’s nothing to do. If you didn’t, choose I didn’t do this.',
         ),
-        d.h('div', { class: 'actions stack' }, ...(automatic ? [notNowB, removeB] : [removeB, notNowB])),
-        d.h('p', { class: 'muted', attrs: { id: 'member-link-keep' } }, 'If you set this up yourself, you can choose Don’t ask again on this device.'),
-        d.h('p', { class: 'muted links' }, dontAskB),
+        d.h('div', { class: 'actions stack' }, wasMeB, notMeB),
+        d.h('p', { class: 'muted', attrs: { id: 'member-link-keep' } }, `If you choose ${automatic ? `That’s my ${w.other}` : 'That was me'}, this browser won’t ask about this link again.`),
       ),
     );
     notice = 'member_link';
     settle('member_link');
   }
 
-  /** Before removing: what it costs (the one thing it can't undo for this user), then "Remove it" or "Go back". */
-  function showMemberConfirm(c: { method: string; otherAccount: string }, slot: number, onBack: () => void): void {
-    const w = { self: c.method === 'google' ? 'Google account' : 'email', other: c.otherAccount };
-    const go = d.h('button', { class: `${BTN.danger} jp-btn-lg`, attrs: { type: 'button', id: 'member-remove-confirm' } }, 'Remove it');
+  /**
+   * Before removing (D961's words): what removing does (this sign-in stops opening that wallet) and doesn't do (the
+   * wallet and its contents stay with the other sign-in; this sign-in's own account isn't changed), what the next
+   * sign-in opens, and the check that follows; then "Yes, remove it" or "Go back". `canSignIn` (the member's own
+   * notice, whose sign-in is still waiting): "Sign in for now" goes on with the sign-in and stores nothing, so a user
+   * who added money can move it out first and is asked again next time (D865's "Not now", moved here). From D864's
+   * "can't be cancelled any more" screen the sign-in has already ended, so there is no such button.
+   */
+  function showMemberConfirm(c: { method: string; otherAccount: string; canSignIn: boolean }, slot: number, onBack: () => void): void {
+    const w = { self: c.method === 'google' ? 'Google account' : 'email address', other: c.otherAccount };
+    const go = d.h('button', { class: `${BTN.danger} jp-btn-lg`, attrs: { type: 'button', id: 'member-remove-confirm' } }, 'Yes, remove it');
+    const later = c.canSignIn ? d.h('button', { class: `${BTN.secondary} jp-btn-lg`, attrs: { type: 'button', id: 'member-remove-later' } }, 'Sign in for now') : null;
     const back = d.h('button', { class: `${BTN.secondary} jp-btn-lg`, attrs: { type: 'button', id: 'member-remove-back' } }, 'Go back');
+    const all = [go, later, back].filter((b): b is HTMLElement => b !== null);
     let chosen = false;
-    go.addEventListener('click', () => {
+    const once = (f: () => void) => () => {
       if (chosen) return;
       chosen = true;
-      go.setAttribute('disabled', '');
-      back.setAttribute('disabled', '');
-      void answer(slot, { choice: 'remove' });
-    });
-    back.addEventListener('click', () => {
-      if (chosen) return;
-      chosen = true;
-      onBack();
-    });
+      for (const b of all) b.setAttribute('disabled', '');
+      f();
+    };
+    go.addEventListener('click', once(() => void answer(slot, { choice: 'remove' })));
+    later?.addEventListener('click', once(() => void answer(slot, { choice: 'keep' })));
+    back.addEventListener(
+      'click',
+      once(() => onBack()),
+    );
     d.show(
       d.h(
         'section',
         { class: 'panel', attrs: { id: 'member-confirm' } },
         d.h('h1', {}, `Remove this ${w.self} from that wallet?`),
         header(),
-        alert(d, 'danger', { class: 'note', attrs: { role: 'alert', id: 'member-confirm-what' } }, `After you remove it, this ${w.self} can’t open that wallet any more. Anything in it stays there, and whoever holds that ${w.other} can still open it.`),
-        d.h('p', { attrs: { id: 'member-confirm-money' } }, 'If you added money to that wallet, move it out first. Choose Go back, then Not now, and sign in to move it. You’ll be asked again next time.'),
-        d.h('p', { attrs: { id: 'member-confirm-next' } }, `If you sign in with this ${w.self} again afterwards, it opens a new, empty wallet of its own.`),
-        d.h('p', { class: 'muted', attrs: { id: 'member-confirm-check' } }, c.method === 'google' ? 'Google will ask you to sign in again to check it’s you.' : 'We’ll send one more code to this email to check it’s you.'),
-        d.h('div', { class: 'actions stack' }, go, back),
+        alert(d, 'danger', { class: 'note', attrs: { role: 'alert', id: 'member-confirm-what' } }, `This ${w.self} will stop opening that wallet. The wallet and anything in it stay with whoever can sign in with that ${w.other}. Your ${w.self} itself isn’t changed.`),
+        d.h('p', { attrs: { id: 'member-confirm-next' } }, `Next time you sign in with this ${w.self}, you’ll get a new, empty wallet of your own.`),
+        c.canSignIn ? d.h('p', { attrs: { id: 'member-confirm-money' } }, 'Added money to that wallet? Move it out first: choose Sign in for now, move it, then sign in again. You’ll be asked again.') : null,
+        d.h('p', { class: 'muted', attrs: { id: 'member-confirm-check' } }, c.method === 'google' ? 'Google will ask you to sign in again to check it’s you.' : 'We’ll send one more code to this email address to check it’s you.'),
+        d.h('div', { class: 'actions stack' }, ...all),
       ),
     );
     notice = 'member_confirm';

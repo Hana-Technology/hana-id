@@ -128,6 +128,11 @@ for (const path of ['the chooser’s click', 'a Google-only app'] as const) {
     await page.clock.install();
     const chooser = path === 'the chooser’s click';
     await openPartner(page, await newApp(chooser ? { loginMethods: 'google,email' } : {}));
+    // D956: from here the pages' clock (every frame's and window's, the vault's included) moves only when the test moves
+    // it, so the close lands 2 s after Google's page on the vault's clock however long each step takes in real time
+    // (under load, the steps between Google's page and the close once took over 6 s, and the close fell outside the
+    // 8 s window: D942). A pause 10 s ahead of now: the clock can't be paused in its past.
+    await page.clock.pauseAt(Date.now() + 10_000);
     const popup = await openLogin(page, 'login');
     if (chooser) await popup.click('#continue-google');
     await popup.waitForURL(`${GOOGLE_AUTH_URL}**`);
@@ -137,15 +142,19 @@ for (const path of ['the chooser’s click', 'a Google-only app'] as const) {
     if (chooser) await expect.poll(() => page.evaluate(() => (window as any).e2e.events.some((e: { name: string; data?: { stage?: string } }) => e.name === 'loginProgress' && e.data?.stage === 'google'))).toBe(true);
     // A user's quick close, a couple of seconds after Google's page appears (well inside the COOP window): the vault's
     // handle reads closed as it would after a COOP switch, so it waits for an answer.
-    await popup.waitForTimeout(QUICK_CLOSE_MS);
+    await page.clock.runFor(QUICK_CLOSE_MS);
     await popup.close();
     const closedAt = await page.evaluate(() => Date.now());
-    await page.waitForTimeout(QUICK_MS);
+    // The watch's reads in the seconds after the close, each a quarter of a second apart: a close it took for a real one
+    // would end the login within these (a read, then the 1 s grace).
+    await page.clock.runFor(QUICK_MS);
     expect(await peek(page, 'login')).toEqual({ state: 'pending' });
     // Just short of the deadline nothing has happened yet; just past it, the login is cancelled.
     await page.clock.fastForward(EARLY_CLOSE_DEADLINE_MS - QUICK_MS - 5_000);
     expect(await peek(page, 'login')).toEqual({ state: 'pending' });
     await page.clock.fastForward(10_000);
+    // Then the close's 1 s grace, on the same clock.
+    await page.clock.runFor(QUICK_MS);
     expect(await errorOf(page, 'login', QUICK_MS)).toEqual({ code: 'login_cancelled', reason: 'popup_closed' });
     const endedAt = await page.evaluate(() => Date.now());
     expect(endedAt - closedAt).toBeGreaterThanOrEqual(EARLY_CLOSE_DEADLINE_MS);

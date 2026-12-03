@@ -68,10 +68,10 @@ export function stampRefusal({ mode, ok, before, after }) {
 }
 
 /** Writes the stamp of a full pass; returns its path. */
-export function writeStamp(dir, { commit, tree, finishedAt, ms }) {
+export function writeStamp(dir, { commit, tree, finishedAt, ms, skipped = [] }) {
   mkdirSync(dir, { recursive: true });
   const path = stampFile(dir, tree);
-  writeFileSync(path, `${JSON.stringify({ kind: 'verify --full', commit, tree, finishedAt, ms }, null, 2)}\n`);
+  writeFileSync(path, `${JSON.stringify({ kind: 'verify --full', commit, tree, finishedAt, ms, skipped }, null, 2)}\n`);
   return path;
 }
 
@@ -84,7 +84,8 @@ export function readStamp(dir, tree) {
     return null;
   }
   if (v?.kind !== 'verify --full' || v.tree !== tree || typeof v.commit !== 'string' || !HASH.test(v.commit) || typeof v.finishedAt !== 'string' || Number.isNaN(Date.parse(v.finishedAt))) return null;
-  return { commit: v.commit, tree: v.tree, finishedAt: v.finishedAt, ms: typeof v.ms === 'number' ? v.ms : null };
+  const skipped = Array.isArray(v.skipped) ? v.skipped.filter((x) => typeof x === 'string').map((x) => x.slice(0, 300)) : [];
+  return { commit: v.commit, tree: v.tree, finishedAt: v.finishedAt, ms: typeof v.ms === 'number' ? v.ms : null, skipped };
 }
 
 /** Why a stamp doesn't count for a deploy now, or null when it does. */

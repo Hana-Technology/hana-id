@@ -67,8 +67,8 @@ describe('verify-stamp: the checkout and the file', () => {
     const dir = testTempDir('stamps-');
     const tree = 'a'.repeat(40);
     expect(readStamp(dir, tree)).toBeNull();
-    writeStamp(dir, { commit: 'b'.repeat(40), tree, finishedAt: '2026-12-03T10:00:00.000Z', ms: 5 });
-    expect(readStamp(dir, tree)).toEqual({ commit: 'b'.repeat(40), tree, finishedAt: '2026-12-03T10:00:00.000Z', ms: 5 });
+    writeStamp(dir, { commit: 'b'.repeat(40), tree, finishedAt: '2026-12-03T10:00:00.000Z', ms: 5, skipped: [] });
+    expect(readStamp(dir, tree)).toEqual({ commit: 'b'.repeat(40), tree, finishedAt: '2026-12-03T10:00:00.000Z', ms: 5, skipped: [] });
     writeFileSync(stampFile(dir, tree), JSON.stringify({ kind: 'verify --full', commit: 'x', tree, finishedAt: 'now' }));
     expect(readStamp(dir, tree)).toBeNull();
     writeFileSync(stampFile(dir, tree), 'not json');
@@ -92,7 +92,7 @@ describe('verify-stamp: when a pass is recorded and when it counts', () => {
 
   it('counts for the same tree, up to 7 days', () => {
     const now = Date.parse('2026-12-03T10:00:00Z');
-    const stamp = { commit: 'a'.repeat(40), tree: 'b'.repeat(40), finishedAt: '2026-12-03T09:00:00.000Z', ms: 1 };
+    const stamp = { commit: 'a'.repeat(40), tree: 'b'.repeat(40), finishedAt: '2026-12-03T09:00:00.000Z', ms: 1, skipped: [] };
     expect(stampProblem(stamp, { tree: stamp.tree, now })).toBeNull();
     expect(stampProblem(null, { tree: stamp.tree, now })).toMatch(/^no record that `pnpm verify --full` passed on this tree \(bbbbbbbbbbbb\)/u);
     expect(stampProblem(stamp, { tree: 'c'.repeat(40), now })).toMatch(/is for tree bbbbbbbbbbbb, not this one/u);
@@ -103,7 +103,7 @@ describe('verify-stamp: when a pass is recorded and when it counts', () => {
 
 describe('verify.mjs records a --full pass', () => {
   interface VerifyModule {
-    recordFullPass(o: { mode: string; ok: boolean; before: unknown; after: unknown; ms: number; now?: Date; write?: (dir: string, s: object) => string }): string | null;
+    recordFullPass(o: { mode: string; ok: boolean; before: unknown; after: unknown; ms: number; skipped?: string[]; now?: Date; write?: (dir: string, s: object) => string }): string | null;
   }
   const load = async () => (await import(pathToFileURL(join(repoRoot, 'scripts', 'verify.mjs')).href)) as VerifyModule;
 
@@ -113,10 +113,33 @@ describe('verify.mjs records a --full pass', () => {
     const s = checkoutState(gitIn(dir), dir)!;
     const line = recordFullPass({ mode: 'full', ok: true, before: s, after: s, ms: 1000, now: new Date('2026-12-03T10:00:00Z') });
     expect(line).toBe(`verify: full pass recorded for deploy:env (tree ${s.tree.slice(0, 12)}, commit ${s.head.slice(0, 12)}): ${stampFile(s.dir, s.tree)}`);
-    expect(JSON.parse(readFileSync(stampFile(s.dir, s.tree), 'utf8'))).toEqual({ kind: 'verify --full', commit: s.head, tree: s.tree, finishedAt: '2026-12-03T10:00:00.000Z', ms: 1000 });
+    expect(JSON.parse(readFileSync(stampFile(s.dir, s.tree), 'utf8'))).toEqual({ kind: 'verify --full', commit: s.head, tree: s.tree, finishedAt: '2026-12-03T10:00:00.000Z', ms: 1000, skipped: [] });
     expect(recordFullPass({ mode: 'full', ok: true, before: { ...s, clean: false }, after: s, ms: 1 })).toBe('verify: no full pass recorded for deploy:env: the tree had uncommitted or untracked changes when the run started');
     expect(recordFullPass({ mode: 'default', ok: true, before: s, after: s, ms: 1 })).toBeNull();
     expect(recordFullPass({ mode: 'full', ok: true, before: s, after: s, ms: 1, write: () => { throw new Error('read-only'); } })).toBe('verify: could not record the full pass for deploy:env: read-only');
+  });
+
+  it('keeps the steps the run skipped, and reads them back', async () => {
+    const { recordFullPass } = await load();
+    const dir = repo();
+    const s = checkoutState(gitIn(dir), dir)!;
+    const skipped = ['EVM delegate (forge fmt, test + artifacts check): Foundry not installed (no `forge` on PATH)', 'anvil lane (EVM sponsorship on a local node): anvil not installed'];
+    recordFullPass({ mode: 'full', ok: true, before: s, after: s, ms: 1, skipped, now: new Date('2026-12-03T10:00:00Z') });
+    expect(readStamp(s.dir, s.tree)?.skipped).toEqual(skipped);
+  });
+
+  it('a plain `pnpm verify` (or --quick) run writes no record, whatever it is handed', async () => {
+    const { recordFullPass } = await load();
+    const dir = repo();
+    const s = checkoutState(gitIn(dir), dir)!;
+    const writes: unknown[] = [];
+    for (const mode of ['default', 'quick']) expect(recordFullPass({ mode, ok: true, before: s, after: s, ms: 1, write: (...a) => (writes.push(a), 'x') })).toBeNull();
+    for (const mode of ['default', 'quick']) expect(recordFullPass({ mode, ok: true, before: s, after: s, ms: 1 })).toBeNull();
+    expect(writes).toEqual([]);
+    expect(existsSync(s.dir)).toBe(false);
+    // And verify.mjs reads the checkout for the record only in --full.
+    const src = readFileSync(join(repoRoot, 'scripts', 'verify.mjs'), 'utf8');
+    expect(src).toContain("after: p.mode === 'full' ? checkoutState(gitIn(ROOT), ROOT) : null");
   });
 
   it('a stamp folder that can\'t be made is reported, not thrown', async () => {

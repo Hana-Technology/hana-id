@@ -849,15 +849,16 @@ export function failureHint(stepId, log) {
  * After a run: records a --full pass for `pnpm deploy:env` (D958) when stampRefusal allows it. Returns the line to
  * print, or null for a run that isn't --full (nothing to say).
  *
- * @param {{ mode: string, ok: boolean, before: object | null, after: object | null, ms: number, now?: Date,
- *   write?: typeof writeStamp }} o
+ * @param {{ mode: string, ok: boolean, before: object | null, after: object | null, ms: number, skipped?: string[],
+ *   now?: Date, write?: typeof writeStamp }} o skipped: the steps that did not run ("<title>: <why>"), kept in the
+ *   record so deploy:env's plan shows them (a missing Foundry or anvil, say)
  */
-export function recordFullPass({ mode, ok, before, after, ms, now = new Date(), write = writeStamp }) {
+export function recordFullPass({ mode, ok, before, after, ms, skipped = [], now = new Date(), write = writeStamp }) {
   if (mode !== 'full') return null;
   const why = stampRefusal({ mode, ok, before, after });
   if (why) return `verify: no full pass recorded for deploy:env: ${why}`;
   try {
-    const path = write(after.dir, { commit: after.head, tree: after.tree, finishedAt: now.toISOString(), ms });
+    const path = write(after.dir, { commit: after.head, tree: after.tree, finishedAt: now.toISOString(), ms, skipped });
     return `verify: full pass recorded for deploy:env (tree ${after.tree.slice(0, 12)}, commit ${after.head.slice(0, 12)}): ${path}`;
   } catch (e) {
     return `verify: could not record the full pass for deploy:env: ${e.message}`;
@@ -882,7 +883,7 @@ async function execute(p, before = null) {
     if (hint) console.log(hint);
   }
   console.log(`\n${summaryTable(summaryRows(p.steps, results, failed, ms))}\n\nLogs: ${logDir}`);
-  const recorded = recordFullPass({ mode: p.mode, ok: !failed, before, after: p.mode === 'full' ? checkoutState(gitIn(ROOT), ROOT) : null, ms });
+  const recorded = recordFullPass({ mode: p.mode, ok: !failed, before, after: p.mode === 'full' ? checkoutState(gitIn(ROOT), ROOT) : null, ms, skipped: p.steps.filter((s) => s.skip).map((s) => `${s.title}: ${s.skip}`) });
   if (recorded) console.log(recorded);
   return failed ? 1 : 0;
 }

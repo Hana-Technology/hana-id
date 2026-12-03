@@ -4,7 +4,7 @@
   "private": true,
   "license": "BUSL-1.1",
   "type": "module",
-  "exports": { ".": "./src/index.ts", "./origins": "./src/origins.ts", "./build-id": "./src/build-id.ts", "./local-build": "./src/local-build.ts", "./zod": "./src/zod.ts" },
+  "exports": { ".": "./src/index.ts", "./origins": "./src/origins.ts", "./build-id": "./src/build-id.ts", "./local-build": "./src/local-build.ts", "./gen-report": "./src/gen-report.ts", "./zod": "./src/zod.ts" },
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit"

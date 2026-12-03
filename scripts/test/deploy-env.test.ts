@@ -3,10 +3,11 @@
 // commands is exactly the manual procedure's; the first failure stops the run and says what was deployed and how to
 // resume; every refusal before anything runs; a pending migration or a reviewed contract out of place stops it before
 // the first deploy; known refusal texts fail a step whatever its exit status; --from, --only, --dry-run, --yes and
-// --skip-verify-check; and the real runner's tee, on `node -e` only.
-import { readFileSync, readdirSync } from 'node:fs';
+// --skip-verify-check; the checkout checked before every deploy and check; and the real runners, on `node -e` only.
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { manifestPath } from '@hana-id/env';
+import { manifestPath, repoRoot } from '@hana-id/env';
+import { LOCAL_D1_PLACEHOLDER, adminFeedLine, rehearsalLine, usageCaptureLine } from '@hana-id/env/gen-report';
 import { describe, expect, it } from 'vitest';
 import type { Stamp } from '../verify-stamp.mjs';
 import { CliError } from '../lib/cli.ts';
@@ -14,16 +15,23 @@ import {
   type Cmd,
   type DeployEnvDeps,
   type GitRun,
+  type RunOptions,
   type RunResult,
   ADMIN_FEED_ON,
   DEPLOY_STEPS,
+  GEN_APPS,
+  SCRIPT_BIN,
   deployEnv,
   deployTagRe,
+  judgeAdminGen,
   judgeCommand,
   judgeD1List,
   judgeLedgerList,
+  plainText,
   showCmd,
+  signalStatus,
   spawnRunner,
+  terminalRunner,
 } from '../lib/deploy-env.ts';
 import { testTempDir } from './temp.ts';
 
@@ -65,7 +73,7 @@ const PREFLIGHT = [
 ];
 
 interface GitOpts {
-  head?: string;
+  head?: string | (() => string);
   status?: () => string;
   develop?: string | null;
   tags?: string[];
@@ -77,7 +85,7 @@ function fakeGit(o: GitOpts = {}): GitRun {
   const ok = (stdout: string) => ({ status: 0, stdout: `${stdout}\n` });
   return (args) => {
     const k = args.join(' ');
-    if (k === 'rev-parse --verify HEAD') return ok(o.head ?? HEAD);
+    if (k === 'rev-parse --verify HEAD') return ok(typeof o.head === 'function' ? o.head() : (o.head ?? HEAD));
     if (k === 'rev-parse --verify HEAD^{tree}') return ok(TREE);
     if (k.startsWith('status ')) return { status: 0, stdout: o.status ? o.status() : '' };
     if (k === 'rev-parse --verify --quiet refs/remotes/origin/develop^{commit}') return o.develop === null ? { status: 1, stdout: '' } : ok(o.develop ?? HEAD);
@@ -88,13 +96,13 @@ function fakeGit(o: GitOpts = {}): GitRun {
   };
 }
 
-const stampOf = (o: Partial<Stamp> = {}): Stamp => ({ commit: HEAD, tree: TREE, finishedAt: new Date(T0 - 3_600_000).toISOString(), ms: 560_000, ...o });
+const stampOf = (o: Partial<Stamp> = {}): Stamp => ({ commit: HEAD, tree: TREE, finishedAt: new Date(T0 - 3_600_000).toISOString(), ms: 560_000, skipped: [], ...o });
 
 /** What each command prints when all is well. */
 function normalOutput(c: Cmd): RunResult {
   const s = c.argv.join(' ');
-  if (s.includes('@hana-id/admin gen')) return { code: 0, output: 'wrote apps/admin/wrangler.jsonc (env sandbox-dev, worker hana-id-admin-sandbox-dev)\nfeed and watcher: on (USAGE_DB → Hyperdrive 0123)\n' };
-  if (s.includes('@hana-id/api gen')) return { code: 0, output: 'wrote apps/api/wrangler.jsonc (env sandbox-dev, worker hana-id-api-sandbox-dev)\nusage capture: on (USAGE_DB → Hyperdrive 0123)\n' };
+  if (s.includes('@hana-id/admin gen')) return { code: 0, output: `wrote apps/admin/wrangler.jsonc (env sandbox-dev, worker hana-id-admin-sandbox-dev)\n${adminFeedLine('0123')}\n` };
+  if (s.includes('@hana-id/api gen')) return { code: 0, output: `wrote apps/api/wrangler.jsonc (env sandbox-dev, worker hana-id-api-sandbox-dev)\n${usageCaptureLine('0123')}\n` };
   if (s.includes('migrations list')) return { code: 0, output: '✅ No migrations to apply!\n' };
   if (s.includes('usage-migrate')) return { code: 0, output: 'sandbox-dev is up to date (11 applied)\n' };
   if (s.includes('--skip-head')) return { code: 0, output: 'OK: every piece of sandbox-dev runs 0db0232781b3\n' };
@@ -108,12 +116,15 @@ interface Harness {
   out: string;
   asked: string[];
   logDir: string;
+  /** The commands run on the terminal (the deploys). */
+  terminal: string[];
 }
 
 async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number } = {}): Promise<Harness> {
   const ran: string[] = [];
   const lines: string[] = [];
   const asked: string[] = [];
+  const terminal: string[] = [];
   const logDir = testTempDir('deploy-env-');
   let t = T0;
   const deps: DeployEnvDeps = {
@@ -121,9 +132,10 @@ async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | n
     git: fakeGit(o.git),
     readStamp: () => (o.stamp === undefined ? stampOf() : o.stamp),
     env: o.env ?? {},
-    run: async (c) => {
+    run: async (c: Cmd, _log: string, ro: RunOptions) => {
       const shown = showCmd(c);
       ran.push(shown);
+      if (ro.terminal) terminal.push(shown);
       return o.respond?.(c, shown) ?? normalOutput(c);
     },
     ask: async (q) => {
@@ -136,7 +148,7 @@ async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | n
     interrupted: () => o.interruptAfter !== undefined && ran.length >= o.interruptAfter,
   };
   const code = await deployEnv(argv, deps);
-  return { code, ran, out: lines.join('\n'), asked, logDir };
+  return { code, ran, out: lines.join('\n'), asked, logDir, terminal };
 }
 
 const deploysOf = (ran: string[]) => ran.filter((r) => / run deploy(?::pages)?$/u.test(r));
@@ -192,7 +204,10 @@ describe('deploy:env: a failure', () => {
     expect(h.ran.at(-1)).toBe('corepack pnpm --filter @hana-id/console run deploy');
     expect(h.out).toContain('FAILED at console: exit 1');
     expect(h.out).toContain('Deployed by this run, on 6576104a9541: files, api, pages, email-issuer.');
+    expect(h.out).toContain('May be partly deployed: console. Treat it as deployed when rolling back.');
     expect(h.out).toContain('The env is now on mixed commits: those on 6576104a9541, the rest on what they ran before (0db0232781b3).');
+    expect(h.out).toContain('Or roll back these, newest first: console, email-issuer, pages, api, files, to 0db0232781b3');
+    expect(h.out).toMatch(/^console\s+FAIL \(may be partly deployed\)/mu);
     expect(h.out).toContain('  corepack pnpm deploy:env sandbox-dev --from console');
     expect(h.out).toContain('"One-command deploy", "If it stops"');
     expect(h.out).toMatch(/^console-auth\s+not run$/mu);
@@ -238,14 +253,72 @@ describe('deploy:env: a failure', () => {
   });
 });
 
+describe('deploy:env: the checkout is checked before every deploy and check (M1 of PR 188\'s review)', () => {
+  it('HEAD moving mid-run stops before the next deploy, and nothing is called OK', async () => {
+    let deploys = 0;
+    const h = await harness([ENV, '--yes'], { git: { head: () => (deploys >= 2 ? OTHER : HEAD) }, respond: (c, s) => (/ run deploy(?::pages)?$/u.test(s) ? (deploys++, undefined) : undefined) });
+    expect(h.code).toBe(1);
+    expect(deploysOf(h.ran)).toEqual(MANUAL.slice(8, 10));
+    expect(h.out).toContain('FAILED at pages: before it started: HEAD is now 0db0232781b3, not the planned 6576104a9541: nothing more is deployed from it');
+    expect(h.out).toContain('Deployed by this run, on 6576104a9541: files, api.');
+    expect(h.out).not.toContain('May be partly deployed');
+    expect(h.out).not.toMatch(/^OK: /mu);
+  });
+
+  it('a tree changed mid-run stops before the next check', async () => {
+    let deploys = 0;
+    const h = await harness([ENV, '--yes'], { git: { status: () => (deploys >= 10 ? '?? stray.txt\n' : '') }, respond: (c, s) => (/ run deploy(?::pages)?$/u.test(s) ? (deploys++, undefined) : undefined) });
+    expect(h.code).toBe(1);
+    expect(h.out).toContain('FAILED at check: before it started: the tree has uncommitted or untracked changes now');
+    expect(h.ran.some((r) => r.includes('deploy-check sandbox-dev --d1'))).toBe(false);
+  });
+
+  it('HEAD moving during the last check: FAILED, never OK for a commit other than the one checked', async () => {
+    let near = 0; // the pre-flight's near-reviewed check, then the last step
+    const h = await harness([ENV, '--yes'], { git: { head: () => (near >= 2 ? OTHER : HEAD) }, respond: (c, s) => (s.endsWith('--only near-reviewed') ? (near++, undefined) : undefined) });
+    expect(h.code).toBe(1);
+    expect(h.out).toMatch(/FAILED: sandbox-dev at check-near-reviewed: after the last step: HEAD is now 0db0232781b3/u);
+    expect(h.out).not.toMatch(/^OK: /mu);
+  });
+});
+
+describe('deploy:env: a deploy that fails partway (M2 of PR 188\'s review)', () => {
+  it('a failed pages step: may be partly deployed (the vault may be live), and in the rollback list', async () => {
+    const h = await harness([ENV, '--yes'], { respond: (c, s) => (s.endsWith('run deploy:pages') ? { code: 1, output: 'wrote the vault; the sign-in pages failed\n' } : undefined) });
+    expect(h.code).toBe(1);
+    expect(h.out).toContain('Deployed by this run, on 6576104a9541: files, api.');
+    expect(h.out).toContain('May be partly deployed: pages (the vault may already be live, the sign-in pages not).');
+    expect(h.out).toContain('Or roll back these, newest first: pages, api, files, to 0db0232781b3');
+    expect(h.out).toMatch(/^pages\s+FAIL \(may be partly deployed\)/mu);
+  });
+
+  it('the first deploy failing: never "Nothing was deployed"', async () => {
+    const h = await harness([ENV, '--yes'], { respond: (c, s) => (s.endsWith('@hana-id/files run deploy') ? { code: 1, output: '' } : undefined) });
+    expect(h.code).toBe(1);
+    expect(h.out).not.toContain('Nothing was deployed');
+    expect(h.out).toContain('No deploy step of this run finished.');
+    expect(h.out).toContain('May be partly deployed: files.');
+    expect(h.out).toContain('Or roll back these, newest first: files, to 0db0232781b3');
+    expect(h.out).toContain('  corepack pnpm deploy:env sandbox-dev --from files');
+  });
+});
+
+describe('deploy:env: the deploys run on the terminal (H1 of PR 188\'s review)', () => {
+  it('every deploy, and only the deploys, runs with the terminal', async () => {
+    const h = await harness([ENV, '--yes']);
+    expect(h.terminal).toEqual(MANUAL.slice(8, 18));
+  });
+});
+
 describe('deploy:env: known refusal texts fail a step whatever its exit status', () => {
   it.each([
     ['the deploy wrapper', 'corepack pnpm --filter @hana-id/api run deploy', { code: 0, output: 'Deploy refused: hana-id-sandbox-dev lacks 0036_x.sql: this code reads what they create.\n' }, 'FAILED at api: refused: Deploy refused: hana-id-sandbox-dev lacks 0036_x.sql'],
-    ['a gen placeholder', `corepack pnpm --filter @hana-id/console gen ${ENV}`, { code: 0, output: 'wrote apps/console/wrangler.jsonc (env sandbox-dev, worker w, local D1 placeholder id; served on x)\n' }, 'FAILED at gen-console: gen said: wrote apps/console/wrangler.jsonc'],
-    ['usage capture off', `corepack pnpm --filter @hana-id/api gen ${ENV}`, { code: 0, output: 'wrote x\nusage capture: off (no USAGE_DB binding; pass --usage-hyperdrive-id <id> to turn it on)\n' }, 'FAILED at gen-api: gen said: usage capture: off'],
-    ['the admin feed off', `corepack pnpm --filter @hana-id/admin gen ${ENV}`, { code: 0, output: 'wrote x\nfeed and watcher: off (no USAGE_DB binding)\n' }, 'FAILED at gen-admin: gen said: feed and watcher: off'],
+    // The gens' own lines (@hana-id/env/gen-report, which every gen prints from: see "the gens print from gen-report").
+    ['a gen placeholder', `corepack pnpm --filter @hana-id/console gen ${ENV}`, { code: 0, output: `wrote apps/console/wrangler.jsonc (env sandbox-dev, worker w${LOCAL_D1_PLACEHOLDER}; served on x)\n` }, 'FAILED at gen-console: gen said: wrote apps/console/wrangler.jsonc'],
+    ['usage capture off', `corepack pnpm --filter @hana-id/api gen ${ENV}`, { code: 0, output: `wrote x\n${usageCaptureLine(null)}\n` }, 'FAILED at gen-api: gen said: usage capture: off'],
+    ['the admin feed off', `corepack pnpm --filter @hana-id/admin gen ${ENV}`, { code: 0, output: `wrote x\n${adminFeedLine(null)}\n` }, 'FAILED at gen-admin: gen said: feed and watcher: off'],
     ['the admin gen without its line', `corepack pnpm --filter @hana-id/admin gen ${ENV}`, { code: 0, output: 'wrote x\n' }, 'FAILED at gen-admin: the admin gen did not print "feed and watcher: on"'],
-    ['the rehearsal database', `corepack pnpm --filter @hana-id/api gen ${ENV}`, { code: 0, output: 'The D1 binding points at the rehearsal database r: run gen again\nusage capture: on (x)\n' }, 'FAILED at gen-api: gen said: The D1 binding points at the rehearsal database'],
+    ['the rehearsal database', `corepack pnpm --filter @hana-id/api gen ${ENV}`, { code: 0, output: `${rehearsalLine(ENV, 'r')}\n${usageCaptureLine('x')}\n` }, 'FAILED at gen-api: gen said: The D1 binding points at the rehearsal database'],
     ['a check\'s FAIL line', `corepack pnpm --filter @hana-id/scripts run deploy-check ${ENV} --d1`, { code: 0, output: 'FAIL: api: runs 0db0232781b3\n' }, 'FAILED at check: FAIL: api: runs 0db0232781b3'],
   ])('%s', async (_, at, result, message) => {
     const h = await harness([ENV, '--yes'], { respond: (c, s) => (s === at ? result : undefined) });
@@ -260,8 +333,35 @@ describe('deploy:env: known refusal texts fail a step whatever its exit status',
     expect(judgeCommand({ code: 1, output: 'Deploy refused: no wrangler config here' }, 'deploy')).toEqual({ ok: false, why: 'refused: Deploy refused: no wrangler config here' });
     // "placeholder" and ": off" count only in a gen's output (a build's output may say either harmlessly).
     expect(judgeCommand({ code: 0, output: 'asset placeholder.svg\nmode: off' }, 'deploy')).toEqual({ ok: true });
-    expect(ADMIN_FEED_ON.test('feed and watcher: on (USAGE_DB → Hyperdrive x)')).toBe(true);
-    expect(ADMIN_FEED_ON.test('feed and watcher: off')).toBe(false);
+    expect(ADMIN_FEED_ON.test(adminFeedLine('x'))).toBe(true);
+    expect(ADMIN_FEED_ON.test(adminFeedLine(null))).toBe(false);
+    expect(judgeCommand({ code: 130, output: '' }, 'deploy')).toEqual({ ok: false, why: 'interrupted (exit 130, Ctrl-C)' });
+    // Without a usage ledger, a ledger binding off is expected (L2 of PR 188's review); a placeholder never is.
+    expect(judgeCommand({ code: 0, output: usageCaptureLine(null) }, 'gen', { ledger: false })).toEqual({ ok: true });
+    expect(judgeAdminGen({ code: 0, output: `wrote x\n${adminFeedLine(null)}` }, { ledger: false })).toEqual({ ok: true });
+    expect(judgeCommand({ code: 0, output: `wrote x${LOCAL_D1_PLACEHOLDER})` }, 'gen', { ledger: false }).ok).toBe(false);
+  });
+
+  it('the gens print from gen-report: none keeps its own copy of a line deploy:env reads', () => {
+    for (const app of GEN_APPS) {
+      const path = join(repoRoot, 'apps', app, 'scripts', 'gen-wrangler.ts');
+      if (!existsSync(path)) continue; // files, console-auth: no D1 and no ledger binding
+      const src = readFileSync(path, 'utf8');
+      for (const copy of ['local D1 placeholder id', 'usage capture: o', 'feed and watcher: o', 'binding points at the rehearsal']) expect(src, `${app}: "${copy}"`).not.toContain(copy);
+    }
+    expect(readFileSync(join(repoRoot, 'apps', 'api', 'scripts', 'gen-wrangler.ts'), 'utf8')).toMatch(/import \{ LOCAL_D1_PLACEHOLDER, rehearsalLine, usageCaptureLine \} from '@hana-id\/env\/gen-report'/u);
+    expect(readFileSync(join(repoRoot, 'apps', 'admin', 'scripts', 'gen-wrangler.ts'), 'utf8')).toContain('console.log(adminFeedLine(adminHyperdriveId));');
+  });
+
+  it('an env without a usage ledger: the API gen\'s "usage capture: off" passes, and the ledger list is skipped', async () => {
+    // The schema sets the ledger together with the other dashboard blocks (console, files, admin, email): all go.
+    const m = JSON.parse(MANIFEST) as Record<string, unknown>;
+    for (const k of ['console', 'files', 'admin', 'usage', 'email', 'ownerGrantDelayMs']) delete m[k];
+    const h = await harness([ENV, '--yes'], { manifest: JSON.stringify(m), respond: (c, s) => (s.includes('@hana-id/api gen') ? { code: 0, output: `wrote x\n${usageCaptureLine(null)}\n` } : undefined) });
+    expect(h.out).not.toContain('REFUSED');
+    expect(h.code).toBe(0);
+    expect(h.ran).toContain(`corepack pnpm --filter @hana-id/api gen ${ENV}`);
+    expect(h.ran.some((r) => r.includes('usage-migrate'))).toBe(false);
   });
 });
 
@@ -276,6 +376,14 @@ describe('deploy:env: pending migrations and reviewed contracts stop it before t
     expect(h.out).toContain('Nothing was deployed: migrations are manual by design.');
     expect(h.out).toContain('"Migrations: apply from the deployed commit"');
     expect(h.out).toContain('  corepack pnpm deploy:env sandbox-dev\n');
+  });
+
+  it('after --from, the command to run again keeps --from', async () => {
+    const h = await harness([ENV, '--yes', '--from', 'admin'], { respond: (c, s) => (s.includes('usage-migrate') ? { code: 0, output: 'pending on sandbox-dev: 0012_x.sql (run again with --yes to apply)\n' } : undefined) });
+    expect(h.code).toBe(1);
+    expect(deploysOf(h.ran)).toEqual([]);
+    expect(h.out).toContain('Nothing was deployed: migrations are manual by design.');
+    expect(h.out).toContain('  corepack pnpm deploy:env sandbox-dev --from admin\n');
   });
 
   it('the Neon ledger lacking one', async () => {
@@ -466,6 +574,19 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
     expect(tagged.out).toContain('since sandbox-dev-2026-12-01'); // the tag on HEAD itself isn't the last deploy
   });
 
+  it('names the shell variables that change where a deploy goes, never their values', async () => {
+    const h = await harness([ENV, '--dry-run'], { env: { CLOUDFLARE_API_TOKEN: 'cf-token-value-123', HANA_STAMPS_ORIGIN: 'https://elsewhere.example', PATH: '/bin' } });
+    expect(h.out).toContain('shell:    set here, and passed to every command: HANA_STAMPS_ORIGIN, CLOUDFLARE_API_TOKEN (values not shown)');
+    expect(h.out).not.toContain('cf-token-value-123');
+    expect(h.out).not.toContain('elsewhere.example');
+    expect((await harness([ENV, '--dry-run'])).out).not.toContain('shell:');
+  });
+
+  it('shows the steps the recorded verify run skipped', async () => {
+    const h = await harness([ENV, '--dry-run'], { stamp: stampOf({ skipped: ['EVM delegate (forge fmt, test + artifacts check): Foundry not installed'] }) });
+    expect(h.out).toContain('verify:   that run skipped EVM delegate (forge fmt, test + artifacts check): Foundry not installed');
+  });
+
   it('deployTagRe: <env>-YYYY-MM-DD only', () => {
     const re = deployTagRe(ENV);
     expect(['sandbox-dev-2026-12-03', 'sandbox-dev-2027-01-31'].every((t) => re.test(t))).toBe(true);
@@ -516,6 +637,51 @@ describe('deploy:env: the real runner (on node -e only)', () => {
     });
     expect(r.code).toBe(0);
     expect(r.output.trim()).toBe('[null,null]');
+  });
+
+  it('runs the argv without a shell: metacharacters reach the program as they are', async () => {
+    const dir = testTempDir('runner-');
+    const tricky = ['$(touch pwned)', '; touch pwned2', '`id`', "a'b\"c", '*'];
+    const prog = 'console.log(JSON.stringify(process.argv.slice(1)))';
+    const r = await spawnRunner({ argv: [process.execPath, '-e', prog, ...tricky], env: {} }, join(dir, 'x.log'), { cwd: dir, env: { PATH: process.env.PATH }, out: sink().stream, err: sink().stream });
+    expect(JSON.parse(r.output)).toEqual(tricky);
+    const t = await terminalRunner({ argv: [process.execPath, '-e', `require('fs').writeFileSync('args.json', JSON.stringify(process.argv.slice(1)))`, ...tricky], env: {} }, join(dir, 't.log'), { cwd: dir, env: { PATH: process.env.PATH }, useScript: false, stdio: 'ignore' });
+    expect(t.code).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, 'args.json'), 'utf8'))).toEqual(tricky);
+    expect(readdirSync(dir).filter((f) => f.startsWith('pwned'))).toEqual([]);
+  });
+
+  it('the exit status for a signal is 128 + its number', () => {
+    expect(signalStatus('SIGINT')).toBe(130);
+    expect(signalStatus('SIGTERM')).toBe(143);
+    expect(signalStatus('SIGKILL')).toBe(137);
+    expect(signalStatus('SIGHUP')).toBe(129);
+    expect(signalStatus(null)).toBe(1);
+  });
+
+  it('terminal runner without script(1): the terminal inherited, judged by the exit status, the log says so', async () => {
+    const dir = testTempDir('runner-');
+    const log = join(dir, 'd.log');
+    const r = await terminalRunner({ argv: [process.execPath, '-e', 'process.exit(4)'], env: {} }, log, { cwd: dir, env: { PATH: process.env.PATH }, useScript: false, stdio: 'ignore' });
+    expect(r).toEqual({ code: 4, output: '' });
+    expect(readFileSync(log, 'utf8')).toContain('its output went to the terminal only');
+    const missing = await terminalRunner({ argv: ['hana-no-such-program-deploy-env'], env: {} }, log, { cwd: dir, env: { PATH: '' }, useScript: false, stdio: 'ignore' });
+    expect(missing.code).toBe(127);
+  });
+
+  it.runIf(process.platform === 'darwin' && existsSync(SCRIPT_BIN))('terminal runner with script(1): the command sees a terminal, its output is logged and read back', async () => {
+    const dir = testTempDir('runner-');
+    const log = join(dir, 'd.log');
+    const prog = 'console.log("tty:" + Boolean(process.stdin.isTTY && process.stdout.isTTY) + ":" + process.env.X); console.error("Deploy refused: test"); process.exit(3)';
+    const r = await terminalRunner({ argv: [process.execPath, '-e', prog], env: { X: 'y' } }, log, { cwd: dir, env: { PATH: process.env.PATH, CLOUDFLARE_ENV: 'must-not-pass' }, stdio: 'ignore' });
+    expect(r.code).toBe(3);
+    expect(r.output).toContain('tty:true:y');
+    expect(r.output).toContain('Deploy refused: test');
+    expect(judgeCommand(r, 'deploy')).toEqual({ ok: false, why: 'refused: Deploy refused: test' });
+  });
+
+  it('plainText strips colour codes and carriage returns', () => {
+    expect(plainText('\u001b[33mtrue\u001b[39m\r\nDeploy \u001b[1mrefused\u001b[22m\r\n')).toBe('true\nDeploy refused\n');
   });
 
   it('a program that doesn\'t exist is exit 127', async () => {

@@ -90,7 +90,7 @@ export function AppsList() {
   const apps = useApi<{ apps: AppSummary[] }>(apiPath`/api/orgs/${org}/apps`);
   return (
     <>
-      <PageHeader title="Apps" description="Each app has its own origins, keys and settings. Users get the same wallet in every app that shares a scope." />
+      <PageHeader title="Apps" description="Each app has its own origins, keys and settings. Apps that share wallet settings give each user the same wallet." />
       {apps.error && <ErrorNote error={apps.error} onRetry={apps.reload} />}
       {!apps.data && !apps.error && <Loading />}
       {apps.data && apps.data.apps.length === 0 && (

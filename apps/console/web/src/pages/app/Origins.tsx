@@ -154,13 +154,13 @@ export function Origins() {
         <PendingChanges ctl={ctl} kinds={['origin_add']} title="Web addresses waiting to take effect" />
       </Panel>
 
-      <Panel title="Add web addresses" description="A new web address is announced by email to your organisation’s security contacts and becomes active after the security delay (24 hours on production deployments). Any owner can cancel it until then.">
+      <Panel title="Add web addresses" description="A new web address is announced by email to your organisation’s security contacts and becomes active after the security delay (up to 24 hours). Any owner can cancel it until then.">
         {!owner ? (
           <Why>Only owners can add or remove web addresses.</Why>
         ) : frozen ? (
           <Why>Adding web addresses is paused while Journear has frozen the organisation. Removing one still works.</Why>
         ) : chain.state !== 'yes' ? (
-          <ChainOwnerGate chain={chain} org={org} scopeId={app.scopeId} cant="You can’t add web addresses here" doIt="add them" journear="For now, contact Journear with the web addresses you need: Journear adds them for this app, and they become active after the security delay." />
+          <ChainOwnerGate chain={chain} org={org} scopeId={app.scopeId} cant="You can’t add web addresses here" doIt="add them" journear="For now, contact Journear with the web addresses you need: Journear adds them for this app, and they become active after the security delay (up to 24 hours)." />
         ) : (
           <form
             className="form"

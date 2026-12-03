@@ -330,6 +330,7 @@ export function members(now: number): MembersAnswer {
 /**
  * The scope page's answer. `other-member`: the signed-in owner (Aiko) isn't an on-chain owner, Dmitri (an owner here)
  * is. `near`: only a NEAR account is (D954: a scope moved in from before the console, like sandbox-dev's legacy ones).
+ * `mine`: one change waiting and one unlocked, ready for Execute (D955's screenshots).
  */
 export function scope(now: number, who: 'mine' | 'other-member' | 'near' = 'mine') {
   if (who === 'near') {
@@ -369,7 +370,10 @@ export function scope(now: number, who: 'mine' | 'other-member' | 'near' = 'mine
       allowShared: true,
       clients: [{ provider: 'google', aud: '204871935513-k2v9mq8d0w7hj1n3s6e4c5t0b8a2f9xg.apps.googleusercontent.com' }],
       owners: [{ kind: 'member', userId: 'usr_Ak3Pz8Qw2n', email: 'aiko.tanaka@examplelabs.example', orgOwner: true }, { kind: 'other_google' }],
-      pending: [{ id: 3, change: { kind: 'SetOwners', owners: [{ kind: 'member', userId: 'usr_Ak3Pz8Qw2n', email: 'aiko.tanaka@examplelabs.example', orgOwner: true }, { kind: 'member', userId: 'usr_Dm7Vx2Kp4r', email: 'dmitri.volkov@examplelabs.example', orgOwner: true }] }, unlockAt: now + 21 * H, executable: false }],
+      pending: [
+        { id: 2, change: { kind: 'AddClient', provider: 'email', aud: 'email:slumenlive' }, unlockAt: now - 2 * H, executable: true },
+        { id: 3, change: { kind: 'SetOwners', owners: [{ kind: 'member', userId: 'usr_Ak3Pz8Qw2n', email: 'aiko.tanaka@examplelabs.example', orgOwner: true }, { kind: 'member', userId: 'usr_Dm7Vx2Kp4r', email: 'dmitri.volkov@examplelabs.example', orgOwner: true }] }, unlockAt: now + 21 * H, executable: false },
+      ],
     },
     drift: { hasDrift: true, missingOnChain: [{ userId: 'usr_Dm7Vx2Kp4r', email: 'dmitri.volkov@examplelabs.example' }], notOrgOwners: [], unknownOnChain: 1 },
     youAreOnChainOwner: true,

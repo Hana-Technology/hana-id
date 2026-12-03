@@ -396,7 +396,7 @@ describe('vault smoke page: persistence and unlock', () => {
     expect(c.exportKey).toHaveBeenCalledWith('evm');
     await vi.waitFor(() => expect(button('logout').disabled).toBe(false));
     button('logout').click();
-    await vi.waitFor(() => expect(text('log')).toMatch(/Logged out: share revoked/u));
+    await vi.waitFor(() => expect(text('log')).toMatch(/Logged out on this device: record deleted, other tabs told; the share is revoked on the API in the background/u));
     expect(c.logout).toHaveBeenCalled();
     expect(button('sign-stellar-self').disabled).toBe(true);
   });

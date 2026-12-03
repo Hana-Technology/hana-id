@@ -230,6 +230,9 @@ export interface ApiCall {
   path: string;
   headers: Record<string, string>;
   body: unknown;
+  /** The request's keepalive flag and abort signal, when it set them. */
+  keepalive?: boolean;
+  signal?: AbortSignal;
 }
 
 type Handler = (call: ApiCall) => Response | Promise<Response | undefined> | undefined;
@@ -523,7 +526,7 @@ export class FakeBackend {
       const r = await this.googleRecord(b);
       return corsView(r instanceof Response ? r : json(200, r));
     }
-    const call: ApiCall = { method: init?.method ?? 'GET', path: url.pathname, headers, body };
+    const call: ApiCall = { method: init?.method ?? 'GET', path: url.pathname, headers, body, ...(init?.keepalive ? { keepalive: true } : {}), ...(init?.signal ? { signal: init.signal } : {}) };
     this.calls.push(call);
     const override = this.overrides.get(url.pathname);
     if (override) {

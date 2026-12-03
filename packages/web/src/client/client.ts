@@ -266,6 +266,10 @@ export class HanaClient extends Emitter<HanaEvents> {
   #disconnectReason: DisconnectReason | null = null;
   /** Whether `ready` resolved: the vault has said whatever it was going to say about the demo. */
   #mainnetDemoKnown = false;
+  /** Every logout() in flight on this client (any caller), settling when they all have; null when none (D949). */
+  #loggingOut: Promise<void> | null = null;
+  /** Moves on at each sign-in this client learns of (a login's result, or addresses arriving): see #logout. */
+  #signIns = 0;
   /** The chains the vault's `ready` said it sponsors (`sponsoredChains`, a build property), or none. */
   #sponsoredChains: readonly number[] = [];
   readonly #windows: ApprovalWindows;
@@ -308,6 +312,10 @@ export class HanaClient extends Emitter<HanaEvents> {
         sendSponsored: (p) => this.evm.sendSponsored(p),
         ready: () => this.ready,
         login: () => this.login(),
+        // wallet_revokePermissions (wagmi's disconnect) is this app's logout on this device, the same call (D949).
+        logout: () => this.logout(),
+        // Account requests wait for any sign-out in flight (bounded in the provider).
+        signingOut: () => this.#loggingOut,
         request: (m, p) => this.#request(m, p),
         prepareApproval: () => this.prepareApproval(),
         fetch: deps.fetch,
@@ -524,8 +532,33 @@ export class HanaClient extends Emitter<HanaEvents> {
     this.#attempt?.cancel();
   }
 
-  async logout(): Promise<void> {
+  /**
+   * Signs this app out on this device, in every tab, for every chain. Resolves once the device is signed out (the saved
+   * sign-in deleted, keys wiped, open windows ended, the other tabs told); Journear Passport's servers are told right
+   * after, in the background, so a reload straight after it stays signed out.
+   */
+  logout(): Promise<void> {
+    const run = this.#logout();
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    const prev = this.#loggingOut;
+    const all = prev === null ? settled : Promise.all([prev, settled]).then(() => undefined);
+    this.#loggingOut = all;
+    void all.then(() => {
+      if (this.#loggingOut === all) this.#loggingOut = null;
+    });
+    return run;
+  }
+
+  async #logout(): Promise<void> {
+    const signIns = this.#signIns;
     await this.#request('hana_logout');
+    // The vault signed out before it answered (its accountsChanged came first). An answer can take a while when the
+    // device couldn't delete the saved sign-in (up to the revoke's limit): a sign-in that finished meanwhile is newer
+    // than this logout and is kept.
+    if (this.#signIns !== signIns) return;
     this.#setIdentity(null);
     this.#setAddresses(null);
     this.#expiresAtMs = null;
@@ -753,6 +786,7 @@ export class HanaClient extends Emitter<HanaEvents> {
   }
 
   #applyLogin(r: LoginResult): void {
+    this.#signIns += 1;
     this.#lastLogin = r;
     this.#persistence = r.persistence;
     this.#warning = r.warning ?? this.#warning;
@@ -912,6 +946,7 @@ export class HanaClient extends Emitter<HanaEvents> {
   #setAddresses(next: HanaAddresses | null): void {
     const prev = this.#addresses;
     if (prev?.stellar === next?.stellar && prev?.evm === next?.evm && prev?.near === next?.near) return;
+    if (next !== null) this.#signIns += 1;
     this.#addresses = next === null ? null : { stellar: next.stellar, evm: next.evm, ...(next.near !== undefined ? { near: next.near } : {}) };
     this.emit('accountsChanged', next === null ? null : { ...next });
     this.ethereum.accountsChanged(next?.evm ?? null);

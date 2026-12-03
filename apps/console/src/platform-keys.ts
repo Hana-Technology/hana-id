@@ -127,7 +127,7 @@ export async function abilityFor(env: Env, c: OrgCaller, key: PlatformKeyView, w
   }
   const owns = await ownsEveryScope(env, key.scopes, c.session.sub);
   if (owns === 'unavailable') return no('We couldn’t check the wallet settings’ owners just now. Try again in a minute.');
-  if (!owns) return no('Only an owner of this wallet’s settings can do this (an on-chain owner of every scope the key names).');
+  if (!owns) return no('Only an owner of this wallet’s settings can do this (an on-chain owner of all the wallet settings the key is for).');
   return { allowed: true };
 }
 

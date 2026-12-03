@@ -259,7 +259,7 @@ function ListView({ data, ctl, chain, scopeApps }: { data: View; ctl: Ctl; chain
         {live.length === 0 ? (
           <Empty title="No request labels yet">
             <p>Users see Journear’s plain approval window for your app’s requests. {ctl.owner ? 'Add labels to say, in your words, what a request is for.' : ''}</p>
-            <p className="muted small">The scope’s apps: {scopeApps.map((a) => a.name).join(', ')}.</p>
+            <p className="muted small">Apps sharing these wallet settings: {scopeApps.map((a) => a.name).join(', ')}.</p>
           </Empty>
         ) : (
           <ul className="labels-entries">
@@ -324,7 +324,7 @@ export function Labels() {
   );
 
   if (editing) {
-    if (labelId !== 'new' && !entry) return <ErrorNote error={new ApiError(404, 'not_found', 'No such request labels in this scope')} />;
+    if (labelId !== 'new' && !entry) return <ErrorNote error={new ApiError(404, 'not_found', 'No such request labels here')} />;
     const startText = entry?.waiting?.text ?? entry?.current?.text;
     const startApps = (entry?.current ?? entry?.waiting)?.apps.map((a) => a.id) ?? [app.id];
     const whyNot = !owner ? 'Only owners can propose request labels.' : !data.enabled ? `${NOT_ENABLED} ${NOT_ENABLED_PROPOSE}` : data.orgOff ? ORG_OFF[data.orgOff] : chain.state === 'no' ? 'Only an on-chain owner of this app’s wallet settings can propose request labels: the note above says who can.' : chain.state !== 'yes' ? 'Only an on-chain owner of this app’s wallet settings can propose request labels.' : undefined;

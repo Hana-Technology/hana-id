@@ -392,6 +392,8 @@ describe('owner actions (spec "On-chain owner actions")', () => {
     const a = await createAction(m, 'owner_action', { scopeId: app.scope, method: 'disable_shared_login' });
     await stepUp(google, m, a.id, { beforeCallback: () => setScope({ id: app.scope, owners: [oidc(m.sub)], action_nonce: 2, allow_shared: true, clients: [['google', 'c-1.apps.googleusercontent.com']] }) });
     expect((await actionOf(m, a.id)).body).toMatchObject({ status: 'failed', outcome: { code: 'nonce_moved' } });
+    // D955: if its message is shown, in plain words.
+    expect((await actionOf(m, a.id)).body).toMatchObject({ outcome: { message: 'These wallet settings changed since this was started: start again' } });
     expect(await auditRows("action = 'owner_action.relayed' AND org_id = ?", m.org)).toEqual([]);
   });
 
@@ -401,7 +403,16 @@ describe('owner actions (spec "On-chain owner actions")', () => {
     const other = await seedHotApp();
     expect((await postAs(m, `/api/orgs/${m.org}/actions`, { kind: 'owner_action', params: { scopeId: other.scope, method: 'disable_shared_login' } })).status).toBe(404);
     await setScope({ id: app.scope, owners: [oidc(m.sub)] });
-    expect((await postAs(m, `/api/orgs/${m.org}/actions`, { kind: 'owner_action', params: { scopeId: app.scope, method: 'remove_client', aud: 'nope.apps.googleusercontent.com' } })).status).toBe(404);
+    const notOurs = await postAs<{ error: { code: string; message: string } }>(m, `/api/orgs/${m.org}/actions`, { kind: 'owner_action', params: { scopeId: app.scope, method: 'remove_client', aud: 'nope.apps.googleusercontent.com' } });
+    expect(notOurs.status).toBe(404);
+    // D955: the server's words say "wallet settings", never "scope".
+    expect(notOurs.body.error).toEqual({ code: 'not_found', message: 'That client isn’t in these wallet settings' });
+    await setScope({ id: app.scope, owners: [oidc(m.sub)], allow_shared: false });
+    const shared = await postAs<{ error: { code: string; message: string } }>(m, `/api/orgs/${m.org}/actions`, { kind: 'owner_action', params: { scopeId: app.scope, method: 'disable_shared_login' } });
+    expect(shared.body.error.message).toBe('Shared login is already off');
+    await setScope({ id: app.scope, owners: [oidc(m.sub)], allow_shared: true, clients: [] });
+    const lastWay = await postAs<{ error: { code: string; message: string } }>(m, `/api/orgs/${m.org}/actions`, { kind: 'owner_action', params: { scopeId: app.scope, method: 'disable_shared_login' } });
+    expect(lastWay.body.error).toEqual({ code: 'conflict', message: 'Shared login must stay on while there is no Google client of your own' });
   });
 });
 

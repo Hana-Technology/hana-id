@@ -122,6 +122,14 @@ describe('the list', () => {
     expect(within(e1).getByText('A change is already waiting: cancel it to propose another.')).toBeTruthy();
   });
 
+  it('no labels yet: the apps sharing these wallet settings are named, in the console’s word for a scope (D955)', async () => {
+    signedIn();
+    at('/orgs/org_a/apps/app_1/labels');
+    await tab();
+    expect(await screen.findByText('Apps sharing these wallet settings: Coffee Club, Coffee Club Beta.')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/scope/iu);
+  });
+
   it('Cancel a waiting change: a second click, then at once, and the list read again', async () => {
     signedIn({ list: listOf([entry({ waiting: version({ id: 'lc_wait', state: 'announced', activeFrom: NOW + 3_600_000, text: paymentDoc() }) })]) });
     routes['/api/orgs/org_a/changes/lc_wait/cancel'] = { body: { id: 'lc_wait', state: 'cancelled' } };
@@ -166,7 +174,7 @@ describe('the list', () => {
     await tab();
     const why = await screen.findByText(/^You can’t propose or remove request labels here\./u);
     expect(why.textContent).toBe(
-      'You can’t propose or remove request labels here. Only an on-chain owner (an account allowed to change this app’s wallet settings) can, and your Google account isn’t one. Ask boss@partner.example to do it, or to make you an on-chain owner on the on-chain owners page; after a waiting period, any owner (you too) clicks Execute on that page.',
+      'You can’t propose or remove request labels here. Only an on-chain owner (an account allowed to change this app’s wallet settings) can, and your Google account isn’t one. Ask boss@partner.example to do it, or to make you an on-chain owner on the wallet settings page; after a waiting period, any owner (you too) clicks Execute on that page.',
     );
     expect(screen.queryByRole('link', { name: 'New request labels' })).toBeNull();
     cleanup();

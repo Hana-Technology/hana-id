@@ -840,7 +840,8 @@ describe('the revoke paths', () => {
     await grant(s);
     const id = consentId(s);
     await s.t.request('hana_logout');
-    expect(shareOf(s).revoked).toBe(true);
+    // The server revoke follows the reply (D949).
+    await eventually(() => shareOf(s).revoked, 'the share revoked');
     await sleepReal(10);
     expect(revokes(s)).toBe(0);
     expect(s.t.browser.backend.consentStatusOf(id)).toBe('revoked');

@@ -18,6 +18,7 @@ import {
   okValue,
   openPartner,
   routeStubs,
+  runAction,
   settled,
   status,
   test,
@@ -167,6 +168,22 @@ test("a blocked popup falls back to the vault's \"Sign in with Journear Passport
   await chooseAccount(popup);
   expect((await okValue<{ stellar: string }>(page, 'login')).stellar).toMatch(/^G/u);
   await expect(page.locator(VAULT_FRAME)).toBeHidden();
+});
+
+// D959: Sodax's wallet kit, after a reload, reconnects a Stellar connection it remembers by asking the wallet for its
+// address (SWK's getAddress), with no click. Signed out, that is a sign-in: it must not open a window even where the
+// site allows popups (Playwright's browsers always do); the vault's launcher asks for the click instead.
+test('a sign-in no click started (a kit reconnecting on page load) opens no window, even with popups allowed: the launcher asks for the click (D959)', async ({ page }) => {
+  const app = await newApp();
+  await openPartner(page, app);
+  const opened: string[] = [];
+  page.on('popup', (p) => opened.push(p.url()));
+  await runAction(page, 'auto', 'swk1Connect');
+  const popup = await clickLauncher(page, 'Sign in with Journear Passport');
+  expect(opened.filter((u) => !u.includes('from=vault')), 'no window from the page itself').toEqual([]);
+  expect(new URL(popup.url()).search).toBe('?from=vault'); // the vault's own, from the user's click on its launcher
+  await chooseAccount(popup);
+  expect((await okValue<{ address: string }>(page, 'auto')).address).toMatch(/^G/u);
 });
 
 test('a Google #error other than a cancel ends the login with google_error (a cancel goes back to the chooser: google-cancel.spec.ts, D341)', async ({ page, google }) => {

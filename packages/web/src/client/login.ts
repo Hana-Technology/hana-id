@@ -2,7 +2,12 @@
 //
 // - openLoginPopup runs synchronously in the partner's click handler, before any await:
 //   window.open('{authOrigin}/login?v=<vault frame name>', 'hana-login-<32 hex>', 'popup,width=480,height=640'),
-//   without noopener (the popup finds the vault through window.opener.frames[v]).
+//   without noopener (the popup finds the vault through window.opener.frames[v]). Only in the user's click (D959): when
+//   the browser says the page has no user activation now (`navigator.userActivation.isActive` not true), it doesn't
+//   call window.open at all and counts the window as blocked, even where the site allows popups, so a call no click
+//   started (a page load's silent reconnect asking for an address) never opens a sign-in window; the launcher (below)
+//   asks for the click. A browser without `navigator.userActivation` decides itself, as before. (The approval window's
+//   rule, approval-window.ts, D99.)
 // - LoginAttempt then sends `hana_login` on the port, or `hana_login {popupBlocked: true}` when window.open returned
 //   null (the vault shows its "Sign in with Hana" launcher and keeps the login pending). With a popup it polls
 //   `popup.closed` every 100 ms until the vault reports `loginProgress: popup_connected`:
@@ -16,6 +21,7 @@
 //   has the request, so it drops its pending state.
 import { type LoginMethod, type LoginResult, type PortMethod, type PortParamsMap, type PortResultMap, isEmailHint, isLoginMethod } from '@hana-id/core';
 import { type HanaError, RpcCode, asHanaError, hanaError } from './errors.ts';
+import { hasUserActivation } from './approval-window.ts';
 import { randomHex } from './random.ts';
 
 export const POPUP_POLL_MS = 100;
@@ -45,8 +51,12 @@ export function loginRequest(options: unknown): { method?: LoginMethod; emailHin
   return { ...(o.method !== undefined ? { method: o.method as LoginMethod } : {}), ...(o.emailHint !== undefined ? { emailHint: o.emailHint as string } : {}) };
 }
 
-/** Opens the login popup. Returns null when the browser blocked it (or window.open threw). Synchronous. */
+/**
+ * Opens the login popup. Returns null when the browser blocked it (or window.open threw), and, without calling
+ * window.open, when the call isn't in the user's click. Synchronous.
+ */
 export function openLoginPopup(win: Window, authOrigin: string, vaultFrameName: string): Window | null {
+  if (!hasUserActivation(win)) return null;
   try {
     return win.open(`${authOrigin}/login?v=${encodeURIComponent(vaultFrameName)}`, `hana-login-${randomHex(16)}`, LOGIN_POPUP_FEATURES) ?? null;
   } catch {

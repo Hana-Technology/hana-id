@@ -268,6 +268,68 @@ describe('blocked popups (Safari after an await, popup blockers)', () => {
   });
 });
 
+// D959: only the user's click may open the sign-in window. A call the browser says isn't in one (a page load's silent
+// reconnect asking for an address: Sodax's kit after a reload, or a site's own restore on load) is treated as a blocked
+// window even where the site allows popups: no window.open, the vault's launcher, one more click.
+describe('a sign-in outside a click (D959)', () => {
+  const activation = (isActive: boolean | undefined) =>
+    Object.defineProperty(window.navigator, 'userActivation', {
+      configurable: true,
+      get: () => (isActive === undefined ? undefined : { isActive, hasBeenActive: isActive }),
+    });
+  afterEach(() => {
+    Reflect.deleteProperty(window.navigator, 'userActivation');
+  });
+
+  it('login() with no user activation opens no window: hana_login {popupBlocked: true}, then the launcher', async () => {
+    activation(false);
+    s = setup();
+    await s.vault.connect();
+    s.vault.handle('hana_login', () => 'manual');
+    const p = s.client.login();
+    expect(s.open).not.toHaveBeenCalled();
+    await flush();
+    expect(s.vault.last('hana_login').params).toEqual({ popupBlocked: true });
+    s.vault.emit('ui', { launcher: 'show', label: 'Sign in with Journear Passport' });
+    await flush();
+    expect(s.frame.hidden).toBe(false);
+    s.vault.reply(s.vault.last('hana_login').id, LOGIN_RESULT);
+    await expect(p).resolves.toEqual({ stellar: STELLAR, evm: EVM });
+  });
+
+  it('hana.stellar.getAddress() and eth_requestAccounts while signed out, outside a click: no window', async () => {
+    activation(false);
+    s = setup({ config: { evm: { chains: [{ id: 84532, rpcUrl: 'https://rpc.example' }], defaultChainId: 84532 } } });
+    await s.vault.connect();
+    s.vault.handle('hana_login', () => 'manual');
+    s.client.stellar.getAddress().catch(() => {});
+    await flush();
+    s.client.ethereum.request({ method: 'eth_requestAccounts' }).catch(() => {}); // supersedes the first
+    await flush();
+    expect(s.open).not.toHaveBeenCalled();
+    expect(s.vault.seen('hana_login').map((r) => r.params)).toEqual([{ popupBlocked: true }, { popupBlocked: true }]);
+  });
+
+  it('in a click (user activation), the window opens as before', async () => {
+    activation(true);
+    s = setup();
+    await s.vault.connect();
+    s.vault.handle('hana_login', () => 'manual');
+    s.client.login().catch(() => {});
+    expect(s.open).toHaveBeenCalledTimes(1);
+    await flush();
+    expect(s.vault.last('hana_login').params).toBeUndefined();
+  });
+
+  it('a browser without navigator.userActivation: the window opens as before (the browser decides)', async () => {
+    activation(undefined);
+    s = setup();
+    await s.vault.connect();
+    s.client.login().catch(() => {});
+    expect(s.open).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('cancel and supersede', () => {
   it('cancelLogin with a popup → login_cancelled, popup closed', async () => {
     s = setup();

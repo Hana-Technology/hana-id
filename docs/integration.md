@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-02 (SDK 0.5.1: disconnect signs out; logout local first; missed sign-outs; Wallet settings page); 2026-12-01 (signing after activate(); Firefox frames), SDK 0.5.1.
+Last verified against code: 2026-12-03 (a sign-in outside a click shows the button, never a window); 2026-12-02 (SDK 0.5.1: disconnect signs out; logout local first), SDK 0.5.1.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -848,7 +848,7 @@ signInButton.addEventListener('click', () => {
 | `Cross-Origin-Opener-Policy` is not `same-origin` (`same-origin-allow-popups` and `unsafe-none` are fine) | `coop_blocks_popup` |
 | Every page that frames yours is also one of your origins (`frame-ancestors` checks all ancestors) | `vault_unavailable` |
 | A web address marked "only inside your other web addresses" (a widget's) is shown only inside another of your web addresses, never on its own | `vault_unavailable` (opened on its own, or inside a page you don't list) |
-| `login()` and `eth_requestAccounts` run in a click | one extra click (the fallback button) |
+| `login()` and `eth_requestAccounts` run in a click | one extra click (the fallback button). A sign-in started outside a click (a library restoring a connection when the page loads, for example) never opens the window, even where your site allows popups |
 | Signing calls run in a click, before any `await` (or after `hana.prepareApproval()`) | one extra click per signature (the "Review in Journear Passport" button) |
 
 Not supported: Google Identity Services (the "Sign in with Google" button or One Tap) on the same page, which the
@@ -1237,7 +1237,8 @@ must change too). A `productId` is 3 to 64 lower-case letters, digits, `-` or `.
 own web address (see [EVM](#evm-eip-1193)).
 
 `isAvailable()` is true once the vault is up, `getAddress()` logs in when
-needed (with the button fallback when SWK's own awaits cost the popup), the sign methods open the approval popup in
+needed (with the button fallback when SWK's own awaits cost the popup, or when it's called outside a click, as a kit
+restoring a remembered connection on page load does: signed in, it answers silently), the sign methods open the approval popup in
 your click the same way, `disconnect()` is `hana.logout()` (Stellar Wallets Kit 2.x calls it from its own
 `disconnect()`; 1.9.x's `disconnect()` only forgets the address, so call `hana.logout()` yourself there). Errors are
 SWK's `{code, message, ext}`, with `4001` for a rejection and the Journear Passport code in `ext`. Journear Passport only signs, so

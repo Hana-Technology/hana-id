@@ -10,7 +10,7 @@
 // | productId | 'hana-id' ('hana' is already Hana Wallet's module), or the host's `productId` option (D923) |
 // | productName, productUrl, productIcon | 'Journear Passport', the env's authOrigin, the Journear mark (data: URI) |
 // | isAvailable() | true within 1000 ms when the handshake is done, false otherwise |
-// | getAddress() | {address}; logs in if needed, with the launcher fallback when the popup is blocked |
+// | getAddress() | {address}; logs in if needed, with the launcher fallback when the popup is blocked or the call isn't in a click (a kit reconnecting on page load, D959); signed in, silent |
 // | signTransaction, signAuthEntry, signMessage | through hana.stellar (approval; synchronous up to it, so the approval popup opens in SWK's click where SWK itself doesn't await first, D99) |
 // | getNetwork() | from createHana's stellar.networkPassphrase |
 // | disconnect() | hana.logout() |

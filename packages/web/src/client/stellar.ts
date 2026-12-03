@@ -2,7 +2,7 @@
 // the Stellar Wallets Kit module, so the SWK module, the Sodax adapter and partners use one API.
 //
 // - getAddress() logs in when needed, with the popup opened synchronously (call it from a click; the vault's launcher
-//   is the fallback when the browser blocks it), else asks the vault (silent).
+//   is the fallback when the browser blocks it or the call isn't in a click, D959), else asks the vault (silent).
 // - signTransaction, signAuthEntry: the network passphrase is the call's, else `stellar.networkPassphrase` from
 //   createHana; the vault shows it on the approval screen and binds it into the approval digest.
 // - signMessage: SEP-53, approval every time.

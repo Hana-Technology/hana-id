@@ -26,6 +26,7 @@ import routesSource from '../src/platform/routes.ts?raw';
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
 import { type Sent, callsOf, deliver, freeze, freshIp, freshNow, importProblems, keyPair, keyRow, platformProposal, read, seedKey, send, switchOff, switchOn } from './platform-helpers.ts';
 import { type DbCount, countingDb, orgApp, rows } from './rpc-helpers.ts';
+import { consoleIn, inside } from './limiter-helpers.ts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -868,7 +869,8 @@ describe('when a limiter errors: admission fails closed, the self-revoke goes ah
 // ---- the reach of an authenticated request ----
 
 describe('what an authenticated platform request can reach', () => {
-  it('the routes are the key’s two and the app operations’ nine; no route or path registers, accepts, confirms or brings back a key, confirms a web address, or calls any ConsoleRpc or AdminRpc method', async () => {
+  // Its 422 requests are its subject: 0.6–3.4 s alone at a load average of 60–100; a limit of its own, 90 s (D956).
+  it('the routes are the key’s two and the app operations’ nine; no route or path registers, accepts, confirms or brings back a key, confirms a web address, or calls any ConsoleRpc or AdminRpc method', { timeout: 90_000 }, async () => {
     expect(PLATFORM_ROUTES.map((r) => `${r.method} ${r.path}`)).toEqual([
       'GET /v1/platform/credential',
       'POST /v1/platform/credential/revoke',
@@ -903,12 +905,14 @@ describe('what an authenticated platform request can reach', () => {
       paths.add(`/v1/platform/${m}`);
       paths.add(`/v1/platform/credential/${m}`);
     }
-    for (const path of paths) {
-      for (const method of ['GET', 'POST']) {
-        const r = await send(k, { now, method, path, body: method === 'POST' ? JSON.stringify({ keyId: waiting.id, changeIds: [gc] }) : undefined });
-        expect(r.status, `${method} ${path}`).toBe(404);
-      }
+    // D956: eight at a time (each its own nonce and address), so the 422 requests' round trips overlap: about half the
+    // time alone, and this test's whole cost (past the suite's 30 s once under load); every one is still checked.
+    const probes = [...paths].flatMap((path) => ['GET', 'POST'].map((method) => ({ path, method })));
+    for (let i = 0; i < probes.length; i += 8) {
+      const sent = probes.slice(i, i + 8).map(async ({ path, method }) => ({ at: `${method} ${path}`, r: await send(k, { now, method, path, body: method === 'POST' ? JSON.stringify({ keyId: waiting.id, changeIds: [gc] }) : undefined }) }));
+      for (const { at, r } of await Promise.all(sent)) expect(r.status, at).toBe(404);
     }
+    expect(probes.length).toBeGreaterThan(200);
     // The two routes themselves, the revoke last.
     expect((await send(k, { now })).status).toBe(200);
     expect((await send(k, { now, method: 'POST', path: '/v1/platform/credential/revoke', body: JSON.stringify({ keyId: waiting.id }) })).status).toBe(400);
@@ -995,12 +999,21 @@ describe('F3: the platform’s own global bucket, never the console’s (D938)',
     const consoleOrgs = await Promise.all(Array.from({ length: 4 }, async () => (await orgApp()).org));
     const network = (await orgApp()).org;
     let admitted = 0;
-    // 5 s apart: the network's own kill bucket (2.5 a second, D935) refills each one's 11.
+    // 5 s apart: the network's own kill bucket (2.5 a second, D935) refills each one's 11. The flood's 80 console calls a
+    // step are made inside the object (D956, as D953's: one round trip a step, not one a call; 800 in all were this
+    // test's whole time, past 30 s under load), the same `consoleAdmit` the console's guard makes, at the same times;
+    // the kill switch still goes through the stub.
+    let refused = 0;
     for (let t = 0; t < 10; t++) {
-      for (const org of consoleOrgs) for (let i = 0; i < 20; i++) await admitMemberCall(env, { org, cost: 1 }, now + t * 5000).catch(() => undefined);
+      refused += await inside(obj, (o) => {
+        let n = 0;
+        for (const org of consoleOrgs) for (let i = 0; i < 20; i++) if (!consoleIn.ordinary(o, org, 1, now + t * 5000).ok) n++;
+        return n;
+      });
       if ((await obj.platformAdmit({ org: network, cost: 11, killSwitch: true, limits: PLATFORM_LIMITS }, now + t * 5000 + 1)).ok) admitted++;
     }
     expect(admitted).toBe(10);
+    expect(refused).toBeGreaterThan(0); // a flood: the console's buckets refused part of it
   });
 
   it('the platform’s own rate holds across orgs: 10 statements a second over time', async () => {

@@ -436,12 +436,14 @@ Google-only app) or to case B's choices, Google again signs in under a fresh OAu
 signs in, and closing the popup there (or case B's Cancel) gives `login_cancelled`. `tests/popup-close.spec.ts` covers
 D347: closing the popup on the chooser, on Google's page (past the 8 s COOP window), on the email code step and on a
 follow-up screen gives `login_cancelled` (`popup_closed`) within seconds, and a slow trip to Google and back signs in;
-a close a couple of seconds after reaching Google's page gives the same at D398's 90 s deadline (the page's clock
-fast-forwarded; from the chooser's click and from a Google-only app, in all three browsers: the page leaves for Google
-only once the vault acked its `google` signal, D400), and with the stub enforcing COOP (Chromium and Firefox) the
-account chosen in time still signs in. `page.clock.install()` lets time run on in real time; `fastForward` moves every
-overdue timer to the target time and runs ties in creation order, so a test that fast-forwards past two timers can't
-tell which a user would see first (abandoned-login's chooser close waits in real time for that reason, D400).
+a close a couple of seconds after reaching Google's page gives the same at D398's 90 s deadline (the pages' clock
+paused before the login starts and moved only by the test, so the close is 2 s after Google's page on the vault's clock
+however slow the machine, D956; from the chooser's click and from a Google-only app, in all three browsers: the page
+leaves for Google only once the vault acked its `google` signal, D400), and with the stub enforcing COOP (Chromium and
+Firefox) the account chosen in time still signs in. `page.clock.install()` lets time run on in real time (`pauseAt`
+stops it, and then only `runFor` and `fastForward` move it); `fastForward` moves every overdue timer to the target time
+and runs ties in creation order, so a test that fast-forwards past two timers can't tell which a user would see first
+(abandoned-login's chooser close waits in real time for that reason, D400).
 `tests/login.spec.ts` checks that
 another Google error (`server_error`, sent to the callback directly) still gives `google_error`. The `second_request` flow is covered by `@hana-id/web`'s unit and
 vault-harness tests only (the bundles have one flow compiled in). `tests/webcrypto.spec.ts` (D385) checks, in

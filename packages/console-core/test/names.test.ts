@@ -409,29 +409,38 @@ describe('D891: awkward real-world names', () => {
 
 describe('D891: no rule is slow (no catastrophic backtracking)', () => {
   // D924: measured as work, not wall-clock milliseconds (which failed under parallel load): each call's cost is the best of
-  // five timed batches, and a rule that backtracks catastrophically shows as a cost that explodes with the length (twice
+  // seven timed batches, and a rule that backtracks catastrophically shows as a cost that explodes with the length (twice
   // the characters, thousands of times the work), where linear or quadratic rules grow 2 to 4 times. Each adversarial
   // name is also held against a plain name of the same length checked by the same rules.
-  const cost = (f: () => void, batch: number): number => {
-    let best = Number.POSITIVE_INFINITY;
-    for (let r = 0; r < 5; r++) {
-      const t = performance.now();
-      for (let i = 0; i < batch; i++) f();
-      best = Math.min(best, performance.now() - t);
+  // D956: the lengths compared are timed in turn within each round, the order swapped every round, after a warm-up call
+  // each, so a busy moment of the machine (or the first, unoptimised calls) falls on both alike. Before, all of the
+  // long name's batches ran, then all of the short one's: a ratio of 45.9 against the bound of 32 was seen under load
+  // (load average about 15, `verify --full`) for a name whose ratio is about 7 to 9 on a quiet machine.
+  const costs = (fs: readonly (() => void)[], batch: number): number[] => {
+    for (const f of fs) f();
+    const best = fs.map(() => Number.POSITIVE_INFINITY);
+    for (let r = 0; r < 7; r++) {
+      for (let j = 0; j < fs.length; j++) {
+        const k = r % 2 === 0 ? j : fs.length - 1 - j;
+        const t = performance.now();
+        for (let i = 0; i < batch; i++) fs[k]!();
+        best[k] = Math.min(best[k]!, performance.now() - t);
+      }
     }
-    return Math.max(best, 0.05); // below the timer's resolution, a floor rather than a zero
+    return best.map((b) => Math.max(b, 0.05)); // below the timer's resolution, a floor rather than a zero
   };
-  it('64-character adversarial names: no rule’s work explodes with the length, and none costs far more than a plain name', () => {
+  // Its timings are its subject: 2.5–2.8 s at a load average of about 200 (3.5–3.9 s with the batches before D956, at the
+  // same load), near vitest's 5 s: a limit of its own, 30 s, so a loaded machine slows it without failing it (D956).
+  it('64-character adversarial names: no rule’s work explodes with the length, and none costs far more than a plain name', { timeout: 30_000 }, () => {
     const inputs = [
       'P'.repeat(64), 'p a s s p o r t '.repeat(4), 'Passport '.repeat(7), 'P-a-s-s-p-o-r-t-'.repeat(4), `${'a '.repeat(31)}!`, '. '.repeat(32), `Passport${' '.repeat(55)}|`,
       'J o u r n e a r '.repeat(4), `${'the '.repeat(15)}Passport`, 'Wallet Passport '.repeat(4), '.-'.repeat(32), `${'x'.repeat(63)}.`, 'Sa fe '.repeat(10),
       `Passport ${'Pro '.repeat(14)}`, `Passport ${'X '.repeat(28)}Pro`, `${'my '.repeat(19)}Passport Pro`, `${'Passport Pro '.repeat(5)}`, `Passport${'Pro'.repeat(18)}™`,
       `Passport ${'1.'.repeat(27)}x`, `Passport ${'v2 '.repeat(18)}`, `${'Passport 2.0 '.repeat(5)}`, `Passport ${'Elite '.repeat(10)}`, `${'v'.repeat(60)}2.0`,
     ];
-    const plain = cost(() => appNameProblem('Coffee Club Rewards and Loyalty for Small Shops Downtown Seattle W'.slice(0, 64)), 40);
+    const plainName = 'Coffee Club Rewards and Loyalty for Small Shops Downtown Seattle W'.slice(0, 64);
     for (const name of inputs) {
-      const full = cost(() => appNameProblem(name.slice(0, 64)), 40);
-      const half = cost(() => appNameProblem(name.slice(0, 32)), 40);
+      const [full, half, plain] = costs([() => appNameProblem(name.slice(0, 64)), () => appNameProblem(name.slice(0, 32)), () => appNameProblem(plainName)], 20) as [number, number, number];
       expect(full / half, `${name}: 64 vs 32 characters`).toBeLessThan(32);
       expect(full / plain, `${name}: against a plain name`).toBeLessThan(200);
     }
@@ -441,14 +450,13 @@ describe('D891: no rule is slow (no catastrophic backtracking)', () => {
         passportProblemIn(n);
         brandNameIn(n);
       };
-      const full = cost(check(name), 20);
-      const quarter = cost(check(name.slice(0, Math.ceil(name.length / 4))), 20);
+      const [full, quarter] = costs([check(name), check(name.slice(0, Math.ceil(name.length / 4)))], 10) as [number, number];
       // Four times the characters: a quadratic rule costs 16 times as much, a cubic one 64 (after PR 151's review, L8:
       // the doubling ratio under 32 caught only n^5). Measured over the quadrupling, not a doubling, so the bound sits
       // between the two with room for a loaded machine's noise (the version step is quadratic: 0.15, 0.38, 1.27 and 4.53
       // ms at 500 to 4,000 characters, 2026-11-25), and none may take seconds outright.
       expect(full / quarter, `${name.slice(0, 20)}: 2,000 vs 500 characters`).toBeLessThan(32);
-      expect(full / 20, `${name.slice(0, 20)}: one call on 2,000 characters`).toBeLessThan(2000);
+      expect(full / 10, `${name.slice(0, 20)}: one call on 2,000 characters`).toBeLessThan(2000);
     }
   });
 });

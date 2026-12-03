@@ -6,7 +6,9 @@ is decided or studied; this page holds no decision of its own (D957).
 **The order is proposed, not yet confirmed by the Tech Lead.** The horizons and the order within them were proposed on
 2026-12-03 and are for the Tech Lead to correct.
 
-Last verified: 2026-12-03 (branch `docs/roadmap`, from `next` @ `86d29403`, docs only, not merged: written from
+Last verified: 2026-12-03 (branch `docs/roadmap`, merged with `next` @ `ee2f1f2f`, docs only, not merged: the Now rows
+for the deploy of `develop` @ `0488016a` (prepared, not run), the sample app on SDK 0.5.1 and D956 merged); 2026-12-03
+(branch `docs/roadmap`, from `next` @ `86d29403`, docs only, not merged: written from
 `decisions.md` to D955 (D951 and D956 from their open branches), `mainnet-readiness.md`, `architecture.md` "Key
 derivation", `sodax-sdk-integration.md`, `partner-platform-spec.md`, `go-live-after-freeze.md`, the batch C, email
 login, Hana Home, Apple and native apps specs and plans, and two studies of 2026-12-03 kept outside the repository: end-user
@@ -23,9 +25,9 @@ delayed upgrade (`governance-spec.md`). "No" also means no existing address move
 
 | Item | Status | Waits on | Contract change? | Recorded in |
 |---|---|---|---|---|
-| **Sodax's first look**: deploy the change that signs a user out when a site disconnects the EVM wallet (merged into `next`, not deployed), repack the sample partner app on SDK 0.5.1, rebuild the hosted demo; then act on what Sodax reports | decided | a deploy of sandbox-dev; then Sodax's feedback | no | D949 (SDK 0.5.1, "Sample repository"), D950 |
+| **Sodax's first look**: the change that signs a user out when a site disconnects the EVM wallet (SDK 0.5.1) goes to sandbox-dev with the deploy of `develop` @ `0488016a` (tag `sandbox-dev-2026-12-03`: D949, D952 to D955), prepared and awaiting the Tech Lead's run; the sample partner app's repository is already on SDK 0.5.1 on its main branch (2026-12-03); the hosted demo's rebuild is still owed; then act on what Sodax reports | decided | the Tech Lead's run of the deploy; the hosted demo's rebuild; then Sodax's feedback | no | D949 (SDK 0.5.1, "Sample repository"), D950 |
 | **Staff directory limit**: each staff member reads at most 300 user records in any 5 minutes; past 2 000 in a day the security contact is emailed once | decided (built, PR 183 open) | review and merge; revisit before mainnet | no | D951 (branch `feat/staff-directory-rate-limit`), D947 |
-| **Test stability**: chance test failures under load fixed at their cause, no retries | decided (latest batch built, not merged) | review and merge of `fix/flaky-tests-1203` | no | D942, D944, D953, D956 |
+| **Test stability**: chance test failures under load fixed at their cause, no retries; the latest batch, D956, merged into `next` 2026-12-03 (PR 187), and closes D942's "To confirm" 7 | decided | nothing for D956; any new chance failure is fixed the same way | no | D942, D944, D953, D956 |
 | **Rest of the first post-freeze deploy**: switch CI on, review the email budget, refresh the hackathon docs, a week of watching | decided | the Tech Lead's steps in the checklist | no | `go-live-after-freeze.md` phase 5, D940, D950 |
 
 ## Next

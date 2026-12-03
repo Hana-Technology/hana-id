@@ -431,16 +431,20 @@ test('a failed read (both providers, or only one) says so plainly with Try again
   await home.goto(`${AUTH_ORIGIN}/home`);
   await homeEmailSignIn(home, to);
   await openApp(home, scopeId, name);
-  // Both NEAR providers answer the views with an error (as a provider that is down would, with a JSON-RPC error).
+  // The providers in `downNow` answer the views with an error (as a provider that is down would, with a JSON-RPC
+  // error); the others answer as they are. One route for the whole test, never removed while a read may still use it:
+  // a read fails at its first error, so its other requests can still be in this handler when the test goes on, and a
+  // route removed under one let the browser send it on before the handler answered it ("Route is already handled!",
+  // which ended the test: D956).
   const rpc = [new URL(NEAR_RPC).origin, new URL(NEAR_RPC_FALLBACK).origin];
+  let downNow: readonly string[] = rpc;
   const down = async (route: import('@playwright/test').Route): Promise<void> => {
     const r = route.request();
-    if (r.method() !== 'POST' || !/"method_name":"get_(identity|account)"/u.test(r.postData() ?? '')) return route.continue();
+    if (r.method() !== 'POST' || !downNow.includes(new URL(r.url()).origin) || !/"method_name":"get_(identity|account)"/u.test(r.postData() ?? '')) return route.continue();
     const res = await route.fetch();
     return route.fulfill({ response: res, body: JSON.stringify({ jsonrpc: '2.0', id: 'hana-auth', error: { name: 'HANDLER_ERROR', cause: { name: 'UNKNOWN' }, message: 'down' } }) });
   };
-  const match = (u: URL): boolean => rpc.includes(u.origin);
-  await home.route(match, down);
+  await home.route((u: URL): boolean => rpc.includes(u.origin), down);
   await home.locator('#home-sign-ins-show').click();
   const problem = home.locator('#home-sign-ins-problem');
   await expect(problem).toContainText('Passport Home couldn’t confirm the ways to sign in, so it shows none. Nothing was changed. Try again in a moment.');
@@ -448,16 +452,17 @@ test('a failed read (both providers, or only one) says so plainly with Try again
   await expect(signInRows(home)).toHaveCount(0);
   expect(await sectionButtons(home)).toEqual(['Try again']);
   await shot(home, 'home-sign-ins-read-failed', browserName);
-  await home.unroute(match, down);
   // Only the second provider down: still no list (never one provider's word).
-  const second = (u: URL): boolean => u.origin === new URL(NEAR_RPC_FALLBACK).origin;
-  await home.route(second, down);
+  downNow = [new URL(NEAR_RPC_FALLBACK).origin];
   await home.locator('#home-sign-ins-retry').click();
   await expect(problem).toContainText('Error code (for support): sign_ins_unreadable');
   await expect(signInRows(home)).toHaveCount(0);
-  await home.unroute(second, down);
+  downNow = [];
   await home.locator('#home-sign-ins-retry').click();
   await expect(signInRows(home)).toHaveCount(1);
+  await expect(problem).toHaveCount(0);
+  // The failed reads' last requests, if any are still in the handler, are answered before the page closes.
+  await home.unrouteAll({ behavior: 'wait' });
   expect(problems()).toEqual([]);
 });
 

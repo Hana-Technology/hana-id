@@ -63,25 +63,31 @@ export function playwrightArgs(event) {
   return event === 'pull_request' ? '--project chromium' : '';
 }
 
-function git(args) {
-  return spawnSync('git', args, { encoding: 'utf8' });
+function git(args, cwd) {
+  return spawnSync('git', args, { encoding: 'utf8', ...(cwd ? { cwd } : {}) });
 }
 
-/** The decision for one CI run. `files` is null when everything must run. */
-export function decide({ event, ref, base }) {
+/** The decision for one CI run, in the repository at `cwd` (default: this process's). `files` is null when everything
+ * must run. */
+export function decide({ event, ref, base, cwd }) {
   const all = { rust: true, web: true, evm: true };
   if (event === 'workflow_dispatch' || ref === 'refs/heads/main') return { ...all, reason: `${event} on ${ref}: everything runs`, files: null };
   if (!/^[0-9a-f]{40}$/u.test(base ?? '')) return { ...all, reason: 'no base commit (first run of its kind): everything runs', files: null };
-  if (git(['cat-file', '-e', `${base}^{commit}`]).status !== 0) return { ...all, reason: `base ${base} is not in this clone: everything runs`, files: null };
-  if (git(['merge-base', '--is-ancestor', base, 'HEAD']).status !== 0) {
+  if (git(['cat-file', '-e', `${base}^{commit}`], cwd).status !== 0) return { ...all, reason: `base ${base} is not in this clone: everything runs`, files: null };
+  if (git(['merge-base', '--is-ancestor', base, 'HEAD'], cwd).status !== 0) {
     if (event !== 'pull_request') return { ...all, reason: `base ${base} is not an ancestor of HEAD: everything runs`, files: null };
   }
   // A PR is measured from where it branched (its base branch may have moved on).
-  const from = event === 'pull_request' ? git(['merge-base', base, 'HEAD']).stdout.trim() : base;
-  const diff = git(['diff', '--name-only', '--no-renames', from, 'HEAD']);
+  const from = event === 'pull_request' ? git(['merge-base', base, 'HEAD'], cwd).stdout.trim() : base;
+  const diff = git(['diff', '--name-only', '--no-renames', from, 'HEAD'], cwd);
   if (diff.status !== 0 || !from) return { ...all, reason: `git diff from ${base} failed: everything runs`, files: null };
   const files = diff.stdout.split('\n').filter(Boolean);
   return { ...classify(files), evm: evmChanged(files), reason: `${files.length} file(s) changed since ${base}`, files };
+}
+
+/** The job outputs for a decision, as CI's `changes` job writes them to $GITHUB_OUTPUT. */
+export function outputsOf(event, d) {
+  return { rust: String(d.rust), web: String(d.web), evm: String(d.evm), playwright_args: playwrightArgs(event) };
 }
 
 function main() {
@@ -93,7 +99,7 @@ function main() {
   const event = process.env.CI_EVENT ?? '';
   const ref = process.env.CI_REF ?? '';
   const d = decide({ event, ref, base: process.env.CI_BASE });
-  const outputs = { rust: String(d.rust), web: String(d.web), evm: String(d.evm), playwright_args: playwrightArgs(event) };
+  const outputs = outputsOf(event, d);
   console.log(d.reason);
   for (const f of d.files ?? []) console.log(`  ${f}`);
   for (const [k, v] of Object.entries(outputs)) console.log(`${k}=${v}`);

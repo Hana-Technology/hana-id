@@ -405,7 +405,12 @@ Each test uses its own Google account and addresses: links are per scope, and th
 A linked member's key export (Google joined to an email wallet) is exported from the member: the export window
 confirms the root's path on `rpc` and on `rpcFallback` (`:4451`, the same chain on a second origin, D263), and the
 test checks both answered its `get_identity` reads, so an export page CSP without the fallback fails it
-(`path_unconfirmed`).
+(`path_unconfirmed`). A member's own notice (D865, words D961): "That was me" is kept for that one link, so after the
+link's start time moves (`POST /__e2e/links/age`, standing in for a removal and a new link) the same browser is asked
+again. `tests/link-notice-shots.spec.ts` saves the notice and its "I didn't do this" confirmation for the email
+member, the Google member and the possibly automatic Google member (google-match routed to fail for that sign-in), at
+390 × 760 and the sign-in window's 480 × 640, with `HANA_SHOTS_DIR=<dir>` (Chromium only, skipped otherwise; its
+selectors take D865's ids too, so it saves the screens before D961 as well).
 
 Google is never contacted. In the browser, each test's context routes `accounts.google.com/o/oauth2/v2/auth`,
 `www.googleapis.com/oauth2/v3/certs` and `oauth2.googleapis.com/tokeninfo` to an OIDC stub (`src/google-stub.ts`)

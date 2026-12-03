@@ -7,9 +7,9 @@
 // outcome comes from the same RPC (the API's NEAR_RPC is the same provider). The user would then deposit into a wallet
 // the attacker holds. So whenever the path is another identity's, the view that named it must be read again on each of
 // two providers separately (the manifest's `rpc` and `rpcFallback`, never one through the other), each must agree on
-// status, root and key, and the root's own `get_identity` must show it is an account root (own, its computed key) on
-// both. A provider that can't be reached, or no second provider at all, refuses: the vault never falls back to the own
-// path when a member view can't be confirmed.
+// status, root and key (and, for a member, the link's start time `effective_at_ms`, D962), and the root's own
+// `get_identity` must show it is an account root (own, its computed key) on both. A provider that can't be reached, or
+// no second provider at all, refuses: the vault never falls back to the own path when a member view can't be confirmed.
 //
 // SECURITY: views are public; nothing secret passes here. The answer is a refusal or nothing.
 import { type IdentityRef, type IdentityView, identityKeyHex, parseIdentityView } from '@hana-id/core';
@@ -86,6 +86,8 @@ export async function confirmPath(i: PathConfirmInput): Promise<void> {
   const viaKey = identityKeyHex(i.scopeId, i.via.provider, i.via.sub);
   for (const v of [p, s] as IdentityView[]) {
     if (v.key !== viaKey || !sameIdentityView(v, i.viaView)) throw new PathCheckError('path_disputed');
+    // D962: a member's link start time (the member's notice shows it, and the link's id hashes it) is the chain's too.
+    if (i.viaView.status === 'member' && v.effectiveAtMs !== i.viaView.effectiveAtMs) throw new PathCheckError('path_disputed');
   }
   if (rootToo) {
     // The path must be what the view says: the root of the account (via's root), and an account root is "own".

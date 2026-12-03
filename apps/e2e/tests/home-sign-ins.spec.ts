@@ -299,15 +299,15 @@ test('a link that took effect: listed with where to remove it; removed from its 
   expect(await sectionButtons(home)).toEqual(['Show again']);
   await shot(home, 'home-sign-ins-member', browserName);
 
-  // The email's own sign-in asks first (D865); Remove, its confirmation, one more code.
+  // The email's own sign-in asks first (D865); "I didn't do this" (D961), its confirmation, one more code.
   const p = page.waitForEvent('popup');
   await clickAction(page, 'member', 'loginWith', { method: 'email' });
   const popup = await p;
   await emailCode(popup, to);
   await expect(popup.locator('#member-link')).toBeVisible();
   expect(await peek(page, 'member')).toMatchObject({ state: 'pending' });
-  await popup.click('#member-remove');
-  await expect(popup.locator('h1')).toHaveText('Remove this email from that wallet?');
+  await popup.click('#member-not-me');
+  await expect(popup.locator('h1')).toHaveText('Remove this email address from this wallet?');
   await shot(popup, 'remove-confirmation', browserName);
   const before = await codeCount(to);
   await popup.click('#member-remove-confirm');

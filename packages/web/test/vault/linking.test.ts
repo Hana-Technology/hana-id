@@ -9,12 +9,14 @@ import {
   type RelayPayload,
   addressesFromCkdSecret,
   autoLinkNonce,
+  base64Decode,
   ckdAppId,
   decryptCkd,
   decryptRelayValue,
   encryptRelayPayload,
   followSlot,
   fromHex,
+  fromUtf8,
   identityKey,
   isFollowNotice,
   linkAccountNonce,
@@ -807,6 +809,101 @@ describe('D865: an active member’s own notice, and its removal of itself', () 
     expect(((await notice(t, run, 2)) as Extract<FollowNotice, { t: 'member_link' }>).linkId).not.toBe(one.n.linkId);
   });
 
+  /** An email login of E (an active member of G's account) with `setup` applied first; the reply and the tab. */
+  async function memberLoginWith(setup: (b: Browser) => void) {
+    const b = emailBrowser();
+    b.backend.opened.add(hex(ik(G)));
+    b.backend.link(G, E, { active: true, effectiveAtMs: SINCE });
+    setup(b);
+    return memberLoginOn(b);
+  }
+
+  /** An email login of E in a new tab of `b`. */
+  async function memberLoginOn(b: Browser) {
+    const t = await tab(b);
+    const pending = t.request('hana_login', { method: 'email' });
+    pending.catch(() => undefined);
+    const run = await popupHello(t);
+    await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await issuer.token(emailClaims(run.params, {}, t.browser.timers.now)) });
+    return { b, t, run, pending };
+  }
+
+  it('D962: the notice comes from the view the path was resolved and confirmed from: a later read of the member failing no longer skips it', async () => {
+    // Every get_identity of E (on either RPC) after the ones the sign-in makes before its path is settled fails.
+    // Before D962 the notice made one more read of its own, and a failed one skipped the notice: the sign-in went on
+    // into the shared wallet.
+    let reads = 0;
+    // The reads of E that settle and confirm the path (on both RPCs, D263) all answer.
+    const OK = 3;
+    const failLater = (body: { method: string; params: Record<string, unknown> }) => {
+      if (body.method !== 'query' || body.params.method_name !== 'get_identity') return undefined;
+      const args = JSON.parse(fromUtf8(base64Decode(body.params.args_base64 as string))) as { provider: string; sub: string };
+      if (args.provider !== E.provider || args.sub !== E.sub) return undefined;
+      reads += 1;
+      return reads <= OK ? undefined : { error: { name: 'HANDLER_ERROR', cause: { name: 'INTERNAL_ERROR', info: {} } } };
+    };
+    const { b, t, run } = await memberLoginWith((b) => {
+      b.backend.rpcLies.set(ENV.rpc, failLater);
+      b.backend.rpcLies.set(RPC_FALLBACK, failLater);
+    });
+    const n = (await notice(t, run, 2)) as Extract<FollowNotice, { t: 'member_link' }>;
+    expect(n).toMatchObject({ t: 'member_link', method: 'email', rootProvider: 'google', sinceMs: SINCE, how: 'chosen' });
+    // No read of the member's identity of the notice's own.
+    expect(reads).toBe(OK);
+    expect(b.backend.count('/v1/login')).toBe(0);
+  });
+
+  it('D962: a primary that says own at first can’t skip the notice through the moved path: refused, and the next sign-in asks', async () => {
+    // The member's first read on the primary says "own": no notice, and the vault asks for its own path. The contract
+    // derives the wallet's (G's) path, the key fails its check, and the re-read (now true, on both providers) names
+    // G's path. Before D962 that path was taken and the shared wallet opened with no notice.
+    let lied = false;
+    const lieOnce = (b: Browser) =>
+      b.backend.viewLies.set(ENV.rpc, (method, args) => {
+        if (lied || method !== 'get_identity' || args.provider !== E.provider || args.sub !== E.sub) return undefined;
+        lied = true;
+        return { key: hex(ik(E)), status: 'own', opened: false, account_epoch: 0 };
+      });
+    const { b, pending } = await memberLoginWith(lieOnce);
+    const reply = await pending;
+    expect(lied).toBe(true);
+    expect(reply.error).toMatchObject({ code: 'api_unavailable', data: { reason: 'identity_unchecked' } });
+    expect(reply.result).toBeUndefined();
+    expect(b.backend.count('/v1/login')).toBe(1);
+    // The next sign-in reads the member view and asks before anything opens.
+    const again = await memberLoginOn(b);
+    const n = (await notice(again.t, again.run, 2)) as Extract<FollowNotice, { t: 'member_link' }>;
+    expect(n).toMatchObject({ t: 'member_link', method: 'email', rootProvider: 'google', sinceMs: SINCE });
+    expect(b.backend.count('/v1/login')).toBe(1);
+  });
+
+  it('D962: a confirmed view that doesn’t say since when the member opens the wallet refuses the sign-in (api_unavailable), never skips the notice', async () => {
+    const { b, t, run, pending } = await memberLoginWith((b) => {
+      const m = b.backend.accounts.get(hex(ik(G)))!.members[0]!;
+      (m as { effective_at_ms: number | null }).effective_at_ms = null;
+    });
+    const reply = await pending;
+    expect(reply.error).toMatchObject({ code: 'api_unavailable', data: { reason: 'identity_unchecked' } });
+    expect(b.backend.count('/v1/login')).toBe(0);
+    expect((await notice(t, run, 2)).t).toBe('stop');
+  });
+
+  it('D961: a link into another wallet (another root, the same start time) has another id, so a browser that answered That was me is asked again', async () => {
+    const one = await memberLogin();
+    const G2 = { provider: 'google', sub: '210248495921238986421' };
+    const b = emailBrowser();
+    b.backend.opened.add(hex(ik(G2)));
+    b.backend.link(G2, E, { active: true, effectiveAtMs: SINCE });
+    const t = await tab(b);
+    // The reply isn't awaited here: never an unhandled rejection when the tab closes first.
+    t.request('hana_login', { method: 'email' }).catch(() => undefined);
+    const run = await popupHello(t);
+    await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await issuer.token(emailClaims(run.params, {}, t.browser.timers.now)) });
+    const other = (await notice(t, run, 2)) as Extract<FollowNotice, { t: 'member_link' }>;
+    expect(other).toMatchObject({ t: 'member_link', sinceMs: SINCE });
+    expect(other.linkId).not.toBe(one.n.linkId);
+  });
+
   it('Remove: the login ends login_cancelled (link_remove); an email code over the unlink nonce for this member; unlink_identity relayed; removed', async () => {
     const m = await memberLogin();
     const { reply, r, c, proof } = await toRemove(m);
@@ -898,7 +995,7 @@ describe('D865: an active member’s own notice, and its removal of itself', () 
     expect(m.b.backend.count('/v1/link/unlink')).toBe(0);
   });
 
-  it('a link older than 7 days is still offered (the contract sets no window on a member’s own removal)', async () => {
+  it('a link older than 7 days, or 30 (D961’s proposed end, not built), is still offered: the contract sets no window on a member’s own removal, and a time end would let whoever made the link wait it out', async () => {
     const b = emailBrowser();
     b.backend.opened.add(hex(ik(G)));
     b.backend.link(G, E, { active: true, effectiveAtMs: 1_000 });
@@ -1514,15 +1611,20 @@ describe('D263: a link that activates between the read and the transaction (move
   }
   const fallbackIdentityReads = (b: Browser) => b.backend.rpcCalls.filter((c) => c.endpoint === RPC_FALLBACK && c.params.method_name === 'get_identity').length;
 
-  it('both providers agree the identity is now a member: the root’s path is taken', async () => {
+  it('D962: both providers agree the identity is now a member: refused (api_unavailable), no key; the next sign-in takes the root’s path', async () => {
+    // Before D962 this login opened E's wallet at once, so the member's notice was never shown. The next sign-in reads
+    // the member view (and asks, where the login has the follow-up channel).
     const b = new Browser();
     activateOnLogin(b);
     const t = await tab(b, ENV2);
     const { reply } = await login(t, g);
-    expect((reply.result as { addresses: unknown }).addresses).toEqual(addressesOf(pathOf(E)));
+    expect(reply.error).toMatchObject({ code: 'api_unavailable', data: { reason: 'identity_unchecked' } });
+    expect(reply.result).toBeUndefined();
     expect(b.backend.count('/v1/login')).toBe(1);
-    // The moved path was confirmed on the second provider, not taken from the primary's word.
+    // The moved path was confirmed on the second provider first, not taken from the primary's word.
     expect(fallbackIdentityReads(b)).toBeGreaterThan(0);
+    expect(((await login(t, g)).reply.result as { addresses: unknown }).addresses).toEqual(addressesOf(pathOf(E)));
+    expect(b.backend.count('/v1/login')).toBe(2);
   });
 
   it('the second provider disputes it (still own): path_disputed, no key', async () => {

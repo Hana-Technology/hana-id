@@ -7,11 +7,11 @@ const S = 's1';
 const G = { provider: 'google', sub: '110248495921238986420' };
 const E = { provider: 'email', sub: `e1.${'Q'.repeat(43)}` };
 const A = { provider: 'email', sub: `e1.${'A'.repeat(43)}` };
-const view = (who: { provider: string; sub: string }, o: Partial<{ status: string; root: { provider: string; sub: string } | null; key: string }> = {}) => ({
+const view = (who: { provider: string; sub: string }, o: Partial<{ status: string; root: { provider: string; sub: string } | null; key: string; since: number }> = {}) => ({
   key: o.key ?? identityKeyHex(S, who.provider, who.sub),
   status: o.status ?? 'own',
   opened: true,
-  ...(o.root ? { root: o.root, effective_at_ms: 1 } : {}),
+  ...(o.root ? { root: o.root, effective_at_ms: o.since ?? 1 } : {}),
   account_epoch: o.root ? 1 : 0,
 });
 const member: IdentityView = { key: identityKeyHex(S, G.provider, G.sub), status: 'member', opened: false, root: E, effectiveAtMs: 1, accountEpoch: 1 };
@@ -49,6 +49,17 @@ describe('confirmPath', () => {
     for (const second of cases) {
       expect(await reason(confirmPath({ scopeId: S, via: G, viaView: member, path: E, views: { primary: provider(honest), second: provider(second) } })), JSON.stringify(second)).toBe('path_disputed');
     }
+  });
+
+  it('D962: a member’s link start time (effective_at_ms) must be the same on both providers: a primary can’t forge the date or the link id', async () => {
+    const forged: IdentityView = { ...member, effectiveAtMs: 2 };
+    // The primary's view says 2; the chain (both providers here) says 1.
+    expect(await reason(confirmPath({ scopeId: S, via: G, viaView: forged, path: E, views: { primary: provider(honest), second: provider(honest) } }))).toBe('path_disputed');
+    // Only the second provider differs.
+    const later = { [`google#${G.sub}`]: view(G, { status: 'member', root: E, since: 2 }) };
+    expect(await reason(confirmPath({ scopeId: S, via: G, viaView: member, path: E, views: { primary: provider(honest), second: provider(later) } }))).toBe('path_disputed');
+    // Both say 2, as the view does: confirmed.
+    expect(await reason(confirmPath({ scopeId: S, via: G, viaView: forged, path: E, views: { primary: provider(later), second: provider(later) } }))).toBeNull();
   });
 
   it('a path that isn’t the view’s root is disputed even when both providers agree on the view', async () => {

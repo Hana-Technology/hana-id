@@ -225,14 +225,24 @@ export interface DirectoryRpcClient {
 export const isFullAddress = (term: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(term.trim());
 
 /**
- * Whether a directory search is **wide** (D951, option a): no index of `user_emails` narrows it, so D1 reads about the
- * whole table for the page and again for the audit row's count (measured: apps/email-issuer/test/directory-rpc.test.ts, "what each kind of search reads").
- * Narrow: a full address (the `email` index), a sub with its provider (the primary key), and the plain list with no
- * filter, every page (the `last_seen_ms` index). Wide: a part of an address, a sub alone, and the provider, app or
- * unverified filters without a full address.
+ * Which index of `user_emails` a directory search reads through (D951, option a), or `null` when none narrows it:
+ * - `address`: a full address, with any filters (the `email` index; at most a few rows per address);
+ * - `identity`: a sub with its provider (the primary key);
+ * - `list`: no address, sub or filter, every page (the `last_seen_ms` index, read in order and stopped at the page).
+ * The issuer pins the index in the SQL for each (`INDEXED BY`), so the planner can't fall back to a scan and a missing
+ * index fails the read rather than scanning. Everything else (a part of an address, a sub alone, a provider, app or
+ * unverified filter without a full address) has no index: a **wide** (broad) search.
  */
-export const isWideDirectorySearch = (s: { q?: string | undefined; sub?: string | undefined; provider?: string | undefined; appId?: string | undefined; unverifiedOnly?: boolean | undefined }): boolean => {
-  if (s.q !== undefined) return !isFullAddress(s.q);
-  if (s.sub !== undefined) return s.provider === undefined;
-  return s.provider !== undefined || s.appId !== undefined || s.unverifiedOnly === true;
+export type DirectorySearchShape = 'address' | 'identity' | 'list';
+export const directorySearchShape = (s: { q?: string | undefined; sub?: string | undefined; provider?: string | undefined; appId?: string | undefined; unverifiedOnly?: boolean | undefined }): DirectorySearchShape | null => {
+  if (s.q !== undefined) return isFullAddress(s.q) ? 'address' : null;
+  if (s.sub !== undefined) return s.provider !== undefined ? 'identity' : null;
+  return s.provider === undefined && s.appId === undefined && s.unverifiedOnly !== true ? 'list' : null;
 };
+
+/**
+ * Whether a directory search is **wide** (D951, option a): no index narrows it (`directorySearchShape` is null), so D1
+ * reads about the whole table for the page and again for the audit row's count (measured:
+ * apps/email-issuer/test/directory-rpc.test.ts, "what each kind of search reads"). Every page of one counts.
+ */
+export const isWideDirectorySearch = (s: Parameters<typeof directorySearchShape>[0]): boolean => directorySearchShape(s) === null;

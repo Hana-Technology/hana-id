@@ -119,7 +119,7 @@ export function readLimitMessage(r: { limit: number; windowMs: number; kind?: 'r
   // D951 option a: broad searches (no index narrows them). The issuer names this limit only while a narrow look-up
   // would pass, so the second sentence is true when it is shown.
   if (r.kind === 'wide')
-    return `You’ve made ${r.limit} broad searches (by part of an email address, or with a filter) in the last ${mins} minutes, the most allowed. Searching by a full email address still works. Try again at ${utcClock(retryAt)}.`;
+    return `You’ve made ${r.limit} broad searches (by part of an email address, or by a filter alone) in the last ${mins} minutes, the most allowed. Searching by a full email address, with a support reference, still works. Try again at ${utcClock(retryAt)}.`;
   return `You’ve read ${r.limit} user records in the last ${mins} minutes, the most allowed. Try again at ${utcClock(retryAt)}.`;
 }
 

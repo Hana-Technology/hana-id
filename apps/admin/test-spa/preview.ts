@@ -28,12 +28,13 @@
 // look-ups, 12 of 300 records), near (251 of 300 records, today past the daily alert, which was sent), paused (300 of
 // 300 records: the Users screen's reads are refused with when to try again, as the real route answers), near-calls
 // (25 of 30 look-ups), paused-calls (30 of 30 look-ups, refused in the look-up limit's words), near-wide (4 of 5 broad
-// searches) and paused-wide (5 of 5: a search by part of an email or with a filter is refused in that limit's words,
+// searches) and paused-wide (5 of 5: a search by part of an email, or by a filter alone, is refused in that limit's words,
 // a full email still answers). /preview/reads/<normal|near|paused|near-calls|paused-calls|near-wide|paused-wide> picks
 // it and opens the page; PREVIEW_READS sets it at start (normal by default).
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname } from 'node:path';
+import { isWideDirectorySearch } from '@hana-id/console-core';
 import { securityHeaders } from '../src/headers.ts';
 import { getPlaybookRoute, listPlaybooksRoute } from '../src/playbooks.ts';
 import * as data from './preview-data.ts';
@@ -90,7 +91,7 @@ function readsRefusal(): Answer | null {
   if (readsScenario !== 'paused' && readsScenario !== 'paused-calls' && readsScenario !== 'paused-wide') return null;
   const at = `${new Date(Math.ceil(pausedUntil / 60_000) * 60_000).toISOString().slice(11, 16)} UTC`;
   if (readsScenario === 'paused-wide')
-    return { status: 429, body: { error: { code: 'rate_limited', message: `You’ve made 5 broad searches (by part of an email address, or with a filter) in the last 5 minutes, the most allowed. Searching by a full email address still works. Try again at ${at}.`, retryAt: pausedUntil, limitKind: 'wide' } } };
+    return { status: 429, body: { error: { code: 'rate_limited', message: `You’ve made 5 broad searches (by part of an email address, or by a filter alone) in the last 5 minutes, the most allowed. Searching by a full email address, with a support reference, still works. Try again at ${at}.`, retryAt: pausedUntil, limitKind: 'wide' } } };
   if (readsScenario === 'paused-calls') return { status: 429, body: { error: { code: 'rate_limited', message: `You’ve made 30 user look-ups in the last 5 minutes, the most allowed. Try again at ${at}.`, retryAt: pausedUntil, limitKind: 'calls' } } };
   return { status: 429, body: { error: { code: 'rate_limited', message: `You’ve read 300 user records in the last 5 minutes, the most allowed. Try again at ${at}.`, retryAt: pausedUntil, limitKind: 'records' } } };
 }
@@ -165,9 +166,9 @@ async function apiAnswer(method: string, url: URL, body: Record<string, unknown>
     if (a.resumed) feesResumed = true;
     return a;
   }
-  // paused-wide refuses only a broad search (a part of an email or a filter), as the issuer does; the list and a full
-  // email still answer.
-  const broad = p === '/api/users/search' && ((typeof body.q === 'string' && body.q.trim() !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(body.q.trim())) || body.provider !== undefined || body.appId !== undefined || body.unverifiedOnly === true);
+  // paused-wide refuses only a broad search (a part of an email, or a filter alone), as the issuer does, by the same
+  // rule; the list and a full email (with any filters) still answer.
+  const broad = p === '/api/users/search' && isWideDirectorySearch({ ...(body as Parameters<typeof isWideDirectorySearch>[0]), q: typeof body.q === 'string' && body.q.trim() !== '' ? body.q : undefined });
   if (/^\/api\/users\/(search|get)$/u.test(p) && readsRefusal() && (readsScenario !== 'paused-wide' || broad)) return readsRefusal()!;
   if (p === '/api/users/search') return ok(data.userSearch);
   if (p === '/api/users/find') return body.ticket ? ok({ users: [data.walletUser] }) : refuse(400, 'bad_request', 'A support reference (ticket: 1–64 letters, digits or ._#:-) is required to find a user');

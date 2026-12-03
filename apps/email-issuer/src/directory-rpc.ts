@@ -45,7 +45,8 @@ import {
   directoryHealthInput,
   directorySearchInput,
   isFullAddress,
-  isWideDirectorySearch,
+  directorySearchShape,
+  type DirectorySearchShape,
 } from '@hana-id/console-core';
 import { normalizeEmail } from '@hana-id/email';
 import { BUILD_ID_RE } from '@hana-id/env/build-id';
@@ -147,7 +148,7 @@ type Grant = { ok: true; granted: number; at: number };
 const limitWords = (r: DirectoryRateRefusal): string => {
   const mins = Math.round(r.windowMs / 60_000);
   const again = `Try again in ${Math.max(1, Math.ceil(r.retryAfterMs / 60_000))} min.`;
-  if (r.kind === 'wide') return `Wide search limit reached: ${r.limit} searches by part of an email or by a filter in ${mins} minutes. A full email address can still be searched. ${again}`;
+  if (r.kind === 'wide') return `Broad search limit reached: ${r.limit} searches by part of an email or with a filter in ${mins} minutes. A full email address can still be searched. ${again}`;
   return `${r.kind === 'calls' ? `Look-up limit reached: ${r.limit} user look-ups` : `Read limit reached: ${r.limit} user records`} in ${mins} minutes. ${again}`;
 };
 const LIMIT_LOG = { records: 'directory:read:5m', calls: 'directory:calls:5m', wide: 'directory:wide:5m' } as const;
@@ -252,6 +253,21 @@ function parseCursor(c: string): { claim: number; seen: number; provider: string
   return { claim: Number(claim), seen: Number(seen), provider: provider!, sub: rest.join(':') };
 }
 
+/**
+ * The index each narrow directory search reads `user_emails` through (D951, option a), pinned with `INDEXED BY`: the
+ * planner can't pick a scan instead (without `sqlite_stat1` it took the primary key's `provider = ?` over the `email`
+ * index for a full address with a provider filter, every row of that provider), and a missing index fails the read
+ * rather than scanning. `sqlite_autoindex_user_emails_1` is the primary key (provider, sub) of migration 0002.
+ * A search with no shape is wide: limited to 5 in 5 minutes and left to the planner.
+ */
+export const USER_EMAILS_INDEX: Readonly<Record<DirectorySearchShape, string>> = {
+  address: 'user_emails_email',
+  identity: 'sqlite_autoindex_user_emails_1',
+  list: 'user_emails_last_seen',
+};
+/** `user_email_apps`' primary key (provider, sub, app_id), pinned for an opened user's apps. */
+const USER_EMAIL_APPS_PK = 'sqlite_autoindex_user_email_apps_1';
+
 /** The audit row's INSERT; `detailSql` is a JSON expression over `?` binds that come after the row's own. */
 const AUDIT_INSERT = 'INSERT INTO email_admin_audit (at_ms, staff, action, ticket, detail) VALUES (?, ?, ?, ?, ';
 
@@ -329,21 +345,23 @@ export class DirectoryRpc extends WorkerEntrypoint<Env> {
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
     const limit = i.limit ?? DIRECTORY_PAGE_DEFAULT;
-    // A search no index narrows (a part of an address, a sub alone, a filter) is also a wide search (D951, option a):
-    // refused past its own limit before any D1 query.
-    const grant = await takeRows(this.env, who.email, limit, i.requestId, isWideDirectorySearch(i));
+    // A search no index narrows (a part of an address, a sub alone, a filter without a full address) is a wide search
+    // (D951, option a): refused past its own limit before any D1 query. A narrow one reads through its pinned index.
+    const shape = directorySearchShape(i);
+    const grant = await takeRows(this.env, who.email, limit, i.requestId, shape === null);
     if (!grant.ok) return grant;
 
     // `detail`: the filters, the address term only as its keyed hash, whether this is a later page, and (in SQL, from
     // the same query) the number of rows the read returns. Never the address.
     const detail = JSON.stringify({ filters, ...(q ? { q } : {}), page: i.cursor !== undefined ? 'next' : 'first', ...(grant.granted < limit ? { budgetCut: grant.granted } : {}) });
-    const pageSql = `SELECT ${USER_COLUMNS} FROM user_emails ue ${whereSql} ${order} LIMIT ?`;
+    const from = `user_emails ue${shape ? ` INDEXED BY ${USER_EMAILS_INDEX[shape]}` : ''}`;
+    const pageSql = `SELECT ${USER_COLUMNS} FROM ${from} ${whereSql} ${order} LIMIT ?`;
     const db = this.env.DB;
     let rows: UserSqlRow[];
     try {
       const [, read] = await db.batch<UserSqlRow>([
         db
-          .prepare(`${AUDIT_INSERT}json_set(?, '$.rows', (SELECT COUNT(*) FROM (SELECT 1 FROM user_emails ue ${whereSql} LIMIT ?))))`)
+          .prepare(`${AUDIT_INSERT}json_set(?, '$.rows', (SELECT COUNT(*) FROM (SELECT 1 FROM ${from} ${whereSql} LIMIT ?))))`)
           .bind(now, who.email, 'user_search', i.ticket ?? null, detail, ...binds, grant.granted),
         db.prepare(pageSql).bind(...binds, grant.granted),
       ]);
@@ -381,11 +399,11 @@ export class DirectoryRpc extends WorkerEntrypoint<Env> {
     try {
       const [, u, a] = await db.batch<Record<string, unknown>>([
         db
-          .prepare(`${AUDIT_INSERT}json_set(?, '$.found', (SELECT COUNT(*) FROM user_emails WHERE provider = ? AND sub = ?)))`)
+          .prepare(`${AUDIT_INSERT}json_set(?, '$.found', (SELECT COUNT(*) FROM user_emails INDEXED BY ${USER_EMAILS_INDEX.identity} WHERE provider = ? AND sub = ?)))`)
           .bind(now, who.email, action, i.ticket, JSON.stringify(detail), i.provider, i.sub),
-        db.prepare(`SELECT ${USER_COLUMNS} FROM user_emails ue WHERE ue.provider = ? AND ue.sub = ?`).bind(i.provider, i.sub),
+        db.prepare(`SELECT ${USER_COLUMNS} FROM user_emails ue INDEXED BY ${USER_EMAILS_INDEX.identity} WHERE ue.provider = ? AND ue.sub = ?`).bind(i.provider, i.sub),
         db
-          .prepare('SELECT app_id, scope_id, first_seen_ms, last_seen_ms FROM user_email_apps WHERE provider = ? AND sub = ? ORDER BY last_seen_ms DESC, app_id ASC LIMIT ?')
+          .prepare(`SELECT app_id, scope_id, first_seen_ms, last_seen_ms FROM user_email_apps INDEXED BY ${USER_EMAIL_APPS_PK} WHERE provider = ? AND sub = ? ORDER BY last_seen_ms DESC, app_id ASC LIMIT ?`)
           .bind(i.provider, i.sub, DIRECTORY_APPS_MAX + 1),
       ]);
       user = u!.results[0] as unknown as UserSqlRow | undefined;

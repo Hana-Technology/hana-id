@@ -8,7 +8,7 @@ import { createExecutionContext, runDurableObjectAlarm, runInDurableObject } fro
 import { env } from 'cloudflare:workers';
 import { DIRECTORY_CALL_LIMIT, DIRECTORY_WIDE_SEARCH_LIMIT, DIRECTORY_DAILY_ALERT_AFTER, DIRECTORY_READ_LIMIT, DIRECTORY_READ_WINDOW_MS, UNVERIFIED_CLAIM_WARNING } from '@hana-id/console-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DIRECTORY_APPS_MAX, DirectoryRpc, limiterObjectName, resetDirectoryAccess, termHash } from '../src/directory-rpc.ts';
+import { DIRECTORY_APPS_MAX, DirectoryRpc, limiterObjectName, resetDirectoryAccess, termHash, USER_EMAILS_INDEX } from '../src/directory-rpc.ts';
 import { directoryAlertMail } from '../src/directory-alert.ts';
 import { DIRECTORY_ALERT_DELIVERY, DIRECTORY_READ_POLICY } from '../src/limits.ts';
 import { type DirAlertState, type DirectoryAlertOutlet, RateLimiter } from '../src/rate-limiter.ts';
@@ -732,19 +732,29 @@ describe('the wide-search limit (D951 option a, the Tech Lead 2026-12-03: 5 sear
   const uniqStaff = (tag: string) => `${tag}-${crypto.randomUUID().slice(0, 8)}@hana.example`;
   const take = (staff: string, t: number, wide: boolean, want = 1) => limiter(staff).takeDirectoryRows(DIRECTORY_READ_POLICY, want, t, staff, wide);
   /** A D1 binding that counts the queries prepared and the rows each batch read (meta.rows_read), over the real one. */
+  /** D1 as the RPC sees it, counting statements prepared, each batch's rows read, and the last batch's SQL and binds. */
   const meteredDb = () => {
-    const m = { prepared: 0, batches: [] as number[] };
+    const m = { prepared: 0, batches: [] as number[], last: [] as { sql: string; binds: unknown[] }[] };
     const db = env.DB;
+    const sqlOf = new WeakMap<D1PreparedStatement, { sql: string; binds: unknown[] }>();
     const proxy = {
-      prepare: (q: string) => (m.prepared++, db.prepare(q)),
+      prepare: (q: string) => {
+        m.prepared++;
+        const st = db.prepare(q);
+        return { bind: (...a: unknown[]) => { const b = st.bind(...a); sqlOf.set(b, { sql: q, binds: a }); return b; } };
+      },
       batch: async (st: D1PreparedStatement[]) => {
         const r = await db.batch(st);
         m.batches.push(r.reduce((t, x) => t + (x.meta.rows_read ?? 0), 0));
+        m.last = st.map((x) => sqlOf.get(x)!);
         return r;
       },
     } as unknown as D1Database;
     return { m, db: proxy };
   };
+  /** SQLite's plan for each statement of a batch, one line per step (`detail` of EXPLAIN QUERY PLAN). */
+  const plansOf = async (batch: { sql: string; binds: unknown[] }[]) =>
+    Promise.all(batch.map(async ({ sql, binds }) => (await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...binds).all<{ detail: string }>()).results.map((r) => r.detail)));
 
   it('exactly 5 wide searches pass in any 5 minutes, the 6th is refused with when to try again; narrow look-ups still pass; a wide search is never given back', async () => {
     const staff = uniqStaff('wide');
@@ -840,8 +850,8 @@ describe('the wide-search limit (D951 option a, the Tech Lead 2026-12-03: 5 sear
     const metered = meteredDb();
     const r = await rpc({ ...e, DB: metered.db }).search(await call({ q: 'example' }, as));
     expect(r).toMatchObject({ ok: false, code: 'rate_limited', rate: { kind: 'wide', limit: WIDE, windowMs: WINDOW } });
-    if (!r.ok) expect(r.error).toMatch(/^Wide search limit reached: 5 searches by part of an email or by a filter in 5 minutes\. A full email address can still be searched\. Try again in [1-5] min\.$/u);
-    expect(metered.m).toEqual({ prepared: 0, batches: [] });
+    if (!r.ok) expect(r.error).toMatch(/^Broad search limit reached: 5 searches by part of an email or with a filter in 5 minutes\. A full email address can still be searched\. Try again in [1-5] min\.$/u);
+    expect(metered.m).toEqual({ prepared: 0, batches: [], last: [] });
     expect((await auditRows()).length).toBe(audited);
     expect(await rpc(e).search(await call({ q: 'wrpc.g@example.com', ticket: 'T-1' }, as))).toMatchObject({ ok: true, users: [{ sub: '7701' }] });
     expect(await wideCount()).toBe(WIDE);
@@ -851,31 +861,55 @@ describe('the wide-search limit (D951 option a, the Tech Lead 2026-12-03: 5 sear
     const T = 1000;
     const base = Date.now() - T * 1000;
     await seed(...Array.from({ length: T }, (_, k) => ({ provider: k % 2 ? ('email' as const) : ('google' as const), sub: `${k % 2 ? 'e1.' : ''}cost${k}`, email: `cost${k}@cost.example`, seen: base + k * 1000, apps: [{ appId: `app_c${k % 10}`, scopeId: 's_c' }] })));
+    // A dotted Gmail address in both forms: as Google gives it (a Google row) and normalized (an email row), so a full
+    // address search looks up two candidates (the review of 8959e05b: with a provider filter the planner took the
+    // primary key's `provider = ?` over the `email` index, every Google row, twice).
+    await seed({ provider: 'google', sub: 'cost-gmail', email: 'first.last@gmail.com', verified: false, seen: base }, { provider: 'email', sub: 'e1.cost-gmail', email: 'firstlast@gmail.com', seen: base });
     const metered = meteredDb();
-    const read = async (extra: Record<string, unknown>, get = false) => {
+    const plans: [shape: string, read: string, steps: string[][]][] = [];
+    const read = async (extra: Record<string, unknown>, get = false, plan?: string) => {
       const { email, env: e } = newStaff();
       const as = await accessJwt({ email });
       const before = metered.m.batches.length;
       const r = get ? await rpc({ ...e, DB: metered.db }).get(await call(extra, as)) : await rpc({ ...e, DB: metered.db }).search(await call(extra, as));
       expect(r, JSON.stringify(extra)).toMatchObject({ ok: true });
       expect(metered.m.batches.length).toBe(before + 1);
-      return { rows: metered.m.batches.at(-1)!, next: 'next' in r ? r.next : undefined };
+      if (plan) plans.push([plan, JSON.stringify(extra), await plansOf(metered.m.last)]);
+      return { rows: metered.m.batches.at(-1)!, next: 'next' in r ? r.next : undefined, r };
     };
-    const first = await read({ limit: 25 });
+    const first = await read({ limit: 25 }, false, 'list');
+    const gmail = await read({ q: 'first.last@gmail.com', provider: 'google', ticket: 'T-1' }, false, 'address');
+    expect((gmail.r as { users: { sub: string }[] }).users.map((u) => u.sub)).toEqual(['cost-gmail']);
     const narrow: [string, number][] = [
       ['the list', first.rows],
-      ['the list, a later page', (await read({ limit: 25, cursor: first.next })).rows],
-      ['a full address', (await read({ q: 'cost7@cost.example', ticket: 'T-1' })).rows],
-      ['a sub with its provider', (await read({ sub: 'e1.cost7', provider: 'email', ticket: 'T-1' })).rows],
-      ['an opened user', (await read({ provider: 'email', sub: 'e1.cost7', ticket: 'T-1' }, true)).rows],
+      ['the list, a later page', (await read({ limit: 25, cursor: first.next }, false, 'list')).rows],
+      ['a full address', (await read({ q: 'cost7@cost.example', ticket: 'T-1' }, false, 'address')).rows],
+      ['a full Gmail address (two forms), Google only', gmail.rows],
+      ['a full Gmail address (two forms), unverified only', (await read({ q: 'first.last@gmail.com', unverifiedOnly: true, ticket: 'T-1' }, false, 'address')).rows],
+      ['a full address, an app', (await read({ q: 'cost7@cost.example', appId: 'app_c7', ticket: 'T-1' }, false, 'address')).rows],
+      ['a sub with its provider', (await read({ sub: 'e1.cost7', provider: 'email', ticket: 'T-1' }, false, 'identity')).rows],
+      ['an opened user', (await read({ provider: 'email', sub: 'e1.cost7', ticket: 'T-1' }, true, 'identity')).rows],
     ];
+    // Each narrow read goes through its pinned index (USER_EMAILS_INDEX), never a scan of the table: SQLite's own plan
+    // for every statement of the batch (the audit row's count, the page, an opened user's apps).
+    expect(plans).toHaveLength(8); // every narrow read above
+    for (const [shape, , batch] of plans) {
+      const index = USER_EMAILS_INDEX[shape as keyof typeof USER_EMAILS_INDEX];
+      for (const steps of batch) {
+        for (const step of steps.filter((d) => /\b(ue|user_emails|user_email_apps)\b/u.test(d))) {
+          expect([shape, step]).toEqual([shape, expect.stringMatching(shape === 'list' ? new RegExp(`^(SEARCH|SCAN) (ue|user_emails) USING (COVERING )?INDEX ${index}\\b`, 'u') : new RegExp(`^SEARCH (ue|user_emails|user_email_apps) USING (COVERING )?INDEX (${index}|sqlite_autoindex_user_email_apps_1) \\(`, 'u'))]);
+        }
+      }
+    }
+    // eslint-disable-next-line no-console
+    console.log(`directory plans: ${JSON.stringify(plans)}`);
     const wide: [string, number][] = [
       ['a part of an address, found', (await read({ q: 'cost7' })).rows],
       ['a part of an address, not found', (await read({ q: 'nobody' })).rows],
       ['a sub alone', (await read({ sub: 'e1.cost7', ticket: 'T-1' })).rows],
       ['a provider', (await read({ provider: 'email' })).rows],
       ['an app nobody used', (await read({ appId: 'app_none' })).rows],
-      ['unverified only (none)', (await read({ unverifiedOnly: true })).rows],
+      ['unverified only', (await read({ unverifiedOnly: true })).rows],
     ];
     // Narrow: at most about two pages of rows, whatever the directory's size; wide: at least the table once.
     for (const [name, rows] of narrow) expect([name, rows <= 200]).toEqual([name, true]);

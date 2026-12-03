@@ -210,7 +210,7 @@ describe('POST /api/users/search (the issuer’s directory)', () => {
     expect([w.status, w.headers.get('retry-after')]).toEqual([429, '180']);
     expect((await json<{ error: unknown }>(w)).error).toEqual({
       code: 'rate_limited',
-      message: 'You’ve made 5 broad searches (by part of an email address, or with a filter) in the last 5 minutes, the most allowed. Searching by a full email address still works. Try again at 14:04 UTC.',
+      message: 'You’ve made 5 broad searches (by part of an email address, or by a filter alone) in the last 5 minutes, the most allowed. Searching by a full email address, with a support reference, still works. Try again at 14:04 UTC.',
       retryAt: t + 3 * 60_000,
       limitKind: 'wide',
     });

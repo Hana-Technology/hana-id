@@ -18,6 +18,7 @@ import {
   directorySearchInput,
   isFullAddress,
   isWideDirectorySearch,
+  directorySearchShape,
   searchNamesIdentity,
 } from '../src/index.ts';
 
@@ -81,6 +82,11 @@ describe('DirectoryRpc inputs', () => {
     const narrow = [{}, { unverifiedOnly: false }, { q: 'a@b.example' }, { q: ' A@B.example ' }, { q: 'a@b.example', provider: 'google', appId: 'app_x', unverifiedOnly: true }, { sub: 'e1.x', provider: 'email' }, { sub: 'e1.x', provider: 'email', appId: 'app_x' }];
     for (const s of wide) expect([s, isWideDirectorySearch(s)]).toEqual([s, true]);
     for (const s of narrow) expect([s, isWideDirectorySearch(s)]).toEqual([s, false]);
+    // Each narrow search names the index the issuer pins for it; a wide one names none.
+    expect(narrow.map((s) => directorySearchShape(s))).toEqual(['list', 'list', 'address', 'address', 'address', 'identity', 'identity']);
+    for (const s of wide) expect([s, directorySearchShape(s)]).toEqual([s, null]);
+    // A later page is the same kind as the first: the cursor isn't part of the shape.
+    expect(directorySearchShape({ q: 'corp', cursor: 'x' } as never)).toBeNull();
   });
 
   it('a search naming one identity (a sub, a full address) needs the ticket; a browsing search doesn’t (D410)', () => {

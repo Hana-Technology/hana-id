@@ -21,6 +21,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_OPS_EVERY_MINUTES, type Manifest, accountIdFields, apiRpcFallbacksOf, emailIssuerUrl, envAlertLabel, isDevEnv, isLoopbackHost, loadEnv, neonPlanVar, opsEveryMinutesOf } from '@hana-id/env';
+import { adminFeedLine } from '@hana-id/env/gen-report';
 import { workersDevHost } from '../../api/scripts/pages-wrangler.ts';
 import { TEST_MANIFEST as CONSOLE_TEST_MANIFEST } from '../../console/scripts/gen-wrangler.ts';
 import { CRONS, FIVE_MINUTES } from '../src/crons.ts';
@@ -233,7 +234,7 @@ export function main(argv: string[], opts: { dir?: string; loadManifest?: (name:
   const manifest = (opts.loadManifest ?? loadEnv)(envName);
   const { path, adminHyperdriveId } = writeWranglerConfig(manifest, arg, opts.dir);
   console.log(`wrote ${path} (env ${manifest.name}, worker ${manifest.admin!.workerName})`);
-  console.log(adminHyperdriveId ? `feed and watcher: on (USAGE_DB → Hyperdrive ${adminHyperdriveId})` : 'feed and watcher: off (no USAGE_DB binding; pass --admin-hyperdrive-id <id> to turn them on)');
+  console.log(adminFeedLine(adminHyperdriveId));
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main(process.argv.slice(2));

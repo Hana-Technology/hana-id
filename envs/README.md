@@ -234,6 +234,12 @@ which `deploy-stamps <env>` deploys (`docs/operations.md` "Hackathon demo stamps
 Changing it means new, empty passports (no upgrade path); the relay needs the API's `gen` and a redeploy to take a new
 receiver.
 
+`near.demoStampsPublishableKey` (optional, D958) is the stamps site's app key: the publishable key of the app the
+hosted stamps site (`apps/stamps`) signs in with, which `pnpm deploy:env <env>` hands the site's deploy as
+`HANA_STAMPS_PUBLISHABLE_KEY` (`docs/operations.md` "One-command deploy"). Public by design (it ships in the page), so
+it may sit here; a `pk_test_` key only, and only with `near.demoStamps`. sandbox-dev: Stamp Trail's key
+(`docs/operations.md` "Hosted stamps demo").
+
 `evm.sponsor` (optional, D834–D836; **not live**: no env sets it, and the API has no sponsored route yet). Core's
 pinned delegate table (`@hana-id/core/evm-sponsor`) has **no entry for Base Sepolia (84532) yet**, only the local
 chain 31337 (the delegate's deterministic deployment, which only `local*` envs may use), so today the API's `gen` and

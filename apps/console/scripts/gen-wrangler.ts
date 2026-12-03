@@ -15,6 +15,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type Manifest, accountIdFields, hanaOwnOrigins, isDevEnv, isLoopbackHost, loadEnv } from '@hana-id/env';
+import { LOCAL_D1_PLACEHOLDER } from '@hana-id/env/gen-report';
 import { CONSOLE_RATE_LIMITS } from '../src/limits.ts';
 
 const appDir = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -178,7 +179,7 @@ export function main(argv: string[], opts: { dir?: string; loadManifest?: (name:
   if (idFlag >= 0 && (!d1Arg || !/^[0-9a-f-]{36}$/u.test(d1Arg))) throw new Error('--d1-id needs a D1 database uuid');
   const manifest = (opts.loadManifest ?? loadEnv)(envName);
   const { path, d1Id } = writeWranglerConfig(manifest, d1Arg, opts.dir);
-  console.log(`wrote ${path} (env ${manifest.name}, worker ${manifest.console!.workerName}${d1Id === LOCAL_D1_ID ? ', local D1 placeholder id' : ''}; served on ${manifest.console!.origin})`);
+  console.log(`wrote ${path} (env ${manifest.name}, worker ${manifest.console!.workerName}${d1Id === LOCAL_D1_ID ? LOCAL_D1_PLACEHOLDER : ''}; served on ${manifest.console!.origin})`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main(process.argv.slice(2));

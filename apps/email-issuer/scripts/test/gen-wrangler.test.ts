@@ -1,12 +1,12 @@
 // gen for apps/email-issuer: what it writes, and what it refuses (a Worker-secret signer outside testnet, the aws-kms
 // signer before batch 10, the outbox outside local* envs, an env without the block or the Hana origins), plus
 // .dev.vars from .secrets/<env>/ without ever printing a value.
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { isMailLoopbackHost } from '@hana-id/brand/email';
-import { ENV_ALERT_LABELS, type Manifest, envAlertLabel, isLoopbackHost, loadEnv, rsaJwkThumbprint } from '@hana-id/env';
+import { ENV_ALERT_LABELS, type Manifest, envAlertLabel, isLoopbackHost, loadEnv, repoRoot, rsaJwkThumbprint } from '@hana-id/env';
 import { MAIL_LABELS } from '../../src/labels.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CUSTOM_DOMAIN, customDomainManifest } from '../../../../packages/env/src/custom-domain.fixture.ts';
@@ -145,6 +145,18 @@ describe('wranglerConfig', () => {
     expect(c.routes).toBeUndefined();
   });
 
+  it('D951: the staff directory limiter’s own clock is never lifted outside the tests: no generated config sets LIMITER_TRUST_CALLER_CLOCK, not even the tests’ (vitest adds it), and no manifest is named local-test', () => {
+    const names = readdirSync(join(repoRoot, 'envs')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -'.json'.length));
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) {
+      const m = loadEnv(name);
+      expect(m.name, name).not.toBe('local-test');
+      if (m.emailIssuer) expect(JSON.stringify(wranglerConfig(m, LOCAL_D1_ID)), name).not.toContain('LIMITER_TRUST_CALLER_CLOCK');
+    }
+    expect(JSON.stringify(wranglerConfig(manifest(), LOCAL_D1_ID))).not.toContain('LIMITER_TRUST_CALLER_CLOCK');
+    expect(JSON.stringify(testWranglerConfig([primary.pub], primary.pub.kid))).not.toContain('LIMITER_TRUST_CALLER_CLOCK');
+  });
+
   it('the outbox binding only in local* envs (and the test config)', () => {
     expect(() => wranglerConfig(manifest({ sender: 'outbox' }), LOCAL_D1_ID)).toThrow('local* envs only');
     const local = wranglerConfig(manifest({ sender: 'outbox' }, { name: 'local-dev' }), LOCAL_D1_ID) as Record<string, any>;
@@ -193,6 +205,7 @@ describe('.dev.vars', () => {
     const { content, names } = devVarsContent(manifest(), root);
     expect(names).toEqual(['ISSUER_SIGNING_KEY', 'EMAIL_SUB_KEY', 'EMAIL_CODE_KEY', 'EMAIL_RL_KEY']);
     expect(content).not.toContain(standby.jwk.d);
+    expect(content).not.toContain('LIMITER_TRUST_CALLER_CLOCK');
     const logs: string[] = [];
     const spy = vi.spyOn(console, 'log').mockImplementation((l: string) => void logs.push(l));
     main(['sandbox-dev', '--dev-vars'], { root, dir, loadManifest: () => manifest() });

@@ -5,8 +5,8 @@
 // The named constants below are the production values. Dev envs (`local*`, `sandbox*`: `isDevEnv`) raise the per-mailbox
 // and per-IP code limits (D340): `limitsFor(envName)` picks the set, and every caller takes its limits from it.
 import { isDevEnv } from '@hana-id/env/origins';
-import { DIRECTORY_ROWS_PER_DAY, DIRECTORY_ROWS_PER_HOUR } from '@hana-id/console-core';
-import type { Limit } from './rate-limiter.ts';
+import { DIRECTORY_CALL_LIMIT, DIRECTORY_DAILY_ALERT_AFTER, DIRECTORY_READ_LIMIT, DIRECTORY_READ_WINDOW_MS, DIRECTORY_WIDE_SEARCH_LIMIT } from '@hana-id/console-core';
+import type { DirectoryAlertDelivery, DirectoryReadPolicy, Limit } from './rate-limiter.ts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -142,14 +142,39 @@ export const IP_WEBHOOK_LIMITS: Limit[] = [{ name: 'ip:webhook:10m', windowMs: 1
 /** Staff actions (client proofs, unlocks, unsuppressions, revocations together) per staff member. */
 export const STAFF_LIMITS: Limit[] = [{ name: 'staff:actions:1h', windowMs: HOUR, max: 20 }];
 /**
- * Identities each staff email can get back from the user directory through `DirectoryRpc` (search rows and opened
- * details, D275 as confirmed 2026-11-05; provisional numbers, console-core's constants so the admin Worker's budget
- * email quotes the same), on a `staff-dir:<sha256 hex of the email>` object per staff member.
+ * The staff directory's read limit and daily alert (D951; console-core's constants, so the admin Worker's words quote
+ * the same), on a `staff-dir:<sha256 hex of the email>` object per staff member: at most `limit` identities back and
+ * at most `calls` calls (whatever they return; never given back), of which at most `wide` wide searches (a search no
+ * index narrows, console-core `isWideDirectorySearch`), in any `windowMs` (one sliding window for all three: refused
+ * past any, and a refused call writes nothing), and the UTC day's count past `alertAfter` raises one alert a day
+ * (never a refusal), which the object emails to the security alias itself (DIRECTORY_ALERT_DELIVERY).
  */
-export const DIRECTORY_ROW_LIMITS: Limit[] = [
-  { name: 'directory:rows:1h', windowMs: HOUR, max: DIRECTORY_ROWS_PER_HOUR },
-  { name: 'directory:rows:1d', windowMs: DAY, max: DIRECTORY_ROWS_PER_DAY },
-];
+export const DIRECTORY_READ_POLICY: DirectoryReadPolicy = Object.freeze({
+  limit: DIRECTORY_READ_LIMIT,
+  calls: DIRECTORY_CALL_LIMIT,
+  wide: DIRECTORY_WIDE_SEARCH_LIMIT,
+  windowMs: DIRECTORY_READ_WINDOW_MS,
+  alertAfter: DIRECTORY_DAILY_ALERT_AFTER,
+});
+
+/**
+ * How the daily alert is delivered (D951, after the security review: the alert is the only thing that notices a slow
+ * bulk copy, so it must not depend on a later read). The staff member's object claims it the moment the day passes
+ * `alertAfter` and sends it from its own alarm, independent of any read: the first try at once, then after 1, 2, 4,
+ * 8, 16 and 32 minutes and every hour, `attempts` tries in all (about a day). From `stuckAfter` failed tries each
+ * failure logs `directory_alert_stuck` (error) and the Email issuer page shows `alert:directory_daily:retrying` ("not
+ * sent yet, still trying"; at once when the sender is `misconfigured`: no alias, no key, SendGrid 401 or 403), taken
+ * away when it is sent; after the last, `directory_alert_not_sent` (error) and `alert:directory_daily:not_sent`. A read that could have passed `alertAfter` but whose settle never
+ * arrived is checked by the alarm `checkAfterMs` later. The day's alert state is kept `keepMs` after its day starts.
+ */
+export const DIRECTORY_ALERT_DELIVERY: DirectoryAlertDelivery = Object.freeze({
+  firstRetryMs: 60_000,
+  maxRetryMs: 60 * 60_000,
+  attempts: 30,
+  stuckAfter: 6,
+  checkAfterMs: 60_000,
+  keepMs: 3 * 86_400_000,
+});
 
 /**
  * Code mails per recipient registrable domain per UTC day (H1, M4), except the large consumer providers in
@@ -199,7 +224,8 @@ export const HINT_PRUNE_BATCH = 50;
  * The limits that differ between dev and production envs: the mailbox object's (sent with every call to it, so a
  * changed set applies to the counters already there: they are keyed by window name, never by max) and the per-IP
  * `start`, `resend` and `verify` limits, and a ticketed start's own allowance. Everything else (aggregate prefix,
- * recipient domain, grant allowances, google-match and google-record, webhook, staff, the budget) is the same in every env.
+ * recipient domain, grant allowances, google-match and google-record, webhook, staff, the directory's read limit) is the
+ * same in every env.
  */
 export interface MailboxLimits {
   ipCodes: readonly Limit[];

@@ -23,10 +23,15 @@
 //                           shared; `nameError` and no `name` when it couldn't be read), and per scope the on-chain
 //                           path read live (`get_identity`, `get_account`, with the block height; a failed read is
 //                           "chain unavailable", never a guessed path).
+//   GET  /api/me/directory-reads  the signed-in staff member's own read counts (DirectoryRpc.readCount, D951): records
+//                           read in the last 5 minutes against the limit, and today's against the daily alert. Counts
+//                           only, never anyone else's; not counted, not audited.
 //
 // The issuer checks the staff member itself from the request's Access JWT (passed as it came; this Worker verified it
-// too), writes the audit row, and keeps the per-staff row budget: a `rate_limited` answer with `budget` makes this
-// Worker email the security alias (`directory_budget`, one message per staff member and window). A detail's outbound
+// too), writes the audit row, and keeps the per-staff read limit (D951): past 300 records in 5 minutes it answers
+// `rate_limited` with `rate`, which this Worker answers 429 with `retryAt` (no email: the limit clears by itself).
+// Past 2 000 records in a UTC day the issuer itself emails the security alias, from the staff member's limiter object
+// (nothing here: this Worker isn't in the alert's path, so a read is never slowed or failed by it). A detail's outbound
 // calls come out of one D380 budget (40 calls, at most 30 RPCs), so the page never passes the plan's subrequest limit:
 // what doesn't fit is marked "not read".
 import { ACCESS_JWT_HEADER } from '@hana-id/oidc';
@@ -46,13 +51,10 @@ import {
   parseUserSearch,
   searchNamesIdentity,
 } from '@hana-id/console-core';
-import { directoryBudget } from './email/ledger-messages.ts';
-import { outbound } from './email/sender.ts';
 import type { Env } from './env.ts';
-import { mailLabel } from './env.ts';
 import { type ErrorCode, errorResponse, json } from './http.ts';
 import { errorName, log } from './log.ts';
-import { Budget, metered, recipients, sendToAll } from './mail.ts';
+import { Budget, metered } from './mail.ts';
 import { type ChainAccount, type ChainIdentity, getAccount, getIdentity } from './near.ts';
 import type { RouteCtx } from './routes.ts';
 import { staffCtx } from './rpc.ts';
@@ -102,7 +104,29 @@ const pick = (b: Record<string, unknown>, ...keys: string[]): Record<string, unk
   return out;
 };
 
-/** The issuer's refusal as this BFF's answer; a budget refusal first emails the security alias. */
+/** "14:05 UTC": the time a read fits again, as the console shows times (UTC). */
+/** HH:MM UTC, rounded up to the minute: never a time at which reads are still paused. */
+const utcClock = (ms: number): string => `${new Date(Math.ceil(ms / 60_000) * 60_000).toISOString().slice(11, 16)} UTC`;
+
+/**
+ * The read-limit refusal's words (D951): what happened and when to try again, in plain words. The SPA shows the same
+ * from `retryAt`.
+ */
+export function readLimitMessage(r: { limit: number; windowMs: number; kind?: 'records' | 'calls' | 'wide' }, retryAt: number): string {
+  const mins = Math.round(r.windowMs / 60_000);
+  // D951 after PR 183's review: the look-up limit (calls, whatever they found) in its own words.
+  if (r.kind === 'calls') return `You’ve made ${r.limit} user look-ups in the last ${mins} minutes, the most allowed. Try again at ${utcClock(retryAt)}.`;
+  // D951 option a: broad searches (no index narrows them). The issuer names this limit only while a narrow look-up
+  // would pass, so the second sentence is true when it is shown.
+  if (r.kind === 'wide')
+    return `You’ve made ${r.limit} broad searches (by part of an email address, or by a filter alone) in the last ${mins} minutes, the most allowed. Searching by a full email address, with a support reference, still works. Try again at ${utcClock(retryAt)}.`;
+  return `You’ve read ${r.limit} user records in the last ${mins} minutes, the most allowed. Try again at ${utcClock(retryAt)}.`;
+}
+
+/** The refusal kinds this Worker has words for; an issuer newer than it may name another (its own words are shown). */
+const KNOWN_LIMIT_KINDS: ReadonlySet<string> = new Set(['records', 'calls', 'wide']);
+
+/** The issuer's refusal as this BFF's answer. */
 async function directoryFailure(c: RouteCtx, route: string, f: DirectoryFail): Promise<Response> {
   log({ event: 'bff', route, requestId: c.staff.requestId, outcome: 'rejected', code: f.code });
   switch (f.code) {
@@ -113,38 +137,41 @@ async function directoryFailure(c: RouteCtx, route: string, f: DirectoryFail): P
     case 'access_unavailable':
       return errorResponse('directory_unavailable', 'The email issuer could not check the staff identity (its admin Access config or the Access certs)');
     case 'rate_limited': {
-      if (f.budget) await budgetAlert(c, f.budget);
-      const retry = f.budget ? Math.max(1, Math.ceil(f.budget.retryAfterMs / 1000)) : 60;
-      const msg = f.budget
-        ? `Directory row budget reached (${f.budget.limit} identities ${f.budget.window === '1h' ? 'an hour' : 'a day'} per staff member); Journear security has been emailed. Reads open again in ${Math.ceil(retry / 60)} min.`
-        : f.error;
-      return errorResponse('rate_limited', msg, { 'retry-after': String(retry) });
+      // The 5-minute limit (D951): no email, it clears by itself. An issuer from before D951 answers `budget` instead
+      // (its caps last up to a day): its own words, Retry-After a minute and no `retryAt`, so the screen names no time.
+      const rate = f.rate;
+      if (!rate) return errorResponse('rate_limited', f.error, { 'retry-after': '60' });
+      const retryMs = Math.max(1000, rate.retryAfterMs);
+      const retryAt = Date.now() + retryMs;
+      // A kind this Worker doesn't know (a newer issuer): the issuer's own words, still with when to try again.
+      if (rate.kind !== undefined && !KNOWN_LIMIT_KINDS.has(rate.kind)) return errorResponse('rate_limited', f.error, { 'retry-after': String(Math.ceil(retryMs / 1000)) }, { retryAt });
+      return errorResponse('rate_limited', readLimitMessage(rate, retryAt), { 'retry-after': String(Math.ceil(retryMs / 1000)) }, { retryAt, limitKind: rate.kind ?? 'records' });
     }
     default:
       return errorResponse(f.code as ErrorCode, f.error);
   }
 }
 
-/**
- * `directory_budget` to the security alias: one message per staff member and window (a repeat in the same isolate is
- * skipped, mail.ts sendToAll; another isolate may send it again, D401).
- */
-export async function budgetAlert(c: RouteCtx, b: NonNullable<DirectoryFail['budget']>): Promise<void> {
-  const now = Date.now();
-  const opens = Math.round((now + b.retryAfterMs) / 60_000);
-  const to = recipients(c.env.SECURITY_ALIAS);
+/** GET /api/me/directory-reads: the staff member's own read counts (D951), for the Your account page. Counts nothing. */
+export async function directoryReadsRoute(c: RouteCtx): Promise<Response> {
+  const route = 'GET /api/me/directory-reads';
+  if (!c.env.ISSUER) return unavailable(c, route);
+  let r;
   try {
-    const r = await sendToAll(
-      outbound.email(c.env),
-      new Budget(to.length, 0),
-      to,
-      directoryBudget({ env: c.env.ENV_NAME, consoleOrigin: c.env.CONSOLE_ORIGIN, label: mailLabel(c.env) }, { staff: c.staff.actor.email, window: b.window, limit: b.limit, retryAfterMs: b.retryAfterMs, at: now }),
-      `directory_budget:${c.env.ENV_NAME}:${c.staff.actor.email}:${b.window}:${opens}`,
-    );
-    log({ event: 'directory_budget', requestId: c.staff.requestId, outcome: r.allAccepted ? 'ok' : 'error', sent: r.sent, failed: r.failed }, r.allAccepted ? 'warn' : 'error');
+    r = await c.env.ISSUER.readCount(staffCall(c));
   } catch (err) {
-    log({ event: 'directory_budget', requestId: c.staff.requestId, outcome: 'error', error: errorName(err) }, 'error');
+    return unavailable(c, route, err);
   }
+  if (!r.ok) return directoryFailure(c, route, r);
+  const now = Date.now();
+  return json(200, {
+    recent: { count: r.recent.count, limit: r.recent.limit, windowMs: r.recent.windowMs, retryAt: r.recent.retryAfterMs === null ? null : now + r.recent.retryAfterMs },
+    // The look-ups (D951's call limit); null from an issuer before it.
+    calls: r.calls ? { count: r.calls.count, limit: r.calls.limit, windowMs: r.calls.windowMs, retryAt: r.calls.retryAfterMs === null ? null : now + r.calls.retryAfterMs } : null,
+    // The broad searches (D951 option a); null from an issuer before it.
+    wide: r.wide ? { count: r.wide.count, limit: r.wide.limit, windowMs: r.wide.windowMs, retryAt: r.wide.retryAfterMs === null ? null : now + r.wide.retryAfterMs } : null,
+    today: r.today,
+  });
 }
 
 const unavailable = (c: RouteCtx, route: string, err?: unknown): Response => {
@@ -172,7 +199,7 @@ export async function usersSearchRoute(c: RouteCtx): Promise<Response> {
   }
   if (!r.ok) return directoryFailure(c, route, r);
   // The page's Hana Home names (D714), one call for every row (the identities are the issuer's own rows: no new read
-  // of the directory, so nothing more counts against the staff member's row budget).
+  // of the directory, so nothing more counts against the staff member's read limit).
   const identities = [...new Map(r.users.map((u) => [identityKey(u.provider, u.sub), { provider: u.provider, sub: u.sub }])).values()];
   const names = identities.length === 0 ? null : identities.length > PROFILE_NAMES_MAX ? ({ ok: false, code: 'not_read' } as const) : await profileNames(c.env.API, staffCtx(c.staff), identities);
   if (names && !names.ok) log({ event: 'profile_names', route, requestId: c.staff.requestId, outcome: 'error', code: names.code }, 'warn');

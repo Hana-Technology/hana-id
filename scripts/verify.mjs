@@ -37,7 +37,8 @@
 // Each step's output goes to a log in the system temp dir; a failing step's tail is printed, its running siblings are
 // stopped and nothing after it starts. Unit tests run 4 packages at a time in all and never beside another heavy step:
 // the PGlite suites start a WASM Postgres per test file (30 s / 60 s timeouts, D140) and time out on a loaded machine.
-// No dependencies beyond Node's standard library.
+// A --full pass on a clean tree is recorded for `pnpm deploy:env` (scripts/verify-stamp.mjs, D958): a file in git's
+// own folder, keyed by the commit's tree. No dependencies beyond Node's standard library.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
@@ -46,6 +47,7 @@ import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CI_FILES, EVM_DIR, classify, evmChanged, isDocOnly } from './ci-changes.mjs';
+import { checkoutState, gitIn, stampRefusal, writeStamp } from './verify-stamp.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -843,7 +845,26 @@ export function failureHint(stepId, log) {
   return null;
 }
 
-async function execute(p) {
+/**
+ * After a run: records a --full pass for `pnpm deploy:env` (D958) when stampRefusal allows it. Returns the line to
+ * print, or null for a run that isn't --full (nothing to say).
+ *
+ * @param {{ mode: string, ok: boolean, before: object | null, after: object | null, ms: number, now?: Date,
+ *   write?: typeof writeStamp }} o
+ */
+export function recordFullPass({ mode, ok, before, after, ms, now = new Date(), write = writeStamp }) {
+  if (mode !== 'full') return null;
+  const why = stampRefusal({ mode, ok, before, after });
+  if (why) return `verify: no full pass recorded for deploy:env: ${why}`;
+  try {
+    const path = write(after.dir, { commit: after.head, tree: after.tree, finishedAt: now.toISOString(), ms });
+    return `verify: full pass recorded for deploy:env (tree ${after.tree.slice(0, 12)}, commit ${after.head.slice(0, 12)}): ${path}`;
+  } catch (e) {
+    return `verify: could not record the full pass for deploy:env: ${e.message}`;
+  }
+}
+
+async function execute(p, before = null) {
   const stacks = p.steps.filter((s) => s.stack && !s.skip).map((s) => s.stack);
   if (stacks.length) {
     const taken = await checkLanePorts(stacks);
@@ -861,6 +882,8 @@ async function execute(p) {
     if (hint) console.log(hint);
   }
   console.log(`\n${summaryTable(summaryRows(p.steps, results, failed, ms))}\n\nLogs: ${logDir}`);
+  const recorded = recordFullPass({ mode: p.mode, ok: !failed, before, after: p.mode === 'full' ? checkoutState(gitIn(ROOT), ROOT) : null, ms });
+  if (recorded) console.log(recorded);
   return failed ? 1 : 0;
 }
 
@@ -945,7 +968,7 @@ async function main() {
     }
     return;
   }
-  process.exitCode = await execute(p);
+  process.exitCode = await execute(p, o.mode === 'full' ? checkoutState(gitIn(ROOT), ROOT) : null);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) await main();

@@ -6,7 +6,7 @@ is decided or studied; this page holds no decision of its own (D957).
 **The order is proposed, not yet confirmed by the Tech Lead.** The horizons and the order within them were proposed on
 2026-12-03 and are for the Tech Lead to correct.
 
-Last verified: 2026-12-03 (branch `docs/roadmap`, merged with `next` @ `ee2f1f2f`, docs only, not merged: the Now rows
+Last verified: 2026-12-03 (branch `feat/deploy-env-script`, from `next` @ `f93c085c`, not merged: the Later row "Automatic deploys" names its first step, `pnpm deploy:env`, D958); 2026-12-03 (branch `docs/roadmap`, merged with `next` @ `ee2f1f2f`, docs only, not merged: the Now rows
 for the deploy of `develop` @ `0488016a` (prepared, not run), the sample app on SDK 0.5.1 and D956 merged); 2026-12-03
 (branch `docs/roadmap`, from `next` @ `86d29403`, docs only, not merged: written from
 `decisions.md` to D955 (D951 and D956 from their open branches), `mainnet-readiness.md`, `architecture.md` "Key
@@ -82,7 +82,7 @@ the Sodax swap (D909).
 | **Auto-approved Sodax swaps** | deferred | a commercial agreement with Sodax to build on | no | D708, D909 |
 | **Console passkeys for partner members** (a second factor on console sign-in) | deferred; required on mainnet before a second partner joins | the build | no | batch C spec "Deferred", D34, D242, D698, readiness 7.8 |
 | **Other console extras**: second-owner approval of guarded changes; Journear restoring revoked keys and removed web addresses; a partner app-request queue; partner secret keys (`sk_…`); off-Cloudflare copies of the audit log and metrics (R2, Analytics Engine); billing tools (billing stays manual, D31) | deferred | demand (secret keys: an endpoint that accepts them) | no | batch C spec "Deferred" |
-| **Automatic deploys** for the parts that can be automated safely (never the contract, the watchdog, secrets or keys) | decided as intent; not designed | CI back on (off since D387), then the company accounts | no | D415, readiness 4.20, 4.22 |
+| **Automatic deploys** for the parts that can be automated safely (never the contract, the watchdog, secrets or keys) | decided as intent; not designed. A first step is built: `pnpm deploy:env <env>` runs the hand deploy of an env's Workers as one command, on a person's machine (D958, not yet run against Cloudflare) | CI back on (off since D387), then the company accounts | no | D415, D958, readiness 4.20, 4.22 |
 | **Account move**: testnet's Cloudflare, Neon and the Google Cloud project of the sign-in clients to company accounts | decided; timing open | agreement on timing | no, if the Google Cloud project is transferred (a new project means new client ids to register) | D404, D414, readiness 4.21, `operations.md` "Moving an env to another Cloudflare account" |
 
 **The audit and the address freeze: which comes first is open.** Both are listed before mainnet (D2, readiness 6.1

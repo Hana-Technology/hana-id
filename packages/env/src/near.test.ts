@@ -76,9 +76,9 @@ describe('manifestSchema: near.demoStamps (D797)', () => {
     expect(env.near?.relay?.receivers).toContain(env.near?.demoGuestbook);
   });
 
-  it('is optional', () => {
+  it('is optional (and its site key goes with it, D958)', () => {
     const m = raw();
-    const { demoStamps: _, ...near } = m.near as Near;
+    const { demoStamps: _, demoStampsPublishableKey: _key, ...near } = m.near as Near & { demoStampsPublishableKey?: string };
     expect(issues({ ...m, near })).toEqual([]);
   });
 
@@ -118,5 +118,44 @@ describe('manifestSchema: near.demoStamps (D797)', () => {
     }
     // The relay account may not be the stamps contract (its keys pay for every relay).
     expect(issues({ ...m, near: { ...near, demoStamps: near.relay.account, relay: { ...near.relay, receivers: [near.demoGuestbook!] } } }).join(' ')).toContain('near.relay.account must be its own account, not the near.demoStamps');
+  });
+});
+
+describe('manifestSchema: near.demoStampsPublishableKey (D958)', () => {
+  const withKey = (key: unknown, stamps = true) => {
+    const m = raw();
+    const { demoStamps, ...near } = m.near as Near & { demoStampsPublishableKey?: string };
+    return { ...m, near: { ...near, ...(stamps ? { demoStamps } : {}), demoStampsPublishableKey: key } };
+  };
+
+  it('sandbox-dev names the stamps site\'s public test key (Stamp Trail, docs/operations.md "Hosted stamps demo")', () => {
+    expect(loadEnv('sandbox-dev').near?.demoStampsPublishableKey).toBe('pk_test_Krd4BctwkZYeHB2yTqnV3HgAGX6huXXWZ');
+  });
+
+  it('is optional', () => {
+    const m = raw();
+    const { demoStampsPublishableKey: _, ...near } = m.near as Near & { demoStampsPublishableKey?: string };
+    expect(issues({ ...m, near })).toEqual([]);
+  });
+
+  it('takes a pk_test_ key only: never pk_live_, never another shape', () => {
+    expect(issues(withKey('pk_test_LDdtACFeHCNnfAE7rjZJchv7C88kHEPu7'))).toEqual([]);
+    for (const bad of [`pk_live_${'1'.repeat(32)}`, `sk_test_${'1'.repeat(32)}`, 'pk_test_short', 'pk_test_0OIl0OIl0OIl0OIl0OIl', '', 42]) {
+      expect(issues(withKey(bad)).join('\n')).toMatch(/demoStampsPublishableKey/u);
+    }
+  });
+
+  it('needs near.demoStamps', () => {
+    expect(issues(withKey('pk_test_LDdtACFeHCNnfAE7rjZJchv7C88kHEPu7', false))).toContain(
+      "near.demoStampsPublishableKey: near.demoStampsPublishableKey needs near.demoStamps: it is the stamps site's key, and there is no stamps site without the contract",
+    );
+  });
+
+  it('has the shape of core\'s isPublishableKey, pk_test_ only', async () => {
+    const { isPublishableKey, isTestPublishableKey } = await import('@hana-id/core');
+    const { TEST_PUBLISHABLE_KEY_RE } = await import('./index.ts');
+    for (const k of ['pk_test_LDdtACFeHCNnfAE7rjZJchv7C88kHEPu7', `pk_live_${'1'.repeat(32)}`, 'pk_test_abc', `pk_test_${'a'.repeat(64)}`, `pk_test_${'a'.repeat(65)}`, 'pk_test_0000000000000000']) {
+      expect(TEST_PUBLISHABLE_KEY_RE.test(k), k).toBe(isPublishableKey(k) && isTestPublishableKey(k));
+    }
   });
 });

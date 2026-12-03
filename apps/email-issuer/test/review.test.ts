@@ -148,7 +148,10 @@ describe('owner device tickets (D198, M1)', () => {
     expect(await isDeviceTicketFor(keys, t, mine, morning + 1)).toBe(true);
     expect(await isDeviceTicketFor(keys, t, other, morning + 1)).toBe(false);
     expect(await isDeviceTicketFor(keys, t, mine, morning + DEVICE_TICKET_TTL_MS + 1)).toBe(false);
-    expect(await isDeviceTicketFor(keys, `${t.slice(0, -2)}AA`, mine, morning + 1)).toBe(false);
+    // Tampered: the second-to-last character changed (always a different one; it carries 6 bits of the tag, where the
+    // last carries only 4, so this changes the decoded bytes every time; "AA" over the last two didn't, about 1 run in
+    // 1 000).
+    expect(await isDeviceTicketFor(keys, `${t.slice(0, -2)}${t.at(-2) === 'A' ? 'B' : 'A'}${t.at(-1)}`, mine, morning + 1)).toBe(false);
     expect(await isDeviceTicketFor(keys, 'dt2.x', mine, morning)).toBe(false);
     // Two tickets for one address are distinct (a nonce each).
     expect(await deviceTicket(keys, mine, morning)).not.toBe(t);

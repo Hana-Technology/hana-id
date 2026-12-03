@@ -245,7 +245,6 @@ export const BYPASS_PURPOSES: ReadonlySet<string> = new Set([
   'retention_failed',
   'retention_overdue',
   'retention_skipped',
-  'directory_budget',
 ]);
 export const ROUTINE_PURPOSES: ReadonlySet<string> = new Set(['invite_link', 'statement_issued', 'feed:audit_log']);
 

@@ -13,7 +13,8 @@
 // leak steps, no refill asked, Resume refused without the engineer's word, then Close, Set the next slot number and
 // Fill a gap, each with its confirmation); a stale page and a second tab; every action in the audit log with who, when
 // and the note; the sponsorship's security events with their playbooks; and the staff side of the support pages
-// (unlock and unsuppress are the email issuer's staff routes, with no admin page: their audit rows here).
+// (unlock and unsuppress are the email issuer's staff routes, with no admin page: their audit rows here); the staff
+// member's own directory read count on Your account, from the stack's real issuer, linked under "Signed in as" (D951).
 //
 // With HANA_SHOTS_DIR=<dir> (Chromium only) it saves the Tech Lead's screenshots there (desktop, light theme).
 import { createPrivateKey, generateKeyPairSync, sign } from 'node:crypto';
@@ -105,7 +106,9 @@ test.describe('signing in (Cloudflare Access, the staff list)', () => {
   test('staff sign in through Access and land on System status, named in the sidebar', async ({ page, lane }, info) => {
     await signIn(page, lane, 'staff', '/');
     await expect(page.getByRole('heading', { name: 'System status', exact: true })).toBeVisible();
-    await expect(page.locator('#who')).toHaveText(`Signed in as ${STAFF}`);
+    // The name, then the low-key link to the staff member's own page (D951).
+    await expect(page.locator('#who > span')).toHaveText(`Signed in as ${STAFF}`);
+    await expect(page.locator('#who')).toHaveText(`Signed in as ${STAFF}Your account`);
     await expect(page.locator('#env')).toHaveText('local-e2e');
     await shot(page, info, 'signed-in-status');
   });
@@ -617,5 +620,35 @@ test.describe('the support pages, staff side (D866)', () => {
     // The filter by action, as staff use it.
     await page.goto(`${lane}/audit?dirAction=unlock&dirStaff=${encodeURIComponent(STAFF)}`);
     await expect(page.locator('tbody tr').filter({ hasText: ticket })).toHaveCount(1);
+  });
+});
+
+test.describe('Your account: the staff member’s own user-record reads (D951)', () => {
+  test('linked under “Signed in as”, it reads the real issuer’s count; the Users screen names no limit', async ({ page, lane }, info) => {
+    await signIn(page, lane, 'staff', '/users');
+    await expect(page.getByRole('heading', { name: 'Users', level: 1 })).toBeVisible();
+    // The Search panel's hint names no limit or count (the count is out of the way, on Your account).
+    await expect(page.locator('main .panel .hint').first()).toContainText('Every search and every opened user is audited');
+    await expect(page.locator('main .panel .hint').first()).not.toContainText(/\d/u);
+    const link = page.locator('#who').getByRole('link', { name: 'Your account' });
+    await expect(page.locator('#who')).toContainText(`Signed in as ${STAFF}`);
+    await expect(page.locator('#nav')).not.toContainText('Your account');
+    await link.click();
+    await expect(page).toHaveURL(`${lane}/account`);
+    await expect(page.getByRole('heading', { name: 'Your account', level: 1 })).toBeVisible();
+    await expect(link).toHaveAttribute('aria-current', 'page');
+    const facts = page.locator('.panel', { has: page.getByRole('heading', { name: 'User records you’ve read' }) });
+    // The limits from the real issuer: the Users screen's list on opening was a look-up (so at least 1 of 30).
+    await expect(facts).toContainText(/Look-ups in the last 5 minutes\s*[1-9]\d* of 30(?!\d)/u);
+    await expect(facts).toContainText(/Records in the last 5 minutes\s*\d[\d ]* of 300/u);
+    // The broad-search limit too (D951 option a); the list on opening is not a broad search.
+    await expect(facts).toContainText(/Broad searches in the last 5 minutes\s*[0-5] of 5(?!\d)/u);
+    await expect(facts).toContainText('After 2 000 in a day');
+    // Check again reads it again, in place (reading the count is not a look-up).
+    const calls = (await facts.textContent())!.match(/Look-ups in the last 5 minutes\s*(\d+)/u)![1];
+    await page.getByRole('button', { name: 'Check again' }).click();
+    await expect(facts).toContainText(/Records in the last 5 minutes\s*\d[\d ]* of 300/u);
+    await expect(facts).toContainText(new RegExp(`Look-ups in the last 5 minutes\\s*${calls} of 30(?!\\d)`, 'u'));
+    await shot(page, info, 'your-account');
   });
 });

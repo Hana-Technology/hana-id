@@ -657,6 +657,13 @@ export function emailIssuer(days: number) {
   metrics.push({ day: dayAgo(0), appId: null as unknown as string, metric: 'alert:email_budget:global_50', count: 1 });
   metrics.push({ day: dayAgo(1), appId: apps[0]!, metric: 'alert:send_budget_exhausted:app', count: 3 });
   metrics.push({ day: dayAgo(2), appId: null as unknown as string, metric: 'alert:mailbox_guess_limit:backstop', count: 2 });
+  // D951: a staff member's day past 2 000 reads, and (another day) its email that was never sent.
+  metrics.push({ day: dayAgo(3), appId: null as unknown as string, metric: 'alert:directory_daily', count: 1 });
+  metrics.push({ day: dayAgo(4), appId: null as unknown as string, metric: 'alert:directory_daily', count: 1 });
+  metrics.push({ day: dayAgo(5), appId: null as unknown as string, metric: 'alert:directory_daily:not_sent', count: 1 });
+  // After PR 183's review: today's email still being retried (shown until it is sent).
+  metrics.push({ day: dayAgo(0), appId: null as unknown as string, metric: 'alert:directory_daily', count: 1 });
+  metrics.push({ day: dayAgo(0), appId: null as unknown as string, metric: 'alert:directory_daily:retrying', count: 1 });
   return {
     days,
     appNames: { [apps[0]!]: 'Lumen Pay', [apps[1]!]: 'Example Wallet' },

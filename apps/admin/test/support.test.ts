@@ -12,7 +12,7 @@ import { type LedgerStore, ledgerSource } from '../src/ledger.ts';
 import type { RouteCtx } from '../src/routes.ts';
 import worker from '../src/index.ts';
 import { SUPPORT_EMAILS_MAX, type SupportLookupAnswer as SupportLookupView, supportLookupRoute } from '../src/support.ts';
-import { ADMIN, ALIAS, CSRF, STAFF_EMAIL, STAFF_SUB, adminRequest, downBinding, envWith, json, overrideBinding, seedHotApp, staffJwt, stubNetwork, uid, useFakeEmail } from './helpers.ts';
+import { ADMIN, CSRF, STAFF_EMAIL, STAFF_SUB, adminRequest, downBinding, envWith, json, overrideBinding, seedHotApp, staffJwt, stubNetwork, uid, useFakeEmail } from './helpers.ts';
 
 beforeEach(async () => {
   await stubNetwork();
@@ -270,18 +270,23 @@ describe('POST /api/support/lookup: the email join (D399)', () => {
     }
   });
 
-  it('past the staff member’s row budget: rate_limited, the alias emailed once, a note with the window', async () => {
+  it('past the staff member’s read limit: rate_limited, a note with when to try again, nobody emailed (D951)', async () => {
     const fake = useFakeEmail();
     const app = await seedHotApp();
     const u = await directoryUser(app.scope, code(), [
       { provider: 'google', sub: `g-${uid()}` },
       { provider: 'email', sub: `e1.${uid()}` },
     ]);
-    const e = envWith({ ISSUER: overrideBinding(env.ISSUER!, { get: async () => ({ ok: false, code: 'rate_limited', budget: { window: '1h', limit: 500, retryAfterMs: 10 * 60_000 } }) }) });
+    const t = Date.UTC(2026, 11, 2, 16, 58, 10);
+    vi.spyOn(Date, 'now').mockReturnValue(t);
+    const e = envWith({ ISSUER: overrideBinding(env.ISSUER!, { get: async () => ({ ok: false, code: 'rate_limited', rate: { limit: 300, windowMs: 300_000, retryAfterMs: 3 * 60_000 } }) }) });
     const v = await json<SupportLookupView>(await lookupWith(e, { query: u.userId, ticket: 'T-15' }));
     expect(v.emails.map((x) => x.found || x.reason)).toEqual(['rate_limited', 'rate_limited']);
-    expect(v.emailsNote).toMatch(/500 identities an hour.*10 min/u);
-    expect(fake.sent.map((m) => m.to)).toEqual([ALIAS]);
+    expect(v.emailsNote).toBe('You’ve read 300 user records in the last 5 minutes, the most allowed. Try again at 17:02 UTC');
+    expect(fake.attempts).toEqual([]);
+    // An issuer from before D951 (no `rate`): plain words without a time.
+    const old = envWith({ ISSUER: overrideBinding(env.ISSUER!, { get: async () => ({ ok: false, code: 'rate_limited', budget: { window: '1h', limit: 500, retryAfterMs: 1 } }) }) });
+    expect((await json<SupportLookupView>(await lookupWith(old, { query: u.userId, ticket: 'T-15' }))).emailsNote).toBe('You’ve read the most user records allowed for now. Try again in a few minutes');
   });
 
   it(`reads at most ${SUPPORT_EMAILS_MAX} identities per lookup (the request's call budget); the rest are not_read`, async () => {

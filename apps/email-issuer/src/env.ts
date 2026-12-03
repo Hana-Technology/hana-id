@@ -22,6 +22,11 @@ export interface Env {
 
   ENV_NAME: string;
   /**
+   * The tests' env only (D951 after PR 183's review, as the API's D935): '1' with ENV_NAME `local-test` lets the staff
+   * directory's limiter take a caller's simulated time; never set by `gen` (a scripts test checks it).
+   */
+  LIMITER_TRUST_CALLER_CLOCK?: string;
+  /**
    * The env's label (`[SANDBOX]`, `[STAGING]`, `[LOCAL]`, `[TESTNET]`; D419), written by `gen` from the manifest
    * (`@hana-id/env` `envAlertLabel`). The HTML part of every user mail opens with it (`mail.ts` `mailEnvNotice`), and
    * only when `NEAR_NETWORK` is `testnet`. Absent (production, or a Worker deployed before it existed): no banner.

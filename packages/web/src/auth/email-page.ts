@@ -2058,7 +2058,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     const go = d.h('button', { class: `${BTN.danger} jp-btn-lg`, attrs: { type: 'button', id: 'member-remove-confirm' } }, 'Yes, remove it');
     const later = c.canSignIn ? d.h('button', { class: `${BTN.secondary} jp-btn-lg`, attrs: { type: 'button', id: 'member-remove-later' } }, 'Sign in for now') : null;
     const back = d.h('button', { class: `${BTN.secondary} jp-btn-lg`, attrs: { type: 'button', id: 'member-remove-back' } }, 'Go back');
-    const all = [go, later, back].filter((b): b is HTMLElement => b !== null);
+    const all: HTMLButtonElement[] = later ? [go, later, back] : [go, back];
     let chosen = false;
     const once = (f: () => void) => () => {
       if (chosen) return;

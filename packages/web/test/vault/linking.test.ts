@@ -9,12 +9,14 @@ import {
   type RelayPayload,
   addressesFromCkdSecret,
   autoLinkNonce,
+  base64Decode,
   ckdAppId,
   decryptCkd,
   decryptRelayValue,
   encryptRelayPayload,
   followSlot,
   fromHex,
+  fromUtf8,
   identityKey,
   isFollowNotice,
   linkAccountNonce,
@@ -805,6 +807,56 @@ describe('D865: an active member’s own notice, and its removal of itself', () 
     const run = await popupHello(t);
     await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await issuer.token(emailClaims(run.params, {}, t.browser.timers.now)) });
     expect(((await notice(t, run, 2)) as Extract<FollowNotice, { t: 'member_link' }>).linkId).not.toBe(one.n.linkId);
+  });
+
+  /** An email login of E (an active member of G's account) with `setup` applied first; the reply and the tab. */
+  async function memberLoginWith(setup: (b: Browser) => void) {
+    const b = emailBrowser();
+    b.backend.opened.add(hex(ik(G)));
+    b.backend.link(G, E, { active: true, effectiveAtMs: SINCE });
+    setup(b);
+    const t = await tab(b);
+    const pending = t.request('hana_login', { method: 'email' });
+    pending.catch(() => undefined);
+    const run = await popupHello(t);
+    await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await issuer.token(emailClaims(run.params, {}, t.browser.timers.now)) });
+    return { b, t, run, pending };
+  }
+
+  it('D962: the notice comes from the view the path was resolved and confirmed from: a later read of the member failing no longer skips it', async () => {
+    // Every get_identity of E (on either RPC) after the ones the sign-in makes before its path is settled fails.
+    // Before D962 the notice made one more read of its own, and a failed one skipped the notice: the sign-in went on
+    // into the shared wallet.
+    let reads = 0;
+    // The reads of E that settle and confirm the path (on both RPCs, D263) all answer.
+    const OK = 3;
+    const failLater = (body: { method: string; params: Record<string, unknown> }) => {
+      if (body.method !== 'query' || body.params.method_name !== 'get_identity') return undefined;
+      const args = JSON.parse(fromUtf8(base64Decode(body.params.args_base64 as string))) as { provider: string; sub: string };
+      if (args.provider !== E.provider || args.sub !== E.sub) return undefined;
+      reads += 1;
+      return reads <= OK ? undefined : { error: { name: 'HANDLER_ERROR', cause: { name: 'INTERNAL_ERROR', info: {} } } };
+    };
+    const { b, t, run } = await memberLoginWith((b) => {
+      b.backend.rpcLies.set(ENV.rpc, failLater);
+      b.backend.rpcLies.set(RPC_FALLBACK, failLater);
+    });
+    const n = (await notice(t, run, 2)) as Extract<FollowNotice, { t: 'member_link' }>;
+    expect(n).toMatchObject({ t: 'member_link', method: 'email', rootProvider: 'google', sinceMs: SINCE, how: 'chosen' });
+    // No read of the member's identity of the notice's own.
+    expect(reads).toBe(OK);
+    expect(b.backend.count('/v1/login')).toBe(0);
+  });
+
+  it('D962: a confirmed view that doesn’t say since when the member opens the wallet refuses the sign-in (api_unavailable), never skips the notice', async () => {
+    const { b, t, run, pending } = await memberLoginWith((b) => {
+      const m = b.backend.accounts.get(hex(ik(G)))!.members[0]!;
+      (m as { effective_at_ms: number | null }).effective_at_ms = null;
+    });
+    const reply = await pending;
+    expect(reply.error).toMatchObject({ code: 'api_unavailable', data: { reason: 'identity_unchecked' } });
+    expect(b.backend.count('/v1/login')).toBe(0);
+    expect((await notice(t, run, 2)).t).toBe('stop');
   });
 
   it('D961: a link into another wallet (another root, the same start time) has another id, so a browser that answered That was me is asked again', async () => {

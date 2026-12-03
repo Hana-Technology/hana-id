@@ -20,6 +20,7 @@ import { AdminRpc } from '../src/rpc/admin.ts';
 import type { PlatformAdmission, RateLimiter } from '../src/rate-limiter.ts';
 import { read, seedKey, send, switchOn } from './platform-helpers.ts';
 import { hana, orgApp, rows } from './rpc-helpers.ts';
+import { inside, platformIn } from './limiter-helpers.ts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -35,16 +36,8 @@ const start = () => Math.ceil(Date.now() / HOUR) * HOUR + (++n % 1000) * 4 * HOU
 const ordinary = (stub: Stub, org: string, cost: number, at: number) => stub.platformAdmit({ org, cost, limits: L }, at);
 const kill = (stub: Stub, org: string, cost: number, at: number) => stub.platformAdmit({ org, cost, killSwitch: true, limits: L }, at);
 const removal = (stub: Stub, org: string, at: number) => stub.platformAdmit({ org, cost: 11, killSwitch: true, breaker: true, limits: L }, at);
-/**
- * D953: a test of hundreds to tens of thousands of calls runs them inside the object, straight to the instance: the same
- * methods on the same storage, in the same order and at the same simulated times as through the stub, without a Worker
- * round trip per call. The round trips were these tests' whole cost (0.25–0.4 ms each on a quiet machine, about 0.007 ms
- * a call inside), and under the API suite's own load they grew 30-fold and more ("six orgs …": 1.7 s alone, 48 s in a
- * full run of the suite, past its 120 s once). The tests of a few calls still go through the stub.
- */
-const inside = <R>(stub: Stub, body: (o: RateLimiter, state: DurableObjectState) => R): Promise<R> => runInDurableObject(stub, (o: RateLimiter, state) => body(o, state));
-const ordinaryIn = (o: RateLimiter, org: string, cost: number, at: number) => o.platformAdmit({ org, cost, limits: L }, at);
-const killIn = (o: RateLimiter, org: string, cost: number, at: number) => o.platformAdmit({ org, cost, killSwitch: true, limits: L }, at);
+/** D953: the long simulated-time tests make their calls inside the object (limiter-helpers.ts says why). */
+const { ordinary: ordinaryIn, kill: killIn } = platformIn;
 const orgsOf = (k: number, tag = 'org') => Array.from({ length: k }, (_, i) => `${tag}_${n}_${i}`);
 /** A seeded pseudo-random stream. */
 const rng = (seed: number) => () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;

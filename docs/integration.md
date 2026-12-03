@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-03 (a sign-in outside a click shows the button, never a window); 2026-12-02 (SDK 0.5.1: disconnect signs out; logout local first), SDK 0.5.1.
+Last verified against code: 2026-12-03 (SDK 0.5.2: windows open only in a click; the window that lost its app); 2026-12-02 (SDK 0.5.1: disconnect signs out), SDK 0.5.2.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -253,13 +253,13 @@ release with their SHA-256 checksums: check them (`shasum -a 256 *.tgz`), then i
 or yarn. Install every package you use, `@hana-id/core` included, from its tarball, never from a registry:
 
 ```sh
-npm install ./hana-id-core-0.5.1.tgz ./hana-id-web-0.5.1.tgz              # always
-npm install ./hana-id-react-0.5.1.tgz                                      # React apps
-npm install ./hana-id-sodax-0.5.1.tgz @sodax/types@2.2.0                   # Sodax adapters
+npm install ./hana-id-core-0.5.2.tgz ./hana-id-web-0.5.2.tgz              # always
+npm install ./hana-id-react-0.5.2.tgz                                      # React apps
+npm install ./hana-id-sodax-0.5.2.tgz @sodax/types@2.2.0                   # Sodax adapters
 ```
 
 Commit the tarballs to your repository (or a private artifact store) and depend on them by path
-(`"@hana-id/web": "file:vendor/hana-id-web-0.5.1.tgz"`), so every install gets the same bytes.
+(`"@hana-id/web": "file:vendor/hana-id-web-0.5.2.tgz"`), so every install gets the same bytes.
 
 | Package | What | Peer dependencies (tested) |
 |---|---|---|
@@ -281,6 +281,38 @@ pilot ships `sandbox-dev`, whose Journear Passport side runs on NEAR testnet (yo
 at the top). A new environment means a new release.
 
 ### Release notes
+
+**0.5.2** (after 0.5.1, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
+environments: `sandbox-dev`). Code written for 0.5.1 builds as it is: no type changed. One behaviour changed: a
+Journear Passport window opens only in the user's click (step 2 below). Replace all the tarballs you use together (they
+depend on each other at `^0.5.2`). Coming from 0.5.0 or earlier, follow those steps first, then these.
+
+- Changed: the sign-in window opens only when the call that starts it is in the user's click. `login()`,
+  `linkAccount()`, `eth_requestAccounts` and the Stellar Wallets Kit module's `getAddress()`, called outside a click (a
+  wallet library restoring a connection when the page loads, for example), never open a window, even where the browser
+  allows popups for your site. Journear Passport shows its "Sign in with Journear Passport" button on your page
+  instead, and `status` is `logging_in` until the user clicks it or cancels. Before, a browser that allowed popups for
+  your site opened the window with no click. A signed-in user is not affected: those calls answer at once, with no
+  window.
+- Changed: `requestEmailSharing()` follows the same rule: outside a click, the button on your page opens the sheet.
+- Changed: a sign-in window that has lost its link to your page (your tab was closed or reloaded before the window
+  loaded, or your page sends `Cross-Origin-Opener-Policy: same-origin`) now says "This window lost its link to the
+  app" and "Close this window and start again from the app." The error your page gets is the same:
+  `coop_blocks_popup`.
+- For a wallet library that restores a remembered connection when the page loads: check `hana.addresses` first (after
+  `await hana.ready`). `null` means the user is signed out: forget the remembered connection, and don't call
+  `getAddress()`, `eth_requestAccounts` or `login()`, or the page shows the sign-in button with no one having asked to
+  sign in ([A sign-in outside a click](#a-sign-in-outside-a-click)).
+
+**Upgrading from 0.5.1 to 0.5.2:**
+
+1. Replace the four tarballs (or the ones you use) together, check them against the new `SHA256SUMS`, reinstall, and
+   clear your bundler's cache (Vite: delete `node_modules/.vite`), or it keeps serving the old SDK.
+2. If you call `login()`, `linkAccount()`, `requestEmailSharing()` or `eth_requestAccounts` from anything other than
+   a click handler (an effect on page load, a timer): those now show Journear Passport's button on your page instead
+   of opening a window. Move the call into the click handler, or, for a connection restored on page load, check
+   `hana.addresses` first (above).
+3. Nothing else: everything else behaves as in 0.5.1.
 
 **0.5.1** (after 0.5.0, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
 environments: `sandbox-dev`). Code written for 0.5.0 builds as it is: every change to the types is an addition. One
@@ -689,6 +721,12 @@ button.addEventListener('click', async () => {
   closed while Journear Passport finishes on its own (the NEAR transaction after Google) doesn't stop the sign-in: `login()`
   resolves as usual. A popup closed before it connected
   is `coop_blocks_popup` at once; one that never connects is `login_timeout` with `data.stage: 'connect'` after 15 s.
+- <a id="a-sign-in-outside-a-click"></a>**A sign-in outside a click.** `login()` (and `eth_requestAccounts`, the Stellar
+  Wallets Kit module's `getAddress()`, `linkAccount()`) called outside the user's click never opens the window, even
+  where your site allows popups (SDK 0.5.2): Journear Passport shows its "Sign in with Journear Passport" button on your
+  page, and `status` is `logging_in` until the user clicks it or cancels. So a wallet library that restores a
+  remembered connection when the page loads should check `hana.addresses` first (after `await hana.ready`): `null`
+  means signed out, so forget the connection and don't call `getAddress()`, `eth_requestAccounts` or `login()`.
 - **An unfinished login.** A user who leaves the popup open without finishing leaves `login()` pending. Keep the page
   usable meanwhile (`status` is `logging_in`; offer a Cancel that calls `cancelLogin()`). After 5 minutes the vault
   ends it: `login()` rejects with `login_timeout` and `data.stage: 'pending'`. (A popup closed within a few seconds of
@@ -2414,7 +2452,8 @@ You see a user's email only after they share it with your app, on Journear Passp
 | At first login (`at_login`) | once per user and app, at their first login, in the sign-in window before `login()` resolves; and from `requestEmailSharing()` |
 
 ```ts
-// In a click handler, synchronously (it opens Hana's window, like login()).
+// In a click handler, synchronously (it opens Hana's window, like login(); outside a click, the button on your page
+// asks for the click first).
 const state = await hana.requestEmailSharing(); // 'granted' | 'declined' | 'dismissed' (the window was closed)
 const token = await hana.getIdentityToken(); // with `email` when granted
 ```

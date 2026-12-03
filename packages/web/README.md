@@ -26,7 +26,7 @@ The packages aren't on a registry yet. Journear sends you the tarballs with thei
 install them together (`@hana-id/core` too, from its tarball, never from a registry):
 
 ```sh
-npm install ./hana-id-core-0.5.1.tgz ./hana-id-web-0.5.1.tgz
+npm install ./hana-id-core-0.5.2.tgz ./hana-id-web-0.5.2.tgz
 ```
 
 ESM only, with TypeScript declarations. Use a bundler (Vite, webpack, esbuild, Next.js) or TypeScript with
@@ -243,7 +243,7 @@ backend take it from the verified token. A change the user makes reaches your pa
 | Allow the vault origin in CSP `frame-src` | `vault_unavailable` |
 | Allow your own EVM / Stellar RPCs in CSP `connect-src` | your RPC calls fail |
 | Allow Journear Passport's API origin in CSP `connect-src` if you use `hana.near.relay`, `activate` or `hana.evm.sponsorship` (sandbox-dev: `https://hana-id-api-sandbox-dev.tingtc.workers.dev`) | `api_unavailable` |
-| Call `login()` and `eth_requestAccounts` from a click | one extra click (the vault's fallback button) |
+| Call `login()` and `eth_requestAccounts` from a click | one extra click (the vault's fallback button); outside a click no window opens, even where popups are allowed (0.5.2). On page load, check `hana.addresses` before asking for an address |
 | Not send `Cross-Origin-Opener-Policy: same-origin` | `coop_blocks_popup` |
 | Leave the vault's 320×72 px button (bottom right) uncovered | users can't approve |
 

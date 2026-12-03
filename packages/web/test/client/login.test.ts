@@ -310,6 +310,17 @@ describe('a sign-in outside a click (D959)', () => {
     expect(s.vault.seen('hana_login').map((r) => r.params)).toEqual([{ popupBlocked: true }, { popupBlocked: true }]);
   });
 
+  it('linkAccount() outside a click: no window; hana_linkAccount with popupBlocked (the vault\'s launcher)', async () => {
+    activation(false);
+    s = setup();
+    await s.vault.connect(LOGGED_IN);
+    s.vault.handle('hana_linkAccount', () => 'manual');
+    s.client.linkAccount({ method: 'email' }).catch(() => {});
+    expect(s.open).not.toHaveBeenCalled();
+    await flush();
+    expect(s.vault.last('hana_linkAccount').params).toEqual({ method: 'email', popupBlocked: true });
+  });
+
   it('in a click (user activation), the window opens as before', async () => {
     activation(true);
     s = setup();

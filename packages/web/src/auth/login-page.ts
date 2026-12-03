@@ -466,11 +466,9 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
   } else if (!parsed) {
     fail('config_mismatch', 'Sign-in stopped', 'This sign-in link is not valid. Start again from the app.');
   } else if (opener === null) {
-    fail(
-      'coop_blocks_popup',
-      `This site’s settings block the ${BRAND.product} window`,
-      'The site you came from cut this window off from it, so the sign-in can’t finish here. Close this window and let the site’s developers know.',
-    );
+    // No opener: the app's tab was closed or reloaded (or, for a vault window, its frame went) before this page
+    // started, or the app's page cut the window off (COOP). The code keeps the technical hint; the page says what to do.
+    fail('coop_blocks_popup', 'This window lost its link to the app', 'Close this window and start again from the app.');
   } else {
     state = { stage: 'connecting', mode: parsed.mode };
     d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Signing in'), d.h('p', { class: 'muted' }, 'Connecting…')));

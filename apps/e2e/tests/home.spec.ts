@@ -64,7 +64,7 @@ test('lists the app the user signed in to, with its addresses and Support ID, fr
 test('the Home sign-in child stops when Hana Home didn’t open it', async ({ page }) => {
   // Opened by its address, with no Hana Home behind it, the child has nobody to ask and goes nowhere.
   await page.goto(`${AUTH_ORIGIN}/login?mode=home`);
-  await expect(page.getByText('block the Journear Passport window')).toBeVisible();
+  await expect(page.getByText('This window lost its link to the app')).toBeVisible();
   expect(new URL(page.url()).origin).toBe(AUTH_ORIGIN);
 });
 

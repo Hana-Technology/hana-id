@@ -4,7 +4,7 @@
 // resume; every refusal before anything runs; a pending migration or a reviewed contract out of place stops it before
 // the first deploy; known refusal texts fail a step whatever its exit status; --from, --only, --dry-run, --yes and
 // --skip-verify-check; the checkout checked before every deploy and check; and the real runners, on `node -e` only.
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { manifestPath, repoRoot } from '@hana-id/env';
 import { LOCAL_D1_PLACEHOLDER, adminFeedLine, rehearsalLine, usageCaptureLine } from '@hana-id/env/gen-report';
@@ -27,6 +27,8 @@ import {
   judgeCommand,
   judgeD1List,
   judgeLedgerList,
+  UNSEEN_NOTE,
+  judgeDeploy,
   plainText,
   showCmd,
   signalStatus,
@@ -107,8 +109,14 @@ function normalOutput(c: Cmd): RunResult {
   if (s.includes('usage-migrate')) return { code: 0, output: 'sandbox-dev is up to date (11 applied)\n' };
   if (s.includes('--skip-head')) return { code: 0, output: 'OK: every piece of sandbox-dev runs 0db0232781b3\n' };
   if (s.includes('deploy-check')) return { code: 0, output: 'OK: every piece of sandbox-dev runs 6576104a9541 (this checkout)\n' };
-  return { code: 0, output: 'Deployed\n' };
+  // What wrangler 4.151.1 prints at the end of a completed deploy; the pages step runs two.
+  const done = 'Uploaded hana-id-x (3.10 sec)\nDeployed hana-id-x triggers (0.80 sec)\nCurrent Version ID: 0b6f2c1e-0000-4000-8000-000000000000\n';
+  if (s.endsWith('run deploy:pages')) return { code: 0, output: done + done };
+  if (/ run deploy$/u.test(s)) return { code: 0, output: done };
+  return { code: 0, output: 'ok\n' };
 }
+
+const DONE_ONCE = 'Current Version ID: 0b6f2c1e-0000-4000-8000-000000000000\n';
 
 interface Harness {
   code: number;
@@ -307,6 +315,47 @@ describe('deploy:env: the deploys run on the terminal (H1 of PR 188\'s review)',
   it('every deploy, and only the deploys, runs with the terminal', async () => {
     const h = await harness([ENV, '--yes']);
     expect(h.terminal).toEqual(MANUAL.slice(8, 18));
+  });
+});
+
+describe('deploy:env: a deploy counts only with wrangler\'s "Current Version ID:" (PR 188\'s second review)', () => {
+  it('a deploy whose output lacks it fails, even with exit 0 (a dashboard-change question answered "no")', async () => {
+    const h = await harness([ENV, '--yes'], { respond: (c, s) => (s.endsWith('@hana-id/demo run deploy') ? { code: 0, output: '? Would you like to continue? no\n' } : undefined) });
+    expect(h.code).toBe(1);
+    expect(h.out).toContain('FAILED at demo: wrangler did not print "Current Version ID:", so it did not finish (a question answered "no", exit 0)');
+    expect(h.out).toContain('May be partly deployed: demo.');
+    expect(h.ran.at(-1)).toBe('HANA_DEMO_ENV=sandbox-dev corepack pnpm --filter @hana-id/demo run deploy');
+    expect(h.out).not.toMatch(/^OK: /mu);
+  });
+
+  it('"Aborting deploy" with exit 0 fails (the gradual-rollout question answered "no")', async () => {
+    const h = await harness([ENV, '--yes'], { respond: (c, s) => (s.includes('@hana-id/stamps run deploy') ? { code: 0, output: '✖ Aborting deploy...\n' } : undefined) });
+    expect(h.code).toBe(1);
+    expect(h.out).toContain('FAILED at stamps: wrangler stopped the deploy: ✖ Aborting deploy... (exit 0)');
+  });
+
+  it('pages with only one of its two deploys finished fails as may be partly deployed', async () => {
+    const h = await harness([ENV, '--yes'], { respond: (c, s) => (s.endsWith('run deploy:pages') ? { code: 0, output: DONE_ONCE } : undefined) });
+    expect(h.code).toBe(1);
+    expect(h.out).toContain('FAILED at pages: wrangler did not print "Current Version ID:" (1 of 2 deploys), so it did not finish them all');
+    expect(h.out).toContain('May be partly deployed: pages (the vault may already be live, the sign-in pages not).');
+  });
+
+  it('without script(1) the output is unseen: the step passes on its exit status and the summary says a "no" can\'t be detected', async () => {
+    const h = await harness([ENV, '--yes'], { respond: (c, s) => (/ run deploy(?::pages)?$/u.test(s) ? { code: 0, output: '', unseen: true } : undefined) });
+    expect(h.code).toBe(0);
+    expect(h.out).toMatch(/^files\s+pass \(output not read \(no script\(1\) here\)/mu);
+    expect(h.out).toContain('!!! Not checked: files, api, pages, email-issuer, console, console-auth, admin, demo, stamps, watchdog ran without script(1)');
+    expect(h.out).toContain('A wrangler question answered "no" there ends the deploy with exit 0 and shows here as pass');
+  });
+
+  it('judgeDeploy, as a function', () => {
+    expect(judgeDeploy({ code: 0, output: DONE_ONCE }, 1)).toEqual({ ok: true });
+    expect(judgeDeploy({ code: 0, output: DONE_ONCE + DONE_ONCE }, 2)).toEqual({ ok: true });
+    expect(judgeDeploy({ code: 1, output: DONE_ONCE }, 1)).toEqual({ ok: false, why: 'exit 1' });
+    expect(judgeDeploy({ code: 1, output: 'Deploy refused: x' }, 1).ok).toBe(false);
+    expect(judgeDeploy({ code: 0, output: '', unseen: true }, 1)).toEqual({ ok: true, note: UNSEEN_NOTE });
+    expect(judgeDeploy({ code: 0, output: `${DONE_ONCE}Aborting deploy...` }, 1).ok).toBe(false);
   });
 });
 
@@ -663,8 +712,9 @@ describe('deploy:env: the real runner (on node -e only)', () => {
     const dir = testTempDir('runner-');
     const log = join(dir, 'd.log');
     const r = await terminalRunner({ argv: [process.execPath, '-e', 'process.exit(4)'], env: {} }, log, { cwd: dir, env: { PATH: process.env.PATH }, useScript: false, stdio: 'ignore' });
-    expect(r).toEqual({ code: 4, output: '' });
+    expect(r).toEqual({ code: 4, output: '', unseen: true });
     expect(readFileSync(log, 'utf8')).toContain('its output went to the terminal only');
+    expect(statSync(log).mode & 0o777).toBe(0o600);
     const missing = await terminalRunner({ argv: ['hana-no-such-program-deploy-env'], env: {} }, log, { cwd: dir, env: { PATH: '' }, useScript: false, stdio: 'ignore' });
     expect(missing.code).toBe(127);
   });
@@ -678,6 +728,7 @@ describe('deploy:env: the real runner (on node -e only)', () => {
     expect(r.output).toContain('tty:true:y');
     expect(r.output).toContain('Deploy refused: test');
     expect(judgeCommand(r, 'deploy')).toEqual({ ok: false, why: 'refused: Deploy refused: test' });
+    expect(statSync(log).mode & 0o777).toBe(0o600);
   });
 
   it('plainText strips colour codes and carriage returns', () => {

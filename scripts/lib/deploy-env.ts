@@ -22,7 +22,7 @@
 // in a log folder; a known refusal text fails the step whatever its exit code ("Deploy refused", a gen's
 // "placeholder" or ": off", the admin's gen without "feed and watcher: on").
 import { spawn } from 'node:child_process';
-import { createWriteStream, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, createWriteStream, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { constants as osConstants, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -74,6 +74,8 @@ export interface RunResult {
   code: number;
   /** Its stdout and stderr together. */
   output: string;
+  /** True when the output was not seen (a deploy on the terminal without script(1)): judged by exit status only. */
+  unseen?: boolean;
 }
 
 export type Verdict = { ok: true; note?: string } | { ok: false; why: string; pending?: string[] };
@@ -132,6 +134,33 @@ export function judgeCommand(r: RunResult, kind: StepKind, o: { ledger?: boolean
   if (r.code === 130) return { ok: false, why: 'interrupted (exit 130, Ctrl-C)' };
   if (r.code !== 0) return { ok: false, why: `exit ${r.code}` };
   return { ok: true };
+}
+
+/**
+ * What a completed `wrangler deploy` prints last (wrangler 4.151.1, `deploy()`: after the upload and the triggers,
+ * `logger.log("Current Version ID:", versionId)`). A deploy that a person declined at one of wrangler's questions
+ * exits 0 without it: the dashboard-change questions return `aborted` before any upload, the gradual-rollout question
+ * prints "Aborting deploy..." (`cancel`) and returns. So a deploy step needs this line once per `wrangler deploy` it
+ * runs (pages runs two: the vault, then the sign-in pages).
+ */
+export const DEPLOY_DONE = /Current Version ID:/gu;
+export const DEPLOY_ABORTED = /\bAborting deploy\b/u;
+/** Said when a deploy's output can't be read (no script(1)): a declined question then goes unnoticed. */
+export const UNSEEN_NOTE = 'output not read (no script(1) here): a wrangler question answered "no" can\'t be detected';
+
+/** A deploy step's verdict: as any command, then wrangler's own evidence that each of its `deploys` finished. */
+export function judgeDeploy(r: RunResult, deploys: number): Verdict {
+  const v = judgeCommand(r, 'deploy');
+  if (!v.ok) return v;
+  if (r.unseen) return { ok: true, note: UNSEEN_NOTE };
+  const aborted = lineOf(r.output, DEPLOY_ABORTED);
+  if (aborted) return { ok: false, why: `wrangler stopped the deploy: ${aborted}${r.code === 0 ? ' (exit 0)' : ''}` };
+  const done = (r.output.match(DEPLOY_DONE) ?? []).length;
+  if (done < deploys) {
+    const of = deploys > 1 ? ` (${done} of ${deploys} deploys)` : '';
+    return { ok: false, why: `wrangler did not print "Current Version ID:"${of}, so it did not finish${deploys > 1 ? ' them all' : ''} (a question answered "no", exit ${r.code})` };
+  }
+  return v;
 }
 
 /** The admin's gen: as any gen, and with a usage ledger it must print "feed and watcher: on". */
@@ -194,7 +223,7 @@ export function planSteps(m: Manifest, o: { treeClean: () => boolean }): Step[] 
   const env = m.name;
   const steps: Step[] = [];
   const ledger = m.usage !== undefined;
-  const add = (id: string, title: string, kind: StepKind, c: Cmd | null, skip: string | null, judge: (r: RunResult) => Verdict = (r) => judgeCommand(r, kind, { ledger })) =>
+  const add = (id: string, title: string, kind: StepKind, c: Cmd | null, skip: string | null, judge: (r: RunResult) => Verdict = kind === 'deploy' ? (r) => judgeDeploy(r, 1) : (r) => judgeCommand(r, kind, { ledger })) =>
     steps.push({ id, title, kind, cmd: c, skip, judge, terminal: kind === 'deploy' });
   const missing = (what: string) => `envs/${env}.json has no ${what}`;
 
@@ -234,7 +263,7 @@ export function planSteps(m: Manifest, o: { treeClean: () => boolean }): Step[] 
   const deploy = (app: string, script = 'deploy') => pnpm('--filter', `@hana-id/${app}`, 'run', script);
   add('files', 'deploy files', 'deploy', cmd(deploy('files')), genSkip.files);
   add('api', 'deploy api', 'deploy', cmd(deploy('api')), null);
-  add('pages', 'deploy pages (vault, then sign-in)', 'deploy', cmd(deploy('api', 'deploy:pages')), m.vaultOrigin && m.authOrigin ? null : missing('vaultOrigin and authOrigin'));
+  add('pages', 'deploy pages (vault, then sign-in)', 'deploy', cmd(deploy('api', 'deploy:pages')), m.vaultOrigin && m.authOrigin ? null : missing('vaultOrigin and authOrigin'), (r) => judgeDeploy(r, 2));
   add('email-issuer', 'deploy email-issuer', 'deploy', cmd(deploy('email-issuer')), genSkip['email-issuer']);
   add('console', 'deploy console', 'deploy', cmd(deploy('console')), genSkip.console);
   add('console-auth', 'deploy console-auth', 'deploy', cmd(deploy('console-auth')), genSkip['console-auth']);
@@ -506,10 +535,12 @@ export const SCRIPT_BIN = '/usr/bin/script';
  * So a deploy runs on the terminal, as by hand:
  *
  * - on macOS, through `script -q <log> <argv…>` (no shell: script runs the argv itself): the command gets a terminal of
- *   its own, everything it prints is shown and copied to the step's log, and script exits with the command's status.
- *   The log is then read back, so "Deploy refused" is still recognised;
- * - elsewhere (no BSD script), with stdin, stdout and stderr inherited: the step is judged by its exit status only,
- *   and its log says the output went to the terminal (the wrapper's refusals exit 1, so they still stop the run).
+ *   its own, everything it prints is shown and copied to the step's log (0600), and script exits with the command's
+ *   status. The log is then read back, so "Deploy refused", "Aborting deploy" and the missing "Current Version ID:"
+ *   of a declined question are still recognised (`judgeDeploy`);
+ * - elsewhere (no BSD script), with stdin, stdout and stderr inherited: the step is judged by its exit status only
+ *   (`unseen`), and its log says the output went to the terminal (the wrapper's refusals exit 1, so they still stop
+ *   the run; a question answered "no" exits 0 and is NOT noticed: the summary says so).
  */
 export function terminalRunner(
   c: Cmd,
@@ -518,7 +549,8 @@ export function terminalRunner(
 ): Promise<RunResult> {
   const useScript = opts.useScript ?? (process.platform === 'darwin' && existsSync(SCRIPT_BIN));
   return new Promise((resolve) => {
-    if (!useScript) writeFileSync(logPath, `$ ${showCmd(c)}\n(its output went to the terminal only: no script(1) here to copy it)\n`, { mode: 0o600 });
+    // script(1) opens the log with the default mode (0644): made 0600 first, and script truncates it in place.
+    writeFileSync(logPath, useScript ? '' : `$ ${showCmd(c)}\n(its output went to the terminal only: no script(1) here to copy it)\n`, { mode: 0o600 });
     const argv = useScript ? [SCRIPT_BIN, '-q', logPath, ...c.argv] : c.argv;
     const child = spawn(argv[0]!, argv.slice(1), { cwd: opts.cwd ?? repoRoot, env: childEnv(opts.env ?? process.env, c), stdio: opts.stdio ?? 'inherit' });
     let done = false;
@@ -526,12 +558,16 @@ export function terminalRunner(
       if (done) return;
       done = true;
       let output = extra;
-      if (useScript) {
-        try {
-          output = plainText((opts.readLog ?? ((p: string) => readFileSync(p, 'utf8')))(logPath)) + extra;
-        } catch {
-          // no log: judged by the exit status
-        }
+      try {
+        chmodSync(logPath, 0o600);
+      } catch {
+        // no log
+      }
+      if (!useScript) return resolve({ code, output, unseen: true });
+      try {
+        output = plainText((opts.readLog ?? ((p: string) => readFileSync(p, 'utf8')))(logPath)) + extra;
+      } catch {
+        // no log: no "Current Version ID:" either, so a deploy fails
       }
       resolve({ code, output });
     };
@@ -728,6 +764,8 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
   }
   say();
   say(summaryTable(rows));
+  const unseen = steps.filter((s) => results.get(s.id)?.result.includes(UNSEEN_NOTE)).map((s) => s.id);
+  if (unseen.length) say(`\n!!! Not checked: ${unseen.join(', ')} ran without script(1), so their output wasn't read. A wrangler question answered "no" there ends the deploy with exit 0 and shows here as pass: read their output above, or run on macOS.`);
   if (skipVerify !== undefined) say(`\n!!! Deployed WITHOUT a recorded \`pnpm verify --full\` pass (--skip-verify-check): ${skipVerify.trim()}`);
   if (rollback) say(`Rollback point (read before the deploy): every piece on ${rollback}`);
   say(`Logs: ${dir}`);

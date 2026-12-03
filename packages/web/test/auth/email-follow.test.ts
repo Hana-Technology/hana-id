@@ -503,21 +503,23 @@ describe('D864: the email that waits to join a wallet', () => {
     await vi.waitFor(() => expect(s.page.stage).toBe('link_cancelled'));
     expect(document.querySelector('h1')?.textContent).toBe('This link can’t be cancelled any more');
     expect(document.getElementById('link-cancel-what')?.className).toContain('jp-alert-danger');
-    expect(document.getElementById('link-cancel-what')?.textContent).toBe('The waiting period has ended: this email and that Google account now open the same wallet.');
-    expect(document.getElementById('link-cancel-advice')?.textContent).toBe('If you didn’t set this up, don’t add money to it. Choose Remove this email below, and change your email password.');
+    expect(document.getElementById('link-cancel-what')?.textContent).toBe('The waiting period has ended: this email address and that Google account now open the same wallet.');
+    expect(document.getElementById('link-cancel-advice')?.textContent).toBe('If you didn’t set this up, don’t add money to it. Choose Remove this email address below, and change your email password.');
     expect(pageText()).not.toContain('Within 7 days');
     expect([...document.querySelectorAll('.actions button')].map((b) => [b.id, b.textContent])).toEqual([
-      ['link-active-remove', 'Remove this email'],
+      ['link-active-remove', 'Remove this email address'],
       ['link-cancel-close', 'Close'],
     ]);
     click('link-active-remove');
     expect(s.page.stage).toBe('member_confirm');
-    expect(document.querySelector('h1')?.textContent).toBe('Remove this email address from that wallet?');
-    // D961: this sign-in already ended (link_pending), so there is no "Sign in for now" and no money line.
-    expect([...document.querySelectorAll('.actions button')].map((b) => b.id)).toEqual(['member-remove-confirm', 'member-remove-back']);
+    expect(document.querySelector('h1')?.textContent).toBe('Remove this email address from this wallet?');
+    // D961: this sign-in already ended (link_pending), so there is no "Sign in to move money out" and no money line.
+    expect([...document.querySelectorAll('.actions button')].map((b) => b.id)).toEqual(['member-remove-confirm']);
+    expect(document.getElementById('member-remove-later')).toBeNull();
+    expect(document.getElementById('member-remove-back')).not.toBeNull();
     expect(document.getElementById('member-confirm-money')).toBeNull();
     expect(document.getElementById('member-confirm-what')?.textContent).toBe(
-      'This email address will stop opening that wallet. The wallet and anything in it stay with whoever can sign in with that Google account. Your email address itself isn’t changed.',
+      'This email address will stop opening this wallet. Next time you sign in with it, you’ll get a new, empty wallet. This wallet and its money stay with whoever can sign in with that Google account. Your email account itself is not affected.',
     );
     click('member-remove-back');
     expect(s.page.stage).toBe('link_cancelled');
@@ -533,7 +535,7 @@ describe('D864: the email that waits to join a wallet', () => {
     expect(await s.answerIn(7)).toEqual({ idToken: TOKEN, as: 'proof' });
     await s.vaultSays(8, { t: 'member_removed', outcome: 'removed' });
     await vi.waitFor(() => expect(s.page.stage).toBe('member_removed'));
-    expect(document.querySelector('h1')?.textContent).toBe('This email was removed');
+    expect(document.querySelector('h1')?.textContent).toBe('This email address was removed');
   });
 
   for (const [outcome, title, line, code] of [
@@ -597,8 +599,12 @@ describe('D865, words D961: an active member’s own notice', () => {
     const what = document.getElementById('member-link-what')!;
     expect(what.className).toContain('jp-alert-warning');
     expect(what.getAttribute('role')).toBe('alert');
-    expect(what.textContent).toBe(`The link started working on ${new Date(SINCE).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}. Anyone who can sign in with that Google account can use the money in this wallet.`);
-    expect(document.getElementById('member-link-advice')?.textContent).toBe('If you linked them, there’s nothing to do. If you didn’t, choose I didn’t do this.');
+    expect(what.textContent).toBe(
+      `Since ${new Date(SINCE).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}, a Google account opens the same wallet as this email address. It may not be yours: we can’t show which one. Anyone who can sign in with it can use the money in this wallet.`,
+    );
+    expect(document.getElementById('member-link-advice')?.textContent).toBe(
+      'If you linked this email address to a Google account yourself, choose That was me. If you didn’t, or you’re not sure, choose I didn’t do this. Nothing is removed until you confirm.',
+    );
     expect(document.getElementById('member-link-keep')?.textContent).toBe('If you choose That was me, this browser won’t ask about this link again.');
     expect(buttons()).toEqual([
       ['member-was-me', 'That was me', false],
@@ -649,7 +655,7 @@ describe('D865, words D961: an active member’s own notice', () => {
     await vi.waitFor(() => expect(s.page.stage).toBe('following'));
     await s.vaultSays(2, { ...memberNotice, sinceMs: NOW - 365 * 86_400_000 });
     await vi.waitFor(() => expect(s.page.stage).toBe('member_link'));
-    expect(document.getElementById('member-link-what')?.textContent).toMatch(/^The link started working on /u);
+    expect(document.getElementById('member-link-what')?.textContent).toMatch(/^Since .+, a Google account opens the same wallet as this email address\./u);
   });
 
   it('storage refused: That was me still answers keep (the next sign-in asks again); storage unreadable: asked (the safe side)', async () => {
@@ -678,19 +684,22 @@ describe('D865, words D961: an active member’s own notice', () => {
     const s = await onNotice();
     click('member-not-me');
     expect(s.page.stage).toBe('member_confirm');
-    expect(document.querySelector('h1')?.textContent).toBe('Remove this email address from that wallet?');
+    expect(document.querySelector('h1')?.textContent).toBe('Remove this email address from this wallet?');
     expect(document.getElementById('member-confirm-what')?.className).toContain('jp-alert-danger');
     expect(document.getElementById('member-confirm-what')?.textContent).toBe(
-      'This email address will stop opening that wallet. The wallet and anything in it stay with whoever can sign in with that Google account. Your email address itself isn’t changed.',
+      'This email address will stop opening this wallet. Next time you sign in with it, you’ll get a new, empty wallet. This wallet and its money stay with whoever can sign in with that Google account. Your email account itself is not affected.',
     );
-    expect(document.getElementById('member-confirm-next')?.textContent).toBe('Next time you sign in with this email address, you’ll get a new, empty wallet of your own.');
-    expect(document.getElementById('member-confirm-money')?.textContent).toBe('Added money to that wallet? Move it out first: choose Sign in for now, move it, then sign in again. You’ll be asked again.');
+    expect(document.getElementById('member-confirm-money')?.textContent).toBe(
+      'Added money to this wallet? Whoever can sign in with that Google account can take it. Choose Sign in to move money out, send it somewhere only you control, then sign in again to remove it. Don’t add more.',
+    );
     expect(document.getElementById('member-confirm-check')?.textContent).toBe('We’ll send one more code to this email address to check it’s you.');
     expect(buttons()).toEqual([
       ['member-remove-confirm', 'Yes, remove it', true],
-      ['member-remove-later', 'Sign in for now', false],
-      ['member-remove-back', 'Go back', false],
+      ['member-remove-later', 'Sign in to move money out', false],
     ]);
+    // Go back: a smaller text button under the two.
+    expect(document.getElementById('member-remove-back')?.textContent).toBe('Go back');
+    expect(document.getElementById('member-remove-back')?.className).toBe('link');
     click('member-remove-back');
     expect(s.page.stage).toBe('member_link');
     click('member-not-me');
@@ -707,18 +716,18 @@ describe('D865, words D961: an active member’s own notice', () => {
     expect(await s.answerIn(5)).toEqual({ idToken: TOKEN, as: 'proof' });
     await s.vaultSays(6, { t: 'member_removed', outcome: 'removed' });
     await vi.waitFor(() => expect(s.page.stage).toBe('member_removed'));
-    expect(document.querySelector('h1')?.textContent).toBe('This email was removed');
+    expect(document.querySelector('h1')?.textContent).toBe('This email address was removed');
     expect(document.getElementById('member-removed-what')?.textContent).toBe(
-      'This email no longer opens that wallet. Anything in it stays there, with whoever holds that Google account. Anyone signed in to that wallet will be asked to sign in again.',
+      'This email address no longer opens that wallet. Anything in it stays there, with whoever can sign in with that Google account. Anyone signed in to that wallet will be asked to sign in again.',
     );
-    expect(document.getElementById('member-removed-next')?.textContent).toBe('If you sign in with this email again, it opens a new, empty wallet of its own.');
+    expect(document.getElementById('member-removed-next')?.textContent).toBe('If you sign in with this email address again, it opens a new, empty wallet of its own.');
     // A remove doesn't mark the link kept: if it failed, the next sign-in asks again.
     expect(window.localStorage.getItem(`hana.ml.${LINK_ID}`)).toBeNull();
     click('member-removed-close');
     expect(s.win.closed).toBe(true);
   });
 
-  it('Sign in for now (to move money out first) answers keep and stores nothing: the next sign-in asks again', async () => {
+  it('Sign in to move money out answers keep and stores nothing: the next sign-in asks again', async () => {
     const s = await onNotice();
     click('member-not-me');
     click('member-remove-later');
@@ -735,9 +744,9 @@ describe('D865, words D961: an active member’s own notice', () => {
   });
 
   for (const [outcome, title, line, code] of [
-    ['already_removed', 'This email was already removed', 'There’s nothing more to do.', undefined],
-    ['not_removed', 'This email wasn’t removed', 'Nothing changed: this email still opens that wallet.', 'stale_epoch'],
-    ['unknown', 'We couldn’t check the removal', 'Journear couldn’t be reached, so we can’t tell whether this email was removed.', 'api_unavailable'],
+    ['already_removed', 'This email address was already removed', 'There’s nothing more to do.', undefined],
+    ['not_removed', 'This email address wasn’t removed', 'Nothing changed: this email address still opens that wallet.', 'stale_epoch'],
+    ['unknown', 'We couldn’t check the removal', 'Journear couldn’t be reached, so we can’t tell whether this email address was removed.', 'api_unavailable'],
   ] as const) {
     it(`outcome ${outcome}: “${title}”`, async () => {
       const s = await onNotice();
@@ -757,22 +766,55 @@ describe('D865, words D961: an active member’s own notice', () => {
     });
   }
 
-  it('a link that may have been made automatically (the same person’s Gmail): a blue box, the likely reason, That’s my email address or I don’t recognise it', async () => {
+  it('a link that may have been made automatically (the same person’s Gmail): a blue box, the likely reason, Only I read that email or I don’t recognise it; its confirmation and Go back', async () => {
     const s = setup({ next: 2 });
     await s.vaultSays(2, { t: 'member_link', method: 'google', rootProvider: 'email', sinceMs: SINCE, linkId: LINK_ID, how: 'automatic' });
     await vi.waitFor(() => expect(s.page.stage).toBe('member_link'));
     expect(document.querySelector('h1')?.textContent).toBe('This Google account and an email address open the same wallet');
     expect(document.getElementById('member-link-what')?.className).toContain('jp-alert-info');
     expect(document.getElementById('member-link-what')?.getAttribute('role')).toBe('status');
-    expect(document.getElementById('member-link-advice')?.textContent).toBe('This usually happens when that email address is your own Gmail or Google Workspace address. If it’s yours, there’s nothing to do.');
-    expect(document.getElementById('member-link-keep')?.textContent).toBe('If you choose That’s my email address, this browser won’t ask about this link again.');
+    expect(document.getElementById('member-link-what')?.textContent).toMatch(/^Since .+, an email address opens the same wallet as this Google account\. It may not be yours: we can’t show which one\. Anyone who can sign in with it can use the money in this wallet\.$/u);
+    expect(document.getElementById('member-link-advice')?.textContent).toBe(
+      'This usually happens when that email address is your own Gmail or Google Workspace address, and only you can read its mail. If so, there’s nothing to do. If not, or you’re not sure, choose I don’t recognise it. Nothing is removed until you confirm.',
+    );
+    expect(document.getElementById('member-link-keep')?.textContent).toBe('If you choose Only I read that email, this browser won’t ask about this link again.');
     expect(buttons()).toEqual([
-      ['member-was-me', 'That’s my email address', false],
+      ['member-was-me', 'Only I read that email', false],
       ['member-not-me', 'I don’t recognise it', false],
     ]);
+    // I don't recognise it: the same confirmation, nothing answered; Go back returns to the same notice.
+    click('member-not-me');
+    expect(s.page.stage).toBe('member_confirm');
+    expect(document.querySelector('h1')?.textContent).toBe('Remove this Google account from this wallet?');
+    expect(buttons().map((b) => b[0])).toEqual(['member-remove-confirm', 'member-remove-later']);
+    click('member-remove-back');
+    expect(s.page.stage).toBe('member_link');
+    expect(document.getElementById('member-link')?.getAttribute('data-how')).toBe('automatic');
+    expect(s.api.writeRelay.mock.calls.filter((c) => c[0] === followSlot(s.followKey, 3).id)).toHaveLength(0);
     click('member-was-me');
     expect(await s.answerIn(3)).toEqual({ choice: 'keep' });
     expect(window.localStorage.getItem(`hana.ml.${LINK_ID}`)).not.toBeNull();
+  });
+
+  it('a double tap answers once: on That was me, and on Sign in to move money out', async () => {
+    const s = await onNotice();
+    const keep = document.getElementById('member-was-me') as HTMLButtonElement;
+    keep.click();
+    keep.click();
+    expect(await s.answerIn(3)).toEqual({ choice: 'keep' });
+    await flush();
+    expect(s.api.writeRelay.mock.calls.filter((c) => c[0] === followSlot(s.followKey, 3).id)).toHaveLength(1);
+    resetDom();
+    window.localStorage.clear();
+    const t = await onNotice();
+    click('member-not-me');
+    const later = document.getElementById('member-remove-later') as HTMLButtonElement;
+    later.click();
+    later.click();
+    expect(await t.answerIn(3)).toEqual({ choice: 'keep' });
+    await flush();
+    expect(t.api.writeRelay.mock.calls.filter((c) => c[0] === followSlot(t.followKey, 3).id)).toHaveLength(1);
+    expect(window.localStorage.getItem(`hana.ml.${LINK_ID}`)).toBeNull();
   });
 
   it('a Google member gets the same words for its own method; its proof is a Google sign-in for that account', async () => {
@@ -781,17 +823,22 @@ describe('D865, words D961: an active member’s own notice', () => {
     await vi.waitFor(() => expect(s.page.stage).toBe('member_link'));
     expect(document.querySelector('h1')?.textContent).toBe('This Google account and an email address open the same wallet');
     expect(document.getElementById('member-link-what')?.className).toContain('jp-alert-warning');
-    expect(document.getElementById('member-link-what')?.textContent).toMatch(/\. Anyone who can sign in with that email address can use the money in this wallet\.$/u);
+    expect(document.getElementById('member-link-what')?.textContent).toMatch(/^Since .+, an email address opens the same wallet as this Google account\. It may not be yours: we can’t show which one\. Anyone who can sign in with it can use the money in this wallet\.$/u);
+    expect(document.getElementById('member-link-advice')?.textContent).toBe(
+      'If you linked this Google account to an email address yourself, choose That was me. If you didn’t, or you’re not sure, choose I didn’t do this. Nothing is removed until you confirm.',
+    );
     expect(buttons()).toEqual([
       ['member-was-me', 'That was me', false],
       ['member-not-me', 'I didn’t do this', false],
     ]);
     click('member-not-me');
-    expect(document.querySelector('h1')?.textContent).toBe('Remove this Google account from that wallet?');
+    expect(document.querySelector('h1')?.textContent).toBe('Remove this Google account from this wallet?');
     expect(document.getElementById('member-confirm-what')?.textContent).toBe(
-      'This Google account will stop opening that wallet. The wallet and anything in it stay with whoever can sign in with that email address. Your Google account itself isn’t changed.',
+      'This Google account will stop opening this wallet. Next time you sign in with it, you’ll get a new, empty wallet. This wallet and its money stay with whoever can sign in with that email address. Your Google account itself is not affected.',
     );
-    expect(document.getElementById('member-confirm-next')?.textContent).toBe('Next time you sign in with this Google account, you’ll get a new, empty wallet of your own.');
+    expect(document.getElementById('member-confirm-money')?.textContent).toBe(
+      'Added money to this wallet? Whoever can sign in with that email address can take it. Choose Sign in to move money out, send it somewhere only you control, then sign in again to remove it. Don’t add more.',
+    );
     expect(document.getElementById('member-confirm-check')?.textContent).toBe('Google will ask you to sign in again to check it’s you.');
     click('member-remove-confirm');
     expect(await s.answerIn(3)).toEqual({ choice: 'remove' });

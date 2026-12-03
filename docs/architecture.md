@@ -589,10 +589,10 @@ message.
    before the chain step, the vault re-reads `get_identity` and sends `member_link {method, rootProvider, sinceMs,
    linkId, how}` (`linkId` = sha256 of the root's and the member's keys and `sinceMs`, the on-chain time the link
    started working, so a later link of the same pair or into another wallet has another id; `how`, below). The popup
-   (D961) says the two sign-ins open the same wallet, since when, and that whoever holds the other can use the money,
-   naming the other by its kind only, and answers `{choice: 'keep'}` (at once when its `localStorage` on `authOrigin`
-   holds `hana.ml.<linkId>`; else after "That was me", which stores it, or "I didn't do this" then "Sign in for now",
-   which stores nothing): the login goes on as before. No time limit: shown for any age of link until "That was me"
+   (D961) says the other sign-in opens the same wallet since when, that it may not be the user's (named by its kind
+   only), and that whoever can sign in with it can use the money, and answers `{choice: 'keep'}` (at once when its
+   `localStorage` on `authOrigin` holds `hana.ml.<linkId>`; else after "That was me", which stores it, or "I didn't
+   do this" then "Sign in to move money out", which stores nothing): the login goes on as before. No time limit: shown for any age of link until "That was me"
    in that browser. `how`
    (`memberLinkHow`): an email member is `chosen` (case B's "Link and continue", or `linkAccount`); a Google member of
    an email root reads `Member.auto` from `get_account` and google-match's answer for this login: `auto` and `linked`

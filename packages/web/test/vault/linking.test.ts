@@ -807,6 +807,22 @@ describe('D865: an active member’s own notice, and its removal of itself', () 
     expect(((await notice(t, run, 2)) as Extract<FollowNotice, { t: 'member_link' }>).linkId).not.toBe(one.n.linkId);
   });
 
+  it('D961: a link into another wallet (another root, the same start time) has another id, so a browser that answered That was me is asked again', async () => {
+    const one = await memberLogin();
+    const G2 = { provider: 'google', sub: '210248495921238986421' };
+    const b = emailBrowser();
+    b.backend.opened.add(hex(ik(G2)));
+    b.backend.link(G2, E, { active: true, effectiveAtMs: SINCE });
+    const t = await tab(b);
+    // The reply isn't awaited here: never an unhandled rejection when the tab closes first.
+    t.request('hana_login', { method: 'email' }).catch(() => undefined);
+    const run = await popupHello(t);
+    await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await issuer.token(emailClaims(run.params, {}, t.browser.timers.now)) });
+    const other = (await notice(t, run, 2)) as Extract<FollowNotice, { t: 'member_link' }>;
+    expect(other).toMatchObject({ t: 'member_link', sinceMs: SINCE });
+    expect(other.linkId).not.toBe(one.n.linkId);
+  });
+
   it('Remove: the login ends login_cancelled (link_remove); an email code over the unlink nonce for this member; unlink_identity relayed; removed', async () => {
     const m = await memberLogin();
     const { reply, r, c, proof } = await toRemove(m);

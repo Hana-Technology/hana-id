@@ -795,7 +795,7 @@ button.addEventListener('click', async () => {
   nothing else reaches your page. A method linked to someone's wallet (it opens that wallet but isn't its first
   sign-in) is asked, before its sign-in opens the wallet, whether to keep the link or remove itself (not for a Gmail
   address linked automatically to its own Google account). **That was me** (not asked again about that link in that
-  browser), or **I didn't do this** then **Sign in for now**: `login()` goes on as usual. **I didn't do this** then
+  browser), or **I didn't do this** then **Sign in to move money out**: `login()` goes on as usual. **I didn't do this** then
   **Yes, remove it**: `login()` rejects with `login_cancelled` and `data.reason: 'link_remove'`,
   and the popup finishes the removal (one more code, or Google); a later sign-in with that method opens a new wallet
   of its own. In an app without email login the popup also stays open until Journear Passport's last word.

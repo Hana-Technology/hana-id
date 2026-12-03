@@ -307,7 +307,7 @@ test('a link that took effect: listed with where to remove it; removed from its 
   await expect(popup.locator('#member-link')).toBeVisible();
   expect(await peek(page, 'member')).toMatchObject({ state: 'pending' });
   await popup.click('#member-not-me');
-  await expect(popup.locator('h1')).toHaveText('Remove this email address from that wallet?');
+  await expect(popup.locator('h1')).toHaveText('Remove this email address from this wallet?');
   await shot(popup, 'remove-confirmation', browserName);
   const before = await codeCount(to);
   await popup.click('#member-remove-confirm');

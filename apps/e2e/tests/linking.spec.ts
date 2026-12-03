@@ -8,7 +8,7 @@ import type { Page, TestInfo } from '@playwright/test';
 import type { GoogleStub } from '../src/google-stub.ts';
 import { API_URL, ISSUER_URL, NEAR_RPC, NEAR_RPC_FALLBACK } from '../src/stack.ts';
 import { addressOfExport, base64Decode, fromUtf8 } from '@hana-id/core';
-import { AFTERWORD_MS, type App, LOGIN_PENDING_MS, chooseAccount, clickAction, clickClosing, clickLauncher, clickMayClose, clickUntilTaken, closeOf, errorOf, expect, guardedClick, newApp, okValue, openPartner, peek, responsive, runAction, seenText, status, test, vaultFrame, waitPersisted, actionUnderSentence } from './fixtures.ts';
+import { AFTERWORD_MS, type App, LOGIN_PENDING_MS, chooseAccount, clickAction, clickClosing, clickLauncher, clickMayClose, clickUntilTaken, closeOf, errorOf, expect, guardedClick, fontsLoaded, newApp, okValue, openPartner, peek, responsive, runAction, seenText, status, test, vaultFrame, waitPersisted, actionUnderSentence } from './fixtures.ts';
 
 const MATCH = `${ISSUER_URL}/v1/email/google-match`;
 const RECORD = `${ISSUER_URL}/v1/email/google-record`;
@@ -150,7 +150,7 @@ test('case A, not hosted: “Link and continue” sends a code to the address fi
   await logout(page, 'out2');
   const again = await googleStart(page, 'again');
   await expect(again.locator('h1')).toHaveText('This Google account and an email address open the same wallet');
-  await expect(again.locator('#member-link-what')).toContainText('Anyone who can sign in with that email address can use the money in this wallet.');
+  await expect(again.locator('#member-link-what')).toContainText('an email address opens the same wallet as this Google account. It may not be yours: we can’t show which one. Anyone who can sign in with it can use the money in this wallet.');
   await again.click('#member-was-me');
   expect(await okValue(page, 'again')).toEqual(wallet);
   await logout(page, 'out3');
@@ -405,13 +405,13 @@ test('D864/D865: the waiting period ends before the code is typed: “can’t be
   await enterCode(popup, to, before);
   await expect(popup.locator('#link-cancel-result')).toHaveAttribute('data-outcome', 'now_active');
   await expect(popup.locator('h1')).toHaveText('This link can’t be cancelled any more');
-  await expect(popup.locator('#link-cancel-what')).toHaveText('The waiting period has ended: this email and that Google account now open the same wallet.');
-  await expect(popup.locator('#link-cancel-advice')).toHaveText('If you didn’t set this up, don’t add money to it. Choose Remove this email below, and change your email password.');
+  await expect(popup.locator('#link-cancel-what')).toHaveText('The waiting period has ended: this email address and that Google account now open the same wallet.');
+  await expect(popup.locator('#link-cancel-advice')).toHaveText('If you didn’t set this up, don’t add money to it. Choose Remove this email address below, and change your email password.');
   await shot(popup, 'already-active', browserName);
   expect(requests.count(`${API_URL}/v1/link/cancel`)).toBe(0);
   // The member's own removal from here: its confirmation, one more code, unlink_identity.
   await popup.click('#link-active-remove');
-  await expect(popup.locator('h1')).toHaveText('Remove this email address from that wallet?');
+  await expect(popup.locator('h1')).toHaveText('Remove this email address from this wallet?');
   await expect(popup.locator('#member-remove-later')).toHaveCount(0);
   const again = await codeCount(to);
   await popup.click('#member-remove-confirm');
@@ -459,21 +459,21 @@ async function toMemberNotice(page: Page, to: string, name: string): Promise<Pag
   return popup;
 }
 
-test('D865, D961: an active email member is asked first; I didn’t do this, then Sign in for now, opens the shared wallet and asks again next time; That was me doesn’t', async ({ page, google, browserName }, info) => {
+test('D865, D961: an active email member is asked first; I didn’t do this, then Sign in to move money out, opens the shared wallet and asks again next time; That was me doesn’t', async ({ page, google, browserName }, info) => {
   const { to, wallet } = await activeMember(page, info, google, 'mk');
   const popup = await toMemberNotice(page, to, 'member');
   await expect(popup.locator('h1')).toHaveText('This email address and a Google account open the same wallet');
-  await expect(popup.locator('#member-link-what')).toContainText('Anyone who can sign in with that Google account can use the money in this wallet.');
+  await expect(popup.locator('#member-link-what')).toContainText('a Google account opens the same wallet as this email address. It may not be yours: we can’t show which one. Anyone who can sign in with it can use the money in this wallet.');
   await expect(popup.locator('#member-was-me')).toHaveText('That was me');
   await expect(popup.locator('#member-not-me')).toHaveText('I didn’t do this');
   await expect(popup.locator('#member-not-now, #member-dont-ask')).toHaveCount(0);
   await shot(popup, 'member-notice', browserName);
-  // To move money out first: I didn't do this, then Sign in for now (stores nothing).
+  // To move money out first: I didn't do this, then Sign in to move money out (stores nothing).
   await popup.click('#member-not-me');
   await popup.click('#member-remove-later');
   expect(await okValue(page, 'member')).toEqual(wallet);
   await logout(page, 'out3');
-  // Sign in for now stored nothing: asked again.
+  // Sign in to move money out stored nothing: asked again.
   const second = await toMemberNotice(page, to, 'member2');
   await second.click('#member-was-me');
   expect(await okValue(page, 'member2')).toEqual(wallet);
@@ -482,7 +482,8 @@ test('D865, D961: an active email member is asked first; I didn’t do this, the
   expect(await emailLogin(page, to, 'again')).toEqual(wallet);
 });
 
-test('D961: That was me is kept for that one link: after a removal and a new link of the same pair, the same browser is asked again', async ({ page, google }, info) => {
+test('D961: That was me is kept for that one link: after a real removal and a new link of the same pair, the same browser is asked again', async ({ page, google }, info) => {
+  test.setTimeout(150_000);
   const { to, sub, wallet } = await activeMember(page, info, google, 'ml');
   const first = await toMemberNotice(page, to, 'member');
   await first.click('#member-was-me');
@@ -493,9 +494,27 @@ test('D961: That was me is kept for that one link: after a removal and a new lin
   // The same link, a second time: no question.
   expect(await emailLogin(page, to, 'kept')).toEqual(wallet);
   await logout(page, 'out4');
-  // The link's start time moves (the stack's chain, standing in for a removal and a new link of the same pair): a new
-  // start time, so a new id: asked again in this same browser.
-  expect((await (await fetch(`${API_URL}/__e2e/links/age`, { method: 'POST', body: JSON.stringify({ rootSub: sub, ageMs: 60_000 }) })).json()) as unknown).toEqual({ moved: 1 });
+
+  // The wallet's own sign-in removes the email (its banner's Remove, unlink_identity on the stack's chain)...
+  const root = await googleStart(page, 'root');
+  await root.locator('#banner-unlink-0').click();
+  await root.click('#banner-remove-confirm');
+  await expect(root.locator('h1')).toHaveText('The email address was removed');
+  await clickClosing(root, '#link-change-close');
+  expect(await okValue(page, 'root')).toEqual(wallet);
+  // ... and links it again by hand (hana.linkAccount: a code to the email, then this Google account again).
+  const linkP = page.waitForEvent('popup');
+  await clickAction(page, 'relink', 'linkAccount', 'email');
+  const relink = await linkP;
+  await emailCode(relink, to);
+  // The root's proof is a fresh Google sign-in of the same account (the stub answers it, named by login_hint).
+  await okValue(page, 'relink');
+  expect(await runAccount(page, 'acct')).toEqual({ methods: [{ provider: 'google', status: 'active', effectiveAtMs: null, root: true }, { provider: 'email', status: 'pending', effectiveAtMs: expect.any(Number), root: false }] });
+  // The new link waits its 24 hours, then starts working (the stack's hook stands in for the wait).
+  expect((await (await fetch(`${API_URL}/__e2e/links/expire`, { method: 'POST', body: JSON.stringify({ rootSub: sub }) })).json()) as unknown).toEqual({ moved: 1 });
+  await logout(page, 'out5');
+
+  // A new link: a new id, so this same browser is asked again.
   const popup = await toMemberNotice(page, to, 'member2');
   await expect(popup.locator('#member-was-me')).toBeVisible();
 });
@@ -504,8 +523,15 @@ test('D865: Remove (confirm, one more code): the email leaves the Google wallet;
   const { to, wallet } = await activeMember(page, info, google, 'mr');
   const popup = await toMemberNotice(page, to, 'member');
   await popup.click('#member-not-me');
-  await expect(popup.locator('h1')).toHaveText('Remove this email address from that wallet?');
-  await expect(popup.locator('#member-confirm-money')).toContainText('Added money to that wallet? Move it out first');
+  await expect(popup.locator('h1')).toHaveText('Remove this email address from this wallet?');
+  await expect(popup.locator('#member-confirm-money')).toContainText('Added money to this wallet? Whoever can sign in with that Google account can take it.');
+  // In the sign-in window's own size, every button shows without scrolling (fonts differ by browser: Chromium only).
+  if (browserName === 'chromium') {
+    await fontsLoaded(popup);
+    await popup.setViewportSize({ width: 480, height: 640 });
+    await popup.evaluate(() => window.scrollTo(0, 0));
+    for (const b of await popup.locator('#member-confirm button').all()) await expect(b).toBeInViewport({ ratio: 1 });
+  }
   await shot(popup, 'member-confirm', browserName);
   const before = await codeCount(to);
   await popup.click('#member-remove-confirm');
@@ -514,7 +540,7 @@ test('D865: Remove (confirm, one more code): the email leaves the Google wallet;
   await enterCode(popup, to, before);
   expect((await mails(to)).filter((m) => m.kind === 'code').at(-1)?.subject).toMatch(/^Your code to remove a sign-in method/u);
   await expect(popup.locator('#member-removed')).toHaveAttribute('data-outcome', 'removed');
-  await expect(popup.locator('h1')).toHaveText('This email was removed');
+  await expect(popup.locator('h1')).toHaveText('This email address was removed');
   await shot(popup, 'member-removed', browserName);
   expect(requests.count(`${API_URL}/v1/link/unlink`)).toBe(1);
   await clickClosing(popup, '#member-removed-close');

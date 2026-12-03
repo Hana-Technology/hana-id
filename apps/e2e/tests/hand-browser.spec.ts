@@ -293,9 +293,9 @@ test('a waiting link made to take effect, the shared-wallet question and Remove 
   await expect(popup.getByRole('heading', { name: 'This email address and a Google account open the same wallet' })).toBeVisible();
   await expect(popup.getByRole('button', { name: 'That was me' })).toBeVisible();
   await popup.getByRole('button', { name: 'I didn’t do this' }).click();
-  await expect(popup.getByRole('heading', { name: 'Remove this email address from that wallet?' })).toBeVisible();
+  await expect(popup.getByRole('heading', { name: 'Remove this email address from this wallet?' })).toBeVisible();
   await nextCode(h, popup, dev, () => popup.getByRole('button', { name: 'Yes, remove it' }).click());
-  await expect(popup.getByRole('heading', { name: 'This email was removed' })).toBeVisible();
+  await expect(popup.getByRole('heading', { name: 'This email address was removed' })).toBeVisible();
   await clickToClose(popup, 'Close');
   await expect(demo.getByRole('alert')).toHaveText('Sign-in cancelled.');
   await showAgain(home);

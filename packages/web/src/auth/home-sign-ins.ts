@@ -209,7 +209,7 @@ export const SIGN_IN_TEXT = Object.freeze({
   removeAtSignInAuto: 'Don’t recognise this Google account? Sign in to this app the way you signed in here, and choose “Remove it”.',
   removeAtSignInOnceNotOffered: 'Once you press “Done” in the sign-in window, that browser stops offering to remove it. Not offered? Try signing in in a private window.',
   notYours: 'Only the sign-in this wallet was made with, or this sign-in itself, can remove it.',
-  removeOwnNotAsked: 'Not asked? You may have chosen “That was me” in that browser before. Try signing in in a private window. If this was added automatically because both use the same address, you won’t be asked.',
+  removeOwnNotAsked: 'Not asked? You may have answered “That was me” in that browser before. Try signing in in a private window. If this was added automatically because both use the same address, you won’t be asked.',
   signOutFirst: 'If you’re already signed in to this app, sign out of it first.',
   removeOwnMoney: 'If you added money to this wallet, move it out first. It stays in this wallet.',
 });
@@ -255,7 +255,8 @@ export function rowFacts(row: SignInRow): string[] {
 
 /** What a pointer says, in order: `lines` (the main sentence first). `risk`: shown in the amber box. */
 export function pointerText(p: SignInPointer, row: SignInRow): { lines: string[]; risk: boolean } {
-  // D961: the member's own notice answers "I didn't do this" (an automatic Google link may read "I don't recognise it").
+  // D961: the member's own notice answers "I didn't do this" (an automatic Google link may read "I don't recognise it"),
+  // then "Yes, remove it". Said to someone who didn't link it: nobody who did is told to say they didn't.
   const removeLabel = row.kind === 'google' && row.auto === true ? '“I didn’t do this” or “I don’t recognise it”' : '“I didn’t do this”';
   switch (p.kind) {
     case 'cancel_own_email':
@@ -267,7 +268,7 @@ export function pointerText(p: SignInPointer, row: SignInRow): { lines: string[]
     case 'remove_own':
       return {
         lines: [
-          `To remove it, sign in to this app with it, then choose ${removeLabel}. After that, it no longer opens this wallet, and signing in with it opens a new, empty wallet.`,
+          `Didn’t link it yourself? Sign in to this app with it, choose ${removeLabel}, then “Yes, remove it”. After that, it no longer opens this wallet, and signing in with it opens a new, empty wallet.`,
           SIGN_IN_TEXT.removeOwnMoney,
           SIGN_IN_TEXT.removeOwnNotAsked,
         ],

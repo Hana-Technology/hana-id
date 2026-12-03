@@ -5892,12 +5892,12 @@ you can do them in any order. Where a step says "Ben's address", copy it from th
 4. Type Dev's address, press **Send code**, get the code, type it in **Code**, press **Continue**.
 5. The window says "This email address and a Google account open the same wallet", with **That was me** and **I didn’t
    do this**. Press **I didn’t do this**.
-6. The window asks "Remove this email address from that wallet?". Press **Yes, remove it**.
+6. The window asks "Remove this email address from this wallet?". Press **Yes, remove it**.
 7. A second code is sent. Get it, type it in **Code**, press **Continue**.
-8. The window says "This email was removed". Press **Close**. The demo says "Sign-in cancelled." Signing in with Dev's
+8. The window says "This email address was removed". Press **Close**. The demo says "Sign-in cancelled." Signing in with Dev's
    address again now opens a new, empty wallet.
 
-(**Sign in for now** instead of **Yes, remove it** in step 6 opens the shared wallet and asks again next time; **That
+(**Sign in to move money out** instead of **Yes, remove it** in step 6 opens the shared wallet and asks again next time; **That
 was me** in step 5 opens it and stops asking about this link in this browser.)
 
 **D. The automatic same-address link (case A). Account: Ada**
@@ -7352,7 +7352,7 @@ Checklist, in order (each check before the next):
    same). Then (D865) an email
    login of an active member (B hosted above, or B not hosted after the wait): "This email now also opens another
    wallet" before anything opens (D961: "This email address and a Google account open the same wallet"), **I didn't do
-   this** (a confirmation, then **Yes, remove it**: a second code, then `unlink_identity`; or **Sign in for now**,
+   this** (a confirmation, then **Yes, remove it**: a second code, then `unlink_identity`; or **Sign in to move money out**,
    asked again next time) or **That was me** (not asked again about that link in that browser; a later link asks
    again); no time limit; none for a Gmail address linked automatically to its own Google account (case A hosted).
    Support: someone whose email opens a wallet they don't recognise should sign in with that email (in a browser where

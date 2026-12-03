@@ -1,7 +1,8 @@
 // The member's own link notice (D865; words D961) and its "I didn't do this" step, saved for the Tech Lead's wording
 // review: the email member, the Google member (a link chosen in a sign-in window), and the Google member whose link may
 // have been made automatically (google-match unanswered for that sign-in, so the vault can't tell). Each at a phone's
-// width and at the sign-in window's own (480 × 640). Runs only with HANA_SHOTS_DIR set, in Chromium:
+// width and at the sign-in window's own (480 × 640), whole page; D961's also as the window shows it without scrolling
+// (`-window`), with every button checked to be in view. Runs only with HANA_SHOTS_DIR set, in Chromium:
 //
 //   HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/link-notice-shots.spec.ts
 //
@@ -74,6 +75,14 @@ async function save(popup: Page, n: string, name: string): Promise<void> {
   for (const [size, viewport] of SIZES) {
     await popup.setViewportSize(viewport);
     await popup.screenshot({ path: `${SHOTS}/${n}-${name}-${size}.png`, fullPage: true, animations: 'disabled' });
+  }
+  // What the sign-in window shows without scrolling, at its own size (D961: every button above the fold). Only with
+  // D961's screens: D865's confirmation had its last button below the fold.
+  if (await popup.locator('#member-not-me, #member-remove-later').count()) {
+    await popup.setViewportSize(SIZES[1][1]);
+    await popup.evaluate(() => window.scrollTo(0, 0));
+    for (const b of await popup.locator('#member-link button, #member-confirm button').all()) await expect(b).toBeInViewport({ ratio: 1 });
+    await popup.screenshot({ path: `${SHOTS}/${n}-${name}-window.png`, animations: 'disabled' });
   }
 }
 

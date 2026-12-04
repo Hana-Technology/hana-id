@@ -246,6 +246,19 @@ describe('the Node vector’s signatures, through the real gate', () => {
   // homeMessage, homeNonce or encodeHomeIdentity. Ed25519 signatures from Node's crypto, verified by the gate's WebCrypto.
   const fields = vectors.header.fields_input;
   const now = fields.expiresAtMs - 10 * 60_000;
+  /**
+   * The gate at `now`, with this isolate's clock there too: the vector's identity ends at a fixed time (2027-01-15 08:15
+   * UTC), and the key's limiter object reads its own clock (the greatest of it and the caller's, D935), which would
+   * otherwise be the real one and judge the counter stale once the real clock passed that time.
+   */
+  const gateAtNow = async (req: Request, envOverride: Partial<typeof env>, opts: typeof OPTS): Promise<HomeGate> => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      return await gate(req, envOverride, opts, now);
+    } finally {
+      clock.mockRestore();
+    }
+  };
   const signerEnv = { SIGNER_ACCOUNT: vectors.signer };
   const headerFrom = (counter: number, sigHex: string, jwt: string): string => {
     const json = JSON.parse(vectors.header.json) as Record<string, unknown>;
@@ -259,17 +272,17 @@ describe('the Node vector’s signatures, through the real gate', () => {
 
   it.each(['get', 'get_query', 'post'] as const)('messages.%s is accepted', async (name) => {
     const v = vectors.messages[name];
-    const g = await gate(requestFor(v.input, headerFrom(v.input.counter, v.signature_seed7_hex, await vectorToken())), signerEnv, { ...OPTS, window: `vec${uid()}` }, now);
+    const g = await gateAtNow(requestFor(v.input, headerFrom(v.input.counter, v.signature_seed7_hex, await vectorToken())), signerEnv, { ...OPTS, window: `vec${uid()}` });
     expect(g.ok).toBe(true);
   });
 
   it('the vector’s signature for another request, and one with a flipped bit, are refused', async () => {
     const { get, post } = vectors.messages;
     const jwt = await vectorToken();
-    const other = await refusal(await gate(requestFor(get.input, headerFrom(get.input.counter, post.signature_seed7_hex, jwt)), signerEnv, { ...OPTS, window: `vec${uid()}` }, now));
+    const other = await refusal(await gateAtNow(requestFor(get.input, headerFrom(get.input.counter, post.signature_seed7_hex, jwt)), signerEnv, { ...OPTS, window: `vec${uid()}` }));
     expect([other.status, other.code]).toEqual([401, 'invalid_signature']);
     const flipped = (parseInt(get.signature_seed7_hex.slice(0, 2), 16) ^ 1).toString(16).padStart(2, '0') + get.signature_seed7_hex.slice(2);
-    const bad = await refusal(await gate(requestFor(get.input, headerFrom(get.input.counter, flipped, jwt)), signerEnv, { ...OPTS, window: `vec${uid()}` }, now));
+    const bad = await refusal(await gateAtNow(requestFor(get.input, headerFrom(get.input.counter, flipped, jwt)), signerEnv, { ...OPTS, window: `vec${uid()}` }));
     expect([bad.status, bad.code]).toEqual([401, 'invalid_signature']);
   });
 });

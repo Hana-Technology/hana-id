@@ -1,17 +1,40 @@
 # Passkey sign-in spec (draft)
 
-**Status: DRAFT for the Tech Lead's review, 2026-12-04, revised the same day after an independent review of the first
-draft (PR 195). Nothing is built.** Designs `docs/decisions.md` D964 (passkey sign-in, shown to users as part of
-"Journear Passport"). The code was read on `origin/next` @ `437a6ecf`; the branch is merged with `next` @ `28c47789`,
-which changed no contract, API or page source. An earlier feasibility study (2026-12-03, kept outside the repository)
-compared the options; this spec designs the one D964 chose.
+**Status: DRAFT for the Tech Lead's review, 2026-12-04, revised twice the same day after an independent review of the
+first draft and a re-check of the revision (PR 195). Nothing is built.** Designs `docs/decisions.md` D964 (passkey
+sign-in, shown to users as part of "Journear Passport"). The code was read on `origin/next` @ `437a6ecf`; the branch
+is merged with `next` @ `28c47789`, which changed no contract, API or page source. An earlier feasibility study
+(2026-12-03, kept outside the repository) compared the options; this spec designs the one D964 chose.
 
 This file becomes the source of truth for the build once approved. If code and this spec disagree, fix the code or
 raise the problem. Reference docs (`architecture.md`, `security.md`, `contract-interface.md`, `api.md`,
 `integration.md`, `operations.md`, `playbooks.md`) are updated in the same branches as the code, not now.
 
+## Decisions for the Tech Lead, in the order to answer them
+
+One sentence each, with the recommendation. The reasons, the other view where there is one, and the cost of changing
+later are under the same number in [Open decisions](#open-decisions-for-the-tech-lead).
+
+| # | To decide | Recommended | When |
+|---|---|---|---|
+| 1 | Raise the contract's SDK and compiler now, as a change of its own? | Yes, start now; it has to be done before any audit freeze, whatever is decided about passkeys | Now |
+| 2 | Are passkeys inside the first audit, or reviewed on their own after it? | Reviewed on their own after it; the audit never waits for passkeys | Now, with the audit firm |
+| 3 | Is the identity rule (a hash of the passkey's public key, written as hex) approved in principle? | Yes; it becomes final when its test vectors are written and reviewed | Before the build |
+| 4 | Is each passkey's public key recorded on chain, under its id and its own fingerprint, written only by a proof that signs both? | Yes | Before the build |
+| 5 | Reserve 32 unused bytes in what a passkey signs, so a passkey can later vouch for a record of the wallet's addresses on a new device? | Yes; it costs nothing now and would be awkward to add later | Before the build |
+| 6 | Does a backup chosen during sign-up work at once, or after 24 hours like every later link? | At once, in the sign-up transaction only | Before the build |
+| 7 | Is removing and replacing a lost passkey built now, and only for wallets whose first sign-in is a passkey? | Yes to both | Before the build |
+| 8 | How long does removing a passkey wait before it takes force? | 7 days (14 is the alternative) | Before the build |
+| 9 | RSA passkeys: 2048 bits only? | Yes | Before the build |
+| 10 | Which environment sits on `passport-staging.hanawallet.io`? | Build on sandbox-dev; the testnet sign-in address moves there when testnet moves to company accounts; send Appendix A now | Before the build |
+| 11 | Sign-ups that cost nothing: limits, who is billed, a bot check? | Limits in the build; first-time passkey sign-ups not billed to partners; a bot check before mainnet | Before partners test |
+| 12 | Passkey sign-in inside a native Android app? | Not now; the planned native apps sign in through the system browser and need nothing | Any time |
+| 13 | A passkey confirmation before key exports and large approvals? | Not in this build | Any time |
+| 14 | Production's passkey domain? | A registrable domain of its own, on a long-established top-level domain, held like the contract's owner keys | Before the mainnet contract is configured |
+
 ## Contents
 
+- [Decisions for the Tech Lead, in the order to answer them](#decisions-for-the-tech-lead-in-the-order-to-answer-them)
 - [Summary](#summary)
 - [What the review changed](#what-the-review-changed)
 - [How to read the claims](#how-to-read-the-claims)
@@ -56,9 +79,10 @@ The design in seven lines:
    the proof is for (`aud`), until when it is good (`exp`), and the existing session nonce. A passkey's first proof
    also signs the passkey's own key and id, and the session key signs the proof's exact bytes, so a proof names one
    identity and can't be resubmitted changed.
-3. **The public key.** A sign-in doesn't contain the public key. The contract records it on chain, under a hash of
-   the passkey's id, from the passkey's first proof only. Every later proof carries no key: the contract uses the
-   one it recorded. A new device with a synced passkey reads the record to check its own work before sending.
+3. **The public key.** A sign-in doesn't contain the public key. The contract records it on chain, under the
+   passkey's id and the key's own fingerprint, from the passkey's first proof only. Every later proof carries no
+   key: the contract uses the one it recorded. A new device with a synced passkey finds the record from its own
+   signature.
 4. **The check.** The contract checks the browser's statement (the right kind, the right challenge, an allowed web
    address), the authenticator's statement (the right passkey domain, "user present", "user verified") and the
    signature: P-256 with NEAR's built-in `p256_verify`, RSA (2048 bits) with the code that already checks Google
@@ -66,10 +90,10 @@ The design in seven lines:
 5. **Where it runs.** The passkey prompt appears only in Journear's own sign-in window, on the passkey domain. Partner
    pages and the vault frame never touch the passkey.
 6. **Backup.** Email or Google is added through linking, extended to accept a passkey's proof. A backup chosen during
-   sign-up travels in the sign-up transaction and works at once (recommended; open decision 4). One added later waits
+   sign-up travels in the sign-up transaction and works at once (recommended; open decision 6). One added later waits
    24 hours in production, as every explicit link does today.
-7. **A lost or copied passkey.** With an active backup, the passkey can be removed from its wallet after a 24-hour
-   wait, and a new passkey added. The wallet and its addresses stay the same.
+7. **A lost or copied passkey.** With an active backup, the passkey can be removed from its wallet after a wait
+   of its own (7 days recommended), and a new passkey added. The wallet and its addresses stay the same.
 
 Addresses: no existing address moves. The identity rule and the name `passkey` fix every passkey user's addresses
 from the first real passkey wallet on.
@@ -83,11 +107,11 @@ this revision did with it:
 |---|---|---|
 | **H1.** The proof didn't name one identity: the challenge signed neither the key nor the passkey's id, so a watcher could resubmit a sign-in under the signature's other valid key, or under another id | **Accepted.** Two proof forms: a passkey's first proof signs its own key and id and is the only thing that writes the record; every other proof carries no key and is checked against the record. The session key also signs the proof's bytes. The claims "a wrong key can only make a sign-in fail" and "first writer wins is only a denial of service" were wrong as written and are gone | [What the passkey signs](#what-the-passkey-signs), [How the contract gets the public key](#how-the-contract-gets-the-public-key), threats 3, 10, 19, 20 |
 | **H2.** `signalUnknownCredential` driven by an RPC answer could delete a good passkey | **Accepted.** The Signal API is not used anywhere; the rule is stated | [A new device](#a-new-device-with-a-synced-passkey), threat 21 |
-| **M1.** A lost or copied passkey could never be replaced | **Accepted and designed:** removing a passkey from its wallet. Recommended in this build, for passkey roots only | [Removing a lost or copied passkey](#removing-a-lost-or-copied-passkey-from-its-wallet), decision 10 |
+| **M1.** A lost or copied passkey could never be replaced | **Accepted and designed:** removing a passkey from its wallet. Recommended in this build, for passkey roots only | [Removing a lost or copied passkey](#removing-a-lost-or-copied-passkey-from-its-wallet), decision 7 |
 | **M2.** Proof bytes were malleable, so the API's caches and limits could be dodged | **Accepted.** The proof is one borsh structure with one byte form, not JSON; low-S signatures only; the limit counts attempts; differential fuzzing in the test plan | [What the contract verifies](#what-the-contract-verifies), [Abuse](#abuse-identities-that-cost-nothing), [Tests](#tests) |
-| **M3.** A caller-chosen RSA modulus | **Accepted.** 2048 bits only, exact byte rules, a worst-case gas test | Check 2, decision 11 |
-| **M4.** The audited and the shipped contract on different toolchains | **Accepted.** The toolchain step comes before the first audit's freeze in both variants, and starts now | [Build plan](#build-plan-and-timeline), decision 6 |
-| **M5.** Free identities writing "has a wallet" entries in every scope through Home, and inflating partners' bills | **Accepted.** A passkey reaches a scope through Home only where it already has a wallet; first-time passkey identities are marked in the usage ledger and recommended unbilled | [Abuse](#abuse-identities-that-cost-nothing), decision 8 |
+| **M3.** A caller-chosen RSA modulus | **Accepted.** 2048 bits only, exact byte rules, a worst-case gas test | Check 2, decision 9 |
+| **M4.** The audited and the shipped contract on different toolchains | **Accepted.** The toolchain step comes before the first audit's freeze in both variants, and starts now | [Build plan](#build-plan-and-timeline), decision 1 |
+| **M5.** Free identities writing "has a wallet" entries in every scope through Home, and inflating partners' bills | **Accepted.** A passkey reaches a scope through Home only where it already has a wallet; first-time passkey identities are marked in the usage ledger and recommended unbilled | [Abuse](#abuse-identities-that-cost-nothing), decision 11 |
 | Low: a test vector for a non-canonical X | Accepted; the contract also checks it itself | [The identity rule](#the-identity-rule) |
 | Low: near-sdk 5.29.1; exactly 32 bytes; "protocol 85" unconfirmed | Accepted; reworded | Finding 7, check 7, [Gas](#gas-storage-and-size) |
 | Low: size limits inconsistent | Fixed, with the arithmetic | [What the contract verifies](#what-the-contract-verifies) |
@@ -95,11 +119,23 @@ this revision did with it:
 | Low: "per app" should read "per scope" | Fixed | [Linking and recovery](#linking-and-recovery) |
 | Low: `https`-only blocks native Android origins | Stated; refused on purpose for now | [Allowed passkey domains](#allowed-passkey-domains-and-web-addresses), decision 12 |
 | Low: Safari's click rule is unsettled | A **Continue** button is the default | [Flows](#flows) |
-| Low: production's domain under a shared zone, or on `.io` | A registrable domain of its own is recommended | [Domains and pages](#domains-and-pages), decision 9 |
+| Low: production's domain under a shared zone, or on `.io` | A registrable domain of its own is recommended | [Domains and pages](#domains-and-pages), decision 14 |
 | Low: Cloudflare's payment-card claim | Marked "to confirm" | Appendix A |
 | Low: missing tests | Added: key and id swap, Wycheproof, in-app browsers, a sandbox upgrade, a recovery drill | [Tests](#tests) |
-| The estimate, and the audit variant | 10 to 14 weeks adopted. A follow-up review is now the recommendation; one difference of view is kept for the Tech Lead | [Build plan](#build-plan-and-timeline), decision 1 |
-| A backup made at sign-up should work at once | Assessed against the takeover model (D864, D961, D962) and adopted as the recommendation, for the sign-up transaction only; both views given | [A backup chosen at sign-up](#a-backup-chosen-at-sign-up), decision 4 |
+| The estimate, and the audit variant | 10 to 14 weeks adopted. A follow-up review is now the recommendation; one difference of view is kept for the Tech Lead | [Build plan](#build-plan-and-timeline), decision 2 |
+| A backup made at sign-up should work at once | Assessed against the takeover model (D864, D961, D962) and adopted as the recommendation, for the sign-up transaction only; both views given | [A backup chosen at sign-up](#a-backup-chosen-at-sign-up), decision 6 |
+
+**The re-check** of that revision (PR 195 @ `d5af9b9f`) found it ready to merge as a draft with no high point left,
+withdrew the export point and judged the backup at sign-up safe. Its remaining points, and one addition from the
+Tech Lead's other work that day:
+
+| Point | Outcome | Where |
+|---|---|---|
+| Removing a passkey waited only 24 hours: a backup taken over once could lock the passkey's holder out for good, and a passkey has no address to warn | **Accepted.** A wait of its own, 7 days recommended; notices at the passkey's sign-ins, in Passport Home and in the backup's mailbox | [Removing a lost or copied passkey](#removing-a-lost-or-copied-passkey-from-its-wallet), decision 8 |
+| A wallet left with no sign-in | **Stated as rules:** a removal takes force only if an active backup still exists, and voids itself if the last one goes during the wait | The same section |
+| A passkey's id could be taken before its first proof landed, cheaply and again and again; and once by anyone after a public failure, which the revision didn't say | **Accepted; the proposed fix adopted:** the record is filed under the id and the key's fingerprint | [How the contract gets the public key](#how-the-contract-gets-the-public-key), threat 20 |
+| Reserve 32 bytes in what a passkey signs (the Tech Lead's instant sign-in study) | **Added**, all zero for now | [What the passkey signs](#what-the-passkey-signs), decision 5 |
+| The open decisions at the top, in the order to answer them | Done; the decisions are renumbered throughout | [Decisions for the Tech Lead](#decisions-for-the-tech-lead-in-the-order-to-answer-them) |
 
 ## How to read the claims
 
@@ -180,7 +216,7 @@ Non-goals (not in this build):
 
 - More than one passkey per account ([later](#a-second-passkey-later), without moving an address).
 - A passkey as a second factor on a Google or email wallet, or as a confirmation before exports and large approvals
-  ([open decision 7](#open-decisions-for-the-tech-lead)).
+  ([open decision 13](#open-decisions-for-the-tech-lead)).
 - Passkeys for partner-console members (D34, D242, D698: a different feature).
 - EdDSA passkeys; attestation; the PRF extension; related origins; native apps (the design leaves room for each).
 - Passkey identities as scope owners (`Owner::Oidc`) or in client proofs.
@@ -302,19 +338,20 @@ passkey's first proof signs two things more: the passkey's own id and key.
 nonce = SHA-256( the purpose's preimage )                                                          32 bytes
 
 Ordinary proof (the contract already holds this passkey's record):
-challenge = SHA-256( "hana-id/passkey/v1" ‖ borsh(aud) ‖ expires_at_ms u64le ‖ nonce )
+challenge = SHA-256( "hana-id/passkey/v1" ‖ borsh(aud) ‖ expires_at_ms u64le ‖ nonce ‖ reserved )
 
 Registering proof (the passkey's first; the only kind that writes a record):
-challenge = SHA-256( "hana-id/passkey-register/v1" ‖ borsh(aud) ‖ expires_at_ms u64le ‖ nonce
+challenge = SHA-256( "hana-id/passkey-register/v1" ‖ borsh(aud) ‖ expires_at_ms u64le ‖ nonce ‖ reserved
                      ‖ cred ‖ alg ‖ key )
 ```
 
 - `nonce` is byte for byte what a token's `nonce` claim would be before base64url. For a sign-in it is the hash of
   `session_nonce_preimage` [code: `sessions.rs`]; for links, of `link_new_preimage`, `link_account_preimage` or
-  `link_change_preimage` [code: `links.rs`]. No existing preimage changes. Two purposes are new:
-  [the sign-up backup](#a-backup-chosen-at-sign-up) and [removing a passkey](#removing-a-lost-or-copied-passkey-from-its-wallet).
+  `link_change_preimage` [code: `links.rs`]. No existing preimage changes. Two purposes are new: [the sign-up
+  backup](#a-backup-chosen-at-sign-up) and [removing a passkey](#removing-a-lost-or-copied-passkey-from-its-wallet).
 - `aud` is `passkey:<scope_id>` for an app's sign-in and links, or `hana-home` for Passport Home's sign-in.
 - `expires_at_ms` is set by the page to about 10 minutes ahead (the server-corrected clock the vault already uses).
+- `reserved` is 32 bytes, all zero in this version (below).
 - `cred` is the SHA-256 of the passkey's credential id (32 bytes); `alg` and `key` are the identity rule's.
 - The two strings are 18 and 27 ASCII bytes; `borsh(aud)` is the length as 4 little-endian bytes, then the text.
 
@@ -322,6 +359,15 @@ The caller sends `aud`, `expires_at_ms` and `nonce` beside the signature (and, i
 and `key`). The contract recomputes the challenge from them, requires the browser's signed statement to contain
 exactly that challenge, and from then on treats them as verified, as it treats a token's claims once its signature
 passes.
+
+**The reserved field.** Both forms carry 32 bytes that mean nothing yet. They must be all zero, and the contract
+refuses anything else. They are kept for one later use, from the Tech Lead's instant sign-in study (2026-12-04): a
+passkey vouching for a record of the wallet's addresses (the hash of that record would go here), so that a new
+device can show the addresses without an extra prompt. Reserving them now means that use needs no new proof or
+challenge version: the layout, the vectors and every parser stay as they are, and only the zero check gives way to
+the new rule, in a contract change that moves no address. The field is always present and always zero, not
+optional, so a proof still has exactly one byte form
+([open decision 5](#open-decisions-for-the-tech-lead)).
 
 ### Why two forms
 
@@ -340,9 +386,10 @@ checks stood in the way, not the contract.
   depends on a hash of itself: the standard argument for signatures that include their own public key [estimate; for
   the auditors to confirm].
 - **An ordinary proof carries no key at all.** At a sign-in the page can't know which passkey the user will pick,
-  and a new device doesn't have the key, so the challenge can't name them. Instead the contract takes the key from
-  the record the proof's `cred` points to, and only a registering proof can have written that record. A changed
-  `cred` points to another passkey's key, under which the signature fails.
+  and a new device doesn't have the key, so the challenge can't name them. Instead the proof names a
+  record, by the passkey's id and the key's fingerprint, and the contract takes the key from it. Only a registering
+  proof can have written that record, so a changed id or fingerprint points to another passkey's key, under which
+  the signature fails, or to nothing.
 
 ### The session key signs the proof too
 
@@ -404,19 +451,31 @@ A WebAuthn sign-in returns the passkey's id, the two signed statements and the s
 public key**; that is returned once, when the passkey is created [documented: WebAuthn "Verifying an Authentication
 Assertion"].
 
-**Design: the record is written once, by a proof that signs the key. After that the contract supplies the key
-itself.** The record lives in a new map `passkeys`, under `cred` (the SHA-256 of the credential id).
+**Design: the record is written once, by a proof that signs the key, and is filed under the passkey's id and the
+key's own fingerprint. After that the contract supplies the key itself.** The fingerprint (`key_id`) is the 32-byte
+digest of the identity rule, the bytes whose hex is the `sub`. The record lives in a new map `passkeys`, under
+`(cred, key_id)`.
 
 1. **A registering proof** carries the key and `cred`, and its signature covers both. The contract verifies the
-   signature under that key. If no record exists under `cred`, it stores `{alg, key}`; if one exists, it must be
-   equal (`Passkey id is recorded with another key`), so a sign-up whose first transaction's outcome was unknown can
-   simply be sent again.
-2. **An ordinary proof** carries `cred` only. The contract loads the record (`No such passkey` if there is none) and
-   verifies the signature under the recorded key.
+   signature under that key, computes `key_id` and stores `{alg, key}` under `(cred, key_id)` if nothing is there.
+   If something is there it is this same key (the place is worked out from the key), so a sign-up whose first
+   transaction's outcome was unknown can simply be sent again. For an RSA key the contract also adds `key_id` to a
+   list of RSA passkeys under `cred`.
+2. **An ordinary proof** carries `cred` and `key_id`. The contract loads the record (`No such passkey` if there is
+   none) and verifies the signature under the recorded key.
 3. Either way the `sub` is computed from the key the signature verified under.
 4. **A device that has the passkey but not the key** (a synced passkey on a new phone, a cleared browser) signs an
-   ordinary challenge, then reads `get_passkey(cred)` from the chain on both RPC providers and checks the signature
-   it just got against that key itself, before anything is sent. If the answers differ, or there is none, it stops.
+   ordinary challenge and then works out which key signed:
+   - **ES256:** it computes the two keys (rarely four) under which its own signature verifies [documented: SEC 1
+     §4.1.6], and their fingerprints, and asks the chain on both RPC providers for a record under `(cred, each)`.
+     At most one can exist, because a record needs a registering proof made by that very key. The curve library is
+     already in the bundle [code: `@noble/curves` in `packages/core`].
+   - **RS256:** an RSA signature gives no candidates. The device reads the list of RSA passkeys under `cred`
+     (`get_rsa_passkeys(cred, from, limit)`, oldest first) and tests its signature against each until one verifies.
+     RSA passkeys are mostly Windows Hello's, which stay on their device [documented], so this path is for a cleared
+     browser rather than a new device.
+   - It checks the signature against the record's key itself before anything is sent. If the two providers differ,
+     or nothing is found, it stops.
 
 Three things then always hold:
 
@@ -424,32 +483,40 @@ Three things then always hold:
   in the same receipt as its first use or earlier. An ordinary proof can't run without it.
 - **Every record was signed for by its own private key, together with its id.** Nobody can record a key they don't
   hold, so the "other key" of someone's signature can never be on record.
-- **A record never changes and is never deleted.**
+- **A record never changes and is never deleted, and no record can stand in another's way.**
 
-**What one party can still do: take a passkey's id before its first proof lands.** An id stops being secret when the
-first transaction is sent. Whoever sees that transaction before it executes (the relayer, an RPC node, a block
-producer) can send a registering proof of their own first, with **their own key** under the same id (software can
-claim any id). The user's sign-up then fails (`Passkey id is recorded with another key`), **before any wallet
-exists**. The window says the passkey couldn't be set up and makes a new one. This is a denial of service by a party
-that can already refuse to relay. It is never a wrong wallet and never a funded wallet left stranded, because the
-receipt that first opens a wallet is the one that writes the record. The unusable passkey stays on the device; the
-window names each passkey with its creation date and time so the user can tell them apart and delete it in the
-device's settings (the window never asks the device to delete one: [below](#a-new-device-with-a-synced-passkey)).
+**Nobody can take a passkey's id.** In the previous revision the record was filed under the id alone, and the first
+key recorded there kept it. The re-check pointed out what that left open: a party that sees a sign-up before it
+executes (the relayer, an RPC provider, a block producer) could record its own key under the same id first, for
+about 0.003 NEAR a time and as often as it liked; and anyone watching the chain could do it once after a registering
+transaction failed in public, a case that revision did not mention. Each time, the user's sign-up failed before a
+wallet existed. Filing the record under the id **and** the fingerprint removes the race: someone else's key lands in
+a different place and blocks nothing. This is the fix the re-check proposed, adopted as proposed. What is left:
+
+- For RSA only, anyone can add their own RSA key to the list under any id, each for the price of a transaction and
+  its storage. That lengthens a list that the passkey's own device reads only when its saved key is gone, and reads
+  oldest first. Entries added after the real one come after it. An entry can come before it only if someone saw the
+  id in flight and got in during the seconds before the sign-up landed. The device reads up to a set number of
+  entries (to be fixed at build [to confirm]) and says so if it reaches the end; it never deletes anything.
+- The relayer can still refuse to relay, as today.
+
+What it costs: 32 bytes more in an ordinary proof, key recovery in the page (a few lines on a library already
+shipped), and the RSA list in the contract.
 
 What the browser keeps: the sign-in window saves `cred → {alg, key}` in the auth origin's `localStorage` when it
-creates a passkey. It is used only for the window's own checks and to send a registering proof again. Losing it
-changes nothing once the record exists.
+creates a passkey. It is used only for the window's own checks, to send a registering proof again, and to skip the
+search above. Losing it changes nothing once the record exists.
 
 Rejected:
 
 - **The caller supplies the key with every proof** (the first draft). See [Why two forms](#why-two-forms).
+- **The record filed under the id alone** (the previous revision). See above.
 - **Two prompts on a new device, so that every proof signs its key** (one prompt to learn which passkey, a second
   with a challenge that names it). The strongest form, but it doubles the prompts wherever the browser has forgotten
   the key, and Safari clears a site's storage after a week without a visit [to confirm].
 - **The user handle carries the key.** Not possible: the page fixes the handle before the authenticator makes the key.
-- **Recovering the key from the signature.** Every candidate verifies, so the wrong one would open an empty wallet
-  nobody can reach. A variant that asks the chain which candidate is on record would work for ES256, but RSA
-  signatures give no candidates, so a second mechanism would be needed anyway.
+- **Trusting a key recovered from the signature, with no record.** Every candidate verifies, so the wrong one would
+  open an empty wallet nobody can reach. Recovery is used here only to find which record to read; the record decides.
 - **A directory on Journear's server.** It would make a new device's sign-in depend on Journear's database surviving.
   It may be added as a cache; it is never the source.
 - **Only the browser's storage.** Cleared storage would lock the user out.
@@ -504,8 +571,9 @@ path to equal the one it expects before it derives anything.
 ### Sign in (a device that has the passkey)
 
 One click, one prompt: **Sign in with a passkey** → `get()` with an empty `allowCredentials` (the device offers the
-passkeys it holds for the domain) and an **ordinary** challenge → the window reads the passkey's record from both
-RPC providers and verifies the signature under the recorded key → steps 6 to 9 with an ordinary proof. The same
+passkeys it holds for the domain) and an **ordinary** challenge → the window works out which key signed
+([How the contract gets the public key](#how-the-contract-gets-the-public-key)), reads that record from both RPC
+providers and verifies the signature under the recorded key → steps 6 to 9 with an ordinary proof. The same
 passkey in another app is a sign-in there too: one passkey, one wallet per scope.
 
 ### A new device with a synced passkey
@@ -569,13 +637,15 @@ padding; unused bits that aren't zero; bytes left over after the structure.
 | `form` | registering or ordinary |
 | `alg`, `key` | Registering only: the public key in the identity rule's form. An ordinary proof has neither |
 | `cred` | SHA-256 of the credential id, 32 bytes |
+| `key_id` | Ordinary only: the key's fingerprint, 32 bytes (the digest whose hex is the `sub`) |
+| `reserved` | 32 bytes, all zero in this version |
 | `aud`, `expires_at_ms`, `nonce` | The three claims the challenge commits to. `aud` at most 128 bytes; `nonce` 32 bytes |
 | `auth_data` | The authenticator's statement (`authenticatorData`), raw bytes as returned, 37 to 512 bytes |
 | `client_data` | The browser's statement (`clientDataJSON`), raw bytes as returned, at most 1024 bytes |
 | `sig` | ES256: `r ‖ s`, 64 bytes, `s` in the lower half (the page converts from DER). RS256: 256 bytes, as returned |
 
 The limits fit together: the largest proof they allow is an RS256 registering proof of 3 + 267 + 32 + 132 + 8 + 32 +
-516 + 1028 + 260 = 2,278 bytes, which is 3,038 characters and 3,046 with `passkey:`, under the 4096 limit. (The
+32 + 516 + 1028 + 260 = 2,310 bytes, which is 3,080 characters and 3,088 with `passkey:`, under the 4096 limit. (The
 first draft's limits did not add up; the review caught it.)
 
 The checks, in order. Any failure panics and reverts the whole call.
@@ -588,12 +658,13 @@ The checks, in order. Any failure panics and reverts the whole call.
      time a caller, not the owner, chooses the modulus, and a 4096-bit check costs about four times a 2048-bit one
      (≈ 67 against ≈ 17–18 TGas [measured: `contract-interface.md`]), which free identities could make the relayer
      pay. Windows Hello, the main source of RSA passkeys, uses 2048 bits [to confirm]. A larger size later is an
-     upgrade that moves no address ([open decision 11](#open-decisions-for-the-tech-lead)).
-   - Ordinary: the record under `cred` exists; the key and algorithm are the record's.
+     upgrade that moves no address ([open decision 9](#open-decisions-for-the-tech-lead)).
+   - Ordinary: the record under `(cred, key_id)` exists; the key and algorithm are the record's.
    - The signature: ES256, exactly 64 bytes, `r` and `s` each between 1 and the curve's order minus 1, and `s` at
      most half the order; RS256, exactly 256 bytes. All checked before the host call (the host function aborts the
      whole call on a wrong length, and returns false for a point not on the curve [documented]).
-3. **Claims.** `aud` is a valid audience; `now < expires_at_ms ≤ now + 1 hour` (block time).
+3. **Claims.** `aud` is a valid audience; `now < expires_at_ms ≤ now + 1 hour` (block time); `reserved` is all
+   zero.
 4. **The expected challenge** is computed by the proof's form, as [above](#what-the-passkey-signs), and written as
    base64url without padding, the form browsers write.
 5. **The browser's statement** (`clientDataJSON`), valid UTF-8 with no byte-order mark, parsed as one JSON object:
@@ -620,8 +691,9 @@ The checks, in order. Any failure panics and reverts the whole call.
 8. **The identity**: `sub` by the identity rule from the verified key. The result is
    `VerifiedToken {provider: "passkey", aud, sub, nonce: b64url(nonce)}`, so every later check (the nonce against the
    session or link preimage, the registry, `settle`, `path_identity`, the exit limits) runs unchanged.
-9. **The record**, in the calling method (it writes): for a registering proof, the `passkeys` entry for `cred` is
-   created, or must be equal. An ordinary proof writes nothing.
+9. **The record**, in the calling method (it writes): for a registering proof, the `passkeys` entry under
+   `(cred, key_id)` is created if it isn't there, and an RSA key's `key_id` is added to the list under `cred`. An
+   ordinary proof writes nothing.
 
 **The sign counter is not used.** Synced passkeys report 0 and the standard allows that, so a counter can't tell a
 copy from the original [documented: WebAuthn "Signature Counter Considerations"]. Using it would also mean a write
@@ -705,12 +777,12 @@ the shape email already uses (`email:<scope_id>`). The contract forces that shap
 | `webauthn.rs` (new) | The proof's one byte form, the two challenge forms, checks 2 to 8 above, the identity rule |
 | `issuers.rs` | `verify_token` dispatches the third form to `webauthn.rs` where the caller allows it. `set_issuer("passkey", …)` is refused, and the token branches assert the provider isn't `passkey`: **no token of any issuer can ever claim a passkey identity** |
 | `sessions.rs` | `open_session` accepts a passkey proof and records the passkey; for a passkey session the counter-1 and counter-0 payloads are the passkey ones (they cover the proof's hash); the exit rule for `passkey`; a removed root is refused; the two session methods become payable so a passkey proof's caller covers the storage it adds (sponsors pay nothing, as the link methods already work; a token sign-in is charged nothing, as today, and any deposit comes back) |
-| `links.rs` | The three link methods accept a passkey proof for either party. New: `signup_link` (the backup inside the sign-up transaction), `retire_root` and `cancel_retire_root`. `assert_room` doesn't count a removed root's kind; after a removal the oldest active member holds the root's powers; an account can't lose its last active sign-in. Existing rules for Google and email accounts are unchanged |
+| `links.rs` | The three link methods accept a passkey proof for either party. New: `signup_link` (the backup inside the sign-up transaction), `retire_root` and `cancel_retire_root`. `assert_room` doesn't count a removed root's kind; a removal waits `retire_delay_ms`, takes force only with an active backup and voids itself without one; after it the oldest active member holds the root's powers and the account can't lose its last active sign-in. Existing rules for Google and email accounts are unchanged |
 | `registry.rs` | `assert_client_shape` covers `passkey`; `AddClient` for `passkey` takes no proof; the "known provider" checks accept `passkey` once a passkey domain is in force |
 | `exit.rs`, `lib.rs` | `("passkey", "hana-home")` may be an exit client; never a shared client or a console audience |
-| New state (v5) | `passkey_origins` and `pending_passkey_origins` (the pairs); `passkeys: LookupMap<[u8; 32], PasskeyRecord>`; `retired: LookupMap<IdentityKey, Retirement>`. Each map under a new storage key appended to `StorageKey`. The stored layout of `Account` and `Member` is unchanged, so no existing entry is rewritten |
-| New methods | `set_passkey_origins` (owner), `retire_root`, `cancel_retire_root`; views `get_passkey_config`, `get_passkey(cred)`; `get_account` and `get_identity` show a removal that is waiting or in force |
-| Events | `passkey_origins_set`; `passkey_recorded {cred, alg}` when a record is written; `root_retiring`, `root_retire_cancelled` (no `sub` in any, as `links.rs` requires) |
+| New state (v5) | `passkey_origins` and `pending_passkey_origins` (the pairs); `passkeys`, a map from `(cred, key_id)` to `{alg, key}`; the list of RSA `key_id`s under each `cred`; `retired: LookupMap<IdentityKey, Retirement>`; `retire_delay_ms` in the configuration (owner-set under the governance delay, between the link's wait and 30 days). Each map under a new storage key appended to `StorageKey`. The stored layout of `Account` and `Member` is unchanged, so no existing entry is rewritten |
+| New methods | `set_passkey_origins` (owner), `retire_root`, `cancel_retire_root`; views `get_passkey_config`, `get_passkey(cred, key_id)`, `get_rsa_passkeys(cred, from, limit)`; `get_account` and `get_identity` show a removal that is waiting or in force |
+| Events | `passkey_origins_set`; `passkey_recorded {cred, alg}` when a record is written; `root_retiring`, `root_retire_cancelled`, `root_retired` (no `sub` in any, as `links.rs` requires) |
 | `migrate.rs` | v4 → v5: every v4 field kept, the new ones empty; refuses to run if an issuer named `passkey` exists. No session, account or path is touched |
 | Toolchain | near-sdk raised from 5.24.0 to **at least 5.29.1**: 5.29.0 added `env::p256_verify` and 5.29.1 changed it to what NEP-635 recommends [documented: the SDK's changelog]. The current release is 5.31.0 (Rust 1.95). `rust-toolchain.toml` moves with it. Done first, on its own ([Build plan](#build-plan-and-timeline)) |
 
@@ -731,7 +803,7 @@ beyond a host call and the existing RSA function.
 | The most a caller can make one proof cost | An RS256 registering proof with every field at its limit and a sign-up backup: to be measured, with a test that fails above a budget | to confirm |
 | Gas the API attaches | 150 TGas, unchanged (250 for the link methods) | code: `apps/api/src/gas.ts` |
 | P-256 in wasm, if there were no host function | ≈ 46 TGas per check; roughly 100–200 KB of wasm | the gas documented (NEP-635's own benchmark, not ours); the size an estimate. Not needed |
-| The passkey record | ES256 ≈ 110 bytes ≈ 0.0011 NEAR; RS256 ≈ 340 bytes ≈ 0.0034 NEAR; once per passkey, never deleted | estimate, at the measured 10^19 yocto per byte |
+| The passkey record | ES256 ≈ 150 bytes ≈ 0.0015 NEAR; RS256 ≈ 450 bytes ≈ 0.0045 NEAR with its list entry; once per passkey, never deleted | estimate, at the measured 10^19 yocto per byte |
 | Contract size | 624 KB at v4 (`contract-interface.md`); +15–35 KB for the changes | the first measured, the second an estimate |
 | Contract size limit | 4 MiB (`max_contract_size`), both networks | measured |
 
@@ -765,7 +837,7 @@ serves only the auth pages (one thin Worker per origin, D66), and nothing is eve
   Its passkey domain must be the auth Worker's full host name, never the account's subdomain, for the same reason as
   above.
 
-**Which environment sits on `passport-staging.hanawallet.io`** ([open decision 2](#open-decisions-for-the-tech-lead)).
+**Which environment sits on `passport-staging.hanawallet.io`** ([open decision 10](#open-decisions-for-the-tech-lead)).
 No staging environment exists. Recommended: the build and its automated tests run on sandbox-dev with a throwaway
 passkey domain (its auth Worker's host), which needs no DNS; and when testnet moves to company accounts on Custom
 Domains (decided, not done: D404, readiness row 4.21), **the testnet environment's `authOrigin` becomes
@@ -806,7 +878,7 @@ the app" page (D959) is unchanged.
 **What the user sees.** The system's passkey sheet names the passkey domain ("Sign in to
 passport-staging.hanawallet.io"). Production's domain is therefore a brand choice as well as a security one.
 
-**Production's passkey domain: one of its own** ([open decision 9](#open-decisions-for-the-tech-lead)). A passkey is
+**Production's passkey domain: one of its own** ([open decision 14](#open-decisions-for-the-tech-lead)). A passkey is
 tied to its domain for good, and whoever controls any level of that name controls every passkey wallet on it: the
 DNS zone the name sits in, the registrar account, and the registry of its top-level domain. So the recommendation
 is:
@@ -832,13 +904,13 @@ is:
 
 | Case | Today | With this spec |
 |---|---|---|
-| Passkey is the wallet's first sign-in; a backup chosen during sign-up | Not possible | The backup's token travels in the sign-up transaction and is **active at once** ([below](#a-backup-chosen-at-sign-up); recommended, open decision 4) |
+| Passkey is the wallet's first sign-in; a backup chosen during sign-up | Not possible | The backup's token travels in the sign-up transaction and is **active at once** ([below](#a-backup-chosen-at-sign-up); recommended, open decision 6) |
 | Passkey is the wallet's first sign-in; a backup added later | Not possible: `link_identity` takes tokens only | `link_identity` with the passkey's proof as the account side (link nonce `link_account`) and the backup's token as the new side. The backup must have no wallet in this scope. Pending `change_delay_ms` (24 h in production), then active |
 | Email or Google is the wallet's first sign-in; a passkey added | Not possible | `link_identity` with the token as the account side and the passkey's proof as the new side (`link_new`; a registering proof if the passkey is new). The passkey must have no wallet in this scope. Same wait |
 | Cancel a waiting link; remove an active one | Tokens only | Either party may be a passkey (`link_change`) |
 | Automatic linking | Email and Google, by matching addresses | Never for a passkey: it has no address to match |
 | Two passkeys in one account | Not possible | Refused by the existing one-per-kind rule: this **is** "one passkey per account". A passkey that was removed from the wallet doesn't count |
-| Remove the wallet's first sign-in | Not possible, for any kind | For a passkey: after a wait, by the passkey itself or an active backup ([below](#removing-a-lost-or-copied-passkey-from-its-wallet)) |
+| Remove the wallet's first sign-in | Not possible, for any kind | For a passkey: after a wait of its own (7 days recommended), by the passkey itself or an active backup ([below](#removing-a-lost-or-copied-passkey-from-its-wallet)) |
 
 The account model needs no change to its stored shape [code: `links.rs`]: an account stores its root's
 `(provider, sub)` and each member's kind; nothing assumes a token.
@@ -893,7 +965,7 @@ One more case: a sign-in page that has been replaced (a trust root, threat 4) co
 created while it is in place, with no wait. With the wait it could attach a waiting one. In both, the wallet's
 holder sees the "a sign-in method was added" banner with **Remove** at their next sign-in (D259, D875).
 
-**Two views, for the Tech Lead** ([open decision 4](#open-decisions-for-the-tech-lead)). The first draft kept the
+**Two views, for the Tech Lead** ([open decision 6](#open-decisions-for-the-tech-lead)). The first draft kept the
 24-hour wait at sign-up too: no new contract rule, and one story for every link. The review argued for "at once": an
 empty wallet has nothing for the wait to protect, and carrying the link in the login removes the third prompt.
 After the assessment above this spec recommends **at once, in the sign-up transaction only**, because a device-bound
@@ -957,11 +1029,32 @@ path keeps the removed passkey's `sub` for good; what changes is who may open it
   proof is the root's own or an active member's, for a `link_change` nonce with the action `retire-root`.
 - **Only for a passkey root, in this version.** A Google account and a mailbox can be recovered from their
   providers; a passkey is the one sign-in that can simply be gone. Leaving Google and email roots as they are also
-  keeps this change out of today's sign-in paths ([open decision 10](#open-decisions-for-the-tech-lead)).
-- **It needs an active backup** (a member past its wait), and from the request on, the account's last active sign-in
-  can't be removed (`A wallet must keep one sign-in`).
-- **It waits `change_delay_ms`** (24 hours in production). During the wait the root or any active member can cancel
-  it at once (`cancel_retire_root`). A removal that is waiting or in force shows in `get_account` and `get_identity`.
+  keeps this change out of today's sign-in paths ([open decision 7](#open-decisions-for-the-tech-lead)).
+- **It needs an active backup** when it is asked for: a member other than the root, past its own wait.
+- **It waits `retire_delay_ms`, a setting of its own: 7 days recommended in production** ([open decision
+  8](#open-decisions-for-the-tech-lead)), never shorter than a link's wait. The owner sets it, under the governance
+  delay, between the link's wait and 30 days; sandbox-dev's is short, as its link wait is. The previous revision used
+  the link's 24 hours, and the re-check showed why that is too short. One read of the backup's mailbox is enough to
+  ask for a removal. A passkey has no address to warn. And once the removal is in force the passkey is refused for
+  good and the root's powers pass on, so against someone with lasting access to the mailbox the owner could never get
+  the wallet back. The wait is the only time in which the passkey's holder can stop the removal and throw the
+  taken-over backup out, and 24 hours is shorter than an ordinary gap between two uses of a wallet. Seven days covers
+  a week away. Fourteen would protect a holder who signs in rarely, and would cost a user who really lost their
+  passkey only time before a new one can be added, since the backup opens the wallet throughout. Seven is the
+  recommended balance.
+- **During the wait the passkey keeps every power it has.** It can cancel the removal at once
+  (`cancel_retire_root`) and remove the backup that asked. Any active member can cancel too. A removal that is
+  waiting or in force shows in `get_account` and `get_identity`.
+- **It takes force only if an active backup still exists at that moment**: an active member other than the root. A
+  waiting member doesn't count.
+- **It voids itself if the last active backup goes during the wait.** The call that removes that backup (by the
+  root, or by the backup itself) deletes the waiting removal in the same step, with the `root_retire_cancelled`
+  event. The contract settles a removal that has come due at the start of every call that touches the account, as it
+  settles waiting links today [code: `links.rs` `settle`], so when two things fall at the same moment their order is
+  fixed.
+- **Once it is in force, the account's last active sign-in can't be removed and can't remove itself**
+  (`A wallet must keep one sign-in`). Together with the two rules above: **no sequence of calls leaves a wallet with
+  no sign-in.** A test tries random sequences to break this ([Tests](#tests)).
 - **Once in force** (stored in a new map `retired`, so no stored account is rewritten):
   - the removed passkey is refused in this scope, through an app or through Home
     (`This sign-in was removed from its wallet`), for good. It can't be given a wallet of its own as an unlinked
@@ -972,12 +1065,25 @@ path keeps the removed passkey's `sub` for good; what changes is who may open it
   - the root's powers (removing a member, cancelling a waiting link) pass to the **oldest active member**, chosen by
     rule and not by any caller, so two members can't race for them.
 - **It is per scope**, as accounts are. A lost passkey that opened wallets in three scopes is removed in each.
-- **Notices.** The passkey, signing in during the wait, sees a banner that it will be removed on the given date,
-  with **Keep this passkey** (the cancel). Members see it in Home's "Ways to sign in". A passkey has no address to
-  write to, so a holder who doesn't sign in during the wait learns of it only by being refused afterwards, with a
-  message that says when it was removed.
 
-Replacing a lost passkey is therefore two waits in a row (remove, then add), about 48 hours in production, during
+**How the passkey's holder finds out.** A passkey has no address of its own, so the notice has to meet the holder
+where they already go:
+
+- **At the passkey's next sign-in in any app of the scope**, before the wallet opens: the window shows that this
+  passkey will be removed on the given date, with two buttons, **Keep this passkey** (the cancel) and **Remove the
+  sign-in that asked**. The vault reads the removal on both RPC providers, as it does the member's notice (D962). It
+  comes back at every sign-in during the wait.
+- **In Passport Home**: signing in to Home with the passkey shows a waiting removal for every scope the passkey has
+  a wallet in, with the same buttons. Home reaches every scope, so one visit covers them all.
+- **At a sign-in to a different scope**: the window asks the wallet directory whether this passkey has wallets
+  elsewhere and, if one has a removal waiting, points to Home. The directory is a hint only; the chain decides.
+- **By email, when the backup is an email**: the mail that carries the code says what the code is for, and a notice
+  mail goes to the address when the removal is recorded. The backup's mailbox is usually the passkey holder's own,
+  so this reaches the right person even when someone else read the mailbox once. A Google backup has no such mail.
+- A holder who meets none of these during the wait learns of it by being refused afterwards, with a message that
+  says when the passkey was removed and by which kind of sign-in. That limit is real and is why the wait is long.
+
+Replacing a lost passkey is therefore two waits in a row (remove, then add): about 8 days in production, during
 which the backup opens the wallet as usual. Doing both in one wait is possible later and is left out to keep the
 rule small.
 
@@ -985,10 +1091,11 @@ What it does and doesn't do:
 
 | Case | Outcome |
 |---|---|
-| The passkey is lost; a backup is active | Removed after 24 hours; a new passkey added after another 24. Same wallet, same addresses |
+| The passkey is lost; a backup is active | Removed after 7 days; a new passkey added a day after that. Same wallet, same addresses |
 | The passkey was copied; the thief isn't watching | The same; the copy stops working when the removal takes force (and its open sessions end within 24 hours) |
 | The passkey was copied; the thief is watching | The thief can cancel the removal, remove the backup, and in any case move the money at once. No rule fixes a thief who holds the wallet's first sign-in while it is still that. Moving the money stays the remedy |
-| Someone took over the **backup** (read the mailbox) | They can already open the wallet and move everything. New: they can also start a removal, which locks the passkey's holder out after 24 hours unless the holder signs in and cancels. A refused sign-in with a clear message tells the holder something that silent theft would not |
+| Someone took over the **backup** (read the mailbox once, or keeps reading it) | They can already open the wallet and move everything in it. New: they can ask for a removal. The passkey's holder has 7 days to see it (at any sign-in, in Home, or in the backup's own mailbox), keep the passkey and remove the backup. If they don't, the passkey is refused for good and the wallet is the attacker's |
+| The last backup is removed while a removal waits | The removal is void; the passkey stays the wallet's sign-in |
 | The user wants a new passkey for any reason | Needs an active backup first; then remove, wait, add, wait |
 
 ### A second passkey later
@@ -1016,14 +1123,14 @@ is at risk from that. What a script can spend, and the brake on each:
 | The contract's storage: a record per passkey, a "has a wallet" entry per identity and scope | Relayed calls: the limits above. Direct callers attach the deposit themselves |
 | "Has a wallet" entries in **every** scope, through Home | A passkey reaches a scope through Home only where it already has a wallet or is an active member ([Passport Home](#passport-home)). So Home can't be used to write entries, and no made-up identity appears as a Home login on a partner's statement |
 | The MPC's work | One key request per relayed sign-up: the same limits |
-| **A partner's usage bill** | The usage ledger marks a passkey identity's events `first_time` until that identity has signed in to the app on a second day or has a backup. **Recommended: marked events are not billed to the partner;** Journear carries them, inside the limit. This is a commercial rule for the Tech Lead ([open decision 8](#open-decisions-for-the-tech-lead)); how it fits the price list is outside this spec |
+| **A partner's usage bill** | The usage ledger marks a passkey identity's events `first_time` until that identity has signed in to the app on a second day or has a backup. **Recommended: marked events are not billed to the partner;** Journear carries them, inside the limit. This is a commercial rule for the Tech Lead ([open decision 11](#open-decisions-for-the-tech-lead)); how it fits the price list is outside this spec |
 
 **The limit has a cost of its own.** When an app's first-time limit is reached, new passkey sign-ups for that app
 are refused until the window ends. Existing users are not affected (their proofs are not first-time). So a script
 can block **new** passkey sign-ups for an app by using its limit up. The stronger brake is a bot check on **Create a
 passkey**, verified by the API before a registering proof is relayed (Cloudflare Turnstile is the obvious
 candidate; that it is free at our volume is to confirm). Recommended before mainnet, not for the first testnet
-build (open decision 8). A partner can also switch passkeys off for its app at once (`remove_client`).
+build (open decision 11). A partner can also switch passkeys off for its app at once (`remove_client`).
 
 ## Threat model
 
@@ -1031,14 +1138,14 @@ build (open decision 8). A partner can also switch passkeys off for its app at o
 |---|---|---|
 | 1 | **Phishing**: a look-alike site asks for the passkey | The browser gives a passkey only to its own domain. A signature made anywhere else carries another domain and address; the contract refuses both. Unlike an emailed code, there is nothing the user can be talked into typing |
 | 2 | **A malicious partner page** (or a script on it) | It can open the sign-in window, which names the app and the page that asked, as today. It never receives the passkey's signature, can't choose the challenge, and a session it triggers is for its own app's scope. It can make prompts appear; a user who approves one signs in to that app, nothing more |
-| 3 | **A malicious or compromised Journear API or relayer** | Can refuse or delay; sees every proof it relays. Can't make a proof: there is no Journear key for passkeys. Can't use one for another session: a proof is bound to a session key only the vault holds, and that key's signature covers the proof's exact bytes. Can't alter one: a changed key, id or byte is refused by the contract (row 19). Can replay a whole call unchanged, as for tokens today (`security.md` "Parties"). Can take a new passkey's id before its first proof lands (row 20): a failed sign-up, before any wallet exists |
+| 3 | **A malicious or compromised Journear API or relayer** | Can refuse or delay; sees every proof it relays. Can't make a proof: there is no Journear key for passkeys. Can't use one for another session: a proof is bound to a session key only the vault holds, and that key's signature covers the proof's exact bytes. Can't alter one: a changed key, id or byte is refused by the contract (row 19). Can replay a whole call unchanged, as for tokens today (`security.md` "Parties"). Can't block a sign-up by claiming its passkey's id (row 20) |
 | 4 | **A malicious sign-in page** (Journear's own pages replaced: the page-serving trust root, as today) | Can ask a user who is signing in to sign a challenge for the attacker's session, and so open that user's wallet. It needs the user's live prompt each time: it can't open wallets of users who don't come, which a forged email-issuer key can. It could also attach its own backup to wallets created while it is in place. Still a trust root; the page rules in [What the passkey signs](#what-the-passkey-signs) and the small auth bundle are the mitigations |
 | 5 | **Whoever controls the passkey domain's DNS** (or can get a certificate for it) | Can serve row 4's page on the exact address. For staging: the colleague's DNS account (testnet money). For production: the registry, the registrar account and the DNS account are trust roots for good, which is why the domain should be one of its own ([Domains and pages](#domains-and-pages)) |
 | 6 | **A name under the passkey domain is taken over** | The browser would let that page use the passkeys. The contract refuses its signatures (the address isn't on the list). Nothing should ever be hosted under the passkey domain all the same |
 | 7 | **A sibling name** (`other.hanawallet.io`) | Can't use the passkey domain at all: it isn't that host or under it |
 | 8 | **A lying RPC** | A wrong key for a passkey's id: the window's own signature check fails and nothing is sent; the contract uses its own record whatever the window was told. "No record": row 21. A wrong path: the existing rules (a member's path confirmed on both providers, D263; a view that disagrees refuses the sign-in, D962). A wrong registry answer: a refused sign-in. Never another user's wallet |
 | 9 | **Replay** in another app, deployment or environment | The challenge commits to the signer account, the scope and `aud`; staging and production have different passkey domains and contracts. A replay in the same place meets a session key already in use, or an epoch that has moved, or the proof's end time |
-| 10 | **A watcher of the chain, or of transactions before they execute** (an RPC node, a block producer) | Sees proofs, ids and public keys. Can't use a proof: no session key. Can't resubmit one changed: with another key or id it is refused (row 19), and it has one byte form, which the session key signed. Can replay a whole call unchanged (as today; the vault then finds its own session, opened with its own proof). Can take a new passkey's id first (row 20). Can tie one passkey's wallets in different apps together (row 14) |
+| 10 | **A watcher of the chain, or of transactions before they execute** (an RPC node, a block producer) | Sees proofs, ids and public keys. Can't use a proof: no session key. Can't resubmit one changed: with another key or id it is refused (row 19), and it has one byte form, which the session key signed. Can replay a whole call unchanged (as today; the vault then finds its own session, opened with its own proof). Can't take a passkey's id (row 20). Can tie one passkey's wallets in different apps together (row 14) |
 | 11 | **The contract's owner** (the council) | As today: an upgrade is total control, after 72 hours in public on mainnet. New: a passkey address is added after the same wait; a removal is immediate and only locks passkeys out. A token issuer named `passkey` can't be created at all |
 | 12 | **Sign-ups that cost nothing** | [Abuse](#abuse-identities-that-cost-nothing). No wallet is at risk; the costs are bounded by limits that count attempts; new passkey sign-ups for one app can be blocked by using its limit up, until a bot check is added |
 | 13 | **"User verified" turned off** | A page or server can't skip it: the contract requires the flag inside the signed statement. An authenticator that lies about it holds the key anyway; only its own user is exposed. **Attestation: none** (recommended). It would only name the authenticator's make; synced passkeys give none; requiring it would lock most users out and put certificate chains in the contract |
@@ -1048,9 +1155,9 @@ build (open decision 8). A partner can also switch passkeys off for its app at o
 | 17 | **Signature and key tricks** | The upper-half twin of an ECDSA signature: refused (low-S only). An RSA key of another size, an even modulus, another exponent, a second spelling of the exponent: refused. An X at or above the field prime: refused by the contract itself. A user who registers a weak key exposes only themselves |
 | 18 | **A second wallet by mistake** | A user who presses "Create a passkey" on a device where their passkey isn't present gets a new, empty wallet. Wording is the only defence; the old wallet is untouched |
 | 19 | **Key swap and id swap** (found by the review) | Every ES256 signature also verifies under a second key, and WebAuthn doesn't sign a passkey's id. Closed three times over: a registering proof signs its own key and id; an ordinary proof carries no key and is checked against the record, which only a registering proof can write; the session key signs the proof's bytes. The contract refuses, not only the vault |
-| 20 | **A passkey's id taken before its first proof lands** | Someone who sees a sign-up's transaction before it executes records their own key under the same id. The sign-up fails before any wallet exists, and the window makes a new passkey. A denial of service by a party that can already refuse to relay; never a wrong wallet and never a stranded one |
+| 20 | **A passkey's id claimed by someone else** (found by the re-check) | A record is filed under the passkey's id **and** the key's fingerprint, so another key under the same id lands elsewhere and blocks nothing. No one can make a sign-up fail by getting in first. Left over, for RSA only: anyone can lengthen the list of RSA keys under an id, each at the price of a transaction and its storage; the real entry is read first unless someone got in during the seconds a sign-up was in flight |
 | 21 | **"No record" from a slow or lying RPC** | The sign-in stops and nothing is sent. Nothing is deleted: the Signal API is not used, so no network answer can remove a passkey |
-| 22 | **A taken-over backup removes the passkey** | Whoever holds an active backup can already open the wallet and move the money. Removing the passkey adds a lock-out of its holder after 24 hours, which the holder can cancel by signing in during the wait and learns of by being refused after it |
+| 22 | **A taken-over backup removes the passkey** | Whoever holds an active backup can already open the wallet and move the money. Asking for a removal adds a lock-out of the passkey's holder, for good, once it takes force. The brakes: a wait of its own (7 days recommended), during which the passkey can keep itself and remove that backup; the notice at every passkey sign-in in the scope, in Home, and in the backup's mailbox when it is an email. A holder who meets none of these in the wait loses the wallet to whoever holds the backup. A removal never leaves a wallet with no sign-in |
 | 23 | **A stranger's email attached at sign-up** | [A backup chosen at sign-up](#a-backup-chosen-at-sign-up): the email's holder gets the notice mail at once and the member's notice before the wallet opens, with no time limit; they lose the 24-hour waiting period that a later link has |
 
 ## What changes where
@@ -1059,7 +1166,7 @@ build (open decision 8). A partner can also switch passkeys off for its app at o
 |---|---|
 | Contract | [Contract changes](#contract-changes-contractshana-signer): `webauthn.rs`, the funnel, sessions, links (the sign-up backup, removing a passkey), registry, exit, state v5, `migrate` |
 | `packages/core` | The two challenge builders and the identity rule (`layouts.ts`), the proof's borsh form, the passkey CKD and creation payloads, a verifier used by the vault, the API and tests (P-256 and RSA through WebCrypto), DER → raw low-S signature, SPKI → identity-rule key, the shared vectors; the provider type gains `passkey` |
-| Auth pages (`packages/web/src/auth`) | The chooser's passkey buttons, create, **Continue** and sign-in, the record's read on both RPCs, the backup step at sign-up and the later prompt, the "not set up yet" screen, the notice's and banners' "passkey" wording, Home's sign-in and "Ways to sign in" with remove and replace; `Permissions-Policy` headers (`apps/api/src/pages`). No Signal API call anywhere |
+| Auth pages (`packages/web/src/auth`) | The chooser's passkey buttons, create, **Continue** and sign-in, finding the key from the signature and the record's read on both RPCs, the backup step at sign-up and the later prompt, the "not set up yet" screen, the notice's and banners' "passkey" wording, Home's sign-in and "Ways to sign in" with remove and replace; `Permissions-Policy` headers (`apps/api/src/pages`). No Signal API call anywhere |
 | Vault (`packages/web/src/vault`) | The proof's own verification, the passkey CKD payload, `loginPath` / `isOwnLoginPath` for `passkey`, the registry check for the passkey client, link and removal tasks with a passkey as either party; no WebAuthn call ever |
 | SDK | `hana.login({method: 'passkey'})`, `hana.linkAccount({method: 'passkey'})`, `passkey` in `loginMethods`; a minor version with release notes |
 | API (`apps/api`) | `/v1/login`, `/v1/link*`, a route for removing a passkey, Home's identity gate and Home's login accept and verify a passkey proof before relaying (the record read from the chain); `login_methods` gains `passkey` (a migration); the first-time limit counted on attempts, the mismatch alarm and stop, the cache key ([Abuse](#abuse-identities-that-cost-nothing)); the `first_time` mark on usage events; gas table; the wallet directory and the identity token's account kinds carry `passkey` |
@@ -1080,11 +1187,15 @@ not address inputs: they can change by upgrade without moving an address.
   independently in Rust and TypeScript, pinned by hash; the refused key forms listed under
   [The identity rule](#the-identity-rule). Real signatures captured once from each authenticator family (Apple,
   Google, Windows Hello, a security key, two password managers) as fixed fixtures.
-- **Key swap and id swap** (the review's H1), as contract tests and again through the API: from a valid proof,
-  compute the signature's other key and resubmit, in each form; change `cred` in each form; send an ordinary proof
-  for a passkey with no record; take an id first with another key, then show the real sign-up fails with no session,
-  no wallet entry and no record of its own; replay a whole call unchanged; resubmit a login with one byte of the
-  proof changed against the session key's signature. Every one must be refused **by the contract**.
+- **Key swap and id swap** (the review's H1), as contract tests and again through the API: from a valid proof, compute
+  the signature's other key and resubmit, in each form; change `cred` in each form; send an ordinary proof for a
+  passkey with no record; change `key_id` in an ordinary proof; record another key under the same id first, then show
+  the real sign-up still succeeds and each key has its own record; replay a whole call unchanged; resubmit a login
+  with one byte of the proof changed against the session key's signature. Every one must be refused **by the
+  contract**.
+- **Finding the key**: for every ES256 fixture the recorded key is among the keys recovered from the signature,
+  the rare four-candidate case included; the RSA list with other people's entries before and after the real one; a
+  `reserved` field that isn't all zero is refused, in both challenge forms.
 - **Wycheproof** (the public test vectors for signature checks): the ECDSA P-256 with SHA-256 set and the RSA
   PKCS #1 v1.5 2048-bit SHA-256 set, run against the contract's checks in the sandbox (the real host function) and
   against the TypeScript verifier. The verdicts must match the vectors', except where this spec is narrower on
@@ -1105,8 +1216,10 @@ not address inputs: they can change by upgrade without moving an address.
   passkeys refused; a backup that has a wallet refused. **The sign-up backup:** accepted only when the passkey has no
   wallet, link or account; refused on a second sign-in, with a stripped or swapped token, with a token for another
   session. **Removing a passkey:** by the root, by an active member, refused for a waiting member and for a Google
-  root; cancel by each; the last sign-in can't be removed; the removed passkey refused through an app and through
-  Home; a new passkey added afterwards; the oldest member's powers; **the wallet's path unchanged throughout**.
+  root; cancel by each; its own wait; it takes force only with an active backup and is void when the last one goes
+  during the wait; the last sign-in can't be removed afterwards; random sequences of link, unlink, remove and cancel
+  never leave an account with no active sign-in; the removed passkey refused through an app and through Home; a new
+  passkey added afterwards; the oldest member's powers; **the wallet's path unchanged throughout**.
 - **Sandbox (`contracts/integration-tests`)**: the real `p256_verify` host call (whether the unit-test VM has it
   is to confirm); gas of each call, the worst case included, each with a test that fails above a budget; storage
   per record; a full login against the mock MPC.
@@ -1148,7 +1261,7 @@ Rough added source lines, tests not counted [estimate], against D960's tiers (co
 The contract today is about 4.5k source lines without tests [code], so passkeys add roughly 20–30% to it and touch
 its most sensitive function (`verify_token`), the session payloads and the link methods. A reviewer of the change
 must re-read those, not only the new file. The sign-up backup and the removal are about a quarter of the contract
-change; leaving either out (open decisions 4 and 10) shrinks it accordingly.
+change; leaving either out (open decisions 6 and 7) shrinks it accordingly.
 
 ## Build plan and timeline
 
@@ -1158,10 +1271,10 @@ Each is a reviewable PR (or a few), in dependency order. Days are working days o
 
 | # | Piece | Needs | Days |
 |---|---|---|---|
-| 0 | This spec approved; open decisions 1 to 6, 10 and 11 answered; DNS hand-over started | nothing | calendar, the Tech Lead |
+| 0 | This spec approved; open decisions 1 to 10 answered; DNS hand-over started | nothing | calendar, the Tech Lead |
 | 1 | **Toolchain:** near-sdk at least 5.29.1 and Rust with it; every contract test and gas figure re-run; a sandbox test that calls `p256_verify` with Wycheproof vectors; deployed to sandbox-dev by the governed upgrade and the end-to-end suite re-run. **Does not wait for piece 0 and comes before any audit freeze** | nothing | 3–4 |
 | 2 | Contract: `webauthn.rs`, the identity rule, the two challenge forms, the proof's byte form, vectors, the fuzzing harness | 1 | 6–8 |
-| 3 | Contract: the funnel, the session payloads, the record, registry, the exit rule, links, the sign-up backup, removing a passkey, the address list and its governance, `migrate` v5, events, gas tests | 2 | 9–12 |
+| 3 | Contract: the funnel, the session payloads, the record, registry, the exit rule, the RSA list, links, the sign-up backup, removing a passkey with its own wait, the address list and its governance, `migrate` v5, events, gas tests | 2 | 10–13 |
 | 4 | `packages/core`: builders, verifier, shared vectors, the TypeScript side of the fuzzing | 0 (beside 2 and 3) | 4–5 |
 | 5 | API: verification, routes, the migration, limits, the alarm, the ledger mark | 3, 4 | 5–7 |
 | 6 | Web: sign-in window, vault, SDK, Home, notices | 4 (beside 5) | 10–13 |
@@ -1169,7 +1282,7 @@ Each is a reviewable PR (or a few), in dependency order. Days are working days o
 | 8 | End-to-end tests, the device round, in-app browsers and the recovery drill by hand, two internal security reviews with fixes, reference docs | 5, 6, 7 | 12–15 |
 | 9 | Testnet: the governed upgrade, the staging domain live, partners trying it, fixes | 8, DNS | 10–15 elapsed |
 
-The longest chain is 1 → 2 → 3 → 6 → 8 → 9: **50 to 67 working days, about 10 to 14 weeks.** The first draft said 7
+The longest chain is 1 → 2 → 3 → 6 → 8 → 9: **51 to 68 working days, about 10 to 14 weeks.** The first draft said 7
 to 10; the review said 10 to 14 was more realistic, and it is right, for two reasons. The fixes and additions in
 this revision (the two proof forms, the removal, the sign-up backup, fuzzing) add about two weeks. And the first
 draft gave a new sign-in method too little time on testnet: email login reached sandbox-dev five days after its spec
@@ -1178,7 +1291,7 @@ be hurried by more hands: the rounds by hand (people and hardware) and the testn
 tests didn't).
 
 Started on 2026-12-08 and allowing for the year-end break, **a commit worth freezing for an audit exists between
-about 2027-02-24 and 2027-03-19**, later if the decisions or the DNS wait.
+about 2027-02-25 and 2027-03-22**, later if the decisions or the DNS wait.
 
 ### Two variants for the audit
 
@@ -1232,8 +1345,8 @@ them to read [What the passkey signs](#what-the-passkey-signs) early.
 
 The Tech Lead:
 
-1. Says go on the toolchain step now (decision 6); it doesn't depend on the rest.
-2. Answers the [open decisions](#open-decisions-for-the-tech-lead): 1 to 6, 10 and 11 before the build starts.
+1. Says go on the toolchain step now (decision 1); it doesn't depend on the rest.
+2. Answers the [open decisions](#open-decisions-for-the-tech-lead): 1 to 10 before the build starts, in that order.
 3. Approves the identity rule in principle now, and as final when its vectors are written (decision 3).
 4. Sends [Appendix A](#appendix-a-dns-hand-over-note) to the colleague who holds `hanawallet.io`'s DNS, and tells the
    build which variant applies.
@@ -1241,69 +1354,89 @@ The Tech Lead:
 6. Provides or borrows the devices for the rounds by hand (an iPhone, an Android phone, a Windows PC with Hello, a
    security key) and runs them, and the recovery drill, with the build.
 7. Asks the audit firm for the two prices and the start date.
-8. Before mainnet: chooses production's passkey domain (decision 9) and how its registrar and DNS are held; decides
-   the bot check and the billing rule (decision 8).
+8. Before mainnet: chooses production's passkey domain (decision 14) and how its registrar and DNS are held; decides
+   the bot check and the billing rule (decision 11).
 
 The colleague: the DNS change in Appendix A, once; after that, tells the Tech Lead before any change to that name,
 to the zone's name servers or to its CAA records, and keeps two-step sign-in on the DNS account.
 
 ## Open decisions for the Tech Lead
 
-Where the independent review answered differently from the first draft, both views are given.
+In the order to answer them; the [table at the top](#decisions-for-the-tech-lead-in-the-order-to-answer-them) is the
+short form. Where the independent review answered differently from the first draft, both views are given.
 
-1. **Passkeys inside the first audit, or a follow-up review of the change?** Recommended: a follow-up review
+1. **The contract's SDK and Rust toolchain: raise them now?** Recommended: yes, to near-sdk 5.29.1 or later, as a
+   change of its own with every test and gas figure re-run, before any audit freeze. The first draft offered a
+   fallback (declaring the host function by hand on the old SDK); the review's answer, adopted, drops it: it would
+   leave the audited contract on an old toolchain and the unit tests unable to call the real function. Cost to
+   change later: small before the audit's freeze; a re-review after it.
+2. **Passkeys inside the first audit, or a follow-up review of the change?** Recommended: a follow-up review
    (Variant 2). The review says so whatever the start date; this spec keeps one exception (the firm can't start
    until after passkeys have finished on testnet). Cost to change later: scheduling and a second fee, no code.
-2. **Which environment sits on `passport-staging.hanawallet.io`?** Recommended: build on sandbox-dev with a throwaway
-   passkey domain; make the staging domain the testnet environment's `authOrigin` when testnet moves to Custom
-   Domains. Alternative: a new staging environment. Not recommended: only the passkey step on that domain, with the
-   rest of the sign-in window elsewhere (two addresses in one sign-in, and unlike production). Cost to change later:
-   testnet users make new passkeys; Google redirect addresses are re-registered.
 3. **The identity rule.** The first draft asked for it to be approved as final now. The review's answer, which this
    spec adopts: approve it in principle now (hex text, no prefix, the key alone), and treat it as **final only once
    the exact byte forms and both challenge forms are in pinned vectors and reviewed**, before the first passkey on
    any environment partners use. Cost to change later: free until the first real passkey wallet; impossible after
    (every passkey address would move).
-4. **A backup chosen at sign-up: active at once, or after 24 hours like every other link?** The first draft: wait
+4. **The passkey's public key recorded on chain?** Recommended: yes, **under the passkey's id and the key's own
+   fingerprint, written only by a proof that signs the key and the id** (the review's condition and the re-check's
+   fix, both adopted). About 0.0015 NEAR per passkey, paid by the contract for relayed sign-ups. The alternative, a
+   directory on Journear's server, makes a new device's sign-in depend on that server. Cost to change later: adding
+   the record later would need a backfill of every passkey from transaction history.
+5. **Reserve 32 bytes in what a passkey signs?** From the Tech Lead's instant sign-in study (2026-12-04): a passkey
+   could later vouch for a record of the wallet's addresses, so a new device can show them without an extra prompt.
+   Recommended: yes. Both challenge forms and the proof carry a 32-byte `reserved` field that must be all zero in
+   this version ([What the passkey signs](#what-the-passkey-signs)). It costs 32 bytes a proof now. Using it later
+   is then a small contract change (the zero check gives way to the new rule) that moves no address and leaves the
+   proof's layout, its vectors and every parser as they are; without the field it would be a new proof version. A
+   variant, not recommended before the instant sign-in design exists: let the contract accept any value now and
+   only bind it into the signature, which would need no upgrade at all later but puts 32 unreviewed bytes in every
+   proof today. Cost to change later: adding the field after launch means a second proof and challenge version
+   beside the first.
+6. **A backup chosen at sign-up: active at once, or after 24 hours like every other link?** The first draft: wait
    (no new rule; one story). The review: at once (an empty wallet has nothing for the wait to protect; no third
-   prompt). **Recommended now: at once, in the sign-up transaction only**, after the assessment in
-   [A backup chosen at sign-up](#a-backup-chosen-at-sign-up). What it gives up: the email holder's waiting day (the
-   member's notice remains, with no time limit). What it costs: one new contract rule inside the audit. Backups
-   added later keep the 24-hour wait in both answers. Cost to change later: an address-neutral contract upgrade.
-5. **The passkey's public key recorded on chain?** Recommended: yes, **written only by a proof that signs the key
-   and the id** (the review's condition, adopted). About 0.001 NEAR per passkey, paid by the contract for relayed
-   sign-ups. The alternative, a directory on Journear's server, makes a new device's sign-in depend on that server.
-   Cost to change later: adding the record later would need a backfill of every passkey from transaction history.
-6. **The contract's SDK and Rust toolchain.** The first draft offered a fallback (declaring the host function by
-   hand on the old SDK). The review's answer, adopted: **raise them now**, to near-sdk 5.29.1 or later, as its own
-   change with every test and gas figure re-run, before any audit freeze. The fallback is dropped: it would leave
-   the audited contract on an old toolchain and the unit tests unable to call the real function.
-7. **A passkey confirmation before key exports and large approvals** (D964's open point)? Recommended: not in this
-   build. An export already does a fresh sign-in, which for a passkey user is the passkey. A confirmation checked
-   only by Journear's pages is not a security boundary (the contract is public; the pages can be bypassed), so it
-   must be worded as a confirmation, never as protection. If wanted later for Google and email users, it needs a
-   linked passkey and its own challenge string. Cost to change later: none; pages only.
-8. **Sign-ups that cost nothing** ([Abuse](#abuse-identities-that-cost-nothing)). Three parts. (a) Limits that count
-   attempts, with alarms: recommended, in the build. (b) First-time passkey sign-ups not billed to partners until
-   the identity returns on a second day or has a backup: recommended; a commercial rule. (c) A bot check on "Create
-   a passkey": recommended before mainnet, not for the first testnet build. Cost to change later: API and pages
-   only.
-9. **Production's passkey domain** (left open on purpose, D964 item 7). Recommended: **a registrable domain of its
-   own**, bought for this and used for nothing else, on a long-established generic top-level domain, held like the
-   contract's owner keys; the production auth origin's exact host. Not a name inside a zone other things share, and
-   not `.io` ([Domains and pages](#domains-and-pages)). Needed before the mainnet contract is configured, not before
-   the audit. Cost to change later: it can't be changed once a real passkey exists.
-10. **Removing a lost or copied passkey from its wallet.** (a) In this build, or after launch? Recommended: in this
-    build; without it a passkey-first wallet whose passkey is lost can never have a passkey again. Leaving it out
-    saves about 3 to 4 days and some audit surface. (b) For passkey roots only, or for every kind? Recommended:
-    passkey roots only, so nothing changes for Google and email wallets. Cost to change later: an address-neutral
-    contract upgrade either way.
-11. **RSA passkeys: 2048 bits only, or up to 4096?** Recommended: 2048 only (the review's suggestion): it is what
-    Windows Hello uses [to confirm], and larger keys let free identities burn about four times the relayer's gas.
-    Cost to change later: an address-neutral contract upgrade.
+   prompt); its re-check judged the design here safe. **Recommended: at once, in the sign-up transaction only**
+   ([A backup chosen at sign-up](#a-backup-chosen-at-sign-up)). What it gives up: the email holder's waiting day
+   (the member's notice remains, with no time limit). What it costs: one new contract rule inside the audit.
+   Backups added later keep the 24-hour wait in both answers. Cost to change later: an address-neutral contract
+   upgrade.
+7. **Removing a lost or copied passkey from its wallet.** (a) In this build, or after launch? Recommended: in this
+   build; without it a passkey-first wallet whose passkey is lost can never have a passkey again. Leaving it out
+   saves about 3 to 4 days and some audit surface. (b) For passkey roots only, or for every kind? Recommended:
+   passkey roots only, so nothing changes for Google and email wallets. Cost to change later: an address-neutral
+   contract upgrade either way.
+8. **How long removing a passkey waits.** Recommended: **7 days** in production, a setting of its own
+   (`retire_delay_ms`), not the link's 24 hours. The wait is the only time in which the passkey's holder can stop a
+   removal started from a taken-over backup. The alternative is 14 days: safer for a holder who signs in rarely,
+   slower for a user replacing a lost passkey (the backup opens the wallet meanwhile). Cost to change later: an
+   owner setting within bounds the contract fixes; no upgrade.
+9. **RSA passkeys: 2048 bits only, or up to 4096?** Recommended: 2048 only (the review's suggestion): it is what
+   Windows Hello uses [to confirm], and larger keys let free identities burn about four times the relayer's gas.
+   Cost to change later: an address-neutral contract upgrade.
+10. **Which environment sits on `passport-staging.hanawallet.io`?** Recommended: build on sandbox-dev with a
+    throwaway passkey domain; make the staging domain the testnet environment's `authOrigin` when testnet moves to
+    Custom Domains; send Appendix A now, since the DNS change takes other people's time. Alternative: a new staging
+    environment. Not recommended: only the passkey step on that domain, with the rest of the sign-in window
+    elsewhere (two addresses in one sign-in, and unlike production). Cost to change later: testnet users make new
+    passkeys; Google redirect addresses are re-registered.
+11. **Sign-ups that cost nothing** ([Abuse](#abuse-identities-that-cost-nothing)). Three parts. (a) Limits that
+    count attempts, with alarms: recommended, in the build. (b) First-time passkey sign-ups not billed to partners
+    until the identity returns on a second day or has a backup: recommended; a commercial rule. (c) A bot check on
+    "Create a passkey": recommended before mainnet, not for the first testnet build. Cost to change later: API and
+    pages only.
 12. **Passkey sign-in inside a native Android app** (the `android:apk-key-hash:` origin). Recommended: refused for
     now, as designed; the native-apps plan signs in through the system browser and isn't affected. Cost to change
     later: a contract upgrade and its review.
+13. **A passkey confirmation before key exports and large approvals** (D964's open point)? Recommended: not in this
+    build. An export already does a fresh sign-in, which for a passkey user is the passkey. A confirmation checked
+    only by Journear's pages is not a security boundary (the contract is public; the pages can be bypassed), so it
+    must be worded as a confirmation, never as protection. If wanted later for Google and email users, it needs a
+    linked passkey and its own challenge string. Cost to change later: none; pages only.
+14. **Production's passkey domain** (left open on purpose, D964 item 7). Recommended: **a registrable domain of its
+    own**, bought for this and used for nothing else, on a long-established generic top-level domain, held like the
+    contract's owner keys; the production auth origin's exact host. Not a name inside a zone other things share, and
+    not `.io` ([Domains and pages](#domains-and-pages)). Needed before the mainnet contract is configured, not before
+    the audit. Cost to change later: it can't be changed once a real passkey exists.
 
 ## To confirm
 
@@ -1317,7 +1450,7 @@ Each is checked before or during the piece named; none changes the design's shap
 | 4 | The browser's statement as real browsers and password-manager extensions write it (field order, `crossOrigin` present), and whether all of them use the standard's one fixed form | Pieces 2 and 8, real devices |
 | 5 | Whether Safari allows a second passkey prompt without a new click (only to know whether **Continue** could ever be dropped; the design doesn't depend on it) | Piece 8 |
 | 6 | Cross-origin frame support per browser (it only matters as a thing to keep switched off) | Piece 6 |
-| 7 | Windows Hello's RSA key size and exponent (expected 2048 bits, 65537); Apple's and Google's providers being ES256 only | Piece 8, before decision 11 is final |
+| 7 | Windows Hello's RSA key size and exponent (expected 2048 bits, 65537); Apple's and Google's providers being ES256 only | Piece 8, before decision 9 is final |
 | 8 | Playwright: `context.credentials` on WebKit and Firefox; RS256 credentials in the Chromium virtual authenticator | Piece 8 |
 | 9 | The auth page Worker has no binding to another Worker (it matters only for Appendix A's option 1a) | Before the DNS note is acted on |
 | 10 | Cloudflare roles available to an invited member on a free plan; that Custom Domains carry no charge; **whether Cloudflare for SaaS asks for a payment card on the free plan** (its 100 included hostnames are confirmed) | The same |
@@ -1325,9 +1458,11 @@ Each is checked before or during the piece named; none changes the design's shap
 | 12 | Which protocol version switched `p256_verify` on (the function's presence on both networks is measured) | Piece 1; documentation only |
 | 13 | Safari clearing a site's storage after a week without a visit, and what that means for the saved key (only the "sign-up never finished" retry depends on it) | Piece 6 |
 | 14 | Which in-app browsers support passkeys | Piece 8 |
-| 15 | Cloudflare Turnstile's price at our volume | Before decision 8(c) |
+| 15 | Cloudflare Turnstile's price at our volume | Before decision 11(c) |
 | 16 | The argument that a signature which names its own key can't be moved to another key, checked by the auditors | The audit |
-| 17 | The status of the `.io` top-level domain | Before decision 9 |
+| 17 | The status of the `.io` top-level domain | Before decision 14 |
+| 18 | How many entries of the RSA list a device reads before it gives up | Piece 6 |
+| 19 | The later use of the `reserved` field (the instant sign-in study), designed and reviewed before the zero check is ever relaxed | Its own design |
 
 ## Docs to update when built
 

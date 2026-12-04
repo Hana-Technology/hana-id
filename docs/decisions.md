@@ -27695,13 +27695,15 @@ From `next` @ `437a6ecf`; docs and one test, not merged.
 - Address impact: **none now** (nothing is built). The name `passkey` and the identity rule fix the addresses of
   passkey users from the day passkeys ship; no existing address moves.
 - 2026-12-04, later (a pointer, no decision): the design is written up as a draft in `docs/passkey-spec.md` (branch
-  `docs/passkey-spec`, PR 195; revised the same day after an independent review; not approved, nothing built). On
+  `docs/passkey-spec`, PR 195; revised twice the same day after an independent review and its re-check; not approved,
+  nothing built). On
   item 8's condition it found that linking does **not** work today when a passkey is the wallet's first sign-in (the
   link methods take tokens only) and designs what is missing, with a way to remove and replace a lost passkey. On
   the open audit question it estimates 10 to 14 weeks for contract-checked passkeys and recommends a follow-up
   review of the passkey change after the first audit, which departs from item 5's and item 10's intention in that
-  one respect. Its 12 open decisions (the audit variant, a backup active at once at sign-up, production's passkey
-  domain among them) are the Tech Lead's to answer; none is decided here.
+  one respect. Its 14 open decisions, listed at its top in the order to answer them (the toolchain step, the audit
+  variant, a backup active at once at sign-up, the wait before a passkey is removed, production's passkey domain
+  among them), are the Tech Lead's to answer; none is decided here.
 
 ### D965. The external audit comes before the address freeze: the audit's code freeze, the audit, the fixes re-reviewed, then the address freeze, then the launch
 - Date 2026-12-04 · Status: **decided by the Tech Lead 2026-12-04** ("yes" to the proposed order) · Built: nothing ·

@@ -875,6 +875,29 @@ describe('a wallet used on more apps than one answer carries (D922, PR 150’s r
   });
 });
 
+// D967's rule (app-name.ts), as reviewed after PR 201: addresses, and names in scripts with no spaces between words.
+const EVM_ADDR = '2c7536E3605D9C16a7a3D7b1898e529396a65c23';
+const STELLAR_G = 'GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVSGZ';
+const STELLAR_C = 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC';
+const STELLAR_M = 'MA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVAAAAAAAAAAAAAAAACAA';
+/** `text` in groups of `size` characters joined by `sep`. */
+const groups = (text: string, size: number, sep: string): string => (text.match(new RegExp(`.{1,${size}}`, 'gu')) ?? []).join(sep);
+/** ASCII as its full-width forms (a space as the ideographic space), which NFKC turns back. */
+const fullWidth = (text: string): string => [...text].map((c) => (c === ' ' ? '\u3000' : String.fromCodePoint(c.codePointAt(0)! + 0xfee0))).join('');
+/** Each 40 characters or more with no space: refused by the 40-run rule before these scripts counted as spaces for it. */
+const NO_SPACE_NAMES = [
+  'แอปกระเป๋าเงินดิจิทัลสำหรับร้านกาแฟและร้านอาหารในกรุงเทพมหานคร',
+  '東京都内のカフェとレストランで使えるポイントカードとデジタルウォレットの公式アプリです',
+  '上海咖啡店会员积分与数字钱包应用程序官方版本测试环境用户中心服务平台与合作伙伴管理系统',
+  '서울카페포인트적립및디지털지갑애플리케이션공식버전테스트환경사용자센터서비스와파트너관리시스템',
+  'ຮ້ານກາເຟອາຫານແລະເຄື່ອງດື່ມໃນນະຄອນຫຼວງວຽງຈັນສຳລັບທຸກຄົນທີ່ມັກກາເຟ',
+  'ហាងកាហ្វេនិងភោជនីយដ្ឋាននៅក្នុងទីក្រុងភ្នំពេញសម្រាប់អ្នកទាំងអស់គ្នា',
+  'ကော်ဖီဆိုင်နှင့်စားသောက်ဆိုင်များအတွက်ဒီဂျစ်တယ်ပိုက်ဆံအိတ်အက်ပ်လီကေးရှင်း',
+  'แอปกระเป๋าเงินดิจิทัลสำหรับร้านกาแฟJournearPassportในกรุงเทพมหานคร', // a Latin brand inside, 15 letters
+];
+/** The EVM address in small letters, its letters a–f swapped for lookalikes of another script. */
+const lookalike = (swap: Record<string, string>): string => `0x${[...EVM_ADDR.toLowerCase()].map((c) => swap[c] ?? c).join('')}`;
+
 describe('partner strings are text only', () => {
   it('never builds markup, a link or an image from a name, an origin or a logo', async () => {
     const h = await ready();
@@ -1019,14 +1042,183 @@ describe('partner strings are text only', () => {
       'Journear Demo 2026-12-04 build 12345',
       'GA7QYNF7 Wallet',
       'app.example.com',
+      // As reviewed after PR 201: names in scripts written without spaces between words, of any length (they count as
+      // spaces for the 40-run rule), other scripts, digits and punctuation.
+      ...NO_SPACE_NAMES,
+      'محفظة رقمية للمقاهي والمطاعم في دبي وأبوظبي والشارقة ورأس الخيمة',
+      'ארנק דיגיטלי לבתי קפה ומסעדות בתל אביב ובירושלים',
+      'मुंबई के कैफ़े और रेस्टोरेंट के लिए डिजिटल वॉलेट और रिवॉर्ड्स ऐप',
+      'Kraftfahrzeug-Haftpflichtversicherung Rechner für Großstädte',
+      'Bundesausbildungsförderungsgesetz Rechner',
+      'Café 24/7',
+      'Web3.Tools — Pro+',
+      'Moon · Mars | Venus – Earth + Saturn, Jupiter',
+      'Crypto Café, Bar & Grill | Seattle – 24/7 · Since 2019',
+      'GALAXY QUEST MOBILE GAMES', // capitals, far from a Stellar address's 56
+      'Pay 25 USDC → Earn 7.5% APY (Beta 3)',
+      '1inch | 0x API · DEX Aggregator, v5',
+      'Ελληνικό Πορτοφόλι Ψηφιακών Νομισμάτων',
+      'Кошелёк для кофеен и ресторанов Москвы',
+      'Superfluid money streaming protocol for the ethereum network on mainnet and testnets in small letters',
+      // Latin among other scripts: joined across them for the grouped checks, still short of an address.
+      '東京 Wallet 24',
+      '東京カフェ Cafe 24 Bead 2025 Deaf Fade 1234',
+      'Сбер Bead Cafe Деф Fade 1234 Decade Added',
+      'ร้านกาแฟ Bangkok Coffee Club 2026',
+      'Ví Điện Tử Cà Phê Sài Gòn',
+      'Décor Façade Café Crème Brûlée Rewards',
     ]) {
       expect(hasAddressShape(name), name).toBe(false);
       expect(homeAppName(name), name).not.toBe(HOME_UNNAMED_APP);
     }
+    for (const name of NO_SPACE_NAMES) expect(/^\S{40,}$/u.test(name), name).toBe(true);
     for (const site of ['https://app.uniswap.org', 'https://sodax.example', 'https://beef-cafe-deli.example', 'http://localhost:5310', 'https://xn--80ak6aa92e.example']) expect(homeSiteShown(site), site).toBe(site);
     // What stays uncaught: a NEAR named account, and an address split across two host labels.
     expect(hasAddressShape('alice.near')).toBe(false);
     expect(homeSiteShown(`https://${'2c7536e3605d9c16a7a3'}.${'d7b1898e529396a65c23'}.example`)).not.toBe(HOME_UNNAMED_SITE);
+  });
+
+  // The rule's review after PR 201, run against the real function: these were shown before.
+  it.each<[string, string]>([
+    ...[',', ', ', ' · ', '·', ' | ', ' – ', '+', '; ', ' / ', '\u00A0', ' • ', '*', '#', '"', '(', '\u3000'].map((sep): [string, string] => [`an EVM address in groups split by “${/^\s+$/u.test(sep) ? `U+${sep.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}` : sep}”`, `Pay 0x${groups(EVM_ADDR, 4, sep)}`]),
+    ['an EVM address in groups of five split by commas', groups(EVM_ADDR, 5, ',')],
+    ['a Stellar account in groups of four', `Wallet ${groups(STELLAR_G, 4, ' ')}`],
+    ['a Stellar account in groups of four split by dots', groups(STELLAR_G, 4, '·')],
+    ['a Stellar contract in groups of eight', groups(STELLAR_C, 8, ' ')],
+    ['a Stellar muxed account in groups of four', groups(STELLAR_M, 4, ' ')],
+    ['a Stellar account in full-width groups', fullWidth(groups(STELLAR_G, 4, ' '))],
+    ['an EVM address in full-width groups split by full-width commas', fullWidth(groups(EVM_ADDR, 4, ','))],
+    ['a NEAR implicit account in groups split by commas', `near ${groups('ab'.repeat(32), 4, ',')}`],
+    ['a NEAR implicit account in groups split by middle dots', groups('0123456789abcdef'.repeat(4), 8, ' · ')],
+    // Split by letters of another script, or emoji: everything but Latin letters and 0–9 is taken out before the
+    // grouped checks (the security check after the review: with the 40-run rule briefly Latin, Greek and Cyrillic only,
+    // these passed).
+    ...(
+      [
+        ['Thai letters', '\u0E01'],
+        ['Chinese characters', '東'],
+        ['Japanese kana', 'カ'],
+        ['Arabic letters', '\u0639'],
+        ['Hebrew letters', '\u05D0'],
+        ['an emoji', '😀'],
+        ['Cyrillic letters', '\u0436'],
+        ['Greek letters', '\u03BB'],
+        ['Thai digits', '\u0E51'],
+      ] as const
+    ).flatMap(([what, sep]): [string, string][] => [
+      [`an EVM address in groups split by ${what}`, `0x${groups(EVM_ADDR, 4, sep)}`],
+      [`a Stellar account in groups split by ${what}`, groups(STELLAR_G, 4, sep)],
+      [`a NEAR implicit account in groups split by ${what}`, groups('ab'.repeat(32), 4, sep)],
+    ]),
+    // PR 205's review: written whole with its letters swapped for lookalikes of a script other than Latin, Greek or
+    // Cyrillic, or 40 letters of such a script: every script but those written without spaces is held to the 40-run.
+    ['an EVM address with Lisu lookalikes', lookalike({ a: '\uA4EE', b: '\uA4D0', c: '\uA4DA', d: '\uA4D3', e: '\uA4F0', f: '\uA4DD' })],
+    ['an EVM address with Cherokee lookalikes', lookalike({ a: '\u13AA', b: '\u13F4', c: '\u13DF', d: '\u13A0', e: '\u13AC' })],
+    ['an EVM address with Cyrillic lookalikes', lookalike({ a: '\u0430', c: '\u0441', e: '\u0435' })],
+    ['a run of 40 Armenian letters', `Pay ${'\u0561'.repeat(40)}`],
+    ['a run of 40 Coptic letters', `Pay ${'\u2C81'.repeat(40)}`],
+    // PR 205's second security check: combining marks of any script are taken out before every check, so marks put
+    // after each character don't split an address, and an accented letter reads as its base letter.
+    ...(
+      [
+        ['a Thai vowel mark', '\u0E34'],
+        ['a Thai tone mark', '\u0E48'],
+        ['U+0301 (an acute accent)', '\u0301'],
+        ['a Japanese voicing mark', '\u3099'],
+        ['a Khmer vowel sign', '\u17B6'],
+        ['a Myanmar vowel sign', '\u102C'],
+        ['a Devanagari vowel sign', '\u093F'],
+      ] as const
+    ).flatMap(([what, mark]): [string, string][] => [
+      [`a Stellar account in small letters with ${what} after each character`, [...STELLAR_G.toLowerCase()].map((c) => c + mark).join('')],
+      [`an EVM address with ${what} after each character`, `0x${[...EVM_ADDR].map((c) => c + mark).join('')}`],
+      [`an EVM address in groups with ${what} after each character`, groups(EVM_ADDR, 4, ' ').replace(/[0-9a-z]/giu, (c) => c + mark)],
+    ]),
+    ['an EVM address in groups with accented letters', groups(EVM_ADDR.toLowerCase(), 4, ' ').replaceAll('a', 'á').replaceAll('e', 'é')],
+  ])('a name with %s is never shown: “Unnamed app” takes its place', (_, name) => {
+    expect(hasAddressShape(name), name).toBe(true);
+    expect(homeAppName(name)).toBe(HOME_UNNAMED_APP);
+  });
+
+  it('a host label holding an EVM address in groups split by hyphens is “Unnamed website”', () => {
+    // A host is in small letters and a label at most 63 characters, so a Stellar address in a label is caught whole only.
+    expect(homeSiteShown(`https://${groups(EVM_ADDR, 4, '-')}.example`)).toBe(HOME_UNNAMED_SITE);
+    expect(homeSiteShown(`https://pay.0x${groups(EVM_ADDR, 8, '-')}.example`)).toBe(HOME_UNNAMED_SITE);
+  });
+
+  it('the rule’s accepted false positives and known gaps, as docs/security.md lists them', () => {
+    // Refused though not an address: hex-only Latin words and digits that reach 40 once everything else is out, words
+    // of other scripts between them included (contrived), a name in capitals whose letters and digits 2–7 reach a
+    // Stellar address's 56, a Latin word of 40 or more letters.
+    for (const name of [
+      'Add-Face 2025-1000 Cafe.Bead Deaf_Fade 1234 Decade',
+      'Bead 咖啡 Cafe 珠 Fade 淡 Decade 十年 Added 添加 2025 1000 Face Deaf Bead',
+      'Lotto 6/49: 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20',
+      'GALAXY QUEST MOBILE GAMES AND PUZZLES FOR THE WHOLE FAMILY TO ENJOY',
+      'Donaudampfschifffahrtsgesellschaftskapitänsmütze',
+      'éééé '.repeat(12), // accented hex letters read as their base letters
+    ]) expect(hasAddressShape(name), name).toBe(true);
+    // Shown though it holds an address: a Stellar address in groups of small or mixed letters (no rule for it can tell an
+    // ordinary name in small letters apart, and a partner can choose an address with few digits), groups split by
+    // Latin letters or by digits a Stellar address doesn't use, an address in groups with lookalikes NFKC leaves alone in
+    // place of some characters (taken out, they leave it short), a lookalike from a script written without spaces (Han 〇
+    // for 0, which counts as a space), a NEAR named account, a shortened address.
+    const mixed = groups(STELLAR_G, 4, ' ').split(' ').map((g, i) => (i % 2 === 0 ? g : g.toLowerCase())).join(' ');
+    for (const name of [
+      groups(STELLAR_G.toLowerCase(), 4, ' '),
+      mixed,
+      groups(EVM_ADDR, 4, ' x '),
+      groups(STELLAR_G, 4, ' 0 '),
+      groups(EVM_ADDR.toLowerCase().replaceAll('a', '\u0430'), 4, ' '),
+      `0x${EVM_ADDR.toLowerCase().replaceAll('0', '\u3007')}`,
+      'alice.near',
+      '0x2c75…5c23',
+    ]) expect(hasAddressShape(name), name).toBe(false);
+  });
+
+  it('no rule is slow: on hostile 5,000-character text each grows with the length, not its square (no backtracking blow-up)', { timeout: 30_000 }, () => {
+    // Measured as work, as in console-core's names.test.ts (D924, D956): the best of seven timed batches, the lengths
+    // timed in turn within each round and the order swapped every round, so a busy machine weighs on both alike. Four
+    // times the characters costs about 4 times the work for a linear rule and 16 for a quadratic one; the bound sits
+    // between them. Each hostile text is a near miss (every rule scans far and fails), and is also held against a plain
+    // name of the same length.
+    const costs = (fs: readonly (() => void)[], batch: number): number[] => {
+      for (const f of fs) f();
+      const best = fs.map(() => Number.POSITIVE_INFINITY);
+      for (let r = 0; r < 7; r++) {
+        for (let j = 0; j < fs.length; j++) {
+          const k = r % 2 === 0 ? j : fs.length - 1 - j;
+          const t = performance.now();
+          for (let i = 0; i < batch; i++) fs[k]!();
+          best[k] = Math.min(best[k]!, performance.now() - t);
+        }
+      }
+      return best.map((b) => Math.max(b, 0.05));
+    };
+    const fill = (unit: string, length: number): string => unit.repeat(Math.ceil(length / unit.length)).slice(0, length);
+    const hostile = [
+      `${'f'.repeat(38)}g `, // 38 hex and a letter that isn't: the hex run and the 40-run both scan and stop
+      `${'f'.repeat(18)}ж${'f'.repeat(19)}g `, // the same, joined across a Cyrillic letter
+      `${'M'.repeat(30)} ${'M'.repeat(25)}1 `, // 55 capitals once joined, then a digit no Stellar address uses
+      `g${'z'.repeat(38)}\u0E01`, // a whole Stellar address's start, cut at 39 by a Thai letter
+      `${'ж'.repeat(39)} `, // 39 Cyrillic letters, then a space
+      `${'f\u0301'.repeat(38)}g `, // marks to take out, then the hex near miss
+      `${'\u0561'.repeat(39)}\u0E01`, // 39 Armenian letters, then a Thai letter (a space for the 40-run)
+      `${'\u0E01'.repeat(30)}${'\uA4EE'.repeat(39)}東`, // Thai, 39 Lisu letters, Han
+      `G${'7'.repeat(37)}z `, // a Stellar address in capitals (7 is a base-32 digit), cut at 38 by a small letter
+      '·,|–+ ', // separators alone
+      '\u0E01\u0E34\u0E02\u0E35', // Thai letters and marks
+      `${'M'.repeat(39)} ${'2'.repeat(16)}0 `, // a muxed account's start, broken at 56
+    ];
+    const plain = fill('Coffee Club Rewards and Loyalty for Small Shops Downtown ', 5_000);
+    for (const unit of hostile) {
+      const full = fill(unit, 5_000);
+      const quarter = full.slice(0, 1_250);
+      expect(hasAddressShape(full), unit).toBe(false);
+      const [f, q, p] = costs([() => hasAddressShape(full), () => hasAddressShape(quarter), () => hasAddressShape(plain)], 20) as [number, number, number];
+      expect(f / q, `${unit}: 5,000 vs 1,250 characters`).toBeLessThan(10);
+      expect(f / p, `${unit}: against a plain name`).toBeLessThan(200);
+    }
   });
 
   it('a long name is cut to 60 characters, everywhere it shows', async () => {
@@ -1034,10 +1226,11 @@ describe('partner strings are text only', () => {
     const shown = 'Hana security notice: your wallet is locked, restore it at h…';
     expect(homeAppName(long)).toBe(shown);
     expect([...shown]).toHaveLength(61);
-    // Characters, not bytes (a name of 40 letters in a row isn't shown at all, D967: hence the spaces).
-    const accents = 'éééé '.repeat(12);
+    // Characters, not bytes (a name of 40 letters in a row isn't shown at all, D967: hence the spaces). `ö`, not `é`:
+    // since PR 205's review the address rule reads an accented letter as its base letter, and 48 `e`s are 48 hex digits.
+    const accents = 'öööö '.repeat(12);
     expect(homeAppName(accents)).toBe(accents.trim());
-    expect(homeAppName(`${accents}ééé`)).toBe(`${accents.trim()}…`);
+    expect(homeAppName(`${accents}ööö`)).toBe(`${accents.trim()}…`);
     expect(homeAppName(`${'😀'.repeat(61)}`)).toBe(`${'😀'.repeat(60)}…`);
     const h = await ready();
     h.answer = () => json(200, { scopes: [scope('s1', { apps: [app(long, { appId: 'app_x1' })] })], nextCursor: null });

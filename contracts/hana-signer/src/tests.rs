@@ -14,7 +14,9 @@ use crate::registry::{
     client_proof_nonce, client_proof_preimage, owner_action_nonce, owner_action_preimage, register_nonce, register_preimage, MAX_PENDING_CHANGE_BYTES,
     MAX_SPONSORED_PENDING_WITHOUT_CLIENTS, SHARED_ONLY_RESERVE_BYTES,
 };
-use crate::sessions::{ckd_request_bytes, session_message_bytes, session_nonce, session_nonce_preimage, SessionCommitment, KEY_INDEX_LIMIT};
+use crate::sessions::{
+    assert_app_key_not_identity, ckd_request_bytes, session_message_bytes, session_nonce, session_nonce_preimage, SessionCommitment, G1_IDENTITY_KEY, G2_IDENTITY_KEY, KEY_INDEX_LIMIT,
+};
 use crate::*;
 
 const NOW_MS: u64 = 1_800_000_000_000;
@@ -841,6 +843,155 @@ fn combined_login_derive_panics_revert_the_session() {
     assert_eq!(err, None);
     assert_eq!(c.get_session(pk(7)).unwrap().used, 1);
     assert_one_mpc_request(&format!("s1#google#{USER}#0"));
+}
+
+// ---- the identity app key (D969) ----
+
+/// A real app key (a·G1, a·G2) for a = 42, as `newAppKey` writes one. A test value, not a secret.
+const REAL_PK1: &str = "bls12381g1:6AkkMKhzM2A6YdNh8cy7Xc3YqQEE7qNWm6t8rMYYRVZeV5MhwReKMupHRRh6Zi7hDq";
+const REAL_PK2: &str =
+    "bls12381g2:22RSjYrt4whf4hUvu8C6ccV77URPcWBqsKimqhSHR3c4r2Urdk8vathXBebaN7Rar6bfw2nFH6nDF6MXwvYjBs4RhxDk9PUDGcAiYbnCEaQQ8qYSWx3UC6vjUDKD7o4w1akb";
+
+/// The identity in pk1, in pk2, and in both.
+fn identity_app_keys() -> [(&'static str, &'static str); 3] {
+    [(G1_IDENTITY_KEY, REAL_PK2), (REAL_PK1, G2_IDENTITY_KEY), (G1_IDENTITY_KEY, G2_IDENTITY_KEY)]
+}
+
+/// `size` bytes: the compressed encoding of the point at infinity (0xc0, then zeros).
+fn compressed_identity(size: usize) -> Vec<u8> {
+    let mut bytes = vec![0u8; size];
+    bytes[0] = 0xc0;
+    bytes
+}
+
+#[test]
+fn identity_key_texts_are_the_only_identity_encodings_the_host_accepts() {
+    ctx(RELAYER, NOW_MS);
+    for (text, prefix, size) in [(G1_IDENTITY_KEY, "bls12381g1:", 48), (G2_IDENTITY_KEY, "bls12381g2:", 96)] {
+        // The constant is base58 of 0xc0 ‖ zeros, and base58 gives that byte string no other text.
+        let bytes = near_sdk::bs58::decode(text.strip_prefix(prefix).unwrap()).into_vec().unwrap();
+        assert_eq!(bytes, compressed_identity(size));
+        assert_eq!(format!("{prefix}{}", near_sdk::bs58::encode(&bytes).into_string()), text);
+    }
+    // The host's decompression, which the MPC uses on each key, reads exactly that encoding as the point at infinity
+    // (uncompressed: the infinity flag 0x40, then zeros) ...
+    let infinity = |size: usize| {
+        let mut bytes = vec![0u8; size];
+        bytes[0] = 0x40;
+        bytes
+    };
+    assert_eq!(env::bls12381_p1_decompress(compressed_identity(48)), Some(infinity(96)));
+    assert_eq!(env::bls12381_p2_decompress(compressed_identity(96)), Some(infinity(192)));
+    // ... and refuses every other encoding with the infinity flag (with the sign bit, with any other bit set, without
+    // the compression flag), so the MPC would refuse those keys as malformed: none of them is a second identity text.
+    for size in [48, 96] {
+        let mut variants = vec![];
+        for (at, byte) in [(0, 0xe0), (0, 0xc1), (1, 0x01), (size - 1, 0x01), (0, 0x40)] {
+            let mut bytes = compressed_identity(size);
+            bytes[at] = if at == 0 { byte } else { bytes[at] | byte };
+            variants.push(bytes);
+        }
+        for bytes in variants {
+            let decompressed = if size == 48 { env::bls12381_p1_decompress(&bytes) } else { env::bls12381_p2_decompress(&bytes) };
+            assert_eq!(decompressed, None, "{size}-byte variant {:02x?} decompressed", &bytes[..2]);
+        }
+    }
+    // A real key decompresses to a point that is not the identity.
+    let real = near_sdk::bs58::decode(REAL_PK1.strip_prefix("bls12381g1:").unwrap()).into_vec().unwrap();
+    assert_ne!(env::bls12381_p1_decompress(&real).unwrap(), infinity(96));
+}
+
+#[test]
+fn derive_key_refuses_the_identity_app_key_before_counting_a_use() {
+    let mut c = setup();
+    open(&mut c, "session_a", "s1", 7, 0);
+    for (pk1, pk2) in identity_app_keys() {
+        let sig = ckd_sig(7, 1, pk1, pk2);
+        let (after, err) = as_receipt(c, |c| {
+            let _ = c.derive_key(pk(7), 1, sig, pk1.into(), pk2.into());
+        });
+        c = after;
+        assert!(err.as_deref().is_some_and(|m| m.contains("BLS key is the identity point")), "({pk1}, {pk2}): {err:?}");
+        assert_eq!(c.get_session(pk(7)).unwrap().used, 0);
+        assert!(get_created_receipts().is_empty(), "an MPC request was made");
+    }
+    // A real key derives, on counter 1 as if nothing had happened.
+    let (c, err) = as_receipt(c, |c| {
+        let _ = c.derive_key(pk(7), 1, ckd_sig(7, 1, REAL_PK1, REAL_PK2), REAL_PK1.into(), REAL_PK2.into());
+    });
+    assert_eq!(err, None);
+    assert_eq!(c.get_session(pk(7)).unwrap().used, 1);
+    let receipts = get_created_receipts();
+    assert_eq!(receipts.len(), 1);
+    let MockAction::FunctionCallWeight { args, .. } = &receipts[0].actions[0] else { panic!("not a function call") };
+    let args: Value = serde_json::from_slice(args).unwrap();
+    assert_eq!(args["request"]["app_public_key"], serde_json::json!({"AppPublicKeyPV": {"pk1": REAL_PK1, "pk2": REAL_PK2}}));
+}
+
+#[test]
+fn combined_login_refuses_the_identity_app_key_and_leaves_nothing() {
+    let mut c = setup();
+    for (pk1, pk2) in identity_app_keys() {
+        let sig = ckd_sig(7, 1, pk1, pk2);
+        let (after, err) = as_receipt(c, |c| {
+            let _ = c.create_session_and_derive(tok("session_a"), "s1".into(), pk(7), EXPIRES_MS, SALT.to_vec(), 0, 3, sig, pk1.into(), pk2.into(), None, None);
+        });
+        c = after;
+        assert!(err.as_deref().is_some_and(|m| m.contains("BLS key is the identity point")), "({pk1}, {pk2}): {err:?}");
+        assert_nothing_left(&c, 7, (0, 0));
+    }
+    // The same token then logs in with a real key.
+    let sig = ckd_sig(7, 1, REAL_PK1, REAL_PK2);
+    let (c, err) = as_receipt(c, |c| {
+        let _ = c.create_session_and_derive(tok("session_a"), "s1".into(), pk(7), EXPIRES_MS, SALT.to_vec(), 0, 3, sig, REAL_PK1.into(), REAL_PK2.into(), None, None);
+    });
+    assert_eq!(err, None);
+    assert_eq!(c.get_session(pk(7)).unwrap().used, 1);
+    assert_eq!(get_created_receipts().len(), 1);
+}
+
+#[test]
+fn identity_check_keeps_the_length_check_first_and_refuses_only_the_exact_texts() {
+    // An over-long key is still `BLS key too long`, whatever the other key is.
+    let long1 = format!("bls12381g1:{}", "A".repeat(502));
+    let long2 = format!("bls12381g2:{}", "B".repeat(502));
+    let mut c = setup();
+    open(&mut c, "session_a", "s1", 7, 0);
+    for (pk1, pk2) in [(G1_IDENTITY_KEY.to_string(), long2), (long1, G2_IDENTITY_KEY.to_string())] {
+        let sig = ckd_sig(7, 1, &pk1, &pk2);
+        let (after, err) = as_receipt(c, |c| {
+            let _ = c.derive_key(pk(7), 1, sig, pk1, pk2);
+        });
+        c = after;
+        assert!(err.as_deref().is_some_and(|m| m.contains("BLS key too long")), "{err:?}");
+    }
+    // Texts near the identity's are other keys (the MPC refuses them as malformed): the check passes them, as it
+    // passes any other text. The wrong prefix, a character more or less, a space, the other group's identity.
+    let near_misses = [
+        (G1_IDENTITY_KEY.replacen("g1", "g2", 1), REAL_PK2.to_string()),
+        (format!("{G1_IDENTITY_KEY}1"), REAL_PK2.to_string()),
+        (G1_IDENTITY_KEY[..G1_IDENTITY_KEY.len() - 1].to_string(), REAL_PK2.to_string()),
+        (format!(" {G1_IDENTITY_KEY}"), REAL_PK2.to_string()),
+        (REAL_PK1.to_string(), G2_IDENTITY_KEY.replacen("g2", "g1", 1)),
+        (REAL_PK1.to_string(), format!("{G2_IDENTITY_KEY}1")),
+        (REAL_PK1.to_string(), G2_IDENTITY_KEY[..G2_IDENTITY_KEY.len() - 1].to_string()),
+        (G2_IDENTITY_KEY.to_string(), G1_IDENTITY_KEY.to_string()),
+    ];
+    for (pk1, pk2) in &near_misses {
+        assert_app_key_not_identity(pk1, pk2);
+    }
+    for (pk1, pk2) in identity_app_keys() {
+        let err = std::panic::catch_unwind(|| assert_app_key_not_identity(pk1, pk2)).err().map(panic_msg);
+        assert!(err.as_deref().is_some_and(|m| m.contains("BLS key is the identity point")), "({pk1}, {pk2}): {err:?}");
+    }
+    // One near miss end to end: it reaches the MPC like any key.
+    let (pk1, pk2) = near_misses[1].clone();
+    let sig = ckd_sig(7, 1, &pk1, &pk2);
+    let (_, err) = as_receipt(c, |c| {
+        let _ = c.derive_key(pk(7), 1, sig, pk1, pk2);
+    });
+    assert_eq!(err, None);
+    assert_eq!(get_created_receipts().len(), 1);
 }
 
 #[test]

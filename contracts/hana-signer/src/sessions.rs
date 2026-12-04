@@ -49,6 +49,22 @@ pub const MAX_PRUNE: u32 = 100;
 const PRUNE_ON_CREATE: u32 = 3;
 const MAX_BLS_KEY_BYTES: usize = 512;
 
+/// The identity point (the point at infinity) as an app key, in the only texts NEAR's MPC reads as it:
+/// `bls12381g1:` / `bls12381g2:` ‖ base58 of the compressed encoding 0xc0 ‖ zeros (48 bytes in G1, 96 in G2). The MPC's
+/// key types take exactly 48 / 96 bytes (no uncompressed form), base58 gives each byte string one text, and the host's
+/// decompression (blst) takes the infinity flag only with every other bit zero. The MPC accepts the identity on purpose,
+/// for keys meant to be public (near/mpc `crates/contract/src/api/ckd.rs`); with a = 0 its answer `big_c` would be the
+/// wallet's secret itself, in a public receipt (D969).
+pub(crate) const G1_IDENTITY_KEY: &str = "bls12381g1:83VnBdpeT9ioHuUTBD2zcitXg7JqNiebUs5yxDaYaLgZYDLLk2gayHrJKNyRt4vBQB";
+pub(crate) const G2_IDENTITY_KEY: &str =
+    "bls12381g2:2995BcogDeU9PQxbssLWhG9J76ubezYVpjbceWnwcmRs9ypA2vYDikf8mpuzankQX6WMsDockieKarmDerS2xTPzR1dktiHiGkjvPpRYpDip6unu4WgtPqeCPtxqppMzuGwy";
+
+/// Refuses an app key that is the identity in `pk1` or `pk2` (D969). Exact comparisons: any other text is passed on
+/// to the MPC, which checks the key itself (on the curve, in the subgroup, e(pk1, g2) = e(g1, pk2)).
+pub(crate) fn assert_app_key_not_identity(pk1: &str, pk2: &str) {
+    assert!(pk1 != G1_IDENTITY_KEY && pk2 != G2_IDENTITY_KEY, "BLS key is the identity point");
+}
+
 /// A session as returned by `create_session` / `get_session`.
 #[near(serializers = [json])]
 #[derive(Clone, Debug, PartialEq)]
@@ -345,10 +361,12 @@ fn verify_session_signature(session_public_key: &[u8], signature: Vec<u8>, messa
 }
 
 impl HanaSigner {
-    /// `derive_key` with the signed `payload` given (the plain or the linked CKD payload).
+    /// `derive_key` with the signed `payload` given (the plain or the linked CKD payload). The contract's only call to
+    /// the MPC: every check of the app key is here, before the use is counted.
     fn derive_with(&mut self, session_public_key: Vec<u8>, counter: u64, signature: Vec<u8>, pk1: String, pk2: String, payload: &[u8]) -> Promise {
         self.assert_not_paused();
         assert!(pk1.len() <= MAX_BLS_KEY_BYTES && pk2.len() <= MAX_BLS_KEY_BYTES, "BLS key too long");
+        assert_app_key_not_identity(&pk1, &pk2);
         let path = self.use_session(&session_public_key, counter, signature, payload);
         self.note_opened(&path);
         mpc_contract::ext(self.mpc.clone())

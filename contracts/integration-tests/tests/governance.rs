@@ -544,6 +544,11 @@ async fn email_identity(w: &UpgradeWorld, sub: &str) -> Result<Value> {
     Ok(w.signer.view("get_identity").args_json(json!({"scope_id": "s1", "provider": EMAIL, "sub": sub})).await?.json()?)
 }
 
+/// How many CKD requests the mock MPC has recorded.
+async fn mpc_call_count(mpc: &Contract) -> Result<usize> {
+    Ok(mpc.view("get_calls").args_json(json!({"from_index": null, "limit": 100_000})).await?.json::<Vec<Value>>()?.len())
+}
+
 /// A v4 → v4 upgrade of the world's signer to `code` through the council (`propose_upgrade`, then anyone
 /// `execute_upgrade`s once due): `migrate` reports 4 → 4 and the account runs `code`.
 async fn upgrade_v4_in_place(w: &UpgradeWorld, code: &[u8]) -> Result<()> {
@@ -573,9 +578,12 @@ async fn upgrade_v4_in_place(w: &UpgradeWorld, code: &[u8]) -> Result<()> {
 /// call's receipt (`add_updater_key`) and its callback (`on_updater_key_added`), in the same transaction, which a test
 /// can't hold open across an upgrade (the world has a confirmed updater key and that key's pending issuer-key proposal).
 ///
-/// This test, like `login_gas_across_the_toolchain_step`, compares the pinned pre-step build with today's build of the
-/// same source. At the next change to `contracts/hana-signer`'s source it must be retired or re-pinned: `migrate` will
-/// no longer be 4 → 4 with every byte kept, and the 0.5 Tgas bound will measure the source change, not the toolchain.
+/// This test, like `login_gas_across_the_toolchain_step`, compares the pinned pre-step build with today's build. Since
+/// D969 today's source also refuses the identity app key (two string comparisons in `derive_with`, no state): the
+/// pending governed upgrade is the toolchain step and that refusal together, so the test now runs exactly that upgrade
+/// and checks, on the new build, that the identity key is refused for a session the old build opened and for an exit
+/// login, before any MPC request. Retire or re-pin it once that upgrade is live, or at the next source change that
+/// touches state: `migrate` would no longer be 4 → 4 with every byte kept.
 #[tokio::test]
 async fn v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path() -> Result<()> {
     let old = v4_pre_toolchain_wasm()?;
@@ -656,6 +664,24 @@ async fn v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path() ->
     let (_, ckd) = w.email_login(&w.e_member).await?;
     assert_eq!(ckd, w.expected_ckd(&path).await?, "the member opens its root's wallet");
     exit_logins_keep_paths(&w, &path, &e_root_path, "on the new build").await?;
+
+    // D969 on the new build: the identity app key is refused for the session the old build opened (no use counted)
+    // and for an exit login (no session, no exit count), before any MPC request.
+    let calls = mpc_call_count(&w.mpc).await?;
+    let used = w.signer.view("get_session").args_json(json!({"session_public_key": w.session.public_key()})).await?.json::<Value>()?["used"].as_u64().context("used")?;
+    w.session.counter = used;
+    let args = w.session.derive_args(G1_IDENTITY_KEY, G2_IDENTITY_KEY);
+    expect_failure(tx(w.relayer.call(&signer, "derive_key").args_json(args).gas(api_gas("derive_key")).transact().await), "BLS key is the identity point");
+    w.session.counter = used;
+    let now = w.now_ms().await?;
+    let mut exit = TestSession::new("s1", now + 25 * 60_000, 0, 3);
+    let jwt = w.issuer.jwt(EXIT_G, USER_SUB, Some(&exit.nonce(&signer)), now);
+    let args = exit.login_args(&jwt, G1_IDENTITY_KEY, G2_IDENTITY_KEY);
+    expect_failure(tx(w.relayer.call(&signer, "create_session_and_derive").args_json(args).gas(api_gas("create_session_and_derive")).transact().await), "BLS key is the identity point");
+    assert_eq!(w.signer.view("get_session").args_json(json!({"session_public_key": exit.public_key()})).await?.json::<Value>()?, Value::Null);
+    assert_eq!(mpc_call_count(&w.mpc).await?, calls, "a refused call reached the MPC");
+    let session_now = w.signer.view("get_session").args_json(json!({"session_public_key": w.session.public_key()})).await?.json::<Value>()?;
+    assert_eq!(session_now["used"].as_u64(), Some(used), "a refused derive counted a use");
 
     // The rollback: the old build back over state the new build wrote, again with no byte changed.
     let state_new = w.worker.view_state(&signer).await?;

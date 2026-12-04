@@ -888,6 +888,33 @@ describe('D865: an active member’s own notice, and its removal of itself', () 
     expect((await notice(t, run, 2)).t).toBe('stop');
   });
 
+  it('D962: a path that moves back to the identity’s own (the link removed during the sign-in) is still taken: the sign-in goes on with its own wallet, no notice', async () => {
+    // G is an active member of E's wallet when the vault reads it, so the vault plans E's path. The link is removed
+    // between that read and the chain step: the contract derives G's own path, the key fails its check against E's,
+    // and the re-read (the session and G's own view, on both providers) names G's own path. A move back to the signed-in
+    // identity's own path opens no shared wallet, so no notice is owed and the sign-in goes on (D962 item 3).
+    const b = new Browser();
+    b.backend.opened.add(hex(ik(E)));
+    b.backend.link(E, G, { active: true, effectiveAtMs: SINCE });
+    b.backend.overrides.set('/v1/login', () => {
+      const a = b.backend.accounts.get(hex(ik(E)))!;
+      a.members.splice(0);
+      a.epoch += 1;
+      a.unlinked.push(hex(ik(G)));
+      return undefined;
+    });
+    // A Google-only app: the sign-in has no follow-up channel, so any notice would be a relay write.
+    const t = await tab(b, ENV2);
+    const { reply } = await login(t, g);
+    expect(reply.error).toBeUndefined();
+    expect((reply.result as { addresses: unknown }).addresses).toEqual(addressesOf(pathOf(G)));
+    expect([...b.backend.sessions.values()][0]!.path).toBe(pathOf(G));
+    expect(b.backend.count('/v1/login')).toBe(1);
+    // The moved path was read (the branch under test), and nothing was written to the relay: no notice.
+    expect(b.backend.rpcCalls.map((c) => c.params.method_name)).toContain('get_session');
+    expect(b.backend.relayWrites).toHaveLength(0);
+  });
+
   it('D961: a link into another wallet (another root, the same start time) has another id, so a browser that answered That was me is asked again', async () => {
     const one = await memberLogin();
     const G2 = { provider: 'google', sub: '210248495921238986421' };

@@ -317,21 +317,9 @@ depend on each other at `^0.5.2`). Coming from 0.5.0 or earlier, follow those st
 **2026-12-04: users stay signed in longer** (a change on Journear's side, not an SDK release: nothing to install,
 and no code of yours changes. **Not yet live on `sandbox-dev`**; Journear will tell you when it is.)
 
-- Changed: a new app's session limit and idle limit are both 23 h 50 min. Before, they were 12 h, and 2 h without
-  use. **Every existing app is moved to the new limits**, also an app where other limits had been chosen.
-- What your users notice: someone who comes back to your site within about a day of signing in is still signed in,
-  however long they were away. Before, they signed in again after 2 hours away. A user who is signed in when the
-  change goes live keeps the end they had (at most 12 hours after they signed in) and gets the new limits at their
-  next sign-in. `expiresAtMs` is then the sign-in plus 23 h 50 min.
-- What your page notices: nothing new. A tab left open and unused for 2 hours drops the wallet's key from memory, as
-  before; the next signature now brings it back with one call to Journear Passport and no sign-in, where before it
-  ended the session. If Journear Passport can't be reached for that call, the request fails with `api_unavailable`
-  and `data.reason: 'share_unconfirmed'` and the user stays signed in: let them try again in a few seconds.
-- If your app uses auto-approve: covered transactions can now be signed for the whole day after sign-in, with nobody
-  at the computer, within your policy's limits.
-- To set shorter limits: **Login & sessions** on your app's page in the portal ([section 7](#7-app-settings)): a
-  session length from 1 hour, and an idle timeout from 15 minutes. On shared or public computers, choose shorter:
-  whoever uses the browser next has the wallet for as long as these limits allow, unless the user signs out.
+- Users now stay signed in for about a day (23 hours 50 minutes), where before it was 12 hours, or 2 hours without use.
+- Every existing app moves to the new limits. To set shorter ones, use **Login & sessions**.
+- No code change needed. If a request fails because Journear Passport can't be reached, let the user try again in a few seconds.
 
 **0.5.1** (after 0.5.0, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
 environments: `sandbox-dev`). Code written for 0.5.0 builds as it is: every change to the types is an addition. One
@@ -755,8 +743,10 @@ button.addEventListener('click', async () => {
   0.1–0.3 s).
 - **Sessions.** With the default `'session'` persistence the wallet survives reloads and new tabs for 23 h 50 min
   after the sign-in, whether the user comes back in between or not. Then `sessionExpired` fires and the user signs in
-  again. (Earlier the defaults were 12 h, and 2 h without use. Every existing app was moved to the new defaults with
-  this change.) You can set shorter limits, including a shorter idle limit, in the partner portal
+  again. The session's `expiresAtMs` is the sign-in plus the session limit. (Earlier the defaults were 12 h, and 2 h
+  without use. Every existing app was moved to the new defaults with this change. A user who was signed in when it
+  went live keeps the end they had, at most 12 hours after their sign-in, and gets the new limits at their next
+  sign-in.) You can set shorter limits, including a shorter idle limit, in the partner portal
   ([section 7](#7-app-settings)): on a shared or public computer a user who doesn't sign out leaves the wallet usable
   by the next person for as long as these limits allow, so choose them for where your users are. An open tab that
   sends the vault no request that uses the key (a signature, an export, revoking other devices, an auto-approve
@@ -2111,7 +2101,9 @@ page needs no code for this.
 
 Auto-signed requests don't extend the session's idle limit: only a signature the user approved in a Journear Passport popup does. A
 session that only auto-signs ends at your app's idle limit, and the user has to sign in again. If your app can run for
-longer than that on auto-approve alone, plan for that sign-in.
+longer than that on auto-approve alone, plan for that sign-in. With the default limits the idle limit is as long as
+the session, so covered requests can be signed for the whole day after sign-in, with nobody at the computer, within
+your policy's limits; set a shorter idle limit on **Login & sessions** to end such a session sooner.
 
 ## 10. React
 
@@ -2366,7 +2358,7 @@ window, not returned.
 | `config_mismatch` | Journear Passport's pages disagree about the signer, scope or client, or the scope doesn't match the on-chain registry (`data.reason: 'scope_mismatch'`) | report it to Journear; never retry around it |
 | `ckd_failed`, `derive_failed`, `pairing_failed`, `address_mismatch` | The key couldn't be produced (`derive_failed` with `data.reason: 'link_restart'`: a linking login was interrupted and its session revoked; `'webcrypto_unsupported'`: the browser has no Ed25519 in WebCrypto, so Journear Passport can't make the sign-in's session key: Chrome and Edge before 137, Firefox before 129, Safari before 17; `'webcrypto_failed'`: the browser refused to make the key, `data.error` the platform error's name; both in a login, `linkAccount()` and the export window's sign-in) | the user logs in again; with `webcrypto_unsupported`, ask them to update the browser or use another |
 | `session_consumed` | Someone replayed the login transaction first | the vault offers "Continue signing in" |
-| `rate_limited`, `app_suspended`, `origin_not_allowed`, `api_unavailable` | From Journear Passport's API (`rate_limited` also after 3 key exports of one account in an hour), or NEAR's RPC couldn't be read. `api_unavailable` with `data.reason`: `mainnet_demo_unconfirmed` (Journear's sandbox mainnet demo couldn't be confirmed on, section 12), `email_match_unavailable` (Journear Passport's email service didn't answer for a new Google user), `path_unconfirmed` (a linked sign-in method's wallet couldn't be confirmed on both of Journear Passport's NEAR providers), `path_disputed` (they disagree: report it), `share_unconfirmed` (a signature or an identity token: Journear Passport's API couldn't confirm for 3 minutes that this device is still signed in, "Signed out from Journear Passport" in section 4) | back off, or contact Journear |
+| `rate_limited`, `app_suspended`, `origin_not_allowed`, `api_unavailable` | From Journear Passport's API (`rate_limited` also after 3 key exports of one account in an hour), or NEAR's RPC couldn't be read. `api_unavailable` with `data.reason`: `mainnet_demo_unconfirmed` (Journear's sandbox mainnet demo couldn't be confirmed on, section 12), `email_match_unavailable` (Journear Passport's email service didn't answer for a new Google user), `path_unconfirmed` (a linked sign-in method's wallet couldn't be confirmed on both of Journear Passport's NEAR providers), `path_disputed` (they disagree: report it), `share_unconfirmed` (a signature or an identity token: Journear Passport's API couldn't confirm for 3 minutes that this device is still signed in, "Signed out from Journear Passport" in section 4; or it couldn't be reached when a tab left unused for 2 hours needed its key back, "Sessions" in section 4. The user stays signed in either way: try again in a few seconds) | back off, or contact Journear |
 | `near_*` reasons, and the codes of `hana.near.relay` and `hana.near.activate` | NEAR: refusals before Journear Passport's window, and Journear Passport's relay (`4100`, `rate_limited` or `api_unavailable` with the API's code in `data.reason`) | the table in [section 8, NEAR](#near-errors) |
 | `storage_unavailable` | The Journear Passport popup couldn't store what its next step needs (blocked or full browser storage). From `logout()` with `data.reason: 'logout_incomplete'`: the browser kept the saved sign-in and Journear Passport couldn't be reached; the user is signed out in that tab | ask the user to allow site data, or try another browser; after a `logout_incomplete`, let them sign out again |
 | `busy` | An export is already running, or a sponsored action of the same user (`data.reason: 'sponsor_in_flight'`) | wait |

@@ -234,20 +234,20 @@ describe('no control that can’t work: one line says why', () => {
     expect(length.getAttribute('aria-invalid')).toBeNull();
     fireEvent.blur(length);
     expect(length.getAttribute('aria-invalid')).toBe('true');
-    expect(screen.getByText('Enter a number of hours from 1 to 23.83 (23.83 hours is 23 hours 50 minutes).')).toBeTruthy();
+    expect(screen.getByText('Enter 1 to 23.83 hours.')).toBeTruthy();
     fireEvent.change(length, { target: { value: '8' } });
     expect(length.getAttribute('aria-invalid')).toBeNull();
     const idle = screen.getByLabelText(/^Idle timeout/u);
     fireEvent.change(idle, { target: { value: '600' } });
     // Longer than the length: said at once, with the number, before the field is left.
     expect(idle.getAttribute('aria-invalid')).toBe('true');
-    expect(screen.getByText('This is longer than the session length above (480 minutes). Enter 480 minutes or less.')).toBeTruthy();
+    expect(screen.getByText('Enter 480 minutes or less (the session length).')).toBeTruthy();
     fireEvent.blur(idle);
     expect(idle.getAttribute('aria-invalid')).toBe('true');
     expect(button).toHaveProperty('disabled', true);
     // Under the smallest: said once the field is left, as before.
     fireEvent.change(idle, { target: { value: '10' } });
-    expect(screen.getByText('Enter at least 15 minutes, and no more than the session length.')).toBeTruthy();
+    expect(screen.getByText('Enter at least 15 minutes.')).toBeTruthy();
     fireEvent.change(idle, { target: { value: '45' } });
     expect(within(bar).getByText('2 unsaved changes')).toBeTruthy();
     fireEvent.click(button);
@@ -265,8 +265,8 @@ describe('no control that can’t work: one line says why', () => {
     // Not 23.833333333333332: the length as the page's own limit names it.
     expect(length.value).toBe('23.83');
     expect(idle.value).toBe('1430');
-    expect(screen.getByText('The longest a user stays signed in after signing in. From 1 hour to 23 hours 50 minutes. New apps start at the longest, 23 hours 50 minutes.')).toBeTruthy();
-    expect(screen.getByText('Users are signed out after this long without opening the app or approving anything. From 15 minutes up to the session length. New apps start at the session length, so only the session length counts. If “Stay signed in across reloads” is off, users are signed out after 2 hours without use at most.')).toBeTruthy();
+    expect(screen.getByText('How long a user stays signed in. 1 hour to 23 hours 50 minutes.')).toBeTruthy();
+    expect(screen.getByText('Sign users out after this long without use. 15 minutes up to the session length.')).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Unsaved changes' })).toBeNull();
     // The page checks the fields itself: the browser's own number check must not hold the form back over the shown length.
     expect(length.closest('form')!.noValidate).toBe(true);
@@ -291,7 +291,7 @@ describe('no control that can’t work: one line says why', () => {
     fireEvent.change(length, { target: { value: '24' } });
     fireEvent.blur(length);
     expect(length.getAttribute('aria-invalid')).toBe('true');
-    expect(screen.getByText('Enter a number of hours from 1 to 23.83 (23.83 hours is 23 hours 50 minutes).')).toBeTruthy();
+    expect(screen.getByText('Enter 1 to 23.83 hours.')).toBeTruthy();
     fireEvent.change(length, { target: { value: '23.83' } });
     expect(length.getAttribute('aria-invalid')).toBeNull();
     expect(screen.queryByRole('region', { name: 'Unsaved changes' })).toBeNull();
@@ -373,7 +373,7 @@ describe('no control that can’t work: one line says why', () => {
     fireEvent.change(length, { target: { value: '8' } });
     expect(idle.value).toBe('600');
     expect(idle.getAttribute('aria-invalid')).toBe('true');
-    expect(screen.getByText('This is longer than the session length above (480 minutes). Enter 480 minutes or less.')).toBeTruthy();
+    expect(screen.getByText('Enter 480 minutes or less (the session length).')).toBeTruthy();
     let bar = screen.getByRole('region', { name: 'Unsaved changes' });
     expect(within(bar).getByRole('button', { name: 'Review and confirm with Google' })).toHaveProperty('disabled', true);
     fireEvent.change(idle, { target: { value: '480' } });
@@ -389,7 +389,7 @@ describe('no control that can’t work: one line says why', () => {
     fireEvent.change(length, { target: { value: '1' } });
     expect(idle.value).toBe('120');
     expect(idle.getAttribute('aria-invalid')).toBe('true');
-    expect(screen.getByText('This is longer than the session length above (60 minutes). Enter 60 minutes or less.')).toBeTruthy();
+    expect(screen.getByText('Enter 60 minutes or less (the session length).')).toBeTruthy();
     bar = screen.getByRole('region', { name: 'Unsaved changes' });
     expect(within(bar).getByText('Fix the highlighted field to save.')).toBeTruthy();
     fireEvent.change(idle, { target: { value: '60' } });

@@ -132,9 +132,8 @@ funds there.
 **Journear never asks you to approve anything from an email.** An email only tells you, or lets you cancel. Approving
 happens in the console, after a fresh Google sign-in.
 
-**Sessions.** A user stays signed in across reloads and tabs for about a day (23 hours 50 minutes) after signing in,
-even if they don't use the wallet in between. You can make this shorter, or sign users out sooner when they aren't
-using it, on **Login & sessions**. On shared computers, choose shorter. A user can also sign a device out from Passport Home, Journear Passport's own page at
+**Sessions.** Users stay signed in for about a day, even across reloads and tabs. You can shorten this on
+**Login & sessions**. On shared computers, choose shorter. A user can also sign a device out from Passport Home, Journear Passport's own page at
 `https://hana-id-auth-sandbox-dev.tingtc.workers.dev/home` (nothing links to it yet, so users go to that address; it
 will change with Journear's permanent addresses). Your open tab then shows signed out within about a minute (a few minutes
 in a tab nobody is using), with `disconnect` and `reason: 'signed_out'` (SDK 0.3.1 or later). Show "You were signed

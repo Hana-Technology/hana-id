@@ -2098,7 +2098,7 @@ A `home_address_mismatch` security event: Passport Home opened a wallet (to show
 
 - Note the cause and the fix in the decision log; if the database was written by someone else, follow the compromise playbook to its end.
 
-**Refs:** [`docs/operations.md#address-mismatch-reports-hot-db-migration-0036-d967`](operations.md#address-mismatch-reports-hot-db-migration-0036-d967) · **See also:** [api-or-cloudflare-compromised](#api-or-cloudflare-compromised)
+**Refs:** [`docs/operations.md#address-mismatch-reports-hot-db-migration-0037-d967`](operations.md#address-mismatch-reports-hot-db-migration-0037-d967), D967 (`docs/decisions.md`) · **See also:** [api-or-cloudflare-compromised](#api-or-cloudflare-compromised)
 
 <a id="updater-key-stolen"></a>
 

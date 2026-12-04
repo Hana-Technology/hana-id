@@ -16,6 +16,7 @@ import { codeHashOf, TGAS } from '../lib/near.ts';
 import { councilPolicy, readPin } from '../lib/sputnik.ts';
 import { SimChain } from './sim-chain.ts';
 import { ACCOUNT_OWNER, fcEntry, fullEntry, keychainKey, NOW, secretFragments, tempRoots, UPDATER, V1_UPDATER } from './sim-fixtures.ts';
+import { fakeSignerWasm } from './wasm-fixture.ts';
 
 const base: Manifest = { ...loadEnv('sandbox-dev'), ...ACCOUNT_OWNER };
 const council = base.council!;
@@ -80,7 +81,7 @@ beforeEach(() => {
   chain.globalScope = { id: 'global', owners: [{ Near: { account_id: base.owner } }], clients: base.googleClientIds.map((aud) => ['google', aud]), allow_shared: false };
   chain.scopes = { s8: { id: 's8', owners: [{ Near: { account_id: base.owner } }], clients: base.consoleAudiences.map(([p, a]) => [p, a]), allow_shared: false } };
   wasm = join(roots.dir, 'hana_signer.wasm');
-  writeFileSync(wasm, Buffer.from('v2 wasm'));
+  writeFileSync(wasm, fakeSignerWasm('v2 wasm'));
 });
 
 /** A v1 (batch B) contract with the hand-added v1 updater key in keys-updater.json. */

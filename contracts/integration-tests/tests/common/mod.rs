@@ -46,6 +46,14 @@ pub const GOVERNANCE_DELAY_MS: u64 = 30_000;
 /// The commit whose hana-signer is the v3 contract (email login and the link counter, on sandbox-dev since 2026-11-03):
 /// the develop commit batch H6 branched from. The v3 → v4 upgrade tests build its wasm (`v3_wasm`).
 pub const V3_COMMIT: &str = "81ebfa06bdacf20b33a34485045f15b2d008edae";
+/// The `next` commit merged into the develop commit sandbox-dev runs (develop 1a4d31f1, since 2026-12-03), with the same
+/// `contracts/hana-signer`: v4 built before the toolchain step, with near-sdk 5.24.0 and Rust 1.85.1 (that commit's own
+/// Cargo.lock and rust-toolchain.toml). Built as deploy-contract builds, on the dev Mac it gives sandbox-dev's code hash
+/// `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`. The toolchain-step tests build its wasm (`v4_pre_toolchain_wasm`).
+pub const V4_PRE_TOOLCHAIN_COMMIT: &str = "06ad22b049364861394d93f382cbada4fb1027db";
+/// The code hash sandbox-dev's signer runs (v4, since 2026-11-09). The toolchain-step test logs whether the pre-step
+/// build reproduces it here; it never asserts it, since another machine may build other bytes.
+pub const SANDBOX_DEV_V4_CODE_HASH: &str = "3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh";
 /// Hana Home's exit clients in the sandbox tests (the dedicated Google client and the issuer's Home audience, D474, D484).
 pub const EXIT_G: &str = "hana-exit.apps.googleusercontent.com";
 pub const EXIT_E: &str = "hana-home";
@@ -388,25 +396,45 @@ pub fn v3_wasm() -> Result<Vec<u8>> {
             if let Ok(path) = std::env::var("HANA_SIGNER_V3_WASM") {
                 return std::fs::read(&path).map_err(|e| format!("reading HANA_SIGNER_V3_WASM={path}: {e}"));
             }
-            build_v3().map_err(|e| format!("{e:#}"))
+            build_signer_at(V3_COMMIT, "v3").map_err(|e| format!("{e:#}"))
         })
         .clone()
         .map_err(|e| anyhow!(e))
 }
 
-fn build_v3() -> Result<Vec<u8>> {
+static V4_PRE_TOOLCHAIN_WASM: OnceLock<std::result::Result<Vec<u8>, String>> = OnceLock::new();
+
+/// The v4 hana-signer wasm as built before the toolchain step: `contracts/hana-signer` at `V4_PRE_TOOLCHAIN_COMMIT`,
+/// built as `v3_wasm` is (its own Cargo.lock and toolchain, `--no-abi`). `HANA_SIGNER_V4_PRE_TOOLCHAIN_WASM=<path>`
+/// overrides the build.
+pub fn v4_pre_toolchain_wasm() -> Result<Vec<u8>> {
+    V4_PRE_TOOLCHAIN_WASM
+        .get_or_init(|| {
+            if let Ok(path) = std::env::var("HANA_SIGNER_V4_PRE_TOOLCHAIN_WASM") {
+                return std::fs::read(&path).map_err(|e| format!("reading HANA_SIGNER_V4_PRE_TOOLCHAIN_WASM={path}: {e}"));
+            }
+            build_signer_at(V4_PRE_TOOLCHAIN_COMMIT, "v4-pre-toolchain").map_err(|e| format!("{e:#}"))
+        })
+        .clone()
+        .map_err(|e| anyhow!(e))
+}
+
+/// `contracts/hana-signer` at `commit`, exported with `git archive` into `target/<label>-src/<commit>` and built there
+/// with its own Cargo.lock and rust-toolchain.toml, into `target/wasm-<label>`.
+fn build_signer_at(commit: &str, label: &str) -> Result<Vec<u8>> {
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
-    let src = target.join("v3-src").join(V3_COMMIT);
+    let copies = target.join(format!("{label}-src"));
+    let src = copies.join(commit);
     let crate_dir = src.join("contracts").join("hana-signer");
     // The export and the manifest edit under the copy's lock (another test binary may be making the same copy).
-    let _lock = lock_beside(&target.join("v3-src"))?;
+    let _lock = lock_beside(&copies)?;
     if !crate_dir.join("Cargo.toml").exists() {
         std::fs::create_dir_all(&src)?;
-        let tar = target.join("v3-src").join(format!("{V3_COMMIT}.tar"));
+        let tar = copies.join(format!("{commit}.tar"));
         let repo = contracts_dir().parent().expect("repo root").to_path_buf();
-        let out = Command::new("git").arg("-C").arg(&repo).args(["archive", "--format=tar", "-o"]).arg(&tar).arg(V3_COMMIT).arg("contracts/hana-signer").output()?;
+        let out = Command::new("git").arg("-C").arg(&repo).args(["archive", "--format=tar", "-o"]).arg(&tar).arg(commit).arg("contracts/hana-signer").output()?;
         if !out.status.success() {
-            bail!("git archive {V3_COMMIT} failed (is the commit in this clone?): {}", String::from_utf8_lossy(&out.stderr));
+            bail!("git archive {commit} failed (is the commit in this clone?): {}", String::from_utf8_lossy(&out.stderr));
         }
         let out = Command::new("tar").arg("-xf").arg(&tar).arg("-C").arg(&src).output()?;
         if !out.status.success() {
@@ -418,10 +446,10 @@ fn build_v3() -> Result<Vec<u8>> {
     let manifest = crate_dir.join("Cargo.toml");
     let text = std::fs::read_to_string(&manifest)?;
     if !text.lines().any(|l| l.trim() == "[workspace]") {
-        std::fs::write(&manifest, format!("{text}\n# Added by the sandbox tests: a standalone copy (see tests/common/mod.rs build_v3).\n[workspace]\n"))?;
+        std::fs::write(&manifest, format!("{text}\n# Added by the sandbox tests: a standalone copy (see tests/common/mod.rs build_signer_at).\n[workspace]\n"))?;
     }
     // `--no-abi`, as deploy-contract builds the code it deploys (scripts/lib/deploy-run.ts).
-    build_wasm_at(&crate_dir, "hana_signer.wasm", &target.join("wasm-v3"), &["--no-abi"])
+    build_wasm_at(&crate_dir, "hana_signer.wasm", &target.join(format!("wasm-{label}")), &["--no-abi"])
 }
 
 static SPUTNIK_WASM: OnceLock<std::result::Result<Vec<u8>, String>> = OnceLock::new();

@@ -6,7 +6,7 @@ rules name and their commands, the baseline as the README states it and why (D74
 third-party code, the AI use, the tracks against their prompts, and what the submission cannot meet yet.
 `TODO(submit)` marks what the team does before submitting; `hackathon-public-checklist.md` step 8 lists them all.
 
-Last verified against code: 2026-11-13 (branch `docs/hackathon-stamps`, docs only, against `develop` @ 2cd30973 (83ac508c, merged with PR 62): the
+Last verified against code: 2026-12-04 (branch `chore/contract-toolchain-upgrade`, from `next` @ `eeff1265`, not merged, not deployed: only the Rust versions in item 6 and the `near-sdk` row, after hana-signer's toolchain step; nothing else re-read); 2026-11-13 (branch `docs/hackathon-stamps`, docs only, against `develop` @ 2cd30973 (83ac508c, merged with PR 62): the
 write-up now leads with the NEAR-only stamps demo (the new "The hosted demos" section, the rules table's Q-011 and
 Q-012 rows, the risks, the counts and the baseline's commit count, the stamps contract in "What is judged", the
 libraries, the tracks and what can't be met; the stamps contract's views, keys and transactions read from public
@@ -99,7 +99,7 @@ Q-016 (payout) don't change anything here.
    starts per IP address per 10 minutes and 30 a day; a NEAR relay budget of 3 NEAR a day per app and 6 for the
    environment. Many judges on one day, or behind one address, can reach them (checklist step 9). Google sign-in works
    only for listed testers.
-6. A screening agent that runs `corepack pnpm verify --all` needs Rust 1.85.1, `cargo-near` 0.22.0, gitleaks and
+6. A screening agent that runs `corepack pnpm verify --all` needs Rust 1.95.0 and 1.85.1, `cargo-near` 0.22.0, gitleaks and
    Playwright's browsers, downloads `near-sandbox` and Cargo's crates on first use, and takes about 15 minutes on a fast
    machine (15m19s on 2026-11-13 in a fresh worktree, the Rust targets built from scratch); the README says so. A README claim that doesn't hold in that run is the main screening risk.
 7. The stamps contract pays for its own storage (about 19.9 NEAR on 2026-11-13) and anyone can fill it at about the
@@ -254,7 +254,7 @@ Versions as pinned on 2026-11-13 (the `package.json` and `Cargo.toml` files; the
 
 | Crate | Version | Used in | For |
 |---|---|---|---|
-| `near-sdk` | 5.9 | `contracts/hana-signer`, `contracts/hana-stamps`, `contracts/hana-guestbook`, `contracts/mock-mpc` | the contract framework (`env::ed25519_verify` for the stamps' NEP-413 check) |
+| `near-sdk` | 5.30.2 (`contracts/hana-signer`, since 2026-12-04); 5.9, locked at 5.24.0 (the others) | `contracts/hana-signer`, `contracts/hana-stamps`, `contracts/hana-guestbook`, `contracts/mock-mpc` | the contract framework (`env::ed25519_verify` for the stamps' NEP-413 check) |
 | `num-bigint` | 0.4 | `contracts/hana-signer` | RSA modular exponentiation in `oidc.rs` `verify_rs256` |
 | `borsh`, `serde`, `schemars`, `base64` | 1.3, 1, 0.8, 0.22 | the contracts | state and JSON encoding |
 | `near-workspaces` | =0.23.0 | `contracts/integration-tests` | starts a local `near-sandbox` node per test |

@@ -9,7 +9,7 @@
 -- the CHECK refuses it, and the whole file rolls back with the old table untouched: D1 runs the file as one
 -- transaction). No other table, index, trigger or view is touched, and no trigger or view names `security_events`.
 -- Applied by the Tech Lead on a deployed env, with `ledger-check`'s snapshot before and comparison after, before the
--- API that writes the kind (docs/operations.md "Address mismatch reports (hot-DB migration 0036, D967)"). Until then
+-- API that writes the kind (docs/operations.md "Address mismatch reports (hot-DB migration 0037, D967)"). Until then
 -- the API's write fails and the report is answered 503; nothing on the page depends on it.
 CREATE TABLE security_events_new (
   id          TEXT PRIMARY KEY,

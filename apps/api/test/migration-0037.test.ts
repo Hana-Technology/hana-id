@@ -1,4 +1,4 @@
-// Migration 0036 (D967): `security_events` rebuilt with one more kind, `home_address_mismatch`. Applied to a database
+// Migration 0037 (D967): `security_events` rebuilt with one more kind, `home_address_mismatch`. Applied to a database
 // holding a row of every kind before it, emailed or not, with and without an org, app and scope: every row is kept,
 // unchanged; the table's SQL is the old one with exactly the new kind added; its index is back; nothing else in the
 // schema changes (asked of `sqlite_schema`); the new kind is taken and an unknown one still refused; the copy check
@@ -9,7 +9,7 @@ import { SECURITY_EVENT_KINDS } from '@hana-id/console-core';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 const db = env.FRESH_DB;
-const FILE = '0036_home_address_mismatch.sql';
+const FILE = '0037_home_address_mismatch.sql';
 const NEW_KIND = 'home_address_mismatch';
 const OLD_KINDS = SECURITY_EVENT_KINDS.filter((k) => k !== NEW_KIND);
 type Obj = { type: string; name: string; tbl_name: string; sql: string | null };
@@ -49,7 +49,7 @@ beforeAll(async () => {
   await applyD1Migrations(db, migrations.slice(0, at + 1));
 });
 
-describe('migration 0036_home_address_mismatch', () => {
+describe('migration 0037_home_address_mismatch', () => {
   it('keeps every row unchanged; the table is the old one with exactly the new kind; nothing else in the schema changes', async () => {
     expect(await rows()).toEqual(beforeRows);
     const after = await schema();

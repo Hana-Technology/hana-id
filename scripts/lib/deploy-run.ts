@@ -42,6 +42,7 @@ import { setManifestStrings } from './manifest-edit.ts';
 import { codeHashOf, explorerTx, formatNear, hasFullAccess, NearRpc, nearToYocto, STORAGE_YOCTO_PER_BYTE, TGAS } from './near.ts';
 import { ownerRoute, type OwnerTxOptions, sendOwnerCall } from './owner-tx.ts';
 import { readPin, readPolicyTemplate, type SputnikPolicy } from './sputnik.ts';
+import { signerWasmProblem } from './wasm-imports.ts';
 
 export const DEPLOY_USAGE = `Usage: deploy-contract.ts <env> [--yes] [--relayer-keys 3] [--relayer-allowance 2]
                           [--owner-relayer-keys 1] [--owner-relayer-allowance 0.5]
@@ -78,7 +79,8 @@ export const DEFAULT_OWNER_ALLOWANCE_NEAR = '0.5';
 export const DEFAULT_HOME_ALLOWANCE_NEAR = '5';
 
 const CONTRACT_DIR = join(repoRoot, 'contracts', 'hana-signer');
-const WASM_CANDIDATES = [join(CONTRACT_DIR, 'target', 'near', 'hana_signer.wasm'), join(CONTRACT_DIR, 'target', 'wasm32-unknown-unknown', 'release', 'hana_signer.wasm')];
+/** Where cargo-near puts the wasm. Only a cargo-near build is deployed: no plain-cargo fallback (wasm-imports.ts, D966). */
+const BUILT_WASM = join(CONTRACT_DIR, 'target', 'near', 'hana_signer.wasm');
 const GAS_INIT = 100n * TGAS;
 const GAS_EXECUTE_UPGRADE = 300n * TGAS;
 
@@ -133,25 +135,49 @@ function writeManifestFields(name: string, fields: Record<string, string>): void
 
 const cargoEnv = () => ({ ...process.env, PATH: `${join(homedir(), '.cargo', 'bin')}:${process.env.PATH ?? ''}` });
 
-function hasCargoNear(): boolean {
+/** The cargo-near version deploy-contract builds with: another version can build different bytes (another code hash). */
+export const CARGO_NEAR_VERSION = '0.22.0';
+
+/** `cargo near --version`'s output (e.g. `cargo-near-near 0.22.0`), or null when cargo-near isn't installed. */
+function cargoNearVersionOutput(): string | null {
   const r = spawnSync('cargo', ['near', '--version'], { env: cargoEnv(), encoding: 'utf8' });
-  return r.status === 0;
+  return r.status === 0 ? `${r.stdout ?? ''}`.trim() : null;
 }
 
-function cargoBuildWasm(log: (line: string) => void): string {
-  const useCargoNear = hasCargoNear();
-  const [cmd, args, out] = useCargoNear
-    ? (['cargo', ['near', 'build', 'non-reproducible-wasm', '--no-abi'], WASM_CANDIDATES[0]] as const)
-    : (['cargo', ['build', '--target', 'wasm32-unknown-unknown', '--release'], WASM_CANDIDATES[1]] as const);
-  log(`  $ ${cmd} ${args.join(' ')}${useCargoNear ? '' : '   (cargo-near not installed; plain cargo build)'}`);
-  const r = spawnSync(cmd, [...args], { cwd: CONTRACT_DIR, env: cargoEnv(), stdio: 'inherit' });
+/** Thrown when cargo-near is missing: a plain cargo build would make a wasm that must not go on chain. */
+export const CARGO_NEAR_MISSING =
+  'cargo-near is not installed: install cargo-near 0.22.0 (cargo install cargo-near --version 0.22.0 --locked). A plain cargo build is no longer a fallback: from near-sdk 5.27.0 on, near-sdk uses NEAR\'s host functions only when cargo-near builds it.';
+
+/** Null when `output` (from `cargo near --version`) is the pinned cargo-near; otherwise what to do. */
+export function cargoNearProblem(output: string | null): string | null {
+  if (output === null) return CARGO_NEAR_MISSING;
+  const version = /(\d+\.\d+\.\d+\S*)\s*$/u.exec(output)?.[1] ?? null;
+  if (version === CARGO_NEAR_VERSION) return null;
+  const found = version ? `cargo-near ${version} is installed` : `cargo-near's version could not be read ("${output}")`;
+  return `${found}, but the contract must be built with cargo-near ${CARGO_NEAR_VERSION} (another version can build a different wasm). Install it: cargo install cargo-near --version ${CARGO_NEAR_VERSION} --locked`;
+}
+
+export function cargoBuildWasm(log: (line: string) => void, versionOutput: () => string | null = cargoNearVersionOutput): string {
+  const problem = cargoNearProblem(versionOutput());
+  if (problem) throw new Error(problem);
+  const args = ['near', 'build', 'non-reproducible-wasm', '--no-abi'];
+  log(`  $ cargo ${args.join(' ')}`);
+  const r = spawnSync('cargo', args, { cwd: CONTRACT_DIR, env: cargoEnv(), stdio: 'inherit' });
   if (r.status !== 0) throw new Error(`Wasm build failed (exit ${r.status})`);
-  if (!out || !existsSync(out)) throw new Error(`Build finished but ${out} is missing`);
-  return out;
+  if (!existsSync(BUILT_WASM)) throw new Error(`Build finished but ${BUILT_WASM} is missing`);
+  return BUILT_WASM;
 }
 
 function builtWasm(): string | null {
-  return WASM_CANDIDATES.find((p) => existsSync(p)) ?? null;
+  return existsSync(BUILT_WASM) ? BUILT_WASM : null;
+}
+
+/** The wasm at `path`, refused unless its imports show a cargo-near build of hana-signer. */
+function readSignerWasm(path: string): Buffer {
+  const code = readFileSync(path);
+  const problem = signerWasmProblem(code);
+  if (problem) throw new Error(`Refusing to deploy ${path}: ${problem}`);
+  return code;
 }
 
 interface Ctx {
@@ -290,7 +316,7 @@ async function execute(c: Ctx, step: DeployStep, creds: Partial<Record<Role, Loa
   const wasm = (): Buffer => {
     const wasmPath = state.wasmPath ?? c.existingWasm();
     if (!wasmPath) throw new Error('No wasm: build it or pass --wasm');
-    const code = readFileSync(wasmPath);
+    const code = readSignerWasm(wasmPath);
     log(`    wasm ${wasmPath} (${code.length} bytes, code_hash ${codeHashOf(code)})`);
     return code;
   };
@@ -434,6 +460,10 @@ export async function deployMain(argv: readonly string[], deps: DeployDeps = def
   const existingWasm = deps.existingWasm ?? builtWasm;
   const wasmArg = args.str('wasm');
   if (wasmArg && !existsSync(wasmArg)) throw new CliError(`--wasm ${wasmArg} does not exist`);
+  if (wasmArg) {
+    const problem = signerWasmProblem(readFileSync(wasmArg));
+    if (problem) throw new CliError(`--wasm ${wasmArg}: ${problem}`);
+  }
 
   if (args.flag('creation-plan')) {
     if (args.flag('yes')) throw new CliError('--creation-plan only prints; it never sends (drop --yes)');
@@ -493,6 +523,11 @@ export async function deployMain(argv: readonly string[], deps: DeployDeps = def
     knownOwners: (args.str('known-owner') ?? '').split(',').map((a) => a.trim()).filter(Boolean),
   };
   if (options.skipBuild && !wasmArg && !existingWasm()) throw new CliError('--skip-build but no built wasm found');
+  if (options.skipBuild && !wasmArg) {
+    const built = existingWasm()!;
+    const problem = signerWasmProblem(readFileSync(built));
+    if (problem) throw new CliError(`--skip-build: ${built}: ${problem}`);
+  }
 
   log(`Environment ${m.name} (${m.network}, RPC ${m.rpc})`);
   log(`  signer ${m.signer} · relayer ${m.relayer} · owner ${m.owner} (${m.ownerKind === 'sputnik' ? 'council DAO' : 'account'}) · mpc ${m.mpc} (CKD domain ${m.ckdDomainId})\n`);

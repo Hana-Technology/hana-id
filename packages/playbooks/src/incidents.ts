@@ -1319,7 +1319,7 @@ const platformAuthFailures: Playbook = {
   related: ['platform-quota'],
 };
 
-// D967: Passport Home found a wallet's own address differs from Journear's record (migration 0036).
+// D967: Passport Home found a wallet's own address differs from Journear's record (migration 0037).
 const homeAddressMismatch: Playbook = {
   id: 'home-address-mismatch',
   title: 'Passport Home: a wallet’s address differs from Journear’s record',
@@ -1343,7 +1343,7 @@ const homeAddressMismatch: Playbook = {
   ],
   verify: ['The record and the wallet agree (the person sees no warning when they open the wallet again), and no further `home_address_mismatch` row for the scope.'],
   followUps: ['Note the cause and the fix in the decision log; if the database was written by someone else, follow the compromise playbook to its end.'],
-  refs: ['docs/operations.md#address-mismatch-reports-hot-db-migration-0036-d967'],
+  refs: ['docs/operations.md#address-mismatch-reports-hot-db-migration-0037-d967', 'D967'],
   related: ['api-or-cloudflare-compromised'],
 };
 

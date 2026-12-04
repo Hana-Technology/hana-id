@@ -66,6 +66,7 @@ alert kind means: `docs/operations.md` "Watchdog alerts (runbook)".
 | [Many look-ups of one network’s people across its apps](#link-lookup-volume) | warning | — |
 | [A network’s platform key reached a limit](#platform-quota) | warning | — |
 | [Many failed requests for one platform key](#platform-auth-failures) | warning | — |
+| [Passport Home: a wallet’s address differs from Journear’s record](#home-address-mismatch) | critical | — |
 | [`KEYS_UPDATER_KEY` stolen (API secrets leaked)](#updater-key-stolen) | critical | — |
 | [A relayer key stolen (session pool or owner pool)](#relayer-key-stolen) | warning | — |
 | [`VAULT_KEK` leaked (and routine rotation)](#vault-kek-leaked) | critical | — |
@@ -2062,6 +2063,42 @@ A `platform_auth_failures` security event: ten or more requests in a minute name
 - If a shared egress address was the cause, remind the network that a production backend needs a dedicated egress IP (docs/operations.md “Platform API”).
 
 **Refs:** D927 (`docs/decisions.md`), D930 (`docs/decisions.md`), [`docs/operations.md#platform-api-hot-db-migration-0032-d927`](operations.md#platform-api-hot-db-migration-0032-d927) · **See also:** [platform-quota](#platform-quota)
+
+<a id="home-address-mismatch"></a>
+
+### Passport Home: a wallet’s address differs from Journear’s record
+
+`home-address-mismatch` · critical
+
+A `home_address_mismatch` security event: Passport Home opened a wallet (to show its addresses or to move it) and an address on Journear's record for it differs from the one the wallet itself gives. The person was warned on the page and shown only the wallet's own addresses; where the page couldn't prove the wallet was theirs (an account root's path, or an answer it looked up on NEAR), it stopped and showed nothing.
+
+**Signals**
+
+- A `home_address_mismatch` row in the admin's security events, emailed by the feed: the wallet's scope, the person's Support ID, `chains` (which differ), `outcome` (`shown`: the page went on with the wallet's own addresses; `stopped`: it showed nothing), `path` (`own` or `root`), `source` (`api`: the API's own answer; `near`: one the page looked up on NEAR) and the UTC day. At most one a person, wallet and day. Never an address.
+
+**Impact**
+
+- Journear's wallet directory (D1) holds an address for this person that isn't their wallet's: an app or a support answer that reads the record could send someone's funds to an address that isn't theirs. It may be a bug in recording addresses, or someone who can write to the API's database or answer for the API.
+- Several reports in a short time, or from several wallets, point at the API or its database being changed by someone else.
+- How urgent: now.
+
+**Steps**
+
+1. **Compare the record with the wallet** (who: a founder). In the admin portal's Users screen, find the person by the Support ID and read the wallet's recorded addresses for the chains named. Ask the person (through support, never by asking them to paste an address from elsewhere) to open Passport Home themselves and read the addresses it shows after “Show my addresses”: those are worked out from the wallet itself.
+
+2. **If the record is wrong** (who: a founder). Look in the `app_changes` and directory history for when that address was written and by which request. One row wrong after a known bug: fix the record and the bug. More than one, or a write nobody can explain: treat it as a compromise of the API or its database (playbook `api-or-cloudflare-compromised`).
+
+3. **If the page stopped (`outcome: stopped`)** (who: a founder). The page refused to trust an answer it couldn't prove: on an account root's path, or with an answer looked up on NEAR. Check the identity's links on chain (`get_identity`) and whether the NEAR RPC providers agree; a disagreement there is its own incident.
+
+**Verify**
+
+- The record and the wallet agree (the person sees no warning when they open the wallet again), and no further `home_address_mismatch` row for the scope.
+
+**Follow-ups**
+
+- Note the cause and the fix in the decision log; if the database was written by someone else, follow the compromise playbook to its end.
+
+**Refs:** [`docs/operations.md#address-mismatch-reports-hot-db-migration-0036-d967`](operations.md#address-mismatch-reports-hot-db-migration-0036-d967) · **See also:** [api-or-cloudflare-compromised](#api-or-cloudflare-compromised)
 
 <a id="updater-key-stolen"></a>
 

@@ -909,16 +909,23 @@ button.home-row:focus-visible {
   margin-top: var(--jp-space-3);
 }
 
+/* D967: the opening for the addresses alone stands in the line's place, inside the card: no rule or space of its own above. */
+.home-addresses > #home-addresses-closed > .home-export {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
 /* Inside the card's padding: the system's alert is 100% wide, which with a margin would run past the card. */
 .home-addresses > #home-address-mismatch {
   width: auto;
   margin: var(--jp-space-4) var(--jp-space-4) 0;
 }
 
-/* D967: an address from Journear's records only, in short form: never selected, so never copied, even in part. */
-.home-address-short {
-  -webkit-user-select: none;
-  user-select: none;
+/* D967: a chain on record whose address stays hidden until the wallet is opened here. */
+.home-address-hidden {
+  margin: 0;
+  color: var(--jp-fg-muted);
 }
 
 .home-address {

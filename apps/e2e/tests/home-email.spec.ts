@@ -13,7 +13,7 @@ import type { BrowserContext, Page, TestInfo } from '@playwright/test';
 import type { GoogleStub } from '../src/google-stub.ts';
 import { API_URL, AUTH_ORIGIN, EXIT_CLIENT_ID, ISSUER_URL } from '../src/stack.ts';
 import { chooseAccount, clickAction, clickClosing, clickUntilTaken, expect, guardedClick, login, newApp, okValue, openPartner, test, waitPersisted, walletDirectory } from './fixtures.ts';
-import { HOME_CORS, homeTab, shortAddress, shots, signIn } from './home-steps.ts';
+import { HOME_CORS, homeTab, shots, signIn } from './home-steps.ts';
 
 const rand = (): string => crypto.randomUUID().replace(/-/gu, '').slice(0, 10);
 const newSub = (): string => `1${Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => String(b % 10)).join('')}`;
@@ -120,8 +120,8 @@ test('an email user signs in to Hana Home with a code and sees their app and add
   await expect(card.locator('> .badge')).toHaveText('Safe if the app closes');
   await shots(home, 'h10-04-signed-in-list', browserName);
   await card.click();
-  await expect(home.locator('#home-address-short-stellar')).toHaveText(shortAddress(wallet.stellar));
-  await expect(home.locator('#home-address-short-evm')).toHaveText(shortAddress(wallet.evm));
+  await expect(home.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden until you open your wallet.');
+  await expect(home.locator('#home-address-hidden-evm')).toHaveText('Ethereum-style (Ethereum and similar networks): hidden until you open your wallet.');
   // Memory only: Hana Home added nothing to storage (no device ticket either) and nothing to its address.
   expect(await storage()).toEqual({ ...stored, url: `${AUTH_ORIGIN}/home` });
 

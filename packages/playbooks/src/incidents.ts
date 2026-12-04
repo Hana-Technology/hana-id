@@ -1319,6 +1319,34 @@ const platformAuthFailures: Playbook = {
   related: ['platform-quota'],
 };
 
+// D967: Passport Home found a wallet's own address differs from Journear's record (migration 0036).
+const homeAddressMismatch: Playbook = {
+  id: 'home-address-mismatch',
+  title: 'Passport Home: a wallet’s address differs from Journear’s record',
+  kind: 'incident',
+  severity: 'critical',
+  status: 'live',
+  summary:
+    "A `home_address_mismatch` security event: Passport Home opened a wallet (to show its addresses or to move it) and an address on Journear's record for it differs from the one the wallet itself gives. The person was warned on the page and shown only the wallet's own addresses; where the page couldn't prove the wallet was theirs (an account root's path, or an answer it looked up on NEAR), it stopped and showed nothing.",
+  signals: [
+    "A `home_address_mismatch` row in the admin's security events, emailed by the feed: the wallet's scope, the person's Support ID, `chains` (which differ), `outcome` (`shown`: the page went on with the wallet's own addresses; `stopped`: it showed nothing), `path` (`own` or `root`), `source` (`api`: the API's own answer; `near`: one the page looked up on NEAR) and the UTC day. At most one a person, wallet and day. Never an address.",
+  ],
+  impact: [
+    "Journear's wallet directory (D1) holds an address for this person that isn't their wallet's: an app or a support answer that reads the record could send someone's funds to an address that isn't theirs. It may be a bug in recording addresses, or someone who can write to the API's database or answer for the API.",
+    'Several reports in a short time, or from several wallets, point at the API or its database being changed by someone else.',
+    'How urgent: now.',
+  ],
+  steps: [
+    { title: 'Compare the record with the wallet', who: 'a founder', detail: "In the admin portal's Users screen, find the person by the Support ID and read the wallet's recorded addresses for the chains named. Ask the person (through support, never by asking them to paste an address from elsewhere) to open Passport Home themselves and read the addresses it shows after “Show my addresses”: those are worked out from the wallet itself." },
+    { title: 'If the record is wrong', who: 'a founder', detail: "Look in the `app_changes` and directory history for when that address was written and by which request. One row wrong after a known bug: fix the record and the bug. More than one, or a write nobody can explain: treat it as a compromise of the API or its database (playbook `api-or-cloudflare-compromised`)." },
+    { title: 'If the page stopped (`outcome: stopped`)', who: 'a founder', detail: "The page refused to trust an answer it couldn't prove: on an account root's path, or with an answer looked up on NEAR. Check the identity's links on chain (`get_identity`) and whether the NEAR RPC providers agree; a disagreement there is its own incident." },
+  ],
+  verify: ['The record and the wallet agree (the person sees no warning when they open the wallet again), and no further `home_address_mismatch` row for the scope.'],
+  followUps: ['Note the cause and the fix in the decision log; if the database was written by someone else, follow the compromise playbook to its end.'],
+  refs: ['docs/operations.md#address-mismatch-reports-hot-db-migration-0036-d967'],
+  related: ['api-or-cloudflare-compromised'],
+};
+
 export const INCIDENT_PLAYBOOKS: readonly Playbook[] = [
   homeBudgetHigh,
   nearRelayBudgetHigh,
@@ -1337,6 +1365,7 @@ export const INCIDENT_PLAYBOOKS: readonly Playbook[] = [
   linkLookupVolume,
   platformQuota,
   platformAuthFailures,
+  homeAddressMismatch,
   updaterKeyStolen,
   relayerKeyStolen,
   vaultKekLeaked,

@@ -130,17 +130,6 @@ export function maskedAddress(address: string): string {
   return `${shown}•••@${address.slice(at + 1)}`;
 }
 
-/**
- * A wallet address in short form (D967): its first 6 and last 4 characters around an ellipsis ("GA7QYN…VSGZ"), for an
- * address the page hasn't checked against the wallet itself. Enough to recognise it, never enough to copy or type it.
- * An address of 12 characters or fewer has no short form worth the name: it is hidden whole.
- */
-export function shortAddress(address: string): string {
-  const chars = Array.from(address);
-  if (chars.length <= 12) return '…';
-  return `${chars.slice(0, 6).join('')}…${chars.slice(-4).join('')}`;
-}
-
 /** D853: how a page names an error's code and its request for support, below the plain sentence. */
 export const supportCode = (code: string): string => `Error code (for support): ${code}`;
 export const supportRequest = (id: string): string => `Request ID (for support): ${id}`;

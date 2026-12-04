@@ -14,6 +14,14 @@
 //   5. the wallet's three addresses (Stellar, EVM, NEAR) are worked out and shown; the user picks a chain, types EXPORT,
 //      and uses Show key or Copy key. NEAR's screens add what is true of NEAR alone (homeExportNearNotes, D779, D780).
 //
+// D967: the same steps 1 to 4 also open the wallet for its addresses alone (`showAddresses`, the Addresses tab's "Show
+// my addresses"), with the same checks on the way in (a click, the fresh sign-in, the same account, never from a link,
+// the coverage read on NEAR, the path, the pairing check, the refused differences). On that path the wallet's three
+// addresses are worked out from PRK and PRK is zeroed at once: it is never kept, no 5-minute timer starts, no key screen
+// or key word is shown, and the addresses go to the Addresses tab. Any key afterwards takes a new sign-in.
+// A difference between an address on record and the wallet's own is reported to Journear's staff, once, on either path
+// (`POST /v1/home/address-mismatch`); the page doesn't wait for or depend on the report.
+//
 // SECURITY (what holds a secret, and for how long):
 // - PRK, the secret every chain key comes from: one Uint8Array, zeroed HOME_PRK_LIFETIME_MS (5 minutes) after the
 //   derive, on "Lock now", when the user leaves the app's page, signs out or signs in as someone else, and when the
@@ -135,6 +143,30 @@ export function sameAddress(chain: HomeAddress['chain'], recorded: string, deriv
   return chain === 'evm' ? recorded.toLowerCase() === derived.toLowerCase() : recorded === derived;
 }
 
+/** What the move flow is opened for (D967): the move itself, or the wallet's addresses alone. */
+export type HomeExportPurpose = 'move' | 'addresses';
+
+/**
+ * D967: the words of opening the wallet for its addresses alone, on the Addresses tab. No key and no move is named.
+ */
+export const HOME_SHOW_TEXT = Object.freeze({
+  title: 'Show your addresses',
+  intro: 'To show your addresses, sign in again. This checks that they really are yours.',
+  google: `You choose your Google account again: the one you used for ${BRAND.home}. Google may not ask for your password again.`,
+  email: `${BRAND.home} sends a new code to the email you signed in with.`,
+  startGoogle: 'Sign in again',
+  startEmail: 'Continue with a code',
+  cancel: 'Cancel',
+  emailTitle: 'Get a code to show your addresses',
+  opening: 'Checking your addresses',
+  /** Why the page can't open the wallet for its addresses (the Addresses tab says it, with no button). */
+  off: Object.freeze({
+    none: `${BRAND.company} can’t open this wallet here, so its addresses stay hidden. To copy an address, use the app itself.`,
+    link: `You opened ${BRAND.home} from a link, so it won’t open this wallet now. To see your addresses, open ${BRAND.home} yourself, not from a link.`,
+    unknown: `Your addresses are hidden until you open your wallet. ${BRAND.company} first needs to check whether it can open this wallet here.`,
+  }) as Readonly<Record<HomeExportOff, string>>,
+});
+
 /** The heading of NEAR's notes (D780). */
 export const HOME_EXPORT_NEAR_NOTES_TITLE = 'Before you move a NEAR account';
 
@@ -160,7 +192,7 @@ export interface HomeExportDeps {
   win: PageWindow;
   env: HanaEnv;
   d: Dom;
-  api: Pick<HomeApi, 'login'>;
+  api: Pick<HomeApi, 'login' | 'reportAddressMismatch'>;
   relay: Pick<AuthApi, 'readRelay'>;
   near: NearReader;
   jwks: (kid: string) => Promise<Jwk | null>;
@@ -182,8 +214,10 @@ export interface HomeExportDeps {
   signingIn: () => boolean;
   /** The API refused Hana Home's sign-in itself (a 401). */
   onSignedOut: () => void;
-  /** The opened wallet's addresses, for the app's page. */
-  onAddresses: (scopeId: string, addresses: HomeAddress[]) => void;
+  /** The opened wallet's addresses, for the app's page; `from`: the purpose it was opened for (D967). */
+  onAddresses: (scopeId: string, addresses: HomeAddress[], from: HomeExportPurpose) => void;
+  /** D967: the addresses-only opening ended without addresses (Cancel or Close): the Addresses tab shows its button again. */
+  onAddressesClosed: () => void;
   track: (p: Promise<unknown>) => void;
 }
 
@@ -201,11 +235,14 @@ export interface HomeExport {
    * same element is handed back while the app stays the same, so a re-render of the page around it changes nothing.
    */
   view(scope: HomeScope, fromLink: boolean): HTMLElement;
+  /** What the section is open for (D967): `addresses` while the Addresses tab's opening is on screen, else `move`. */
+  readonly purpose: HomeExportPurpose;
   /**
-   * The section's "Show how to move it", from elsewhere on the wallet's page (D967: the Addresses tab's "Open your
-   * wallet", a real click there): expands the section shown by `view`, as its own button does. Starts nothing more.
+   * D967: the Addresses tab's "Show my addresses" (a real click there): the section, for `view`'s scope, at its first
+   * screen for the addresses alone. Starts nothing more: the person still presses "Sign in again". The page shows the
+   * section on the Addresses tab while `purpose` is `addresses`.
    */
-  expand(): void;
+  showAddresses(): void;
   /** Why this page can't open `scope`'s wallet for the signed-in account, or null when it can (D967: the Addresses tab's words). */
   offFor(scope: HomeScope, fromLink: boolean): HomeExportOff | null;
   /** The user left the app's page, signed out, or the page is going away: erase everything and collapse. */
@@ -230,6 +267,8 @@ type Route = { kind: 'shared' | 'own' | 'exit'; clientId: string } | { kind: 'em
 /** The per-app sign-in's own session (one use, key index 0), and for Google the child's relay. */
 interface Pending {
   scopeId: string;
+  /** D967: opened for the addresses alone: PRK is zeroed as soon as they are worked out, never kept. */
+  forAddresses: boolean;
   route: Route;
   sessionPublicKey: Uint8Array;
   expiresAtMs: number;
@@ -279,6 +318,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
   const root = d.h('section', { class: 'home-export', attrs: { id: 'home-export', 'aria-labelledby': 'home-export-title' } });
 
   let state: HomeExportState = 'closed';
+  let purpose: HomeExportPurpose = 'move';
   let scope: HomeScope | null = null;
   let fromLink = false;
   let problem: HomeProblem | null = null;
@@ -511,7 +551,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
     const expiresAtMs = clock.now() + HOME_EXPORT_SESSION_TTL_MS;
     const sessionPublicKey = sessionKey.publicKey;
     const nonce = sessionNonce({ signer: env.signer, scopeId, sessionPublicKey, expiresAtMs, keyIndex: 0, maxUses: 1, salt });
-    const base = { scopeId, route, sessionPublicKey, expiresAtMs, salt, nonce, privateKey: sessionKey.keyPair.privateKey };
+    const base = { scopeId, forAddresses: purpose === 'addresses', route, sessionPublicKey, expiresAtMs, salt, nonce, privateKey: sessionKey.keyPair.privateKey };
     if (route.kind === 'email') {
       const p: Pending = { ...base, relay: null };
       pending = p;
@@ -554,8 +594,8 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
       root: box,
       isGesture,
       now: () => clock.now(),
-      title: 'Get a code to open this wallet',
-      intro: `${BRAND.home} sends a code to the email you signed in with. The key then stays ready in this page for 5 minutes.`,
+      title: p.forAddresses ? HOME_SHOW_TEXT.emailTitle : 'Get a code to open this wallet',
+      intro: p.forAddresses ? `${BRAND.home} sends a code to the email you signed in with.` : `${BRAND.home} sends a code to the email you signed in with. The key then stays ready in this page for 5 minutes.`,
       address,
       // The issuer mails this code only to the address Hana Home is signed in as, shown by the sign-in's own token.
       start: (to) => api.start(to, 'derive', { scopeId: p.scopeId, sessionPublicKey: p.sessionPublicKey, expiresAtMs: p.expiresAtMs, salt: p.salt }, live.identity.token ?? ''),
@@ -793,9 +833,37 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
       // name a root whose owner can forge an answer for it), and an answer the page looked up on NEAR itself rather than
       // got from the API. On the identity's own path with the API's own answer, only the MPC could have made the key:
       // there the record is what's wrong, and it is said, not hidden.
-      if (differs && (linked || result !== answered)) {
+      const stopped = differs && (linked || result !== answered);
+      // D967: Journear's staff hear of every difference, once, whichever way it went: which chains, whether the page went
+      // on or stopped, on which path and from whose answer. No address and nothing of the key; the page doesn't wait.
+      if (differs) {
+        const chains = [...new Set(s.addresses.filter((a) => !sameAddress(a.chain, a.address, opened[a.chain])).map((a) => a.chain))];
+        // Not tracked as the page's own work: a report that never answers holds nothing up.
+        void deps.api.reportAddressMismatch(live.identity, { scopeId: p.scopeId, chains, outcome: stopped ? 'stopped' : 'shown', path: linked ? 'root' : 'own', source: result === answered ? 'api' : 'near' }).catch(() => {});
+      }
+      if (stopped) {
         made.fill(0);
         return refuse(plainProblem('address_mismatch'));
+      }
+      if (p.forAddresses) {
+        // D967: the addresses alone. PRK is zeroed here, before anything else happens: it is never kept, no timer
+        // starts, and no key screen is drawn. The section closes and the addresses go to the Addresses tab.
+        made.fill(0);
+        wipeAll();
+        problem = null;
+        state = 'closed';
+        purpose = 'move';
+        render();
+        deps.onAddresses(
+          p.scopeId,
+          [
+            { chain: 'stellar', address: opened.stellar },
+            { chain: 'evm', address: opened.evm },
+            { chain: 'near', address: opened.near },
+          ],
+          'addresses',
+        );
+        return;
       }
       wipePending();
       prk = made;
@@ -806,11 +874,15 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
       prkTimer = setTimeout(() => lock('expired'), HOME_PRK_LIFETIME_MS);
       checker = setInterval(expired, HOME_EXPORT_CHECK_MS);
       state = 'unlocked';
-      deps.onAddresses(p.scopeId, [
-        { chain: 'stellar', address: opened.stellar },
-        { chain: 'evm', address: opened.evm },
-        { chain: 'near', address: opened.near },
-      ]);
+      deps.onAddresses(
+        p.scopeId,
+        [
+          { chain: 'stellar', address: opened.stellar },
+          { chain: 'evm', address: opened.evm },
+          { chain: 'near', address: opened.near },
+        ],
+        'move',
+      );
       render();
       focusTitle();
     } catch {
@@ -827,6 +899,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
     guard.newScreen();
     const s = scope;
     if (!s) return show();
+    if (purpose === 'addresses') return renderAddresses(s);
     switch (state) {
       case 'closed':
         // Collapsed: its heading, one sentence and one button, like the devices section above it. Never the first thing
@@ -962,6 +1035,53 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
   }
 
   /**
+   * D967: the screens of opening the wallet for its addresses alone, on the Addresses tab: plain words, no key named, no
+   * warning about keys, no steps of the move. Only the states that path goes through are drawn.
+   */
+  function renderAddresses(s: HomeScope): void {
+    const title2 = (text: string): HTMLElement => d.h('h3', { attrs: { id: 'home-export-title', tabindex: '-1' } }, text);
+    const cancelButton = (): HTMLButtonElement => button(HOME_SHOW_TEXT.cancel, 'home-export-close', collapse);
+    switch (state) {
+      case 'intro': {
+        const route = routeFor(s);
+        if (typeof route === 'string') return show(title2(HOME_SHOW_TEXT.title), d.h('p', { attrs: { id: 'home-export-off' } }, HOME_SHOW_TEXT.off[route]), d.h('div', { class: 'actions start' }, cancelButton()));
+        const byEmail = route.kind === 'email';
+        return show(
+          title2(HOME_SHOW_TEXT.title),
+          d.h('p', { attrs: { id: 'home-export-intro' } }, HOME_SHOW_TEXT.intro),
+          d.h('p', { class: 'muted' }, byEmail ? HOME_SHOW_TEXT.email : HOME_SHOW_TEXT.google),
+          d.h('div', { class: 'actions start' }, button(byEmail ? HOME_SHOW_TEXT.startEmail : HOME_SHOW_TEXT.startGoogle, 'home-export-start', begin, 'primary'), cancelButton()),
+        );
+      }
+      case 'signing_in':
+        if (pending?.route.kind === 'email' || routeKind() === 'email') {
+          return show(...(emailBox ? [emailBox] : [title2(HOME_SHOW_TEXT.emailTitle), d.h('p', { class: 'muted', attrs: { role: 'status' } }, 'Checking this app…'), d.h('div', { class: 'actions start' }, button('Cancel', 'home-export-cancel', cancel))]));
+        }
+        return show(title2('Choose your Google account again'), d.h('p', { class: 'muted', attrs: { role: 'status' } }, 'Finish signing in with Google in the other window.'), d.h('div', { class: 'actions start' }, button('Cancel', 'home-export-cancel', cancel)));
+      case 'opening':
+        return show(title2(HOME_SHOW_TEXT.opening), d.h('p', { class: 'muted', attrs: { role: 'status' } }, 'This can take about 10 seconds. Keep this page open.'));
+      case 'refused': {
+        const p = problem ?? plainProblem('derive_failed');
+        return show(
+          title2(HOME_SHOW_TEXT.title),
+          alert(
+            d,
+            'danger',
+            { tag: 'div', class: 'home-problem', attrs: { role: 'alert', id: 'home-export-problem' } },
+            d.h('p', {}, p.text),
+            d.h('p', { class: 'code muted' }, supportCode(p.code)),
+            p.requestId ? d.h('p', { class: 'code muted' }, supportRequest(p.requestId)) : null,
+          ),
+          d.h('div', { class: 'actions start' }, button('Try again', 'home-export-again', expand, 'primary'), button('Close', 'home-export-close', collapse)),
+        );
+      }
+      default:
+        // `closed` (the section isn't on the Addresses tab then) and the key's states, which this path never reaches.
+        return show();
+    }
+  }
+
+  /**
    * One chain's export string, for one Show or Copy: the chain key is derived from the secret, turned into its string
    * and zeroed here, so it never outlives the call.
    */
@@ -995,6 +1115,13 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
     if (state !== 'intro' && state !== 'ended' && state !== 'refused') return;
     problem = null;
     state = 'closed';
+    if (purpose === 'addresses') {
+      // D967: back to the Addresses tab's own button; the section goes back to "Move wallet", collapsed.
+      purpose = 'move';
+      render();
+      deps.onAddressesClosed();
+      return;
+    }
     render();
     // Focus goes back to the button that opens it (the Close button just pressed is gone).
     try {
@@ -1029,6 +1156,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
     wipeAll();
     problem = null;
     state = 'closed';
+    purpose = 'move';
     scope = null;
     fromLink = false;
     show();
@@ -1073,6 +1201,9 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
     get holdsSecret() {
       return prk !== null;
     },
+    get purpose() {
+      return purpose;
+    },
     view(next, link) {
       if (scope?.scopeId !== next.scopeId) {
         leave();
@@ -1088,7 +1219,13 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
       }
       return root;
     },
-    expand,
+    showAddresses() {
+      if (!scope || state !== 'closed') return;
+      purpose = 'addresses';
+      problem = null;
+      state = 'intro';
+      render();
+    },
     offFor(s, link) {
       const r = homeExportRoute(s, deps.config(), link, deps.session()?.account.provider ?? 'google', deps.email !== null);
       return typeof r === 'string' ? r : null;

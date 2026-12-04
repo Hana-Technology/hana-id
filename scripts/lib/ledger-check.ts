@@ -117,6 +117,8 @@ export const SECURITY_EVENT_KIND_STEPS: readonly { migration: string; added: rea
   { migration: '0024', added: ['evm_relay_auto_resumed'] },
   { migration: '0025', added: ['label_proposed', 'label_blocked', 'label_live'] },
   { migration: '0027', added: ['platform_quota', 'platform_auth_failures', 'link_lookup_volume', 'shared_wallet_policy', 'shared_scope_unmarked'] },
+  // D967: Passport Home's address mismatch report (a rebuild of security_events alone).
+  { migration: '0036', added: ['home_address_mismatch'] },
 ];
 
 /** The kind list after each level: index 0 is 0021's, index i the list after SECURITY_EVENT_KIND_STEPS[i - 1]. */

@@ -1,31 +1,35 @@
-// Passport Home's Addresses tab (D967): an address that comes only from Journear's records (the wallet directory, the
-// API's list) is shown in short form, can't be selected, and has no Copy and no explorer link, until the wallet is
-// opened on the page with the move flow's sign-in again, which works the addresses out in the browser from the wallet's
-// own key. Then each is shown in full, with Copy and the link; where the record differs, the wallet's own is shown and
-// the page says so.
+// Passport Home's Addresses tab (D967): nothing of an address that comes only from Journear's records (the wallet
+// directory, the API's list) is in the page until the wallet is opened on it. Each chain on record is named, "hidden
+// until you open your wallet". "Show my addresses" opens the wallet for its addresses alone, on the Addresses tab: a
+// fresh sign-in, one derive, the three addresses worked out in the browser from the wallet's own key, and the key
+// zeroed at once (no key screen, no key word, no timer). Then each is shown in full, with Copy and the explorer link;
+// where the record differs, the wallet's own is shown, the page says so, and Journear's staff get one report.
 //
 // - "a wallet made by a partner login…": the real API's list and the real `POST /v1/home/login` (the derive), as in
 //   home-export.spec.ts.
 // - "a planted address…": the listing is routed (so its addresses can be wrong on purpose, as a compromised API or D1
-//   could make them), with several wallets and a wallet with no address on record; the derive is the API's own.
+//   could make them), with several wallets and a wallet with no address on record; the derive and the report are the
+//   API's own.
 //
-// With HANA_SHOTS_DIR set (Chromium only) the screens are saved there as `home-addr-…`, at desktop and phone width,
+// With HANA_SHOTS_DIR set (Chromium only) the screens are saved there as `home-addr-v2-…`, at desktop and phone width,
 // light and dark.
 //
-// SECURITY: no key is shown or read here: the flow stops at "Your wallet is open", before a chain is chosen.
-import type { Locator, Page } from '@playwright/test';
+// SECURITY: no key is shown or read here: the addresses-only path never makes one visible, and "Move wallet" is only
+// looked at, never opened.
+import type { Page, Request } from '@playwright/test';
 import type { GoogleStub } from '../src/google-stub.ts';
-import { AUTH_ORIGIN, GOOGLE_CLIENT_ID } from '../src/stack.ts';
+import { API_URL, AUTH_ORIGIN, GOOGLE_CLIENT_ID } from '../src/stack.ts';
 import { chooseAccount, expect, login, newApp, openPartner, test, walletDirectory } from './fixtures.ts';
-import { homeRow, homeTab, routeApps, shortAddress, shots, signIn } from './home-steps.ts';
+import { homeRow, homeTab, routeApps, shots, signIn } from './home-steps.ts';
 
 const G = 'GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVSGZ';
-const EVM = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
 const NEAR = 'ab'.repeat(32);
-const CLOSED_LINE = 'Only the start and end of each address are shown. Open your wallet to see the full address and copy it. This makes sure the address you copy is really yours.';
-const MISMATCH = 'Journear’s record shows a different address for this wallet. The addresses below come from the wallet itself, worked out on this page.';
+const HIDDEN_LINE = 'Your addresses are hidden until you open your wallet. Opening it checks that they really are yours.';
+const INTRO = 'To show your addresses, sign in again. This checks that they really are yours.';
+const MISMATCH = 'Journear’s records show a different address for this wallet. The addresses below come from your wallet itself: use these. If you’re unsure, contact support with your Support ID.';
 
-const rand = (): string => crypto.randomUUID().replace(/-/gu, '').slice(0, 10);
+/** Random letters that are never hex or base32 digits, so nothing random in the page can look like part of an address. */
+const rand = (): string => Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => 'hjkmnpqrstuvwxyz'[b % 16]).join('');
 const newSub = (): string => `1${Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => String(b % 10)).join('')}`;
 const newScope = (browserName: string): string => `ha${browserName}${rand()}`;
 
@@ -50,38 +54,53 @@ async function stubClipboard(home: Page): Promise<void> {
 }
 const copied = (home: Page): Promise<string[]> => home.evaluate(() => (window as unknown as { __copied: string[] }).__copied);
 
-/** Everything the page holds, as markup: text, ids, labels, titles, data attributes, links. */
-const markup = (home: Page): Promise<string> => home.evaluate(() => document.documentElement.outerHTML);
-
-/** An address shown short: its text, not selectable (computed style), and a triple click selects none of it. */
-async function expectShort(home: Page, chain: 'stellar' | 'evm' | 'near', full: string): Promise<void> {
-  const el = home.locator(`#home-address-short-${chain}`);
-  await expect(el).toHaveText(shortAddress(full));
-  expect(await el.evaluate((e) => getComputedStyle(e).userSelect || (getComputedStyle(e) as unknown as Record<string, string>).webkitUserSelect)).toBe('none');
-  await el.click({ clickCount: 3 });
-  expect(await home.evaluate(() => window.getSelection()?.toString() ?? '')).not.toContain(shortAddress(full));
-  await home.evaluate(() => window.getSelection()?.removeAllRanges());
+/**
+ * Nothing of `addresses` in the page: no run of 4 of their characters in the markup (text, ids, labels, titles, data
+ * attributes, links) or in any element's accessible name.
+ */
+async function expectNothingOf(home: Page, ...addresses: string[]): Promise<void> {
+  const { html, names } = await home.evaluate(() => ({
+    html: document.documentElement.outerHTML,
+    names: [...document.querySelectorAll('*')].map((e) => [e.getAttribute('aria-label'), e.getAttribute('title'), e.getAttribute('alt')].filter(Boolean).join(' ')).join('\n'),
+  }));
+  for (const a of addresses) {
+    for (let i = 0; i + 4 <= a.length; i++) {
+      const run = a.slice(i, i + 4);
+      expect(html.includes(run) || names.includes(run), `“${run}” of an address on record is in the page`).toBe(false);
+    }
+  }
 }
 
-/** The Addresses panel's Copy buttons, by id (the Support ID's included). */
-const copyButtons = (home: Page): Locator => home.locator('#home-panel-addresses button', { hasText: /^Copy$/u });
+/** The address mismatch reports the page sent. */
+function watchReports(home: Page): { sent: Request[] } {
+  const sent: Request[] = [];
+  home.on('request', (r) => {
+    if (r.method() === 'POST' && r.url() === `${API_URL}/v1/home/address-mismatch`) sent.push(r);
+  });
+  return { sent };
+}
 
-/** "Open your wallet", then the move flow's sign-in again with the stub's chooser, up to "Your wallet is open". */
-async function openWallet(home: Page, shot?: { browserName: string }): Promise<void> {
-  await home.getByRole('button', { name: 'Open your wallet' }).click();
-  await expect(home.getByRole('tab', { name: 'Move wallet', exact: true })).toHaveAttribute('aria-selected', 'true');
-  await expect(home.locator('#home-export-title')).toBeFocused();
-  await expect(home.locator('#home-export-start')).toBeVisible();
-  if (shot) await shots(home, 'home-addr-02-open-your-wallet', shot.browserName);
+/** "Show my addresses", then its sign-in again with the stub's chooser, up to the addresses shown. */
+async function showAddresses(home: Page, shot?: { browserName: string }): Promise<void> {
+  await home.getByRole('button', { name: 'Show my addresses' }).click();
+  // Still on Addresses: the first screen is there, in plain words, with no key named.
+  await expect(home.getByRole('tab', { name: 'Addresses', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(home.locator('#home-panel-addresses #home-export-title')).toBeFocused();
+  await expect(home.locator('#home-export-intro')).toHaveText(INTRO);
+  await expect(home.locator('#home-export-start')).toHaveText('Sign in again');
+  expect(await home.locator('#home-panel-addresses').innerText()).not.toMatch(/\bkey|export|move/iu);
+  if (shot) {
+    await home.evaluate(() => window.scrollTo(0, 0));
+    await shots(home, 'home-addr-v2-02-sign-in-again', shot.browserName);
+  }
   const childP = home.waitForEvent('popup');
   await home.locator('#home-export-start').click();
   await chooseAccount(await childP);
-  await expect(home.locator('#home-export-title')).toHaveText('Your wallet is open', { timeout: 20_000 });
-  await expect(home.locator('#home-export-copy-hint')).toHaveText('To copy an address, go back to “Addresses”.');
-  if (shot) await shots(home, 'home-addr-03-wallet-open', shot.browserName);
+  await expect(home.locator('#home-address-stellar')).toBeVisible({ timeout: 20_000 });
+  await expect(home.getByRole('heading', { level: 2, name: 'Your addresses' })).toBeFocused();
 }
 
-test('a wallet made by a partner login: short until opened, then in full with Copy and the explorer link, from the real API', async ({ page, context, google, browserName }) => {
+test('a wallet made by a partner login: hidden until “Show my addresses”, then in full with Copy and the explorer link, from the real API; no key, and “Move wallet” still needs its own sign-in', async ({ page, context, google, browserName }) => {
   test.setTimeout(150_000);
   freshAccount(google);
   const scopeId = newScope(browserName);
@@ -91,43 +110,54 @@ test('a wallet made by a partner login: short until opened, then in full with Co
   await expect.poll(async () => (await walletDirectory(wallet.stellar)).length, { timeout: 15_000 }).toBe(1);
 
   const home = await context.newPage();
+  const reports = watchReports(home);
   await home.goto(`${AUTH_ORIGIN}/home`);
   await signIn(home);
   await home.locator(`.home-row[data-scope="${scopeId}"]`).click();
   await expect(home.getByRole('heading', { level: 1, name: 'Wallet details' })).toBeFocused();
 
-  // Before: the directory's addresses, short, not selectable; no Copy but the Support ID's, no link; nowhere in full.
-  await expect(home.locator('#home-addresses-closed-line')).toHaveText(CLOSED_LINE);
-  await expectShort(home, 'stellar', wallet.stellar);
-  await expectShort(home, 'evm', wallet.evm);
-  await expect(copyButtons(home)).toHaveCount(1);
+  // Before: each chain named and hidden; no Copy but the Support ID's, no link; nothing of any address in the page.
+  await expect(home.locator('#home-addresses-closed-line')).toHaveText(HIDDEN_LINE);
+  await expect(home.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden until you open your wallet.');
+  await expect(home.locator('#home-address-hidden-evm')).toHaveText('Ethereum-style (Ethereum and similar networks): hidden until you open your wallet.');
+  await expect(home.locator('#home-panel-addresses button', { hasText: /^Copy$/u })).toHaveCount(1);
   await expect(home.locator('#home-copy-support')).toBeVisible();
   await expect(home.locator('#home-panel-addresses a')).toHaveCount(0);
-  const before = await markup(home);
-  for (const full of [wallet.stellar, wallet.evm, wallet.evm.toLowerCase(), ...(wallet.near ? [wallet.near] : [])]) expect(before.includes(full), 'a full address in the page before opening').toBe(false);
+  await expectNothingOf(home, wallet.stellar, wallet.evm, wallet.evm.toLowerCase(), ...(wallet.near ? [wallet.near] : []));
   await home.evaluate(() => window.scrollTo(0, 0));
-  await shots(home, 'home-addr-01-before-opening', browserName);
+  await shots(home, 'home-addr-v2-01-before-opening', browserName);
 
-  // Open it: "Open your wallet" is the move flow's own first screen, then its sign-in again.
-  await openWallet(home, { browserName });
+  await showAddresses(home, { browserName });
 
-  // After: back on Addresses (the wallet locks as "Move wallet" is left), each address in full, Copy, the link.
-  await homeTab(home, 'Addresses');
+  // After: each address in full, Copy, the links; no key screen, no key button, nothing left of the opening.
   await expect(home.locator('#home-address-stellar')).toHaveText(wallet.stellar);
   await expect(home.locator('#home-address-evm')).toHaveText(wallet.evm);
+  await expect(home.locator('#home-address-near')).toHaveText(/^[0-9a-f]{64}$/u);
+  if (wallet.near) await expect(home.locator('#home-address-near')).toHaveText(wallet.near);
   await expect(home.locator('#home-addresses-closed')).toHaveCount(0);
   await expect(home.locator('#home-address-mismatch')).toHaveCount(0);
-  await expect(home.locator('.home-address-short')).toHaveCount(0);
+  await expect(home.locator('.home-address-hidden')).toHaveCount(0);
+  await expect(home.getByRole('button', { name: /key/iu })).toHaveCount(0);
   await expect(home.getByRole('link', { name: 'View on StellarExpert (test network)' })).toHaveAttribute('href', `https://stellar.expert/explorer/testnet/account/${wallet.stellar}`);
-  await shots(home, 'home-addr-04-after-opening', browserName);
+  await home.evaluate(() => window.scrollTo(0, 0));
+  await shots(home, 'home-addr-v2-03-after-opening', browserName);
   await stubClipboard(home);
   await home.locator('#home-copy-stellar').click();
   await expect(home.locator('.home-toasts .jp-toast').last()).toHaveText('Copied the Stellar address.');
   await home.locator('#home-copy-evm').click();
   await expect.poll(() => copied(home)).toEqual([wallet.stellar, wallet.evm]);
+  expect(reports.sent).toHaveLength(0);
+
+  // "Move wallet": collapsed, its own first step; nothing of a key is open (it takes a new sign-in).
+  await homeTab(home, 'Move wallet');
+  await expect(home.locator('#home-export-open')).toBeVisible();
+  await expect(home.locator('#home-export-stellar')).toHaveCount(0);
+  await home.goBack();
+  await home.goForward();
+  await expect(home.locator('#home-export-stellar')).toHaveCount(0);
 });
 
-test('a planted address on record is never shown in full or copied; several wallets and one with no address on record', async ({ page, context, google, browserName }) => {
+test('a planted address on record is never shown or copied: the wallet’s own is, with the warning, and staff get one report; several wallets and one with no address on record', async ({ page, context, google, browserName }) => {
   test.setTimeout(150_000);
   freshAccount(google);
   const scopeId = newScope(browserName);
@@ -163,29 +193,40 @@ test('a planted address on record is never shown in full or copied; several wall
     },
   }));
   const home = await context.newPage();
+  const reports = watchReports(home);
   await home.goto(`${AUTH_ORIGIN}/home`);
   await signIn(home);
 
-  // The wallet with no address on record: says so; nothing short, nothing to open for addresses.
+  // The wallet with no address on record: says so; nothing hidden, nothing to open for addresses.
   await homeRow(home, 'Orbit Swap').click();
   await expect(home.locator('#home-no-address')).toHaveText('Journear has no address on record for this wallet yet.');
   await expect(home.locator('#home-addresses-closed')).toHaveCount(0);
-  await expect(home.locator('#home-open-wallet')).toHaveCount(0);
+  await expect(home.locator('#home-show-addresses')).toHaveCount(0);
   await home.getByRole('button', { name: 'Your wallets' }).click();
 
-  // The planted wallet, before: three chains, all short, none in full anywhere.
+  // The planted wallet, before: three chains, all hidden, nothing of any address anywhere.
   await homeRow(home, 'Sodax').click();
-  await expectShort(home, 'stellar', G);
-  await expectShort(home, 'evm', wallet.evm);
-  await expectShort(home, 'near', NEAR);
+  await expect(home.locator('.home-address-hidden')).toHaveCount(3);
   await expect(home.locator('#home-panel-addresses a')).toHaveCount(0);
-  for (const full of [G, NEAR, wallet.evm]) expect((await markup(home)).includes(full)).toBe(false);
+  await expectNothingOf(home, G, NEAR, wallet.evm, wallet.evm.toLowerCase());
 
-  await openWallet(home);
-  await expect(home.locator('#home-export-mismatch')).toHaveText(MISMATCH);
-  await homeTab(home, 'Addresses');
-  // After: the wallet's own addresses, never the record's (not in full, not short, not in a link), and the page says so.
+  const answered = home.waitForResponse((r) => r.url() === `${API_URL}/v1/home/address-mismatch` && r.request().method() === 'POST');
+  await showAddresses(home);
+  // After: the wallet's own addresses, never the record's, and the page says so.
   await expect(home.locator('#home-address-mismatch')).toHaveText(MISMATCH);
+  await expect(home.locator('#home-address-stellar')).toHaveText(wallet.stellar);
+  await expect(home.locator('#home-address-evm')).toHaveText(wallet.evm);
+  await expect(home.locator('#home-address-near')).toHaveText(/^[0-9a-f]{64}$/u);
+  await expect(home.locator('#home-address-near')).not.toHaveText(NEAR);
+  if (wallet.near) await expect(home.getByRole('link', { name: 'View on NearBlocks (test network)' })).toHaveAttribute('href', `https://testnet.nearblocks.io/address/${wallet.near}`);
+  await expect(home.getByRole('link', { name: 'View on StellarExpert (test network)' })).toHaveAttribute('href', `https://stellar.expert/explorer/testnet/account/${wallet.stellar}`);
+  await expectNothingOf(home, G, NEAR);
+  // One report, accepted by the API: which chains, how it went; no address.
+  expect((await answered).status()).toBe(200);
+  await expect.poll(() => reports.sent.length).toBe(1);
+  const body = JSON.parse(reports.sent[0]!.postData() ?? '{}') as Record<string, unknown>;
+  expect(body).toEqual({ scopeId, chains: ['stellar', 'near'], outcome: 'shown', path: 'own', source: 'api' });
+  for (const a of [G, NEAR, wallet.stellar, wallet.evm]) expect(reports.sent[0]!.postData()).not.toContain(a);
   // The note sits inside the addresses' card, at a phone's width too.
   for (const width of [1280, 390]) {
     await home.setViewportSize({ width, height: 844 });
@@ -193,28 +234,17 @@ test('a planted address on record is never shown in full or copied; several wall
     expect(note && card && note.x >= card.x && note.x + note.width <= card.x + card.width, `the note inside the card at ${width} px`).toBe(true);
   }
   await home.setViewportSize({ width: 1280, height: 800 });
-  await expect(home.locator('#home-address-stellar')).toHaveText(wallet.stellar);
-  await expect(home.locator('#home-address-evm')).toHaveText(wallet.evm);
-  // NEAR: the wallet's own implicit account, never the planted one.
-  await expect(home.locator('#home-address-near')).toHaveText(/^[0-9a-f]{64}$/u);
-  await expect(home.locator('#home-address-near')).not.toHaveText(NEAR);
-  if (wallet.near) {
-    await expect(home.locator('#home-address-near')).toHaveText(wallet.near);
-    await expect(home.getByRole('link', { name: 'View on NearBlocks (test network)' })).toHaveAttribute('href', `https://testnet.nearblocks.io/address/${wallet.near}`);
-  }
-  await expect(home.getByRole('link', { name: 'View on StellarExpert (test network)' })).toHaveAttribute('href', `https://stellar.expert/explorer/testnet/account/${wallet.stellar}`);
-  const after = await markup(home);
-  for (const bad of [G, NEAR, shortAddress(G), shortAddress(NEAR)]) expect(after.includes(bad), 'the planted address in the page').toBe(false);
-  await shots(home, 'home-addr-05-after-opening-planted-address', browserName);
+  await home.evaluate(() => window.scrollTo(0, 0));
+  await shots(home, 'home-addr-v2-04-mismatch', browserName);
   await stubClipboard(home);
   await home.locator('#home-copy-stellar').click();
   await expect.poll(() => copied(home)).toEqual([wallet.stellar]);
 
-  // Another wallet of the same person stays short: opening one wallet says nothing about another.
+  // Another wallet of the same person stays hidden: opening one wallet says nothing about another.
   await home.getByRole('button', { name: 'Your wallets' }).click();
   await homeRow(home, 'Lumen Pay').click();
-  await expectShort(home, 'stellar', OTHER.stellar);
-  await expectShort(home, 'evm', OTHER.evm);
-  await expect(home.locator('#home-open-wallet')).toBeVisible();
-  for (const full of Object.values(OTHER)) expect((await markup(home)).includes(full)).toBe(false);
+  await expect(home.locator('.home-address-hidden')).toHaveCount(2);
+  await expect(home.locator('#home-show-addresses')).toBeVisible();
+  await expectNothingOf(home, OTHER.stellar, OTHER.evm);
+  expect(reports.sent).toHaveLength(1);
 });

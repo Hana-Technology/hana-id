@@ -133,7 +133,7 @@ export interface ConsoleSettlement {
  */
 export type SpendResult = { ok: true; spent: string } | { ok: false; spent: string; retryAfterS: number; closed?: true };
 
-export type HitResult ={ ok: true; soft?: string[] } | { ok: false; limit: string; retryAfterS: number };
+export type HitResult = { ok: true; soft?: string[] } | { ok: false; limit: string; retryAfterS: number };
 
 /**
  * How long until a sliding window at `elapsed` ms into its bucket, with `current` and `previous` counts, admits one

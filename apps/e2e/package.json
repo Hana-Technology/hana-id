@@ -16,6 +16,7 @@
     "hand-browser": "tsx src/hand-browser.ts"
   },
   "dependencies": {
+    "@hana-id/console-core": "workspace:*",
     "@hana-id/core": "workspace:*",
     "@hana-id/web": "workspace:*"
   },

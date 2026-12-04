@@ -3,6 +3,13 @@
 // and offers Discard, or Save, which sends only the changed ones through a fresh sign-in (`app.settings`) as before.
 // The rows check the limits the console checks (1 h to 23 h 50 min; idle 15 min up to the session length) when a field
 // is left, and Save stays off while one is out of range. A viewer, or an owner of a frozen org, sees the values in force.
+// D967: a new app's limits are both 23 h 50 min. The length shows with at most two decimals ("23.83", as the row's own
+// limit says, never 23.833333333333332), a field left as shown (or typed back to the same number, "23.830") stands for
+// the stored value exactly, and the form checks its fields itself (`noValidate`: the browser's own number check would
+// hold every save back over "23.83", which is neither under the field's `max` after rounding nor on its 0.25 step).
+// An idle timeout that was the session length and wasn't typed in follows a new length (both are sent), so a shorter
+// length alone is never a dead end; an idle timeout longer than the length is flagged, with the number, as soon as
+// either field is changed or left, not only once the idle field itself is left.
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { duration, useStepUp, useTouched } from '../../lib.tsx';
@@ -15,6 +22,10 @@ const MIN = 60_000;
 const TTL_MIN = H;
 const TTL_MAX = 23 * H + 50 * MIN;
 const IDLE_MIN = 15 * MIN;
+/** A length in hours as its field shows it: at most two decimals (23 h 50 min is "23.83"). */
+const hoursShown = (ms: number): string => String(Math.round((ms / H) * 100) / 100);
+/** A length in minutes as the idle field shows it while it follows the session length. */
+const minutesShown = (ms: number): string => String(Math.round((ms / MIN) * 100) / 100);
 
 type IdentityEmail = 'off' | 'on_request' | 'at_login';
 
@@ -37,16 +48,35 @@ export function Sessions() {
   const shareNow: IdentityEmail = s.identityEmail ?? 'off';
   const step = useStepUp(org, { page: 'sessions', appId: app.id });
   const touched = useTouched<'hours' | 'idle'>();
-  const saved = { persistence: s.persistence, hours: String(s.sessionTtlMs / H), idle: String(s.idleTtlMs / MIN), client: s.googleWebClientId ?? '', share: shareNow };
+  const saved = { persistence: s.persistence, hours: hoursShown(s.sessionTtlMs), idle: String(s.idleTtlMs / MIN), client: s.googleWebClientId ?? '', share: shareNow };
   const [persistence, setPersistence] = useState(saved.persistence);
   const [hours, setHours] = useState(saved.hours);
   const [idle, setIdle] = useState(saved.idle);
   const [client, setClient] = useState(saved.client);
   const [share, setShare] = useState<IdentityEmail>(saved.share);
-  const ttl = Math.round(Number(hours) * H);
-  const idl = Math.round(Number(idle) * MIN);
+  // A field left as it was shown is the stored value itself, not what its rounded text would give (23.83 h is 12 s
+  // short of 23 h 50 min), and so is the same number typed again ("23.830"); "23.83" typed in is the limit the row
+  // names, 23 h 50 min, so the idle timeout may be typed as its 1430 minutes beside it.
+  const same = (typed: string, shown: string): boolean => typed.trim() !== '' && Number(typed) === Number(shown);
+  const hoursKept = same(hours, saved.hours);
+  const ttl = hoursKept ? s.sessionTtlMs : same(hours, hoursShown(TTL_MAX)) ? TTL_MAX : Math.round(Number(hours) * H);
   const ttlBad = !Number.isFinite(ttl) || hours.trim() === '' || ttl < TTL_MIN || ttl > TTL_MAX;
-  const idleBad = !Number.isFinite(idl) || idle.trim() === '' || idl < IDLE_MIN || (!ttlBad && idl > ttl);
+  // The idle timeout as the session length (a new app's): while its field isn't typed in, it follows the length.
+  const idleFollows = idle === saved.idle && s.idleTtlMs === s.sessionTtlMs && !hoursKept && !ttlBad;
+  const idleShown = idleFollows ? minutesShown(ttl) : idle;
+  const idl = idleFollows ? ttl : same(idle, saved.idle) ? s.idleTtlMs : Math.round(Number(idle) * MIN);
+  const idleOver = !ttlBad && Number.isFinite(idl) && idle.trim() !== '' && idl > ttl;
+  const idleBad = !Number.isFinite(idl) || idle.trim() === '' || idl < IDLE_MIN || idleOver;
+  // Longer than the length: said at once when either field was changed or left (Save is off, so something must show).
+  const idleError = !idleBad
+    ? undefined
+    : idleOver
+      ? touched.seen('idle') || touched.seen('hours') || !hoursKept || !same(idle, saved.idle)
+        ? `Enter ${Math.floor(ttl / MIN)} minutes or less (the session length).`
+        : undefined
+      : touched.seen('idle')
+        ? 'Enter at least 15 minutes.'
+        : undefined;
   const params = () => {
     const out: Record<string, unknown> = { appId: app.id };
     if (persistence !== s.persistence) out.persistence = persistence;
@@ -61,7 +91,7 @@ export function Sessions() {
   const edited = [
     persistence !== saved.persistence,
     hours !== saved.hours && (ttlBad || ttl !== s.sessionTtlMs),
-    idle !== saved.idle && (idleBad || idl !== s.idleTtlMs),
+    (idle !== saved.idle || idleFollows) && (idleBad || idl !== s.idleTtlMs),
     (client.trim() || null) !== s.googleWebClientId,
     share !== shareNow,
   ].filter(Boolean).length;
@@ -104,6 +134,7 @@ export function Sessions() {
   return (
     <form
       className="stack"
+      noValidate
       onSubmit={(e) => {
         e.preventDefault();
         touched.all();
@@ -118,7 +149,11 @@ export function Sessions() {
             checked={persistence === 'session'}
             onChange={(on) => setPersistence(on ? 'session' : 'none')}
           />
-          <SettingRow title="Session length" description="From 1 h to 23 h 50 min. The default is 12 h." error={touched.seen('hours') && ttlBad ? 'Enter 1 to 23.83 hours.' : undefined}>
+          <SettingRow
+            title="Session length"
+            description="How long a user stays signed in. 1 hour to 23 hours 50 minutes."
+            error={touched.seen('hours') && ttlBad ? 'Enter 1 to 23.83 hours.' : undefined}
+          >
             {(c) => (
               <>
                 <input {...c} className="jp-input" type="number" inputMode="decimal" min="1" max="23.83" step="0.25" value={hours} onChange={(e) => setHours(e.target.value)} onBlur={touched.blur('hours')} />
@@ -128,12 +163,12 @@ export function Sessions() {
           </SettingRow>
           <SettingRow
             title="Idle timeout"
-            description="Signed out after this long without use: at least 15 min, and no longer than the session. The default is 120."
-            error={touched.seen('idle') && idleBad ? 'Enter at least 15 minutes, and no more than the session length.' : undefined}
+            description="Sign users out after this long without use. 15 minutes up to the session length."
+            error={idleError}
           >
             {(c) => (
               <>
-                <input {...c} className="jp-input" type="number" inputMode="numeric" min="15" step="5" value={idle} onChange={(e) => setIdle(e.target.value)} onBlur={touched.blur('idle')} />
+                <input {...c} className="jp-input" type="number" inputMode="numeric" min="15" step="5" value={idleShown} onChange={(e) => setIdle(e.target.value)} onBlur={touched.blur('idle')} />
                 <span className="unit">minutes</span>
               </>
             )}

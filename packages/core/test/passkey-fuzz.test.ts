@@ -14,12 +14,12 @@
 //   6  a fresh passkey of each kind, built and verified end to end on a relative clock.
 import { p256 } from '@noble/curves/nist';
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { type Bytes, base64UrlEncode, bytesEqual, fromHex, sha256, toHex, utf8 } from '../src/bytes.ts';
 import { type PasskeyOrigin, checkAuthData } from '../src/passkey/auth-data.ts';
 import { buildOrdinaryProof, buildRegisteringProof } from '../src/passkey/build.ts';
 import { PASSKEY_PROOF_TTL_MS, ordinaryChallenge, passkeyChallengeText, passkeyCred, registeringChallenge } from '../src/passkey/challenge.ts';
-import { CLIENT_DATA_MAX_DEPTH, checkClientData, parseClientData } from '../src/passkey/client-data.ts';
+import { CLIENT_DATA_MAX_BYTES, CLIENT_DATA_MAX_DEPTH, checkClientData, parseClientData } from '../src/passkey/client-data.ts';
 import { PasskeyError } from '../src/passkey/errors.ts';
 import {
   PASSKEY_ALG_ES256,
@@ -41,6 +41,9 @@ import { type PasskeyVerifyContext, verifyPasskeyProof } from '../src/passkey/ve
 import { readJson } from './helpers.ts';
 
 const ROUNDS = Math.max(1, Number(process.env.PASSKEY_FUZZ_ROUNDS ?? '1') || 1);
+// Every test of this file gets time for its rounds: 2 minutes, and a minute more per multiple of the default run
+// (a 50-fold run takes minutes, most of it in the tests that verify signatures).
+vi.setConfig({ testTimeout: 120_000 + 60_000 * ROUNDS });
 const SEED = 0x70a55e7;
 
 /** mulberry32: small, fast, and the same numbers on every machine. */
@@ -211,7 +214,6 @@ describe('property 3: every small change of a valid proof is refused', () => {
       expect(tally.get('reserved_not_zero')).toBe(32 * 8);
       if (a.form === 'ordinary') expect(tally.get('no_record')).toBe(64 * 8);
     },
-    120_000,
   );
 
   it.each(BASES.map((a) => [kind(a), a] as const))(
@@ -249,7 +251,6 @@ describe('property 3: every small change of a valid proof is refused', () => {
       }
       expect(verified).toEqual([]);
     },
-    120_000,
   );
 
   it('several changes at once: bytes set, dropped, added, copied, and length fields rewritten', async () => {
@@ -388,7 +389,7 @@ describe('property 4: no input makes a parser throw', () => {
       expect(new Set(keys.map(toHex)).size).toBe(keys.length);
       for (const key of keys) {
         expect(passkeyKeyProblem(PASSKEY_ALG_ES256, key)).toBeNull();
-        expect(await verifyEs256(key, message, sig), `seed ${SEED + 8} round ${round}`).toBe(true);
+        expect(verifyEs256(key, message, sig), `seed ${SEED + 8} round ${round}`).toBe(true);
       }
     }
     // About half of all r are the X of a curve point (2 candidates); the rest have none.
@@ -446,6 +447,20 @@ describe('property 5: the JSON scanner against JSON.parse', () => {
     }
     return `${ws(rng)}{${members.map((m) => ws(rng) + m + ws(rng)).join(',')}}${ws(rng)}`;
   }
+  /** A document of at most CLIENT_DATA_MAX_BYTES: the first one the generator writes that fits. */
+  function documentThatFits(rng: Rng, maxDepth: number): string {
+    for (;;) {
+      const text = document(rng, maxDepth);
+      if (utf8(text).length <= CLIENT_DATA_MAX_BYTES) return text;
+    }
+  }
+  /** A value of at most `limit` bytes, so that a text built around a few of them stays under the size limit. */
+  function smallValue(rng: Rng, maxDepth: number, limit = 200): string {
+    for (;;) {
+      const text = value(rng, 1, maxDepth);
+      if (utf8(text).length <= limit) return text;
+    }
+  }
   const depthOf = (v: unknown): number => (v !== null && typeof v === 'object' ? 1 + Math.max(0, ...Object.values(v as object).map(depthOf)) : 0);
 
   /** What JSON.parse says the scanner should have read, or null when JSON.parse refuses the text. */
@@ -463,10 +478,16 @@ describe('property 5: the JSON scanner against JSON.parse', () => {
       return null;
     }
   }
+  /** Whether the scanner accepted `bytes`; every way it can answer is checked against the reference. */
   function agree(bytes: Uint8Array, where: string): boolean {
     const ours = parseClientData(bytes);
+    // Over the size limit nothing is read: refused for its size, whatever it holds (a valid document included).
+    if (bytes.length > CLIENT_DATA_MAX_BYTES) {
+      expect(ours, where).toEqual({ ok: false, code: 'client_data_size' });
+      return false;
+    }
     if (!ours.ok) {
-      expect(['client_data_utf8', 'client_data_json']).toContain(ours.code);
+      expect(['client_data_utf8', 'client_data_json'], where).toContain(ours.code);
       return false;
     }
     const ref = reference(bytes);
@@ -487,9 +508,38 @@ describe('property 5: the JSON scanner against JSON.parse', () => {
   it('accepts every document inside the rules, and reads its known fields as JSON.parse does', () => {
     const rng = generator(SEED + 9);
     for (let round = 0; round < 3000 * ROUNDS; round++) {
-      const text = document(rng, rng.int(1, CLIENT_DATA_MAX_DEPTH));
+      const text = documentThatFits(rng, rng.int(1, CLIENT_DATA_MAX_DEPTH));
       expect(agree(utf8(text), `seed ${SEED + 9} round ${round}: ${text}`), `seed ${SEED + 9} round ${round}: ${text}`).toBe(true);
     }
+  });
+
+  it('refuses a document over the size limit for its size alone, valid or not', () => {
+    const rng = generator(SEED + 13);
+    /** `text` with one more field, a string of padding, so that the whole is exactly `target` bytes (null if it can't be). */
+    const padded = (text: string, target: number): string | null => {
+      const close = text.lastIndexOf('}');
+      const head = `${text.slice(0, close)}${/^\s*\{\s*$/u.test(text.slice(0, close)) ? '' : ','}"pad":"`;
+      const tail = `"${text.slice(close)}`;
+      const room = target - utf8(head).length - utf8(tail).length;
+      return room >= 0 ? `${head}${'p'.repeat(room)}${tail}` : null;
+    };
+    let exact = 0;
+    for (let round = 0; round < 300 * ROUNDS; round++) {
+      const where = `seed ${SEED + 13} round ${round}`;
+      const text = documentThatFits(rng, rng.int(1, CLIENT_DATA_MAX_DEPTH));
+      // The same document padded to exactly the limit is read; one byte more, or many, and it is not.
+      const full = padded(text, CLIENT_DATA_MAX_BYTES);
+      if (full !== null) {
+        exact++;
+        expect(utf8(full)).toHaveLength(CLIENT_DATA_MAX_BYTES);
+        expect(agree(utf8(full), where), where).toBe(true);
+      }
+      const over = padded(text, CLIENT_DATA_MAX_BYTES + 1 + rng.pick([0, 0, 1, rng.int(0, 300)]))!;
+      expect(JSON.parse(over), where).toBeTypeOf('object');
+      expect(agree(utf8(over), where), where).toBe(false);
+      expect(parseClientData(utf8(over)), where).toEqual({ ok: false, code: 'client_data_size' });
+    }
+    expect(exact).toBeGreaterThan(250 * ROUNDS);
   });
 
   it('refuses a document nested deeper than the limit, and one that repeats a known field', () => {
@@ -501,17 +551,19 @@ describe('property 5: the JSON scanner against JSON.parse', () => {
     expect(parseClientData(utf8(`{"a":${'{"b":'.repeat(CLIENT_DATA_MAX_DEPTH)}1${'}'.repeat(CLIENT_DATA_MAX_DEPTH)}}`))).toEqual({ ok: false, code: 'client_data_json' });
     for (let round = 0; round < 300 * ROUNDS; round++) {
       const name = rng.pick(KNOWN);
-      const text = `{${JSON.stringify(name)}:${value(rng, 1, 3)},"x":${value(rng, 1, 3)},${JSON.stringify(name)}:${value(rng, 1, 3)}}`;
+      const text = `{${JSON.stringify(name)}:${smallValue(rng, 3)},"x":${smallValue(rng, 3)},${JSON.stringify(name)}:${smallValue(rng, 3)}}`;
       expect(parseClientData(utf8(text)), text).toEqual({ ok: false, code: 'client_data_json' });
       // An unknown field may repeat.
-      expect(parseClientData(utf8(`{"x":1,${JSON.stringify(name)}:${value(rng, 1, 3)},"x":2}`)).ok).toBe(true);
+      expect(parseClientData(utf8(`{"x":1,${JSON.stringify(name)}:${smallValue(rng, 3)},"x":2}`)).ok).toBe(true);
     }
   });
 
   it('accepts nothing JSON.parse refuses: changed, dropped and added bytes, and random bytes', () => {
     const rng = generator(SEED + 11);
     let accepted = 0;
+    let tooLong = 0;
     for (let round = 0; round < 6000 * ROUNDS; round++) {
+      // Documents come as the generator writes them, the few over the size limit included (refused for their size).
       const bytes = Array.from(rng.next() < 0.1 ? rng.bytes(rng.int(0, 60)) : utf8(document(rng, rng.int(1, 10))));
       for (let i = rng.int(0, 2); i > 0; i--) {
         const at = rng.int(0, Math.max(0, bytes.length - 1));
@@ -519,13 +571,15 @@ describe('property 5: the JSON scanner against JSON.parse', () => {
         if (how === 0) bytes[at] = rng.pick([rng.int(0, 255), 0x22, 0x5c, 0x7b, 0x7d, 0x5b, 0x5d, 0x2c, 0x3a, 0x20, 0x00, 0x30, 0x2d, 0x2e, 0x65, 0xef, 0xbb, 0xbf, 0xed, 0xa0, 0x80]);
         else if (how === 1) bytes.splice(at, 1);
         else if (how === 2) bytes.splice(at, 0, rng.pick([rng.int(0, 255), 0x22, 0x5c, 0x7b, 0x7d, 0x5b, 0x5d, 0x2c, 0x3a, 0x30, 0x0c, 0x0b, 0xa0]));
-        else bytes.splice(at, 0, ...utf8(rng.pick(['\\ud800', '\\udc00', '\\u12', '\\x41', '01', '+1', '1.', '.5', 'NaN', 'Infinity', "'a'", '/**/', '//', ',', 'tru', 'nul', '﻿', ' ', ' '])));
+        else bytes.splice(at, 0, ...utf8(rng.pick(['\\ud800', '\\udc00', '\\u12', '\\x41', '01', '+1', '1.', '.5', 'NaN', 'Infinity', "'a'", '/**/', '//', ',', 'tru', 'nul', '\ufeff', '\u2028', '\u00a0'])));
       }
+      if (bytes.length > CLIENT_DATA_MAX_BYTES) tooLong++;
       if (agree(Uint8Array.from(bytes), `seed ${SEED + 11} round ${round}`)) accepted++;
     }
-    // Both outcomes were exercised.
+    // Both outcomes were exercised, and nearly every input was short enough to be read at all.
     expect(accepted).toBeGreaterThan(600 * ROUNDS);
     expect(accepted).toBeLessThan(5400 * ROUNDS);
+    expect(tooLong).toBeLessThan(60 * ROUNDS);
   });
 
   it('checkClientData never throws, and accepts only the expected type, challenge and an allowed address', () => {
@@ -538,7 +592,7 @@ describe('property 5: the JSON scanner against JSON.parse', () => {
       const origin = rng.pick([...origins, ...origins, `${origins[0]}/`, 'https://evil.example', origins[0]!.toUpperCase(), 'null']);
       const cross = rng.pick(['', '', ',"crossOrigin":false', ',"crossOrigin":true', ',"crossOrigin":null', ',"crossOrigin":"false"', ',"crossOrigin":0']);
       const top = rng.pick(['', '', '', `,"topOrigin":"${origins[0]}"`, ',"topOrigin":null']);
-      const extra = rng.next() < 0.3 ? `,"x":${value(rng, 1, 4)}` : '';
+      const extra = rng.next() < 0.3 ? `,"x":${smallValue(rng, 4, 600)}` : '';
       const text = `{"type":${JSON.stringify(type)},"challenge":${JSON.stringify(ch)},"origin":${JSON.stringify(origin)}${cross}${top}${extra}}`;
       const result = checkClientData(utf8(text), challenge, origins);
       const good = type === 'webauthn.get' && ch === challenge && origins.includes(origin) && (cross === '' || cross === ',"crossOrigin":false') && top === '';
@@ -611,5 +665,5 @@ describe('property 6: a fresh passkey, end to end on a relative clock', () => {
       const forged = buildOrdinaryProof({ alg, key, claims: later, assertion: { credentialId, authenticatorData: ordAuth, clientDataJSON: ordClient, signature: await other.sign(passkeySignedMessage(ordAuth, ordClient)) } });
       expect(await verifyPasskeyProof(forged, ctx(now, true))).toMatchObject({ ok: false, code: 'signature_invalid' });
     }
-  }, 60_000);
+  });
 });

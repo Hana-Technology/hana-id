@@ -2,8 +2,9 @@
 // ONE borsh structure written as base64url without padding. Borsh has exactly one byte form per value and the text
 // one spelling per byte string, so two different texts never carry the same proof. NOT an address input.
 //
-// The spec gives the fields and their sizes but not every byte, so this layout is this file's reading of it (the
-// fields in the order of the spec's table; the report of piece 4 lists each choice for the spec to confirm):
+// The layout, as the spec's "The proof's byte form" has it (written from this file after its review). Each length is
+// checked against its bound as soon as it is read, before the field's bytes, so an out-of-bound length is that
+// field's refusal and `proof_truncated` only ever means missing bytes:
 //
 //   version        u8   = 1
 //   form           u8     0 = registering, 1 = ordinary
@@ -252,6 +253,9 @@ export function decodePasskeyProofBytes(bytes: Uint8Array): PasskeyProofDecode {
 
 /** The borsh bytes of a proof's text, read strictly: the prefix, the length limit, canonical base64url. Never throws. */
 export function passkeyProofBytes(text: string): { ok: true; bytes: Bytes } | { ok: false; code: PasskeyRefusal } {
+  // The spec's limit is 4,096 bytes. This counts UTF-16 units, which is the same number for every text that can be
+  // accepted (all ASCII). A text that is not ASCII is refused below whatever its length, so the two counts can only
+  // name different faults of a text that has two.
   if (typeof text !== 'string' || text.length > PASSKEY_PROOF_MAX_CHARS) return { ok: false, code: 'text_too_long' };
   if (!text.startsWith(PASSKEY_PROOF_PREFIX)) return { ok: false, code: 'text_prefix' };
   const body = text.slice(PASSKEY_PROOF_PREFIX.length);

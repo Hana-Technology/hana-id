@@ -404,8 +404,8 @@ describe('passkey proof verifier: refused', () => {
     const key = fromHex(a.expect.public_key);
     expect(p256.verify(high, sha256(message), key, { prehash: false, lowS: false })).toBe(true);
     expect(es256SigProblem(high)).toBe('sig_high_s');
-    expect(await verifyEs256(key, message, high)).toBe(false);
-    expect(await verifyEs256(key, message, sig)).toBe(true);
+    expect(verifyEs256(key, message, high)).toBe(false);
+    expect(verifyEs256(key, message, sig)).toBe(true);
     expect(toHex(es256LowS(high))).toBe(a.fields.sig);
     expect(toHex(es256LowS(sig))).toBe(a.fields.sig);
     expect(codeOf(() => es256LowS(new Uint8Array(64)))).toBe('sig_range');
@@ -454,6 +454,36 @@ describe('passkey proof verifier: refused', () => {
     expect(await verifyPasskeyProof(a.proof, { ...base, record: spy })).toMatchObject({ ok: true });
     expect(await verifyPasskeyProof(FIRST_ES_REGISTERING.proof, { ...base, record: spy })).toMatchObject({ ok: true });
     expect(asked).toEqual([`${a.fields.cred}/${a.fields.key_id}`]);
+  });
+
+  it('the record is read last: a proof refused for its claims or its statements costs no read of the chain', async () => {
+    const afterTheRead = new Set<PasskeyRefusal>(['no_record', 'sig_size', 'sig_range', 'sig_high_s', 'signature_invalid']);
+    let reads = 0;
+    let refusedUnread = 0;
+    for (const r of V.refused) {
+      let asked = 0;
+      const counting: PasskeyVerifyContext = { nowMs: r.now_ms ?? NOW_MS, origins: ORIGINS, record: (cred, keyId) => (asked++, record(cred, keyId)) };
+      const result = await verifyPasskeyProof(r.proof, counting);
+      expect(result).toMatchObject({ ok: false, code: r.refusal });
+      expect(asked, r.label).toBeLessThanOrEqual(1);
+      // Whenever the record was read, the claims and both statements had already passed.
+      if (asked > 0) expect(afterTheRead.has(r.refusal), r.label).toBe(true);
+      else if (decodePasskeyProof(r.proof).ok) refusedUnread++;
+      reads += asked;
+    }
+    expect(reads).toBeGreaterThan(5);
+    // Well-formed proofs refused before any read: expired, another challenge, another address, missing flags.
+    expect(refusedUnread).toBeGreaterThan(60);
+
+    // Two faults at once: expired and without a record. The contract reads the record first and says there is none;
+    // this verifier says expired and never asks. Both refuse.
+    const a = FIRST_ES_ORDINARY;
+    let asked = 0;
+    const none = { nowMs: a.fields.expires_at_ms, origins: ORIGINS, record: () => (asked++, null) };
+    expect(await verifyPasskeyProof(a.proof, none)).toMatchObject({ ok: false, code: 'expired' });
+    expect(asked).toBe(0);
+    expect(await verifyPasskeyProof(a.proof, { ...none, nowMs: NOW_MS })).toMatchObject({ ok: false, code: 'no_record' });
+    expect(asked).toBe(1);
   });
 
   it('a registering proof verifies with no record at all, and is refused by nothing a record says', async () => {
@@ -507,7 +537,7 @@ describe('passkey key swap and id swap (the review\'s H1)', () => {
       expect(others).toHaveLength(1);
       const other = others[0]!;
       // The second key really does verify the same signature (WebCrypto and noble).
-      expect(await verifyEs256(other, messageOf(x), sig)).toBe(true);
+      expect(verifyEs256(other, messageOf(x), sig)).toBe(true);
       expect(p256.verify(sig, sha256(messageOf(x)), other, { prehash: false })).toBe(true);
       const proof = proofOf(x);
       const moved: PasskeyProof = proof.form === 'registering' ? { ...proof, key: other } : { ...proof, keyId: passkeyKeyId(PASSKEY_ALG_ES256, other) };
@@ -582,17 +612,17 @@ describe('SubjectPublicKeyInfo → the identity rule\'s key', () => {
     const ecKey = passkeyKeyFromSpki(new Uint8Array(await crypto.subtle.exportKey('spki', ec.publicKey)));
     expect(ecKey.alg).toBe(PASSKEY_ALG_ES256);
     const ecSig = es256LowS(new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, ec.privateKey, message)));
-    expect(await verifyEs256(ecKey.key, message, ecSig)).toBe(true);
+    expect(verifyEs256(ecKey.key, message, ecSig)).toBe(true);
     expect(recoverEs256Keys(ecSig, message).some((k) => bytesEqual(k, ecKey.key))).toBe(true);
 
     const rsa = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: Uint8Array.of(1, 0, 1), hash: 'SHA-256' }, true, ['sign', 'verify']);
     const rsaKey = passkeyKeyFromSpki(new Uint8Array(await crypto.subtle.exportKey('spki', rsa.publicKey)));
     expect(rsaKey.alg).toBe(PASSKEY_ALG_RS256);
     const rsaSig = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', rsa.privateKey, message));
-    expect(await verifyRs256(rsaKey.key, message, rsaSig)).toBe(true);
-    expect(await verifyRs256(rsaKey.key, utf8('another message'), rsaSig)).toBe(false);
-    expect(await verifyEs256(rsaKey.key, message, ecSig)).toBe(false);
-    expect(await verifyRs256(ecKey.key, message, rsaSig)).toBe(false);
+    expect(verifyRs256(rsaKey.key, message, rsaSig)).toBe(true);
+    expect(verifyRs256(rsaKey.key, utf8('another message'), rsaSig)).toBe(false);
+    expect(verifyEs256(rsaKey.key, message, ecSig)).toBe(false);
+    expect(verifyRs256(ecKey.key, message, rsaSig)).toBe(false);
   });
 });
 
@@ -605,7 +635,7 @@ describe('finding the key from an ES256 signature', () => {
     if (c.signer) expect(c.candidates).toContain(c.signer);
     // Every candidate verifies: none can be trusted as "the" key.
     for (const key of candidates) {
-      expect(await verifyEs256(key, message, sig)).toBe(true);
+      expect(verifyEs256(key, message, sig)).toBe(true);
       expect(p256.verify(sig, sha256(message), key, { prehash: false })).toBe(true);
     }
   });

@@ -5,11 +5,15 @@
 //   An authenticator returns DER and either half; the page converts with `es256DerToRaw`. One signature then has one
 //   byte form.
 // - RS256 is exactly 256 bytes, as returned.
-// - Both are verified through WebCrypto, over `authenticatorData ‖ SHA-256(clientDataJSON)`.
+// - Both are verified over `authenticatorData ‖ SHA-256(clientDataJSON)` with no part of the runtime's WebCrypto, so
+//   Node, Workers and every browser engine give the contract's answer by construction: ES256 with `@noble/curves`
+//   (the hash made here, the point decompressed by key.ts, low-S on); RS256 by hand as the contract's `verify_rs256`
+//   does it (the signature below the modulus, raised to 65537, compared with the one expected padded block).
+//   WebCrypto is only a second opinion in the tests.
 // - `recoverEs256Keys`: the two (rarely four) keys an ES256 signature verifies under (SEC 1 §4.1.6), for a device
 //   that has the passkey but not its key. Only ever used to find which on-chain record to read; the record decides.
 import { p256 } from '@noble/curves/nist';
-import { type Bytes, base64UrlEncode, concatBytes, sha256, toBytes } from '../bytes.ts';
+import { type Bytes, bytesEqual, concatBytes, fromHex, sha256, toBytes } from '../bytes.ts';
 import { type PasskeyRefusal, refusePasskey } from './errors.ts';
 import { ES256_KEY_BYTES, P256_N, P256_P, bigIntToBytes, bytesToBigInt, es256Uncompressed, rs256KeyParts } from './key.ts';
 
@@ -74,31 +78,53 @@ export function es256LowS(sig: Uint8Array): Bytes {
  * Whether `sig` (the proof's 64-byte form) is `key`'s ES256 signature over `message` (hashed here with SHA-256).
  * False for a key or a signature that is not in its one byte form, an upper-half `s` included. Never throws.
  */
-export async function verifyEs256(key: Uint8Array, message: Uint8Array, sig: Uint8Array): Promise<boolean> {
+export function verifyEs256(key: Uint8Array, message: Uint8Array, sig: Uint8Array): boolean {
   if (es256SigProblem(sig) !== null) return false;
   try {
-    const point = es256Uncompressed(key);
-    const k = await crypto.subtle.importKey('raw', point, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
-    return await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, k, toBytes(sig), toBytes(message));
+    // noble is given X and Y from this module's own decompression (key.ts), the 32-byte hash and the signature's
+    // format, so it guesses nothing: not the point's form, not whether to hash, not DER against `r ‖ s`.
+    return p256.verify(toBytes(sig), sha256(message), es256Uncompressed(key), { prehash: false, lowS: true, format: 'compact' });
   } catch {
     return false;
   }
 }
 
+/** ASN.1 DigestInfo for SHA-256 (RFC 8017 §9.2 note 1): the 19 bytes before the digest. */
+const SHA256_DIGEST_INFO = fromHex('3031300d060960864801650304020105000420');
+
+/** The one padded block an RS256 signature over `message` opens to: 00 01 FF…FF 00 ‖ DigestInfo ‖ SHA-256(message). */
+function rs256Block(message: Uint8Array): Bytes {
+  const block = new Uint8Array(RS256_SIG_BYTES).fill(0xff);
+  const tail = concatBytes(SHA256_DIGEST_INFO, sha256(message));
+  block[0] = 0x00;
+  block[1] = 0x01;
+  block[RS256_SIG_BYTES - tail.length - 1] = 0x00;
+  block.set(tail, RS256_SIG_BYTES - tail.length);
+  return block;
+}
+
 /**
- * Whether `sig` (exactly 256 bytes) is `key`'s RS256 signature over `message`: RSASSA-PKCS1-v1_5 with SHA-256. False
- * for a key that is not in its one byte form. Never throws.
+ * Whether `sig` (exactly 256 bytes) is `key`'s RS256 signature over `message`: RSASSA-PKCS1-v1_5 with SHA-256, checked
+ * as the contract checks it. The signature must be below the modulus (so it has one spelling), and `sig^65537 mod n`
+ * must be exactly the one expected block: nothing is parsed, so no other padding or DigestInfo can pass. False for a
+ * key that is not in its one byte form. Never throws.
  */
-export async function verifyRs256(key: Uint8Array, message: Uint8Array, sig: Uint8Array): Promise<boolean> {
+export function verifyRs256(key: Uint8Array, message: Uint8Array, sig: Uint8Array): boolean {
   if (sig.length !== RS256_SIG_BYTES) return false;
+  let n: bigint;
   try {
-    const { n, e } = rs256KeyParts(key);
-    const jwk = { kty: 'RSA', n: base64UrlEncode(n), e: base64UrlEncode(e), alg: 'RS256', ext: true };
-    const k = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
-    return await crypto.subtle.verify('RSASSA-PKCS1-v1_5', k, toBytes(sig), toBytes(message));
+    // Only the modulus is read: the form check has already held the exponent to 65537.
+    n = bytesToBigInt(rs256KeyParts(key).n);
   } catch {
     return false;
   }
+  const s = bytesToBigInt(sig);
+  if (s >= n) return false;
+  // 65537 = 2^16 + 1: sixteen squarings, then one multiplication.
+  let m = s;
+  for (let i = 0; i < 16; i++) m = (m * m) % n;
+  m = (m * s) % n;
+  return bytesEqual(bigIntToBytes(m, RS256_SIG_BYTES), rs256Block(message));
 }
 
 /**

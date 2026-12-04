@@ -2,11 +2,13 @@
 // trimmed files under test/vectors/wycheproof/ (scripts/gen-passkey-wycheproof.mjs says what was changed and how each
 // `expect` was computed, with no part of src/). The contract's P-256 and RSA checks read the same files.
 import { p256 } from '@noble/curves/nist';
+import { readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { fromHex, sha256, toHex } from '../src/bytes.ts';
+import { base64UrlEncode, fromHex, sha256, toHex } from '../src/bytes.ts';
 import { PasskeyError } from '../src/passkey/errors.ts';
-import { PASSKEY_ALG_ES256, PASSKEY_ALG_RS256, passkeyKeyProblem, passkeySub, rs256Key } from '../src/passkey/key.ts';
-import { es256DerToRaw, es256LowS, es256SigProblem, verifyEs256, verifyRs256 } from '../src/passkey/signature.ts';
+import { PASSKEY_ALG_ES256, PASSKEY_ALG_RS256, es256Uncompressed, passkeyKeyProblem, passkeySub, rs256Key, rs256KeyParts } from '../src/passkey/key.ts';
+import { decodePasskeyProof } from '../src/passkey/proof.ts';
+import { es256DerToRaw, es256LowS, es256SigProblem, passkeySignedMessage, verifyEs256, verifyRs256 } from '../src/passkey/signature.ts';
 import { readJson, readText } from './helpers.ts';
 
 interface Case {
@@ -76,7 +78,7 @@ describe('ES256 against Wycheproof (r ‖ s)', () => {
     const wrong: string[] = [];
     let accepted = 0;
     for (const { g, t } of casesOf(P1363)) {
-      const got = await verifyEs256(fromHex(g.public_key), fromHex(t.msg), fromHex(t.sig));
+      const got = verifyEs256(fromHex(g.public_key), fromHex(t.msg), fromHex(t.sig));
       if (got) accepted++;
       if (got !== (t.expect === 'accept')) wrong.push(`#${t.tc_id} ${t.comment}: ${got ? 'accepted' : 'refused'}`);
     }
@@ -89,7 +91,7 @@ describe('ES256 against Wycheproof (r ‖ s)', () => {
     for (const { g, t } of casesOf(P1363).filter((c) => c.t.narrowed === 'high_s')) {
       const sig = fromHex(t.sig);
       expect(es256SigProblem(sig)).toBe('sig_high_s');
-      expect(await verifyEs256(fromHex(g.public_key), fromHex(t.msg), es256LowS(sig)), `#${t.tc_id}`).toBe(true);
+      expect(verifyEs256(fromHex(g.public_key), fromHex(t.msg), es256LowS(sig)), `#${t.tc_id}`).toBe(true);
       // noble, asked without the low-s rule, calls the signature itself valid.
       expect(p256.verify(sig, sha256(fromHex(t.msg)), fromHex(g.public_key), { prehash: false, lowS: false }), `#${t.tc_id}`).toBe(true);
       seen++;
@@ -113,7 +115,7 @@ describe('ES256 against Wycheproof (DER → r ‖ s)', () => {
       }
       if (got !== (t.raw ?? t.refusal)) wrong.push(`#${t.tc_id} ${t.comment}: ${got}, expected ${t.raw ?? t.refusal}`);
       if (raw) {
-        const verified = await verifyEs256(fromHex(g.public_key), fromHex(t.msg), raw);
+        const verified = verifyEs256(fromHex(g.public_key), fromHex(t.msg), raw);
         if (verified !== (t.expect === 'accept')) wrong.push(`#${t.tc_id} ${t.comment}: ${verified ? 'verified' : 'did not verify'}`);
       } else if (t.expect !== 'refuse') wrong.push(`#${t.tc_id}: refused, expected a signature`);
     }
@@ -159,7 +161,7 @@ describe('RS256 against Wycheproof', () => {
       const key = rs256Key(fromHex(g.n), fromHex(g.e));
       expect(passkeyKeyProblem(PASSKEY_ALG_RS256, key)).toBeNull();
       for (const t of g.tests) {
-        const got = await verifyRs256(key, fromHex(t.msg), fromHex(t.sig));
+        const got = verifyRs256(key, fromHex(t.msg), fromHex(t.sig));
         if (got) accepted++;
         if (got !== (t.expect === 'accept')) wrong.push(`#${t.tc_id} ${t.comment}: ${got ? 'accepted' : 'refused'}`);
       }
@@ -174,5 +176,87 @@ describe('RS256 against Wycheproof', () => {
     expect(narrowed[0]!.t.result).toBe('acceptable');
     expect(narrowed[0]!.t.flags).toEqual(['MissingNull']);
     expect(narrowed[0]!.t.expect).toBe('refuse');
+  });
+});
+
+// The verifier uses no WebCrypto (signature.ts): noble for ES256, its own arithmetic for RS256. Here the runtime's
+// WebCrypto is asked the same questions, as a second opinion on both.
+describe('WebCrypto as a second opinion (tests only)', () => {
+  const webEs256 = async (key33: Uint8Array, msg: Uint8Array, sig: Uint8Array): Promise<boolean> => {
+    const k = await crypto.subtle.importKey('raw', es256Uncompressed(key33), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+    return crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, k, Uint8Array.from(sig), Uint8Array.from(msg));
+  };
+  const webRs256 = async (n: Uint8Array, e: Uint8Array, msg: Uint8Array, sig: Uint8Array): Promise<boolean> => {
+    const jwk = { kty: 'RSA', n: base64UrlEncode(n), e: base64UrlEncode(e), alg: 'RS256', ext: true };
+    const k = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+    return crypto.subtle.verify('RSASSA-PKCS1-v1_5', k, Uint8Array.from(sig), Uint8Array.from(msg));
+  };
+
+  it('the passkey code itself calls no WebCrypto', () => {
+    const files = readdirSync(new URL('../src/passkey', import.meta.url)).filter((f) => f.endsWith('.ts'));
+    expect(files.length).toBeGreaterThanOrEqual(10);
+    for (const file of files) expect(readText(`../src/passkey/${file}`), file).not.toMatch(/crypto\s*\.\s*(subtle|getRandomValues|randomUUID)|\bsubtle\b|from 'node:crypto'/u);
+  });
+
+  it('ES256: the same verdict on every Wycheproof signature in the proof form; an upper-half s is the one difference', async () => {
+    let compared = 0;
+    for (const { g, t } of casesOf(P1363)) {
+      const key = fromHex(g.public_key);
+      const sig = fromHex(t.sig);
+      const problem = es256SigProblem(sig);
+      if (problem === 'sig_size') continue;
+      const web = await webEs256(key, fromHex(t.msg), sig);
+      const ours = verifyEs256(key, fromHex(t.msg), sig);
+      // WebCrypto has no low-s rule: it accepts the upper half, which the proof form refuses.
+      expect(web, `#${t.tc_id}`).toBe(problem === 'sig_high_s' ? verifyEs256(key, fromHex(t.msg), es256LowS(sig)) : ours);
+      expect(web, `#${t.tc_id}`).toBe(t.result === 'valid');
+      compared++;
+    }
+    expect(compared).toBeGreaterThan(240);
+  });
+
+  it('RS256: the same verdict on every Wycheproof signature, the exponent-3 keys aside', async () => {
+    let compared = 0;
+    for (const g of RSA.groups.filter((x) => !x.key_refusal)) {
+      const key = rs256Key(fromHex(g.n), fromHex(g.e));
+      for (const t of g.tests) {
+        let web = false;
+        try {
+          web = await webRs256(fromHex(g.n), fromHex(g.e), fromHex(t.msg), fromHex(t.sig));
+        } catch {
+          web = false;
+        }
+        expect(web, `#${t.tc_id} ${t.comment}`).toBe(verifyRs256(key, fromHex(t.msg), fromHex(t.sig)));
+        compared++;
+      }
+    }
+    expect(compared).toBeGreaterThan(200);
+  });
+
+  it('the proof vectors: every accepted proof\'s signature verifies under WebCrypto too, and no refused signature does', async () => {
+    const V = readJson<{
+      records: { cred: string; key_id: string; alg: number; public_key: string }[];
+      accepted: { alg: number; fields: { a_data: string; client_data: string; sig: string }; expect: { public_key: string } }[];
+      refused: { label: string; refusal: string; proof: string }[];
+    }>('vectors/passkey-proof-v1.json');
+    const web = (alg: number, key: Uint8Array, msg: Uint8Array, sig: Uint8Array) => (alg === PASSKEY_ALG_ES256 ? webEs256(key, msg, sig) : webRs256(rs256KeyParts(key).n, rs256KeyParts(key).e, msg, sig).catch(() => false));
+    for (const a of V.accepted) {
+      const key = fromHex(a.expect.public_key);
+      const msg = passkeySignedMessage(fromHex(a.fields.a_data), fromHex(a.fields.client_data));
+      expect(await web(a.alg, key, msg, fromHex(a.fields.sig))).toBe(true);
+      expect(a.alg === PASSKEY_ALG_ES256 ? verifyEs256(key, msg, fromHex(a.fields.sig)) : verifyRs256(key, msg, fromHex(a.fields.sig))).toBe(true);
+    }
+    let refused = 0;
+    for (const r of V.refused.filter((x) => x.refusal === 'signature_invalid')) {
+      const decoded = decodePasskeyProof(r.proof);
+      expect(decoded.ok, r.label).toBe(true);
+      if (!decoded.ok) continue;
+      const p = decoded.proof;
+      const known = p.form === 'registering' ? { alg: p.alg as number, public_key: toHex(p.key) } : V.records.find((x) => x.cred === toHex(p.cred) && x.key_id === toHex(p.keyId))!;
+      const msg = passkeySignedMessage(p.authData, p.clientData);
+      expect(await web(known.alg, fromHex(known.public_key), msg, p.sig), r.label).toBe(false);
+      refused++;
+    }
+    expect(refused).toBeGreaterThan(15);
   });
 });

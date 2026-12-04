@@ -75,7 +75,8 @@ describe('migration 0037_home_address_mismatch', () => {
   it('applying the migrations again changes nothing', async () => {
     const now = await schema();
     const kept = await rows();
-    await applyD1Migrations(db, env.TEST_MIGRATIONS);
+    // Up to this file again: a later migration (0038 adds columns to vault_shares) is not this test's subject.
+    await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1));
     expect(await schema()).toEqual(now);
     expect(await rows()).toEqual(kept);
   });

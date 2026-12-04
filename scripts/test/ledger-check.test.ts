@@ -539,6 +539,31 @@ describe('ledger-check: a snapshot taken at any level from 0021 to 0026 (D924)',
     expect(limits()).toEqual([{ session_ttl_ms: 85_800_000, idle_ttl_ms: 85_800_000 }]);
   });
 
+  it('D971: 0038 (two nullable columns on vault_shares, no ledger table) changes nothing the ledger check reads: a snapshot at 0035 compared after 0036, 0037 and 0038 in one apply, as they are deployed, is identical; so is one taken just before 0038', async () => {
+    const db = populated('0027');
+    applyRange(db, '0027', '0036');
+    const to35 = FILES.filter((f) => f < '0036');
+    const at35 = { ...(await snap(db)), applied: to35 };
+    const ref = (applied: readonly string[]) => referenceSchema(MIGRATIONS_DIR, levelOf(applied, FILES));
+    const columns = () => (db.prepare("SELECT name FROM pragma_table_info('vault_shares')").all() as { name: string }[]).map((c) => c.name);
+    expect(columns()).not.toContain('last_opened_at');
+    applyRange(db, '0036', '0038');
+    const to37 = FILES.filter((f) => f < '0038');
+    const at37 = { ...(await snap(db)), applied: to37 };
+    applyRange(db, '0038', '0039');
+    const to38 = FILES.filter((f) => f < '0039');
+    const at38 = { ...(await snap(db)), applied: to38 };
+    expect(columns().slice(-2)).toEqual(['last_opened_at', 'last_approved_at']);
+    expect(levelOf(to38, FILES)).toBe(file('0038'));
+    for (const [from, applied] of [[at35, to35], [at37, to37]] as const) {
+      const c = compareSnapshots(from, at38, ref(to38), ref(applied));
+      expect(c.verdict, c.lines.join('\n')).toBe('identical');
+      expect(c.lines.join('\n')).not.toMatch(/MISSING|UNEXPECTED|CHANGED|UNKNOWN LEVEL/u);
+      for (const t of LEDGER_TABLES) expect(at38.tables[t.name]!.sha256, t.name).toBe(from.tables[t.name]!.sha256);
+    }
+    expect(securityEventsLevel(at38.schema.security_events!.sql!)).toBe('0037');
+  });
+
   it('D967: 0037 (security_events rebuilt with home_address_mismatch) leaves every row as it was: a snapshot taken just before 0037 compared after it is identical, the kinds at 0027 before and 0037 after; a kind left out is a rollback', async () => {
     const db = populated('0027');
     applyRange(db, '0027', '0037');

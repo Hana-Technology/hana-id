@@ -2039,20 +2039,103 @@ describe('D967: the default limits, 23 h 50 min after the sign-in at most and as
     expect(await statusOf(first)).toBe('logged_out');
   });
 
-  it('an app with an idle limit between 2 h and its session (4 h): the key leaves at 2 h, a use at 3 h unlocks and slides the share’s 4 h, and 4 h with no use ends it at the next one', async () => {
+  it('an app with an idle limit between 2 h and its session (4 h): the key leaves at 2 h; an approval at 3 h wakes the tab and its touch slides the share’s 4 h (D971: the wake itself slides nothing); 4 h with no use ends it at the next request', async () => {
     const { browser, first, addresses } = await loggedIn(new Browser(), day(START_MS, { idleTtlMs: 4 * HOUR }));
     browser.timers.advance(MEM);
     expect(prkOf(first)).toBeUndefined();
     browser.timers.advance(HOUR);
     expect(await signMessage(first, 'at three hours')).toBe(addresses.stellar);
     expect(unlocks(browser)).toBe(1);
+    // The approval's touch, sent at once after an unlock (an unlock proves no person, so it doesn't count as a touch).
+    await until(() => browser.backend.count('/v1/vault/touch') === 1, 'the touch');
     expect(shareOf(browser).idleUntilMs).toBe(START_MS + 3 * HOUR + 4 * HOUR);
-    // 4 h after that unlock with no use: the API refuses the unlock (its idle limit), and the session ends.
+    expect(shareOf(browser).lastApprovedAtMs).toBe(START_MS + 3 * HOUR);
+    // 4 h after that approval with no use: the API refuses the wake (its idle limit), and the session ends.
     browser.timers.advance(4 * HOUR);
     expect(await statusOf(first)).toBe('logged_in');
     expect((await first.request('stellar_signMessage', { message: 'too late' })).error?.code).toBe(4100);
     expect(unlocks(browser)).toBe(2);
     expect(await first.waitEvent('sessionExpired')).toBeNull();
+  });
+
+  describe('D971: a quiet tab’s wake is nobody’s use', () => {
+    const unlockBodies = (b: Browser) => b.backend.calls.filter((c) => c.path === '/v1/vault/unlock').map((c) => c.body as Record<string, unknown>);
+    /** A request that wakes the tab and is then turned down in the approval window (or by nobody being there). */
+    async function askAndReject(t: Tab, message: string): Promise<number | string | undefined> {
+      const reply = t.request('stellar_signMessage', { message });
+      await until(() => t.launcher.label === 'Review in Journear Passport', 'the launcher');
+      const popup = openApproval(t);
+      answer(t, popup, await popup.next('hana:approve-request'), false);
+      const r = await reply;
+      popup.closed = true;
+      return r.error?.code;
+    }
+
+    it('a wake says so, signed as `wake`: the body carries `wake: true`; a page load’s unlock carries no such field', async () => {
+      const { browser, first, addresses } = await loggedIn();
+      browser.timers.advance(MEM);
+      expect(await signMessage(first, 'wake')).toBe(addresses.stellar);
+      expect(unlockBodies(browser).map((b) => Object.keys(b).sort())).toEqual([['counter', 'shareId', 'signature', 'wake']]);
+      expect(unlockBodies(browser)[0]!.wake).toBe(true);
+      expect(shareOf(browser).wakes).toBe(1);
+      // A reload in the same browser: a page load's unlock, the plain body.
+      const second = await tab(browser, { config: day(browser.timers.now) });
+      expect(((await second.ready()) as { status: string }).status).toBe('logged_in');
+      expect(Object.keys(unlockBodies(browser)[1]!).sort()).toEqual(['counter', 'shareId', 'signature']);
+      expect(shareOf(browser).wakes).toBe(1);
+    });
+
+    it('a wake writes no last-use time and slides no idle limit; the page load does (opened), and the approval’s touch does (approved)', async () => {
+      const { browser, first } = await loggedIn(new Browser(), day(START_MS, { idleTtlMs: 6 * HOUR }));
+      expect(shareOf(browser)).toMatchObject({ lastOpenedAtMs: START_MS, lastApprovedAtMs: START_MS, idleUntilMs: START_MS + 6 * HOUR });
+      browser.timers.advance(3 * HOUR);
+      // Woken by a request nobody approves: the key is back, and the share is exactly as it was.
+      expect(await askAndReject(first, 'nobody approves')).toBe(4001);
+      expect(unlocks(browser)).toBe(1);
+      expect(prkOf(first)).toBeDefined();
+      expect(shareOf(browser)).toMatchObject({ lastOpenedAtMs: START_MS, lastApprovedAtMs: START_MS, idleUntilMs: START_MS + 6 * HOUR, wakes: 1 });
+      expect(browser.backend.count('/v1/vault/touch')).toBe(0);
+      // A page load in the same browser an hour later: the app was opened, and the idle limit slides (D55).
+      browser.timers.advance(HOUR);
+      const second = await tab(browser, { config: day(browser.timers.now, { idleTtlMs: 6 * HOUR }) });
+      expect(((await second.ready()) as { status: string }).status).toBe('logged_in');
+      expect(shareOf(browser)).toMatchObject({ lastOpenedAtMs: START_MS + 4 * HOUR, lastApprovedAtMs: START_MS, idleUntilMs: START_MS + 10 * HOUR });
+      // An approval there: its touch goes at once (the unlock was no touch) and writes the person's time.
+      await signMessage(second, 'approved');
+      await until(() => browser.backend.count('/v1/vault/touch') === 1, 'the touch');
+      expect(shareOf(browser)).toMatchObject({ lastOpenedAtMs: START_MS + 4 * HOUR, lastApprovedAtMs: START_MS + 4 * HOUR });
+    });
+
+    it('a page that keeps waking a tab keeps nothing alive: with a 4 h idle limit, wakes at 2 h and at 3 h 59 min work, and the one after 4 h is refused and ends the session with a new sign-in', async () => {
+      const { browser, first } = await loggedIn(new Browser(), day(START_MS, { idleTtlMs: 4 * HOUR }));
+      browser.timers.advance(MEM);
+      expect(await askAndReject(first, 'first wake')).toBe(4001);
+      expect(shareOf(browser).idleUntilMs).toBe(START_MS + 4 * HOUR);
+      // The request restarted the tab's own 2 h, so the key is still there a minute before the share's idle limit.
+      browser.timers.advance(2 * HOUR - 60_000);
+      expect(await askAndReject(first, 'still inside')).toBe(4001);
+      expect(unlocks(browser)).toBe(1);
+      // 2 h later the key has left again and the share's idle limit, counted from the sign-in, is long past.
+      browser.timers.advance(MEM);
+      expect(prkOf(first)).toBeUndefined();
+      expect(await statusOf(first)).toBe('logged_in');
+      expect((await first.request('stellar_signMessage', { message: 'too late' })).error?.code).toBe(4100);
+      expect(unlocks(browser)).toBe(2);
+      expect(await first.waitEvent('sessionExpired')).toBeNull();
+      expect(await stored(browser)).toBeUndefined();
+      expect(await statusOf(first)).toBe('logged_out');
+    });
+
+    it('an API from before the wake (it refuses the unknown field, 400): the tab’s session ends, the record stays, and a reload signs in again with a plain unlock', async () => {
+      const { browser, first } = await loggedIn();
+      browser.backend.overrides.set('/v1/vault/unlock', (call) => ('wake' in (call.body as object) ? apiError(400, 'bad_request') : undefined));
+      browser.timers.advance(MEM);
+      expect((await first.request('stellar_signMessage', { message: 'old API' })).error?.code).toBe(4100);
+      expect(await first.waitEvent('sessionExpired')).toBeNull();
+      expect(await stored(browser)).toBeDefined();
+      const second = await tab(browser, { config: day(browser.timers.now) });
+      expect(((await second.ready()) as { status: string }).status).toBe('logged_in');
+    });
   });
 
   it('"none" mode ends after 2 hours unused, as before D967 (nothing is stored, so nothing can unlock it); a use restarts the 2 hours, and 23 h 50 min is the end whatever the use', async () => {

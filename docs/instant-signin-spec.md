@@ -1020,6 +1020,9 @@ independent review. This spec only describes them.**
   would lose its 2-hour check that a person is there (D539). A column on `vault_shares`, written by the same
   update that an unlock and a touch already run, restores both. Built as a follow-up right after the stay-unlocked
   change merges, with its own review, so both can go out in one deploy with one combined database step.
+  **Built 2026-12-04** on branch `feat/share-last-use` (D971, migration 0038; not merged, not deployed), as two
+  stored times and not one: `security.md` "Auto-approve needs a person every 2 hours" has what was built and
+  D971 the choices made in building it.
 - **Why not 7 days**, as first agreed: the app setting `session_ttl_ms` is at once the on-chain session's length,
   which the contract caps at 24 hours [code: `sessions.rs:43`, `:388`]; the server share's life, which ends with
   the session [code: `apps/api/src/vault/endpoints.ts:306`]; and the limit of auto-approve consents. The database

@@ -52,6 +52,7 @@ import {
   type AccountMethod,
   type AccountResult,
   type AppConfig,
+  type ShareActionBody,
   type ApprovalSubject,
   type OtherApps,
   type WalletChain,
@@ -110,7 +111,7 @@ import {
   type FrameSite,
 } from '@hana-id/core';
 import { chainAddress, deriveAddresses } from '@hana-id/core/derivation';
-import { consentRegisterPayload, consentRevokePayload } from '@hana-id/core/home';
+import { AUTO_APPROVE_PERSON_MS, consentRegisterPayload, consentRevokePayload } from '@hana-id/core/home';
 import { type AutoApproveResult, matchAutoApprovePolicy, recordAutoApproveUse } from '@hana-id/core/policy';
 import type { HanaEnv } from '../hana-env.ts';
 import { frameRuleAllows, frameSiteOf } from './frame.ts';
@@ -366,7 +367,19 @@ interface Session {
   sealedEmail: string | null;
   /** D411: the session's consent state as the API last said it (a mint's emailStatus, a state read, a decision), or null. */
   emailState: 'granted' | 'declined' | 'not_asked' | null;
+  /**
+   * When this tab last sent a touch (TOUCH_EVERY_MS). After an unlock it is "never": an unlock is not a person's
+   * press (D971), so the first approval after one is told to the API.
+   */
   lastTouchAt: number;
+  /** A touch on its way: the API learns of a person's press only when it lands (D971, `confirmConsent`). */
+  touching?: Promise<void> | null;
+  /**
+   * D971: when a person last pressed something in Journear's own window in this tab for this session (the sign-in, an
+   * approval, an Allow), on both clocks; null after an unlock, which proves nobody. Read only by `endIfNobodyThere`,
+   * and only to hold back the end of a session: it never lets anything be auto-signed (the API's answer does that).
+   */
+  personSeen: { at: number; perf: number } | null;
   /** Server-corrected time of the partner page's last request for this session (the in-memory idle limit). */
   lastActivityAt: number;
   expiryTimer: unknown;
@@ -545,6 +558,8 @@ export const EXPORT_START_MS = 5 * 60_000;
 export const EXPORT_MAX_MS = 15 * 60_000;
 /** "Signed by Journear Passport under {label}" shows this long. */
 export const AUTO_APPROVED_FLASH_MS = 3_000;
+/** D971: the developer's message of the request that ended a session for want of a person (`endIfNobodyThere`). */
+export const NOBODY_THERE_MESSAGE = 'This session ended: nobody has approved anything here for a while. Sign in again.';
 /** How long the launcher says why the mainnet demo refused a request (D428). */
 export const DEMO_REFUSAL_FLASH_MS = 6_000;
 /**
@@ -758,7 +773,7 @@ export class Vault {
   private readonly appRtts = new WeakMap<AppConfig, number>();
   private declinedPolicyId: string | null = null;
   /** The latest answer about a consent (GET /v1/app, or the register that recorded it), asked at server-corrected `at` and at `sent` on perfNow. */
-  private consentRead: { id: string; status: 'active' | 'revoked' | 'unknown'; at: number; sent: number } | null = null;
+  private consentRead: { id: string; status: 'active' | 'idle' | 'revoked' | 'unknown'; at: number; sent: number } | null = null;
   /** The consent id the GET /v1/app last sent asked about, or null. */
   private consentAsked: string | null = null;
   /** When a register last failed (server-corrected), so a covered request doesn't re-offer the consent screen at once. */
@@ -1245,12 +1260,14 @@ export class Vault {
    * read sent before a newer consent was granted can't clear it. A missing `consent` (a D1 failure) or a value of another
    * shape is no answer: no auto-sign, and the local consent stays. `'revoked'` and `'unknown'` are recorded here and the
    * consent cleared by `confirmConsent` (a request) or the 60 s read's `dropEndedConsent`, so a request in progress can
-   * see the answer and send itself to the popup.
+   * see the answer and send itself to the popup. `'idle'` (D971: nobody has pressed anything for this sign-in within
+   * the person check's limit) is recorded too and clears nothing: the consent stands, and only a request it would
+   * have covered acts on it (`endIfNobodyThere`).
    */
   private applyServedConsent(app: AppConfig, id: string | null, at: number, sent: number): void {
     if (id === null) return;
     const status = app.consent;
-    if (status !== 'active' && status !== 'revoked' && status !== 'unknown') return;
+    if (status !== 'active' && status !== 'idle' && status !== 'revoked' && status !== 'unknown') return;
     if (this.consentRead?.id === id && this.consentRead.sent > sent) return;
     this.consentRead = { id, status, at, sent };
   }
@@ -1427,7 +1444,7 @@ export class Vault {
   private async dropEndedConsent(): Promise<void> {
     const r = this.consentRead;
     const s = this.session;
-    if (s && r && r.status !== 'active') await this.clearConsentId(s, r.id).catch(() => undefined);
+    if (s && r && (r.status === 'revoked' || r.status === 'unknown')) await this.clearConsentId(s, r.id).catch(() => undefined);
   }
 
   /** Raw signing stays on only while GET /v1/app (asked at `at`) serves 'approval'; a missing value counts as 'off'. */
@@ -2108,6 +2125,8 @@ export class Vault {
       sealedEmail: success.sealedEmail,
       emailState: null,
       lastTouchAt: this.clock.now(),
+      // A sign-in is a person's own action (the API starts the share's `last_approved_at` at it too).
+      personSeen: { at: this.clock.now(), perf: this.perfNow() },
       lastActivityAt: this.clock.now(),
       expiryTimer: null,
       idleTimer: null,
@@ -2722,7 +2741,7 @@ export class Vault {
         const sentAt = this.clock.now();
         let res: Awaited<ReturnType<Vault['unlockCall']>>;
         try {
-          res = await this.unlockCall(r, counter);
+          res = await this.unlockCall(r, counter, wake !== undefined);
         } catch (e) {
           // No answer to the call (D967): a wake keeps its dormant session; the record is left, as it always was here.
           if (wake && unlockUnanswered(e)) {
@@ -2840,7 +2859,10 @@ export class Vault {
       supportId: record.supportId ?? null,
       sealedEmail: record.sealedEmail ?? null,
       emailState: null,
-      lastTouchAt: this.clock.now(),
+      // D971: an unlock proves no person (a page can reload itself, and a wake follows any request), so the first
+      // approval after it is told to the API at once, not up to TOUCH_EVERY_MS later.
+      lastTouchAt: Number.NEGATIVE_INFINITY,
+      personSeen: null,
       lastActivityAt: this.clock.now(),
       expiryTimer: null,
       idleTimer: null,
@@ -2852,13 +2874,15 @@ export class Vault {
 
   /**
    * The unlock call for record `r`, given up after UNLOCK_TIMEOUT_MS (a rejection that is not an ApiError, as a
-   * network failure). An answer that arrives after it was given up is zeroed: nobody takes it.
+   * network failure). An answer that arrives after it was given up is zeroed: nobody takes it. `wake` (D971): a
+   * dormant tab's unlock says so (`wake: true`, signed as `wake`), and the API then counts it as nobody's use: it
+   * slides no idle limit and writes no last-use time. A page load's unlock counts as opening the app.
    */
-  private async unlockCall(r: RecordV1, counter: number): Promise<{ ks: number[]; counter: number; absExpiresAtMs: number; timings?: unknown }> {
+  private async unlockCall(r: RecordV1, counter: number, wake: boolean): Promise<{ ks: number[]; counter: number; absExpiresAtMs: number; timings?: unknown }> {
     let over = false;
     try {
       return await this.withTimeout(UNLOCK_TIMEOUT_MS, async (signal) => {
-        const res = await this.callShare(r.sessionKeyPair, r.shareId, counter, 'unlock', signal);
+        const res = await this.callShare(r.sessionKeyPair, r.shareId, counter, wake ? 'wake' : 'unlock', signal);
         if (over) res.ks.fill(0);
         return res;
       });
@@ -2869,20 +2893,22 @@ export class Vault {
   }
 
   /** The signed body of a share action with an explicit counter. */
-  private async shareBody(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock' | 'touch' | 'revoke' | 'revoke-all'): Promise<{ shareId: number[]; counter: number; signature: number[] }> {
-    const payload = action === 'unlock' ? vaultPayload.unlock() : action === 'touch' ? vaultPayload.touch() : action === 'revoke' ? vaultPayload.revoke() : vaultPayload.revokeAll();
+  private async shareBody(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock' | 'wake' | 'touch' | 'revoke' | 'revoke-all'): Promise<ShareActionBody> {
+    const payload =
+      action === 'unlock' ? vaultPayload.unlock() : action === 'wake' ? vaultPayload.wake() : action === 'touch' ? vaultPayload.touch() : action === 'revoke' ? vaultPayload.revoke() : vaultPayload.revokeAll();
     const signature = await signVaultMessage(keyPair.privateKey, { signer: this.env.signer, appId: this.config.appId, shareId, counter, payload });
-    return { shareId: Array.from(shareId), counter, signature: Array.from(signature) };
+    return { shareId: Array.from(shareId), counter, signature: Array.from(signature), ...(action === 'wake' ? { wake: true as const } : {}) };
   }
 
   /** One signed share call with an explicit counter. */
-  private callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock', signal?: AbortSignal): Promise<{ ks: number[]; counter: number; absExpiresAtMs: number; timings?: unknown }>;
+  private callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock' | 'wake', signal?: AbortSignal): Promise<{ ks: number[]; counter: number; absExpiresAtMs: number; timings?: unknown }>;
   private callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'touch' | 'revoke' | 'revoke-all'): Promise<unknown>;
-  private async callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock' | 'touch' | 'revoke' | 'revoke-all', signal?: AbortSignal): Promise<unknown> {
+  private async callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock' | 'wake' | 'touch' | 'revoke' | 'revoke-all', signal?: AbortSignal): Promise<unknown> {
     const body = await this.shareBody(keyPair, shareId, counter, action);
     const api = this.api!;
     switch (action) {
       case 'unlock':
+      case 'wake':
         return api.unlock(body, signal);
       case 'touch':
         return api.touch(body);
@@ -3140,15 +3166,20 @@ export class Vault {
     }
   }
 
-  /** Slides the server idle limit after an approved signature, at most once per 10 min. Best effort. */
+  /**
+   * After a signature a person approved: the tab notes the press (`personSeen`), and the API is told with a touch, at
+   * most once per 10 min, which slides the server idle limit and writes the share's `last_approved_at` (D971: what
+   * the auto-approve person check and Passport Home read). Best effort. Never called for an auto-signature (D539).
+   */
   private maybeTouch(): void {
     const s = this.live();
+    if (s) s.personSeen = { at: this.clock.now(), perf: this.perfNow() };
     const share = s?.share;
     if (!s || !share || this.clock.now() - s.lastTouchAt < TOUCH_EVERY_MS) return;
     s.lastTouchAt = this.clock.now();
     const at = this.clock.now();
     const perf = this.perfNow();
-    void this.shareAction('touch').then(() => this.noteShareLive(share, at, perf), (e: unknown) => {
+    const sent = this.shareAction('touch').then(() => this.noteShareLive(share, at, perf), (e: unknown) => {
       if (e instanceof ApiError && (e.status === 404 || e.status === 410) && this.session === s) {
         // Signed out only when the API says revoked (D695); an expired or unknown share ends without a reason.
         const signedOut = shareRevokedRefusal(e);
@@ -3156,6 +3187,10 @@ export class Vault {
         this.broadcastRevoked(share.shareId, signedOut);
         this.endSession(true, signedOut ? { reason: 'signed_out' } : {});
       }
+    });
+    s.touching = sent;
+    void sent.finally(() => {
+      if (s.touching === sent) s.touching = null;
     });
   }
 
@@ -3645,9 +3680,12 @@ export class Vault {
     if (policy) {
       const standing = await this.confirmConsent(s, policy);
       if (this.live() !== s) throw sessionEnded(s);
+      // 'idle' (D971): the consent stands, but nobody has pressed anything for this sign-in within the person check's
+      // limit. A request it would have covered ends the session (a new sign-in); any other goes to the approval popup.
+      if (standing === 'idle') await this.endIfNobodyThere(s, subject, policy);
       // 'hold': no answer for this consent, or it was just found revoked: this request goes to the approval popup,
       // with no consent screen and no note.
-      if (standing !== 'hold') {
+      else if (standing !== 'hold') {
         let auto = await this.tryAutoSign(s, request, subject, policy);
         if (auto.kind === 'signed') return auto.result;
         if (auto.kind === 'no_consent' && this.declinedPolicyId !== policy.policyId && this.clock.now() - this.consentRegisterFailedAt >= CONSENT_ASK_AGAIN_MS) {
@@ -4065,7 +4103,7 @@ export class Vault {
    * gave no answer; the consent stays), or the answer was `'revoked'` or `'unknown'` (the consent is cleared). A `'hold'`
    * request goes to the approval popup. This is the existing read: it re-asks only when the last answer is older.
    */
-  private async confirmConsent(s: Session, policy: PolicyInForce): Promise<'none' | 'active' | 'hold'> {
+  private async confirmConsent(s: Session, policy: PolicyInForce): Promise<'none' | 'active' | 'idle' | 'hold'> {
     const consent = await this.withConsent(s, async (c) => ({ value: c }));
     if (!consentActive(consent, policy, this.clock.now(), s.expiresAtMs)) return 'none';
     const id = consent.consentId!;
@@ -4074,18 +4112,81 @@ export class Vault {
       // A read in flight that asked about another consent (or none) answers nothing here: let it finish, then ask.
       if (this.policyCheck && this.consentAsked !== id) await this.policyCheck.catch(() => undefined);
       if (!this.consentConfirmed(id)) await this.refreshPolicy().catch(() => undefined);
+      // D971: 'idle' just after a person approved something in this tab: the touch that tells the API may still be on
+      // its way. Wait for it and ask once more, so the request after an approval isn't sent to the popup for nothing.
+      if (this.live() === s && this.consentIdle(id) && s.touching) {
+        await s.touching.catch(() => undefined);
+        if (this.live() === s) await this.refreshPolicy().catch(() => undefined);
+      }
     }
     if (this.live() !== s) return 'hold';
     if (await this.consentEnded(s, id)) return 'hold';
-    return this.consentConfirmed(id) ? 'active' : 'hold';
+    if (this.consentConfirmed(id)) return 'active';
+    return this.consentIdle(id) ? 'idle' : 'hold';
+  }
+
+  /** True while consent `id` has an `'idle'` answer asked within POLICY_FRESH_MS (the clocks of `consentConfirmed`). */
+  private consentIdle(id: string): boolean {
+    const r = this.consentRead;
+    if (!r || r.id !== id || r.status !== 'idle') return false;
+    return Math.max(this.clock.now() - r.at, this.perfNow() - r.sent) < POLICY_FRESH_MS;
   }
 
   /** True when the last answer about consent `id` was `'revoked'` or `'unknown'`: the local consent is cleared here. */
   private async consentEnded(s: Session, id: string): Promise<boolean> {
     const read = this.consentRead;
-    if (read?.id !== id || read.status === 'active') return false;
+    if (read?.id !== id || read.status === 'active' || read.status === 'idle') return false;
     await this.clearConsentId(s, id);
     return true;
+  }
+
+  /**
+   * The auto-approve person check's limit as this tab applies it to its own `personSeen` (the API applies the same to
+   * the share's stored time): AUTO_APPROVE_PERSON_MS, or the app's idle limit when that is shorter.
+   */
+  private personCheckMs(): number {
+    return Math.min(this.config.settings.idleTtlMs, AUTO_APPROVE_PERSON_MS);
+  }
+
+  /**
+   * D971 (D539 as it worked before D967, on the stored last-use time): the API just said this session's consent is
+   * `'idle'`, meaning nobody has pressed anything in Journear's own window for this sign-in within the person check's
+   * limit (2 hours, or the app's idle limit when shorter). If the request is one the consent would have signed with
+   * nobody asked, the session ends here as at its expiry: the key is zeroed, the record deleted, the share revoked
+   * (best effort), other tabs told, `sessionExpired`, and the request is refused. The next step is a new sign-in.
+   * This is "a session that only auto-approves ends after 2 hours without a person", and it is how a quiet tab woken
+   * by a covered request with nobody there ends too. A request the consent doesn't cover returns, and goes to the
+   * approval popup like any other; an approval pressed there is a person's use, and auto-approve works again after it.
+   *
+   * A CHOICE, the conservative reading of D539 ("auto-signing stops, and the session ends"), marked for the Tech Lead
+   * in D971: the milder alternative is to return here in every case, so the covered request is asked in the approval
+   * popup and one press brings auto-approve back with no new sign-in.
+   *
+   * Held back (the request goes to the popup instead) while this tab itself saw a person's press within the limit:
+   * the API hears of an approval through a touch, sent at most once per TOUCH_EVERY_MS and possibly still on its way
+   * or lost, so its time can be up to that much behind. `personSeen` only ever holds an end back; it never lets
+   * anything be auto-signed.
+   */
+  private async endIfNobodyThere(s: Session, subject: ReturnType<typeof approvalSubject>, policy: PolicyInForce): Promise<void> {
+    const seen = s.personSeen;
+    if (seen && Math.max(this.clock.now() - seen.at, this.perfNow() - seen.perf) < this.personCheckMs()) return;
+    const covered = await this.withConsent(s, async (c) => {
+      const now = this.clock.now();
+      return { value: consentActive(c, policy, now, s.expiresAtMs) && matchAutoApprovePolicy(policy.policy, subject, { usage: c, nowMs: now }).ok };
+    });
+    if (this.live() !== s) throw sessionEnded(s);
+    if (!covered) return;
+    const share = s.share;
+    this.endSession(false);
+    if (share) {
+      await this.deleteRecordIf(s).catch(() => undefined);
+      this.broadcastRevoked(share.shareId);
+      void this.startLogoutRevoke({ keyPair: s.keyPair, share: { shareId: Uint8Array.from(share.shareId), counter: share.counter } }).catch(() => undefined);
+    }
+    this.emit('sessionExpired', null);
+    this.emit('accountsChanged', { addresses: null });
+    // 4100, as a request to a session that is over gets (and as a refused wake's request gets): "sign in again".
+    throw new VaultError(ErrorCode.unauthorized, NOBODY_THERE_MESSAGE);
   }
 
   /** Clears the local consent if it is still `id` (another tab may have replaced it since). */
@@ -4153,6 +4254,8 @@ export class Vault {
       return false;
     }
     this.declinedPolicyId = null;
+    // An Allow is a person's press (the register below tells the API, which writes the share's `last_approved_at`).
+    s.personSeen = { at: this.clock.now(), perf: this.perfNow() };
     const consentId = randomHex128();
     try {
       await this.registerConsent(s, policy, consentId, expiresAtMs);

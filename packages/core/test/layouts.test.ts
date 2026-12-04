@@ -274,6 +274,20 @@ describe('vault message', () => {
     expect(await verifyEd25519(fromHex(V.session_pk7_hex), sig, vaultMessage(input))).toBe(true);
   });
 
+  it('a quiet tab’s wake (D971) is its own action: the payload is "wake", no other action’s, and a signed unlock is not a signed wake', async () => {
+    expect(new TextDecoder().decode(vaultPayload.wake())).toBe('wake');
+    const others = [vaultPayload.unlock(), vaultPayload.touch(), vaultPayload.revoke(), vaultPayload.revokeAll(), vaultPayload.createShare(V.parent_origin)].map((p) => toHex(p));
+    expect(others).not.toContain(toHex(vaultPayload.wake()));
+    const key = await ed25519KeyFromSeed(new Uint8Array(32).fill(7));
+    const pk = fromHex(V.session_pk7_hex);
+    const at = { signer: V.signer, appId: V.app_id, shareId: SHARE_ID, counter: 5 };
+    const asUnlock = await signVaultMessage(key, { ...at, payload: vaultPayload.unlock() });
+    const asWake = await signVaultMessage(key, { ...at, payload: vaultPayload.wake() });
+    expect(await verifyEd25519(pk, asWake, vaultMessage({ ...at, payload: vaultPayload.wake() }))).toBe(true);
+    expect(await verifyEd25519(pk, asUnlock, vaultMessage({ ...at, payload: vaultPayload.wake() }))).toBe(false);
+    expect(await verifyEd25519(pk, asWake, vaultMessage({ ...at, payload: vaultPayload.unlock() }))).toBe(false);
+  });
+
   it('can never be read as a session message: different prefix, and binds the app id', () => {
     const msg = vaultMessage({ signer: V.signer, appId: V.app_id, shareId: SHARE_ID, counter: 5, payload: vaultPayload.revoke() });
     expect(new TextDecoder().decode(msg.slice(0, 17))).toBe('hana-id-vault-v1:');

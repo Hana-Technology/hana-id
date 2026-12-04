@@ -157,6 +157,12 @@ test('stopping auto-approve in Hana Home stops auto-signing in the open partner 
   await expect(item.locator('.home-device-name strong')).toHaveText(/^(Chrome|Safari|Firefox|Edge) on (Windows|macOS|Linux)$/u);
   await expect(item.locator('.home-device-name .origin')).toHaveText(new URL(page.url()).origin);
   await expect(item.locator('.home-policy-label')).toHaveText('Deposits to Example vault');
+  // D971: on the default limits (the idle limit as long as the session) the device still says when it was last
+  // opened or approved, from the time the API stores with the share (here the Allow, a moment ago).
+  await expect(item.locator('.home-device-facts > p')).toHaveCount(3);
+  await expect(item.locator('.home-device-facts > p').nth(0)).toContainText('Signed in today at');
+  await expect(item.locator('.home-device-facts > p').nth(1)).toContainText('Last opened or approved here today at');
+  await expect(home.locator('#home-devices .home-last-used-note').first()).toHaveText('“Last opened or approved here” doesn’t count requests the app signed by itself.');
 
   // Stop auto-approving: asked first, then one request.
   await item.getByRole('button', { name: 'Stop auto-approving' }).click();

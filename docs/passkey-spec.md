@@ -6,16 +6,20 @@ sign-in, shown to users as part of "Journear Passport"). The code was read on `o
 is merged with `next` @ `28c47789`, which changed no contract, API or page source. An earlier feasibility study
 (2026-12-03, kept outside the repository) compared the options; this spec designs the one D964 chose.
 
+**Its 14 decisions are answered.** On 2026-12-04 the Tech Lead accepted the recommendation on every one ("agree to
+all", D966). The spec as a whole is still a draft: it is not approved, and its "To confirm" items are still open.
+
 This file becomes the source of truth for the build once approved. If code and this spec disagree, fix the code or
 raise the problem. Reference docs (`architecture.md`, `security.md`, `contract-interface.md`, `api.md`,
 `integration.md`, `operations.md`, `playbooks.md`) are updated in the same branches as the code, not now.
 
-## Decisions for the Tech Lead, in the order to answer them
+## Decisions (answered 2026-12-04, D966)
 
-One sentence each, with the recommendation. The reasons, the other view where there is one, and the cost of changing
-later are under the same number in [Open decisions](#open-decisions-for-the-tech-lead).
+One sentence each, with the answer. The Tech Lead accepted the recommendation on all 14 on 2026-12-04 ("agree to
+all", D966). The reasons, the view that was not taken where there was one, and the cost of changing later are under
+the same number in [The decisions and their reasons](#the-decisions-and-their-reasons).
 
-| # | To decide | Recommended | When |
+| # | The question | Decided (D966) | When it applies |
 |---|---|---|---|
 | 1 | Raise the contract's SDK and compiler now, as a change of its own? | Yes, start now; it has to be done before any audit freeze, whatever is decided about passkeys | Now |
 | 2 | Are passkeys inside the first audit, or reviewed on their own after it? | Reviewed on their own after it; the audit never waits for passkeys | Now, with the audit firm |
@@ -24,17 +28,17 @@ later are under the same number in [Open decisions](#open-decisions-for-the-tech
 | 5 | Reserve 32 unused bytes in what a passkey signs, so a passkey can later vouch for a record of the wallet's addresses on a new device? | Yes; it costs nothing now and would be awkward to add later | Before the build |
 | 6 | Does a backup chosen during sign-up work at once, or after 24 hours like every later link? | At once, in the sign-up transaction only | Before the build |
 | 7 | Is removing and replacing a lost passkey built now, and only for wallets whose first sign-in is a passkey? | Yes to both | Before the build |
-| 8 | How long does removing a passkey wait before it takes force? | 7 days (14 is the alternative) | Before the build |
+| 8 | How long does removing a passkey wait before it takes force? | 7 days (not 14) | Before the build |
 | 9 | RSA passkeys: 2048 bits only? | Yes | Before the build |
 | 10 | Which environment sits on `passport-staging.hanawallet.io`? | Build on sandbox-dev; the testnet sign-in address moves there when testnet moves to company accounts; send Appendix A now | Before the build |
 | 11 | Sign-ups that cost nothing: limits, who is billed, a bot check? | Limits in the build; first-time passkey sign-ups not billed to partners; a bot check before mainnet | Before partners test |
 | 12 | Passkey sign-in inside a native Android app? | Not now; the planned native apps sign in through the system browser and need nothing | Any time |
 | 13 | A passkey confirmation before key exports and large approvals? | Not in this build | Any time |
-| 14 | Production's passkey domain? | A registrable domain of its own, on a long-established top-level domain, held like the contract's owner keys | Before the mainnet contract is configured |
+| 14 | Production's passkey domain? | A registrable domain of its own, on a long-established top-level domain, held like the contract's owner keys; the name itself is still to choose | Before the mainnet contract is configured |
 
 ## Contents
 
-- [Decisions for the Tech Lead, in the order to answer them](#decisions-for-the-tech-lead-in-the-order-to-answer-them)
+- [Decisions (answered 2026-12-04, D966)](#decisions-answered-2026-12-04-d966)
 - [Summary](#summary)
 - [What the review changed](#what-the-review-changed)
 - [How to read the claims](#how-to-read-the-claims)
@@ -58,7 +62,7 @@ later are under the same number in [Open decisions](#open-decisions-for-the-tech
 - [Audit scope](#audit-scope)
 - [Build plan and timeline](#build-plan-and-timeline)
 - [What the Tech Lead and their colleague do](#what-the-tech-lead-and-their-colleague-do)
-- [Open decisions for the Tech Lead](#open-decisions-for-the-tech-lead)
+- [The decisions and their reasons](#the-decisions-and-their-reasons)
 - [To confirm](#to-confirm)
 - [Docs to update when built](#docs-to-update-when-built)
 - [Sources](#sources)
@@ -90,15 +94,18 @@ The design in seven lines:
 5. **Where it runs.** The passkey prompt appears only in Journear's own sign-in window, on the passkey domain. Partner
    pages and the vault frame never touch the passkey.
 6. **Backup.** Email or Google is added through linking, extended to accept a passkey's proof. A backup chosen during
-   sign-up travels in the sign-up transaction and works at once (recommended; open decision 6). One added later waits
+   sign-up travels in the sign-up transaction and works at once (decision 6, D966). One added later waits
    24 hours in production, as every explicit link does today.
 7. **A lost or copied passkey.** With an active backup, the passkey can be removed from its wallet after a wait
-   of its own (7 days recommended), and a new passkey added. The wallet and its addresses stay the same.
+   of its own (7 days, decision 8, D966), and a new passkey added. The wallet and its addresses stay the same.
 
 Addresses: no existing address moves. The identity rule and the name `passkey` fix every passkey user's addresses
 from the first real passkey wallet on.
 
 ## What the review changed
+
+These two tables record the revisions made before the decisions were answered. Where they say "recommended" or
+leave a point for the Tech Lead, the recommendation was accepted on 2026-12-04 (D966).
 
 An independent review of the first draft (PR 195 @ `a62dc1f5`) found it "sound with changes". Each point, and what
 this revision did with it:
@@ -135,7 +142,7 @@ Tech Lead's other work that day:
 | A wallet left with no sign-in | **Stated as rules:** a removal takes force only if an active backup still exists, and voids itself if the last one goes during the wait | The same section |
 | A passkey's id could be taken before its first proof landed, cheaply and again and again; and once by anyone after a public failure, which the revision didn't say | **Accepted; the proposed fix adopted:** the record is filed under the id and the key's fingerprint | [How the contract gets the public key](#how-the-contract-gets-the-public-key), threat 20 |
 | Reserve 32 bytes in what a passkey signs (the Tech Lead's instant sign-in study) | **Added**, all zero for now | [What the passkey signs](#what-the-passkey-signs), decision 5 |
-| The open decisions at the top, in the order to answer them | Done; the decisions are renumbered throughout | [Decisions for the Tech Lead](#decisions-for-the-tech-lead-in-the-order-to-answer-them) |
+| The open decisions at the top, in the order to answer them | Done; the decisions are renumbered throughout | [Decisions](#decisions-answered-2026-12-04-d966) |
 
 ## How to read the claims
 
@@ -158,8 +165,8 @@ Decided by the Tech Lead on 2026-12-04 (D964), and kept:
 | A passkey may be the only sign-in; a skippable "add a backup" prompt after sign-up | [Flows](#flows), [Linking and recovery](#linking-and-recovery) |
 | Face ID, fingerprint or PIN on every use; ES256 and RS256 | The contract refuses a signature without the "user verified" flag; both algorithms |
 | One passkey per account for now; more later must move no address | The existing one-per-kind rule already gives this; [a second passkey later](#a-second-passkey-later). A lost passkey can be [removed and replaced](#removing-a-lost-or-copied-passkey-from-its-wallet), which is not a second one |
-| Staging's passkey domain `passport-staging.hanawallet.io`; production's undecided; never shared | The domain is contract configuration, set by the owner, not code |
-| Part of the mainnet launch and inside the audit | Part of the launch: yes. Inside the first audit: recommended not; a follow-up review instead ([Build plan](#build-plan-and-timeline)) |
+| Staging's passkey domain `passport-staging.hanawallet.io`; production's undecided; never shared | The domain is contract configuration, set by the owner, not code. Production's: a domain of its own, its name chosen before the mainnet contract is configured (decision 14, D966) |
+| Part of the mainnet launch and inside the audit | Part of the launch: yes. Inside the first audit: no; a follow-up review of the passkey change after it, before the address freeze (decision 2, D966; [Build plan](#build-plan-and-timeline)) |
 
 What the design found. None of these is designed around silently; each is a point for the Tech Lead.
 
@@ -181,14 +188,15 @@ What the design found. None of these is designed around silently; each is a poin
    needs no third prompt; one added later does.
 4. **The audit's timing.** D964 intends passkeys to be inside the first audit. On 2026-12-04 the Tech Lead said the
    audit's dates are not firm and it may come within 3 to 4 weeks. Contract-checked passkeys take about 10 to 14
-   weeks to build, test and review. [Build plan and timeline](#build-plan-and-timeline) gives both variants and a
-   recommendation that departs from D964's intention: a follow-up review of the passkey change.
+   weeks to build, test and review. [Build plan and timeline](#build-plan-and-timeline) gives both variants. The
+   Tech Lead chose the one that departs from D964's intention: a follow-up review of the passkey change after the
+   first audit (decision 2, D966).
 5. **Whoever controls the passkey domain's DNS is a trust root** for every passkey wallet on it: they can serve a
    page on that address and ask users' passkeys to sign. For staging that is the colleague who holds the
    `hanawallet.io` DNS (testnet money only). For production it decides how the domain must be held.
 6. **No "staging" environment exists.** Only `sandbox-dev` does, on `workers.dev` addresses [code:
-   `envs/sandbox-dev.json`; `mainnet-readiness.md` row 4.14]. The spec proposes which environment sits on the staging
-   passkey domain ([Domains and pages](#domains-and-pages)).
+   `envs/sandbox-dev.json`; `mainnet-readiness.md` row 4.14]. Which environment sits on the staging passkey domain
+   was decided with the spec's other decisions (decision 10, D966; [Domains and pages](#domains-and-pages)).
 7. **The contract's SDK is too old to call `p256_verify`.** It is on near-sdk 5.24.0 with Rust 1.85.1 [code:
    `Cargo.lock`, `rust-toolchain.toml`]. The function arrived in near-sdk 5.29.0 (Rust 1.93) and was changed in
    5.29.1 to what NEP-635 recommends, so 5.29.1 is the oldest version to use; the newest release (5.31.0) needs Rust
@@ -216,7 +224,7 @@ Non-goals (not in this build):
 
 - More than one passkey per account ([later](#a-second-passkey-later), without moving an address).
 - A passkey as a second factor on a Google or email wallet, or as a confirmation before exports and large approvals
-  ([open decision 13](#open-decisions-for-the-tech-lead)).
+  ([decision 13](#the-decisions-and-their-reasons)).
 - Passkeys for partner-console members (D34, D242, D698: a different feature).
 - EdDSA passkeys; attestation; the PRF extension; related origins; native apps (the design leaves room for each).
 - Passkey identities as scope owners (`Owner::Oidc`) or in client proofs.
@@ -325,7 +333,7 @@ test vectors (`packages/core/test/vectors/passkey-v1.json`) whose SHA-256 is pin
 prime, an X that is not on the curve, the point at infinity, an uncompressed (`0x04`) and a hybrid (`0x06`, `0x07`)
 key, an RSA modulus with a leading zero byte, an even modulus, a 2047- and a 2049-bit modulus, an exponent written
 `00 01 00 01`. The rule is final only once these are written, pinned and reviewed
-([open decision 3](#open-decisions-for-the-tech-lead)).
+([decision 3](#the-decisions-and-their-reasons)).
 
 ## What the passkey signs
 
@@ -367,7 +375,7 @@ device can show the addresses without an extra prompt. Reserving them now means 
 challenge version: the layout, the vectors and every parser stay as they are, and only the zero check gives way to
 the new rule, in a contract change that moves no address. The field is always present and always zero, not
 optional, so a proof still has exactly one byte form
-([open decision 5](#open-decisions-for-the-tech-lead)).
+([decision 5](#the-decisions-and-their-reasons)).
 
 ### Why two forms
 
@@ -658,7 +666,7 @@ The checks, in order. Any failure panics and reverts the whole call.
      time a caller, not the owner, chooses the modulus, and a 4096-bit check costs about four times a 2048-bit one
      (≈ 67 against ≈ 17–18 TGas [measured: `contract-interface.md`]), which free identities could make the relayer
      pay. Windows Hello, the main source of RSA passkeys, uses 2048 bits [to confirm]. A larger size later is an
-     upgrade that moves no address ([open decision 9](#open-decisions-for-the-tech-lead)).
+     upgrade that moves no address ([decision 9](#the-decisions-and-their-reasons)).
    - Ordinary: the record under `(cred, key_id)` exists; the key and algorithm are the record's.
    - The signature: ES256, exactly 64 bytes, `r` and `s` each between 1 and the curve's order minus 1, and `s` at
      most half the order; RS256, exactly 256 bytes. All checked before the host call (the host function aborts the
@@ -734,7 +742,7 @@ New owner-set configuration: a short list of pairs `(rp_id, origin)`, at most 4.
 | local tests | `localhost` | `http://localhost:<port>` |
 | sandbox-dev while it is on `workers.dev` | the auth Worker's full host name | `https://` + that host |
 | staging (testnet) | `passport-staging.hanawallet.io` | `https://passport-staging.hanawallet.io` |
-| production | undecided (D964 item 7) | the production auth origin |
+| production | a domain of its own, its name not yet chosen (D964 item 7; decision 14, D966) | the production auth origin |
 
 - **Who changes it:** the owner (the council) only, `set_passkey_origins(pairs)`. No upgrade is needed, which is what
   lets production's domain stay undecided while the code is audited.
@@ -752,7 +760,7 @@ New owner-set configuration: a short list of pairs `(rp_id, origin)`, at most 4.
   `https` origin, so native apps as planned need nothing new. Passkey sign-in inside a native Android app would need
   an upgrade that adds that origin form, reviewed on its own, because an app's signing key would become a trust
   root. iOS apps report the `https` origin of their associated domain
-  ([open decision 12](#open-decisions-for-the-tech-lead)).
+  ([decision 12](#the-decisions-and-their-reasons)).
 - **Pause** stops passkey proofs like every token path. The watchdog alerts on every change and compares the list
   with pins in the manifest; it never confirms one.
 - A network that must never list `localhost` is checked by the deploy script and the watchdog's pins, since the
@@ -837,8 +845,8 @@ serves only the auth pages (one thin Worker per origin, D66), and nothing is eve
   Its passkey domain must be the auth Worker's full host name, never the account's subdomain, for the same reason as
   above.
 
-**Which environment sits on `passport-staging.hanawallet.io`** ([open decision 10](#open-decisions-for-the-tech-lead)).
-No staging environment exists. Recommended: the build and its automated tests run on sandbox-dev with a throwaway
+**Which environment sits on `passport-staging.hanawallet.io`** ([decision 10](#the-decisions-and-their-reasons)).
+No staging environment exists. Decided (D966): the build and its automated tests run on sandbox-dev with a throwaway
 passkey domain (its auth Worker's host), which needs no DNS; and when testnet moves to company accounts on Custom
 Domains (decided, not done: D404, readiness row 4.21), **the testnet environment's `authOrigin` becomes
 `https://passport-staging.hanawallet.io`**. Partners then test on the staging domain, and the shape matches
@@ -878,10 +886,10 @@ the app" page (D959) is unchanged.
 **What the user sees.** The system's passkey sheet names the passkey domain ("Sign in to
 passport-staging.hanawallet.io"). Production's domain is therefore a brand choice as well as a security one.
 
-**Production's passkey domain: one of its own** ([open decision 14](#open-decisions-for-the-tech-lead)). A passkey is
+**Production's passkey domain: one of its own** ([decision 14](#the-decisions-and-their-reasons)). A passkey is
 tied to its domain for good, and whoever controls any level of that name controls every passkey wallet on it: the
-DNS zone the name sits in, the registrar account, and the registry of its top-level domain. So the recommendation
-is:
+DNS zone the name sits in, the registrar account, and the registry of its top-level domain. So, as decided (D966;
+the name itself is chosen before the mainnet contract is configured):
 
 - **a registrable domain bought for this and used for nothing else**, not a name inside a zone that also holds
   websites, mail and other teams' records. In a shared zone, every person and every integration with access to the
@@ -904,13 +912,13 @@ is:
 
 | Case | Today | With this spec |
 |---|---|---|
-| Passkey is the wallet's first sign-in; a backup chosen during sign-up | Not possible | The backup's token travels in the sign-up transaction and is **active at once** ([below](#a-backup-chosen-at-sign-up); recommended, open decision 6) |
+| Passkey is the wallet's first sign-in; a backup chosen during sign-up | Not possible | The backup's token travels in the sign-up transaction and is **active at once** ([below](#a-backup-chosen-at-sign-up); decision 6, D966) |
 | Passkey is the wallet's first sign-in; a backup added later | Not possible: `link_identity` takes tokens only | `link_identity` with the passkey's proof as the account side (link nonce `link_account`) and the backup's token as the new side. The backup must have no wallet in this scope. Pending `change_delay_ms` (24 h in production), then active |
 | Email or Google is the wallet's first sign-in; a passkey added | Not possible | `link_identity` with the token as the account side and the passkey's proof as the new side (`link_new`; a registering proof if the passkey is new). The passkey must have no wallet in this scope. Same wait |
 | Cancel a waiting link; remove an active one | Tokens only | Either party may be a passkey (`link_change`) |
 | Automatic linking | Email and Google, by matching addresses | Never for a passkey: it has no address to match |
 | Two passkeys in one account | Not possible | Refused by the existing one-per-kind rule: this **is** "one passkey per account". A passkey that was removed from the wallet doesn't count |
-| Remove the wallet's first sign-in | Not possible, for any kind | For a passkey: after a wait of its own (7 days recommended), by the passkey itself or an active backup ([below](#removing-a-lost-or-copied-passkey-from-its-wallet)) |
+| Remove the wallet's first sign-in | Not possible, for any kind | For a passkey: after a wait of its own (7 days, D966), by the passkey itself or an active backup ([below](#removing-a-lost-or-copied-passkey-from-its-wallet)) |
 
 The account model needs no change to its stored shape [code: `links.rs`]: an account stores its root's
 `(provider, sub)` and each member's kind; nothing assumes a token.
@@ -965,12 +973,12 @@ One more case: a sign-in page that has been replaced (a trust root, threat 4) co
 created while it is in place, with no wait. With the wait it could attach a waiting one. In both, the wallet's
 holder sees the "a sign-in method was added" banner with **Remove** at their next sign-in (D259, D875).
 
-**Two views, for the Tech Lead** ([open decision 6](#open-decisions-for-the-tech-lead)). The first draft kept the
+**Two views, and the answer** ([decision 6](#the-decisions-and-their-reasons)). The first draft kept the
 24-hour wait at sign-up too: no new contract rule, and one story for every link. The review argued for "at once": an
 empty wallet has nothing for the wait to protect, and carrying the link in the login removes the third prompt.
-After the assessment above this spec recommends **at once, in the sign-up transaction only**, because a device-bound
-passkey lost on the first day would otherwise take the wallet with it. The price is the backup holder's waiting day
-and one new contract rule inside the audit.
+After the assessment above this spec recommended **at once, in the sign-up transaction only**, because a device-bound
+passkey lost on the first day would otherwise take the wallet with it, and the Tech Lead accepted it (D966). The
+price is the backup holder's waiting day and one new contract rule for the passkey review to cover.
 
 ### A backup added later
 
@@ -1029,10 +1037,10 @@ path keeps the removed passkey's `sub` for good; what changes is who may open it
   proof is the root's own or an active member's, for a `link_change` nonce with the action `retire-root`.
 - **Only for a passkey root, in this version.** A Google account and a mailbox can be recovered from their
   providers; a passkey is the one sign-in that can simply be gone. Leaving Google and email roots as they are also
-  keeps this change out of today's sign-in paths ([open decision 7](#open-decisions-for-the-tech-lead)).
+  keeps this change out of today's sign-in paths ([decision 7](#the-decisions-and-their-reasons)).
 - **It needs an active backup** when it is asked for: a member other than the root, past its own wait.
-- **It waits `retire_delay_ms`, a setting of its own: 7 days recommended in production** ([open decision
-  8](#open-decisions-for-the-tech-lead)), never shorter than a link's wait. The owner sets it, under the governance
+- **It waits `retire_delay_ms`, a setting of its own: 7 days in production** ([decision
+  8](#the-decisions-and-their-reasons), D966), never shorter than a link's wait. The owner sets it, under the governance
   delay, between the link's wait and 30 days; sandbox-dev's is short, as its link wait is. The previous revision used
   the link's 24 hours, and the re-check showed why that is too short. One read of the backup's mailbox is enough to
   ask for a removal. A passkey has no address to warn. And once the removal is in force the passkey is refused for
@@ -1040,8 +1048,8 @@ path keeps the removed passkey's `sub` for good; what changes is who may open it
   the wallet back. The wait is the only time in which the passkey's holder can stop the removal and throw the
   taken-over backup out, and 24 hours is shorter than an ordinary gap between two uses of a wallet. Seven days covers
   a week away. Fourteen would protect a holder who signs in rarely, and would cost a user who really lost their
-  passkey only time before a new one can be added, since the backup opens the wallet throughout. Seven is the
-  recommended balance.
+  passkey only time before a new one can be added, since the backup opens the wallet throughout. Seven was the
+  recommended balance, and was chosen (D966).
 - **During the wait the passkey keeps every power it has.** It can cancel the removal at once
   (`cancel_retire_root`) and remove the backup that asked. Any active member can cancel too. A removal that is
   waiting or in force shows in `get_account` and `get_identity`.
@@ -1123,14 +1131,14 @@ is at risk from that. What a script can spend, and the brake on each:
 | The contract's storage: a record per passkey, a "has a wallet" entry per identity and scope | Relayed calls: the limits above. Direct callers attach the deposit themselves |
 | "Has a wallet" entries in **every** scope, through Home | A passkey reaches a scope through Home only where it already has a wallet or is an active member ([Passport Home](#passport-home)). So Home can't be used to write entries, and no made-up identity appears as a Home login on a partner's statement |
 | The MPC's work | One key request per relayed sign-up: the same limits |
-| **A partner's usage bill** | The usage ledger marks a passkey identity's events `first_time` until that identity has signed in to the app on a second day or has a backup. **Recommended: marked events are not billed to the partner;** Journear carries them, inside the limit. This is a commercial rule for the Tech Lead ([open decision 11](#open-decisions-for-the-tech-lead)); how it fits the price list is outside this spec |
+| **A partner's usage bill** | The usage ledger marks a passkey identity's events `first_time` until that identity has signed in to the app on a second day or has a backup. **Decided: marked events are not billed to the partner;** Journear carries them, inside the limit. This is a commercial rule, accepted by the Tech Lead ([decision 11](#the-decisions-and-their-reasons), D966); how it fits the price list is outside this spec |
 
 **The limit has a cost of its own.** When an app's first-time limit is reached, new passkey sign-ups for that app
 are refused until the window ends. Existing users are not affected (their proofs are not first-time). So a script
 can block **new** passkey sign-ups for an app by using its limit up. The stronger brake is a bot check on **Create a
 passkey**, verified by the API before a registering proof is relayed (Cloudflare Turnstile is the obvious
-candidate; that it is free at our volume is to confirm). Recommended before mainnet, not for the first testnet
-build (open decision 11). A partner can also switch passkeys off for its app at once (`remove_client`).
+candidate; that it is free at our volume is to confirm). Decided: before mainnet, not for the first testnet build
+(decision 11, D966). A partner can also switch passkeys off for its app at once (`remove_client`).
 
 ## Threat model
 
@@ -1140,7 +1148,7 @@ build (open decision 11). A partner can also switch passkeys off for its app at 
 | 2 | **A malicious partner page** (or a script on it) | It can open the sign-in window, which names the app and the page that asked, as today. It never receives the passkey's signature, can't choose the challenge, and a session it triggers is for its own app's scope. It can make prompts appear; a user who approves one signs in to that app, nothing more |
 | 3 | **A malicious or compromised Journear API or relayer** | Can refuse or delay; sees every proof it relays. Can't make a proof: there is no Journear key for passkeys. Can't use one for another session: a proof is bound to a session key only the vault holds, and that key's signature covers the proof's exact bytes. Can't alter one: a changed key, id or byte is refused by the contract (row 19). Can replay a whole call unchanged, as for tokens today (`security.md` "Parties"). Can't block a sign-up by claiming its passkey's id (row 20) |
 | 4 | **A malicious sign-in page** (Journear's own pages replaced: the page-serving trust root, as today) | Can ask a user who is signing in to sign a challenge for the attacker's session, and so open that user's wallet. It needs the user's live prompt each time: it can't open wallets of users who don't come, which a forged email-issuer key can. It could also attach its own backup to wallets created while it is in place. Still a trust root; the page rules in [What the passkey signs](#what-the-passkey-signs) and the small auth bundle are the mitigations |
-| 5 | **Whoever controls the passkey domain's DNS** (or can get a certificate for it) | Can serve row 4's page on the exact address. For staging: the colleague's DNS account (testnet money). For production: the registry, the registrar account and the DNS account are trust roots for good, which is why the domain should be one of its own ([Domains and pages](#domains-and-pages)) |
+| 5 | **Whoever controls the passkey domain's DNS** (or can get a certificate for it) | Can serve row 4's page on the exact address. For staging: the colleague's DNS account (testnet money). For production: the registry, the registrar account and the DNS account are trust roots for good, which is why it is one of its own (decision 14, D966; [Domains and pages](#domains-and-pages)) |
 | 6 | **A name under the passkey domain is taken over** | The browser would let that page use the passkeys. The contract refuses its signatures (the address isn't on the list). Nothing should ever be hosted under the passkey domain all the same |
 | 7 | **A sibling name** (`other.hanawallet.io`) | Can't use the passkey domain at all: it isn't that host or under it |
 | 8 | **A lying RPC** | A wrong key for a passkey's id: the window's own signature check fails and nothing is sent; the contract uses its own record whatever the window was told. "No record": row 21. A wrong path: the existing rules (a member's path confirmed on both providers, D263; a view that disagrees refuses the sign-in, D962). A wrong registry answer: a refused sign-in. Never another user's wallet |
@@ -1157,7 +1165,7 @@ build (open decision 11). A partner can also switch passkeys off for its app at 
 | 19 | **Key swap and id swap** (found by the review) | Every ES256 signature also verifies under a second key, and WebAuthn doesn't sign a passkey's id. Closed three times over: a registering proof signs its own key and id; an ordinary proof carries no key and is checked against the record, which only a registering proof can write; the session key signs the proof's bytes. The contract refuses, not only the vault |
 | 20 | **A passkey's id claimed by someone else** (found by the re-check) | A record is filed under the passkey's id **and** the key's fingerprint, so another key under the same id lands elsewhere and blocks nothing. No one can make a sign-up fail by getting in first. Left over, for RSA only: anyone can lengthen the list of RSA keys under an id, each at the price of a transaction and its storage; the real entry is read first unless someone got in during the seconds a sign-up was in flight |
 | 21 | **"No record" from a slow or lying RPC** | The sign-in stops and nothing is sent. Nothing is deleted: the Signal API is not used, so no network answer can remove a passkey |
-| 22 | **A taken-over backup removes the passkey** | Whoever holds an active backup can already open the wallet and move the money. Asking for a removal adds a lock-out of the passkey's holder, for good, once it takes force. The brakes: a wait of its own (7 days recommended), during which the passkey can keep itself and remove that backup; the notice at every passkey sign-in in the scope, in Home, and in the backup's mailbox when it is an email. A holder who meets none of these in the wait loses the wallet to whoever holds the backup. A removal never leaves a wallet with no sign-in |
+| 22 | **A taken-over backup removes the passkey** | Whoever holds an active backup can already open the wallet and move the money. Asking for a removal adds a lock-out of the passkey's holder, for good, once it takes force. The brakes: a wait of its own (7 days, D966), during which the passkey can keep itself and remove that backup; the notice at every passkey sign-in in the scope, in Home, and in the backup's mailbox when it is an email. A holder who meets none of these in the wait loses the wallet to whoever holds the backup. A removal never leaves a wallet with no sign-in |
 | 23 | **A stranger's email attached at sign-up** | [A backup chosen at sign-up](#a-backup-chosen-at-sign-up): the email's holder gets the notice mail at once and the member's notice before the wallet opens, with no time limit; they lose the 24-hour waiting period that a later link has |
 
 ## What changes where
@@ -1250,7 +1258,9 @@ not address inputs: they can change by upgrade without moving an address.
 
 ## Audit scope
 
-Rough added source lines, tests not counted [estimate], against D960's tiers (core 16,748, should 26,836):
+Passkeys are not in the first audit: they get a follow-up review of the change after it, before the address freeze
+(decision 2, D966). This is the size of that review. Rough added source lines, tests not counted [estimate], against
+D960's tiers (core 16,748, should 26,836):
 
 | Tier | Added | What |
 |---|---|---|
@@ -1261,7 +1271,7 @@ Rough added source lines, tests not counted [estimate], against D960's tiers (co
 The contract today is about 4.5k source lines without tests [code], so passkeys add roughly 20–30% to it and touch
 its most sensitive function (`verify_token`), the session payloads and the link methods. A reviewer of the change
 must re-read those, not only the new file. The sign-up backup and the removal are about a quarter of the contract
-change; leaving either out (open decisions 6 and 7) shrinks it accordingly.
+change; both are in this build (decisions 6 and 7, D966).
 
 ## Build plan and timeline
 
@@ -1271,7 +1281,7 @@ Each is a reviewable PR (or a few), in dependency order. Days are working days o
 
 | # | Piece | Needs | Days |
 |---|---|---|---|
-| 0 | This spec approved; open decisions 1 to 10 answered; DNS hand-over started | nothing | calendar, the Tech Lead |
+| 0 | This spec approved; DNS hand-over started (the decisions were answered on 2026-12-04, D966) | nothing | calendar, the Tech Lead |
 | 1 | **Toolchain:** near-sdk at least 5.29.1 and Rust with it; every contract test and gas figure re-run; a sandbox test that calls `p256_verify` with Wycheproof vectors; deployed to sandbox-dev by the governed upgrade and the end-to-end suite re-run. **Does not wait for piece 0 and comes before any audit freeze** | nothing | 3–4 |
 | 2 | Contract: `webauthn.rs`, the identity rule, the two challenge forms, the proof's byte form, vectors, the fuzzing harness | 1 | 6–8 |
 | 3 | Contract: the funnel, the session payloads, the record, registry, the exit rule, the RSA list, links, the sign-up backup, removing a passkey with its own wait, the address list and its governance, `migrate` v5, events, gas tests | 2 | 10–13 |
@@ -1290,10 +1300,13 @@ was confirmed, and its linking was still being corrected five weeks later (D961,
 be hurried by more hands: the rounds by hand (people and hardware) and the testnet period (real use finding what
 tests didn't).
 
-Started on 2026-12-08 and allowing for the year-end break, **a commit worth freezing for an audit exists between
-about 2027-02-25 and 2027-03-22**, later if the decisions or the DNS wait.
+Started on 2026-12-08 and allowing for the year-end break, **a commit worth freezing for a review exists between
+about 2027-02-25 and 2027-03-22**, later if the spec's approval or the DNS waits.
 
 ### Two variants for the audit
+
+**Decided 2026-12-04 (decision 2, D966): Variant 2**, with the one exception below. Both variants are kept here for
+the reasons.
 
 The audit's dates aren't firm; the Tech Lead said on 2026-12-04 that it may come within 3 to 4 weeks (whether that is
 the audit starting or the firm being chosen was still being asked; D965).
@@ -1301,9 +1314,9 @@ the audit starting or the firm being chosen was still being asked; D965).
 **In both variants the toolchain step (piece 1) is done before the first audit's freeze.** Otherwise the audited
 contract would be built with one SDK and compiler and the shipped one with another, and the audit would not cover
 the binary that goes live. If the audit may start within weeks, piece 1 starts now, whatever is decided about
-passkeys.
+passkeys. It starts now (decision 1, D966).
 
-**Variant 1: passkeys inside the first audit** (D964's intention).
+**Variant 1: passkeys inside the first audit** (D964's intention; not chosen).
 
 - What must be true: the code freeze is no earlier than about **late February to late March 2027**; the decisions
   answered by mid-December; the staging DNS live by late January.
@@ -1312,7 +1325,8 @@ passkeys.
   spec advises against for the function every sign-in passes through.
 - Gain: one engagement, one report, and the audited contract is the one that goes to mainnet.
 
-**Variant 2: the first audit covers today's system; passkeys get a follow-up review of the change before mainnet.**
+**Variant 2: the first audit covers today's system; passkeys get a follow-up review of the change before mainnet**
+(chosen).
 
 - The first audit freezes the system as it is (contract v4, on the new toolchain) as soon as the firm is ready.
   Passkeys are built beside it on their own branch and deployed to testnet. Before mainnet, the firm reviews the
@@ -1326,117 +1340,125 @@ passkeys.
   already knows the contract; the firm can read this spec during the first audit and object to the design before
   it is built in full.
 
-**Recommendation: Variant 2.** The first draft said to decide by the audit's start date. With an honest estimate of
-10 to 14 weeks and an audit that may start within weeks, Variant 2 is the plan in every likely case, and the
-passkey work should never be what the audit waits for. This departs from D964's intention ("part of the mainnet
-launch and inside the audit") in one respect only: passkeys are still part of the mainnet launch and still audited
-before the address freeze (D965), but in a second review. D964 item 11's point, that what is tested on testnet is
-what ships, holds in both variants.
+**Variant 2 was recommended, and the Tech Lead accepted it (D966).** The first draft said to decide by the audit's
+start date. With an honest estimate of 10 to 14 weeks and an audit that may start within weeks, Variant 2 is the
+plan in every likely case, and the passkey work should never be what the audit waits for. This departs from D964's
+intention ("part of the mainnet launch and inside the audit") in one respect only: passkeys are still part of the
+mainnet launch and still audited before the address freeze (D965), but in a second review. D964 item 11's point,
+that what is tested on testnet is what ships, holds in both variants.
 
-**One difference of view, for the Tech Lead.** The review recommends Variant 2 whatever the start date. This spec
-keeps one exception: if the firm's own first available start turns out to be later than the day passkeys have
-finished their testnet period (late March 2027 or after), fold them into the one audit, because by then a single
-engagement costs no time and covers the contract that ships. That is not something to plan around or wait for.
+**The one exception, part of the answer.** The review recommended Variant 2 whatever the start date. This spec
+kept one exception, and the Tech Lead accepted it with the rest: if the firm's own first available start turns out
+to be later than the day passkeys have finished their testnet period (late March 2027 or after), fold them into the
+one audit, because by then a single engagement costs no time and covers the contract that ships. That is not
+something to plan around or wait for.
 
-Either way: tell the firm now that a passkey change is coming, send them this spec, ask for both prices, and ask
-them to read [What the passkey signs](#what-the-passkey-signs) early.
+So: tell the firm now that a passkey change is coming, send them this spec, ask for the follow-up review's price as a
+separate line (and, for the exception, the price of one audit with passkeys in it), and ask them to read
+[What the passkey signs](#what-the-passkey-signs) early.
 
 ## What the Tech Lead and their colleague do
 
 The Tech Lead:
 
-1. Says go on the toolchain step now (decision 1); it doesn't depend on the rest.
-2. Answers the [open decisions](#open-decisions-for-the-tech-lead): 1 to 10 before the build starts, in that order.
-3. Approves the identity rule in principle now, and as final when its vectors are written (decision 3).
-4. Sends [Appendix A](#appendix-a-dns-hand-over-note) to the colleague who holds `hanawallet.io`'s DNS, and tells the
-   build which variant applies.
-5. Approves every user-facing sentence from screenshots, as for the link notice (D961).
-6. Provides or borrows the devices for the rounds by hand (an iPhone, an Android phone, a Windows PC with Hello, a
+Done on 2026-12-04 (D966): the go-ahead for the toolchain step (decision 1), the answers to all
+[14 decisions](#the-decisions-and-their-reasons), the identity rule approved in principle (decision 3), and the
+audit variant (Variant 2, decision 2). Still to do:
+
+1. Sends [Appendix A](#appendix-a-dns-hand-over-note) to the colleague who holds `hanawallet.io`'s DNS now
+   (decision 10).
+2. Approves the identity rule as final when its vectors are written and reviewed (decision 3).
+3. Approves every user-facing sentence from screenshots, as for the link notice (D961).
+4. Provides or borrows the devices for the rounds by hand (an iPhone, an Android phone, a Windows PC with Hello, a
    security key) and runs them, and the recovery drill, with the build.
-7. Asks the audit firm for the two prices and the start date.
-8. Before mainnet: chooses production's passkey domain (decision 14) and how its registrar and DNS are held; decides
-   the bot check and the billing rule (decision 11).
+5. Asks the audit firm for the follow-up review's price and the start date ([above](#two-variants-for-the-audit)).
+6. Before mainnet: chooses the name of production's passkey domain, a domain of its own, and sets up how its
+   registrar and DNS are held (decision 14); has the bot check in place and fits the billing rule into the price list
+   (decision 11).
 
 The colleague: the DNS change in Appendix A, once; after that, tells the Tech Lead before any change to that name,
 to the zone's name servers or to its CAA records, and keeps two-step sign-in on the DNS account.
 
-## Open decisions for the Tech Lead
+## The decisions and their reasons
 
-In the order to answer them; the [table at the top](#decisions-for-the-tech-lead-in-the-order-to-answer-them) is the
-short form. Where the independent review answered differently from the first draft, both views are given.
+**All 14 decided by the Tech Lead on 2026-12-04, each as recommended ("agree to all", D966).** In the order they
+were put; the [table at the top](#decisions-answered-2026-12-04-d966) is the short form. The reasons, and the view
+not taken where the independent review answered differently from the first draft, are kept.
 
-1. **The contract's SDK and Rust toolchain: raise them now?** Recommended: yes, to near-sdk 5.29.1 or later, as a
-   change of its own with every test and gas figure re-run, before any audit freeze. The first draft offered a
-   fallback (declaring the host function by hand on the old SDK); the review's answer, adopted, drops it: it would
-   leave the audited contract on an old toolchain and the unit tests unable to call the real function. Cost to
-   change later: small before the audit's freeze; a re-review after it.
-2. **Passkeys inside the first audit, or a follow-up review of the change?** Recommended: a follow-up review
-   (Variant 2). The review says so whatever the start date; this spec keeps one exception (the firm can't start
-   until after passkeys have finished on testnet). Cost to change later: scheduling and a second fee, no code.
+1. **The contract's SDK and Rust toolchain: raise them now?** Decided (D966), as recommended: yes, to near-sdk 5.29.1
+   or later, as a change of its own with every test and gas figure re-run, before any audit freeze. The first draft
+   offered a fallback (declaring the host function by hand on the old SDK); the review's answer, adopted, drops it:
+   it would leave the audited contract on an old toolchain and the unit tests unable to call the real function. Cost
+   to change later: small before the audit's freeze; a re-review after it.
+2. **Passkeys inside the first audit, or a follow-up review of the change?** Decided (D966), as recommended: a
+   follow-up review (Variant 2). The review said so whatever the start date; this spec kept one exception, accepted
+   with it (the firm can't start until after passkeys have finished on testnet). Cost to change later: scheduling and
+   a second fee, no code.
 3. **The identity rule.** The first draft asked for it to be approved as final now. The review's answer, which this
-   spec adopts: approve it in principle now (hex text, no prefix, the key alone), and treat it as **final only once
-   the exact byte forms and both challenge forms are in pinned vectors and reviewed**, before the first passkey on
-   any environment partners use. Cost to change later: free until the first real passkey wallet; impossible after
-   (every passkey address would move).
-4. **The passkey's public key recorded on chain?** Recommended: yes, **under the passkey's id and the key's own
-   fingerprint, written only by a proof that signs the key and the id** (the review's condition and the re-check's
-   fix, both adopted). About 0.0015 NEAR per passkey, paid by the contract for relayed sign-ups. The alternative, a
-   directory on Journear's server, makes a new device's sign-in depend on that server. Cost to change later: adding
-   the record later would need a backfill of every passkey from transaction history.
+   spec adopted and the Tech Lead accepted (D966): approve it in principle now (hex text, no prefix, the key alone),
+   and treat it as **final only once the exact byte forms and both challenge forms are in pinned vectors and
+   reviewed**, before the first passkey on any environment partners use. Cost to change later: free until the first
+   real passkey wallet; impossible after (every passkey address would move).
+4. **The passkey's public key recorded on chain?** Decided (D966), as recommended: yes, **under the passkey's id and
+   the key's own fingerprint, written only by a proof that signs the key and the id** (the review's condition and the
+   re-check's fix, both adopted). About 0.0015 NEAR per passkey, paid by the contract for relayed sign-ups. The
+   alternative, a directory on Journear's server, makes a new device's sign-in depend on that server. Cost to change
+   later: adding the record later would need a backfill of every passkey from transaction history.
 5. **Reserve 32 bytes in what a passkey signs?** From the Tech Lead's instant sign-in study (2026-12-04): a passkey
    could later vouch for a record of the wallet's addresses, so a new device can show them without an extra prompt.
-   Recommended: yes. Both challenge forms and the proof carry a 32-byte `reserved` field that must be all zero in
-   this version ([What the passkey signs](#what-the-passkey-signs)). It costs 32 bytes a proof now. Using it later
-   is then a small contract change (the zero check gives way to the new rule) that moves no address and leaves the
-   proof's layout, its vectors and every parser as they are; without the field it would be a new proof version. A
-   variant, not recommended before the instant sign-in design exists: let the contract accept any value now and
-   only bind it into the signature, which would need no upgrade at all later but puts 32 unreviewed bytes in every
-   proof today. Cost to change later: adding the field after launch means a second proof and challenge version
-   beside the first.
-6. **A backup chosen at sign-up: active at once, or after 24 hours like every other link?** The first draft: wait
-   (no new rule; one story). The review: at once (an empty wallet has nothing for the wait to protect; no third
-   prompt); its re-check judged the design here safe. **Recommended: at once, in the sign-up transaction only**
-   ([A backup chosen at sign-up](#a-backup-chosen-at-sign-up)). What it gives up: the email holder's waiting day
-   (the member's notice remains, with no time limit). What it costs: one new contract rule inside the audit.
-   Backups added later keep the 24-hour wait in both answers. Cost to change later: an address-neutral contract
-   upgrade.
-7. **Removing a lost or copied passkey from its wallet.** (a) In this build, or after launch? Recommended: in this
-   build; without it a passkey-first wallet whose passkey is lost can never have a passkey again. Leaving it out
-   saves about 3 to 4 days and some audit surface. (b) For passkey roots only, or for every kind? Recommended:
-   passkey roots only, so nothing changes for Google and email wallets. Cost to change later: an address-neutral
-   contract upgrade either way.
-8. **How long removing a passkey waits.** Recommended: **7 days** in production, a setting of its own
-   (`retire_delay_ms`), not the link's 24 hours. The wait is the only time in which the passkey's holder can stop a
-   removal started from a taken-over backup. The alternative is 14 days: safer for a holder who signs in rarely,
-   slower for a user replacing a lost passkey (the backup opens the wallet meanwhile). Cost to change later: an
-   owner setting within bounds the contract fixes; no upgrade.
-9. **RSA passkeys: 2048 bits only, or up to 4096?** Recommended: 2048 only (the review's suggestion): it is what
-   Windows Hello uses [to confirm], and larger keys let free identities burn about four times the relayer's gas.
-   Cost to change later: an address-neutral contract upgrade.
-10. **Which environment sits on `passport-staging.hanawallet.io`?** Recommended: build on sandbox-dev with a
-    throwaway passkey domain; make the staging domain the testnet environment's `authOrigin` when testnet moves to
-    Custom Domains; send Appendix A now, since the DNS change takes other people's time. Alternative: a new staging
-    environment. Not recommended: only the passkey step on that domain, with the rest of the sign-in window
-    elsewhere (two addresses in one sign-in, and unlike production). Cost to change later: testnet users make new
-    passkeys; Google redirect addresses are re-registered.
-11. **Sign-ups that cost nothing** ([Abuse](#abuse-identities-that-cost-nothing)). Three parts. (a) Limits that
-    count attempts, with alarms: recommended, in the build. (b) First-time passkey sign-ups not billed to partners
-    until the identity returns on a second day or has a backup: recommended; a commercial rule. (c) A bot check on
-    "Create a passkey": recommended before mainnet, not for the first testnet build. Cost to change later: API and
+   Decided (D966), as recommended: yes. Both challenge forms and the proof carry a 32-byte `reserved` field that must
+   be all zero in this version ([What the passkey signs](#what-the-passkey-signs)). It costs 32 bytes a proof now.
+   Using it later is then a small contract change (the zero check gives way to the new rule) that moves no address
+   and leaves the proof's layout, its vectors and every parser as they are; without the field it would be a new proof
+   version. A variant, not taken (not recommended before the instant sign-in design exists): let the contract
+   accept any value now and only bind it into the signature, which would need no upgrade at all later but puts 32
+   unreviewed bytes in every proof today. Cost to change later: adding the field after launch means a second proof
+   and challenge version beside the first.
+6. **A backup chosen at sign-up: active at once, or after 24 hours like every other link?** The first draft: wait (no
+   new rule; one story). The review: at once (an empty wallet has nothing for the wait to protect; no third prompt);
+   its re-check judged the design here safe. **Decided (D966), as recommended: at once, in the sign-up transaction
+   only** ([A backup chosen at sign-up](#a-backup-chosen-at-sign-up)). What it gives up: the email holder's waiting
+   day (the member's notice remains, with no time limit). What it costs: one new contract rule for the passkey review
+   to cover. Backups added later keep the 24-hour wait in both answers. Cost to change later: an address-neutral
+   contract upgrade.
+7. **Removing a lost or copied passkey from its wallet.** (a) In this build, or after launch? Decided (D966), as
+   recommended: in this build; without it a passkey-first wallet whose passkey is lost can never have a passkey
+   again. Leaving it out saves about 3 to 4 days and some audit surface. (b) For passkey roots only, or for every
+   kind? Decided, as recommended: passkey roots only, so nothing changes for Google and email wallets. Cost to change
+   later: an address-neutral contract upgrade either way.
+8. **How long removing a passkey waits.** Decided (D966), as recommended: **7 days** in production, a setting of its
+   own (`retire_delay_ms`), not the link's 24 hours. The wait is the only time in which the passkey's holder can stop
+   a removal started from a taken-over backup. The alternative, not taken, was 14 days: safer for a holder who signs
+   in rarely, slower for a user replacing a lost passkey (the backup opens the wallet meanwhile). Cost to change
+   later: an owner setting within bounds the contract fixes; no upgrade.
+9. **RSA passkeys: 2048 bits only, or up to 4096?** Decided (D966), as recommended: 2048 only (the review's
+   suggestion): it is what Windows Hello uses [to confirm], and larger keys let free identities burn about four times
+   the relayer's gas. Cost to change later: an address-neutral contract upgrade.
+10. **Which environment sits on `passport-staging.hanawallet.io`?** Decided (D966), as recommended: build on
+    sandbox-dev with a throwaway passkey domain; make the staging domain the testnet environment's `authOrigin` when
+    testnet moves to Custom Domains; send Appendix A now, since the DNS change takes other people's time. Not taken:
+    a new staging environment; and, not recommended: only the passkey step on that domain, with the rest of the
+    sign-in window elsewhere (two addresses in one sign-in, and unlike production). Cost to change later: testnet
+    users make new passkeys; Google redirect addresses are re-registered.
+11. **Sign-ups that cost nothing** ([Abuse](#abuse-identities-that-cost-nothing)). Three parts. (a) Limits that count
+    attempts, with alarms: in the build. (b) First-time passkey sign-ups not billed to partners until the identity
+    returns on a second day or has a backup: yes; a commercial rule. (c) A bot check on "Create a passkey": before
+    mainnet, not for the first testnet build. All three decided (D966), as recommended. Cost to change later: API and
     pages only.
-12. **Passkey sign-in inside a native Android app** (the `android:apk-key-hash:` origin). Recommended: refused for
-    now, as designed; the native-apps plan signs in through the system browser and isn't affected. Cost to change
-    later: a contract upgrade and its review.
-13. **A passkey confirmation before key exports and large approvals** (D964's open point)? Recommended: not in this
-    build. An export already does a fresh sign-in, which for a passkey user is the passkey. A confirmation checked
-    only by Journear's pages is not a security boundary (the contract is public; the pages can be bypassed), so it
-    must be worded as a confirmation, never as protection. If wanted later for Google and email users, it needs a
-    linked passkey and its own challenge string. Cost to change later: none; pages only.
-14. **Production's passkey domain** (left open on purpose, D964 item 7). Recommended: **a registrable domain of its
-    own**, bought for this and used for nothing else, on a long-established generic top-level domain, held like the
-    contract's owner keys; the production auth origin's exact host. Not a name inside a zone other things share, and
-    not `.io` ([Domains and pages](#domains-and-pages)). Needed before the mainnet contract is configured, not before
-    the audit. Cost to change later: it can't be changed once a real passkey exists.
+12. **Passkey sign-in inside a native Android app** (the `android:apk-key-hash:` origin). Decided (D966), as
+    recommended: refused for now, as designed; the native-apps plan signs in through the system browser and isn't
+    affected. Cost to change later: a contract upgrade and its review.
+13. **A passkey confirmation before key exports and large approvals** (D964's open point)? Decided (D966), as
+    recommended: not in this build. An export already does a fresh sign-in, which for a passkey user is the passkey.
+    A confirmation checked only by Journear's pages is not a security boundary (the contract is public; the pages can
+    be bypassed), so it must be worded as a confirmation, never as protection. If wanted later for Google and email
+    users, it needs a linked passkey and its own challenge string. Cost to change later: none; pages only.
+14. **Production's passkey domain** (left open on purpose, D964 item 7). Decided (D966), as recommended: **a
+    registrable domain of its own**, bought for this and used for nothing else, on a long-established generic
+    top-level domain, held like the contract's owner keys; the production auth origin's exact host. Not a name inside
+    a zone other things share, and not `.io` ([Domains and pages](#domains-and-pages)). The name itself is still to
+    choose: before the mainnet contract is configured, not before the audit. Cost to change later: it can't be
+    changed once a real passkey exists.
 
 ## To confirm
 

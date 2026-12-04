@@ -50,8 +50,9 @@ export function Sessions() {
   const [client, setClient] = useState(saved.client);
   const [share, setShare] = useState<IdentityEmail>(saved.share);
   // A field left as it was shown is the stored value itself, not what its rounded text would give (23.83 h is 12 s
-  // short of 23 h 50 min).
-  const ttl = hours === saved.hours ? s.sessionTtlMs : Math.round(Number(hours) * H);
+  // short of 23 h 50 min), and "23.83" typed in is the limit the row names, 23 h 50 min, so the idle timeout may be
+  // typed as its 1430 minutes beside it.
+  const ttl = hours === saved.hours ? s.sessionTtlMs : hours.trim() === hoursShown(TTL_MAX) ? TTL_MAX : Math.round(Number(hours) * H);
   const idl = idle === saved.idle ? s.idleTtlMs : Math.round(Number(idle) * MIN);
   const ttlBad = !Number.isFinite(ttl) || hours.trim() === '' || ttl < TTL_MIN || ttl > TTL_MAX;
   const idleBad = !Number.isFinite(idl) || idle.trim() === '' || idl < IDLE_MIN || (!ttlBad && idl > ttl);

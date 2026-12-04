@@ -302,6 +302,27 @@ describe('no control that can’t work: one line says why', () => {
     expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'app.settings', params: { appId: 'app_1', idleTtlMs: 120 * 60_000 }, returnTo: { page: 'sessions', appId: 'app_1' } });
   });
 
+  it('D967: an app on shorter limits goes back to the defaults by typing 23.83 hours and 1430 minutes: both are accepted and saved as 23 h 50 min exactly', async () => {
+    const DAY = 23 * H + 50 * 60_000;
+    signedIn();
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_ssssssssssss', kind: 'app.settings', decoded: {}, expiresAt: Date.now() + 300_000 } };
+    at('/orgs/org_a/apps/app_1/sessions');
+    const length = (await screen.findByLabelText(/^Session length/u)) as HTMLInputElement;
+    const idle = screen.getByLabelText(/^Idle timeout/u) as HTMLInputElement;
+    expect([length.value, idle.value]).toEqual(['12', '120']);
+    fireEvent.change(length, { target: { value: '23.83' } });
+    fireEvent.blur(length);
+    fireEvent.change(idle, { target: { value: '1430' } });
+    fireEvent.blur(idle);
+    expect(length.getAttribute('aria-invalid')).toBeNull();
+    expect(idle.getAttribute('aria-invalid')).toBeNull();
+    const bar = screen.getByRole('region', { name: 'Unsaved changes' });
+    expect(within(bar).getByText('2 unsaved changes')).toBeTruthy();
+    fireEvent.click(within(bar).getByRole('button', { name: 'Review and confirm with Google' }));
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_ssssssssssss'));
+    expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'app.settings', params: { appId: 'app_1', sessionTtlMs: DAY, idleTtlMs: DAY }, returnTo: { page: 'sessions', appId: 'app_1' } });
+  });
+
   it('a logo of the wrong type or over 512 KiB is refused before upload', async () => {
     expect(logoProblem(new File(['GIF89a'], 'a.gif', { type: 'image/gif' }))).toMatch(/PNG, JPEG or WebP/u);
     expect(logoProblem(new File([new Uint8Array(600 * 1024)], 'a.png', { type: 'image/png' }))).toMatch(/limit is 512 KiB/u);

@@ -375,6 +375,13 @@ interface Session {
   /** A touch on its way: the API learns of a person's press only when it lands (D971, `confirmConsent`). */
   touching?: Promise<void> | null;
   /**
+   * D971: a person's press in this tab that the API has not been told of yet (its touch is held back by
+   * TOUCH_EVERY_MS, or failed), or null. Set only by a press (`maybeTouch`); `retried`: its one retry is used.
+   */
+  unreported?: { at: number; perf: number; retried: boolean } | null;
+  /** The timer of the delayed touch that reports `unreported`. Armed only for a press: nothing re-arms it by itself. */
+  touchTimer?: unknown;
+  /**
    * D971: when a person last pressed something in Journear's own window in this tab for this session (the sign-in, an
    * approval, an Allow), on both clocks; null after an unlock, which proves nobody. Read only by `endIfNobodyThere`,
    * and only to hold back the end of a session: it never lets anything be auto-signed (the API's answer does that).
@@ -543,6 +550,14 @@ export const CONSENT_RETRY_MAX_MS = 5_000;
 export const CONSENT_ASK_AGAIN_MS = 60_000;
 /** A touch slides the server idle limit at most this often, and only after an approved signature. */
 export const TOUCH_EVERY_MS = 10 * 60_000;
+/** D971: a touch the API didn't answer is sent once more, this long after (and the next press sends one at once). */
+export const TOUCH_RETRY_MS = 30_000;
+/**
+ * D971: a touch is given up after this long (as an unlock is, UNLOCK_TIMEOUT_MS), so one the API never answers can't
+ * hold the per-app lock, or a covered request waiting to hear of the press (`confirmConsent`), for ever. It then
+ * counts as not answered: retried once.
+ */
+export const TOUCH_TIMEOUT_MS = 15_000;
 /**
  * The longest PRK stays in a tab's memory without a request that uses the key, whatever the app's idle limit (D967):
  * the in-memory idle limit is min(the app's `idleTtlMs`, this). An app's idle limit may be as long as its session (the
@@ -2632,6 +2647,9 @@ export class Vault {
     if (s.persist) s.persist.cancelled = true;
     this.timers.clearTimeout(s.expiryTimer);
     this.timers.clearTimeout(s.idleTimer);
+    this.timers.clearTimeout(s.touchTimer);
+    s.touchTimer = null;
+    s.unreported = null;
     s.prk.fill(0);
     this.approvals?.cancelAll('cancelled');
     this.cancelExport(sessionEnded(s));
@@ -2911,7 +2929,7 @@ export class Vault {
       case 'wake':
         return api.unlock(body, signal);
       case 'touch':
-        return api.touch(body);
+        return this.withTimeout(TOUCH_TIMEOUT_MS, (signal) => api.touch(body, signal));
       case 'revoke':
         return api.revoke(body);
       case 'revoke-all':
@@ -3167,25 +3185,82 @@ export class Vault {
   }
 
   /**
-   * After a signature a person approved: the tab notes the press (`personSeen`), and the API is told with a touch, at
-   * most once per 10 min, which slides the server idle limit and writes the share's `last_approved_at` (D971: what
-   * the auto-approve person check and Passport Home read). Best effort. Never called for an auto-signature (D539).
+   * After a signature a person approved: the tab notes the press (`personSeen`), and the API is told with a touch,
+   * which slides the server idle limit and writes the share's `last_approved_at` (D971: what the auto-approve person
+   * check and Passport Home read). Best effort. Never called for an auto-signature (D539).
+   *
+   * At most one touch per TOUCH_EVERY_MS and tab (but at once while the API says the consent is `'idle'`). A press
+   * inside that window is not dropped: it is reported by one delayed touch at the window's end, so the API's time is
+   * never left behind the last press by more than a late or lost touch (another tab's auto-approve check reads the
+   * API's time, not this tab's memory).
+   *
+   * SECURITY (the property the person check rests on): a touch is sent only for a press. The timer is armed here,
+   * for the press just made, and by that press's own failed touch, once (`sendTouch`); nothing else arms it, it never
+   * re-arms itself, and it reports nothing once the press is more than TOUCH_EVERY_MS old (a timer that fires late,
+   * after the device slept, is dropped). So the API's `last_approved_at` is never later than a real press plus
+   * TOUCH_EVERY_MS and the request's own time, and a page with nobody there causes no touch at all.
    */
   private maybeTouch(): void {
     const s = this.live();
-    if (s) s.personSeen = { at: this.clock.now(), perf: this.perfNow() };
-    const share = s?.share;
-    if (!s || !share || this.clock.now() - s.lastTouchAt < TOUCH_EVERY_MS) return;
-    s.lastTouchAt = this.clock.now();
+    if (!s) return;
+    const press = { at: this.clock.now(), perf: this.perfNow() };
+    s.personSeen = press;
+    if (!s.share) return;
+    s.unreported = { ...press, retried: false };
+    const wait = Math.min(s.lastTouchAt + TOUCH_EVERY_MS - press.at, TOUCH_EVERY_MS);
+    // While the API's last word on this session's consent is `'idle'`, a press is reported at once, whatever the
+    // window: it is what makes auto-approve work again, and the API is waiting to hear of it.
+    if (wait <= 0 || this.consentRead?.status === 'idle') this.sendTouch(s);
+    else this.armTouch(s, wait);
+  }
+
+  /** Arms the one delayed touch of this session, unless one is already armed (it reports the latest press). */
+  private armTouch(s: Session, ms: number): void {
+    if (s.touchTimer !== null && s.touchTimer !== undefined) return;
+    s.touchTimer = this.timers.setTimeout(() => {
+      s.touchTimer = null;
+      if (this.live() === s) this.sendTouch(s);
+    }, ms);
+  }
+
+  /**
+   * Sends the touch for the press not yet reported, if there is one and it is recent enough to report. If the API
+   * gives no answer (the network, a 5xx, a 429), the press is sent once more after TOUCH_RETRY_MS, and the next press
+   * sends its touch at once, whatever the window.
+   */
+  private sendTouch(s: Session): void {
+    this.timers.clearTimeout(s.touchTimer);
+    s.touchTimer = null;
+    const press = s.unreported;
+    const share = s.share;
+    s.unreported = null;
+    if (!press || !share) return;
     const at = this.clock.now();
     const perf = this.perfNow();
+    // Too old to report as "a person is here": the timer fired late. The API's time stays where it is.
+    if (Math.max(at - press.at, perf - press.perf) > TOUCH_EVERY_MS) return;
+    const before = s.lastTouchAt;
+    s.lastTouchAt = at;
     const sent = this.shareAction('touch').then(() => this.noteShareLive(share, at, perf), (e: unknown) => {
-      if (e instanceof ApiError && (e.status === 404 || e.status === 410) && this.session === s) {
+      if (this.session !== s) return;
+      if (e instanceof ApiError && (e.status === 404 || e.status === 410)) {
         // Signed out only when the API says revoked (D695); an expired or unknown share ends without a reason.
         const signedOut = shareRevokedRefusal(e);
         void this.deleteRecordIf(s).catch(() => undefined);
         this.broadcastRevoked(share.shareId, signedOut);
         this.endSession(true, signedOut ? { reason: 'signed_out' } : {});
+        return;
+      }
+      // The API was not told. The window didn't start: the next press sends at once.
+      if (s.lastTouchAt === at) s.lastTouchAt = before;
+      if (s.unreported) {
+        // A newer press came in meanwhile, waiting for a window that never started: report it soon instead.
+        this.timers.clearTimeout(s.touchTimer);
+        s.touchTimer = null;
+        this.armTouch(s, TOUCH_RETRY_MS);
+      } else if (!press.retried) {
+        s.unreported = { ...press, retried: true };
+        this.armTouch(s, TOUCH_RETRY_MS);
       }
     });
     s.touching = sent;
@@ -4114,6 +4189,8 @@ export class Vault {
       if (!this.consentConfirmed(id)) await this.refreshPolicy().catch(() => undefined);
       // D971: 'idle' just after a person approved something in this tab: the touch that tells the API may still be on
       // its way. Wait for it and ask once more, so the request after an approval isn't sent to the popup for nothing.
+      // The wait is bounded by the touch's own limit (TOUCH_TIMEOUT_MS). If the touch didn't land the answer stays
+      // 'idle', and `endIfNobodyThere` holds the end back because this tab saw the press.
       if (this.live() === s && this.consentIdle(id) && s.touching) {
         await s.touching.catch(() => undefined);
         if (this.live() === s) await this.refreshPolicy().catch(() => undefined);

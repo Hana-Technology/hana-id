@@ -336,9 +336,10 @@ and no code of yours changes. **Not yet live on `sandbox-dev`**; Journear will t
 - Users now stay signed in for about a day (23 hours 50 minutes), where before it was 12 hours, or 2 hours without use.
 - Every existing app moves to the new limits. To set shorter ones, use **Login & sessions**.
 - With auto-approve on, a request is signed with no popup only while the user has pressed something in a Journear
-  Passport window in the last 2 hours (the sign-in, Approve, or Allow). After that, the next such request ends the
-  session and the user signs in again. Before, opening your page counted too, and the limit was your idle limit
-  ([section 9](#9-auto-approve-policies)).
+  Passport window in the last 2 hours (or your idle limit, if shorter): the sign-in, Approve, or Allow. After that,
+  the next such request ends the session. The user signs in again, and must also allow auto-approve again, because
+  the consent belonged to the sign-in that ended. Before, opening your page counted too, and the limit was your idle
+  limit ([section 9](#9-auto-approve-policies)).
 - No code change needed. If a request fails because Journear Passport can't be reached, let the user try again in a few seconds.
 
 **0.5.1** (after 0.5.0, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
@@ -2129,11 +2130,14 @@ shorter): the sign-in, Approve on a request, or Allow on the consent screen. Aut
 neither does opening or reloading your page, because your page can do those with nobody there.
 
 When that time has run out, the next request auto-approve would have signed is not signed. The session ends:
-`sessionExpired` fires, the request rejects with code 4100, and the user signs in again. A request your policy doesn't
+`sessionExpired` fires, the request rejects with code 4100, and the user signs in again. They must also allow
+auto-approve again (the consent belonged to the sign-in that ended), so call `requestAutoApprove()` after the new
+sign-in, or let the first matching request show the consent screen. A request your policy doesn't
 cover is not affected: it opens the normal popup, and the user's Approve there starts the 2 hours again, with no new
 consent. `autoApproveStatus()` doesn't show this: it still returns the consent. If your app runs for longer than 2
-hours on auto-approve alone, plan for that sign-in, and show `error.userMessage` when it comes. With `'none'`
-persistence there is no such check; the session ends with the tab.
+hours on auto-approve alone, plan for that sign-in, and show `error.userMessage` when it comes. The 2 hours can run
+up to 10 minutes long or short. With `'none'` persistence there is no such check today: auto-approve goes on until
+the session ends (with the tab, or at your session limit).
 
 ## 10. React
 

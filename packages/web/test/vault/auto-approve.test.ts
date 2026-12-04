@@ -855,6 +855,239 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
     expect(autoSigned(b)).toBe(1);
   });
 
+  describe('the touch that tells the API of a press (the review of PR 210)', () => {
+    const MIN = 60_000;
+    const touches = (b: Browser) => b.backend.count('/v1/vault/touch');
+    const settle = () => sleepReal(30);
+    /** The vault's one delayed touch is armed (here: the retry of a touch that got no answer). */
+    const touchTimerOf = (x: Session) => (x.t.vault as unknown as { session: { touchTimer?: unknown } | null }).session?.touchTimer ?? null;
+    const retryArmed = async (x: Session) => {
+      for (let i = 0; i < 200 && touchTimerOf(x) === null; i++) await sleepReal(5);
+      expect(touchTimerOf(x)).not.toBeNull();
+    };
+    const touched = async (b: Browser, n: number) => {
+      for (let i = 0; i < 200 && touches(b) < n; i++) await sleepReal(5);
+      expect(touches(b)).toBe(n);
+    };
+
+    it('a press inside the 10-minute window is not dropped: one delayed touch at the window’s end reports it, so another tab is auto-approved 1 h 56 min after that press', async () => {
+      const browser = new Browser();
+      const a = await session(browser, POLICY(), DAY_LONG);
+      await grant(a);
+      browser.timers.advance(HOUR);
+      const b = await reload(browser);
+      await approveUncovered(a);
+      await touched(browser, 1);
+      expect(shareOf(a).lastApprovedAtMs).toBe(START_MS + HOUR);
+      // The person approves again 9 minutes later: inside the window, so no touch yet.
+      browser.timers.advance(9 * MIN);
+      await approveUncovered(a);
+      await settle();
+      expect(touches(browser)).toBe(1);
+      expect(shareOf(a).lastApprovedAtMs).toBe(START_MS + HOUR);
+      // The window's end, a minute later: the press is reported.
+      browser.timers.advance(MIN);
+      await touched(browser, 2);
+      expect(shareOf(a).lastApprovedAtMs).toBe(START_MS + HOUR + 10 * MIN);
+      // Nothing re-arms: with no further press, no further touch.
+      browser.timers.advance(10 * MIN);
+      await settle();
+      browser.timers.advance(10 * MIN);
+      await settle();
+      expect(touches(browser)).toBe(2);
+      // 3 h 05: the first touch is 2 h 05 old, the last press 1 h 56. The other tab, which saw nobody, is auto-approved.
+      browser.timers.advance(95 * MIN);
+      expect((await covered(b, '0x1')).result).toMatch(/^0x02/u);
+      expect(autoSigned(b)).toBe(1);
+      // 3 h 11: more than 2 hours after the API's time (1 h 10). Nobody since: the session ends.
+      browser.timers.advance(6 * MIN);
+      expect((await covered(b, '0x2')).error).toMatchObject({ code: 4100, message: NOBODY_THERE_MESSAGE });
+    });
+
+    it('while the API says the consent is idle, an approval is reported at once, even inside the tab’s 10-minute window, and auto-approve works again', async () => {
+      const browser = new Browser();
+      const s = await session(browser, POLICY(), DAY_LONG);
+      await grant(s);
+      browser.timers.advance(HOUR);
+      await approveUncovered(s);
+      await touched(browser, 1);
+      // 5 minutes into the tab's window, the API's time is found far behind (as a test stack that moves it back does).
+      browser.timers.advance(5 * MIN);
+      shareOf(s).lastApprovedAtMs = browser.timers.now - 2 * HOUR - MIN;
+      // The tab's last `active` answer is good for 10 seconds: after that it asks again and hears `idle`.
+      await settle();
+      browser.timers.advance(11_000);
+      await approveUncovered(s);
+      await touched(browser, 2);
+      for (let i = 0; i < 200 && shareOf(s).lastApprovedAtMs !== browser.timers.now; i++) await sleepReal(5);
+      expect(shareOf(s).lastApprovedAtMs).toBe(browser.timers.now);
+      expect((await covered(s, '0x1')).result).toMatch(/^0x02/u);
+      expect(autoSigned(s)).toBe(1);
+      expect(await status(s)).toBe('logged_in');
+    });
+
+    it('only a press causes a touch: none with no press, none from a timer that fires late (the press is then too old to report), none after the session ended', async () => {
+      const browser = new Browser();
+      const s = await session(browser, POLICY(), DAY_LONG);
+      await grant(s);
+      browser.timers.advance(HOUR);
+      await approveUncovered(s);
+      await touched(browser, 1);
+      // Covered requests, status reads and time: no touch, and no timer is left armed for one.
+      expect((await covered(s, '0x1')).result).toMatch(/^0x02/u);
+      await s.t.request('hana_autoApproveStatus');
+      browser.timers.advance(10 * MIN);
+      await settle();
+      browser.timers.advance(30 * MIN);
+      await settle();
+      expect(touches(browser)).toBe(1);
+      // A press inside a new window, then the device sleeps: the timer fires an hour late and reports nothing.
+      await approveUncovered(s);
+      await touched(browser, 2);
+      browser.timers.advance(5 * MIN);
+      await approveUncovered(s);
+      const stored = shareOf(s).lastApprovedAtMs;
+      browser.timers.advance(HOUR);
+      await settle();
+      expect(touches(browser)).toBe(2);
+      expect(shareOf(s).lastApprovedAtMs).toBe(stored);
+      // A press inside a window, then a sign-out before the window's end: the timer is gone with the session.
+      await approveUncovered(s);
+      await touched(browser, 3);
+      browser.timers.advance(5 * MIN);
+      await approveUncovered(s);
+      expect((await s.t.request('hana_logout')).error).toBeUndefined();
+      browser.timers.advance(5 * MIN);
+      await settle();
+      browser.timers.advance(HOUR);
+      await settle();
+      expect(touches(browser)).toBe(3);
+    });
+
+    it('a touch the API doesn’t answer is sent once more 30 seconds later; if that fails too, nothing more is sent until the next press, which sends at once', async () => {
+      const browser = new Browser();
+      const s = await session(browser, POLICY(), DAY_LONG);
+      await grant(s);
+      browser.timers.advance(HOUR);
+      browser.backend.overrides.set('/v1/vault/touch', () => apiError(503, 'config_unavailable'));
+      await approveUncovered(s);
+      await touched(browser, 1);
+      await retryArmed(s);
+      expect(shareOf(s).lastApprovedAtMs).toBe(START_MS);
+      // The one retry, answered this time: the API's time is the retry's.
+      browser.backend.overrides.delete('/v1/vault/touch');
+      browser.timers.advance(30_000);
+      await touched(browser, 2);
+      for (let i = 0; i < 200 && shareOf(s).lastApprovedAtMs === START_MS; i++) await sleepReal(5);
+      expect(shareOf(s).lastApprovedAtMs).toBe(START_MS + HOUR + 30_000);
+      // A press 20 minutes later whose touch and retry both fail: two attempts, then none.
+      browser.timers.advance(20 * MIN);
+      browser.backend.overrides.set('/v1/vault/touch', () => apiError(503, 'config_unavailable'));
+      await approveUncovered(s);
+      await touched(browser, 3);
+      await retryArmed(s);
+      browser.timers.advance(30_000);
+      await touched(browser, 4);
+      await settle();
+      expect(touchTimerOf(s)).toBeNull();
+      browser.timers.advance(30_000);
+      await settle();
+      browser.timers.advance(10 * MIN);
+      await settle();
+      expect(touches(browser)).toBe(4);
+      expect(shareOf(s).lastApprovedAtMs).toBe(START_MS + HOUR + 30_000);
+      // The next press is sent at once (the failed ones started no window), and lands.
+      browser.backend.overrides.delete('/v1/vault/touch');
+      await approveUncovered(s);
+      await touched(browser, 5);
+      for (let i = 0; i < 200 && shareOf(s).lastApprovedAtMs === START_MS + HOUR + 30_000; i++) await sleepReal(5);
+      expect(shareOf(s).lastApprovedAtMs).toBe(browser.timers.now);
+    });
+
+    it('a touch that never answers is given up after 15 seconds: the covered request waiting on it is then asked in the approval window and the session goes on; the next press sends at once, and its unanswered touch is sent once more', async () => {
+      const s = await session(new Browser(), POLICY(), DAY_LONG);
+      await grant(s);
+      s.t.browser.timers.advance(2 * HOUR + MIN);
+      s.t.browser.backend.overrides.set('/v1/vault/touch', () => new Promise<undefined>(() => undefined));
+      await approveUncovered(s);
+      await touched(s.t.browser, 1);
+      const reply = covered(s, '0x1');
+      await settle();
+      expect(s.t.launcher.label).not.toBe('Review in Journear Passport');
+      s.t.browser.timers.advance(15_000);
+      await waitLabel(s.t, 'Review in Journear Passport');
+      const popup = openApproval(s.t);
+      answer(s.t, popup, await popup.next('hana:approve-request'), true);
+      expect((await reply).result).toMatch(/^0x02/u);
+      expect(autoSigned(s)).toBe(0);
+      expect(await status(s)).toBe('logged_in');
+      // That approval's press is sent at once (the touch given up started no window); the API is still silent.
+      await touched(s.t.browser, 2);
+      expect(shareOf(s).lastApprovedAtMs).toBe(START_MS);
+      // The API answers again. The second touch is given up at its 15 seconds, and sent once more 30 seconds later:
+      // answered, it makes the next covered request auto-approved.
+      s.t.browser.backend.overrides.delete('/v1/vault/touch');
+      s.t.browser.timers.advance(15_000);
+      await retryArmed(s);
+      expect(touches(s.t.browser)).toBe(2);
+      s.t.browser.timers.advance(30_000);
+      await touched(s.t.browser, 3);
+      for (let i = 0; i < 200 && shareOf(s).lastApprovedAtMs === START_MS; i++) await sleepReal(5);
+      expect(shareOf(s).lastApprovedAtMs).toBe(START_MS + 2 * HOUR + MIN + 60_000);
+      expect((await covered(s, '0x2')).result).toMatch(/^0x02/u);
+      expect(autoSigned(s)).toBe(1);
+    });
+  });
+
+  describe('an `idle` answer, then an API that doesn’t answer (the review of PR 210)', () => {
+    it('the covered request still ends the session here: the key and the record are gone though the revoke never arrives, and a reload starts signed out without asking the API to unlock', async () => {
+      const browser = new Browser();
+      const s = await session(browser, POLICY(), DAY_LONG);
+      await grant(s);
+      browser.timers.advance(2 * HOUR + 60_000);
+      browser.backend.overrides.set('/v1/vault/revoke', () => apiError(503, 'config_unavailable'));
+      expect((await covered(s, '0x1')).error).toMatchObject({ code: 4100, message: NOBODY_THERE_MESSAGE });
+      expect(await status(s)).toBe('logged_out');
+      expect(autoSigned(s)).toBe(0);
+      for (let i = 0; i < 200 && browser.backend.count('/v1/vault/revoke') === 0; i++) await sleepReal(5);
+      await sleepReal(30);
+      // The API still holds the share as live (the revoke was lost); it opens nothing without the record.
+      expect(shareOf(s).revoked).toBe(false);
+      const store = await openRecordStore(browser.idb);
+      expect(await store.get(recordKey(ENV.signer, APP_ID, SCOPE, 0))).toBeUndefined();
+      const unlocks = browser.backend.count('/v1/vault/unlock');
+      const again = await readyTab(browser, { googleJwk: g.jwk, config: makeConfig({ serverTimeMs: browser.timers.now, settings: { autoApprovePolicy: POLICY(), ...DAY_LONG.settings } }) });
+      tabs.push(again);
+      expect(((await again.ready()) as { status: string }).status).toBe('logged_out');
+      expect(browser.backend.count('/v1/vault/unlock')).toBe(unlocks);
+    });
+
+    it('an `idle` answer that has gone stale decides nothing: with the API then silent, a covered request is asked in the approval window, nothing is auto-signed and the session is not ended', async () => {
+      const s = await session(new Browser(), POLICY(), DAY_LONG);
+      await grant(s);
+      s.t.browser.timers.advance(2 * HOUR + 60_000);
+      // A request the policy doesn't cover reads the status (`idle`) and is turned down in its window: nobody pressed Approve.
+      const first = s.t.request('stellar_signTransaction', { xdr: stellarTx(s.stellar, [invoke(UNLISTED, 'swap', [addr(s.stellar)])]), networkPassphrase: PASSPHRASE });
+      await waitLabel(s.t, 'Review in Journear Passport');
+      const popup = openApproval(s.t);
+      answer(s.t, popup, await popup.next('hana:approve-request'), false);
+      expect((await first).error?.code).toBe(4001);
+      popup.closed = true;
+      expect((s.t.vault as unknown as { consentRead: { status: string } | null }).consentRead?.status).toBe('idle');
+      // The API stops answering; 11 seconds later the `idle` answer is too old to act on.
+      s.t.browser.backend.overrides.set('/v1/app', () => apiError(503, 'config_unavailable'));
+      s.t.browser.timers.advance(11_000);
+      const reply = covered(s, '0x1');
+      await waitLabel(s.t, 'Review in Journear Passport');
+      const second = openApproval(s.t);
+      answer(s.t, second, await second.next('hana:approve-request'), false);
+      expect((await reply).error?.code).toBe(4001);
+      expect(autoSigned(s)).toBe(0);
+      expect(await status(s)).toBe('logged_in');
+      expect(shareOf(s).revoked).toBe(false);
+    });
+  });
+
   it('an idle consent stays granted: hana_requestAutoApprove answers granted with no screen, the status read still shows it, and the minute’s background read clears nothing and ends nothing', async () => {
     const s = await session(new Browser(), POLICY(), DAY_LONG);
     await grant(s);

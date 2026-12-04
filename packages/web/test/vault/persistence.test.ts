@@ -71,6 +71,12 @@ async function loggedInAt(browser = new Browser(), o: Parameters<typeof readyTab
   return { browser, first, addresses: (reply.result as { addresses: { stellar: string; evm: string } }).addresses };
 }
 
+/**
+ * The touch after an approval has been answered. A test that moves the clock by hours while one is still on its way
+ * would run it into its 15-second limit (TOUCH_TIMEOUT_MS): the vault then counts it as unanswered though the API
+ * took it, and the next share call needs the API's `expected` counter (one more request than the test counts).
+ */
+const touchLanded = (t: Tab): Promise<void> => until(() => !(t.vault as unknown as { session: { touching?: unknown } | null }).session?.touching, 'the touch to be answered');
 const prkOf = (t: Tab): Uint8Array | undefined => (t.vault as unknown as { session: { prk: Uint8Array } | null }).session?.prk;
 const shareIdOf = (t: Tab): Uint8Array | undefined => (t.vault as unknown as { session: { share: { shareId: Uint8Array } | null } | null }).session?.share?.shareId;
 const statusOf = async (t: Tab): Promise<string> => ((await t.request('hana_status')).result as { status: string }).status;
@@ -1511,6 +1517,7 @@ describe('D967: the default limits, 23 h 50 min after the sign-in at most and as
     expect(prkOf(first)).toBeUndefined();
     const windows = first.opened.length;
     expect(await signMessage(first, 'after three hours')).toBe(addresses.stellar);
+    await touchLanded(first);
     expect(unlocks(browser)).toBe(1);
     // The only window is the approval the user answered.
     expect(first.opened.length).toBe(windows + 1);
@@ -1974,6 +1981,8 @@ describe('D967: the default limits, 23 h 50 min after the sign-in at most and as
     expect(prkOf(second)).toBeUndefined();
     expect(await signMessage(second, 'second tab')).toBe(addresses.stellar);
     expect(unlocks(browser)).toBe(3);
+    await touchLanded(first);
+    await touchLanded(second);
     expect((await stored(browser))!.counter).toBe(shareOf(browser).counter);
     // Both dormant again, both asked at once: the per-app lock orders the two unlocks.
     browser.timers.advance(3 * HOUR);

@@ -1004,6 +1004,92 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
       expect(shareOf(s).lastApprovedAtMs).toBe(browser.timers.now);
     });
 
+    it('a refusal the API answered with (400, 401, 403) is not retried: no second touch after 30 seconds, and the next press sends at once', async () => {
+      const browser = new Browser();
+      const s = await session(browser, POLICY(), DAY_LONG);
+      await grant(s);
+      browser.timers.advance(HOUR);
+      let n = 0;
+      for (const [httpStatus, code] of [
+        [400, 'bad_request'],
+        [401, 'invalid_signature'],
+        [403, 'origin_not_allowed'],
+      ] as const) {
+        browser.backend.overrides.set('/v1/vault/touch', () => apiError(httpStatus, code));
+        await approveUncovered(s);
+        await touched(browser, ++n);
+        await settle();
+        expect(touchTimerOf(s), String(httpStatus)).toBeNull();
+        browser.timers.advance(30_000);
+        await settle();
+        expect(touches(browser), String(httpStatus)).toBe(n);
+        expect(await status(s)).toBe('logged_in');
+      }
+      expect(shareOf(s).lastApprovedAtMs).toBe(START_MS);
+      // The refused touches started no window: the next press, seconds later, is sent at once and lands.
+      browser.backend.overrides.delete('/v1/vault/touch');
+      await approveUncovered(s);
+      await touched(browser, n + 1);
+      for (let i = 0; i < 200 && shareOf(s).lastApprovedAtMs === START_MS; i++) await sleepReal(5);
+      expect(shareOf(s).lastApprovedAtMs).toBe(browser.timers.now);
+    });
+
+    it('a touch that waits for the app’s lock until its press is over 10 minutes old is dropped under the lock, before it is signed: nothing is sent, nothing is retried; one that gets the lock in time is sent', async () => {
+      const browser = new Browser();
+      const s = await session(browser, POLICY(), DAY_LONG);
+      await grant(s);
+      browser.timers.advance(HOUR);
+      const lockName = (s.t.vault as unknown as { lockName: string }).lockName;
+      /** Another tab's call holding the app's lock (one the API is slow to answer): resolves once it is held. */
+      const hold = async (): Promise<() => void> => {
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        let entered!: () => void;
+        const inLock = new Promise<void>((resolve) => (entered = resolve));
+        void browser.locks.request(lockName, async () => {
+          entered();
+          await held;
+        });
+        await inLock;
+        return release;
+      };
+      /** An approval pressed while the lock is held: its touch queues behind the holder. */
+      const approveBehindLock = async (): Promise<() => void> => {
+        const reply = s.t.request('stellar_signTransaction', { xdr: stellarTx(s.stellar, [invoke(UNLISTED, 'swap', [addr(s.stellar)])]), networkPassphrase: PASSPHRASE });
+        await waitLabel(s.t, 'Review in Journear Passport');
+        const popup = openApproval(s.t);
+        const m = await popup.next('hana:approve-request');
+        const release = await hold();
+        answer(s.t, popup, m, true);
+        expect((await reply).result).toBeDefined();
+        popup.closed = true;
+        await settle();
+        expect((s.t.vault as unknown as { session: { touching?: unknown } }).session.touching).toBeTruthy();
+        return release;
+      };
+      // Held for 10 minutes and a millisecond: the press is too old when the touch gets the lock.
+      const late = await approveBehindLock();
+      expect(touches(browser)).toBe(0);
+      browser.timers.advance(10 * MIN + 1);
+      late();
+      for (let i = 0; i < 200 && (s.t.vault as unknown as { session: { touching?: unknown } }).session.touching; i++) await sleepReal(5);
+      expect(touches(browser)).toBe(0);
+      expect(shareOf(s).lastApprovedAtMs).toBe(START_MS);
+      expect(touchTimerOf(s)).toBeNull();
+      browser.timers.advance(30_000);
+      await settle();
+      expect(touches(browser)).toBe(0);
+      expect(await status(s)).toBe('logged_in');
+      // Held for exactly 10 minutes: still in time, so it is signed and sent, and the API's time is that moment.
+      const inTime = await approveBehindLock();
+      expect(touches(browser)).toBe(0);
+      browser.timers.advance(10 * MIN);
+      inTime();
+      await touched(browser, 1);
+      for (let i = 0; i < 200 && shareOf(s).lastApprovedAtMs === START_MS; i++) await sleepReal(5);
+      expect(shareOf(s).lastApprovedAtMs).toBe(browser.timers.now);
+    });
+
     it('a touch that never answers is given up after 15 seconds: the covered request waiting on it is then asked in the approval window and the session goes on; the next press sends at once, and its unanswered touch is sent once more', async () => {
       const s = await session(new Browser(), POLICY(), DAY_LONG);
       await grant(s);

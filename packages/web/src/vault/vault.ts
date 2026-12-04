@@ -2941,12 +2941,21 @@ export class Vault {
    * A signed share action for the current session, under the per-app lock, with the counter re-read from the record
    * (`n + 1`; one retry with the API's `expected` on 409 bad_counter). The new counter is written and broadcast.
    */
-  private async shareAction<T>(action: 'touch' | 'revoke' | 'revoke-all', after?: (r: RecordV1 | null) => Promise<void>): Promise<T> {
+  /** `guard` runs under the per-app lock, just before each attempt is signed and sent; if it throws, nothing is sent. */
+  private async shareAction<T>(action: 'touch' | 'revoke' | 'revoke-all', after?: (r: RecordV1 | null) => Promise<void>, guard?: () => void): Promise<T> {
     const first = this.live();
     if (first) await this.persisted(first);
     const s = this.live();
     if (!s?.share || s !== first) throw notLoggedIn();
-    return this.nextCounter(s.sessionPk, s.share, (counter) => this.callShare(s.keyPair, s.share!.shareId, counter, action) as Promise<T>, after);
+    return this.nextCounter(
+      s.sessionPk,
+      s.share,
+      async (counter) => {
+        guard?.();
+        return (await this.callShare(s.keyPair, s.share!.shareId, counter, action)) as T;
+      },
+      after,
+    );
   }
 
   /**
@@ -3196,9 +3205,12 @@ export class Vault {
    *
    * SECURITY (the property the person check rests on): a touch is sent only for a press. The timer is armed here,
    * for the press just made, and by that press's own failed touch, once (`sendTouch`); nothing else arms it, it never
-   * re-arms itself, and it reports nothing once the press is more than TOUCH_EVERY_MS old (a timer that fires late,
-   * after the device slept, is dropped). So the API's `last_approved_at` is never later than a real press plus
-   * TOUCH_EVERY_MS and the request's own time, and a page with nobody there causes no touch at all.
+   * re-arms itself, and it reports nothing once the press is more than TOUCH_EVERY_MS old: that is checked when the
+   * touch is started (a timer that fires late, after the device slept, is dropped) and again under the per-app lock
+   * just before each attempt is signed (a touch that waited behind another tab's call is dropped too). A signed
+   * touch is given up after TOUCH_TIMEOUT_MS. So the API's `last_approved_at` is never later than a real press plus
+   * TOUCH_EVERY_MS plus TOUCH_TIMEOUT_MS, plus whatever the network does to a request already sent; and a page with
+   * nobody there causes no touch at all.
    */
   private maybeTouch(): void {
     const s = this.live();
@@ -3225,8 +3237,9 @@ export class Vault {
 
   /**
    * Sends the touch for the press not yet reported, if there is one and it is recent enough to report. If the API
-   * gives no answer (the network, a 5xx, a 429), the press is sent once more after TOUCH_RETRY_MS, and the next press
-   * sends its touch at once, whatever the window.
+   * gives no answer (`unlockUnanswered`: the network, the time limit, a 5xx, a 429, a page that isn't its JSON), the
+   * press is sent once more after TOUCH_RETRY_MS. A refusal the API did answer with (a 400, 401, 403, a counter it
+   * won't take) is not retried. After either, the next press sends its touch at once, whatever the window.
    */
   private sendTouch(s: Session): void {
     this.timers.clearTimeout(s.touchTimer);
@@ -3238,10 +3251,19 @@ export class Vault {
     const at = this.clock.now();
     const perf = this.perfNow();
     // Too old to report as "a person is here": the timer fired late. The API's time stays where it is.
-    if (Math.max(at - press.at, perf - press.perf) > TOUCH_EVERY_MS) return;
+    const tooOld = (): boolean => Math.max(this.clock.now() - press.at, this.perfNow() - press.perf) > TOUCH_EVERY_MS;
+    if (tooOld()) return;
     const before = s.lastTouchAt;
     s.lastTouchAt = at;
-    const sent = this.shareAction('touch').then(() => this.noteShareLive(share, at, perf), (e: unknown) => {
+    // The same check again under the lock, just before signing: the wait for the lock (another tab's call that the
+    // API is slow to answer) has no limit of its own, and a press must not be reported late.
+    let dropped = false;
+    const guard = (): void => {
+      if (!tooOld()) return;
+      dropped = true;
+      throw new Error('touch dropped: the press is too old to report');
+    };
+    const sent = this.shareAction('touch', undefined, guard).then(() => this.noteShareLive(share, at, perf), (e: unknown) => {
       if (this.session !== s) return;
       if (e instanceof ApiError && (e.status === 404 || e.status === 410)) {
         // Signed out only when the API says revoked (D695); an expired or unknown share ends without a reason.
@@ -3251,14 +3273,15 @@ export class Vault {
         this.endSession(true, signedOut ? { reason: 'signed_out' } : {});
         return;
       }
-      // The API was not told. The window didn't start: the next press sends at once.
+      // The API was not told (no answer, a refusal, or the touch was dropped as too late). The window didn't start:
+      // the next press sends at once.
       if (s.lastTouchAt === at) s.lastTouchAt = before;
       if (s.unreported) {
         // A newer press came in meanwhile, waiting for a window that never started: report it soon instead.
         this.timers.clearTimeout(s.touchTimer);
         s.touchTimer = null;
         this.armTouch(s, TOUCH_RETRY_MS);
-      } else if (!press.retried) {
+      } else if (!dropped && unlockUnanswered(e) && !press.retried) {
         s.unreported = { ...press, retried: true };
         this.armTouch(s, TOUCH_RETRY_MS);
       }

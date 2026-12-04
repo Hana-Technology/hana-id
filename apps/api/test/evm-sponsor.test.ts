@@ -15,6 +15,7 @@ import { usageTransport } from '../src/usage/record.ts';
 import { EVM_SPONSOR_LIMITS } from '../src/evm/sponsor-checks.ts';
 import { maxStartingFees, sponsorGasLimit } from '../src/evm/op-fee.ts';
 import { encodeExecuteCalldata } from '@hana-id/core/evm-sponsor';
+import { RateLimiter } from '../src/rate-limiter.ts';
 import { appHeaders, call, midDayAhead, ORIGIN, seedApp, type SeededApp, staleMarkers, startOfMinuteClockAhead } from './helpers.ts';
 import { vaultHeaders } from './vault-helpers.ts';
 import { isEvmSponsorPrepareResponse, isEvmSponsorSendResponse, isEvmSponsorStatusResponse } from '../../../packages/core/src/api-types.ts';
@@ -349,6 +350,37 @@ describe('POST /v1/evm/sponsor/send: a delegated account', () => {
     expect([again.status, a.status, a.transactionHash, a.replay]).toEqual([200, 'executed', b.transactionHash, true]);
     expect(s.chain.calls).toEqual([]);
     expect(s.relayer.sends.length).toBe(1);
+  });
+
+  it('D956: a reservation timed just before a UTC midnight that reaches the budgets just after it is given back in its own day, exactly', async () => {
+    // This test sets the clock itself, replacing the file's (which keeps hours from a midnight): the last midnight before
+    // the real time, so no object this file uses later is left with a clock ahead (the env's objects start empty in every
+    // test; the app's, the user's and the account's are new). The clock runs from 20 s before the midnight until the
+    // first budget spend, then jumps to 200 ms after it and runs at a tenth of real speed, so the request's settlement
+    // lands well inside the 5 s the ended day still takes counts (rate-limiter.ts budgetOpen) however loaded the machine.
+    const real = () => new Date().getTime();
+    const DAY = 86_400_000;
+    const midnight = Math.floor(real() / DAY) * DAY;
+    const started = real();
+    let jumped: number | null = null;
+    vi.spyOn(Date, 'now').mockImplementation(() => (jumped === null ? midnight - 20_000 + (real() - started) : midnight + 200 + Math.floor((real() - jumped) / 10)));
+    const spend = RateLimiter.prototype.spend;
+    vi.spyOn(RateLimiter.prototype, 'spend').mockImplementation(function (this: RateLimiter, ...a: Parameters<RateLimiter['spend']>) {
+      if (a[0] === `evm-sponsor:${LOCAL_CHAIN}:wei` && jumped === null) jumped = real();
+      return spend.apply(this, a);
+    });
+    const s = await setup();
+    const res = await send(s, signedSend(s.user).body);
+    expect([res.status, (await body(res)).status]).toEqual([200, 'executed']);
+    const row = await env.DB.prepare('SELECT created_at, reserved_wei, settled_wei FROM evm_sponsor_sends').first<{ created_at: number; reserved_wei: string; settled_wei: string }>();
+    // Reserved at a time before the midnight, counted by the budgets after it.
+    expect([row!.created_at < midnight, jumped !== null, row!.settled_wei]).toEqual([true, true, '9000000000000']);
+    expect(BigInt(row!.reserved_wei)).toBeGreaterThan(9_000_000_000_000n);
+    const dayBefore = (name: string) => runInDurableObject(env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(name)), (_i, state) => state.storage.kv.get<string>(`budget:evm-sponsor:${LOCAL_CHAIN}:wei@${midnight - DAY}`) ?? null);
+    // The reservation's day holds exactly what the batch cost; the new day nothing of it (before D956: the whole
+    // reservation, its give-back naming the day before and so doing nothing).
+    expect([await dayBefore(`app:${s.app.id}`), await dayBefore(`evm-sponsor:budget:${LOCAL_CHAIN}`)]).toEqual(['9000000000000', '9000000000000']);
+    expect([await appSpent(s.app), await envSpent()]).toEqual([0n, 0n]);
   });
 
   it('drops an authorization the account no longer needs (already delegated to the pinned delegate)', async () => {

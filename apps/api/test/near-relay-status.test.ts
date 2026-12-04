@@ -4,6 +4,7 @@
 // and the NEAR and RateLimiter reads it makes (two and one, none when off). The fake NEAR RPC: test/near-mock.ts.
 import { createHash } from 'node:crypto';
 import { env } from 'cloudflare:workers';
+import { runInDurableObject } from 'cloudflare:test';
 import { KeyPair } from '@near-js/crypto';
 import { actionCreators, buildDelegateAction, encodeDelegateAction, encodeSignedDelegate, Signature, SignedDelegate } from '@near-js/transactions';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -195,6 +196,9 @@ describe('after the security review (2026-11-12)', () => {
 
   it('a real relay through the relay’s own route shows up in the status answer’s spend', async () => {
     forgetHead();
+    // The route counts in the UTC day of its own time, the real one (D956); the tests above took the shared budget
+    // object's clock decades ahead (`nextDay`), where that day has long ended and is refused. It starts empty here.
+    await runInDurableObject(budget(), async (_i, state) => state.storage.deleteAll());
     const { app } = await vaultSetup();
     const keyPair = KeyPair.fromRandom('ed25519');
     const sender = hex(keyPair.getPublicKey().data);

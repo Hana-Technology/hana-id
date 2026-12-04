@@ -17,6 +17,7 @@ import { budgetSettlement, defaultNearAccountLookup, delegateFailure, forgetHead
 import { inFlightCapPerKey, inFlightHold } from '../src/near/relay-config.ts';
 import { nearRelayKeyName, type RelayerKey, type RelayResult } from '../src/relayer-key.ts';
 import { runInDurableObject } from 'cloudflare:test';
+import { RateLimiter } from '../src/rate-limiter.ts';
 import { appHeaders, call, type Chain, ORIGIN, type SeededApp, startOfMinuteClock } from './helpers.ts';
 import { MOCK_RECEIPT_GAS, MOCK_TX_GAS } from './near-mock.ts';
 import { blockFigures, BudgetedRpc, checkNearBillingLate, finalStatus, GIVE_UP_TRIES, initialRecord, isRowRefused, NEAR_BILLING_FETCHES, nearBillingFaults, nearBillingMaintenance } from '../src/near/relay-billing.ts';
@@ -847,6 +848,42 @@ describe('what raises the floor, and the limiter’s amounts (L-C, L-D)', () => 
     const burnt = BigInt(MOCK_TX_GAS.tokens_burnt) + 2n * BigInt(MOCK_RECEIPT_GAS.tokens_burnt);
     const spent = await env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(`app:${s.app.id}`)).spend('near-relay:day', 86_400_000, (10n ** 30n).toString(), '0');
     expect(spent.spent).toBe(burnt.toString());
+  });
+
+  it('D956: a reservation timed just before a UTC midnight that reaches the budgets just after it is charged, or given back, in its own day, exactly', async () => {
+    // This test sets the clock itself, replacing the file's: a past midnight, so no object this file uses later is left
+    // with a clock ahead of the real one (the env's budget object, used by earlier tests at the real time, starts empty).
+    // The clock runs from 20 s before the midnight until the first budget spend, then jumps to 200 ms after it and runs
+    // at a tenth of real speed, so the request's settlement lands well inside the 5 s the ended day still takes counts
+    // (rate-limiter.ts budgetOpen) however loaded the machine.
+    const real = () => new Date().getTime();
+    const burnt = (BigInt(MOCK_TX_GAS.tokens_burnt) + 2n * BigInt(MOCK_RECEIPT_GAS.tokens_burnt)).toString();
+    const DAY = 86_400_000;
+    const lastMidnight = Math.floor(real() / DAY) * DAY;
+    const spend = RateLimiter.prototype.spend;
+    // A gas price of 1 yocto: the reservation is far below the burn (charged); the mock's own: above it (given back).
+    for (const [midnight, gasPrice] of [[lastMidnight - DAY, '1'], [lastMidnight, null]] as const) {
+      vi.restoreAllMocks();
+      const started = real();
+      let jumped: number | null = null;
+      vi.spyOn(Date, 'now').mockImplementation(() => (jumped === null ? midnight - 20_000 + (real() - started) : midnight + 200 + Math.floor((real() - jumped) / 10)));
+      vi.spyOn(RateLimiter.prototype, 'spend').mockImplementation(function (this: RateLimiter, ...a: Parameters<RateLimiter['spend']>) {
+        if (a[0] === 'near-relay:day' && jumped === null) jumped = real();
+        return spend.apply(this, a);
+      });
+      const budget = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName('near-relay:budget'));
+      await runInDurableObject(budget, async (_i, state) => state.storage.deleteAll());
+      const t = await setup();
+      if (gasPrice) t.near.gasPrice = gasPrice;
+      expect((await relay(t.app, plainRelay(delegate(t.user)))).status).toBe(200);
+      expect(jumped).not.toBeNull();
+      const app = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(`app:${t.app.id}`));
+      const dayBefore = (stub: typeof app) => runInDurableObject(stub, (_i, state) => state.storage.kv.get<string>(`budget:near-relay:day@${midnight - DAY}`) ?? null);
+      // The reservation's day holds exactly what the relay burnt; the new day nothing of it (before D956: the whole
+      // reservation, its settlement naming the day before and so dropped or doing nothing).
+      expect([await dayBefore(app), await dayBefore(budget)], `gas price ${gasPrice ?? 'the mock’s'}`).toEqual([burnt, burnt]);
+      expect([await app.spent('near-relay:day', DAY), await budget.spent('near-relay:day', DAY)]).toEqual(['0', '0']);
+    }
   });
 
   it('RateLimiter: charge adds whatever the total, never to an ended window; floor only grows', async () => {

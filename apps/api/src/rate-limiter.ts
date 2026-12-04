@@ -7,7 +7,8 @@
 // caller's time). A caller's time can only move it forward, never back: a `now` taken before a slow body (or any stale
 // time) can't move a bucket's `at` back and be credited the same refill twice, nor pick an older window. Methods that
 // undo an earlier call take that call's `at` (as the call returned it, or the caller's own time taken before it) and
-// undo only within the window still current.
+// undo only within the window still current. The amount budgets (`spend`) are the exception: counted in the window of
+// the caller's time, which their settlement names too, open CALLER_CLOCK_LEAD_MS past its end (D956).
 import { DurableObject } from 'cloudflare:workers';
 import type { Env } from './env.ts';
 import { log } from './log.ts';
@@ -599,21 +600,38 @@ export class RateLimiter extends DurableObject<Env> {
   }
 
   /**
-   * An amount budget over fixed windows (the NEAR relay's daily spend, D736): adds `amount` to the window's total when
-   * the total stays at most `max`, else refuses and adds nothing. Amounts are non-negative integers as decimal strings
-   * (yoctoNEAR exceeds 2^53). `spent` is the window's total after the call. Keys are `budget:<name>@<start>`.
+   * Whether a budget window starting at `start` still takes counts at `now` on the object's clock: until
+   * CALLER_CLOCK_LEAD_MS after it ends (a request timed in it may reach the object that much later; D956).
+   */
+  private budgetOpen(start: number, windowMs: number, now: number): boolean {
+    return start + windowMs + CALLER_CLOCK_LEAD_MS > now;
+  }
+
+  /**
+   * An amount budget over fixed windows (the NEAR relay's and EVM sponsorship's daily spend, D736): adds `amount` to the
+   * window's total when the total stays at most `max`, else refuses and adds nothing. Amounts are non-negative integers
+   * as decimal strings (yoctoNEAR exceeds 2^53). `spent` is the window's total after the call. Keys are
+   * `budget:<name>@<start>`.
+   *
+   * D956: the window is the caller's time's (never past the object's clock), the one `giveBack` and `charge` name with
+   * that same time, so a reservation timed just before a boundary and reaching the object just after it is counted, and
+   * later settled, in one window. A caller's window that ended CALLER_CLOCK_LEAD_MS or more ago on the object's clock is
+   * refused (retry in 1 s, with a fresh time): an old time can't spend an ended window's unused budget. A window is kept
+   * that long after its end, then deleted.
    */
   spend(name: string, windowMs: number, max: string, amount: string, caller?: number): { ok: true; spent: string } | { ok: false; spent: string; retryAfterS: number } {
     const kv = this.ctx.storage.kv;
     const now = this.clock(caller);
-    const start = Math.floor(now / windowMs) * windowMs;
+    const at = Number.isFinite(caller) ? Math.min(caller as number, now) : now;
+    const start = Math.floor(at / windowMs) * windowMs;
     const key = `budget:${name}@${start}`;
     const spent = BigInt(kv.get<string>(key) ?? '0');
+    if (!this.budgetOpen(start, windowMs, now)) return { ok: false, spent: spent.toString(), retryAfterS: 1 };
     const next = spent + BigInt(amount);
     if (BigInt(amount) < 0n || next > BigInt(max)) return { ok: false, spent: spent.toString(), retryAfterS: Math.max(1, Math.ceil((start + windowMs - now) / 1000)) };
     kv.put(key, next.toString());
     for (const [k] of kv.list<string>({ prefix: `budget:${name}@` })) {
-      if (Number(k.slice(`budget:${name}@`.length)) + windowMs <= now) kv.delete(k);
+      if (!this.budgetOpen(Number(k.slice(`budget:${name}@`.length)), windowMs, now)) kv.delete(k);
     }
     return { ok: true, spent: next.toString() };
   }
@@ -626,23 +644,27 @@ export class RateLimiter extends DurableObject<Env> {
 
   /**
    * Adds `amount` to the window of `at` whatever its total (what a relay burnt beyond its reservation): the next
-   * `spend` sees it. An ended window is left alone.
+   * `spend` sees it. A window that no longer takes counts (`spend`'s rule, D956) is left alone.
    */
   charge(name: string, windowMs: number, amount: string, at: number, caller?: number): void {
     const now = this.clock(caller);
     const start = Math.floor(at / windowMs) * windowMs;
-    if (start + windowMs <= now || BigInt(amount) <= 0n) return;
+    if (!this.budgetOpen(start, windowMs, now) || BigInt(amount) <= 0n) return;
     const kv = this.ctx.storage.kv;
     const key = `budget:${name}@${start}`;
     kv.put(key, (BigInt(kv.get<string>(key) ?? '0') + BigInt(amount)).toString());
   }
 
-  /** Gives back part of a `spend(name, windowMs, …, at)` (what a relay didn't burn); never below zero, an ended window is left alone. */
+  /**
+   * Gives back part of a `spend(name, windowMs, …, at)` (what a relay didn't burn), in the window that spend counted it
+   * in; never below zero. A window that no longer takes counts (`spend`'s rule, D956) is left alone.
+   */
   giveBack(name: string, windowMs: number, amount: string, at: number): void {
     const kv = this.ctx.storage.kv;
-    const key = `budget:${name}@${Math.floor(at / windowMs) * windowMs}`;
+    const start = Math.floor(at / windowMs) * windowMs;
+    const key = `budget:${name}@${start}`;
     const spent = kv.get<string>(key);
-    if (spent === undefined || BigInt(amount) <= 0n) return;
+    if (spent === undefined || BigInt(amount) <= 0n || !this.budgetOpen(start, windowMs, this.clock())) return;
     const next = BigInt(spent) - BigInt(amount);
     kv.put(key, (next > 0n ? next : 0n).toString());
   }

@@ -1497,6 +1497,7 @@ Each is checked before or during the piece named; none changes the design's shap
 | 18 | How many entries of the RSA list a device reads before it gives up | Piece 6 |
 | 19 | The later use of the `reserved` field (the instant sign-in study), designed and reviewed before the zero check is ever relaxed | Its own design |
 | 20 | When testnet moves to company accounts: the rounds by hand on the staging domain, the recovery drill and piece 9 need the staging domain, which decision 10 ties to that move. The build and all other testing run on sandbox-dev's current address; passkeys made there stop working after the move | Before the rounds by hand (piece 8) |
+| 21 | Whether `add_updater_key`, `delete_updater_key` and `new` should accept only ed25519 keys. Since the toolchain step (near-sdk 5.30.2, D966 item 1) near-sdk's `PublicKey` also parses `ml-dsa-65:` keys (1,952 bytes); these three owner-only methods are the only way one reaches the contract. A stored one would also stop a rollback to a pre-step build, which can't read it (the rollback fails and changes nothing). Not changed in the toolchain step, which changes no source | Piece 1, with the passkey contract change |
 
 ## Docs to update when built
 

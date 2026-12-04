@@ -45,7 +45,7 @@ import {
 import { contractFixture, readJson, readText } from './helpers.ts';
 
 /** sha256 of test/vectors/passkey-v1.json, byte for byte. */
-const VECTORS_SHA256 = 'ac2c621da29a4fc5938a4ec30e12214127220621041dfeb258070cf42f8e00f5';
+const VECTORS_SHA256 = '247a681fcc48a8c9c5b2f8985958b8c5caa0fc66bc4d17edfa3a2a02b550566a';
 
 interface Parts {
   parts: [string, string][];

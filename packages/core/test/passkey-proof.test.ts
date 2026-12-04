@@ -3,7 +3,9 @@
 // OpenSSL). The contract's tests read the same file: what this verifier accepts and refuses, and why, is what the
 // contract must (docs/passkey-spec.md "What the contract verifies", "Tests").
 import { p256 } from '@noble/curves/nist';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { type Bytes, base64UrlEncode, bytesEqual, fromHex, sha256, toHex, utf8 } from '../src/bytes.ts';
 import { sessionMessage } from '../src/layouts.ts';
@@ -110,6 +112,14 @@ const FIRST_ES_REGISTERING = V.accepted.find((a) => a.form === 'registering' && 
 const FIRST_ES_ORDINARY = V.accepted.find((a) => a.form === 'ordinary' && a.alg === PASSKEY_ALG_ES256)!;
 const FIRST_RS_REGISTERING = V.accepted.find((a) => a.form === 'registering' && a.alg === PASSKEY_ALG_RS256)!;
 const FIRST_RS_ORDINARY = V.accepted.find((a) => a.form === 'ordinary' && a.alg === PASSKEY_ALG_RS256)!;
+
+describe('the vector files', () => {
+  it('are exactly what their generator writes (run it again after any change to it)', () => {
+    const script = fileURLToPath(new URL('../scripts/gen-passkey-vectors.mjs', import.meta.url));
+    expect(execFileSync(process.execPath, [script, '--check'], { encoding: 'utf8' })).toContain('up to date');
+  }, 30_000);
+
+});
 
 describe('passkey proof byte form', () => {
   it.each(V.accepted.map((a) => [a.label, a] as const))('encodes and decodes: %s', (_label, a) => {

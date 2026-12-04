@@ -886,6 +886,38 @@ describe('what raises the floor, and the limiter’s amounts (L-C, L-D)', () => 
     }
   });
 
+  it('D956: a relay timed before a UTC midnight whose budget it reaches over 5 s after it: 503 rate_limiter_unavailable, retry-after 1, nothing counted or sent; the retry counts today', async () => {
+    // The clock as in the test above, jumping to 6 s past the midnight at the first budget spend.
+    const real = () => new Date().getTime();
+    const DAY = 86_400_000;
+    const midnight = Math.floor(real() / DAY) * DAY;
+    const started = real();
+    let jumped: number | null = null;
+    vi.spyOn(Date, 'now').mockImplementation(() => (jumped === null ? midnight - 20_000 + (real() - started) : midnight + 6000 + Math.floor((real() - jumped) / 10)));
+    const spend = RateLimiter.prototype.spend;
+    vi.spyOn(RateLimiter.prototype, 'spend').mockImplementation(function (this: RateLimiter, ...a: Parameters<RateLimiter['spend']>) {
+      if (a[0] === 'near-relay:day' && jumped === null) jumped = real();
+      return spend.apply(this, a);
+    });
+    const budget = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName('near-relay:budget'));
+    await runInDurableObject(budget, async (_i, state) => state.storage.deleteAll());
+    const t = await setup();
+    const sentBefore = t.near.nearSent.length;
+    const signed = delegate(t.user);
+    const res = await relay(t.app, plainRelay(signed));
+    // What the partner gets: a short retry, never "used up for today" (the SDK's "couldn't send this right now").
+    expect([res.status, (await body(res)).code, res.headers.get('retry-after'), jumped !== null]).toEqual([503, 'rate_limiter_unavailable', '1', true]);
+    expect(t.near.nearSent.length).toBe(sentBefore);
+    const app = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(`app:${t.app.id}`));
+    const at = (stub: typeof app, start: number) => runInDurableObject(stub, (_i, state) => state.storage.kv.get<string>(`budget:near-relay:day@${start}`) ?? null);
+    expect([await at(app, midnight - DAY), await at(app, midnight), await at(budget, midnight - DAY), await at(budget, midnight)]).toEqual([null, null, null, null]);
+    // The same signed delegate again, timed afresh after the midnight: relayed, and counted today only.
+    expect((await relay(t.app, plainRelay(signed))).status).toBe(200);
+    const burnt = (BigInt(MOCK_TX_GAS.tokens_burnt) + 2n * BigInt(MOCK_RECEIPT_GAS.tokens_burnt)).toString();
+    expect([await app.spent('near-relay:day', DAY), await budget.spent('near-relay:day', DAY)]).toEqual([burnt, burnt]);
+    expect([await at(app, midnight - DAY), await at(budget, midnight - DAY)]).toEqual([null, null]);
+  });
+
   it('RateLimiter: charge adds whatever the total, never to an ended window; floor only grows', async () => {
     const stub = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(`limiter-units-${Math.random()}`));
     const now = Date.now();

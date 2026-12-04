@@ -58,9 +58,9 @@ describe.each(BOUNDARIES)('the amount budget at %s boundary', (_what, W, B) => {
     expect(await stub.spend(NAME, W, '1000', '10', B - 1)).toEqual({ ok: true, spent: '10' });
     vi.restoreAllMocks();
     objectClock(B + LEAD);
-    expect(await stub.spend(NAME, W, '1000', '10', B - 1)).toEqual({ ok: false, spent: '10', retryAfterS: 1 });
+    expect(await stub.spend(NAME, W, '1000', '10', B - 1)).toEqual({ ok: false, closed: true, spent: '10', retryAfterS: 1 });
     // A time long before (an ended window's unused budget): refused the same way.
-    expect(await stub.spend(NAME, W, '1000', '1', B - 3 * W)).toEqual({ ok: false, spent: '0', retryAfterS: 1 });
+    expect(await stub.spend(NAME, W, '1000', '1', B - 3 * W)).toEqual({ ok: false, closed: true, spent: '0', retryAfterS: 1 });
     await stub.charge(NAME, W, '5', B - 1);
     await stub.giveBack(NAME, W, '5', B - 1);
     expect(await total(stub, B - W)).toBe('10');
@@ -103,16 +103,28 @@ describe.each(BOUNDARIES)('the amount budget at %s boundary', (_what, W, B) => {
     expect(await stub.spent(NAME, W)).toBe('25');
   });
 
-  it('outside the tests’ env a caller time far ahead counts in the window of the object’s clock (own + the lead), never a later one', async () => {
+  it('outside the tests’ env (the clamp on): a caller up to the lead ahead counts in its own window; one further ahead is refused, closed, counting nothing', async () => {
     const stub = fresh();
     await runInDurableObject(stub, (instance) => {
       const o = instance as unknown as { env: typeof env };
       o.env = { ...o.env, LIMITER_TRUST_CALLER_CLOCK: undefined };
     });
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    // The object's own clock 2 lead-times before the boundary. Exactly the lead ahead (not cut): its own window.
     objectClock(B - 2 * LEAD);
-    expect(await stub.spend(NAME, W, '1000', '9', B + W + HOUR)).toEqual({ ok: true, spent: '9' });
-    expect([await total(stub, B - W), await total(stub, B), await total(stub, B + W)]).toEqual(['9', null, null]);
+    expect(await stub.spend(NAME, W, '1000', '4', B - LEAD)).toEqual({ ok: true, spent: '4' });
+    // Past the boundary while the object's own clock plus the lead is not: cut by the clamp, so refused. Counted at the
+    // cut time it would land in the window before, while its give-back names the caller's.
+    expect(await stub.spend(NAME, W, '1000', '9', B + 1000)).toEqual({ ok: false, closed: true, spent: '0', retryAfterS: 1 });
+    expect(await stub.spend(NAME, W, '1000', '9', B + W + HOUR)).toMatchObject({ ok: false, closed: true, retryAfterS: 1 });
+    expect([await total(stub, B - W), await total(stub, B), await total(stub, B + W)]).toEqual(['4', null, null]);
+    // Once the object's own clock is within the lead of it, the same time counts, in its own window.
+    vi.restoreAllMocks();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    objectClock(B + 1000 - LEAD);
+    expect(await stub.spend(NAME, W, '1000', '9', B + 1000)).toEqual({ ok: true, spent: '9' });
+    await stub.giveBack(NAME, W, '9', B + 1000);
+    expect([await total(stub, B - W), await total(stub, B)]).toEqual(['4', '0']);
   });
 
   it('concurrent spends timed either side of it, reaching the object after it: each window takes exactly its max', async () => {

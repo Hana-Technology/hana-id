@@ -127,7 +127,13 @@ export interface ConsoleSettlement {
   overflow?: boolean;
 }
 
-export type HitResult = { ok: true; soft?: string[] } | { ok: false; limit: string; retryAfterS: number };
+/**
+ * `RateLimiter.spend`'s answer. `closed` (D956): refused for its time, not its total (the request's window no longer
+ * takes counts, or its time is past the object's clock): nothing counted, retry in 1 s with a fresh time.
+ */
+export type SpendResult = { ok: true; spent: string } | { ok: false; spent: string; retryAfterS: number; closed?: true };
+
+export type HitResult ={ ok: true; soft?: string[] } | { ok: false; limit: string; retryAfterS: number };
 
 /**
  * How long until a sliding window at `elapsed` ms into its bucket, with `current` and `previous` counts, admits one
@@ -613,20 +619,21 @@ export class RateLimiter extends DurableObject<Env> {
    * as decimal strings (yoctoNEAR exceeds 2^53). `spent` is the window's total after the call. Keys are
    * `budget:<name>@<start>`.
    *
-   * D956: the window is the caller's time's (never past the object's clock), the one `giveBack` and `charge` name with
-   * that same time, so a reservation timed just before a boundary and reaching the object just after it is counted, and
-   * later settled, in one window. A caller's window that ended CALLER_CLOCK_LEAD_MS or more ago on the object's clock is
-   * refused (retry in 1 s, with a fresh time): an old time can't spend an ended window's unused budget. A window is kept
-   * that long after its end, then deleted.
+   * D956: the window is the caller's time's, the one `giveBack` and `charge` name with that same time, so a reservation
+   * timed just before a boundary and reaching the object just after it is counted, and later settled, in one window.
+   * Refused with `closed: true` (retry in 1 s, with a fresh time; not a used-up budget, nothing counted): a caller's
+   * window that ended CALLER_CLOCK_LEAD_MS or more ago on the object's clock (an old time can't spend an ended window's
+   * unused budget), or a caller's time past the object's clock (cut by the lead's clamp: counting it at the cut time
+   * could name a window its settlement doesn't). A window is kept that long after its end, then deleted.
    */
-  spend(name: string, windowMs: number, max: string, amount: string, caller?: number): { ok: true; spent: string } | { ok: false; spent: string; retryAfterS: number } {
+  spend(name: string, windowMs: number, max: string, amount: string, caller?: number): SpendResult {
     const kv = this.ctx.storage.kv;
     const now = this.clock(caller);
-    const at = Number.isFinite(caller) ? Math.min(caller as number, now) : now;
+    const at = Number.isFinite(caller) ? (caller as number) : now;
     const start = Math.floor(at / windowMs) * windowMs;
     const key = `budget:${name}@${start}`;
     const spent = BigInt(kv.get<string>(key) ?? '0');
-    if (!this.budgetOpen(start, windowMs, now)) return { ok: false, spent: spent.toString(), retryAfterS: 1 };
+    if (at > now || !this.budgetOpen(start, windowMs, now)) return { ok: false, closed: true, spent: spent.toString(), retryAfterS: 1 };
     const next = spent + BigInt(amount);
     if (BigInt(amount) < 0n || next > BigInt(max)) return { ok: false, spent: spent.toString(), retryAfterS: Math.max(1, Math.ceil((start + windowMs - now) / 1000)) };
     kv.put(key, next.toString());

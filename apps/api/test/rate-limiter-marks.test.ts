@@ -8,7 +8,13 @@ import type { Limit, RateLimiter } from '../src/rate-limiter.ts';
 import { uid } from './helpers.ts';
 
 const MINUTE = 60_000;
-const NOW = 1_800_000_000_000;
+const DAY = 24 * 60 * MINUTE;
+/**
+ * The calls' time: 08:00 UTC a year ahead of the real clock, never a fixed date. The object's clock is the greatest of
+ * its own (the real one) and the caller's (D935), so a fixed time behind the real clock would be overridden by it: live
+ * markers born expired, windows that moved on. A fixed 2027-01-15 08:00 would have failed from that time.
+ */
+const NOW = Math.floor(Date.now() / DAY) * DAY + 365 * DAY + 8 * 60 * MINUTE;
 const WINDOW: Limit[] = [{ name: 'home:apps:key', windowMs: MINUTE, max: 60 }];
 
 const newStub = () => limiter(env, `marks-test:${uid()}`);

@@ -19,6 +19,8 @@
 // `already_applied` (the same write by the same credential) or `conflict`.
 import {
   type Actor,
+  DEFAULT_IDLE_TTL_MS,
+  DEFAULT_SESSION_TTL_MS,
   type PlatformApp,
   type PlatformChange,
   type PlatformOrigin,
@@ -518,8 +520,9 @@ async function writeCreate(
     ),
     // L16: the app's User ID mode from the scope's mark as the batch sees it ('app' on a marked scope; the predicate
     // holds the mark, and migration 0030's trigger refuses a mode that contradicts it), its creator the platform.
-    q`INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_at, origins_version, user_ids, created_by_kind)
-      SELECT ${appId}, ${i.name}, ${i.scopeId}, ${org}, ${publishableKey}, 'active', 'free', ${c.now}, ${changes.length ? 1 : 0},
+    // D967: the session limits are named here, as AdminRpc.createApp names them (never the columns' DEFAULTs).
+    q`INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_at, origins_version, session_ttl_ms, idle_ttl_ms, user_ids, created_by_kind)
+      SELECT ${appId}, ${i.name}, ${i.scopeId}, ${org}, ${publishableKey}, 'active', 'free', ${c.now}, ${changes.length ? 1 : 0}, ${DEFAULT_SESSION_TTL_MS}, ${DEFAULT_IDLE_TTL_MS},
              (SELECT CASE s.app_user_ids WHEN 1 THEN 'app' WHEN 0 THEN 'scope' END FROM scopes s WHERE s.scope_id = ${i.scopeId}), 'platform'
        WHERE ${when}`,
     q`INSERT INTO app_keys (id, app_id, key, created_by, created_at) SELECT ${keyId}, ${appId}, ${publishableKey}, ${actorId(w.actor)}, ${c.now} WHERE ${when}`,

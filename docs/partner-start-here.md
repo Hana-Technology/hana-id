@@ -10,7 +10,7 @@ and every signature needs the user's Approve in a Journear Passport window. This
 > `hana.*`), error codes, event names and the addresses below keep their old names, so no code change is needed.
 > Match on error codes, never on messages.
 
-Last verified against code: 2026-12-02 (the on-chain owner notes; the Wallet settings page); 2026-11-26 (the Web addresses tab); 2026-11-18 (SDK 0.5.0).
+Last verified against code: 2026-12-04 (how long a user stays signed in by default, not deployed); 2026-12-02 (the Wallet settings page); 2026-11-18 (SDK 0.5.0).
 
 > **This environment, `sandbox-dev`, is testnet only.** Its wallets are test wallets: until Journear Passport's address
 > freeze, Journear may still change how keys are made, which gives every user new addresses. Never keep real funds in them. A test
@@ -132,8 +132,8 @@ funds there.
 **Journear never asks you to approve anything from an email.** An email only tells you, or lets you cancel. Approving
 happens in the console, after a fresh Google sign-in.
 
-**Sessions.** A user stays signed in across reloads and tabs for 12 hours, or until 2 hours without use (both
-adjustable on **Login & sessions**). A user can also sign a device out from Passport Home, Journear Passport's own page at
+**Sessions.** Users stay signed in for about a day, even across reloads and tabs. You can shorten this on
+**Login & sessions**. On shared computers, choose shorter. A user can also sign a device out from Passport Home, Journear Passport's own page at
 `https://hana-id-auth-sandbox-dev.tingtc.workers.dev/home` (nothing links to it yet, so users go to that address; it
 will change with Journear's permanent addresses). Your open tab then shows signed out within about a minute (a few minutes
 in a tab nobody is using), with `disconnect` and `reason: 'signed_out'` (SDK 0.3.1 or later). Show "You were signed

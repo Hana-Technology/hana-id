@@ -4,6 +4,7 @@
 // imported from its subpath `@hana-id/core/display-safe` (the Worker can't typecheck @hana-id/core's root entry; D904: it
 // was a copy until then); test/rpc.test.ts checks it is that function, core's and env's tests what it refuses.
 import { isDisplaySafeLine } from '@hana-id/core/display-safe';
+import { hasAddressShape } from './address-shape.ts';
 
 /** One-line text with no control, format (bidi, zero-width), private-use, separator or other invisible character. */
 export const isDisplaySafeName: (text: string) => boolean = isDisplaySafeLine;
@@ -25,7 +26,8 @@ export function normaliseAppName(input: string): { ok: true; name: string } | { 
 // An app's name is shown in the sign-in pages, the approval window ("From {App}", "{App} wants to…", "Sponsored by
 // {App}.") and mails beside the service's own words, so it may not pass for the service, for an endorsement or for an
 // address: mail clients turn text that looks like a host into a link, and a code mail must carry none. Refused
-// (D686, D765, D891): a web-address shape; letters that only imitate others (scripts and blocks that exist here only
+// (D686, D765, D891): a web-address shape; a wallet address's shape (D967, `hasAddressShape`: a name Journear's pages
+// would show as "Unnamed app"); letters that only imitate others (scripts and blocks that exist here only
 // to look like Latin, a word mixing Latin with another alphabet); a check mark, shield or lock; "Hana", "Journear" and
 // "Passport Home"; "Passport" alone or as the wallet (with only a determiner, NEAR or a wallet word around it, a wallet
 // or claim word right before or after it, an edition word such as Pro, Plus, Lite or Elite beside it, a version
@@ -664,9 +666,16 @@ function passportMessage(problem: PassportProblem): string {
   }
 }
 
+/** Why a name shaped like a wallet address is refused (D967, `hasAddressShape`). */
+export const WALLET_ADDRESS_NAME_PROBLEM =
+  'The name must not look like a wallet address, or have 40 or more letters and digits without a space: Journear would show it to users as "Unnamed app"';
+
 /** Why an app name is refused by D686's rule (as extended by D765 and D891), or null. Runs on the stored form (`normaliseAppName`'s output). */
 export function appNameProblem(name: string): string | null {
   if (looksLikeAddress(name)) return 'The name must not look like a web address (no "://", "www." or a dot before a letter, as in "example.com")';
+  // D967 (extended by the Tech Lead on 2026-12-04): Journear's pages show such a name as "Unnamed app", so the owner is
+  // told here rather than finding out from a user.
+  if (hasAddressShape(name)) return WALLET_ADDRESS_NAME_PROBLEM;
   const brand = brandNameIn(name);
   if (brand) return `The name must not contain "${brand}" (in any case, spelling or alphabet): Journear's pages and mails name Journear Passport themselves`;
   const imitation = lookalikeLettersIn(name);

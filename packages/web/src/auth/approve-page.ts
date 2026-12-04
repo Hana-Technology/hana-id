@@ -39,6 +39,7 @@ import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
 import { ApproveGuard, GUARD_DELAY_MS, type GuardInput, guardInputOf } from './approve-guard.ts';
 import { type Dom, dom, errorView, frameNote, originText, row, rows } from './dom.ts';
+import { windowAppName } from './app-name.ts';
 import { GuardHint, coarsePointer, quietly } from './guard-hint.ts';
 import { appLogo } from './logo.ts';
 import { type GestureCheck, type PageWindow, VAULT_FRAME_NAME, childFrame, fromPartnerVault, isFramed, isUserGesture } from './page-window.ts';
@@ -323,8 +324,10 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     }
     clearIdle();
     clearTimeout(loadingTimer);
-    if (msg.t === 'hana:approve-request') showRequest(msg);
-    else showConsent(msg);
+    // D967 (extended 2026-12-04): the app's own name as the window shows it everywhere ("Unnamed app" if it has a wallet
+    // address's shape); only what is shown changes, the request and its answer don't.
+    if (msg.t === 'hana:approve-request') showRequest({ ...msg, appName: windowAppName(msg.appName) });
+    else showConsent({ ...msg, appName: windowAppName(msg.appName) });
   }
 
   /** Closing the popup with something on screen answers it: Reject (the vault also maps a closed popup to 4001). */

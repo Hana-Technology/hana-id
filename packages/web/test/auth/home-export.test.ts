@@ -831,7 +831,7 @@ describe('D967: an address is hidden until the wallet is opened here; “Show my
     // "Check before you send" in bold, then the networks that differ (Stellar and NEAR here; EVM is the same).
     expect(document.getElementById('home-address-mismatch-title')?.textContent).toBe('Check before you send');
     expect(document.getElementById('home-address-mismatch-title')?.tagName).toBe('B');
-    expect(document.getElementById('home-address-mismatch-text')?.textContent).toBe('Journear’s records show a different address for this wallet on Stellar and NEAR. The addresses below come from your wallet itself: use these. If you’re unsure, contact support with your Support ID.');
+    expect(document.getElementById('home-address-mismatch-text')?.textContent).toBe('Journear’s records show a different address for this wallet on Stellar and NEAR. The addresses below come from your wallet itself: use these. If you’re unsure, contact the app’s support team with your Support ID.');
     expect(document.getElementById('home-address-mismatch')?.getAttribute('role')).toBe('alert');
     expect(fullRows()).toEqual([
       ['home-address-stellar', w.stellar],
@@ -883,8 +883,8 @@ describe('D967: an address is hidden until the wallet is opened here; “Show my
     expect(document.querySelectorAll('#home-panel-addresses a')).toHaveLength(0);
     expect(zeroed.has(vector(ROOT).prkHex)).toBe(true);
     expect(h.page.moving.holdsSecret).toBe(false);
-    // Its own words: it stopped, nothing was shown, contact support; no "Try again" (it would find the same).
-    expect(document.querySelector('#home-export-problem p')?.textContent).toBe('Journear stopped because your wallet doesn’t match its records. Nothing was shown. Contact support with your Support ID.');
+    // Its own words: it stopped, nothing was shown, contact the app’s support team; no "Try again" (it would find the same).
+    expect(document.querySelector('#home-export-problem p')?.textContent).toBe('Journear stopped because your wallet doesn’t match its records. Nothing was shown. Contact the app’s support team with your Support ID.');
     expect(document.getElementById('home-export-again')).toBeNull();
     expectNothingOf(recorded, vector(ROOT).accounts[0]!.stellar.address);
     await until(() => h.reports().length > 0, 'the report');

@@ -106,6 +106,7 @@ import type { HanaEnv } from '../hana-env.ts';
 import { appLogo } from './logo.ts';
 import type { AuthApi } from './api.ts';
 import { type Child, type Dom, SIGN_IN_WINDOW, askerBox, dom, errorView, supportCode } from './dom.ts';
+import { windowAppName } from './app-name.ts';
 import { STORAGE_BLOCKED } from './errors.ts';
 import type { EmailApi, LinkPurpose, SessionCommitment, Verified } from './email-api.ts';
 import { issuerDetail } from './email-api.ts';
@@ -438,7 +439,9 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     fatal('Sign-in stopped', 'This sign-in has expired or was already used. Start again from the app.', 'login_timeout');
     return page;
   }
-  const ctx: EmailContext = read.context;
+  // D967 (extended 2026-12-04): the app's own name as every screen here shows it ("Unnamed app" if it has a wallet
+  // address's shape).
+  const ctx: EmailContext = { ...read.context, appName: windowAppName(read.context.appName) };
   const rid: string = relayId;
   const createdAt = read.createdAt;
   /** The vault ends its pending login 5 min after hana_login; this page stops by then too (EMAIL_STEP_LIMIT_MS). */

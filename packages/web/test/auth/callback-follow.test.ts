@@ -197,9 +197,9 @@ describe('/login/callback with the follow-up channel (batch 8b)', () => {
 });
 
 describe('D881: a banner’s Remove or Cancel whose Google check didn’t finish', () => {
-  const context = (bannerAction: BannerAction | null): EmailContext => ({
+  const context = (bannerAction: BannerAction | null, appName = 'Partner App'): EmailContext => ({
     pk: 'pk_test_x',
-    appName: 'Partner App',
+    appName,
     parentOrigin: 'https://partner.example',
     scopeId: 's1',
     sessionPublicKey: new Uint8Array(32),
@@ -237,6 +237,18 @@ describe('D881: a banner’s Remove or Cancel whose Google check didn’t finish
     expect(document.querySelector('.asker')?.textContent).toBe('Signing in to Partner App at https://partner.example');
     (document.getElementById('link-change-close') as HTMLButtonElement).click();
     expect(win.closed).toBe(true);
+  });
+
+  it('D967 (2026-12-04): an app name shaped like a wallet address reads “Unnamed app” beside the website', async () => {
+    const { home, relayKey, slot, win } = leg(3, (s) => `#error=access_denied&state=${s}`, { next: 4, leg: 'proof', clientId: CLIENT });
+    storeEmailContext(win.sessionStorage, home, context({ kind: 'unlink', provider: 'email', method: 'google', slot: 4, signedIn: true }, '0x9f1e4b7a0c3d5e6f8a1b2c3d4e5f6a7b8c9d0e1f'), NOW);
+    const a = api();
+    await runCallbackPage({ win, api: a, now: () => NOW, authOrigin: AUTH });
+    // The answer is relayed as before; only the name shown changes.
+    expect(await decrypt(relayKey, slot, a)).toEqual({ error: 'access_denied' });
+    expect(document.querySelector('.asker')?.textContent).toBe('Signing in to Unnamed app at https://partner.example');
+    expect(text('link-change-advice')).toBe('Close this window, then sign in to Unnamed app again to try again.');
+    expect(document.body.innerHTML).not.toContain('9f1e');
   });
 
   it('its Close goes on to the sharing sheet when the finished sign-in asks for it (D411), and just closes after a stopped one', async () => {

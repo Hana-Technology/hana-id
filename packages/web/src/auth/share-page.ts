@@ -28,6 +28,7 @@ import type { HanaEnv } from '../hana-env.ts';
 import type { AuthApi } from './api.ts';
 import { ApproveGuard, type GuardInput, guardInputOf } from './approve-guard.ts';
 import { type Dom, dom, errorView, frameNote, originText } from './dom.ts';
+import { windowAppName } from './app-name.ts';
 import { GuardHint, coarsePointer, quietly } from './guard-hint.ts';
 import { appLogo } from './logo.ts';
 import { BTN, alert } from './ui.ts';
@@ -276,8 +277,11 @@ export function startSharePage(deps: SharePageDeps): SharePage {
     );
   }
 
-  async function onRequest(m: WindowMessage<'hana:email-share-request'>, source: Window): Promise<void> {
+  async function onRequest(request: WindowMessage<'hana:email-share-request'>, source: Window): Promise<void> {
     if (current) return;
+    // D967 (extended 2026-12-04): the app's own name as every screen here shows it ("Unnamed app" if it has a wallet
+    // address's shape); the request itself is unchanged.
+    const m = { ...request, appName: windowAppName(request.appName) };
     current = m;
     vault = source;
     if (helloTimer !== null) timers.clearTimeout(helloTimer);

@@ -162,7 +162,7 @@ export const HOME_TEXT = Object.freeze({
    */
   addressesMismatchTitle: 'Check before you send',
   addressesMismatch: (networks: string): string =>
-    `${BRAND.company}’s records show a different address for this wallet on ${networks}. The addresses below come from your wallet itself: use these. If you’re unsure, contact support with your Support ID.`,
+    `${BRAND.company}’s records show a different address for this wallet on ${networks}. The addresses below come from your wallet itself: use these. If you’re unsure, contact the app’s support team with your Support ID.`,
   /**
    * D925 (D913 question 10): on a wallet several partners' apps share (a scope Journear marked), the organisation behind
    * them can see which of them the person uses. Home doesn't hold that organisation's name, so it isn't named (to

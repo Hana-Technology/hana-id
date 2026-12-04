@@ -7,7 +7,7 @@ import { toHex } from '@hana-id/core';
 import { type RecordV1, openRecordStore, recordKey, sameStoredSession } from '../../src/vault/record.ts';
 import { bytesEqual } from '@hana-id/core';
 import type { Channel, Locks } from '../../src/vault/runtime.ts';
-import { LOGOUT_REVOKE_TIMEOUT_MS, TOUCH_EVERY_MS } from '../../src/vault/vault.ts';
+import { LOGOUT_REVOKE_TIMEOUT_MS, MEMORY_IDLE_MAX_MS, SHARE_NO_ANSWER_REUSE_MS, TOUCH_EVERY_MS } from '../../src/vault/vault.ts';
 import { OTHER as OTHER_STELLAR, PASSPHRASE } from './chains.ts';
 import {
   APP_ID,
@@ -1249,10 +1249,15 @@ describe('expiry', () => {
 
 describe('in-memory idle limit (Q28)', () => {
   const IDLE = 2 * HOUR;
-  /** The API's clock moves with the test's (each GET /v1/app re-anchors the vault's clock on it). */
+  /**
+   * The API's clock moves with the test's (each GET /v1/app re-anchors the vault's clock on it). The app's idle limit
+   * is its session's 12 h unless a test sets another: the key leaves memory after MEMORY_IDLE_MAX_MS (2 h, D967) and
+   * the server share is still there to unlock it. (With an idle limit of 2 h or less the share's idle limit passes
+   * with the key's, as the API judges it, and the next use is a new sign-in: the late-timer test below.)
+   */
   async function loggedIn(browser = new Browser(), o: Parameters<typeof readyTab>[1] = {}): ReturnType<typeof loggedInAt> {
     browser.backend.serverNow = () => browser.timers.now;
-    return loggedInAt(browser, o);
+    return loggedInAt(browser, { config: makeConfig({ settings: { idleTtlMs: 12 * HOUR } }), ...o });
   }
   const unlocks = (b: Browser) => b.backend.count('/v1/vault/unlock');
 
@@ -1266,7 +1271,7 @@ describe('in-memory idle limit (Q28)', () => {
     return (r.result as { signerAddress: string }).signerAddress;
   }
 
-  it("zeroes PRK after idleTtlMs with no request; the session stays (dormant) and the next request unlocks it again", async () => {
+  it("zeroes PRK after the in-memory idle limit (2 h) with no request; the session stays (dormant) and the next request unlocks it again", async () => {
     const { browser, first, addresses } = await loggedIn();
     const prk = prkOf(first)!;
     browser.timers.advance(IDLE);
@@ -1351,11 +1356,11 @@ describe('in-memory idle limit (Q28)', () => {
     expect(unlocks(browser)).toBe(before + 1);
   });
 
-  it('follows the app’s idle setting, and a late timer (a throttled tab) still zeroes PRK on the next use', async () => {
-    const { browser, first } = await loggedIn(new Browser(), { config: makeConfig({ settings: { idleTtlMs: 15 * 60_000 } }) });
+  it('a late timer (a throttled tab) still zeroes PRK on the next use, which unlocks the record again', async () => {
+    const { browser, first } = await loggedIn();
     const prk = prkOf(first)!;
-    // The clock passes the idle limit without any timer running.
-    browser.timers.now += 15 * 60_000;
+    // The clock passes the in-memory limit without any timer running.
+    browser.timers.now += IDLE;
     const before = unlocks(browser);
     const reply = first.request('stellar_signMessage', { message: 'late' });
     await until(() => first.launcher.label === 'Review in Journear Passport', 'the launcher');
@@ -1364,6 +1369,24 @@ describe('in-memory idle limit (Q28)', () => {
     const popup = openApproval(first);
     answer(first, popup, await popup.next('hana:approve-request'), true);
     expect((await reply).error).toBeUndefined();
+  });
+
+  it('follows the app’s idle setting when it is under 2 h; the server share’s idle limit passes with it, so the next use is asked of the API once, refused, and ends the session', async () => {
+    const { browser, first } = await loggedIn(new Browser(), { config: makeConfig({ settings: { idleTtlMs: 15 * 60_000 } }) });
+    const prk = prkOf(first)!;
+    browser.timers.now += 15 * 60_000 - 1;
+    expect(await statusOf(first)).toBe('logged_in');
+    expect(prk.some((b) => b !== 0)).toBe(true);
+    // The clock passes the idle limit without any timer running.
+    browser.timers.now += 1;
+    const before = unlocks(browser);
+    expect((await first.request('stellar_signMessage', { message: 'late' })).error?.code).toBe(4100);
+    expect(prk.every((b) => b === 0)).toBe(true);
+    // One unlock, which the API refuses as it does past `idle_until` (410 share_expired): no key came back.
+    expect(unlocks(browser)).toBe(before + 1);
+    expect(await first.waitEvent('sessionExpired')).toBeNull();
+    expect(await statusOf(first)).toBe('logged_out');
+    await until(async () => (await stored(browser)) === undefined, 'the record deleted');
   });
 
   it('a dormant session whose server share is gone ends at the next request that needs the key', async () => {
@@ -1406,16 +1429,22 @@ describe('in-memory idle limit (Q28)', () => {
   });
 });
 
-describe('D967: the default limits, 23 h 50 min after the sign-in at most and as long without use', () => {
+describe('D967: the default limits, 23 h 50 min after the sign-in at most and as long without use; the key leaves an unused tab’s memory after 2 h', () => {
   /** What a new app gets (console-core DEFAULT_SESSION_TTL_MS and DEFAULT_IDLE_TTL_MS; the API serves them inlined). */
   const DAY = 23 * HOUR + 50 * 60_000;
+  const MEM = MEMORY_IDLE_MAX_MS;
   /** The page's config as the API serves it at `nowMs` (the vault sets its clock by the time inlined in it). */
-  const day = (nowMs = START_MS) => makeConfig({ serverTimeMs: nowMs, settings: { sessionTtlMs: DAY, idleTtlMs: DAY } });
-  async function loggedIn(browser = new Browser(), config = day()): ReturnType<typeof loggedInAt> {
+  const day = (nowMs = START_MS, settings: NonNullable<Parameters<typeof makeConfig>[0]>['settings'] = {}) =>
+    makeConfig({ serverTimeMs: nowMs, settings: { sessionTtlMs: DAY, idleTtlMs: DAY, ...settings } });
+  /** The API's clock is the test's, also when a test sets it without running timers (a device that slept). */
+  async function loggedIn(browser = new Browser(), config = day(), o: Parameters<typeof readyTab>[1] = {}): ReturnType<typeof loggedInAt> {
     browser.backend.serverNow = () => browser.timers.now;
-    return loggedInAt(browser, { config });
+    return loggedInAt(browser, { config, ...o });
   }
   const unlocks = (b: Browser) => b.backend.count('/v1/vault/unlock');
+  const dormantOf = (t: Tab) => (t.vault as unknown as { dormant: unknown }).dormant;
+  const ends = (t: Tab) => t.events.filter((e) => e.event === 'sessionExpired' || e.event === 'disconnect' || e.event === 'disconnectReason' || e.event === 'accountsChanged');
+  const shareOf = (b: Browser) => [...b.backend.shares.values()].at(-1)!;
   async function signMessage(t: Tab, message: string): Promise<string> {
     const reply = t.request('stellar_signMessage', { message });
     await until(() => t.launcher.label === 'Review in Journear Passport', 'the launcher');
@@ -1426,7 +1455,7 @@ describe('D967: the default limits, 23 h 50 min after the sign-in at most and as
     return (r.result as { signerAddress: string }).signerAddress;
   }
 
-  it('the sign-in asks for a session of 23 h 50 min and says so; the record ends then', async () => {
+  it('the sign-in asks for a session of 23 h 50 min and says so; the record ends then, and the API’s share has its idle limit at its end', async () => {
     const browser = new Browser();
     const first = await tab(browser, { config: day() });
     const { reply } = await login(first, g);
@@ -1435,49 +1464,116 @@ describe('D967: the default limits, 23 h 50 min after the sign-in at most and as
     expect(START_MS + DAY).toBe(START_MS + 24 * HOUR - 10 * 60_000);
     await persisted(first);
     expect((await stored(browser))!.expiresAtMs).toBe(START_MS + DAY);
+    expect(shareOf(browser)).toMatchObject({ absExpiresAtMs: START_MS + DAY, idleUntilMs: START_MS + DAY });
   });
 
-  it('an open tab left alone for 23 h keeps the wallet ready: no idle end at 2 h, the next signature needs no unlock', async () => {
+  it('the one constant is 2 hours; a tab unused for 2 h drops the key (every byte zero) at that millisecond and not one before, and the page still sees the user signed in: no event, the same addresses and end, no API call', async () => {
+    expect(MEM).toBe(2 * HOUR);
     const { browser, first, addresses } = await loggedIn();
-    for (const hours of [2, 10, 11]) {
-      browser.timers.advance(hours * HOUR);
-      expect(prkOf(first)?.some((b) => b !== 0), `after ${hours} more hours`).toBe(true);
-    }
+    const prk = prkOf(first)!;
+    const seen = ends(first).length;
+    browser.timers.advance(MEM - 1);
+    expect(prk.some((b) => b !== 0)).toBe(true);
+    expect(dormantOf(first)).toBeNull();
+    browser.timers.advance(1);
+    expect(prk.every((b) => b === 0)).toBe(true);
+    expect(prkOf(first)).toBeUndefined();
+    expect(dormantOf(first)).not.toBeNull();
     await sleepReal(20);
-    expect(first.events.filter((e) => e.event === 'sessionExpired' || e.event === 'disconnect')).toHaveLength(0);
-    expect(await statusOf(first)).toBe('logged_in');
-    const before = unlocks(browser);
-    expect(await signMessage(first, 'a day later')).toBe(addresses.stellar);
-    expect(unlocks(browser)).toBe(before);
+    // Nothing told the page: no sessionExpired, disconnect or accountsChanged.
+    expect(ends(first)).toHaveLength(seen);
+    const calls = browser.backend.calls.length;
+    expect((await first.request('hana_status')).result).toMatchObject({ status: 'logged_in', addresses, expiresAtMs: START_MS + DAY, persistence: 'session' });
+    expect((await first.request('eth_accounts')).result).toEqual([addresses.evm]);
+    expect((await first.request('stellar_getAddress')).result).toEqual({ address: addresses.stellar });
+    expect(browser.backend.calls.length).toBe(calls);
+    expect(await stored(browser)).toBeDefined();
+    // The server share is untouched and alive for the rest of the day.
+    expect(shareOf(browser)).toMatchObject({ revoked: false, idleUntilMs: START_MS + DAY });
   });
 
-  it('it ends 23 h 50 min after the sign-in, used or not: one minute before it still signs, at the end the key is zeroed, the record deleted and the page told', async () => {
+  it('the same with its timer not yet run (a throttled tab): the first request that uses the key after 2 h finds the key zeroed and unlocks first', async () => {
     const { browser, first, addresses } = await loggedIn();
     const prk = prkOf(first)!;
-    browser.timers.advance(DAY - 60_000);
-    // A use a minute before the end doesn't move the end.
-    expect(await signMessage(first, 'almost')).toBe(addresses.stellar);
-    expect(prk.some((b) => b !== 0)).toBe(true);
-    browser.timers.advance(60_000);
-    expect(await first.waitEvent('sessionExpired')).toBeNull();
+    browser.timers.now += MEM;
+    const before = unlocks(browser);
+    expect(await signMessage(first, 'late timer')).toBe(addresses.stellar);
     expect(prk.every((b) => b === 0)).toBe(true);
-    expect(await statusOf(first)).toBe('logged_out');
-    await until(async () => (await stored(browser)) === undefined, 'the record deleted');
-    expect((await first.request('stellar_signMessage', { message: 'late' })).error?.code).toBe(4100);
+    expect(unlocks(browser)).toBe(before + 1);
   });
 
-  it('the end with its timer not yet run (a sleeping device): the first request after 23 h 50 min is refused and the key zeroed, at the exact millisecond and not one before', async () => {
-    const { browser, first } = await loggedIn();
+  it('a signature at 3 h and at 23 h first makes one quiet unlock from the server share (no sign-in, no Google, no window but the approval), then the normal approval; each use restarts the 2 h, and the end never moves', async () => {
+    const { browser, first, addresses } = await loggedIn();
+    const logins = browser.backend.count('/v1/login');
+    const derives = browser.backend.count('/v1/derive');
+    const seen = ends(first).length;
+    browser.timers.advance(3 * HOUR);
+    expect(prkOf(first)).toBeUndefined();
+    const windows = first.opened.length;
+    expect(await signMessage(first, 'after three hours')).toBe(addresses.stellar);
+    expect(unlocks(browser)).toBe(1);
+    // The only window is the approval the user answered.
+    expect(first.opened.length).toBe(windows + 1);
     const prk = prkOf(first)!;
-    browser.timers.now += DAY - 1;
-    expect(await statusOf(first)).toBe('logged_in');
     expect(prk.some((b) => b !== 0)).toBe(true);
-    browser.timers.now += 1;
-    expect((await first.request('stellar_signMessage', { message: 'late' })).error?.code).toBe(4100);
+    // The counter the API holds is the record's.
+    expect((await stored(browser))!.counter).toBe(shareOf(browser).counter);
+    // That use restarts the 2 h: the key is there just before 5 h and gone at 5 h.
+    browser.timers.advance(MEM - 1);
+    expect(prk.some((b) => b !== 0)).toBe(true);
+    browser.timers.advance(1);
     expect(prk.every((b) => b === 0)).toBe(true);
+    // At 23 h, the same again.
+    browser.timers.advance(23 * HOUR - 5 * HOUR);
+    expect(await signMessage(first, 'after twenty-three hours')).toBe(addresses.stellar);
+    expect(unlocks(browser)).toBe(2);
+    expect(browser.backend.count('/v1/login')).toBe(logins);
+    expect(browser.backend.count('/v1/derive')).toBe(derives);
+    expect(((await first.request('hana_status')).result as { expiresAtMs: number }).expiresAtMs).toBe(START_MS + DAY);
+    expect(shareOf(browser)).toMatchObject({ absExpiresAtMs: START_MS + DAY, idleUntilMs: START_MS + DAY });
+    expect(ends(first)).toHaveLength(seen);
+  });
+
+  it('at 23 h 50 min it is over, key in memory or not: a dormant tab is told (sessionExpired), its record is deleted, and a request is refused without asking the API', async () => {
+    const { browser, first } = await loggedIn();
+    browser.timers.advance(DAY - 1);
+    expect(dormantOf(first)).not.toBeNull();
+    expect(await statusOf(first)).toBe('logged_in');
+    browser.timers.advance(1);
     expect(await first.waitEvent('sessionExpired')).toBeNull();
     expect(await statusOf(first)).toBe('logged_out');
     await until(async () => (await stored(browser)) === undefined, 'the record deleted');
+    const before = unlocks(browser);
+    expect((await first.request('stellar_signMessage', { message: 'late' })).error?.code).toBe(4100);
+    expect(unlocks(browser)).toBe(before);
+
+    // A tab used a minute before the end holds the key until the end, and loses it then.
+    const used = await loggedIn();
+    used.browser.timers.advance(DAY - 60_000);
+    expect(await signMessage(used.first, 'almost')).toBe(used.addresses.stellar);
+    const prk = prkOf(used.first)!;
+    expect(prk.some((b) => b !== 0)).toBe(true);
+    used.browser.timers.advance(60_000);
+    expect(await used.first.waitEvent('sessionExpired')).toBeNull();
+    expect(prk.every((b) => b === 0)).toBe(true);
+    expect(await statusOf(used.first)).toBe('logged_out');
+  });
+
+  it('the end with no timer run (a sleeping device): a dormant tab’s request a minute before 23 h 50 min still unlocks, and at 23 h 50 min is refused with no unlock asked (the exact millisecond: the reload test below)', async () => {
+    const { browser, first, addresses } = await loggedIn();
+    browser.timers.advance(MEM);
+    browser.timers.now += DAY - MEM - 60_000;
+    expect(await signMessage(first, 'the last minute')).toBe(addresses.stellar);
+    expect(unlocks(browser)).toBe(1);
+
+    const late = await loggedIn();
+    late.browser.timers.advance(MEM);
+    late.browser.timers.now += DAY - MEM;
+    expect((await late.first.request('stellar_signMessage', { message: 'late' })).error?.code).toBe(4100);
+    expect(unlocks(late.browser)).toBe(0);
+    expect(await late.first.waitEvent('sessionExpired')).toBeNull();
+    expect(await statusOf(late.first)).toBe('logged_out');
+    await until(async () => (await stored(late.browser)) === undefined, 'the record deleted');
   });
 
   it('coming back to the site 23 h after the sign-in opens the wallet with one unlock and no sign-in; after 23 h 50 min the stored record opens nothing and is deleted without asking the API', async () => {
@@ -1504,10 +1600,89 @@ describe('D967: the default limits, 23 h 50 min after the sign-in at most and as
     await until(async () => (await stored(browser)) === undefined, 'the record deleted');
   });
 
-  it('a sign-out ends it at once, with most of its day left: the key zeroed, the record deleted, the share revoked, other tabs ended; so does a share the API reports revoked', async () => {
-    const { browser, first } = await loggedIn();
+  it('a wake the API doesn’t answer (offline, 503, 429) never signs the user out: the request is refused (api_unavailable, share_unconfirmed), the session stays dormant with its record, requests in a row make one call, and the next try after the outage unlocks', async () => {
+    for (const outage of ['offline', 503, 429] as const) {
+      const { browser, first, addresses } = await loggedIn(new Browser(), day(), { fakePerf: true });
+      browser.timers.advance(3 * HOUR);
+      const seen = ends(first).length;
+      browser.backend.overrides.set('/v1/vault/unlock', () => {
+        if (outage === 'offline') throw new TypeError('Failed to fetch');
+        return apiError(outage, outage === 429 ? 'rate_limited' : 'vault_key_unavailable');
+      });
+      const refused = await first.request('stellar_signMessage', { message: 'during the outage' });
+      expect(refused.error, String(outage)).toMatchObject({ code: 'api_unavailable', data: { reason: 'share_unconfirmed' } });
+      expect(unlocks(browser)).toBe(1);
+      // A second request at once asks the API nothing more.
+      expect((await first.request('stellar_signMessage', { message: 'again' })).error).toMatchObject({ code: 'api_unavailable', data: { reason: 'share_unconfirmed' } });
+      expect(unlocks(browser)).toBe(1);
+      await sleepReal(20);
+      expect(ends(first)).toHaveLength(seen);
+      expect(dormantOf(first)).not.toBeNull();
+      expect(prkOf(first)).toBeUndefined();
+      expect((await first.request('hana_status')).result).toMatchObject({ status: 'logged_in', addresses, expiresAtMs: START_MS + DAY });
+      expect(await stored(browser)).toBeDefined();
+      expect(shareOf(browser).revoked).toBe(false);
+      // The API is back: the next request, after the short wait, unlocks and signs.
+      browser.backend.overrides.delete('/v1/vault/unlock');
+      browser.timers.advance(SHARE_NO_ANSWER_REUSE_MS);
+      expect(await signMessage(first, 'after the outage')).toBe(addresses.stellar);
+      expect(unlocks(browser)).toBe(2);
+      expect(ends(first)).toHaveLength(seen);
+    }
+  });
+
+  it('an answer that the share is gone still ends a dormant session at its next use: revoked (signed out from Passport Home) or unknown', async () => {
+    for (const gone of ['revoked', 'unknown'] as const) {
+      const { browser, first } = await loggedIn();
+      browser.timers.advance(3 * HOUR);
+      if (gone === 'revoked') shareOf(browser).revoked = true;
+      else browser.backend.shares.clear();
+      expect((await first.request('stellar_signMessage', { message: 'x' })).error?.code, gone).toBe(4100);
+      expect(await first.waitEvent('sessionExpired')).toBeNull();
+      expect(await statusOf(first)).toBe('logged_out');
+      await until(async () => (await stored(browser)) === undefined, 'the record deleted');
+    }
+  });
+
+  it('two tabs: each drops the key at its own 2 h and wakes by its own unlock, one after the other or at once; the counter stays in step with the API’s, and neither is signed out', async () => {
+    const { browser, first, addresses } = await loggedIn();
+    await persisted(first);
     const second = await tab(browser, { config: day() });
+    expect(await second.ready()).toMatchObject({ status: 'logged_in', addresses });
+    expect(unlocks(browser)).toBe(1);
     browser.timers.advance(3 * HOUR);
+    expect([prkOf(first), prkOf(second)]).toEqual([undefined, undefined]);
+    expect(await signMessage(first, 'first tab')).toBe(addresses.stellar);
+    expect(unlocks(browser)).toBe(2);
+    // The other tab stays dormant until its own request.
+    expect(prkOf(second)).toBeUndefined();
+    expect(await signMessage(second, 'second tab')).toBe(addresses.stellar);
+    expect(unlocks(browser)).toBe(3);
+    expect((await stored(browser))!.counter).toBe(shareOf(browser).counter);
+    // Both dormant again, both asked at once: the per-app lock orders the two unlocks.
+    browser.timers.advance(3 * HOUR);
+    const [a, b] = [first.request('stellar_signMessage', { message: 'at once, 1' }), second.request('stellar_signMessage', { message: 'at once, 2' })];
+    await until(() => prkOf(first) !== undefined && prkOf(second) !== undefined, 'both tabs unlocked');
+    expect(unlocks(browser)).toBe(5);
+    expect((await stored(browser))!.counter).toBe(shareOf(browser).counter);
+    for (const t of [first, second]) {
+      await until(() => t.launcher.label === 'Review in Journear Passport', 'the launcher');
+      const popup = openApproval(t);
+      answer(t, popup, await popup.next('hana:approve-request'), true);
+      popup.closed = true;
+    }
+    expect((await a).error).toBeUndefined();
+    expect((await b).error).toBeUndefined();
+    expect([...ends(first), ...ends(second)].filter((e) => e.event !== 'accountsChanged' || (e.data as { addresses: unknown }).addresses === null).filter((e) => e.event !== 'accountsChanged')).toHaveLength(0);
+  });
+
+  it('a sign-out ends it at once, with most of its day left, key in memory or not: the record deleted, the share revoked, the other tab ended', async () => {
+    // One hour in: both tabs hold the key.
+    const { browser, first } = await loggedIn();
+    await persisted(first);
+    const second = await tab(browser, { config: day() });
+    await second.ready();
+    browser.timers.advance(HOUR);
     const prk1 = prkOf(first)!;
     const prk2 = prkOf(second)!;
     expect((await first.request('hana_logout')).result).toBeNull();
@@ -1518,40 +1693,75 @@ describe('D967: the default limits, 23 h 50 min after the sign-in at most and as
     expect(prk2.every((b) => b === 0)).toBe(true);
     expect(await statusOf(second)).toBe('logged_out');
 
-    // Signed out from somewhere else (Home, another browser's revoke-all): the open tab ends at its next key request.
-    const other = await loggedIn();
-    other.browser.timers.advance(3 * HOUR);
-    for (const share of other.browser.backend.shares.values()) share.revoked = true;
-    const reload = await tab(other.browser, { config: day(other.browser.timers.now) });
-    expect(await reload.ready()).toMatchObject({ status: 'logged_out' });
-    await until(async () => (await stored(other.browser)) === undefined, 'the record deleted');
+    // Three hours in: both tabs are dormant, and a sign-out ends them the same way.
+    const later = await loggedIn();
+    await persisted(later.first);
+    const other = await tab(later.browser, { config: day() });
+    await other.ready();
+    later.browser.timers.advance(3 * HOUR);
+    expect((await later.first.request('hana_logout')).result).toBeNull();
+    expect(await stored(later.browser)).toBeUndefined();
+    await until(() => liveShares(later.browser).length === 0, 'the share revoked');
+    expect(await other.waitEvent('disconnect')).toEqual({ code: 4900 });
+    expect(await statusOf(other)).toBe('logged_out');
+    expect(await statusOf(later.first)).toBe('logged_out');
+    expect(unlocks(later.browser)).toBe(1);
   });
 
-  it('an app that sets a shorter idle limit keeps it inside the day: the key is zeroed after its 30 min, the wallet stays, and the next signature unlocks it', async () => {
-    const { browser, first, addresses } = await loggedIn(new Browser(), makeConfig({ settings: { sessionTtlMs: DAY, idleTtlMs: 30 * 60_000 } }));
+  it('an app with an idle limit under 2 h keeps its own value: the key leaves at its 30 min, not before, and the API’s share is idle then too, so the next use is a new sign-in', async () => {
+    const { browser, first } = await loggedIn(new Browser(), day(START_MS, { idleTtlMs: 30 * 60_000 }));
     const prk = prkOf(first)!;
-    browser.timers.advance(30 * 60_000);
+    expect(shareOf(browser).idleUntilMs).toBe(START_MS + 30 * 60_000);
+    browser.timers.advance(30 * 60_000 - 1);
+    expect(prk.some((b) => b !== 0)).toBe(true);
+    browser.timers.advance(1);
     expect(prk.every((b) => b === 0)).toBe(true);
-    expect(prkOf(first)).toBeUndefined();
     expect(await statusOf(first)).toBe('logged_in');
-    const before = unlocks(browser);
-    expect(await signMessage(first, 'after a break')).toBe(addresses.stellar);
-    expect(unlocks(browser)).toBe(before + 1);
-    // Still its day: the end is the sign-in's, not moved by the unlock.
-    expect(((await first.request('hana_status')).result as { expiresAtMs: number }).expiresAtMs).toBe(START_MS + DAY);
+    expect((await first.request('stellar_signMessage', { message: 'after a break' })).error?.code).toBe(4100);
+    expect(unlocks(browser)).toBe(1);
+    expect(await first.waitEvent('sessionExpired')).toBeNull();
+    expect(await statusOf(first)).toBe('logged_out');
   });
 
-  it('"none" mode: an open tab keeps the wallet for the day too (nothing is stored; a reload is a new sign-in), and it ends at 23 h 50 min', async () => {
-    const { browser, first } = await loggedIn(new Browser(), makeConfig({ settings: { persistence: 'none', sessionTtlMs: DAY, idleTtlMs: DAY } }));
+  it('an app with an idle limit between 2 h and its session (4 h): the key leaves at 2 h, a use at 3 h unlocks and slides the share’s 4 h, and 4 h with no use ends it at the next one', async () => {
+    const { browser, first, addresses } = await loggedIn(new Browser(), day(START_MS, { idleTtlMs: 4 * HOUR }));
+    browser.timers.advance(MEM);
+    expect(prkOf(first)).toBeUndefined();
+    browser.timers.advance(HOUR);
+    expect(await signMessage(first, 'at three hours')).toBe(addresses.stellar);
+    expect(unlocks(browser)).toBe(1);
+    expect(shareOf(browser).idleUntilMs).toBe(START_MS + 3 * HOUR + 4 * HOUR);
+    // 4 h after that unlock with no use: the API refuses the unlock (its idle limit), and the session ends.
+    browser.timers.advance(4 * HOUR);
+    expect(await statusOf(first)).toBe('logged_in');
+    expect((await first.request('stellar_signMessage', { message: 'too late' })).error?.code).toBe(4100);
+    expect(unlocks(browser)).toBe(2);
+    expect(await first.waitEvent('sessionExpired')).toBeNull();
+  });
+
+  it('"none" mode ends after 2 hours unused, as before D967 (nothing is stored, so nothing can unlock it); a use restarts the 2 hours, and 23 h 50 min is the end whatever the use', async () => {
+    const none = () => day(START_MS, { persistence: 'none' });
+    const { browser, first } = await loggedIn(new Browser(), none());
     const prk = prkOf(first)!;
-    browser.timers.advance(23 * HOUR);
+    expect(await stored(browser)).toBeUndefined();
+    browser.timers.advance(MEM - 1);
     expect(prk.some((b) => b !== 0)).toBe(true);
     expect(await statusOf(first)).toBe('logged_in');
-    expect(await stored(browser)).toBeUndefined();
-    browser.timers.advance(50 * 60_000);
+    browser.timers.advance(1);
     expect(await first.waitEvent('sessionExpired')).toBeNull();
     expect(prk.every((b) => b === 0)).toBe(true);
     expect(await statusOf(first)).toBe('logged_out');
+    expect(unlocks(browser)).toBe(0);
+
+    const used = await loggedIn(new Browser(), none());
+    const key = prkOf(used.first)!;
+    used.browser.timers.advance(HOUR);
+    expect(await signMessage(used.first, 'one hour in')).toBe(used.addresses.stellar);
+    used.browser.timers.advance(MEM - 1);
+    expect(key.some((b) => b !== 0)).toBe(true);
+    used.browser.timers.advance(1);
+    expect(await used.first.waitEvent('sessionExpired')).toBeNull();
+    expect(key.every((b) => b === 0)).toBe(true);
   });
 });
 

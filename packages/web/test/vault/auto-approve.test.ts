@@ -566,8 +566,9 @@ describe('persistence and tabs', () => {
     await fourth;
   });
 
-  it('hana_autoApproveStatus answers a dormant session from the last known consent, without an unlock', async () => {
-    const s = await session();
+  it('hana_autoApproveStatus answers a dormant session from the last known consent, without an unlock; the next covered signature unlocks quietly and is auto-approved with no person (D967: the share outlives the 2 h in-memory limit)', async () => {
+    // The app's idle limit is its session's 12 h, as the default limits are equal: the server share is alive at 2 h.
+    const s = await session(new Browser(), POLICY(), { settings: { idleTtlMs: 12 * HOUR } });
     await grant(s);
     expect((await s.t.request('eth_signTransaction', { tx: evmTx() })).result).toMatch(/^0x02/u);
     const unlocks = () => s.t.browser.backend.count('/v1/vault/unlock');

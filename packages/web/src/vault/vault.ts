@@ -28,11 +28,16 @@
 //   one younger than SHARE_GRACE_MS.
 // - A pk_test_ app never signs for a mainnet (docs/decisions.md D39): the request is refused before any popup or
 //   policy.
-// - PRK is zeroed after the app's idle limit (`idleTtlMs`) without a request that uses the key (a signature, an
-//   export, revoke-other-devices, an auto-approve consent request), not only at the session's end. Status, address and
+// - PRK is zeroed after the in-memory idle limit without a request that uses the key (a signature, an export,
+//   revoke-other-devices, an auto-approve consent request), not only at the session's end. That limit is the app's idle
+//   limit (`idleTtlMs`) and never more than MEMORY_IDLE_MAX_MS (2 h, D967): the app's own limit may be as long as the
+//   session (the default), and the key still leaves an unused tab's memory after 2 hours. Status, address and
 //   auto-approve-status reads don't count, so polling them can't keep the key in memory. In 'session' mode the session
 //   stays dormant (addresses known, no key; those reads keep answering) and the next request that uses the key unlocks
-//   the record again, which works while the server share is alive; in 'none' mode it ends.
+//   the record again (one signed API call, no sign-in), which works while the server share is alive (its own idle limit
+//   is the app's `idleTtlMs`); in 'none' mode it ends. A wake the API didn't answer (offline, an outage, a rate limit)
+//   leaves the session dormant and refuses that request (`api_unavailable`, `share_unconfirmed`); only an answer that
+//   the share or the record is gone ends it.
 // - One session per app per device: a login replaces the record and revokes the shares it replaces, a logout ends
 //   every tab's session, and a `revoked` broadcast ends only the tabs holding that share.
 // - A session ended because the API said its share was revoked (a status read's `'revoked'`, a `410 share_revoked`, a
@@ -461,6 +466,24 @@ function shareRevokedRefusal(e: unknown): boolean {
   return e instanceof ApiError && e.status === 410 && (e.code === 'share_revoked' || (e.code === 'session_ended' && e.details.reason === 'share_revoked'));
 }
 
+/** What an unlock for a wake reports back: whether the API gave no answer (so the dormant session must stay). */
+interface UnlockAttempt {
+  unanswered: boolean;
+}
+
+/**
+ * An unlock the API didn't answer: the network failed or timed out, the API is down (5xx) or it rate-limited the call
+ * (429). Anything else it said (the share expired, revoked or unknown, a bad signature or counter) is an answer.
+ */
+function unlockUnanswered(e: unknown): boolean {
+  return !(e instanceof ApiError) || e.status === 429 || e.status >= 500;
+}
+
+/** The refusal of a request whose dormant session couldn't be unlocked for want of an answer (D967). */
+function wakeUnanswered(): VaultError {
+  return new VaultError('api_unavailable', 'Could not confirm with Journear that this device is still signed in', { reason: 'share_unconfirmed' });
+}
+
 /**
  * The 4900 a request of session `s` gets once `s` has ended: with `data.reason: 'signed_out'` when it ended because its
  * share was revoked (D695), so the page can tell a sign-out from a lost vault. wagmi, viem and ethers see the same 4900.
@@ -501,6 +524,14 @@ export const CONSENT_RETRY_MAX_MS = 5_000;
 export const CONSENT_ASK_AGAIN_MS = 60_000;
 /** A touch slides the server idle limit at most this often, and only after an approved signature. */
 export const TOUCH_EVERY_MS = 10 * 60_000;
+/**
+ * The longest PRK stays in a tab's memory without a request that uses the key, whatever the app's idle limit (D967):
+ * the in-memory idle limit is min(the app's `idleTtlMs`, this). An app's idle limit may be as long as its session (the
+ * default since D967: 23 h 50 min); the server share then lives that long unused, and a tab left open drops the key
+ * after 2 hours all the same and goes dormant ('session' mode: the next request that uses the key unlocks it again
+ * with one API call) or ends ('none' mode, or no share yet). An app with a shorter idle limit keeps its own.
+ */
+export const MEMORY_IDLE_MAX_MS = 2 * 60 * 60_000;
 /** revoke-all needs a share made by a fresh login this recently (R12). */
 export const FRESH_LOGIN_MS = 5 * 60_000;
 /** An export must start (launcher click) within this long; the export window counts as running up to EXPORT_MAX_MS. */
@@ -663,6 +694,8 @@ export class Vault {
   private session: Session | null = null;
   private dormant: Dormant | null = null;
   private waking: Promise<void> | null = null;
+  /** When a wake last got no answer from the API (monotonic), or null: the next attempt waits SHARE_NO_ANSWER_REUSE_MS. */
+  private wakeUnansweredPerf: number | null = null;
   /**
    * D949: moves on at every logout on this device (this tab's `logout()`, another tab's `logout` broadcast). An unlock
    * (reload or dormant wake) that began before one never becomes the session: its key material is zeroed instead.
@@ -2329,7 +2362,7 @@ export class Vault {
       return null;
     }
     // The idle limit, for the same reason: a delayed idle timer never keeps PRK in memory past it.
-    if (s && this.clock.now() - s.lastActivityAt >= this.config.settings.idleTtlMs) {
+    if (s && this.clock.now() - s.lastActivityAt >= this.memoryIdleMs()) {
       this.goIdle(s);
       return null;
     }
@@ -2359,6 +2392,7 @@ export class Vault {
   private clearDormant(): void {
     if (this.dormant) this.timers.clearTimeout(this.dormant.expiryTimer);
     this.dormant = null;
+    this.wakeUnansweredPerf = null;
   }
 
   /**
@@ -2416,14 +2450,22 @@ export class Vault {
     if (s && this.live() === s) s.lastActivityAt = this.clock.now();
   }
 
+  /**
+   * The in-memory idle limit: the app's idle limit, and never more than MEMORY_IDLE_MAX_MS (D967). Only this file's
+   * idle check, its timer and nothing else read it: the server share's idle limit stays the app's own `idleTtlMs`.
+   */
+  private memoryIdleMs(): number {
+    return Math.min(this.config.settings.idleTtlMs, MEMORY_IDLE_MAX_MS);
+  }
+
   /** Arms the idle check for `s` at its current deadline (re-armed on firing while there was activity since). */
   private scheduleIdle(s: Session): void {
     this.timers.clearTimeout(s.idleTimer);
-    const delay = Math.max(0, s.lastActivityAt + this.config.settings.idleTtlMs - this.clock.now());
+    const delay = Math.max(0, s.lastActivityAt + this.memoryIdleMs() - this.clock.now());
     s.idleTimer = this.timers.setTimeout(() => {
       s.idleTimer = null;
       if (this.session !== s) return;
-      if (this.clock.now() - s.lastActivityAt >= this.config.settings.idleTtlMs) this.goIdle(s);
+      if (this.clock.now() - s.lastActivityAt >= this.memoryIdleMs()) this.goIdle(s);
       else this.scheduleIdle(s);
     }, Math.min(delay, 0x7fffffff));
   }
@@ -2464,29 +2506,42 @@ export class Vault {
    * Unlocks a dormant session (one signed API call, as on reload) before a request that needs the key. Only the same
    * share is unlocked: if the record is gone, belongs to another session or the API refuses (the server share passed
    * its idle or absolute limit, or was revoked), the session ends.
+   *
+   * D967: since the in-memory limit (MEMORY_IDLE_MAX_MS) is shorter than the default server idle limit, this is how
+   * every tab left alone for 2 hours comes back, so an unlock the API didn't answer must not sign the user out: the
+   * session stays dormant (status and addresses as before, no event), the request is refused as a share check without
+   * an answer is (`api_unavailable`, `share_unconfirmed`), and the next request tries again, at most one attempt per
+   * SHARE_NO_ANSWER_REUSE_MS so requests in a row during an outage make one call.
    */
   private async wake(): Promise<void> {
     if (this.session || !this.liveDormant()) return;
     const epoch = this.logoutEpoch;
+    if (this.wakeUnansweredPerf !== null && this.perfNow() - this.wakeUnansweredPerf < SHARE_NO_ANSWER_REUSE_MS) throw wakeUnanswered();
     this.waking ??= (async () => {
       const d = this.dormant!;
+      const tried: UnlockAttempt = { unanswered: false };
       try {
-        await this.unlock(d.shareId);
+        await this.unlock(d.shareId, undefined, tried);
       } catch {
         // As a failed unlock: the session ends below.
       }
-      if (this.dormant === d) {
-        this.clearDormant();
-        this.dropIdentity();
-        this.emit('sessionExpired', null);
-        this.emit('accountsChanged', { addresses: null });
+      if (this.dormant !== d) return;
+      if (tried.unanswered) {
+        this.wakeUnansweredPerf = this.perfNow();
+        return;
       }
+      this.clearDormant();
+      this.dropIdentity();
+      this.emit('sessionExpired', null);
+      this.emit('accountsChanged', { addresses: null });
     })().finally(() => {
       this.waking = null;
     });
     await this.waking;
     // A logout while it woke: the unlock was discarded (D949), and the request that waited ends as on a logout.
     if (this.logoutEpoch !== epoch) throw disconnected('Logged out');
+    // Still dormant: the API gave no answer. The request is refused; the session and its record stay.
+    if (!this.session && this.dormant) throw wakeUnanswered();
   }
 
   /**
@@ -2607,9 +2662,10 @@ export class Vault {
 
   /**
    * Unlock (docs/batch-b-spec.md "Unlock"): one signed API call returns K_s; no chain call. `onlyShare` (waking a
-   * dormant session) unlocks the record only if it still holds that share.
+   * dormant session) unlocks the record only if it still holds that share, and `wake` learns whether the API gave no
+   * answer (D967: the dormant session then stays; a reload's unlock passes none and is logged out as before).
    */
-  private async unlock(onlyShare?: Uint8Array, t?: Laps): Promise<void> {
+  private async unlock(onlyShare?: Uint8Array, t?: Laps, wake?: UnlockAttempt): Promise<void> {
     const store = this.store;
     if (!store) return;
     const epoch = this.logoutEpoch;
@@ -2664,6 +2720,8 @@ export class Vault {
           t?.mark('counter');
           return { record: r, ks, absExpiresAtMs: res.absExpiresAtMs, liveAt: sentAt, livePerf: sent };
         } catch (e) {
+          // No answer (D967): a wake keeps its dormant session; the record is left, as it always was here.
+          if (wake && unlockUnanswered(e)) wake.unanswered = true;
           if (!(e instanceof ApiError)) return null;
           const expected = badCounterExpected(e);
           if (expected !== null && attempt === 0) {

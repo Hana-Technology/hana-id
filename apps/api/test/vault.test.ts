@@ -6,6 +6,7 @@ import { hex } from '../src/bytes.ts';
 import { REVOKE_ALL_FRESH_MS, SHARE_PER_MINUTE, VAULT_APP_MINUTE_FACTOR, VAULT_PER_IP_MINUTE } from '../src/vault/endpoints.ts';
 import { VAULT_LIMIT_PERIOD_S, vaultIpKey, vaultShareKey } from '../src/vault/limits.ts';
 import { clearKekCache } from '../src/vault/kek.ts';
+import { IDLE_TTL_MIN_MS, SESSION_TTL_MAX_MS } from '../src/vault/settings.ts';
 import { advanceShare } from '../src/vault/shares.ts';
 import { NO_SHARE_ID, createSharePayload, vaultMessage } from '../src/vault/message.ts';
 import { ORIGIN, appHeaders, call, chain, deriveBody, forgeKeyEnvironment, newKey, seedApp, seedPlan, sessionKeyPair, uid, minuteHeadroom } from './helpers.ts';
@@ -707,6 +708,12 @@ describe('unlock and touch follow the app’s current settings', () => {
 
 describe('D967: the default limits, 23 h 50 min after the sign-in at most and as long without use', () => {
   const DAY = DEFAULT_SESSION_TTL_MS;
+
+  it('the defaults are the longest an app may choose (the API’s upper bound, inside migration 0003’s CHECKs), and the idle limit is the session’s', () => {
+    expect(DEFAULT_SESSION_TTL_MS).toBe(SESSION_TTL_MAX_MS);
+    expect(DEFAULT_IDLE_TTL_MS).toBe(DEFAULT_SESSION_TTL_MS);
+    expect(DEFAULT_IDLE_TTL_MS).toBeGreaterThanOrEqual(IDLE_TTL_MIN_MS);
+  });
   /** An app on the limits a new app gets (the fixture's insert names neither, so it starts on the columns' 12 h and 2 h). */
   const dayApp = async () => {
     const setup = await vaultSetup();

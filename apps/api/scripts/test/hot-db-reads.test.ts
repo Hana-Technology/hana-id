@@ -180,13 +180,10 @@ describe('D967: every writer that inserts an app names its session limits (never
     for (const fine of ['INSERT INTO apps_archive (id) VALUES (1)', 'INSERT INTO app_keys (id, app_id) VALUES (1, 2)', 'SELECT id FROM apps WHERE id = 1', 'UPDATE apps SET name = 1']) expect(appInserts(fine), fine).toEqual([]);
   });
 
-  it('the defaults are the longest an app may choose, 23 h 50 min, and the API, the CLI and the console agree on that bound', async () => {
+  it('the defaults are 23 h 50 min for both (that they are the API’s upper bound: apps/api/test/vault.test.ts, "D967")', async () => {
     const { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS } = await import('@hana-id/console-core');
-    const api = await import('../../src/vault/settings.ts');
     expect(DEFAULT_SESSION_TTL_MS).toBe(23 * 3_600_000 + 50 * 60_000);
-    expect(DEFAULT_SESSION_TTL_MS).toBe(api.SESSION_TTL_MAX_MS);
     expect(DEFAULT_IDLE_TTL_MS).toBe(DEFAULT_SESSION_TTL_MS);
-    expect(DEFAULT_IDLE_TTL_MS).toBeGreaterThanOrEqual(api.IDLE_TTL_MIN_MS);
   });
 });
 

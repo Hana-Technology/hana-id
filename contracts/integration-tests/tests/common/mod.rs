@@ -54,6 +54,16 @@ pub const V4_PRE_TOOLCHAIN_COMMIT: &str = "06ad22b049364861394d93f382cbada4fb102
 /// The code hash sandbox-dev's signer runs (v4, since 2026-11-09). The toolchain-step test logs whether the pre-step
 /// build reproduces it here; it never asserts it, since another machine may build other bytes.
 pub const SANDBOX_DEV_V4_CODE_HASH: &str = "3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh";
+/// The identity point (the point at infinity) as an app key: `bls12381g1:` / `bls12381g2:` ‖ base58 of 0xc0 then zeros
+/// (48 / 96 bytes), the only texts NEAR's MPC reads as it. hana-signer refuses either with `BLS key is the identity
+/// point` (D969). Computed from those bytes (`@scure/base`), not read from the contract.
+pub const G1_IDENTITY_KEY: &str = "bls12381g1:83VnBdpeT9ioHuUTBD2zcitXg7JqNiebUs5yxDaYaLgZYDLLk2gayHrJKNyRt4vBQB";
+pub const G2_IDENTITY_KEY: &str =
+    "bls12381g2:2995BcogDeU9PQxbssLWhG9J76ubezYVpjbceWnwcmRs9ypA2vYDikf8mpuzankQX6WMsDockieKarmDerS2xTPzR1dktiHiGkjvPpRYpDip6unu4WgtPqeCPtxqppMzuGwy";
+/// A real app key (a·G1, a·G2) for a = 42, as the browser's `newAppKey` writes one (a test value, not a secret).
+pub const REAL_PK1: &str = "bls12381g1:6AkkMKhzM2A6YdNh8cy7Xc3YqQEE7qNWm6t8rMYYRVZeV5MhwReKMupHRRh6Zi7hDq";
+pub const REAL_PK2: &str =
+    "bls12381g2:22RSjYrt4whf4hUvu8C6ccV77URPcWBqsKimqhSHR3c4r2Urdk8vathXBebaN7Rar6bfw2nFH6nDF6MXwvYjBs4RhxDk9PUDGcAiYbnCEaQQ8qYSWx3UC6vjUDKD7o4w1akb";
 /// Hana Home's exit clients in the sandbox tests (the dedicated Google client and the issuer's Home audience, D474, D484).
 pub const EXIT_G: &str = "hana-exit.apps.googleusercontent.com";
 pub const EXIT_E: &str = "hana-home";

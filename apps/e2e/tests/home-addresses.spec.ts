@@ -56,17 +56,26 @@ const copied = (home: Page): Promise<string[]> => home.evaluate(() => (window as
 
 /**
  * Nothing of `addresses` in the page: no run of 4 of their characters in the markup (text, ids, labels, titles, data
- * attributes, links) or in any element's accessible name.
+ * attributes, links) or in any element's accessible name. The markup is split into words at every character that is
+ * not a letter or digit; a piece of an address would be a word made only of that address's characters (`GA7Q`, `0x2a3f`,
+ * `9b1c`), so only those words are searched. A real wallet's hex address otherwise "leaks" through ordinary words of the
+ * page (its run `defa` in `default`): a run of it inside a word with any other character is not a piece of it.
  */
 async function expectNothingOf(home: Page, ...addresses: string[]): Promise<void> {
   const { html, names } = await home.evaluate(() => ({
     html: document.documentElement.outerHTML,
     names: [...document.querySelectorAll('*')].map((e) => [e.getAttribute('aria-label'), e.getAttribute('title'), e.getAttribute('alt')].filter(Boolean).join(' ')).join('\n'),
   }));
+  const words = `${html}\n${names}`.split(/[^0-9A-Za-z]+/u).filter((w) => w.length >= 4);
   for (const a of addresses) {
+    const own = new Set(a);
+    const candidates = words.filter((w) => [...w].every((c) => own.has(c)));
     for (let i = 0; i + 4 <= a.length; i++) {
       const run = a.slice(i, i + 4);
-      expect(html.includes(run) || names.includes(run), `“${run}” of an address on record is in the page`).toBe(false);
+      expect(
+        candidates.find((w) => w.includes(run)),
+        `“${run}” of an address on record is in the page`,
+      ).toBeUndefined();
     }
   }
 }

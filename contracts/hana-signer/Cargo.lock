@@ -1038,12 +1038,12 @@ dependencies = [
 
 [[package]]
 name = "jiff"
-version = "1.1.0"
+version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "379ed44bd4e16d3926160e2b3a78b79ca0952ef5c037f124f554842ba272ef92"
+checksum = "107f2e89536b6818514025f6787b0d94d819e54fe3b40365275fc753de485b3f"
 dependencies = [
- "jiff-core 1.1.0",
- "jiff-static 1.1.0",
+ "jiff-core 1.0.2",
+ "jiff-static 1.0.3",
  "jiff-tzdb-platform 1.0.0",
  "log",
  "portable-atomic",
@@ -1063,9 +1063,9 @@ dependencies = [
 
 [[package]]
 name = "jiff-core"
-version = "1.1.0"
+version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0df46fc314b4f458aee614afcd8676ed6cb3637413aa359d47d2646cbc038b79"
+checksum = "d44c923edf2bf456a982253f1a9ee1f6e89e421dffd0065d9b9a581da0def58f"
 dependencies = [
  "log",
 ]
@@ -1084,11 +1084,11 @@ dependencies = [
 
 [[package]]
 name = "jiff-static"
-version = "1.1.0"
+version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "27b729c549d3efb5855b3c80b0ee8ee1850d56330a127382fe2760965741c1f3"
+checksum = "4996f71e569e3a3e32b925c28ef8f0027dc30bb1d594b33eeda409eea185f5c8"
 dependencies = [
- "jiff-core 1.1.0",
+ "jiff-core 1.0.2",
  "proc-macro2",
  "quote",
  "syn 3.0.9",
@@ -1284,9 +1284,9 @@ checksum = "b8fd0822ff3a82bdccda49b787cb11530512a929bfd13fd0d9fbd510b6360200"
 
 [[package]]
 name = "near-digest"
-version = "0.1.6"
+version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e3618011caafd2960b69f04da2d2baf23879082e9c8a4f1a73d8d26005f13034"
+checksum = "f92f07d8388f9ee34579ed39c8d435a5a2540333a791621fb042d1533526bbd0"
 dependencies = [
  "digest 0.11.3",
  "impl-tools",
@@ -1315,9 +1315,9 @@ dependencies = [
 
 [[package]]
 name = "near-global-contracts"
-version = "0.3.5"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc4222469943cb1d2473cfb68972dae76d51f36215f832b27631594f5c3b8387"
+checksum = "40fa79539658d05c63b3382e77e982c9accb0eea80dcd317f938ddfe6cd90836"
 dependencies = [
  "borsh",
  "cfg_eval",
@@ -1349,7 +1349,7 @@ dependencies = [
  "serde",
  "serde_repr",
  "serde_yaml",
- "strum",
+ "strum 0.24.1",
  "thiserror",
 ]
 
@@ -1388,7 +1388,7 @@ dependencies = [
  "sha3 0.10.9",
  "smallvec",
  "smart-default",
- "strum",
+ "strum 0.24.1",
  "thiserror",
  "tracing",
  "zstd",
@@ -1442,9 +1442,9 @@ checksum = "5443816b87b37431216e7469ac57ede56518d74d0888b03ad4d53c4c54429060"
 
 [[package]]
 name = "near-sdk"
-version = "5.31.0"
+version = "5.30.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe8f75e25592fef14c7c258e116f963c9ef00a93af19a3aaf1d68d5cf6c48d22"
+checksum = "e44f52376b0c8bd569de3b03f9f0508570421653b80ed852cb3f53e54ecf4d90"
 dependencies = [
  "base64 0.22.1",
  "borsh",
@@ -1473,9 +1473,9 @@ dependencies = [
 
 [[package]]
 name = "near-sdk-core"
-version = "4.4.4"
+version = "4.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "74973dc9943d2dc9e1f0afa4f578aa4cd658d3a9c86aece3d004320c0eb95b82"
+checksum = "4c17e7a4fb9502325e4fb57acf3759bd74f48158eb68be00f4350f95b2f0a2ef"
 dependencies = [
  "base64 0.22.1",
  "borsh",
@@ -1498,21 +1498,21 @@ dependencies = [
 
 [[package]]
 name = "near-sdk-env"
-version = "0.1.10"
+version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5fbf700a51e213fd43d65ba09be927b7215a53bfadd23c2b14e1bee85e358291"
+checksum = "f64b7fc028768cdc30673da68b2787ebe63940e6b5c7c5dfffff66d0cdbb0ef3"
 dependencies = [
  "near-sys",
- "ripemd 0.2.0",
- "sha2 0.11.3",
+ "ripemd",
+ "sha2 0.11.1",
  "sha3 0.11.0",
 ]
 
 [[package]]
 name = "near-sdk-macros"
-version = "5.31.0"
+version = "5.30.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "343a09871cb9c0f41c8490a9d42bc8d0197c687995603f93d0a1dadd60517bec"
+checksum = "f1441a9312301198021a288919d4a71206f3abfd227db110601eefdb49485b90"
 dependencies = [
  "Inflector",
  "darling 0.20.11",
@@ -1520,6 +1520,7 @@ dependencies = [
  "quote",
  "serde",
  "serde_json",
+ "strum 0.26.3",
  "strum_macros 0.26.4",
  "syn 2.0.119",
 ]
@@ -1532,9 +1533,9 @@ checksum = "151c6744cc44e22e3f86f2a7e7da9f645e05ee0c3a8df2565cc91326f5e56518"
 
 [[package]]
 name = "near-sys"
-version = "0.4.2"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b531f78831250a0c5301621f244ee1b79786598889c7002a68853136d92a627a"
+checksum = "ecead5f7bc42aa4011ff46560b807a231d99da0a881095d5fa3c56682c5b3c70"
 
 [[package]]
 name = "near-time"
@@ -1579,12 +1580,12 @@ dependencies = [
  "p256",
  "parking_lot",
  "rand",
- "ripemd 0.1.3",
+ "ripemd",
  "rustix",
  "serde",
  "sha2 0.10.9",
  "sha3 0.10.9",
- "strum",
+ "strum 0.24.1",
  "tempfile",
  "thiserror",
  "tracing",
@@ -1924,15 +1925,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ripemd"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4dd4211456b4172d7e44261920c25acf07367c4f04bb5f5d54fc21b090d9b159"
-dependencies = [
- "digest 0.11.3",
-]
-
-[[package]]
 name = "rustc-hex"
 version = "2.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2144,7 +2136,7 @@ dependencies = [
  "indexmap 1.9.3",
  "indexmap 2.14.2",
  "jiff 0.2.46",
- "jiff 1.1.0",
+ "jiff 1.0.3",
  "schemars 0.9.0",
  "schemars 1.2.3",
  "serde_core",
@@ -2191,9 +2183,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.3"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
+checksum = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
 dependencies = [
  "cfg-if 1.0.5",
  "cpufeatures 0.3.1",
@@ -2295,6 +2287,12 @@ checksum = "063e6045c0e62079840579a7e47a355ae92f60eb74daaf156fb1e84ba164e63f"
 dependencies = [
  "strum_macros 0.24.3",
 ]
+
+[[package]]
+name = "strum"
+version = "0.26.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8fec0f0aef304996cf250b31b5a10dee7980c85da9d759361292b8bca5a18f06"
 
 [[package]]
 name = "strum_macros"

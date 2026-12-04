@@ -51,6 +51,9 @@ pub const V3_COMMIT: &str = "81ebfa06bdacf20b33a34485045f15b2d008edae";
 /// Cargo.lock and rust-toolchain.toml). Built as deploy-contract builds, on the dev Mac it gives sandbox-dev's code hash
 /// `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`. The toolchain-step tests build its wasm (`v4_pre_toolchain_wasm`).
 pub const V4_PRE_TOOLCHAIN_COMMIT: &str = "06ad22b049364861394d93f382cbada4fb1027db";
+/// The code hash sandbox-dev's signer runs (v4, since 2026-11-09). The toolchain-step test logs whether the pre-step
+/// build reproduces it here; it never asserts it, since another machine may build other bytes.
+pub const SANDBOX_DEV_V4_CODE_HASH: &str = "3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh";
 /// Hana Home's exit clients in the sandbox tests (the dedicated Google client and the issuer's Home audience, D474, D484).
 pub const EXIT_G: &str = "hana-exit.apps.googleusercontent.com";
 pub const EXIT_E: &str = "hana-home";

@@ -1,6 +1,6 @@
 # hana-signer contract interface (batch A, A.2, B, governance and email login)
 
-Last verified against code: 2026-12-04 (branch `chore/contract-toolchain-upgrade`, from `next` @ `eeff1265`, not merged, not deployed: the intro's toolchain step (near-sdk 5.31.0, Rust 1.95.0, no interface, layout or path change), the wasm size and the re-measured gas figures); 2026-11-10 (branch `docs/tidy-deployed-1110`: the intro and the v3 and v4 "Changed in" sections say what sandbox-dev runs: v4, code hash `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`; the "not merged, not deployed" notes in the older clauses are history); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6: state v4, the exit client, the audience-shape rule, event version 1.3.0, gas); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6, the exit client: state version 4, `exit_clients`, `pending_exit_clients`, `exit_window`, `set_exit_clients`, `exit_session_opened`, the audience-shape rule, the gas of an exit login, D468, D480–D494); 2026-11-09 (branch `fix/before-mainnet-sweep`: the API's gas list without the methods it no longer relays, D456; the contract is unchanged); 2026-11-04 (branch `fix/sessions-allow-list`: "No claim allow-list on chain", the API's allow-list on every relayed token, D271, D274); 2026-11-02 (branch `feat/email-login-6`: the API's gas values in the conventions and in "Gas
+Last verified against code: 2026-12-04 (branch `chore/contract-toolchain-upgrade`, from `next` @ `eeff1265`, not merged, not deployed: the intro's toolchain step (near-sdk 5.30.2 after PR 197's review, Rust 1.95.0, no layout or path change; near-sdk's `PublicKey` now also parses `ml-dsa-65:` keys), the wasm size and the gas figures re-measured on 5.30.2, with 5.31.0's beside them); 2026-11-10 (branch `docs/tidy-deployed-1110`: the intro and the v3 and v4 "Changed in" sections say what sandbox-dev runs: v4, code hash `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`; the "not merged, not deployed" notes in the older clauses are history); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6: state v4, the exit client, the audience-shape rule, event version 1.3.0, gas); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6, the exit client: state version 4, `exit_clients`, `pending_exit_clients`, `exit_window`, `set_exit_clients`, `exit_session_opened`, the audience-shape rule, the gas of an exit login, D468, D480–D494); 2026-11-09 (branch `fix/before-mainnet-sweep`: the API's gas list without the methods it no longer relays, D456; the contract is unchanged); 2026-11-04 (branch `fix/sessions-allow-list`: "No claim allow-list on chain", the API's allow-list on every relayed token, D271, D274); 2026-11-02 (branch `feat/email-login-6`: the API's gas values in the conventions and in "Gas
 of the email login calls", D155); 2026-11-02 (branch `feat/batch-c-6`: the security note on unregistered clients names the
 console sink scope; the owner-action nonce is now also recomputed by the API's precheck, against the contract's
 `test_fixture.json`); 2026-11-02 (branch `docs/consistency-pass`: the conventions' gas note points at the
@@ -26,10 +26,17 @@ exit clients and migrates state to layout v4 in place, again with **no address c
 batch](#changed-in-the-exit-client-batch-v4-h6)). sandbox-dev (testnet) runs v4 since 2026-11-09, code hash
 `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`, with the Google and email exit clients in force; nothing is on mainnet.
 The toolchain step (2026-12-04, on branch `chore/contract-toolchain-upgrade`, not deployed) builds the same v4 source
-with near-sdk 5.31.0 and Rust 1.95.0 (from 5.24.0 and 1.85.1): no method, argument, panic, event, state layout, byte
-layout, path or derivation changed, so **no address changes**; the sandbox test
+with near-sdk 5.30.2 and Rust 1.95.0 (from 5.24.0 and 1.85.1): no method, event, state layout, byte layout, path or
+derivation changed, so **no address changes**; the sandbox test
 `v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path` upgrades the old build to the new one in place and
-finds every storage byte, view and path the same. sandbox-dev keeps the code hash above until the next contract deploy.
+finds every storage byte, view and path the same. One accepted input changed, inside near-sdk: its `PublicKey` now
+also parses `ml-dsa-65:` keys (1,952 bytes), and its error for a key of the wrong length now reads `invalid length of
+the public key: got N bytes (expected 32 for ed25519, 64 for secp256k1, 1952 for ml-dsa-65)` (was `invalid length of
+the public key, expected 32 got N`). A `PublicKey` argument reaches the contract only through the owner-only
+`add_updater_key`, `delete_updater_key` and `new`; the bytes of keys already stored are unchanged. Were an ml-dsa-65
+updater key ever stored, the old build could not read the state, so a rollback to it would fail and change nothing.
+Whether to accept ed25519 keys only is left to the passkey contract change (`passkey-spec.md` "To confirm").
+sandbox-dev keeps the code hash above until the next contract deploy.
 
 Conventions:
 
@@ -1469,31 +1476,42 @@ wasm). Account storage after the upgrade grew by the wasm's change (about 12 KB,
 
 ### Gas and size after the toolchain step (sandbox, 2026-12-04)
 
-The same v4 source built with near-sdk 5.31.0 and Rust 1.95.0 instead of 5.24.0 and 1.85.1. Measured with the whole
+The same v4 source built with near-sdk 5.30.2 and Rust 1.95.0 instead of 5.24.0 and 1.85.1. Measured with the whole
 sandbox suite run on both builds (`cargo test -- --test-threads=8 --nocapture`, every `GAS` line compared) and side by
 side by `cargo test --test governance login_gas_across_the_toolchain_step -- --nocapture` (two deployments of the
 same source, one per build; it fails if the new build burns more than 0.5 Tgas over the old one in any call). **No
 call costs more** (one run-to-run wobble of +0.05 aside): every figure fell, so every attached value keeps at least
-its old margin. The tables above stay as measured on the build of their time; subtract the change below.
+its old margin. The tables above stay as measured on the build of their time; subtract the change below. The branch
+was first built with near-sdk 5.31.0 (D966 item 1 says why it moved to 5.30.2); its figures were within 0.2 Tgas of
+these, the last column.
 
-| Call (2048-bit keys unless said), Tgas | Before | After | Change |
-|---|---|---|---|
-| `create_session_and_derive` (Google, no link), all receipts / the signer's | 22.56 / 20.50 | 22.28 / 20.21 | −0.29 |
-| `create_session` (Google), all / the signer's | 20.46 / 20.09 | 20.16 / 19.80 | −0.30 |
-| `derive_key`, all / the signer's | 5.02 / 2.99 | 4.94 / 2.91 | −0.08 |
-| `create_session_and_derive` + `link_jwt` (case A), all | 40.97 | 40.47 | −0.50 |
-| `link_identity`, all | 38.00 | 37.45 | −0.55 |
-| `create_session` (4096-bit email token), all | 69.25 | 67.32 | −1.93 |
-| `create_session_and_derive` + `link_jwt` (4096-bit, case B), all | 138.55 | 134.72 | −3.83 |
-| `link_identity` (4096-bit), all | 135.33 | 131.62 | −3.71 |
-| Owner calls (`set_issuer`, `mark_self_issued`, `set_issuer_key`, `set_link_thresholds`), all | 2.39–2.73 | 2.30–2.61 | ≈ −0.1 |
-| `execute_upgrade` v4 → v4 (deploy + `migrate`), all / its own receipt | 106.8 / 31.0 (635 KB) | 98.7 / 28.7 (586 KB) | −8.1 |
+| Call (2048-bit keys unless said), Tgas | Before | After (5.30.2) | Change | 5.31.0 |
+|---|---|---|---|---|
+| `create_session_and_derive` (Google, no link), all receipts / the signer's | 22.56 / 20.50 | 22.29 / 20.22 | −0.28 | 22.28 / 20.21 |
+| `create_session` (Google), all / the signer's | 20.43 / 20.07 | 20.14 / 19.78 | −0.29 | 20.16 / 19.80 |
+| `derive_key`, all / the signer's | 5.02 / 2.99 | 4.94 / 2.91 | −0.08 | 4.94 / 2.91 |
+| `create_session_and_derive` + `link_jwt` (case A), all | 40.97 | 40.44 | −0.53 | 40.47 |
+| `link_identity`, all | 38.00 | 37.49 | −0.51 | 37.45 |
+| `create_session` (4096-bit email token), all | 69.25 | 67.38 | −1.87 | 67.32 |
+| `create_session_and_derive` + `link_jwt` (4096-bit, case B), all | 138.55 | 134.73 | −3.82 | 134.72 |
+| `link_identity` (4096-bit), all | 135.33 | 131.56 | −3.77 | 131.62 |
+| Owner calls (`set_issuer`, `mark_self_issued`, `set_issuer_key`, `set_link_thresholds`), all | 2.39–2.73 | 2.30–2.61 | ≈ −0.1 | 2.30–2.61 |
+| `execute_upgrade` v4 → v4 (deploy + `migrate`), all / its own receipt | 106.8 / 31.0 (635 KB) | 98.8 / 28.6 (585 KB) | −8.0 | 98.7 / 28.7 |
 
-One RS256 verification is ≈ 1.7 Tgas cheaper at 4096 bits (≈ 65 instead of ≈ 67) and ≈ 0.2 at 2048. The wasm is
-smaller: 588,542 bytes as `deploy-contract` builds it (`--no-abi`; was 639,334) and 600,303 with the ABI (was
-651,193), so the account needs about 0.51 NEAR less storage after the upgrade. Storage per session, account and link
-is unchanged (same layout: `v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path`; the root `STATE` is
-897 B on v3 and 921 B on v4 with either build).
+One RS256 verification is ≈ 1.9 Tgas cheaper at 4096 bits (≈ 65 instead of ≈ 67) and ≈ 0.2 at 2048. The wasm is
+smaller: 588,229 bytes as `deploy-contract` builds it (`--no-abi`; was 639,334; 588,542 on 5.31.0) and 599,989 with
+the ABI (was 651,193; 600,303 on 5.31.0), so the account needs about 0.51 NEAR less storage after the upgrade. Code
+hash of the `--no-abi` build, Rust 1.95.0 and cargo-near 0.22.0 on macOS: `G3ywnF7wk5dcH2ky9n5Hnxwuvw38cS8FNuHdA344e9rA`
+(a build elsewhere may differ: no reproducible build yet, `mainnet-readiness.md` row 3.3). The ABI, the 73 exports and
+the NEP-330 metadata are unchanged. The new wasm imports seven more host functions, all linked by near-sdk into
+every `Promise` and never called by this contract: `promise_batch_action_add_gas_key_with_full_access`,
+`_add_gas_key_with_function_call`, `_transfer_to_gas_key`, `_deploy_global_contract`,
+`_deploy_global_contract_by_account_id`, `_use_global_contract` and `_use_global_contract_by_account_id`; it uses
+bulk-memory instructions (the old one used sign extension only), and near-sdk 5.30.2 declares protocol 85 as its
+minimum (mainnet runs 88, testnet 89). `env::p256_verify`, which passkeys need, is in 5.30.2 (since 5.29.1); the
+contract doesn't call it yet, so the wasm doesn't import it. Storage per session, account and link is unchanged
+(same layout: `v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path`; the root `STATE` is 897 B on v3
+and 921 B on v4 with either build).
 
 ## Events (NEP-297)
 
@@ -1627,8 +1645,8 @@ sessions opened by v2 code keep their stored paths after `migrate`). In detail:
 - **Events** 1.2.0 (additive).
 - `migrate` v2 → v3 (and v3 → v3), sandbox-tested through the DAO from the v2 code (build-plan batch 2);
   `migrate_v1`, the v1 layout copy and its fixture are removed (no deployment is on v1).
-- **Wasm**: 621.8 KB since batch 2 (628.5 KB with `migrate_v1`; v2: 520.5 KB), `cargo near build non-reproducible-wasm`, toolchain 1.85.1. Today's v4 with near-sdk 5.31.0 and Rust 1.95.0: 600.3 KB
-  (588.5 KB `--no-abi`), see [Gas and size after the toolchain step](#gas-and-size-after-the-toolchain-step-sandbox-2026-12-04).
+- **Wasm**: 621.8 KB since batch 2 (628.5 KB with `migrate_v1`; v2: 520.5 KB), `cargo near build non-reproducible-wasm`, toolchain 1.85.1. Today's v4 with near-sdk 5.30.2 and Rust 1.95.0: 600.0 KB
+  (588.2 KB `--no-abi`), see [Gas and size after the toolchain step](#gas-and-size-after-the-toolchain-step-sandbox-2026-12-04).
 
 ## Changed in the governance batch
 

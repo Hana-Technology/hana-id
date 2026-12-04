@@ -8,11 +8,13 @@ import { KeyPair } from '@near-js/crypto';
 import type { Action } from '@near-js/transactions';
 import { parseCli } from '../lib/cli.ts';
 import { scopeRegister, SCOPE_DRY_RUN_LINE } from '../lib/admin-scope.ts';
-import { DRY_RUN_LINE, type DeployRpc, deployMain } from '../lib/deploy-run.ts';
+import { CARGO_NEAR_MISSING, cargoBuildWasm, DRY_RUN_LINE, type DeployRpc, deployMain } from '../lib/deploy-run.ts';
+import { signerWasmProblem, wasmFunctionImports } from '../lib/wasm-imports.ts';
 import { keysUpdaterFile, poolKeysFile, readKeysUpdater, readPoolKeys, readRelayerKeys, relayerKeysFile, writeRelayerKeys } from '../lib/keys.ts';
 import { type AccessKeyListEntry, type AccountView, codeHashOf, type TxSigner } from '../lib/near.ts';
 import { ACCOUNT_OWNER, GOVERNANCE_DEFAULT, NOW } from './sim-fixtures.ts';
 import { testTempDir } from './temp.ts';
+import { fakeSignerWasm, fakeWasm } from './wasm-fixture.ts';
 
 const m = {
   ...loadEnv('sandbox-dev'),
@@ -43,7 +45,7 @@ beforeEach(() => {
   secretsRoot = join(root, 'repo');
   mkdirSync(secretsRoot);
   wasm = join(root, 'hana_signer.wasm');
-  writeFileSync(wasm, Buffer.alloc(1000));
+  writeFileSync(wasm, fakeSignerWasm('deploy', 1000));
   const dir = join(home, '.near-credentials', 'testnet');
   mkdirSync(dir, { recursive: true });
   fullKeys = {};
@@ -214,6 +216,58 @@ describe('deploy-contract --yes gate', () => {
     await expect(deploy([m.name, '--owner-relayer-keys', '0'], { config: initialised, codeHash: 'abc' })).rejects.toThrow('--owner-relayer-keys must be between 1 and 5');
     await expect(deploy([m.name, '--owner-relayer-allowance', '0'], { config: initialised, codeHash: 'abc' })).rejects.toThrow('--owner-relayer-allowance must be more than 0');
     await expect(deploy([m.name, '--relayer-allowance', 'lots'], { config: initialised, codeHash: 'abc' })).rejects.toThrow('--relayer-allowance must be a NEAR amount');
+  });
+});
+
+// near-sdk ≥ 5.30 uses NEAR's host functions (sha256, panic_utf8) only when cargo-near builds it (`--cfg near`); a plain
+// cargo build compiles to pure-Rust fallbacks not meant for on-chain use, so no such wasm may be deployed (D966).
+describe('deploy-contract deploys only a cargo-near build of hana-signer', () => {
+  const plainBuild = () => fakeWasm('plain cargo build', ['env.log_utf8', 'env.ed25519_verify'], 1000);
+
+  it('wasm-imports reads the function imports and names what is missing', () => {
+    expect(wasmFunctionImports(fakeSignerWasm('x'))).toEqual(['env.panic_utf8', 'env.sha256', 'env.log_utf8']);
+    expect(signerWasmProblem(fakeSignerWasm('x'))).toBeNull();
+    expect(signerWasmProblem(plainBuild())).toMatch(/does not import env\.panic_utf8 and env\.sha256: it was not built by cargo-near/u);
+    expect(signerWasmProblem(fakeWasm('half', ['env.sha256']))).toMatch(/does not import env\.panic_utf8:/u);
+    expect(signerWasmProblem(Buffer.alloc(1000))).toMatch(/not a readable wasm module/u);
+  });
+
+  it('refuses --wasm <path> without the host imports, before reading the chain', async () => {
+    const bad = join(secretsRoot, 'plain.wasm');
+    writeFileSync(bad, plainBuild());
+    const r = deploy([m.name, '--wasm', bad, '--yes'], { config: null, codeHash: '11111111111111111111111111111111' });
+    await expect(r).rejects.toThrow(/--wasm .*plain\.wasm: it does not import env\.panic_utf8 and env\.sha256/u);
+  });
+
+  it('refuses a built wasm without the host imports, and sends nothing', async () => {
+    writeFileSync(wasm, plainBuild());
+    const { rpc, sent } = stubRpc({ config: null, codeHash: '11111111111111111111111111111111' });
+    const run = deployMain([m.name, '--yes'], {
+      loadManifest: () => m,
+      rpc: () => rpc,
+      log: () => {},
+      home,
+      secretsRoot,
+      buildWasm: () => wasm,
+      existingWasm: () => wasm,
+      updateManifest: () => {},
+      now: () => NOW,
+      sputnikCodeHash: 'AA4nA45vauiac3jdVwJTzSdUP3oj2r1fDaPAb2mHdgcH',
+    });
+    await expect(run).rejects.toThrow(/Refusing to deploy .*hana_signer\.wasm: it does not import env\.panic_utf8 and env\.sha256/u);
+    expect(sent).toEqual([]);
+  });
+
+  it('refuses --skip-build when the built wasm lacks the host imports', async () => {
+    writeFileSync(wasm, plainBuild());
+    await expect(deploy([m.name, '--skip-build'], { config: null, codeHash: '11111111111111111111111111111111' })).rejects.toThrow(/--skip-build: .*it does not import/u);
+  });
+
+  it('fails the build when cargo-near is missing instead of falling back to plain cargo', () => {
+    const lines: string[] = [];
+    expect(() => cargoBuildWasm((l) => lines.push(l), () => false)).toThrow(CARGO_NEAR_MISSING);
+    expect(CARGO_NEAR_MISSING).toContain('cargo install cargo-near --version 0.22.0 --locked');
+    expect(lines).toEqual([]);
   });
 });
 

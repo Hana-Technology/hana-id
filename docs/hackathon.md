@@ -254,7 +254,7 @@ Versions as pinned on 2026-11-13 (the `package.json` and `Cargo.toml` files; the
 
 | Crate | Version | Used in | For |
 |---|---|---|---|
-| `near-sdk` | 5.31 (`contracts/hana-signer`, since 2026-12-04); 5.9, locked at 5.24.0 (the others) | `contracts/hana-signer`, `contracts/hana-stamps`, `contracts/hana-guestbook`, `contracts/mock-mpc` | the contract framework (`env::ed25519_verify` for the stamps' NEP-413 check) |
+| `near-sdk` | 5.30.2 (`contracts/hana-signer`, since 2026-12-04); 5.9, locked at 5.24.0 (the others) | `contracts/hana-signer`, `contracts/hana-stamps`, `contracts/hana-guestbook`, `contracts/mock-mpc` | the contract framework (`env::ed25519_verify` for the stamps' NEP-413 check) |
 | `num-bigint` | 0.4 | `contracts/hana-signer` | RSA modular exponentiation in `oidc.rs` `verify_rs256` |
 | `borsh`, `serde`, `schemars`, `base64` | 1.3, 1, 0.8, 0.22 | the contracts | state and JSON encoding |
 | `near-workspaces` | =0.23.0 | `contracts/integration-tests` | starts a local `near-sandbox` node per test |

@@ -20,7 +20,7 @@
       "contracts/integration-tests/Cargo.lock"
     ],
     "reviewBy": "2026-12-31",
-    "reason": "zstd 0.13.3 through near-primitives, host and test builds only: cargo tree --target wasm32-unknown-unknown -e normal -i zstd prints nothing for hana-signer."
+    "reason": "zstd 0.13.3 through near-workspaces > near-primitives, in the sandbox tests' lockfile only (host and test builds; it never ships). No contract wasm links zstd: cargo tree --target wasm32-unknown-unknown -e normal -i zstd prints nothing for any contract, and hana-signer's lockfile holds only zstd 0.14.5, a host-only unit-testing dependency the advisory does not cover."
   },
   "RUSTSEC-2026-0403": {
     "where": [
@@ -93,6 +93,6 @@
       "contracts/hana-signer/Cargo.lock"
     ],
     "reviewBy": "2026-12-31",
-    "reason": "crypto-bigint 0.5.5 through near-sdk (unit-testing) > near-vm-runner > p256, host unit-test builds only: cargo tree --target wasm32-unknown-unknown -e normal -i crypto-bigint prints nothing for hana-signer, so it is not in the contract wasm, and the unit-test VM handles no secret. The fix (0.7.6) is out of p256 0.13's reach. Arrived with the toolchain step (near-sdk 5.31.0)."
+    "reason": "crypto-bigint 0.5.5 through near-sdk (unit-testing) > near-vm-runner > p256, host unit-test builds only: cargo tree --target wasm32-unknown-unknown -e normal -i crypto-bigint prints nothing for hana-signer, so it is not in the contract wasm, and the unit-test VM handles no secret. The fix (0.7.6) is out of p256 0.13's reach. Arrived with the toolchain step (near-sdk 5.30.2)."
   }
 }

@@ -530,6 +530,20 @@ async fn v3_to_v4_upgrade_through_the_dao_keeps_every_view_and_path() -> Result<
     Ok(())
 }
 
+/// One exit login each through the Google and the email exit client (USER_SUB, `e_root`), on their own-client paths.
+async fn exit_logins_keep_paths(w: &UpgradeWorld, path: &str, e_root_path: &str, at: &str) -> Result<()> {
+    let (_, outcome) = w.exit_login(PROVIDER, USER_SUB, "s1").await?;
+    assert_eq!(outcome.into_result()?.json::<CkdResponse>()?, w.expected_ckd(path).await?, "exit, Google, {at}");
+    let (_, outcome) = w.exit_login(EMAIL, &w.e_root, "s1").await?;
+    assert_eq!(outcome.into_result()?.json::<CkdResponse>()?, w.expected_ckd(e_root_path).await?, "exit, email, {at}");
+    Ok(())
+}
+
+/// `get_identity` of email identity `sub` in s1.
+async fn email_identity(w: &UpgradeWorld, sub: &str) -> Result<Value> {
+    Ok(w.signer.view("get_identity").args_json(json!({"scope_id": "s1", "provider": EMAIL, "sub": sub})).await?.json()?)
+}
+
 /// A v4 → v4 upgrade of the world's signer to `code` through the council (`propose_upgrade`, then anyone
 /// `execute_upgrade`s once due): `migrate` reports 4 → 4 and the account runs `code`.
 async fn upgrade_v4_in_place(w: &UpgradeWorld, code: &[u8]) -> Result<()> {
@@ -546,12 +560,22 @@ async fn upgrade_v4_in_place(w: &UpgradeWorld, code: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// The toolchain step (near-sdk 5.24.0 → 5.31.0, Rust 1.85.1 → 1.95.0, no source change): the v4 code sandbox-dev runs,
-/// as built before it (`V4_PRE_TOOLCHAIN_COMMIT`), holding the same real state as the v3 → v4 test, upgraded in place
+/// The toolchain step (near-sdk 5.24.0 → 5.30.2, Rust 1.85.1 → 1.95.0, no source change): the v4 code sandbox-dev runs,
+/// as built before it (`V4_PRE_TOOLCHAIN_COMMIT`), holding the same real state as the v3 → v4 test plus what the live
+/// contract holds and v3 couldn't (the Google and email exit clients in force, used once each) and the pending changes
+/// that are cheap to make (a withdrawal, a change-delay decrease, a console audience, a delayed link), upgraded in place
 /// through the DAO to today's build. The new build changes no state: every storage key and value is byte-identical
 /// after the upgrade (`migrate` reads the v4 layout and writes it back), every view is equal, the session opened before
-/// derives again on its path and fresh logins get the same paths. The old build can come back the same way (a rollback),
-/// again without a byte of state changing.
+/// derives again on its path and fresh logins (own and exit clients) get the same paths. The old build can come back
+/// the same way (a rollback), again without a byte of state changing, and it serves a session the new build opened.
+///
+/// Not populated: a pending updater key. `pending_updater_keys` holds a key only between `add_updater_key` and its
+/// `on_updater_key_added` callback, in the same transaction, so no state between blocks has one (the world has a
+/// confirmed updater key and that key's pending issuer-key proposal).
+///
+/// This test, like `login_gas_across_the_toolchain_step`, compares the pinned pre-step build with today's build of the
+/// same source. At the next change to `contracts/hana-signer`'s source it must be retired or re-pinned: `migrate` will
+/// no longer be 4 → 4 with every byte kept, and the 0.5 Tgas bound will measure the source change, not the toolchain.
 #[tokio::test]
 async fn v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path() -> Result<()> {
     let old = v4_pre_toolchain_wasm()?;
@@ -560,11 +584,53 @@ async fn v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path() ->
     let new = deploy_wasm()?;
     assert_ne!(code_hash(&old), code_hash(&new));
     println!("CODE v4 before the toolchain step {} ({} B), today's build {} ({} B)", code_hash(&old), old.len(), code_hash(&new), new.len());
+    // Information only: the pre-step build reproduces sandbox-dev's code hash on the machine that deployed it, not
+    // necessarily on another (paths and the host toolchain can differ), so this is logged, never asserted.
+    let matches = if code_hash(&old) == SANDBOX_DEV_V4_CODE_HASH { "matches" } else { "differs from" };
+    println!("CODE the pre-step build here {matches} sandbox-dev's live code hash {SANDBOX_DEV_V4_CODE_HASH}");
     assert_eq!(account_code_hash(&w.worker, &signer).await?, code_hash(&old));
+    let path = format!("s1#google#{USER_SUB}#0");
+    let e_root_path = format!("s1#email#{}#0", w.e_root);
+
+    // As on sandbox-dev: the council sets the Google and email exit clients; once in force, one exit login of each.
+    w.council_call("set_exit_clients", json!({"clients": [[PROVIDER, EXIT_G], [EMAIL, EXIT_E]]})).await?.into_result()?;
+    let due = w.signer.view("get_config").await?.json::<Value>()?["pending_exit_clients"][1]["effective_at_ms"].as_u64().context("pending exit client")?;
+    advance_to(&w.worker, due).await?;
+    exit_logins_keep_paths(&w, &path, &e_root_path, "on the old build").await?;
+
+    // The views count links and exit sessions in fixed UTC hours: start the rest early in an hour, so no hour ends
+    // between the snapshots below.
+    let now = w.now_ms().await?;
+    if now % 3_600_000 > 3_600_000 - 900_000 {
+        advance_to(&w.worker, now - now % 3_600_000 + 3_600_000 + 1_000).await?;
+    }
+    // Pending changes that must outlast both upgrades: a longer change delay (an increase applies at once), then under
+    // it a pending console audience, a delayed link and a pending decrease; and a pending withdrawal.
+    w.council_call("set_change_delay_ms", json!({"change_delay_ms": 600_000})).await?.into_result()?;
+    let consoles = w.signer.view("get_config").await?.json::<Value>()?["console_audiences"].clone();
+    let mut audiences = consoles.as_array().context("console_audiences")?.clone();
+    audiences.push(json!([PROVIDER, APP_E]));
+    w.council_call("set_console_audiences", json!({"audiences": audiences})).await?.into_result()?;
+    let now = w.now_ms().await?;
+    let e_pending = email_sub("cy@example.com");
+    let gik = identity_key("s1", PROVIDER, OWNER_SUB);
+    let mut ls = TestSession::new("s1", now + 600_000, 0, 5);
+    let jwt = w.issuer.jwt(APP_A, OWNER_SUB, Some(&ls.nonce(&signer)), now);
+    let nonce = nonce_of(&auto_link_preimage(signer.as_str(), "s1", &ls.preimage_hash(&signer), &gik, JOIN_LINK, &identity_key("s1", EMAIL, &e_pending), &gik, 0, false));
+    let link = w.email.email_jws(&email_aud("s1"), &e_pending, &nonce, now);
+    w.relayer.call(&signer, "create_session_and_derive").args_json(ls.linked_login_args(&jwt, PK1, PK2, &link, None)).gas(Gas::from_tgas(250)).transact().await?.into_result()?;
+    w.council_call("set_change_delay_ms", json!({"change_delay_ms": 300_000})).await?.into_result()?;
+    w.council_call("propose_withdrawal", json!({"receiver": w.outsider.id(), "amount": "1"})).await?.into_result()?;
+
     let before = w.views().await?;
-    let path = before["session"]["path"].as_str().unwrap().to_string();
-    assert_eq!(path, format!("s1#google#{USER_SUB}#0"));
+    assert_eq!(before["session"]["path"], json!(path));
     assert_eq!(before["identity_member"]["status"], json!("member"));
+    assert_eq!(before["config"]["exit_clients"].as_array().map(Vec::len), Some(2));
+    assert_eq!(before["config"]["pending_console_audiences"].as_array().map(Vec::len), Some(1));
+    assert_eq!(before["config"]["pending_change_delay"]["change_delay_ms"], json!(300_000));
+    assert!(before["governance"]["pending_withdrawal"].is_object());
+    let pending_before = email_identity(&w, &e_pending).await?;
+    assert_eq!(pending_before["status"], json!("pending"));
     let state_before = w.worker.view_state(&signer).await?;
 
     // Old → new through the council, as on sandbox-dev.
@@ -575,18 +641,21 @@ async fn v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path() ->
         assert_eq!(state_after.get(key), Some(value), "storage key {key:?} changed in the upgrade");
     }
     assert_eq!(w.views().await?, before, "a view changed in the upgrade");
+    assert_eq!(email_identity(&w, &e_pending).await?, pending_before, "the delayed link changed in the upgrade");
 
-    // The session opened by the old build derives again on its path; fresh logins get the paths the old build gave.
+    // The session opened by the old build derives again on its path; fresh logins (own clients and exit clients) get
+    // the paths the old build gave.
     let outcome = w.relayer.call(&signer, "derive_key").args_json(w.session.derive_args(PK1, PK2)).gas(api_gas("derive_key")).transact().await?;
     let response: CkdResponse = outcome.into_result()?.json()?;
     assert_eq!(response, w.expected_ckd(&path).await?);
-    let (fresh, ckd) = w.login(USER_SUB).await?;
+    let (mut fresh, ckd) = w.login(USER_SUB).await?;
     assert_eq!(ckd, w.expected_ckd(&path).await?);
     assert_eq!(w.signer.view("get_session").args_json(json!({"session_public_key": fresh.public_key()})).await?.json::<Value>()?["path"], json!(path));
     let (_, ckd) = w.email_login(&w.e_root).await?;
-    assert_eq!(ckd, w.expected_ckd(&format!("s1#email#{}#0", w.e_root)).await?);
+    assert_eq!(ckd, w.expected_ckd(&e_root_path).await?);
     let (_, ckd) = w.email_login(&w.e_member).await?;
     assert_eq!(ckd, w.expected_ckd(&path).await?, "the member opens its root's wallet");
+    exit_logins_keep_paths(&w, &path, &e_root_path, "on the new build").await?;
 
     // The rollback: the old build back over state the new build wrote, again with no byte changed.
     let state_new = w.worker.view_state(&signer).await?;
@@ -594,14 +663,21 @@ async fn v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path() ->
     upgrade_v4_in_place(&w, &old).await?;
     assert_eq!(w.worker.view_state(&signer).await?, state_new, "the rollback changed state");
     assert_eq!(w.views().await?, views_new, "a view changed in the rollback");
+    assert_eq!(email_identity(&w, &e_pending).await?, pending_before, "the delayed link changed in the rollback");
+    // The old build serves a session the new build opened, and logs in on the same paths.
+    let outcome = w.relayer.call(&signer, "derive_key").args_json(fresh.derive_args(PK1, PK2)).gas(api_gas("derive_key")).transact().await?;
+    assert_eq!(outcome.into_result()?.json::<CkdResponse>()?, w.expected_ckd(&path).await?, "a session the new build opened, after the rollback");
     let (_, ckd) = w.login(USER_SUB).await?;
     assert_eq!(ckd, w.expected_ckd(&path).await?);
+    exit_logins_keep_paths(&w, &path, &e_root_path, "after the rollback").await?;
     Ok(())
 }
 
 /// Gas of the toolchain step: the same calls (Google, no link) on two deployments that differ only in the build of the
 /// same v4 source, before the step (`V4_PRE_TOOLCHAIN_COMMIT`) and today's. Fails if today's build burns more than
-/// 0.5 Tgas over the old one in any call.
+/// 0.5 Tgas over the old one in any call. Like `v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path`,
+/// it compares the pinned pre-step build with today's build: retire or re-pin it at the next change to
+/// `contracts/hana-signer`'s source, when the bound would measure the source change rather than the toolchain.
 #[tokio::test]
 async fn login_gas_across_the_toolchain_step() -> Result<()> {
     let (_, mpc_wasm) = wasms()?;

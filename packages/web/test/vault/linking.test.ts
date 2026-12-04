@@ -151,6 +151,60 @@ async function googleAnswer(t: Tab, run: LoginRun, extra: Partial<RelayPayload> 
 const loginBody = (t: Tab) => t.browser.backend.calls.filter((c) => c.path === '/v1/login').at(-1)?.body as Record<string, unknown> | undefined;
 const linkEvents = (t: Tab) => t.events.filter((e) => e.event === 'linkChanged').map((e) => e.data);
 
+const GOOGLE_ROOT = { provider: 'google', status: 'active', effectiveAtMs: null, root: true };
+const EMAIL_PENDING = { provider: 'email', status: 'pending', effectiveAtMs: expect.any(Number), root: false };
+
+/**
+ * Holds each of the vault's own `get_account` reads (hana_account's): each reads the chain when it starts, and answers
+ * when the test settles it (with its own answer, or another). `open()` lets later reads through; `partnerCalls` counts
+ * hana_account calls that aren't the vault's own fresh reads.
+ */
+function holdAccountReads(t: Tab) {
+  const v = t.vault as unknown as { readAccount(path: string): Promise<unknown>; account(fresh?: boolean): Promise<unknown> };
+  const realRead = v.readAccount.bind(v);
+  const realAccount = v.account.bind(v);
+  const held: { settle(answer?: Promise<unknown>): void }[] = [];
+  let path = '';
+  let open = false;
+  let partner = 0;
+  vi.spyOn(v, 'readAccount').mockImplementation((p: string) => {
+    path = p;
+    const own = realRead(p);
+    if (open) return own;
+    own.catch(() => undefined);
+    return new Promise((resolve, reject) => held.push({ settle: (answer = own) => void answer.then(resolve, reject) }));
+  });
+  vi.spyOn(v, 'account').mockImplementation((fresh?: boolean) => {
+    if (!fresh) partner += 1;
+    return realAccount(fresh);
+  });
+  return {
+    held,
+    partnerCalls: () => partner,
+    /** A read of the chain as it is now (the last read's path). */
+    readNow: () => {
+      const r = realRead(path);
+      r.catch(() => undefined);
+      return r;
+    },
+    open: () => {
+      open = true;
+    },
+  };
+}
+
+/** hana.linkAccount({method: 'email'}) through its popup (as in the test below): the reply. */
+async function linkEmailByHand(t: Tab, b: Browser) {
+  const pending = t.request('hana_linkAccount', { method: 'email' });
+  const run = await popupHello(t);
+  const task = run.params.task as { prove: { commitment: { salt: number[] } } };
+  const salt = Uint8Array.from(task.prove.commitment.salt);
+  await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await issuer.token(emailClaims(run.params, { nonce: linkNewNonce(ENV.signer, SCOPE, ik(G), 'email', 0, salt) }, t.browser.timers.now)) });
+  const n2 = await notice(t, run, 2);
+  await answer(t, run, 2, { idToken: await g.token(tokenClaims({ nonce: (n2 as { prove: { nonce: string } }).prove.nonce }, {}, t.browser.timers.now)), as: 'proof' });
+  return pending;
+}
+
 /** The login body's session signature is over the linked CKD payload for its link token (D133). */
 async function signedLinked(body: Record<string, unknown>): Promise<boolean> {
   const payload = linkedCkdPayload(body.pk1 as string, body.pk2 as string, body.linkJwt as string, body.linkImmediate === true);
@@ -481,6 +535,95 @@ describe('the wallet’s sign-in methods', () => {
     t.browser.timers.advance(ACCOUNT_CACHE_MS);
     expect(((await t.request('hana_account')).result as { methods: unknown[] }).methods).toHaveLength(2);
     expect(reads()).toBe(cached + 1);
+  });
+
+  it('a link that just landed: a partner call while the vault’s own read is in flight waits for it, never the cached list from before', async () => {
+    const b = emailBrowser();
+    b.backend.opened.add(Buffer.from(ik(G)).toString('hex'));
+    const t = await tab(b);
+    await login(t, g);
+    await new Promise((r) => setTimeout(r, 20));
+    // A partner read just before the link: cached for ACCOUNT_CACHE_MS.
+    expect((await t.request('hana_account')).result).toEqual({ methods: [GOOGLE_ROOT] });
+    const h = holdAccountReads(t);
+    expect((await linkEmailByHand(t, b)).result).toMatchObject({ provider: 'email', status: 'pending' });
+    // The link has landed; the vault's own read of it is in flight.
+    expect(h.held).toHaveLength(1);
+    const acct = t.request('hana_account');
+    await t.waitUntil(() => h.partnerCalls() === 1, 'the partner call reached the vault');
+    h.held[0]!.settle();
+    expect((await acct).result).toEqual({ methods: [GOOGLE_ROOT, EMAIL_PENDING] });
+    // It joined the read in flight: no second one.
+    expect(h.held).toHaveLength(1);
+  });
+
+  it('a banner’s Cancel that just landed: a partner call while the vault’s own read is in flight gets the list without the email', async () => {
+    const b = emailBrowser();
+    b.backend.opened.add(Buffer.from(ik(G)).toString('hex'));
+    const t = await tab(b);
+    const pending = t.request('hana_login');
+    const run = await popupHello(t);
+    const emailToken = await linkToken(t, run, { join: 2, immediate: false });
+    b.backend.googleMatch = () => ({ decision: 'case_b', googleHosted: false, linkable: true, emailToken, linkImmediate: false });
+    await googleAnswer(t, run, { caseB: { linkTicket: 'T'.repeat(43), emailSub: EMAIL_SUB } });
+    expect((await pending).error).toBeUndefined();
+    const done = (await notice(t, run, 2)) as Extract<FollowNotice, { t: 'done' }>;
+    const prove = done.banners[0]!.action!.prove as { method: 'google'; nonce: string };
+    await new Promise((r) => setTimeout(r, 20));
+    expect(((await t.request('hana_account')).result as { methods: unknown[] }).methods).toHaveLength(2);
+    const h = holdAccountReads(t);
+    await answer(t, run, 2, { idToken: await g.token(tokenClaims({ nonce: prove.nonce }, {}, t.browser.timers.now)), as: 'proof' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'done', banners: [] });
+    await t.waitUntil(() => h.held.length === 1, 'the vault’s own read after the Cancel');
+    const acct = t.request('hana_account');
+    await t.waitUntil(() => h.partnerCalls() === 1, 'the partner call reached the vault');
+    h.held[0]!.settle();
+    expect((await acct).result).toEqual({ methods: [GOOGLE_ROOT] });
+  });
+
+  it('the vault’s own read after a link fails: the partner call that waited on it gets the error, nothing stale is kept, the next call reads again', async () => {
+    const b = emailBrowser();
+    b.backend.opened.add(Buffer.from(ik(G)).toString('hex'));
+    const t = await tab(b);
+    await login(t, g);
+    await new Promise((r) => setTimeout(r, 20));
+    expect((await t.request('hana_account')).result).toEqual({ methods: [GOOGLE_ROOT] });
+    const h = holdAccountReads(t);
+    await linkEmailByHand(t, b);
+    expect(h.held).toHaveLength(1);
+    const acct = t.request('hana_account');
+    await t.waitUntil(() => h.partnerCalls() === 1, 'the partner call reached the vault');
+    // NEAR can't be read (both providers down): the read fails as it would.
+    const down = [new URL(EMAIL_ENV2.rpc).origin, new URL(RPC_FALLBACK).origin];
+    for (const o of down) b.backend.rpcDown.add(o);
+    h.held[0]!.settle(h.readNow());
+    expect((await acct).error).toMatchObject({ code: 'api_unavailable', data: { reason: 'identity_unchecked' } });
+    h.open();
+    // Still within ACCOUNT_CACHE_MS of the read before the link: the list from before is never answered.
+    expect((await t.request('hana_account')).error).toMatchObject({ code: 'api_unavailable' });
+    for (const o of down) b.backend.rpcDown.delete(o);
+    expect((await t.request('hana_account')).result).toEqual({ methods: [GOOGLE_ROOT, EMAIL_PENDING] });
+  });
+
+  it('a partner read that started before a link and ends after the vault’s own read answers its caller but is not cached', async () => {
+    const b = emailBrowser();
+    b.backend.opened.add(Buffer.from(ik(G)).toString('hex'));
+    const t = await tab(b);
+    await login(t, g);
+    await new Promise((r) => setTimeout(r, 20));
+    t.browser.timers.advance(ACCOUNT_CACHE_MS);
+    const h = holdAccountReads(t);
+    const before = t.request('hana_account');
+    await t.waitUntil(() => h.held.length === 1, 'the partner read before the link');
+    await linkEmailByHand(t, b);
+    expect(h.held).toHaveLength(2);
+    // The vault's own read lands first, then the older one.
+    h.held[1]!.settle();
+    await new Promise((r) => setTimeout(r, 0));
+    h.held[0]!.settle();
+    expect((await before).result).toEqual({ methods: [GOOGLE_ROOT] });
+    expect((await t.request('hana_account')).result).toEqual({ methods: [GOOGLE_ROOT, EMAIL_PENDING] });
+    expect(h.held).toHaveLength(2);
   });
 
   it('hana.account() logged out is 4100', async () => {

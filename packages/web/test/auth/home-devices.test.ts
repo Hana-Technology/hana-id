@@ -56,7 +56,10 @@ interface Harness {
   answer: (url: URL, call: Call) => Response | Promise<Response>;
   identity: HomeIdentity | null;
   signedOut: number;
-  /** The clock the section reads (D897); unset, the real one. */
+  /**
+   * The clock the section reads (D897); null, the real one. Starts at T0, the fixtures' time: on the real clock their
+   * sign-ins expire at T0 + 11 hours (2027-01-15 19:00 UTC), and every list would then read as empty.
+   */
   nowMs: number | null;
   timers: { run: () => void; at: number; live: boolean }[];
   /** Moves the clock on and runs every timer then due. */
@@ -80,7 +83,7 @@ async function start(o: { search?: string; isGesture?: boolean } = {}): Promise<
     calls,
     identity,
     signedOut: 0,
-    nowMs: null,
+    nowMs: T0,
     timers: [],
     answer: (_url: URL): Response | Promise<Response> => json(200, { scopes: [], nextCursor: null }),
   } as unknown as Harness;

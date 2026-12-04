@@ -142,7 +142,7 @@ export function decodeHomeIdentity(header: string): HomeIdentityHeader | null {
 
 export const CONSENT_ID_BYTES = 16;
 /**
- * The auto-approve person check (D539, D967, D971): a consent kept with a saved sign-in may auto-sign only while a
+ * The auto-approve person check: a consent kept with a saved sign-in may auto-sign only while a
  * person pressed something in Journear's own window for that sign-in (the sign-in itself, an approval, an Allow)
  * within this long, or within the app's idle limit when that is shorter. One number for the API, which enforces it on
  * its own clock (`consentStatus`), and the vault, which acts on the answer.

@@ -134,7 +134,7 @@ export const vaultPayload = {
   /** create share: utf8("share") ‖ borsh(parentOrigin), with shareId = 16 zero bytes and counter 0. */
   createShare: (parentOrigin: string): Bytes => concatBytes(utf8('share'), borshString(parentOrigin)),
   unlock: (): Bytes => utf8('unlock'),
-  /** A quiet tab's unlock (D971): sent to /v1/vault/unlock with `wake: true`; the API counts it as nobody's use. */
+  /** A quiet tab's unlock: sent to /v1/vault/unlock with `wake: true`; the API counts it as nobody's use. */
   wake: (): Bytes => utf8('wake'),
   touch: (): Bytes => utf8('touch'),
   revoke: (): Bytes => utf8('revoke'),

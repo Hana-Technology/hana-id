@@ -283,7 +283,7 @@ at the top). A new environment means a new release.
 ### Release notes
 
 **0.5.3** (after 0.5.2, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
-environments: `sandbox-dev`). Code written for 0.5.2 builds as it is: no type changed, and nothing the SDK does
+environments: `sandbox-dev`). Code written for 0.5.2 builds as it is: no type you use changed, and nothing the SDK does
 changed. One sentence for your users changed. Replace all the tarballs you use together (they depend on each other at
 `^0.5.3`). Coming from 0.5.1 or earlier, follow those steps first, then these.
 

@@ -295,7 +295,8 @@ async function toastInView(home: Page, s: { width: number; height: number }): Pr
     if (navigator.clipboard) Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: ok.writeText });
     else Object.defineProperty(navigator, 'clipboard', { configurable: true, value: ok });
   });
-  await home.locator('#home-copy-evm').click();
+  // D967: the addresses can't be copied before the wallet is opened; the Support ID's Copy makes the same toast.
+  await home.locator('#home-copy-support').click();
   const toast = home.locator('.home-toasts .jp-toast').last();
   await expect(toast).toBeVisible();
   const r = await toast.evaluate((el) => {

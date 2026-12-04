@@ -16,7 +16,7 @@ import type { BrowserContext, Page, TestInfo } from '@playwright/test';
 import type { GoogleStub } from '../src/google-stub.ts';
 import { API_URL, AUTH_ORIGIN, ISSUER_URL, NEAR_RPC, NEAR_RPC_FALLBACK, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
 import { type App, chooseAccount, clickAction, clickClosing, clickMayClose, actionUnderSentence, clickUntilTaken, closeOf, errorOf, expect, newApp, okValue, openPartner, peek, runAction, seenText, test, waitPersisted, walletDirectory } from './fixtures.ts';
-import { HOME_CORS, homeTab, signIn } from './home-steps.ts';
+import { HOME_CORS, homeTab, shortAddress, signIn } from './home-steps.ts';
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
 const PHONE = { width: 390, height: 844 };
@@ -334,7 +334,7 @@ test('a link that took effect: listed with where to remove it; removed from its 
   await home2.goto(`${AUTH_ORIGIN}/home`);
   await homeEmailSignIn(home2, to);
   await openApp(home2, scopeId, name);
-  await expect(home2.locator('#home-address-stellar')).toHaveText(own.stellar);
+  await expect(home2.locator('#home-address-short-stellar')).toHaveText(shortAddress(own.stellar));
   await home2.locator('#home-sign-ins-show').click();
   await expect(signInRows(home2)).toHaveCount(1);
   await expect(signInRows(home2).first()).toHaveAttribute('data-kind', 'email');

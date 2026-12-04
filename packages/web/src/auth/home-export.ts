@@ -119,6 +119,22 @@ export const HOME_EXPORT_OFF_TEXT: Readonly<Record<HomeExportOff, string>> = Obj
   unknown: `${BRAND.company} hasn’t checked this app yet. Use “Check now” above, then come back here.`,
 });
 
+/**
+ * Said where an address on record differs from the wallet's own, once the wallet is open: here, above the addresses
+ * worked out from its key, and on the wallet's Addresses tab (home-page.ts, D967), which then shows the wallet's own.
+ */
+export const HOME_EXPORT_MISMATCH_TEXT = `${BRAND.company}’s record shows a different address for this wallet. The addresses below come from the wallet itself, worked out on this page.`;
+/** Under the opened wallet's addresses (D967): where they can be copied (the Addresses tab shows them in full now). */
+export const HOME_EXPORT_COPY_HINT = 'To copy an address, go back to “Addresses”.';
+
+/**
+ * Whether an address on record is the wallet's own for its chain (D755: a NEAR account on record is compared with
+ * NEAR's, never EVM's). An EVM address is compared without its checksum's letter case; the others exactly.
+ */
+export function sameAddress(chain: HomeAddress['chain'], recorded: string, derived: string): boolean {
+  return chain === 'evm' ? recorded.toLowerCase() === derived.toLowerCase() : recorded === derived;
+}
+
 /** The heading of NEAR's notes (D780). */
 export const HOME_EXPORT_NEAR_NOTES_TITLE = 'Before you move a NEAR account';
 
@@ -185,6 +201,13 @@ export interface HomeExport {
    * same element is handed back while the app stays the same, so a re-render of the page around it changes nothing.
    */
   view(scope: HomeScope, fromLink: boolean): HTMLElement;
+  /**
+   * The section's "Show how to move it", from elsewhere on the wallet's page (D967: the Addresses tab's "Open your
+   * wallet", a real click there): expands the section shown by `view`, as its own button does. Starts nothing more.
+   */
+  expand(): void;
+  /** Why this page can't open `scope`'s wallet for the signed-in account, or null when it can (D967: the Addresses tab's words). */
+  offFor(scope: HomeScope, fromLink: boolean): HomeExportOff | null;
   /** The user left the app's page, signed out, or the page is going away: erase everything and collapse. */
   leave(): void;
   /** Hana Home's own sign-in is starting: a per-app sign-in that hasn't finished gives way to it. */
@@ -764,7 +787,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
         return;
       }
       // Each chain against its own derived address (D755: a NEAR account on record is compared with NEAR's, never EVM's).
-      const differs = s.addresses.some((a) => (a.chain === 'stellar' ? a.address !== opened.stellar : a.chain === 'near' ? a.address !== opened.near : a.address.toLowerCase() !== opened.evm.toLowerCase()));
+      const differs = s.addresses.some((a) => !sameAddress(a.chain, a.address, opened[a.chain]));
       // Where the pairing check alone doesn't prove the key is the user's, a difference from the record stops the move,
       // as the export window stops on a difference from the vault's address: a root's path (two lying providers could
       // name a root whose owner can forge an answer for it), and an answer the page looked up on NEAR itself rather than
@@ -854,9 +877,10 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
           title('Your wallet is open'),
           exportSteps(d, 2),
           mismatch
-            ? alert(d, 'warning', { class: 'warn', attrs: { id: 'home-export-mismatch' } }, `${BRAND.company}’s record shows a different address for this wallet. The addresses below come from the wallet itself, worked out on this page.`)
+            ? alert(d, 'warning', { class: 'warn', attrs: { id: 'home-export-mismatch' } }, HOME_EXPORT_MISMATCH_TEXT)
             : null,
           addressRows(addresses),
+          d.h('p', { class: 'muted', attrs: { id: 'home-export-copy-hint' } }, HOME_EXPORT_COPY_HINT),
           d.h('p', {}, 'Choose the key to show: the Stellar key for a Stellar wallet app, the Ethereum-style key for an Ethereum wallet app, the NEAR key for a NEAR wallet app.'),
           d.h('div', { class: 'actions start' }, button('Stellar key', 'home-export-stellar', () => choose('stellar')), button('Ethereum-style key', 'home-export-evm', () => choose('evm')), button('NEAR key', 'home-export-near', () => choose('near'))),
           d.h('p', { class: 'muted' }, `The wallet locks again 5 minutes after you signed in, when you leave “Move wallet”, and when you close or reload ${BRAND.home}.`),
@@ -1063,6 +1087,11 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
         if (changed && (state === 'closed' || state === 'intro')) render();
       }
       return root;
+    },
+    expand,
+    offFor(s, link) {
+      const r = homeExportRoute(s, deps.config(), link, deps.session()?.account.provider ?? 'google', deps.email !== null);
+      return typeof r === 'string' ? r : null;
     },
     leave,
     yieldChild() {

@@ -895,6 +895,32 @@ button.home-row:focus-visible {
   padding: var(--jp-space-3) var(--jp-space-4) 0;
 }
 
+/* D967: why the addresses are short, and "Open your wallet", at the card's top. */
+.home-addresses > #home-addresses-closed {
+  padding: var(--jp-space-4);
+  border-bottom: 1px solid var(--jp-border);
+}
+
+.home-addresses > #home-addresses-closed p {
+  margin: 0;
+}
+
+.home-addresses > #home-addresses-closed .actions {
+  margin-top: var(--jp-space-3);
+}
+
+/* Inside the card's padding: the system's alert is 100% wide, which with a margin would run past the card. */
+.home-addresses > #home-address-mismatch {
+  width: auto;
+  margin: var(--jp-space-4) var(--jp-space-4) 0;
+}
+
+/* D967: an address from Journear's records only, in short form: never selected, so never copied, even in part. */
+.home-address-short {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 .home-address {
   padding: var(--jp-space-4);
   min-width: 0;

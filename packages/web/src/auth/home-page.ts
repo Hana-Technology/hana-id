@@ -46,12 +46,15 @@
 //   string, and no partner string becomes a link.
 // - The page drops its opener at load, refuses to run framed, takes messages only from its own child window, and acts
 //   only on real clicks in its own page.
+// - A wallet address the page has only from the list (Journear's records, which a compromised API or D1 could change)
+//   is never offered for copying (D967): it is shown short, not selectable, with no Copy and no explorer link, until the
+//   wallet is opened on this page (home-export.ts) and the address worked out here from the wallet's own key.
 import { ApiError, HOME_EMAIL_AUDIENCE, type Jwk, RELAY_KEY_BYTES, type RelayReadResponse, type WindowMessage, base64UrlEncode, decryptRelayPayload, isJsonFormToken, isRelayToken, parseWindowMessage, randomBytes, relayIdFor, sessionKeyFailure, verifyGoogleIdToken } from '@hana-id/core';
 import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
 import type { AuthApi } from './api.ts';
 import { ServerClock } from './clock.ts';
-import { type Child, type Dom, addressText, dom, headingText, maskedAddress, originText, supportCode, supportRequest } from './dom.ts';
+import { type Child, type Dom, addressText, dom, headingText, maskedAddress, originText, shortAddress, supportCode, supportRequest } from './dom.ts';
 import { sessionKeyText } from './errors.ts';
 import { googleKeys } from './google-keys.ts';
 import { HOME_APP_ID, HOME_MAX_APPS, HOME_MAX_SCOPE_APPS, HOME_SEARCH_MAX, HOME_SEARCH_MIN, type HomeAddress, type HomeApi, type HomeApp, type HomeAppsPage, type HomeAppsQuery, type HomeConfig, type HomeCoverage, type HomeIdentity, type HomeScope, newHomeIdentity } from './home-api.ts';
@@ -59,7 +62,7 @@ import { HOME_DEVICES_TITLE, type HomeDevices, devicesLinked, startHomeDevices }
 import { HOME_NAME_TITLE, type HomeProfileSection, startHomeProfile } from './home-profile.ts';
 import { type HomeSignIns, startHomeSignIns } from './home-sign-ins.ts';
 import { EMAIL_SUB_RE, type HomeEmailApi, type HomeEmailStep, emailTokenClaims, homeEmailStep } from './home-email.ts';
-import { type HomeExport, type HomeExportState, homeExportRoute, startHomeExport } from './home-export.ts';
+import { HOME_EXPORT_MISMATCH_TEXT, type HomeExport, type HomeExportState, homeExportRoute, sameAddress, startHomeExport } from './home-export.ts';
 import { type HomeProblem, homeProblem } from './home-problems.ts';
 import { type ExportClipboard, type ScreenGuard, browserClipboard as exportClipboard, screenGuard } from './key-reveal.ts';
 import type { NearReader } from './near-rpc.ts';
@@ -144,6 +147,16 @@ export const HOME_TEXT = Object.freeze({
   moreAppsButton: 'Show all apps',
   moreAppsCap: (shown: number, left: number): string => `${BRAND.home} can show only ${shown} apps here, so ${left === 1 ? 'that one can’t' : `those ${left} can’t`} be listed.`,
   noAddress: `${BRAND.company} has no address on record for this wallet yet.`,
+  /**
+   * D967: an address that comes only from Journear's records (the API's list) is shown in short form, with no Copy and
+   * no explorer link, until the wallet is opened on this page and its own addresses are worked out here. Above the
+   * short addresses, one of these, by whether this page can open the wallet; the button goes to "Move wallet" and
+   * expands it (the one way Home opens a wallet).
+   */
+  addressesClosed: 'Only the start and end of each address are shown. Open your wallet to see the full address and copy it. This makes sure the address you copy is really yours.',
+  addressesOpen: 'Open your wallet',
+  addressesCantOpen: `Only the start and end of each address are shown, because ${BRAND.company} can’t open this wallet here. To copy an address, use the app itself.`,
+  addressesFromLink: `Only the start and end of each address are shown. You came here through a link, so ${BRAND.home} won’t open this wallet now. To copy an address, open ${BRAND.home} yourself, without the link.`,
   /**
    * D925 (D913 question 10): on a wallet several partners' apps share (a scope Journear marked), the organisation behind
    * them can see which of them the person uses. Home doesn't hold that organisation's name, so it isn't named (to
@@ -550,7 +563,11 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   const emailApi: HomeEmailApi | null = deps.email ?? null;
   const emailOpen = (): boolean => emailApi !== null && config?.emailSignIn === true;
 
-  /** Addresses of wallets opened in this page, by listing: shown where Hana had none on record. Memory only. */
+  /**
+   * Addresses of wallets opened in this page, by listing (worked out here from the wallet's own key, home-export.ts):
+   * the only addresses shown in full, with Copy and an explorer link (D967). Kept for the sign-in (a public value, not
+   * a secret); cleared with the screen. Memory only.
+   */
   const opened = new Map<string, HomeAddress[]>();
 
   let warnTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1492,6 +1509,16 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   }
 
   /**
+   * D967: the Addresses tab's "Open your wallet" (a real click): "Move wallet", with its section expanded, exactly as
+   * choosing the tab and "Show how to move it" would. Nothing more starts: the person still presses "Sign in again".
+   */
+  function openToCopy(): void {
+    if (viewing.kind !== 'wallet') return;
+    selectTab('move');
+    if (viewing.kind === 'wallet' && viewing.tab === 'move') moving.expand();
+  }
+
+  /**
    * D901: the wallet's entry on screen now shows `v` (memory only: the entry keeps its marker, nothing is written to the
    * browser). The front page's step is never replaced: with no entry for this wallet (a browser that refused one),
    * nothing changes; when the wallet's entry is still waiting for the page's own Back to finish, the entry it gets is
@@ -2419,11 +2446,36 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     const cover = coverageText(scope.coverage, scope.mine, false, scope.apps.length);
     const stellar = STELLAR_ACCOUNT_URL[env.network];
     const nearExplorer = NEAR_ACCOUNT_URL[env.network];
-    // Addresses on record, or, where Hana has none, those of the wallet the user opened here in this page.
-    const fromWallet = scope.addresses.length === 0 ? (opened.get(scope.scopeId) ?? []) : [];
-    const shown: readonly HomeAddress[] = scope.addresses.length > 0 ? scope.addresses : fromWallet;
+    // D967: an address is shown in full, with Copy and an explorer link, only once the wallet was opened on this page and
+    // the address was worked out here from its own key. Until then an address from the list (Journear's records, which a
+    // compromised API or D1 could change) is shown in short form: not selectable, no Copy, no link, and its full form
+    // nowhere in the page (no attribute, label or title carries it). Once open, each chain on record shows the wallet's
+    // own address, never the record's; where they differ, the page says so (the move flow's words). Where Journear has
+    // no address on record, the opened wallet's three are shown, as before.
+    const own = opened.get(scope.scopeId) ?? null;
+    const fromWallet = scope.addresses.length === 0 ? (own ?? []) : [];
+    const shown: readonly { chain: HomeAddress['chain']; address: string; full: boolean }[] =
+      scope.addresses.length > 0
+        ? scope.addresses.map((a) => {
+            const mineToo = own?.find((o) => o.chain === a.chain);
+            return mineToo ? { chain: a.chain, address: mineToo.address, full: true } : { chain: a.chain, address: a.address, full: false };
+          })
+        : fromWallet.map((a) => ({ ...a, full: true }));
+    const differs = own !== null && scope.addresses.some((a) => {
+      const o = own.find((x) => x.chain === a.chain);
+      return o !== undefined && !sameAddress(a.chain, a.address, o.address);
+    });
+    const short = shown.some((a) => !a.full);
     const addressRows = shown.map((a) => {
       const name = ADDRESS_NAME[a.chain];
+      if (!a.full) {
+        return d.h(
+          'div',
+          { class: 'home-address' },
+          d.h('p', { class: 'home-address-label' }, ADDRESS_LABEL[a.chain]),
+          d.h('p', { class: 'mono home-address-value home-address-short', attrs: { id: `home-address-short-${a.chain}` } }, shortAddress(a.address)),
+        );
+      }
       return d.h(
         'div',
         { class: 'home-address' },
@@ -2436,6 +2488,17 @@ export function startHomePage(deps: HomePageDeps): HomePage {
         a.chain === 'near' && nearExplorer ? d.h('p', { class: 'home-address-more' }, d.h('a', { class: 'explorer', attrs: { href: `${nearExplorer.url}${encodeURIComponent(a.address)}`, target: '_blank', rel: 'noopener noreferrer' } }, `View on ${nearExplorer.name}`, icon(d, 'ext'))) : null,
       );
     });
+    // D967: above short addresses, why they are short and how to get them in full: open the wallet (the move flow's
+    // sign-in again, on "Move wallet"), unless this page can't open it (a link, or no way in).
+    const off = short ? moving.offFor(scope, fromLink) : null;
+    const closedNote = short
+      ? d.h(
+          'div',
+          { class: 'home-addresses-closed', attrs: { id: 'home-addresses-closed' } },
+          d.h('p', { class: 'muted', attrs: { id: 'home-addresses-closed-line' } }, off === 'none' ? HOME_TEXT.addressesCantOpen : off === 'link' ? HOME_TEXT.addressesFromLink : HOME_TEXT.addressesClosed),
+          off === 'none' || off === 'link' ? null : d.h('div', { class: 'actions start' }, button(HOME_TEXT.addressesOpen, () => openToCopy(), { id: 'home-open-wallet', sm: true, icon: 'wallet' })),
+        )
+      : null;
     // D755: NEAR is on record only once the user signed in to this app through an SDK of 0.4.0 or later; say so plainly.
     if (shown.length > 0 && !shown.some((a) => a.chain === 'near')) {
       addressRows.push(
@@ -2506,6 +2569,8 @@ export function startHomePage(deps: HomePageDeps): HomePage {
                   'div',
                   { class: 'home-addresses' },
                   fromWallet.length > 0 ? d.h('p', { class: 'muted', attrs: { id: 'home-opened-note' } }, 'From the wallet you opened on this page. Journear had no address on record for you here.') : null,
+                  closedNote,
+                  differs ? alert(d, 'warning', { class: 'warn', attrs: { id: 'home-address-mismatch' } }, HOME_EXPORT_MISMATCH_TEXT) : null,
                   ...addressRows,
                   // The copy line, at the card's foot (its space kept, so nothing anywhere moves when it speaks).
                   copyLine.box,

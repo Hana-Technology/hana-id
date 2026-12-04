@@ -52,6 +52,12 @@ export async function signIn(page: Page, button = 'Continue with Google', accoun
   await chooseAccount(child, account);
 }
 
+/**
+ * An address as the Addresses tab shows it before the wallet is opened on the page (D967, packages/web `shortAddress`):
+ * its first 6 and last 4 characters around an ellipsis.
+ */
+export const shortAddress = (address: string): string => `${address.slice(0, 6)}…${address.slice(-4)}`;
+
 /** What the API's answers to the auth origin carry. */
 export const HOME_CORS = { 'access-control-allow-origin': AUTH_ORIGIN, 'access-control-allow-headers': 'content-type, x-hana-home', 'access-control-allow-methods': 'GET, POST, OPTIONS', vary: 'Origin' };
 

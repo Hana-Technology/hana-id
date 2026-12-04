@@ -16,7 +16,7 @@ import type { BrowserContext, Page, Route, TestInfo } from '@playwright/test';
 import type { GoogleStub } from '../src/google-stub.ts';
 import { API_URL, AUTH_ORIGIN, GOOGLE_CLIENT_ID, ISSUER_URL, NEAR_RPC, NEAR_RPC_FALLBACK } from '../src/stack.ts';
 import { type RequestLog, chainView, chooseAccount, clickAction, clickClosing, clickMayClose, clickUntilTaken, closeOf, expect, guardedClick, login, newApp, okValue, openPartner, runAction, test, waitPersisted, walletDirectory } from './fixtures.ts';
-import { HOME_CORS, homeRow, homeTab, routeApps, shots, signIn } from './home-steps.ts';
+import { HOME_CORS, homeRow, homeTab, routeApps, shortAddress, shots, signIn } from './home-steps.ts';
 
 const HOME_LOGIN = `${API_URL}/v1/home/login`;
 const HIDDEN = '••••••••';
@@ -128,7 +128,7 @@ test('a wallet made by a partner login is opened in Passport Home and its Stella
   await home.goto(`${AUTH_ORIGIN}/home?appId=${app.appId}`);
   popups = 0;
   await signIn(home);
-  await expect(home.locator('#home-address-stellar')).toHaveText(wallet.stellar);
+  await expect(home.locator('#home-address-short-stellar')).toHaveText(shortAddress(wallet.stellar));
   await homeTab(home, 'Move wallet');
   await expect(s.open).toBeVisible();
   await expect(s.root.locator('button')).toHaveCount(1);

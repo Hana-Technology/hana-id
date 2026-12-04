@@ -560,7 +560,7 @@ describe('your apps', () => {
     expect(document.getElementById('home-support-line')?.textContent).toBe('Give this to the app’s support team if you need help. It doesn’t reveal your email or your Google account.');
   });
 
-  it('opens an app’s page: addresses, an explorer link for Stellar only, the Support ID, copy', async () => {
+  it('opens an app’s page: addresses in short form (D967), no explorer link, the Support ID, copy', async () => {
     const h = await ready();
     h.answer = LIST;
     await h.signIn();
@@ -573,28 +573,27 @@ describe('your apps', () => {
     expect(document.activeElement?.id).toBe('home-app-title');
     expect(document.getElementById('home-app-label')?.textContent).toBe('Apps that use this wallet');
     expect([...document.querySelectorAll('.home-app-all .home-app-name strong')].map((x) => x.textContent)).toEqual(['Sodax', 'Sodax Earn']);
-    expect(document.getElementById('home-address-stellar')?.textContent).toBe(G);
-    expect(document.getElementById('home-address-evm')?.textContent).toBe(EVM);
+    // D967: the addresses on record are the API's word: short, with no Copy and no link, until the wallet is opened here.
+    expect(document.getElementById('home-address-short-stellar')?.textContent).toBe('GA7QYN…VSGZ');
+    expect(document.getElementById('home-address-short-evm')?.textContent).toBe('0x2c75…5c23');
+    expect(document.getElementById('home-address-stellar')).toBeNull();
+    expect(document.getElementById('home-copy-stellar')).toBeNull();
     expect(document.getElementById('home-support-id')?.textContent).toBe('HANA-AB12-CD34');
     // PR 122's review: a wallet two apps use reads "these apps".
     expect(pageText()).toContain('If these apps shut down, you can still sign in to this wallet through Journear.');
     expect(document.querySelector('#home-coverage .sr-only')?.textContent).toBe('Does this wallet need these apps? No. ');
-    const links = [...document.querySelectorAll('#app a')] as HTMLAnchorElement[];
-    expect(links.map((a) => a.getAttribute('href'))).toEqual([`https://stellar.expert/explorer/testnet/account/${G}`]);
-    expect(links[0]?.getAttribute('rel')).toBe('noopener noreferrer');
+    expect([...document.querySelectorAll('#app a')]).toHaveLength(0);
     // Opening a page whose coverage is known reads nothing.
     expect(h.appCalls()).toHaveLength(1);
 
-    h.click('home-copy-stellar');
-    await h.page.idle();
-    expect(h.clipboard.writeText).toHaveBeenCalledWith(G);
-    // A copy that worked is a toast (D765), outside the page's content; the inline status line stays empty.
-    expect([...document.querySelectorAll('.home-toasts .jp-toast')].map((t) => t.textContent)).toEqual(['Copied the Stellar address.']);
-    expect(document.querySelector('.home-toasts .jp-toast')?.getAttribute('role')).toBe('status');
-    expect(document.getElementById('home-copied')?.textContent).toBe('');
     h.click('home-copy-support');
     await h.page.idle();
+    expect(h.clipboard.writeText).toHaveBeenCalledTimes(1);
     expect(h.clipboard.writeText).toHaveBeenLastCalledWith('HANA-AB12-CD34');
+    // A copy that worked is a toast (D765), outside the page's content; the inline status line stays empty.
+    expect([...document.querySelectorAll('.home-toasts .jp-toast')].map((t) => t.textContent)).toEqual(['Copied the Support ID.']);
+    expect(document.querySelector('.home-toasts .jp-toast')?.getAttribute('role')).toBe('status');
+    expect(document.getElementById('home-copied')?.textContent).toBe('');
 
     h.click('home-back');
     expect(h.page.openScope).toBeNull();
@@ -610,11 +609,11 @@ describe('your apps', () => {
     await h.signIn();
     (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
     h.clipboard.writeText.mockRejectedValueOnce(new Error('denied'));
-    h.click('home-copy-stellar');
+    h.click('home-copy-support');
     await h.page.idle();
-    expect(document.getElementById('home-copied')?.textContent).toBe('This browser didn’t allow the copy. Select the Stellar address and copy it yourself.');
+    expect(document.getElementById('home-copied')?.textContent).toBe('This browser didn’t allow the copy. Select the Support ID and copy it yourself.');
     expect(document.querySelectorAll('.home-toasts .jp-toast')).toHaveLength(0);
-    h.click('home-copy-stellar');
+    h.click('home-copy-support');
     await h.page.idle();
     // A copy that works clears the hand-copy line and says so in a toast instead.
     expect(document.getElementById('home-copied')?.textContent).toBe('');
@@ -633,7 +632,7 @@ describe('your apps', () => {
     expect(document.getElementById('home-empty')?.classList.contains('jp-empty')).toBe(true);
   });
 
-  it('shows a NEAR account with its copy and explorer link; a listing without one says so plainly (D755)', async () => {
+  it('shows a NEAR account on record in short form like the others (D967); a listing without one says so plainly (D755)', async () => {
     const NEAR = 'ab'.repeat(32);
     const h = await ready();
     h.answer = () =>
@@ -645,17 +644,19 @@ describe('your apps', () => {
     await h.signIn();
     (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
     expect([...document.querySelectorAll('.home-address-label')].map((x) => x.textContent)).toEqual(['Stellar', 'Ethereum-style (Ethereum and similar networks)', 'NEAR']);
-    expect(document.getElementById('home-address-near')?.textContent).toBe(NEAR);
+    expect([...document.querySelectorAll('.home-address-short')].map((x) => [x.id, x.textContent])).toEqual([
+      ['home-address-short-stellar', 'GA7QYN…VSGZ'],
+      ['home-address-short-evm', '0x2c75…5c23'],
+      ['home-address-short-near', 'ababab…abab'],
+    ]);
+    expect(document.getElementById('home-address-near')).toBeNull();
     expect(document.getElementById('home-no-near')).toBeNull();
-    const links = [...document.querySelectorAll('#app a')].map((a) => a.getAttribute('href'));
-    expect(links).toEqual([`https://stellar.expert/explorer/testnet/account/${G}`, `https://testnet.nearblocks.io/address/${NEAR}`]);
-    h.click('home-copy-near');
-    await h.page.idle();
-    expect(h.clipboard.writeText).toHaveBeenCalledWith(NEAR);
-    expect([...document.querySelectorAll('.home-toasts .jp-toast')].at(-1)?.textContent).toBe('Copied the NEAR account.');
+    expect([...document.querySelectorAll('#app a')]).toHaveLength(0);
+    expect(document.querySelectorAll('[id^="home-copy-"]:not(#home-copy-support)')).toHaveLength(0);
+    for (const full of [G, EVM, NEAR]) expect(document.documentElement.outerHTML).not.toContain(full);
     h.click('home-back');
     (document.querySelector('.home-row[data-scope="s2"]') as HTMLElement).click();
-    expect(document.getElementById('home-address-near')).toBeNull();
+    expect(document.getElementById('home-address-short-near')).toBeNull();
     expect(document.getElementById('home-no-near')?.textContent).toBe('No NEAR account on record here yet. It appears after you next sign in to this app, if the app uses NEAR.');
     expect(pageText()).not.toContain('alice.testnet');
   });
@@ -912,8 +913,8 @@ describe('partner strings are text only', () => {
     check();
     expect(root.querySelector('.home-app-all .home-app-name strong')?.textContent).toBe(XSS);
     // A malformed address or Support ID is left out, never shown.
-    expect(document.getElementById('home-address-stellar')).toBeNull();
-    expect(document.getElementById('home-address-evm')?.textContent).toBe(EVM);
+    expect(document.getElementById('home-address-short-stellar')).toBeNull();
+    expect(document.getElementById('home-address-short-evm')?.textContent).toBe('0x2c75…5c23');
     expect(document.getElementById('home-support-id')).toBeNull();
     expect(root.querySelectorAll('a')).toHaveLength(0);
   });
@@ -1243,7 +1244,7 @@ describe('Back and Forward inside Home (D893)', () => {
     await flush();
     expect(h.page.view).toBe('wallet');
     expect(h.page.openScope).toBe('s1');
-    expect(document.getElementById('home-address-stellar')?.textContent).toBe(G);
+    expect(document.getElementById('home-address-short-stellar')?.textContent).toBe('GA7QYN…VSGZ');
     expect(document.activeElement?.id).toBe('home-app-title');
     expect(hist.entries).toHaveLength(2);
     expect(h.calls).toHaveLength(calls);
@@ -1371,7 +1372,7 @@ describe('Back and Forward inside Home (D893)', () => {
       expect(h.page.stage).toBe('signed_out');
       expect(document.getElementById('home-sign-in')).not.toBeNull();
       expect(document.querySelector('.home-row')).toBeNull();
-      expect(document.getElementById('home-address-stellar')).toBeNull();
+      expect(document.getElementById('home-address-short-stellar')).toBeNull();
       expect(document.documentElement.outerHTML).not.toContain(G);
     }
     expect(h.calls).toHaveLength(calls);
@@ -1396,7 +1397,7 @@ describe('Back and Forward inside Home (D893)', () => {
     expect(h.page.view).toBe('front');
     expect(row('s9')).not.toBeNull();
     expect(document.querySelector('[data-scope="s1"]')).toBeNull();
-    expect(document.getElementById('home-address-stellar')).toBeNull();
+    expect(document.getElementById('home-address-short-stellar')).toBeNull();
   });
 
   it('a reload signs out (D553): the entries the page before left show the signed-out page, and after a sign-in only the list', async () => {
@@ -1578,7 +1579,7 @@ describe('a wallet’s tabs (D895)', () => {
       expect(panel(which).getAttribute('aria-labelledby')).toBe(`home-tab-${which}`);
     }
     expect([panel('addresses').hidden, panel('security').hidden, panel('move').hidden]).toEqual([false, true, true]);
-    expect(panel('addresses').contains(document.getElementById('home-address-stellar'))).toBe(true);
+    expect(panel('addresses').contains(document.getElementById('home-address-short-stellar'))).toBe(true);
     expect(panel('security').contains(document.getElementById('home-sign-ins'))).toBe(true);
     expect(panel('move').contains(document.getElementById('home-export'))).toBe(true);
     expect(h.page.tab).toBe('addresses');
@@ -2256,7 +2257,7 @@ describe('the sign-in’s end', () => {
     expect(h.page.stage).toBe('signed_in');
     expect(document.getElementById('home-ended')?.textContent).toContain('has ended. Everything on screen stays.');
     expect(document.getElementById('home-content')?.innerHTML).toBe(before);
-    expect(document.getElementById('home-address-stellar')?.textContent).toBe(G);
+    expect(document.getElementById('home-address-short-stellar')?.textContent).toBe('GA7QYN…VSGZ');
 
     // Nothing is sent after the end: not by the page on its own, however long it waits, and not by a click.
     advance(60 * MIN);
@@ -2668,5 +2669,118 @@ describe('“Ways to sign in” on the page (home-sign-ins.ts, D874)', () => {
     (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
     expect(h.page.signIns.state).toBe('closed');
     expect(views).toHaveLength(4);
+  });
+});
+
+describe('D967: an address from the records alone is never offered for copying', () => {
+  const NEAR = 'cd'.repeat(32);
+  const G2 = 'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H';
+  const EVM2 = '0x52908400098527886E0F7030069857D2E4169EE7';
+  const LIST = () =>
+    json(200, {
+      scopes: [mine('s1', { addresses: [{ chain: 'stellar', address: G }, { chain: 'evm', address: EVM }, { chain: 'near', address: NEAR }] }), mine('s2', { addresses: [{ chain: 'stellar', address: G2 }, { chain: 'evm', address: EVM2 }] }), mine('s3', { addresses: [] }), scope('s4')],
+      nextCursor: null,
+    });
+  const openRow = (id: string): void => (document.querySelector(`.home-row[data-scope="${id}"]`) as HTMLElement).click();
+  /** Every attribute value and text of the page in one string: ids, labels, titles, data attributes, links. */
+  const everything = (): string => document.documentElement.outerHTML;
+
+  it('before the wallet is opened: short form, not selectable, no Copy, no link, and the full address nowhere in the page', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    openRow('s1');
+    expect(h.page.tab).toBe('addresses');
+    const rows = [...document.querySelectorAll('#home-panel-addresses .home-address')];
+    expect(rows.map((r) => [r.querySelector('.home-address-label')?.textContent, r.querySelector('.home-address-value')?.textContent])).toEqual([
+      ['Stellar', 'GA7QYN…VSGZ'],
+      ['Ethereum-style (Ethereum and similar networks)', '0x2c75…5c23'],
+      ['NEAR', 'cdcdcd…cdcd'],
+    ]);
+    // The short form is marked not selectable (home.css `.home-address-short`: user-select none).
+    for (const r of rows) expect(r.querySelector('.home-address-value')?.classList.contains('home-address-short')).toBe(true);
+    // No Copy but the Support ID's, no explorer link, no full address anywhere: text, attributes, names, titles.
+    expect([...document.querySelectorAll('#app button')].filter((b) => b.textContent === 'Copy').map((b) => b.id)).toEqual(['home-copy-support']);
+    expect(document.querySelectorAll('#app a')).toHaveLength(0);
+    for (const full of [G, EVM, EVM.toLowerCase(), NEAR, G.slice(0, 12), G.slice(-12)]) expect(everything()).not.toContain(full);
+    for (const el of document.querySelectorAll('#app *')) for (const name of el.getAttributeNames()) expect(el.getAttribute(name) ?? '').not.toMatch(/GA7QYNF7|2c7536E3|cdcdcdcdcd/u);
+    // Why, and how to get the full address: one line and one button, in plain words.
+    expect(document.getElementById('home-addresses-closed-line')?.textContent).toBe(HOME_TEXT.addressesClosed);
+    expect(HOME_TEXT.addressesClosed).toBe('Only the start and end of each address are shown. Open your wallet to see the full address and copy it. This makes sure the address you copy is really yours.');
+    expect(document.getElementById('home-open-wallet')?.textContent).toBe('Open your wallet');
+    expect(document.getElementById('home-address-mismatch')).toBeNull();
+    // Another wallet of the same person: its own short addresses, none of the first's.
+    h.click('home-back');
+    openRow('s2');
+    expect(document.getElementById('home-address-short-stellar')?.textContent).toBe('GBRPYH…OX2H');
+    expect(document.getElementById('home-address-short-evm')?.textContent).toBe('0x5290…9EE7');
+    expect(document.getElementById('home-no-near')).not.toBeNull();
+    for (const full of [G, G2, EVM2]) expect(everything()).not.toContain(full);
+  });
+
+  it('“Open your wallet” goes to “Move wallet” with its section expanded, and starts nothing more', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    openRow('s1');
+    const hist = h.win.history;
+    const entries = hist.entries.length;
+    const opened = h.win.opened.length;
+    const calls = h.calls.length;
+    h.click('home-open-wallet');
+    expect(h.page.tab).toBe('move');
+    // As choosing the tab would: one history entry (D901).
+    expect(hist.entries).toHaveLength(entries + 1);
+    expect(h.page.moving.state).toBe('intro');
+    expect(document.getElementById('home-export-start')?.textContent).toBe('Sign in again to continue');
+    expect(document.activeElement?.id).toBe('home-export-title');
+    // No window, no request, no chain read (the harness fails on any): the person still presses "Sign in again".
+    expect(h.win.opened).toHaveLength(opened);
+    expect(h.calls).toHaveLength(calls);
+    // Back to Addresses: still short, the section collapsed again.
+    document.getElementById('home-tab-addresses')?.click();
+    expect(h.page.moving.state).toBe('closed');
+    expect(document.getElementById('home-address-short-stellar')).not.toBeNull();
+  });
+
+  it('where Home can’t open the wallet, it says so and offers no button', async () => {
+    const h = await ready();
+    h.answer = () => json(200, { scopes: [mine('s1', { coverage: 'none', googleClientId: null })], nextCursor: null });
+    await h.signIn();
+    openRow('s1');
+    expect(document.getElementById('home-address-short-stellar')?.textContent).toBe('GA7QYN…VSGZ');
+    expect(document.getElementById('home-addresses-closed-line')?.textContent).toBe(HOME_TEXT.addressesCantOpen);
+    expect(HOME_TEXT.addressesCantOpen).toBe('Only the start and end of each address are shown, because Journear can’t open this wallet here. To copy an address, use the app itself.');
+    expect(document.getElementById('home-open-wallet')).toBeNull();
+    expect(document.querySelectorAll('#app a')).toHaveLength(0);
+    expect(everything()).not.toContain(G);
+  });
+
+  it('a wallet reached by a partner’s link: short, and the way to get the full address is to come back without the link', async () => {
+    const h = await ready({ search: '?appId=app_Sodax' });
+    h.answer = () => json(200, { scopes: [mine('s1', { apps: [app('Sodax')] })], nextCursor: null });
+    await h.signIn();
+    expect(h.page.openScope).toBe('s1');
+    expect(document.getElementById('home-address-short-stellar')?.textContent).toBe('GA7QYN…VSGZ');
+    expect(document.getElementById('home-addresses-closed-line')?.textContent).toBe(HOME_TEXT.addressesFromLink);
+    expect(HOME_TEXT.addressesFromLink).toBe('Only the start and end of each address are shown. You came here through a link, so Passport Home won’t open this wallet now. To copy an address, open Passport Home yourself, without the link.');
+    expect(document.getElementById('home-open-wallet')).toBeNull();
+    expect(everything()).not.toContain(G);
+  });
+
+  it('a wallet with no address on record says so, with nothing to open for addresses', async () => {
+    const h = await ready();
+    h.answer = LIST;
+    await h.signIn();
+    openRow('s3');
+    expect(document.getElementById('home-no-address')?.textContent).toBe(HOME_TEXT.noAddress);
+    expect(document.getElementById('home-addresses-closed')).toBeNull();
+    expect(document.getElementById('home-open-wallet')).toBeNull();
+    expect(document.querySelectorAll('.home-address')).toHaveLength(0);
+    // An app where the person has no wallet: the same, and no address of any kind.
+    h.click('home-back');
+    openRow('s4');
+    expect(document.getElementById('home-addresses-closed')).toBeNull();
+    expect(document.querySelectorAll('.home-address')).toHaveLength(0);
   });
 });

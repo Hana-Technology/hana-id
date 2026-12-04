@@ -21,7 +21,7 @@ is weeks away, so nothing is lost by waiting.
   reverse D967 item 5's display-only rule. Sketched under [Option B](#option-b-not-designed); not designed.
 - **C.** Stay as today: not built.
 
-**Chosen for now: C.** What the Tech Lead wants to see before choosing again: the timings measured again on
+**Chosen for now: C.** Inputs suggested for choosing again (the review's): the timings measured again on
 sandbox-dev, Safari included; NEAR's answers to the three questions in
 [Appendix A](#appendix-a-three-questions-for-nears-mpc-team); and how much the stay-unlocked change solved in
 practice.
@@ -41,14 +41,14 @@ number in [The decisions and their reasons](#the-decisions-and-their-reasons).
 |---|---|---|---|---|
 | 0 | **A, B or C** (above) | C until the three inputs are in; then A, unless the measurements show the message is not worth a contract change | A as corrected, or C; B only as a reversal of D967 item 5, the Tech Lead's to make | **Chosen: C for now (parked), the Tech Lead 2026-12-04.** Decided again before passkey piece 3 |
 | 1 | One fingerprint per chain (Stellar, EVM, NEAR), each written once and never changed; or one for the whole list, which a later sign-in may replace? | One per chain, written once. It refines D967 item 1 | The same, with two limits said plainly: the protection holds per chain only, and the contract accepts only a fixed list of chain names | For when this is taken up again |
-| 2 | Under A, where does the early wallet show, and does it show any address characters? | First draft: Journear's small panel in the partner's page. **That was wrong about what is on screen.** Now: the sign-in window, which is still open. **And, after the Tech Lead's decision for Passport Home (no short forms there, because 6 and 4 characters protect nothing): words only, no address characters, which needs no fingerprint at all** ([Words only](#words-only-with-no-fingerprint)) | The sign-in window, through the existing encrypted follow-up channel, with short forms. The panel in the partner's page only where the window has already closed, with fixed words and no address. (The review came before the Home decision) | For when this is taken up again. The two agree on where; whether short forms show is open |
+| 2 | Under A, where does the early wallet show, and does it show any address characters? | First draft: Journear's small panel in the partner's page. **That was wrong about what is on screen.** Now: the sign-in window, which is still open. **And, after the Tech Lead's decision for Passport Home (no short forms there; the reason given with the recommendation: 6 and 4 characters protect nothing): words only, no address characters, which needs no fingerprint at all** ([Words only](#words-only-with-no-fingerprint)) | The sign-in window, through the existing encrypted follow-up channel, with short forms. The panel in the partner's page only where the window has already closed, with fixed words and no address. (The review came before the Home decision) | For when this is taken up again. The two agree on where; whether short forms show is open |
 | 3 | After a mismatch on a chain (the key says another address than the one shown), how does that wallet get its fast display back? | First draft: staff restore it after looking. Now: no staff restore | No staff restore command: staff can't tell which address is true. Only the chain that disagreed is withdrawn; a raised generation (a contract upgrade) is the reset | For when this is taken up again. The two now agree |
 | 4 | Should a mismatch refuse the sign-in at all? The derived key is right either way | Keep D967 item 5 (the sign-in ends and staff are alerted), because a wrong address was on screen. The other choice finishes the sign-in, replaces what was shown and alerts | Raised it as a question, with no recommendation | For when this is taken up again. Changing it changes D967 item 5 |
 | 5 | If the database loses a wallet's record (an accident, a restore, or the directory's own deletion rules), that wallet has today's wait until a contract upgrade. Accept, or make the salt rebuildable? | First draft: accept. Now: make the salt a value the API works out from a secret it holds and the wallet's path, so the row is rebuilt at the next full sign-in; accept the loss only if one more long-lived secret is not wanted | Raised the rebuildable salt as a third option, at the cost of one more secret | For when this is taken up again |
 | 6 | A partner that runs its own Google client can ask the lookup for its own users' salts. A salt with an address is a proof, for good, that anyone can check against the public chain. May the lookup hand salts to such partners? | Yes, if the partner's identity token already ties the user to the address; to confirm before building. Otherwise such scopes get no fast display | Named it an open point, with no recommendation | For when this is taken up again |
 | 7 | Bring the passkey contract (v5) to sandbox-dev as soon as the contract is ready, not when all of passkeys is? | Yes | Agrees. (That it ships with v5 is D967 item 2 and is not asked again) | For when this is taken up again |
 | 8 | **A condition, not a choice:** the check rests on two NEAR RPC providers run by different operators. sandbox-dev's two are, by the repo's own notes, one operator today | Build only for an environment that can name two separately run providers; confirm sandbox-dev's first, in piece 0 | The same: a named condition for building at all | For when this is taken up again |
-| 9 | Send the three questions in Appendix A to NEAR's MPC team? | Yes, now: the answers are one of the inputs wanted | No objection | The Tech Lead's to send |
+| 9 | Send the three questions in Appendix A to NEAR's MPC team? | Yes, now: the answers are one of the suggested inputs | No objection | The Tech Lead's to send |
 
 Settled since the first draft, and no longer asked: Passport Home shows no recorded address at all until the wallet
 is opened there (first draft's rows 3 and 4; built now on `fix/home-address-copy`, PR 201, D967); the stay-unlocked
@@ -128,7 +128,8 @@ window ([below](#the-stay-unlocked-limits)) is what removes the wait for a user 
 about a day.
 
 **One thing the Tech Lead's later decision for Passport Home changes.** On the same day they decided that Home shows
-no short form of an address it can't yet prove, because 6 and 4 characters protect nothing. Applied to the sign-in
+no short form of an address it can't yet prove. The reason given with the recommendation they agreed to: 6 and 4
+characters protect nothing. Applied to the sign-in
 window, option A would show words only, and words need no fingerprint: the contract already knows whether a wallet
 exists. That smaller variant is under [Words only, with no fingerprint](#words-only-with-no-fingerprint). It is the
 author's note, not a decision.
@@ -175,7 +176,7 @@ Decided by the Tech Lead on 2026-12-04 (D967):
 | The direction: **C for now, parked**; A, B or C to be decided before passkey piece 3 | The status block, decision 0 |
 | 1. If built: an on-chain fingerprint with the database as the carrier; written once, authorised by the live session; a salted hash; the browser recomputes it and reads the chain through two independent RPC providers; anything missing or different falls back to today's wait | [The fingerprint](#the-fingerprint), [What authorises a write](#what-authorises-a-write), [Flows](#flows). One refinement is proposed: one fingerprint per chain (decision 1) |
 | 2. If built: in `hana-signer`, in the same upgrade and migration as the passkey contract change (v5) | [Contract changes](#contract-changes-contractshana-signer), [Audit scope and timing](#audit-scope-and-timing) |
-| 3. The stay-unlocked window is lengthened, inside the on-chain session: 23 h 50 min absolute and idle (from 12 h and 2 h), for existing apps too; with it a fixed 2-hour limit on the key in memory, and a stored last-use time per signed-in browser (D610 reopened) | [The stay-unlocked limits](#the-stay-unlocked-limits). Described only; built on its own branches |
+| 3. The stay-unlocked window is lengthened, inside the on-chain session: 23 h 50 min absolute and idle (from 12 h and 2 h), for existing apps too; with it a fixed 2-hour limit on the key in memory (the build's own addition, told to the Tech Lead), and a stored last-use time per signed-in browser (D610 reopened) | [The stay-unlocked limits](#the-stay-unlocked-limits). Described only; built on its own branches |
 | 4. Addresses from the database with no proof: rejected | No flow here shows a database address without the check |
 | 5. Early addresses are display only; a mismatch signs the user out and alerts; nothing before the linked-wallet notice; a request before the key is ready waits behind "Loading wallet"; a first-ever sign-in says "creating your wallet"; no address or derivation change. (Option B would reverse the display-only rule) | [Flows](#flows), [What each surface shows, and when](#what-each-surface-shows-and-when) |
 | 6. Passport Home's Addresses tab: fixed now, on its own branch (`fix/home-address-copy`, PR 201): a recorded address is not shown at all until the wallet is opened in Home (only the chain's name, "hidden until you open your wallet"); an "addresses only" way to open it; then addresses worked out in the browser; a mismatch there warns the user, shows the derived addresses and alerts staff | [Passport Home](#passport-home) |
@@ -279,18 +280,19 @@ Verified against the code [code], `origin/next` @ `39678870`:
   separately, waits for every answer, and refuses unless both agree (`packages/web/src/path-check.ts:73-101`;
   `packages/web/src/near-call.ts:68-70` `independentEndpoints`, `:85-89` `nearCallAt`).
 - **The two providers on sandbox-dev are `https://test.rpc.fastnear.com` and `https://rpc.testnet.near.org`**
-  (`envs/sandbox-dev.json:30-31`). The repo's own notes say one operator runs both: the manifest schema's comment
-  says "a different domain is no proof (rpc.testnet.near.org is run by FastNear)"
-  (`packages/env/src/schema.ts:352-362`), and D900 records "sandbox-dev's are one operator today". The Tech Lead accepted one operator on testnet for the
+  (`envs/sandbox-dev.json:30-31`). The repo's own notes say one operator runs both: the manifest schema's comment says
+  "a different domain is no proof (rpc.testnet.near.org is run by FastNear)" (`packages/env/src/schema.ts:352-362`),
+  and D900 records "sandbox-dev's are one operator today". The Tech Lead accepted one operator on testnet for the
   existing two-provider checks (D903); off testnet the schema requires two different named operators
-  (`nearOperatorProblems`). This spec did not check who runs `rpc.testnet.near.org` against a primary source
-  [to confirm, piece 0].
+  (`nearOperatorProblems`). This spec did not check who runs `rpc.testnet.near.org` against a primary source [to
+  confirm, piece 0].
 - **How the sign-in decides its wallet** (`packages/web/src/vault/login.ts`): after the token is verified, a Google
   sign-in of an app with email login may be matched to an email wallet and get a link attached (`matchGoogle`,
   `:1003-1008`); with a link the path comes from the link judgement (`:1021-1025`); otherwise from `ownPath`
   (`:1027-1030`), then the linked-wallet notice for an active member (`memberNotice`, `:1033`, which returns without
-  asking when there is no follow-up channel or the device remembered the answer, `:1557`, `:1564`), then the pinned
-  root check (`checkPin`, `:1037`). Only then does the vault report `chain` (`:1040`) and send the transaction.
+  asking when there is no follow-up channel (`:1557`) or the link was made silently for the same person's hosted
+  address (`:1564`); a device that remembered the answer is still asked, and the window answers at once), then the
+  pinned root check (`checkPin`, `:1037`). Only then does the vault report `chain` (`:1040`) and send the transaction.
   After the MPC answers, a path that moved meanwhile may be re-read once and only a move back to the identity's own
   path is taken (`:1075-1092`).
 - **The sign-in window stays open during the wait.** In an environment with an email issuer every sign-in gets a
@@ -343,7 +345,7 @@ Verified against the code [code], `origin/next` @ `39678870`:
 Timings. From Malaysia in late October 2026, the on-chain part of a sign-in had a median of 7.4 s and a reload
 unlock took 0.87 s warm [measured: `context.md` "Login timings with stage breakdown"]. The split used in D967 (our
 checks about 1.4 s, NEAR about 1.3 s, the MPC about 4.5 s) is the Tech Lead's study of 2026-12-04; this spec did not
-re-measure it. Measuring again on sandbox-dev, Safari included, is one of the inputs the Tech Lead wants before
+re-measure it. Measuring again on sandbox-dev, Safari included, is one of the suggested inputs before
 choosing a direction ([piece 0](#build-plan)).
 
 ## The fingerprint
@@ -750,9 +752,10 @@ The `chain` step is reached only after the email match (`matchGoogle`), the path
 notice (`memberNotice`) and the pinned-root check (`checkPin`) have all passed (`login.ts:1003-1040`). The rule
 therefore covers, with no case of its own:
 
-- **A linked sign-in.** Nothing shows before the linked-wallet notice has been answered "That was me", or passed
-  without asking because this device remembered the answer or the sign-in has no follow-up channel
-  (`login.ts:1557`, `:1564`). "I didn't do this" ends the sign-in before `chain`, and nothing is ever shown.
+- **A linked sign-in.** Nothing shows before the linked-wallet notice has been answered "That was me" (a device
+  that remembered the answer is still asked, and the window answers at once), or passed without asking because the
+  sign-in has no follow-up channel (`login.ts:1557`) or the link was made silently for the same person's hosted
+  address (`:1564`). "I didn't do this" ends the sign-in before `chain`, and nothing is ever shown.
 - **A sign-in that makes a link** (automatic linking, or a link the user asked for). A link is attached: nothing is
   shown.
 - **A Google sign-in that turns out to open an email wallet.** The check sees a Google identity that has never
@@ -834,19 +837,20 @@ alerting, costs the user nothing. It is the Tech Lead's call, because it changes
 Home has no vault. **What Home does is being changed now, apart from this design** (D967, branch
 `fix/home-address-copy`, PR 201; the Tech Lead's decisions of 2026-12-04):
 
-- **Before the wallet is opened in Home, an address the page has only from the API's list is not shown at all**,
-  not even its start and end: only the chain's name, with "hidden until you open your wallet". The Tech Lead's
-  reason: a short form of 6 and 4 characters protects nothing (a look-alike address matching both ends takes
-  seconds to make for EVM and hours for Stellar and NEAR), and it can seem to confirm a wrong address from a
-  phishing message.
-- **An "addresses only" way to open the wallet.** The user signs in again, the page works out the addresses, wipes
-  the key at once (never stored, no 5-minute key timer) and returns to the Addresses tab, with no private-key
-  wording and no key buttons. It reuses the existing derive code. The reason: sending someone who only wants an
-  address through the key-export screen makes that screen routine and gives scammers a script.
+- **Before the wallet is opened in Home, an address the page has only from the API's list is not shown at all**, not
+  even its start and end: only the chain's name, with "hidden until you open your wallet". The reason given with the
+  recommendation the Tech Lead agreed to: a short form of 6 and 4 characters protects nothing (a look-alike address
+  matching both ends takes seconds to make for EVM and hours for Stellar and NEAR), and it can seem to confirm a wrong
+  address from a phishing message.
+- **An "addresses only" way to open the wallet.** The user signs in again, the page works out the addresses, wipes the
+  key at once (never stored, no 5-minute key timer) and returns to the Addresses tab, with no private-key wording and
+  no key buttons. It reuses the existing derive code. The reason given with the recommendation: sending someone who
+  only wants an address through the key-export screen makes that screen routine and gives scammers a script.
 - **A mismatch found in Home** (the list's address differs from the derived one) **warns the user and alerts
   Journear's staff. Home keeps going** and shows the derived addresses, on the user's own path, as today. This is
   Home's rule, and it differs on purpose from the vault's sign-out rule (D967 item 5).
-- An app name from the API that contains a run of characters shaped like an address is shown as "Unnamed app".
+- Also in the fix, not a Tech Lead decision: an app name supplied by the API that contains an address-shaped run of
+  characters is shown as "Unnamed app" in Home.
 
 So the first draft's two Home decisions are settled, and **the fix leaves little for the fingerprint to add to
 Home**:
@@ -870,12 +874,12 @@ Home**:
    its apps.
 
 **What Home's decision means for the sign-in window.** Option A as designed here shows short forms (6 and 4
-characters) in the sign-in window. They are checked, not taken on the database's word, and they are compared with
-the key within seconds. But the Tech Lead's reason for hiding short forms in Home is about short forms as such,
-and it reaches this design too: whoever can make the check pass for a wrong address (both providers and the
-database; or a first write by someone who can sign with a session, [above](#what-authorises-a-write)) can choose a
-look-alike. That is taken up in decision 2, and it leads to a smaller variant: see
-[Words only, with no fingerprint](#words-only-with-no-fingerprint).
+characters) in the sign-in window. They are checked, not taken on the database's word, and they are compared with the
+key within seconds. But the reason given, with the recommendation the Tech Lead agreed to, for hiding short forms in
+Home is about short forms as such, and it reaches this design too: whoever can make the check pass for a wrong address
+(both providers and the database; or a first write by someone who can sign with a session,
+[above](#what-authorises-a-write)) can choose a look-alike. That is taken up in decision 2, and it leads to a smaller
+variant: see [Words only, with no fingerprint](#words-only-with-no-fingerprint).
 
 ## What each surface shows, and when
 
@@ -900,12 +904,12 @@ chains that passed, or "new". The vault sends **the short forms only**, not the 
 holds more than it shows. How a notice that needs no answer sits among the numbered slots is to confirm at build
 [to confirm].
 
-**What the window shows, as designed.** Short forms only (the first 6 and last 4 characters), not selectable, no
-copy, no link; the full form in no text, attribute, accessible name or title. The first draft called that "enough
-to recognise a wallet, not enough to send to". The Tech Lead's reasoning for Home says otherwise: a look-alike
-matching both ends is cheap to make, so a short form can seem to confirm an address that is not the user's. Here
-the short form is checked and is compared with the key within seconds, which Home's was not; whether that is
-enough to show it is decision 2. If it is not, the window shows the two sentences only.
+**What the window shows, as designed.** Short forms only (the first 6 and last 4 characters), not selectable, no copy,
+no link; the full form in no text, attribute, accessible name or title. The first draft called that "enough to
+recognise a wallet, not enough to send to". The reasoning given with the recommendation the Tech Lead agreed to for
+Home says otherwise: a look-alike matching both ends is cheap to make, so a short form can seem to confirm an address
+that is not the user's. Here the short form is checked and is compared with the key within seconds, which Home's was
+not; whether that is enough to show it is decision 2. If it is not, the window shows the two sentences only.
 
 **Where the window has closed** (an environment with no email issuer, or a sign-in that has no follow-up channel):
 the vault's existing element in the partner's page shows, as a notice that needs nothing from the user, **fixed
@@ -976,16 +980,20 @@ designed in detail. It is here because it changes what A, B and C are a choice b
 
 If the sign-in window shows no address characters before the key has confirmed them (Home's reasoning, applied
 here), then all option A has left to show is two sentences: "Loading your wallet" and "Creating your wallet".
-**Those need no fingerprint.** Which one applies is the `opened` mark the contract already keeps, returned by
-`get_identity` [code: `links.rs:102-104`, `:394`], which the sign-in already reads to choose its path (`ownPath`).
+**Those need no fingerprint.** Which one applies is the `opened` mark of the identity whose path the sign-in opens:
+the signed-in identity's own (the view `ownPath` already reads), or, for a linked sign-in, the account root's (the
+root's `get_identity`, which `confirmPath` already reads on both providers). A member's own mark says nothing
+about the root's wallet; where the root's mark isn't to hand, the window keeps "Finishing sign-in…". The
+independent review found the variant sound (2026-12-04); for an own path the mark comes from one provider, so a
+lying provider could make the sentence wrong and nothing else. [code: `links.rs:102-104`, `:394`]
 
 - **What it would not need:** a contract change, a database table, salts, the lookup, the withdrawal, the mismatch
   path (there is no address to disagree with), a second secret, decision 8's condition, or the passkey upgrade.
 - **What it would still need:** [the rule for showing](#one-rule-for-showing-anything) (only at `chain`, no link
   attached, the sign-in's own path); the one notice to the sign-in window; the element's fixed words where the
-  window has closed; the two SDK stages, if wanted. Reading `opened` on both providers is a courtesy, not a
-  defence: a provider that lied could only make the sentence wrong, so where the two disagree the window keeps
-  "Finishing sign-in…".
+  window has closed; the two SDK stages, if wanted. Reading an own path's `opened` on a second provider as well
+  would be a courtesy, not a defence: a provider that lied could only make the sentence wrong. If it is read on
+  both and they disagree, the window keeps "Finishing sign-in…".
 - **What it would give:** the same friendlier wait as option A, without the wallet's short addresses. About a week
   of work [estimate], in the pages and the vault only, and it could be built without waiting for anything.
 - **What it would leave the fingerprint for:** option B (addresses a partner can read early), and a checked address
@@ -1003,9 +1011,9 @@ independent review. This spec only describes them.**
 - **What changes** (branch `feat/longer-stay-unlocked`): an app's default stay-unlocked limits go from 12 hours
   absolute and 2 hours idle to **23 hours 50 minutes for both**, for existing apps too (all are test apps). A user
   who returns to the same site within about a day opens their wallet in about a second with no sign-in.
-- **With it, a fixed 2-hour limit on the key in memory.** The vault zeroes the key in a tab that has been idle for
-  2 hours; the next action opens it again quietly from the server's share. So the longer window does not mean a key
-  sitting in an idle tab's memory for a day.
+- **With it, a fixed 2-hour limit on the key in memory** (the build's own addition, told to the Tech Lead). The vault
+  zeroes the key in a tab that has been idle for 2 hours; the next action opens it again quietly from the server's
+  share. So the longer window does not mean a key sitting in an idle tab's memory for a day.
 - **A stored last-use time per signed-in browser** (D610 reopened; the Tech Lead said yes on 2026-12-04). With the
   idle limit as long as the session, the old way of working out "last used" (`idle_until − idle_ttl_ms`, D610)
   gives nothing, so Passport Home would lose "Last opened or approved here" and a session that only auto-approves
@@ -1039,7 +1047,7 @@ of one, reach a partner page or a Copy button before the key has confirmed it.
 | 2 | **The API Worker is controlled** | The same as row 1 for the read: whatever it sends is checked against the chain. For the write: it can hand the vault any salt, but the vault hashes **its own** derived address and signs the result, so the API can't change what is recorded; it can decline to relay (no record, today's wait). It can't write on chain itself: the contract needs a session key's signature. It learns salts and addresses, as it already holds the directory; with a salt worked out from a secret (decision 5) it holds that secret |
 | 3 | **The served vault or sign-in code is controlled** (the page-serving trust root, as today) | Total, as today: it holds keys and draws the screen. New, and outlasting the compromise: for chains that have no entry yet, in wallets that sign in meanwhile, it can record wrong entries. Those chains later hit [a mismatch](#a-mismatch) once and then have today's wait until the generation is raised. Entries already recorded can't be changed |
 | 4 | **One RPC provider lies** | The two answers differ: nothing is shown, today's wait. It can deny the fast display to anyone it serves. It can't cause a wrong address to be shown. A lie about `opened` gives a plain wait instead of "Creating your wallet". **All of this assumes the other provider is someone else's** (row 5, decision 8) |
-| 5 | **Both RPC providers lie together** (or one operator runs both), **and the database or API is controlled too** | In a sign-in: a wrong short address shows in the sign-in window for the few seconds until the key arrives; then the key disagrees: [a mismatch](#a-mismatch). **In Passport Home** nothing is shown before the wallet is opened (the fix being built now); if a later decision let a checked address show there, a wrong one would **stay on screen for as long as the page is open**, not for seconds. In neither can it be copied or followed, and the partner never has it. Left over: a person who compares a short form by eye with an address seen elsewhere, for example in a phishing message; a look-alike matching 6 and 4 characters is cheap to make, which is why the Tech Lead removed short forms from Home. For a linked sign-in, two lying providers can already point the vault at another wallet today (D263's residual); not new and not made worse. On sandbox-dev today the two providers are, by the repo's notes, one operator: there this row needs one party fewer |
+| 5 | **Both RPC providers lie together** (or one operator runs both), **and the database or API is controlled too** | In a sign-in: a wrong short address shows in the sign-in window for the few seconds until the key arrives; then the key disagrees: [a mismatch](#a-mismatch). **In Passport Home** nothing is shown before the wallet is opened (the fix being built now); if a later decision let a checked address show there, a wrong one would **stay on screen for as long as the page is open**, not for seconds. In neither can it be copied or followed, and the partner never has it. Left over: a person who compares a short form by eye with an address seen elsewhere, for example in a phishing message; a look-alike matching 6 and 4 characters is cheap to make, which is why short forms were removed from Home. For a linked sign-in, two lying providers can already point the vault at another wallet today (D263's residual); not new and not made worse. On sandbox-dev today the two providers are, by the repo's notes, one operator: there this row needs one party fewer |
 | 6 | **Someone can sign with one live session's key** | If the session has a use left it can already derive the key: total, today. New: for a chain with no entry it can record a wrong one, with the outcome of row 3, and it can do so even when its one use was spent and gave no key (finding 4). For a chain that has its entry: nothing. It can also withdraw (row 16). See [The attacker who can sign with one session's key](#what-authorises-a-write) |
 | 7 | **Rollback to an older valid record** | On chain there is no older record: an entry is written once, never changed, never deleted. An RPC provider serving old state shows fewer entries, never different ones: less is shown. A path's addresses never change, so an old true entry is still true. **A database restored from a backup can bring back a row that had been withdrawn** (it was `on_chain` when the backup was taken): that chain's wrong record is served again, the next sign-in hits the mismatch once more and withdraws it again. A restore must replay the withdrawals made since the backup (from the alerts), or be followed by a raised generation; a step for the restore playbook |
 | 8 | **Deletion** (the database rows, by an attacker, an accident, or the directory's own deletion rules) | Denial only: those wallets sign in as today. With a random stored salt it lasts: the salt is gone, the chain's entry can't be replaced, so those wallets have no fast display until the generation is raised by an upgrade. Backups limit this to the rows written since the last one. With a salt the API can work out again, the row comes back at the next full sign-in (decision 5) |
@@ -1164,8 +1172,8 @@ What that implies:
 
 ## Build plan
 
-**Nothing here starts while the direction is parked.** Piece 0 is the exception: its measurements are inputs the
-Tech Lead asked for before choosing, and it builds nothing. If A is chosen, each later piece is a reviewable PR (or
+**Nothing here starts while the direction is parked.** Piece 0 is the exception: its measurements are among the
+suggested inputs for choosing, and it builds nothing. If A is chosen, each later piece is a reviewable PR (or
 a few), in dependency order. Days are working days of build and review [estimate].
 
 | # | Piece | Needs | Days |
@@ -1187,7 +1195,7 @@ by the Tech Lead from screenshots, as for the link notice (D961).
 ## What the Tech Lead does
 
 1. Nothing is needed for the build: it is parked.
-2. Before choosing again, gets the three inputs: the measurements (piece 0), NEAR's answers (sending
+2. Before choosing again, gets the three suggested inputs: the measurements (piece 0), NEAR's answers (sending
    [Appendix A](#appendix-a-three-questions-for-nears-mpc-team) is theirs to do), and how the stay-unlocked change
    did.
 3. Chooses A, B or C before the passkey contract work reaches its piece 3, and, if A or B, answers decisions 1 to 8.
@@ -1221,8 +1229,9 @@ by the Tech Lead from screenshots, as for the link notice (D961).
    the partner's page (review M3). So, by both: the sign-in window shows the wallet, through the channel it already
    has with the vault; the panel shows fixed words only, and only where the window has closed. **What is open is
    whether the window shows short forms.** The reviewer's design shows them. The same day, for Passport Home, the
-   Tech Lead decided that a short form of an unproved address is not shown, because a look-alike matching 6 and 4
-   characters is cheap and a short form can seem to confirm a phishing message's address. For showing them here:
+   Tech Lead decided that a short form of an unproved address is not shown. The reason given with the recommendation
+   they agreed to: a look-alike matching 6 and 4 characters is cheap, and a short form can seem to confirm a
+   phishing message's address. For showing them here:
    they are checked against the chain, not taken from the database, and compared with the key seconds later. For
    words only: whoever can defeat the check, or writes a chain's first entry with a stolen session, chooses the
    look-alike, and a rule that differs between Home and the sign-in window is harder to hold. The author

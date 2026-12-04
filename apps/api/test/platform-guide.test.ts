@@ -324,9 +324,14 @@ describe('docs/platform-guide.md', () => {
     // This isolate's clock at the vectors' time too (after the key is seeded on the real one, as D1's rules want): the
     // vectors are signed at a fixed time (2027-01-15 08:00 UTC), and the key's nonce object reads its own clock (the
     // greatest of it and the caller's, D935), which on the real one would call the request stale from a minute after it.
-    vi.spyOn(Date, 'now').mockReturnValue(vectors.timestampMs + 1000);
-    const res = await deliver(req, vectors.timestampMs + 1000);
-    expect(res.status, await res.clone().text()).toBe(200);
+    // Undone however the test ends (as home-identity.test.ts's gateAtNow): the other tests run on the real clock.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(vectors.timestampMs + 1000);
+    try {
+      const res = await deliver(req, vectors.timestampMs + 1000);
+      expect(res.status, await res.clone().text()).toBe(200);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('states the numbers the code holds', () => {

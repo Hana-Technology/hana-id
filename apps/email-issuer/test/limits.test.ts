@@ -478,6 +478,8 @@ describe('wrong codes: per requester, with a mailbox-wide backstop', () => {
 describe('per-IP, per-app and global limits (429)', () => {
   it('start per IP: 10 per 10 min, 50 per day', async () => {
     const h = await harness();
+    // The run moves 60 minutes on and counts one UTC day: from a morning, never across a midnight.
+    h.clock.now = morning;
     const app = await seedApp(h);
     const ip = freshIp();
     // Exempt-provider addresses, so the recipient domain's per-prefix share doesn't count here.

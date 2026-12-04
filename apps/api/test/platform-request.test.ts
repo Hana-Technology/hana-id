@@ -60,31 +60,36 @@ describe('the vectors from the independent implementation', () => {
     // This isolate's clock at the vectors' time too (after the key is seeded on the real one, as D1's rules want): the
     // vectors are signed at a fixed time (2027-01-15 08:00 UTC), and the key's nonce object reads its own clock (the
     // greatest of it and the caller's, D935), which on the real one would call every request stale from a minute after it.
-    vi.spyOn(Date, 'now').mockReturnValue(now);
-    const deliverCase = async (name: string) => {
-      const c = vectors.cases.find((x) => x.name === name)!;
-      const headers = new Headers(c.headers as Record<string, string>);
-      headers.set('cf-connecting-ip', freshIp());
-      return read(await deliver(new Request(`https://api.test${c.path}`, { method: c.method, headers, ...(c.method === 'POST' ? { body: c.body } : {}) }), now));
-    };
-    const get = await deliverCase('get');
-    expect(get.status).toBe(200);
-    expect(get.body).toMatchObject({ keyId: k.id, orgId: k.org, scopes: [k.scope], thumbprint: vectors.key.thumbprint });
-    const high = vectors.cases.find((c) => c.name === 'high_s')!;
-    expect(high.highS).toBe(true);
-    expect((await deliverCase('high_s')).status).toBe(200);
-    for (const name of ['der', 'other_env_name', 'other_signer_account']) {
-      const r = await deliverCase(name);
-      expect(r.status, name).toBe(401);
-      expect(r.body.code).toBe('unauthenticated');
+    // Undone however the test ends (as home-identity.test.ts's gateAtNow): the other tests run on the real clock.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      const deliverCase = async (name: string) => {
+        const c = vectors.cases.find((x) => x.name === name)!;
+        const headers = new Headers(c.headers as Record<string, string>);
+        headers.set('cf-connecting-ip', freshIp());
+        return read(await deliver(new Request(`https://api.test${c.path}`, { method: c.method, headers, ...(c.method === 'POST' ? { body: c.body } : {}) }), now));
+      };
+      const get = await deliverCase('get');
+      expect(get.status).toBe(200);
+      expect(get.body).toMatchObject({ keyId: k.id, orgId: k.org, scopes: [k.scope], thumbprint: vectors.key.thumbprint });
+      const high = vectors.cases.find((c) => c.name === 'high_s')!;
+      expect(high.highS).toBe(true);
+      expect((await deliverCase('high_s')).status).toBe(200);
+      for (const name of ['der', 'other_env_name', 'other_signer_account']) {
+        const r = await deliverCase(name);
+        expect(r.status, name).toBe(401);
+        expect(r.body.code).toBe('unauthenticated');
+      }
+      // A replay of the GET vector: its nonce is held.
+      expect((await deliverCase('get')).status).toBe(409);
+      // The POST with an Idempotency-Key stops the key; the other POST then finds no key in force.
+      const stop = await deliverCase('post_idempotency');
+      expect(stop.status).toBe(200);
+      expect(await keyRow(k.id)).toMatchObject({ status: 'revoked', revoked_by_kind: 'platform', revoked_by: k.id });
+      expect((await deliverCase('post_body')).status).toBe(401);
+    } finally {
+      clock.mockRestore();
     }
-    // A replay of the GET vector: its nonce is held.
-    expect((await deliverCase('get')).status).toBe(409);
-    // The POST with an Idempotency-Key stops the key; the other POST then finds no key in force.
-    const stop = await deliverCase('post_idempotency');
-    expect(stop.status).toBe(200);
-    expect(await keyRow(k.id)).toMatchObject({ status: 'revoked', revoked_by_kind: 'platform', revoked_by: k.id });
-    expect((await deliverCase('post_body')).status).toBe(401);
   });
 
   it('the query vector: the API’s message for it is the generator’s and verifies (its route is piece P4’s)', async () => {

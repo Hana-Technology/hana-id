@@ -263,6 +263,8 @@ describe('staff routes (admin/*) behind Cloudflare Access', () => {
 
   it('revoke-tickets: an address’s device tickets stop counting; capped; audited first', async () => {
     const { h, ask } = await staffHarness();
+    // The cap is one revocation a UTC day and the test moves a second on: from a morning, never across a midnight.
+    h.clock.now = ahead(0);
     const app = await seedApp(h);
     const a = `r${uid().replace(/[^a-z0-9]/gu, '')}@example.com`;
     const s = (await (await h.call('/v1/email/start', { pk: app.pk, email: a, purpose: 'session', commitment: sessionCommitment(app.scope, h.clock.now).json })).json()) as { challengeId: string };

@@ -15,7 +15,7 @@ import { usageTransport } from '../src/usage/record.ts';
 import { EVM_SPONSOR_LIMITS } from '../src/evm/sponsor-checks.ts';
 import { maxStartingFees, sponsorGasLimit } from '../src/evm/op-fee.ts';
 import { encodeExecuteCalldata } from '@hana-id/core/evm-sponsor';
-import { appHeaders, call, ORIGIN, seedApp, type SeededApp, staleMarkers, startOfMinuteClock } from './helpers.ts';
+import { appHeaders, call, midDayAhead, ORIGIN, seedApp, type SeededApp, staleMarkers, startOfMinuteClockAhead } from './helpers.ts';
 import { vaultHeaders } from './vault-helpers.ts';
 import { isEvmSponsorPrepareResponse, isEvmSponsorSendResponse, isEvmSponsorStatusResponse } from '../../../packages/core/src/api-types.ts';
 import {
@@ -101,7 +101,12 @@ const envSpent = async (chainId = LOCAL_CHAIN) => BigInt(await env.RATE_LIMITER.
 const auditRows = async (account: Hex) =>
   (await env.DB.prepare('SELECT status, tx_hash, reserved_wei, settled_wei, user_id, relayer_nonce, app_id FROM evm_sponsor_sends WHERE account = ?1 ORDER BY created_at').bind(account).all<Record<string, unknown>>()).results;
 
-beforeEach(startOfMinuteClock);
+// The reconcile tests age rows up to an hour back (ageRows) and reconcile up to an hour past a deadline, and settle
+// into the reservation's UTC day (the row's created_at): near a midnight an aged row's day is the day before its
+// reservation's, and nothing is given back. So the whole file runs at least 3 hours from a UTC midnight (helpers.ts
+// midDayAhead), each test a second into a minute.
+const AHEAD_MS = midDayAhead(3 * 3_600_000);
+beforeEach(() => startOfMinuteClockAhead(AHEAD_MS));
 // Durable Object storage lasts the whole file: the env's shared objects (per chain) and the events start empty per test.
 beforeEach(async () => {
   for (const chainId of [LOCAL_CHAIN, OP_CHAIN]) {

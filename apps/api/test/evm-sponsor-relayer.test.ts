@@ -19,7 +19,7 @@ import { evmRelayerStaffAct, evmRelayerStaffClose, evmRelayerStaffDetail, evmRel
 import { evmSponsorConfig } from '../src/evm/sponsor.ts';
 import { reconcileEvmSends } from '../src/evm/sponsor-settle.ts';
 import { DELEGATE, LOCAL_CHAIN, RELAYER, nearMock, testKey, rememberAccount, sessionsInMemory, signedSend, sponsorCall, sponsorEnv, sponsorVar, testUser, type TestUser } from './evm-sponsor-helpers.ts';
-import { seedApp, type SeededApp, uid } from './helpers.ts';
+import { midDayAhead, seedApp, type SeededApp, uid } from './helpers.ts';
 
 type Stub = DurableObjectStub<EvmRelayer>;
 const body = async (r: Response): Promise<Record<string, unknown>> => (await r.json()) as Record<string, unknown>;
@@ -101,6 +101,15 @@ const sendFor = (w: World, signed: { body: Record<string, unknown>; digest: Hex 
   return sponsorCall(SEND, w.app, w.bindings, { body: signed.body });
 };
 
+// The D869 test ages its row 2 minutes back and settles into the reservation's UTC day (the row's created_at): near a
+// midnight the aged row's day is the day before its reservation's, and nothing is given back. Within 30 minutes of one,
+// every test of the file runs 12 hours on (helpers.ts midDayAhead), on one clock for the whole file.
+const AHEAD_MS = midDayAhead(30 * 60_000);
+beforeEach(() => {
+  if (AHEAD_MS === 0) return;
+  const real = Date.now.bind(Date);
+  vi.spyOn(Date, 'now').mockImplementation(() => real() + AHEAD_MS);
+});
 beforeEach(() => {
   forgetVerifiedChains();
   forgetRelayerBalances();

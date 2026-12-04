@@ -242,6 +242,8 @@ describe('POST /v1/home/link/cancel: the Home gate', () => {
   });
 
   it('per IP: the eleventh request in a minute is refused before anything is read', async () => {
+    // A fixed minute window: start a second into one (helpers.ts startOfMinuteClock), or a minute boundary resets it.
+    await startOfMinuteClock();
     const ip = randomIp();
     for (let i = 0; i < HOME_LINK_CANCEL_PER_IP_MINUTE; i++) await post('{}', null, { ip });
     expect(await refusal(await post('{}', null, { ip }))).toEqual([429, 'rate_limited', undefined]);

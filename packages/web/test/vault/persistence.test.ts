@@ -1536,10 +1536,12 @@ describe('D967: the default limits, 23 h 50 min after the sign-in at most and as
 
   it('at 23 h 50 min it is over, key in memory or not: a dormant tab is told (sessionExpired), its record is deleted, and a request is refused without asking the API', async () => {
     const { browser, first } = await loggedIn();
-    browser.timers.advance(DAY - 1);
+    // A minute before the end. Not the last millisecond here: the dormant session's end timer is armed during this
+    // advance, and one of 5 s or less runs on the harness's next real tick. The reload test below has the exact one.
+    browser.timers.advance(DAY - 60_000);
     expect(dormantOf(first)).not.toBeNull();
     expect(await statusOf(first)).toBe('logged_in');
-    browser.timers.advance(1);
+    browser.timers.advance(60_000);
     expect(await first.waitEvent('sessionExpired')).toBeNull();
     expect(await statusOf(first)).toBe('logged_out');
     await until(async () => (await stored(browser)) === undefined, 'the record deleted');

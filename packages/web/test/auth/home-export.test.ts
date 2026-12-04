@@ -564,7 +564,7 @@ describe('golden: Hana Home opens the vault’s address', () => {
   it('says so when the address on record differs from the wallet’s own, and shows the wallet’s', async () => {
     const h = start({ scopes: [mineScope({ addresses: [{ chain: 'stellar', address: vector(ROOT).accounts[0]!.stellar.address }] })] });
     await h.unlock();
-    expect(document.getElementById('home-export-mismatch')?.textContent).toContain('record shows a different address for this wallet');
+    expect(document.getElementById('home-export-mismatch')?.textContent).toContain('records show a different address for this wallet');
     expect(document.getElementById('home-export-address-stellar')?.textContent).toBe(vector(OWN).accounts[0]!.stellar.address);
   });
 
@@ -584,7 +584,7 @@ describe('golden: Hana Home opens the vault’s address', () => {
     resetDom();
     const other = start({ scopes: [mineScope({ addresses: [...records, { chain: 'near', address: 'ab'.repeat(32) }] })] });
     await other.unlock();
-    expect(document.getElementById('home-export-mismatch')?.textContent).toContain('record shows a different address for this wallet');
+    expect(document.getElementById('home-export-mismatch')?.textContent).toContain('records show a different address for this wallet');
     // What is shown is the wallet's own NEAR account and key, never the record's.
     expect(document.getElementById('home-export-address-near')?.textContent).toBe(near);
     // The app's page above lists the record (the API's word); the section never shows it.
@@ -720,13 +720,13 @@ describe('D967: an address is hidden until the wallet is opened here; “Show my
     await h.toApp();
     document.getElementById('home-tab-addresses')?.click();
     expect(hiddenRows()).toEqual([
-      ['home-address-hidden-stellar', 'Stellar: hidden until you open your wallet.'],
-      ['home-address-hidden-evm', 'Ethereum-style (Ethereum and similar networks): hidden until you open your wallet.'],
-      ['home-address-hidden-near', 'NEAR: hidden until you open your wallet.'],
+      ['home-address-hidden-stellar', 'Stellar: hidden'],
+      ['home-address-hidden-evm', 'Ethereum-style (Ethereum and similar networks): hidden'],
+      ['home-address-hidden-near', 'NEAR: hidden'],
     ]);
     expect(fullRows()).toEqual([]);
     expect(links()).toEqual([]);
-    expect(document.getElementById('home-addresses-closed-line')?.textContent).toBe('Your addresses are hidden until you open your wallet. Opening it checks that they really are yours.');
+    expect(document.getElementById('home-addresses-closed-line')?.textContent).toBe('Your addresses stay hidden until you press “Show my addresses”. You’ll sign in again so Journear can check they’re really yours.');
     expect(document.getElementById('home-show-addresses')?.textContent).toContain('Show my addresses');
     expect([...document.querySelectorAll('#app button')].filter((b) => b.textContent === 'Copy').map((b) => b.id)).toEqual(['home-copy-support']);
     expectNothingOf(w.stellar, w.evm, w.near);
@@ -828,7 +828,11 @@ describe('D967: an address is hidden until the wallet is opened here; “Show my
     document.getElementById('home-tab-addresses')?.click();
     expectNothingOf(planted, w.evm);
     await openForAddresses(h);
-    expect(document.getElementById('home-address-mismatch')?.textContent).toBe('Journear’s records show a different address for this wallet. The addresses below come from your wallet itself: use these. If you’re unsure, contact support with your Support ID.');
+    // "Check before you send" in bold, then the networks that differ (Stellar and NEAR here; EVM is the same).
+    expect(document.getElementById('home-address-mismatch-title')?.textContent).toBe('Check before you send');
+    expect(document.getElementById('home-address-mismatch-title')?.tagName).toBe('B');
+    expect(document.getElementById('home-address-mismatch-text')?.textContent).toBe('Journear’s records show a different address for this wallet on Stellar and NEAR. The addresses below come from your wallet itself: use these. If you’re unsure, contact support with your Support ID.');
+    expect(document.getElementById('home-address-mismatch')?.getAttribute('role')).toBe('alert');
     expect(fullRows()).toEqual([
       ['home-address-stellar', w.stellar],
       ['home-address-evm', w.evm],
@@ -879,6 +883,9 @@ describe('D967: an address is hidden until the wallet is opened here; “Show my
     expect(document.querySelectorAll('#home-panel-addresses a')).toHaveLength(0);
     expect(zeroed.has(vector(ROOT).prkHex)).toBe(true);
     expect(h.page.moving.holdsSecret).toBe(false);
+    // Its own words: it stopped, nothing was shown, contact support; no "Try again" (it would find the same).
+    expect(document.querySelector('#home-export-problem p')?.textContent).toBe('Journear stopped because your wallet doesn’t match its records. Nothing was shown. Contact support with your Support ID.');
+    expect(document.getElementById('home-export-again')).toBeNull();
     expectNothingOf(recorded, vector(ROOT).accounts[0]!.stellar.address);
     await until(() => h.reports().length > 0, 'the report');
     expect(h.reports()).toEqual([{ scopeId: SCOPE, chains: ['stellar', 'evm'], outcome: 'stopped', path: 'root', source: 'api' }]);
@@ -949,12 +956,77 @@ describe('D967: an address is hidden until the wallet is opened here; “Show my
     expect(h.logins()).toEqual([]);
   });
 
+  it.each([
+    ['its first screen', false],
+    ['its sign-in', true],
+  ] as const)('the page hidden (pagehide) during the opening’s %s: “Show my addresses” is back on Addresses, no part of the move flow is drawn there, and leaving the tab holds nothing', async (_what, signingIn) => {
+    const h = start();
+    await h.toApp();
+    showFromAddresses(h);
+    if (signingIn) {
+      h.nextChild();
+      h.click('home-export-start');
+      expect(h.page.moving.state).toBe('signing_in');
+    }
+    h.win.dispatch('pagehide');
+    expect(h.page.moving.state).toBe('closed');
+    expect(h.page.moving.purpose).toBe('move');
+    expect(h.page.tab).toBe('addresses');
+    expect(document.getElementById('home-show-addresses')).not.toBeNull();
+    expect(document.getElementById('home-addresses-closed-line')?.textContent).toBe(HOME_TEXT.addressesHidden);
+    const addresses = document.getElementById('home-panel-addresses')!;
+    expect(addresses.querySelector('#home-export')).toBeNull();
+    expect(addresses.querySelector('#home-export-open')).toBeNull();
+    // The move flow is where it belongs, collapsed.
+    expect(document.getElementById('home-panel-move')?.querySelector('#home-export-open')).not.toBeNull();
+    document.getElementById('home-tab-security')?.click();
+    expect(h.page.moving.holdsSecret).toBe(false);
+    expect(h.logins()).toEqual([]);
+  });
+
+  it.each([
+    ['Move wallet’s first screen', 'move', 'intro'],
+    ['Move wallet’s sign-in', 'move', 'signing_in'],
+    ['the addresses’ first screen', 'addresses', 'intro'],
+    ['the addresses’ sign-in', 'addresses', 'signing_in'],
+  ] as const)('a flow in any state stops when the tab it is drawn in is left: %s', async (_what, tab, state) => {
+    for (const to of ['security', tab === 'move' ? 'addresses' : 'move'] as const) {
+      resetDom();
+      const h = start();
+      await h.toApp();
+      if (tab === 'addresses') showFromAddresses(h);
+      else {
+        document.getElementById('home-tab-move')?.click();
+        h.click('home-export-open');
+      }
+      if (state === 'signing_in') {
+        h.nextChild();
+        h.click('home-export-start');
+      }
+      expect(h.page.moving.state).toBe(state);
+      expect(document.getElementById(`home-panel-${tab}`)?.querySelector('#home-export')).not.toBeNull();
+      document.getElementById(`home-tab-${to}`)?.click();
+      expect(h.page.moving.state, `${tab} → ${to}`).toBe('closed');
+      expect(h.page.moving.purpose).toBe('move');
+      expect(h.page.moving.holdsSecret).toBe(false);
+    }
+  });
+
   it('coverage not checked yet: its own line, pointing at “Check now”, and no button; a wallet this page can’t open: its line, no button', async () => {
     const h = start({ scopes: [mineScope({ coverage: 'unknown' })] });
     await h.toApp();
     document.getElementById('home-tab-addresses')?.click();
+    // "Check now" is on the page above, and the line points at it; while the page reads coverage (no button then) the
+    // line doesn't.
+    await h.page.idle();
+    expect(document.getElementById('home-check')?.textContent).toContain('Check now');
     expect(document.getElementById('home-addresses-closed-line')?.textContent).toBe(HOME_SHOW_TEXT.off.unknown);
+    expect(HOME_SHOW_TEXT.off.unknown).toBe('Your addresses stay hidden until Journear checks whether it can open this wallet here. Press “Check now” above first.');
     expect(document.getElementById('home-show-addresses')).toBeNull();
+    h.click('home-check');
+    expect(document.getElementById('home-check')).toBeNull();
+    expect(document.getElementById('home-addresses-closed-line')?.textContent).toBe(HOME_SHOW_TEXT.checking);
+    await h.page.idle();
     resetDom();
     const g = start({ scopes: [mineScope({ coverage: 'none' })] });
     await g.toApp();
@@ -2797,6 +2869,25 @@ describe('H10: email users (D463)', () => {
     expect(h.page.moving.errorCode).toBe('not_covered');
     expect(issuer.starts).toHaveLength(1);
     expect(h.logins()).toEqual([]);
+  });
+
+  it('D967: “Show my addresses” by email: its own words, “Getting ready…” while the code is asked for, then the code box', async () => {
+    const issuer = emailIssuer();
+    const h = start({ email: issuer, scopes: [mineScope({ coverage: 'email', googleClientId: null })], registry: { scope: { id: SCOPE, allow_shared: false, clients: [['email', `email:${SCOPE}`]] }, config: { shared_clients: [] } } });
+    await h.toAppByEmail();
+    document.getElementById('home-tab-addresses')?.click();
+    h.click('home-show-addresses');
+    expect(document.getElementById('home-export-intro')?.textContent).toBe(HOME_SHOW_TEXT.intro);
+    expect(document.querySelector('#home-panel-addresses #home-export p.muted')?.textContent).toBe(HOME_SHOW_TEXT.email);
+    expect(document.getElementById('home-export-start')?.textContent).toContain(HOME_SHOW_TEXT.startEmail);
+    h.click('home-export-start');
+    expect(h.page.moving.state).toBe('signing_in');
+    const wait = document.querySelector('#home-panel-addresses #home-export [role="status"]');
+    expect(wait?.textContent).toBe('Getting ready…');
+    expect(document.getElementById('home-panel-addresses')?.textContent).not.toMatch(/Checking this app|\bkey\b|5 minutes/iu);
+    await h.page.idle();
+    expect(document.querySelector('#home-panel-addresses #home-export')?.textContent).toContain(HOME_SHOW_TEXT.emailTitle);
+    expect(document.querySelector('#home-panel-addresses #home-export')?.textContent).not.toMatch(/\bkey\b|5 minutes/iu);
   });
 
   it('a per-app token that isn’t this session’s, or is another account’s, is refused before anything is sent', async () => {

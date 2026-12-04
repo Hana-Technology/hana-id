@@ -895,7 +895,7 @@ button.home-row:focus-visible {
   padding: var(--jp-space-3) var(--jp-space-4) 0;
 }
 
-/* D967: why the addresses are short, and "Open your wallet", at the card's top. */
+/* D967: why the addresses are hidden, and "Show my addresses", at the card's top. */
 .home-addresses > #home-addresses-closed {
   padding: var(--jp-space-4);
   border-bottom: 1px solid var(--jp-border);
@@ -916,10 +916,28 @@ button.home-row:focus-visible {
   border-top: 0;
 }
 
-/* Inside the card's padding: the system's alert is 100% wide, which with a margin would run past the card. */
+/* Its heading starts at the card's padding: `.home h3`'s space above (loaded after export.css) isn't wanted here. */
+.home-addresses > #home-addresses-closed > .home-export h3 {
+  margin: 0;
+}
+
+/* Inside the card's padding: the system's alert is 100% wide, which with a margin would run past the card.
+   D967 (PR 201's second review): heavier than a note, so it can't be passed over before sending: a full border in the
+   warning colour, a thick one at the start, and its first line in bold ("Check before you send"). */
 .home-addresses > #home-address-mismatch {
   width: auto;
   margin: var(--jp-space-4) var(--jp-space-4) 0;
+  border: 1px solid var(--jp-warning);
+  border-inline-start-width: 4px;
+}
+
+.home-addresses > #home-address-mismatch > .body > b {
+  margin-bottom: var(--jp-space-1);
+  font-size: var(--jp-text-md);
+}
+
+.home-addresses > #home-address-mismatch > .body > p {
+  margin: 0;
 }
 
 /* D967: a chain on record whose address stays hidden until the wallet is opened here. */

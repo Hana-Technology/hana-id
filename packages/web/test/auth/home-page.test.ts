@@ -574,8 +574,8 @@ describe('your apps', () => {
     expect(document.getElementById('home-app-label')?.textContent).toBe('Apps that use this wallet');
     expect([...document.querySelectorAll('.home-app-all .home-app-name strong')].map((x) => x.textContent)).toEqual(['Sodax', 'Sodax Earn']);
     // D967: the addresses on record are the API's word: hidden, with no Copy and no link, until the wallet is opened here.
-    expect(document.getElementById('home-address-hidden-stellar')?.textContent).toBe('Stellar: hidden until you open your wallet.');
-    expect(document.getElementById('home-address-hidden-evm')?.textContent).toBe('Ethereum-style (Ethereum and similar networks): hidden until you open your wallet.');
+    expect(document.getElementById('home-address-hidden-stellar')?.textContent).toBe('Stellar: hidden');
+    expect(document.getElementById('home-address-hidden-evm')?.textContent).toBe('Ethereum-style (Ethereum and similar networks): hidden');
     expect(document.documentElement.outerHTML).not.toContain(G.slice(0, 6));
     expect(document.documentElement.outerHTML).not.toContain(EVM.slice(-4));
     expect(document.getElementById('home-address-stellar')).toBeNull();
@@ -647,9 +647,9 @@ describe('your apps', () => {
     (document.querySelector('.home-row[data-scope="s1"]') as HTMLElement).click();
     // Stellar, EVM, then NEAR, whatever the answer's order.
     expect([...document.querySelectorAll('.home-address-hidden')].map((x) => [x.id, x.textContent])).toEqual([
-      ['home-address-hidden-stellar', 'Stellar: hidden until you open your wallet.'],
-      ['home-address-hidden-evm', 'Ethereum-style (Ethereum and similar networks): hidden until you open your wallet.'],
-      ['home-address-hidden-near', 'NEAR: hidden until you open your wallet.'],
+      ['home-address-hidden-stellar', 'Stellar: hidden'],
+      ['home-address-hidden-evm', 'Ethereum-style (Ethereum and similar networks): hidden'],
+      ['home-address-hidden-near', 'NEAR: hidden'],
     ]);
     expect(document.getElementById('home-address-near')).toBeNull();
     expect(document.getElementById('home-no-near')).toBeNull();
@@ -956,6 +956,15 @@ describe('partner strings are text only', () => {
     ['a Stellar account', 'GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVSGZ wallet'],
     ['a Stellar account in small letters', 'ga7qynf7sowq3glr2bgmzehxavirza4kvwltjjfc7mgxua74p7ujvsgz'],
     ['a NEAR implicit account', `near ${'ab'.repeat(32)}`],
+    // PR 201's second review: the same with separators, other forms and other address kinds.
+    ['an EVM address in groups of four', 'Send to 0x2c75 36e3 605d 9c16 a7a3 d7b1 898e 5293 96a6 5c23'],
+    ['an EVM address split by hyphens, dots, underscores, colons and slashes', '2c7536e3-605d9c16.a7a3d7b1_898e5293:96a6/5c23'],
+    ['an EVM address in full-width characters', 'Pay ０ｘ２ｃ７５３６ｅ３６０５ｄ９ｃ１６ａ７ａ３ｄ７ｂ１８９８ｅ５２９３９６ａ６５ｃ２３'],
+    ['a NEAR implicit account in groups', `near ${'abcd '.repeat(16).trim()}`],
+    ['a Stellar contract', 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC'],
+    ['a Stellar muxed account', 'MA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVAAAAAAAAAAAAAAAACAA'],
+    ['a run of 40 letters or digits', 'Pay Zq9Wk3Lm7Np2Rt5Vx8Bc1Dh4Fj6Gk0Mn3Pq7Rs9T'],
+    ['a run of 40 letters in another script', `Пэй ${'Ж'.repeat(40)}`],
   ])('a name with %s is never shown: Hana’s stand-in takes its place, in the text and in the button’s label', async (_, name) => {
     expect(homeAppName(name)).toBe(HOME_UNNAMED_APP);
     const h = await ready();
@@ -974,10 +983,13 @@ describe('partner strings are text only', () => {
   });
 
   it('D967: a name or website near an address’s shape but not one is shown as it is', () => {
-    expect(homeAppName('Pay 0x2c7536E3605D9C16a7a3D7b1898e529396a65c2')).toBe('Pay 0x2c7536E3605D9C16a7a3D7b1898e529396a65c2');
+    // 39 hex digits (with 0x, 41 letters and digits in a row, refused by the 40-run rule since PR 201's second review).
+    expect(homeAppName('Pay 2c7536E3605D9C16a7a3D7b1898e529396a65 now')).toBe('Pay 2c7536E3605D9C16a7a3D7b1898e529396a65 now');
+    expect(homeAppName('Pay 0x2c7536E3605D9C16a7a3D7b1898e529396a65c2')).toBe(HOME_UNNAMED_APP);
     expect(homeAppName('Sodax Earn 2026')).toBe('Sodax Earn 2026');
     expect(homeAppName('GA7QYNF7 Wallet')).toBe('GA7QYNF7 Wallet');
-    expect(hasAddressShape('x'.repeat(200))).toBe(false);
+    expect(hasAddressShape('x'.repeat(39))).toBe(false);
+    expect(hasAddressShape(Array.from({ length: 30 }, () => 'wallet').join(' '))).toBe(false);
     expect(homeSiteShown('https://app.example')).toBe('https://app.example');
     expect(homeSiteShown(`https://${'a1'.repeat(19)}.example`)).toBe(`https://${'a1'.repeat(19)}.example`);
     expect(homeSiteShown(`https://${'a1'.repeat(20)}.example`)).toBe(HOME_UNNAMED_SITE);
@@ -986,12 +998,46 @@ describe('partner strings are text only', () => {
     expect(homeSiteShown('not a url')).toBe(HOME_UNNAMED_SITE);
   });
 
+  it('D967: names real apps use are shown as they are (the address rule leaves them alone)', () => {
+    for (const name of [
+      'Sodax',
+      'Lumen Pay',
+      'Orbit Swap',
+      '1inch',
+      '0x Protocol',
+      'Aave v3: Dashboard',
+      'Uniswap Labs / Interface',
+      'DeFi Llama',
+      'Coinbase Wallet (beta)',
+      'Stellar Wallet – Testnet',
+      'Beef Cafe Deli',
+      'Dead Beef Bad Cafe Faced Added Decade Facade',
+      'Café Crème Rewards',
+      'ＡＢＣ Pay',
+      '東京ウォレット',
+      'Superfluid Money Streaming Protocol for the Ethereum Network',
+      'Journear Demo 2026-12-04 build 12345',
+      'GA7QYNF7 Wallet',
+      'app.example.com',
+    ]) {
+      expect(hasAddressShape(name), name).toBe(false);
+      expect(homeAppName(name), name).not.toBe(HOME_UNNAMED_APP);
+    }
+    for (const site of ['https://app.uniswap.org', 'https://sodax.example', 'https://beef-cafe-deli.example', 'http://localhost:5310', 'https://xn--80ak6aa92e.example']) expect(homeSiteShown(site), site).toBe(site);
+    // What stays uncaught: a NEAR named account, and an address split across two host labels.
+    expect(hasAddressShape('alice.near')).toBe(false);
+    expect(homeSiteShown(`https://${'2c7536e3605d9c16a7a3'}.${'d7b1898e529396a65c23'}.example`)).not.toBe(HOME_UNNAMED_SITE);
+  });
+
   it('a long name is cut to 60 characters, everywhere it shows', async () => {
     const long = 'Hana security notice: your wallet is locked, restore it at hana-restore.example before Friday';
     const shown = 'Hana security notice: your wallet is locked, restore it at h…';
     expect(homeAppName(long)).toBe(shown);
     expect([...shown]).toHaveLength(61);
-    expect(homeAppName('é'.repeat(60))).toBe('é'.repeat(60));
+    // Characters, not bytes (a name of 40 letters in a row isn't shown at all, D967: hence the spaces).
+    const accents = 'éééé '.repeat(12);
+    expect(homeAppName(accents)).toBe(accents.trim());
+    expect(homeAppName(`${accents}ééé`)).toBe(`${accents.trim()}…`);
     expect(homeAppName(`${'😀'.repeat(61)}`)).toBe(`${'😀'.repeat(60)}…`);
     const h = await ready();
     h.answer = () => json(200, { scopes: [scope('s1', { apps: [app(long, { appId: 'app_x1' })] })], nextCursor: null });
@@ -1266,7 +1312,7 @@ describe('Back and Forward inside Home (D893)', () => {
     await flush();
     expect(h.page.view).toBe('wallet');
     expect(h.page.openScope).toBe('s1');
-    expect(document.getElementById('home-address-hidden-stellar')?.textContent).toBe('Stellar: hidden until you open your wallet.');
+    expect(document.getElementById('home-address-hidden-stellar')?.textContent).toBe('Stellar: hidden');
     expect(document.activeElement?.id).toBe('home-app-title');
     expect(hist.entries).toHaveLength(2);
     expect(h.calls).toHaveLength(calls);
@@ -2279,7 +2325,7 @@ describe('the sign-in’s end', () => {
     expect(h.page.stage).toBe('signed_in');
     expect(document.getElementById('home-ended')?.textContent).toContain('has ended. Everything on screen stays.');
     expect(document.getElementById('home-content')?.innerHTML).toBe(before);
-    expect(document.getElementById('home-address-hidden-stellar')?.textContent).toBe('Stellar: hidden until you open your wallet.');
+    expect(document.getElementById('home-address-hidden-stellar')?.textContent).toBe('Stellar: hidden');
 
     // Nothing is sent after the end: not by the page on its own, however long it waits, and not by a click.
     advance(60 * MIN);
@@ -2719,9 +2765,9 @@ describe('D967: an address from the records alone is never in the page', () => {
     openRow('s1');
     expect(h.page.tab).toBe('addresses');
     expect([...document.querySelectorAll('#home-panel-addresses .home-address')].map((r) => r.textContent)).toEqual([
-      'Stellar: hidden until you open your wallet.',
-      'Ethereum-style (Ethereum and similar networks): hidden until you open your wallet.',
-      'NEAR: hidden until you open your wallet.',
+      'Stellar: hidden',
+      'Ethereum-style (Ethereum and similar networks): hidden',
+      'NEAR: hidden',
     ]);
     expect(document.querySelectorAll('#home-panel-addresses .home-address-value')).toHaveLength(0);
     // No Copy but the Support ID's, no explorer link, nothing of an address anywhere: text, attributes, names, titles.
@@ -2730,7 +2776,7 @@ describe('D967: an address from the records alone is never in the page', () => {
     expectNothingOf(G, EVM, EVM.toLowerCase(), NEAR);
     // Why, and how to see them: one line and one button, in plain words.
     expect(document.getElementById('home-addresses-closed-line')?.textContent).toBe(HOME_TEXT.addressesHidden);
-    expect(HOME_TEXT.addressesHidden).toBe('Your addresses are hidden until you open your wallet. Opening it checks that they really are yours.');
+    expect(HOME_TEXT.addressesHidden).toBe('Your addresses stay hidden until you press “Show my addresses”. You’ll sign in again so Journear can check they’re really yours.');
     expect(document.getElementById('home-show-addresses')?.textContent).toBe('Show my addresses');
     expect(document.getElementById('home-address-mismatch')).toBeNull();
     // Another wallet of the same person: hidden too, and nothing of either.
@@ -2777,7 +2823,7 @@ describe('D967: an address from the records alone is never in the page', () => {
     h.answer = () => json(200, { scopes: [mine('s1', { coverage: 'none', googleClientId: null })], nextCursor: null });
     await h.signIn();
     openRow('s1');
-    expect(document.getElementById('home-address-hidden-stellar')?.textContent).toBe('Stellar: hidden until you open your wallet.');
+    expect(document.getElementById('home-address-hidden-stellar')?.textContent).toBe('Stellar: hidden');
     expect(document.getElementById('home-addresses-closed-line')?.textContent).toBe('Journear can’t open this wallet here, so its addresses stay hidden. To copy an address, use the app itself.');
     expect(document.getElementById('home-show-addresses')).toBeNull();
     expect(document.querySelectorAll('#app a')).toHaveLength(0);
@@ -2789,7 +2835,7 @@ describe('D967: an address from the records alone is never in the page', () => {
     h.answer = () => json(200, { scopes: [mine('s1', { apps: [app('Sodax')] })], nextCursor: null });
     await h.signIn();
     expect(h.page.openScope).toBe('s1');
-    expect(document.getElementById('home-address-hidden-stellar')?.textContent).toBe('Stellar: hidden until you open your wallet.');
+    expect(document.getElementById('home-address-hidden-stellar')?.textContent).toBe('Stellar: hidden');
     expect(document.getElementById('home-addresses-closed-line')?.textContent).toBe('You opened Passport Home from a link, so it won’t open this wallet now. To see your addresses, open Passport Home yourself, not from a link.');
     expect(document.getElementById('home-show-addresses')).toBeNull();
     expectNothingOf(G, EVM);

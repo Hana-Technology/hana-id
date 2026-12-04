@@ -9,13 +9,23 @@ export const HOME_NAME_SHOWN = 60;
 export const HOME_UNNAMED_APP = 'Unnamed app';
 
 /**
- * D967: a run of characters shaped like a wallet address: 40 hex digits in a row (an EVM address, with or without its
- * `0x`; a NEAR implicit account's 64 contain such a run) or `G` and 55 base-32 characters (a Stellar account), in either
- * letter case. A partner's name or website that holds one would put an address on Journear's pages that Journear never
- * checked, so it isn't shown.
+ * D967: text shaped like a wallet address, which Journear never checked, so a page of Journear's doesn't show it:
+ * - 40 hex digits in a row (an EVM address, with or without its `0x`; a NEAR implicit account's 64 hold such a run),
+ *   also once spaces and `- . _ : /` are taken out (so `0x2c75 36e3 …` or `2c75-36e3-…` is caught too);
+ * - a Stellar account (`G` and 55 base-32 characters), contract (`C` and 55) or muxed account (`M` and 68), either case;
+ * - any run of 40 or more letters or digits in any script (a name is words, not one 40-character token).
+ * The text is NFKC-normalised first, so full-width and other compatibility forms of those characters count as them.
+ * Not caught (docs/security.md "Hana Home's page"): a NEAR named account (`alice.near` is a name like any other), an
+ * address split across two names or two host labels, and lookalike characters NFKC leaves alone (Cyrillic `а` for `a`)
+ * that break the pattern; a person would have to put such pieces back together themselves.
  */
+const ADDRESS_SHAPE = /[0-9a-f]{40}|[gc][a-z2-7]{55}|m[a-z2-7]{68}/iu;
+const HEX_RUN = /[0-9a-f]{40}/iu;
+const SEPARATORS = /[\s\-._:/]+/gu;
+const LONG_RUN = /[\p{L}\p{N}\p{M}]{40,}/u;
 export function hasAddressShape(text: string): boolean {
-  return /[0-9a-f]{40}|g[a-z2-7]{55}/iu.test(text);
+  const n = text.normalize('NFKC');
+  return ADDRESS_SHAPE.test(n) || LONG_RUN.test(n) || HEX_RUN.test(n.replace(SEPARATORS, ''));
 }
 
 /** What stands in for a website the page won't show (D967: one of its labels has an address's shape). */

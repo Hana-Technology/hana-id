@@ -131,7 +131,7 @@ export const HOME_EXPORT_OFF_TEXT: Readonly<Record<HomeExportOff, string>> = Obj
  * Said where an address on record differs from the wallet's own, once the wallet is open: here, above the addresses
  * worked out from its key, and on the wallet's Addresses tab (home-page.ts, D967), which then shows the wallet's own.
  */
-export const HOME_EXPORT_MISMATCH_TEXT = `${BRAND.company}’s record shows a different address for this wallet. The addresses below come from the wallet itself, worked out on this page.`;
+export const HOME_EXPORT_MISMATCH_TEXT = `${BRAND.company}’s records show a different address for this wallet. The addresses below come from your wallet itself, not from ${BRAND.company}’s records.`;
 /** Under the opened wallet's addresses (D967): where they can be copied (the Addresses tab shows them in full now). */
 export const HOME_EXPORT_COPY_HINT = 'To copy an address, go back to “Addresses”.';
 
@@ -152,18 +152,24 @@ export type HomeExportPurpose = 'move' | 'addresses';
 export const HOME_SHOW_TEXT = Object.freeze({
   title: 'Show your addresses',
   intro: 'To show your addresses, sign in again. This checks that they really are yours.',
-  google: `You choose your Google account again: the one you used for ${BRAND.home}. Google may not ask for your password again.`,
+  google: `Choose your Google account again: the one you used for ${BRAND.home}. Google may not ask for your password again.`,
   email: `${BRAND.home} sends a new code to the email you signed in with.`,
   startGoogle: 'Sign in again',
   startEmail: 'Continue with a code',
   cancel: 'Cancel',
   emailTitle: 'Get a code to show your addresses',
   opening: 'Checking your addresses',
+  /** The email path's wait before its code box (the move flow's says "Checking this app…"). */
+  emailWait: 'Getting ready…',
+  /** A difference from the record that stops the opening (a root's path, or an answer looked up on NEAR): no retry offered. */
+  mismatchStopped: `${BRAND.company} stopped because your wallet doesn’t match its records. Nothing was shown. Contact support with your Support ID.`,
+  /** Coverage not read yet while the page is reading it ("Check now" isn't drawn then). */
+  checking: `Your addresses stay hidden until ${BRAND.company} checks whether it can open this wallet here.`,
   /** Why the page can't open the wallet for its addresses (the Addresses tab says it, with no button). */
   off: Object.freeze({
     none: `${BRAND.company} can’t open this wallet here, so its addresses stay hidden. To copy an address, use the app itself.`,
     link: `You opened ${BRAND.home} from a link, so it won’t open this wallet now. To see your addresses, open ${BRAND.home} yourself, not from a link.`,
-    unknown: `Your addresses are hidden until you open your wallet. ${BRAND.company} first needs to check whether it can open this wallet here.`,
+    unknown: `Your addresses stay hidden until ${BRAND.company} checks whether it can open this wallet here. Press “Check now” above first.`,
   }) as Readonly<Record<HomeExportOff, string>>,
 });
 
@@ -810,50 +816,71 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
         return refuse(plainProblem('pairing_failed'));
       }
       const made = extractPrk(secret);
-      let opened: { stellar: string; evm: string; near: string };
+      // PRK is zeroed on every way out of here (a refusal, a stale answer, the addresses alone, an exception) unless it
+      // was handed to `prk` for the move's 5 minutes (PR 201's second review).
+      let kept = false;
       try {
-        opened = deriveWalletAddresses(made, 0);
-      } catch {
-        made.fill(0);
-        return refuse(plainProblem('derive_failed'));
-      }
-      if (stale()) {
-        made.fill(0);
-        return;
-      }
-      const s = scope;
-      if (!s || s.scopeId !== p.scopeId) {
-        made.fill(0);
-        return;
-      }
-      // Each chain against its own derived address (D755: a NEAR account on record is compared with NEAR's, never EVM's).
-      const differs = s.addresses.some((a) => !sameAddress(a.chain, a.address, opened[a.chain]));
-      // Where the pairing check alone doesn't prove the key is the user's, a difference from the record stops the move,
-      // as the export window stops on a difference from the vault's address: a root's path (two lying providers could
-      // name a root whose owner can forge an answer for it), and an answer the page looked up on NEAR itself rather than
-      // got from the API. On the identity's own path with the API's own answer, only the MPC could have made the key:
-      // there the record is what's wrong, and it is said, not hidden.
-      const stopped = differs && (linked || result !== answered);
-      // D967: Journear's staff hear of every difference, once, whichever way it went: which chains, whether the page went
-      // on or stopped, on which path and from whose answer. No address and nothing of the key; the page doesn't wait.
-      if (differs) {
-        const chains = [...new Set(s.addresses.filter((a) => !sameAddress(a.chain, a.address, opened[a.chain])).map((a) => a.chain))];
-        // Not tracked as the page's own work: a report that never answers holds nothing up.
-        void deps.api.reportAddressMismatch(live.identity, { scopeId: p.scopeId, chains, outcome: stopped ? 'stopped' : 'shown', path: linked ? 'root' : 'own', source: result === answered ? 'api' : 'near' }).catch(() => {});
-      }
-      if (stopped) {
-        made.fill(0);
-        return refuse(plainProblem('address_mismatch'));
-      }
-      if (p.forAddresses) {
-        // D967: the addresses alone. PRK is zeroed here, before anything else happens: it is never kept, no timer
-        // starts, and no key screen is drawn. The section closes and the addresses go to the Addresses tab.
-        made.fill(0);
-        wipeAll();
-        problem = null;
-        state = 'closed';
-        purpose = 'move';
-        render();
+        let opened: { stellar: string; evm: string; near: string };
+        try {
+          opened = deriveWalletAddresses(made, 0);
+        } catch {
+          return refuse(plainProblem('derive_failed'));
+        }
+        if (stale()) {
+          return;
+        }
+        const s = scope;
+        if (!s || s.scopeId !== p.scopeId) {
+          return;
+        }
+        // Each chain against its own derived address (D755: a NEAR account on record is compared with NEAR's, never EVM's).
+        const differs = s.addresses.some((a) => !sameAddress(a.chain, a.address, opened[a.chain]));
+        // Where the pairing check alone doesn't prove the key is the user's, a difference from the record stops the move,
+        // as the export window stops on a difference from the vault's address: a root's path (two lying providers could
+        // name a root whose owner can forge an answer for it), and an answer the page looked up on NEAR itself rather than
+        // got from the API. On the identity's own path with the API's own answer, only the MPC could have made the key:
+        // there the record is what's wrong, and it is said, not hidden.
+        const stopped = differs && (linked || result !== answered);
+        // D967: Journear's staff hear of every difference, once, whichever way it went: which chains, whether the page went
+        // on or stopped, on which path and from whose answer. No address and nothing of the key; the page doesn't wait.
+        if (differs) {
+          const chains = [...new Set(s.addresses.filter((a) => !sameAddress(a.chain, a.address, opened[a.chain])).map((a) => a.chain))];
+          // Not tracked as the page's own work: a report that never answers holds nothing up.
+          void deps.api.reportAddressMismatch(live.identity, { scopeId: p.scopeId, chains, outcome: stopped ? 'stopped' : 'shown', path: linked ? 'root' : 'own', source: result === answered ? 'api' : 'near' }).catch(() => {});
+        }
+        if (stopped) {
+          return refuse(plainProblem('address_mismatch', p.forAddresses ? HOME_SHOW_TEXT.mismatchStopped : undefined));
+        }
+        if (p.forAddresses) {
+          // D967: the addresses alone. PRK is zeroed here, before anything else happens: it is never kept, no timer
+          // starts, and no key screen is drawn. The section closes and the addresses go to the Addresses tab.
+          made.fill(0);
+          wipeAll();
+          problem = null;
+          state = 'closed';
+          purpose = 'move';
+          render();
+          deps.onAddresses(
+            p.scopeId,
+            [
+              { chain: 'stellar', address: opened.stellar },
+              { chain: 'evm', address: opened.evm },
+              { chain: 'near', address: opened.near },
+            ],
+            'addresses',
+          );
+          return;
+        }
+        wipePending();
+        prk = made;
+        kept = true;
+        addresses = opened;
+        mismatch = differs;
+        // The deadline: a timer, which device clock changes can't move, and the server-clock check beside it.
+        deadline = clock.now() + HOME_PRK_LIFETIME_MS;
+        prkTimer = setTimeout(() => lock('expired'), HOME_PRK_LIFETIME_MS);
+        checker = setInterval(expired, HOME_EXPORT_CHECK_MS);
+        state = 'unlocked';
         deps.onAddresses(
           p.scopeId,
           [
@@ -861,30 +888,13 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
             { chain: 'evm', address: opened.evm },
             { chain: 'near', address: opened.near },
           ],
-          'addresses',
+          'move',
         );
-        return;
+        render();
+        focusTitle();
+      } finally {
+        if (!kept) made.fill(0);
       }
-      wipePending();
-      prk = made;
-      addresses = opened;
-      mismatch = differs;
-      // The deadline: a timer, which device clock changes can't move, and the server-clock check beside it.
-      deadline = clock.now() + HOME_PRK_LIFETIME_MS;
-      prkTimer = setTimeout(() => lock('expired'), HOME_PRK_LIFETIME_MS);
-      checker = setInterval(expired, HOME_EXPORT_CHECK_MS);
-      state = 'unlocked';
-      deps.onAddresses(
-        p.scopeId,
-        [
-          { chain: 'stellar', address: opened.stellar },
-          { chain: 'evm', address: opened.evm },
-          { chain: 'near', address: opened.near },
-        ],
-        'move',
-      );
-      render();
-      focusTitle();
     } catch {
       if (!stale()) refuse(plainProblem('derive_failed'));
     } finally {
@@ -1055,7 +1065,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
       }
       case 'signing_in':
         if (pending?.route.kind === 'email' || routeKind() === 'email') {
-          return show(...(emailBox ? [emailBox] : [title2(HOME_SHOW_TEXT.emailTitle), d.h('p', { class: 'muted', attrs: { role: 'status' } }, 'Checking this app…'), d.h('div', { class: 'actions start' }, button('Cancel', 'home-export-cancel', cancel))]));
+          return show(...(emailBox ? [emailBox] : [title2(HOME_SHOW_TEXT.emailTitle), d.h('p', { class: 'muted', attrs: { role: 'status' } }, HOME_SHOW_TEXT.emailWait), d.h('div', { class: 'actions start' }, button('Cancel', 'home-export-cancel', cancel))]));
         }
         return show(title2('Choose your Google account again'), d.h('p', { class: 'muted', attrs: { role: 'status' } }, 'Finish signing in with Google in the other window.'), d.h('div', { class: 'actions start' }, button('Cancel', 'home-export-cancel', cancel)));
       case 'opening':
@@ -1072,7 +1082,8 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
             d.h('p', { class: 'code muted' }, supportCode(p.code)),
             p.requestId ? d.h('p', { class: 'code muted' }, supportRequest(p.requestId)) : null,
           ),
-          d.h('div', { class: 'actions start' }, button('Try again', 'home-export-again', expand, 'primary'), button('Close', 'home-export-close', collapse)),
+          // A stopped difference: trying again finds the same wallet and the same record, so only Close is offered.
+          d.h('div', { class: 'actions start' }, p.code === 'address_mismatch' ? null : button('Try again', 'home-export-again', expand, 'primary'), button('Close', 'home-export-close', collapse)),
         );
       }
       default:
@@ -1173,6 +1184,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
   win.addEventListener('pagehide', () => {
     const s = scope;
     const link = fromLink;
+    const forAddresses = purpose === 'addresses';
     leave();
     // If the page comes back from the cache, the section is there again, collapsed.
     if (s) {
@@ -1180,6 +1192,10 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
       fromLink = link;
       render();
     }
+    // D967 (PR 201's second review): an opening for the addresses alone stood in the Addresses tab's line; the page draws
+    // that line and its button again, and the section goes back to "Move wallet" (drawn there, collapsed). Without this
+    // the collapsed move section stayed on the Addresses tab.
+    if (forAddresses) deps.onAddressesClosed();
   });
 
   return {

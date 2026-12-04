@@ -51,8 +51,8 @@ test('lists the app the user signed in to, with its addresses and Support ID, fr
   await card.click();
   await expect(home.getByRole('heading', { level: 1, name: 'Wallet details' })).toBeFocused();
   // D967: the directory's addresses hidden until the wallet is opened on the page (home-addresses.spec.ts).
-  await expect(home.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden until you open your wallet.');
-  await expect(home.locator('#home-address-hidden-evm')).toHaveText('Ethereum-style (Ethereum and similar networks): hidden until you open your wallet.');
+  await expect(home.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden');
+  await expect(home.locator('#home-address-hidden-evm')).toHaveText('Ethereum-style (Ethereum and similar networks): hidden');
   expect(await home.content()).not.toContain(addresses.stellar.slice(0, 6));
   await expect(home.locator('#home-support-id')).toHaveText(`HANA-${user!.supportCode.slice(0, 4)}-${user!.supportCode.slice(4)}`);
 
@@ -137,7 +137,7 @@ test('every screen: signed out, signing in, the list, an app, search, the sign-i
   await expect(page).toHaveTitle('Wallet details – Passport Home');
   await expect(page.getByRole('group', { name: 'Apps that use this wallet' })).toBeVisible();
   // D967: hidden, with no explorer link, until the wallet is opened on the page.
-  await expect(page.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden until you open your wallet.');
+  await expect(page.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden');
   await expect(page.getByRole('link', { name: 'View on StellarExpert (test network)' })).toHaveCount(0);
   await shots(page, '04-app-page', browserName);
   await page.getByRole('button', { name: 'Your wallets' }).click();
@@ -310,7 +310,7 @@ test('Back and Forward move between Home’s views at one address; Back from the
   expect(page.url()).toBe(url);
   await page.goForward();
   await expect(page.getByRole('heading', { level: 1, name: 'Wallet details' })).toBeFocused();
-  await expect(page.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden until you open your wallet.');
+  await expect(page.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden');
   await page.goBack();
   await expect(page.getByRole('heading', { level: 1, name: 'Your wallets' })).toBeVisible();
 
@@ -345,7 +345,7 @@ test('after the sign-in ends Back and Forward show what is on screen and read no
   await page.goto(`${AUTH_ORIGIN}/home`);
   await signIn(page);
   await page.locator('.home-row[data-scope="s1"]').click();
-  await expect(page.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden until you open your wallet.');
+  await expect(page.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden');
   await context.clock.fastForward(15 * 60_000 + 1000);
   await expect(page.locator('#home-ended')).toBeVisible();
   const sent = requests.length;

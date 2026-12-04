@@ -11,7 +11,7 @@
 //   could make them), with several wallets and a wallet with no address on record; the derive and the report are the
 //   API's own.
 //
-// With HANA_SHOTS_DIR set (Chromium only) the screens are saved there as `home-addr-v2-…`, at desktop and phone width,
+// With HANA_SHOTS_DIR set (Chromium only) the screens are saved there as `home-addr-v3-…`, at desktop and phone width,
 // light and dark.
 //
 // SECURITY: no key is shown or read here: the addresses-only path never makes one visible, and "Move wallet" is only
@@ -24,9 +24,10 @@ import { homeRow, homeTab, routeApps, shots, signIn } from './home-steps.ts';
 
 const G = 'GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVSGZ';
 const NEAR = 'ab'.repeat(32);
-const HIDDEN_LINE = 'Your addresses are hidden until you open your wallet. Opening it checks that they really are yours.';
+const HIDDEN_LINE = 'Your addresses stay hidden until you press “Show my addresses”. You’ll sign in again so Journear can check they’re really yours.';
 const INTRO = 'To show your addresses, sign in again. This checks that they really are yours.';
-const MISMATCH = 'Journear’s records show a different address for this wallet. The addresses below come from your wallet itself: use these. If you’re unsure, contact support with your Support ID.';
+const MISMATCH_TITLE = 'Check before you send';
+const MISMATCH = 'Journear’s records show a different address for this wallet on Stellar and NEAR. The addresses below come from your wallet itself: use these. If you’re unsure, contact support with your Support ID.';
 
 /** Random letters that are never hex or base32 digits, so nothing random in the page can look like part of an address. */
 const rand = (): string => Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => 'hjkmnpqrstuvwxyz'[b % 16]).join('');
@@ -78,6 +79,19 @@ async function expectNothingOf(home: Page, ...addresses: string[]): Promise<void
       ).toBeUndefined();
     }
   }
+  // A second pass over the raw markup and names, words or not (PR 201's second review): no run of 8 or more characters
+  // of an address anywhere, so one glued to other letters (`id="near${a}"`, `title="${a}wallet"`) is caught too. A hex
+  // address is compared without letter case (an EVM address's checksum case is not part of it).
+  const raw = `${html}\n${names}`;
+  for (const a of addresses) {
+    const hex = /^(0x)?[0-9a-f]+$/iu.test(a);
+    const hay = hex ? raw.toLowerCase() : raw;
+    const needle = hex ? a.toLowerCase() : a;
+    for (let i = 0; i + 8 <= needle.length; i++) {
+      const run = needle.slice(i, i + 8);
+      expect(hay.includes(run), `“${run}” of an address on record is in the page's markup`).toBe(false);
+    }
+  }
 }
 
 /** The address mismatch reports the page sent. */
@@ -100,7 +114,7 @@ async function showAddresses(home: Page, shot?: { browserName: string }): Promis
   expect(await home.locator('#home-panel-addresses').innerText()).not.toMatch(/\bkey|export|move/iu);
   if (shot) {
     await home.evaluate(() => window.scrollTo(0, 0));
-    await shots(home, 'home-addr-v2-02-sign-in-again', shot.browserName);
+    await shots(home, 'home-addr-v3-02-sign-in-again', shot.browserName);
   }
   const childP = home.waitForEvent('popup');
   await home.locator('#home-export-start').click();
@@ -127,14 +141,14 @@ test('a wallet made by a partner login: hidden until “Show my addresses”, th
 
   // Before: each chain named and hidden; no Copy but the Support ID's, no link; nothing of any address in the page.
   await expect(home.locator('#home-addresses-closed-line')).toHaveText(HIDDEN_LINE);
-  await expect(home.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden until you open your wallet.');
-  await expect(home.locator('#home-address-hidden-evm')).toHaveText('Ethereum-style (Ethereum and similar networks): hidden until you open your wallet.');
+  await expect(home.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden');
+  await expect(home.locator('#home-address-hidden-evm')).toHaveText('Ethereum-style (Ethereum and similar networks): hidden');
   await expect(home.locator('#home-panel-addresses button', { hasText: /^Copy$/u })).toHaveCount(1);
   await expect(home.locator('#home-copy-support')).toBeVisible();
   await expect(home.locator('#home-panel-addresses a')).toHaveCount(0);
   await expectNothingOf(home, wallet.stellar, wallet.evm, wallet.evm.toLowerCase(), ...(wallet.near ? [wallet.near] : []));
   await home.evaluate(() => window.scrollTo(0, 0));
-  await shots(home, 'home-addr-v2-01-before-opening', browserName);
+  await shots(home, 'home-addr-v3-01-before-opening', browserName);
 
   await showAddresses(home, { browserName });
 
@@ -149,7 +163,7 @@ test('a wallet made by a partner login: hidden until “Show my addresses”, th
   await expect(home.getByRole('button', { name: /key/iu })).toHaveCount(0);
   await expect(home.getByRole('link', { name: 'View on StellarExpert (test network)' })).toHaveAttribute('href', `https://stellar.expert/explorer/testnet/account/${wallet.stellar}`);
   await home.evaluate(() => window.scrollTo(0, 0));
-  await shots(home, 'home-addr-v2-03-after-opening', browserName);
+  await shots(home, 'home-addr-v3-03-after-opening', browserName);
   await stubClipboard(home);
   await home.locator('#home-copy-stellar').click();
   await expect(home.locator('.home-toasts .jp-toast').last()).toHaveText('Copied the Stellar address.');
@@ -197,6 +211,7 @@ test('a planted address on record is never shown or copied: the wallet’s own i
         },
         { scopeId: `${scopeId}b`, mine: true, coverage: 'shared', googleClientId: GOOGLE_CLIENT_ID, supportId: 'HANA-3F8T-W1NB', addresses: [{ chain: 'stellar', address: OTHER.stellar }, { chain: 'evm', address: OTHER.evm }], apps: [listedApp('app_lumen01', 'Lumen Pay')] },
         { scopeId: `${scopeId}c`, mine: true, coverage: 'shared', googleClientId: GOOGLE_CLIENT_ID, supportId: 'HANA-9Q2W-E4RT', addresses: [], apps: [listedApp('app_orbit01', 'Orbit Swap')] },
+        { scopeId: `${scopeId}d`, mine: true, coverage: 'unknown', googleClientId: GOOGLE_CLIENT_ID, supportId: 'HANA-5R7T-Y2UP', addresses: [{ chain: 'stellar', address: OTHER.stellar }], apps: [listedApp('app_nova01', 'Nova Lend')] },
       ],
       nextCursor: null,
     },
@@ -213,6 +228,16 @@ test('a planted address on record is never shown or copied: the wallet’s own i
   await expect(home.locator('#home-show-addresses')).toHaveCount(0);
   await home.getByRole('button', { name: 'Your wallets' }).click();
 
+  // A wallet whose coverage Journear hasn't read yet: the line points at “Check now” (above, on the same page), no button.
+  await homeRow(home, 'Nova Lend').click();
+  await expect(home.locator('#home-check')).toBeVisible({ timeout: 15_000 });
+  await expect(home.locator('#home-addresses-closed-line')).toHaveText('Your addresses stay hidden until Journear checks whether it can open this wallet here. Press “Check now” above first.');
+  await expect(home.locator('#home-show-addresses')).toHaveCount(0);
+  await expectNothingOf(home, OTHER.stellar);
+  await home.evaluate(() => window.scrollTo(0, 0));
+  await shots(home, 'home-addr-v3-05-coverage-not-checked', browserName);
+  await home.getByRole('button', { name: 'Your wallets' }).click();
+
   // The planted wallet, before: three chains, all hidden, nothing of any address anywhere.
   await homeRow(home, 'Sodax').click();
   await expect(home.locator('.home-address-hidden')).toHaveCount(3);
@@ -222,7 +247,9 @@ test('a planted address on record is never shown or copied: the wallet’s own i
   const answered = home.waitForResponse((r) => r.url() === `${API_URL}/v1/home/address-mismatch` && r.request().method() === 'POST');
   await showAddresses(home);
   // After: the wallet's own addresses, never the record's, and the page says so.
-  await expect(home.locator('#home-address-mismatch')).toHaveText(MISMATCH);
+  await expect(home.locator('#home-address-mismatch-title')).toHaveText(MISMATCH_TITLE);
+  await expect(home.locator('#home-address-mismatch-text')).toHaveText(MISMATCH);
+  await expect(home.getByRole('alert').filter({ hasText: MISMATCH_TITLE })).toBeVisible();
   await expect(home.locator('#home-address-stellar')).toHaveText(wallet.stellar);
   await expect(home.locator('#home-address-evm')).toHaveText(wallet.evm);
   await expect(home.locator('#home-address-near')).toHaveText(/^[0-9a-f]{64}$/u);
@@ -244,7 +271,7 @@ test('a planted address on record is never shown or copied: the wallet’s own i
   }
   await home.setViewportSize({ width: 1280, height: 800 });
   await home.evaluate(() => window.scrollTo(0, 0));
-  await shots(home, 'home-addr-v2-04-mismatch', browserName);
+  await shots(home, 'home-addr-v3-04-mismatch', browserName);
   await stubClipboard(home);
   await home.locator('#home-copy-stellar').click();
   await expect.poll(() => copied(home)).toEqual([wallet.stellar]);

@@ -1,10 +1,12 @@
 // Passport Home's address mismatch report (D967, migration 0037): POST /v1/home/address-mismatch. Only a Home identity
 // with an active directory row in the scope can report; the body is exactly five small fields of fixed shapes (no
-// address, nothing of a key); one security event per identity, wallet and UTC day, whatever the repeats; the Support ID
+// address, nothing of a key); one security event per identity, wallet, UTC day and outcome, whatever the repeats; before
+// migration 0037 the write is refused and answered 503; the Support ID
 // comes from the directory, never from the request; the limits per IP and per Home key hold; nothing personal is logged.
 import { formatSupportId } from '@hana-id/console-core';
 import { HOME_EMAIL_AUDIENCE, encodeHomeIdentity, homeMessage, homeNonce } from '@hana-id/core/home';
 import { KeyPair } from '@near-js/crypto';
+import { applyD1Migrations } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HOME_MISMATCH_ENDPOINT, HOME_MISMATCH_PER_KEY_MINUTE, parseMismatchReport } from '../src/home/mismatch.ts';
@@ -31,7 +33,7 @@ afterEach(() => {
 
 interface Identity {
   sub: string;
-  send(body: unknown, init?: { ip?: string; origin?: string | null; raw?: string; method?: string }): Promise<Response>;
+  send(body: unknown, init?: { ip?: string; origin?: string | null; raw?: string; method?: string; env?: Partial<typeof env> }): Promise<Response>;
 }
 
 /** A Home identity (as home-profile.test.ts): a fresh Home key, a Google (or email) token naming it, one signature a request. */
@@ -62,7 +64,7 @@ async function home(sub = `${Date.now()}${Math.floor(Math.random() * 1e6)}`, o: 
       };
       const origin = init.origin === undefined ? AUTH : init.origin;
       if (origin !== null) headers.origin = origin;
-      return call(HOME_MISMATCH_ENDPOINT, { method, headers, ...(text === '' ? {} : { rawBody: text }), ...(o.email ? { env: emailEnv() } : {}) });
+      return call(HOME_MISMATCH_ENDPOINT, { method, headers, ...(text === '' ? {} : { rawBody: text }), ...(o.email || init.env ? { env: { ...(o.email ? emailEnv() : {}), ...(init.env ?? {}) } } : {}) });
     },
   };
 }
@@ -71,12 +73,13 @@ const b36 = (n: number): string => Array.from({ length: n }, () => 'abcdefghijkl
 const newScope = (): string => `s${b36(12)}`;
 
 /** The directory's rows for `sub` in `scope`, with the real identity key; returns the stored support code. */
-async function holds(scope: string, sub: string, o: { provider?: string; status?: string } = {}): Promise<string> {
+async function holds(scope: string, sub: string, o: { provider?: string; status?: string; db?: D1Database } = {}): Promise<string> {
+  const db = o.db ?? env.DB;
   const now = Date.now();
   const userId = `hu_${b36(26)}`;
   const code = Array.from({ length: 8 }, () => '0123456789ABCDEFGHJKMNPQRSTVWXYZ'[Math.floor(Math.random() * 32)]).join('');
-  await env.DB.prepare('INSERT INTO end_users (user_id, token_sub, support_code, scope_id, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)').bind(userId, `u1_${b36(22)}`, code, scope, now).run();
-  await env.DB.prepare("INSERT INTO end_user_identities (scope_id, identity_key, user_id, provider, sub, role, status, effective_at, first_seen_at, observed_at) VALUES (?1, ?2, ?3, ?4, ?5, 'root', ?6, NULL, ?7, ?7)")
+  await db.prepare('INSERT INTO end_users (user_id, token_sub, support_code, scope_id, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)').bind(userId, `u1_${b36(22)}`, code, scope, now).run();
+  await db.prepare("INSERT INTO end_user_identities (scope_id, identity_key, user_id, provider, sub, role, status, effective_at, first_seen_at, observed_at) VALUES (?1, ?2, ?3, ?4, ?5, 'root', ?6, NULL, ?7, ?7)")
     .bind(scope, ikSync(scope, o.provider ?? 'google', sub), userId, o.provider ?? 'google', sub, o.status ?? 'active', now)
     .run();
   return code;
@@ -112,20 +115,21 @@ describe('POST /v1/home/address-mismatch (D967)', () => {
     expect(rows[0]!.detail_json).not.toContain(me.sub);
   });
 
-  it('at most one event per identity, wallet and day: repeats answer 200 and write nothing; another wallet or person is its own', async () => {
+  it('at most one event per identity, wallet, day and outcome: repeats answer 200 and write nothing; a “stopped” after a “shown” is kept; another wallet or person is its own', async () => {
     const scope = newScope();
     const other = newScope();
     const me = await home();
     await holds(scope, me.sub);
     await holds(other, me.sub);
-    for (let i = 0; i < 3; i++) expect((await me.send(report(scope, { outcome: i % 2 ? 'stopped' : 'shown' }))).status).toBe(200);
-    expect(await events(scope)).toHaveLength(1);
+    for (const outcome of ['shown', 'shown', 'stopped', 'stopped']) expect((await me.send(report(scope, { outcome }))).status).toBe(200);
+    const mine = await events(scope);
+    expect(mine.map((r) => (JSON.parse(r.detail_json as string) as { outcome: string }).outcome).sort()).toEqual(['shown', 'stopped']);
     expect((await me.send(report(other))).status).toBe(200);
     expect(await events(other)).toHaveLength(1);
     const you = await home();
     await holds(scope, you.sub);
     expect((await you.send(report(scope))).status).toBe(200);
-    expect(await events(scope)).toHaveLength(2);
+    expect(await events(scope)).toHaveLength(3);
   });
 
   it('an email Home identity reports too', async () => {
@@ -224,6 +228,25 @@ describe('POST /v1/home/address-mismatch (D967)', () => {
     expect(res.status).toBe(429);
     expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(0);
     expect(await events(scope)).toHaveLength(1);
+  });
+
+  it('before migration 0037 (an API deployed ahead of it): the write is refused, answered 503 home_directory_unavailable, nothing written', async () => {
+    const db = env.FRESH_DB;
+    const migrations = env.TEST_MIGRATIONS;
+    const at = migrations.findIndex((m) => m.name === '0037_home_address_mismatch.sql');
+    expect(at).toBeGreaterThan(0);
+    await applyD1Migrations(db, migrations.slice(0, at));
+    const sql = (await db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'security_events'").first<{ sql: string }>())?.sql ?? '';
+    expect(sql).toContain('shared_scope_unmarked');
+    expect(sql).not.toContain('home_address_mismatch');
+    const scope = newScope();
+    const me = await home();
+    await holds(scope, me.sub, { db });
+    await expectCode(await me.send(report(scope), { env: { DB: db } }), 503, 'home_directory_unavailable');
+    expect((await db.prepare('SELECT COUNT(*) AS n FROM security_events').first<{ n: number }>())?.n).toBe(0);
+    // The same request against a database at 0037 is taken.
+    await holds(scope, me.sub);
+    expect((await me.send(report(scope))).status).toBe(200);
   });
 
   it('nothing personal in a log line: no sub, Support ID, identity key or scope-and-sub pair', async () => {

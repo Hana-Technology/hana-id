@@ -80,8 +80,8 @@ function partnerSaw(t: Tab): string {
 
 describe('readServedOtherApps (the API’s field, as the vault keeps it)', () => {
   it('keeps a count and the names, each cut as Passport Home shows it', () => {
-    const long = 'Z'.repeat(70);
-    expect(readServedOtherApps({ count: 2, names: ['Stamp Trail', long] })).toEqual({ count: 2, names: ['Stamp Trail', `${'Z'.repeat(60)}…`] });
+    const long = 'Zebra '.repeat(14).trim();
+    expect(readServedOtherApps({ count: 2, names: ['Stamp Trail', long] })).toEqual({ count: 2, names: ['Stamp Trail', `${long.slice(0, 60).trimEnd()}…`] });
     expect(readServedOtherApps({ count: 0, names: [] })).toEqual({ count: 0, names: [] });
   });
 

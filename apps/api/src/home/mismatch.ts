@@ -15,9 +15,15 @@
 //
 // Who may report: a Home identity (`homeGate`: the auth origin, a fresh Google or email token, the Home key's
 // signature, single use) with an active directory row in that scope (anything else answers the same 404, so a scope
-// can't be probed). Limits: `homeGate`'s per IP and per Home key, and at most one event per identity, wallet and UTC day
-// (its id is derived from the three, `INSERT OR IGNORE`): a repeat that day answers 200 and writes nothing. The Support
-// ID in the event is read from the directory, never taken from the request.
+// can't be probed). Limits: `homeGate`'s per IP and per Home key, and at most one event per identity, wallet, UTC day
+// and outcome (its id is derived from the four; `ON CONFLICT (id) DO NOTHING`, never `INSERT OR IGNORE`, which would
+// also swallow the kind's CHECK before migration 0037 and answer 200 for a report nobody gets): a repeat that day answers
+// 200 and writes nothing,
+// but a `stopped` after a `shown` (or the reverse) is its own event, so the more serious one is never lost behind the
+// other (PR 201's second review). The Support ID in the event is read from the directory, never taken from the request.
+//
+// Not a proof of a real difference: any signed-in person can send one for their own wallets (two a day each at most).
+// Staff compare the record with the wallet before acting (playbook `home-address-mismatch`).
 //
 // SECURITY: a compromised API or database can drop or forge these reports (they are a signal to staff, not a proof).
 // Nothing here logs a `sub`, a path, an identity key, an address or the Support ID.
@@ -89,8 +95,8 @@ export async function handleHomeMismatch(request: Request, env: Env, requestId: 
     if (!row) return reject(ctx, 404, 'unknown_wallet', 'No wallet of yours in this app');
     const day = utcDay(now);
     const detail = { supportId: formatSupportId(row.support_code), day, chains: report.chains, outcome: report.outcome, path: report.path, source: report.source };
-    await env.DB.prepare("INSERT OR IGNORE INTO security_events (id, detected_at, kind, scope_id, detail_json) VALUES (?1, ?2, 'home_address_mismatch', ?3, ?4)")
-      .bind(await eventId('home_address_mismatch', report.scopeId, key, day), now, report.scopeId, JSON.stringify(detail))
+    await env.DB.prepare("INSERT INTO security_events (id, detected_at, kind, scope_id, detail_json) VALUES (?1, ?2, 'home_address_mismatch', ?3, ?4) ON CONFLICT (id) DO NOTHING")
+      .bind(await eventId('home_address_mismatch', report.scopeId, key, day, report.outcome), now, report.scopeId, JSON.stringify(detail))
       .run();
     lap(ctx, 'd1');
   } catch {

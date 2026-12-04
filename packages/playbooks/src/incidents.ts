@@ -1329,7 +1329,8 @@ const homeAddressMismatch: Playbook = {
   summary:
     "A `home_address_mismatch` security event: Passport Home opened a wallet (to show its addresses or to move it) and an address on Journear's record for it differs from the one the wallet itself gives. The person was warned on the page and shown only the wallet's own addresses; where the page couldn't prove the wallet was theirs (an account root's path, or an answer it looked up on NEAR), it stopped and showed nothing.",
   signals: [
-    "A `home_address_mismatch` row in the admin's security events, emailed by the feed: the wallet's scope, the person's Support ID, `chains` (which differ), `outcome` (`shown`: the page went on with the wallet's own addresses; `stopped`: it showed nothing), `path` (`own` or `root`), `source` (`api`: the API's own answer; `near`: one the page looked up on NEAR) and the UTC day. At most one a person, wallet and day. Never an address.",
+    "A `home_address_mismatch` row in the admin's security events, emailed by the feed: the wallet's scope, the person's Support ID, `chains` (which differ), `outcome` (`shown`: the page went on with the wallet's own addresses; `stopped`: it showed nothing), `path` (`own` or `root`), `source` (`api`: the API's own answer; `near`: one the page looked up on NEAR) and the UTC day. At most one a person, wallet, day and outcome. Never an address.",
+    "A report is not proof of a real difference: any signed-in person can send one for their own wallets (at most two a wallet a day), and a compromised API can forge or drop them. Step 1 (compare the record with the wallet) comes before anything else.",
   ],
   impact: [
     "Journear's wallet directory (D1) holds an address for this person that isn't their wallet's: an app or a support answer that reads the record could send someone's funds to an address that isn't theirs. It may be a bug in recording addresses, or someone who can write to the API's database or answer for the API.",

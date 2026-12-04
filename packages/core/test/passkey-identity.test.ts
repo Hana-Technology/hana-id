@@ -6,6 +6,7 @@
 // (and before the first real passkey wallet) such an edit must be called out to the Tech Lead; after it, never.
 import { p256 } from '@noble/curves/nist';
 import { ECDH, createECDH, createHash } from 'node:crypto';
+import { readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { base64UrlEncode, fromHex, sha256, toHex, utf8 } from '../src/bytes.ts';
 import * as core from '../src/index.ts';
@@ -403,5 +404,12 @@ describe('passkey code is internal for now', () => {
     expect(Object.keys(pkg.exports).some((k) => k.includes('passkey'))).toBe(false);
     expect(Object.keys(pkg.publishConfig.exports).some((k) => k.includes('passkey'))).toBe(false);
     expect(readText('../src/index.ts')).not.toMatch(/passkey/u);
+  });
+
+  it('is not in the published build, and nothing else in src/ imports it', () => {
+    expect(readText('../tsconfig.build.json')).toMatch(/"exclude": \["src\/passkey"\]/u);
+    const outside = readdirSync(new URL('../src', import.meta.url), { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts') && !f.startsWith('passkey/'));
+    expect(outside.length).toBeGreaterThan(50);
+    for (const file of outside) expect(readText(`../src/${file}`), file).not.toMatch(/from '[^']*\/passkey\//u);
   });
 });

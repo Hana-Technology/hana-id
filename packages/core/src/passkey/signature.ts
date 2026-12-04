@@ -107,8 +107,9 @@ export async function verifyRs256(key: Uint8Array, message: Uint8Array, sig: Uin
  * the same for a signature and its low-S twin. Throws a PasskeyError unless `sig` is in the proof's form.
  *
  * Every candidate verifies, so none is to be trusted as "the" key: this only tells a device which records to ask the
- * chain for (docs/passkey-spec.md "How the contract gets the public key").
+ * chain for.
  */
+// docs/passkey-spec.md "How the contract gets the public key".
 export function recoverEs256Keys(sig: Uint8Array, message: Uint8Array): Bytes[] {
   const problem = es256SigProblem(sig);
   if (problem) refusePasskey(problem);

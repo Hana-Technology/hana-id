@@ -21,7 +21,8 @@ export const PASSKEY_CHALLENGE_DOMAIN = 'hana-id/passkey/v1';
 export const PASSKEY_REGISTER_DOMAIN = 'hana-id/passkey-register/v1';
 export const PASSKEY_NONCE_BYTES = 32;
 export const PASSKEY_CRED_BYTES = 32;
-/** Reserved for a later use (decision 5 of D966); all zero in this version, and anything else is refused. */
+// Decision 5 of D966.
+/** Reserved for a later use; all zero in this version, and anything else is refused. */
 export const PASSKEY_RESERVED_BYTES = 32;
 export const PASSKEY_AUD_MAX_BYTES = 128;
 /** A proof's `expires_at_ms` may be at most this far ahead of the block time. */

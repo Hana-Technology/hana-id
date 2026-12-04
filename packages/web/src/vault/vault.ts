@@ -1902,7 +1902,9 @@ export class Vault {
    * hana_account: the wallet's sign-in methods from `get_account` on the vault's own RPC (its root, from the session's
    * path, and its members; no sub, no address). Reports what changed since the last read as `linkChanged`. A partner's
    * calls share one read for ACCOUNT_CACHE_MS (W-L4: a page that polls it can't turn each poll into an RPC call);
-   * the vault's own reads after a login, a link or a banner's action are `fresh`.
+   * the vault's own reads after a login, a link or a banner's action are `fresh`. A fresh read drops the cached answer
+   * as it starts: the change it follows has happened, so a partner call meanwhile waits for this read (and gets its
+   * error if it fails) rather than the list from before. Only the newest read fills the cache.
    */
   private async account(fresh = false): Promise<AccountResult> {
     const path = this.sessionPath();
@@ -1913,11 +1915,13 @@ export class Vault {
     if (!fresh && cached && cached.path === path && now - cached.atMs >= 0 && now - cached.atMs < ACCOUNT_CACHE_MS) return copy(cached.result);
     const inFlight = this.accountRead;
     if (!fresh && inFlight && inFlight.path === path) return copy(await inFlight.read);
+    if (fresh) this.accountCache = null;
     const read = this.readAccount(path);
     this.accountRead = { path, read };
     try {
       const result = await read;
-      this.accountCache = { path, atMs: this.deviceNow(), result: copy(result) };
+      // A read that a newer one replaced (it started before a change) answers its own callers but isn't kept.
+      if (this.accountRead?.read === read) this.accountCache = { path, atMs: this.deviceNow(), result: copy(result) };
       return copy(result);
     } finally {
       if (this.accountRead?.read === read) this.accountRead = null;

@@ -168,7 +168,8 @@ Decided by the Tech Lead on 2026-12-04 (D964), and kept:
 | Staging's passkey domain `passport-staging.hanawallet.io`; production's undecided; never shared | The domain is contract configuration, set by the owner, not code. Production's: a domain of its own, its name chosen before the mainnet contract is configured (decision 14, D966) |
 | Part of the mainnet launch and inside the audit | Part of the launch: yes. Inside the first audit: no; a follow-up review of the passkey change after it, before the address freeze (decision 2, D966; [Build plan](#build-plan-and-timeline)) |
 
-What the design found. None of these is designed around silently; each is a point for the Tech Lead.
+What the design found. None of these is designed around silently; each was a point for the Tech Lead; see the
+decisions.
 
 1. **Linking does not work today when a passkey is the wallet's first sign-in** (D964 item 8's condition). The
    contract's data model needs no change: a passkey can be an account's root with email or Google as members, and the
@@ -1290,7 +1291,7 @@ Each is a reviewable PR (or a few), in dependency order. Days are working days o
 | 6 | Web: sign-in window, vault, SDK, Home, notices | 4 (beside 5) | 10–13 |
 | 7 | Console, admin, watchdog, manifest, scripts, the email issuer's new purpose | 3 (beside 5 and 6) | 4–5 |
 | 8 | End-to-end tests, the device round, in-app browsers and the recovery drill by hand, two internal security reviews with fixes, reference docs | 5, 6, 7 | 12–15 |
-| 9 | Testnet: the governed upgrade, the staging domain live, partners trying it, fixes | 8, DNS | 10–15 elapsed |
+| 9 | Testnet: the governed upgrade, the staging domain live, partners trying it, fixes | 8, DNS, testnet on company accounts (D404; decision 10) | 10–15 elapsed |
 
 The longest chain is 1 → 2 → 3 → 6 → 8 → 9: **51 to 68 working days, about 10 to 14 weeks.** The first draft said 7
 to 10; the review said 10 to 14 was more realistic, and it is right, for two reasons. The fixes and additions in
@@ -1348,7 +1349,8 @@ mainnet launch and still audited before the address freeze (D965), but in a seco
 that what is tested on testnet is what ships, holds in both variants.
 
 **The one exception, part of the answer.** The review recommended Variant 2 whatever the start date. This spec
-kept one exception, and the Tech Lead accepted it with the rest: if the firm's own first available start turns out
+kept one exception. It was part of decision 2's recommendation, so "agree to all" covers it: if the firm's own first
+available start turns out
 to be later than the day passkeys have finished their testnet period (late March 2027 or after), fold them into the
 one audit, because by then a single engagement costs no time and covers the contract that ships. That is not
 something to plan around or wait for.
@@ -1371,7 +1373,8 @@ audit variant (Variant 2, decision 2). Still to do:
 3. Approves every user-facing sentence from screenshots, as for the link notice (D961).
 4. Provides or borrows the devices for the rounds by hand (an iPhone, an Android phone, a Windows PC with Hello, a
    security key) and runs them, and the recovery drill, with the build.
-5. Asks the audit firm for the follow-up review's price and the start date ([above](#two-variants-for-the-audit)).
+5. Asks the audit firm for the follow-up review's price, the price of one audit with passkeys in it, and the start
+   date ([above](#two-variants-for-the-audit)).
 6. Before mainnet: chooses the name of production's passkey domain, a domain of its own, and sets up how its
    registrar and DNS are held (decision 14); has the bot check in place and fits the billing rule into the price list
    (decision 11).
@@ -1391,8 +1394,9 @@ not taken where the independent review answered differently from the first draft
    it would leave the audited contract on an old toolchain and the unit tests unable to call the real function. Cost
    to change later: small before the audit's freeze; a re-review after it.
 2. **Passkeys inside the first audit, or a follow-up review of the change?** Decided (D966), as recommended: a
-   follow-up review (Variant 2). The review said so whatever the start date; this spec kept one exception, accepted
-   with it (the firm can't start until after passkeys have finished on testnet). Cost to change later: scheduling and
+   follow-up review (Variant 2). The review said so whatever the start date; this spec kept one exception (the firm
+   can't start until after passkeys have finished on testnet), which was part of this recommendation, so "agree to
+   all" covers it. Cost to change later: scheduling and
    a second fee, no code.
 3. **The identity rule.** The first draft asked for it to be approved as final now. The review's answer, which this
    spec adopted and the Tech Lead accepted (D966): approve it in principle now (hex text, no prefix, the key alone),
@@ -1472,7 +1476,7 @@ Each is checked before or during the piece named; none changes the design's shap
 | 4 | The browser's statement as real browsers and password-manager extensions write it (field order, `crossOrigin` present), and whether all of them use the standard's one fixed form | Pieces 2 and 8, real devices |
 | 5 | Whether Safari allows a second passkey prompt without a new click (only to know whether **Continue** could ever be dropped; the design doesn't depend on it) | Piece 8 |
 | 6 | Cross-origin frame support per browser (it only matters as a thing to keep switched off) | Piece 6 |
-| 7 | Windows Hello's RSA key size and exponent (expected 2048 bits, 65537); Apple's and Google's providers being ES256 only | Piece 8, before decision 9 is final |
+| 7 | Windows Hello's RSA key size and exponent (expected 2048 bits, 65537); Apple's and Google's providers being ES256 only | Piece 8; if Windows Hello's keys are not 2048 bits, decision 9 goes back to the Tech Lead |
 | 8 | Playwright: `context.credentials` on WebKit and Firefox; RS256 credentials in the Chromium virtual authenticator | Piece 8 |
 | 9 | The auth page Worker has no binding to another Worker (it matters only for Appendix A's option 1a) | Before the DNS note is acted on |
 | 10 | Cloudflare roles available to an invited member on a free plan; that Custom Domains carry no charge; **whether Cloudflare for SaaS asks for a payment card on the free plan** (its 100 included hostnames are confirmed) | The same |
@@ -1485,6 +1489,7 @@ Each is checked before or during the piece named; none changes the design's shap
 | 17 | The status of the `.io` top-level domain | Before decision 14 |
 | 18 | How many entries of the RSA list a device reads before it gives up | Piece 6 |
 | 19 | The later use of the `reserved` field (the instant sign-in study), designed and reviewed before the zero check is ever relaxed | Its own design |
+| 20 | When testnet moves to company accounts: the rounds by hand on the staging domain, the recovery drill and piece 9 need the staging domain, which decision 10 ties to that move. The build and all other testing run on sandbox-dev's current address; passkeys made there stop working after the move | Before the rounds by hand (piece 8) |
 
 ## Docs to update when built
 
@@ -1557,7 +1562,7 @@ Outside:
 
 ## Appendix A: DNS hand-over note
 
-To send as written, after filling the values in angle brackets. One of the two variants applies, depending on where
+To send as written, after filling the values in angle brackets. One of the two DNS cases applies, depending on where
 `hanawallet.io`'s DNS is hosted.
 
 ---
@@ -1578,9 +1583,9 @@ Three things to know before the steps:
   <the Tech Lead> before changing this name, the zone's name servers or its CAA records.
 - **Please never create a name under it** (for example `x.passport-staging.hanawallet.io`) and never point it
   anywhere else once it is live. Removing it stops passkey sign-in on the test environment.
-- Please reply with which DNS provider hosts `hanawallet.io`, so we know which variant below applies.
+- Please reply with which DNS provider hosts `hanawallet.io`, so we know which DNS case below applies.
 
-**Variant 1: `hanawallet.io` is on Cloudflare** (in an account other than the one our Workers run in).
+**DNS case 1: `hanawallet.io` is on Cloudflare** (in an account other than the one our Workers run in).
 
 Cloudflare attaches a Worker to a name only when the name's zone is in the Worker's own account. Handing the one
 name over to our account as its own zone needs Cloudflare's Enterprise plan, so that is not an option on the free
@@ -1607,7 +1612,7 @@ plan. There are two ways that cost nothing; please tell us which you prefer.
   Cost: none to you. On our side this uses Cloudflare for SaaS, whose first 100 names are included on the free plan;
   it needs a domain of our own on Cloudflare.
 
-**Variant 2: `hanawallet.io`'s DNS is hosted somewhere else** (a registrar, Route 53, and so on).
+**DNS case 2: `hanawallet.io`'s DNS is hosted somewhere else** (a registrar, Route 53, and so on).
 
 Delegating the one name to Cloudflare with NS records needs Cloudflare's Enterprise plan, so we use a CNAME instead.
 
@@ -1629,17 +1634,21 @@ with a valid certificate. We'll confirm to you the same day.
 
 Notes for the build, not part of the note:
 
+- 2026-12-04 (the Tech Lead): `hanawallet.io` is hosted on Cloudflare in the Hana Tech company account, so DNS case
+  1 applies, and the note's question about the DNS provider is answered. Whether that is the account testnet moves
+  to (D404, readiness row 4.21) is not yet confirmed; if it is, the note below about that account applies and no
+  note is needed.
 - Facts behind the note [documented, Cloudflare docs read 2026-12-04]: a Custom Domain can't be made "on a zone you
   do not own"; subdomain setup is Enterprise only; partial (CNAME) setup is Business or Enterprise; Cloudflare for
   SaaS includes 100 custom hostnames on the Free plan (confirmed), supports a Worker as
   the fallback origin (a `*/*` route on our zone), and does not support pre-validation when the customer's zone is
   already on Cloudflare (hence no TXT in option 1b). **Where the free tier can't do it:** handing the single name to
-  our account as its own zone, in either variant.
-- Option 1b and Variant 2 need a zone of our own on Cloudflare. The account sandbox-dev runs on has none; the
+  our account as its own zone, in either DNS case.
+- Option 1b and DNS case 2 need a zone of our own on Cloudflare. The account sandbox-dev runs on has none; the
   company account testnet is moving to (readiness row 4.21) needs one anyway. **Whether Cloudflare asks for a
   payment card to switch Cloudflare for SaaS on at the free plan is not confirmed [to confirm].** If it does, a card
   on file is a change to D417's "free tiers only" rule in form, though not in cost: the Tech Lead's call, before
-  option 1b or Variant 2 is chosen.
+  option 1b or DNS case 2 is chosen.
 - If the company account testnet moves to turns out to be the account that already holds `hanawallet.io`, no note is
   needed at all: the auth Worker gets `passport-staging.hanawallet.io` as an ordinary Custom Domain in the move.
 - Option 1a puts one Worker of the environment in another Cloudflare account. The deploy tooling pins one account

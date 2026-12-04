@@ -333,7 +333,8 @@ Why each choice [estimate; for the reviewer to attack]:
 - **No replay protection is needed, because a replay changes nothing.** The signature has no nonce. Sent again, it
   finds its entries already there. It is bound to one session key and to the exact entries.
 - **Any session on the path may write: the wallet's first sign-in, a linked sign-in, a Home (exit) session.** Each
-  one has asked the MPC for this path's key. There is no narrower set the contract could name.
+  one has asked the MPC for this path's key. There is no narrower set the contract could name. (Home's pages don't
+  ask for a write in this build; the contract doesn't tell the sessions apart.)
 - **Written once, never changed, never deleted.** This is the answer to "may a later session overwrite?": **no**.
 
 **The attacker with one stolen session.** Someone who can sign with a live session's key (script in the vault's
@@ -383,7 +384,7 @@ Not changed: `create_session`, `create_session_and_derive`, `derive_key`, the se
 link method, the registry. A sign-in transaction is byte for byte today's.
 
 **Wallets that exist before the upgrade** have no entries. Each gets them at its next full sign-in after the
-upgrade (any app in its scope, or Home), and has the fast display from the sign-in after that.
+upgrade through any app in its scope, and has the fast display from the sign-in after that.
 
 **Sessions opened before the upgrade** can write (the check reads fields v4 sessions already have). Nothing asks
 them to: only a vault built with this change signs the payload.
@@ -619,7 +620,10 @@ With this build, on an app's page:
 4. **Open this wallet** (Home's existing fresh sign-in and derive) shows the derived addresses, with Copy. Home
    compares them with what it showed; a difference is [a mismatch](#a-mismatch), reported the same way, with Home's
    own warning.
-5. Home's sign-in to a wallet writes the wallet's entries if they are missing, as a vault does.
+5. **Home does not write entries in this build.** The wallet record is a vault-only call today [code:
+   `apps/api/src/directory/record.ts`, the vault gate], and Home has no vault. A wallet's entries are written by a
+   sign-in through one of its apps. A wallet that is only ever opened through Home shows its addresses after it is
+   opened, as it must today when the directory has none.
 
 The accepted risk in `security.md` ("a compromised API or D1 can show a wrong address … in this view-only list")
 is then closed: a wrong address needs both RPC providers to lie as well, and still can't be copied.

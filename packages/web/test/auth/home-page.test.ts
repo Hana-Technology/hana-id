@@ -1065,6 +1065,8 @@ describe('partner strings are text only', () => {
       '東京カフェ Cafe 24 Bead 2025 Deaf Fade 1234',
       'Сбер Bead Cafe Деф Fade 1234 Decade Added',
       'ร้านกาแฟ Bangkok Coffee Club 2026',
+      'Ví Điện Tử Cà Phê Sài Gòn',
+      'Décor Façade Café Crème Brûlée Rewards',
     ]) {
       expect(hasAddressShape(name), name).toBe(false);
       expect(homeAppName(name), name).not.toBe(HOME_UNNAMED_APP);
@@ -1115,6 +1117,24 @@ describe('partner strings are text only', () => {
     ['an EVM address with Cyrillic lookalikes', lookalike({ a: '\u0430', c: '\u0441', e: '\u0435' })],
     ['a run of 40 Armenian letters', `Pay ${'\u0561'.repeat(40)}`],
     ['a run of 40 Coptic letters', `Pay ${'\u2C81'.repeat(40)}`],
+    // PR 205's second security check: combining marks of any script are taken out before every check, so marks put
+    // after each character don't split an address, and an accented letter reads as its base letter.
+    ...(
+      [
+        ['a Thai vowel mark', '\u0E34'],
+        ['a Thai tone mark', '\u0E48'],
+        ['U+0301 (an acute accent)', '\u0301'],
+        ['a Japanese voicing mark', '\u3099'],
+        ['a Khmer vowel sign', '\u17B6'],
+        ['a Myanmar vowel sign', '\u102C'],
+        ['a Devanagari vowel sign', '\u093F'],
+      ] as const
+    ).flatMap(([what, mark]): [string, string][] => [
+      [`a Stellar account in small letters with ${what} after each character`, [...STELLAR_G.toLowerCase()].map((c) => c + mark).join('')],
+      [`an EVM address with ${what} after each character`, `0x${[...EVM_ADDR].map((c) => c + mark).join('')}`],
+      [`an EVM address in groups with ${what} after each character`, groups(EVM_ADDR, 4, ' ').replace(/[0-9a-z]/giu, (c) => c + mark)],
+    ]),
+    ['an EVM address in groups with accented letters', groups(EVM_ADDR.toLowerCase(), 4, ' ').replaceAll('a', 'á').replaceAll('e', 'é')],
   ])('a name with %s is never shown: “Unnamed app” takes its place', (_, name) => {
     expect(hasAddressShape(name), name).toBe(true);
     expect(homeAppName(name)).toBe(HOME_UNNAMED_APP);
@@ -1136,13 +1156,13 @@ describe('partner strings are text only', () => {
       'Lotto 6/49: 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20',
       'GALAXY QUEST MOBILE GAMES AND PUZZLES FOR THE WHOLE FAMILY TO ENJOY',
       'Donaudampfschifffahrtsgesellschaftskapitänsmütze',
+      'éééé '.repeat(12), // accented hex letters read as their base letters
     ]) expect(hasAddressShape(name), name).toBe(true);
     // Shown though it holds an address: a Stellar address in groups of small or mixed letters (no rule for it can tell an
     // ordinary name in small letters apart, and a partner can choose an address with few digits), groups split by
     // Latin letters or by digits a Stellar address doesn't use, an address in groups with lookalikes NFKC leaves alone in
-    // place of some characters (taken out, they leave it short) or with accents NFKC joins to its letters (a visible
-    // change), a lookalike from a script written without spaces (Han 〇 for 0, which counts as a space), a NEAR named
-    // account, a shortened address.
+    // place of some characters (taken out, they leave it short), a lookalike from a script written without spaces (Han 〇
+    // for 0, which counts as a space), a NEAR named account, a shortened address.
     const mixed = groups(STELLAR_G, 4, ' ').split(' ').map((g, i) => (i % 2 === 0 ? g : g.toLowerCase())).join(' ');
     for (const name of [
       groups(STELLAR_G.toLowerCase(), 4, ' '),
@@ -1150,7 +1170,6 @@ describe('partner strings are text only', () => {
       groups(EVM_ADDR, 4, ' x '),
       groups(STELLAR_G, 4, ' 0 '),
       groups(EVM_ADDR.toLowerCase().replaceAll('a', '\u0430'), 4, ' '),
-      groups(EVM_ADDR.toLowerCase(), 4, ' ').replaceAll('a', 'a\u0301'),
       `0x${EVM_ADDR.toLowerCase().replaceAll('0', '\u3007')}`,
       'alice.near',
       '0x2c75…5c23',
@@ -1183,6 +1202,7 @@ describe('partner strings are text only', () => {
       `${'M'.repeat(30)} ${'M'.repeat(25)}1 `, // 55 capitals once joined, then a digit no Stellar address uses
       `g${'z'.repeat(38)}\u0E01`, // a whole Stellar address's start, cut at 39 by a Thai letter
       `${'ж'.repeat(39)} `, // 39 Cyrillic letters, then a space
+      `${'f\u0301'.repeat(38)}g `, // marks to take out, then the hex near miss
       `${'\u0561'.repeat(39)}\u0E01`, // 39 Armenian letters, then a Thai letter (a space for the 40-run)
       `${'\u0E01'.repeat(30)}${'\uA4EE'.repeat(39)}東`, // Thai, 39 Lisu letters, Han
       `G${'7'.repeat(37)}z `, // a Stellar address in capitals (7 is a base-32 digit), cut at 38 by a small letter
@@ -1206,10 +1226,11 @@ describe('partner strings are text only', () => {
     const shown = 'Hana security notice: your wallet is locked, restore it at h…';
     expect(homeAppName(long)).toBe(shown);
     expect([...shown]).toHaveLength(61);
-    // Characters, not bytes (a name of 40 letters in a row isn't shown at all, D967: hence the spaces).
-    const accents = 'éééé '.repeat(12);
+    // Characters, not bytes (a name of 40 letters in a row isn't shown at all, D967: hence the spaces). `ö`, not `é`:
+    // since PR 205's review the address rule reads an accented letter as its base letter, and 48 `e`s are 48 hex digits.
+    const accents = 'öööö '.repeat(12);
     expect(homeAppName(accents)).toBe(accents.trim());
-    expect(homeAppName(`${accents}ééé`)).toBe(`${accents.trim()}…`);
+    expect(homeAppName(`${accents}ööö`)).toBe(`${accents.trim()}…`);
     expect(homeAppName(`${'😀'.repeat(61)}`)).toBe(`${'😀'.repeat(60)}…`);
     const h = await ready();
     h.answer = () => json(200, { scopes: [scope('s1', { apps: [app(long, { appId: 'app_x1' })] })], nextCursor: null });

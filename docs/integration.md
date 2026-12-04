@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-03 (a linked sign-in's question: "That was me" or "I didn't do this", not deployed; SDK 0.5.2), SDK 0.5.2.
+Last verified against code: 2026-12-04 (`hana.account()` right after a link or a banner's action includes the change, not deployed), SDK 0.5.2.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -801,7 +801,9 @@ button.addEventListener('click', async () => {
   of its own. In an app without email login the popup also stays open until Journear Passport's last word.
   - `await hana.account()` → `{methods: [{provider: 'google' | 'email', status: 'active' | 'pending', effectiveAtMs,
     root}]}`: the wallet's own method (`root: true`) and the ones linked to it. No identifiers, no addresses. Calls
-    within 5 s of a read share it (the vault reads afresh after a login, a link or a banner's action). **Show
+    within 5 s of a read share it. After a login, a link or a banner's action the vault reads afresh, and a call made
+    then waits for that read, so it always includes the change; if that read fails, the call fails with
+    `api_unavailable` (try again) rather than answer the list from before. **Show
     pending methods to the user** ("An email will be able to open this wallet from …") and tell them to sign in to
     cancel it if it isn't theirs: the mailbox of a pending email may be an attacker's.
   - `hana.on('linkChanged', ({provider, status, effectiveAtMs}) => …)`: a method was added (`pending` or `active`),

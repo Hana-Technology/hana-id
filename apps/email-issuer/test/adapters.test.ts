@@ -14,8 +14,11 @@ import { OutboxSender } from '../src/outbox.ts';
 import { SENDGRID_URL, SendGridSender, issuerCategory, parseFrom } from '../src/sendgrid.ts';
 import { ISSUER_CATEGORIES, derToP1363 } from '../src/webhook.ts';
 import { STAFF_NOTES } from '../src/handlers.ts';
-import { captureLogs, decodeToken, env, harness, mailboxObject, seedApp, sessionCommitment, staffHarness, uid } from './helpers.ts';
+import { AHEAD, captureLogs, decodeToken, env, harness, mailboxObject, seedApp, sessionCommitment, staffHarness, uid } from './helpers.ts';
 
+const DAY = 86_400_000;
+/** A UTC morning a year ahead of the real clock (helpers.ts AHEAD), `days` on: never a fixed date. */
+const ahead = (days: number) => AHEAD + days * DAY + 8 * 3_600_000;
 const mail = codeMail({ to: 'a@example.com', code: '123456', appName: 'Wallet', authOrigin: 'https://auth.test', purpose: 'session' });
 
 describe('SendGrid sender', () => {
@@ -137,7 +140,7 @@ describe('staff routes (admin/*) behind Cloudflare Access', () => {
 
   it('unlock: mails a one-time grant to the address (staff never see it), clears nothing; capped; audited first (M3)', async () => {
     const { h, ask } = await staffHarness();
-    h.clock.now = Date.UTC(2027, 0, 20, 8);
+    h.clock.now = ahead(0);
     const app = await seedApp(h);
     const victim = `u${uid().replace(/[^a-z0-9]/gu, '')}@example.com`;
     // 18 failed checks from four requesters trip the backstop: a new requester is refused.
@@ -179,18 +182,18 @@ describe('staff routes (admin/*) behind Cloudflare Access', () => {
     // One a day per mailbox, three in 30 days.
     expect((await ask('/v1/email/admin/unlock', { email: victim, ticket: 'SUP-78' })).status).toBe(429);
     for (const days of [1, 2]) {
-      h.clock.now = Date.UTC(2027, 0, 20 + days, 8);
+      h.clock.now = ahead(days);
       expect((await ask('/v1/email/admin/unlock', { email: victim, ticket: `SUP-8${days}` })).status).toBe(200);
     }
-    h.clock.now = Date.UTC(2027, 0, 23, 8);
+    h.clock.now = ahead(3);
     expect((await ask('/v1/email/admin/unlock', { email: victim, ticket: 'SUP-90' })).status).toBe(429);
-    h.clock.now = Date.UTC(2027, 1, 20, 8);
+    h.clock.now = ahead(31);
     expect((await ask('/v1/email/admin/unlock', { email: victim, ticket: 'SUP-91' })).status).toBe(200);
   });
 
   it('only the mailed token’s start passes a drained mailbox, never the attacker’s; given back on failure; one-time (M1, scan 1)', async () => {
     const { h, ask } = await staffHarness();
-    h.clock.now = Date.UTC(2027, 0, 21, 8);
+    h.clock.now = ahead(1);
     const app = await seedApp(h);
     const victim = `g${uid().replace(/[^a-z0-9]/gu, '')}@gmail.com`;
     let n = 0;

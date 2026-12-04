@@ -3,7 +3,8 @@
 **Status: DRAFT, PARKED: direction to be decided. Nothing is built, and nothing is to be built from this file until
 the Tech Lead chooses a direction (D967, 2026-12-04).** Reviewed once independently (PR 198) and revised the same day;
 the corrections are listed under [What the review changed](#what-the-review-changed). The code was read on
-`origin/next` @ `39678870`.
+`origin/next` @ `39678870`; the branch is merged with `next` @ `31fcf377`, which changed tests and one roadmap row
+only.
 
 **Why it is parked, in plain words.** The design below is safe, but on a fresh sign-in it delivers little: a "your
 wallet is loading" message. The partner's own screens still take about 7 seconds, and today the sign-in window is on

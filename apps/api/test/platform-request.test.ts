@@ -57,6 +57,10 @@ describe('the vectors from the independent implementation', () => {
     // The vector key, in force an hour before the vectors' timestamp (a confirmation's bare write: any date).
     const k = await seedKey({ id: vectors.key.keyId, pair: { privateKey: undefined as unknown as CryptoKey, publicRaw, thumbprint: vectors.key.thumbprint }, activeFrom: vectors.timestampMs - HOUR });
     const now = vectors.timestampMs + 1000;
+    // This isolate's clock at the vectors' time too (after the key is seeded on the real one, as D1's rules want): the
+    // vectors are signed at a fixed time (2027-01-15 08:00 UTC), and the key's nonce object reads its own clock (the
+    // greatest of it and the caller's, D935), which on the real one would call every request stale from a minute after it.
+    vi.spyOn(Date, 'now').mockReturnValue(now);
     const deliverCase = async (name: string) => {
       const c = vectors.cases.find((x) => x.name === name)!;
       const headers = new Headers(c.headers as Record<string, string>);

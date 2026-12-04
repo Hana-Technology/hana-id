@@ -72,7 +72,7 @@ export function Sessions() {
     ? undefined
     : idleOver
       ? touched.seen('idle') || touched.seen('hours') || !hoursKept || !same(idle, saved.idle)
-        ? `This is longer than the session length above (${Math.floor(ttl / MIN)} minutes). Enter ${Math.floor(ttl / MIN)} or less.`
+        ? `This is longer than the session length above (${Math.floor(ttl / MIN)} minutes). Enter ${Math.floor(ttl / MIN)} minutes or less.`
         : undefined
       : touched.seen('idle')
         ? 'Enter at least 15 minutes, and no more than the session length.'
@@ -151,8 +151,8 @@ export function Sessions() {
           />
           <SettingRow
             title="Session length"
-            description="The longest a user stays signed in after signing in. From 1 hour to 23 hours 50 minutes. New apps start at the longest."
-            error={touched.seen('hours') && ttlBad ? 'Enter a number from 1 to 23.83 (23.83 hours is 23 hours 50 minutes).' : undefined}
+            description="The longest a user stays signed in after signing in. From 1 hour to 23 hours 50 minutes. New apps start at the longest, 23 hours 50 minutes."
+            error={touched.seen('hours') && ttlBad ? 'Enter a number of hours from 1 to 23.83 (23.83 hours is 23 hours 50 minutes).' : undefined}
           >
             {(c) => (
               <>
@@ -163,7 +163,7 @@ export function Sessions() {
           </SettingRow>
           <SettingRow
             title="Idle timeout"
-            description="Users are signed out after this long without using the wallet. At least 15 minutes, and no longer than the session length. New apps start at the same as the session length, so nobody is signed out early."
+            description="Users are signed out after this long without opening the app or approving anything. From 15 minutes up to the session length. New apps start at the session length, so only the session length counts. If “Stay signed in across reloads” is off, users are signed out after 2 hours without use at most."
             error={idleError}
           >
             {(c) => (

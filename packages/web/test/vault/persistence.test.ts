@@ -7,7 +7,7 @@ import { toHex } from '@hana-id/core';
 import { type RecordV1, openRecordStore, recordKey, sameStoredSession } from '../../src/vault/record.ts';
 import { bytesEqual } from '@hana-id/core';
 import type { Channel, Locks } from '../../src/vault/runtime.ts';
-import { LOGOUT_REVOKE_TIMEOUT_MS, MEMORY_IDLE_MAX_MS, SHARE_NO_ANSWER_REUSE_MS, TOUCH_EVERY_MS } from '../../src/vault/vault.ts';
+import { LOGOUT_REVOKE_TIMEOUT_MS, MEMORY_IDLE_MAX_MS, SHARE_NO_ANSWER_REUSE_MS, TOUCH_EVERY_MS, UNLOCK_TIMEOUT_MS } from '../../src/vault/vault.ts';
 import { OTHER as OTHER_STELLAR, PASSPHRASE } from './chains.ts';
 import {
   APP_ID,
@@ -1600,13 +1600,14 @@ describe('D967: the default limits, 23 h 50 min after the sign-in at most and as
     await until(async () => (await stored(browser)) === undefined, 'the record deleted');
   });
 
-  it('a wake the API doesn’t answer (offline, 503, 429) never signs the user out: the request is refused (api_unavailable, share_unconfirmed), the session stays dormant with its record, requests in a row make one call, and the next try after the outage unlocks', async () => {
-    for (const outage of ['offline', 503, 429] as const) {
+  it('a wake the API doesn’t answer (offline, 503, 429, or a page that isn’t the API’s JSON, whatever its status: a captive portal, a proxy, a challenge) never signs the user out: the request is refused (api_unavailable, share_unconfirmed), the session stays dormant with its record, requests in a row make one call, and the next try after the outage unlocks', async () => {
+    for (const outage of ['offline', 503, 429, 'html 200', 'html 401', 'html 404', 'html 410'] as const) {
       const { browser, first, addresses } = await loggedIn(new Browser(), day(), { fakePerf: true });
       browser.timers.advance(3 * HOUR);
       const seen = ends(first).length;
       browser.backend.overrides.set('/v1/vault/unlock', () => {
         if (outage === 'offline') throw new TypeError('Failed to fetch');
+        if (typeof outage === 'string') return new Response('<html><body>Sign in to this network</body></html>', { status: Number(outage.slice(5)), headers: { 'content-type': 'text/html' } });
         return apiError(outage, outage === 429 ? 'rate_limited' : 'vault_key_unavailable');
       });
       const refused = await first.request('stellar_signMessage', { message: 'during the outage' });
@@ -1629,6 +1630,220 @@ describe('D967: the default limits, 23 h 50 min after the sign-in at most and as
       expect(unlocks(browser)).toBe(2);
       expect(ends(first)).toHaveLength(seen);
     }
+  });
+
+  /** Every K_s the API's JSON gave and every copy the vault made of it (as the zeroization test tracks them). */
+  function trackKs(): { all: Set<unknown>; zeroed: () => boolean } {
+    const all = new Set<unknown>();
+    const parse = JSON.parse;
+    const from = Uint8Array.from;
+    vi.spyOn(JSON, 'parse').mockImplementation((text: string, reviver?: Parameters<typeof JSON.parse>[1]) => {
+      const v: unknown = parse(text, reviver);
+      if (typeof v === 'object' && v !== null && Array.isArray((v as { ks?: unknown }).ks)) all.add((v as { ks: unknown }).ks);
+      return v;
+    });
+    vi.spyOn(Uint8Array, 'from').mockImplementation(function (this: unknown, src: never, ...rest: never[]) {
+      const out = (from as (...a: unknown[]) => Uint8Array).call(Uint8Array, src, ...rest);
+      if (all.has(src)) all.add(out);
+      return out;
+    } as never);
+    return { all, zeroed: () => [...all].every((k) => Array.from(k as ArrayLike<number>).every((b) => b === 0)) };
+  }
+  /** An unlock call that never settles by itself: it rejects when its signal is aborted, as a browser's fetch does. */
+  const stalled = (call: ApiCall) => new Promise<Response>((_, reject) => call.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
+
+  it('a wake whose counter can’t be written (the storage fails after the API answered) is not "no answer": the session ends, the key the API sent is zeroed, storage is marked broken, and nothing is called again', async () => {
+    const browser = new Browser();
+    let failing = false;
+    browser.openStore = async () => {
+      const store = await openRecordStore(browser.idb);
+      return {
+        ...store,
+        update: async (key, record) => {
+          if (failing) throw new DOMException('The transaction was aborted', 'AbortError');
+          return store.update(key, record);
+        },
+      };
+    };
+    const { first } = await loggedIn(browser, day(), { fakePerf: true });
+    browser.timers.advance(3 * HOUR);
+    expect(dormantOf(first)).not.toBeNull();
+    failing = true;
+    const ks = trackKs();
+    try {
+      const refused = await first.request('stellar_signMessage', { message: 'x' });
+      // The session ended (as before D967), not the "couldn't reach Journear" refusal.
+      expect(refused.error?.code).toBe(4100);
+      expect(refused.error?.data).toBeUndefined();
+      expect(await first.waitEvent('sessionExpired')).toBeNull();
+      expect(await statusOf(first)).toBe('logged_out');
+      expect(dormantOf(first)).toBeNull();
+      expect(prkOf(first)).toBeUndefined();
+      expect((first.vault as unknown as { storageBroken: boolean }).storageBroken).toBe(true);
+      // One unlock: the API answered it. Its K_s (the JSON's numbers and the vault's copy) is all zeroes.
+      expect(unlocks(browser)).toBe(1);
+      expect(ks.all.size).toBeGreaterThanOrEqual(2);
+      expect(ks.zeroed()).toBe(true);
+      // No loop: later requests, also after the short wait a wake without an answer has, call nothing.
+      for (let i = 0; i < 3; i++) {
+        browser.timers.advance(SHARE_NO_ANSWER_REUSE_MS);
+        expect((await first.request('stellar_signMessage', { message: 'again' })).error?.code).toBe(4100);
+      }
+      await sleepReal(20);
+      expect(unlocks(browser)).toBe(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    // The record stayed, one counter behind the API's: with the storage working again, the next page load unlocks it
+    // (the API's 409 names the counter it expects; one retry).
+    failing = false;
+    const second = await tab(browser, { config: day(browser.timers.now) });
+    expect((await second.ready()).status).toBe('logged_in');
+    expect(unlocks(browser)).toBe(3);
+  });
+
+  it('several requests that join one wake the API doesn’t answer are all refused the same way by one call; the session stays, and one later try wakes it', async () => {
+    const { browser, first, addresses } = await loggedIn(new Browser(), day(), { fakePerf: true });
+    browser.timers.advance(3 * HOUR);
+    const seen = ends(first).length;
+    let fail!: () => void;
+    const held = new Promise<never>((_, reject) => (fail = () => reject(new TypeError('Failed to fetch'))));
+    browser.backend.overrides.set('/v1/vault/unlock', () => held);
+    const asked = [
+      first.request('stellar_signMessage', { message: 'one' }),
+      first.request('stellar_signMessage', { message: 'two' }),
+      first.request('stellar_signMessage', { message: 'three' }),
+    ];
+    await until(() => unlocks(browser) === 1, 'the unlock');
+    await sleepReal(20);
+    expect(unlocks(browser)).toBe(1);
+    fail();
+    for (const r of await Promise.all(asked)) expect(r.error).toMatchObject({ code: 'api_unavailable', data: { reason: 'share_unconfirmed' } });
+    expect(unlocks(browser)).toBe(1);
+    expect(ends(first)).toHaveLength(seen);
+    expect(dormantOf(first)).not.toBeNull();
+    browser.backend.overrides.delete('/v1/vault/unlock');
+    browser.timers.advance(SHARE_NO_ANSWER_REUSE_MS);
+    expect(await signMessage(first, 'after')).toBe(addresses.stellar);
+    expect(unlocks(browser)).toBe(2);
+  });
+
+  it('the unlock call is given up after 15 s (a stalled connection): the wake is refused as without an answer and not one millisecond sooner, the call is aborted, the per-app lock is free again, and an answer that arrives after that is zeroed and never adopted', async () => {
+    expect(UNLOCK_TIMEOUT_MS).toBe(15_000);
+    // The connection stalls and the fetch rejects on abort (a browser's), or never settles at all.
+    for (const kind of ['aborts', 'never settles'] as const) {
+      const { browser, first, addresses } = await loggedIn(new Browser(), day(), { fakePerf: true });
+      browser.timers.advance(3 * HOUR);
+      const seen = ends(first).length;
+      let signal: AbortSignal | undefined;
+      browser.backend.overrides.set('/v1/vault/unlock', (call) => {
+        signal = call.signal;
+        return kind === 'aborts' ? stalled(call) : new Promise<Response>(() => undefined);
+      });
+      let settled = false;
+      const asked = first.request('stellar_signMessage', { message: 'stalled' }).then((r) => {
+        settled = true;
+        return r;
+      });
+      await until(() => unlocks(browser) === 1, 'the unlock');
+      browser.timers.advance(UNLOCK_TIMEOUT_MS - 1);
+      await sleepReal(20);
+      expect(settled, kind).toBe(false);
+      expect(signal?.aborted).toBe(false);
+      browser.timers.advance(1);
+      expect((await asked).error, kind).toMatchObject({ code: 'api_unavailable', data: { reason: 'share_unconfirmed' } });
+      expect(signal?.aborted).toBe(true);
+      expect(ends(first)).toHaveLength(seen);
+      expect(dormantOf(first)).not.toBeNull();
+      expect(await stored(browser)).toBeDefined();
+      // The lock is free: with the API back, the next try (after the short wait) unlocks and signs.
+      browser.backend.overrides.delete('/v1/vault/unlock');
+      browser.timers.advance(SHARE_NO_ANSWER_REUSE_MS);
+      expect(await signMessage(first, 'after')).toBe(addresses.stellar);
+      expect(unlocks(browser)).toBe(2);
+      expect(ends(first)).toHaveLength(seen);
+    }
+    // The API took the call but its answer arrives after the 15 s: zeroed, not adopted; the next wake finds the API's
+    // counter one ahead and its one retry puts it right.
+    const { browser, first, addresses } = await loggedIn(new Browser(), day(), { fakePerf: true });
+    browser.timers.advance(3 * HOUR);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let n = 0;
+    browser.backend.overrides.set('/v1/vault/unlock', async () => {
+      n += 1;
+      if (n === 1) await held;
+      return undefined;
+    });
+    const ks = trackKs();
+    try {
+      const asked = first.request('stellar_signMessage', { message: 'late' });
+      await until(() => unlocks(browser) === 1, 'the unlock');
+      browser.timers.advance(UNLOCK_TIMEOUT_MS);
+      expect((await asked).error).toMatchObject({ code: 'api_unavailable', data: { reason: 'share_unconfirmed' } });
+      release();
+      await until(() => ks.all.size >= 1, 'the late answer');
+      await sleepReal(20);
+      expect(ks.zeroed()).toBe(true);
+      expect(prkOf(first)).toBeUndefined();
+      expect(dormantOf(first)).not.toBeNull();
+    } finally {
+      vi.restoreAllMocks();
+    }
+    browser.timers.advance(SHARE_NO_ANSWER_REUSE_MS);
+    expect(await signMessage(first, 'after')).toBe(addresses.stellar);
+    // The late one, then a 409 and its retry.
+    expect(unlocks(browser)).toBe(3);
+  });
+
+  it('a page load’s unlock is given up after the same 15 s: the tab starts signed out, the record stays, and the next load with the API back opens the wallet', async () => {
+    const { browser, first, addresses } = await loggedIn();
+    await persisted(first);
+    first.close();
+    browser.timers.now += HOUR;
+    browser.backend.overrides.set('/v1/vault/unlock', stalled);
+    const second = openTab(browser, { googleJwk: g.jwk, config: day(browser.timers.now) });
+    tabs.push(second);
+    second.hello();
+    await until(() => unlocks(browser) === 1, 'the unlock');
+    browser.timers.advance(UNLOCK_TIMEOUT_MS - 1);
+    await sleepReal(20);
+    expect(second.events.some((e) => e.event === 'ready')).toBe(false);
+    browser.timers.advance(1);
+    expect(await second.ready()).toMatchObject({ status: 'logged_out' });
+    expect(await stored(browser)).toBeDefined();
+    expect(shareOf(browser).revoked).toBe(false);
+    second.close();
+    browser.backend.overrides.delete('/v1/vault/unlock');
+    const third = await tab(browser, { config: day(browser.timers.now) });
+    expect(await third.ready()).toMatchObject({ status: 'logged_in', addresses });
+    expect(unlocks(browser)).toBe(2);
+  });
+
+  it('an outage that runs past the end: every request in it is refused without an answer, the session ends at 23 h 50 min by this device’s clock (sessionExpired, the record deleted), and nothing is unlocked or adopted when the API is back', async () => {
+    const { browser, first } = await loggedIn(new Browser(), day(), { fakePerf: true });
+    browser.timers.advance(23 * HOUR);
+    const seen = ends(first).length;
+    browser.backend.overrides.set('/v1/vault/unlock', () => {
+      throw new TypeError('Failed to fetch');
+    });
+    for (let i = 1; i <= 4; i++) {
+      expect((await first.request('stellar_signMessage', { message: `outage ${i}` })).error).toMatchObject({ code: 'api_unavailable', data: { reason: 'share_unconfirmed' } });
+      expect(unlocks(browser)).toBe(i);
+      browser.timers.advance(10 * 60_000);
+    }
+    expect(ends(first)).toHaveLength(seen);
+    expect(dormantOf(first)).not.toBeNull();
+    // 23 h 40 min have passed; the last 10 minutes run out with the API still away.
+    browser.timers.advance(10 * 60_000);
+    expect(await first.waitEvent('sessionExpired')).toBeNull();
+    expect(dormantOf(first)).toBeNull();
+    await until(async () => (await stored(browser)) === undefined, 'the record deleted');
+    browser.backend.overrides.delete('/v1/vault/unlock');
+    expect((await first.request('stellar_signMessage', { message: 'after the end' })).error?.code).toBe(4100);
+    expect(await statusOf(first)).toBe('logged_out');
+    expect(unlocks(browser)).toBe(4);
+    expect(prkOf(first)).toBeUndefined();
   });
 
   it('an answer that the share is gone still ends a dormant session at its next use: revoked (signed out from Passport Home) or unknown', async () => {

@@ -899,9 +899,11 @@ tab's last known consent, still answers status, addresses and auto-approve statu
 lag other tabs' auto-signs) without unlocking, and before the next request that needs the key unlocks the record again
 (one `/v1/vault/unlock`, same share only; no sign-in, nothing shown). If the API says the share is gone (its own idle
 or absolute limit passed, it was revoked or is unknown) or the record is gone or another session's, the session ends
-with `sessionExpired`. If the API gives no answer (the network, a 5xx, a 429), the session stays dormant, the request
-is refused with `api_unavailable` (`data.reason: 'share_unconfirmed'`) and the next request tries again, at most one
-attempt per 5 s (D967: a tab left alone is not signed out by an outage). A dormant session also ends at
+with `sessionExpired`, as it does when the counter can't be written after the API answered (storage). If the API
+gives no answer to the call (the network, nothing within 15 s (`UNLOCK_TIMEOUT_MS`, which a page load's unlock has
+too), a 5xx, a 429, a response that isn't its JSON), the session stays dormant, the request is refused with
+`api_unavailable` (`data.reason: 'share_unconfirmed'`) and the next request tries again, at most one attempt per 5 s
+(D967: a tab left alone is not signed out by an outage). A dormant session also ends at
 `expiresAtMs`, on logout and on a `revoked` broadcast for its share, and it asks the API nothing in the background
 (no `share-status` read). In `'none'` mode, and for a session whose share was never made, the in-memory limit ends
 the session.

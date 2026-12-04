@@ -2184,13 +2184,23 @@ share's idle limit had passed with the key's. Now it is how every tab left alone
   and each counts as an unlock in the app's usage).
 - Nothing tells the partner's page that a tab went dormant or woke: status, addresses, `expiresAtMs` and
   auto-approve status answer the same throughout, and no event fires.
-- **An unlock the API doesn't answer never signs the user out** (new with D967): a network failure or timeout, a
-  5xx or a 429 leaves the session dormant with its record, the request that needed the key is refused
-  (`api_unavailable`, `data.reason: 'share_unconfirmed'`, as a share check without an answer), and the next request
-  tries again, at most one attempt per 5 s (`SHARE_NO_ANSWER_REUSE_MS`). An answer that the share is gone
-  (`410 share_expired` or `share_revoked`, `404`, `401`, a counter the API won't take) or a record that is gone or
-  another session's ends the session as before (`sessionExpired`). A page load's unlock is unchanged: with no answer
-  the tab starts logged out and the record stays for the next load.
+- **An unlock call the API doesn't answer never signs the user out** (new with D967): a network failure, no
+  response within 15 s (`UNLOCK_TIMEOUT_MS`: the call is aborted, so a stalled connection can't hold the per-app
+  lock), a 5xx, a 429, or a response that isn't the API's JSON whatever its status (a captive portal's, a proxy's or
+  a challenge page's) leaves the session dormant with its record. The request that needed the key, and any that
+  joined the same wake, are refused (`api_unavailable`, `data.reason: 'share_unconfirmed'`, as a share check without
+  an answer); the next request tries again, at most one attempt per 5 s (`SHARE_NO_ANSWER_REUSE_MS`). Only the call's own failure counts. Everything else ends the session as before
+  (`sessionExpired`): an answer that the share is gone (`410 share_expired` or `share_revoked`, `404`, `401`, a
+  counter the API refuses twice) or any other refusal; a record that is gone, expired or another session's; a record
+  the key doesn't open; and **a counter that can't be written after the API answered** (storage: the vault marks
+  storage broken, adopts nothing and calls nothing again; the record stays one counter behind, which the next page
+  load's one retry puts right). `K_s` is zeroed on every one of these paths, and an answer that arrives after the
+  15 s is zeroed unread. During an outage that lasts past the session's end, the session ends at `expiresAtMs` by
+  the device's clock.
+- **A page load's unlock** gets the same 15 s limit (new: before, a stalled connection held the lock and the page's
+  start for as long as the browser let it); with no answer the tab starts logged out and the record stays for the
+  next load, as before. One difference from a wake is left as it was: on a page load a non-JSON `401`, `404` or
+  `410` still deletes the record (the user signs in again).
 - **Auto-approve.** A request that falls under the user's consent wakes a dormant session like any other request
   that uses the key, and is then signed with no person present: the code allowed this before D967 (and a test held
   it), but the share's 2 h idle limit made it fail in practice. With the default limits, an app with an accepted
@@ -2226,8 +2236,10 @@ never raise a share's stored end), and its idle limit slides by the new value fr
 signature. Nobody is signed out, and nobody's session grows past 12 h until they sign in again.
 
 Tests: `packages/web/test/vault/persistence.test.ts` ("D967": the key zeroed at 2 h and the page told nothing, the
-quiet wake at 3 h and at 23 h, the end at 23 h 50 min, a wake without an answer, two tabs, sign-out, an app's own
-idle limit under and over 2 h, `'none'` mode), `share-check.test.ts` (no read while dormant), `auto-approve.test.ts`
+quiet wake at 3 h and at 23 h, the end at 23 h 50 min, a wake without an answer (offline, 5xx, 429, a non-JSON
+page), several requests on one such wake, the 15 s limit on a wake and on a page load with a late answer zeroed, a
+counter that can't be written, an outage past the end, two tabs, sign-out, an app's own idle limit under and over
+2 h, `'none'` mode), `share-check.test.ts` (no read while dormant), `auto-approve.test.ts`
 (a covered signature wakes and is auto-signed), against a fake API that judges a share's idle limit and end as the
 real one does (`harness.ts`); `apps/api/test/vault.test.ts` ("D967": still unlocked after 23 h unused, over at
 23 h 50 min, the exact boundaries, revoke at once), `apps/api/test/migration-0036.test.ts`,

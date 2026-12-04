@@ -35,9 +35,13 @@
 //   auto-approve-status reads don't count, so polling them can't keep the key in memory. In 'session' mode the session
 //   stays dormant (addresses known, no key; those reads keep answering) and the next request that uses the key unlocks
 //   the record again (one signed API call, no sign-in), which works while the server share is alive (its own idle limit
-//   is the app's `idleTtlMs`); in 'none' mode it ends. A wake the API didn't answer (offline, an outage, a rate limit)
-//   leaves the session dormant and refuses that request (`api_unavailable`, `share_unconfirmed`); only an answer that
-//   the share or the record is gone ends it.
+//   is the app's `idleTtlMs`); in 'none' mode it ends. A wake the API didn't answer (no response within
+//   UNLOCK_TIMEOUT_MS, a network failure, a 429, a 5xx, or a response that isn't the API's JSON) leaves the session
+//   dormant and refuses that request (`api_unavailable`, `share_unconfirmed`). A dormant session ends (`sessionExpired`)
+//   when its wake finds the record gone, unreadable, expired or another session's; when the API answers the unlock with
+//   anything else than a success (410 expired or revoked, 404, 401, a counter it refuses twice, any other 4xx); when
+//   the record can't be opened with the key it sent or the counter can't be written (storage); and at `expiresAtMs`,
+//   on a logout and on a `revoked` broadcast for its share.
 // - One session per app per device: a login replaces the record and revokes the shares it replaces, a logout ends
 //   every tab's session, and a `revoked` broadcast ends only the tabs holding that share.
 // - A session ended because the API said its share was revoked (a status read's `'revoked'`, a `410 share_revoked`, a
@@ -472,11 +476,13 @@ interface UnlockAttempt {
 }
 
 /**
- * An unlock the API didn't answer: the network failed or timed out, the API is down (5xx) or it rate-limited the call
- * (429). Anything else it said (the share expired, revoked or unknown, a bad signature or counter) is an answer.
+ * An unlock call the API didn't answer: the network failed or the call timed out (UNLOCK_TIMEOUT_MS), the API is down
+ * (5xx), it rate-limited the call (429), or what came back isn't the API's JSON (`non_json_response`: a captive
+ * portal's, a proxy's or a challenge page's HTML, whatever its status). Anything else it said (the share expired,
+ * revoked or unknown, a bad signature or counter) is an answer. Only for an error thrown by the call itself.
  */
 function unlockUnanswered(e: unknown): boolean {
-  return !(e instanceof ApiError) || e.status === 429 || e.status >= 500;
+  return !(e instanceof ApiError) || e.status === 429 || e.status >= 500 || e.code === 'non_json_response';
 }
 
 /** The refusal of a request whose dormant session couldn't be unlocked for want of an answer (D967). */
@@ -571,6 +577,13 @@ export const STATUS_IDLE_READ_MS = 5 * 60_000;
  * can't hold the one check in flight, and with it every later check and the background timer, for good.
  */
 export const STATUS_READ_TIMEOUT_MS = 15_000;
+/**
+ * POST /v1/vault/unlock is given up (aborted) after this long, on a page load and on a wake alike (D967): it runs under
+ * the per-app lock, so a connection that stalls must not hold that lock, and a wake with it, for good. A call given
+ * up counts as no answer: a wake keeps its dormant session, a page load starts logged out with its record kept. If the
+ * API did take the call, the next unlock's counter is one behind and its one retry with the API's `expected` fixes it.
+ */
+export const UNLOCK_TIMEOUT_MS = 15_000;
 /** D949: how long a logout's detached server revoke may take (both attempts) before it is given up. */
 export const LOGOUT_REVOKE_TIMEOUT_MS = 15_000;
 /** After the API showed it lacks POST /v1/vault/share-status, the light read is tried again this much later. */
@@ -2663,7 +2676,10 @@ export class Vault {
   /**
    * Unlock (docs/batch-b-spec.md "Unlock"): one signed API call returns K_s; no chain call. `onlyShare` (waking a
    * dormant session) unlocks the record only if it still holds that share, and `wake` learns whether the API gave no
-   * answer (D967: the dormant session then stays; a reload's unlock passes none and is logged out as before).
+   * answer to the call (D967: the dormant session then stays; a reload's unlock passes none and is logged out as
+   * before). Only the call's own failure counts as no answer: once the API answered, a counter that can't be written
+   * is a storage failure (`storageBroken`, nothing adopted, the session ends), never a reason to call again. K_s is
+   * zeroed on every path, as soon as the record is opened or given up.
    */
   private async unlock(onlyShare?: Uint8Array, t?: Laps, wake?: UnlockAttempt): Promise<void> {
     const store = this.store;
@@ -2697,31 +2713,17 @@ export class Vault {
       t?.mark('record');
       let counter = r.counter + 1;
       for (let attempt = 0; ; attempt++) {
+        const sent = this.perfNow();
+        const sentAt = this.clock.now();
+        let res: Awaited<ReturnType<Vault['unlockCall']>>;
         try {
-          const sent = this.perfNow();
-          const sentAt = this.clock.now();
-          const res = await this.callShare(r.sessionKeyPair, r.shareId, counter, 'unlock');
-          if (t) {
-            // Signing (~0.1 ms) and the round trip of the attempt that answered, next to the API's own time for it.
-            t.detail.unlockRtt = this.perfNow() - sent;
-            Object.assign(t.detail, serverDetail('unlock', res.timings, UNLOCK_SERVER_GROUPS));
-            t.mark('unlock');
-          }
-          const ks = Uint8Array.from(res.ks);
-          res.ks.fill(0);
-          r.counter = res.counter;
-          // The counter is written before the lock is released, and only over this session's record: a logout deletes
-          // it without the lock (D949), and an unlock must never bring it back.
-          if (this.logoutEpoch !== epoch || !(await store.update(this.recordId, r))) {
-            ks.fill(0);
-            discarded.record = r;
+          res = await this.unlockCall(r, counter);
+        } catch (e) {
+          // No answer to the call (D967): a wake keeps its dormant session; the record is left, as it always was here.
+          if (wake && unlockUnanswered(e)) {
+            wake.unanswered = true;
             return null;
           }
-          t?.mark('counter');
-          return { record: r, ks, absExpiresAtMs: res.absExpiresAtMs, liveAt: sentAt, livePerf: sent };
-        } catch (e) {
-          // No answer (D967): a wake keeps its dormant session; the record is left, as it always was here.
-          if (wake && unlockUnanswered(e)) wake.unanswered = true;
           if (!(e instanceof ApiError)) return null;
           const expected = badCounterExpected(e);
           if (expected !== null && attempt === 0) {
@@ -2733,6 +2735,38 @@ export class Vault {
             if (e.status === 410) this.broadcastRevoked(r.shareId, shareRevokedRefusal(e));
           }
           return null;
+        }
+        // The API answered: K_s is here. It leaves this block in the result, or zeroed.
+        const ks = Uint8Array.from(res.ks);
+        res.ks.fill(0);
+        let kept = false;
+        try {
+          if (t) {
+            // Signing (~0.1 ms) and the round trip of the attempt that answered, next to the API's own time for it.
+            t.detail.unlockRtt = this.perfNow() - sent;
+            Object.assign(t.detail, serverDetail('unlock', res.timings, UNLOCK_SERVER_GROUPS));
+            t.mark('unlock');
+          }
+          r.counter = res.counter;
+          // The counter is written before the lock is released, and only over this session's record: a logout deletes
+          // it without the lock (D949), and an unlock must never bring it back.
+          let written: boolean;
+          try {
+            written = this.logoutEpoch === epoch && (await store.update(this.recordId, r));
+          } catch {
+            // Storage failed after the API answered: not "no answer". Nothing is adopted and nothing is called again.
+            this.storageBroken = true;
+            return null;
+          }
+          if (!written) {
+            discarded.record = r;
+            return null;
+          }
+          t?.mark('counter');
+          kept = true;
+          return { record: r, ks, absExpiresAtMs: res.absExpiresAtMs, liveAt: sentAt, livePerf: sent };
+        } finally {
+          if (!kept) ks.fill(0);
         }
       }
     });
@@ -2809,6 +2843,24 @@ export class Vault {
     if (this.session) this.recordWallets(this.session, true);
   }
 
+  /**
+   * The unlock call for record `r`, given up after UNLOCK_TIMEOUT_MS (a rejection that is not an ApiError, as a
+   * network failure). An answer that arrives after it was given up is zeroed: nobody takes it.
+   */
+  private async unlockCall(r: RecordV1, counter: number): Promise<{ ks: number[]; counter: number; absExpiresAtMs: number; timings?: unknown }> {
+    let over = false;
+    try {
+      return await this.withTimeout(UNLOCK_TIMEOUT_MS, async (signal) => {
+        const res = await this.callShare(r.sessionKeyPair, r.shareId, counter, 'unlock', signal);
+        if (over) res.ks.fill(0);
+        return res;
+      });
+    } catch (e) {
+      over = true;
+      throw e;
+    }
+  }
+
   /** The signed body of a share action with an explicit counter. */
   private async shareBody(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock' | 'touch' | 'revoke' | 'revoke-all'): Promise<{ shareId: number[]; counter: number; signature: number[] }> {
     const payload = action === 'unlock' ? vaultPayload.unlock() : action === 'touch' ? vaultPayload.touch() : action === 'revoke' ? vaultPayload.revoke() : vaultPayload.revokeAll();
@@ -2817,14 +2869,14 @@ export class Vault {
   }
 
   /** One signed share call with an explicit counter. */
-  private callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock'): Promise<{ ks: number[]; counter: number; absExpiresAtMs: number; timings?: unknown }>;
+  private callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock', signal?: AbortSignal): Promise<{ ks: number[]; counter: number; absExpiresAtMs: number; timings?: unknown }>;
   private callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'touch' | 'revoke' | 'revoke-all'): Promise<unknown>;
-  private async callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock' | 'touch' | 'revoke' | 'revoke-all'): Promise<unknown> {
+  private async callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock' | 'touch' | 'revoke' | 'revoke-all', signal?: AbortSignal): Promise<unknown> {
     const body = await this.shareBody(keyPair, shareId, counter, action);
     const api = this.api!;
     switch (action) {
       case 'unlock':
-        return api.unlock(body);
+        return api.unlock(body, signal);
       case 'touch':
         return api.touch(body);
       case 'revoke':

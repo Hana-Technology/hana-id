@@ -326,7 +326,9 @@ and no code of yours changes. **Not yet live on `sandbox-dev`**; Journear will t
 - What your page notices: nothing new. A tab left open and unused for 2 hours drops the wallet's key from memory, as
   before; the next signature now brings it back with one call to Journear Passport and no sign-in, where before it
   ended the session. If Journear Passport can't be reached for that call, the request fails with `api_unavailable`
-  and `data.reason: 'share_unconfirmed'` and the user stays signed in: let them try again.
+  and `data.reason: 'share_unconfirmed'` and the user stays signed in: let them try again in a few seconds.
+- If your app uses auto-approve: covered transactions can now be signed for the whole day after sign-in, with nobody
+  at the computer, within your policy's limits.
 - To set shorter limits: **Login & sessions** on your app's page in the portal ([section 7](#7-app-settings)): a
   session length from 1 hour, and an idle timeout from 15 minutes. On shared or public computers, choose shorter:
   whoever uses the browser next has the wallet for as long as these limits allow, unless the user signs out.

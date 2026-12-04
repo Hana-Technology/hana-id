@@ -6,7 +6,7 @@ is decided or studied; this page holds no decision of its own (D957).
 **The order is proposed, not yet confirmed by the Tech Lead.** The horizons and the order within them were proposed on
 2026-12-03 and are for the Tech Lead to correct.
 
-Last verified: 2026-12-04 (branch `docs/catchup-1204`, from `next` @ `437a6ecf`, docs only, not merged: Sodax's first look sent and waiting on Sodax's feedback; the Staff directory limit deployed 2026-12-03; a Now row for the link notice, D961 and D962, merged into `next`, not deployed; gas sponsorship parked, D963: its row moved to Later, and open decision 6; the Automatic deploys row after `pnpm deploy:env`'s first real run, D958; open decision 9, D961's point (d); the passkey row, its questions and open decisions 2 and 5 after the Tech Lead's answers, D964 (staging's passkey domain, the identity rule, the backup prompt, the contract check on testnet and mainnet, the audit scope's line); checked against `decisions.md` to D963 and `operations.md` "What sandbox-dev runs").
+Last verified: 2026-12-04 (branch `docs/catchup-1204`, from `next` @ `437a6ecf`, docs only, not merged: Sodax's first look sent and waiting on Sodax's feedback; the Staff directory limit deployed 2026-12-03; a Now row for the link notice, D961 and D962, merged into `next`, not deployed; gas sponsorship parked, D963: its row moved to Later, and open decision 6; the Automatic deploys row after `pnpm deploy:env`'s first real run, D958; open decision 9, D961's point (d); the passkey row, its questions and open decisions 2 and 5 after the Tech Lead's answers, D964 (staging's passkey domain, the identity rule, the backup prompt, the contract check on testnet and mainnet, the audit scope's line); the audit before the address freeze, D965: its paragraph, blockers 3 and 7, open decision 4, the audit row's timing, passkeys in the first audit open again; checked against `decisions.md` to D963 and `operations.md` "What sandbox-dev runs").
 
 **Status words:** **decided** (recorded as decided in the decision log) · **recommended** (a study or spec recommends it;
 nothing decided) · **idea** (written down as possible, no recommendation yet) · **deferred** (decided not now, with a
@@ -40,7 +40,10 @@ open keeps the study's recommendation (recommended, not decided):
 1. In the mainnet launch? **Answered (D964), as an intention:** passkey sign-in is meant to be part of the mainnet
    launch, not a later upgrade ("we might include passkey as part of mainnet"). The audit's scope document (D960)
    says so since 2026-12-04 (D964): planned for the mainnet launch, not built or counted in its tiers yet, intended to
-   be in scope and built before the code freeze, and checked by the contract.
+   be in scope and built before the code freeze, and checked by the contract. **Open again:** whether passkeys are in
+   the first audit or get a review of their own afterwards, since the audit's timing isn't firm (it may come in 3 to
+   4 weeks, D965); it depends on the passkey spec's timeline. Either way they are reviewed before the address freeze
+   locks the path (D965).
 2. Must a passkey wallet be safe even from Journear (the contract checks the passkey) or may Journear's server check it,
    as for email today? **Answered (D964): the contract checks it, on testnet and mainnet alike.** No server-checked
    version is built, not even as a stepping stone, so what is tested on testnet is what ships (the study had
@@ -69,8 +72,8 @@ open keeps the study's recommendation (recommended, not decided):
 
 No contract change is needed before the address freeze: the wallet path `scope#provider#sub#key_index` already takes a
 new sign-in kind without moving any existing address (as planned for Apple, D124). The contract checking passkeys
-itself (D964) is a contract change: built and tested on testnet, and meant to be in the first audit, before its code
-freeze. Worth recording early, because each is fixed once real users have
+itself (D964) is a contract change, built and tested on testnet and reviewed before the address freeze (D965): in
+the first audit or in a review of its own after it, still open. Worth recording early, because each is fixed once real users have
 passkeys: **the identity rule** (a fingerprint of the passkey's public key, D964), **the provider name** (`passkey`,
 D964) and **the passkey domain** (staging's chosen, D964; production's open).
 
@@ -86,7 +89,7 @@ the Sodax swap (D909).
 
 | Item | Status | Waits on | Contract change? | Recorded in |
 |---|---|---|---|---|
-| **External audit** (live keys are issued only after it), planned for **Q1 2027** with an outside firm. Scope in three tiers: core (must) about 16.7k lines, should about 26.8k, optional pentest-style about 71.5k; EVM gas sponsorship is left out. The contract and key-handling code are frozen at an agreed commit before it starts; fixes are re-reviewed; the report is published after the fixes | decided; the scope document goes to a firm for a rough quote, no firm chosen | the quote and the choice of firm; whether the audit comes before or after the address freeze (below) | no (it reviews the contract) | D960, D2, readiness 6.1, audit scope document (2026-12-03, outside the repo) |
+| **External audit** (live keys are issued only after it), planned for **Q1 2027** with an outside firm. Scope in three tiers: core (must) about 16.7k lines, should about 26.8k, optional pentest-style about 71.5k; EVM gas sponsorship is left out. The contract and key-handling code are frozen at an agreed commit before it starts; fixes are re-reviewed; the report is published after the fixes | decided; the scope document goes to a firm for a rough quote, no firm chosen | the quote and the choice of firm, and funding; the timing isn't firm (the Tech Lead, 2026-12-04: "it may be in the next 3-4 weeks time"). It comes before the address freeze (D965, below) | no (it reviews the contract) | D960, D965, D2, readiness 6.1, audit scope document (2026-12-03, outside the repo) |
 | **Mainnet preparation**: everything on the checklist (138 rows); its top 9 blockers are below | decided (D2) | the blockers below | depends (the freeze deploys the final accounts; row 1.11 offers one later contract change) | `mainnet-readiness.md` |
 | **Production domains**: the auth domain users see and a separate vault domain | decided in shape; names not chosen | company accounts and zone (readiness 4.1, 4.2) | no (but passkeys and own-client redirect registrations bind to the auth domain) | D38, readiness 4.1, 4.2 |
 | **Sign in with Apple** | deferred (paused): built when partners ask | partner demand; questions Q6 to Q18; the Apple team is provisional and confirmed before the freeze | depends: the issuer is added by owner calls; the spec also proposes a per-provider cap on pending key changes (Q8, open), which would be an upgrade | D124, D160, `apple-login-spec.md` |
@@ -99,23 +102,26 @@ the Sodax swap (D909).
 | **Account move**: testnet's Cloudflare, Neon and the Google Cloud project of the sign-in clients to company accounts | decided; timing open | agreement on timing | no, if the Google Cloud project is transferred (a new project means new client ids to register) | D404, D414, readiness 4.21, `operations.md` "Moving an env to another Cloudflare account" |
 | **Gas sponsorship on more EVM chains** (users pay no network fee) | parked (the Tech Lead, 2026-12-04: "park gas sponsorship enabling for now"); built, switched off, nothing removed. Before that: decided for Base Sepolia only, "for now" | the Tech Lead raising it again; then switching Base Sepolia on (checklist phase 4) and the choice of chains; it is refused outside testnet today | no (each chain needs the existing EVM delegate deployed there, an entry in core's pinned delegate table and its own relayer; details to be confirmed when chosen) | D831 to D852 (section "EVM gas sponsorship"), D834, D846, D963, `go-live-after-freeze.md` phase 4 |
 
-**The audit and the address freeze: which comes first is open.** Both are listed before mainnet (D2, readiness 6.1
-and 8.1) and no doc orders them. After the freeze nothing that changes derivation may change, so if the audit comes
-after it, a finding in the key derivation code could only be fixed by moving addresses or adding a second scheme. The
-audit notes suggest running the core tier before the freeze, or defining the freeze as "after the audit's fixes".
-D960 adds a **code freeze** for the audit: the contract and key-handling code stay at an agreed commit from before the
-audit starts, and only fixes for findings are re-reviewed. That is a separate step from the address freeze and does
-not settle their order.
+**The audit comes before the address freeze** (decided by the Tech Lead 2026-12-04, D965). The order: the audit's
+code freeze, the audit, the fixes re-reviewed, then the address freeze (the first mainnet deploy: the final accounts,
+the mainnet MPC key pinned), then the launch. Why: a finding in the code that derives addresses can still be fixed
+without moving any address; freezing first would put contract code nobody has audited on mainnet under names that
+can never change; nothing needs final addresses today; and passkeys (D964) add a new part to the address path that
+should be reviewed before it is locked. The address freeze deploys the final contract accounts on mainnet but is not
+the launch (no users, no live keys), and it needs mainnet support in the manifest schema and the scripts first
+(blocker 2). The audit's code freeze (D960) is a separate, earlier step. The audit's timing is not firm: quotes and
+funding are still being arranged (the Tech Lead: "it may be in the next 3-4 weeks time").
 
 **Mainnet's top 9 blockers** (in the checklist's order; each row there has its status and owner):
 
 1. Company Cloudflare account, zone, the two production domains, and every production service on company accounts.
 2. Mainnet support in the manifest schema and the scripts (both accept only testnet today).
-3. The address freeze: final accounts deployed, the mainnet MPC pinned, the Apple team and governance question 17 settled.
+3. The address freeze: final accounts deployed, the mainnet MPC pinned, the Apple team and governance question 17
+   settled; after the audit and its re-reviewed fixes (7), and after mainnet support (2) (D965).
 4. AWS account and KMS signers for the email issuer and the identity token (the code is merged; the AWS side isn't started).
 5. Passport Home (D40): H12, its links and real testnet runs, not started (the checklist's own count of live batches is out of date).
 6. A paging app and live alert channels.
-7. The external audit (planned for Q1 2027, D960).
+7. The external audit (planned for Q1 2027, D960; the timing isn't firm, D965): before the address freeze (D965).
 8. A staging rehearsal, which needs a staging environment.
 9. Batch C and email login set up on production.
 
@@ -123,9 +129,9 @@ not settle their order.
 
 1. Confirm or correct this order and the horizons.
 2. Passkey sign-in: the questions still open above (production's passkey domain, the confirmation for exports and
-   large approvals). Most were answered on 2026-12-04 (D964), the contract check included.
+   large approvals, and whether passkeys are in the first audit or reviewed after it). Most were answered on 2026-12-04 (D964), the contract check included.
 3. Which chains come next, and in what order (to confirm with Sodax's numbers).
-4. The audit (Q1 2027, D960): before or after the address freeze.
+4. ~~The audit: before or after the address freeze.~~ Decided 2026-12-04: before it (D965).
 5. The production auth domain (D38), which production's passkey domain and the freeze both depend on (left open on
    purpose until the final branding is decided, D964).
 6. Gas sponsorship: parked by the Tech Lead on 2026-12-04 (D963). When the Tech Lead raises it: when to switch on

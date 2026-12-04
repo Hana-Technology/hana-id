@@ -27975,7 +27975,7 @@ From `next` @ `afaff4a7`; docs only, not merged.
 
 ### D968. Mainnet launches on NEAR MPC CKD domain 6, to be confirmed at the address freeze; sandbox-dev stays on domain 2 for now; the mainnet checklist gains an item for a CKD domain retired after launch
 - Date 2026-12-04 · Status: **decided by the Tech Lead 2026-12-04** ("agreed", to the three points below) · Built:
-  nothing · Docs: `mainnet-readiness.md` (new row 1.24, rows 4.13, 4.14, 8.1 and 8.7, blockers 3 and 8, the
+  nothing · Docs: `mainnet-readiness.md` (new row 1.25, rows 4.13, 4.14, 8.1 and 8.7, blockers 3 and 8, the
   summary), `roadmap.md` (the mainnet preparation row, a new row for the retirement path, blockers 3 and 8),
   `architecture.md` (the NEAR MPC row under "Components", the MPC row of "What decides an address"), `security.md`
   (the NEAR MPC row under "Parties" and a note after the table, the CKD master secret row of the inventory) ·
@@ -27988,7 +27988,7 @@ From `next` @ `afaff4a7`; docs only, not merged.
      accounts (D404), or when NEAR names a retirement date for the old domains.
   3. **The mainnet checklist gains an item: what we do if NEAR retires a CKD domain after launch** (a way for users to
      move or export their wallet themselves), since NEAR can add new domains again. It is `mainnet-readiness.md` row
-     1.24, decision needed.
+     1.25, decision needed (1.24 is taken by the stay-unlocked branch, PR 200).
 - Also part of the plan the Tech Lead agreed to (the staging environment was already planned; not a new decision):
   staging is built on domain 6 with fresh accounts, to prove domain 6 for this product with nothing to migrate.
 - What a CKD domain is here: each domain of NEAR's MPC has its own master secret and public key. `hana-signer` names

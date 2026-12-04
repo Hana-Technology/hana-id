@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-04 (the default limits and an unused tab's 2 h key limit; `hana.account()` right after a link or a banner's action; not deployed), SDK 0.5.2.
+Last verified against code: 2026-12-04 (the default limits, a 2 h key limit in unused tabs; `hana.account()` after a link; the Support ID item for an address mismatch; not deployed), SDK 0.5.2.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -846,7 +846,9 @@ button.addEventListener('click', async () => {
   approval popup also shows it in its details ("Show details"), so a user can read it out. It comes from Journear Passport's API with the
   session: `null` for a session saved before this release (until the user's next login) and on an environment that
   can't compute it. An SDK older than 0.2.0 never receives it (the vault gives older SDKs exactly the answers they
-  know).
+  know). If a user tells you Passport Home warned them that Journear's records show a different address for their
+  wallet, forward it to Journear at once, with their Support ID and when it happened. Journear's staff are alerted
+  automatically too; your report links it to the person.
 - `await hana.logout()` signs this app out on this device, in every tab, for every chain. It sends no transaction. It
   finishes once this device is signed out (the saved sign-in gone, every tab told), without waiting for Journear
   Passport's servers, which are told right after; so a reload or a new page straight after it stays signed out. It

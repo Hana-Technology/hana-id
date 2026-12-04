@@ -28059,3 +28059,36 @@ From `next` @ `afaff4a7`; docs only, not merged.
 - Address impact: **none now.** sandbox-dev stays on domain 2 and no mainnet address exists yet. Point 1 chooses an
   input to every mainnet address (the domain's master secret), final at the address freeze and never changed after.
   A move of sandbox-dev, if it ever happens, changes every sandbox-dev address.
+
+## Passport Home's address change: its cost, the address-shape rule's reach, where a mismatch is reported (branch `docs/d968-ckd-domain`), 2026-12-04
+
+From `next` @ `afaff4a7`; docs only, not merged.
+
+### D970. Passport Home's "Show my addresses": one Home derive under the move's limits, accepted for testnet; the address-shape rule to reach the app's own name in the sign-in, approval and export windows (not policy labels); the mismatch warning keeps sending users to the app's support team for now
+- Date 2026-12-04 · Status: **decided by the Tech Lead 2026-12-04** ("agreed", to each of the three recommendations
+  below, about the change in PR 201, D967 item 6) · Built: nothing on this branch; item 2's extension and item 3's
+  later wording are follow-ups, not built · Docs: `mainnet-readiness.md` (row 1.10), `roadmap.md` (two rows under
+  "Next" and "Later"), `security.md` (Home's known limits, the rule's reach), `integration.md` (the Support ID item: a
+  line on forwarding mismatch reports) · Relates to D85, D461, D529, D540, D541, D605, D925, D967 · Number note: D969
+  is reserved by an open contract branch; D970 appeared on no remote branch on 2026-12-04.
+- Decided:
+  1. **Cost.** Each "Show my addresses" spends one Home derive: one MPC request, relayed from the Home pool (a
+     `create_session_and_derive`, `POST /v1/home/login`), counted like any Home derive. It shares the limits of moving
+     a wallet (`apps/api/src/home/login.ts`): 3 an hour per wallet; 10 an hour and 20 a day per person; 10 an hour per
+     IP address; 500 a day per environment by default (`HOME_DERIVES_PER_DAY`; 0 stops every derive, D529), an
+     identity with no directory row held to a fifth of that (D540). **Accepted for testnet.** Staff watch
+     `home_budget_high` (written when a day's derives reach 80% of the ceiling, D541). The real costs and limits are a
+     mainnet-readiness question: row 1.10 (provisional thresholds) now names them, beside row 1.20 (who pays for Home
+     derives).
+  2. **The "no address-shaped text" rule** (D967: an app name shaped like a wallet address reads "Unnamed app") **is
+     to be extended to the requesting app's own name in the sign-in, approval and export windows**, as a follow-up,
+     not yet built. **Not extended to partners' auto-approve policy labels**, because an honest description may need
+     to name an address. Device labels and email-sharing entries are left as they are.
+  3. **Where a mismatch is reported.** Passport Home's mismatch warning sends the user to support with their Support
+     ID; for now that means the app's support team, as the Support ID card already says (on a wallet several partners
+     share, D925, the card names Journear's support instead). The partner guide gets a line asking partners to
+     forward any address-mismatch report to Journear at once (`integration.md`, the Support ID item). Journear's staff
+     are alerted automatically in any case (the `home_address_mismatch` event, D967). When Journear has its own
+     support channel for end users, the warning's wording switches to it (a roadmap row).
+- No code or user-facing text changes here; the follow-ups are separate builds.
+- Address impact: **none.** Limits, a display rule and support wording; no path, key or derivation changes.

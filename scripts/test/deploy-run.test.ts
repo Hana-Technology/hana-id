@@ -8,13 +8,13 @@ import { KeyPair } from '@near-js/crypto';
 import type { Action } from '@near-js/transactions';
 import { parseCli } from '../lib/cli.ts';
 import { scopeRegister, SCOPE_DRY_RUN_LINE } from '../lib/admin-scope.ts';
-import { CARGO_NEAR_MISSING, cargoBuildWasm, DRY_RUN_LINE, type DeployRpc, deployMain } from '../lib/deploy-run.ts';
+import { CARGO_NEAR_MISSING, cargoBuildWasm, cargoNearProblem, DRY_RUN_LINE, type DeployRpc, deployMain } from '../lib/deploy-run.ts';
 import { signerWasmProblem, wasmFunctionImports } from '../lib/wasm-imports.ts';
 import { keysUpdaterFile, poolKeysFile, readKeysUpdater, readPoolKeys, readRelayerKeys, relayerKeysFile, writeRelayerKeys } from '../lib/keys.ts';
 import { type AccessKeyListEntry, type AccountView, codeHashOf, type TxSigner } from '../lib/near.ts';
 import { ACCOUNT_OWNER, GOVERNANCE_DEFAULT, NOW } from './sim-fixtures.ts';
 import { testTempDir } from './temp.ts';
-import { fakeSignerWasm, fakeWasm } from './wasm-fixture.ts';
+import { fakeSignerWasm, fakeWasm, importEntry, section, wasmOf } from './wasm-fixture.ts';
 
 const m = {
   ...loadEnv('sandbox-dev'),
@@ -219,7 +219,7 @@ describe('deploy-contract --yes gate', () => {
   });
 });
 
-// near-sdk ≥ 5.30 uses NEAR's host functions (sha256, panic_utf8) only when cargo-near builds it (`--cfg near`); a plain
+// From near-sdk 5.27.0 on, near-sdk uses NEAR's host functions (sha256, panic_utf8) only when cargo-near builds it (`--cfg near`); a plain
 // cargo build compiles to pure-Rust fallbacks not meant for on-chain use, so no such wasm may be deployed (D966).
 describe('deploy-contract deploys only a cargo-near build of hana-signer', () => {
   const plainBuild = () => fakeWasm('plain cargo build', ['env.log_utf8', 'env.ed25519_verify'], 1000);
@@ -265,9 +265,58 @@ describe('deploy-contract deploys only a cargo-near build of hana-signer', () =>
 
   it('fails the build when cargo-near is missing instead of falling back to plain cargo', () => {
     const lines: string[] = [];
-    expect(() => cargoBuildWasm((l) => lines.push(l), () => false)).toThrow(CARGO_NEAR_MISSING);
+    expect(() => cargoBuildWasm((l) => lines.push(l), () => null)).toThrow(CARGO_NEAR_MISSING);
     expect(CARGO_NEAR_MISSING).toContain('cargo install cargo-near --version 0.22.0 --locked');
     expect(lines).toEqual([]);
+  });
+
+  it('fails the build when cargo-near is not the pinned 0.22.0 (another version can build another code hash)', () => {
+    expect(cargoNearProblem('cargo-near-near 0.22.0')).toBeNull();
+    expect(cargoNearProblem('cargo-near-near 0.22.0\n')).toBeNull();
+    expect(cargoNearProblem(null)).toBe(CARGO_NEAR_MISSING);
+    expect(cargoNearProblem('cargo-near-near 0.23.0')).toBe(
+      'cargo-near 0.23.0 is installed, but the contract must be built with cargo-near 0.22.0 (another version can build a different wasm). Install it: cargo install cargo-near --version 0.22.0 --locked',
+    );
+    expect(cargoNearProblem('cargo-near-near 0.22.0-rc.1')).toMatch(/^cargo-near 0\.22\.0-rc\.1 is installed, but/u);
+    expect(cargoNearProblem('cargo-near')).toMatch(/^cargo-near's version could not be read \("cargo-near"\), but .* 0\.22\.0/u);
+    const lines: string[] = [];
+    expect(() => cargoBuildWasm((l) => lines.push(l), () => 'cargo-near-near 0.23.0')).toThrow(/cargo-near 0\.23\.0 is installed/u);
+    expect(lines).toEqual([]);
+  });
+});
+
+// The guard's parser reads only what the import section holds, within its own length, so no bytes elsewhere in the
+// file can pass for the imports a cargo-near build has.
+describe('wasm-imports refuses a malformed import section', () => {
+  const types = section(1, [1, 0x60, 0, 0]);
+  const both = [...importEntry('env.panic_utf8'), ...importEntry('env.sha256')];
+
+  it('accepts a well-formed one', () => {
+    expect(wasmFunctionImports(wasmOf(types, section(2, [2, ...both])))).toEqual(['env.panic_utf8', 'env.sha256']);
+  });
+
+  it('refuses a version other than 1', () => {
+    const bytes = fakeSignerWasm('v2');
+    bytes[4] = 2;
+    expect(signerWasmProblem(bytes)).toMatch(/not a readable wasm module \(not wasm version 1\)/u);
+  });
+
+  it('refuses an import section that declares two imports but holds none, with the names in the next section', () => {
+    // Read past its end, the next bytes would parse as the two entries: a section of id 3 whose length byte is the
+    // "e" of "env", padded so the rest of the file still parses.
+    const next = [...both, ...new Array<number>(2 + 0x65 - both.length).fill(0)];
+    const bytes = wasmOf(types, section(2, [2]), next);
+    expect(signerWasmProblem(bytes)).toMatch(/not a readable wasm module \(truncated wasm\)/u);
+  });
+
+  it('refuses an import section with bytes left over after its entries', () => {
+    const bytes = wasmOf(types, section(2, [2, ...both, 0]));
+    expect(signerWasmProblem(bytes)).toMatch(/import section length does not match its entries/u);
+  });
+
+  it('refuses a second import section', () => {
+    const bytes = wasmOf(types, section(2, [1, ...importEntry('env.panic_utf8')]), section(2, [1, ...importEntry('env.sha256')]));
+    expect(signerWasmProblem(bytes)).toMatch(/more than one import section/u);
   });
 });
 

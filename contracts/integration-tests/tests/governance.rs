@@ -569,9 +569,9 @@ async fn upgrade_v4_in_place(w: &UpgradeWorld, code: &[u8]) -> Result<()> {
 /// derives again on its path and fresh logins (own and exit clients) get the same paths. The old build can come back
 /// the same way (a rollback), again without a byte of state changing, and it serves a session the new build opened.
 ///
-/// Not populated: a pending updater key. `pending_updater_keys` holds a key only between `add_updater_key` and its
-/// `on_updater_key_added` callback, in the same transaction, so no state between blocks has one (the world has a
-/// confirmed updater key and that key's pending issuer-key proposal).
+/// Not populated: a pending updater key. `pending_updater_keys` holds a key only for the block or two between the
+/// call's receipt (`add_updater_key`) and its callback (`on_updater_key_added`), in the same transaction, which a test
+/// can't hold open across an upgrade (the world has a confirmed updater key and that key's pending issuer-key proposal).
 ///
 /// This test, like `login_gas_across_the_toolchain_step`, compares the pinned pre-step build with today's build of the
 /// same source. At the next change to `contracts/hana-signer`'s source it must be retired or re-pinned: `migrate` will

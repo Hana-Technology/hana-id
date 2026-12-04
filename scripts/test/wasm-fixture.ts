@@ -3,7 +3,7 @@
 // does nothing.
 import { REQUIRED_SIGNER_IMPORTS } from '../lib/wasm-imports.ts';
 
-function leb(n: number): number[] {
+export function leb(n: number): number[] {
   const out: number[] = [];
   do {
     let b = n & 0x7f;
@@ -14,11 +14,11 @@ function leb(n: number): number[] {
   return out;
 }
 
-const str = (s: string): number[] => {
+export const str = (s: string): number[] => {
   const b = [...new TextEncoder().encode(s)];
   return [...leb(b.length), ...b];
 };
-const section = (id: number, body: number[]): number[] => [id, ...leb(body.length), ...body];
+export const section = (id: number, body: number[]): number[] => [id, ...leb(body.length), ...body];
 
 export function fakeWasm(tag: string, imports: readonly string[] = REQUIRED_SIGNER_IMPORTS, padTo = 0): Buffer {
   const types = section(1, [1, 0x60, 0, 0]);
@@ -35,3 +35,12 @@ export function fakeWasm(tag: string, imports: readonly string[] = REQUIRED_SIGN
 
 /** A wasm with the imports a cargo-near build of hana-signer has. */
 export const fakeSignerWasm = (tag: string, padTo = 0): Buffer => fakeWasm(tag, [...REQUIRED_SIGNER_IMPORTS, 'env.log_utf8'], padTo);
+
+/** One function import entry (`module.field`, type 0). */
+export const importEntry = (i: string): number[] => {
+  const [module, field] = i.split('.') as [string, string];
+  return [...str(module), ...str(field), 0, 0];
+};
+
+/** The wasm header (version 1), then `sections` as given. */
+export const wasmOf = (...sections: number[][]): Buffer => Buffer.from([0x00, 0x61, 0x73, 0x6d, 1, 0, 0, 0, ...sections.flat()]);

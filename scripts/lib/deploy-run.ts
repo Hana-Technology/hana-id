@@ -135,17 +135,31 @@ function writeManifestFields(name: string, fields: Record<string, string>): void
 
 const cargoEnv = () => ({ ...process.env, PATH: `${join(homedir(), '.cargo', 'bin')}:${process.env.PATH ?? ''}` });
 
-function hasCargoNear(): boolean {
+/** The cargo-near version deploy-contract builds with: another version can build different bytes (another code hash). */
+export const CARGO_NEAR_VERSION = '0.22.0';
+
+/** `cargo near --version`'s output (e.g. `cargo-near-near 0.22.0`), or null when cargo-near isn't installed. */
+function cargoNearVersionOutput(): string | null {
   const r = spawnSync('cargo', ['near', '--version'], { env: cargoEnv(), encoding: 'utf8' });
-  return r.status === 0;
+  return r.status === 0 ? `${r.stdout ?? ''}`.trim() : null;
 }
 
 /** Thrown when cargo-near is missing: a plain cargo build would make a wasm that must not go on chain. */
 export const CARGO_NEAR_MISSING =
-  'cargo-near is not installed: install cargo-near 0.22.0 (cargo install cargo-near --version 0.22.0 --locked). A plain cargo build is no longer a fallback: near-sdk ≥ 5.30 uses NEAR\'s host functions only when cargo-near builds it.';
+  'cargo-near is not installed: install cargo-near 0.22.0 (cargo install cargo-near --version 0.22.0 --locked). A plain cargo build is no longer a fallback: from near-sdk 5.27.0 on, near-sdk uses NEAR\'s host functions only when cargo-near builds it.';
 
-export function cargoBuildWasm(log: (line: string) => void, cargoNear: () => boolean = hasCargoNear): string {
-  if (!cargoNear()) throw new Error(CARGO_NEAR_MISSING);
+/** Null when `output` (from `cargo near --version`) is the pinned cargo-near; otherwise what to do. */
+export function cargoNearProblem(output: string | null): string | null {
+  if (output === null) return CARGO_NEAR_MISSING;
+  const version = /(\d+\.\d+\.\d+\S*)\s*$/u.exec(output)?.[1] ?? null;
+  if (version === CARGO_NEAR_VERSION) return null;
+  const found = version ? `cargo-near ${version} is installed` : `cargo-near's version could not be read ("${output}")`;
+  return `${found}, but the contract must be built with cargo-near ${CARGO_NEAR_VERSION} (another version can build a different wasm). Install it: cargo install cargo-near --version ${CARGO_NEAR_VERSION} --locked`;
+}
+
+export function cargoBuildWasm(log: (line: string) => void, versionOutput: () => string | null = cargoNearVersionOutput): string {
+  const problem = cargoNearProblem(versionOutput());
+  if (problem) throw new Error(problem);
   const args = ['near', 'build', 'non-reproducible-wasm', '--no-abi'];
   log(`  $ cargo ${args.join(' ')}`);
   const r = spawnSync('cargo', args, { cwd: CONTRACT_DIR, env: cargoEnv(), stdio: 'inherit' });

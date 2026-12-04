@@ -85,9 +85,9 @@ const cargoEnv = () => ({ ...process.env, PATH: `${join(homedir(), '.cargo', 'bi
 
 /**
  * `cargo near build non-reproducible-wasm --no-abi`, as deploy-contract builds hana-signer, with a plain cargo build
- * when cargo-near is missing. That fallback is safe only while the demo contracts stay on near-sdk 5.24.0: from 5.30
+ * when cargo-near is missing. That fallback is safe only while the demo contracts stay on near-sdk 5.24.0: from 5.27.0
  * near-sdk uses NEAR's host functions only under cargo-near's `--cfg near`, and a plain build gets pure-Rust fallbacks
- * not for on-chain use. When a demo contract moves to near-sdk ≥ 5.30 the fallback must go, as it went from
+ * not for on-chain use. When a demo contract moves to near-sdk 5.27.0 or later the fallback must go, as it went from
  * deploy-contract (scripts/lib/deploy-run.ts, scripts/lib/wasm-imports.ts, D966).
  */
 function cargoBuildWasm(c: DemoContract, log: (line: string) => void): string {

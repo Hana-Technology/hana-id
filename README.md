@@ -533,7 +533,7 @@ pre-commit hook (`.githooks/pre-commit`) that refuses commits containing secrets
 
 Needs Node 22+, pnpm 11, Rust (the toolchain in `contracts/hana-signer/rust-toolchain.toml` with the
 `wasm32-unknown-unknown` target), `cargo-near` 0.22.0 (`cargo install cargo-near --version 0.22.0 --locked`;
-`deploy-contract` needs it), and near CLI (near-cli-rs) for creating accounts. Versions: `docs/operations.md` "Prerequisites".
+`deploy-contract` needs exactly that version), and near CLI (near-cli-rs) for creating accounts. Versions: `docs/operations.md` "Prerequisites".
 
 ```sh
 pnpm install          # pnpm refuses packages younger than 7 days (minimumReleaseAge); pin older versions if needed
@@ -591,8 +591,8 @@ missing, so it is safe to resume after a failure. Owner steps go through the man
 the owner's keychain key, or proposed to the council DAO (`--member`; `--approve-with` on dev envs approves them in the
 same run). Steps:
 
-1. Build the wasm (`cargo near build non-reproducible-wasm --no-abi`; cargo-near 0.22.0 is required, and a wasm that
-   does not import `env.panic_utf8` and `env.sha256`, as a plain cargo build would make, is refused).
+1. Build the wasm (`cargo near build non-reproducible-wasm --no-abi`; exactly cargo-near 0.22.0 is required, and a
+   wasm that does not import `env.panic_utf8` and `env.sha256`, as a plain cargo build would make, is refused).
 2. Deploy to `signer` and call `new(owner, mpc, ckd_domain_id, change_delay_ms, issuer_key_delay_ms,
    governance_delay_ms, watchdogs, updater_keys)` in the same transaction (only where `allowSignerFullAccessKey`
    allows the signer a full-access key; other envs are created with the `--creation-plan` batch). On an initialised

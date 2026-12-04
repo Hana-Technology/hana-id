@@ -267,7 +267,8 @@ design but with no reason to be on your screen. In a browser: <https://testnet.n
 and <https://testnet.nearblocks.io/address/hana-id-guestbook-dev1.testnet>.
 
 **C. Locally** (no secrets, no testnet). Needs macOS or Linux, Node 22+ (24 tested), Git, `jq`; for the Rust steps
-Rust through `rustup` (`contracts/hana-signer/rust-toolchain.toml` pins 1.85.1 with `wasm32-unknown-unknown`),
+Rust through `rustup` (`contracts/hana-signer/rust-toolchain.toml` pins 1.95.0, the demo contracts' 1.85.1, each
+with `wasm32-unknown-unknown`),
 `cargo-near` 0.22.0 (`cargo install cargo-near --version 0.22.0 --locked`) and
 [gitleaks](https://github.com/gitleaks/gitleaks) (`brew install gitleaks`). pnpm comes from Node's corepack.
 
@@ -384,7 +385,8 @@ are not NEAR integrations. The stamps site shows none of them.
   (`git log -i --grep='Co-Authored-By: Claude' --oneline develop | wc -l`); the others were made the same way without
   one. Treat all of it as AI-written.
 - **Third-party code that matters** (the full list with versions: [`docs/hackathon.md`](docs/hackathon.md)):
-  `near-sdk` 5.9, `num-bigint`, `borsh`, `serde` in the contracts; `near-workspaces` 0.23 (with `near-sandbox`),
+  `near-sdk` (5.31 in hana-signer, 5.24 in the demo contracts), `num-bigint`, `borsh`, `serde` in the contracts;
+  `near-workspaces` 0.23 (with `near-sandbox`),
   `rsa`, `ed25519-dalek` in the sandbox tests; `@near-js/crypto`, `@near-js/transactions`, `@near-js/utils` in the API,
   the watchdog and the scripts (and as the reference the NEAR codec is tested against); `@noble/curves` (BLS12-381,
   Ed25519, secp256k1) and `@noble/hashes`; `@scure/base`; `@stellar/stellar-base`; `viem`; `@sodax/types`; Cloudflare

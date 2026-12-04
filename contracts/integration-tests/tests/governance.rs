@@ -98,13 +98,14 @@ fn assert_kept(before: &Value, after: &Value, at: &str, added: &mut Vec<String>)
     }
 }
 
-/// A sandbox with a v3 hana-signer (the code sandbox-dev runs now, built from V3_COMMIT) holding real v3 state: Hana's
+/// A sandbox with an older hana-signer (`upgrade_world`'s code: v3 from V3_COMMIT, or the v4 code sandbox-dev runs, as
+/// built before the toolchain step) holding real state made by that code: Hana's
 /// email issuer (self-issued, its key active), scopes s1 = [A, C, email:s1] (alice, no shared login), s2 = [B] (bob) and
 /// s3 (shared only), the Google key (watchdog-confirmed), a console audience, a sponsor, a pending shared client, a
 /// pending AddClient (D) in s1, a removed (quarantined) client (C), a Google session used once, Google and email wallets
 /// opened by combined logins, an email identity linked to a Google wallet (a member), an updater key with a pending key
 /// proposal, a watchdog, and a 2 of 3 Sputnik DAO as the owner (as on sandbox-dev).
-struct V3World {
+struct UpgradeWorld {
     worker: Worker<Sandbox>,
     signer: Contract,
     alice: Account,
@@ -122,13 +123,13 @@ struct V3World {
     e_root: String,
     e_member: String,
     scope_a: String,
-    /// Opened (create_session + one derive_key) by v3 code.
+    /// Opened (create_session + one derive_key) by the world's code, before any upgrade.
     session: TestSession,
     /// The updater key's pending proposal of Google's next key.
     pending_key_id: u64,
 }
 
-impl V3World {
+impl UpgradeWorld {
     fn dao(&self) -> Dao<'_> {
         Dao { dao: &self.dao, bond: self.bond }
     }
@@ -238,9 +239,9 @@ impl V3World {
 /// change_delay_ms of the v3 world: longer than the owner transfer plus the upgrade's delay (2 × GOVERNANCE_DELAY_MS).
 const V3_CHANGE_DELAY_MS: u64 = 180_000;
 
-async fn v3_world() -> Result<V3World> {
+/// The world on `code`, whose state version is `state_version`.
+async fn upgrade_world(code: &[u8], state_version: u64) -> Result<UpgradeWorld> {
     let (_, mpc_wasm) = wasms()?;
-    let v3 = v3_wasm()?;
     let worker = near_workspaces::sandbox().await?;
     let root = worker.root_account()?;
     let admin = subaccount(&root, "admin", 20).await?;
@@ -253,8 +254,8 @@ async fn v3_world() -> Result<V3World> {
     let mpc = subaccount(&root, "mpc", 20).await?.deploy(&mpc_wasm).await?.into_result()?;
     mpc.call("new").transact().await?.into_result()?;
     let issuer = TestIssuer::generate()?;
-    let signer = deploy_signer_code(&root, "signer", &v3, &admin, &watchdog, mpc.id(), &issuer, relayer.id()).await?;
-    assert_eq!(signer.view("get_governance").await?.json::<Value>()?["state_version"], json!(3));
+    let signer = deploy_signer_code(&root, "signer", code, &admin, &watchdog, mpc.id(), &issuer, relayer.id()).await?;
+    assert_eq!(signer.view("get_governance").await?.json::<Value>()?["state_version"], json!(state_version));
     // Hana's email issuer, as sandbox-dev has it: created, marked self-issued, an owner-posted key after the governance delay.
     let email = TestIssuer::generate_with_kid(EMAIL_KID)?;
     admin.call(signer.id(), "set_issuer").args_json(json!({"provider": EMAIL, "iss_values": [EMAIL_ISS]})).gas(GAS).transact().await?.into_result()?;
@@ -332,7 +333,7 @@ async fn v3_world() -> Result<V3World> {
     admin.call(signer.id(), "propose_owner").args_json(json!({"owner": dao.id()})).transact().await?.into_result()?;
     let acceptable = signer.view("get_governance").await?.json::<Value>()?["pending_owner"]["acceptable_at_ms"].as_u64().context("pending owner")?;
     advance_to(&worker, acceptable).await?;
-    let w = V3World { worker, signer, alice, bob, relayer, watchdog, outsider, council, dao, bond, mpc, issuer, email, e_root, e_member, scope_a, session, pending_key_id };
+    let w = UpgradeWorld { worker, signer, alice, bob, relayer, watchdog, outsider, council, dao, bond, mpc, issuer, email, e_root, e_member, scope_a, session, pending_key_id };
     w.council_call("accept_owner", json!({})).await?.into_result()?;
     assert_eq!(w.signer.view("get_config").await?.json::<Value>()?["owner"], json!(w.dao.id()));
     Ok(w)
@@ -345,11 +346,11 @@ async fn v3_world() -> Result<V3World> {
 /// shared login, on the same paths, and it can be removed at once, for good. The v3 code can't come back.
 #[tokio::test]
 async fn v3_to_v4_upgrade_through_the_dao_keeps_every_view_and_path() -> Result<()> {
-    let mut w = v3_world().await?;
+    let v3 = v3_wasm()?;
+    let mut w = upgrade_world(&v3, 3).await?;
     let signer = w.signer.id().clone();
     // The exact artifact deploy-contract deploys (--no-abi), as the v3 code was.
     let v4 = deploy_wasm()?;
-    let v3 = v3_wasm()?;
     assert_eq!(account_code_hash(&w.worker, &signer).await?, code_hash(&v3));
     let before = w.views().await?;
     assert_eq!(before["governance"]["state_version"], json!(3));
@@ -526,6 +527,145 @@ async fn v3_to_v4_upgrade_through_the_dao_keeps_every_view_and_path() -> Result<
     let pruned: u32 = w.outsider.call(&signer, "prune_sessions").args_json(json!({"limit": 50})).gas(GAS).transact().await?.into_result()?.json()?;
     assert!(pruned >= 2, "pruned {pruned}");
     assert_eq!(w.signer.view("get_session").args_json(key).await?.json::<Value>()?, Value::Null);
+    Ok(())
+}
+
+/// A v4 → v4 upgrade of the world's signer to `code` through the council (`propose_upgrade`, then anyone
+/// `execute_upgrade`s once due): `migrate` reports 4 → 4 and the account runs `code`.
+async fn upgrade_v4_in_place(w: &UpgradeWorld, code: &[u8]) -> Result<()> {
+    let signer = w.signer.id();
+    w.council_call("propose_upgrade", json!({"code_hash": code_hash(code)})).await?.into_result()?;
+    let due = w.signer.view("get_governance").await?.json::<Value>()?["pending_upgrade"]["executable_at_ms"].as_u64().context("pending upgrade")?;
+    advance_to(&w.worker, due).await?;
+    let outcome = execute_upgrade(&w.outsider, signer, code).await?;
+    report_gas(&format!("execute_upgrade v4 → v4 across the toolchain step ({} KB wasm, deploy + migrate)", code.len() / 1024), &outcome, Gas::from_tgas(300));
+    let events = hana_events(&outcome);
+    outcome.into_result()?;
+    assert_eq!(events_named(&events, "state_migrated")[0]["data"][0], json!({"from_version": 4, "to_version": 4}));
+    assert_eq!(account_code_hash(&w.worker, signer).await?, code_hash(code));
+    Ok(())
+}
+
+/// The toolchain step (near-sdk 5.24.0 → 5.31.0, Rust 1.85.1 → 1.95.0, no source change): the v4 code sandbox-dev runs,
+/// as built before it (`V4_PRE_TOOLCHAIN_COMMIT`), holding the same real state as the v3 → v4 test, upgraded in place
+/// through the DAO to today's build. The new build changes no state: every storage key and value is byte-identical
+/// after the upgrade (`migrate` reads the v4 layout and writes it back), every view is equal, the session opened before
+/// derives again on its path and fresh logins get the same paths. The old build can come back the same way (a rollback),
+/// again without a byte of state changing.
+#[tokio::test]
+async fn v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path() -> Result<()> {
+    let old = v4_pre_toolchain_wasm()?;
+    let mut w = upgrade_world(&old, 4).await?;
+    let signer = w.signer.id().clone();
+    let new = deploy_wasm()?;
+    assert_ne!(code_hash(&old), code_hash(&new));
+    println!("CODE v4 before the toolchain step {} ({} B), today's build {} ({} B)", code_hash(&old), old.len(), code_hash(&new), new.len());
+    assert_eq!(account_code_hash(&w.worker, &signer).await?, code_hash(&old));
+    let before = w.views().await?;
+    let path = before["session"]["path"].as_str().unwrap().to_string();
+    assert_eq!(path, format!("s1#google#{USER_SUB}#0"));
+    assert_eq!(before["identity_member"]["status"], json!("member"));
+    let state_before = w.worker.view_state(&signer).await?;
+
+    // Old → new through the council, as on sandbox-dev.
+    upgrade_v4_in_place(&w, &new).await?;
+    let state_after = w.worker.view_state(&signer).await?;
+    assert_eq!(state_after.len(), state_before.len(), "storage entries before and after");
+    for (key, value) in &state_before {
+        assert_eq!(state_after.get(key), Some(value), "storage key {key:?} changed in the upgrade");
+    }
+    assert_eq!(w.views().await?, before, "a view changed in the upgrade");
+
+    // The session opened by the old build derives again on its path; fresh logins get the paths the old build gave.
+    let outcome = w.relayer.call(&signer, "derive_key").args_json(w.session.derive_args(PK1, PK2)).gas(api_gas("derive_key")).transact().await?;
+    let response: CkdResponse = outcome.into_result()?.json()?;
+    assert_eq!(response, w.expected_ckd(&path).await?);
+    let (fresh, ckd) = w.login(USER_SUB).await?;
+    assert_eq!(ckd, w.expected_ckd(&path).await?);
+    assert_eq!(w.signer.view("get_session").args_json(json!({"session_public_key": fresh.public_key()})).await?.json::<Value>()?["path"], json!(path));
+    let (_, ckd) = w.email_login(&w.e_root).await?;
+    assert_eq!(ckd, w.expected_ckd(&format!("s1#email#{}#0", w.e_root)).await?);
+    let (_, ckd) = w.email_login(&w.e_member).await?;
+    assert_eq!(ckd, w.expected_ckd(&path).await?, "the member opens its root's wallet");
+
+    // The rollback: the old build back over state the new build wrote, again with no byte changed.
+    let state_new = w.worker.view_state(&signer).await?;
+    let views_new = w.views().await?;
+    upgrade_v4_in_place(&w, &old).await?;
+    assert_eq!(w.worker.view_state(&signer).await?, state_new, "the rollback changed state");
+    assert_eq!(w.views().await?, views_new, "a view changed in the rollback");
+    let (_, ckd) = w.login(USER_SUB).await?;
+    assert_eq!(ckd, w.expected_ckd(&path).await?);
+    Ok(())
+}
+
+/// Gas of the toolchain step: the same calls (Google, no link) on two deployments that differ only in the build of the
+/// same v4 source, before the step (`V4_PRE_TOOLCHAIN_COMMIT`) and today's. Fails if today's build burns more than
+/// 0.5 Tgas over the old one in any call.
+#[tokio::test]
+async fn login_gas_across_the_toolchain_step() -> Result<()> {
+    let (_, mpc_wasm) = wasms()?;
+    let new = deploy_wasm()?;
+    let old = v4_pre_toolchain_wasm()?;
+    let worker = near_workspaces::sandbox().await?;
+    let root = worker.root_account()?;
+    let admin = subaccount(&root, "admin", 20).await?;
+    let relayer = subaccount(&root, "relayer", 20).await?;
+    let watchdog = subaccount(&root, "watchdog", 20).await?;
+    let mpc = subaccount(&root, "mpc", 20).await?.deploy(&mpc_wasm).await?.into_result()?;
+    mpc.call("new").transact().await?.into_result()?;
+    let issuer = TestIssuer::generate()?;
+    // Same-length account names, so nonces and storage keys have the same size.
+    let signers = [
+        deploy_signer_code(&root, "signer1", &old, &admin, &watchdog, mpc.id(), &issuer, relayer.id()).await?,
+        deploy_signer_code(&root, "signer2", &new, &admin, &watchdog, mpc.id(), &issuer, relayer.id()).await?,
+    ];
+    let mut burnt = vec![];
+    for signer in &signers {
+        let scope: String = admin
+            .call(signer.id(), "admin_register_scope")
+            .args_json(json!({"owners": [near_owner(admin.id())], "clients": [[PROVIDER, APP_A]], "scope_id": null, "allow_shared": false}))
+            .gas(GAS)
+            .transact()
+            .await?
+            .into_result()?
+            .json()?;
+        let now = now_ms(&worker).await?;
+        let mut gas = vec![];
+        // The first combined login of an identity (it records `opened`), a second one, a bare create_session, then a
+        // derive_key on it. Total over all receipts, then the signer's own receipt.
+        for _ in 0..2 {
+            let mut s = TestSession::new(&scope, now + 600_000, 0, 1);
+            let jwt = issuer.jwt(APP_A, USER_SUB, Some(&s.nonce(signer.id())), now);
+            let outcome = relayer.call(signer.id(), "create_session_and_derive").args_json(s.login_args(&jwt, PK1, PK2)).gas(api_gas("create_session_and_derive")).transact().await?;
+            gas.push((outcome.total_gas_burnt.as_gas(), outcome.receipt_outcomes()[0].gas_burnt.as_gas()));
+            outcome.into_result()?;
+        }
+        let mut s = TestSession::new(&scope, now + 600_000, 0, 2);
+        let jwt = issuer.jwt(APP_A, OWNER_SUB, Some(&s.nonce(signer.id())), now);
+        let outcome = relayer.call(signer.id(), "create_session").args_json(s.create_args(signer.id(), &jwt)).gas(api_gas("create_session")).transact().await?;
+        gas.push((outcome.total_gas_burnt.as_gas(), outcome.receipt_outcomes()[0].gas_burnt.as_gas()));
+        outcome.into_result()?;
+        let outcome = relayer.call(signer.id(), "derive_key").args_json(s.derive_args(PK1, PK2)).gas(api_gas("derive_key")).transact().await?;
+        gas.push((outcome.total_gas_burnt.as_gas(), outcome.receipt_outcomes()[0].gas_burnt.as_gas()));
+        outcome.into_result()?;
+        burnt.push(gas);
+    }
+    let names = ["create_session_and_derive (first login)", "create_session_and_derive (later login)", "create_session", "derive_key"];
+    for (i, name) in names.iter().enumerate() {
+        let ((old_all, old_own), (new_all, new_own)) = (burnt[0][i], burnt[1][i]);
+        let t = |g: u64| g as f64 / 1e12;
+        println!(
+            "GAS {name}, Google, no link, before → after the toolchain step: {:.3} → {:.3} Tgas in all ({:+.3}), {:.3} → {:.3} Tgas in the signer's receipt ({:+.3})",
+            t(old_all),
+            t(new_all),
+            t(new_all) - t(old_all),
+            t(old_own),
+            t(new_own),
+            t(new_own) - t(old_own)
+        );
+        assert!(new_all as f64 <= old_all as f64 + 0.5e12, "{name}: today's build burnt {new_all} gas, more than 0.5 Tgas over the old build's {old_all}");
+    }
     Ok(())
 }
 

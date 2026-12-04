@@ -1,5 +1,5 @@
 // Migration 0036 (D967): data only. Applied to a database holding apps on every kind of limits (the old defaults, limits
-// someone chose, the new values already, one of the two, a deleted app) and live shares made under the old limits:
+// someone chose, the new values already, one of the two in a 'none'-mode app, a deleted app) and live shares made under the old limits:
 // every app that isn't deleted ends on 23 h 50 min for both limits and nothing else of its row changes (its
 // `settings_version` included); an app already there and a deleted app are untouched; no schema object changes; no row
 // of any other table changes (the ledger takes no row: no migration writes it, scripts/test/ledger-check.test.ts; live
@@ -70,6 +70,8 @@ beforeAll(async () => {
     30 * MIN,
   );
   await run("UPDATE apps SET deleted_at = 5 WHERE id = 'app_gone'");
+  // A 'none'-mode app (nothing kept across reloads) is moved like the others.
+  await run("UPDATE apps SET persistence = 'none' WHERE id = 'app_half'");
   await run("INSERT INTO app_changes (at, org_id, app_id, scope_id, kind, detail_json, actor_kind, actor_id, request_id) VALUES (1, 'org_b', 'app_chosen', 'sl', 'settings.changed', '{\"sessionTtlMs\":7200000}', 'member', 'usr_1', 'r_before')");
   // Live shares made under the old limits: app_old's (12 h, 2 h) and app_chosen's (2 h, 1 h).
   const insert = 'INSERT INTO vault_shares (share_id, app_id, session_pk, path_hash, partner_origin, share_enc, kek_id, counter, created_at, idle_until, abs_expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 3, ?7, ?8, ?9)';
@@ -98,6 +100,8 @@ describe('migration 0036_longer_stay_unlocked', () => {
     expect(await app('app_old')).toEqual({ session_ttl_ms: NEW, idle_ttl_ms: NEW, settings_version: 0 });
     expect(await app('app_chosen')).toEqual({ session_ttl_ms: NEW, idle_ttl_ms: NEW, settings_version: 4 });
     expect(await app('app_half')).toEqual({ session_ttl_ms: NEW, idle_ttl_ms: NEW, settings_version: 0 });
+    // An app in 'none' mode is moved too, and stays in 'none' mode.
+    expect(await db.prepare("SELECT persistence, session_ttl_ms, idle_ttl_ms FROM apps WHERE id = 'app_half'").first()).toEqual({ persistence: 'none', session_ttl_ms: NEW, idle_ttl_ms: NEW });
     for (const id of CHANGED) expect(await rest(id), id).toEqual(beforeRest[id]);
     const { results } = await db.prepare('SELECT COUNT(*) AS n FROM apps WHERE deleted_at IS NULL AND (session_ttl_ms <> ?1 OR idle_ttl_ms <> ?1)').bind(NEW).all<{ n: number }>();
     expect(results).toEqual([{ n: 0 }]);

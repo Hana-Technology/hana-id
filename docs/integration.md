@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-04 (the default session and idle limits, 23 h 50 min for both, not deployed), SDK 0.5.2.
+Last verified against code: 2026-12-04 (the default limits, 23 h 50 min for both, an unused tab's 2 h key limit and their dated release note; not deployed), SDK 0.5.2.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -313,6 +313,23 @@ depend on each other at `^0.5.2`). Coming from 0.5.0 or earlier, follow those st
    of opening a window. Move the call into the click handler, or, for a connection restored on page load, check
    `hana.addresses` first (above).
 3. Nothing else: everything else behaves as in 0.5.1.
+
+**2026-12-04: users stay signed in longer** (a change on Journear's side, not an SDK release: nothing to install,
+and no code of yours changes. **Not yet live on `sandbox-dev`**; Journear will tell you when it is.)
+
+- Changed: a new app's session limit and idle limit are both 23 h 50 min. Before, they were 12 h, and 2 h without
+  use. **Every existing app is moved to the new limits**, also an app where other limits had been chosen.
+- What your users notice: someone who comes back to your site within about a day of signing in is still signed in,
+  however long they were away. Before, they signed in again after 2 hours away. A user who is signed in when the
+  change goes live keeps the end they had (at most 12 hours after they signed in) and gets the new limits at their
+  next sign-in. `expiresAtMs` is then the sign-in plus 23 h 50 min.
+- What your page notices: nothing new. A tab left open and unused for 2 hours drops the wallet's key from memory, as
+  before; the next signature now brings it back with one call to Journear Passport and no sign-in, where before it
+  ended the session. If Journear Passport can't be reached for that call, the request fails with `api_unavailable`
+  and `data.reason: 'share_unconfirmed'` and the user stays signed in: let them try again.
+- To set shorter limits: **Login & sessions** on your app's page in the portal ([section 7](#7-app-settings)): a
+  session length from 1 hour, and an idle timeout from 15 minutes. On shared or public computers, choose shorter:
+  whoever uses the browser next has the wallet for as long as these limits allow, unless the user signs out.
 
 **0.5.1** (after 0.5.0, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
 environments: `sandbox-dev`). Code written for 0.5.0 builds as it is: every change to the types is an addition. One
@@ -739,13 +756,16 @@ button.addEventListener('click', async () => {
   again. (Earlier the defaults were 12 h, and 2 h without use. Every existing app was moved to the new defaults with
   this change.) You can set shorter limits, including a shorter idle limit, in the partner portal
   ([section 7](#7-app-settings)): on a shared or public computer a user who doesn't sign out leaves the wallet usable
-  by the next person for as long as these limits allow, so choose them for where your users are. With an idle limit
-  shorter than the session limit, an open tab that sends
-  the vault no request that uses the key (a signature, an export, revoking other devices, an auto-approve consent
-  request) for the idle limit drops its key from memory; polling status or addresses doesn't count. Your page sees
-  nothing (status, addresses and auto-approve status keep answering), and the next request that uses the key restores
-  it with one API call, as a reload does, while the session is still alive on Journear Passport's side. With `'none'`, every page
-  load is a new login. If the browser blocks storage (some private modes), the vault falls back to `'none'` and
+  by the next person for as long as these limits allow, so choose them for where your users are. An open tab that
+  sends the vault no request that uses the key (a signature, an export, revoking other devices, an auto-approve
+  consent request) for 2 hours, or for your idle limit if that is shorter, drops its key from memory; polling status
+  or addresses doesn't count. Your page sees nothing (status, addresses, `expiresAtMs` and auto-approve status keep
+  answering, and no event fires), and the next request that uses the key restores it with one API call, as a reload
+  does, while the session is still alive on Journear Passport's side: all day with the default limits, and until
+  your idle limit otherwise (with an idle limit of 2 hours or less, a tab left that long needs a new sign-in). If
+  Journear Passport's API can't be reached for that call, the request fails with `api_unavailable` and
+  `data.reason: 'share_unconfirmed'`; the user stays signed in, and the same request works once the API answers. With `'none'`, every page
+  load is a new login, and an open tab's session ends after 2 hours without such a request (or your idle limit, if shorter). If the browser blocks storage (some private modes), the vault falls back to `'none'` and
   `hana.warning` is `storage_unavailable`. `login()` resolves as soon as the wallet is ready; the vault then saves
   the session for reloads in the background (one API call). If that fails, the wallet keeps working in this tab,
   `hana.persistence` becomes `'none'` (with a `persistenceChanged` event; `useHana()` re-renders), and the next page
@@ -753,7 +773,8 @@ button.addEventListener('click', async () => {
 - **Signed out from Journear Passport.** A user can sign a device out of your app from Journear Passport's own page (for a lost or stolen
   device). A tab of your app already open there can't sign after about a minute, and ends its session within about a
   minute while it is shown and in use (a few minutes in a tab nobody is using, at once when a hidden tab is shown
-  again, or at its next signature or identity-token request): your page gets `accountsChanged` with no addresses and
+  again, or at its next signature or identity-token request; a tab nobody has used for 2 hours has stopped asking and
+  ends at that next request): your page gets `accountsChanged` with no addresses and
   `disconnect` (code 4900, `reason: 'signed_out'` in SDK 0.3.1 or later), then shows signed out; tell the user
   to log in again, no reload is needed. A signature waiting for approval in that moment rejects with 4900 and
   `data.reason: 'signed_out'` (with every SDK release: it comes from the vault). To do this the vault asks Journear Passport's

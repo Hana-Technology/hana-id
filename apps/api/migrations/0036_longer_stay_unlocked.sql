@@ -1,7 +1,10 @@
 -- D967 (2026-12-04): a wallet stays unlocked in the same browser for about a day, used or not. Every app that isn't
 -- deleted gets the new limits: `session_ttl_ms` and `idle_ttl_ms` both 85,800,000 ms (23 h 50 min, the longest an app
--- may choose: 10 min under the contract's 24 h session, which does not change). The Tech Lead agreed to apply them to
--- every current app: all are test apps, and a 12 h / 2 h someone chose can't be told from the old default.
+-- may choose: 10 min under the contract's 24 h cap, which does not change). It overwrites whatever pair an app holds:
+-- limits an owner or staff chose on purpose (a 2 h / 1 h as much as a 12 h / 2 h), and those of 'none'-mode apps too.
+-- The Tech Lead agreed to that for every current app: all are test apps. What is overwritten is listed before the
+-- migration is applied and kept with the Time Travel bookmark's note (docs/operations.md, "Longer stay-unlocked
+-- limits", step 2), since nothing in the database says afterwards what an app's limits were.
 --
 -- Data only, two columns of `apps`: no table, column, CHECK, index, trigger or view changes (0003's CHECKs already
 -- allow the values, and its column DEFAULTs, 12 h and 2 h, stay as they are: SQLite can't change a DEFAULT without

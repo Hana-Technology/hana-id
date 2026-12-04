@@ -6,7 +6,7 @@ is decided or studied; this page holds no decision of its own (D957).
 **The order is proposed, not yet confirmed by the Tech Lead.** The horizons and the order within them were proposed on
 2026-12-03 and are for the Tech Lead to correct.
 
-Last verified: 2026-12-04 (branch `docs/catchup-1204`, from `next` @ `437a6ecf`, docs only, not merged: Sodax's first look sent and waiting on Sodax's feedback; the Staff directory limit deployed 2026-12-03; a Now row for the link notice, D961 and D962, merged into `next`, not deployed; gas sponsorship parked, D963: its row moved to Later, and open decision 6; the Automatic deploys row after `pnpm deploy:env`'s first real run, D958; open decision 9, D961's point (d); the passkey row, its questions and open decisions 2 and 5 after the Tech Lead's answers, D964 (staging's passkey domain, the identity rule, the backup prompt); checked against `decisions.md` to D963 and `operations.md` "What sandbox-dev runs").
+Last verified: 2026-12-04 (branch `docs/catchup-1204`, from `next` @ `437a6ecf`, docs only, not merged: Sodax's first look sent and waiting on Sodax's feedback; the Staff directory limit deployed 2026-12-03; a Now row for the link notice, D961 and D962, merged into `next`, not deployed; gas sponsorship parked, D963: its row moved to Later, and open decision 6; the Automatic deploys row after `pnpm deploy:env`'s first real run, D958; open decision 9, D961's point (d); the passkey row, its questions and open decisions 2 and 5 after the Tech Lead's answers, D964 (staging's passkey domain, the identity rule, the backup prompt, the contract check on testnet and mainnet, the audit scope's line); checked against `decisions.md` to D963 and `operations.md` "What sandbox-dev runs").
 
 **Status words:** **decided** (recorded as decided in the decision log) · **recommended** (a study or spec recommends it;
 nothing decided) · **idea** (written down as possible, no recommendation yet) · **deferred** (decided not now, with a
@@ -29,7 +29,7 @@ delayed upgrade (`governance-spec.md`). "No" also means no existing address move
 
 | Item | Status | Waits on | Contract change? | Recorded in |
 |---|---|---|---|---|
-| **Passkey sign-in for users** (open the wallet with Face ID, a fingerprint or a device PIN) | partly decided (D964, 2026-12-04): the name `passkey`; a passkey as a user's only sign-in allowed, with a skippable prompt to add a backup; Face ID, fingerprint or PIN on every use; one passkey per account for now; meant for the mainnet launch; the identity a fingerprint of the passkey's public key; staging's passkey domain `passport-staging.hanawallet.io`. The rest recommended, not decided | the Tech Lead's answers to the open questions below (contract or server check, production's passkey domain, the confirmation for exports); staging's DNS | depends: none before the address freeze; a passkey confirmation step in Journear's own pages needs none; passkeys checked by the contract are a separately audited upgrade | passkey study (2026-12-03, outside the repo); D957, D964 |
+| **Passkey sign-in for users** (open the wallet with Face ID, a fingerprint or a device PIN) | partly decided (D964, 2026-12-04): the name `passkey`; a passkey as a user's only sign-in allowed, with a skippable prompt to add a backup; Face ID, fingerprint or PIN on every use; one passkey per account for now; meant for the mainnet launch; the identity a fingerprint of the passkey's public key; the contract checks the passkey, on testnet and mainnet alike; staging's passkey domain `passport-staging.hanawallet.io`. The rest recommended, not decided | the build; the Tech Lead's answers to the open questions below (production's passkey domain, the confirmation for exports); staging's DNS (a handover note to the colleague who controls it, when the build starts) | yes: the contract checks the passkey, a contract change built and tested on testnet before the audit's code freeze (D960); it moves no existing address | passkey study (2026-12-03, outside the repo); D957, D964 |
 | **More chains** (Solana, Sui, Bitcoin, Injective, ICON, Stacks are Sodax's chains we lack; which ones, and in what order, is open) | decided as a direction ("as many chains that Sodax supports as possible in the long run"), no dates | the Tech Lead's choice, checked with Sodax's usage numbers | no (see below) | D909, D910, `sodax-sdk-integration.md` section 6, D957 |
 | **One wallet across Sodax's partner sites**: Sodax's backend creates its partners' test apps on Sodax's one shared scope (the platform API) | decided; built (pieces P0 to P8, P10 to P12), on sandbox-dev, switched off for every organisation | the Tech Lead's talk with Sodax about who vouches for each partner's web address (built on the recommendation); the live check of the per-IP address before the switch goes on; Sodax's Stellar change in its own kit; P9 (unused-address report) later | no | D909, D913, D914, D926, D943, D950, `partner-platform-spec.md` |
 | **Simpler approvals, next steps**: approvals already lead with a plain summary (on sandbox-dev). Written down as possible: a partner setting that starts the details open; a passkey confirmation before exports and large approvals; "one more approval is coming" between linked requests | idea (what comes next is to be confirmed) | the Tech Lead's choice | no | D808 to D814, D807, passkey study option C |
@@ -38,19 +38,23 @@ delayed upgrade (`governance-spec.md`). "No" also means no existing address move
 open keeps the study's recommendation (recommended, not decided):
 
 1. In the mainnet launch? **Answered (D964), as an intention:** passkey sign-in is meant to be part of the mainnet
-   launch, not a later upgrade ("we might include passkey as part of mainnet"). **Open:** whether it then falls inside
-   the external audit (D960) and its code freeze; the audit's scope document gets a line saying passkey sign-in is
-   planned (agreed, D964; a to-do outside the repo).
+   launch, not a later upgrade ("we might include passkey as part of mainnet"). The audit's scope document (D960)
+   says so since 2026-12-04 (D964): planned for the mainnet launch, not built or counted in its tiers yet, intended to
+   be in scope and built before the code freeze, and checked by the contract.
 2. Must a passkey wallet be safe even from Journear (the contract checks the passkey) or may Journear's server check it,
-   as for email today? **Open** (the Tech Lead: "still undecided"). Recommended: the contract checks it on mainnet;
-   a server check only on testnet, as a bridge. The identity rule (5) is the same either way, so this choice moves no
-   address.
+   as for email today? **Answered (D964): the contract checks it, on testnet and mainnet alike.** No server-checked
+   version is built, not even as a stepping stone, so what is tested on testnet is what ships (the study had
+   suggested a server check on testnet as a bridge). Weighed: a contract fix on mainnet goes through the governed,
+   delayed upgrade, slower than a server deploy; but passkey checking is fixed maths on a published standard with no
+   outside keys to rotate, so upgrades are expected rarely (a bug in the checking code, or a new signature kind). The
+   identity rule (5) is the same either way, so this moved no address.
 3. Passkey as the only way in, or only as an added sign-in method? **Answered (D964):** a passkey can be a user's only
    sign-in, with no email or Google account needed. After a passkey-only sign-up, a prompt to add a backup sign-in
    (email or Google), which the user can skip (agreed).
 4. Which web domain do passkeys belong to? **Staging answered (D964):** `passport-staging.hanawallet.io`, a
    sub-address of its own, because any site under a passkey's domain can ask to use it; staging and production never
-   share one, so staging passkeys won't work in production. To do: the domain's DNS where staging runs. **Production:
+   share one, so staging passkeys won't work in production. To do: the domain's DNS where staging runs (a colleague of the Tech
+   Lead controls it; a handover note for them is owed when the build starts). **Production:
    open on purpose** (the final branding isn't decided); it must be chosen before any real user makes a passkey, and
    never changed after. Recommended: the production auth domain (D38).
 5. The identity rule? **Answered (D964):** the identity is a fingerprint (a hash) of the passkey's public key, the
@@ -64,9 +68,9 @@ open keeps the study's recommendation (recommended, not decided):
    yes if partners or the non-Web3 direction ask for it, worded as a confirmation, not as wallet protection.
 
 No contract change is needed before the address freeze: the wallet path `scope#provider#sub#key_index` already takes a
-new sign-in kind without moving any existing address (as planned for Apple, D124). Passkeys the contract checks itself
-would be a contract upgrade that needs its own review; with passkeys now meant for the mainnet launch (D964), whether
-that review is part of the first audit is open. Worth recording early, because each is fixed once real users have
+new sign-in kind without moving any existing address (as planned for Apple, D124). The contract checking passkeys
+itself (D964) is a contract change: built and tested on testnet, and meant to be in the first audit, before its code
+freeze. Worth recording early, because each is fixed once real users have
 passkeys: **the identity rule** (a fingerprint of the passkey's public key, D964), **the provider name** (`passkey`,
 D964) and **the passkey domain** (staging's chosen, D964; production's open).
 
@@ -118,9 +122,8 @@ not settle their order.
 ## Open decisions for the Tech Lead
 
 1. Confirm or correct this order and the horizons.
-2. Passkey sign-in: the questions still open above (contract or server check, production's passkey domain, the
-   confirmation for exports and large approvals), and whether it falls inside the audit and its code freeze. Most were
-   answered on 2026-12-04 (D964).
+2. Passkey sign-in: the questions still open above (production's passkey domain, the confirmation for exports and
+   large approvals). Most were answered on 2026-12-04 (D964), the contract check included.
 3. Which chains come next, and in what order (to confirm with Sodax's numbers).
 4. The audit (Q1 2027, D960): before or after the address freeze.
 5. The production auth domain (D38), which production's passkey domain and the freeze both depend on (left open on

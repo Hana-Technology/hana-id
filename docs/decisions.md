@@ -27627,9 +27627,9 @@ From `next` @ `437a6ecf`; docs and one test, not merged.
 - No reason was given beyond "for now"; none is recorded here.
 - Address impact: **none.** No contract, key, path or derivation change.
 
-### D964. Passkey sign-in: the Tech Lead's answers (the name `passkey`; a passkey can be a user's only sign-in, with a skippable prompt to add a backup; Face ID, fingerprint or PIN on every use, ES256 and RS256; one passkey per account for now; meant for the mainnet launch; the identity a fingerprint of the passkey's public key; staging's passkey domain `passport-staging.hanawallet.io`, production's left open)
+### D964. Passkey sign-in: the Tech Lead's answers (the name `passkey`; a passkey can be a user's only sign-in, with a skippable prompt to add a backup; Face ID, fingerprint or PIN on every use, ES256 and RS256; one passkey per account for now; meant for the mainnet launch; the identity a fingerprint of the passkey's public key; the contract checks the passkey, on testnet and mainnet alike; staging's passkey domain `passport-staging.hanawallet.io`, production's left open)
 - Date 2026-12-04 · Status: **decided by the Tech Lead 2026-12-04** (answers to the passkey study's questions; the
-  launch scope as an intention; items 6 to 10 answered later the same day) · Built: nothing · Docs: `roadmap.md` (the
+  launch scope as an intention; items 6 to 11 answered later the same day) · Built: nothing · Docs: `roadmap.md` (the
   passkey row, its questions, open decisions 2 and 5) · Relates to D957 (the roadmap and the study of 2026-12-03, kept outside the repository), D960 (the audit), D124
   (a new sign-in kind in the wallet path, as planned for Apple) · Number note: D963 is gas sponsorship's, on this
   branch; D964 appeared on no remote branch on 2026-12-04.
@@ -27649,7 +27649,8 @@ From `next` @ `437a6ecf`; docs and one test, not merged.
      its own and not the bare `hanawallet.io`: any site under a passkey's domain can ask to use that passkey, so a
      passkey made for `hanawallet.io` could be asked for by every site under it. Staging and production never share a
      passkey domain, so a passkey made on staging will not work in production. **To do, not done:** set up the
-     domain's DNS where staging runs.
+     domain's DNS where staging runs. A colleague of the Tech Lead controls that domain's DNS; a handover note for
+     them is owed when the build starts.
   7. **Production's passkey domain: deliberately left open for now** ("mainnet is still a couple months away and
      we're still undecided on final branding"). It must be chosen before any real user makes a passkey, and never
      changed after: a passkey works only on the domain it was made for.
@@ -27658,13 +27659,22 @@ From `next` @ `437a6ecf`; docs and one test, not merged.
      checks it. A backup sign-in (email or Google) can be linked to the wallet through the existing linking.
      **Condition, to confirm at design time:** that linking works when a passkey is the wallet's first sign-in.
   9. **A prompt to add a backup sign-in** after a passkey-only sign-up, which the user can skip: "yes agreed".
-  10. **The audit:** the audit's scope document (kept outside the repository) gets a line saying passkey sign-in is
-     planned ("yes add a line saying passkey is planned"). Adding that line is a to-do outside this repository.
+  10. **The audit:** "yes add a line saying passkey is planned". **Done 2026-12-04:** the audit's scope document
+     (kept outside the repository) says, under "Current state and timing", that passkey sign-in is planned for the
+     mainnet launch, is not built or counted in the tiers yet, is intended to be in scope and built before the code
+     freeze, and that the contract verifies it.
+  11. **The contract checks the passkey, on testnet and mainnet alike:** "ok let's go with contract then", and "should
+     we just do contract for both mainnet and testnet as well? otherwise how would we validate and test that it in
+     fact is working properly before going mainnet?". The `hana-signer` contract checks the passkey itself on both
+     networks. No server-checked version is built, not even as a stepping stone, so what is tested on testnet is what
+     ships. This is a contract change, built and tested on testnet before the audit's code freeze (D960). What was
+     weighed: a fix to the contract on mainnet goes through the governed, delayed upgrade (`governance-spec.md`),
+     which is slower than deploying a server; but checking a passkey is fixed maths on a published standard, with no
+     outside keys to rotate, so upgrades for it are expected rarely (a bug in the checking code, or a new signature
+     kind). The identity rule (item 8) is the same either way, so this choice moved no address.
 - Still open, not decided here:
-  - whether passkeys then fall inside the external audit (D960) and its code freeze (item 10 only says they are
-    planned);
-  - whether the contract checks the passkey or Journear's server does ("I'm still undecided on this"). The identity
-    rule (item 8) is the same under both, so this choice moves no address;
+  - passkeys in the audit: intended to be in scope and built before the code freeze (item 10), not yet counted in
+    its tiers;
   - production's passkey domain (item 7; D38);
   - a passkey confirmation for exports and large approvals.
 - Address impact: **none now** (nothing is built). The name `passkey` and the identity rule fix the addresses of

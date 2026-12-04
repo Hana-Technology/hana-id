@@ -162,7 +162,7 @@ export const HOME_SHOW_TEXT = Object.freeze({
   /** The email path's wait before its code box (the move flow's says "Checking this app…"). */
   emailWait: 'Getting ready…',
   /** A difference from the record that stops the opening (a root's path, or an answer looked up on NEAR): no retry offered. */
-  mismatchStopped: `${BRAND.company} stopped because your wallet doesn’t match its records. Nothing was shown. Contact support with your Support ID.`,
+  mismatchStopped: `${BRAND.company} stopped because your wallet doesn’t match its records. Nothing was shown. Contact the app’s support team with your Support ID.`,
   /** Coverage not read yet while the page is reading it ("Check now" isn't drawn then). */
   checking: `Your addresses stay hidden until ${BRAND.company} checks whether it can open this wallet here.`,
   /** Why the page can't open the wallet for its addresses (the Addresses tab says it, with no button). */

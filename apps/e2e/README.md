@@ -29,6 +29,13 @@ pinned as this stack derived them on `next` @ e59e9c64 before the change; the ap
 ID; each new app's token carries a `sub` of its own, and `hana.supportId` on each page is the short form of that page's
 `sub`; `/__e2e/wallets` lists the person's `end_user_apps` rows (`apps`) with each app's IDs.
 
+App names shaped like a wallet address (D967, the Tech Lead's decisions of 2026-12-04): `tests/app-name-windows.spec.ts`
+gives an app such a name straight in the stack's database (as a name stored before the rule refused it), and checks the
+sign-in, approval and export windows call it "Unnamed app" beside its website, with nothing of the name in their markup,
+while the sign-in, a signature and the export still go through; and (Chromium) that Passport Home's address warning,
+shown or stopped (the API's answer lost on the way, so the page reads the outcome from NEAR), names the app's support
+team. With `HANA_SHOTS_DIR=<dir>` (Chromium) it saves the screens as `home-fu-…`.
+
 Linking (D925): `tests/user-linking-console.spec.ts` runs the partner console in each browser's admin lane with the
 Users screen on (`USERS_SCREEN = "1"` in `src/server/lane-console.ts`); `POST /__e2e/lane/linking` seeds, in the labels
 org, a scope marked as shared with an app of before and one made after the mark and one person signed in on both (the

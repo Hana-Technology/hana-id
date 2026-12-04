@@ -35,6 +35,7 @@ import { type LoginMethod, type WindowMessage, fromHex, homeNonce, isTestPublish
 import type { HanaEnv } from '../hana-env.ts';
 import { BRAND } from '@hana-id/brand';
 import { type Dom, SIGN_IN_WINDOW, askerBox, dom, errorView } from './dom.ts';
+import { windowAppName } from './app-name.ts';
 import { PageError, STORAGE_BLOCKED, safetyStop, uncheckedStop } from './errors.ts';
 
 /** Where a partner sign-in starts again (D853's stop sentences). */
@@ -345,7 +346,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       // The app's logo (batch C11), when the preparer sent one on this build's files origin.
       const intro = () =>
         // P11 (D934): a framed page's box says where the person is (dom.ts askerBox).
-        askerBox(d, [appLogo(d, env, msg.logoUrl), task ? 'Adding a sign-in method in ' : 'Signing in to ', d.h('strong', {}, msg.appName)], msg.parentOrigin, msg.frame);
+        askerBox(d, [appLogo(d, env, msg.logoUrl), task ? 'Adding a sign-in method in ' : 'Signing in to ', d.h('strong', {}, windowAppName(msg.appName))], msg.parentOrigin, msg.frame);
       // D912: the other apps that use this wallet, as the vault sent them (none: nothing drawn, the screen as before).
       // Not in export mode: that sign-in only confirms it's you for the key window, which has its own words.
       const shared = () => (mode === 'export' ? null : sharedWalletLine(d, msg.otherApps, msg.otherAppsUnknown));
@@ -359,7 +360,8 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
             msg.relayId,
             {
               pk: msg.pk,
-              appName: msg.appName,
+              // D967: the email step's screens show the name as this window does.
+              appName: windowAppName(msg.appName),
               ...(msg.logoUrl ? { logoUrl: msg.logoUrl } : {}),
               // D912: for the email step's screens, which show the same line (not in export mode).
               ...(msg.otherApps && mode !== 'export' ? { otherApps: { count: msg.otherApps.count, names: [...msg.otherApps.names] } } : {}),

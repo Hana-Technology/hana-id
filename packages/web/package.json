@@ -52,6 +52,7 @@
   },
   "devDependencies": {
     "@hana-id/brand": "workspace:*",
+    "@hana-id/console-core": "workspace:*",
     "@hana-id/env": "workspace:*",
     "@noble/curves": "1.9.7",
     "@scure/base": "1.2.6",

@@ -42,6 +42,7 @@ import { ApiError, type FrameSite, RELAY_CLAIM_NAME, type RelayPayload, disallow
 import type { AuthApi } from './api.ts';
 import { BRAND } from '@hana-id/brand';
 import { type Dom, SIGN_IN_WINDOW, askerBox, dom, errorView, supportCode } from './dom.ts';
+import { windowAppName } from './app-name.ts';
 import { type BannerAction, dropEmailContext, readEmailContext } from './email-storage.ts';
 import {
   type AccessTokenSub,
@@ -222,7 +223,7 @@ export async function runCallbackPage(pageDeps: CallbackPageDeps): Promise<Callb
 function bannerChangeAt(storage: Storage, home: string, next: number | undefined, now: number): { action: BannerAction; appName: string; parentOrigin: string; frame?: FrameSite } | null {
   const ctx = readEmailContext(storage, home, now)?.context;
   const action = ctx?.bannerAction ?? null;
-  return ctx && action && action.slot === next ? { action, appName: ctx.appName, parentOrigin: ctx.parentOrigin, ...(ctx.frame ? { frame: ctx.frame } : {}) } : null;
+  return ctx && action && action.slot === next ? { action, appName: windowAppName(ctx.appName), parentOrigin: ctx.parentOrigin, ...(ctx.frame ? { frame: ctx.frame } : {}) } : null;
 }
 
 /** D881: a banner's Remove or Cancel whose Google check didn't finish: nothing changed (email-page.ts CHANGE_TEXT's words). */

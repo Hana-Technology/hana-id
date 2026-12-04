@@ -5,6 +5,7 @@
 // and change nothing. The real console's CSRF, session and step-up checks are not imitated: this is a picture of the
 // SPA, not of the security boundary (apps/console/README.md "Local preview").
 import { canonicalJson, policyId, validateAutoApprovePolicy } from '@hana-id/core/policy';
+import { normalisePartnerAppName } from '@hana-id/console-core';
 import * as F from './fixtures.ts';
 
 // `staff-proposer` (D931): an owner signed in with the email of the staff member who added a four-eyes web address.
@@ -336,6 +337,11 @@ function write(scenario: Scenario, orgId: string, rest: string, body: unknown, s
   if (rest.endsWith('/policy/check')) {
     const v = checked(b.policy, 12 * 3_600_000);
     return v.ok ? ok({ policyId: v.policyId, label: v.label, policy: v.policy }) : fail(400, 'policy_invalid', v.problems.join('; '), { problems: v.problems });
+  }
+  // A rename gets the API's own refusal (the app-name rule, D686 and D967), word for word.
+  if (rest.endsWith('/profile') && typeof b.name === 'string') {
+    const named = normalisePartnerAppName(b.name);
+    if (!named.ok) return fail(400, 'bad_request', named.problem);
   }
   if (/\/keys(\/[^/]+\/(rotate))?$/u.test(rest)) return ok({ id: 'key_new', prefix: 'pk_test_', key: 'pk_test_new', createdBy: 'usr_Ak3Pz8Qw2n', createdAt: now });
   if (rest.includes('/logo')) return ok({ logoUrl: undefined, version: 13 });

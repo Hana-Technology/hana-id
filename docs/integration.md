@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-04 (`hana.account()` right after a link or a banner's action includes the change, not deployed), SDK 0.5.2.
+Last verified against code: 2026-12-04 ("App names": a name shaped like a wallet address is refused when saved and reads "Unnamed app" in Journear Passport's windows; "A user who saw an address warning on Passport Home"; not deployed); 2026-12-04 (`hana.account()` right after a link or a banner's action includes the change, not deployed), SDK 0.5.2.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -74,6 +74,11 @@ refused (when an app is created or renamed, by Journear staff or on **Branding**
 
 - anything that looks like a web address: a name containing `://`, a word starting with `www.`, or a dot between a
   letter or digit and a letter (`example.com`, "Sign in at app.example"). "Dr. Wallet" and "v2.0" are fine;
+- anything that looks like a wallet address, whole or split into groups (`0x2c75…`, `2c75 36e3 …`, a Stellar `G…`
+  address), or 40 or more letters and digits with no space between them: Journear Passport's windows, Passport Home
+  and its emails would show such a name as "Unnamed app" (or "an app"), so it is refused when you save it. A name
+  saved before this rule keeps working: the app signs in and asks for approvals as before, and users see "Unnamed
+  app" beside your website until you rename it;
 - a name holding "Journear" (anywhere, even inside a word: "MyJournear"), "Passport Home" as words, or a word starting
   with "Hana" (the product's former name), in any case or spelling: accents, full-width letters, look-alike letters
   from other alphabets (a Cyrillic "Н" for H, for example), digits or symbols for letters ("H4na", "J0urnear"), or
@@ -2350,6 +2355,12 @@ diagnostics, as the hosted demo's "Copy diagnostics" does), with the error `code
 zone) and the app. The Support ID finds the user, their logins and sessions; the request ID finds the failed request
 itself, which Journear can't find from the user alone. Neither is a credential: no one can act on the user's wallet with
 them.
+
+<a id="address-mismatch-reports"></a>**A user who saw an address warning on Passport Home.** If a user tells you
+Passport Home warned them that Journear's records show a different address for their wallet ("Check before you send"),
+or that it stopped because their wallet doesn't match its records, forward it to your Journear contact at once, with
+their Support ID. Tell the user to use only the addresses Passport Home shows them after "Show my addresses", not one
+from an email or a message.
 
 <a id="email-codes"></a>**A user who can't get an email code.** What your support team can tell them:
 

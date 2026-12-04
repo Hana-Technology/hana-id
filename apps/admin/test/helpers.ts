@@ -40,6 +40,18 @@ export const visibleText = (html: string): string =>
 
 export const uid = (): string => `${Date.now().toString(36)}${(++seq).toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
+/**
+ * For tests that write or count the current UTC day's rows and read them back through a clock this isolate's mocks
+ * don't reach (the auxiliary API and issuer Workers, D1): waits, if needed, until at least `headroomMs` remain in the
+ * real UTC day, so the whole test sees one day (apps/console/test/helpers.ts minuteHeadroom, for a day). Waits only in
+ * a day's last `headroomMs`.
+ */
+export async function dayHeadroom(headroomMs = 15_000): Promise<void> {
+  // The real clock (`new Date()` doesn't follow a spied Date.now): the day it waits for is the Workers' own.
+  const left = 86_400_000 - (new Date().getTime() % 86_400_000);
+  if (left < headroomMs) await new Promise((r) => setTimeout(r, left + 250));
+}
+
 // ---- Access ----
 
 const b64url = (data: string | Uint8Array): string => {

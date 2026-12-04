@@ -13,6 +13,7 @@ import { directoryAlertMail } from '../src/directory-alert.ts';
 import { DIRECTORY_ALERT_DELIVERY, DIRECTORY_READ_POLICY } from '../src/limits.ts';
 import { type DirAlertState, type DirectoryAlertOutlet, RateLimiter } from '../src/rate-limiter.ts';
 import type { EmailSender, MailMessage } from '../src/sender.ts';
+import { AHEAD } from './helpers.ts';
 
 const TEAM = 'hana-admin-test.cloudflareaccess.com';
 const AUD = 'cd'.repeat(32);
@@ -26,14 +27,12 @@ const LIMIT = DIRECTORY_READ_LIMIT;
 const ALERT_AFTER = DIRECTORY_DAILY_ALERT_AFTER;
 const CALLS = DIRECTORY_CALL_LIMIT;
 const WIDE = DIRECTORY_WIDE_SEARCH_LIMIT;
-/**
- * A UTC midnight a year ahead of the real clock, for the read-limit tests that run the limiter at simulated times (the
- * tests' env honours a caller's time, `LIMITER_TRUST_CALLER_CLOCK`). Never a fixed date: a read sets its object's alarm
- * a day after the read's simulated time, the runtime rings at once an alarm whose time the real clock has passed, and
- * the alarm sweeps the stored day by the real clock (two days after it, everything goes). Fixed 2026-12-02 times lost
- * their counts that way on 2026-12-04; ahead of the real clock, the alarm never rings during a run.
- */
-const AHEAD = Math.floor(Date.now() / DAY) * DAY + 365 * DAY;
+// The read-limit tests run the limiter at simulated times (the tests' env honours a caller's time,
+// `LIMITER_TRUST_CALLER_CLOCK`) from helpers.ts AHEAD, a UTC midnight a year ahead of the real clock. Never a fixed date:
+// a read sets its object's alarm a day after the read's simulated time, the runtime rings at once an alarm whose time the
+// real clock has passed, and the alarm sweeps the stored day by the real clock (two days after it, everything goes).
+// Fixed 2026-12-02 times lost their counts that way on 2026-12-04; ahead of the real clock, the alarm never rings during
+// a run.
 
 const b64url = (data: string | Uint8Array): string => {
   const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;

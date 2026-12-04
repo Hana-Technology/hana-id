@@ -129,8 +129,8 @@ export const HOME_MAX_SCOPE_APPS = HOME_APPS_ALL_MAX;
 const HOME_APPS_TOTAL_MAX = 1_000_000;
 export const HOME_MAX_ORIGINS = 5;
 // An app's name as Home shows it: one rule with the sign-in and approval windows' list of the apps that share a wallet.
-import { homeAppName } from './app-name.ts';
-export { HOME_NAME_MAX, HOME_NAME_SHOWN, HOME_UNNAMED_APP, homeAppName } from './app-name.ts';
+import { homeAppName, homeSiteShown } from './app-name.ts';
+export { HOME_NAME_MAX, HOME_NAME_SHOWN, HOME_UNNAMED_APP, HOME_UNNAMED_SITE, hasAddressShape, homeAppName, homeSiteShown } from './app-name.ts';
 /** A search term, in characters, after trimming (the API's bounds). */
 export const HOME_SEARCH_MIN = 2;
 export const HOME_SEARCH_MAX = 64;
@@ -147,7 +147,8 @@ function parseApp(v: unknown): HomeApp | null {
   if (v.environment !== 'test' && v.environment !== 'live') return null;
   if (!Array.isArray(v.origins)) return null;
   // An origin that isn't one is dropped, never shown: it is only ever text, but it should at least be an origin.
-  const origins = v.origins.filter((o): o is string => isOrigin(o)).slice(0, HOME_MAX_ORIGINS);
+  // D967: a website whose host has a label shaped like a wallet address isn't shown (homeSiteShown); the app still is.
+  const origins = v.origins.filter((o): o is string => isOrigin(o) && homeSiteShown(o) === o).slice(0, HOME_MAX_ORIGINS);
   return { appId: v.appId, name: homeAppName(v.name), status: v.status, environment: v.environment, origins, logoUrl: typeof v.logoUrl === 'string' && v.logoUrl.length <= 512 ? v.logoUrl : null };
 }
 
@@ -352,6 +353,25 @@ export interface HomeApi extends HomeDevicesApi, HomeProfileApi {
    * repeated here.
    */
   linkCancel(identity: HomeIdentity, body: HomeLinkCancelBody): Promise<{ nearTx: string | null; sharesRevoked: boolean }>;
+  /**
+   * `POST /v1/home/address-mismatch` (D967), signed by `identity`: tells Journear's staff that an address on record
+   * differs from the wallet's own. No address and nothing of a key. Sent once per difference, never repeated; nothing
+   * on the page waits for or depends on its answer.
+   */
+  reportAddressMismatch(identity: HomeIdentity, report: HomeMismatchReport): Promise<void>;
+}
+
+/** `POST /v1/home/address-mismatch`'s body (D967): which wallet, which chains differ, and how the page went on. */
+export interface HomeMismatchReport {
+  scopeId: string;
+  /** The chains whose address on record differs from the wallet's own (1 to 3, each once). */
+  chains: HomeAddress['chain'][];
+  /** `shown`: the page went on with the wallet's own addresses; `stopped`: it opened nothing (a root's path, or NEAR's answer). */
+  outcome: 'shown' | 'stopped';
+  /** The identity's own path, or its account root's. */
+  path: 'own' | 'root';
+  /** Whose answer the derive was: the API's own, or one the page looked up on NEAR. */
+  source: 'api' | 'near';
 }
 
 /** `POST /v1/home/link/cancel`'s body (D902): the proof, the waiting member, the account's epoch, the salt, the scope. */
@@ -728,6 +748,13 @@ export function homeApi(apiUrl: string, fetchFn: Fetch = (...args) => fetch(...a
       if (out.result !== null || !('result' in out) || (out.nearTx !== undefined && out.nearTx !== null && typeof out.nearTx !== 'string')) throw bad('/v1/home/link/cancel');
       // `sharesRevoked` only when the API says so: anything else never claims devices will be signed out.
       return { nearTx: typeof out.nearTx === 'string' ? out.nearTx : null, sharesRevoked: out.sharesRevoked === true };
+    },
+    async reportAddressMismatch(identity, report) {
+      const url = new URL(`${base}/v1/home/address-mismatch`);
+      // Exactly the five fields, in this order; the key signs these exact bytes.
+      const bytes = new TextEncoder().encode(JSON.stringify({ scopeId: report.scopeId, chains: report.chains, outcome: report.outcome, path: report.path, source: report.source }));
+      const header = await identity.header('POST', url, bytes);
+      await parseApiResponse(await fetchFn(url.toString(), init({ method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json', [HOME_IDENTITY_HEADER]: header }, body: bytes })));
     },
   };
 }

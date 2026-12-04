@@ -9,14 +9,52 @@ export const HOME_NAME_SHOWN = 60;
 export const HOME_UNNAMED_APP = 'Unnamed app';
 
 /**
+ * D967: text shaped like a wallet address, which Journear never checked, so a page of Journear's doesn't show it:
+ * - 40 hex digits in a row (an EVM address, with or without its `0x`; a NEAR implicit account's 64 hold such a run),
+ *   also once spaces and `- . _ : /` are taken out (so `0x2c75 36e3 …` or `2c75-36e3-…` is caught too);
+ * - a Stellar account (`G` and 55 base-32 characters), contract (`C` and 55) or muxed account (`M` and 68), either case;
+ * - any run of 40 or more letters or digits in any script (a name is words, not one 40-character token).
+ * The text is NFKC-normalised first, so full-width and other compatibility forms of those characters count as them.
+ * Not caught (docs/security.md "Hana Home's page"): a NEAR named account (`alice.near` is a name like any other), an
+ * address split across two names or two host labels, and lookalike characters NFKC leaves alone (Cyrillic `а` for `a`)
+ * that break the pattern; a person would have to put such pieces back together themselves.
+ */
+const ADDRESS_SHAPE = /[0-9a-f]{40}|[gc][a-z2-7]{55}|m[a-z2-7]{68}/iu;
+const HEX_RUN = /[0-9a-f]{40}/iu;
+const SEPARATORS = /[\s\-._:/]+/gu;
+const LONG_RUN = /[\p{L}\p{N}\p{M}]{40,}/u;
+export function hasAddressShape(text: string): boolean {
+  const n = text.normalize('NFKC');
+  return ADDRESS_SHAPE.test(n) || LONG_RUN.test(n) || HEX_RUN.test(n.replace(SEPARATORS, ''));
+}
+
+/** What stands in for a website the page won't show (D967: one of its labels has an address's shape). */
+export const HOME_UNNAMED_SITE = 'Unnamed website';
+
+/**
+ * A website (an origin) as Passport Home shows it, or HOME_UNNAMED_SITE when a label of its host holds a run shaped like
+ * a wallet address (`hasAddressShape`). Display only: nothing else is done with the origin.
+ */
+export function homeSiteShown(origin: string): string {
+  let host: string;
+  try {
+    host = new URL(origin).hostname;
+  } catch {
+    return HOME_UNNAMED_SITE;
+  }
+  return host.split('.').some((label) => hasAddressShape(label)) ? HOME_UNNAMED_SITE : origin;
+}
+
+/**
  * An app's name as the page shows it. The name is the partner's own words on Hana's origin, so it is held to the one
- * display-safety rule (no control, direction-changing or invisible character) and cut short; a name that fails is
+ * display-safety rule (no control, direction-changing or invisible character), may hold nothing shaped like a wallet
+ * address (D967, `hasAddressShape`), and is cut short; a name that fails is
  * replaced by Hana's own words, never shown. The app stays listed either way: a user's wallet is never hidden by it.
  */
 export function homeAppName(v: unknown): string {
   if (typeof v !== 'string') return HOME_UNNAMED_APP;
   const name = v.trim();
-  if (name.length === 0 || name.length > HOME_NAME_MAX || !isDisplaySafeLine(name)) return HOME_UNNAMED_APP;
+  if (name.length === 0 || name.length > HOME_NAME_MAX || !isDisplaySafeLine(name) || hasAddressShape(name)) return HOME_UNNAMED_APP;
   const chars = [...name];
   return chars.length <= HOME_NAME_SHOWN ? name : `${chars.slice(0, HOME_NAME_SHOWN).join('').trimEnd()}…`;
 }

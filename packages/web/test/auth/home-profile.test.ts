@@ -230,14 +230,15 @@ describe('the calls', () => {
     expect(() => parseHomeProfile(profile({ app: { appId: 'app_sodax1', shared: true } }))).toThrow();
     const p = parseHomeProfile(
       profile({
-        shares: [share('app_a1', 'Alpha'), share('app_a1', 'Again'), share('app_ x', 'Bad id'), share('app_b1', 'Bad scope', { scopeId: 'S 1' }), share('app_c1', 'Bad time', { sharedAtMs: -1 }), share('app_d1', 'Swaps‮ on Base'), share('app_e1', 'x'.repeat(80))],
+        shares: [share('app_a1', 'Alpha'), share('app_a1', 'Again'), share('app_ x', 'Bad id'), share('app_b1', 'Bad scope', { scopeId: 'S 1' }), share('app_c1', 'Bad time', { sharedAtMs: -1 }), share('app_d1', 'Swaps‮ on Base'), share('app_e1', 'xxxx '.repeat(16))],
         more: true,
       }),
     );
     expect(p.shares.map((s) => [s.appId, s.name])).toEqual([
       ['app_a1', 'Alpha'],
       ['app_d1', HOME_UNNAMED_APP],
-      ['app_e1', `${'x'.repeat(60)}…`],
+      // A long name is cut (one of 40 letters in a row isn't shown at all, D967: hence the spaces).
+      ['app_e1', `${'xxxx '.repeat(12).trimEnd()}…`],
     ]);
     expect(p.more).toBe(true);
     // No name: nothing is shared, whatever the answer listed.

@@ -240,6 +240,8 @@ export const SECURITY_EVENT_TITLES: Readonly<Record<(typeof SECURITY_EVENT_KINDS
   // D915's drift findings, kinds of their own since migration 0027 (D916): written by the hourly drift check.
   shared_wallet_policy: 'Auto-approve found on an app that shares a wallet',
   shared_scope_unmarked: 'A shared wallet’s mark was removed by hand',
+  // D967: Passport Home found a wallet's own address differs from Journear's record (migration 0037).
+  home_address_mismatch: 'Passport Home: a wallet’s address differs from Journear’s record',
 };
 
 /** A security event's kind in words; an unknown kind reads as its own words. */

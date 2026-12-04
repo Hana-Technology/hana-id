@@ -334,7 +334,7 @@ test('a link that took effect: listed with where to remove it; removed from its 
   await home2.goto(`${AUTH_ORIGIN}/home`);
   await homeEmailSignIn(home2, to);
   await openApp(home2, scopeId, name);
-  await expect(home2.locator('#home-address-stellar')).toHaveText(own.stellar);
+  await expect(home2.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden');
   await home2.locator('#home-sign-ins-show').click();
   await expect(signInRows(home2)).toHaveCount(1);
   await expect(signInRows(home2).first()).toHaveAttribute('data-kind', 'email');

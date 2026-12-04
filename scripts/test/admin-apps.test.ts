@@ -3,6 +3,7 @@
 // refused by the migrations' CHECKs and triggers. The rows they leave are the ones the API's gate reads
 // (apps/api/test/guarded.test.ts covers the gate on rows of this shape).
 import type { DatabaseSync } from 'node:sqlite';
+import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS } from '@hana-id/console-core';
 import { loadEnv } from '@hana-id/env';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -182,6 +183,8 @@ describe('app:create: the app’s User ID mode (D919, migration 0030)', () => {
     await create(['--org', 'org_legacy', '--name', 'Old', '--scope', 's8', '--environment', 'test', '--origin', 'https://p.example.com']);
     expect(h.db.prepare("SELECT COUNT(*) AS n FROM apps WHERE id = 'app_1'").get()).toEqual({ n: 1 });
     expect(out()).not.toContain('its own User IDs');
+    // D967: this older form names the session limits too (their columns are migration 0003's).
+    expect(h.db.prepare("SELECT session_ttl_ms, idle_ttl_ms FROM apps WHERE id = 'app_1'").get()).toEqual({ session_ttl_ms: 85_800_000, idle_ttl_ms: 85_800_000 });
   });
 });
 
@@ -201,6 +204,9 @@ describe('app:create', () => {
       suspended_by: 0,
       origins_version: 1,
     });
+    // D967: the app's session limits are the shared defaults (23 h 50 min, used or not), named by the insert.
+    expect(h.db.prepare("SELECT session_ttl_ms, idle_ttl_ms FROM apps WHERE id = 'app_1'").get()).toEqual({ session_ttl_ms: DEFAULT_SESSION_TTL_MS, idle_ttl_ms: DEFAULT_IDLE_TTL_MS });
+    expect([DEFAULT_SESSION_TTL_MS, DEFAULT_IDLE_TTL_MS]).toEqual([85_800_000, 85_800_000]);
     expect(h.db.prepare("SELECT id, key, created_by, revoked_at FROM app_keys WHERE app_id = 'app_1'").all()).toEqual([{ id: 'key_1', key: 'pk_live_PkPkPkPkPkPkPkPk1', created_by: 'cli:tester', revoked_at: null }]);
     expect(origins('app_1')).toEqual([
       { origin: 'https://w.example.com', active_from: null, change_id: 'gc_1' },

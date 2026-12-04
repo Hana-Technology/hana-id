@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-03 (a linked sign-in's question: "That was me" or "I didn't do this", not deployed; SDK 0.5.2), SDK 0.5.2.
+Last verified against code: 2026-12-04 (the default session and idle limits, 23 h 50 min for both, not deployed), 2026-12-03 (a linked sign-in's question: "That was me" or "I didn't do this", not deployed; SDK 0.5.2), SDK 0.5.2.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -341,7 +341,7 @@ behaviour changed: an EVM disconnect now signs the user out (step 2 below). Repl
   wouldn't delete the saved sign-in and Journear Passport couldn't be reached either. The user is signed out in that
   tab; show `error.userMessage` and let them try again.
 - What stays, if Journear Passport's servers never hear of a sign-out (the network failed, the page closed first):
-  the sign-in can't be used on this device any more, but until it times out (2 hours unused, by default) Passport Home
+  the sign-in can't be used on this device any more, but until it times out (23 h 50 min after the sign-in, by default) Passport Home
   still lists it as active, and someone who copied this browser's stored data in that time could still use it. A
   sign-out that hangs makes `eth_accounts` and `eth_requestAccounts` wait up to 5 seconds.
 
@@ -734,8 +734,13 @@ button.addEventListener('click', async () => {
 - A first login takes several seconds after the Google account choice (one NEAR transaction plus the MPC; estimated
   6.5–7 s, to be measured on testnet). Show progress with `loginProgress`. A reload needs one API call (estimated
   0.1–0.3 s).
-- **Sessions.** With the default `'session'` persistence the wallet survives reloads and new tabs for up to 12 h,
-  or until it has been idle for 2 h. Then `sessionExpired` fires and the user signs in again. An open tab that sends
+- **Sessions.** With the default `'session'` persistence the wallet survives reloads and new tabs for 23 h 50 min
+  after the sign-in, whether the user comes back in between or not. Then `sessionExpired` fires and the user signs in
+  again. (Earlier the defaults were 12 h, and 2 h without use. Every existing app was moved to the new defaults with
+  this change.) You can set shorter limits, including a shorter idle limit, in the partner portal
+  ([section 7](#7-app-settings)): on a shared or public computer a user who doesn't sign out leaves the wallet usable
+  by the next person for as long as these limits allow, so choose them for where your users are. With an idle limit
+  shorter than the session limit, an open tab that sends
   the vault no request that uses the key (a signature, an export, revoking other devices, an auto-approve consent
   request) for the idle limit drops its key from memory; polling status or addresses doesn't count. Your page sees
   nothing (status, addresses and auto-approve status keep answering), and the next request that uses the key restores
@@ -948,8 +953,8 @@ You set these per app in the partner portal: **Login & sessions** for the first 
 | Setting | Values | Default |
 |---|---|---|
 | Persistence | `'session'` (the wallet survives reloads under a server-held share) or `'none'` (every page load logs in) | `'session'` |
-| Session limit | 1 h to 23 h 50 min | 12 h |
-| Idle limit | 15 min to the session limit | 2 h |
+| Session limit | 1 h to 23 h 50 min | 23 h 50 min |
+| Idle limit | 15 min to the session limit | the session limit (23 h 50 min) |
 | Raw signing | `'off'` or `'approval'` | `'off'` |
 | Auto-approve policy | none, or a policy ([section 9](#9-auto-approve-policies)) | none |
 | Google web client | your scope's web client, when it has several | the first one |
@@ -2680,7 +2685,7 @@ cache expires, ≤ 10 min). Pinned thumbprints are the only defence that doesn't
 
 | Privy | Journear Passport |
 |---|---|
-| access token `sid` | `sid` (same semantics; a Journear Passport session lasts ≤ 12 h by default, 2 h idle) |
+| access token `sid` | `sid` (same semantics; a Journear Passport session lasts ≤ 23 h 50 min, used or not, by default) |
 | `sub` (`did:privy:…`) | `sub` (`u1_…`, per scope, or per app on a wallet several partners share). Users get new wallets with Journear Passport; map existing users to new `sub`s yourself |
 | `iss: "privy.io"` | `iss: "{Hana API}/v1/identity"` |
 | `aud: <Privy app id>` | `aud: app_…` |

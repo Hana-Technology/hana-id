@@ -115,6 +115,81 @@ describe('no code reads or writes the legacy D1 usage table (batch C4: usage goe
   });
 });
 
+/** Every `INSERT … INTO apps (columns)` in a source text: its column list (D967). An insert with no list has none. */
+function appInserts(text: string): { columns: string[] | null; at: number }[] {
+  const out: { columns: string[] | null; at: number }[] = [];
+  for (const m of text.matchAll(/INSERT(?:\s+OR\s+\w+)?\s+INTO\s+apps\b\s*(?:\(([^)]*)\))?/giu)) {
+    out.push({ columns: m[1] === undefined ? null : m[1].split(',').map((c) => c.trim()), at: text.slice(0, m.index).split('\n').length });
+  }
+  return out;
+}
+
+const namesSessionLimits = (columns: string[] | null): boolean => columns !== null && columns.includes('session_ttl_ms') && columns.includes('idle_ttl_ms');
+
+describe('D967: every writer that inserts an app names its session limits (never the columns’ DEFAULTs of migration 0003)', () => {
+  it('every apps/*/src and scripts: each INSERT INTO apps lists session_ttl_ms and idle_ttl_ms, with console-core’s defaults', () => {
+    // apps/e2e is the Playwright harness: its seeds are fixtures, as the tests' own inserts are.
+    const apps = readdirSync(join(repoRoot, 'apps')).filter((d) => d !== 'e2e');
+    const roots = [...apps.map((d) => `apps/${d}/src`), 'scripts'].map((d) => join(repoRoot, d));
+    const found: string[] = [];
+    const offenders: string[] = [];
+    for (const root of roots) {
+      let files: string[];
+      try {
+        files = sources(root);
+      } catch {
+        continue;
+      }
+      for (const file of files) {
+        const text = readFileSync(file, 'utf8');
+        const inserts = appInserts(text);
+        if (inserts.length === 0) continue;
+        const name = relative(repoRoot, file);
+        for (const i of inserts) {
+          found.push(`${name}:${i.at}`);
+          if (!namesSessionLimits(i.columns)) offenders.push(`${name}:${i.at}: INSERT INTO apps without session_ttl_ms and idle_ttl_ms`);
+        }
+        // The values are the shared constants, never numbers typed here.
+        if (!/\bDEFAULT_SESSION_TTL_MS\b/u.test(text) || !/\bDEFAULT_IDLE_TTL_MS\b/u.test(text)) offenders.push(`${name}: inserts an app without DEFAULT_SESSION_TTL_MS and DEFAULT_IDLE_TTL_MS`);
+      }
+    }
+    expect(offenders).toEqual([]);
+    // The writers there are today: AdminRpc.createApp, the platform's createApp, and the CLI's two forms. A new one
+    // is held to the same rule by the scan; one that goes away fails here, so this list stays what the docs say.
+    expect(found.map((f) => f.replace(/:\d+$/u, '')).sort()).toEqual(['apps/api/src/changes/admin.ts', 'apps/api/src/platform/ops.ts', 'scripts/lib/admin-sql.ts', 'scripts/lib/admin-sql.ts']);
+  });
+
+  it('the check catches an insert that leaves a limit to its DEFAULT, in any form', () => {
+    for (const bad of [
+      'INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_at, origins_version, user_ids) SELECT 1',
+      'INSERT INTO apps (id, name, session_ttl_ms) VALUES (1, 2, 3)',
+      'INSERT INTO apps (id, name, idle_ttl_ms) VALUES (1, 2, 3)',
+      'INSERT OR REPLACE INTO apps (id, name) VALUES (1, 2)',
+      'insert into apps\n  (id,\n   name)\n values (1, 2)',
+      'INSERT INTO apps VALUES (1, 2)',
+      'INSERT INTO apps SELECT * FROM other',
+    ]) {
+      const inserts = appInserts(bad);
+      expect(inserts.length, bad).toBe(1);
+      expect(namesSessionLimits(inserts[0]!.columns), bad).toBe(false);
+    }
+    const good = appInserts('INSERT INTO apps (id, name,\n  session_ttl_ms, idle_ttl_ms, user_ids)\n SELECT 1');
+    expect(good.length).toBe(1);
+    expect(namesSessionLimits(good[0]!.columns)).toBe(true);
+    // Other tables whose names start the same, and reads, are not inserts of an app.
+    for (const fine of ['INSERT INTO apps_archive (id) VALUES (1)', 'INSERT INTO app_keys (id, app_id) VALUES (1, 2)', 'SELECT id FROM apps WHERE id = 1', 'UPDATE apps SET name = 1']) expect(appInserts(fine), fine).toEqual([]);
+  });
+
+  it('the defaults are the longest an app may choose, 23 h 50 min, and the API, the CLI and the console agree on that bound', async () => {
+    const { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS } = await import('@hana-id/console-core');
+    const api = await import('../../src/vault/settings.ts');
+    expect(DEFAULT_SESSION_TTL_MS).toBe(23 * 3_600_000 + 50 * 60_000);
+    expect(DEFAULT_SESSION_TTL_MS).toBe(api.SESSION_TTL_MAX_MS);
+    expect(DEFAULT_IDLE_TTL_MS).toBe(DEFAULT_SESSION_TTL_MS);
+    expect(DEFAULT_IDLE_TTL_MS).toBeGreaterThanOrEqual(api.IDLE_TTL_MIN_MS);
+  });
+});
+
 describe('guarded/config.ts', () => {
   it('has the manifest package’s appChangeDelayMs bounds', () => {
     expect(apiConfig.MIN_APP_CHANGE_DELAY_MS).toBe(MIN_APP_CHANGE_DELAY_MS);

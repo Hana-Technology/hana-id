@@ -3,6 +3,10 @@
 // and offers Discard, or Save, which sends only the changed ones through a fresh sign-in (`app.settings`) as before.
 // The rows check the limits the console checks (1 h to 23 h 50 min; idle 15 min up to the session length) when a field
 // is left, and Save stays off while one is out of range. A viewer, or an owner of a frozen org, sees the values in force.
+// D967: a new app's limits are both 23 h 50 min. The length shows with at most two decimals ("23.83", as the row's own
+// limit says, never 23.833333333333332), a field left as shown stands for the stored value exactly, and the form
+// checks its fields itself (`noValidate`: the browser's own number check would hold every save back over "23.83",
+// which is neither under the field's `max` after rounding nor on its 0.25 step).
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { duration, useStepUp, useTouched } from '../../lib.tsx';
@@ -15,6 +19,8 @@ const MIN = 60_000;
 const TTL_MIN = H;
 const TTL_MAX = 23 * H + 50 * MIN;
 const IDLE_MIN = 15 * MIN;
+/** A length in hours as its field shows it: at most two decimals (23 h 50 min is "23.83"). */
+const hoursShown = (ms: number): string => String(Math.round((ms / H) * 100) / 100);
 
 type IdentityEmail = 'off' | 'on_request' | 'at_login';
 
@@ -37,14 +43,16 @@ export function Sessions() {
   const shareNow: IdentityEmail = s.identityEmail ?? 'off';
   const step = useStepUp(org, { page: 'sessions', appId: app.id });
   const touched = useTouched<'hours' | 'idle'>();
-  const saved = { persistence: s.persistence, hours: String(s.sessionTtlMs / H), idle: String(s.idleTtlMs / MIN), client: s.googleWebClientId ?? '', share: shareNow };
+  const saved = { persistence: s.persistence, hours: hoursShown(s.sessionTtlMs), idle: String(s.idleTtlMs / MIN), client: s.googleWebClientId ?? '', share: shareNow };
   const [persistence, setPersistence] = useState(saved.persistence);
   const [hours, setHours] = useState(saved.hours);
   const [idle, setIdle] = useState(saved.idle);
   const [client, setClient] = useState(saved.client);
   const [share, setShare] = useState<IdentityEmail>(saved.share);
-  const ttl = Math.round(Number(hours) * H);
-  const idl = Math.round(Number(idle) * MIN);
+  // A field left as it was shown is the stored value itself, not what its rounded text would give (23.83 h is 12 s
+  // short of 23 h 50 min).
+  const ttl = hours === saved.hours ? s.sessionTtlMs : Math.round(Number(hours) * H);
+  const idl = idle === saved.idle ? s.idleTtlMs : Math.round(Number(idle) * MIN);
   const ttlBad = !Number.isFinite(ttl) || hours.trim() === '' || ttl < TTL_MIN || ttl > TTL_MAX;
   const idleBad = !Number.isFinite(idl) || idle.trim() === '' || idl < IDLE_MIN || (!ttlBad && idl > ttl);
   const params = () => {
@@ -104,6 +112,7 @@ export function Sessions() {
   return (
     <form
       className="stack"
+      noValidate
       onSubmit={(e) => {
         e.preventDefault();
         touched.all();
@@ -118,7 +127,7 @@ export function Sessions() {
             checked={persistence === 'session'}
             onChange={(on) => setPersistence(on ? 'session' : 'none')}
           />
-          <SettingRow title="Session length" description="From 1 h to 23 h 50 min. The default is 12 h." error={touched.seen('hours') && ttlBad ? 'Enter 1 to 23.83 hours.' : undefined}>
+          <SettingRow title="Session length" description="From 1 h to 23 h 50 min. The default is 23 h 50 min, the longest." error={touched.seen('hours') && ttlBad ? 'Enter 1 to 23.83 hours.' : undefined}>
             {(c) => (
               <>
                 <input {...c} className="jp-input" type="number" inputMode="decimal" min="1" max="23.83" step="0.25" value={hours} onChange={(e) => setHours(e.target.value)} onBlur={touched.blur('hours')} />
@@ -128,7 +137,7 @@ export function Sessions() {
           </SettingRow>
           <SettingRow
             title="Idle timeout"
-            description="Signed out after this long without use: at least 15 min, and no longer than the session. The default is 120."
+            description="Signed out after this long without use: at least 15 min, and no longer than the session. The default is the session length, 1430 minutes."
             error={touched.seen('idle') && idleBad ? 'Enter at least 15 minutes, and no more than the session length.' : undefined}
           >
             {(c) => (

@@ -8,7 +8,7 @@
 // org; the switch off, the freeze, the key revoked or expired and the scope moved between the read and the commit; two
 // keys racing; the breaker and the reserve; each route within its D1 cost; revocation and switch-off cancelling what the
 // platform proposed; the widget's origin on two apps; and what the operations may import.
-import { PLATFORM_KEY_LIFETIME_MS, PLATFORM_OPS_LIMITS, PLATFORM_REQUEST_LIMITS, appNameLookalikeKey, namesLookAlike, newId, newPublishableKey } from '@hana-id/console-core';
+import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS, PLATFORM_KEY_LIFETIME_MS, PLATFORM_OPS_LIMITS, PLATFORM_REQUEST_LIMITS, appNameLookalikeKey, namesLookAlike, newId, newPublishableKey } from '@hana-id/console-core';
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getAppByKey } from '../src/apps.ts';
@@ -273,6 +273,9 @@ describe('POST /v1/platform/apps (A4.4)', () => {
     expect((await one('SELECT user_ids, created_by_kind FROM apps WHERE id = ?1', (r.body.app as { id: string }).id))).toEqual({ user_ids: 'app', created_by_kind: 'platform' });
     const insert = seen.find((s) => s.startsWith('INSERT INTO apps'));
     if (insert) expect(insert).toMatch(/SELECT CASE s\.app_user_ids WHEN 1 THEN 'app' WHEN 0 THEN 'scope' END FROM scopes s/u);
+    // D967: the session limits are named by the insert (23 h 50 min, used or not), never left to the columns' DEFAULTs.
+    expect(await one('SELECT session_ttl_ms, idle_ttl_ms FROM apps WHERE id = ?1', (r.body.app as { id: string }).id)).toEqual({ session_ttl_ms: DEFAULT_SESSION_TTL_MS, idle_ttl_ms: DEFAULT_IDLE_TTL_MS });
+    expect([DEFAULT_SESSION_TTL_MS, DEFAULT_IDLE_TTL_MS]).toEqual([85_800_000, 85_800_000]);
     // A body that tries to say otherwise is refused (strict bodies).
     expect((await create(net.k, { scopeId: net.s1, name: 'X', userIds: 'scope' })).body.code).toBe('bad_request');
     expect((await create(net.k, { scopeId: net.s1, name: 'X', createdBy: 'hana' })).body.code).toBe('bad_request');
@@ -1369,6 +1372,9 @@ const OPS_IMPORTS: Record<string, string[]> = {
   // the name and origin display rules, hashing.
   '@hana-id/console-core': [
     'Actor',
+    // D967: a new app's session limits, named by createApp's insert (the values every app writer shares).
+    'DEFAULT_IDLE_TTL_MS',
+    'DEFAULT_SESSION_TTL_MS',
     'PlatformApp',
     'PlatformChange',
     'PlatformOrigin',

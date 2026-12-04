@@ -7,6 +7,15 @@ import { APP_CREATOR_KINDS } from './shared-scope.ts';
 // ---- enums shared with the migrations ----
 
 export const ENVIRONMENTS = ['test', 'live'] as const;
+/**
+ * A new app's limits on how long a wallet stays unlocked in one browser ('session' mode; D967): how long after the
+ * sign-in at most (`apps.session_ttl_ms`) and how long without use (`apps.idle_ttl_ms`). Both are the longest an app
+ * may choose, 23 h 50 min (10 min under the contract's 24 h session), so a sign-in lasts about a day, used or not.
+ * Every writer that inserts an app names both columns with these: the columns' own DEFAULTs (12 h and 2 h, migration
+ * 0003; SQLite can't change a DEFAULT without rebuilding the table) are reached by no writer, which a test holds.
+ */
+export const DEFAULT_SESSION_TTL_MS = 85_800_000;
+export const DEFAULT_IDLE_TTL_MS = 85_800_000;
 export const ROLES = ['owner', 'viewer'] as const;
 /**
  * Who wrote an `app_changes` row (the API's ledger; its trigger `app_changes_actor_kind`, migration 0027). `platform`

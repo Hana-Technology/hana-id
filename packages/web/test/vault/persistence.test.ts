@@ -1406,6 +1406,155 @@ describe('in-memory idle limit (Q28)', () => {
   });
 });
 
+describe('D967: the default limits, 23 h 50 min after the sign-in at most and as long without use', () => {
+  /** What a new app gets (console-core DEFAULT_SESSION_TTL_MS and DEFAULT_IDLE_TTL_MS; the API serves them inlined). */
+  const DAY = 23 * HOUR + 50 * 60_000;
+  /** The page's config as the API serves it at `nowMs` (the vault sets its clock by the time inlined in it). */
+  const day = (nowMs = START_MS) => makeConfig({ serverTimeMs: nowMs, settings: { sessionTtlMs: DAY, idleTtlMs: DAY } });
+  async function loggedIn(browser = new Browser(), config = day()): ReturnType<typeof loggedInAt> {
+    browser.backend.serverNow = () => browser.timers.now;
+    return loggedInAt(browser, { config });
+  }
+  const unlocks = (b: Browser) => b.backend.count('/v1/vault/unlock');
+  async function signMessage(t: Tab, message: string): Promise<string> {
+    const reply = t.request('stellar_signMessage', { message });
+    await until(() => t.launcher.label === 'Review in Journear Passport', 'the launcher');
+    const popup = openApproval(t);
+    answer(t, popup, await popup.next('hana:approve-request'), true);
+    const r = await reply;
+    popup.closed = true;
+    return (r.result as { signerAddress: string }).signerAddress;
+  }
+
+  it('the sign-in asks for a session of 23 h 50 min and says so; the record ends then', async () => {
+    const browser = new Browser();
+    const first = await tab(browser, { config: day() });
+    const { reply } = await login(first, g);
+    expect((reply.result as { expiresAtMs: number }).expiresAtMs).toBe(START_MS + DAY);
+    // Under the contract's 24 h, by the 10 min of margin.
+    expect(START_MS + DAY).toBe(START_MS + 24 * HOUR - 10 * 60_000);
+    await persisted(first);
+    expect((await stored(browser))!.expiresAtMs).toBe(START_MS + DAY);
+  });
+
+  it('an open tab left alone for 23 h keeps the wallet ready: no idle end at 2 h, the next signature needs no unlock', async () => {
+    const { browser, first, addresses } = await loggedIn();
+    for (const hours of [2, 10, 11]) {
+      browser.timers.advance(hours * HOUR);
+      expect(prkOf(first)?.some((b) => b !== 0), `after ${hours} more hours`).toBe(true);
+    }
+    await sleepReal(20);
+    expect(first.events.filter((e) => e.event === 'sessionExpired' || e.event === 'disconnect')).toHaveLength(0);
+    expect(await statusOf(first)).toBe('logged_in');
+    const before = unlocks(browser);
+    expect(await signMessage(first, 'a day later')).toBe(addresses.stellar);
+    expect(unlocks(browser)).toBe(before);
+  });
+
+  it('it ends 23 h 50 min after the sign-in, used or not: one minute before it still signs, at the end the key is zeroed, the record deleted and the page told', async () => {
+    const { browser, first, addresses } = await loggedIn();
+    const prk = prkOf(first)!;
+    browser.timers.advance(DAY - 60_000);
+    // A use a minute before the end doesn't move the end.
+    expect(await signMessage(first, 'almost')).toBe(addresses.stellar);
+    expect(prk.some((b) => b !== 0)).toBe(true);
+    browser.timers.advance(60_000);
+    expect(await first.waitEvent('sessionExpired')).toBeNull();
+    expect(prk.every((b) => b === 0)).toBe(true);
+    expect(await statusOf(first)).toBe('logged_out');
+    await until(async () => (await stored(browser)) === undefined, 'the record deleted');
+    expect((await first.request('stellar_signMessage', { message: 'late' })).error?.code).toBe(4100);
+  });
+
+  it('the end with its timer not yet run (a sleeping device): the first request after 23 h 50 min is refused and the key zeroed, at the exact millisecond and not one before', async () => {
+    const { browser, first } = await loggedIn();
+    const prk = prkOf(first)!;
+    browser.timers.now += DAY - 1;
+    expect(await statusOf(first)).toBe('logged_in');
+    expect(prk.some((b) => b !== 0)).toBe(true);
+    browser.timers.now += 1;
+    expect((await first.request('stellar_signMessage', { message: 'late' })).error?.code).toBe(4100);
+    expect(prk.every((b) => b === 0)).toBe(true);
+    expect(await first.waitEvent('sessionExpired')).toBeNull();
+    expect(await statusOf(first)).toBe('logged_out');
+    await until(async () => (await stored(browser)) === undefined, 'the record deleted');
+  });
+
+  it('coming back to the site 23 h after the sign-in opens the wallet with one unlock and no sign-in; after 23 h 50 min the stored record opens nothing and is deleted without asking the API', async () => {
+    const { browser, first, addresses } = await loggedIn();
+    await persisted(first);
+    first.close();
+    browser.timers.now += 23 * HOUR;
+    const logins = browser.backend.count('/v1/login');
+    const second = await tab(browser, { config: day(browser.timers.now) });
+    expect(await second.ready()).toMatchObject({ status: 'logged_in', addresses, expiresAtMs: START_MS + DAY, persistence: 'session' });
+    expect(unlocks(browser)).toBe(1);
+    expect(browser.backend.count('/v1/login')).toBe(logins);
+    second.close();
+    // One millisecond before the end it still opens; at the end it doesn't.
+    browser.timers.now += 50 * 60_000 - 1;
+    const justBefore = await tab(browser, { config: day(browser.timers.now) });
+    expect(await justBefore.ready()).toMatchObject({ status: 'logged_in', addresses });
+    expect(unlocks(browser)).toBe(2);
+    justBefore.close();
+    browser.timers.now += 1;
+    const third = await tab(browser, { config: day(browser.timers.now) });
+    expect(await third.ready()).toMatchObject({ status: 'logged_out' });
+    expect(unlocks(browser)).toBe(2);
+    await until(async () => (await stored(browser)) === undefined, 'the record deleted');
+  });
+
+  it('a sign-out ends it at once, with most of its day left: the key zeroed, the record deleted, the share revoked, other tabs ended; so does a share the API reports revoked', async () => {
+    const { browser, first } = await loggedIn();
+    const second = await tab(browser, { config: day() });
+    browser.timers.advance(3 * HOUR);
+    const prk1 = prkOf(first)!;
+    const prk2 = prkOf(second)!;
+    expect((await first.request('hana_logout')).result).toBeNull();
+    expect(prk1.every((b) => b === 0)).toBe(true);
+    expect(await stored(browser)).toBeUndefined();
+    await until(() => liveShares(browser).length === 0, 'the share revoked');
+    expect(await second.waitEvent('disconnect')).toEqual({ code: 4900 });
+    expect(prk2.every((b) => b === 0)).toBe(true);
+    expect(await statusOf(second)).toBe('logged_out');
+
+    // Signed out from somewhere else (Home, another browser's revoke-all): the open tab ends at its next key request.
+    const other = await loggedIn();
+    other.browser.timers.advance(3 * HOUR);
+    for (const share of other.browser.backend.shares.values()) share.revoked = true;
+    const reload = await tab(other.browser, { config: day(other.browser.timers.now) });
+    expect(await reload.ready()).toMatchObject({ status: 'logged_out' });
+    await until(async () => (await stored(other.browser)) === undefined, 'the record deleted');
+  });
+
+  it('an app that sets a shorter idle limit keeps it inside the day: the key is zeroed after its 30 min, the wallet stays, and the next signature unlocks it', async () => {
+    const { browser, first, addresses } = await loggedIn(new Browser(), makeConfig({ settings: { sessionTtlMs: DAY, idleTtlMs: 30 * 60_000 } }));
+    const prk = prkOf(first)!;
+    browser.timers.advance(30 * 60_000);
+    expect(prk.every((b) => b === 0)).toBe(true);
+    expect(prkOf(first)).toBeUndefined();
+    expect(await statusOf(first)).toBe('logged_in');
+    const before = unlocks(browser);
+    expect(await signMessage(first, 'after a break')).toBe(addresses.stellar);
+    expect(unlocks(browser)).toBe(before + 1);
+    // Still its day: the end is the sign-in's, not moved by the unlock.
+    expect(((await first.request('hana_status')).result as { expiresAtMs: number }).expiresAtMs).toBe(START_MS + DAY);
+  });
+
+  it('"none" mode: an open tab keeps the wallet for the day too (nothing is stored; a reload is a new sign-in), and it ends at 23 h 50 min', async () => {
+    const { browser, first } = await loggedIn(new Browser(), makeConfig({ settings: { persistence: 'none', sessionTtlMs: DAY, idleTtlMs: DAY } }));
+    const prk = prkOf(first)!;
+    browser.timers.advance(23 * HOUR);
+    expect(prk.some((b) => b !== 0)).toBe(true);
+    expect(await statusOf(first)).toBe('logged_in');
+    expect(await stored(browser)).toBeUndefined();
+    browser.timers.advance(50 * 60_000);
+    expect(await first.waitEvent('sessionExpired')).toBeNull();
+    expect(prk.every((b) => b === 0)).toBe(true);
+    expect(await statusOf(first)).toBe('logged_out');
+  });
+});
+
 describe('zeroization', () => {
   it('K_s (share creation and unlock), and the login relayKey and salt, are zeroed once used, every copy', async () => {
     // Taint tracking: K_s as the API's JSON gives it, the vault's random relayKey and salt, and every Uint8Array.from

@@ -141,6 +141,13 @@ export function decodeHomeIdentity(header: string): HomeIdentityHeader | null {
 // ---- vault message payloads for server consents (docs/hana-home-spec.md "Vault messages"; `vaultMessage`, layouts.ts) ----
 
 export const CONSENT_ID_BYTES = 16;
+/**
+ * The auto-approve person check: a consent kept with a saved sign-in may auto-sign only while a
+ * person pressed something in Journear's own window for that sign-in (the sign-in itself, an approval, an Allow)
+ * within this long, or within the app's idle limit when that is shorter. One number for the API, which enforces it on
+ * its own clock (`consentStatus`), and the vault, which acts on the answer.
+ */
+export const AUTO_APPROVE_PERSON_MS = 2 * 60 * 60_000;
 export const CONSENT_POLICY_ID_BYTES = 32;
 
 export interface ConsentRegisterInput {

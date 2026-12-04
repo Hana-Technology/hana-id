@@ -11,11 +11,15 @@ export const SHARE_ID_BYTES = 16;
 /** The create-share message's share id (there is no share yet). */
 export const NO_SHARE_ID = new Uint8Array(SHARE_ID_BYTES);
 
-export type ShareAction = 'unlock' | 'touch' | 'revoke' | 'revoke-all';
+/**
+ * `wake` (D971) is an unlock a quiet tab makes to get its key back: sent to `/v1/vault/unlock` with `wake: true` and
+ * signed under its own name, so a wake can't be replayed as a page load's unlock (which counts as opening the app).
+ */
+export type ShareAction = 'unlock' | 'wake' | 'touch' | 'revoke' | 'revoke-all';
 
 /** create share: utf8("share") ‖ borsh(parentOrigin). */
 export const createSharePayload = (parentOrigin: string): Uint8Array => concatBytes(utf8('share'), borshString(parentOrigin));
-/** unlock, touch, revoke, revoke-all: the action's name. */
+/** unlock, wake, touch, revoke, revoke-all: the action's name. */
 export const actionPayload = (action: ShareAction): Uint8Array => utf8(action);
 
 export interface VaultMessageInput {

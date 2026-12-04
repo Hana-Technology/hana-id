@@ -216,7 +216,11 @@ describe('GET /v1/home/devices', () => {
     expect(da).toMatchObject({ appId: app.id, partnerOrigin: ORIGIN, label: 'Chrome on macOS', consent: { consentId: b64(a.consentId!), label: 'Swaps on Base' } });
     expect(da.signedInAtMs).toBeLessThanOrEqual(Date.now());
     expect(da.expiresAtMs).toBeGreaterThan(Date.now());
-    expect(da.lastUsedAtMs).toBe(da.signedInAtMs);
+    // "Last opened or approved here" (D971): the Allow of auto-approve on the first device, the sign-in on the other.
+    expect(da.lastUsedAtMs).toBe((await storedShare(a.shareId))!.last_approved_at);
+    expect(da.lastUsedAtMs).toBeGreaterThanOrEqual(da.signedInAtMs);
+    const db = s.devices.find((d) => d.shareId === b64(b.shareId))!;
+    expect(db.lastUsedAtMs).toBe(db.signedInAtMs);
     expect(s.devices.find((d) => d.shareId === b64(b.shareId))).toMatchObject({ label: null, consent: null });
     expect(s.apps).toEqual([{ appId: app.id, name: `Test ${app.id}`, status: 'active' }]);
     expect(s.consents).toEqual([]);
@@ -650,12 +654,48 @@ describe('the bounds never make the list say something false', () => {
     const app = await policyApp();
     const me = await home();
     const d = await device(app, me.sub);
-    // A share slid long ago under a long idle limit, the limit lowered since: idle_until − the new limit is in the future.
+    // A share from before migration 0038 (no stored time), slid long ago under a long idle limit, the limit lowered
+    // since: idle_until − the new limit is in the future.
     await setSettings(app.id, { idle_ttl_ms: 15 * 60_000 });
-    await setShare(d.shareId, { idle_until: Date.now() + 3 * HOUR });
+    await setShare(d.shareId, { idle_until: Date.now() + 3 * HOUR, last_opened_at: null, last_approved_at: null });
     const s = await ofScope(me, app.scope);
     expect(s.devices[0]!.lastUsedAtMs).not.toBeNull();
     expect(s.devices[0]!.lastUsedAtMs).toBeLessThanOrEqual(Date.now());
+    // A stored time is bounded the same way, and never before the sign-in.
+    await setShare(d.shareId, { last_opened_at: Date.now() + HOUR });
+    expect((await ofScope(me, app.scope)).devices[0]!.lastUsedAtMs).toBeLessThanOrEqual(Date.now());
+    const created = (await storedShare(d.shareId))!.created_at;
+    await setShare(d.shareId, { last_opened_at: created - HOUR, last_approved_at: null });
+    expect((await ofScope(me, app.scope)).devices[0]!.lastUsedAtMs).toBe(created);
+  });
+
+  it('D971: "last used" is the later of the share’s two stored times: the sign-in, then a page load’s unlock or an approval’s touch; a quiet tab’s wake changes nothing', async () => {
+    const DAY = 23 * HOUR + 50 * 60_000;
+    const app = await seedApp();
+    await setSettings(app.id, { session_ttl_ms: DAY, idle_ttl_ms: DAY });
+    const me = await home();
+    const d = await device(app, me.sub);
+    const last = async () => (await ofScope(me, app.scope)).devices[0]!.lastUsedAtMs;
+    // Signed in 5 h ago and not used since: with the default limits the old estimate gave nothing here.
+    const created = Date.now() - 5 * HOUR;
+    await setShare(d.shareId, { created_at: created, abs_expires_at: created + DAY, idle_until: created + DAY, last_opened_at: created, last_approved_at: created });
+    expect(await last()).toBe(created);
+    // A tab left open wakes (its key had left its memory): nobody opened or approved anything.
+    expect((await act(app, d, 'wake', 1)).status).toBe(200);
+    expect(await last()).toBe(created);
+    // The app is opened there: a page load's unlock.
+    const before = Date.now();
+    expect((await act(app, d, 'unlock', 2)).status).toBe(200);
+    const opened = (await last())!;
+    expect(opened).toBeGreaterThanOrEqual(before);
+    expect(opened).toBe((await storedShare(d.shareId))!.last_opened_at);
+    // An approval pressed there: its touch. An earlier opening never hides a later approval, nor the other way round.
+    await setShare(d.shareId, { last_opened_at: created + HOUR });
+    expect(await last()).toBe(created + HOUR);
+    expect((await act(app, d, 'touch', 3)).status).toBe(200);
+    expect(await last()).toBe((await storedShare(d.shareId))!.last_approved_at);
+    await setShare(d.shareId, { last_opened_at: created + 4 * HOUR, last_approved_at: created + 2 * HOUR });
+    expect(await last()).toBe(created + 4 * HOUR);
   });
 });
 
@@ -773,7 +813,7 @@ describe('GET /v1/app’s share field (H9: an open tab learns it was signed out)
     expect((await statusRead(app, d.shareId)).body.share).toBe('revoked');
   });
 
-  it('D967: on the default limits a browser left alone for 23 h is still a listed device, its idle limit at its end, so "last used" can’t be told (null); "Sign out this device" ends it at once: its tab’s status read says revoked and its unlock is refused', async () => {
+  it('D967: on the default limits a browser left alone for 23 h is still a listed device, its idle limit at its end; "last used" is its stored time (D971), or can’t be told (null) for a share from before migration 0038; "Sign out this device" ends it at once: its tab’s status read says revoked and its unlock is refused', async () => {
     const DAY = 23 * HOUR + 50 * 60_000;
     const app = await seedApp();
     await setSettings(app.id, { session_ttl_ms: DAY, idle_ttl_ms: DAY });
@@ -781,7 +821,8 @@ describe('GET /v1/app’s share field (H9: an open tab learns it was signed out)
     const d = await device(app, me.sub);
     // Signed in 23 h ago and not used since: the ends are the ones creation set (both the sign-in + 23 h 50 min).
     const created = Date.now() - 23 * HOUR;
-    await setShare(d.shareId, { created_at: created, abs_expires_at: created + DAY, idle_until: created + DAY });
+    // A share made before migration 0038 holds no last-use time: the old estimate stands in, and gives nothing here.
+    await setShare(d.shareId, { created_at: created, abs_expires_at: created + DAY, idle_until: created + DAY, last_opened_at: null, last_approved_at: null });
     const listed = (await ofScope(me, app.scope)).devices;
     expect(listed.map((x) => x.shareId)).toEqual([b64(d.shareId)]);
     expect(listed[0]).toMatchObject({ signedInAtMs: created, idleUntilMs: created + DAY, expiresAtMs: created + DAY, lastUsedAtMs: null });
@@ -790,9 +831,13 @@ describe('GET /v1/app’s share field (H9: an open tab learns it was signed out)
     const gone = await device(old, me.sub);
     await setShare(gone.shareId, { created_at: created, abs_expires_at: created + 12 * HOUR, idle_until: created + 2 * HOUR });
     expect((await ofScope(me, old.scope))?.devices ?? []).toEqual([]);
-    // A use slides nothing further (the idle limit is already the end), so "last used" stays untold after it.
+    // A use slides nothing further (the idle limit is already the end), and is now stored: "last used" is told from it on.
+    const before = Date.now();
     expect((await act(app, d, 'unlock', 1)).status).toBe(200);
-    expect((await ofScope(me, app.scope)).devices[0]).toMatchObject({ idleUntilMs: created + DAY, lastUsedAtMs: null });
+    const after = (await ofScope(me, app.scope)).devices[0]!;
+    expect(after).toMatchObject({ idleUntilMs: created + DAY });
+    expect(after.lastUsedAtMs).toBeGreaterThanOrEqual(before);
+    expect(after.lastUsedAtMs).toBeLessThanOrEqual(Date.now());
     expect((await statusRead(app, d.shareId)).body.share).toBe('live');
     expect((await stop(me, 'share', { shareId: b64(d.shareId) })).status).toBe(200);
     expect((await statusRead(app, d.shareId)).body.share).toBe('revoked');

@@ -181,13 +181,28 @@ function toCreateShare(body: unknown): { sessionPk: Uint8Array; signature: Uint8
   return sessionPk && signature ? { sessionPk, signature, deviceLabel: toDeviceLabel(body.deviceLabel) } : null;
 }
 
-function toShareRequest(body: unknown): { shareId: Uint8Array; counter: number; signature: Uint8Array } | null {
-  if (!isObj(body) || !exactKeys(body, ['shareId', 'counter', 'signature'])) return null;
+interface ShareRequest {
+  shareId: Uint8Array;
+  counter: number;
+  signature: Uint8Array;
+  /** Only on `/v1/vault/unlock`: the vault says this unlock is a quiet tab's wake, not a page load (D971). */
+  wake: boolean;
+}
+
+/**
+ * `wake`, when present, must be exactly `true` and is accepted on unlock only (`allowWake`): the signature is then
+ * checked under the action `wake`, so the field can't be added to or taken off a signed request.
+ */
+function toShareRequest(body: unknown, allowWake: boolean): ShareRequest | null {
+  if (!isObj(body)) return null;
+  const wake = 'wake' in body;
+  if (wake && (!allowWake || body.wake !== true)) return null;
+  if (!exactKeys(body, wake ? ['shareId', 'counter', 'signature', 'wake'] : ['shareId', 'counter', 'signature'])) return null;
   const shareId = toBytes(body.shareId, SHARE_ID_BYTES);
   const signature = toBytes(body.signature, 64);
   const { counter } = body;
   if (!shareId || !signature || !Number.isSafeInteger(counter) || (counter as number) < 1) return null;
-  return { shareId, counter: counter as number, signature };
+  return { shareId, counter: counter as number, signature, wake };
 }
 
 const arr = (b: Uint8Array): number[] => [...b];
@@ -220,12 +235,15 @@ async function vaultRequest(request: Request, env: Env, endpoint: VaultEndpoint,
     lap(ctx, 'limits');
     return createShare(env, ctx, gate.app, gate.parentOrigin, parsed.body);
   }
-  const shareReq = toShareRequest(parsed.body);
-  if (!shareReq) return reject(ctx, 400, 'bad_request', 'Body must be {shareId: 16 bytes, counter: integer ≥ 1, signature: 64 bytes}');
+  const unlocks = endpoint === '/v1/vault/unlock';
+  const shareReq = toShareRequest(parsed.body, unlocks);
+  if (!shareReq) {
+    return reject(ctx, 400, 'bad_request', `Body must be {shareId: 16 bytes, counter: integer ≥ 1, signature: 64 bytes${unlocks ? ', wake?: true' : ''}}`);
+  }
   const shareLimited = await shareLimit(env, ctx, gate.app, shareReq.shareId);
   if (shareLimited) return shareLimited;
   lap(ctx, 'limits');
-  return shareAction(env, ctx, gate.app, ACTIONS[endpoint], shareReq);
+  return shareAction(env, ctx, gate.app, shareReq.wake ? 'wake' : ACTIONS[endpoint], shareReq);
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -366,12 +384,14 @@ export async function refusal(env: Env, ctx: Ctx, app: App, shareId: Uint8Array,
 }
 
 /**
- * POST /v1/vault/unlock, /touch, /revoke, /revoke-all: one signed, in-order use of a share (its body and the share's
- * rate limit already checked, in handleVaultEndpoint).
+ * POST /v1/vault/unlock (a page load's, or a `wake`), /touch, /revoke, /revoke-all: one signed, in-order use of a
+ * share (its body and the share's rate limit already checked, in handleVaultEndpoint).
  */
-async function shareAction(env: Env, ctx: Ctx, app: App, action: ShareAction, req: { shareId: Uint8Array; counter: number; signature: Uint8Array }): Promise<Response> {
-  const keks = action === 'unlock' ? await loadKeks(env) : null;
-  if (action === 'unlock' && !keks) return vaultKeyUnavailable(ctx);
+async function shareAction(env: Env, ctx: Ctx, app: App, action: ShareAction, req: ShareRequest): Promise<Response> {
+  // A wake is an unlock in everything but what it leaves behind (D971): the same checks, the same answer.
+  const unlocks = action === 'unlock' || action === 'wake';
+  const keks = unlocks ? await loadKeks(env) : null;
+  if (unlocks && !keks) return vaultKeyUnavailable(ctx);
 
   try {
     // Another app's share (same scope or not) is unknown here.
@@ -383,7 +403,7 @@ async function shareAction(env: Env, ctx: Ctx, app: App, action: ShareAction, re
       await markRevoked(env.DB, app.id, req.shareId, now);
       return reject(ctx, 410, 'share_revoked', 'This share was revoked');
     }
-    const keepsAlive = action === 'unlock' || action === 'touch';
+    const keepsAlive = unlocks || action === 'touch';
     if (keepsAlive) {
       const refused = await settingsRefusal(env, ctx, app, row, now);
       if (refused) return refused;
@@ -398,7 +418,7 @@ async function shareAction(env: Env, ctx: Ctx, app: App, action: ShareAction, re
     });
     if (!signed) return reject(ctx, 401, 'invalid_signature', 'Invalid session signature');
 
-    if (action === 'unlock') return await unlock(env, ctx, app, row, req.counter, now, keks!);
+    if (unlocks) return await unlock(env, ctx, app, row, req.counter, now, keks!, action === 'wake');
     if (action === 'revoke-all') {
       if (now - row.created_at >= REVOKE_ALL_FRESH_MS) {
         return reject(ctx, 403, 'share_not_fresh', 'Revoking other devices needs a share from a login in the last 5 minutes');
@@ -407,7 +427,8 @@ async function shareAction(env: Env, ctx: Ctx, app: App, action: ShareAction, re
       if (!result) return await refusal(env, ctx, app, req.shareId, now);
       return done(ctx, 200, { revoked: result.revoked });
     }
-    const update: ShareUpdate = action === 'touch' ? { kind: 'slide' } : { kind: 'revoke' };
+    // A touch follows a signature a person approved in Journear's window: the one thing here that proves a person.
+    const update: ShareUpdate = action === 'touch' ? { kind: 'slide', use: 'approved' } : { kind: 'revoke' };
     const advanced = await advanceShare(env.DB, app.id, req.shareId, req.counter, now, update);
     if (!advanced) return await refusal(env, ctx, app, req.shareId, now, keepsAlive);
     if (action === 'touch') return done(ctx, 200, { counter: advanced.counter, idleUntilMs: advanced.idleUntil });
@@ -420,8 +441,16 @@ async function shareAction(env: Env, ctx: Ctx, app: App, action: ShareAction, re
 /**
  * Unwraps K_s before the counter moves (a share this API can't read never burns a counter), re-wrapping it under the
  * current KEK in the same statement when the row is still under the previous one. Its usage event is the request's.
+ *
+ * A page load's unlock counts as opening the app: it slides the idle limit (D55) and writes `last_opened_at`. A
+ * `wake` (D971) is the unlock of a tab that was already open and dropped its key after 2 hours unused: nobody need be
+ * there (the partner page's next request causes it), so it slides nothing and writes no time. It is refused, as any
+ * unlock is, once `idle_until` has passed, and that now moves only when the app is opened or an approval is pressed.
+ * SECURITY: `wake` is the vault's word, signed by the session key. A page can still cause a page load by itself (a
+ * reload, a new frame), which is why `last_opened_at` decides nothing and the auto-approve check reads
+ * `last_approved_at` alone (consent-store.ts).
  */
-async function unlock(env: Env, ctx: Ctx, app: App, row: ShareRow, counter: number, now: number, keks: Keks): Promise<Response> {
+async function unlock(env: Env, ctx: Ctx, app: App, row: ShareRow, counter: number, now: number, keks: Keks, wake: boolean): Promise<Response> {
   const kek = kekFor(keks, row.kek_id);
   if (!kek) return vaultKeyUnavailable(ctx);
   const binding = { shareId: row.share_id, appId: app.id, sessionPk: row.session_pk };
@@ -432,7 +461,7 @@ async function unlock(env: Env, ctx: Ctx, app: App, row: ShareRow, counter: numb
   }
   try {
     const rewrap = kek === keks.current ? undefined : { shareEnc: await wrapShareKey(keks.current, binding, ks), kekId: keks.current.id };
-    const advanced = await advanceShare(env.DB, app.id, row.share_id, counter, now, { kind: 'slide', rewrap });
+    const advanced = await advanceShare(env.DB, app.id, row.share_id, counter, now, wake ? { kind: 'wake', rewrap } : { kind: 'slide', use: 'opened', rewrap });
     lap(ctx, 'advance');
     if (!advanced) return await refusal(env, ctx, app, row.share_id, now, true);
     return done(ctx, 200, { ks: arr(ks), counter: advanced.counter, idleUntilMs: advanced.idleUntil, absExpiresAtMs: advanced.absExpiresAt });

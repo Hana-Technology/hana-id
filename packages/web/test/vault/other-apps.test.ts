@@ -80,13 +80,14 @@ function partnerSaw(t: Tab): string {
 
 describe('readServedOtherApps (the API’s field, as the vault keeps it)', () => {
   it('keeps a count and the names, each cut as Passport Home shows it', () => {
-    const long = 'A'.repeat(70);
-    expect(readServedOtherApps({ count: 2, names: ['Stamp Trail', long] })).toEqual({ count: 2, names: ['Stamp Trail', `${'A'.repeat(60)}…`] });
+    const long = 'Zebra '.repeat(14).trim();
+    expect(readServedOtherApps({ count: 2, names: ['Stamp Trail', long] })).toEqual({ count: 2, names: ['Stamp Trail', `${long.slice(0, 60).trimEnd()}…`] });
     expect(readServedOtherApps({ count: 0, names: [] })).toEqual({ count: 0, names: [] });
   });
 
   it('replaces a name with a control, bidi or invisible character by Journear’s words, never showing it', () => {
-    for (const bad of ['Pay\u202Egnp.exe', 'Zero\u200Bwidth', 'Line\nbreak', '   ', '']) expect(readServedOtherApps({ count: 1, names: [bad] })).toEqual({ count: 1, names: [HOME_UNNAMED_APP] });
+    // D967: and a name holding anything shaped like a wallet address.
+    for (const bad of ['Pay\u202Egnp.exe', 'Zero\u200Bwidth', 'Line\nbreak', '   ', '', 'Pay 0x2c7536E3605D9C16a7a3D7b1898e529396a65c23', 'A'.repeat(70)]) expect(readServedOtherApps({ count: 1, names: [bad] })).toEqual({ count: 1, names: [HOME_UNNAMED_APP] });
   });
 
   it.each([

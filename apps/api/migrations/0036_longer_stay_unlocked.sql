@@ -21,9 +21,10 @@
 -- created_at + the app's session_ttl_ms and never lengthen the stored value), so a browser already signed in keeps
 -- the end it had; from its next unlock or approved signature its idle limit slides by the new value, up to that end.
 --
--- Order: in name order after 0035, by the Tech Lead with `wrangler d1 migrations apply`, before the API of this build
--- deploys: its `deploy` requires the latest migration (`--require-migrations DB:0036_longer_stay_unlocked.sql`), as
--- for every migration since D931. Nothing breaks either way round (the API works with either set of values).
+-- Order: in name order after 0035 and before 0037, by the Tech Lead with `wrangler d1 migrations apply`, before the
+-- API of this build deploys: its `deploy` requires the latest migration (`--require-migrations
+-- DB:0037_home_address_mismatch.sql`), and that check refuses while any migration before it, this one included, is
+-- pending. Nothing breaks either way round (the API works with either set of values).
 
 UPDATE apps SET session_ttl_ms = 85800000, idle_ttl_ms = 85800000
  WHERE deleted_at IS NULL AND (session_ttl_ms <> 85800000 OR idle_ttl_ms <> 85800000);

@@ -47,6 +47,8 @@ export const SECURITY_EVENT_PLAYBOOKS: Readonly<Record<string, string>> = Object
   // D930: the platform API's limits and failed signatures (D927, D929).
   platform_quota: 'platform-quota',
   platform_auth_failures: 'platform-auth-failures',
+  // D967: Passport Home's report of a wallet whose own address differs from the record (migration 0037).
+  home_address_mismatch: 'home-address-mismatch',
 });
 
 export function withWords(e: SecurityEvent): SecurityEvent & { title: string; playbook: { id: string; title: string } | null } {

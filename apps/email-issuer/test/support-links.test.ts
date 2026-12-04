@@ -8,9 +8,11 @@ import { LINK_PRESS_STAFF, STAFF_NOTES } from '../src/handlers.ts';
 import { suppressionKey } from '../src/keys.ts';
 import { IP_LINK_LIMITS, LINK_TOKEN_LIMITS, LINK_TOMBSTONE_MS, UNLOCK_GRANT_TTL_MS } from '../src/limits.ts';
 import { supportLinkName, tokenHash } from '../src/support-link.ts';
-import { AUTH, captureLogs, env, mailboxObject, seedApp, sessionCommitment, staffHarness, uid, type Harness, type TestApp } from './helpers.ts';
+import { AHEAD, AUTH, captureLogs, env, mailboxObject, seedApp, sessionCommitment, staffHarness, uid, type Harness, type TestApp } from './helpers.ts';
 
 const DAY = 86_400_000;
+/** `hour` o'clock UTC, `days` after a UTC midnight a year ahead of the real clock (helpers.ts AHEAD): never a fixed date. */
+const ahead = (days: number, hour: number) => AHEAD + days * DAY + hour * 3_600_000;
 const unlockTokenIn = (text: string): string => /#(ug1\.[A-Za-z0-9_-]{43})/u.exec(text)![1]!;
 const confirmTokenIn = (text: string): string => /#(uc1\.[A-Za-z0-9_-]{43})/u.exec(text)![1]!;
 const codeOf = async (r: Response): Promise<string> => ((await r.json()) as { code: string }).code;
@@ -37,7 +39,7 @@ const fresh = (tag: string) => `${tag}${uid().replace(/[^a-z0-9]/gu, '')}@exampl
 describe('POST /v1/email/unlock (the unlock page’s button, D866)', () => {
   it('nothing happens until the press; the press lets the one start through; the page learns the address and the end', async () => {
     const { h, ask } = await staffHarness();
-    h.clock.now = Date.UTC(2027, 2, 2, 8);
+    h.clock.now = ahead(0, 8);
     const app = await seedApp(h);
     const a = fresh('ul');
     await lockOut(h, app, a);
@@ -81,7 +83,7 @@ describe('POST /v1/email/unlock (the unlock page’s button, D866)', () => {
 
   it('clears no lock and no counter: the unlock lets the token’s one start through, nothing else (D198)', async () => {
     const { h, ask } = await staffHarness();
-    h.clock.now = Date.UTC(2027, 2, 3, 8);
+    h.clock.now = ahead(1, 8);
     const app = await seedApp(h);
     const a = fresh('uc');
     await lockOut(h, app, a);
@@ -96,7 +98,7 @@ describe('POST /v1/email/unlock (the unlock page’s button, D866)', () => {
 
   it('bound to the exact address it was mailed to: another +tag of the same mailbox gets nothing from it', async () => {
     const { h, ask } = await staffHarness();
-    h.clock.now = Date.UTC(2027, 2, 4, 8);
+    h.clock.now = ahead(2, 8);
     const app = await seedApp(h);
     const local = `ut${uid().replace(/[^a-z0-9]/gu, '')}`;
     const a = `${local}@example.com`;
@@ -111,7 +113,7 @@ describe('POST /v1/email/unlock (the unlock page’s button, D866)', () => {
 
   it('a wrong-action, malformed, tampered or unknown token is not valid; expired after 24 h, then gone after a week', async () => {
     const { h, ask } = await staffHarness();
-    h.clock.now = Date.UTC(2027, 2, 5, 8);
+    h.clock.now = ahead(3, 8);
     const app = await seedApp(h);
     const a = fresh('ux');
     await lockOut(h, app, a);
@@ -154,7 +156,7 @@ describe('POST /v1/email/unlock (the unlock page’s button, D866)', () => {
 
   it('a returning browser (a device ticket and the pressed unlock): the grant decides, so the locked owner signs in (review 1)', async () => {
     const { h, ask } = await staffHarness();
-    h.clock.now = Date.UTC(2027, 4, 2, 6);
+    h.clock.now = ahead(61, 6);
     const app = await seedApp(h);
     const a = fresh('tg');
     const userIp = '198.18.0.9';
@@ -188,7 +190,7 @@ describe('POST /v1/email/unlock (the unlock page’s button, D866)', () => {
 
   it('an active grant with a ticket the owner hasn’t used up: the grant is still the one spent, the ticket’s allowance untouched', async () => {
     const { h, ask } = await staffHarness();
-    h.clock.now = Date.UTC(2027, 4, 3, 6);
+    h.clock.now = ahead(62, 6);
     const app = await seedApp(h);
     const a = fresh('tu');
     const s0 = (await (await startAs(h, app, a)).json()) as { challengeId: string };
@@ -200,13 +202,13 @@ describe('POST /v1/email/unlock (the unlock page’s button, D866)', () => {
     expect(await codeOf(await h.call('/v1/email/unlock', { token }))).toBe('link_used');
     const box = await mailboxObject(h, a);
     const addrKey = await suppressionKey(await h.deps.keys(), a);
-    const day = Date.UTC(2027, 4, 3);
+    const day = ahead(62, 0);
     expect(await runInDurableObject(box, (_o, state) => state.storage.kv.get<number>(`a:${addrKey}:ticket-sends:1d@${day}`))).toBeUndefined();
   });
 
   it('Passport Home’s own sign-in takes no unlock (D619): the token is refused there, and Home stays locked', async () => {
     const { h, ask } = await staffHarness();
-    h.clock.now = Date.UTC(2027, 4, 4, 6);
+    h.clock.now = ahead(63, 6);
     const app = await seedApp(h);
     const a = fresh('uh');
     await lockOut(h, app, a);
@@ -285,7 +287,7 @@ describe('POST /v1/email/unlock (the unlock page’s button, D866)', () => {
 
   it('staff: a suppressed address gets no mail and keeps the day’s place; a refused mail gives the place back', async () => {
     const { h, ask } = await staffHarness();
-    h.clock.now = Date.UTC(2027, 2, 6, 8);
+    h.clock.now = ahead(4, 8);
     const a = fresh('us');
     await suppress(h, a);
     expect(await (await ask('/v1/email/admin/unlock', { email: a, ticket: 'SUP-105' })).json()).toEqual({ mailed: false, reason: 'suppressed', note: STAFF_NOTES.suppressed });

@@ -25,6 +25,14 @@ export const GOOGLE_CLIENT = 'app-client.apps.googleusercontent.com';
 export const SHARED_CLIENT = 'shared.apps.googleusercontent.com';
 const GOOGLE_JWKS = 'https://www.googleapis.com/oauth2/v3/certs';
 
+/**
+ * A UTC midnight a year ahead of the real clock: the base for tests that run the issuer or its objects at simulated
+ * times (the harness's clock, a time passed to an object). Never a fixed date: an object sets its alarm from the
+ * simulated time, the runtime rings at once an alarm whose time the real clock has passed, and the alarm judges what it
+ * keeps by the real clock, so a fixed date's counts and records are lost once the real clock passes it (PR 194).
+ */
+export const AHEAD = Math.floor(Date.now() / 86_400_000) * 86_400_000 + 365 * 86_400_000;
+
 let counter = 0;
 export const uid = (): string => `${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';

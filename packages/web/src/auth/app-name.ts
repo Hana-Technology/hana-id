@@ -14,23 +14,29 @@ export const HOME_UNNAMED_APP = 'Unnamed app';
  * - 40 hex digits in a row once everything but Latin letters and the digits 0–9 is taken out (an EVM address, with or
  *   without its `0x`, written whole or in groups split by spaces, punctuation, symbols, emoji or letters of any other
  *   script: `0x2c75 36e3 …`, `2c75,36e3,…`, `2c75 · 36e3 · …`, `2c75ก36e3ข…`; a NEAR implicit account's 64 hold such a
- *   run). Greek and Cyrillic letters go too: they can't be an address's characters, only split or stand in for them;
+ *   run). Greek, Cyrillic and every other script's letters go too: they can't be an address's characters, only split
+ *   it or stand in for them;
  * - a Stellar account (`G` and 55 base-32 characters), contract (`C` and 55) or muxed account (`M` and 68): whole, in
  *   either letter case; or in capitals once the same characters are taken out (in groups);
- * - a run of 40 or more letters, digits or marks of the Latin, Greek or Cyrillic scripts (the scripts that can write hex
- *   or base 32, or pass for it): a name in them is words, not one 40-character token. Scripts written without spaces
- *   between words (Thai, Japanese, Chinese) aren't held to it: their letters can't spell an address (Latin among them
- *   still counts, joined across them as above).
+ * - a run of 40 or more letters, digits or marks in any script but those written without spaces between words (Han,
+ *   Hiragana, Katakana, Thai, Lao, Khmer, Myanmar, Tibetan and Hangul, whose characters count as spaces for it): a name
+ *   is words, not one 40-character token, and so an address written whole is refused even with its letters swapped for
+ *   lookalikes of another script (Cyrillic `а`, Lisu `ꓮ`, Cherokee `Ꭺ` for `a`). A Thai, Japanese, Chinese or Korean
+ *   name of any length passes; Latin among it still counts.
  * Not caught (docs/security.md "Hana Home's page"): a Stellar address in groups of small or mixed letters (an ordinary
  * name in small letters, its separators taken out, is a base-32 run as long, and a partner can choose an address with
  * few digits, so no count of them tells the two apart), an address whose groups are split by Latin letters or digits
- * (`2c75 x 36e3 …`; for Stellar, `0`, `1`, `8` or `9`), a NEAR named account (`alice.near` is a name like any other), an
- * address split across two names or two host labels, a shortened address (`0x2c75…5c23`), and an address with some of
- * its characters swapped for lookalikes NFKC leaves alone (Cyrillic `а` for `a`): taken out, they leave it short; a
- * person would have to put such pieces back together themselves.
+ * (`2c75 x 36e3 …`; for Stellar, `0`, `1`, `8` or `9`), an address in groups with some of its characters swapped for
+ * lookalikes NFKC leaves alone (taken out, they leave it short) or a letter with an accent NFKC joins to it (`a` and
+ * U+0301 are `á`), a lookalike from a script written without spaces (Han `〇` for `0`), a NEAR named account
+ * (`alice.near` is a name like any other), an address split across two names or two host labels, and a shortened
+ * address (`0x2c75…5c23`); a person would have to put such pieces back together themselves.
  */
 const WHOLE_STELLAR = /[gc][a-z2-7]{55}|m[a-z2-7]{68}/iu;
-const LONG_RUN = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{N}\p{M}]{40,}/u;
+/** Scripts written without spaces between words: their characters count as spaces for the 40-run rule. */
+const NO_SPACE_SCRIPTS =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}\p{Script=Hangul}]+/gu;
+const LONG_RUN = /[\p{L}\p{N}\p{M}]{40,}/u;
 /** Everything that can't be one of an address's characters: what the grouped checks join across. */
 const NOT_LATIN_OR_DIGIT = /[^\p{Script=Latin}0-9]+/gu;
 const HEX_RUN = /[0-9a-f]{40}/iu;
@@ -38,7 +44,7 @@ const HEX_RUN = /[0-9a-f]{40}/iu;
 const GROUPED_STELLAR = /[GCM][A-Z2-7]{55}/u;
 export function hasAddressShape(text: string): boolean {
   const n = text.normalize('NFKC');
-  if (WHOLE_STELLAR.test(n) || LONG_RUN.test(n)) return true;
+  if (WHOLE_STELLAR.test(n) || LONG_RUN.test(n.replace(NO_SPACE_SCRIPTS, ' '))) return true;
   const joined = n.replace(NOT_LATIN_OR_DIGIT, '');
   return HEX_RUN.test(joined) || GROUPED_STELLAR.test(joined);
 }

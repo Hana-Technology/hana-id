@@ -884,13 +884,19 @@ const STELLAR_M = 'MA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVAAAAAAAA
 const groups = (text: string, size: number, sep: string): string => (text.match(new RegExp(`.{1,${size}}`, 'gu')) ?? []).join(sep);
 /** ASCII as its full-width forms (a space as the ideographic space), which NFKC turns back. */
 const fullWidth = (text: string): string => [...text].map((c) => (c === ' ' ? '\u3000' : String.fromCodePoint(c.codePointAt(0)! + 0xfee0))).join('');
-/** Each 40 characters or more with no space: refused by the 40-run rule before it held only Latin, Greek and Cyrillic. */
+/** Each 40 characters or more with no space: refused by the 40-run rule before these scripts counted as spaces for it. */
 const NO_SPACE_NAMES = [
   'แอปกระเป๋าเงินดิจิทัลสำหรับร้านกาแฟและร้านอาหารในกรุงเทพมหานคร',
   '東京都内のカフェとレストランで使えるポイントカードとデジタルウォレットの公式アプリです',
   '上海咖啡店会员积分与数字钱包应用程序官方版本测试环境用户中心服务平台与合作伙伴管理系统',
   '서울카페포인트적립및디지털지갑애플리케이션공식버전테스트환경사용자센터서비스와파트너관리시스템',
+  'ຮ້ານກາເຟອາຫານແລະເຄື່ອງດື່ມໃນນະຄອນຫຼວງວຽງຈັນສຳລັບທຸກຄົນທີ່ມັກກາເຟ',
+  'ហាងកាហ្វេនិងភោជនីយដ្ឋាននៅក្នុងទីក្រុងភ្នំពេញសម្រាប់អ្នកទាំងអស់គ្នា',
+  'ကော်ဖီဆိုင်နှင့်စားသောက်ဆိုင်များအတွက်ဒီဂျစ်တယ်ပိုက်ဆံအိတ်အက်ပ်လီကေးရှင်း',
+  'แอปกระเป๋าเงินดิจิทัลสำหรับร้านกาแฟJournearPassportในกรุงเทพมหานคร', // a Latin brand inside, 15 letters
 ];
+/** The EVM address in small letters, its letters a–f swapped for lookalikes of another script. */
+const lookalike = (swap: Record<string, string>): string => `0x${[...EVM_ADDR.toLowerCase()].map((c) => swap[c] ?? c).join('')}`;
 
 describe('partner strings are text only', () => {
   it('never builds markup, a link or an image from a name, an origin or a logo', async () => {
@@ -1036,8 +1042,8 @@ describe('partner strings are text only', () => {
       'Journear Demo 2026-12-04 build 12345',
       'GA7QYNF7 Wallet',
       'app.example.com',
-      // As reviewed after PR 201: names in scripts written without spaces between words, of any length (the 40-run rule
-      // holds only Latin, Greek and Cyrillic), other scripts, digits and punctuation.
+      // As reviewed after PR 201: names in scripts written without spaces between words, of any length (they count as
+      // spaces for the 40-run rule), other scripts, digits and punctuation.
       ...NO_SPACE_NAMES,
       'محفظة رقمية للمقاهي والمطاعم في دبي وأبوظبي والشارقة ورأس الخيمة',
       'ארנק דיגיטלי לבתי קפה ומסעדות בתל אביב ובירושלים',
@@ -1083,8 +1089,8 @@ describe('partner strings are text only', () => {
     ['a NEAR implicit account in groups split by commas', `near ${groups('ab'.repeat(32), 4, ',')}`],
     ['a NEAR implicit account in groups split by middle dots', groups('0123456789abcdef'.repeat(4), 8, ' · ')],
     // Split by letters of another script, or emoji: everything but Latin letters and 0–9 is taken out before the
-    // grouped checks (the security check after the review: with the 40-run rule Latin, Greek and Cyrillic only, these
-    // passed).
+    // grouped checks (the security check after the review: with the 40-run rule briefly Latin, Greek and Cyrillic only,
+    // these passed).
     ...(
       [
         ['Thai letters', '\u0E01'],
@@ -1102,6 +1108,13 @@ describe('partner strings are text only', () => {
       [`a Stellar account in groups split by ${what}`, groups(STELLAR_G, 4, sep)],
       [`a NEAR implicit account in groups split by ${what}`, groups('ab'.repeat(32), 4, sep)],
     ]),
+    // PR 205's review: written whole with its letters swapped for lookalikes of a script other than Latin, Greek or
+    // Cyrillic, or 40 letters of such a script: every script but those written without spaces is held to the 40-run.
+    ['an EVM address with Lisu lookalikes', lookalike({ a: '\uA4EE', b: '\uA4D0', c: '\uA4DA', d: '\uA4D3', e: '\uA4F0', f: '\uA4DD' })],
+    ['an EVM address with Cherokee lookalikes', lookalike({ a: '\u13AA', b: '\u13F4', c: '\u13DF', d: '\u13A0', e: '\u13AC' })],
+    ['an EVM address with Cyrillic lookalikes', lookalike({ a: '\u0430', c: '\u0441', e: '\u0435' })],
+    ['a run of 40 Armenian letters', `Pay ${'\u0561'.repeat(40)}`],
+    ['a run of 40 Coptic letters', `Pay ${'\u2C81'.repeat(40)}`],
   ])('a name with %s is never shown: “Unnamed app” takes its place', (_, name) => {
     expect(hasAddressShape(name), name).toBe(true);
     expect(homeAppName(name)).toBe(HOME_UNNAMED_APP);
@@ -1126,8 +1139,10 @@ describe('partner strings are text only', () => {
     ]) expect(hasAddressShape(name), name).toBe(true);
     // Shown though it holds an address: a Stellar address in groups of small or mixed letters (no rule for it can tell an
     // ordinary name in small letters apart, and a partner can choose an address with few digits), groups split by
-    // Latin letters or by digits a Stellar address doesn't use, an address with lookalikes NFKC leaves alone in place of
-    // some characters (taken out, they leave it short), a NEAR named account, a shortened address.
+    // Latin letters or by digits a Stellar address doesn't use, an address in groups with lookalikes NFKC leaves alone in
+    // place of some characters (taken out, they leave it short) or with accents NFKC joins to its letters (a visible
+    // change), a lookalike from a script written without spaces (Han 〇 for 0, which counts as a space), a NEAR named
+    // account, a shortened address.
     const mixed = groups(STELLAR_G, 4, ' ').split(' ').map((g, i) => (i % 2 === 0 ? g : g.toLowerCase())).join(' ');
     for (const name of [
       groups(STELLAR_G.toLowerCase(), 4, ' '),
@@ -1135,6 +1150,8 @@ describe('partner strings are text only', () => {
       groups(EVM_ADDR, 4, ' x '),
       groups(STELLAR_G, 4, ' 0 '),
       groups(EVM_ADDR.toLowerCase().replaceAll('a', '\u0430'), 4, ' '),
+      groups(EVM_ADDR.toLowerCase(), 4, ' ').replaceAll('a', 'a\u0301'),
+      `0x${EVM_ADDR.toLowerCase().replaceAll('0', '\u3007')}`,
       'alice.near',
       '0x2c75…5c23',
     ]) expect(hasAddressShape(name), name).toBe(false);
@@ -1166,6 +1183,8 @@ describe('partner strings are text only', () => {
       `${'M'.repeat(30)} ${'M'.repeat(25)}1 `, // 55 capitals once joined, then a digit no Stellar address uses
       `g${'z'.repeat(38)}\u0E01`, // a whole Stellar address's start, cut at 39 by a Thai letter
       `${'ж'.repeat(39)} `, // 39 Cyrillic letters, then a space
+      `${'\u0561'.repeat(39)}\u0E01`, // 39 Armenian letters, then a Thai letter (a space for the 40-run)
+      `${'\u0E01'.repeat(30)}${'\uA4EE'.repeat(39)}東`, // Thai, 39 Lisu letters, Han
       `G${'7'.repeat(37)}z `, // a Stellar address in capitals (7 is a base-32 digit), cut at 38 by a small letter
       '·,|–+ ', // separators alone
       '\u0E01\u0E34\u0E02\u0E35', // Thai letters and marks

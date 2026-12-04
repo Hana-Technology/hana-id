@@ -944,9 +944,12 @@ describe('the wide-search limit (D951 option a, the Tech Lead 2026-12-03: 5 sear
 });
 
 describe('the daily alert (D951: past 2 000 records in a UTC day the security contact is emailed, reads go on)', () => {
-  // Days far ahead of the real clock: the alarms these tests set never ring by themselves while they run (each test
-  // runs the delivery itself, or the alarm through runDurableObjectAlarm).
-  const DAY0 = Date.UTC(2030, 0, 15);
+  // Days far ahead of the real clock (AHEAD, never a fixed date): the alarms these tests set never ring by themselves
+  // while they run (each test runs the delivery itself, or the alarm through runDurableObjectAlarm).
+  const DAY0 = AHEAD;
+  /** DAY0's UTC day and the next, as the mail and the counts write them. */
+  const DAY0_ISO = new Date(DAY0).toISOString().slice(0, 10);
+  const DAY1_ISO = new Date(DAY0 + DAY).toISOString().slice(0, 10);
   const ALIAS = 'security@hana.example';
   const uniq = (tag: string) => `${tag}-${crypto.randomUUID().slice(0, 8)}@hana.example`;
   /** A sender that refuses its first `failures` sends (Infinity: every one), keeping each message it accepts. */
@@ -995,7 +998,7 @@ describe('the daily alert (D951: past 2 000 records in a UTC day the security co
   it('the read that passes 2 000 claims it (never refuses, sends nothing itself); the object sends it with no further read; once a day, and again the next day', async () => {
     const staff = uniq('daily');
     const t = await upTo2000(staff, DAY0);
-    expect(await read(staff, 1, t)).toEqual({ claimed: { day: '2030-01-15', count: 2001 } });
+    expect(await read(staff, 1, t)).toEqual({ claimed: { day: DAY0_ISO, count: 2001 } });
     // Claimed in the object's storage, first try due now, the alarm set for it: no email was sent by the read.
     expect(await alertOf(staff, DAY0)).toEqual({ staff, count: 2001, alertAfter: ALERT_AFTER, limit: LIMIT, calls: CALLS, windowMs: WINDOW, claimedAt: t, attempts: 0, nextAt: t });
     // The settle's own alarm call brings the alarm to the claim (no separate call: PR 183's review, item 7).
@@ -1007,7 +1010,7 @@ describe('the daily alert (D951: past 2 000 records in a UTC day the security co
     expect(f.sent).toHaveLength(1);
     const m = f.sent[0]!;
     expect([m.to, m.kind, m.subject]).toEqual([ALIAS, 'alert', `[Journear Passport local-test] ${staff} has read over 2 000 user records today`]);
-    expect(m.text).toContain(`${staff} has read 2 001 user records today (2030-01-15, UTC) in the admin console: more than 2 000, the number that sends this email. Their reads were not stopped. This email is a heads-up, not a block.`);
+    expect(m.text).toContain(`${staff} has read 2 001 user records today (${DAY0_ISO}, UTC) in the admin console: more than 2 000, the number that sends this email. Their reads were not stopped. This email is a heads-up, not a block.`);
     expect(m.text).toMatch(/Still allowed: +up to 300 records and 30 look-ups every 5 minutes/u);
     expect(m.text).toContain('stop their access now: follow “Stopping a staff member’s access at once” in docs/operations.md.');
     expect(m.html).toContain('Their reads were not stopped.');
@@ -1019,11 +1022,11 @@ describe('the daily alert (D951: past 2 000 records in a UTC day the security co
     expect(f.tries()).toBe(1);
     // The next UTC day starts at zero and alerts again past 2 000.
     const next = DAY0 + DAY;
-    expect((await counts(staff, next)).today).toEqual({ day: '2030-01-16', count: 0, alertAfter: ALERT_AFTER, alerted: false });
+    expect((await counts(staff, next)).today).toEqual({ day: DAY1_ISO, count: 0, alertAfter: ALERT_AFTER, alerted: false });
     const t2 = await upTo2000(staff, next);
-    expect(await read(staff, 201, t2)).toEqual({ claimed: { day: '2030-01-16', count: 2201 } });
+    expect(await read(staff, 201, t2)).toEqual({ claimed: { day: DAY1_ISO, count: 2201 } });
     await deliver(staff, t2 + 1, f.sender);
-    expect(f.sent.map((x) => x.text.match(/\((\d{4}-\d{2}-\d{2}), UTC\)/u)?.[1])).toEqual(['2030-01-15', '2030-01-16']);
+    expect(f.sent.map((x) => x.text.match(/\((\d{4}-\d{2}-\d{2}), UTC\)/u)?.[1])).toEqual([DAY0_ISO, DAY1_ISO]);
   });
 
   it('the mail: its words pinned, a one-line subject, numbers grouped, an alert kind (it bypasses suppression lists), no user data', () => {
@@ -1305,15 +1308,15 @@ describe('the daily alert (D951: past 2 000 records in a UTC day the security co
     // 250 a second before midnight: the old day passes 2 000 (taken before midnight, settled after: still that day's).
     const g = await limiter(staff).takeDirectoryRows(DIRECTORY_READ_POLICY, 250, midnight - 1000, staff);
     if (!g.ok) throw new Error('refused');
-    expect(await limiter(staff).settleDirectoryRows(DIRECTORY_READ_POLICY, g, 250, midnight + 1000, staff)).toEqual({ claimed: { day: '2030-01-15', count: 2250 } });
+    expect(await limiter(staff).settleDirectoryRows(DIRECTORY_READ_POLICY, g, 250, midnight + 1000, staff)).toEqual({ claimed: { day: DAY0_ISO, count: 2250 } });
     // After midnight: the window still holds the 250, so 50 are left; the new day counts only its own.
     expect(await limiter(staff).takeDirectoryRows(DIRECTORY_READ_POLICY, 100, midnight + 2000, staff)).toMatchObject({ ok: true, granted: 50 });
-    expect(await counts(staff, midnight + 2000)).toMatchObject({ recent: { count: LIMIT }, today: { day: '2030-01-16', count: 50, alerted: false } });
+    expect(await counts(staff, midnight + 2000)).toMatchObject({ recent: { count: LIMIT }, today: { day: DAY1_ISO, count: 50, alerted: false } });
     // The old day's alert is still sent after midnight.
     const f = fakeSender();
     await deliver(staff, midnight + 3000, f.sender);
     expect(f.sent.map((m) => m.subject)).toHaveLength(1);
-    expect(f.sent[0]!.text).toContain('(2030-01-15, UTC)');
+    expect(f.sent[0]!.text).toContain(`(${DAY0_ISO}, UTC)`);
   });
 
   it('through the RPC: the read that passes 2 000 answers as usual (nothing about the alert, no email in the read); the object sends it', async () => {

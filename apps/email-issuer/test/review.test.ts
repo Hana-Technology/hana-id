@@ -10,10 +10,11 @@ import { DEVICE_TICKET_TTL_MS, deviceTicket, domainKey, isDeviceTicketFor, mailb
 import { DOMAIN_SENDS_BASE, DOMAIN_SENDS_MAX, MAILBOX_GRANT_SLOT, MAILBOX_OWNER_SLOT, MAILBOX_TICKET_SLOT, MAILBOX_WRONG_BACKSTOP, MAILBOX_WRONG_CEILING } from '../src/limits.ts';
 import { linkAccountPreimage, nonceOf } from '../src/layouts.ts';
 import { codeMail } from '../src/mail.ts';
-import { captureLogs, decodeToken, env, harness, mailboxObject, seedApp, seedPlan, sessionCommitment, uid, type Harness, type TestApp } from './helpers.ts';
+import { AHEAD, captureLogs, decodeToken, env, harness, mailboxObject, seedApp, seedPlan, sessionCommitment, uid, type Harness, type TestApp } from './helpers.ts';
 
 const startBody = (h: Harness, app: TestApp, email: string, extra: Record<string, unknown> = {}) => ({ pk: app.pk, email, purpose: 'session', commitment: sessionCommitment(app.scope, h.clock.now).json, ...extra });
-const morning = Date.UTC(2027, 1, 3, 8, 0, 0);
+// A UTC morning a year ahead of the real clock (helpers.ts AHEAD), never a fixed date.
+const morning = AHEAD + 8 * 3_600_000;
 
 describe('requesters: aggregates and a missing address (H1, L4)', () => {
   it('aggregate prefixes: IPv4 /24, IPv6 /56 and /48; mapped IPv6 counts as IPv4', () => {
@@ -32,7 +33,7 @@ describe('requesters: aggregates and a missing address (H1, L4)', () => {
     const s0 = (await (await h.call('/v1/email/start', startBody(h, app, owner), { ip: '192.0.2.70' })).json()) as { challengeId: string };
     const v0 = (await (await h.call('/v1/email/verify', { challengeId: s0.challengeId, code: h.sender.codeFor(owner) }, { ip: '192.0.2.70' })).json()) as { deviceTicket: string };
     // 2001:db8:77::/48 has used 998 of its 1000 today (its /56s are each fresh).
-    const day = Date.UTC(2027, 1, 3);
+    const day = AHEAD;
     const agg = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(`${h.deps.env.ENV_NAME}:ip:v6net:2001:db8:77::/48`));
     await runInDurableObject(agg, (_o, state) => state.storage.kv.put(`agg:start:1d@${day}`, 998));
     let ok = 0;
@@ -344,7 +345,7 @@ describe('the owner’s recovery never depends on a pool an attacker can fill (a
     expect(later.ok && later.cap).toBe(DOMAIN_SENDS_BASE);
     // The hard ceiling: however many logins, 2000 a day.
     const big = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(`${h.deps.env.ENV_NAME}:dom:big-${uid()}`));
-    await runInDurableObject(big, (_o, state) => state.storage.kv.put(`verified@${Date.UTC(2027, 1, 3)}`, 5000));
+    await runInDurableObject(big, (_o, state) => state.storage.kv.put(`verified@${AHEAD}`, 5000));
     const capped = await big.reserveDomain([], morning);
     expect(capped.ok && capped.cap).toBe(DOMAIN_SENDS_MAX);
     // Through the routes: a verified login's place comes back.
@@ -354,7 +355,7 @@ describe('the owner’s recovery never depends on a pool an attacker can fill (a
     const s = (await (await h.call('/v1/email/start', startBody(h, app, a))).json()) as { challengeId: string };
     const dk = await domainKey(await h.deps.keys(), dom);
     const dstub = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(`${h.deps.env.ENV_NAME}:dom:${dk}`));
-    const day = Date.UTC(2027, 1, 3);
+    const day = AHEAD;
     const count = () => runInDurableObject(dstub, (_o, state) => state.storage.kv.get<number>(`domain:sends:1d@${day}`) ?? 0);
     expect(await count()).toBe(1);
     expect((await h.call('/v1/email/verify', { challengeId: s.challengeId, code: h.sender.codeFor(a) })).status).toBe(200);
@@ -453,7 +454,7 @@ describe('the owner’s recovery never depends on a pool an attacker can fill (a
     const ticket = await ticketFor(h2, app, a, '192.0.2.120');
     // The owner pool (12) has 5 used: the next owner mail reaches half.
     const g2 = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(`${h2.deps.env.ENV_NAME}:global`));
-    await runInDurableObject(g2, (_o, state) => state.storage.kv.put(`budget-owner@${Date.UTC(2027, 1, 3)}`, 5));
+    await runInDurableObject(g2, (_o, state) => state.storage.kv.put(`budget-owner@${AHEAD}`, 5));
     const { lines: logs } = await captureLogs(() => h2.call('/v1/email/start', startBody(h2, app, a, { deviceTicket: ticket }), { ip: '192.0.2.121' }));
     expect(logs.some((l) => l.includes('"email_owner_pool"') && l.includes('"code":"owner_50"'))).toBe(true);
   });
@@ -541,7 +542,7 @@ describe('the owner’s recovery never depends on a pool an attacker can fill (a
     for (let i = 0; i < 3; i++) expect((await h.call('/v1/email/start', startBody(h, app, bare, { deviceTicket: bt }), { ip: '192.0.2.144' })).status).toBe(202);
     // ... as ticket mails (its own allowance), counted in the mailbox total too.
     const bareKey = await suppressionKey(keys, bare);
-    const day = Date.UTC(2027, 1, 3);
+    const day = AHEAD;
     const counts = await runInDurableObject(box, (_o, state) => [state.storage.kv.get<number>(`a:${bareKey}:ticket-sends:1d@${day}`), state.storage.kv.get<number>(`ticket-sends-box:1d@${day}`)]);
     expect(counts).toEqual([3, 12]);
   });
@@ -574,7 +575,7 @@ describe('the owner’s recovery never depends on a pool an attacker can fill (a
   it('M3: a grant’s challenge checks in the ticket slot, then its own 2 outside the ceiling; the yearly bound stays under 1%', async () => {
     const h = await harness();
     const box = await mailboxObject(h, `grant${uid().replace(/[^a-z0-9]/gu, '')}@gmail.com`);
-    const day = Date.UTC(2027, 1, 3);
+    const day = AHEAD;
     // The day's ceiling reached by everyone else.
     await runInDurableObject(box, (_o, state) => {
       state.storage.kv.put(`${MAILBOX_WRONG_CEILING.name}@${day}`, MAILBOX_WRONG_CEILING.max);

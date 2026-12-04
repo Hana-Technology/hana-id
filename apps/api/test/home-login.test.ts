@@ -320,6 +320,9 @@ describe('POST /v1/home/login: what it opens', () => {
   });
 
   it('a contract rejection is answered as /v1/login’s and stays counted; a relay that never ran is given back', async () => {
+    // The day's row keyed by the clock (today()): start a second into a minute (helpers.ts startOfMinuteClock), or a UTC
+    // midnight between the relay and the read finds the next day's row empty.
+    await startOfMinuteClock();
     near.contract.create_session_and_derive = () => {
       throw new Error('some contract panic');
     };

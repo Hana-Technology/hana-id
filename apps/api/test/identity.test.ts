@@ -12,7 +12,7 @@ import { JWKS_MAX_AGE_S } from '../src/identity/public.ts';
 import { IdentitySignerError, WorkerSecretSigner, clearIdentitySignerCache, identityConfig, publicIdentityConfig, verifyEs256, workerSecretSigner } from '../src/identity/signer.ts';
 import { toMintRequest } from '../src/identity/token.ts';
 import { clearViewCaches } from '../src/views.ts';
-import { GOOGLE_ISS, ORIGIN, appHeaders, call, google, newSessionKey, seedApp, sessionBody, staleMarkers, uid, minuteHeadroom } from './helpers.ts';
+import { GOOGLE_ISS, ORIGIN, appHeaders, call, google, newSessionKey, seedApp, sessionBody, staleMarkers, startOfMinuteClock, uid, minuteHeadroom } from './helpers.ts';
 import { limiterKeys, mint, mintBody, publishedKids, randomPrk, setSlidingBucket, verifyToken } from './identity-helpers.ts';
 import { hanaHeaders, loginBody } from './login-helpers.ts';
 import { HOUR, VAULT, act, createShare, setSettings, setShare, spentSession, storedShare, vaultHeaders, vaultSetup } from './vault-helpers.ts';
@@ -143,6 +143,9 @@ describe('POST /v1/identity/token: a valid mint', () => {
   });
 
   it('counts one token per kid and hour and per app and day, after the response', async () => {
+    // Fixed hour and UTC-day rows: start a second into a minute (helpers.ts startOfMinuteClock), or an hour boundary
+    // between the read of `hour` and a mint counts it in the next hour's row.
+    await startOfMinuteClock();
     const { app, spk } = await sessionSetup();
     const hour = Math.floor(Date.now() / HOUR) * HOUR;
     const before = (await env.DB.prepare('SELECT count FROM identity_issuance_hourly WHERE hour = ?1 AND kid = ?2').bind(hour, ACTIVE_KID).first<{ count: number }>())?.count ?? 0;

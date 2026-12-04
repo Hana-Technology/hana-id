@@ -18,6 +18,7 @@ import { forgetVerifiedChains } from '../src/evm/sponsor-chain.ts';
 import { checksumEvmAddress, evmSponsorVar } from '../src/evm/sponsor-config.ts';
 import { AdminRpc } from '../src/rpc/admin.ts';
 import { addressOf } from './evm-mock.ts';
+import { startOfMinuteClock } from './helpers.ts';
 import { governanceViews, hana, member, orgApp, ownerChain, system } from './rpc-helpers.ts';
 
 type Hex = `0x${string}`;
@@ -101,7 +102,9 @@ function staffStatus(over: Partial<EvmRelayerStaffStatus> = {}): EvmRelayerStaff
     nextNonce: 7,
     halted: null,
     chainId: CHAIN,
-    day: Math.floor(NOW / 86_400_000),
+    // The relayer's UTC day when the status is made (the test's clock, not the file's NOW: a file that started before a
+    // midnight runs this after it).
+    day: Math.floor(Date.now() / 86_400_000),
     dayWei: 1_200_000_000_000_000n,
     gapSeen: null,
     unconfirmedRefusal: null,
@@ -253,6 +256,9 @@ describe('AdminRpc.systemStatus evmRelay', () => {
   });
 
   it('running: the address, balance, limits, today’s spend, waiting counts, the helper’s code against the pin, the last 5 staff actions', async () => {
+    // Today's spend is the status's UTC day: start a second into a minute (helpers.ts startOfMinuteClock), so the status
+    // made here and the view read of it fall in one day.
+    await startOfMinuteClock();
     governanceViews(ownerChain());
     const chain = fakeChain();
     const log = Array.from({ length: 7 }, (_, i) => entry(7 - i, i === 0 ? { action: 'cancel', nonce: 6, done: false, refused: 'nonce_mined' } : {}));
@@ -317,7 +323,7 @@ describe('AdminRpc.systemStatus evmRelay', () => {
       { reason: 'storage_inconsistent' },
     ] as const;
     for (const h of reasons) {
-      const relayer = fakeRelayer(staffStatus({ halted: { ...h, since: NOW - 300_000 } as never, day: Math.floor(NOW / 86_400_000) - 1 }));
+      const relayer = fakeRelayer(staffStatus({ halted: { ...h, since: NOW - 300_000 } as never, day: Math.floor(Date.now() / 86_400_000) - 1 }));
       const c = (await status(sponsorEnv(relayer))).evmRelay!.chains[0]!;
       expect(c.relayer, h.reason).toMatchObject({ ok: true, halted: { reason: h.reason, since: NOW - 300_000, slot: 'nonce' in h ? h.nonce : null, code: 'code' in h ? h.code : null, leakSeen: false }, spentTodayWei: '0' });
     }

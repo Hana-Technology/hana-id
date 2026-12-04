@@ -4,7 +4,10 @@
 import { describe, expect, it } from 'vitest';
 import { DEV_LIMITS, PRODUCTION_LIMITS, appBudgetShare, generalPool, limitsFor, namedAppShare, parseAppShares, parseTighterLimits, tighten, type Limits } from '../src/limits.ts';
 import { newChallengeId } from '../src/challenge-id.ts';
-import { captureLogs, env, harness, seedApp, sessionCommitment, uid, type Harness, type TestApp } from './helpers.ts';
+import { AHEAD, captureLogs, env, harness, seedApp, sessionCommitment, uid, type Harness, type TestApp } from './helpers.ts';
+
+// A UTC morning a year ahead of the real clock (helpers.ts AHEAD), never a fixed date.
+const morning = AHEAD + 8 * 3_600_000;
 
 const maxOf = (limits: readonly { name: string; max: number }[], name: string) => limits.find((l) => l.name === name)!.max;
 const startBody = (h: Harness, app: TestApp, email: string) => ({ pk: app.pk, email, purpose: 'session', commitment: sessionCommitment(app.scope, h.clock.now).json });
@@ -88,6 +91,8 @@ describe('EMAIL_TIGHTER_LIMITS (D793)', () => {
 
   it('applies to start: the per-IP day, the per-address day from one requester and the /24 day', async () => {
     const h = await harness({ env: { ...env, ENV_NAME: `sandbox-d${uid()}`, EMAIL_TIGHTER_LIMITS: JSON.stringify({ ipStart: { perDay: 3 }, mailboxIpCodes: { perDay: 2 }, aggStart: { perDay: 4 } }) } });
+    // The run moves 140 minutes on and counts one UTC day: from a morning, never across a midnight.
+    h.clock.now = morning;
     const app = await seedApp(h);
     // The per-IP day: 3 starts across the day (spaced past every 10-minute and 15-minute window), the 4th refused.
     const ip = freshIp();

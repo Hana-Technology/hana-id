@@ -423,8 +423,10 @@ describe('migrations-usage 0008 on a ledger that already holds events', () => {
       expect(rules[0]!.def).toContain('home_login');
       expect((await q(event({ request_id: 'after-home-0001', endpoint: 'home_login', app_id: null, uid: undefined })))[0]!.r).toBe(true);
       // The report is callable by the same two roles and by nobody else; the writer still only through functions.
+      // The events' UTC day (at_ms is the file's NOW), not the database's today: a file loaded before a midnight runs this after it.
+      const day = new Date(NOW).toISOString().slice(0, 10);
       for (const role of ['usage_writer', 'usage_admin'] as const) {
-        const rows = await old.asRole(role, () => old.query<{ kind: string; home_logins: string }>("SELECT kind, home_logins::text FROM usage.org_report('org_legacy', (now() AT TIME ZONE 'UTC')::date, (now() AT TIME ZONE 'UTC')::date, 'day')"));
+        const rows = await old.asRole(role, () => old.query<{ kind: string; home_logins: string }>("SELECT kind, home_logins::text FROM usage.org_report('org_legacy', $1::date, $1::date, 'day')", [day]));
         expect(rows.map((r) => [r.kind, r.home_logins]).sort()).toEqual([['app', '0'], ['home', '1'], ['scope', '0']]);
       }
       expect((await old.query<{ ok: boolean }>("SELECT has_function_privilege('public', 'usage.org_report(text, date, date, text, text[], timestamptz)', 'EXECUTE') AS ok"))[0]!.ok).toBe(false);

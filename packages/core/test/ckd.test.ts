@@ -101,6 +101,33 @@ describe('CKD client', () => {
     expect(publicKey.AppPublicKeyPV.pk1).toBe(g1(G1.BASE.multiply(a)));
     expect(publicKey.AppPublicKeyPV.pk2).toBe(`bls12381g2:${base58.encode(G2.BASE.multiply(a).toRawBytes(true))}`);
   });
+
+  it('never makes the identity app key, which the API and the contract refuse (D969): its scalar is in [1, n − 1]', () => {
+    // The texts hana-signer refuses (`sessions.rs` G1_IDENTITY_KEY / G2_IDENTITY_KEY): 0xc0, then zeros.
+    const g1Identity = `bls12381g1:${base58.encode(G1.ZERO.toRawBytes(true))}`;
+    const g2Identity = `bls12381g2:${base58.encode(G2.ZERO.toRawBytes(true))}`;
+    expect(g1Identity).toBe('bls12381g1:83VnBdpeT9ioHuUTBD2zcitXg7JqNiebUs5yxDaYaLgZYDLLk2gayHrJKNyRt4vBQB');
+    expect(g2Identity).toBe(
+      'bls12381g2:2995BcogDeU9PQxbssLWhG9J76ubezYVpjbceWnwcmRs9ypA2vYDikf8mpuzankQX6WMsDockieKarmDerS2xTPzR1dktiHiGkjvPpRYpDip6unu4WgtPqeCPtxqppMzuGwy',
+    );
+    // A random draw that would reduce to 0 (all zeros, or n itself) is refused, never turned into a = 0.
+    const n = bls.fields.Fr.ORDER;
+    const real = bls.utils.randomPrivateKey;
+    for (const draw of [new Uint8Array(32), Uint8Array.from(Buffer.from(n.toString(16).padStart(64, '0'), 'hex'))]) {
+      bls.utils.randomPrivateKey = () => Uint8Array.from(draw);
+      try {
+        expect(() => newAppKey()).toThrow(/out of range/);
+      } finally {
+        bls.utils.randomPrivateKey = real;
+      }
+    }
+    for (let i = 0; i < 8; i++) {
+      const { a, publicKey } = newAppKey();
+      expect(a > 0n && a < n).toBe(true);
+      expect(publicKey.AppPublicKeyPV.pk1).not.toBe(g1Identity);
+      expect(publicKey.AppPublicKeyPV.pk2).not.toBe(g2Identity);
+    }
+  });
 });
 
 describe('pinned network key', () => {

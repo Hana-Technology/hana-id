@@ -428,6 +428,12 @@ export function budgetLeft(chain: Readonly<EvmSponsorChainConfig>, spent: { app:
 const utcDay = (now: number): string => new Date(Math.floor(now / DAY) * DAY).toISOString().slice(0, 10);
 
 /**
+ * D956: a budget or failure slot `spend` refused for its time (`closed`: the request reached it over 5 s after its UTC
+ * day ended), not for its total: a short retry, never "used up for today". Nothing was counted.
+ */
+const budgetLate = (ctx: Ctx): Response => done(ctx, 503, { error: 'Try again', code: 'rate_limiter_unavailable', retryAfterS: 1 }, { 'retry-after': '1' });
+
+/**
  * Takes the worst case from the app's day budget, then the env's; a refusal by the env's gives the app's back. Each
  * `spend` is atomic in its object, so concurrent requests can never take more than a budget holds. Writes the day's
  * `evm_relay_budget_high` past budgetAlertPct.
@@ -437,12 +443,14 @@ async function reserveBudget(env: Env, ctx: Ctx, app: App, chain: Readonly<EvmSp
   let r;
   try {
     const a = await limiter(env, appSubject(app)).spend(name, DAY, chain.appDailyBudgetWei.toString(), amount.toString(), now);
+    if (!a.ok && a.closed) return { ok: false, response: budgetLate(ctx) };
     if (!a.ok) return { ok: false, response: done(ctx, 429, { error: "This app's daily sponsorship budget is used up, try again later", code: 'app_budget_exhausted', retryAfterS: a.retryAfterS }, { 'retry-after': String(a.retryAfterS) }) };
     r = await limiter(env, envBudgetSubject(chain.chainId)).spend(name, DAY, chain.dailyBudgetWei.toString(), amount.toString(), now);
     if (!r.ok) await limiter(env, appSubject(app)).giveBack(name, DAY, amount.toString(), now);
   } catch {
     return { ok: false, response: reject(ctx, 503, 'rate_limiter_unavailable', 'Try again') };
   }
+  if (!r.ok && r.closed) return { ok: false, response: budgetLate(ctx) };
   const spent = BigInt(r.spent);
   if (spent * 100n >= chain.dailyBudgetWei * BigInt(EVM_SPONSOR_LIMITS.budgetAlertPct)) await noteEvent(env, ctx, 'evm_relay_budget_high', [String(chain.chainId), utcDay(now)], { day: utcDay(now), chainId: chain.chainId, spentWei: spent.toString(), budgetWei: chain.dailyBudgetWei.toString(), thresholdPct: EVM_SPONSOR_LIMITS.budgetAlertPct }, now);
   if (!r.ok) return { ok: false, response: done(ctx, 429, { error: 'The daily sponsorship budget is used up, try again later', code: 'budget_exhausted', retryAfterS: r.retryAfterS }, { 'retry-after': String(r.retryAfterS) }) };
@@ -1002,6 +1010,7 @@ async function sendChecked(env: Env, ctx: Ctx, app: App, config: EvmSponsorConfi
   }
   if (!slot.ok) {
     await Promise.all([unmark(), giveBack(env, shared, sharedAt)]);
+    if (slot.closed) return budgetLate(ctx);
     return done(ctx, 429, { error: 'Too many failed sponsored actions today, try again tomorrow', code: 'too_many_failures', retryAfterS: slot.retryAfterS }, { 'retry-after': String(slot.retryAfterS) });
   }
   const freeSlot = () => limiter(env, failures).giveBack(FAILURES, DAY, '1', sharedAt).catch(() => undefined);

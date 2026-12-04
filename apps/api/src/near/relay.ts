@@ -282,6 +282,12 @@ async function quota(env: Env, ctx: Ctx, windows: Window[], now: number = Date.n
 
 
 /**
+ * D956: a budget `spend` refused for its time (`closed`: the request reached it over 5 s after its UTC day ended), not
+ * for its total: a short retry, never "used up for today". Nothing was counted.
+ */
+const budgetLate = (ctx: Ctx): Response => reject(ctx, 503, 'rate_limiter_unavailable', 'Try again', { 'retry-after': '1' });
+
+/**
  * Takes the worst case from the app's day budget, then from the env's (D736: the app's is below the env's, so one app
  * can't use up the day); a refusal by the env's gives the app's back. Writes the day's alert past budgetAlertPct.
  */
@@ -290,12 +296,14 @@ async function reserveBudget(env: Env, ctx: Ctx, app: App, config: NearRelayConf
   let r;
   try {
     a = await limiter(env, `app:${app.id}`).spend(BUDGET_WINDOW, DAY, config.appDailyBudgetYocto.toString(), amount.toString(), now);
+    if (!a.ok && a.closed) return { ok: false, response: budgetLate(ctx) };
     if (!a.ok) return { ok: false, response: reject(ctx, 429, 'app_budget_exhausted', "This app's daily NEAR relay budget is used up, try again later", { 'retry-after': String(a.retryAfterS) }) };
     r = await limiter(env, BUDGET_SUBJECT).spend(BUDGET_WINDOW, DAY, config.dailyBudgetYocto.toString(), amount.toString(), now);
     if (!r.ok) await limiter(env, `app:${app.id}`).giveBack(BUDGET_WINDOW, DAY, amount.toString(), now);
   } catch {
     return { ok: false, response: reject(ctx, 503, 'rate_limiter_unavailable', 'Try again') };
   }
+  if (!r.ok && r.closed) return { ok: false, response: budgetLate(ctx) };
   const spent = BigInt(r.spent);
   if (spent * 100n >= config.dailyBudgetYocto * BigInt(NEAR_RELAY_LIMITS.budgetAlertPct)) await noteBudgetHigh(env, ctx, spent, config.dailyBudgetYocto, now);
   if (!r.ok) return { ok: false, response: reject(ctx, 503, 'relay_budget_exhausted', "The NEAR relay's daily budget is used up, try again later", { 'retry-after': String(r.retryAfterS) }) };

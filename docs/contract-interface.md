@@ -1,6 +1,6 @@
 # hana-signer contract interface (batch A, A.2, B, governance and email login)
 
-Last verified against code: 2026-12-04 (branch `chore/contract-toolchain-upgrade`, from `next` @ `eeff1265`, not merged, not deployed: the intro's toolchain step (near-sdk 5.30.2 after PR 197's review, Rust 1.95.0, no layout or path change; near-sdk's `PublicKey` now also parses `ml-dsa-65:` keys), the wasm size and the gas figures re-measured on 5.30.2, with 5.31.0's beside them); 2026-11-10 (branch `docs/tidy-deployed-1110`: the intro and the v3 and v4 "Changed in" sections say what sandbox-dev runs: v4, code hash `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`; the "not merged, not deployed" notes in the older clauses are history); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6: state v4, the exit client, the audience-shape rule, event version 1.3.0, gas); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6, the exit client: state version 4, `exit_clients`, `pending_exit_clients`, `exit_window`, `set_exit_clients`, `exit_session_opened`, the audience-shape rule, the gas of an exit login, D468, D480–D494); 2026-11-09 (branch `fix/before-mainnet-sweep`: the API's gas list without the methods it no longer relays, D456; the contract is unchanged); 2026-11-04 (branch `fix/sessions-allow-list`: "No claim allow-list on chain", the API's allow-list on every relayed token, D271, D274); 2026-11-02 (branch `feat/email-login-6`: the API's gas values in the conventions and in "Gas
+Last verified against code: 2026-12-04 (branch `fix/refuse-identity-app-key`, from `next` @ `afaff4a7`, not merged, not deployed: `derive_key`'s and `create_session_and_derive`'s new refusal `BLS key is the identity point`, the security note "The app key is never the identity", its gas in "Gas and size after the toolchain step", D969; no method, argument, layout, path or state changed); 2026-12-04 (branch `chore/contract-toolchain-upgrade`, from `next` @ `eeff1265`, not merged, not deployed: the intro's toolchain step (near-sdk 5.30.2 after PR 197's review, Rust 1.95.0, no layout or path change; near-sdk's `PublicKey` now also parses `ml-dsa-65:` keys), the wasm size and the gas figures re-measured on 5.30.2, with 5.31.0's beside them); 2026-11-10 (branch `docs/tidy-deployed-1110`: the intro and the v3 and v4 "Changed in" sections say what sandbox-dev runs: v4, code hash `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`; the "not merged, not deployed" notes in the older clauses are history); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6: state v4, the exit client, the audience-shape rule, event version 1.3.0, gas); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6, the exit client: state version 4, `exit_clients`, `pending_exit_clients`, `exit_window`, `set_exit_clients`, `exit_session_opened`, the audience-shape rule, the gas of an exit login, D468, D480–D494); 2026-11-09 (branch `fix/before-mainnet-sweep`: the API's gas list without the methods it no longer relays, D456; the contract is unchanged); 2026-11-04 (branch `fix/sessions-allow-list`: "No claim allow-list on chain", the API's allow-list on every relayed token, D271, D274); 2026-11-02 (branch `feat/email-login-6`: the API's gas values in the conventions and in "Gas
 of the email login calls", D155); 2026-11-02 (branch `feat/batch-c-6`: the security note on unregistered clients names the
 console sink scope; the owner-action nonce is now also recomputed by the API's precheck, against the contract's
 `test_fixture.json`); 2026-11-02 (branch `docs/consistency-pass`: the conventions' gas note points at the
@@ -1215,9 +1215,13 @@ scope, whatever its `clients` and `allow_shared` (panic `No such scope` if it do
 `Paused` (first),
 `No such session` (missing, revoked, or opened before `sessions_valid_from_ms`), `Session expired`, `Session use limit reached`,
 `Wrong counter (replayed or out of order)`, `Bad session key`, `Signature must be 64 bytes`, `Invalid session signature`,
-`BLS key too long` (pk1/pk2 > 512 bytes), `Sign-in method is linked to an account` (the path's own identity is now a
-member, pending or active, of an account: a session it opened on its own path before joining can't make a second
-wallet, D136). Increments `used`, records the path identity's key in `opened` if it isn't there yet (it "has a
+`BLS key too long` (pk1/pk2 > 512 bytes), `BLS key is the identity point` (pk1 is exactly
+`bls12381g1:83VnBdpeT9ioHuUTBD2zcitXg7JqNiebUs5yxDaYaLgZYDLLk2gayHrJKNyRt4vBQB` or pk2 exactly
+`bls12381g2:2995BcogDeU9PQxbssLWhG9J76ubezYVpjbceWnwcmRs9ypA2vYDikf8mpuzankQX6WMsDockieKarmDerS2xTPzR1dktiHiGkjvPpRYpDip6unu4WgtPqeCPtxqppMzuGwy`,
+the point at infinity, D969: see [Security notes](#security-notes-for-reviewers), "The app key is never the
+identity"; checked with the length, before the use is counted, so no MPC request is made), `Sign-in method is linked to an account` (the path's own
+identity is now a member, pending or active, of an account: a session it opened on its own path before joining can't
+make a second wallet, D136). Increments `used`, records the path identity's key in `opened` if it isn't there yet (it "has a
 wallet"; ≈ 113 bytes once per identity, contract-paid), then calls the MPC:
 
 ```json
@@ -1261,7 +1265,8 @@ attach **250 Tgas** (D155); [Gas of the email login calls](#gas-of-the-email-log
 - No counter argument (always 1) and no callback. `signature` is over `session_message(1, CKD payload)`.
 - Panics: every `create_session` panic, in its order, then every `derive_key` panic. Any of them aborts the whole
   call: no session, no queue entry, no MPC request. So a bad signature, a 63-byte signature, a signature over
-  another counter or other BLS keys, or `BLS key too long` leaves the token reusable for a corrected call.
+  another counter or other BLS keys, `BLS key too long` or `BLS key is the identity point` (D969) leaves the token
+  reusable for a corrected call.
 - The transaction result is the MPC's `{big_y, big_c}`, as for `derive_key`. On success the session has `used = 1`.
 - If the MPC receipt fails (a later receipt, executor = the MPC account), the session stays committed with
   `used = 1`. Only a session with `max_uses ≥ 2` can then retry, with `derive_key` and counter 2.
@@ -1512,6 +1517,17 @@ minimum (mainnet runs 88, testnet 89). `env::p256_verify`, which passkeys need, 
 contract doesn't call it yet, so the wasm doesn't import it. Storage per session, account and link is unchanged
 (same layout: `v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path`; the root `STATE` is 897 B on v3
 and 921 B on v4 with either build).
+
+**The identity-key refusal (D969, 2026-12-04; ships in the same upgrade).** Two exact string comparisons in
+`derive_with`. Measured with `login_gas_across_the_toolchain_step` on `next` @ `afaff4a7` and then on this change, same
+machine: `derive_key` 4.942 → 4.943 Tgas in all (2.914 → 2.915 in the signer's receipt), +0.001;
+`create_session_and_derive` (first login) 22.281 → 22.326 (20.211 → 20.256). Most of that second figure is not the
+check: `create_session`, which never reaches it, moved +0.030 between the same two runs, and the pinned old build,
+which didn't change, moved up to +0.021; the check itself costs about what it does in `derive_key`. Every attached
+value keeps its margin. The wasm grows by 371 bytes: 588,600 bytes as `deploy-contract` builds it (`--no-abi`; was
+588,229) and 600,368 with the ABI (was 599,989). Code hash of the `--no-abi` build, Rust 1.95.0 and cargo-near 0.22.0
+on macOS: `2Vv9ihzaKq1fWbP3isJgTtZJy8cJjUEg2PkVc7rUCKB3` (was `G3ywnF7wk5dcH2ky9n5Hnxwuvw38cS8FNuHdA344e9rA`; the
+same caveat on other machines). The ABI's body (69 functions and the schema) is byte-identical to the previous build's.
 
 ## Events (NEP-297)
 
@@ -1812,6 +1828,25 @@ prepays them. New view `session_key_in_use` (also covers revoked, unexpired sess
   learns nothing. Since v3 a bare `create_session` needs the session key's proof of possession (D137), so a published
   token can't be used to occupy a session key with another session (which, for a linked login, a careless recovery
   could have turned into an unlinked derivation; callers follow the recovery rule under `create_session_and_derive`).
+- **The app key is never the identity (D969).** The MPC encrypts its answer to the caller's app key `(pk1, pk2) =
+  (a·G1, a·G2)`: `big_c = msk·H + y·a·G1`. NEAR's MPC contract deliberately accepts the identity point (`a = 0`) "to
+  support use cases where the derived key is intentionally public" (near/mpc `crates/contract/src/api/ckd.rs`); then
+  `big_c` is the wallet's secret itself, in a public receipt. `derive_key` and `create_session_and_derive` refuse an
+  app key whose pk1 or pk2 is the identity (`BLS key is the identity point`), in `derive_with`, the one place the
+  contract calls the MPC, beside the length check, before the use is counted and before any MPC request. The MPC
+  accepts exactly one text for each identity: its key types take exactly 48 / 96 bytes in base58 (one text per byte
+  string), and the host's decompression (blst) needs the compression flag and, with the infinity flag, every other
+  bit zero (`0xc0` then zeros); uncompressed forms and other lengths don't parse. So the check is two exact string
+  comparisons (gas: [Gas and size after the toolchain step](#gas-and-size-after-the-toolchain-step-sandbox-2026-12-04)).
+  **What it doesn't do.** Whoever holds a session key chooses the app key at every derive (a session isn't bound to one
+  app key), so they can already get the secret privately with a key of their own, and a key whose `a` is publicly
+  known (`a = 1`, the generators, or any small `a`) makes the answer as readable as the identity does; nothing on
+  chain can tell such a key from a random one. The refusal stops an accidental public answer (a client bug, a direct
+  caller unaware of the MPC's rule) and keeps the contract in step with the API (`apps/api/src/bls.ts`
+  `appKeyProblem`, which refuses every encoding with the infinity flag); it isn't a defence against a session key
+  holder. Other degenerate keys are refused by the MPC itself, after this contract has counted the use: an off-curve
+  or badly encoded point (`malformed BLS12-381 G1 point` / `G2 point`), a point outside the prime-order subgroup (every
+  small-order point is one) or a pk1 and pk2 with different scalars (`app public key check failed`).
 - **No PII check on chain.** The contract ignores claims it doesn't use (see Token verification), so it never
   refuses a token for carrying `email`, `name` or `hd`. The API and the vault refuse such tokens on the paths they
   control; a direct caller isn't bound by that.

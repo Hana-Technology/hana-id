@@ -15,6 +15,7 @@ import { usageTransport } from '../src/usage/record.ts';
 import { EVM_SPONSOR_LIMITS } from '../src/evm/sponsor-checks.ts';
 import { maxStartingFees, sponsorGasLimit } from '../src/evm/op-fee.ts';
 import { encodeExecuteCalldata } from '@hana-id/core/evm-sponsor';
+import { RateLimiter } from '../src/rate-limiter.ts';
 import { appHeaders, call, midDayAhead, ORIGIN, seedApp, type SeededApp, staleMarkers, startOfMinuteClockAhead } from './helpers.ts';
 import { vaultHeaders } from './vault-helpers.ts';
 import { isEvmSponsorPrepareResponse, isEvmSponsorSendResponse, isEvmSponsorStatusResponse } from '../../../packages/core/src/api-types.ts';
@@ -349,6 +350,76 @@ describe('POST /v1/evm/sponsor/send: a delegated account', () => {
     expect([again.status, a.status, a.transactionHash, a.replay]).toEqual([200, 'executed', b.transactionHash, true]);
     expect(s.chain.calls).toEqual([]);
     expect(s.relayer.sends.length).toBe(1);
+  });
+
+  /**
+   * D956: the clock across a UTC midnight, set by the test itself, replacing the file's (which keeps hours from a
+   * midnight): the last midnight before the real time, so no object this file uses later is left with a clock ahead (the
+   * env's objects start empty in every test; the app's, the user's and the account's are new). It runs from 20 s before
+   * the midnight until the first `spend` of `name`, then jumps to `afterMs` past it and runs at a tenth of real speed, so
+   * what follows stays inside (or outside) the 5 s the ended day still takes counts however loaded the machine.
+   */
+  const acrossMidnight = (name: string, afterMs: number) => {
+    const real = () => new Date().getTime();
+    const midnight = Math.floor(real() / DAY_MS) * DAY_MS;
+    const started = real();
+    let jumped: number | null = null;
+    vi.spyOn(Date, 'now').mockImplementation(() => (jumped === null ? midnight - 20_000 + (real() - started) : midnight + afterMs + Math.floor((real() - jumped) / 10)));
+    const spend = RateLimiter.prototype.spend;
+    vi.spyOn(RateLimiter.prototype, 'spend').mockImplementation(function (this: RateLimiter, ...a: Parameters<RateLimiter['spend']>) {
+      if (a[0] === name && jumped === null) jumped = real();
+      return spend.apply(this, a);
+    });
+    return { midnight, jumped: () => jumped !== null };
+  };
+  const DAY_MS = 86_400_000;
+  /** A budget-style total of `subject`'s `name` in the window starting at `start` (null: none). */
+  const totalAt = (subject: string, name: string, start: number) => runInDurableObject(env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(subject)), (_i, state) => state.storage.kv.get<string>(`budget:${name}@${start}`) ?? null);
+  const WEI = `evm-sponsor:${LOCAL_CHAIN}:wei`;
+
+  it('D956: a reservation timed just before a UTC midnight that reaches the budgets just after it is given back in its own day, exactly', async () => {
+    const clock = acrossMidnight(WEI, 200);
+    const s = await setup();
+    const res = await send(s, signedSend(s.user).body);
+    expect([res.status, (await body(res)).status]).toEqual([200, 'executed']);
+    const row = await env.DB.prepare('SELECT created_at, reserved_wei, settled_wei FROM evm_sponsor_sends').first<{ created_at: number; reserved_wei: string; settled_wei: string }>();
+    // Reserved at a time before the midnight, counted by the budgets after it.
+    expect([row!.created_at < clock.midnight, clock.jumped(), row!.settled_wei]).toEqual([true, true, '9000000000000']);
+    expect(BigInt(row!.reserved_wei)).toBeGreaterThan(9_000_000_000_000n);
+    const dayBefore = (subject: string) => totalAt(subject, WEI, clock.midnight - DAY_MS);
+    // The reservation's day holds exactly what the batch cost; the new day nothing of it (before D956: the whole
+    // reservation, its give-back naming the day before and so doing nothing).
+    expect([await dayBefore(`app:${s.app.id}`), await dayBefore(`evm-sponsor:budget:${LOCAL_CHAIN}`)]).toEqual(['9000000000000', '9000000000000']);
+    expect([await appSpent(s.app), await envSpent()]).toEqual([0n, 0n]);
+  });
+
+  it('D956: a send timed before a UTC midnight whose failure slot or budget it reaches over 5 s after it: 503 rate_limiter_unavailable, retry in 1 s, nothing counted in either day; the retry counts today', async () => {
+    for (const name of ['evm-sponsor:failures', WEI]) {
+      vi.restoreAllMocks();
+      for (const shared of [`evm-sponsor:global:${LOCAL_CHAIN}`, `evm-sponsor:budget:${LOCAL_CHAIN}`]) await runInDurableObject(env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(shared)), async (_i, state) => state.storage.deleteAll());
+      const clock = acrossMidnight(name, 6000);
+      const s = await setup();
+      const signed = signedSend(s.user);
+      const res = await send(s, signed.body);
+      const b = await body(res);
+      // What the partner gets: a short retry, never "used up for today" (the wallet's "couldn't send this action right now").
+      expect([res.status, b.code, b.retryAfterS, res.headers.get('retry-after'), clock.jumped()], name).toEqual([503, 'rate_limiter_unavailable', 1, '1', true]);
+      expect(s.relayer.sends).toEqual([]);
+      const days = [clock.midnight - DAY_MS, clock.midnight];
+      const counted = async () => [
+        ...(await Promise.all(days.map((d) => totalAt(`app:${s.app.id}`, WEI, d)))),
+        ...(await Promise.all(days.map((d) => totalAt(`evm-sponsor:budget:${LOCAL_CHAIN}`, WEI, d)))),
+        await totalAt(`evm-sponsor:failures:${s.userId}`, 'evm-sponsor:failures', clock.midnight),
+      ];
+      // Neither budget counted anything in either day, nor the failure slot today. (Refused at the budget, the slot was
+      // taken in the day before, which had closed by its give-back: that day takes no counts any more, so it is moot.)
+      expect((await counted()).map((v) => BigInt(v ?? '0')), name).toEqual([0n, 0n, 0n, 0n, 0n]);
+      // The retry is timed afresh, after the midnight: sent, and counted today only.
+      const again = await send(s, signed.body);
+      expect([again.status, (await body(again)).status], name).toEqual([200, 'executed']);
+      expect([await appSpent(s.app), await envSpent()], name).toEqual([9_000_000_000_000n, 9_000_000_000_000n]);
+      expect([await totalAt(`app:${s.app.id}`, WEI, days[0]!), await totalAt(`evm-sponsor:budget:${LOCAL_CHAIN}`, WEI, days[0]!)], name).toEqual([null, null]);
+    }
   });
 
   it('drops an authorization the account no longer needs (already delegated to the pinned delegate)', async () => {

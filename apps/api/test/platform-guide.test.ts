@@ -321,6 +321,10 @@ describe('docs/platform-guide.md', () => {
       { method: 'GET', path: get.path, body: new Uint8Array(0), timestampMs: vectors.timestampMs, nonce: get.headers['Journear-Nonce'] },
     );
     const req = new Request(`https://api.test${get.path}`, { method: 'GET', headers: { ...headers, 'cf-connecting-ip': freshIp() } });
+    // This isolate's clock at the vectors' time too (after the key is seeded on the real one, as D1's rules want): the
+    // vectors are signed at a fixed time (2027-01-15 08:00 UTC), and the key's nonce object reads its own clock (the
+    // greatest of it and the caller's, D935), which on the real one would call the request stale from a minute after it.
+    vi.spyOn(Date, 'now').mockReturnValue(vectors.timestampMs + 1000);
     const res = await deliver(req, vectors.timestampMs + 1000);
     expect(res.status, await res.clone().text()).toBe(200);
   });

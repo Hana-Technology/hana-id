@@ -23,9 +23,10 @@ import {
   type MailboxLimits,
 } from '../src/limits.ts';
 import { ADDRESS_OWNER_CHALLENGES } from '../src/limits.ts';
-import { env, harness, mailboxObject, seedApp, seedPlan, sessionCommitment, uid, type Harness, type TestApp } from './helpers.ts';
+import { AHEAD, env, harness, mailboxObject, seedApp, seedPlan, sessionCommitment, uid, type Harness, type TestApp } from './helpers.ts';
 
-const morning = Date.UTC(2027, 2, 10, 8, 0, 0);
+// A UTC morning a year ahead of the real clock (helpers.ts AHEAD), never a fixed date.
+const morning = AHEAD + 8 * 3_600_000;
 let ipSeq = Math.floor(Math.random() * 10_000);
 const freshIp = () => `10.${Math.floor(ipSeq / 250) % 250}.${ipSeq++ % 250}.7`;
 const gmail = (tag: string) => `${tag}${uid().replace(/[^a-z0-9]/gu, '')}@gmail.com`;

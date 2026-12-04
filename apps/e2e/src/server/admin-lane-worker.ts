@@ -57,6 +57,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ed25519 } from '@noble/curves/ed25519';
+import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS } from '@hana-id/console-core';
 import { toHex } from '@hana-id/core';
 import { type ExecuteInput, signAuthorization, signExecute } from '@hana-id/core/evm-sponsor';
 import { signWalletProof, walletProofMessage } from '@hana-id/core/identity';
@@ -724,7 +725,10 @@ async function linkingSeed(): Promise<Record<string, unknown>> {
   const now = Date.now();
   db.prepare("INSERT INTO scopes (scope_id, org_id, environment, first_session_at, created_at, assigned_at) VALUES (?, ?, 'test', ?, ?, ?)").run(scopeId, orgId, now, now, now);
   const apps = { before: { id: `app_link${n}coffee`, name: 'Coffee Club' }, own: { id: `app_link${n}stamps`, name: 'Stamp Rally Passport' } };
-  const insertApp = db.prepare("INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, user_ids) VALUES (?, ?, ?, ?, ?, 'active', 'free', ?)");
+  // With a new app's limits, as every writer names them (D967).
+  const insertApp = db.prepare(
+    `INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, session_ttl_ms, idle_ttl_ms, user_ids) VALUES (?, ?, ?, ?, ?, 'active', 'free', ${DEFAULT_SESSION_TTL_MS}, ${DEFAULT_IDLE_TTL_MS}, ?)`,
+  );
   insertApp.run(apps.before.id, apps.before.name, scopeId, orgId, `pk_test_link${n}coffee`, 'scope');
   db.prepare('UPDATE scopes SET app_user_ids = 1 WHERE scope_id = ?').run(scopeId);
   insertApp.run(apps.own.id, apps.own.name, scopeId, orgId, `pk_test_link${n}stamps`, 'app');

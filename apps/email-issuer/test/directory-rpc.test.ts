@@ -26,6 +26,14 @@ const LIMIT = DIRECTORY_READ_LIMIT;
 const ALERT_AFTER = DIRECTORY_DAILY_ALERT_AFTER;
 const CALLS = DIRECTORY_CALL_LIMIT;
 const WIDE = DIRECTORY_WIDE_SEARCH_LIMIT;
+/**
+ * A UTC midnight a year ahead of the real clock, for the read-limit tests that run the limiter at simulated times (the
+ * tests' env honours a caller's time, `LIMITER_TRUST_CALLER_CLOCK`). Never a fixed date: a read sets its object's alarm
+ * a day after the read's simulated time, the runtime rings at once an alarm whose time the real clock has passed, and
+ * the alarm sweeps the stored day by the real clock (two days after it, everything goes). Fixed 2026-12-02 times lost
+ * their counts that way on 2026-12-04; ahead of the real clock, the alarm never rings during a run.
+ */
+const AHEAD = Math.floor(Date.now() / DAY) * DAY + 365 * DAY;
 
 const b64url = (data: string | Uint8Array): string => {
   const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
@@ -415,7 +423,7 @@ describe('the read limit (D951: 300 records in any 5 minutes per staff email, re
 
   it('exactly at the limit passes, one over is refused with when to try again; a page past what is left is cut to it', async () => {
     const lim = limiter('edge@hana.example');
-    const t = Date.UTC(2026, 11, 2, 10, 0, 0);
+    const t = AHEAD + 10 * HOUR;
     expect(await lim.takeDirectoryRows(DIRECTORY_READ_POLICY, 299, t)).toEqual({ ok: true, granted: 299, at: t });
     // 25 asked, 1 left: the grant is cut to it (the read's audit says budgetCut).
     expect(await lim.takeDirectoryRows(DIRECTORY_READ_POLICY, 25, t + 1000)).toEqual({ ok: true, granted: 1, at: t + 1000 });
@@ -430,7 +438,7 @@ describe('the read limit (D951: 300 records in any 5 minutes per staff email, re
 
   it('the window slides: reads leave it 5 minutes after they happened, oldest first, never all at once', async () => {
     const lim = limiter('slide@hana.example');
-    const t = Date.UTC(2026, 11, 2, 11, 0, 0);
+    const t = AHEAD + 11 * HOUR;
     for (const k of [0, 1, 2]) expect(await lim.takeDirectoryRows(DIRECTORY_READ_POLICY, 100, t + k * 2 * MIN)).toMatchObject({ ok: true, granted: 100 });
     // Full at t+4m: the first 100 leave at t+5m.
     expect(await lim.takeDirectoryRows(DIRECTORY_READ_POLICY, 1, t + 4 * MIN + 30_000)).toMatchObject({ ok: false, retryAfterMs: 30_000 });
@@ -450,7 +458,7 @@ describe('the read limit (D951: 300 records in any 5 minutes per staff email, re
 
   it('settling counts only what the read returned: the rest goes back to the window and the day', async () => {
     const lim = limiter('settle@hana.example');
-    const t = Date.UTC(2026, 11, 2, 12, 0, 0);
+    const t = AHEAD + 12 * HOUR;
     const g = await lim.takeDirectoryRows(DIRECTORY_READ_POLICY, 25, t);
     if (!g.ok) throw new Error('refused');
     expect(await lim.settleDirectoryRows(DIRECTORY_READ_POLICY, g, 3, t + 10)).toEqual({ claimed: null });
@@ -472,7 +480,7 @@ describe('the read limit (D951: 300 records in any 5 minutes per staff email, re
 
   it('two tabs at once can’t pass the limit by racing: concurrent takes are granted 300 in all, exactly', async () => {
     const lim = limiter('race@hana.example');
-    const t = Date.UTC(2026, 11, 2, 13, 0, 0);
+    const t = AHEAD + 13 * HOUR;
     const all = await Promise.all(Array.from({ length: 20 }, () => lim.takeDirectoryRows(DIRECTORY_READ_POLICY, 25, t)));
     expect(all.reduce((n, g) => n + (g.ok ? g.granted : 0), 0)).toBe(LIMIT);
     expect(all.filter((g) => !g.ok)).toHaveLength(8);
@@ -600,7 +608,7 @@ describe('the call limit (D951 after PR 183’s review, the Tech Lead 2026-12-02
 
   it('exactly 30 calls pass in any 5 minutes and the 31st is refused with when to try again; calls that found nothing count, and are never given back', async () => {
     const staff = uniqStaff('calls');
-    const t = Date.UTC(2026, 11, 3, 10, 0, 0);
+    const t = AHEAD + DAY + 10 * HOUR;
     for (let k = 0; k < CALLS; k++) expect(await callAt(staff, 25, 0, t + k * 1000)).toMatchObject({ ok: true });
     // Every call returned nothing: no records counted, every call counted.
     const c = await limiter(staff).directoryReadCount(DIRECTORY_READ_POLICY, t + 30_000);
@@ -615,7 +623,7 @@ describe('the call limit (D951 after PR 183’s review, the Tech Lead 2026-12-02
 
   it('concurrent calls can’t pass 30 by racing: 45 at once, 30 granted', async () => {
     const lim = limiter(uniqStaff('callrace'));
-    const t = Date.UTC(2026, 11, 3, 11, 0, 0);
+    const t = AHEAD + DAY + 11 * HOUR;
     const all = await Promise.all(Array.from({ length: 45 }, () => lim.takeDirectoryRows(DIRECTORY_READ_POLICY, 1, t)));
     expect(all.filter((g) => g.ok)).toHaveLength(CALLS);
     expect(all.filter((g) => !g.ok).every((g) => !g.ok && g.kind === 'calls')).toBe(true);
@@ -623,7 +631,7 @@ describe('the call limit (D951 after PR 183’s review, the Tech Lead 2026-12-02
 
   it('both limits full: the refusal names the one that frees up later, and its time (a call needs room in both)', async () => {
     const staff = uniqStaff('both');
-    const t = Date.UTC(2026, 11, 3, 12, 0, 0);
+    const t = AHEAD + DAY + 12 * HOUR;
     // t: a call that found nothing; t+1m: 28 more that found nothing; t+2m: a call of 299 records.
     await callAt(staff, 5, 0, t);
     for (let k = 0; k < 28; k++) await callAt(staff, 1, 0, t + MIN);
@@ -643,7 +651,7 @@ describe('the call limit (D951 after PR 183’s review, the Tech Lead 2026-12-02
   it('what a call writes (the Workers Free plan’s Durable Object rows): a refused call nothing; a granted one a single row and no alarm; a short page one more', async () => {
     const staff = uniqStaff('cost');
     const lim = limiter(staff);
-    const t = Date.UTC(2026, 11, 3, 13, 0, 0);
+    const t = AHEAD + DAY + 13 * HOUR;
     // The first call of an object also stores who it counts for and sets the alarm once.
     await callAt(staff, 1, 1, t);
     const w = await countWrites(lim);
@@ -758,7 +766,7 @@ describe('the wide-search limit (D951 option a, the Tech Lead 2026-12-03: 5 sear
 
   it('exactly 5 wide searches pass in any 5 minutes, the 6th is refused with when to try again; narrow look-ups still pass; a wide search is never given back', async () => {
     const staff = uniqStaff('wide');
-    const t = Date.UTC(2026, 11, 3, 10, 0, 0);
+    const t = AHEAD + DAY + 10 * HOUR;
     for (let k = 0; k < WIDE; k++) expect(await take(staff, t + k * 1000, true, 25)).toMatchObject({ ok: true });
     expect(await take(staff, t + 10_000, true)).toEqual({ ok: false, kind: 'wide', limit: WIDE, windowMs: WINDOW, retryAfterMs: WINDOW - 10_000 });
     // A narrow look-up (a full address, an opened user, the list) still passes, and isn't a wide search.
@@ -777,7 +785,7 @@ describe('the wide-search limit (D951 option a, the Tech Lead 2026-12-03: 5 sear
 
   it('concurrent wide searches can’t pass 5 by racing: 12 at once, 5 granted, while narrow ones pass beside them', async () => {
     const staff = uniqStaff('widerace');
-    const t = Date.UTC(2026, 11, 3, 11, 0, 0);
+    const t = AHEAD + DAY + 11 * HOUR;
     const all = await Promise.all([...Array.from({ length: 12 }, () => take(staff, t, true)), ...Array.from({ length: 4 }, () => take(staff, t, false))]);
     expect(all.slice(0, 12).filter((g) => g.ok)).toHaveLength(WIDE);
     expect(all.slice(0, 12).filter((g) => !g.ok).every((g) => !g.ok && g.kind === 'wide')).toBe(true);
@@ -786,7 +794,7 @@ describe('the wide-search limit (D951 option a, the Tech Lead 2026-12-03: 5 sear
 
   it('the three limits together: the refusal is in time for all of them (the latest wins), and names the wide one only while a narrow look-up would pass', async () => {
     const staff = uniqStaff('three');
-    const t = Date.UTC(2026, 11, 3, 12, 0, 0);
+    const t = AHEAD + DAY + 12 * HOUR;
     // t: 25 narrow calls; t+1m: 5 wide searches. Calls (30) and wide searches (5) both full.
     for (let k = 0; k < CALLS - WIDE; k++) await take(staff, t, false);
     for (let k = 0; k < WIDE; k++) await take(staff, t + MIN, true);
@@ -812,7 +820,7 @@ describe('the wide-search limit (D951 option a, the Tech Lead 2026-12-03: 5 sear
 
   it('a refused wide search writes nothing (no object row, no alarm)', async () => {
     const staff = uniqStaff('widecost');
-    const t = Date.UTC(2026, 11, 3, 13, 0, 0);
+    const t = AHEAD + DAY + 13 * HOUR;
     for (let k = 0; k < WIDE; k++) await take(staff, t, true);
     const w = await countWrites(limiter(staff));
     try {
@@ -925,8 +933,8 @@ describe('the wide-search limit (D951 option a, the Tech Lead 2026-12-03: 5 sear
 
   it('a state stored by the build before the wide-search limit (entries without it) reads as no wide searches, and keeps its calls and records', async () => {
     const staff = uniqStaff('olderstate');
-    const t = Date.UTC(2026, 11, 3, 14, 0, 0);
-    const day = Date.UTC(2026, 11, 3);
+    const t = AHEAD + DAY + 14 * HOUR;
+    const day = AHEAD + DAY;
     await runInDurableObject(limiter(staff), (_o, state) => state.storage.kv.put('directory:state', { recent: [[t, 40, 3]], day, rows: 40 }));
     const c = await limiter(staff).directoryReadCount(DIRECTORY_READ_POLICY, t + 1000);
     expect([c.recent.count, c.calls!.count, c.wide!.count, c.today.count]).toEqual([40, 3, 0, 40]);

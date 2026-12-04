@@ -768,7 +768,8 @@ button.addEventListener('click', async () => {
   Journear Passport's API can't be reached for that call, the request fails with `api_unavailable` and
   `data.reason: 'share_unconfirmed'`; the user stays signed in, and the same request works once the API answers. With `'none'`, every page
   load is a new login, and an open tab's session ends after 2 hours without such a request (or your idle limit, if shorter). If the browser blocks storage (some private modes), the vault falls back to `'none'` and
-  `hana.warning` is `storage_unavailable`. `login()` resolves as soon as the wallet is ready; the vault then saves
+  `hana.warning` is `storage_unavailable`. The same if the browser's storage fails while a saved sign-in is being
+  opened at page load: the page starts signed out with that warning, and a sign-in then lasts for that tab only. `login()` resolves as soon as the wallet is ready; the vault then saves
   the session for reloads in the background (one API call). If that fails, the wallet keeps working in this tab,
   `hana.persistence` becomes `'none'` (with a `persistenceChanged` event; `useHana()` re-renders), and the next page
   load needs a new login; a reload within that moment after `login()` resolved is a new login too.

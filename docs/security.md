@@ -2234,8 +2234,12 @@ share's idle limit had passed with the key's. Now it is how every tab left alone
   the device's clock.
 - **A page load's unlock** gets the same 15 s limit (new: before, a stalled connection held the lock and the page's
   start for as long as the browser let it); with no answer the tab starts logged out and the record stays for the
-  next load, as before. One difference from a wake is left as it was: on a page load a non-JSON `401`, `404` or
-  `410` still deletes the record (the user signs in again).
+  next load, as before, and an answer that arrives after the 15 s is zeroed unread and never adopted. A response
+  that isn't the API's JSON deletes no record here either, whatever its status (new: before, a captive portal's or a
+  proxy's `401`, `404` or `410` page deleted the record and the user had to sign in again); the API's own JSON
+  `401`, `404`, `410` or refused counter still deletes it. A counter that can't be written after the API answered
+  starts the tab logged out with `warning: 'storage_unavailable'`, and a sign-in in that tab is then kept in that
+  tab only (`'none'`).
 - **Auto-approve.** A request that falls under the user's consent wakes a dormant session like any other request
   that uses the key, and is then signed with no person present: the code allowed this before D967 (and a test held
   it), but the share's 2 h idle limit made it fail in practice. With the default limits, an app with an accepted
@@ -2272,8 +2276,9 @@ signature. Nobody is signed out, and nobody's session grows past 12 h until they
 
 Tests: `packages/web/test/vault/persistence.test.ts` ("D967": the key zeroed at 2 h and the page told nothing, the
 quiet wake at 3 h and at 23 h, the end at 23 h 50 min, a wake without an answer (offline, 5xx, 429, a non-JSON
-page), several requests on one such wake, the 15 s limit on a wake and on a page load with a late answer zeroed, a
-counter that can't be written, an outage past the end, two tabs, sign-out, an app's own idle limit under and over
+page), several requests on one such wake, the 15 s limit on a wake and on a page load, each with a late answer
+zeroed and not adopted, a non-JSON answer on a page load deleting nothing, a counter that can't be written on a wake
+and on a page load, an outage past the end, two tabs, sign-out, an app's own idle limit under and over
 2 h, `'none'` mode), `share-check.test.ts` (no read while dormant), `auto-approve.test.ts`
 (a covered signature wakes and is auto-signed), against a fake API that judges a share's idle limit and end as the
 real one does (`harness.ts`); `apps/api/test/vault.test.ts` ("D967": still unlocked after 23 h unused, over at

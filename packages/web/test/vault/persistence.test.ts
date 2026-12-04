@@ -1798,7 +1798,7 @@ describe('D967: the default limits, 23 h 50 min after the sign-in at most and as
     expect(unlocks(browser)).toBe(3);
   });
 
-  it('a page load’s unlock is given up after the same 15 s: the tab starts signed out, the record stays, and the next load with the API back opens the wallet', async () => {
+  it('a page load’s unlock is given up after the same 15 s: the tab starts signed out, the record stays, an answer that arrives after that is zeroed and never adopted, and the next load opens the wallet', async () => {
     const { browser, first, addresses } = await loggedIn();
     await persisted(first);
     first.close();
@@ -1820,6 +1820,105 @@ describe('D967: the default limits, 23 h 50 min after the sign-in at most and as
     const third = await tab(browser, { config: day(browser.timers.now) });
     expect(await third.ready()).toMatchObject({ status: 'logged_in', addresses });
     expect(unlocks(browser)).toBe(2);
+    third.close();
+
+    // The API took the call, but its answer comes after the 15 s: the tab has started signed out and stays so, the
+    // K_s in the late answer is zeroed, and the next load finds the API's counter one ahead (a 409, then its retry).
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let n = 0;
+    browser.backend.overrides.set('/v1/vault/unlock', async () => {
+      n += 1;
+      if (n === 1) await held;
+      return undefined;
+    });
+    const ks = trackKs();
+    try {
+      const late = openTab(browser, { googleJwk: g.jwk, config: day(browser.timers.now) });
+      tabs.push(late);
+      late.hello();
+      await until(() => unlocks(browser) === 3, 'the unlock');
+      browser.timers.advance(UNLOCK_TIMEOUT_MS);
+      expect(await late.ready()).toMatchObject({ status: 'logged_out' });
+      release();
+      await until(() => ks.all.size >= 1, 'the late answer');
+      await sleepReal(20);
+      expect(ks.zeroed()).toBe(true);
+      expect(prkOf(late)).toBeUndefined();
+      expect(await statusOf(late)).toBe('logged_out');
+      expect(late.events.filter((e) => e.event === 'accountsChanged')).toHaveLength(0);
+      late.close();
+    } finally {
+      vi.restoreAllMocks();
+    }
+    const after = await tab(browser, { config: day(browser.timers.now) });
+    expect(await after.ready()).toMatchObject({ status: 'logged_in', addresses });
+    expect(unlocks(browser)).toBe(5);
+  });
+
+  it('a page load answered with a page that isn’t the API’s JSON (a captive portal or a proxy), also with status 401, 404 or 410, starts signed out and deletes nothing: the next load with the API back opens the wallet', async () => {
+    for (const status of [200, 401, 404, 410, 502]) {
+      const { browser, first, addresses } = await loggedIn();
+      await persisted(first);
+      first.close();
+      browser.timers.now += HOUR;
+      browser.backend.overrides.set('/v1/vault/unlock', () => new Response('<html><body>Sign in to this network</body></html>', { status, headers: { 'content-type': 'text/html' } }));
+      const second = await tab(browser, { config: day(browser.timers.now) });
+      expect(await second.ready(), String(status)).toMatchObject({ status: 'logged_out' });
+      expect(unlocks(browser)).toBe(1);
+      await sleepReal(20);
+      expect(await stored(browser), String(status)).toBeDefined();
+      expect(shareOf(browser).revoked).toBe(false);
+      second.close();
+      browser.backend.overrides.delete('/v1/vault/unlock');
+      const third = await tab(browser, { config: day(browser.timers.now) });
+      expect(await third.ready(), String(status)).toMatchObject({ status: 'logged_in', addresses });
+    }
+    // The API's own JSON 410 still deletes the record, as before.
+    const { browser, first } = await loggedIn();
+    await persisted(first);
+    first.close();
+    browser.timers.now += HOUR;
+    browser.backend.overrides.set('/v1/vault/unlock', () => apiError(410, 'share_expired'));
+    const second = await tab(browser, { config: day(browser.timers.now) });
+    expect(await second.ready()).toMatchObject({ status: 'logged_out' });
+    await until(async () => (await stored(browser)) === undefined, 'the record deleted');
+  });
+
+  it('a page load whose counter can’t be written (the storage fails after the API answered) starts signed out with the storage warning, the key the API sent zeroed and one call made; a sign-in in that tab is then kept in this tab only ("none")', async () => {
+    const browser = new Browser();
+    let failing = false;
+    browser.openStore = async () => {
+      const store = await openRecordStore(browser.idb);
+      return {
+        ...store,
+        update: async (key, record) => {
+          if (failing) throw new DOMException('The transaction was aborted', 'AbortError');
+          return store.update(key, record);
+        },
+      };
+    };
+    const { first } = await loggedIn(browser);
+    await persisted(first);
+    first.close();
+    browser.timers.now += HOUR;
+    failing = true;
+    const ks = trackKs();
+    let second: Tab;
+    try {
+      second = await tab(browser, { config: day(browser.timers.now) });
+      expect(await second.ready()).toMatchObject({ status: 'logged_out', warning: 'storage_unavailable' });
+      expect(unlocks(browser)).toBe(1);
+      expect(ks.all.size).toBeGreaterThanOrEqual(2);
+      expect(ks.zeroed()).toBe(true);
+      expect(prkOf(second)).toBeUndefined();
+    } finally {
+      vi.restoreAllMocks();
+    }
+    // A sign-in in that tab works, without a record: this tab only.
+    const { reply } = await login(second, g);
+    expect(reply.result).toMatchObject({ persistence: 'none', warning: 'storage_unavailable' });
+    expect(unlocks(browser)).toBe(1);
   });
 
   it('an outage that runs past the end: every request in it is refused without an answer, the session ends at 23 h 50 min by this device’s clock (sessionExpired, the record deleted), and nothing is unlocked or adopted when the API is back', async () => {

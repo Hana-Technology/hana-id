@@ -2682,8 +2682,9 @@ export class Vault {
    * dormant session) unlocks the record only if it still holds that share, and `wake` learns whether the API gave no
    * answer to the call (D967: the dormant session then stays; a reload's unlock passes none and is logged out as
    * before). Only the call's own failure counts as no answer: once the API answered, a counter that can't be written
-   * is a storage failure (`storageBroken`, nothing adopted, the session ends), never a reason to call again. K_s is
-   * zeroed on every path, as soon as the record is opened or given up.
+   * is a storage failure (`storageBroken`, nothing adopted, the session ends), never a reason to call again. A
+   * response that isn't the API's JSON deletes no record, on a wake or a page load. K_s is zeroed on every path, as
+   * soon as the record is opened or given up.
    */
   private async unlock(onlyShare?: Uint8Array, t?: Laps, wake?: UnlockAttempt): Promise<void> {
     const store = this.store;
@@ -2728,7 +2729,9 @@ export class Vault {
             wake.unanswered = true;
             return null;
           }
-          if (!(e instanceof ApiError)) return null;
+          // A response that isn't the API's JSON (a captive portal's or a proxy's page) says nothing about the share,
+          // whatever its status: on a page load too, the record is left for the next load.
+          if (!(e instanceof ApiError) || e.code === 'non_json_response') return null;
           const expected = badCounterExpected(e);
           if (expected !== null && attempt === 0) {
             counter = expected;

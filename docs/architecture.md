@@ -901,7 +901,8 @@ lag other tabs' auto-signs) without unlocking, and before the next request that 
 or absolute limit passed, it was revoked or is unknown) or the record is gone or another session's, the session ends
 with `sessionExpired`, as it does when the counter can't be written after the API answered (storage). If the API
 gives no answer to the call (the network, nothing within 15 s (`UNLOCK_TIMEOUT_MS`, which a page load's unlock has
-too), a 5xx, a 429, a response that isn't its JSON), the session stays dormant, the request is refused with
+too), a 5xx, a 429, a response that isn't its JSON, which deletes no record on a page load either), the session
+stays dormant, the request is refused with
 `api_unavailable` (`data.reason: 'share_unconfirmed'`) and the next request tries again, at most one attempt per 5 s
 (D967: a tab left alone is not signed out by an outage). A dormant session also ends at
 `expiresAtMs`, on logout and on a `revoked` broadcast for its share, and it asks the API nothing in the background

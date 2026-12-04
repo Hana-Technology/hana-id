@@ -575,8 +575,8 @@ expected.
 
 **Related origins** (a file on the passkey domain listing other sites that may use its passkeys; 5 labels in
 practice; Chrome and Edge 128, Safari 18, Firefox 152 and later [documented]) are **not used**. They would matter if
-Passport Home moved to another domain or the auth domain ever changed. Both would also need the contract's address list changed, and the shape rule above makes
-that an upgrade on purpose.
+Passport Home moved to another domain or the auth domain ever changed. Both would also need the contract's address
+list changed, and the shape rule above makes that an upgrade on purpose.
 
 **Partner pages never see the passkey.** A partner page gets what it gets today: addresses and signatures the user
 approved. It can open the sign-in window (in a click), and that is all. Five related-origin labels could never cover

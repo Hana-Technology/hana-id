@@ -12,5 +12,9 @@
     "rootDir": "src",
     "outDir": "dist"
   },
-  "include": ["src"]
+  "include": ["src"],
+  // src/passkey is not in the published build yet: no sign-in flow uses it and no entry exports it (piece 4 of the
+  // passkey spec's build plan). The piece that gives it an entry removes this line; until then importing it from the
+  // rest of src/ fails this build, on purpose.
+  "exclude": ["src/passkey"]
 }

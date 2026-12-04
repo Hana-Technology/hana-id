@@ -1,7 +1,11 @@
 # Passkey sign-in spec (draft)
 
 **Status: DRAFT for the Tech Lead's review, 2026-12-04, revised twice the same day after an independent review of the
-first draft and a re-check of the revision (PR 195). Nothing is built.** Designs `docs/decisions.md` D964 (passkey
+first draft and a re-check of the revision (PR 195), and corrected again the same day after an independent security
+review of the first piece built (PR 202). One piece is built: piece 4, the TypeScript core module
+(`packages/core/src/passkey/`), which no sign-in flow uses yet. Nothing else is built.** The corrections from that
+review are marked "(review of piece 4)" where they stand: the proof's byte form, the grammar of the browser's
+statement, the RSA rules, and what is still to be defined before piece 3. Designs `docs/decisions.md` D964 (passkey
 sign-in, shown to users as part of "Journear Passport"). The code was read on `origin/next` @ `437a6ecf`; the branch
 is merged with `next` @ `28c47789`, which changed no contract, API or page source. An earlier feasibility study
 (2026-12-03, kept outside the repository) compared the options; this spec designs the one D964 chose.
@@ -314,9 +318,15 @@ Why each choice [estimate]:
 - **One byte form per key, checked and not assumed.** Two byte forms of one key would be two `sub`s, so two wallets
   for one passkey. For ES256 the only second form is an X written as X plus the field prime, which some code accepts
   and reduces; the contract compares X with the prime itself and does not rely on the host function for it. For RSA,
-  leading zero bytes are refused, the rule `checked_rsa_key` already applies to issuer keys [code: `issuers.rs`].
-- **The RSA exponent is in the hash** although only 65537 is accepted now, and the lengths are in the hash although
-  only 2048 bits are accepted now, so a later widening moves nothing.
+  a modulus or exponent with a leading zero byte is refused, never stripped. `checked_rsa_key` (`issuers.rs`) strips
+  leading zeros for issuer keys and must not be reused for passkeys. For ES256, X must also be the X of a curve point
+  (x³ − 3x + b is a square mod p); the contract checks this itself before the host call, with refusal
+  `key_not_on_curve`. X = 0 is on the curve and accepted. (Review of piece 4.)
+- **The RSA exponent and both lengths are in the hash**, so the bytes hashed are exactly the bytes a proof carries
+  and none of them is implied. Only 2048 bits and the exponent 65537 are accepted. A larger modulus later would move
+  no existing address ([decision 9](#the-decisions-and-their-reasons)). **The exponent is different: it stays 65537
+  and is never widened.** An earlier revision said a later widening "moves nothing"; that is true of addresses and
+  wrong about safety, see [Why two forms](#why-two-forms). (Review of piece 4.)
 - **`alg` in the hash:** the same bytes can never be read as two kinds of key; a later kind (EdDSA would be `0x03`)
   gets a new byte and touches no existing identity.
 - **Hex, not base64url:** case never matters, so a store or log that folds case can't merge or split two users; it
@@ -404,6 +414,11 @@ checks stood in the way, not the contract.
   proof can have written that record, so a changed id or fingerprint points to another passkey's key, under which
   the signature fails, or to nothing.
 
+**What follows from that (review of piece 4).** An ordinary proof names its key only through the record. So every
+purpose an ordinary proof can serve must either be session-bound (the session key signs the proof's hash) or have a
+nonce that commits to the identity key. The RSA exponent stays 65537: with a free exponent, an attacker could build
+an RSA key under which another person's signature verifies, and record it under the same id.
+
 ### The session key signs the proof too
 
 Today the session key signs the CKD request (counter 1, in the combined login) or a proof that it holds the key
@@ -415,7 +430,8 @@ combined login:  "hana-id-ckd-passkey-v1:" ‖ sha256(proof) ‖ link u8 ‖ [ s
 bare session:    "hana-id-create-passkey-v1:" ‖ sha256(session nonce preimage) ‖ sha256(proof)
 ```
 
-(`link` is 1 when the login carries a sign-up backup, whose token's hash follows; else 0 and nothing follows.) The
+(`link` is 1 when the login carries a sign-up backup, whose token's hash follows; else 0 and nothing follows.)
+`sha256(proof)` is SHA-256 of the `jwt` argument exactly as sent: the ASCII text, `passkey:` included. The
 pattern exists: a login that carries an automatic link already signs the hash of the link token
 (`linked_ckd_request_bytes`) [code: `sessions.rs`]. So a session key opens a session only with the exact proof its
 vault chose. Token sessions keep today's two payloads unchanged.
@@ -641,8 +657,9 @@ A passkey proof arrives where a token does today (the `jwt` argument), in a thir
 first bytes: a compact JWT starts with a base64url character, the email token with `{`, a passkey proof with the
 text `passkey:`. After that text comes **one borsh structure, written as base64url without padding. Not JSON:**
 borsh has exactly one byte form per value, so two different texts can never carry the same proof. The contract
-refuses anything that is not that one form: more than 4096 characters; a character outside the base64url alphabet;
-padding; unused bits that aren't zero; bytes left over after the structure.
+refuses anything that is not that one form: more than 4,096 bytes, `passkey:` included; a character outside the
+base64url alphabet (so anything that is not ASCII); padding; unused bits that aren't zero; bytes left over after the
+structure. The exact bytes are under [The proof's byte form](#the-proofs-byte-form), below the table.
 
 | Field | Content |
 |---|---|
@@ -661,6 +678,64 @@ The limits fit together: the largest proof they allow is an RS256 registering pr
 32 + 516 + 1028 + 260 = 2,310 bytes, which is 3,080 characters and 3,088 with `passkey:`, under the 4096 limit. (The
 first draft's limits did not add up; the review caught it.)
 
+### The proof's byte form
+
+(Added by the review of piece 4. These are the bytes `packages/core/src/passkey/proof.ts` writes and reads and the
+shared vectors in `packages/core/test/vectors/passkey-proof-v1.json` hold; the contract must read the same.)
+
+All integers are little-endian. The fields, in this order, with nothing between them:
+
+| # | Field | Bytes |
+|---|---|---|
+| 1 | `version` | u8, the value 1. Any other value is refused |
+| 2 | `form` | u8: 0 registering, 1 ordinary. Any other value is refused |
+| 3 | Registering only: `alg` | u8: 1 ES256, 2 RS256. Any other value is refused |
+| 4 | Registering only: `key` | ES256: 33 bytes, no length prefix. RS256: u32 = 256 ‖ `n` (256 bytes) ‖ u32 = 3 ‖ `e` (3 bytes). `alg ‖ key` are exactly the bytes the identity rule and the registering challenge hash |
+| 5 | `cred` | 32 bytes. (Registering: after `key`. Ordinary: straight after `form`) |
+| 6 | Ordinary only: `key_id` | 32 bytes |
+| 7 | `reserved` | 32 bytes |
+| 8 | `aud` | u32 length (1..=128) ‖ that many bytes of UTF-8. A byte-order mark is an ordinary character and kept |
+| 9 | `expires_at_ms` | u64 |
+| 10 | `nonce` | 32 bytes |
+| 11 | `auth_data` | u32 length (37..=512) ‖ bytes |
+| 12 | `client_data` | u32 length (0..=1024) ‖ bytes |
+| 13 | `sig` | u32 length (64 or 256) ‖ bytes. Nothing after `sig` |
+
+It is one borsh value. As a type sketch, with the discriminants written out because `Key`'s do not start at 0:
+
+```rust
+struct Proof {
+    version: u8,              // 1
+    form: Form,
+    reserved: [u8; 32],
+    aud: String,
+    expires_at_ms: u64,
+    nonce: [u8; 32],
+    auth_data: Vec<u8>,
+    client_data: Vec<u8>,
+    sig: Vec<u8>,
+}
+enum Form { Registering { key: Key, cred: [u8; 32] } = 0, Ordinary { cred: [u8; 32], key_id: [u8; 32] } = 1 }
+enum Key { Es256([u8; 33]) = 1, Rs256 { n: Vec<u8>, e: Vec<u8> } = 2 }
+```
+
+The table is the rule and the sketch only shows its shape. Whether the contract reads the proof with a derived
+reader or by hand, the shared vectors decide; a derived reader alone can't apply the next rule.
+
+- **Each length is checked against its bound as soon as it is read, before the field's bytes**, and an out-of-bound
+  length is that field's refusal, not "truncated": `aud` (`aud_invalid`), `auth_data` (`auth_data_size`),
+  `client_data` (`client_data_size`), `sig` (`sig_size`), and the two lengths inside an RS256 key
+  (`rsa_modulus_size`, `rsa_exponent`). "Truncated" (`proof_truncated`) is only for bytes that are missing: a field,
+  or a length's own 4 bytes, that the proof ends before.
+- **A registering proof's key is checked as soon as it is read** (check 2's key rules), before `cred`.
+- **The text** is `passkey:` ‖ base64url without padding. The whole argument, prefix included, is at most 4,096
+  bytes, all ASCII, and must re-encode to itself (so no padding, no character outside the alphabet, no unused bit
+  set, no impossible length).
+- **Refusal codes are normative for single-fault inputs only.** An input with several faults is refused by both
+  sides, but each may name a different one. The TypeScript verifier uses this on purpose: for an ordinary proof it
+  runs checks 3 to 6 before it reads the record of check 2, so that a proof that is expired or made for another
+  challenge costs no read of the chain. The names of the codes are in `packages/core/src/passkey/errors.ts`.
+
 The checks, in order. Any failure panics and reverts the whole call.
 
 1. **Not paused** (as `verify_token` today). The text is in the one form above; `version` is 1.
@@ -676,8 +751,14 @@ The checks, in order. Any failure panics and reverts the whole call.
    - The signature: ES256, exactly 64 bytes, `r` and `s` each between 1 and the curve's order minus 1, and `s` at
      most half the order; RS256, exactly 256 bytes. All checked before the host call (the host function aborts the
      whole call on a wrong length, and returns false for a point not on the curve [documented]).
+   - The low-S bound, exactly (review of piece 4): `s ≤ (n − 1)/2`, where `n` is the curve's order
+     `ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551`. The largest `s` accepted is
+     `7fffffff800000007fffffffffffffffde737d56d38bcf4279dce5617e3192a8`.
 3. **Claims.** `aud` is a valid audience; `now < expires_at_ms ≤ now + 1 hour` (block time); `reserved` is all
-   zero.
+   zero. Exactly (review of piece 4): `aud` is valid when it has 1 to 128 bytes of UTF-8, checked as the proof is
+   read; `assert_aud`'s 256-byte limit does not apply. Its meaning (`passkey:<scope_id>` or `hana-home`) is checked
+   by the registry. `expires_at_ms` is a u64, refused unless now < it ≤ now + 3,600,000; every value ≥ 2^53 is
+   therefore refused as `expires_too_far`.
 4. **The expected challenge** is computed by the proof's form, as [above](#what-the-passkey-signs), and written as
    base64url without padding, the form browsers write.
 5. **The browser's statement** (`clientDataJSON`), valid UTF-8 with no byte-order mark, parsed as one JSON object:
@@ -688,6 +769,44 @@ The checks, in order. Any failure panics and reverts the whole call.
      frame;
    - other fields, and any order, are accepted: the standard says a parser must tolerate unknown keys and
      reordering [documented]; a repeated known field is refused.
+
+   **The grammar, exactly** (review of piece 4; it is the header of `packages/core/src/passkey/client-data.ts`, and
+   the Rust side must match it byte for byte). The grammar that is accepted:
+
+   - The bytes are valid UTF-8 and do not start with a byte-order mark (EF BB BF).
+   - They are one RFC 8259 JSON value, an object, with only JSON's own whitespace (space, tab, LF, CR) around tokens
+     and nothing after it.
+   - Numbers follow the JSON grammar exactly; their size is not limited (none is read).
+   - Every string, a key or a value at any depth, has only the JSON escapes and decodes to well-formed Unicode: a
+     `\uD800`–`\uDBFF` escape must be followed by a `\uDC00`–`\uDFFF` escape, and the second never stands alone.
+   - Arrays and objects nest at most 8 levels (`CLIENT_DATA_MAX_DEPTH`), the outer object counted as the first.
+   - Keys are compared after their escapes are decoded. Of the five known keys of the outer object (`type`,
+     `challenge`, `origin`, `crossOrigin`, `topOrigin`) each appears at most once. Any other key, in any order and
+     any number of times, is accepted and its value only checked against the grammar.
+
+   Then, in this order: `type` is the string "webauthn.get"; `challenge` is the expected string; `origin` is a
+   string on the allowed list; `crossOrigin` is absent or the literal `false`; `topOrigin` is absent. Strings are
+   compared by value (after escapes), not by their spelling in the JSON.
+
+   And, so that nothing is left to a parser's habits:
+
+   - A known field present with any value of the wrong kind, `null` included, is refused: `crossOrigin` is accepted
+     only absent or the literal `false`; `topOrigin` only absent.
+   - Unknown values are scanned against the JSON grammar, never converted (numbers of any size).
+   - Lone surrogate escapes are refused in every string.
+   - Nesting is at most 8 levels, the outer object counted.
+   - More than 1,024 bytes is refused for its size before anything is read (`client_data_size`).
+
+   **The Rust parser must match.** A serde-based reader differs from this grammar in four known ways, and each must
+   be closed or the reader written by hand:
+
+   - `Option<bool>` and `Option<String>` read `null` as absent. Here `"crossOrigin": null` and `"topOrigin": null`
+     are refused, as is `null` for `type`, `challenge` or `origin`.
+   - `serde_json` skips over a lone surrogate escape in a string it ignores. Here it is refused in every string,
+     read or not.
+   - serde's nesting limit is 128. Here it is 8.
+   - Big numbers must be scanned, not converted: a number that fits no Rust type is still valid here, and a reader
+     that converts it would refuse it or accept another spelling.
 6. **The authenticator's statement** (`authenticatorData`):
    - bytes 0–31 (`rpIdHash`) equal SHA-256 of a passkey domain that is on the list in force **paired with step 5's
      address**;
@@ -695,12 +814,18 @@ The checks, in order. Any failure panics and reverts the whole call.
      (`0x10`, backed up) is set then **BE** (`0x08`, can be backed up) is set;
    - bytes 33–36 (the sign counter) are **not used** (below); anything after byte 37 is covered by the signature and
      not parsed.
+   - Exactly (review of piece 4). Byte 32: UP and UV must be set, and BS requires BE. Bits 0x02, 0x20, 0x40 (AT) and
+     0x80 (ED) are not read. Bytes 33–36 and everything from byte 37 on are not read.
 7. **The signature**, over `auth_data ‖ SHA-256(client_data)`:
    - ES256: NEAR's host function `p256_verify(signature: 64 bytes r‖s, prehash, public_key: 33 bytes)`
      [documented]. The host function does not hash: the contract passes the SHA-256 of those bytes, **always exactly
      32 bytes**;
    - RS256: the existing `verify_rs256` (`oidc.rs`) with the key's `n` and `e`. It rebuilds the whole padded block
      and compares it, so an RSA signature has one valid form [code].
+   - The TypeScript verifier does both without the runtime's WebCrypto (review of piece 4), so Node, Workers and
+     every browser engine give one answer: RS256 by the same steps as `verify_rs256` (the signature below the
+     modulus, raised to 65537, compared with the one expected block), ES256 with `@noble/curves`, low-S on and the
+     hash made by the caller. WebCrypto is only a second opinion in its tests.
 8. **The identity**: `sub` by the identity rule from the verified key. The result is
    `VerifiedToken {provider: "passkey", aud, sub, nonce: b64url(nonce)}`, so every later check (the nonce against the
    session or link preimage, the registry, `settle`, `path_identity`, the exit limits) runs unchanged.
@@ -737,6 +862,34 @@ everywhere else** (`A passkey proof is not accepted here`): scope registration a
 (`OwnerAuth`), and as a login's `link_jwt`. A login whose session proof is a passkey may carry a `link_jwt` for one
 thing only, the [sign-up backup](#a-backup-chosen-at-sign-up); passkeys are never linked automatically, because they
 have no address to match.
+
+### Notes from the review of piece 4
+
+Short notes on what the first built piece showed that this spec had left unsaid (2026-12-04).
+
+- **`record_mismatch` is TypeScript-only.** The TypeScript verifier is handed the record by a reader, and refuses a
+  record whose key is not the one `key_id` names. The contract reads its own storage and can't meet this case, so it
+  has no such refusal.
+- **`text_prefix` is TypeScript-only too.** In the contract a text without `passkey:` is not a passkey proof at all:
+  the funnel reads it as a token.
+- **DER is the page's concern.** The contract never sees a DER signature: the page converts it to `r ‖ s` and takes
+  the lower half's twin. The page's conversion is strict DER (two positive integers in their shortest form, nothing
+  before or after) and stays strict; any signature a real device returns that it refuses is recorded in the device
+  round (piece 8), and the rule is widened only for a form seen there.
+- **Where the code lives.** The core module is `packages/core/src/passkey/` (not `layouts.ts`). It is internal: not
+  exported from the package's entry and not in the published build. The provider type gains `passkey` in the piece
+  that wires it (pieces 5 and 6), not before.
+- **Verifier wiring** (pieces 5 and 6). The TypeScript verifier takes three things from its caller, and each has
+  one right source: the allowed passkey domains and web addresses from `get_passkey_config`; an ordinary proof's
+  record from the chain, with both RPC providers agreeing; the time from the server-corrected clock.
+- **No COSE path.** Keys come only from `getPublicKey()`, as SPKI, converted to the identity rule's form. To confirm
+  in the device round (Firefox, and Windows Hello's RSA keys): if a browser can't answer `getPublicKey()` for a key
+  it made, a COSE fallback (reading the key from the attestation object) is added then, with its own vectors.
+- **Two byte strings are still to be defined, before piece 3:** "the passkey's identity key" in the
+  [sign-up backup's nonce](#a-backup-chosen-at-sign-up), and the action string of a removal's `link_change` nonce
+  (written `retire-root` under
+  [Removing a lost or copied passkey](#removing-a-lost-or-copied-passkey-from-its-wallet)), with the way that nonce
+  names a passkey as a party. Each needs its exact bytes and a vector ([To confirm](#to-confirm) 22).
 
 ### Allowed passkey domains and web addresses
 
@@ -1178,7 +1331,7 @@ candidate; that it is free at our volume is to confirm). Decided: before mainnet
 | Where | What |
 |---|---|
 | Contract | [Contract changes](#contract-changes-contractshana-signer): `webauthn.rs`, the funnel, sessions, links (the sign-up backup, removing a passkey), registry, exit, state v5, `migrate` |
-| `packages/core` | The two challenge builders and the identity rule (`layouts.ts`), the proof's borsh form, the passkey CKD and creation payloads, a verifier used by the vault, the API and tests (P-256 and RSA through WebCrypto), DER → raw low-S signature, SPKI → identity-rule key, the shared vectors; the provider type gains `passkey` |
+| `packages/core` | **Built (piece 4, PR 202), in `packages/core/src/passkey/`, internal for now:** the two challenge builders and the identity rule, the proof's borsh form, the passkey CKD and creation payloads, a verifier used by the vault, the API and tests (P-256 through `@noble/curves`, RSA by the contract's own steps; no WebCrypto), DER → raw low-S signature, SPKI → identity-rule key, the shared vectors. Still to come, with the piece that wires it: the provider type gains `passkey` |
 | Auth pages (`packages/web/src/auth`) | The chooser's passkey buttons, create, **Continue** and sign-in, finding the key from the signature and the record's read on both RPCs, the backup step at sign-up and the later prompt, the "not set up yet" screen, the notice's and banners' "passkey" wording, Home's sign-in and "Ways to sign in" with remove and replace; `Permissions-Policy` headers (`apps/api/src/pages`). No Signal API call anywhere |
 | Vault (`packages/web/src/vault`) | The proof's own verification, the passkey CKD payload, `loginPath` / `isOwnLoginPath` for `passkey`, the registry check for the passkey client, link and removal tasks with a passkey as either party; no WebAuthn call ever |
 | SDK | `hana.login({method: 'passkey'})`, `hana.linkAccount({method: 'passkey'})`, `passkey` in `loginMethods`; a minor version with release notes |
@@ -1498,6 +1651,9 @@ Each is checked before or during the piece named; none changes the design's shap
 | 19 | The later use of the `reserved` field (the instant sign-in study), designed and reviewed before the zero check is ever relaxed | Its own design |
 | 20 | When testnet moves to company accounts: the rounds by hand on the staging domain, the recovery drill and piece 9 need the staging domain, which decision 10 ties to that move. The build and all other testing run on sandbox-dev's current address; passkeys made there stop working after the move | Before the rounds by hand (piece 8) |
 | 21 | Whether `add_updater_key`, `delete_updater_key` and `new` should accept only ed25519 keys. Since the toolchain step (near-sdk 5.30.2, D966 item 1) near-sdk's `PublicKey` also parses `ml-dsa-65:` keys (1,952 bytes); these three owner-only methods are the only way one reaches the contract. A stored one would also stop a rollback to a pre-step build, which can't read it (the rollback fails and changes nothing). Not changed in the toolchain step, which changes no source | Piece 1, with the passkey contract change |
+| 22 | The exact bytes of two things this spec names only in words: "the passkey's identity key" in the sign-up backup's nonce, and the action string of a removal's `link_change` nonce with the way it names a passkey party. Each defined byte for byte, with a shared vector, and the purposes of an ordinary proof checked against [Why two forms](#why-two-forms) (session-bound, or a nonce that commits to the identity key) | Before piece 3 |
+| 23 | Whether every browser answers `getPublicKey()` with SPKI for the keys it makes (Firefox; Windows Hello's RSA keys). The core module has no COSE path; if one is needed it is added then, with vectors | Piece 8, the device round |
+| 24 | Whether any real authenticator returns an ES256 signature the page's strict DER conversion refuses. Each refusal is recorded; the rule is widened only for a form seen on a device | Piece 8, the device round |
 
 ## Docs to update when built
 

@@ -2197,8 +2197,10 @@ share's idle limit had passed with the key's. Now it is how every tab left alone
   policy can therefore auto-sign all day inside the policy's limits (per transaction, per day, recipients) and the
   consent's own end (`maxConsentMs`): D539's rule, that a session which only auto-signs ends when the share's idle
   limit passes because an auto-signature never slides it, still holds, but with an idle limit as long as the session
-  it ends nothing early. An app that sets a shorter idle limit gets D539's end back. Whether auto-approve should
-  need a person again after some hours is an open product question (`mainnet-readiness.md` row 1.24).
+  it ends nothing early. An app that sets a shorter idle limit gets D539's end back. Decided in D967 and **not
+  built**: a last-use time stored per signed-in browser, which gives auto-approve-only sessions their 2-hour check
+  that a person is there again; it is a follow-up change of its own. Until it is deployed, this paragraph describes
+  the code (`mainnet-readiness.md` row 1.24).
 
 Other effects of an idle limit as long as the session, each accepted with the default:
 
@@ -2213,8 +2215,8 @@ Other effects of an idle limit as long as the session, each accepted with the de
 - **Passport Home can't say when a device was last used** on the default limits: it works that out from the idle
   limit's slide (`idle_until − idle_ttl_ms`, D610: no column for it), and a slide that is already at the share's end
   says nothing, so the "Last opened or approved here" line is left out and the device shows only "Signed in" and
-  "Signs out by itself". A user choosing which device to sign out has less to go on. Open: a stored last-use time
-  would fix it (a new column, which D610 decided against), for the Tech Lead to decide.
+  "Signs out by itself". A user choosing which device to sign out has less to go on. Decided in D967 (D610
+  reopened) and **not built**: a last-use time stored on the share, a follow-up change that brings the line back.
 - **The server's load**: Passport Home lists more devices as signed in. `vault_shares` doesn't grow: a dead share was
   already kept for 24 h as the identity token's tombstone (D178). The `share-status` reads don't grow either (a tab
   stops asking once dormant, 2 hours after its last use, as before); unlocks grow by one per wake.

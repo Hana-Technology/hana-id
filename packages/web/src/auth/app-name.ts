@@ -11,32 +11,35 @@ export const HOME_UNNAMED_APP = 'Unnamed app';
 /**
  * D967: text shaped like a wallet address, which Journear never checked, so a page of Journear's doesn't show it. After
  * NFKC normalisation (so full-width and other compatibility forms of those characters count as them):
- * - 40 hex digits in a row once every character that is not a letter or digit is taken out (an EVM address, with or
- *   without its `0x`, written whole or in groups split by spaces or any punctuation or symbol: `0x2c75 36e3 …`,
- *   `2c75,36e3,…`, `2c75 · 36e3 · …`; a NEAR implicit account's 64 hold such a run);
+ * - 40 hex digits in a row once everything but Latin letters and the digits 0–9 is taken out (an EVM address, with or
+ *   without its `0x`, written whole or in groups split by spaces, punctuation, symbols, emoji or letters of any other
+ *   script: `0x2c75 36e3 …`, `2c75,36e3,…`, `2c75 · 36e3 · …`, `2c75ก36e3ข…`; a NEAR implicit account's 64 hold such a
+ *   run). Greek and Cyrillic letters go too: they can't be an address's characters, only split or stand in for them;
  * - a Stellar account (`G` and 55 base-32 characters), contract (`C` and 55) or muxed account (`M` and 68): whole, in
- *   either letter case; or in capitals once every character that is not a letter or digit is taken out (in groups);
+ *   either letter case; or in capitals once the same characters are taken out (in groups);
  * - a run of 40 or more letters, digits or marks of the Latin, Greek or Cyrillic scripts (the scripts that can write hex
  *   or base 32, or pass for it): a name in them is words, not one 40-character token. Scripts written without spaces
  *   between words (Thai, Japanese, Chinese) aren't held to it: their letters can't spell an address (Latin among them
- *   still counts).
+ *   still counts, joined across them as above).
  * Not caught (docs/security.md "Hana Home's page"): a Stellar address in groups of small or mixed letters (an ordinary
  * name in small letters, its separators taken out, is a base-32 run as long, and a partner can choose an address with
- * few digits, so no count of them tells the two apart), an address whose groups are split by letters or digits rather
- * than punctuation, a NEAR named account (`alice.near` is a name like any other), an address split across two names or
- * two host labels, a shortened address (`0x2c75…5c23`), and lookalike characters NFKC leaves alone (Cyrillic `а` for
- * `a`) that break the pattern; a person would have to put such pieces back together themselves.
+ * few digits, so no count of them tells the two apart), an address whose groups are split by Latin letters or digits
+ * (`2c75 x 36e3 …`; for Stellar, `0`, `1`, `8` or `9`), a NEAR named account (`alice.near` is a name like any other), an
+ * address split across two names or two host labels, a shortened address (`0x2c75…5c23`), and an address with some of
+ * its characters swapped for lookalikes NFKC leaves alone (Cyrillic `а` for `a`): taken out, they leave it short; a
+ * person would have to put such pieces back together themselves.
  */
 const WHOLE_STELLAR = /[gc][a-z2-7]{55}|m[a-z2-7]{68}/iu;
 const LONG_RUN = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{N}\p{M}]{40,}/u;
-const NOT_LETTER_OR_DIGIT = /[^\p{L}\p{N}]+/gu;
+/** Everything that can't be one of an address's characters: what the grouped checks join across. */
+const NOT_LATIN_OR_DIGIT = /[^\p{Script=Latin}0-9]+/gu;
 const HEX_RUN = /[0-9a-f]{40}/iu;
 /** Capitals only, case-sensitive; a muxed account's `M` and 68 holds an `M` and 55, so one pattern covers all three. */
 const GROUPED_STELLAR = /[GCM][A-Z2-7]{55}/u;
 export function hasAddressShape(text: string): boolean {
   const n = text.normalize('NFKC');
   if (WHOLE_STELLAR.test(n) || LONG_RUN.test(n)) return true;
-  const joined = n.replace(NOT_LETTER_OR_DIGIT, '');
+  const joined = n.replace(NOT_LATIN_OR_DIGIT, '');
   return HEX_RUN.test(joined) || GROUPED_STELLAR.test(joined);
 }
 

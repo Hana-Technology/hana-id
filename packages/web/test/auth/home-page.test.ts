@@ -1054,6 +1054,11 @@ describe('partner strings are text only', () => {
       'Ελληνικό Πορτοφόλι Ψηφιακών Νομισμάτων',
       'Кошелёк для кофеен и ресторанов Москвы',
       'Superfluid money streaming protocol for the ethereum network on mainnet and testnets in small letters',
+      // Latin among other scripts: joined across them for the grouped checks, still short of an address.
+      '東京 Wallet 24',
+      '東京カフェ Cafe 24 Bead 2025 Deaf Fade 1234',
+      'Сбер Bead Cafe Деф Fade 1234 Decade Added',
+      'ร้านกาแฟ Bangkok Coffee Club 2026',
     ]) {
       expect(hasAddressShape(name), name).toBe(false);
       expect(homeAppName(name), name).not.toBe(HOME_UNNAMED_APP);
@@ -1077,6 +1082,26 @@ describe('partner strings are text only', () => {
     ['an EVM address in full-width groups split by full-width commas', fullWidth(groups(EVM_ADDR, 4, ','))],
     ['a NEAR implicit account in groups split by commas', `near ${groups('ab'.repeat(32), 4, ',')}`],
     ['a NEAR implicit account in groups split by middle dots', groups('0123456789abcdef'.repeat(4), 8, ' · ')],
+    // Split by letters of another script, or emoji: everything but Latin letters and 0–9 is taken out before the
+    // grouped checks (the security check after the review: with the 40-run rule Latin, Greek and Cyrillic only, these
+    // passed).
+    ...(
+      [
+        ['Thai letters', '\u0E01'],
+        ['Chinese characters', '東'],
+        ['Japanese kana', 'カ'],
+        ['Arabic letters', '\u0639'],
+        ['Hebrew letters', '\u05D0'],
+        ['an emoji', '😀'],
+        ['Cyrillic letters', '\u0436'],
+        ['Greek letters', '\u03BB'],
+        ['Thai digits', '\u0E51'],
+      ] as const
+    ).flatMap(([what, sep]): [string, string][] => [
+      [`an EVM address in groups split by ${what}`, `0x${groups(EVM_ADDR, 4, sep)}`],
+      [`a Stellar account in groups split by ${what}`, groups(STELLAR_G, 4, sep)],
+      [`a NEAR implicit account in groups split by ${what}`, groups('ab'.repeat(32), 4, sep)],
+    ]),
   ])('a name with %s is never shown: “Unnamed app” takes its place', (_, name) => {
     expect(hasAddressShape(name), name).toBe(true);
     expect(homeAppName(name)).toBe(HOME_UNNAMED_APP);
@@ -1089,18 +1114,20 @@ describe('partner strings are text only', () => {
   });
 
   it('the rule’s accepted false positives and known gaps, as docs/security.md lists them', () => {
-    // Refused though not an address: hex-only words and digits that reach 40 once the separators are out (contrived), a
-    // name in capitals whose letters and digits 2–7 reach a Stellar address's 56, a Latin word of 40 or more letters.
+    // Refused though not an address: hex-only Latin words and digits that reach 40 once everything else is out, words
+    // of other scripts between them included (contrived), a name in capitals whose letters and digits 2–7 reach a
+    // Stellar address's 56, a Latin word of 40 or more letters.
     for (const name of [
       'Add-Face 2025-1000 Cafe.Bead Deaf_Fade 1234 Decade',
+      'Bead 咖啡 Cafe 珠 Fade 淡 Decade 十年 Added 添加 2025 1000 Face Deaf Bead',
       'Lotto 6/49: 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20',
       'GALAXY QUEST MOBILE GAMES AND PUZZLES FOR THE WHOLE FAMILY TO ENJOY',
       'Donaudampfschifffahrtsgesellschaftskapitänsmütze',
     ]) expect(hasAddressShape(name), name).toBe(true);
     // Shown though it holds an address: a Stellar address in groups of small or mixed letters (no rule for it can tell an
     // ordinary name in small letters apart, and a partner can choose an address with few digits), groups split by
-    // letters or by digits a Stellar address doesn't use, lookalike letters NFKC leaves alone, a NEAR named account, a
-    // shortened address.
+    // Latin letters or by digits a Stellar address doesn't use, an address with lookalikes NFKC leaves alone in place of
+    // some characters (taken out, they leave it short), a NEAR named account, a shortened address.
     const mixed = groups(STELLAR_G, 4, ' ').split(' ').map((g, i) => (i % 2 === 0 ? g : g.toLowerCase())).join(' ');
     for (const name of [
       groups(STELLAR_G.toLowerCase(), 4, ' '),
@@ -1134,7 +1161,8 @@ describe('partner strings are text only', () => {
     };
     const fill = (unit: string, length: number): string => unit.repeat(Math.ceil(length / unit.length)).slice(0, length);
     const hostile = [
-      `${'f'.repeat(38)}ж `, // 38 hex, a Cyrillic letter: the hex run and the 40-run both scan and stop
+      `${'f'.repeat(38)}g `, // 38 hex and a letter that isn't: the hex run and the 40-run both scan and stop
+      `${'f'.repeat(18)}ж${'f'.repeat(19)}g `, // the same, joined across a Cyrillic letter
       `${'M'.repeat(30)} ${'M'.repeat(25)}1 `, // 55 capitals once joined, then a digit no Stellar address uses
       `g${'z'.repeat(38)}\u0E01`, // a whole Stellar address's start, cut at 39 by a Thai letter
       `${'ж'.repeat(39)} `, // 39 Cyrillic letters, then a space

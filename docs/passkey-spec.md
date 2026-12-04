@@ -9,6 +9,10 @@ is merged with `next` @ `28c47789`, which changed no contract, API or page sourc
 **Its 14 decisions are answered.** On 2026-12-04 the Tech Lead accepted the recommendation on every one ("agree to
 all", D966). The spec as a whole is still a draft: it is not approved, and its "To confirm" items are still open.
 
+**One thing may join state v5 that is not designed here** (added 2026-12-04, D967): the wallet-fingerprint map of
+`instant-signin-spec.md`. That design is parked, and whether it is built is decided before this spec's build reaches
+piece 3. The places it would touch are marked below.
+
 This file becomes the source of truth for the build once approved. If code and this spec disagree, fix the code or
 raise the problem. Reference docs (`architecture.md`, `security.md`, `contract-interface.md`, `api.md`,
 `integration.md`, `operations.md`, `playbooks.md`) are updated in the same branches as the code, not now.
@@ -789,10 +793,10 @@ the shape email already uses (`email:<scope_id>`). The contract forces that shap
 | `links.rs` | The three link methods accept a passkey proof for either party. New: `signup_link` (the backup inside the sign-up transaction), `retire_root` and `cancel_retire_root`. `assert_room` doesn't count a removed root's kind; a removal waits `retire_delay_ms`, takes force only with an active backup and voids itself without one; after it the oldest active member holds the root's powers and the account can't lose its last active sign-in. Existing rules for Google and email accounts are unchanged |
 | `registry.rs` | `assert_client_shape` covers `passkey`; `AddClient` for `passkey` takes no proof; the "known provider" checks accept `passkey` once a passkey domain is in force |
 | `exit.rs`, `lib.rs` | `("passkey", "hana-home")` may be an exit client; never a shared client or a console audience |
-| New state (v5) | `passkey_origins` and `pending_passkey_origins` (the pairs); `passkeys`, a map from `(cred, key_id)` to `{alg, key}`; the list of RSA `key_id`s under each `cred`; `retired: LookupMap<IdentityKey, Retirement>`; `retire_delay_ms` in the configuration (owner-set under the governance delay, between the link's wait and 30 days). Each map under a new storage key appended to `StorageKey`. The stored layout of `Account` and `Member` is unchanged, so no existing entry is rewritten |
+| New state (v5) | `passkey_origins` and `pending_passkey_origins` (the pairs); `passkeys`, a map from `(cred, key_id)` to `{alg, key}`; the list of RSA `key_id`s under each `cred`; `retired: LookupMap<IdentityKey, Retirement>`; `retire_delay_ms` in the configuration (owner-set under the governance delay, between the link's wait and 30 days). Each map under a new storage key appended to `StorageKey`. The stored layout of `Account` and `Member` is unchanged, so no existing entry is rewritten. **Possibly also** the wallet-fingerprint map of `instant-signin-spec.md` (one more map under one more storage key, one method, one view); parked under D967, decided before piece 3 |
 | New methods | `set_passkey_origins` (owner), `retire_root`, `cancel_retire_root`; views `get_passkey_config`, `get_passkey(cred, key_id)`, `get_rsa_passkeys(cred, from, limit)`; `get_account` and `get_identity` show a removal that is waiting or in force |
 | Events | `passkey_origins_set`; `passkey_recorded {cred, alg}` when a record is written; `root_retiring`, `root_retire_cancelled`, `root_retired` (no `sub` in any, as `links.rs` requires) |
-| `migrate.rs` | v4 → v5: every v4 field kept, the new ones empty; refuses to run if an issuer named `passkey` exists. No session, account or path is touched |
+| `migrate.rs` | v4 → v5: every v4 field kept, the new ones empty; refuses to run if an issuer named `passkey` exists. No session, account or path is touched. If the fingerprint map joins v5 (D967, parked), it starts empty in this same `migrate`: one migration, not two |
 | Toolchain | near-sdk raised from 5.24.0 to **at least 5.29.1**: 5.29.0 added `env::p256_verify` and 5.29.1 changed it to what NEP-635 recommends [documented: the SDK's changelog]. The current release is 5.31.0 (Rust 1.95). `rust-toolchain.toml` moves with it. Done first, on its own ([Build plan](#build-plan-and-timeline)) |
 
 No new crate is needed in the wasm: borsh, JSON and base64 are already linked, and neither signature check adds code
@@ -1235,7 +1239,9 @@ not address inputs: they can change by upgrade without moving an address.
 - **A sandbox upgrade, twice.** The toolchain step alone is deployed to sandbox-dev by the governed upgrade and the
   whole end-to-end suite re-run against it before anything else is built on it. Later, the v4 → v5 upgrade is
   rehearsed in the sandbox and on sandbox-dev with live sessions, accounts and waiting links, and every existing
-  address is compared before and after.
+  address is compared before and after. If the fingerprint map joins v5 (D967, parked), its own tests are in
+  `instant-signin-spec.md` "Tests", and this rehearsal also writes a fingerprint from a session opened before the
+  upgrade.
 - **API and web unit (vitest)**: verify-before-relay for each refusal; the limit counting attempts; the mismatch
   alarm; the page and vault logic with a software authenticator; a test that fails if any Signal API call appears in
   the bundle.
@@ -1268,6 +1274,7 @@ D960's tiers (core 16,748, should 26,836):
 | Core (must) | ≈ 1.3–2.0k | Contract ≈ 0.9–1.4k (new module ≈ 350; changes across the funnel, sessions, links with the sign-up backup and the removal, registry, exit, config and `migrate` ≈ 550–1,050) and `packages/core`'s builders and verifier ≈ 0.4–0.6k |
 | Should | ≈ 1.0–1.6k | The vault's and auth pages' passkey paths, the API's verification and limits |
 | Optional | ≈ 0.5–1k | Console, admin, watchdog, scripts |
+| If the fingerprint joins v5 (D967, parked; decided before piece 3) | Core ≈ +0.15–0.25k in the contract, plus the vault's sign-in path and `packages/core`'s builders; Should: its endpoints and the sign-in window's notice | `instant-signin-spec.md` "Audit scope and timing". Not counted in the rows above |
 
 The contract today is about 4.5k source lines without tests [code], so passkeys add roughly 20–30% to it and touch
 its most sensitive function (`verify_token`), the session payloads and the link methods. A reviewer of the change

@@ -3,6 +3,8 @@
 // console-core's schemas). Dev only: nothing here is built into dist/ or deployed. Every name, address, key and hash is
 // invented; none is a real account, key or person.
 import type { AppEmailAnswer } from '@hana-id/console-core';
+// A new app's limits (D967): the preview's apps are on them, but the one with its own (4 h, 30 min).
+import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS } from '@hana-id/console-core';
 import type { AppDetail, AppSummary, AuditAnswer, MeAnswer, MembersAnswer, OrgAnswer, PendingUpgradesView, StatementMeta, StatementView, UsageRow } from '@hana-id/console-core';
 import { canonicalJson, policyId, validateAutoApprovePolicy } from '@hana-id/core/policy';
 import { policyJson } from '../../../packages/core/test/policy-fixtures.ts';
@@ -84,7 +86,7 @@ export function appDetails(now: number): AppDetail[] {
         { origin: 'https://checkout.lumenpay.io', display: 'https://checkout.lumenpay.io', idn: false, activeFrom: null, changeId: 'gc_Ch4kq81Ns' },
         { origin: idnOrigin(idn), display: idn, idn: true, activeFrom: null, changeId: 'gc_Id9wz55Fo' },
       ],
-      settings: { persistence: 'session', sessionTtlMs: 12 * H, idleTtlMs: 2 * H, googleWebClientId: null, rawSign: 'off', policy },
+      settings: { persistence: 'session', sessionTtlMs: DEFAULT_SESSION_TTL_MS, idleTtlMs: DEFAULT_IDLE_TTL_MS, googleWebClientId: null, rawSign: 'off', policy },
       changes: [
         {
           id: 'gc_Ch4kq81Ns',
@@ -151,7 +153,7 @@ export function appDetails(now: number): AppDetail[] {
         { origin: 'http://localhost:5173', display: 'http://localhost:5173', idn: false, activeFrom: now - 50 * D },
         { origin: 'https://shop.partner-one.example', display: 'https://shop.partner-one.example', idn: false, activeFrom: null, changeId: 'gc_Pf3Lk8Wd2' },
       ],
-      settings: { persistence: 'session', sessionTtlMs: 12 * H, idleTtlMs: 2 * H, googleWebClientId: null, rawSign: 'off', policy: null },
+      settings: { persistence: 'session', sessionTtlMs: DEFAULT_SESSION_TTL_MS, idleTtlMs: DEFAULT_IDLE_TTL_MS, googleWebClientId: null, rawSign: 'off', policy: null },
       // D916: a change proposed by the org's platform key (D930: named by its label, the working key's).
       changes: [
         {
@@ -189,7 +191,7 @@ export function appDetails(now: number): AppDetail[] {
         { origin: 'https://beta.rewards.example', display: 'https://beta.rewards.example', idn: false, activeFrom: now - D - 20 * H, changeId: 'gc_Hs6Cn2Wd9' },
         { origin: 'https://rewards-beta.example', display: 'https://rewards-beta.example', idn: false, activeFrom: now + 24 * H - 45 * 60_000, changeId: 'gc_Hs4Rb8Tq2' },
       ],
-      settings: { persistence: 'session', sessionTtlMs: 12 * H, idleTtlMs: 2 * H, googleWebClientId: null, rawSign: 'off', policy: null },
+      settings: { persistence: 'session', sessionTtlMs: DEFAULT_SESSION_TTL_MS, idleTtlMs: DEFAULT_IDLE_TTL_MS, googleWebClientId: null, rawSign: 'off', policy: null },
       // D915: a new partner app on a scope Journear marked as shared by several partners' apps: no auto-approve.
       sharedScope: true,
       createdByKind: 'hana',
@@ -228,7 +230,7 @@ export function appDetails(now: number): AppDetail[] {
         { origin: 'https://widget.lumenpay.example', display: 'https://widget.lumenpay.example', idn: false, activeFrom: now + 24 * H - 9 * 60_000, changeId: 'gc_Pk2Wg7Fr5', frameOnly: true },
         { origin: 'https://kiosk.coffeeclub.example', display: 'https://kiosk.coffeeclub.example', idn: false, activeFrom: now + 24 * H - 9 * 60_000, changeId: 'gc_Pk3Ks5Kd8' },
       ],
-      settings: { persistence: 'session', sessionTtlMs: 12 * H, idleTtlMs: 2 * H, googleWebClientId: null, rawSign: 'off', policy: null },
+      settings: { persistence: 'session', sessionTtlMs: DEFAULT_SESSION_TTL_MS, idleTtlMs: DEFAULT_IDLE_TTL_MS, googleWebClientId: null, rawSign: 'off', policy: null },
       sharedScope: true,
       createdByKind: 'platform',
       sharedWallet: true,
@@ -260,7 +262,7 @@ export function appDetails(now: number): AppDetail[] {
       originsVersion: 1,
       settingsVersion: 0,
       origins: [{ origin: 'https://stamprally.example', display: 'https://stamprally.example', idn: false, activeFrom: now - 5 * D, changeId: 'gc_Pk8Lm2Qs4' }],
-      settings: { persistence: 'session', sessionTtlMs: 12 * H, idleTtlMs: 2 * H, googleWebClientId: null, rawSign: 'off', policy: null },
+      settings: { persistence: 'session', sessionTtlMs: DEFAULT_SESSION_TTL_MS, idleTtlMs: DEFAULT_IDLE_TTL_MS, googleWebClientId: null, rawSign: 'off', policy: null },
       sharedScope: true,
       createdByKind: 'platform',
       sharedWallet: true,

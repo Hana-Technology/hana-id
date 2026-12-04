@@ -510,7 +510,8 @@ describe('the Hana API: apps/api’s Worker, /v1/login and /v1/derive mocked', (
     expect(created.status).toBe(201);
     expect(created.headers.get('access-control-allow-origin')).toBe(VAULT_ORIGIN);
     const { shareId, ks, absExpiresAtMs, idleUntilMs } = (await created.json()) as { shareId: number[]; ks: number[]; absExpiresAtMs: number; idleUntilMs: number };
-    // The session ends before the app's idle limit (2 h): idleUntil is capped at the share's absolute expiry.
+    // This session lasts 1 h, under the app's limits (23 h 50 min for both, D967): the share ends with the session, and
+    // its idle limit is capped at that end.
     expect(absExpiresAtMs).toBe(expiresAtMs);
     expect(idleUntilMs).toBe(absExpiresAtMs);
     // D1 holds K_s only wrapped under the stack's KEK.

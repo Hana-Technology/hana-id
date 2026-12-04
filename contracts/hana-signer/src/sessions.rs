@@ -49,12 +49,12 @@ pub const MAX_PRUNE: u32 = 100;
 const PRUNE_ON_CREATE: u32 = 3;
 const MAX_BLS_KEY_BYTES: usize = 512;
 
-/// The identity point (the point at infinity) as an app key, in the only texts NEAR's MPC reads as it:
-/// `bls12381g1:` / `bls12381g2:` ‖ base58 of the compressed encoding 0xc0 ‖ zeros (48 bytes in G1, 96 in G2). The MPC's
-/// key types take exactly 48 / 96 bytes (no uncompressed form), base58 gives each byte string one text, and the host's
-/// decompression (blst) takes the infinity flag only with every other bit zero. The MPC accepts the identity on purpose,
-/// for keys meant to be public (near/mpc `crates/contract/src/api/ckd.rs`); with a = 0 its answer `big_c` would be the
-/// wallet's secret itself, in a public receipt (D969).
+/// The identity point (point at infinity) as an app key, in the only texts NEAR's MPC (contract 3.19.0, near/mpc
+/// 40479822; re-read its key parser when that changes, docs/operations.md) reads as it: `bls12381g1:` / `bls12381g2:`
+/// ‖ base58 of the compressed 0xc0 ‖ zeros (48 bytes in G1, 96 in G2). Its key types take exactly 48 / 96 bytes (no
+/// uncompressed form), base58 gives each byte string one text, and the host's blst takes the infinity flag only with
+/// every other bit zero. The MPC accepts the identity on purpose, for public keys (near/mpc `api/ckd.rs`); with a = 0
+/// its answer `big_c` would be the wallet's secret itself, in a public receipt (D969).
 pub(crate) const G1_IDENTITY_KEY: &str = "bls12381g1:83VnBdpeT9ioHuUTBD2zcitXg7JqNiebUs5yxDaYaLgZYDLLk2gayHrJKNyRt4vBQB";
 pub(crate) const G2_IDENTITY_KEY: &str =
     "bls12381g2:2995BcogDeU9PQxbssLWhG9J76ubezYVpjbceWnwcmRs9ypA2vYDikf8mpuzankQX6WMsDockieKarmDerS2xTPzR1dktiHiGkjvPpRYpDip6unu4WgtPqeCPtxqppMzuGwy";

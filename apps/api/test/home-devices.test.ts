@@ -773,6 +773,35 @@ describe('GET /v1/app’s share field (H9: an open tab learns it was signed out)
     expect((await statusRead(app, d.shareId)).body.share).toBe('revoked');
   });
 
+  it('D967: on the default limits a browser left alone for 23 h is still a listed device, its idle limit at its end, so "last used" can’t be told (null); "Sign out this device" ends it at once: its tab’s status read says revoked and its unlock is refused', async () => {
+    const DAY = 23 * HOUR + 50 * 60_000;
+    const app = await seedApp();
+    await setSettings(app.id, { session_ttl_ms: DAY, idle_ttl_ms: DAY });
+    const me = await home();
+    const d = await device(app, me.sub);
+    // Signed in 23 h ago and not used since: the ends are the ones creation set (both the sign-in + 23 h 50 min).
+    const created = Date.now() - 23 * HOUR;
+    await setShare(d.shareId, { created_at: created, abs_expires_at: created + DAY, idle_until: created + DAY });
+    const listed = (await ofScope(me, app.scope)).devices;
+    expect(listed.map((x) => x.shareId)).toEqual([b64(d.shareId)]);
+    expect(listed[0]).toMatchObject({ signedInAtMs: created, idleUntilMs: created + DAY, expiresAtMs: created + DAY, lastUsedAtMs: null });
+    // Under the old 2 h idle limit the same browser is no device any more (it could not unlock).
+    const old = await seedApp();
+    const gone = await device(old, me.sub);
+    await setShare(gone.shareId, { created_at: created, abs_expires_at: created + 12 * HOUR, idle_until: created + 2 * HOUR });
+    expect((await ofScope(me, old.scope))?.devices ?? []).toEqual([]);
+    // A use slides nothing further (the idle limit is already the end), so "last used" stays untold after it.
+    expect((await act(app, d, 'unlock', 1)).status).toBe(200);
+    expect((await ofScope(me, app.scope)).devices[0]).toMatchObject({ idleUntilMs: created + DAY, lastUsedAtMs: null });
+    expect((await statusRead(app, d.shareId)).body.share).toBe('live');
+    expect((await stop(me, 'share', { shareId: b64(d.shareId) })).status).toBe(200);
+    expect((await statusRead(app, d.shareId)).body.share).toBe('revoked');
+    const refused = await act(app, d, 'unlock', 2);
+    expect(refused.status).toBe(410);
+    expect(await refused.json()).toMatchObject({ code: 'share_revoked' });
+    expect((await ofScope(me, app.scope))?.devices ?? []).toEqual([]);
+  });
+
   it('share-status: vault origin only, an exact body, and its refusals are never an answer', async () => {
     const app = await seedApp();
     const me = await home();

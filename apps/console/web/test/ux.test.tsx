@@ -17,7 +17,7 @@ import { App } from '../src/App.tsx';
 import { explain } from '../src/messages.ts';
 import { entryLabel } from '@hana-id/console-core/audit-words';
 import { actionLabel, detail, detailFields, detailValue, who } from '../src/pages/Audit.tsx';
-import { when } from '../src/lib.tsx';
+import { duration, when } from '../src/lib.tsx';
 import { logoProblem } from '../src/pages/app/Branding.tsx';
 import { clientSnippet } from '../src/pages/app/Overview.tsx';
 import { clockOffset, nextEffectAt, useReloadAtNextEffect } from '../src/pages/Apps.tsx';
@@ -239,14 +239,208 @@ describe('no control that can’t work: one line says why', () => {
     expect(length.getAttribute('aria-invalid')).toBeNull();
     const idle = screen.getByLabelText(/^Idle timeout/u);
     fireEvent.change(idle, { target: { value: '600' } });
+    // Longer than the length: said at once, with the number, before the field is left.
+    expect(idle.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText('Enter 480 minutes or less (the session length).')).toBeTruthy();
     fireEvent.blur(idle);
     expect(idle.getAttribute('aria-invalid')).toBe('true');
     expect(button).toHaveProperty('disabled', true);
+    // Under the smallest: said once the field is left, as before.
+    fireEvent.change(idle, { target: { value: '10' } });
+    expect(screen.getByText('Enter at least 15 minutes.')).toBeTruthy();
     fireEvent.change(idle, { target: { value: '45' } });
     expect(within(bar).getByText('2 unsaved changes')).toBeTruthy();
     fireEvent.click(button);
     await waitFor(() => expect(window.location.pathname).toBe('/actions/act_ssssssssssss'));
     expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'app.settings', params: { appId: 'app_1', sessionTtlMs: 8 * H, idleTtlMs: 45 * 60_000 }, returnTo: { page: 'sessions', appId: 'app_1' } });
+  });
+
+  it('D967: an app on the default limits (23 h 50 min for both) shows them as 23.83 hours and 1430 minutes, and another setting saves without touching them; a length typed again is sent as typed', async () => {
+    const DAY = 23 * H + 50 * 60_000;
+    signedIn({ settings: { ...APP.settings, sessionTtlMs: DAY, idleTtlMs: DAY } });
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_ssssssssssss', kind: 'app.settings', decoded: {}, expiresAt: Date.now() + 300_000 } };
+    at('/orgs/org_a/apps/app_1/sessions');
+    const length = (await screen.findByLabelText(/^Session length/u)) as HTMLInputElement;
+    const idle = screen.getByLabelText(/^Idle timeout/u) as HTMLInputElement;
+    // Not 23.833333333333332: the length as the page's own limit names it.
+    expect(length.value).toBe('23.83');
+    expect(idle.value).toBe('1430');
+    expect(screen.getByText('How long a user stays signed in. 1 hour to 23 hours 50 minutes.')).toBeTruthy();
+    expect(screen.getByText('Sign users out after this long without use. 15 minutes up to the session length.')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Unsaved changes' })).toBeNull();
+    // The page checks the fields itself: the browser's own number check must not hold the form back over the shown length.
+    expect(length.closest('form')!.noValidate).toBe(true);
+    // One other change: only that is sent, and the limits stay exactly as stored (not 23.83 h, which is 12 s short).
+    fireEvent.click(screen.getByRole('switch', { name: /Stay signed in across reloads/u }));
+    const bar = screen.getByRole('region', { name: 'Unsaved changes' });
+    expect(within(bar).getByText('1 unsaved change')).toBeTruthy();
+    const button = within(bar).getByRole('button', { name: 'Review and confirm with Google' });
+    expect(button).toHaveProperty('disabled', false);
+    fireEvent.click(button);
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_ssssssssssss'));
+    expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'app.settings', params: { appId: 'app_1', persistence: 'none' }, returnTo: { page: 'sessions', appId: 'app_1' } });
+  });
+
+  it('D967: on the default limits, a shorter idle timeout is one change; the length typed back to 23.83 is no change; a length over the limit is still flagged', async () => {
+    const DAY = 23 * H + 50 * 60_000;
+    signedIn({ settings: { ...APP.settings, sessionTtlMs: DAY, idleTtlMs: DAY } });
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_ssssssssssss', kind: 'app.settings', decoded: {}, expiresAt: Date.now() + 300_000 } };
+    at('/orgs/org_a/apps/app_1/sessions');
+    const length = await screen.findByLabelText(/^Session length/u);
+    const idle = screen.getByLabelText(/^Idle timeout/u);
+    fireEvent.change(length, { target: { value: '24' } });
+    fireEvent.blur(length);
+    expect(length.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText('Enter 1 to 23.83 hours.')).toBeTruthy();
+    fireEvent.change(length, { target: { value: '23.83' } });
+    expect(length.getAttribute('aria-invalid')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Unsaved changes' })).toBeNull();
+    // The idle timeout may equal the length shown (1430 min), and not exceed it.
+    fireEvent.change(idle, { target: { value: '1431' } });
+    fireEvent.blur(idle);
+    expect(idle.getAttribute('aria-invalid')).toBe('true');
+    fireEvent.change(idle, { target: { value: '120' } });
+    expect(idle.getAttribute('aria-invalid')).toBeNull();
+    const bar = screen.getByRole('region', { name: 'Unsaved changes' });
+    expect(within(bar).getByText('1 unsaved change')).toBeTruthy();
+    fireEvent.click(within(bar).getByRole('button', { name: 'Review and confirm with Google' }));
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_ssssssssssss'));
+    expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'app.settings', params: { appId: 'app_1', idleTtlMs: 120 * 60_000 }, returnTo: { page: 'sessions', appId: 'app_1' } });
+  });
+
+  it('D967: an app on shorter limits goes back to the defaults by typing 23.83 hours and 1430 minutes: both are accepted and saved as 23 h 50 min exactly', async () => {
+    const DAY = 23 * H + 50 * 60_000;
+    signedIn();
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_ssssssssssss', kind: 'app.settings', decoded: {}, expiresAt: Date.now() + 300_000 } };
+    at('/orgs/org_a/apps/app_1/sessions');
+    const length = (await screen.findByLabelText(/^Session length/u)) as HTMLInputElement;
+    const idle = screen.getByLabelText(/^Idle timeout/u) as HTMLInputElement;
+    expect([length.value, idle.value]).toEqual(['12', '120']);
+    fireEvent.change(length, { target: { value: '23.83' } });
+    fireEvent.blur(length);
+    fireEvent.change(idle, { target: { value: '1430' } });
+    fireEvent.blur(idle);
+    expect(length.getAttribute('aria-invalid')).toBeNull();
+    expect(idle.getAttribute('aria-invalid')).toBeNull();
+    const bar = screen.getByRole('region', { name: 'Unsaved changes' });
+    expect(within(bar).getByText('2 unsaved changes')).toBeTruthy();
+    fireEvent.click(within(bar).getByRole('button', { name: 'Review and confirm with Google' }));
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_ssssssssssss'));
+    expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'app.settings', params: { appId: 'app_1', sessionTtlMs: DAY, idleTtlMs: DAY }, returnTo: { page: 'sessions', appId: 'app_1' } });
+  });
+
+  it('D967 review: on the default limits, changing only the session length is no dead end: the idle timeout, which was the session length and wasn’t typed in, follows it, nothing is flagged, Save is on, and both are sent', async () => {
+    const DAY = 23 * H + 50 * 60_000;
+    signedIn({ settings: { ...APP.settings, sessionTtlMs: DAY, idleTtlMs: DAY } });
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_ssssssssssss', kind: 'app.settings', decoded: {}, expiresAt: Date.now() + 300_000 } };
+    at('/orgs/org_a/apps/app_1/sessions');
+    const length = (await screen.findByLabelText(/^Session length/u)) as HTMLInputElement;
+    const idle = screen.getByLabelText(/^Idle timeout/u) as HTMLInputElement;
+    fireEvent.change(length, { target: { value: '12' } });
+    // Before either field is left: nothing is wrong, and the idle field shows what will be saved.
+    expect(idle.value).toBe('720');
+    expect(length.getAttribute('aria-invalid')).toBeNull();
+    expect(idle.getAttribute('aria-invalid')).toBeNull();
+    const bar = screen.getByRole('region', { name: 'Unsaved changes' });
+    expect(within(bar).getByText('2 unsaved changes')).toBeTruthy();
+    expect(within(bar).queryByText('Fix the highlighted field to save.')).toBeNull();
+    const button = within(bar).getByRole('button', { name: 'Review and confirm with Google' });
+    expect(button).toHaveProperty('disabled', false);
+    fireEvent.blur(length);
+    expect(idle.getAttribute('aria-invalid')).toBeNull();
+    // A length out of range: the idle timeout goes back to what is stored, and only the length is flagged.
+    fireEvent.change(length, { target: { value: '30' } });
+    fireEvent.blur(length);
+    expect(idle.value).toBe('1430');
+    expect(length.getAttribute('aria-invalid')).toBe('true');
+    expect(idle.getAttribute('aria-invalid')).toBeNull();
+    expect(within(bar).getByText('Fix the highlighted field to save.')).toBeTruthy();
+    fireEvent.change(length, { target: { value: '12' } });
+    fireEvent.click(button);
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_ssssssssssss'));
+    expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'app.settings', params: { appId: 'app_1', sessionTtlMs: 12 * H, idleTtlMs: 12 * H }, returnTo: { page: 'sessions', appId: 'app_1' } });
+  });
+
+  it('D967 review: an idle timeout the owner typed doesn’t follow: once longer than a new length it is flagged at once with the number, whichever field was changed, and Save comes back when it is fixed', async () => {
+    const DAY = 23 * H + 50 * 60_000;
+    // On the default limits, the idle timeout typed first.
+    signedIn({ settings: { ...APP.settings, sessionTtlMs: DAY, idleTtlMs: DAY } });
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_ssssssssssss', kind: 'app.settings', decoded: {}, expiresAt: Date.now() + 300_000 } };
+    at('/orgs/org_a/apps/app_1/sessions');
+    let length = (await screen.findByLabelText(/^Session length/u)) as HTMLInputElement;
+    let idle = screen.getByLabelText(/^Idle timeout/u) as HTMLInputElement;
+    fireEvent.change(idle, { target: { value: '600' } });
+    fireEvent.change(length, { target: { value: '8' } });
+    expect(idle.value).toBe('600');
+    expect(idle.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText('Enter 480 minutes or less (the session length).')).toBeTruthy();
+    let bar = screen.getByRole('region', { name: 'Unsaved changes' });
+    expect(within(bar).getByRole('button', { name: 'Review and confirm with Google' })).toHaveProperty('disabled', true);
+    fireEvent.change(idle, { target: { value: '480' } });
+    expect(idle.getAttribute('aria-invalid')).toBeNull();
+    expect(within(bar).getByRole('button', { name: 'Review and confirm with Google' })).toHaveProperty('disabled', false);
+    cleanup();
+
+    // An app on its own limits (12 h and 2 h): the stored idle timeout stays, and a length under it flags it at once.
+    signedIn();
+    at('/orgs/org_a/apps/app_1/sessions');
+    length = (await screen.findByLabelText(/^Session length/u)) as HTMLInputElement;
+    idle = screen.getByLabelText(/^Idle timeout/u) as HTMLInputElement;
+    fireEvent.change(length, { target: { value: '1' } });
+    expect(idle.value).toBe('120');
+    expect(idle.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText('Enter 60 minutes or less (the session length).')).toBeTruthy();
+    bar = screen.getByRole('region', { name: 'Unsaved changes' });
+    expect(within(bar).getByText('Fix the highlighted field to save.')).toBeTruthy();
+    fireEvent.change(idle, { target: { value: '60' } });
+    expect(idle.getAttribute('aria-invalid')).toBeNull();
+    expect(within(bar).getByText('2 unsaved changes')).toBeTruthy();
+    // A longer length never flags it.
+    fireEvent.change(idle, { target: { value: '120' } });
+    fireEvent.change(length, { target: { value: '20' } });
+    expect(idle.getAttribute('aria-invalid')).toBeNull();
+    expect(within(bar).getByText('1 unsaved change')).toBeTruthy();
+  });
+
+  it('D967 review: "23.830" is the same length as the 23.83 shown (no change), and "23.8" is 23 h 48 min, saved as typed with the idle timeout following it', async () => {
+    const DAY = 23 * H + 50 * 60_000;
+    signedIn({ settings: { ...APP.settings, sessionTtlMs: DAY, idleTtlMs: DAY } });
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_ssssssssssss', kind: 'app.settings', decoded: {}, expiresAt: Date.now() + 300_000 } };
+    at('/orgs/org_a/apps/app_1/sessions');
+    const length = (await screen.findByLabelText(/^Session length/u)) as HTMLInputElement;
+    const idle = screen.getByLabelText(/^Idle timeout/u) as HTMLInputElement;
+    fireEvent.change(length, { target: { value: '23.830' } });
+    fireEvent.blur(length);
+    expect(length.getAttribute('aria-invalid')).toBeNull();
+    expect(idle.value).toBe('1430');
+    expect(screen.queryByRole('region', { name: 'Unsaved changes' })).toBeNull();
+    fireEvent.change(length, { target: { value: '23.8' } });
+    fireEvent.blur(length);
+    expect(length.getAttribute('aria-invalid')).toBeNull();
+    expect(idle.value).toBe('1428');
+    expect(idle.getAttribute('aria-invalid')).toBeNull();
+    const bar = screen.getByRole('region', { name: 'Unsaved changes' });
+    fireEvent.click(within(bar).getByRole('button', { name: 'Review and confirm with Google' }));
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_ssssssssssss'));
+    expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'app.settings', params: { appId: 'app_1', sessionTtlMs: 23.8 * H, idleTtlMs: 23.8 * H }, returnTo: { page: 'sessions', appId: 'app_1' } });
+  });
+
+  it('D967 review: on an app with its own limits, "23.830" typed in is the 23 h 50 min limit, as "23.83" is', async () => {
+    signedIn();
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_ssssssssssss', kind: 'app.settings', decoded: {}, expiresAt: Date.now() + 300_000 } };
+    at('/orgs/org_a/apps/app_1/sessions');
+    const length = (await screen.findByLabelText(/^Session length/u)) as HTMLInputElement;
+    fireEvent.change(length, { target: { value: '23.830' } });
+    fireEvent.blur(length);
+    expect(length.getAttribute('aria-invalid')).toBeNull();
+    // "12.0" is the 12 shown: no change.
+    fireEvent.change(length, { target: { value: '12.0' } });
+    expect(screen.queryByRole('region', { name: 'Unsaved changes' })).toBeNull();
+    fireEvent.change(length, { target: { value: '23.830' } });
+    const bar = screen.getByRole('region', { name: 'Unsaved changes' });
+    fireEvent.click(within(bar).getByRole('button', { name: 'Review and confirm with Google' }));
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_ssssssssssss'));
+    expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'app.settings', params: { appId: 'app_1', sessionTtlMs: 23 * H + 50 * 60_000 }, returnTo: { page: 'sessions', appId: 'app_1' } });
   });
 
   it('a logo of the wrong type or over 512 KiB is refused before upload', async () => {
@@ -514,6 +708,24 @@ describe('the fresh sign-in page', () => {
     at('/actions/act_333333333333');
     const row = (await screen.findByText('Session length')).closest('tr')!;
     expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual(['Session length', '12 h', '8 h']);
+  });
+
+  it('D967: the default limits read "23 h 50 min" wherever a length is shown (the review of a change, the settings a viewer sees), never "1430 min"', async () => {
+    const DAY = 23 * H + 50 * 60_000;
+    expect([DAY, 12 * H, 90 * 60_000, H, 30 * 60_000, 45_000, 48 * H, 25 * H + 60_000].map(duration)).toEqual(['23 h 50 min', '12 h', '1 h 30 min', '1 h', '30 min', '45 s', '2 d', '25 h 1 min']);
+    routes['/api/me'] = { body: ME };
+    routes['/api/actions/act_444444444444'] = {
+      body: { id: 'act_444444444444', kind: 'app.settings', status: 'pending', decoded: { appId: 'app_1', appName: 'Wallet', from: { ...APP.settings, sessionTtlMs: DAY, idleTtlMs: DAY }, changes: { idleTtlMs: 2 * H } }, expiresAt: Date.now() + 60_000 },
+    };
+    at('/actions/act_444444444444');
+    const row = (await screen.findByText('Idle timeout')).closest('tr')!;
+    expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual(['Idle timeout', '23 h 50 min', '2 h']);
+    cleanup();
+    signedIn({ settings: { ...APP.settings, sessionTtlMs: DAY, idleTtlMs: DAY } }, 'viewer');
+    at('/orgs/org_a/apps/app_1/sessions');
+    const term = await screen.findByText('Session length');
+    expect(term.nextElementSibling!.textContent).toBe('23 h 50 min');
+    expect(screen.getByText('Idle timeout').nextElementSibling!.textContent).toBe('23 h 50 min');
   });
 });
 

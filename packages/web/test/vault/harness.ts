@@ -104,6 +104,8 @@ export class TestTimers implements Timers {
    * moves only it; leaving it while `now` moves is a device that slept (a monotonic timer that stopped).
    */
   perf = 1_000;
+  /** Time that really passed (every `advance`): the fake API's clock follows it, never a device clock that was set. */
+  elapsed = 0;
   private seq = 0;
   private readonly manual = new Map<number, { at: number; fn: () => void }>();
   private readonly real = new Map<number, ReturnType<typeof setTimeout>>();
@@ -134,6 +136,7 @@ export class TestTimers implements Timers {
   advance(ms: number): void {
     this.now += ms;
     this.perf += ms;
+    this.elapsed += ms;
     for (;;) {
       const due = [...this.manual.entries()].filter(([, t]) => t.at <= this.now).sort((a, b) => a[1].at - b[1].at)[0];
       if (!due) return;
@@ -215,6 +218,8 @@ interface FakeShare {
   createdAt: number;
   /** min(session end, now + TTL), as the API sets it: a consent may not end after it (D513). */
   absExpiresAtMs: number;
+  /** `vault_shares.idle_until`: set at creation, slid by an unlock or a touch, never past the share's end. */
+  idleUntilMs: number;
 }
 
 /** A row of the fake API's `vault_consents`. */
@@ -296,7 +301,27 @@ export class FakeBackend {
   autoApprovePolicy: Record<string, unknown> | null = null;
   /** The raw-signing setting in force that GET /v1/app answers (each new tab's page sets it, as for the policy). */
   rawSign: 'off' | 'approval' = 'off';
+  /**
+   * The API's clock. A `Browser` makes it follow the time its timers were advanced by (so shares and consents age as
+   * on the real API); a test that sets a device clock (`timers.now = …`) and wants the API to agree assigns this.
+   */
   serverNow: () => number = () => START_MS;
+  /**
+   * `apps.session_ttl_ms` and `apps.idle_ttl_ms` as the API reads them: each new tab's page sets them from its config
+   * (`openTab`), as the vault page and the API read one row. Shares are judged against them as the API's `advanceShare`
+   * and `shareLive` do: refused from `idle_until` on and from min(`abs_expires_at`, created + session TTL) on.
+   */
+  limits = { sessionTtlMs: 12 * HOUR, idleTtlMs: 2 * HOUR };
+
+  /** The share's end as the API caps it now: min(`abs_expires_at`, `created_at` + the app's session TTL). */
+  shareEnd(share: FakeShare): number {
+    return Math.min(share.absExpiresAtMs, share.createdAt + this.limits.sessionTtlMs);
+  }
+
+  /** As the API's `shareLive`: not revoked, before `idle_until` and before its end. */
+  shareLive(share: FakeShare | undefined): boolean {
+    return !!share && !share.revoked && this.serverNow() < share.idleUntilMs && this.serverNow() < this.shareEnd(share);
+  }
   /** `vault_consents` (Hana Home), by consent id in hex. */
   readonly consents = new Map<string, FakeConsent>();
   /**
@@ -686,8 +711,12 @@ export class FakeBackend {
     for (const s of this.shares.values()) if (toHex(s.sessionPk) === toHex(pk)) return apiError(409, 'share_exists');
     const shareId = crypto.getRandomValues(new Uint8Array(16));
     const ks = crypto.getRandomValues(new Uint8Array(32));
-    this.shares.set(toHex(shareId), { shareId, ks, sessionPk: pk, appId: APP_ID, counter: 0, revoked: false, createdAt: this.serverNow(), absExpiresAtMs: session.expires_at_ms });
-    return json(201, { shareId: Array.from(shareId), ks: Array.from(ks), absExpiresAtMs: session.expires_at_ms, idleUntilMs: this.serverNow() + 2 * HOUR, ...this.timingsField(), requestId: 'rq' });
+    // As the API's share creation: the end is the session's or now + the app's session TTL, the idle limit inside it.
+    const now = this.serverNow();
+    const absExpiresAtMs = Math.min(session.expires_at_ms, now + this.limits.sessionTtlMs);
+    const idleUntilMs = Math.min(now + this.limits.idleTtlMs, absExpiresAtMs);
+    this.shares.set(toHex(shareId), { shareId, ks, sessionPk: pk, appId: APP_ID, counter: 0, revoked: false, createdAt: now, absExpiresAtMs, idleUntilMs });
+    return json(201, { shareId: Array.from(shareId), ks: Array.from(ks), absExpiresAtMs, idleUntilMs, ...this.timingsField(), requestId: 'rq' });
   }
 
   /**
@@ -710,8 +739,7 @@ export class FakeBackend {
     const answered = this.shareAnswer?.(hex);
     if (answered === 'omit') return apiError(503, 'share_status_unavailable');
     if (answered !== undefined) return json(200, { share: answered, serverTimeMs: this.serverNow(), requestId: 'rq' });
-    const share = this.shares.get(hex);
-    return json(200, { share: !share || share.revoked ? 'revoked' : 'live', serverTimeMs: this.serverNow(), requestId: 'rq' });
+    return json(200, { share: this.shareLive(this.shares.get(hex)) ? 'live' : 'revoked', serverTimeMs: this.serverNow(), requestId: 'rq' });
   }
 
   /** `share` on GET /v1/app, for the vault's `x-hana-share` header (H9): 'revoked' for a revoked or unknown share. */
@@ -721,8 +749,7 @@ export class FakeBackend {
     const answered = this.shareAnswer?.(hex);
     if (answered === 'omit') return {};
     if (answered !== undefined) return { share: answered };
-    const share = this.shares.get(hex);
-    return { share: !share || share.revoked ? 'revoked' : 'live' };
+    return { share: this.shareLive(this.shares.get(hex)) ? 'live' : 'revoked' };
   }
 
   /** `consent` on GET /v1/app, for the vault's `x-hana-consent` header. */
@@ -740,8 +767,7 @@ export class FakeBackend {
     if (!c) return 'unknown';
     if (c.revoked || this.serverNow() >= c.expiresAtMs) return 'revoked';
     if (!c.shareId) return 'active';
-    const share = this.shares.get(toHex(c.shareId));
-    return !share || share.revoked ? 'revoked' : 'active';
+    return this.shareLive(this.shares.get(toHex(c.shareId))) ? 'active' : 'revoked';
   }
 
   /** POST /v1/vault/consents and /revoke, as the API judges them in short: a signature over the vault message, the counter in order, a repeated id refused. */
@@ -789,11 +815,17 @@ export class FakeBackend {
     const msg = vaultMessage({ signer: ENV.signer, appId: APP_ID, shareId: share.shareId, counter: b.counter, payload });
     if (!(await verifyEd25519(share.sessionPk, Uint8Array.from(b.signature), msg))) return apiError(401, 'invalid_signature');
     if (share.revoked) return apiError(410, 'share_revoked');
+    // Unlock and touch, as the API's `advanceShare`: refused from the idle limit or the end on (410 share_expired), else
+    // the idle limit slides by the app's current value, never past the end. A revoke works on an expired share too.
+    const now = this.serverNow();
+    const end = this.shareEnd(share);
+    const advances = action === 'unlock' || action === 'touch';
+    if (advances && (now >= share.idleUntilMs || now >= end)) return apiError(410, 'share_expired');
     if (b.counter !== share.counter + 1) return apiError(409, 'bad_counter', { expected: share.counter + 1 });
     share.counter = b.counter;
-    if (action === 'unlock')
-      return json(200, { ks: Array.from(share.ks), counter: share.counter, idleUntilMs: this.serverNow() + 2 * HOUR, absExpiresAtMs: this.serverNow() + 12 * HOUR, ...this.timingsField(), requestId: 'rq' });
-    if (action === 'touch') return json(200, { counter: share.counter, idleUntilMs: this.serverNow() + 2 * HOUR, requestId: 'rq' });
+    if (advances) share.idleUntilMs = Math.min(now + this.limits.idleTtlMs, end);
+    if (action === 'unlock') return json(200, { ks: Array.from(share.ks), counter: share.counter, idleUntilMs: share.idleUntilMs, absExpiresAtMs: end, ...this.timingsField(), requestId: 'rq' });
+    if (action === 'touch') return json(200, { counter: share.counter, idleUntilMs: share.idleUntilMs, requestId: 'rq' });
     if (action === 'revoke') {
       share.revoked = true;
       return json(200, { revoked: true, requestId: 'rq' });
@@ -963,6 +995,11 @@ export class Browser {
   readonly timers = new TestTimers();
   storeFails = false;
 
+  constructor() {
+    // The API's clock follows the time that passed here, so a share's idle limit and end run out as on the real API.
+    this.backend.serverNow = () => START_MS + this.timers.elapsed;
+  }
+
   openStore = (): Promise<RecordStore> => (this.storeFails ? Promise.reject(new Error('blocked')) : openRecordStore(this.idb));
 }
 
@@ -1040,6 +1077,7 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
   // The page a tab loads inlines what the API serves at that moment.
   browser.backend.autoApprovePolicy = config.settings.autoApprovePolicy;
   browser.backend.rawSign = config.settings.rawSign;
+  browser.backend.limits = { sessionTtlMs: config.settings.sessionTtlMs, idleTtlMs: config.settings.idleTtlMs };
   const vault = new Vault({
     env: o.env ?? ENV,
     config,

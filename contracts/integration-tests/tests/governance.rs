@@ -699,11 +699,13 @@ async fn v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path() ->
     Ok(())
 }
 
-/// Gas of the toolchain step: the same calls (Google, no link) on two deployments that differ only in the build of the
-/// same v4 source, before the step (`V4_PRE_TOOLCHAIN_COMMIT`) and today's. Fails if today's build burns more than
-/// 0.5 Tgas over the old one in any call. Like `v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path`,
-/// it compares the pinned pre-step build with today's build: retire or re-pin it at the next change to
-/// `contracts/hana-signer`'s source, when the bound would measure the source change rather than the toolchain.
+/// Gas of the pending governed upgrade: the same calls (Google, no link) on two deployments, the v4 code sandbox-dev
+/// runs as built before the toolchain step (`V4_PRE_TOOLCHAIN_COMMIT`) and today's build. Fails if today's build burns
+/// more than 0.5 Tgas over the old one in any call. Since D969 today's source also refuses the identity app key (two
+/// string comparisons in `derive_with`, measured at +0.001 Tgas on `derive_key`), so the bound covers the toolchain
+/// step and that refusal together, exactly what the upgrade deploys. Like
+/// `v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path`, retire or re-pin it once that upgrade is live,
+/// or at the next source change that costs gas: the bound would then measure that change too.
 #[tokio::test]
 async fn login_gas_across_the_toolchain_step() -> Result<()> {
     let (_, mpc_wasm) = wasms()?;

@@ -6,7 +6,7 @@
 // (email consents, name shares, Passport Home's Support ID); fail closed on an unknown mode. And the line not to cross:
 // the derivation's inputs (what the login relays to the chain) are byte-identical for one person on every app, whatever
 // its mode, before and after its scope is marked.
-import { formatSupportId, supportCodeOf } from '@hana-id/console-core';
+import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS, formatSupportId, supportCodeOf } from '@hana-id/console-core';
 import { appSub, identitySub, identitySubBytes } from '@hana-id/core/identity';
 import { supportIdFromSub } from '@hana-id/core/support-id';
 import { createExecutionContext } from 'cloudflare:test';
@@ -104,6 +104,23 @@ describe("the app's mode, from its scope's mark at creation", () => {
     const detail = async (appId: string) => JSON.parse((await env.DB.prepare("SELECT detail_json FROM app_changes WHERE app_id = ?1 AND kind = 'app.created'").bind(appId).first<{ detail_json: string }>())!.detail_json) as { userIds?: string };
     expect((await detail(unmarked.app!.id)).userIds).toBe('scope');
     expect((await detail(marked.app!.id)).userIds).toBe('app');
+  });
+
+  it('D967: AdminRpc.createApp names the session limits (23 h 50 min, used or not), on a marked and an unmarked scope; getApp shows them; an app inserted without them keeps the columns’ 12 h and 2 h', async () => {
+    const org = newOrg();
+    const first = await orgApp({ org });
+    const near = chain();
+    near.views.get_scope = (a) => ({ id: a.scope_id, owners: [{ Near: { account_id: 'owner.test.near' } }], clients: [], pending: [], action_nonce: 0, allow_shared: false });
+    const limits = (appId: string) => env.DB.prepare('SELECT session_ttl_ms, idle_ttl_ms FROM apps WHERE id = ?1').bind(appId).first<{ session_ttl_ms: number; idle_ttl_ms: number }>();
+    const create = async () => (await adminRpc().createApp({ ...hana(), orgId: org, scopeId: first.scope, environment: 'test', name: `App ${uid()}`, origins: [], orgOwnerSubs: [] })) as { ok: boolean; app?: { id: string; settings: { sessionTtlMs: number; idleTtlMs: number } } };
+    const unmarked = await create();
+    expect(unmarked, JSON.stringify(unmarked)).toMatchObject({ ok: true, app: { settings: { sessionTtlMs: DEFAULT_SESSION_TTL_MS, idleTtlMs: DEFAULT_IDLE_TTL_MS } } });
+    expect(await limits(unmarked.app!.id)).toEqual({ session_ttl_ms: 85_800_000, idle_ttl_ms: 85_800_000 });
+    await markScope(first.scope);
+    const marked = await create();
+    expect(await limits(marked.app!.id)).toEqual({ session_ttl_ms: 85_800_000, idle_ttl_ms: 85_800_000 });
+    // The fixture's own insert names neither column: that is the DEFAULT no writer reaches any more.
+    expect(await limits(first.id)).toEqual({ session_ttl_ms: 43_200_000, idle_ttl_ms: 7_200_000 });
   });
 });
 

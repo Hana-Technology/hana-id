@@ -832,7 +832,12 @@ button.addEventListener('click', async () => {
   approval popup also shows it in its details ("Show details"), so a user can read it out. It comes from Journear Passport's API with the
   session: `null` for a session saved before this release (until the user's next login) and on an environment that
   can't compute it. An SDK older than 0.2.0 never receives it (the vault gives older SDKs exactly the answers they
-  know).
+  know). <a id="address-mismatch-reports"></a>If a user tells you Passport Home warned them that Journear's records show
+  a different address for their wallet ("Check before you send"), or that it stopped because their wallet doesn't
+  match its records, forward it to Journear at once, with their Support ID and when it happened: Passport Home tells
+  them to contact your support team. Journear's staff are alerted automatically too; your report links it to the
+  person. Tell the user to use only the addresses Passport Home shows after "Show my addresses", never one from an
+  email or a message.
 - `await hana.logout()` signs this app out on this device, in every tab, for every chain. It sends no transaction. It
   finishes once this device is signed out (the saved sign-in gone, every tab told), without waiting for Journear
   Passport's servers, which are told right after; so a reload or a new page straight after it stays signed out. It
@@ -2355,12 +2360,6 @@ diagnostics, as the hosted demo's "Copy diagnostics" does), with the error `code
 zone) and the app. The Support ID finds the user, their logins and sessions; the request ID finds the failed request
 itself, which Journear can't find from the user alone. Neither is a credential: no one can act on the user's wallet with
 them.
-
-<a id="address-mismatch-reports"></a>**A user who saw an address warning on Passport Home.** If a user tells you
-Passport Home warned them that Journear's records show a different address for their wallet ("Check before you send"),
-or that it stopped because their wallet doesn't match its records, forward it to your Journear contact at once, with
-their Support ID. Tell the user to use only the addresses Passport Home shows them after "Show my addresses", not one
-from an email or a message.
 
 <a id="email-codes"></a>**A user who can't get an email code.** What your support team can tell them:
 

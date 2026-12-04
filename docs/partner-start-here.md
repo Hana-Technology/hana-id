@@ -10,7 +10,7 @@ and every signature needs the user's Approve in a Journear Passport window. This
 > `hana.*`), error codes, event names and the addresses below keep their old names, so no code change is needed.
 > Match on error codes, never on messages.
 
-Last verified against code: 2026-12-04 (an app name can't look like a wallet address; forwarding an address warning from Passport Home; not deployed); 2026-12-02 (the on-chain owner notes; the Wallet settings page); 2026-11-26 (the Web addresses tab); 2026-11-18 (SDK 0.5.0).
+Last verified against code: 2026-12-04 (app names can't look like a wallet address; address warnings forwarded); 2026-11-18 (SDK 0.5.0).
 
 > **This environment, `sandbox-dev`, is testnet only.** Its wallets are test wallets: until Journear Passport's address
 > freeze, Journear may still change how keys are made, which gives every user new addresses. Never keep real funds in them. A test
@@ -182,7 +182,7 @@ holds your users' wallets and names your on-chain owners; the console calls it y
   the time zone) and the app. Neither ID is a secret: nobody can act on a wallet with them.
 - **A user who reports an address warning from Passport Home** (its records show a different address, or it stopped
   because the wallet doesn't match): forward it to your Journear contact at once, with the user's Support ID (the
-  guide's section 13, "A user who saw an address warning on Passport Home").
+  guide's section 4, "Support ID").
 - **A user whose email code doesn't arrive**, or who sees "Too many attempts": the guide's section 13 ("A user who can't
   get an email code") says what to tell them: the spam folder, Resend, waiting until 00:00 UTC, and what to send
   Journear. Journear can then mail the address a one-time link that unlocks it or starts its codes again.

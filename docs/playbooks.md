@@ -2076,7 +2076,7 @@ A `home_address_mismatch` security event: Passport Home opened a wallet (to show
 
 - A `home_address_mismatch` row in the admin's security events, emailed by the feed: the wallet's scope, the person's Support ID, `chains` (which differ), `outcome` (`shown`: the page went on with the wallet's own addresses; `stopped`: it showed nothing), `path` (`own` or `root`), `source` (`api`: the API's own answer; `near`: one the page looked up on NEAR) and the UTC day. At most one a person, wallet, day and outcome. Never an address.
 - A report is not proof of a real difference: any signed-in person can send one for their own wallets (at most two a wallet a day), and a compromised API can forge or drop them. Step 1 (compare the record with the wallet) comes before anything else.
-- A report may also arrive from a partner: the warning tells the person to contact the app's support team with their Support ID, and partners are asked to forward such a report to Journear at once with it (docs/integration.md "Support IDs"). Look up the Support ID's `home_address_mismatch` rows; a forwarded report with no row (the page's report was lost or blocked) still starts at step 1.
+- A report may also arrive from a partner: the warning tells the person to contact the app's support team with their Support ID, and partners are asked to forward such a report to Journear at once with it (docs/integration.md section 4, "Support ID"). Look up the Support ID's `home_address_mismatch` rows; a forwarded report with no row (the page's report was lost or blocked) still starts at step 1.
 
 **Impact**
 

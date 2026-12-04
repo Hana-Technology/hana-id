@@ -6,7 +6,7 @@ creates and manages a Journear Passport app for that partner, with no person at 
 is Sodax's backend team. Everything your backend needs is in this guide; the integration guide (`integration.md`,
 sent with our SDK) covers the partner's page and our SDK.
 
-Last verified: 2026-12-04 (`name`: no wallet address either, the shared app-name rule; not deployed); 2026-12-02 (deployed on the test setup, not switched on for any organisation); 2026-12-01 (current
+Last verified: 2026-12-04 (`name`: no wallet address either, the shared app-name rule); 2026-12-02 (deployed on the test setup, not switched on for any organisation); 2026-12-01 (current
 Firefox releases name the page around a frame); 2026-11-26 (web addresses marked `frameOnly`), against the platform
 API's code and tests (built, before it was deployed); 2026-11-26 again for the off switches' limits (section 8: each
 organisation's own budget for its off switches, about 13 a minute; the removal limit's per-organisation floor;

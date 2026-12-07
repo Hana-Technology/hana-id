@@ -91,10 +91,24 @@ interface SignItem extends BaseItem {
   type: 'sign';
   subject: ApprovalSubject;
   note?: AutoApproveNote;
+  /**
+   * Whether the request is asked only because auto-approve is paused (the vault's word, never the popup's guess):
+   * asked each time the message is built, so a request that waited in the queue says what is true when it is shown.
+   */
+  paused?: () => boolean;
   /** The mainnet demo's prices this request was decided with (the popup shows its value with the same book). */
   demoPrices?: MainnetDemoPriceBook;
   /** D896: its partner labels were stale once and a fresh read was asked for (only once per request). */
   labelsRead?: true;
+}
+
+/** `item.paused()`, as a plain boolean: a check that throws shows no line. */
+function pausedNow(item: SignItem): boolean {
+  try {
+    return item.paused?.() === true;
+  } catch {
+    return false;
+  }
 }
 
 interface ConsentItem extends BaseItem {
@@ -212,8 +226,8 @@ export class Approvals {
   constructor(private readonly d: ApprovalDeps) {}
 
   /** Queues a sign request for approval. */
-  requestApproval(subject: ApprovalSubject, note?: AutoApproveNote, demoPrices?: MainnetDemoPriceBook): Promise<ApprovalOutcome> {
-    return this.enqueue((base) => ({ ...base, type: 'sign', subject, ...(note ? { note } : {}), ...(demoPrices ? { demoPrices } : {}) }));
+  requestApproval(subject: ApprovalSubject, note?: AutoApproveNote, demoPrices?: MainnetDemoPriceBook, paused?: () => boolean): Promise<ApprovalOutcome> {
+    return this.enqueue((base) => ({ ...base, type: 'sign', subject, ...(note ? { note } : {}), ...(demoPrices ? { demoPrices } : {}), ...(paused && !note ? { paused } : {}) }));
   }
 
   /** Queues the consent screen for a policy, ending at `expiresAtMs`. */
@@ -589,6 +603,8 @@ export class Approvals {
       bytes: copy ? Uint8Array.from(item.subject.bytes) : item.subject.bytes,
       context: { ...item.subject.context },
       ...(item.note ? { autoApprove: { ...item.note } } : {}),
+      // The "auto-approve is paused" line: only while the vault says it is still so (it can't fail the request).
+      ...(pausedNow(item) ? { autoApprovePaused: true } : {}),
       ...(supportId ? { supportId } : {}),
       ...(this.d.emailShared?.() ? { emailShared: true } : {}),
       ...(item.demoPrices ? { demoPrices: item.demoPrices } : {}),

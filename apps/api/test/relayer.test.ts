@@ -1080,6 +1080,32 @@ describe('a relay with an overall deadline (`notAfterMs`, D972: passkey logins o
     release();
   });
 
+  it('an outcome poll (`tx`) that never answers is given up at the deadline too, with the transaction’s hash', async () => {
+    const near = new NearMock();
+    near.sendTxTimesOut = true;
+    near.install();
+    // Every `tx` status read hangs (a node that accepts the connection and never answers); everything else is the mock's.
+    const mock = globalThis.fetch as unknown as { getMockImplementation(): typeof fetch };
+    const inner = mock.getMockImplementation();
+    let polls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const body = typeof init?.body === 'string' ? init.body : '';
+      if (body.includes('"method":"tx"')) {
+        polls++;
+        return new Promise<Response>(() => undefined);
+      }
+      return inner(input, init);
+    });
+    const started = performance.now();
+    const res = (await freshKeyStub().relay('session', 0, revokeCall(1), 'r', undefined, Date.now() + 500)) as RelayResult;
+    expect(res).toMatchObject({ ok: false, status: 504, code: 'timeout' });
+    expect(res.ok === false && res.nearTx).toBeTruthy();
+    expect(res.ok === false && res.notSent).toBeFalsy();
+    expect(polls).toBeGreaterThan(0);
+    // Far sooner than the RPC's own 20 s for one poll on one endpoint, and than the 60 s outcome wait.
+    expect(performance.now() - started).toBeLessThan(10_000);
+  });
+
   it('a copy waiting behind the original stops waiting at its deadline', async () => {
     const near = new NearMock();
     near.install();

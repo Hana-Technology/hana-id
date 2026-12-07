@@ -944,13 +944,15 @@ describe('F1: the self-revoke skips the limits only when it can stop the key', (
     const now = freshNow();
     const bodies = ['{"bad":1}', '[]', 'not json', JSON.stringify({ reason: 'x'.repeat(201) })];
     const statuses: number[] = [];
-    // D953: the minute's 60, then one more of each invalid body (before, 120 requests: the 60 past the limit were the
-    // same four bodies 15 times each, and the real handler's requests timed the test out at 30 s in a loaded verify).
-    const tries = PLATFORM_REQUEST_LIMITS.perKeyPerMinute + bodies.length;
+    // The key's windows filled to four short of the minute's 60 in its own object (as the handler names it), then one of
+    // each invalid body through the handler is counted (400, recorded) and one more of each is refused (429, not
+    // stored). D953 cut the handler's requests from 120 to 64; 64 still timed the test out at 30 s in a loaded verify
+    // (2026-12-07): the counting is the windows', the handler's part is the last few.
+    expect(await placedStub(env, env.RATE_LIMITER, `platform:key:${k.id}`).hit([...PLATFORM_WINDOWS.key], now, PLATFORM_REQUEST_LIMITS.perKeyPerMinute - bodies.length)).toEqual({ ok: true });
+    const tries = 2 * bodies.length;
     for (let i = 0; i < tries; i++) statuses.push((await send(k, { now: now + i * 300, method: 'POST', path: '/v1/platform/credential/revoke', body: bodies[i % 4] })).status);
-    expect(statuses.filter((x) => x === 400)).toHaveLength(PLATFORM_REQUEST_LIMITS.perKeyPerMinute);
-    expect(statuses.slice(PLATFORM_REQUEST_LIMITS.perKeyPerMinute)).toEqual(bodies.map(() => 429));
-    expect(await callsOf(k.id)).toHaveLength(PLATFORM_REQUEST_LIMITS.perKeyPerMinute);
+    expect(statuses).toEqual([...bodies.map(() => 400), ...bodies.map(() => 429)]);
+    expect(await callsOf(k.id)).toHaveLength(bodies.length);
     expect((await keyRow(k.id)).status).toBe('active');
     // A valid self-revoke still stops it at once, the key's minute full or not.
     expect((await send(k, { now: now + 40_000, method: 'POST', path: '/v1/platform/credential/revoke' })).status).toBe(200);

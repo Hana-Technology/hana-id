@@ -10,7 +10,9 @@
 // - Nothing here is secret: the key is a throwaway test key (the secret bytes 01…20, in no wallet), the message a
 //   fixed label.
 import { verifyEs256 } from '@hana-id/core/passkey';
-import { env } from 'cloudflare:workers';
+// The whole module, not the name `env`: a runtime stand-in without that export (the local Node stack, apps/e2e) must
+// still load this file; there the switch reads as off.
+import * as runtime from 'cloudflare:workers';
 import { fromHex } from '../bytes.ts';
 import { log } from '../log.ts';
 import { PASSKEYS_ON } from './verify.ts';
@@ -48,7 +50,7 @@ export function warmPasskeyVerifier(passkeys: string | undefined, verify: typeof
 
 const startupSwitch = (): string | undefined => {
   try {
-    return (env as { PASSKEYS?: string } | undefined)?.PASSKEYS;
+    return (runtime as { env?: { PASSKEYS?: string } }).env?.PASSKEYS;
   } catch {
     return undefined;
   }

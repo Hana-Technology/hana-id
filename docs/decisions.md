@@ -28359,9 +28359,9 @@ From `next` @ `1781edae` (with PR 200); not merged, not deployed. The follow-up 
 From `next` @ `9abc0486`; not merged, not deployed.
 
 ### D972. Passkey proofs at `POST /v1/login`: verified before the relay, with the first-time limits, the mismatch alarm and stop, behind a switch that is off; the build's choices
-- Date 2026-12-07 · Status: **the build's choices, not the Tech Lead's.** Each is the conservative option, marked in
-  the code, and open to the Tech Lead's change; the questions that are the Tech Lead's to decide are listed at the
-  end · Built: `apps/api/src/passkey/` (`verify.ts`, `chain.ts`, `limits.ts`), `apps/api/src/login.ts`,
+- Date 2026-12-07 · Status: **the build's choices (1 to 18), then the Tech Lead's decisions of 2026-12-07 (T1 to
+  T5), which replace choices 5 and 6.** Each build's choice is the conservative option, marked in the code, and open
+  to the Tech Lead's change · Built: `apps/api/src/passkey/` (`verify.ts`, `chain.ts`, `limits.ts`), `apps/api/src/login.ts`,
   `validate.ts`, migration `0039_passkey_limits.sql`, two security event kinds with their playbooks, tests; nothing
   deployed, no testnet transaction · Docs: `passkey-spec.md` (status, the Abuse section's "Built so far", build
   plan, To confirm 25 and 26, the stale "(WebCrypto)" in Flows step 6), `api.md`, `security.md`, `operations.md`,
@@ -28415,7 +28415,7 @@ From `next` @ `9abc0486`; not merged, not deployed.
   free-plan Worker; no paid plan is needed); the stale "(WebCrypto)" in the spec's Flows step 6 corrected; a guard
   test on noble's verify options (`packages/core/test/passkey-noble-guard.test.ts`); the Wycheproof and proof
   vectors run inside workerd (`apps/api/test/passkey-workerd.test.ts`).
-- **For the Tech Lead to decide** (the code holds the conservative option meanwhile): the limit figures (5); whether
+- **For the Tech Lead to decide** (asked here; **answered 2026-12-07, see "The Tech Lead's decisions" below**): the limit figures (5); whether
   a stop should also lift by itself after a time (6); whether the first ES256 check should be moved to Worker
   startup now or only if a deployed run shows it is needed (To confirm 25); whether the both-providers rule for the
   record is worth its cost in availability (3).
@@ -28441,9 +28441,42 @@ From `next` @ `9abc0486`; not merged, not deployed.
   `REFERENCES apps (id) ON DELETE CASCADE`. A rebuild that drops and re-creates `apps` with foreign keys on would
   delete every stop and every seen row: it must keep them (as the earlier rebuilds kept their dependants: foreign
   keys deferred or the rows copied out and back), and its test must hold a stop row across the migration.
-- **Still the Tech Lead's to decide** (nothing built for them): what the automatic stop does (hold, alert only, or
-  lift by itself); the per-address figures; whether the record needs two RPC providers to agree; whether the first
-  ES256 check is warmed at Worker startup; the wording. **A question raised by 13:** token logins accept a session
+- **The Tech Lead's decisions, 2026-12-07** (the Tech Lead's own, not the build's; asked after the review of PR 213,
+  answered "agreed" to the four questions and "ok" to the wording; built in the same branch). They replace choices
+  5 and 6 and settle the questions above:
+  - **T1. The brake alerts; it stops nothing until the contract piece exists.** Until piece 3 the automatic path
+    writes no `passkey_relay_stops` row: a mismatch is an event (`overThreshold` from the fifth for an app in a
+    clock hour) and nothing else for the app. After piece 3 it stops only on the contract's **own passkey
+    refusals**, a positive list of the verifier's panic texts fixed in that piece, and the stop **lifts by itself
+    after an hour**. Built now so that the later change is the list alone: `PASSKEY_VERIFIER_PANICS` in
+    `passkey/limits.ts` (empty; a test holds it so), a count of listed refusals of its own, and `expires_at` on the
+    stop's row (migration 0039, which no env has applied, was edited for it). A stop a person writes has no end and
+    is never replaced by an automatic one; the table and that stop work today. The per-address block after three
+    mismatches stays. Following from it, in the build: a mismatch no longer keeps the app's open-relay slot (20
+    kept slots would have been a stop by another name); it keeps the address's.
+  - **T2. New passkeys per network address: 30 an hour** (was 10; an office or a mobile network shares an
+    address). Per app 100 an hour and 500 a day stay, **to be confirmed with each partner at onboarding**.
+  - **T3. Two NEAR RPC providers must agree on a passkey's record: kept** (choice 3). Two reliable providers are
+    chosen before the switch goes on in an env; sandbox-dev's second is the rate-limited public testnet RPC
+    (`operations.md` "Passkey brakes", the spec's "Before the switch goes on").
+  - **T4. The first ES256 check is made at Worker startup, now** (`passkey/warm.ts`): one known-answer check in
+    global scope, inside the startup budget. A failure never stops the Worker: it is logged once
+    (`passkey_warm_failed`) and the first real check pays as before. The build's choice inside T4: it runs **only
+    where `PASSKEYS` is on**, read at startup from the runtime's module-level `env` (`cloudflare:workers`), because
+    that was one line and keeps every env of today, all with the switch off, at no added startup cost; a test shows
+    that `env` holds the Worker's bindings at module scope. Re-measured (the spec's To confirm 25): startup check 14
+    to 28 ms, a request's first check then 0 to 2 ms (one sample of 15 ms on a loaded laptop). A deployed free-plan
+    run is still the confirmation.
+  - **T5. The wording.** Five sentences changed as the Tech Lead wrote them: "We couldn’t confirm this passkey just
+    now, try again"; "We couldn’t read this passkey just now, try again"; "This passkey sign-in was made for a
+    different sign-in attempt, start again"; "The passkey sign-in has the wrong time, check the device clock and
+    start again"; "Passkey sign-in is paused for this app, try again later or use another way to sign in". The other
+    eleven messages and the two staff titles are approved as built.
+- **Still open.** Three sentences added by the review's fixes after the wording was approved, for the Tech Lead:
+  "Too many passkey sign-ins from this network at once, try again shortly", "Too many passkey sign-ins for this app
+  at once, try again shortly" (`429`, `reason: "passkey_busy"`), and the `400` for a passkey session's end
+  ("expiresAtMs must be at least 1 minute and at most 23 hours 59 minutes from now for a passkey sign-in").
+  **A question raised by 13:** token logins accept a session
   that ends any time after the Worker's "now" and up to 24 h plus 5 minutes ahead, while the contract refuses one not
   later than the block's time or more than 24 h after it. The same margins would save the relayer the same paid
   refusals there, but would change what Google and email logins accept; not changed here.

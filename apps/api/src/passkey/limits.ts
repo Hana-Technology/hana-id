@@ -13,9 +13,11 @@
 //    caller's IP address and the app.
 //    Only a refusal that is none of the contract's refusals of today counts (isPasskeyVerifierMismatch): the session's
 //    times, the registry, a link state and the like are not verdicts on a proof.
-// 3. THE STOP. PASSKEY_MISMATCH.perIpHour from one IP address in a clock hour: that address's passkey relays are
-//    refused for an hour. PASSKEY_MISMATCH.perAppHour in an app in a clock hour: passkey relays for that app stop
-//    (`passkey_relay_stops`) until staff clear the row (docs/operations.md "Passkey relays stopped for an app").
+// 3. THE BLOCK AND THE STOP. PASSKEY_MISMATCH.perIpHour from one IP address in a clock hour: that address's passkey
+//    relays are refused for an hour. An APP is stopped by a row in `passkey_relay_stops`: one a person wrote (it holds
+//    until deleted), or an automatic one, which lifts by itself after an hour. The automatic stop is OFF until the
+//    contract's passkey check exists (PASSKEY_VERIFIER_PANICS is empty): until then a mismatch only alerts (the Tech
+//    Lead, 2026-12-07, D972; docs/operations.md "Passkey brakes").
 // 4. OPEN RELAYS. Every passkey relay, first-time or not, takes a slot per IP address and per app before it is sent
 //    and gives it back unless it ends in a mismatch (reservePasskeyRelay), so requests sent side by side cannot
 //    outrun counts 2 and 3, which are written after the relay.
@@ -37,14 +39,30 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
 /**
- * First-time passkey identities whose relay is attempted (D972: this build's figures, for the Tech Lead to confirm;
- * the spec moves them to the manifest with piece 7).
+ * First-time passkey identities whose relay is attempted (D972). Per IP address 30 an hour (the Tech Lead,
+ * 2026-12-07; people behind one office or mobile network share an address). Per app 100 an hour and 500 a day, to be
+ * confirmed with each partner at onboarding. The spec moves them to the manifest with piece 7.
  */
-export const PASSKEY_FIRST_TIME = { perIpHour: 10, perAppHour: 100, perAppDay: 500, alarmPct: 80 } as const;
-/** Proofs the API accepted and the contract refused: the count that blocks an IP address for an hour, and the count that stops an app. */
+export const PASSKEY_FIRST_TIME = { perIpHour: 30, perAppHour: 100, perAppDay: 500, alarmPct: 80 } as const;
+/**
+ * Proofs the API accepted and the contract refused: the count that blocks an IP address for an hour, and the count
+ * at which an app's event says `overThreshold` (and, once PASSKEY_VERIFIER_PANICS is filled, at which the app stops).
+ */
 export const PASSKEY_MISMATCH = { perIpHour: 3, perAppHour: 5 } as const;
 /** How long an IP address past PASSKEY_MISMATCH.perIpHour is refused. */
 export const PASSKEY_IP_BLOCK_MS = HOUR;
+/** An automatic stop lifts by itself this long after it was written. A person's stop has no end. */
+export const PASSKEY_AUTO_STOP_MS = HOUR;
+/**
+ * THE SWITCH-OVER (the Tech Lead, 2026-12-07, D972). The refusal texts of the contract's own passkey check: the only
+ * refusals that can stop an app automatically. EMPTY until the contract piece (piece 3 of docs/passkey-spec.md)
+ * writes them, so until then the brake only alerts: every mismatch is a `passkey_verifier_mismatch` event and nothing
+ * is stopped. Filling this list is the whole change that turns the automatic stop on (five listed refusals for one
+ * app in a clock hour then write a stop that lifts after PASSKEY_AUTO_STOP_MS); a test holds it empty for now.
+ */
+export const PASSKEY_VERIFIER_PANICS: readonly string[] = [];
+/** Whether a refusal is one of the contract's own passkey refusals (never, while the list is empty). */
+export const isListedPasskeyRefusal = (error: string, listed: readonly string[] = PASSKEY_VERIFIER_PANICS): boolean => listed.some((p) => error.includes(p));
 
 const IP_FIRST: Limit[] = [{ name: 'passkey-first:hour', windowMs: HOUR, max: PASSKEY_FIRST_TIME.perIpHour }];
 const APP_FIRST_ALARM = 'hour:alarm';
@@ -56,13 +74,15 @@ const APP_FIRST: Limit[] = [
 // A window's max is one below the count that trips it: the hit that is refused is the one that trips.
 const IP_MISMATCH: Limit[] = [{ name: 'passkey-mismatch:hour', windowMs: HOUR, max: PASSKEY_MISMATCH.perIpHour - 1 }];
 const APP_MISMATCH: Limit[] = [{ name: 'hour', windowMs: HOUR, max: PASSKEY_MISMATCH.perAppHour - 1 }];
+// The listed refusals alone (the ones that may stop an app), counted apart from the hour's every mismatch.
+const APP_LISTED: Limit[] = [{ name: 'listed:hour', windowMs: HOUR, max: PASSKEY_MISMATCH.perAppHour - 1 }];
 const IP_BLOCK_MARK = 'passkey-mismatch-block';
 /**
- * Passkey relays that are open (sent, not yet answered) plus this clock hour's verifier mismatches, per IP address
- * and per app. A slot is taken BEFORE every passkey relay, first-time or not, and given back when the relay ends in
- * anything but a mismatch. So requests sent side by side cannot all pass a count that is only written afterwards:
- * one address gets at most `perIp` mismatches an hour however it times them, and an app at most `perApp` open at
- * once (which bounds how far past PASSKEY_MISMATCH.perAppHour a burst from many addresses can run).
+ * Passkey relays that are open (sent, not yet answered), per IP address and per app; an address's slot is also kept
+ * for the rest of the clock hour by a verifier mismatch. A slot is taken BEFORE every passkey relay, first-time or
+ * not. So requests sent side by side cannot all pass a count that is only written afterwards: one address gets at
+ * most `perIp` mismatches an hour however it times them, and an app has at most `perApp` open at once (which bounds
+ * how far past PASSKEY_MISMATCH.perAppHour a burst from many addresses can run before an automatic stop).
  */
 export const PASSKEY_OPEN = { perIp: PASSKEY_MISMATCH.perIpHour, perApp: 20 } as const;
 const IP_OPEN: Limit[] = [{ name: 'passkey-open:hour', windowMs: HOUR, max: PASSKEY_OPEN.perIp }];
@@ -83,8 +103,8 @@ export async function passkeySeenKey(appId: string, keyId: Uint8Array): Promise<
  * Whether the app's passkey relays are stopped. Read BEFORE the proof is verified, so a stopped app costs no read of
  * the chain. Throws when D1 can't answer (the caller refuses).
  */
-export async function passkeyStopped(db: D1Database, appId: string): Promise<boolean> {
-  return (await db.prepare('SELECT 1 AS ok FROM passkey_relay_stops WHERE app_id = ?1').bind(appId).first()) !== null;
+export async function passkeyStopped(db: D1Database, appId: string, now: number): Promise<boolean> {
+  return (await db.prepare('SELECT 1 AS ok FROM passkey_relay_stops WHERE app_id = ?1 AND (expires_at IS NULL OR expires_at > ?2)').bind(appId, now).first()) !== null;
 }
 
 /** Whether this passkey has signed in to the app before. Throws when D1 can't answer (the caller refuses). */
@@ -97,7 +117,8 @@ export type RelaySlot = { ok: true; settle: (mismatch: boolean) => Promise<void>
 /**
  * Takes one open-relay slot for this address and this app (PASSKEY_OPEN), atomically in each limiter object, before a
  * passkey relay. `settle(false)` gives both back (the relay succeeded, was not sent, or failed for a reason that is
- * no verdict on the proof); `settle(true)` keeps them for the rest of the clock hour (a verifier mismatch). Refused
+ * no verdict on the proof); `settle(true)` (a verifier mismatch) gives the app's back and keeps the address's for
+ * the rest of the clock hour. Refused
  * by either, nothing is left taken. Throws when a limiter can't be reached (the caller refuses: fail closed). A slot
  * that can't be given back stays taken until the hour ends: stricter, never laxer.
  */
@@ -126,9 +147,10 @@ export async function reservePasskeyRelay(env: Env, request: Request, app: { id:
   return {
     ok: true,
     settle: async (mismatch) => {
-      if (mismatch) return;
-      await giveBack(ip, IP_OPEN);
+      // The app's slot is only ever "in flight": a mismatch must not use an app's allowance up (that would be a stop
+      // by another name). The address's is kept by a mismatch.
       await giveBack(appLimiter, APP_OPEN);
+      if (!mismatch) await giveBack(ip, IP_OPEN);
     },
   };
 }
@@ -242,18 +264,32 @@ export function isPasskeyVerifierMismatch(env: Pick<Env, 'SIGNER_ACCOUNT'>, resu
 }
 
 /**
- * Records one verifier mismatch: a `passkey_verifier_mismatch` security event (one per transaction), the IP address's
- * count (its PASSKEY_MISMATCH.perIpHour-th in a clock hour blocks the address for PASSKEY_IP_BLOCK_MS) and the app's
- * (its PASSKEY_MISMATCH.perAppHour-th stops the app's passkey relays until staff clear the row). Never throws: the
- * request's own answer is already decided.
+ * Records one verifier mismatch: a `passkey_verifier_mismatch` security event (one per transaction) and the IP
+ * address's count (its PASSKEY_MISMATCH.perIpHour-th in a clock hour blocks the address for PASSKEY_IP_BLOCK_MS).
+ * The app's count only marks the event (`overThreshold` from the PASSKEY_MISMATCH.perAppHour-th in a clock hour): it
+ * stops nothing. An app is stopped only by `refusal`s the contract's own passkey check gives
+ * (PASSKEY_VERIFIER_PANICS, empty until the contract piece): the PASSKEY_MISMATCH.perAppHour-th of those in a clock
+ * hour writes a stop that lifts by itself after PASSKEY_AUTO_STOP_MS, and never replaces a stop a person wrote.
+ * `refusal` (the contract's text) is only compared, never stored or logged; `listed` is for tests of the stop. Never throws: the request's own answer is
+ * already decided.
  */
-export async function recordPasskeyMismatch(env: Env, request: Request, app: { id: string; org_id: string | null; scope_id: string }, nearTx: string | undefined, now: number, requestId?: string): Promise<void> {
+export async function recordPasskeyMismatch(env: Env, request: Request, app: { id: string; org_id: string | null; scope_id: string }, nearTx: string | undefined, refusal: string, now: number, requestId?: string, listed: readonly string[] = PASSKEY_VERIFIER_PANICS): Promise<void> {
   log({ event: 'passkey_verifier_mismatch', requestId, appId: app.id, endpoint: '/v1/login', nearTx }, 'error');
+  let overThreshold = false;
   let stopped = false;
   try {
-    const hit = await limiter(env, passkeyMismatchLimiterKey(app.id)).hit(APP_MISMATCH, now);
-    if (!hit.ok) {
-      await env.DB.prepare('INSERT INTO passkey_relay_stops (app_id, stopped_at, mismatches) VALUES (?1, ?2, ?3) ON CONFLICT (app_id) DO NOTHING').bind(app.id, now, PASSKEY_MISMATCH.perAppHour).run();
+    const counts = limiter(env, passkeyMismatchLimiterKey(app.id));
+    overThreshold = !(await counts.hit(APP_MISMATCH, now)).ok;
+    if (isListedPasskeyRefusal(refusal, listed) && !(await counts.hit(APP_LISTED, now)).ok) {
+      // A new stop, or one in place of an automatic stop that has ended; a stop in force (a person's, or a live
+      // automatic one) is left as it is.
+      await env.DB.prepare(
+        `INSERT INTO passkey_relay_stops (app_id, stopped_at, mismatches, expires_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (app_id) DO UPDATE SET stopped_at = excluded.stopped_at, mismatches = excluded.mismatches, expires_at = excluded.expires_at
+         WHERE passkey_relay_stops.expires_at IS NOT NULL AND passkey_relay_stops.expires_at <= excluded.stopped_at`,
+      )
+        .bind(app.id, now, PASSKEY_MISMATCH.perAppHour, now + PASSKEY_AUTO_STOP_MS)
+        .run();
       stopped = true;
       log({ event: 'passkey_relays_stopped', requestId, appId: app.id, endpoint: '/v1/login' }, 'error');
     }
@@ -269,7 +305,7 @@ export async function recordPasskeyMismatch(env: Env, request: Request, app: { i
   }
   try {
     await env.DB.prepare("INSERT INTO security_events (id, detected_at, kind, org_id, app_id, scope_id, detail_json) VALUES (?1, ?2, 'passkey_verifier_mismatch', ?3, ?4, ?5, ?6) ON CONFLICT (id) DO NOTHING")
-      .bind(await eventId('passkey_verifier_mismatch', app.id, nearTx ?? `${requestId ?? ''}:${now}`), now, app.org_id, app.id, app.scope_id, JSON.stringify({ nearTx: nearTx ?? null, stopped, stopAfter: PASSKEY_MISMATCH.perAppHour }))
+      .bind(await eventId('passkey_verifier_mismatch', app.id, nearTx ?? `${requestId ?? ''}:${now}`), now, app.org_id, app.id, app.scope_id, JSON.stringify({ nearTx: nearTx ?? null, overThreshold, threshold: PASSKEY_MISMATCH.perAppHour, stopped }))
       .run();
   } catch {
     log({ event: 'passkey_alarm_failed', requestId, appId: app.id, endpoint: '/v1/login', what: 'verifier_mismatch' }, 'error');

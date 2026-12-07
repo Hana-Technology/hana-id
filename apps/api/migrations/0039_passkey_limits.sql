@@ -7,9 +7,11 @@
 --    sha256("hana-id/api/passkey-seen/v1" ‖ 0x00 ‖ app id ‖ 0x00 ‖ hex of the key's fingerprint), hex: the table holds
 --    no fingerprint, no `sub`, no credential id and no key. `returned_at` is set by the first success on a later UTC
 --    day than the first (what the usage ledger's `first_time` mark will read, in a later part).
--- 2. `passkey_relay_stops`: an app whose passkey relays are stopped because the contract refused proofs this API had
---    accepted (PASSKEY_MISMATCH.perAppHour in a clock hour). A row stops them; staff delete it to resume
---    (docs/operations.md "Passkey relays stopped for an app").
+-- 2. `passkey_relay_stops`: an app whose passkey relays are stopped. A row stops them while `expires_at` is NULL or
+--    in the future. A person writes a row with no `expires_at` (it holds until deleted: docs/operations.md "Passkey
+--    brakes"). The automatic stop (the contract's passkey check refusing proofs this API had accepted,
+--    PASSKEY_MISMATCH.perAppHour in a clock hour) writes one that ends by itself an hour later; it writes none until
+--    the contract's passkey refusals are listed in the API (the Tech Lead, 2026-12-07, D972).
 -- 3. `security_events` gains `passkey_first_time_high` (an app is past 80% of its hourly first-time limit) and
 --    `passkey_verifier_mismatch` (one per refused transaction). Rebuilt as 0027 and 0037 did, every row and the index
 --    kept; the copy checks itself before the DROP (a difference inserts 0, the CHECK refuses it, and the whole file
@@ -30,7 +32,8 @@ CREATE TABLE passkey_seen (
 CREATE TABLE passkey_relay_stops (
   app_id     TEXT PRIMARY KEY REFERENCES apps (id) ON DELETE CASCADE,
   stopped_at INTEGER NOT NULL,
-  mismatches INTEGER NOT NULL CHECK (mismatches > 0)
+  mismatches INTEGER NOT NULL DEFAULT 0 CHECK (mismatches >= 0),  -- 0: written by a person
+  expires_at INTEGER CHECK (expires_at IS NULL OR expires_at > stopped_at)  -- NULL: until deleted
 );
 
 CREATE TABLE security_events_new (

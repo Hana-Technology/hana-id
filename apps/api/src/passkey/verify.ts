@@ -40,7 +40,7 @@ const refuse = (status: number, code: string, error: string, reason?: PasskeyRef
 
 const SENTENCES: Partial<Record<PasskeyRefusal, string>> = {
   expired: 'The passkey sign-in took too long, start again',
-  expires_too_far: 'The passkey sign-in is dated too far ahead, start again',
+  expires_too_far: 'The passkey sign-in has the wrong time, check the device clock and start again',
   signature_invalid: 'The passkey sign-in could not be confirmed',
 };
 
@@ -78,12 +78,12 @@ export async function verifyPasskeyLogin(env: Env, text: string, now: number, ex
     },
     { aud: passkeyAud(expect.scopeId), nonce: expect.nonce },
   );
-  if (read.failed === 'disagree') return refuse(502, 'passkey_record_unconfirmed', 'The passkey could not be confirmed on chain, try again');
-  if (read.failed === 'read') return refuse(502, 'near_unavailable', 'Could not read the passkey on chain');
+  if (read.failed === 'disagree') return refuse(502, 'passkey_record_unconfirmed', 'We couldn’t confirm this passkey just now, try again');
+  if (read.failed === 'read') return refuse(502, 'near_unavailable', 'We couldn’t read this passkey just now, try again');
   if (!result.ok) {
     if (result.code === 'no_record') return refuse(409, 'passkey_not_set_up', 'This passkey is not set up yet', 'no_record');
     if (result.code === 'aud_mismatch') return refuse(403, 'scope_mismatch', 'The passkey sign-in is for a different app', 'aud_mismatch');
-    if (result.code === 'nonce_mismatch') return refuse(400, 'nonce_mismatch', 'The passkey sign-in does not commit to this session', 'nonce_mismatch');
+    if (result.code === 'nonce_mismatch') return refuse(400, 'nonce_mismatch', 'This passkey sign-in was made for a different sign-in attempt, start again', 'nonce_mismatch');
     const status = result.code === 'signature_invalid' || result.code === 'expired' ? 401 : 400;
     return refuse(status, 'invalid_passkey_proof', SENTENCES[result.code] ?? 'The passkey sign-in is not valid', result.code);
   }

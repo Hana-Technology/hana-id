@@ -9,6 +9,7 @@
 // records the result.
 import { PASSKEY_ALG_ES256, es256Uncompressed, rs256Key, verifyEs256, verifyPasskeyProof, verifyRs256 } from '@hana-id/core/passkey';
 import { describe, expect, it } from 'vitest';
+import { warmPasskeyVerifier } from '../src/passkey/warm.ts';
 import P1363 from '../../../packages/core/test/vectors/wycheproof/ecdsa-p256-sha256-p1363.json';
 import RSA from '../../../packages/core/test/vectors/wycheproof/rsa-2048-sha256-pkcs1v15.json';
 import PROOFS from '../../../packages/core/test/vectors/passkey-proof-v1.json';
@@ -18,11 +19,11 @@ const MODE = (import.meta as unknown as { env?: Record<string, string | undefine
 const ON = MODE === '1' || MODE === 'startup';
 // `VITE_PASSKEY_CPU=startup`: one check is made here, in the module's top-level code (a Worker's startup, which has its
 // own limit and is not part of a request), so the "cold" figures below are a request's first check after it.
-const firstValid = P1363.groups.flatMap((g) => g.tests.filter((t) => t.expect === 'accept').map((t) => ({ key: hex(g.public_key), msg: hex(t.msg), sig: hex(t.sig) })))[7]!;
 let startupMs: number | null = null;
 if (MODE === 'startup') {
   const from = performance.now();
-  if (!verifyEs256(firstValid.key, firstValid.msg, firstValid.sig)) throw new Error('the startup check failed');
+  // The Worker's own startup check (src/passkey/warm.ts), as it runs where passkeys are on.
+  if (warmPasskeyVerifier('on') !== 'warm') throw new Error('the startup check failed');
   startupMs = performance.now() - from;
 }
 

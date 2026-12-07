@@ -176,7 +176,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     // off nothing is read at all: verifyPasskeyLogin refuses below).
     if (passkeysOn(env)) {
       try {
-        if (await passkeyStopped(env.DB, app.id)) return reject(ctx, 503, 'passkey_relays_stopped', 'Passkey sign-in is paused for this app');
+        if (await passkeyStopped(env.DB, app.id, now)) return reject(ctx, 503, 'passkey_relays_stopped', 'Passkey sign-in is paused for this app, try again later or use another way to sign in');
       } catch {
         return reject(ctx, 503, 'config_unavailable', 'App config is unavailable, try again');
       }
@@ -357,7 +357,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
       // address and the app, and a fresh read of the passkey settings for the next proof.
       if (mismatch) {
         forgetPasskeyConfig();
-        await inBackground(exec, () => recordPasskeyMismatch(env, request, app, result.nearTx, Date.now(), requestId));
+        await inBackground(exec, () => recordPasskeyMismatch(env, request, app, result.nearTx, result.error, Date.now(), requestId));
       }
       const failure = loginFailure(env, result);
       if (typeof failure.body.code === 'string' && typeof failure.body.error === 'string') rememberPanic(panicKey, { status: failure.status, code: failure.body.code, error: failure.body.error });

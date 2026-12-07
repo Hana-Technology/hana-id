@@ -1883,8 +1883,10 @@ relayer's NEAR, the MPC's work and the contract's storage, never a wallet. The w
 | The session key signed the passkey CKD payload, which covers the proof's exact text: a session key opens a session only with the one proof its vault chose | `passkeyCkdPayload` in `login()`; "the plain CKD payload is refused 401" |
 | The identity's `sub` is computed from the key the proof verified under, never taken from the request; the registry check uses the provider `passkey` and that audience | `LoginToken` built in `verifyPasskeyLogin`; the registry test |
 | First-time passkeys are limited per IP address and per app, counted when a relay is attempted, so a proof the contract refuses still uses the limit; existing users are never counted | `hitPasskeyFirstTime`; the first-time tests |
-| A proof the API accepted and the contract's passkey check refused raises `passkey_verifier_mismatch`; three from an address block it for an hour; five in an app stop the app's passkey relays until staff clear the row. A refusal that is one of the contract's refusals of today (the session's times, the registry, a link state, a pause) never counts | `isPasskeyVerifierMismatch`, `recordPasskeyMismatch`; the mismatch tests; `signer-panics.test.ts` |
-| Requests sent side by side cannot outrun those counts: every passkey relay takes a slot per address (3) and per app (20) before it is sent, kept only by a mismatch | `reservePasskeyRelay`; "six at once from one address" |
+| A proof the API accepted and the contract refused with a text that is none of its refusals of today raises `passkey_verifier_mismatch`; three from an address block it for an hour. A refusal that is one of the contract's refusals of today (the session's times, the registry, a link state, a pause) never counts | `isPasskeyVerifierMismatch`, `recordPasskeyMismatch`; the mismatch tests; `signer-panics.test.ts` |
+| **No outsider's requests can stop an app today** (the Tech Lead, 2026-12-07): the app's mismatch count only marks the event (`overThreshold`). An automatic stop is written only for refusals in `PASSKEY_VERIFIER_PANICS` (the contract's own passkey refusals; empty until the contract piece), lifts by itself after an hour, and never replaces a person's stop. A person's stop (a row with no `expires_at`) holds until deleted | `recordPasskeyMismatch`, `passkeyStopped`; "the brake only alerts", "the automatic stop, as it will work", "a stop a person writes"; `migration-0039.test.ts` |
+| The first ES256 check runs at the Worker's startup only where `PASSKEYS` is on, and can never stop the Worker from starting: a wrong answer or a throw is logged once and the check falls back to first use. It uses a throwaway test key and a fixed label, nothing of a user | `passkey/warm.ts`; "the first ES256 check is made when the Worker starts" |
+| Requests sent side by side cannot outrun those counts: every passkey relay takes a slot per address (3) and per app (20) before it is sent; a mismatch keeps the address's for the rest of the hour and never the app's | `reservePasskeyRelay`; "six at once from one address" |
 | A stopped app and a blocked address are refused before anything is read from the chain | `passkeyStopped`, `passkeyIpBlocked` ahead of `verifyPasskeyLogin`; "refused before the chain is read" |
 | A passkey session's end is at least 60 s from now and at most 24 h less 60 s, and a waiting passkey address counts 60 s after its time: nothing the contract would refuse on the block's time is relayed | `toLogin`, `PASSKEY_ORIGIN_MARGIN_MS`; the two margin tests |
 | Nothing of a proof is logged, stored or sent back: not its text, the key, the `sub`, the fingerprint or the credential id. What a passkey sign-in stores: its `passkey_seen` row (a hash); the usage event every login writes (the keyed user id, as for tokens); for a key export the `key_exported` row (an internal id); events hold the app, the public transaction hash and counts. **No wallet directory row** (`end_users`, `end_user_identities`, which keep a `sub` in clear) and so no Support ID, until the directory's passkey part is built | "nothing of a proof reaches the logs or an answer"; migration 0039's CHECK on `key_hash` |
@@ -1896,18 +1898,24 @@ Known limits, all open while the switch is off:
   refusals the contract has today (a generated list, `apps/api/src/passkey/signer-panics.ts`, held to the contract's
   source by a test). The contract's passkey refusals do not exist yet; when they do they become the list
   (`passkey-spec.md` "To confirm" 26). Until then an unknown new refusal text counts.
-- **What an outsider can do to the stop** (found by the review of PR 213 and closed there). A request whose session
-  ends a second from now was accepted by the API and refused by the contract on the block's time, and counted: five
-  such requests stopped an app for everyone. Now: the API refuses such a session itself (60 s from each of the
-  contract's edges); that refusal and every other refusal that is not about the proof never counts; and every passkey
-  relay takes an open-relay slot before it is sent (3 per address, 20 per app), kept only by a mismatch, so requests
-  sent side by side cannot outrun the counts. **What is left:** to stop an app, someone must find five proofs in an
-  hour that the API accepts and the contract's passkey check refuses, from at least two addresses (one address gets
-  three an hour). That is a real difference between the two verifiers, the case the stop exists for, and with the
-  stop it costs the relayer at most a handful of failed transactions (up to 20 if they are all in flight at once).
-  The stop still does not lift by itself (the Tech Lead decides whether it should).
+- **What an outsider can do to the stop: today nothing** (the review of PR 213, then the Tech Lead's decision of
+  2026-12-07). As first built, a request whose session ends a second from now was accepted by the API, refused by the
+  contract on the block's time, and counted: five such requests stopped an app for everyone. Closed in three layers:
+  the API refuses such a session itself (60 s from each of the contract's edges); a refusal that is not about the
+  proof never counts; every passkey relay takes an open-relay slot before it is sent (3 per address, kept by a
+  mismatch; 20 per app, always given back). And the brake itself no longer stops: until the contract piece lists the
+  passkey check's refusal texts (`PASSKEY_VERIFIER_PANICS`), a mismatch only alerts. **After that piece:** to stop an
+  app someone must find five proofs in an hour that the API accepts and the contract's passkey check refuses with
+  one of its listed texts, from at least two addresses (one address gets three an hour); that is a real difference
+  between the two verifiers, and the stop then lifts by itself after an hour.
+- **Until the contract piece, a real verifier difference is not stopped automatically**: it alerts (one event per
+  refused transaction, `overThreshold` from the fifth in an hour), each address is held to three an hour, and staff
+  can write a stop by hand (`operations.md` "Passkey brakes"). The relayer's cost in that time is bounded by the
+  app's relay quota and the per-address block.
 - **The first-time limit can be used up** by a script to block **new** passkey sign-ups for an app for the rest of the
-  hour (`passkey-spec.md` "Abuse"; the bot check is not built). Existing users are not affected.
+  hour (`passkey-spec.md` "Abuse"; the bot check is not built). Existing users are not affected. Per address it is
+  30 an hour (the Tech Lead, 2026-12-07: an office or a mobile network shares one address); per app 100 an hour and
+  500 a day, to be confirmed with each partner at onboarding.
 - **Paid refusals that are no mismatch.** A proof is not single-use at the API: a valid one can be sent again with the
   same session key and be refused by the contract ("Session key already in use"), at the relayer's cost, within the
   app's relay quota and the address's per-minute limit, exactly as a Google or email token can today. The
@@ -1917,16 +1925,20 @@ Known limits, all open while the switch is off:
   holds the key). Anyone can build one. The limit is the app gate's per-address limit (plan `per_ip_minute`, 20 a
   minute on the free plan); a stopped app or a blocked address costs no read.
 - **An app's open relays (20)** bound how many passkey sign-ins it can have in flight at once; a busy app would see
-  `429` "try again shortly". The figure is the build's, with the others.
+  `429` "try again shortly". The figure is the build's.
 - **A waiting passkey address is read as an addition** to the list in force. If the contract piece makes a waiting
   change a replacement list, the API would go on accepting an address the contract dropped; each such proof would be a
   paid refusal and count as a mismatch (`passkey-spec.md` "To confirm" 26).
 - **The view shapes are assumed** (`passkey/chain.ts`); a contract that answers differently makes every passkey
   sign-in fail closed (`502`), never open.
-- **The record needs two RPC providers to agree**, so an ordinary passkey sign-in fails while either is down.
+- **The record needs two RPC providers to agree** (kept, the Tech Lead, 2026-12-07), so an ordinary passkey sign-in
+  fails while either is down or throttled. Two reliable providers must be chosen before the switch goes on;
+  sandbox-dev's second is the rate-limited public testnet RPC (`operations.md` "Passkey brakes").
 - **The per-isolate caches** (the settings, the refused-request memory) are per Worker instance, as every view cache.
-- **CPU**: an isolate's first ES256 check costs 10 to 25 ms on a laptop, above the free plan's 10 ms a request;
-  whether Cloudflare's allowance covers it is unconfirmed (`passkey-spec.md` "To confirm" 25).
+- **CPU**: an isolate's first ES256 check costs 10 to 30 ms on a laptop, above the free plan's 10 ms a request. It
+  is now made at the Worker's startup where passkeys are on (14 to 28 ms there, inside the startup budget; a
+  request's first check then measured 0 to 2 ms). A run on a deployed free-plan Worker is still the confirmation
+  (`passkey-spec.md` "To confirm" 25).
 
 ### Hana Home's devices and stops (H9, D606–D615; `GET /v1/home/devices`, `POST /v1/home/*/revoke`; not deployed)
 

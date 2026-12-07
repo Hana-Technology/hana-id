@@ -3459,7 +3459,7 @@ when the contract refuses a proof the API accepted, and a stop (docs/api.md "`PO
 that checks passkeys and the pages that make them are not built. **Not applied anywhere.**
 
 - `apps/api/migrations/0039_passkey_limits.sql` creates `passkey_seen` (which passkeys have signed in to an app, as a
-  hash) and `passkey_relay_stops` (an app whose passkey relays are stopped), and rebuilds `security_events` with two
+  hash) and `passkey_relay_stops` (an app whose passkey relays are stopped, until deleted or until its `expires_at`), and rebuilds `security_events` with two
   new kinds, `passkey_first_time_high` and `passkey_verifier_mismatch`, as 0037 did: every row and the
   `security_events_unnotified` index kept, the copy checking itself before the old table is dropped. `ledger-check`
   knows the step: a snapshot taken before 0039 compared after it reads `identical`, the kinds "at migration 0037 before,
@@ -3467,7 +3467,8 @@ that checks passkeys and the pages that make them are not built. **Not applied a
 - The API of this build **requires 0039 before it deploys** (`--require-migrations DB:0039_passkey_limits.sql`), though
   with the switch off it reads and writes none of the new tables.
 - **Do not turn `PASSKEYS` on by hand** (`--var`, the dashboard). It waits for the contract's passkey change, the
-  manifest's own switch, and the check of the Workers free plan's CPU limit (docs/passkey-spec.md "To confirm" 25).
+  manifest's own switch, two reliable RPC providers, and a deployed check of the Workers free plan's CPU limit
+  (docs/passkey-spec.md "Before the switch goes on").
 
 **Deploy steps (the Tech Lead; each env; after every earlier migration, 0038 included):**
 
@@ -3483,22 +3484,54 @@ that checks passkeys and the pages that make them are not built. **Not applied a
 Rollback: an older API never reads the tables or writes the kinds; they can stay. A migration problem is a restore to
 the step-1 bookmark.
 
-**When passkey sign-in is on (later): an app's passkey relays are stopped.** Five `passkey_verifier_mismatch` events
-for one app in a clock hour write its row in `passkey_relay_stops` (an event is written only for a refusal that is
-none of the contract's refusals of today, so not for a session's times, a registration or a link state); from then every passkey sign-in to that app
-answers `503 passkey_relays_stopped`, and its other sign-in methods go on. The stop does not lift by itself. Follow
-the playbook `passkey-verifier-mismatch` (docs/playbooks.md): read the refused transaction, find the cause, and only
-then clear the stop:
+**When passkey sign-in is on (later): the brakes** (the Tech Lead's decisions of 2026-12-07, D972).
+
+- **A mismatch alerts; it stops nothing yet.** A `passkey_verifier_mismatch` event is written for each relay the
+  contract refused with a text that is none of its refusals of today (so not for a session's times, a registration
+  or a link state). From the fifth for one app in a clock hour the event says `overThreshold: true`. No stop is
+  written automatically: follow the playbook `passkey-verifier-mismatch` (docs/playbooks.md), and write a stop by
+  hand if the cause calls for one (below).
+- **What switches the automatic stop on:** the contract piece (docs/passkey-spec.md, piece 3) fills
+  `PASSKEY_VERIFIER_PANICS` in `apps/api/src/passkey/limits.ts` with the passkey check's own refusal texts. That
+  list is the whole change. From then five listed refusals for one app in a clock hour write a stop with
+  `expires_at` one hour ahead: it lifts by itself, and it never replaces a stop a person wrote.
+- **An address** is blocked for an hour after three mismatches in a clock hour, and is free again by itself.
+- **New passkeys:** 30 an hour per network address; 100 an hour and 500 a day per app, to be confirmed with each
+  partner at onboarding.
+
+**A stop written by a person** holds until it is deleted (no `expires_at`). While it is in force every passkey
+sign-in to that app answers `503 passkey_relays_stopped` ("Passkey sign-in is paused for this app, try again later or
+use another way to sign in"); its other sign-in methods go on.
 
 ```
+# See the stops (expires_at empty: a person's, until deleted; a time in the past: ended, ignored)
 corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote \
-  --command "SELECT app_id, stopped_at, mismatches FROM passkey_relay_stops"
+  --command "SELECT app_id, stopped_at, mismatches, expires_at FROM passkey_relay_stops"
+# Stop an app's passkey sign-in until it is cleared
+corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote \
+  --command "INSERT INTO passkey_relay_stops (app_id, stopped_at) VALUES ('<app id>', CAST(unixepoch('subsec') * 1000 AS INTEGER)) ON CONFLICT (app_id) DO UPDATE SET stopped_at = excluded.stopped_at, mismatches = 0, expires_at = NULL"
+# Clear it, once the cause is known
 corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote \
   --command "DELETE FROM passkey_relay_stops WHERE app_id = '<app id>'"
 ```
 
 There is no admin command for this yet (a later part of the spec's piece 5); the switch should not go on in an env
-used by partners before there is one. An address blocked after three mismatches is free again after an hour by itself.
+used by partners before there is one.
+
+**Before the switch goes on in an env: two reliable NEAR RPC providers** (the Tech Lead, 2026-12-07). A passkey's
+record is read from the API's first two RPC endpoints side by side (the manifest's `rpc`, then the first of
+`apiRpcFallbacks`, else `rpcFallback`), and a sign-in is refused
+(`502`, "We couldn’t confirm this passkey just now, try again") when they differ or one cannot be read. So the first
+two must be two independent providers that both hold up under load. sandbox-dev's second is the public
+testnet RPC (`rpc.testnet.near.org`), which is rate-limited: with passkeys on it would refuse sign-ins whenever that endpoint throttles. Choose
+and set the two providers first (docs/passkey-spec.md "Before the switch goes on").
+
+**The first signature check is made at startup** (`apps/api/src/passkey/warm.ts`), only in a Worker whose `PASSKEYS`
+is `"on"`: the first ES256 check an isolate makes costs more CPU than the free plan gives a request, so one
+known-answer check runs in the Worker's startup instead. If it ever fails the Worker still starts, logs
+`passkey_warm_failed` once for that isolate, and the first real check pays the cost as before. A
+`passkey_warm_failed` line in the API's logs is worth a look (the verifier refused a known-good signature or
+accepted a bad one), though sign-ins are still checked in full.
 
 ## Console sink scope (batch C6, milestone M3)
 

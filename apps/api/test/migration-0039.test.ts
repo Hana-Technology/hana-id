@@ -107,7 +107,14 @@ describe('migration 0039_passkey_limits', () => {
     expect(await stop(app.id)).toBe(true);
     expect(await stop(app.id)).toBe(false);
     expect(await stop('app_none')).toBe(false);
-    expect(await stop((await seedApp()).id, 0)).toBe(false);
+    // A person's stop: no count, no end. An end must be after the start; a count is never negative.
+    const second = (await seedApp()).id;
+    expect(await took('INSERT INTO passkey_relay_stops (app_id, stopped_at) VALUES (?1, 9)', second)).toBe(true);
+    expect(await main.prepare('SELECT mismatches, expires_at FROM passkey_relay_stops WHERE app_id = ?1').bind(second).first()).toEqual({ mismatches: 0, expires_at: null });
+    const third = (await seedApp()).id;
+    expect(await took('INSERT INTO passkey_relay_stops (app_id, stopped_at, mismatches, expires_at) VALUES (?1, 9, 5, 9)', third)).toBe(false);
+    expect(await took('INSERT INTO passkey_relay_stops (app_id, stopped_at, mismatches, expires_at) VALUES (?1, 9, -1, 10)', third)).toBe(false);
+    expect(await took('INSERT INTO passkey_relay_stops (app_id, stopped_at, mismatches, expires_at) VALUES (?1, 9, 5, 10)', third)).toBe(true);
     const after = await schema();
     for (const t of NEW_TABLES) expect(after.get(t)!.sql, t).toContain('REFERENCES apps (id) ON DELETE CASCADE');
   });

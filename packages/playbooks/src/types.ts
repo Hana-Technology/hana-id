@@ -5,12 +5,12 @@ export type Severity = 'critical' | 'warning' | 'info';
 
 /**
  * Who must act on a step. The council is the contract owner (a 2-of-3 Sputnik DAO, D81; on an env still owned by a
- * plain account, that account's key). "a founder" is anyone of Hana's operators with the env's `.secrets/` and
- * Cloudflare logins; "scope owners" are a partner's registered owners (Hana can't act for them); "the user" is the
- * wallet's owner.
+ * plain account, that account's key). "the Tech Lead" is Hana's operator with the env's `.secrets/` and Cloudflare
+ * logins (D126, 2026-12-07); "scope owners" are a partner's registered owners (Hana can't act for them); "the user" is
+ * the wallet's owner.
  */
-export type Actor = 'council (2 of 3)' | 'a founder' | 'anyone' | 'the watchdog' | 'the API cron' | 'scope owners' | 'the user';
-export const ACTORS: readonly Actor[] = ['council (2 of 3)', 'a founder', 'anyone', 'the watchdog', 'the API cron', 'scope owners', 'the user'];
+export type Actor = 'council (2 of 3)' | 'the Tech Lead' | 'anyone' | 'the watchdog' | 'the API cron' | 'scope owners' | 'the user';
+export const ACTORS: readonly Actor[] = ['council (2 of 3)', 'the Tech Lead', 'anyone', 'the watchdog', 'the API cron', 'scope owners', 'the user'];
 
 export interface Step {
   title: string;

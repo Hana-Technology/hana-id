@@ -1,7 +1,7 @@
 # Recovery playbooks
 
 Generated from `packages/playbooks` (D126) by `corepack pnpm --filter @hana-id/playbooks gen-docs`: edit the package,
-not this file (a test fails when it is stale). Last verified against code: 2026-12-07 (branch `feat/passkey-server`, from `next` @ `9abc0486`, not merged, not deployed: `passkey-first-time-high` and `passkey-verifier-mismatch` added, D972; the mismatch is an alert, not a stop, until the contract piece; 30 new passkeys an hour per address); 2026-12-04 (branch `fix/app-name-windows-and-support`, from `next` @ `199046e0`, not merged, not deployed: `home-address-mismatch` signals say a report may also arrive from a partner, whose users are told to contact the app's support team with their Support ID); 2026-12-04 (branch `fix/home-address-copy`, from `next` @ `91aa4536`, not merged, not deployed: `home-address-mismatch` added (D967): its signals say a report is not proof (any signed-in person can send one for their own wallets), at most one a person, wallet, day and outcome); 2026-11-26 (branch `fix/kill-switch-limits`, after PR 161's second full review: `platform-quota` names `platform:budget_kill` and `platform:kill_orgs`, D935); 2026-11-26 (branch `fix/kill-switch-limits`: `platform-quota` names the suspensions and key revocations limits, the breaker and each key's kill-switch reserve, D935 and PR 161's review); 2026-11-25 (branch `fix/deploy-readiness`: `near-relay-budget-high` and `near-relay-balance-low` give sandbox-dev's NEAR relay values after judging, 5 and 2 NEAR, D793, D924); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, after its review: `evm-relay-balance-low` is “Gas sponsorship: the relayer wallet is running low”, `near-billing-late` is “NEAR relay: a billing record is late”, D879); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, from `next`, not merged, not deployed: the seven EVM relayer playbooks name the feature “Gas sponsorship” for staff, D879); 2026-11-18 (branch `feat/admin-evm-sponsor` after its re-check: `evm-relay-paused` checks the wallet for a thief before a refill); 2026-11-18 (branch `feat/admin-evm-sponsor`, after its independent review: `evm-relay-paused` sends a possibly leaked key to an engineer first, no refill, Resume only on the engineer’s word, D843); 2026-11-18 (branch `feat/admin-evm-sponsor`, not merged, not deployed: the six free-network-fee playbooks `evm-relay-paused`, `evm-relay-balance-low`, `evm-relay-budget-high`, `evm-relay-receipt-odd`, `evm-billing-late` and `evm-relay-slot-taken` for the sponsorship’s events as merged (the stuck alert at 2 minutes, `quarantined`), and `near-billing-late` (its five counts), D843); 2026-11-18 (branch `fix/evm-sponsor-consumed-elsewhere-not-charged`, not merged, not deployed: the new `evm-relay-closed-slot-mined`, D869); 2026-11-13 (branch `chore/judging-week-limits`, not merged, not deployed: `near-relay-budget-high` and `near-relay-balance-low` quote sandbox-dev's 6 NEAR and 9 NEAR, D793); 2026-11-09 (branch `feat/hana-home-h6-2`, not merged, not deployed: `exit-client-unpinned`: the combined alarm, unreadable pins, the alarm's limits and the threshold, D493); 2026-11-09 (branch `feat/test-page-command`: `watchdog-first-run` with the test page, `watchdog-compromised` with what the status token can do, D449, D450); 2026-11-06 (branch `feat/api-near-rpc-fallback`: `near-rpc-outage` with the API-side RPC failover, `apiRpcFallbacks`, D435); 2026-11-06 (branch `fix/watchdog-new-key-grace`: `unseen-key-change`, and `forged-key-change` with the new-kid grace, D432); 2026-11-06 (branch `fix/google-key-hysteresis`: `retired-key-change`, `key-sync-stalled` and `updater-key-stolen` with the rollout hysteresis, D422); 2026-11-05 (branch `feat/deploy-check-all-workers`: the watchdog deploys through `run deploy`, stamped with the build id, D406); 2026-11-05 (branch `chore/ci-cost`: CI and the outside identity-JWKS probe turned off on testnet, D387); 2026-11-05 (branch `feat/coop-canary`: the `google-enforces-coop` incident, D386); 2026-11-05 (branch `chore/ci-cost`: the outside identity-JWKS probe runs every 3 hours, D383); 2026-11-05 (branch `chore/identity-probe-hourly`: the outside identity-JWKS probe runs hourly, D382); 2026-11-03 (branch `feat/email-login-8b`: `near-rpc-outage` impact, member paths confirmed on both RPCs, D263; before it branch `docs/consistency-pass`).
+not this file (a test fails when it is stale). Last verified against code: 2026-12-07 (branch `feat/passkey-server`, from `next` @ `9abc0486`, merged with `next` @ `de1c1e87`, not merged, not deployed: `passkey-first-time-high` and `passkey-verifier-mismatch` added, D972; the mismatch is an alert, not a stop, until the contract piece; 30 new passkeys an hour per address); 2026-12-07 (branch `docs/actor-tech-lead`, from `next` @ `5701a4cb`, not merged: the actor "a founder" is now "the Tech Lead", D126); 2026-12-04 (branch `fix/app-name-windows-and-support`, from `next` @ `199046e0`, not merged, not deployed: `home-address-mismatch` signals say a report may also arrive from a partner, whose users are told to contact the app's support team with their Support ID); 2026-12-04 (branch `fix/home-address-copy`, from `next` @ `91aa4536`, not merged, not deployed: `home-address-mismatch` added (D967): its signals say a report is not proof (any signed-in person can send one for their own wallets), at most one a person, wallet, day and outcome); 2026-11-26 (branch `fix/kill-switch-limits`, after PR 161's second full review: `platform-quota` names `platform:budget_kill` and `platform:kill_orgs`, D935); 2026-11-26 (branch `fix/kill-switch-limits`: `platform-quota` names the suspensions and key revocations limits, the breaker and each key's kill-switch reserve, D935 and PR 161's review); 2026-11-25 (branch `fix/deploy-readiness`: `near-relay-budget-high` and `near-relay-balance-low` give sandbox-dev's NEAR relay values after judging, 5 and 2 NEAR, D793, D924); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, after its review: `evm-relay-balance-low` is “Gas sponsorship: the relayer wallet is running low”, `near-billing-late` is “NEAR relay: a billing record is late”, D879); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, from `next`, not merged, not deployed: the seven EVM relayer playbooks name the feature “Gas sponsorship” for staff, D879); 2026-11-18 (branch `feat/admin-evm-sponsor` after its re-check: `evm-relay-paused` checks the wallet for a thief before a refill); 2026-11-18 (branch `feat/admin-evm-sponsor`, after its independent review: `evm-relay-paused` sends a possibly leaked key to an engineer first, no refill, Resume only on the engineer’s word, D843); 2026-11-18 (branch `feat/admin-evm-sponsor`, not merged, not deployed: the six free-network-fee playbooks `evm-relay-paused`, `evm-relay-balance-low`, `evm-relay-budget-high`, `evm-relay-receipt-odd`, `evm-billing-late` and `evm-relay-slot-taken` for the sponsorship’s events as merged (the stuck alert at 2 minutes, `quarantined`), and `near-billing-late` (its five counts), D843); 2026-11-18 (branch `fix/evm-sponsor-consumed-elsewhere-not-charged`, not merged, not deployed: the new `evm-relay-closed-slot-mined`, D869); 2026-11-13 (branch `chore/judging-week-limits`, not merged, not deployed: `near-relay-budget-high` and `near-relay-balance-low` quote sandbox-dev's 6 NEAR and 9 NEAR, D793); 2026-11-09 (branch `feat/hana-home-h6-2`, not merged, not deployed: `exit-client-unpinned`: the combined alarm, unreadable pins, the alarm's limits and the threshold, D493); 2026-11-09 (branch `feat/test-page-command`: `watchdog-first-run` with the test page, `watchdog-compromised` with what the status token can do, D449, D450); 2026-11-06 (branch `feat/api-near-rpc-fallback`: `near-rpc-outage` with the API-side RPC failover, `apiRpcFallbacks`, D435); 2026-11-06 (branch `fix/watchdog-new-key-grace`: `unseen-key-change`, and `forged-key-change` with the new-kid grace, D432); 2026-11-06 (branch `fix/google-key-hysteresis`: `retired-key-change`, `key-sync-stalled` and `updater-key-stolen` with the rollout hysteresis, D422); 2026-11-05 (branch `feat/deploy-check-all-workers`: the watchdog deploys through `run deploy`, stamped with the build id, D406); 2026-11-05 (branch `chore/ci-cost`: CI and the outside identity-JWKS probe turned off on testnet, D387); 2026-11-05 (branch `feat/coop-canary`: the `google-enforces-coop` incident, D386); 2026-11-05 (branch `chore/ci-cost`: the outside identity-JWKS probe runs every 3 hours, D383); 2026-11-05 (branch `chore/identity-probe-hourly`: the outside identity-JWKS probe runs hourly, D382); 2026-11-03 (branch `feat/email-login-8b`: `near-rpc-outage` impact, member paths confirmed on both RPCs, D263; before it branch `docs/consistency-pass`).
 
 One step-by-step guide for every watchdog alert kind and for every incident the watchdog does not raise. The admin
 portal's "Security & monitoring" view renders the same playbooks (`docs/batch-c-spec.md`), and every watchdog
@@ -116,7 +116,7 @@ A key Google doesn't publish, or an email key that isn't pinned, is active on ch
 
 **Steps**
 
-1. **Stay paused and acknowledge** (who: a founder). Acknowledge the page. The watchdog paused and deleted every updater key, and pauses again (and deletes any updater key added) at every run while the key stays active. Don't unpause until the key is removed, the session floor raised and a fresh updater key installed, in that order.
+1. **Stay paused and acknowledge** (who: the Tech Lead). Acknowledge the page. The watchdog paused and deleted every updater key, and pauses again (and deletes any updater key added) at every run while the key stays active. Don't unpause until the key is removed, the session floor raised and a fresh updater key installed, in that order.
 
    ```sh
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" https://<workerName>.<subdomain>.workers.dev/actions
@@ -135,7 +135,7 @@ A key Google doesn't publish, or an email key that isn't pinned, is active on ch
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:call set_sessions_valid_from_ms --args '{"sessions_valid_from_ms":<pause block time ms + 1>}' --yes
    ```
 
-4. **Install a fresh updater key** (who: council (2 of 3)). Only after the key is removed (an updater key added while the forged key is still active is deleted again by the watchdog). A founder moves the key file aside and runs `deploy-contract` (generates a new key, plans the owner's `add_updater_key` as a council proposal), then uploads it as `KEYS_UPDATER_KEY` (needs `apps/api/wrangler.jsonc` for the env).
+4. **Install a fresh updater key** (who: council (2 of 3)). Only after the key is removed (an updater key added while the forged key is still active is deleted again by the watchdog). The Tech Lead moves the key file aside and runs `deploy-contract` (generates a new key, plans the owner's `add_updater_key` as a council proposal), then uploads it as `KEYS_UPDATER_KEY` (needs `apps/api/wrangler.jsonc` for the env).
 
    ```sh
    mv .secrets/<env>/keys-updater.json .secrets/<env>/keys-updater.revoked-<yyyymmdd>.json
@@ -152,7 +152,7 @@ A key Google doesn't publish, or an email key that isn't pinned, is active on ch
 
 6. **Review scope changes made with forged tokens** (who: scope owners). Journear lists every `change_proposed` event since the forged key's `issuer_key_set` and tells each scope's owners; they cancel the ones they didn't make (`cancel_change`, through `POST /v1/owner-actions` or directly on chain). Journear can't cancel scope changes. Changes that already executed, and immediate actions by forged owner tokens (`remove_client`, `disable_shared_login`), are reverted by the scope's owners.
 
-7. **Find how the key got there** (who: a founder). A delay that ran out while the watchdog was down ([watchdog-down](#watchdog-down)), an owner post ([unexpected-owner-action](#unexpected-owner-action)), or an upgrade. An email key: the council posted it and the pins didn't list it, or an upgrade's migrate installed it; if it is Journear's own key that was never pinned, fix the pins (`watchdog.pinnedIssuerKeys.email`, then redeploy the watchdog) before the unpause, or the next run pauses again. Fix that path before closing.
+7. **Find how the key got there** (who: the Tech Lead). A delay that ran out while the watchdog was down ([watchdog-down](#watchdog-down)), an owner post ([unexpected-owner-action](#unexpected-owner-action)), or an upgrade. An email key: the council posted it and the pins didn't list it, or an upgrade's migrate installed it; if it is Journear's own key that was never pinned, fix the pins (`watchdog.pinnedIssuerKeys.email`, then redeploy the watchdog) before the unpause, or the next run pauses again. Fix that path before closing.
 
 **Verify**
 
@@ -191,7 +191,7 @@ A pending issuer key Google doesn't publish (or with other key material), an ema
 
 **Steps**
 
-1. **Read what happened** (who: a founder). Acknowledge the page (it stops only the re-sends). Read `details.outcome` and `details.by` in the watchdog's alert history. `executed`: the key is active and the same run paused the contract: go to [forged-active-key](#forged-active-key) now. `failed`, `not_sent` or `unknown`: the change may still be pending: step 2 at once.
+1. **Read what happened** (who: the Tech Lead). Acknowledge the page (it stops only the re-sends). Read `details.outcome` and `details.by` in the watchdog's alert history. `executed`: the key is active and the same run paused the contract: go to [forged-active-key](#forged-active-key) now. `failed`, `not_sent` or `unknown`: the change may still be pending: step 2 at once.
 
    ```sh
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" 'https://<workerName>.<subdomain>.workers.dev/alerts?severity=critical'
@@ -212,16 +212,16 @@ A pending issuer key Google doesn't publish (or with other key material), an ema
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:call delete_updater_key --args '{"public_key":"<ed25519:…>"}' --yes
    ```
 
-4. **Find the leak** (who: a founder). Signer account as proposer: `KEYS_UPDATER_KEY` is stolen. It lives in the API Worker's secrets and `.secrets/<env>/keys-updater.json`: follow [updater-key-stolen](#updater-key-stolen) (and [api-or-cloudflare-compromised](#api-or-cloudflare-compromised) if the Worker or the Cloudflare account is how it leaked). Owner as proposer: the proposal needed two council votes: follow [unexpected-owner-action](#unexpected-owner-action).
+4. **Find the leak** (who: the Tech Lead). Signer account as proposer: `KEYS_UPDATER_KEY` is stolen. It lives in the API Worker's secrets and `.secrets/<env>/keys-updater.json`: follow [updater-key-stolen](#updater-key-stolen) (and [api-or-cloudflare-compromised](#api-or-cloudflare-compromised) if the Worker or the Cloudflare account is how it leaked). Owner as proposer: the proposal needed two council votes: follow [unexpected-owner-action](#unexpected-owner-action).
 
-5. **An email key that should have been pinned** (who: a founder). If the council meant to post a new email key (a rotation, or the first keys of batch 6), the pins were not updated first: the watchdog's pins come from its own manifest, never from chain or Journear's JWKS. Check the thumbprint against the key the issuer was given (`details.thumbprint`), add it under its signer in `watchdog.pinnedIssuerKeys.email`, regenerate and redeploy the watchdog, then the council posts the key again (it waits `governance_delay_ms`). Never pin a thumbprint you can't trace to Journear's own key.
+5. **An email key that should have been pinned** (who: the Tech Lead). If the council meant to post a new email key (a rotation, or the first keys of batch 6), the pins were not updated first: the watchdog's pins come from its own manifest, never from chain or Journear's JWKS. Check the thumbprint against the key the issuer was given (`details.thumbprint`), add it under its signer in `watchdog.pinnedIssuerKeys.email`, regenerate and redeploy the watchdog, then the council posts the key again (it waits `governance_delay_ms`). Never pin a thumbprint you can't trace to Journear's own key.
 
    ```sh
    corepack pnpm --filter @hana-id/watchdog gen <env>
    corepack pnpm --filter @hana-id/watchdog run deploy
    ```
 
-6. **Install a fresh updater key** (who: council (2 of 3)). A founder moves the old key file aside (never re-add a key that may be compromised) and runs `deploy-contract`, which generates a new key into `.secrets/<env>/keys-updater.json` and plans the owner's `add_updater_key` (a council proposal; dev envs add `--approve-with <member>`). Then a founder uploads it as `KEYS_UPDATER_KEY` from the repo root (needs `apps/api/wrangler.jsonc` for the env: `gen <env>`; the documented pipe can print a key fragment on a malformed file, security sweep OPER-5: check the file first).
+6. **Install a fresh updater key** (who: council (2 of 3)). The Tech Lead moves the old key file aside (never re-add a key that may be compromised) and runs `deploy-contract`, which generates a new key into `.secrets/<env>/keys-updater.json` and plans the owner's `add_updater_key` (a council proposal; dev envs add `--approve-with <member>`). Then the Tech Lead uploads it as `KEYS_UPDATER_KEY` from the repo root (needs `apps/api/wrangler.jsonc` for the env: `gen <env>`; the documented pipe can print a key fragment on a malformed file, security sweep OPER-5: check the file first).
 
    ```sh
    mv .secrets/<env>/keys-updater.json .secrets/<env>/keys-updater.revoked-<yyyymmdd>.json
@@ -230,7 +230,7 @@ A pending issuer key Google doesn't publish (or with other key material), an ema
    node -e 'process.stdout.write(require("./.secrets/<env>/keys-updater.json").private_key)' | corepack pnpm --dir apps/api exec wrangler secret put KEYS_UPDATER_KEY
    ```
 
-7. **Re-sync Google's keys** (who: the API cron). The 15-min cron proposes Google kids that are neither active nor pending again (a proposal of ours that was cancelled is held 1 h). To sync at once a founder runs `post-google-keys` (it signs with the updater key only).
+7. **Re-sync Google's keys** (who: the API cron). The 15-min cron proposes Google kids that are neither active nor pending again (a proposal of ours that was cancelled is held 1 h). To sync at once the Tech Lead runs `post-google-keys` (it signs with the updater key only).
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run post-google-keys <env> --dry-run
@@ -270,7 +270,7 @@ Someone proposed removing an issuer kid Google still publishes. The watchdog onl
 
 **Steps**
 
-1. **Check who proposed it and whether it is intended** (who: a founder). Read `details.by` and the change id. Check Google's JWKS still lists the kid (`keyChanges` shows the verdict). An intended removal is rare: ask the council.
+1. **Check who proposed it and whether it is intended** (who: the Tech Lead). Read `details.by` and the change id. Check Google's JWKS still lists the kid (`keyChanges` shows the verdict). An intended removal is rare: ask the council.
 
    ```sh
    curl -s <apiUrl>/v1/governance | jq '{paused, keyChanges, issuers, updater}'
@@ -283,7 +283,7 @@ Someone proposed removing an issuer kid Google still publishes. The watchdog onl
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:call cancel_issuer_key_change --args '{"id":<id>}' --yes
    ```
 
-3. **Treat the proposer as compromised** (who: a founder). Signer account as proposer: follow [updater-key-stolen](#updater-key-stolen) (the watchdog doesn't delete updater keys for a removal). Owner as proposer: [unexpected-owner-action](#unexpected-owner-action).
+3. **Treat the proposer as compromised** (who: the Tech Lead). Signer account as proposer: follow [updater-key-stolen](#updater-key-stolen) (the watchdog doesn't delete updater keys for a removal). Owner as proposer: [unexpected-owner-action](#unexpected-owner-action).
 
 **Verify**
 
@@ -314,7 +314,7 @@ The owner proposed a key change for an issuer other than Google and email: the w
 
 **Steps**
 
-1. **Check it with the whole council** (who: a founder). Ask every council member whether they proposed it; compare the key with the issuer's published keys by hand.
+1. **Check it with the whole council** (who: the Tech Lead). Ask every council member whether they proposed it; compare the key with the issuer's published keys by hand.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:proposals
@@ -327,7 +327,7 @@ The owner proposed a key change for an issuer other than Google and email: the w
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:call cancel_issuer_key_change --args '{"id":<id>}' --yes
    ```
 
-3. **If nobody proposed it** (who: a founder). Two council keys were used: follow [unexpected-owner-action](#unexpected-owner-action).
+3. **If nobody proposed it** (who: the Tech Lead). Two council keys were used: follow [unexpected-owner-action](#unexpected-owner-action).
 
 **Verify**
 
@@ -358,7 +358,7 @@ At its first run (empty D1) the watchdog found an active kid that Google doesn't
 
 **Steps**
 
-1. **Check the kid against Google's history** (who: a founder). Compare the kid and its `n`/`e` with what the API recorded (`admin <env> issuer-keys:lead-times --remote` lists every kid it has seen) and with Google's JWKS.
+1. **Check the kid against Google's history** (who: the Tech Lead). Compare the kid and its `n`/`e` with what the API recorded (`admin <env> issuer-keys:lead-times --remote` lists every kid it has seen) and with Google's JWKS.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> issuer-keys:lead-times --remote
@@ -371,9 +371,9 @@ At its first run (empty D1) the watchdog found an active kid that Google doesn't
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:call remove_issuer_key --args '{"provider":"google","kid":"<kid>"}' --yes
    ```
 
-3. **A forgery: treat it as an active forged key** (who: a founder). With other key material, or if it was never Google's: follow [forged-active-key](#forged-active-key) from its step 2 (the session floor) as well, since sessions it opened may still derive.
+3. **A forgery: treat it as an active forged key** (who: the Tech Lead). With other key material, or if it was never Google's: follow [forged-active-key](#forged-active-key) from its step 2 (the session floor) as well, since sessions it opened may still derive.
 
-4. **An unexpected first run** (who: a founder). A first run on a watchdog that ran before means its D1 was emptied or replaced: follow [watchdog-compromised](#watchdog-compromised).
+4. **An unexpected first run** (who: the Tech Lead). A first run on a watchdog that ran before means its D1 was emptied or replaced: follow [watchdog-compromised](#watchdog-compromised).
 
 **Verify**
 
@@ -402,7 +402,7 @@ An upgrade, owner transfer, withdrawal, watchdog, updater-key, delay or console-
 
 **Steps**
 
-1. **Match each line with a council action** (who: a founder). Find the council proposal that made it (`owner:proposals`, its votes) and ask the members who voted. Expected changes (a drill, a member change, a planned upgrade): acknowledge. A `paused` change: follow [contract-paused](#contract-paused). An `owner_policy` change during a planned member change: [council-member-key](#council-member-key).
+1. **Match each line with a council action** (who: the Tech Lead). Find the council proposal that made it (`owner:proposals`, its votes) and ask the members who voted. Expected changes (a drill, a member change, a planned upgrade): acknowledge. A `paused` change: follow [contract-paused](#contract-paused). An `owner_policy` change during a planned member change: [council-member-key](#council-member-key).
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:proposals
@@ -417,14 +417,14 @@ An upgrade, owner transfer, withdrawal, watchdog, updater-key, delay or console-
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:call cancel_withdrawal --yes
    ```
 
-3. **A removed Google kid Google still publishes** (who: a founder). `issuer_keys` lost a kid without a queued removal (`remove_issuer_key`): logins signed with it break until the updater re-proposes it and it waits the issuer-key delay.
+3. **A removed Google kid Google still publishes** (who: the Tech Lead). `issuer_keys` lost a kid without a queued removal (`remove_issuer_key`): logins signed with it break until the updater re-proposes it and it waits the issuer-key delay.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run post-google-keys <env> --dry-run
    corepack pnpm --filter @hana-id/scripts run post-google-keys <env>
    ```
 
-4. **A DAO policy that is no longer 2 of 3** (who: a founder). `owner_policy` or `owner_code_hash` changed: `deploy-contract` now blocks on every run and `governance:status` reports it. Unless it was a planned member change, the council itself was reshaped: follow [unexpected-owner-action](#unexpected-owner-action).
+4. **A DAO policy that is no longer 2 of 3** (who: the Tech Lead). `owner_policy` or `owner_code_hash` changed: `deploy-contract` now blocks on every run and `governance:status` reports it. Unless it was a planned member change, the council itself was reshaped: follow [unexpected-owner-action](#unexpected-owner-action).
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run deploy-contract <env>
@@ -460,7 +460,7 @@ The watchdog repeated a protective action for an incident it already alerted: th
 
 **Steps**
 
-1. **Find the incident** (who: a founder). The title names the kid or change. Open the original `forged_active_key` or `forged_key_change` alert and its actions.
+1. **Find the incident** (who: the Tech Lead). The title names the kid or change. Open the original `forged_active_key` or `forged_key_change` alert and its actions.
 
    ```sh
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" 'https://<workerName>.<subdomain>.workers.dev/alerts?severity=critical'
@@ -502,7 +502,7 @@ The watchdog tried to protect the contract and the transaction failed, or a forg
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:call delete_updater_key --args '{"public_key":"<ed25519:…>"}' --yes
    ```
 
-2. **Fix the watchdog's ability to act** (who: a founder). Read the error in `GET /actions`. Usual causes: `WATCHDOG_KEY`'s 1 NEAR allowance is spent, the RPC failed, the account is no longer a watchdog. Follow [watchdog-cannot-act](#watchdog-cannot-act).
+2. **Fix the watchdog's ability to act** (who: the Tech Lead). Read the error in `GET /actions`. Usual causes: `WATCHDOG_KEY`'s 1 NEAR allowance is spent, the RPC failed, the account is no longer a watchdog. Follow [watchdog-cannot-act](#watchdog-cannot-act).
 
    ```sh
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" https://<workerName>.<subdomain>.workers.dev/actions
@@ -535,7 +535,7 @@ Its account isn't a contract watchdog, its key is missing or malformed, or its R
 
 **Steps**
 
-1. **Watch the queue by hand meanwhile** (who: a founder). Check pending key changes at least hourly; any pending Add Google doesn't publish (`jwks: absent` / `mismatch`): the council cancels it.
+1. **Watch the queue by hand meanwhile** (who: the Tech Lead). Check pending key changes at least hourly; any pending Add Google doesn't publish (`jwks: absent` / `mismatch`): the council cancels it.
 
    ```sh
    curl -s <apiUrl>/v1/governance | jq '{paused, keyChanges, issuers, updater}'
@@ -549,7 +549,7 @@ Its account isn't a contract watchdog, its key is missing or malformed, or its R
    corepack pnpm --filter @hana-id/scripts run deploy-contract <env> --yes
    ```
 
-3. **`watchdog_key_missing`: restore the key** (who: a founder). `secrets <env> check` names what is missing. If `WATCHDOG_KEY` is in the file, upload the file again; if it was lost, `init` creates a new one and prints the near CLI command that adds it to `watchdog.account` (run it), then upload. Delete a lost key on chain once the new one works.
+3. **`watchdog_key_missing`: restore the key** (who: the Tech Lead). `secrets <env> check` names what is missing. If `WATCHDOG_KEY` is in the file, upload the file again; if it was lost, `init` creates a new one and prints the near CLI command that adds it to `watchdog.account` (run it), then upload. Delete a lost key on chain once the new one works.
 
    ```sh
    corepack pnpm --filter @hana-id/watchdog secrets <env> check
@@ -557,14 +557,14 @@ Its account isn't a contract watchdog, its key is missing or malformed, or its R
    corepack pnpm --dir apps/watchdog exec wrangler secret bulk ../../.secrets/<env>/watchdog-secrets.json
    ```
 
-4. **`wrong_network`: fix the RPC** (who: a founder). The manifest `rpc` (or `rpcFallback`) answers another `chain_id`. Fix `envs/<env>.json` (code-owner review), regenerate the watchdog config and redeploy it, logged in to the watchdog's Cloudflare account.
+4. **`wrong_network`: fix the RPC** (who: the Tech Lead). The manifest `rpc` (or `rpcFallback`) answers another `chain_id`. Fix `envs/<env>.json` (code-owner review), regenerate the watchdog config and redeploy it, logged in to the watchdog's Cloudflare account.
 
    ```sh
    corepack pnpm --filter @hana-id/watchdog gen <env>
    corepack pnpm --filter @hana-id/watchdog run deploy
    ```
 
-5. **`pins_invalid`: regenerate the pins** (who: a founder). `EMAIL_PINS` doesn't parse, so no email key counts as pinned: pending email keys are cancelled and an active one pauses (D190). `gen` writes it from `watchdog.pinnedIssuerKeys.email`, which the schema validates: a broken value was set by hand or by a broken deploy. Regenerate and redeploy; if the watchdog paused on Journear's own keys meanwhile, the council unpauses once the next run is clean, and re-posts any email key it cancelled.
+5. **`pins_invalid`: regenerate the pins** (who: the Tech Lead). `EMAIL_PINS` doesn't parse, so no email key counts as pinned: pending email keys are cancelled and an active one pauses (D190). `gen` writes it from `watchdog.pinnedIssuerKeys.email`, which the schema validates: a broken value was set by hand or by a broken deploy. Regenerate and redeploy; if the watchdog paused on Journear's own keys meanwhile, the council unpauses once the next run is clean, and re-posts any email key it cancelled.
 
    ```sh
    corepack pnpm --filter @hana-id/watchdog gen <env>
@@ -597,15 +597,15 @@ Chain reads or Google's JWKS fetch failed 3 runs in a row, the dead-man's switch
 
 **Steps**
 
-1. **RPC** (who: a founder). Both `rpc` and `rpcFallback` failed. A provider outage: follow [near-rpc-outage](#near-rpc-outage) (the watchdog reads its RPC from the manifest: `gen` and redeploy after a change).
+1. **RPC** (who: the Tech Lead). Both `rpc` and `rpcFallback` failed. A provider outage: follow [near-rpc-outage](#near-rpc-outage) (the watchdog reads its RPC from the manifest: `gen` and redeploy after a change).
 
    ```sh
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" https://<workerName>.<subdomain>.workers.dev/status
    ```
 
-2. **Google's JWKS** (who: a founder). A Google-side outage or a network block on the watchdog: follow [google-jwks-outage](#google-jwks-outage).
+2. **Google's JWKS** (who: the Tech Lead). A Google-side outage or a network block on the watchdog: follow [google-jwks-outage](#google-jwks-outage).
 
-3. **Heartbeat or a channel** (who: a founder). `secrets <env> check` names the missing credentials; paste them into `.secrets/<env>/watchdog-secrets.json` (never print them) and upload the file. A heartbeat provider outage needs nothing here.
+3. **Heartbeat or a channel** (who: the Tech Lead). `secrets <env> check` names the missing credentials; paste them into `.secrets/<env>/watchdog-secrets.json` (never print them) and upload the file. A heartbeat provider outage needs nothing here.
 
    ```sh
    corepack pnpm --filter @hana-id/watchdog secrets <env> check
@@ -641,7 +641,7 @@ A matured key change nobody executed for over 1 h, or an active kid Google dropp
 
 **Steps**
 
-1. **Check the API cron** (who: a founder). It executes due changes and proposes removals every 15 min. A missing or deleted `KEYS_UPDATER_KEY` stops it (`jwks_sync_skipped`, `send_failed`): see the Keys-updater key runbook.
+1. **Check the API cron** (who: the Tech Lead). It executes due changes and proposes removals every 15 min. A missing or deleted `KEYS_UPDATER_KEY` stops it (`jwks_sync_skipped`, `send_failed`): see the Keys-updater key runbook.
 
    ```sh
    curl -s <apiUrl>/v1/governance | jq '.updater'
@@ -655,7 +655,7 @@ A matured key change nobody executed for over 1 h, or an active kid Google dropp
    corepack pnpm --filter @hana-id/scripts run post-google-keys <env> --execute
    ```
 
-3. **Propose the stale removal** (who: the API cron). The cron proposes removing a kid missing from every fetch for ≥ 24 h (never one that signed a token in the last 24 h, never the last key; D422); a founder can run the same sync at once.
+3. **Propose the stale removal** (who: the API cron). The cron proposes removing a kid missing from every fetch for ≥ 24 h (never one that signed a token in the last 24 h, never the last key; D422); the Tech Lead can run the same sync at once.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run post-google-keys <env>
@@ -686,7 +686,7 @@ The updater proposed a key Google stopped publishing but did publish, with the s
 
 **Steps**
 
-1. **Check it was a retirement** (who: a founder). Google's JWKS no longer lists the kid, and `details.n` matches what the watchdog recorded for it (`/status` `seen_kids`). Repeats for the same kid more than an hour apart, or any `forged_key_change`, are not a race: see [forged-key-change](#forged-key-change). Before D422 a new key mid-rollout could land here repeatedly (sandbox-dev, 2026-11-04/05): that no longer happens.
+1. **Check it was a retirement** (who: the Tech Lead). Google's JWKS no longer lists the kid, and `details.n` matches what the watchdog recorded for it (`/status` `seen_kids`). Repeats for the same kid more than an hour apart, or any `forged_key_change`, are not a race: see [forged-key-change](#forged-key-change). Before D422 a new key mid-rollout could land here repeatedly (sandbox-dev, 2026-11-04/05): that no longer happens.
 
    ```sh
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" 'https://<workerName>.<subdomain>.workers.dev/alerts?severity=critical'
@@ -720,16 +720,16 @@ The updater proposed a Google kid that no fetch of the watchdog has ever listed 
 
 **Steps**
 
-1. **Check whether Google publishes it** (who: a founder). Fetch Google's JWKS (https://www.googleapis.com/oauth2/v3/certs) a few times, from more than one network if you can: during a rotation its edges serve different key sets. If one of them lists the kid with `n` and `e` equal to `details.n`/`details.e`, it is Google's key: nothing to do, the watchdog confirms it once its own fetch lists it (or the API cron executes it after the delay).
+1. **Check whether Google publishes it** (who: the Tech Lead). Fetch Google's JWKS (https://www.googleapis.com/oauth2/v3/certs) a few times, from more than one network if you can: during a rotation its edges serve different key sets. If one of them lists the kid with `n` and `e` equal to `details.n`/`details.e`, it is Google's key: nothing to do, the watchdog confirms it once its own fetch lists it (or the API cron executes it after the delay).
 
    ```sh
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" https://<workerName>.<subdomain>.workers.dev/status
    curl -s <apiUrl>/v1/governance | jq '{paused, keyChanges, issuers, updater}'
    ```
 
-2. **Not listed anywhere, or listed with other material** (who: a founder). Treat it as forged now rather than waiting for the deadline: go to [forged-key-change](#forged-key-change) and [updater-key-stolen](#updater-key-stolen). Other key material for the same kid is forged for certain (the watchdog cancels it at its next fetch that lists the kid). Not listed anywhere 1 h after the proposal is very unlikely for a real rotation.
+2. **Not listed anywhere, or listed with other material** (who: the Tech Lead). Treat it as forged now rather than waiting for the deadline: go to [forged-key-change](#forged-key-change) and [updater-key-stolen](#updater-key-stolen). Other key material for the same kid is forged for certain (the watchdog cancels it at its next fetch that lists the kid). Not listed anywhere 1 h after the proposal is very unlikely for a real rotation.
 
-3. **Cancel early if it is forged** (who: council (2 of 3)). The owner cancels the change and deletes every updater key before the deadline when a founder judged it forged (the watchdog does both at the deadline, and at once if it sees the updater forge anything else). Never cancel it on a hunch alone: the updater keys of a real rotation are then gone too.
+3. **Cancel early if it is forged** (who: council (2 of 3)). The owner cancels the change and deletes every updater key before the deadline when the Tech Lead judged it forged (the watchdog does both at the deadline, and at once if it sees the updater forge anything else). Never cancel it on a hunch alone: the updater keys of a real rotation are then gone too.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:call cancel_issuer_key_change --args '{"id":<id>}' --yes
@@ -795,7 +795,7 @@ An owner config change the watchdog reports as a warning: the shared-client list
 
 **Steps**
 
-1. **Match it with a council action** (who: a founder). Every one of these needed two council votes.
+1. **Match it with a council action** (who: the Tech Lead). Every one of these needed two council votes.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:proposals
@@ -833,14 +833,14 @@ A confirmation of a key change that matches Google's JWKS failed: the key still 
 
 **Steps**
 
-1. **Read the error** (who: a founder). Usual causes: the watchdog's confirm power hasn't started (`confirm_from_ms`, `governance_delay_ms` after `add_watchdog`), `WATCHDOG_KEY`'s allowance is spent, an RPC failure, or the change already left the queue.
+1. **Read the error** (who: the Tech Lead). Usual causes: the watchdog's confirm power hasn't started (`confirm_from_ms`, `governance_delay_ms` after `add_watchdog`), `WATCHDOG_KEY`'s allowance is spent, an RPC failure, or the change already left the queue.
 
    ```sh
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" https://<workerName>.<subdomain>.workers.dev/actions
    curl -s <apiUrl>/v1/governance | jq '{paused, keyChanges, issuers, updater}'
    ```
 
-2. **Restore the watchdog key's allowance** (who: a founder). An allowance spent: rotate `WATCHDOG_KEY` ([watchdog-compromised](#watchdog-compromised) step "Rotate WATCHDOG_KEY") with a fresh 1 NEAR key.
+2. **Restore the watchdog key's allowance** (who: the Tech Lead). An allowance spent: rotate `WATCHDOG_KEY` ([watchdog-compromised](#watchdog-compromised) step "Rotate WATCHDOG_KEY") with a fresh 1 NEAR key.
 
 3. **Let it mature** (who: the API cron). The cron executes it at `executableAtMs`; anyone may execute it then.
 
@@ -872,7 +872,7 @@ Routine: Google rotations confirmed by the watchdog, changes that took effect, a
 
 **Steps**
 
-1. **Check unexpected cancellations** (who: a founder). A `key_change_cancelled` that the watchdog didn't make (no `forged_key_change`) was the owner or another watchdog. A cancelled genuine Google key stalls that rotation (the API cron re-proposes it after a 1 h hold); one nobody on the council made: [unexpected-owner-action](#unexpected-owner-action), or [watchdog-compromised](#watchdog-compromised) for another watchdog.
+1. **Check unexpected cancellations** (who: the Tech Lead). A `key_change_cancelled` that the watchdog didn't make (no `forged_key_change`) was the owner or another watchdog. A cancelled genuine Google key stalls that rotation (the API cron re-proposes it after a 1 h hold); one nobody on the council made: [unexpected-owner-action](#unexpected-owner-action), or [watchdog-compromised](#watchdog-compromised) for another watchdog.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:proposals
@@ -903,7 +903,7 @@ A delay decrease or a console-audience addition reached its effective time.
 
 **Steps**
 
-1. **Check it is still wanted** (who: a founder). Match it with the council proposal that scheduled it.
+1. **Check it is still wanted** (who: the Tech Lead). Match it with the council proposal that scheduled it.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:proposals
@@ -935,7 +935,7 @@ The first run with an empty D1 recorded Google's current JWKS as known.
 
 **Steps**
 
-1. **After a deploy: finish the setup checks** (who: a founder). `last_run.outcome: "ok"`, `heartbeat.ok`, every channel `configured`. Acknowledge the first-run critical alerts after checking them ([unknown-active-key-first-run](#unknown-active-key-first-run)). Then send a test critical page (D449): `watchdog:test-page` shows the channels the deployed watchdog would use, `--yes` sends one labelled TEST and "no action needed" through the real path, reports each channel and opens no alert; both founders confirm it arrived on the phone, in Slack and by email (operations "Test page"). It needs the watchdog deployed with D449.
+1. **After a deploy: finish the setup checks** (who: the Tech Lead). `last_run.outcome: "ok"`, `heartbeat.ok`, every channel `configured`. Acknowledge the first-run critical alerts after checking them ([unknown-active-key-first-run](#unknown-active-key-first-run)). Then send a test critical page (D449): `watchdog:test-page` shows the channels the deployed watchdog would use, `--yes` sends one labelled TEST and "no action needed" through the real path, reports each channel and opens no alert; both founders confirm it arrived on the phone, in Slack and by email (operations "Test page"). It needs the watchdog deployed with D449.
 
    ```sh
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" https://<workerName>.<subdomain>.workers.dev/status
@@ -943,7 +943,7 @@ The first run with an empty D1 recorded Google's current JWKS as known.
    corepack pnpm --filter @hana-id/scripts run admin <env> watchdog:test-page --yes
    ```
 
-2. **Not after a deploy: investigate** (who: a founder). Its D1 was emptied or replaced: follow [watchdog-compromised](#watchdog-compromised). A restore of its D1 to a minute before (Time Travel, 30 days; operations "The watchdog's D1") brings its history back; until then this first run's baseline stands.
+2. **Not after a deploy: investigate** (who: the Tech Lead). Its D1 was emptied or replaced: follow [watchdog-compromised](#watchdog-compromised). A restore of its D1 to a minute before (Time Travel, 30 days; operations "The watchdog's D1") brings its history back; until then this first run's baseline stands.
 
    ```sh
    corepack pnpm --dir apps/watchdog exec wrangler d1 time-travel info <watchdog.cloudflare.d1Name> --timestamp=<RFC 3339 time before the loss>
@@ -977,20 +977,20 @@ The relayer account's available balance, or a pool key's remaining allowance, is
 
 **Steps**
 
-1. **Read what is low** (who: a founder). The alert's details name the account, the pool and the key (`public_key`), what is left and the thresholds; `/status` `relayer_funds` lists every pool key. A drop that the request logs (`relayInstance` per relay) don't explain: follow [relayer-key-stolen](#relayer-key-stolen). 3 keys × 2 NEAR covered ~1,500 logins on testnet; allowances drop by gas burnt.
+1. **Read what is low** (who: the Tech Lead). The alert's details name the account, the pool and the key (`public_key`), what is left and the thresholds; `/status` `relayer_funds` lists every pool key. A drop that the request logs (`relayInstance` per relay) don't explain: follow [relayer-key-stolen](#relayer-key-stolen). 3 keys × 2 NEAR covered ~1,500 logins on testnet; allowances drop by gas burnt.
 
    ```sh
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" https://<workerName>.<subdomain>.workers.dev/status
    corepack pnpm --dir apps/api exec wrangler tail <cloudflare.workerName> --status error
    ```
 
-2. **Low balance: fund the relayer account** (who: a founder). Send NEAR to `<relayer>` from a funded testnet account (testnet only, never a mainnet account). `relayer_balance_critical` saying the account does not exist: create it again first (operations "Create an environment" step 1), then re-run `deploy-contract` for its keys.
+2. **Low balance: fund the relayer account** (who: the Tech Lead). Send NEAR to `<relayer>` from a funded testnet account (testnet only, never a mainnet account). `relayer_balance_critical` saying the account does not exist: create it again first (operations "Create an environment" step 1), then re-run `deploy-contract` for its keys.
 
    ```sh
    near tokens <funded testnet account> send-near <relayer> '<amount> NEAR' network-config testnet sign-with-legacy-keychain send
    ```
 
-3. **Low allowance: replace the key** (who: a founder). Same as a leaked key: delete it on chain, remove it from its `.secrets` file, re-run `deploy-contract` (pass larger `--relayer-allowance` / `--owner-relayer-allowance` if needed, and the same flags on every later re-run), upload the pool. Delete the used-up key: left there it keeps its last allowance and its alert stays open.
+3. **Low allowance: replace the key** (who: the Tech Lead). Same as a leaked key: delete it on chain, remove it from its `.secrets` file, re-run `deploy-contract` (pass larger `--relayer-allowance` / `--owner-relayer-allowance` if needed, and the same flags on every later re-run), upload the pool. Delete the used-up key: left there it keeps its last allowance and its alert stays open.
 
    ```sh
    near account delete-keys <relayer> public-keys <ed25519:…> network-config testnet sign-with-legacy-keychain send
@@ -1001,7 +1001,7 @@ The relayer account's available balance, or a pool key's remaining allowance, is
    node -e 'process.stdout.write(JSON.stringify(require("./.secrets/<env>/home-relayer-keys.json")))' | corepack pnpm --dir apps/api exec wrangler secret put HOME_RELAYER_KEYS
    ```
 
-4. **No key in a pool: add the pool again** (who: a founder). `deploy-contract` adds every key of `.secrets/<env>/relayer-keys.json` / `owner-relayer-keys.json` / `home-relayer-keys.json` that isn't on chain. Only the relayer account's full-access key can delete keys: if nobody here did, treat that key as compromised (follow [api-or-cloudflare-compromised](#api-or-cloudflare-compromised)).
+4. **No key in a pool: add the pool again** (who: the Tech Lead). `deploy-contract` adds every key of `.secrets/<env>/relayer-keys.json` / `owner-relayer-keys.json` / `home-relayer-keys.json` that isn't on chain. Only the relayer account's full-access key can delete keys: if nobody here did, treat that key as compromised (follow [api-or-cloudflare-compromised](#api-or-cloudflare-compromised)).
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run deploy-contract <env>
@@ -1011,7 +1011,7 @@ The relayer account's available balance, or a pool key's remaining allowance, is
    node -e 'process.stdout.write(JSON.stringify(require("./.secrets/<env>/home-relayer-keys.json")))' | corepack pnpm --dir apps/api exec wrangler secret put HOME_RELAYER_KEYS
    ```
 
-5. **Thresholds that no longer fit** (who: a founder). After raising the allowances (or for a busier env), set `watchdog.relayerFunds` in `envs/<env>.json` (NEAR; `balance`, `sessionAllowance`, `ownerAllowance`, each `{warn, critical}` with critical below warn), then regenerate the watchdog's config and redeploy it.
+5. **Thresholds that no longer fit** (who: the Tech Lead). After raising the allowances (or for a busier env), set `watchdog.relayerFunds` in `envs/<env>.json` (NEAR; `balance`, `sessionAllowance`, `ownerAllowance`, each `{warn, critical}` with critical below warn), then regenerate the watchdog's config and redeploy it.
 
    ```sh
    corepack pnpm --filter @hana-id/watchdog gen <env>
@@ -1050,14 +1050,14 @@ The email issuer on chain (`get_issuer("email")`, `get_self_issued("email")`) do
 
 **Steps**
 
-1. **Read both sides** (who: a founder). Acknowledge. Compare `details.pinned` (from the watchdog's manifest) with `details.chain`. Find the council action or upgrade that changed the chain side (`owner:proposals`; a `governance_change` alert for `email_signer_policy`, `email_issuer` or `pending_upgrade` should precede it).
+1. **Read both sides** (who: the Tech Lead). Acknowledge. Compare `details.pinned` (from the watchdog's manifest) with `details.chain`. Find the council action or upgrade that changed the chain side (`owner:proposals`; a `governance_change` alert for `email_signer_policy`, `email_issuer` or `pending_upgrade` should precede it).
 
    ```sh
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" https://<workerName>.<subdomain>.workers.dev/status
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:proposals
    ```
 
-2. **Planned change: bring the pins in line** (who: a founder). Level 1 (adding a co-signer): pin the new signer's keys first, with the current `required`; after the upgrade executes, raise the pinned `required` (D191). Replacing a signer: pin the new id's keys before the upgrade, drop the old id after. Edit `watchdog.pinnedIssuerKeys.email` in `envs/<env>.json`, regenerate the watchdog's config and redeploy it (the watchdog's own Cloudflare account). If it paused for a planned change, the council unpauses only after the pins match.
+2. **Planned change: bring the pins in line** (who: the Tech Lead). Level 1 (adding a co-signer): pin the new signer's keys first, with the current `required`; after the upgrade executes, raise the pinned `required` (D191). Replacing a signer: pin the new id's keys before the upgrade, drop the old id after. Edit `watchdog.pinnedIssuerKeys.email` in `envs/<env>.json`, regenerate the watchdog's config and redeploy it (the watchdog's own Cloudflare account). If it paused for a planned change, the council unpauses only after the pins match.
 
    ```sh
    corepack pnpm --filter @hana-id/watchdog gen <env>
@@ -1102,14 +1102,14 @@ The email issuer on chain (`get_issuer("email")`, `get_self_issued("email")`) do
 
 **Steps**
 
-1. **Find how the env got here** (who: a founder). Only a migration from pre-v3 state (`migrate`, `migrate_v1`) sets it. Check the env's upgrade history (`owner:proposals`, the `governance_change` alert for `state_version`). On a staging or production env this is a deviation from the mainnet runbook (`docs/email-login-spec.md` "Migration").
+1. **Find how the env got here** (who: the Tech Lead). Only a migration from pre-v3 state (`migrate`, `migrate_v1`) sets it. Check the env's upgrade history (`owner:proposals`, the `governance_change` alert for `state_version`). On a staging or production env this is a deviation from the mainnet runbook (`docs/email-login-spec.md` "Migration").
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:proposals
    corepack pnpm --filter @hana-id/scripts run admin <env> governance:status
    ```
 
-2. **Decide whether pre-v3 wallets matter** (who: a founder). Accepting is only safe when every wallet derived before v3 is test data that will be discarded (as on sandbox-dev). Otherwise leave it set (links stay off) and plan a fresh signer created with `new` on v3.
+2. **Decide whether pre-v3 wallets matter** (who: the Tech Lead). Accepting is only safe when every wallet derived before v3 is test data that will be discarded (as on sandbox-dev). Otherwise leave it set (links stay off) and plan a fresh signer created with `new` on v3.
 
 3. **Accept, only if they are test data** (who: council (2 of 3)). One way: `accept_unrecorded_wallets` clears the flag (event `unrecorded_wallets_accepted`); the next watchdog run resolves the alert.
 
@@ -1145,15 +1145,15 @@ Journear's published email JWKS (`{emailIssuer.url}/v1/email/jwks.json`, the wat
 
 **Steps**
 
-1. **Compare the three lists** (who: a founder). Pins (`watchdog.pinnedIssuerKeys.email`), the chain's active email kids (`/status` `email.chain.active_kids`) and the published JWKS. A rotation in progress (new key published before the council posts it) is expected: pin it before the post.
+1. **Compare the three lists** (who: the Tech Lead). Pins (`watchdog.pinnedIssuerKeys.email`), the chain's active email kids (`/status` `email.chain.active_kids`) and the published JWKS. A rotation in progress (new key published before the council posts it) is expected: pin it before the post.
 
    ```sh
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" https://<workerName>.<subdomain>.workers.dev/status
    ```
 
-2. **An unknown published key** (who: a founder). Nobody on the team added it: the issuer Worker or Journear's Cloudflare account may be compromised. Follow [email-issuer-key-compromised](#email-issuer-key-compromised) and [api-or-cloudflare-compromised](#api-or-cloudflare-compromised).
+2. **An unknown published key** (who: the Tech Lead). Nobody on the team added it: the issuer Worker or Journear's Cloudflare account may be compromised. Follow [email-issuer-key-compromised](#email-issuer-key-compromised) and [api-or-cloudflare-compromised](#api-or-cloudflare-compromised).
 
-3. **Fetch failing** (who: a founder). The issuer Worker is down or its route moved (email logins then fail too). Check the issuer's deployment; if the URL changed on purpose, set `jwksUrl` in the pins and redeploy the watchdog.
+3. **Fetch failing** (who: the Tech Lead). The issuer Worker is down or its route moved (email logins then fail too). Check the issuer's deployment; if the URL changed on purpose, set `jwksUrl` in the pins and redeploy the watchdog.
 
    ```sh
    corepack pnpm --filter @hana-id/watchdog gen <env>
@@ -1187,7 +1187,7 @@ The contract counts every new link per scope and in total per UTC hour and flags
 
 **Steps**
 
-1. **Check for a partner launch** (who: a founder). Ask the scope's partner whether they launched or migrated users this hour, and compare with the API's logins for the window. Many automatic links (case B) for Google-hosted addresses the partner can't explain, links in scopes with no traffic, or every scope at once point to a stolen email key.
+1. **Check for a partner launch** (who: the Tech Lead). Ask the scope's partner whether they launched or migrated users this hour, and compare with the API's logins for the window. Many automatic links (case B) for Google-hosted addresses the partner can't explain, links in scopes with no traffic, or every scope at once point to a stolen email key.
 
    ```sh
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" https://<workerName>.<subdomain>.workers.dev/status
@@ -1241,7 +1241,7 @@ An exit client (D468) reaches every scope, even those with shared login off, so 
 
 **Steps**
 
-1. **Establish whether the list change was planned** (who: a founder). Compare `get_config().exit_clients` and `pending_exit_clients` with `watchdog.pinnedExitClients` in the manifest and with the council's recent proposals. A planned addition whose pin was forgotten: pin it (manifest, watchdog `gen` and deploy) and, if the watchdog already paused, unpause after the check.
+1. **Establish whether the list change was planned** (who: the Tech Lead). Compare `get_config().exit_clients` and `pending_exit_clients` with `watchdog.pinnedExitClients` in the manifest and with the council's recent proposals. A planned addition whose pin was forgotten: pin it (manifest, watchdog `gen` and deploy) and, if the watchdog already paused, unpause after the check.
 
    ```sh
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" https://<workerName>.<subdomain>.workers.dev/status
@@ -1261,7 +1261,7 @@ An exit client (D468) reaches every scope, even those with shared login off, so 
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:call set_exit_clients --args '{"clients":[]}' --yes
    ```
 
-4. **Only if the alarm level is wrong for real traffic: change the threshold** (who: a founder). A rescue rush needs nothing (nothing was refused). If ordinary traffic, or someone inflating the counter on their own identity, keeps crossing the level, raise `watchdog.exitAlertPerHour` in the manifest and redeploy the watchdog (the combined level moves with it, at 1.5 times). 20 is provisional: raise it once real traffic is known.
+4. **Only if the alarm level is wrong for real traffic: change the threshold** (who: the Tech Lead). A rescue rush needs nothing (nothing was refused). If ordinary traffic, or someone inflating the counter on their own identity, keeps crossing the level, raise `watchdog.exitAlertPerHour` in the manifest and redeploy the watchdog (the combined level moves with it, at 1.5 times). 20 is provisional: raise it once real traffic is known.
 
 **Verify**
 
@@ -1292,7 +1292,7 @@ A pending email key pinned for its signer, or a pending email key removal. Self-
 
 **Steps**
 
-1. **Match it with a council proposal** (who: a founder). A rotation or the first keys: expected. Unexpected: the council posted it without the team (follow [unexpected-owner-action](#unexpected-owner-action)), and cancel it before it executes.
+1. **Match it with a council proposal** (who: the Tech Lead). A rotation or the first keys: expected. Unexpected: the council posted it without the team (follow [unexpected-owner-action](#unexpected-owner-action)), and cancel it before it executes.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:proposals
@@ -1334,7 +1334,7 @@ The partner identity token's JWKS (`{iss}/jwks.json`) lists a key whose RFC 7638
 
 **Steps**
 
-1. **Rule out a rotation deployed in the wrong order, or a page expected during an incident** (who: a founder). Compare the published kids with `identity-key show` and the manifest's `watchdog.pinnedIdentityKeys`. After `next` (or `init`) the watchdog must be deployed before the API: if the API went first, deploy the watchdog now (the manifest already pins the key: `identity-key` writes both). After `retire` the API must be deployed before the watchdog: if the watchdog went first, the retired key is unpinned but still published until the API deploy, so deploy the API now. During an incident rotation that retires one key and publishes another (both keys exposed), this page is expected until both deploys are done (`docs/operations.md` "Identity token keys"): acknowledge it once both are deployed and the next run resolves it. Anything else is an incident.
+1. **Rule out a rotation deployed in the wrong order, or a page expected during an incident** (who: the Tech Lead). Compare the published kids with `identity-key show` and the manifest's `watchdog.pinnedIdentityKeys`. After `next` (or `init`) the watchdog must be deployed before the API: if the API went first, deploy the watchdog now (the manifest already pins the key: `identity-key` writes both). After `retire` the API must be deployed before the watchdog: if the watchdog went first, the retired key is unpinned but still published until the API deploy, so deploy the API now. During an incident rotation that retires one key and publishes another (both keys exposed), this page is expected until both deploys are done (`docs/operations.md` "Identity token keys"): acknowledge it once both are deployed and the next run resolves it. Anything else is an incident.
 
    ```sh
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" https://<workerName>.<subdomain>.workers.dev/status
@@ -1345,7 +1345,7 @@ The partner identity token's JWKS (`{iss}/jwks.json`) lists a key whose RFC 7638
    corepack pnpm --filter @hana-id/api run deploy
    ```
 
-2. **Read what is published, from outside Cloudflare** (who: a founder). Fetch the JWKS and the discovery document yourself and keep a copy for the post-mortem; run the outside probe too. Never paste a published private member anywhere: the key is burned either way. An unreadable answer whose cause you can't see from here (a redirect, padding, a failure only the watchdog gets) is treated as an unpinned key.
+2. **Read what is published, from outside Cloudflare** (who: the Tech Lead). Fetch the JWKS and the discovery document yourself and keep a copy for the post-mortem; run the outside probe too. Never paste a published private member anywhere: the key is burned either way. An unreadable answer whose cause you can't see from here (a redirect, padding, a failure only the watchdog gets) is treated as an unpinned key.
 
    ```sh
    curl -s <apiUrl>/v1/identity/jwks.json
@@ -1353,21 +1353,21 @@ The partner identity token's JWKS (`{iss}/jwks.json`) lists a key whose RFC 7638
    corepack pnpm --filter @hana-id/scripts run identity-probe <env>
    ```
 
-3. **Treat the API Worker or the Cloudflare account as compromised** (who: a founder). The JWKS and the discovery document come from the manifest at deploy time, so a key nobody on the team added means a deploy nobody made, a changed Worker, or a taken account. Follow [api-or-cloudflare-compromised](#api-or-cloudflare-compromised): take the account back and redeploy known-good code from the repo; the redeploy restores the pinned JWKS.
+3. **Treat the API Worker or the Cloudflare account as compromised** (who: the Tech Lead). The JWKS and the discovery document come from the manifest at deploy time, so a key nobody on the team added means a deploy nobody made, a changed Worker, or a taken account. Follow [api-or-cloudflare-compromised](#api-or-cloudflare-compromised): take the account back and redeploy known-good code from the repo; the redeploy restores the pinned JWKS.
 
    ```sh
    corepack pnpm --filter @hana-id/api run gen <env>
    corepack pnpm --filter @hana-id/api run deploy
    ```
 
-4. **Rotate the identity signing keys** (who: a founder). Whoever could change what the API serves could also read its secrets, the active identity key among them: follow [identity-signing-key-compromised](#identity-signing-key-compromised) (switch to the offline standby, or a fresh key if both may be exposed; unpublish the exposed ones; the watchdog's pins follow in the order it gives). A published private member: that key is exposed whatever else happened.
+4. **Rotate the identity signing keys** (who: the Tech Lead). Whoever could change what the API serves could also read its secrets, the active identity key among them: follow [identity-signing-key-compromised](#identity-signing-key-compromised) (switch to the offline standby, or a fresh key if both may be exposed; unpublish the exposed ones; the watchdog's pins follow in the order it gives). A published private member: that key is exposed whatever else happened.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run identity-key <env> switch --to standby --yes
    corepack pnpm --filter @hana-id/scripts run identity-key <env> retire --key previous --yes
    ```
 
-5. **Tell partners** (who: a founder). Their security contacts: the kids that were published, the window, and what to re-check (tokens accepted with an unknown kid). Partners that pin thumbprints were not exposed; tell them the new pins after the rotation.
+5. **Tell partners** (who: the Tech Lead). Their security contacts: the kids that were published, the window, and what to re-check (tokens accepted with an unknown kid). Partners that pin thumbprints were not exposed; tell them the new pins after the rotation.
 
 **Verify**
 
@@ -1398,7 +1398,7 @@ A key in `watchdog.pinnedIdentityKeys` isn't in the identity JWKS under its thum
 
 **Steps**
 
-1. **A rotation step half done** (who: a founder). `identity-key next` pins the new key and publishes it in the same manifest change: the watchdog is deployed first (it warns until the API deploy), then the API. After `retire`, the pin goes with the key: deploy the API first, then the watchdog. Finish whichever deploy is missing.
+1. **A rotation step half done** (who: the Tech Lead). `identity-key next` pins the new key and publishes it in the same manifest change: the watchdog is deployed first (it warns until the API deploy), then the API. After `retire`, the pin goes with the key: deploy the API first, then the watchdog. Finish whichever deploy is missing.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run identity-key <env> show
@@ -1408,7 +1408,7 @@ A key in `watchdog.pinnedIdentityKeys` isn't in the identity JWKS under its thum
    corepack pnpm --filter @hana-id/watchdog run deploy
    ```
 
-2. **The key is missing for no planned reason** (who: a founder). Check the API's health and the JWKS itself; a 503 `identity_unavailable` means the API Worker lost its identity configuration (regenerate and redeploy). A key under another kid or with extra members is a changed Worker: see [identity-jwks-forged](#identity-jwks-forged).
+2. **The key is missing for no planned reason** (who: the Tech Lead). Check the API's health and the JWKS itself; a 503 `identity_unavailable` means the API Worker lost its identity configuration (regenerate and redeploy). A key under another kid or with extra members is a changed Worker: see [identity-jwks-forged](#identity-jwks-forged).
 
    ```sh
    curl -s https://<worker-url>/v1/health
@@ -1441,13 +1441,13 @@ An active Google or email issuer key, or a pending key addition of any provider,
 
 **Steps**
 
-1. **Follow the issuer-key alert of the same run** (who: a founder). Follow [forged-key-change](#forged-key-change) or [forged-active-key](#forged-active-key): they cancel, pause and recover. This alert only says the kid is an identity key.
+1. **Follow the issuer-key alert of the same run** (who: the Tech Lead). Follow [forged-key-change](#forged-key-change) or [forged-active-key](#forged-active-key): they cancel, pause and recover. This alert only says the kid is an identity key.
 
    ```sh
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" 'https://<workerName>.<subdomain>.workers.dev/alerts?severity=critical'
    ```
 
-2. **Find who posted it** (who: a founder). The change's proposer (`details` of the issuer-key alert): the updater account means its key is stolen ([updater-key-stolen](#updater-key-stolen)); the owner means a council action nobody explained ([unexpected-owner-action](#unexpected-owner-action)). Using an identity kid suggests someone with access to Journear's identity configuration: check it with [identity-signing-key-compromised](#identity-signing-key-compromised) in mind.
+2. **Find who posted it** (who: the Tech Lead). The change's proposer (`details` of the issuer-key alert): the updater account means its key is stolen ([updater-key-stolen](#updater-key-stolen)); the owner means a council action nobody explained ([unexpected-owner-action](#unexpected-owner-action)). Using an identity kid suggests someone with access to Journear's identity configuration: check it with [identity-signing-key-compromised](#identity-signing-key-compromised) in mind.
 
    ```sh
    curl -s <apiUrl>/v1/governance | jq '{paused, keyChanges, issuers, updater}'
@@ -1483,9 +1483,9 @@ A `home_budget_high` security event: a day's Passport Home derives reached 80% o
 
 **Steps**
 
-1. **Tell real use from abuse** (who: a founder). Read the day's `home_usage` row in the API's D1: `derives` and `unrecorded` (derives held to the 20% share). Compare with the partner shutdowns you know of.
+1. **Tell real use from abuse** (who: the Tech Lead). Read the day's `home_usage` row in the API's D1: `derives` and `unrecorded` (derives held to the 20% share). Compare with the partner shutdowns you know of.
 
-2. **Raise or stop it** (who: a founder). Real demand: raise `homeDerivesPerDay` in the manifest, regenerate and redeploy the API, and check the Home key's allowance. Abuse or a compromise: set it to `0`, which stops every Home derive until it is raised again.
+2. **Raise or stop it** (who: the Tech Lead). Real demand: raise `homeDerivesPerDay` in the manifest, regenerate and redeploy the API, and check the Home key's allowance. Abuse or a compromise: set it to `0`, which stops every Home derive until it is raised again.
 
 **Verify**
 
@@ -1515,9 +1515,9 @@ A `near_relay_budget_high` security event: a day's NEAR relay spend (gas and act
 
 **Steps**
 
-1. **Tell real use from abuse** (who: a founder). In the API's request logs, count `/v1/near/relay` and `/v1/near/activate` answers per app (`appId`) for the day. One app far ahead of the others, or many activations without relays, points at a leaked publishable key or many sybil sign-ins.
+1. **Tell real use from abuse** (who: the Tech Lead). In the API's request logs, count `/v1/near/relay` and `/v1/near/activate` answers per app (`appId`) for the day. One app far ahead of the others, or many activations without relays, points at a leaked publishable key or many sybil sign-ins.
 
-2. **Raise or stop it** (who: a founder). Real demand: raise `near.relay.dailyBudgetNear` (and fund the relay account to at least `inFlightNear + lowBalanceNear + dailyBudgetNear`), regenerate and redeploy the API. Abuse: lower that app's limits, set `near.relay.receivers` to `[]`, or delete the `NEAR_RELAY_KEYS` secret to stop every relay at once.
+2. **Raise or stop it** (who: the Tech Lead). Real demand: raise `near.relay.dailyBudgetNear` (and fund the relay account to at least `inFlightNear + lowBalanceNear + dailyBudgetNear`), regenerate and redeploy the API. Abuse: lower that app's limits, set `near.relay.receivers` to `[]`, or delete the `NEAR_RELAY_KEYS` secret to stop every relay at once.
 
 **Verify**
 
@@ -1548,9 +1548,9 @@ A `near_relay_balance_low` security event: the hourly check found `near.relay.ac
 
 **Steps**
 
-1. **Check the account** (who: a founder). Look at the relay account on a testnet explorer: a steady drain matching the day's relays is use; a single large transfer out means a relay key leaked (the keys are full-access): then delete it at once (docs/operations.md "NEAR relay", the runbook).
+1. **Check the account** (who: the Tech Lead). Look at the relay account on a testnet explorer: a steady drain matching the day's relays is use; a single large transfer out means a relay key leaked (the keys are full-access): then delete it at once (docs/operations.md "NEAR relay", the runbook).
 
-2. **Top it up** (who: a founder). Send testnet NEAR from a funded testnet account (never a mainnet one): `near tokens <funded testnet account> send-near <near.relay.account> '5 NEAR' network-config testnet sign-with-legacy-keychain send`, to at least `inFlightNear + lowBalanceNear + dailyBudgetNear`.
+2. **Top it up** (who: the Tech Lead). Send testnet NEAR from a funded testnet account (never a mainnet one): `near tokens <funded testnet account> send-near <near.relay.account> '5 NEAR' network-config testnet sign-with-legacy-keychain send`, to at least `inFlightNear + lowBalanceNear + dailyBudgetNear`.
 
 **Verify**
 
@@ -1585,15 +1585,15 @@ An `evm_relay_stuck` security event, or the System status tile “Gas sponsorshi
 
 1. **Read the tile** (who: anyone). Open System status. The tile says why in one sentence and what to do as numbered steps. The code for engineers under it (for example `relayer_cannot_send · insufficient_funds`) is what to quote to an engineer.
 
-2. **Do the steps** (who: a founder). Follow the numbered steps on the tile. Most often the relayer wallet is out of test ETH: first open the wallet on the block explorer, and if money went out in transfers nobody at Journear made, stop and tell an engineer now (the next step); otherwise send the amount the tile names to its address from a Base Sepolia faucet, once (the tile's balance can be up to 30 s old: press Check again on the tile to see the new amount, never send twice). It restarts by itself within 2 minutes of the money arriving (D890, where the settings switch it on), and the tile then says “Restarted by itself after a refill”: you don't need to press Resume. Press Resume on the Gas sponsorship page only when the tile says it can't or hasn't restarted by itself (it already restarted by itself 3 times today, it ran out again within 30 minutes of restarting by itself, the relayer saw another problem during the pause, restarting by itself is switched off in the settings, there is no second network server from another provider, the two network servers don't agree about the wallet, or the tile names another thing holding it back), after the same check of the wallet; if Resume says no, ask an engineer. Every tool there asks for a note, says what it will do before it does it, and is recorded in the audit log.
+2. **Do the steps** (who: the Tech Lead). Follow the numbered steps on the tile. Most often the relayer wallet is out of test ETH: first open the wallet on the block explorer, and if money went out in transfers nobody at Journear made, stop and tell an engineer now (the next step); otherwise send the amount the tile names to its address from a Base Sepolia faucet, once (the tile's balance can be up to 30 s old: press Check again on the tile to see the new amount, never send twice). It restarts by itself within 2 minutes of the money arriving (D890, where the settings switch it on), and the tile then says “Restarted by itself after a refill”: you don't need to press Resume. Press Resume on the Gas sponsorship page only when the tile says it can't or hasn't restarted by itself (it already restarted by itself 3 times today, it ran out again within 30 minutes of restarting by itself, the relayer saw another problem during the pause, restarting by itself is switched off in the settings, there is no second network server from another provider, the two network servers don't agree about the wallet, or the tile names another thing holding it back), after the same check of the wallet; if Resume says no, ask an engineer. Every tool there asks for a note, says what it will do before it does it, and is recorded in the audit log.
 
-3. **If the key may be someone else’s, the engineer first** (who: a founder). If the box says the key may be used by someone else (a slot used by a transaction Journear didn't send, a gap, more transactions than the relayer sent, the network saying another sender holds its numbers, or a program attached to the relayer wallet, D890 review): don't send money to the wallet; tell an engineer now. The engineer follows “A relayer key leaked” in the runbook (gas sponsorship off, the money moved out, the key replaced), then uses the slot tools under Advanced. Press Resume only when the engineer says the key is safe or replaced: the page asks you to confirm that, also when such a sign was seen after a pause that started for another reason. Your tick is your own recorded statement, not a second person's approval.
+3. **If the key may be someone else’s, the engineer first** (who: the Tech Lead). If the box says the key may be used by someone else (a slot used by a transaction Journear didn't send, a gap, more transactions than the relayer sent, the network saying another sender holds its numbers, or a program attached to the relayer wallet, D890 review): don't send money to the wallet; tell an engineer now. The engineer follows “A relayer key leaked” in the runbook (gas sponsorship off, the money moved out, the key replaced), then uses the slot tools under Advanced. Press Resume only when the engineer says the key is safe or replaced: the page asks you to confirm that, also when such a sign was seen after a pause that started for another reason. Your tick is your own recorded statement, not a second person's approval.
 
-4. **Ask an engineer when the steps say so** (who: a founder). If the records disagree (a bug), or Resume keeps being refused for the same reason, stop and ask an engineer. The relayer refuses anything unsafe itself; never work around a refusal.
+4. **Ask an engineer when the steps say so** (who: the Tech Lead). If the records disagree (a bug), or Resume keeps being refused for the same reason, stop and ask an engineer. The relayer refuses anything unsafe itself; never work around a refusal.
 
 5. **Not paused, only slow or one refusal** (who: anyone). With no pause, a transaction waiting over 2 minutes usually means the network is busy: the relayer raises its fee every minute and it clears by itself. With `rejected` only, check the wallet's balance on the tile. If either lasts an hour, ask an engineer to look.
 
-6. **A gas refusal (`gas model: yes`)** (who: a founder). Nothing to fund and nothing to resume: give an engineer the time and the network. The engineer compares the refused transactions' gas (the relayer's records, `evm_sponsor_sends.gas_limit`) with the network's limits and the manifest's `maxGasPerTx`, and fixes the gas settings or the formula (apps/api/src/evm/op-fee.ts). Until then those actions keep being turned away with “couldn't send this right now”.
+6. **A gas refusal (`gas model: yes`)** (who: the Tech Lead). Nothing to fund and nothing to resume: give an engineer the time and the network. The engineer compares the refused transactions' gas (the relayer's records, `evm_sponsor_sends.gas_limit`) with the network's limits and the manifest's `maxGasPerTx`, and fixes the gas settings or the formula (apps/api/src/evm/op-fee.ts). Until then those actions keep being turned away with “couldn't send this right now”.
 
 **Verify**
 
@@ -1629,7 +1629,7 @@ An `evm_relay_auto_resumed` security event: the relayer had paused because its w
 
 2. **Check the wallet’s transactions** (who: anyone). On the Gas sponsorship page, open the relayer wallet on the block explorer. The money that went out should be Journear's own sponsored actions (many small transactions). If money went out in transfers nobody at Journear made, tell an engineer now: the engineer follows “A relayer key leaked” in docs/operations.md.
 
-3. **If it keeps happening** (who: a founder). It restarts by itself at most 3 times a UTC day, never when it ran out again within 30 minutes of the last time, and never after another problem was seen during the pause: then it waits for a person. If it runs out every day, keep more in the wallet, or check whether the daily budget is right.
+3. **If it keeps happening** (who: the Tech Lead). It restarts by itself at most 3 times a UTC day, never when it ran out again within 30 minutes of the last time, and never after another problem was seen during the pause: then it waits for a person. If it runs out every day, keep more in the wallet, or check whether the daily budget is right.
 
 **Verify**
 
@@ -1663,7 +1663,7 @@ An `evm_relay_balance_low` security event, or the tile saying “Low on money”
 
 1. **Check it is ordinary use** (who: anyone). On the Gas sponsorship page, open the relayer wallet on the block explorer. Many small transactions to users' accounts is ordinary use. A large transfer out that nobody at Journear made means the key leaked: tell an engineer at once.
 
-2. **Add test ETH** (who: a founder). Send test ETH from a Base Sepolia faucet (docs.base.org, “Network faucets”) to the relayer wallet's address shown on the tile: at least the low line plus a day's budget (sandbox-dev: 0.07 test ETH). Never send real money.
+2. **Add test ETH** (who: the Tech Lead). Send test ETH from a Base Sepolia faucet (docs.base.org, “Network faucets”) to the relayer wallet's address shown on the tile: at least the low line plus a day's budget (sandbox-dev: 0.07 test ETH). Never send real money.
 
 **Verify**
 
@@ -1697,7 +1697,7 @@ An `evm_relay_budget_high` security event: today's reservations for sponsored ga
 
 1. **Tell real use from abuse** (who: anyone). On the Gas sponsorship page, look at which app the waiting transactions belong to. A demo or a busy day is real use. One app far ahead of the others, or many users nobody knows, points at a leaked publishable key.
 
-2. **Raise it or stop it** (who: a founder). Real use: it starts again at 00:00 UTC; to raise it, an engineer changes `dailyBudgetEth` in the settings and deploys (keep the wallet funded to match). Abuse: ask an engineer to take the app off the gas sponsorship list, or suspend the app.
+2. **Raise it or stop it** (who: the Tech Lead). Real use: it starts again at 00:00 UTC; to raise it, an engineer changes `dailyBudgetEth` in the settings and deploys (keep the wallet funded to match). Abuse: ask an engineer to take the app off the gas sponsorship list, or suspend the app.
 
 **Verify**
 
@@ -1731,7 +1731,7 @@ An `evm_relay_receipt_odd` security event: a confirmation from the network provi
 
 1. **Note when and how often** (who: anyone). Look at the event's details (network, hour) and whether more arrive. Note the time.
 
-2. **Ask an engineer** (who: a founder). Give an engineer the time and the network. The engineer compares the transaction on the block explorer with the API's records (`evm_sponsor_sends`) and checks the network provider (the secret `EVM_SPONSOR_RPC_<chainId>`), replacing it if it misbehaves.
+2. **Ask an engineer** (who: the Tech Lead). Give an engineer the time and the network. The engineer compares the transaction on the block explorer with the API's records (`evm_sponsor_sends`) and checks the network provider (the secret `EVM_SPONSOR_RPC_<chainId>`), replacing it if it misbehaves.
 
 **Verify**
 
@@ -1764,7 +1764,7 @@ An `evm_billing_late` security event: a finished sponsored send has no billing r
 
 1. **Check the ledger is reachable** (who: anyone). Open System status: the usage ledger tiles under Data should be OK. If the ledger is down, the records go through once it is back.
 
-2. **Ask an engineer for a set-aside record** (who: a founder). With `quarantined` above 0, or when the event repeats with the ledger working, give an engineer the event's details. The engineer looks at the set-aside rows in `evm_sponsor_billing` (`quarantined_at`) and why the ledger refused them.
+2. **Ask an engineer for a set-aside record** (who: the Tech Lead). With `quarantined` above 0, or when the event repeats with the ledger working, give an engineer the event's details. The engineer looks at the set-aside rows in `evm_sponsor_billing` (`quarantined_at`) and why the ledger refused them.
 
 **Verify**
 
@@ -1796,9 +1796,9 @@ An `evm_relay_nonce_taken` security event: a slot (the relayer's transaction num
 
 **Steps**
 
-1. **Treat the key as leaked** (who: a founder). Ask an engineer to follow “A relayer key leaked” in docs/operations.md now: gas sponsorship is switched off, the money left in the wallet is moved out, and a new key is made.
+1. **Treat the key as leaked** (who: the Tech Lead). Ask an engineer to follow “A relayer key leaked” in docs/operations.md now: gas sponsorship is switched off, the money left in the wallet is moved out, and a new key is made.
 
-2. **Find out how it leaked** (who: a founder). With the engineer: where was the key kept or copied (the `.secrets` folder, the API Worker's secrets, a log or a paste)? Close that first, or the new key leaks the same way.
+2. **Find out how it leaked** (who: the Tech Lead). With the engineer: where was the key kept or copied (the `.secrets` folder, the API Worker's secrets, a log or a paste)? Close that first, or the new key leaks the same way.
 
 **Verify**
 
@@ -1833,7 +1833,7 @@ A `near_billing_late` security event (once a day, with counts): the NEAR relay's
 
 2. **Usually wait** (who: anyone). For `parked` and `unmirrored`, check that the usage ledger tiles on System status are OK; they catch up by themselves. For `notFinal`, check the NEAR RPC tile.
 
-3. **Tell an engineer about misses** (who: a founder). For `misses` or `unrecordedLast`, tell the developer team with the day: something was sent without a record. `unrecordedLast` checks only the last transaction per key per day, so it is a sign, not a count.
+3. **Tell an engineer about misses** (who: the Tech Lead). For `misses` or `unrecordedLast`, tell the developer team with the day: something was sent without a record. `unrecordedLast` checks only the last transaction per key per day, so it is a sign, not a count.
 
 **Verify**
 
@@ -1871,13 +1871,13 @@ A `neon_compute_high` security event (once at 70% and once at 90% a month), or t
 
 2. **Check what keeps it awake** (who: anyone). The tile says how many wake-ups there were this month. In Neon's console the compute's graph shows when it ran. Activity every 5 minutes means the admin console is on its 5-minute setting: check that the manifest's `admin.opsEveryMinutes` is 15 (testnet only) and that the admin Worker's triggers are `*/5` and `*/15` (Cloudflare: the admin Worker, Settings, Triggers).
 
-3. **Slow it down for the rest of the month, by hand** (who: a founder). If it would run out before the period resets: change the admin Worker's 5-minute trigger to every 30 minutes, from apps/admin (or in Cloudflare's dashboard). Never change the `*/15` trigger: the Worker runs every other trigger as the 5-minute job, so the ledger work would stop. Notices, the feed and the watcher then run every 30 minutes until the next deploy of the admin Worker puts the triggers back.
+3. **Slow it down for the rest of the month, by hand** (who: the Tech Lead). If it would run out before the period resets: change the admin Worker's 5-minute trigger to every 30 minutes, from apps/admin (or in Cloudflare's dashboard). Never change the `*/15` trigger: the Worker runs every other trigger as the 5-minute job, so the ledger work would stop. Notices, the feed and the watcher then run every 30 minutes until the next deploy of the admin Worker puts the triggers back.
 
    ```sh
    corepack pnpm exec wrangler triggers deploy --triggers "*/30 * * * *" "*/15 * * * *"
    ```
 
-4. **If it runs out** (who: a founder). Nothing to repair: logins keep working. Wait for the next period (the database starts again by itself), or ask the user about Neon's paid plan: a decision (D417 keeps personal accounts on free tiers). Once it is back, the feed, the watcher and settlement catch up by themselves; the usage records of the paused days are lost.
+4. **If it runs out** (who: the Tech Lead). Nothing to repair: logins keep working. Wait for the next period (the database starts again by itself), or ask the user about Neon's paid plan: a decision (D417 keeps personal accounts on free tiers). Once it is back, the feed, the watcher and settlement catch up by themselves; the usage records of the paused days are lost.
 
 **Verify**
 
@@ -2088,11 +2088,11 @@ A `home_address_mismatch` security event: Passport Home opened a wallet (to show
 
 **Steps**
 
-1. **Compare the record with the wallet** (who: a founder). In the admin portal's Users screen, find the person by the Support ID and read the wallet's recorded addresses for the chains named. Ask the person (through support, never by asking them to paste an address from elsewhere) to open Passport Home themselves and read the addresses it shows after “Show my addresses”: those are worked out from the wallet itself.
+1. **Compare the record with the wallet** (who: the Tech Lead). In the admin portal's Users screen, find the person by the Support ID and read the wallet's recorded addresses for the chains named. Ask the person (through support, never by asking them to paste an address from elsewhere) to open Passport Home themselves and read the addresses it shows after “Show my addresses”: those are worked out from the wallet itself.
 
-2. **If the record is wrong** (who: a founder). Look in the `app_changes` and directory history for when that address was written and by which request. One row wrong after a known bug: fix the record and the bug. More than one, or a write nobody can explain: treat it as a compromise of the API or its database (playbook `api-or-cloudflare-compromised`).
+2. **If the record is wrong** (who: the Tech Lead). Look in the `app_changes` and directory history for when that address was written and by which request. One row wrong after a known bug: fix the record and the bug. More than one, or a write nobody can explain: treat it as a compromise of the API or its database (playbook `api-or-cloudflare-compromised`).
 
-3. **If the page stopped (`outcome: stopped`)** (who: a founder). The page refused to trust an answer it couldn't prove: on an account root's path, or with an answer looked up on NEAR. Check the identity's links on chain (`get_identity`) and whether the NEAR RPC providers agree; a disagreement there is its own incident.
+3. **If the page stopped (`outcome: stopped`)** (who: the Tech Lead). The page refused to trust an answer it couldn't prove: on an account root's path, or with an answer looked up on NEAR. Check the identity's links on chain (`get_identity`) and whether the NEAR RPC providers agree; a disagreement there is its own incident.
 
 **Verify**
 
@@ -2125,11 +2125,11 @@ A `passkey_first_time_high` security event: in one clock hour an app passed 80% 
 
 **Steps**
 
-1. **Tell growth from a script** (who: a founder). In the admin portal's usage view for the app, compare the hour's sign-ins with the days before, and ask the partner whether they launched something. Many first-time sign-ins in a short time that the partner can't explain, with none of those people coming back on a later day, is a script. The admin does not show which networks the sign-ins came from.
+1. **Tell growth from a script** (who: the Tech Lead). In the admin portal's usage view for the app, compare the hour's sign-ins with the days before, and ask the partner whether they launched something. Many first-time sign-ins in a short time that the partner can't explain, with none of those people coming back on a later day, is a script. The admin does not show which networks the sign-ins came from.
 
-2. **If it is a script** (who: a founder). The API already holds each network address to 30 new passkeys an hour by itself. If it goes on, suspend the app's publishable key in the admin portal (`suspend`) and tell the partner; the app's other sign-in methods stop with it, so say so.
+2. **If it is a script** (who: the Tech Lead). The API already holds each network address to 30 new passkeys an hour by itself. If it goes on, suspend the app's publishable key in the admin portal (`suspend`) and tell the partner; the app's other sign-in methods stop with it, so say so.
 
-3. **If it is real growth** (who: a founder). Nothing to do within the hour: the limit resets at the next clock hour. The figures live in `apps/api/src/passkey/limits.ts` (`PASSKEY_FIRST_TIME`); raising them is a code change and a deploy, decided by the Tech Lead; the per-app figures are confirmed with each partner at onboarding (docs/decisions.md D972).
+3. **If it is real growth** (who: the Tech Lead). Nothing to do within the hour: the limit resets at the next clock hour. The figures live in `apps/api/src/passkey/limits.ts` (`PASSKEY_FIRST_TIME`); raising them is a code change and a deploy, decided by the Tech Lead; the per-app figures are confirmed with each partner at onboarding (docs/decisions.md D972).
 
 **Verify**
 
@@ -2165,13 +2165,13 @@ A `passkey_verifier_mismatch` security event: the API checked a passkey sign-in,
 
 **Steps**
 
-1. **Read the refusal** (who: a founder). Open `nearTx` in a NEAR explorer and read the contract's panic text in the failed receipt. It names the check that refused (the signature, the time, the web address, the record). If the text is not about the passkey at all (the session's times, the app's registration, a sign-in method's link, a pause), this is not a difference between the two checks: the API should not have counted it. Report the text, so it joins the list the API never counts (`apps/api/src/passkey/signer-panics.ts`).
+1. **Read the refusal** (who: the Tech Lead). Open `nearTx` in a NEAR explorer and read the contract's panic text in the failed receipt. It names the check that refused (the signature, the time, the web address, the record). If the text is not about the passkey at all (the session's times, the app's registration, a sign-in method's link, a pause), this is not a difference between the two checks: the API should not have counted it. Report the text, so it joins the list the API never counts (`apps/api/src/passkey/signer-panics.ts`).
 
-2. **Find which side is wrong** (who: a founder). A time refusal a few seconds from the edge is the clocks (the API keeps a minute's margin: `PASSKEY_RELAY_MARGIN_MS`). A web address or record refusal just after an owner action is the API's cached read of the passkey settings (it reads them again after every mismatch). Anything about the signature or the proof's bytes is a real difference between the two checks: add the case to the shared vectors (`packages/core/test/vectors/passkey-proof-v1.json`), fix the side that is wrong, and treat repeats from one network as an attack until shown otherwise.
+2. **Find which side is wrong** (who: the Tech Lead). A time refusal a few seconds from the edge is the clocks (the API keeps a minute's margin: `PASSKEY_RELAY_MARGIN_MS`). A web address or record refusal just after an owner action is the API's cached read of the passkey settings (it reads them again after every mismatch). Anything about the signature or the proof's bytes is a real difference between the two checks: add the case to the shared vectors (`packages/core/test/vectors/passkey-proof-v1.json`), fix the side that is wrong, and treat repeats from one network as an attack until shown otherwise.
 
-3. **Stop the app by hand if it goes on** (who: a founder). If the refusals are about the passkey, keep coming, and the cause is not yet known, stop passkey sign-in for the app with the statement in docs/operations.md “Passkey brakes” (one row in `passkey_relay_stops` with no end time). Tell the partner: their people cannot sign in with a passkey until it is cleared; the app's other sign-in methods go on.
+3. **Stop the app by hand if it goes on** (who: the Tech Lead). If the refusals are about the passkey, keep coming, and the cause is not yet known, stop passkey sign-in for the app with the statement in docs/operations.md “Passkey brakes” (one row in `passkey_relay_stops` with no end time). Tell the partner: their people cannot sign in with a passkey until it is cleared; the app's other sign-in methods go on.
 
-4. **Clear a stop, only once the cause is known** (who: a founder). A stop a person wrote holds until it is deleted. After the cause is fixed or shown harmless: `corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "DELETE FROM passkey_relay_stops WHERE app_id = '<app id>'"`. An automatic stop (later) ends by itself after an hour and can be cleared the same way sooner.
+4. **Clear a stop, only once the cause is known** (who: the Tech Lead). A stop a person wrote holds until it is deleted. After the cause is fixed or shown harmless: `corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "DELETE FROM passkey_relay_stops WHERE app_id = '<app id>'"`. An automatic stop (later) ends by itself after an hour and can be cleared the same way sooner.
 
 **Verify**
 
@@ -2219,9 +2219,9 @@ The keys-updater key (an API Worker secret, a function-call key on the signer) l
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:call cancel_issuer_key_change --args '{"id":<id>}' --yes
    ```
 
-3. **Find and close the leak** (who: a founder). Where was it read: the Worker's secrets (then the Cloudflare account or the Worker code: [api-or-cloudflare-compromised](#api-or-cloudflare-compromised)), `.secrets/` on a machine, a log or a paste. Close that first, or the fresh key leaks the same way.
+3. **Find and close the leak** (who: the Tech Lead). Where was it read: the Worker's secrets (then the Cloudflare account or the Worker code: [api-or-cloudflare-compromised](#api-or-cloudflare-compromised)), `.secrets/` on a machine, a log or a paste. Close that first, or the fresh key leaks the same way.
 
-4. **Rotate** (who: council (2 of 3)). A founder moves the key file aside and runs `deploy-contract` (a new key generated into the file; the owner's `add_updater_key` as a council proposal; ≤ 2 tracked keys), then uploads it as `KEYS_UPDATER_KEY`.
+4. **Rotate** (who: council (2 of 3)). The Tech Lead moves the key file aside and runs `deploy-contract` (a new key generated into the file; the owner's `add_updater_key` as a council proposal; ≤ 2 tracked keys), then uploads it as `KEYS_UPDATER_KEY`.
 
    ```sh
    mv .secrets/<env>/keys-updater.json .secrets/<env>/keys-updater.revoked-<yyyymmdd>.json
@@ -2262,22 +2262,22 @@ A function-call key of the relayer account (`RELAYER_KEYS`, `OWNER_RELAYER_KEYS`
 
 **Steps**
 
-1. **Delete the key on chain** (who: a founder). With the relayer account's full-access key (keychain). Several keys or a whole leaked file: delete every key in it.
+1. **Delete the key on chain** (who: the Tech Lead). With the relayer account's full-access key (keychain). Several keys or a whole leaked file: delete every key in it.
 
    ```sh
    near account delete-keys <relayer> public-keys <ed25519:…> network-config testnet sign-with-legacy-keychain send
    ```
 
-2. **Remove it from the secrets file** (who: a founder). Edit `.secrets/<env>/relayer-keys.json` (or `owner-relayer-keys.json`, `home-relayer-keys.json`), or move the file aside for a whole new pool (then delete every old key on chain too: left there they keep their allowance).
+2. **Remove it from the secrets file** (who: the Tech Lead). Edit `.secrets/<env>/relayer-keys.json` (or `owner-relayer-keys.json`, `home-relayer-keys.json`), or move the file aside for a whole new pool (then delete every old key on chain too: left there they keep their allowance).
 
-3. **Add replacements** (who: a founder). `deploy-contract` generates and adds the missing keys (saved to the file before they go on chain). Pass the same allowance flags as before if you raised them.
+3. **Add replacements** (who: the Tech Lead). `deploy-contract` generates and adds the missing keys (saved to the file before they go on chain). Pass the same allowance flags as before if you raised them.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run deploy-contract <env>
    corepack pnpm --filter @hana-id/scripts run deploy-contract <env> --yes
    ```
 
-4. **Upload the pool again** (who: a founder). A replaced key at an index makes its Durable Object ignore the old reservation and read the nonce from chain once (one `relay_retry` `invalid_nonce` per re-added key is expected).
+4. **Upload the pool again** (who: the Tech Lead). A replaced key at an index makes its Durable Object ignore the old reservation and read the nonce from chain once (one `relay_retry` `invalid_nonce` per re-added key is expected).
 
    ```sh
    node -e 'process.stdout.write(JSON.stringify(require("./.secrets/<env>/relayer-keys.json")))' | corepack pnpm --dir apps/api exec wrangler secret put RELAYER_KEYS
@@ -2315,19 +2315,19 @@ The key that wraps every vault share `K_s` in D1 leaked. Revoke every share firs
 
 **Steps**
 
-1. **Revoke every share (skip for a routine rotation)** (who: a founder). Every live share is revoked at once.
+1. **Revoke every share (skip for a routine rotation)** (who: the Tech Lead). Every live share is revoked at once.
 
    ```sh
    corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "UPDATE vault_shares SET revoked_at = CAST(strftime('%s','now') AS INTEGER) * 1000 WHERE revoked_at IS NULL"
    ```
 
-2. **Rotate the KEK** (who: a founder). Copies the current key to `vault-kek.previous`, writes a new key with the next id, sets `VAULT_KEK_PREVIOUS` and `VAULT_KEK`. If it stops part way, run it again (it resumes with the same new key). It refuses while a previous rotation's `vault-kek.previous` is still there.
+2. **Rotate the KEK** (who: the Tech Lead). Copies the current key to `vault-kek.previous`, writes a new key with the next id, sets `VAULT_KEK_PREVIOUS` and `VAULT_KEK`. If it stops part way, run it again (it resumes with the same new key). It refuses while a previous rotation's `vault-kek.previous` is still there.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run vault-kek <env> rotate --yes
    ```
 
-3. **Retire the old key** (who: a founder). Unlocks and the hourly cron re-wrap old rows (≤ 2000 per run). Once no row is left under the old id, delete `VAULT_KEK_PREVIOUS` and `.secrets/<env>/vault-kek.previous`.
+3. **Retire the old key** (who: the Tech Lead). Unlocks and the hourly cron re-wrap old rows (≤ 2000 per run). Once no row is left under the old id, delete `VAULT_KEK_PREVIOUS` and `.secrets/<env>/vault-kek.previous`.
 
    ```sh
    corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "SELECT COUNT(*) AS n FROM vault_shares WHERE kek_id = <old id>"
@@ -2369,7 +2369,7 @@ Someone changed what the API or page Workers run, or controls Journear's main Cl
 
 **Steps**
 
-1. **Take the account back** (who: a founder). In the Cloudflare dashboard: password, MFA, revoke API tokens and sessions, review members and the audit log (no repo tooling).
+1. **Take the account back** (who: the Tech Lead). In the Cloudflare dashboard: password, MFA, revoke API tokens and sessions, review members and the audit log (no repo tooling).
 
 2. **Pause if keys may be stolen right now** (who: council (2 of 3)). A malicious vault or auth bundle is live: pausing stops new logins and derivation everywhere (a DoS, but it ends new key extraction through logins). Unpause after the clean redeploy ([contract-paused](#contract-paused)).
 
@@ -2377,7 +2377,7 @@ Someone changed what the API or page Workers run, or controls Journear's main Cl
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:call pause --yes
    ```
 
-3. **Redeploy known-good code** (who: a founder). From a reviewed commit: the API, then a fresh page build and both page Workers.
+3. **Redeploy known-good code** (who: the Tech Lead). From a reviewed commit: the API, then a fresh page build and both page Workers.
 
    ```sh
    corepack pnpm --filter @hana-id/api run gen <env>
@@ -2386,9 +2386,9 @@ Someone changed what the API or page Workers run, or controls Journear's main Cl
    corepack pnpm --filter @hana-id/api run deploy:pages
    ```
 
-4. **Rotate every API secret** (who: a founder). The updater key ([updater-key-stolen](#updater-key-stolen)), both relayer pools ([relayer-key-stolen](#relayer-key-stolen)), `VAULT_KEK` with every share revoked ([vault-kek-leaked](#vault-kek-leaked)), and the identity token signing key ([identity-signing-key-compromised](#identity-signing-key-compromised)). The admin Worker's copy of `WATCHDOG_STATUS_TOKEN` too, once batch C exists.
+4. **Rotate every API secret** (who: the Tech Lead). The updater key ([updater-key-stolen](#updater-key-stolen)), both relayer pools ([relayer-key-stolen](#relayer-key-stolen)), `VAULT_KEK` with every share revoked ([vault-kek-leaked](#vault-kek-leaked)), and the identity token signing key ([identity-signing-key-compromised](#identity-signing-key-compromised)). The admin Worker's copy of `WATCHDOG_STATUS_TOKEN` too, once batch C exists.
 
-5. **Check D1 for tampering** (who: a founder). Origins decide `frame-ancestors` and parent-origin checks; settings include `raw_sign` and policies (a bare D1 write skips their pending delay). Remove origins nobody added; suspend apps you can't verify.
+5. **Check D1 for tampering** (who: the Tech Lead). Origins decide `frame-ancestors` and parent-origin checks; settings include `raw_sign` and policies (a bare D1 write skips their pending delay). Remove origins nobody added; suspend apps you can't verify.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> app:list --remote
@@ -2397,7 +2397,7 @@ Someone changed what the API or page Workers run, or controls Journear's main Cl
    corepack pnpm --filter @hana-id/scripts run admin <env> app:suspend --app <app id | publishable key> --remote
    ```
 
-6. **Tell partners** (who: a founder). Their security contacts: the window, and that users who opened their app in it should move funds to a new key. Not built yet: batch C's partner notice email (D86's notice channel).
+6. **Tell partners** (who: the Tech Lead). Their security contacts: the window, and that users who opened their app in it should move funds to a new key. Not built yet: batch C's partner notice email (D86's notice channel).
 
 **Verify**
 
@@ -2431,16 +2431,16 @@ Someone changed what the API or page Workers run, or controls Journear's main Cl
 
 **Steps**
 
-1. **Take the domain back** (who: a founder). Registrar and DNS provider: credentials, MFA, records, registrar lock (no repo tooling). Production uses two registrable domains (D38), so check both.
+1. **Take the domain back** (who: the Tech Lead). Registrar and DNS provider: credentials, MFA, records, registrar lock (no repo tooling). Production uses two registrable domains (D38), so check both.
 
-2. **Stop key extraction** (who: council (2 of 3)). Pause (stops new logins and derivation), and a founder revokes every vault share so persisted logins can't be unlocked by the hijacked page (users log in again).
+2. **Stop key extraction** (who: council (2 of 3)). Pause (stops new logins and derivation), and the Tech Lead revokes every vault share so persisted logins can't be unlocked by the hijacked page (users log in again).
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:call pause --yes
    corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "UPDATE vault_shares SET revoked_at = CAST(strftime('%s','now') AS INTEGER) * 1000 WHERE revoked_at IS NULL"
    ```
 
-3. **Redeploy the page Workers** (who: a founder). Once the origins are back.
+3. **Redeploy the page Workers** (who: the Tech Lead). Once the origins are back.
 
    ```sh
    corepack pnpm --filter @hana-id/web build
@@ -2453,7 +2453,7 @@ Someone changed what the API or page Workers run, or controls Journear's main Cl
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:call unpause --yes
    ```
 
-5. **Tell partners** (who: a founder). The window; affected users move funds ([user-key-leaked](#user-key-leaked)).
+5. **Tell partners** (who: the Tech Lead). The window; affected users move funds ([user-key-leaked](#user-key-leaked)).
 
 **Verify**
 
@@ -2485,20 +2485,20 @@ The watchdog stopped running: no cancels of forged keys, no pause, no confirmati
 
 **Steps**
 
-1. **Watch the queue by hand** (who: a founder). Until it runs again: check pending key changes well within `issuer_key_delay_ms`; any pending Add Google doesn't publish (`jwks: absent` / `mismatch`) is cancelled by the council at once.
+1. **Watch the queue by hand** (who: the Tech Lead). Until it runs again: check pending key changes well within `issuer_key_delay_ms`; any pending Add Google doesn't publish (`jwks: absent` / `mismatch`) is cancelled by the council at once.
 
    ```sh
    curl -s <apiUrl>/v1/governance | jq '{paused, keyChanges, issuers, updater}'
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:call cancel_issuer_key_change --args '{"id":<id>}' --yes
    ```
 
-2. **Find why** (who: a founder). Logged in to the watchdog's Cloudflare account: the cron trigger (trigger changes take minutes to apply), the Worker's errors, D1. `/status` `last_run` shows the last outcome and each check.
+2. **Find why** (who: the Tech Lead). Logged in to the watchdog's Cloudflare account: the cron trigger (trigger changes take minutes to apply), the Worker's errors, D1. `/status` `last_run` shows the last outcome and each check.
 
    ```sh
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" https://<workerName>.<subdomain>.workers.dev/status
    ```
 
-3. **Redeploy** (who: a founder). From `apps/watchdog`, logged in to the watchdog's account (never from CI); secrets again from the file if they were lost.
+3. **Redeploy** (who: the Tech Lead). From `apps/watchdog`, logged in to the watchdog's account (never from CI); secrets again from the file if they were lost.
 
    ```sh
    corepack pnpm --filter @hana-id/watchdog gen <env>
@@ -2506,7 +2506,7 @@ The watchdog stopped running: no cancels of forged keys, no pause, no confirmati
    corepack pnpm --filter @hana-id/watchdog run deploy
    ```
 
-4. **If its D1 was lost or damaged: restore it** (who: a founder). Logged in to the watchdog's account: Time Travel back to a minute before the loss (30 days). A point after its first run keeps `initialized_at`, so the pause still works; first compare the active kids with Google's JWKS (an active kid Google published and dropped entirely inside the gap would look never published and be paused). The next runs re-alert every governance change since the point (check, then acknowledge) and re-raise conditions still true.
+4. **If its D1 was lost or damaged: restore it** (who: the Tech Lead). Logged in to the watchdog's account: Time Travel back to a minute before the loss (30 days). A point after its first run keeps `initialized_at`, so the pause still works; first compare the active kids with Google's JWKS (an active kid Google published and dropped entirely inside the gap would look never published and be paused). The next runs re-alert every governance change since the point (check, then acknowledge) and re-raise conditions still true.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> governance:status
@@ -2515,7 +2515,7 @@ The watchdog stopped running: no cancels of forged keys, no pause, no confirmati
    corepack pnpm --dir apps/watchdog exec wrangler d1 time-travel restore <watchdog.cloudflare.d1Name> --bookmark=<bookmark>
    ```
 
-5. **If it can't be restored: the first-run caveat** (who: a founder). Past 30 days, a point before its first run, or a new database: the next run is a first run. It records Google's current JWKS as known and alerts, without pausing, on any active kid not in it. Check every first-run alert by hand ([unknown-active-key-first-run](#unknown-active-key-first-run)) and the pending queue; a forged key active at that moment is not paused.
+5. **If it can't be restored: the first-run caveat** (who: the Tech Lead). Past 30 days, a point before its first run, or a new database: the next run is a first run. It records Google's current JWKS as known and alerts, without pausing, on any active kid not in it. Check every first-run alert by hand ([unknown-active-key-first-run](#unknown-active-key-first-run)) and the pending queue; a forged key active at that moment is not paused.
 
    ```sh
    curl -s <apiUrl>/v1/governance | jq '{paused, delays, keyChanges, pendingUpgrade, pendingOwner, pendingWithdrawal}'
@@ -2552,7 +2552,7 @@ Someone holds the watchdog's key, its status token or its Cloudflare account. It
 
 **Steps**
 
-1. **Cut the key off** (who: a founder). Delete `WATCHDOG_KEY`'s public key from `watchdog.account` with that account's full-access key (keychain): immediate, and the account stays a watchdog. `secrets <env> init` prints the public key of the key in the file. If the watchdog account itself is lost, the council removes it instead (`remove_watchdog`: immediate, but every key change then waits `governance_delay_ms` until another watchdog may confirm).
+1. **Cut the key off** (who: the Tech Lead). Delete `WATCHDOG_KEY`'s public key from `watchdog.account` with that account's full-access key (keychain): immediate, and the account stays a watchdog. `secrets <env> init` prints the public key of the key in the file. If the watchdog account itself is lost, the council removes it instead (`remove_watchdog`: immediate, but every key change then waits `governance_delay_ms` until another watchdog may confirm).
 
    ```sh
    corepack pnpm --filter @hana-id/watchdog secrets <env> init
@@ -2567,16 +2567,16 @@ Someone holds the watchdog's key, its status token or its Cloudflare account. It
    corepack pnpm --filter @hana-id/scripts run post-google-keys <env>
    ```
 
-3. **Take the account back** (who: a founder). The watchdog's Cloudflare account: password, MFA, API tokens, members (no repo tooling).
+3. **Take the account back** (who: the Tech Lead). The watchdog's Cloudflare account: password, MFA, API tokens, members (no repo tooling).
 
-4. **Rotate WATCHDOG_KEY** (who: a founder). Remove `WATCHDOG_KEY` from `.secrets/<env>/watchdog-secrets.json` in an editor (never print it), run `secrets <env> init` (a new key; it prints the near CLI command that adds it as a function-call key: run it), upload the file, then delete the old key on chain if step 1 hasn't.
+4. **Rotate WATCHDOG_KEY** (who: the Tech Lead). Remove `WATCHDOG_KEY` from `.secrets/<env>/watchdog-secrets.json` in an editor (never print it), run `secrets <env> init` (a new key; it prints the near CLI command that adds it as a function-call key: run it), upload the file, then delete the old key on chain if step 1 hasn't.
 
    ```sh
    corepack pnpm --filter @hana-id/watchdog secrets <env> init
    corepack pnpm --dir apps/watchdog exec wrangler secret bulk ../../.secrets/<env>/watchdog-secrets.json
    ```
 
-5. **Rotate the status token and the alert credentials** (who: a founder). The token the same way (remove it from the file, `init` makes a new one), then on both Workers (the admin Worker's copy too, once batch C exists). SendGrid, Slack, the paging app and the heartbeat URL: replace each in its provider and in the file, then upload.
+5. **Rotate the status token and the alert credentials** (who: the Tech Lead). The token the same way (remove it from the file, `init` makes a new one), then on both Workers (the admin Worker's copy too, once batch C exists). SendGrid, Slack, the paging app and the heartbeat URL: replace each in its provider and in the file, then upload.
 
    ```sh
    corepack pnpm --filter @hana-id/watchdog secrets <env> init
@@ -2584,7 +2584,7 @@ Someone holds the watchdog's key, its status token or its Cloudflare account. It
    corepack pnpm --dir apps/watchdog exec wrangler secret bulk ../../.secrets/<env>/watchdog-secrets.json
    ```
 
-6. **A lost D1: restore it, or check the first run** (who: a founder). Restore its D1 with Time Travel to a minute before the intrusion (operations "The watchdog's D1"; a point after its first run keeps the pause working). Past 30 days or with nothing to restore: redeploy against a fresh D1 (setup step 5) and check every first-run alert by hand ([unknown-active-key-first-run](#unknown-active-key-first-run)).
+6. **A lost D1: restore it, or check the first run** (who: the Tech Lead). Restore its D1 with Time Travel to a minute before the intrusion (operations "The watchdog's D1"; a point after its first run keeps the pause working). Past 30 days or with nothing to restore: redeploy against a fresh D1 (setup step 5) and check every first-run alert by hand ([unknown-active-key-first-run](#unknown-active-key-first-run)).
 
    ```sh
    corepack pnpm --dir apps/watchdog exec wrangler d1 time-travel info <watchdog.cloudflare.d1Name> --timestamp=<RFC 3339 time before the loss>
@@ -2638,7 +2638,7 @@ One of the three council keys (a founder's Ledger or the offline backup) is lost
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:proposals
    ```
 
-3. **Update the manifest** (who: a founder). Once both proposals executed, run `council:replace-member` again with `--yes` (on dev envs with `--approve-with` the first run already did): it checks the DAO's group is the new council at 2 of 3 and writes `council.members` in `envs/<env>.json`, the new member in the old one's place. Commit it (code-owner review); `deploy-contract` blocks until the DAO's policy is exactly the manifest's council at 2 of 3.
+3. **Update the manifest** (who: the Tech Lead). Once both proposals executed, run `council:replace-member` again with `--yes` (on dev envs with `--approve-with` the first run already did): it checks the DAO's group is the new council at 2 of 3 and writes `council.members` in `envs/<env>.json`, the new member in the old one's place. Commit it (code-owner review); `deploy-contract` blocks until the DAO's policy is exactly the manifest's council at 2 of 3.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> council:replace-member --remove <old member> --add <new member> --member <member> --yes
@@ -2679,7 +2679,7 @@ A council call nobody on the council made: two council keys were used. Cancel wh
 
 **Steps**
 
-1. **Establish who voted** (who: a founder). The proposal's votes name the members; talk to each of them on a channel you trust.
+1. **Establish who voted** (who: the Tech Lead). The proposal's votes name the members; talk to each of them on a channel you trust.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:proposals
@@ -2704,7 +2704,7 @@ A council call nobody on the council made: two council keys were used. Cancel wh
 
 4. **Replace the compromised member** (who: council (2 of 3)). One key compromised: [council-member-key](#council-member-key). Two: there is no honest majority; go to the next step.
 
-5. **Warn partners and users within the delay** (who: a founder). Before the pending action's executable time: partners' security contacts, and users told to export keys and move funds (D41). Not built yet: batch C's notice email to every org's security contacts and the pending-upgrades page (D86).
+5. **Warn partners and users within the delay** (who: the Tech Lead). Before the pending action's executable time: partners' security contacts, and users told to export keys and move funds (D41). Not built yet: batch C's notice email to every org's security contacts and the pending-upgrades page (D86).
 
 **Verify**
 
@@ -2736,14 +2736,14 @@ Logins and derivation answer `503 paused`. Find who paused and why; unpause only
 
 **Steps**
 
-1. **Find who paused** (who: a founder). The `paused` event's `by`, or the watchdog's actions log. The watchdog pauses only on an active key Google doesn't publish: then follow [forged-active-key](#forged-active-key) (unpausing first only makes it pause again).
+1. **Find who paused** (who: the Tech Lead). The `paused` event's `by`, or the watchdog's actions log. The watchdog pauses only on an active key Google doesn't publish: then follow [forged-active-key](#forged-active-key) (unpausing first only makes it pause again).
 
    ```sh
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" https://<workerName>.<subdomain>.workers.dev/actions
    corepack pnpm --filter @hana-id/scripts run admin <env> governance:status
    ```
 
-2. **Check nothing forged is active** (who: a founder). `governance:status` reports any active Google key Google's JWKS doesn't publish. A pause by mistake with no forged key needs no session floor.
+2. **Check nothing forged is active** (who: the Tech Lead). `governance:status` reports any active Google key Google's JWKS doesn't publish. A pause by mistake with no forged key needs no session floor.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> governance:status
@@ -2787,14 +2787,14 @@ Google's signing keys can't be fetched, or Google's new kid isn't active on chai
 
 **Steps**
 
-1. **See where the kid is** (who: a founder). No pending change for it: the cron hasn't proposed (no `KEYS_UPDATER_KEY`, `send_failed`, `queue_full`). Pending with `jwks: match`: waiting for a confirmation or its executable time.
+1. **See where the kid is** (who: the Tech Lead). No pending change for it: the cron hasn't proposed (no `KEYS_UPDATER_KEY`, `send_failed`, `queue_full`). Pending with `jwks: match`: waiting for a confirmation or its executable time.
 
    ```sh
    curl -s <apiUrl>/v1/governance | jq '{paused, keyChanges, issuers, updater}'
    curl -s <apiUrl>/v1/governance | jq '.updater'
    ```
 
-2. **Propose or execute it** (who: anyone). A founder syncs by hand (signs with the updater key); once due anyone may execute. The owner may post a key too, but it waits the same delay (D86).
+2. **Propose or execute it** (who: anyone). The Tech Lead syncs by hand (signs with the updater key); once due anyone may execute. The owner may post a key too, but it waits the same delay (D86).
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run post-google-keys <env> --dry-run
@@ -2803,7 +2803,7 @@ Google's signing keys can't be fetched, or Google's new kid isn't active on chai
    near contract call-function as-transaction <signer> execute_issuer_key_change json-args '{"id":<id>}' prepaid-gas '30 Tgas' attached-deposit '0 NEAR' sign-as <any funded account> network-config testnet sign-with-legacy-keychain send
    ```
 
-3. **Restore what blocks it** (who: a founder). A deleted updater key: install a fresh one ([updater-key-stolen](#updater-key-stolen)'s Rotate step). A watchdog that can't confirm: [confirm-failed](#confirm-failed) / [watchdog-cannot-act](#watchdog-cannot-act). A JWKS outage on Google's side: wait; nothing on Journear's side fixes it.
+3. **Restore what blocks it** (who: the Tech Lead). A deleted updater key: install a fresh one ([updater-key-stolen](#updater-key-stolen)'s Rotate step). A watchdog that can't confirm: [confirm-failed](#confirm-failed) / [watchdog-cannot-act](#watchdog-cannot-act). A JWKS outage on Google's side: wait; nothing on Journear's side fixes it.
 
 **Verify**
 
@@ -2836,15 +2836,15 @@ A page of the login popup's trip (Google's sign-in pages, or Journear's callback
 
 **Steps**
 
-1. **Confirm and find the page** (who: a founder). Run the canary again: the header check names each enforcing hop (status, host and path) under each User-Agent; the browser check says in which browsers `.closed` flips, and at what time. A Google change that comes and goes (an experiment) still counts. A finding on Journear's host: revert the change that added the header and redeploy the page Workers.
+1. **Confirm and find the page** (who: the Tech Lead). Run the canary again: the header check names each enforcing hop (status, host and path) under each User-Agent; the browser check says in which browsers `.closed` flips, and at what time. A Google change that comes and goes (an experiment) still counts. A finding on Journear's host: revert the change that added the header and redeploy the page Workers.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run coop-canary <env>
    ```
 
-2. **Hold the release** (who: a founder). Release nothing (pages, SDK) while the canary fails. What is live keeps working on the first page (the 8 s rule); on a later page, tell partners that Google logins may end with `login_cancelled` and that a retry does not help.
+2. **Hold the release** (who: the Tech Lead). Release nothing (pages, SDK) while the canary fails. What is live keeps working on the first page (the 8 s rule); on a later page, tell partners that Google logins may end with `login_cancelled` and that a retry does not help.
 
-3. **Change the watch for the new policy** (who: a founder). A reviewed change to `packages/web/src/vault/login.ts` (`PopupTask.watchPopup`, `POPUP_WATCH`) with a decision entry: the usual fix stops the watch from the popup's `google` signal until its `back` (the whole Google trip, not only 8 s), so a close at Google is the 5-minute `login_timeout` again. Test it with the e2e Google stub's enforcing COOP (`apps/e2e/src/google-stub.ts` `coop`) on the page that enforces, then deploy the vault page Worker.
+3. **Change the watch for the new policy** (who: the Tech Lead). A reviewed change to `packages/web/src/vault/login.ts` (`PopupTask.watchPopup`, `POPUP_WATCH`) with a decision entry: the usual fix stops the watch from the popup's `google` signal until its `back` (the whole Google trip, not only 8 s), so a close at Google is the 5-minute `login_timeout` again. Test it with the e2e Google stub's enforcing COOP (`apps/e2e/src/google-stub.ts` `coop`) on the page that enforces, then deploy the vault page Worker.
 
 **Verify**
 
@@ -2879,7 +2879,7 @@ The manifest's `rpc` provider is down or wrong. The API fails over to its `apiRp
 
 **Steps**
 
-1. **Confirm it is the provider** (who: a founder). Check the provider's status and another provider. The API's failover lines say which endpoint (0 is `rpc`, then `apiRpcFallbacks` in order) failed and how.
+1. **Confirm it is the provider** (who: the Tech Lead). Check the provider's status and another provider. The API's failover lines say which endpoint (0 is `rpc`, then `apiRpcFallbacks` in order) failed and how.
 
    ```sh
    curl -s https://<worker-url>/v1/health
@@ -2887,7 +2887,7 @@ The manifest's `rpc` provider is down or wrong. The API fails over to its `apiRp
    corepack pnpm --dir apps/api exec wrangler tail <cloudflare.workerName> --status error
    ```
 
-2. **If every API endpoint fails, or the outage lasts** (who: a founder). Change `rpc` (and keep `rpcFallback` a different provider), or reorder or replace `apiRpcFallbacks` (1–3 https URLs, none of them `rpc`), in `envs/<env>.json` (code-owner review; testnet only: every script and the watchdog refuse another `chain_id`). An `apiRpcFallbacks` change is the API's alone: `gen` and redeploy the API. `rpc` and `rpcFallback` are built into the vault and auth bundles and their CSP: regenerate, rebuild and redeploy the API and both page Workers, and the watchdog.
+2. **If every API endpoint fails, or the outage lasts** (who: the Tech Lead). Change `rpc` (and keep `rpcFallback` a different provider), or reorder or replace `apiRpcFallbacks` (1–3 https URLs, none of them `rpc`), in `envs/<env>.json` (code-owner review; testnet only: every script and the watchdog refuse another `chain_id`). An `apiRpcFallbacks` change is the API's alone: `gen` and redeploy the API. `rpc` and `rpcFallback` are built into the vault and auth bundles and their CSP: regenerate, rebuild and redeploy the API and both page Workers, and the watchdog.
 
    ```sh
    corepack pnpm --filter @hana-id/api run gen <env>
@@ -2928,15 +2928,15 @@ The NEAR MPC network doesn't answer `request_app_private_key`: new logins can't 
 
 **Steps**
 
-1. **Confirm it is the MPC** (who: a founder). Request logs: `ckd_failed` and `relayOutcome` timings; NEAR's MPC status channels.
+1. **Confirm it is the MPC** (who: the Tech Lead). Request logs: `ckd_failed` and `relayOutcome` timings; NEAR's MPC status channels.
 
    ```sh
    corepack pnpm --dir apps/api exec wrangler tail <cloudflare.workerName> --status error
    ```
 
-2. **Tell partners** (who: a founder). Logins fail until the MPC recovers; persisted sessions keep working. Nothing on Journear's side restarts it.
+2. **Tell partners** (who: the Tech Lead). Logins fail until the MPC recovers; persisted sessions keep working. Nothing on Journear's side restarts it.
 
-3. **If the MPC public key changed** (who: a founder). Derives fail the pairing check against the pinned key. Read the key from ≥ 3 providers without writing (`--dry-run`); never re-pin without a recorded decision: it changes every address.
+3. **If the MPC public key changed** (who: the Tech Lead). Derives fail the pairing check against the pinned key. Read the key from ≥ 3 providers without writing (`--dry-run`); never re-pin without a recorded decision: it changes every address.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run fetch-ckd-key <env> --dry-run
@@ -2968,7 +2968,7 @@ The API's D1 (apps, origins, settings, usage, vault shares, issuer-key sync stat
 
 **Steps**
 
-1. **Restore from Time Travel** (who: a founder). D1 Time Travel restores any minute of the last 30 days (7 on the Free plan), in place. Note the current bookmark first (it undoes the restore), get the bookmark of a time before the loss, export the damaged state to `.secrets/` (it holds wrapped vault shares: 0600), then restore. Everything written after that point is lost, including suspensions and share revocations made since.
+1. **Restore from Time Travel** (who: the Tech Lead). D1 Time Travel restores any minute of the last 30 days (7 on the Free plan), in place. Note the current bookmark first (it undoes the restore), get the bookmark of a time before the loss, export the damaged state to `.secrets/` (it holds wrapped vault shares: 0600), then restore. Everything written after that point is lost, including suspensions and share revocations made since.
 
    ```sh
    corepack pnpm --dir apps/api exec wrangler d1 time-travel info <cloudflare.d1Name>
@@ -2977,7 +2977,7 @@ The API's D1 (apps, origins, settings, usage, vault shares, issuer-key sync stat
    corepack pnpm --dir apps/api exec wrangler d1 time-travel restore <cloudflare.d1Name> --bookmark=<bookmark>
    ```
 
-2. **Re-run what the restore undid** (who: a founder). In order: apply the migrations (a point before a later migration has the older schema); re-apply security writes made since the point (`app:suspend`, `app:origins:remove`, and the revoke-all if every share was revoked since: before anything else); then the other app changes. A KEK rotated since: restored rows need the old key (`vault-kek <env> put --yes` sets both secrets from the files), else those users sign in again. The issuer-key cron rebuilds its own state from chain on its next run.
+2. **Re-run what the restore undid** (who: the Tech Lead). In order: apply the migrations (a point before a later migration has the older schema); re-apply security writes made since the point (`app:suspend`, `app:origins:remove`, and the revoke-all if every share was revoked since: before anything else); then the other app changes. A KEK rotated since: restored rows need the old key (`vault-kek <env> put --yes` sets both secrets from the files), else those users sign in again. The issuer-key cron rebuilds its own state from chain on its next run.
 
    ```sh
    corepack pnpm --dir apps/api exec wrangler d1 migrations apply <cloudflare.d1Name> --remote
@@ -2987,7 +2987,7 @@ The API's D1 (apps, origins, settings, usage, vault shares, issuer-key sync stat
    corepack pnpm --filter @hana-id/scripts run vault-kek <env> put --yes
    ```
 
-3. **Without a restore: rebuild** (who: a founder). Past 30 days, or nothing to restore: re-apply the migrations, then re-create each app, its origins and settings from what partners and the audit trail say. Not built yet: a scheduled export of the apps tables kept outside Cloudflare.
+3. **Without a restore: rebuild** (who: the Tech Lead). Past 30 days, or nothing to restore: re-apply the migrations, then re-create each app, its origins and settings from what partners and the audit trail say. Not built yet: a scheduled export of the apps tables kept outside Cloudflare.
 
    ```sh
    corepack pnpm --dir apps/api exec wrangler d1 migrations apply <cloudflare.d1Name> --remote
@@ -3029,7 +3029,7 @@ Someone controls a partner's own Google OAuth client (e.g. added a redirect URI)
 
 2. **Fix the Google Cloud project** (who: scope owners). Credentials, redirect URIs, JavaScript origins, project members.
 
-3. **Stop the app meanwhile if needed** (who: a founder). Suspending the app (D1 only) stops logins through Journear's API and vault for it; it doesn't stop direct contract calls with the client's tokens. A system-wide pause is the last resort (every app).
+3. **Stop the app meanwhile if needed** (who: the Tech Lead). Suspending the app (D1 only) stops logins through Journear's API and vault for it; it doesn't stop direct contract calls with the client's tokens. A system-wide pause is the last resort (every app).
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> app:suspend --app <app id | publishable key> --remote
@@ -3072,7 +3072,7 @@ Someone controls Journear's shared login client: isolation of every `allow_share
    corepack pnpm --filter @hana-id/scripts run deploy-contract <env> --yes
    ```
 
-2. **Secure the Cloud project** (who: a founder). Credentials, members, redirect URIs (only `{authOrigin}/login/callback`).
+2. **Secure the Cloud project** (who: the Tech Lead). Credentials, members, redirect URIs (only `{authOrigin}/login/callback`).
 
 3. **Add a new shared client** (who: council (2 of 3)). A new client id in `sharedGoogleClientIds`; `deploy-contract` sets it pending for `change_delay_ms`; register its redirect URI. Addresses don't change (the path has no client id).
 
@@ -3080,7 +3080,7 @@ Someone controls Journear's shared login client: isolation of every `allow_share
    corepack pnpm --filter @hana-id/scripts run deploy-contract <env> --yes
    ```
 
-4. **Tell partners** (who: a founder). Shared-only apps are down until the new client is in force; affected users move funds.
+4. **Tell partners** (who: the Tech Lead). Shared-only apps are down until the new client is in force; affected users move funds.
 
 **Verify**
 
@@ -3137,7 +3137,7 @@ Email login isn't built (`docs/email-login-spec.md`). When it is: whoever can ma
 
 **Steps**
 
-1. **Revoke the credential** (who: a founder). Mainnet plan: the issuer's AWS access key. Not built yet: `scripts/email-issuer.ts rotate-aws-key`.
+1. **Revoke the credential** (who: the Tech Lead). Mainnet plan: the issuer's AWS access key. Not built yet: `scripts/email-issuer.ts rotate-aws-key`.
 
 2. **Remove the key on chain** (who: council (2 of 3)). Immediate: `remove_issuer_key` for the email provider and the primary kid; email logins continue on the standby key while a replacement waits its delay. Not built yet: the email issuer, so the provider id isn't final.
 
@@ -3173,13 +3173,13 @@ Whoever holds an identity signing key can forge any user's identity token for an
 
 **Steps**
 
-1. **Decide which keys are exposed** (who: a founder). The standby is published but never uploaded (D177): a leak of the Worker's secrets or the Cloudflare account exposes only the active key (and a `next` key already switched in). A leak of `.secrets/<env>/` or the operator's machine exposes every key whose file was there, the standby included unless it was moved offline. Unless the incident provably touches only the active key, treat BOTH as exposed.
+1. **Decide which keys are exposed** (who: the Tech Lead). The standby is published but never uploaded (D177): a leak of the Worker's secrets or the Cloudflare account exposes only the active key (and a `next` key already switched in). A leak of `.secrets/<env>/` or the operator's machine exposes every key whose file was there, the standby included unless it was moved offline. Unless the incident provably touches only the active key, treat BOTH as exposed.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run identity-key <env> show
    ```
 
-2. **Only the active key exposed: switch to the standby** (who: a founder). Uploads the standby into the free Worker slot and makes it the manifest's active kid (no pin changes: the published set is the same). Put the manifest change in the repo, API `gen`, deploy: new tokens are signed by the standby, which partners already trust.
+2. **Only the active key exposed: switch to the standby** (who: the Tech Lead). Uploads the standby into the free Worker slot and makes it the manifest's active kid (no pin changes: the published set is the same). Put the manifest change in the repo, API `gen`, deploy: new tokens are signed by the standby, which partners already trust.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run identity-key <env> switch --to standby --yes
@@ -3187,7 +3187,7 @@ Whoever holds an identity signing key can forge any user's identity token for an
    corepack pnpm --filter @hana-id/api run deploy
    ```
 
-3. **Both keys exposed: retire the standby and rotate to a fresh key** (who: a founder). `retire --key standby` unpublishes and unpins the standby, `next` publishes and pins a fresh key: deploy the watchdog (it now pins the fresh key, not the standby), then the API. Between the two deploys the watchdog pages `identity_key_unpinned` for the standby the old API still publishes: expected, acknowledge it once the API is deployed (or deploy the API between the two commands to avoid it). Then `switch --to next` and an API deploy. Partners using the JWKS URL pick up the new kid at once (jose refetches on an unknown kid); partners that pin thumbprints need the new one from you.
+3. **Both keys exposed: retire the standby and rotate to a fresh key** (who: the Tech Lead). `retire --key standby` unpublishes and unpins the standby, `next` publishes and pins a fresh key: deploy the watchdog (it now pins the fresh key, not the standby), then the API. Between the two deploys the watchdog pages `identity_key_unpinned` for the standby the old API still publishes: expected, acknowledge it once the API is deployed (or deploy the API between the two commands to avoid it). Then `switch --to next` and an API deploy. Partners using the JWKS URL pick up the new kid at once (jose refetches on an unknown kid); partners that pin thumbprints need the new one from you.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run identity-key <env> retire --key standby --yes
@@ -3201,7 +3201,7 @@ Whoever holds an identity signing key can forge any user's identity token for an
    corepack pnpm --filter @hana-id/api run deploy
    ```
 
-4. **Unpublish the exposed active key** (who: a founder). Removes it from the JWKS and the watchdog's pins and deletes its Worker secret, after the deploy of the switch; its file is set aside for the post-mortem (never put it in the repo). Deploy the API first (partners reject its tokens within 10 minutes), then the watchdog: the other order pages `identity_key_unpinned` until the API deploy. Don't wait the 2 h of a scheduled rotation.
+4. **Unpublish the exposed active key** (who: the Tech Lead). Removes it from the JWKS and the watchdog's pins and deletes its Worker secret, after the deploy of the switch; its file is set aside for the post-mortem (never put it in the repo). Deploy the API first (partners reject its tokens within 10 minutes), then the watchdog: the other order pages `identity_key_unpinned` until the API deploy. Don't wait the 2 h of a scheduled rotation.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run identity-key <env> retire --key previous --yes
@@ -3211,9 +3211,9 @@ Whoever holds an identity signing key can forge any user's identity token for an
    corepack pnpm --filter @hana-id/watchdog run deploy
    ```
 
-5. **Tell partners** (who: a founder). Their security contacts: the `kid`, the window in which forged tokens may have been accepted, and what to re-check (emails recorded, credits granted, sessions opened). Pinning partners update their pins.
+5. **Tell partners** (who: the Tech Lead). Their security contacts: the `kid`, the window in which forged tokens may have been accepted, and what to re-check (emails recorded, credits granted, sessions opened). Pinning partners update their pins.
 
-6. **A new standby** (who: a founder). After a switch to the standby there is none: `next` publishes and pins a new key (not uploaded): deploy the watchdog first, then the API; move its file offline and keep it as the next standby.
+6. **A new standby** (who: the Tech Lead). After a switch to the standby there is none: `next` publishes and pins a new key (not uploaded): deploy the watchdog first, then the API; move its file offline and keep it as the next standby.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run identity-key <env> next --yes
@@ -3252,9 +3252,9 @@ No env signs with AWS KMS yet (the adapter is built, the AWS account isn't: docs
 
 **Steps**
 
-1. **Revoke the access key** (who: a founder). In the AWS account (break-glass role with MFA): deactivate every access key of the env's signer IAM user (`<iamUser>`, the manifest's `identityToken.signer.credentials.iamUser`). Mints answer 503 `identity_signer_unavailable` and partners fall back to no token. Deactivation alone isn't proven to end session credentials the holder made with `GetSessionToken` (no policy can deny that call): what stops them signing is the key policy's `NoSessionCredentials` deny, so check with `aws kms get-key-policy` that every identity key has it.
+1. **Revoke the access key** (who: the Tech Lead). In the AWS account (break-glass role with MFA): deactivate every access key of the env's signer IAM user (`<iamUser>`, the manifest's `identityToken.signer.credentials.iamUser`). Mints answer 503 `identity_signer_unavailable` and partners fall back to no token. Deactivation alone isn't proven to end session credentials the holder made with `GetSessionToken` (no policy can deny that call): what stops them signing is the key policy's `NoSessionCredentials` deny, so check with `aws kms get-key-policy` that every identity key has it.
 
-2. **Switch to the standby** (who: a founder). The IAM policy allows `kms:Sign` on the active key only and session credentials can't sign at all (D219), so the standby signed nothing during the leak: check CloudTrail by `userIdentity.arn` = the signer user (sessions included), not by access key id. Put the standby's ARN in the signer user's IAM policy, create a new access key into `.secrets/<env>/identity-aws-access-key.json`, run the pre-switch check (docs/operations.md), set the key on the Worker, switch, `gen`, deploy.
+2. **Switch to the standby** (who: the Tech Lead). The IAM policy allows `kms:Sign` on the active key only and session credentials can't sign at all (D219), so the standby signed nothing during the leak: check CloudTrail by `userIdentity.arn` = the signer user (sessions included), not by access key id. Put the standby's ARN in the signer user's IAM policy, create a new access key into `.secrets/<env>/identity-aws-access-key.json`, run the pre-switch check (docs/operations.md), set the key on the Worker, switch, `gen`, deploy.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run identity-key <env> kms-put-aws-key --yes
@@ -3263,7 +3263,7 @@ No env signs with AWS KMS yet (the adapter is built, the AWS account isn't: docs
    corepack pnpm --filter @hana-id/api run deploy
    ```
 
-3. **Unpublish the suspect key** (who: a founder). After the switch's deploy: remove it from the JWKS and the watchdog's pins (partners reject its tokens within 10 minutes), remove its ARN from the IAM policy, disable it in KMS and schedule its deletion. Deploy the API first, then the watchdog: the other order pages `identity_key_unpinned` until the API deploy. Don't wait the 2 h of a scheduled rotation.
+3. **Unpublish the suspect key** (who: the Tech Lead). After the switch's deploy: remove it from the JWKS and the watchdog's pins (partners reject its tokens within 10 minutes), remove its ARN from the IAM policy, disable it in KMS and schedule its deletion. Deploy the API first, then the watchdog: the other order pages `identity_key_unpinned` until the API deploy. Don't wait the 2 h of a scheduled rotation.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run identity-key <env> kms-retire --key previous --yes
@@ -3273,9 +3273,9 @@ No env signs with AWS KMS yet (the adapter is built, the AWS account isn't: docs
    corepack pnpm --filter @hana-id/watchdog run deploy
    ```
 
-4. **Tell partners** (who: a founder). Their security contacts: the `kid`, the window and the count of forged signatures from CloudTrail (by `userIdentity.arn`), and what to re-check. Pinning partners update their pins.
+4. **Tell partners** (who: the Tech Lead). Their security contacts: the `kid`, the window and the count of forged signatures from CloudTrail (by `userIdentity.arn`), and what to re-check. Pinning partners update their pins.
 
-5. **A new standby** (who: a founder). Create a new ECC_NIST_P256 key in another region than the new active key (with the same key policy), publish and pin it (`kms-add` writes both), deploy the watchdog first, then the API.
+5. **A new standby** (who: the Tech Lead). Create a new ECC_NIST_P256 key in another region than the new active key (with the same key policy), publish and pin it (`kms-add` writes both), deploy the watchdog first, then the API.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run identity-key <env> kms-add --role standby --key <get-public-key.json> --yes
@@ -3317,7 +3317,7 @@ An `evm_relay_closed_slot_mined` security event: within 7 days of staff closing 
 
 1. **Tell an engineer** (who: anyone). Give an engineer the event's details (the network and the send id). The engineer looks up the send's transactions on the block explorer and the relayer's staff log for who closed the slot and why.
 
-2. **Find why the close looked right** (who: a founder). With the engineer: a slot is closed only when the relayer stopped because its number was used by something else. If the read endpoint gave wrong answers, replace it (the secret `EVM_SPONSOR_RPC_<chainId>`). Nothing is charged afterwards: the record stays at 0, Journear's own cost.
+2. **Find why the close looked right** (who: the Tech Lead). With the engineer: a slot is closed only when the relayer stopped because its number was used by something else. If the read endpoint gave wrong answers, replace it (the secret `EVM_SPONSOR_RPC_<chainId>`). Nothing is charged afterwards: the record stays at 0, Journear's own cost.
 
 **Verify**
 

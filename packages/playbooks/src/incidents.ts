@@ -36,13 +36,13 @@ const updaterKeyStolen: Playbook = {
     },
     {
       title: 'Find and close the leak',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Where was it read: the Worker's secrets (then the Cloudflare account or the Worker code: api-or-cloudflare-compromised), `.secrets/` on a machine, a log or a paste. Close that first, or the fresh key leaks the same way.",
     },
     {
       title: 'Rotate',
       who: 'council (2 of 3)',
-      detail: "A founder moves the key file aside and runs `deploy-contract` (a new key generated into the file; the owner's `add_updater_key` as a council proposal; ≤ 2 tracked keys), then uploads it as `KEYS_UPDATER_KEY`.",
+      detail: "The Tech Lead moves the key file aside and runs `deploy-contract` (a new key generated into the file; the owner's `add_updater_key` as a council proposal; ≤ 2 tracked keys), then uploads it as `KEYS_UPDATER_KEY`.",
       commands: [c.moveUpdaterKeyAside, c.deployContractPlan, c.deployContract, c.uploadUpdaterKey],
     },
   ],
@@ -66,8 +66,8 @@ const homeBudgetHigh: Playbook = {
   signals: ['A `home_budget_high` row in the admin\'s Security & monitoring, emailed by the feed (one a day; counts only).'],
   impact: ["At the ceiling Passport Home derives answer `429 home_busy` until the next UTC day. Partner logins and owner actions are on other pools and unaffected. Where links aren't open, identities not otherwise known can use only 20% of it."],
   steps: [
-    { title: 'Tell real use from abuse', who: 'a founder', detail: 'Read the day\'s `home_usage` row in the API\'s D1: `derives` and `unrecorded` (derives held to the 20% share). Compare with the partner shutdowns you know of.' },
-    { title: 'Raise or stop it', who: 'a founder', detail: 'Real demand: raise `homeDerivesPerDay` in the manifest, regenerate and redeploy the API, and check the Home key\'s allowance. Abuse or a compromise: set it to `0`, which stops every Home derive until it is raised again.' },
+    { title: 'Tell real use from abuse', who: 'the Tech Lead', detail: 'Read the day\'s `home_usage` row in the API\'s D1: `derives` and `unrecorded` (derives held to the 20% share). Compare with the partner shutdowns you know of.' },
+    { title: 'Raise or stop it', who: 'the Tech Lead', detail: 'Real demand: raise `homeDerivesPerDay` in the manifest, regenerate and redeploy the API, and check the Home key\'s allowance. Abuse or a compromise: set it to `0`, which stops every Home derive until it is raised again.' },
   ],
   verify: ['The next day\'s `home_usage` row stays under the ceiling, or Passport Home derives answer again after the ceiling was raised.'],
   followUps: ['If real demand keeps reaching it, raise the Home key\'s allowance with the ceiling.'],
@@ -85,8 +85,8 @@ const nearRelayBudgetHigh: Playbook = {
   signals: ["A `near_relay_budget_high` row in the admin's Security & monitoring, emailed by the feed (one a day; amounts only)."],
   impact: ["At the budget every relay and activation answers `503 relay_budget_exhausted` until 00:00 UTC; an app at its own day budget (`appDailyBudgetNear`) answers `429 app_budget_exhausted`. Logins, owner actions and Passport Home are on other accounts and unaffected."],
   steps: [
-    { title: 'Tell real use from abuse', who: 'a founder', detail: "In the API's request logs, count `/v1/near/relay` and `/v1/near/activate` answers per app (`appId`) for the day. One app far ahead of the others, or many activations without relays, points at a leaked publishable key or many sybil sign-ins." },
-    { title: 'Raise or stop it', who: 'a founder', detail: "Real demand: raise `near.relay.dailyBudgetNear` (and fund the relay account to at least `inFlightNear + lowBalanceNear + dailyBudgetNear`), regenerate and redeploy the API. Abuse: lower that app's limits, set `near.relay.receivers` to `[]`, or delete the `NEAR_RELAY_KEYS` secret to stop every relay at once." },
+    { title: 'Tell real use from abuse', who: 'the Tech Lead', detail: "In the API's request logs, count `/v1/near/relay` and `/v1/near/activate` answers per app (`appId`) for the day. One app far ahead of the others, or many activations without relays, points at a leaked publishable key or many sybil sign-ins." },
+    { title: 'Raise or stop it', who: 'the Tech Lead', detail: "Real demand: raise `near.relay.dailyBudgetNear` (and fund the relay account to at least `inFlightNear + lowBalanceNear + dailyBudgetNear`), regenerate and redeploy the API. Abuse: lower that app's limits, set `near.relay.receivers` to `[]`, or delete the `NEAR_RELAY_KEYS` secret to stop every relay at once." },
   ],
   verify: ["The next day's spend stays under 80%, or relays answer again after the budget was raised."],
   followUps: ['If one app keeps causing it, suspend the app or rotate its publishable key.'],
@@ -104,8 +104,8 @@ const nearRelayBalanceLow: Playbook = {
   signals: ["A `near_relay_balance_low` row in the admin's Security & monitoring, emailed by the feed (one a day; the account and its balance).", "`502 near_rejected` from `/v1/near/relay` with `near_relay_balance_short` in the API log (the relays in flight outgrew the balance)."],
   impact: ['Relays and activations fail (`502 near_rejected`) once the account can no longer cover the relays in flight; their budget reservation is kept. Nothing else uses this account.'],
   steps: [
-    { title: 'Check the account', who: 'a founder', detail: "Look at the relay account on a testnet explorer: a steady drain matching the day's relays is use; a single large transfer out means a relay key leaked (the keys are full-access): then delete it at once (docs/operations.md \"NEAR relay\", the runbook)." },
-    { title: 'Top it up', who: 'a founder', detail: "Send testnet NEAR from a funded testnet account (never a mainnet one): `near tokens <funded testnet account> send-near <near.relay.account> '5 NEAR' network-config testnet sign-with-legacy-keychain send`, to at least `inFlightNear + lowBalanceNear + dailyBudgetNear`." },
+    { title: 'Check the account', who: 'the Tech Lead', detail: "Look at the relay account on a testnet explorer: a steady drain matching the day's relays is use; a single large transfer out means a relay key leaked (the keys are full-access): then delete it at once (docs/operations.md \"NEAR relay\", the runbook)." },
+    { title: 'Top it up', who: 'the Tech Lead', detail: "Send testnet NEAR from a funded testnet account (never a mainnet one): `near tokens <funded testnet account> send-near <near.relay.account> '5 NEAR' network-config testnet sign-with-legacy-keychain send`, to at least `inFlightNear + lowBalanceNear + dailyBudgetNear`." },
   ],
   verify: ['The next hourly check writes no event, and relays answer 200 again.'],
   followUps: ['If the account was missing, re-create it and re-add the keys (`near-relay-keys`), then re-upload `NEAR_RELAY_KEYS`.'],
@@ -113,9 +113,10 @@ const nearRelayBalanceLow: Playbook = {
   related: ['near-relay-budget-high'],
 };
 
-// Gas sponsorship (EVM, D843, D851; staff's name for it since D879): one playbook per security event kind, written for a founder or a
-// support person (D853: plain words; technical names only where an engineer acts). The events are the sponsorship
-// handlers' (D848, D852; docs/operations.md's alert table); sponsorship isn't switched on in any env yet.
+// Gas sponsorship (EVM, D843, D851; staff's name for it since D879): one playbook per security event kind, written for
+// the Tech Lead or a support person (D853: plain words; technical names only where an engineer acts). The events are
+// the sponsorship handlers' (D848, D852; docs/operations.md's alert table); sponsorship isn't switched on in any env
+// yet.
 const evmRelayPaused: Playbook = {
   id: 'evm-relay-paused',
   title: 'Gas sponsorship is paused or slow',
@@ -134,11 +135,11 @@ const evmRelayPaused: Playbook = {
   ],
   steps: [
     { title: 'Read the tile', who: 'anyone', detail: "Open System status. The tile says why in one sentence and what to do as numbered steps. The code for engineers under it (for example `relayer_cannot_send · insufficient_funds`) is what to quote to an engineer." },
-    { title: 'Do the steps', who: 'a founder', detail: "Follow the numbered steps on the tile. Most often the relayer wallet is out of test ETH: first open the wallet on the block explorer, and if money went out in transfers nobody at Journear made, stop and tell an engineer now (the next step); otherwise send the amount the tile names to its address from a Base Sepolia faucet, once (the tile's balance can be up to 30 s old: press Check again on the tile to see the new amount, never send twice). It restarts by itself within 2 minutes of the money arriving (D890, where the settings switch it on), and the tile then says “Restarted by itself after a refill”: you don't need to press Resume. Press Resume on the Gas sponsorship page only when the tile says it can't or hasn't restarted by itself (it already restarted by itself 3 times today, it ran out again within 30 minutes of restarting by itself, the relayer saw another problem during the pause, restarting by itself is switched off in the settings, there is no second network server from another provider, the two network servers don't agree about the wallet, or the tile names another thing holding it back), after the same check of the wallet; if Resume says no, ask an engineer. Every tool there asks for a note, says what it will do before it does it, and is recorded in the audit log." },
-    { title: 'If the key may be someone else’s, the engineer first', who: 'a founder', detail: "If the box says the key may be used by someone else (a slot used by a transaction Journear didn't send, a gap, more transactions than the relayer sent, the network saying another sender holds its numbers, or a program attached to the relayer wallet, D890 review): don't send money to the wallet; tell an engineer now. The engineer follows “A relayer key leaked” in the runbook (gas sponsorship off, the money moved out, the key replaced), then uses the slot tools under Advanced. Press Resume only when the engineer says the key is safe or replaced: the page asks you to confirm that, also when such a sign was seen after a pause that started for another reason. Your tick is your own recorded statement, not a second person's approval." },
-    { title: 'Ask an engineer when the steps say so', who: 'a founder', detail: "If the records disagree (a bug), or Resume keeps being refused for the same reason, stop and ask an engineer. The relayer refuses anything unsafe itself; never work around a refusal." },
+    { title: 'Do the steps', who: 'the Tech Lead', detail: "Follow the numbered steps on the tile. Most often the relayer wallet is out of test ETH: first open the wallet on the block explorer, and if money went out in transfers nobody at Journear made, stop and tell an engineer now (the next step); otherwise send the amount the tile names to its address from a Base Sepolia faucet, once (the tile's balance can be up to 30 s old: press Check again on the tile to see the new amount, never send twice). It restarts by itself within 2 minutes of the money arriving (D890, where the settings switch it on), and the tile then says “Restarted by itself after a refill”: you don't need to press Resume. Press Resume on the Gas sponsorship page only when the tile says it can't or hasn't restarted by itself (it already restarted by itself 3 times today, it ran out again within 30 minutes of restarting by itself, the relayer saw another problem during the pause, restarting by itself is switched off in the settings, there is no second network server from another provider, the two network servers don't agree about the wallet, or the tile names another thing holding it back), after the same check of the wallet; if Resume says no, ask an engineer. Every tool there asks for a note, says what it will do before it does it, and is recorded in the audit log." },
+    { title: 'If the key may be someone else’s, the engineer first', who: 'the Tech Lead', detail: "If the box says the key may be used by someone else (a slot used by a transaction Journear didn't send, a gap, more transactions than the relayer sent, the network saying another sender holds its numbers, or a program attached to the relayer wallet, D890 review): don't send money to the wallet; tell an engineer now. The engineer follows “A relayer key leaked” in the runbook (gas sponsorship off, the money moved out, the key replaced), then uses the slot tools under Advanced. Press Resume only when the engineer says the key is safe or replaced: the page asks you to confirm that, also when such a sign was seen after a pause that started for another reason. Your tick is your own recorded statement, not a second person's approval." },
+    { title: 'Ask an engineer when the steps say so', who: 'the Tech Lead', detail: "If the records disagree (a bug), or Resume keeps being refused for the same reason, stop and ask an engineer. The relayer refuses anything unsafe itself; never work around a refusal." },
     { title: 'Not paused, only slow or one refusal', who: 'anyone', detail: "With no pause, a transaction waiting over 2 minutes usually means the network is busy: the relayer raises its fee every minute and it clears by itself. With `rejected` only, check the wallet's balance on the tile. If either lasts an hour, ask an engineer to look." },
-    { title: 'A gas refusal (`gas model: yes`)', who: 'a founder', detail: "Nothing to fund and nothing to resume: give an engineer the time and the network. The engineer compares the refused transactions' gas (the relayer's records, `evm_sponsor_sends.gas_limit`) with the network's limits and the manifest's `maxGasPerTx`, and fixes the gas settings or the formula (apps/api/src/evm/op-fee.ts). Until then those actions keep being turned away with “couldn't send this right now”." },
+    { title: 'A gas refusal (`gas model: yes`)', who: 'the Tech Lead', detail: "Nothing to fund and nothing to resume: give an engineer the time and the network. The engineer compares the refused transactions' gas (the relayer's records, `evm_sponsor_sends.gas_limit`) with the network's limits and the manifest's `maxGasPerTx`, and fixes the gas settings or the formula (apps/api/src/evm/op-fee.ts). Until then those actions keep being turned away with “couldn't send this right now”." },
   ],
   verify: ['The tile says “Working”, and the next sponsored action goes through.'],
   followUps: ["If the wallet ran out of money, check whether the daily budget or the low-balance line in the settings should be higher."],
@@ -159,7 +160,7 @@ const evmRelayAutoResumed: Playbook = {
   steps: [
     { title: 'Check who sent the money', who: 'anyone', detail: "Ask in the team who sent test ETH to the relayer wallet. If it was one of us, there is nothing more to do." },
     { title: 'Check the wallet’s transactions', who: 'anyone', detail: "On the Gas sponsorship page, open the relayer wallet on the block explorer. The money that went out should be Journear's own sponsored actions (many small transactions). If money went out in transfers nobody at Journear made, tell an engineer now: the engineer follows “A relayer key leaked” in docs/operations.md." },
-    { title: 'If it keeps happening', who: 'a founder', detail: "It restarts by itself at most 3 times a UTC day, never when it ran out again within 30 minutes of the last time, and never after another problem was seen during the pause: then it waits for a person. If it runs out every day, keep more in the wallet, or check whether the daily budget is right." },
+    { title: 'If it keeps happening', who: 'the Tech Lead', detail: "It restarts by itself at most 3 times a UTC day, never when it ran out again within 30 minutes of the last time, and never after another problem was seen during the pause: then it waits for a person. If it runs out every day, keep more in the wallet, or check whether the daily budget is right." },
   ],
   verify: ['The tile says “Working”, and the next sponsored action goes through.'],
   followUps: ['If the money came from outside Journear, note it in the decision log.'],
@@ -178,7 +179,7 @@ const evmRelayBalanceLow: Playbook = {
   impact: ["Below the cover for what is in flight, new actions are already turned away (users read “paused”), so the wallet never runs dry by itself. Above it, nothing stops yet.", "How urgent: today."],
   steps: [
     { title: 'Check it is ordinary use', who: 'anyone', detail: "On the Gas sponsorship page, open the relayer wallet on the block explorer. Many small transactions to users' accounts is ordinary use. A large transfer out that nobody at Journear made means the key leaked: tell an engineer at once." },
-    { title: 'Add test ETH', who: 'a founder', detail: "Send test ETH from a Base Sepolia faucet (docs.base.org, “Network faucets”) to the relayer wallet's address shown on the tile: at least the low line plus a day's budget (sandbox-dev: 0.07 test ETH). Never send real money." },
+    { title: 'Add test ETH', who: 'the Tech Lead', detail: "Send test ETH from a Base Sepolia faucet (docs.base.org, “Network faucets”) to the relayer wallet's address shown on the tile: at least the low line plus a day's budget (sandbox-dev: 0.07 test ETH). Never send real money." },
   ],
   verify: ["The tile's “Money in the wallet” line shows the new amount and the state is “Working”; sends go through again within 30 seconds."],
   followUps: ['If it runs low every day, raise the amount you keep in it, or ask whether the daily budget is right.'],
@@ -197,7 +198,7 @@ const evmRelayBudgetHigh: Playbook = {
   impact: ["At the budget, new sponsored actions are turned away until 00:00 UTC; an app at its own day budget is turned away before that. Nothing else is affected.", "How urgent: today, if users need it today."],
   steps: [
     { title: 'Tell real use from abuse', who: 'anyone', detail: "On the Gas sponsorship page, look at which app the waiting transactions belong to. A demo or a busy day is real use. One app far ahead of the others, or many users nobody knows, points at a leaked publishable key." },
-    { title: 'Raise it or stop it', who: 'a founder', detail: "Real use: it starts again at 00:00 UTC; to raise it, an engineer changes `dailyBudgetEth` in the settings and deploys (keep the wallet funded to match). Abuse: ask an engineer to take the app off the gas sponsorship list, or suspend the app." },
+    { title: 'Raise it or stop it', who: 'the Tech Lead', detail: "Real use: it starts again at 00:00 UTC; to raise it, an engineer changes `dailyBudgetEth` in the settings and deploys (keep the wallet funded to match). Abuse: ask an engineer to take the app off the gas sponsorship list, or suspend the app." },
   ],
   verify: ["The next day's spend stays under 80%, or sponsored actions go through again after the change."],
   followUps: ['If one app keeps causing it, talk to the partner.'],
@@ -216,7 +217,7 @@ const evmRelayReceiptOdd: Playbook = {
   impact: ["Nothing stops, and no money was lost because of it: the budget counts the most that transaction could have cost. Billing records show the counted amount.", "With `price above max fee: yes`: no money was lost either. A transaction can never be charged more than the relayer's own limit for it, so billing used that limit; the provider (or the node behind it) reported the price wrong.", "How urgent: this week. Once is a curiosity; many in a day is a problem for an engineer."],
   steps: [
     { title: 'Note when and how often', who: 'anyone', detail: "Look at the event's details (network, hour) and whether more arrive. Note the time." },
-    { title: 'Ask an engineer', who: 'a founder', detail: "Give an engineer the time and the network. The engineer compares the transaction on the block explorer with the API's records (`evm_sponsor_sends`) and checks the network provider (the secret `EVM_SPONSOR_RPC_<chainId>`), replacing it if it misbehaves." },
+    { title: 'Ask an engineer', who: 'the Tech Lead', detail: "Give an engineer the time and the network. The engineer compares the transaction on the block explorer with the API's records (`evm_sponsor_sends`) and checks the network provider (the secret `EVM_SPONSOR_RPC_<chainId>`), replacing it if it misbehaves." },
   ],
   verify: ['No further events of this kind after the engineer’s fix.'],
   followUps: ['If the network provider gave wrong answers, the engineer may change the read provider (docs/operations.md, step 9).'],
@@ -235,7 +236,7 @@ const evmBillingLate: Playbook = {
   impact: ["Users are not affected. Until it is fixed, that transaction is missing from the records partners could later be billed from; it is kept in the API and copied again.", "How urgent: before the next monthly statement."],
   steps: [
     { title: 'Check the ledger is reachable', who: 'anyone', detail: "Open System status: the usage ledger tiles under Data should be OK. If the ledger is down, the records go through once it is back." },
-    { title: 'Ask an engineer for a set-aside record', who: 'a founder', detail: "With `quarantined` above 0, or when the event repeats with the ledger working, give an engineer the event's details. The engineer looks at the set-aside rows in `evm_sponsor_billing` (`quarantined_at`) and why the ledger refused them." },
+    { title: 'Ask an engineer for a set-aside record', who: 'the Tech Lead', detail: "With `quarantined` above 0, or when the event repeats with the ledger working, give an engineer the event's details. The engineer looks at the set-aside rows in `evm_sponsor_billing` (`quarantined_at`) and why the ledger refused them." },
   ],
   verify: ['No new events of this kind, and the record shows in the ledger.'],
   followUps: ['None.'],
@@ -253,8 +254,8 @@ const evmRelaySlotTaken: Playbook = {
   signals: ["An `evm_relay_nonce_taken` row in the admin's security events, emailed by the feed.", "Before it, the tile “Gas sponsorship” paused with “used up on the network by a transaction the relayer didn't send”, and a staff member closed that slot."],
   impact: ["The relayer's key is in someone else's hands: they can spend what is in the relayer's wallet (test ETH only). Users' own accounts are not at risk: the key can only pay fees.", "How urgent: at once."],
   steps: [
-    { title: 'Treat the key as leaked', who: 'a founder', detail: "Ask an engineer to follow “A relayer key leaked” in docs/operations.md now: gas sponsorship is switched off, the money left in the wallet is moved out, and a new key is made." },
-    { title: 'Find out how it leaked', who: 'a founder', detail: "With the engineer: where was the key kept or copied (the `.secrets` folder, the API Worker's secrets, a log or a paste)? Close that first, or the new key leaks the same way." },
+    { title: 'Treat the key as leaked', who: 'the Tech Lead', detail: "Ask an engineer to follow “A relayer key leaked” in docs/operations.md now: gas sponsorship is switched off, the money left in the wallet is moved out, and a new key is made." },
+    { title: 'Find out how it leaked', who: 'the Tech Lead', detail: "With the engineer: where was the key kept or copied (the `.secrets` folder, the API Worker's secrets, a log or a paste)? Close that first, or the new key leaks the same way." },
   ],
   verify: ['With the new key in place, the tile says “Working” and no new event of this kind arrives.'],
   followUps: ['Record what happened and when in the decision log.'],
@@ -274,7 +275,7 @@ const nearBillingLate: Playbook = {
   steps: [
     { title: 'Read the counts', who: 'anyone', detail: "`parked`: records waiting for D1, written by the cron once it works. `unmirrored`: records not copied to the usage ledger an hour on. `notFinal`: records not read back from the chain six hours on. `misses`: a relay may have gone out without a record. `unrecordedLast`: for that many relay keys, the day's last transaction on chain has no record." },
     { title: 'Usually wait', who: 'anyone', detail: "For `parked` and `unmirrored`, check that the usage ledger tiles on System status are OK; they catch up by themselves. For `notFinal`, check the NEAR RPC tile." },
-    { title: 'Tell an engineer about misses', who: 'a founder', detail: "For `misses` or `unrecordedLast`, tell the developer team with the day: something was sent without a record. `unrecordedLast` checks only the last transaction per key per day, so it is a sign, not a count." },
+    { title: 'Tell an engineer about misses', who: 'the Tech Lead', detail: "For `misses` or `unrecordedLast`, tell the developer team with the day: something was sent without a record. `unrecordedLast` checks only the last transaction per key per day, so it is a sign, not a count." },
   ],
   verify: ['The next day’s event is gone, or shows only `parked` or `unmirrored` going down.'],
   followUps: ['None.'],
@@ -312,13 +313,13 @@ const neonComputeHigh: Playbook = {
     },
     {
       title: 'Slow it down for the rest of the month, by hand',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "If it would run out before the period resets: change the admin Worker's 5-minute trigger to every 30 minutes, from apps/admin (or in Cloudflare's dashboard). Never change the `*/15` trigger: the Worker runs every other trigger as the 5-minute job, so the ledger work would stop. Notices, the feed and the watcher then run every 30 minutes until the next deploy of the admin Worker puts the triggers back.",
       commands: ['corepack pnpm exec wrangler triggers deploy --triggers "*/30 * * * *" "*/15 * * * *"'],
     },
     {
       title: 'If it runs out',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Nothing to repair: logins keep working. Wait for the next period (the database starts again by itself), or ask the user about Neon's paid plan: a decision (D417 keeps personal accounts on free tiers). Once it is back, the feed, the watcher and settlement catch up by themselves; the usage records of the paused days are lost.",
     },
   ],
@@ -345,24 +346,24 @@ const relayerKeyStolen: Playbook = {
   steps: [
     {
       title: 'Delete the key on chain',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "With the relayer account's full-access key (keychain). Several keys or a whole leaked file: delete every key in it.",
       commands: [c.deleteRelayerKey],
     },
     {
       title: 'Remove it from the secrets file',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Edit `.secrets/<env>/relayer-keys.json` (or `owner-relayer-keys.json`, `home-relayer-keys.json`), or move the file aside for a whole new pool (then delete every old key on chain too: left there they keep their allowance).",
     },
     {
       title: 'Add replacements',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: '`deploy-contract` generates and adds the missing keys (saved to the file before they go on chain). Pass the same allowance flags as before if you raised them.',
       commands: [c.deployContractPlan, c.deployContract],
     },
     {
       title: 'Upload the pool again',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "A replaced key at an index makes its Durable Object ignore the old reservation and read the nonce from chain once (one `relay_retry` `invalid_nonce` per re-added key is expected).",
       commands: [c.uploadRelayerKeys, c.uploadOwnerRelayerKeys, c.uploadHomeRelayerKeys],
     },
@@ -388,19 +389,19 @@ const vaultKekLeaked: Playbook = {
   steps: [
     {
       title: 'Revoke every share (skip for a routine rotation)',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'Every live share is revoked at once.',
       commands: [c.revokeAllShares],
     },
     {
       title: 'Rotate the KEK',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Copies the current key to `vault-kek.previous`, writes a new key with the next id, sets `VAULT_KEK_PREVIOUS` and `VAULT_KEK`. If it stops part way, run it again (it resumes with the same new key). It refuses while a previous rotation's `vault-kek.previous` is still there.",
       commands: [c.vaultKekRotate],
     },
     {
       title: 'Retire the old key',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'Unlocks and the hourly cron re-wrap old rows (≤ 2000 per run). Once no row is left under the old id, delete `VAULT_KEK_PREVIOUS` and `.secrets/<env>/vault-kek.previous`.',
       commands: [c.countOldKekRows, c.deletePreviousKek, 'rm .secrets/<env>/vault-kek.previous'],
     },
@@ -432,7 +433,7 @@ const apiCompromised: Playbook = {
   steps: [
     {
       title: 'Take the account back',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'In the Cloudflare dashboard: password, MFA, revoke API tokens and sessions, review members and the audit log (no repo tooling).',
     },
     {
@@ -443,24 +444,24 @@ const apiCompromised: Playbook = {
     },
     {
       title: 'Redeploy known-good code',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'From a reviewed commit: the API, then a fresh page build and both page Workers.',
       commands: [c.apiGen, c.apiDeploy, c.webBuild, c.pagesDeploy],
     },
     {
       title: 'Rotate every API secret',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'The updater key (updater-key-stolen), both relayer pools (relayer-key-stolen), `VAULT_KEK` with every share revoked (vault-kek-leaked), and the identity token signing key (identity-signing-key-compromised). The admin Worker\'s copy of `WATCHDOG_STATUS_TOKEN` too, once batch C exists.',
     },
     {
       title: 'Check D1 for tampering',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Origins decide `frame-ancestors` and parent-origin checks; settings include `raw_sign` and policies (a bare D1 write skips their pending delay). Remove origins nobody added; suspend apps you can't verify.",
       commands: [c.appList, c.appSettings, c.appOriginsRemove, c.appSuspend],
     },
     {
       title: 'Tell partners',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Their security contacts: the window, and that users who opened their app in it should move funds to a new key. Not built yet: batch C's partner notice email (D86's notice channel).",
     },
   ],
@@ -483,16 +484,16 @@ const originCompromised: Playbook = {
     "Users who loaded a hijacked page: their keys are exposed and must be moved (can't be undone).",
   ],
   steps: [
-    { title: 'Take the domain back', who: 'a founder', detail: 'Registrar and DNS provider: credentials, MFA, records, registrar lock (no repo tooling). Production uses two registrable domains (D38), so check both.' },
+    { title: 'Take the domain back', who: 'the Tech Lead', detail: 'Registrar and DNS provider: credentials, MFA, records, registrar lock (no repo tooling). Production uses two registrable domains (D38), so check both.' },
     {
       title: 'Stop key extraction',
       who: 'council (2 of 3)',
-      detail: 'Pause (stops new logins and derivation), and a founder revokes every vault share so persisted logins can\'t be unlocked by the hijacked page (users log in again).',
+      detail: 'Pause (stops new logins and derivation), and the Tech Lead revokes every vault share so persisted logins can\'t be unlocked by the hijacked page (users log in again).',
       commands: [c.ownerCall('pause'), c.revokeAllShares],
     },
-    { title: 'Redeploy the page Workers', who: 'a founder', detail: 'Once the origins are back.', commands: [c.webBuild, c.pagesDeploy] },
+    { title: 'Redeploy the page Workers', who: 'the Tech Lead', detail: 'Once the origins are back.', commands: [c.webBuild, c.pagesDeploy] },
     { title: 'Unpause', who: 'council (2 of 3)', detail: 'After the pages are verified (contract-paused).', commands: [c.ownerCall('unpause')] },
-    { title: 'Tell partners', who: 'a founder', detail: 'The window; affected users move funds (user-key-leaked).' },
+    { title: 'Tell partners', who: 'the Tech Lead', detail: 'The window; affected users move funds (user-key-leaked).' },
   ],
   verify: ['Both origins serve the current build with their CSP; a smoke login works.'],
   followUps: ['Changing an origin breaks every own-client partner\'s Google redirect registration (not addresses).'],
@@ -518,31 +519,31 @@ const watchdogDown: Playbook = {
   steps: [
     {
       title: 'Watch the queue by hand',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Until it runs again: check pending key changes well within `issuer_key_delay_ms`; any pending Add Google doesn't publish (`jwks: absent` / `mismatch`) is cancelled by the council at once.",
       commands: [c.apiGovernance, c.ownerCall('cancel_issuer_key_change', '{"id":<id>}')],
     },
     {
       title: 'Find why',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Logged in to the watchdog's Cloudflare account: the cron trigger (trigger changes take minutes to apply), the Worker's errors, D1. `/status` `last_run` shows the last outcome and each check.",
       commands: [c.watchdogStatus],
     },
     {
       title: 'Redeploy',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "From `apps/watchdog`, logged in to the watchdog's account (never from CI); secrets again from the file if they were lost.",
       commands: [c.watchdogGen, c.watchdogSecretBulk, c.watchdogDeploy],
     },
     {
       title: 'If its D1 was lost or damaged: restore it',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Logged in to the watchdog's account: Time Travel back to a minute before the loss (30 days). A point after its first run keeps `initialized_at`, so the pause still works; first compare the active kids with Google's JWKS (an active kid Google published and dropped entirely inside the gap would look never published and be paused). The next runs re-alert every governance change since the point (check, then acknowledge) and re-raise conditions still true.",
       commands: [c.governanceStatus, c.watchdogD1Bookmark, c.watchdogD1BookmarkAt, c.watchdogD1Restore],
     },
     {
       title: 'If it can\'t be restored: the first-run caveat',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Past 30 days, a point before its first run, or a new database: the next run is a first run. It records Google's current JWKS as known and alerts, without pausing, on any active kid not in it. Check every first-run alert by hand (unknown-active-key-first-run) and the pending queue; a forged key active at that moment is not paused.",
       commands: [c.apiGovernancePending],
     },
@@ -572,7 +573,7 @@ const watchdogCompromised: Playbook = {
   steps: [
     {
       title: 'Cut the key off',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "Delete `WATCHDOG_KEY`'s public key from `watchdog.account` with that account's full-access key (keychain): immediate, and the account stays a watchdog. `secrets <env> init` prints the public key of the key in the file. If the watchdog account itself is lost, the council removes it instead (`remove_watchdog`: immediate, but every key change then waits `governance_delay_ms` until another watchdog may confirm).",
       commands: [c.watchdogSecretsInit, c.deleteWatchdogKey, c.ownerCall('remove_watchdog', '{"account_id":"<watchdog.account>"}')],
@@ -585,26 +586,26 @@ const watchdogCompromised: Playbook = {
     },
     {
       title: 'Take the account back',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "The watchdog's Cloudflare account: password, MFA, API tokens, members (no repo tooling).",
     },
     {
       title: 'Rotate WATCHDOG_KEY',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "Remove `WATCHDOG_KEY` from `.secrets/<env>/watchdog-secrets.json` in an editor (never print it), run `secrets <env> init` (a new key; it prints the near CLI command that adds it as a function-call key: run it), upload the file, then delete the old key on chain if step 1 hasn't.",
       commands: [c.watchdogSecretsInit, c.watchdogSecretBulk],
     },
     {
       title: 'Rotate the status token and the alert credentials',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "The token the same way (remove it from the file, `init` makes a new one), then on both Workers (the admin Worker's copy too, once batch C exists). SendGrid, Slack, the paging app and the heartbeat URL: replace each in its provider and in the file, then upload.",
       commands: [c.watchdogSecretsInit, c.watchdogSecretsCheck, c.watchdogSecretBulk],
     },
     {
       title: 'A lost D1: restore it, or check the first run',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Restore its D1 with Time Travel to a minute before the intrusion (operations \"The watchdog's D1\"; a point after its first run keeps the pause working). Past 30 days or with nothing to restore: redeploy against a fresh D1 (setup step 5) and check every first-run alert by hand (unknown-active-key-first-run).",
       commands: [c.watchdogD1BookmarkAt, c.watchdogD1Restore, c.watchdogGen, c.watchdogDeploy],
     },
@@ -643,7 +644,7 @@ const councilMemberKey: Playbook = {
     },
     {
       title: 'Update the manifest',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Once both proposals executed, run `council:replace-member` again with `--yes` (on dev envs with `--approve-with` the first run already did): it checks the DAO's group is the new council at 2 of 3 and writes `council.members` in `envs/<env>.json`, the new member in the old one's place. Commit it (code-owner review); `deploy-contract` blocks until the DAO's policy is exactly the manifest's council at 2 of 3.",
       commands: [c.councilReplaceMember, c.governanceStatus, 'corepack pnpm --filter @hana-id/scripts run council-setup <env>', c.deployContractPlan],
     },
@@ -670,7 +671,7 @@ const unexpectedOwnerAction: Playbook = {
   steps: [
     {
       title: 'Establish who voted',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'The proposal\'s votes name the members; talk to each of them on a channel you trust.',
       commands: [c.ownerProposals, c.governanceStatus, c.apiGovernancePending],
     },
@@ -693,7 +694,7 @@ const unexpectedOwnerAction: Playbook = {
     },
     {
       title: 'Warn partners and users within the delay',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "Before the pending action's executable time: partners' security contacts, and users told to export keys and move funds (D41). Not built yet: batch C's notice email to every org's security contacts and the pending-upgrades page (D86).",
     },
@@ -719,13 +720,13 @@ const contractPaused: Playbook = {
   steps: [
     {
       title: 'Find who paused',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "The `paused` event's `by`, or the watchdog's actions log. The watchdog pauses only on an active key Google doesn't publish: then follow forged-active-key (unpausing first only makes it pause again).",
       commands: [c.watchdogActions, c.governanceStatus],
     },
     {
       title: 'Check nothing forged is active',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "`governance:status` reports any active Google key Google's JWKS doesn't publish. A pause by mistake with no forged key needs no session floor.",
       commands: [c.governanceStatus],
     },
@@ -765,19 +766,19 @@ const googleJwksOutage: Playbook = {
   steps: [
     {
       title: 'See where the kid is',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "No pending change for it: the cron hasn't proposed (no `KEYS_UPDATER_KEY`, `send_failed`, `queue_full`). Pending with `jwks: match`: waiting for a confirmation or its executable time.",
       commands: [c.apiGovernance, c.apiGovernanceUpdater],
     },
     {
       title: 'Propose or execute it',
       who: 'anyone',
-      detail: 'A founder syncs by hand (signs with the updater key); once due anyone may execute. The owner may post a key too, but it waits the same delay (D86).',
+      detail: 'The Tech Lead syncs by hand (signs with the updater key); once due anyone may execute. The owner may post a key too, but it waits the same delay (D86).',
       commands: [c.postGoogleKeysDry, c.postGoogleKeys, c.postGoogleKeysExecute, c.executeIssuerKeyChange],
     },
     {
       title: 'Restore what blocks it',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'A deleted updater key: install a fresh one (updater-key-stolen\'s Rotate step). A watchdog that can\'t confirm: confirm-failed / watchdog-cannot-act. A JWKS outage on Google\'s side: wait; nothing on Journear\'s side fixes it.',
     },
   ],
@@ -807,20 +808,20 @@ const googleEnforcesCoop: Playbook = {
   steps: [
     {
       title: 'Confirm and find the page',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "Run the canary again: the header check names each enforcing hop (status, host and path) under each User-Agent; the browser check says in which browsers `.closed` flips, and at what time. A Google change that comes and goes (an experiment) still counts. A finding on Journear's host: revert the change that added the header and redeploy the page Workers.",
       commands: ['corepack pnpm --filter @hana-id/scripts run coop-canary <env>'],
     },
     {
       title: 'Hold the release',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         'Release nothing (pages, SDK) while the canary fails. What is live keeps working on the first page (the 8 s rule); on a later page, tell partners that Google logins may end with `login_cancelled` and that a retry does not help.',
     },
     {
       title: 'Change the watch for the new policy',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "A reviewed change to `packages/web/src/vault/login.ts` (`PopupTask.watchPopup`, `POPUP_WATCH`) with a decision entry: the usual fix stops the watch from the popup's `google` signal until its `back` (the whole Google trip, not only 8 s), so a close at Google is the 5-minute `login_timeout` again. Test it with the e2e Google stub's enforcing COOP (`apps/e2e/src/google-stub.ts` `coop`) on the page that enforces, then deploy the vault page Worker.",
     },
@@ -855,13 +856,13 @@ const nearRpcOutage: Playbook = {
   steps: [
     {
       title: 'Confirm it is the provider',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Check the provider's status and another provider. The API's failover lines say which endpoint (0 is `rpc`, then `apiRpcFallbacks` in order) failed and how.",
       commands: [c.apiHealth, c.apiTailRpcFailover, c.apiTailErrors],
     },
     {
       title: 'If every API endpoint fails, or the outage lasts',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "Change `rpc` (and keep `rpcFallback` a different provider), or reorder or replace `apiRpcFallbacks` (1–3 https URLs, none of them `rpc`), in `envs/<env>.json` (code-owner review; testnet only: every script and the watchdog refuse another `chain_id`). An `apiRpcFallbacks` change is the API's alone: `gen` and redeploy the API. `rpc` and `rpcFallback` are built into the vault and auth bundles and their CSP: regenerate, rebuild and redeploy the API and both page Workers, and the watchdog.",
       commands: [c.apiGen, c.apiDeploy, c.webBuild, c.pagesDeploy, c.watchdogGen, c.watchdogDeploy],
@@ -886,11 +887,11 @@ const mpcOutage: Playbook = {
     "Never change `mpc`, `ckdDomainId` or `ckdNetworkKey` to work around it: they are part of every user's address. A new MPC network key changes every address (can't be undone): that is a decision, not a fix.",
   ],
   steps: [
-    { title: 'Confirm it is the MPC', who: 'a founder', detail: 'Request logs: `ckd_failed` and `relayOutcome` timings; NEAR\'s MPC status channels.', commands: [c.apiTailErrors] },
-    { title: 'Tell partners', who: 'a founder', detail: 'Logins fail until the MPC recovers; persisted sessions keep working. Nothing on Journear\'s side restarts it.' },
+    { title: 'Confirm it is the MPC', who: 'the Tech Lead', detail: 'Request logs: `ckd_failed` and `relayOutcome` timings; NEAR\'s MPC status channels.', commands: [c.apiTailErrors] },
+    { title: 'Tell partners', who: 'the Tech Lead', detail: 'Logins fail until the MPC recovers; persisted sessions keep working. Nothing on Journear\'s side restarts it.' },
     {
       title: 'If the MPC public key changed',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Derives fail the pairing check against the pinned key. Read the key from ≥ 3 providers without writing (`--dry-run`); never re-pin without a recorded decision: it changes every address.",
       commands: [c.fetchCkdKeyDry],
     },
@@ -916,19 +917,19 @@ const d1Loss: Playbook = {
   steps: [
     {
       title: 'Restore from Time Travel',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "D1 Time Travel restores any minute of the last 30 days (7 on the Free plan), in place. Note the current bookmark first (it undoes the restore), get the bookmark of a time before the loss, export the damaged state to `.secrets/` (it holds wrapped vault shares: 0600), then restore. Everything written after that point is lost, including suspensions and share revocations made since.",
       commands: [c.apiD1Bookmark, c.apiD1BookmarkAt, c.apiD1Export, c.apiD1Restore],
     },
     {
       title: 'Re-run what the restore undid',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "In order: apply the migrations (a point before a later migration has the older schema); re-apply security writes made since the point (`app:suspend`, `app:origins:remove`, and the revoke-all if every share was revoked since: before anything else); then the other app changes. A KEK rotated since: restored rows need the old key (`vault-kek <env> put --yes` sets both secrets from the files), else those users sign in again. The issuer-key cron rebuilds its own state from chain on its next run.",
       commands: [c.d1Migrate, c.appSuspend, c.appOriginsRemove, c.revokeAllShares, c.vaultKekPut],
     },
     {
       title: 'Without a restore: rebuild',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'Past 30 days, or nothing to restore: re-apply the migrations, then re-create each app, its origins and settings from what partners and the audit trail say. Not built yet: a scheduled export of the apps tables kept outside Cloudflare.',
       commands: [c.d1Migrate, 'corepack pnpm --filter @hana-id/scripts run admin <env> app:create --name <name> --scope <scope_id> --origin <origin> --remote', c.appSettings],
     },
@@ -961,7 +962,7 @@ const partnerClientCompromised: Playbook = {
     { title: "Fix the Google Cloud project", who: 'scope owners', detail: 'Credentials, redirect URIs, JavaScript origins, project members.' },
     {
       title: 'Stop the app meanwhile if needed',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Suspending the app (D1 only) stops logins through Journear's API and vault for it; it doesn't stop direct contract calls with the client's tokens. A system-wide pause is the last resort (every app).",
       commands: [c.appSuspend, c.appResume],
     },
@@ -991,14 +992,14 @@ const sharedClientCompromised: Playbook = {
       detail: '`set_shared_clients` without it: removals apply at once. Remove it from `sharedGoogleClientIds` in the manifest and `deploy-contract` plans exactly that.',
       commands: [c.deployContractPlan, c.deployContract],
     },
-    { title: 'Secure the Cloud project', who: 'a founder', detail: 'Credentials, members, redirect URIs (only `{authOrigin}/login/callback`).' },
+    { title: 'Secure the Cloud project', who: 'the Tech Lead', detail: 'Credentials, members, redirect URIs (only `{authOrigin}/login/callback`).' },
     {
       title: 'Add a new shared client',
       who: 'council (2 of 3)',
       detail: 'A new client id in `sharedGoogleClientIds`; `deploy-contract` sets it pending for `change_delay_ms`; register its redirect URI. Addresses don\'t change (the path has no client id).',
       commands: [c.deployContract],
     },
-    { title: 'Tell partners', who: 'a founder', detail: 'Shared-only apps are down until the new client is in force; affected users move funds.' },
+    { title: 'Tell partners', who: 'the Tech Lead', detail: 'Shared-only apps are down until the new client is in force; affected users move funds.' },
   ],
   verify: ['`get_config().shared_clients` lists only the new client once in force; a shared login works.'],
   followUps: [],
@@ -1040,7 +1041,7 @@ const emailIssuerKey: Playbook = {
     'At 1-of-1 the use of the real key isn\'t bounded on chain: it is detected and stopped. A key swap is bounded by governance (owner-posted only, `governance_delay_ms`, the watchdog\'s pinned thumbprints).',
   ],
   steps: [
-    { title: 'Revoke the credential', who: 'a founder', detail: 'Mainnet plan: the issuer\'s AWS access key. Not built yet: `scripts/email-issuer.ts rotate-aws-key`.' },
+    { title: 'Revoke the credential', who: 'the Tech Lead', detail: 'Mainnet plan: the issuer\'s AWS access key. Not built yet: `scripts/email-issuer.ts rotate-aws-key`.' },
     {
       title: 'Remove the key on chain',
       who: 'council (2 of 3)',
@@ -1077,38 +1078,38 @@ const identitySigningKey: Playbook = {
   steps: [
     {
       title: 'Decide which keys are exposed',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "The standby is published but never uploaded (D177): a leak of the Worker's secrets or the Cloudflare account exposes only the active key (and a `next` key already switched in). A leak of `.secrets/<env>/` or the operator's machine exposes every key whose file was there, the standby included unless it was moved offline. Unless the incident provably touches only the active key, treat BOTH as exposed.",
       commands: [c.identityKeyShow],
     },
     {
       title: 'Only the active key exposed: switch to the standby',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Uploads the standby into the free Worker slot and makes it the manifest's active kid (no pin changes: the published set is the same). Put the manifest change in the repo, API `gen`, deploy: new tokens are signed by the standby, which partners already trust.",
       commands: [c.identityKeySwitchStandby, c.apiGen, c.apiDeploy],
     },
     {
       title: 'Both keys exposed: retire the standby and rotate to a fresh key',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "`retire --key standby` unpublishes and unpins the standby, `next` publishes and pins a fresh key: deploy the watchdog (it now pins the fresh key, not the standby), then the API. Between the two deploys the watchdog pages `identity_key_unpinned` for the standby the old API still publishes: expected, acknowledge it once the API is deployed (or deploy the API between the two commands to avoid it). Then `switch --to next` and an API deploy. Partners using the JWKS URL pick up the new kid at once (jose refetches on an unknown kid); partners that pin thumbprints need the new one from you.",
       commands: [c.identityKeyRetireStandby, c.identityKeyNext, c.watchdogGen, c.watchdogDeploy, c.apiGen, c.apiDeploy, c.identityKeySwitchNext, c.apiGen, c.apiDeploy],
     },
     {
       title: 'Unpublish the exposed active key',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Removes it from the JWKS and the watchdog's pins and deletes its Worker secret, after the deploy of the switch; its file is set aside for the post-mortem (never put it in the repo). Deploy the API first (partners reject its tokens within 10 minutes), then the watchdog: the other order pages `identity_key_unpinned` until the API deploy. Don't wait the 2 h of a scheduled rotation.",
       commands: [c.identityKeyRetirePrevious, c.apiGen, c.apiDeploy, c.watchdogGen, c.watchdogDeploy],
     },
     {
       title: 'Tell partners',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'Their security contacts: the `kid`, the window in which forged tokens may have been accepted, and what to re-check (emails recorded, credits granted, sessions opened). Pinning partners update their pins.',
     },
     {
       title: 'A new standby',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'After a switch to the standby there is none: `next` publishes and pins a new key (not uploaded): deploy the watchdog first, then the API; move its file offline and keep it as the next standby.',
       commands: [c.identityKeyNext, c.watchdogGen, c.watchdogDeploy, c.apiGen, c.apiDeploy],
     },
@@ -1139,31 +1140,31 @@ const identityKmsSigner: Playbook = {
   steps: [
     {
       title: 'Revoke the access key',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "In the AWS account (break-glass role with MFA): deactivate every access key of the env's signer IAM user (`<iamUser>`, the manifest's `identityToken.signer.credentials.iamUser`). Mints answer 503 `identity_signer_unavailable` and partners fall back to no token. Deactivation alone isn't proven to end session credentials the holder made with `GetSessionToken` (no policy can deny that call): what stops them signing is the key policy's `NoSessionCredentials` deny, so check with `aws kms get-key-policy` that every identity key has it.",
     },
     {
       title: 'Switch to the standby',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "The IAM policy allows `kms:Sign` on the active key only and session credentials can't sign at all (D219), so the standby signed nothing during the leak: check CloudTrail by `userIdentity.arn` = the signer user (sessions included), not by access key id. Put the standby's ARN in the signer user's IAM policy, create a new access key into `.secrets/<env>/identity-aws-access-key.json`, run the pre-switch check (docs/operations.md), set the key on the Worker, switch, `gen`, deploy.",
       commands: [c.identityKmsPutAwsKey, c.identityKmsSwitchStandby, c.apiGen, c.apiDeploy],
     },
     {
       title: 'Unpublish the suspect key',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "After the switch's deploy: remove it from the JWKS and the watchdog's pins (partners reject its tokens within 10 minutes), remove its ARN from the IAM policy, disable it in KMS and schedule its deletion. Deploy the API first, then the watchdog: the other order pages `identity_key_unpinned` until the API deploy. Don't wait the 2 h of a scheduled rotation.",
       commands: [c.identityKmsRetirePrevious, c.apiGen, c.apiDeploy, c.watchdogGen, c.watchdogDeploy],
     },
     {
       title: 'Tell partners',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'Their security contacts: the `kid`, the window and the count of forged signatures from CloudTrail (by `userIdentity.arn`), and what to re-check. Pinning partners update their pins.',
     },
     {
       title: 'A new standby',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'Create a new ECC_NIST_P256 key in another region than the new active key (with the same key policy), publish and pin it (`kms-add` writes both), deploy the watchdog first, then the API.',
       commands: [c.identityKmsAddStandby, c.watchdogGen, c.watchdogDeploy, c.apiGen, c.apiDeploy],
     },
@@ -1189,7 +1190,7 @@ const evmRelayClosedSlotMined: Playbook = {
   impact: ["The user's action happened, but it was recorded as not done and not charged (D869): the partner wasn't billed for it, and nothing will charge it now. Nothing else is affected.", "How urgent: this week. It means the slot was closed on wrong evidence: check how, so it doesn't happen again."],
   steps: [
     { title: 'Tell an engineer', who: 'anyone', detail: "Give an engineer the event's details (the network and the send id). The engineer looks up the send's transactions on the block explorer and the relayer's staff log for who closed the slot and why." },
-    { title: 'Find why the close looked right', who: 'a founder', detail: "With the engineer: a slot is closed only when the relayer stopped because its number was used by something else. If the read endpoint gave wrong answers, replace it (the secret `EVM_SPONSOR_RPC_<chainId>`). Nothing is charged afterwards: the record stays at 0, Journear's own cost." },
+    { title: 'Find why the close looked right', who: 'the Tech Lead', detail: "With the engineer: a slot is closed only when the relayer stopped because its number was used by something else. If the read endpoint gave wrong answers, replace it (the secret `EVM_SPONSOR_RPC_<chainId>`). Nothing is charged afterwards: the record stays at 0, Journear's own cost." },
   ],
   verify: ['No further events of this kind after the cause is fixed.'],
   followUps: ['Note the case in the decision log if the read endpoint was at fault.'],
@@ -1339,9 +1340,9 @@ const homeAddressMismatch: Playbook = {
     'How urgent: now.',
   ],
   steps: [
-    { title: 'Compare the record with the wallet', who: 'a founder', detail: "In the admin portal's Users screen, find the person by the Support ID and read the wallet's recorded addresses for the chains named. Ask the person (through support, never by asking them to paste an address from elsewhere) to open Passport Home themselves and read the addresses it shows after “Show my addresses”: those are worked out from the wallet itself." },
-    { title: 'If the record is wrong', who: 'a founder', detail: "Look in the `app_changes` and directory history for when that address was written and by which request. One row wrong after a known bug: fix the record and the bug. More than one, or a write nobody can explain: treat it as a compromise of the API or its database (playbook `api-or-cloudflare-compromised`)." },
-    { title: 'If the page stopped (`outcome: stopped`)', who: 'a founder', detail: "The page refused to trust an answer it couldn't prove: on an account root's path, or with an answer looked up on NEAR. Check the identity's links on chain (`get_identity`) and whether the NEAR RPC providers agree; a disagreement there is its own incident." },
+    { title: 'Compare the record with the wallet', who: 'the Tech Lead', detail: "In the admin portal's Users screen, find the person by the Support ID and read the wallet's recorded addresses for the chains named. Ask the person (through support, never by asking them to paste an address from elsewhere) to open Passport Home themselves and read the addresses it shows after “Show my addresses”: those are worked out from the wallet itself." },
+    { title: 'If the record is wrong', who: 'the Tech Lead', detail: "Look in the `app_changes` and directory history for when that address was written and by which request. One row wrong after a known bug: fix the record and the bug. More than one, or a write nobody can explain: treat it as a compromise of the API or its database (playbook `api-or-cloudflare-compromised`)." },
+    { title: 'If the page stopped (`outcome: stopped`)', who: 'the Tech Lead', detail: "The page refused to trust an answer it couldn't prove: on an account root's path, or with an answer looked up on NEAR. Check the identity's links on chain (`get_identity`) and whether the NEAR RPC providers agree; a disagreement there is its own incident." },
   ],
   verify: ['The record and the wallet agree (the person sees no warning when they open the wallet again), and no further `home_address_mismatch` row for the scope.'],
   followUps: ['Note the cause and the fix in the decision log; if the database was written by someone else, follow the compromise playbook to its end.'],
@@ -1367,9 +1368,9 @@ const passkeyFirstTimeHigh: Playbook = {
     'How urgent: today.',
   ],
   steps: [
-    { title: 'Tell growth from a script', who: 'a founder', detail: "In the admin portal's usage view for the app, compare the hour's sign-ins with the days before, and ask the partner whether they launched something. Many first-time sign-ins in a short time that the partner can't explain, with none of those people coming back on a later day, is a script. The admin does not show which networks the sign-ins came from." },
-    { title: 'If it is a script', who: 'a founder', detail: "The API already holds each network address to 30 new passkeys an hour by itself. If it goes on, suspend the app's publishable key in the admin portal (`suspend`) and tell the partner; the app's other sign-in methods stop with it, so say so." },
-    { title: 'If it is real growth', who: 'a founder', detail: 'Nothing to do within the hour: the limit resets at the next clock hour. The figures live in `apps/api/src/passkey/limits.ts` (`PASSKEY_FIRST_TIME`); raising them is a code change and a deploy, decided by the Tech Lead; the per-app figures are confirmed with each partner at onboarding (docs/decisions.md D972).' },
+    { title: 'Tell growth from a script', who: 'the Tech Lead', detail: "In the admin portal's usage view for the app, compare the hour's sign-ins with the days before, and ask the partner whether they launched something. Many first-time sign-ins in a short time that the partner can't explain, with none of those people coming back on a later day, is a script. The admin does not show which networks the sign-ins came from." },
+    { title: 'If it is a script', who: 'the Tech Lead', detail: "The API already holds each network address to 30 new passkeys an hour by itself. If it goes on, suspend the app's publishable key in the admin portal (`suspend`) and tell the partner; the app's other sign-in methods stop with it, so say so." },
+    { title: 'If it is real growth', who: 'the Tech Lead', detail: 'Nothing to do within the hour: the limit resets at the next clock hour. The figures live in `apps/api/src/passkey/limits.ts` (`PASSKEY_FIRST_TIME`); raising them is a code change and a deploy, decided by the Tech Lead; the per-app figures are confirmed with each partner at onboarding (docs/decisions.md D972).' },
   ],
   verify: ['No further `passkey_first_time_high` row for the app in the next hours, or the partner confirms the sign-ups are theirs.'],
   followUps: ['If the limit was too low for a real launch, record the figure that would have fitted in the decision log.'],
@@ -1398,10 +1399,10 @@ const passkeyVerifierMismatch: Playbook = {
     'How urgent: now when `overThreshold` or `stopped` is true, today otherwise.',
   ],
   steps: [
-    { title: 'Read the refusal', who: 'a founder', detail: "Open `nearTx` in a NEAR explorer and read the contract's panic text in the failed receipt. It names the check that refused (the signature, the time, the web address, the record). If the text is not about the passkey at all (the session's times, the app's registration, a sign-in method's link, a pause), this is not a difference between the two checks: the API should not have counted it. Report the text, so it joins the list the API never counts (`apps/api/src/passkey/signer-panics.ts`)." },
-    { title: 'Find which side is wrong', who: 'a founder', detail: "A time refusal a few seconds from the edge is the clocks (the API keeps a minute's margin: `PASSKEY_RELAY_MARGIN_MS`). A web address or record refusal just after an owner action is the API's cached read of the passkey settings (it reads them again after every mismatch). Anything about the signature or the proof's bytes is a real difference between the two checks: add the case to the shared vectors (`packages/core/test/vectors/passkey-proof-v1.json`), fix the side that is wrong, and treat repeats from one network as an attack until shown otherwise." },
-    { title: 'Stop the app by hand if it goes on', who: 'a founder', detail: "If the refusals are about the passkey, keep coming, and the cause is not yet known, stop passkey sign-in for the app with the statement in docs/operations.md “Passkey brakes” (one row in `passkey_relay_stops` with no end time). Tell the partner: their people cannot sign in with a passkey until it is cleared; the app's other sign-in methods go on." },
-    { title: 'Clear a stop, only once the cause is known', who: 'a founder', detail: "A stop a person wrote holds until it is deleted. After the cause is fixed or shown harmless: `corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command \"DELETE FROM passkey_relay_stops WHERE app_id = '<app id>'\"`. An automatic stop (later) ends by itself after an hour and can be cleared the same way sooner." },
+    { title: 'Read the refusal', who: 'the Tech Lead', detail: "Open `nearTx` in a NEAR explorer and read the contract's panic text in the failed receipt. It names the check that refused (the signature, the time, the web address, the record). If the text is not about the passkey at all (the session's times, the app's registration, a sign-in method's link, a pause), this is not a difference between the two checks: the API should not have counted it. Report the text, so it joins the list the API never counts (`apps/api/src/passkey/signer-panics.ts`)." },
+    { title: 'Find which side is wrong', who: 'the Tech Lead', detail: "A time refusal a few seconds from the edge is the clocks (the API keeps a minute's margin: `PASSKEY_RELAY_MARGIN_MS`). A web address or record refusal just after an owner action is the API's cached read of the passkey settings (it reads them again after every mismatch). Anything about the signature or the proof's bytes is a real difference between the two checks: add the case to the shared vectors (`packages/core/test/vectors/passkey-proof-v1.json`), fix the side that is wrong, and treat repeats from one network as an attack until shown otherwise." },
+    { title: 'Stop the app by hand if it goes on', who: 'the Tech Lead', detail: "If the refusals are about the passkey, keep coming, and the cause is not yet known, stop passkey sign-in for the app with the statement in docs/operations.md “Passkey brakes” (one row in `passkey_relay_stops` with no end time). Tell the partner: their people cannot sign in with a passkey until it is cleared; the app's other sign-in methods go on." },
+    { title: 'Clear a stop, only once the cause is known', who: 'the Tech Lead', detail: "A stop a person wrote holds until it is deleted. After the cause is fixed or shown harmless: `corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command \"DELETE FROM passkey_relay_stops WHERE app_id = '<app id>'\"`. An automatic stop (later) ends by itself after an hour and can be cleared the same way sooner." },
   ],
   verify: ['A passkey sign-in to the app succeeds, and no further `passkey_verifier_mismatch` row follows it.'],
   followUps: ['Record the cause in the decision log; a real difference between the two checks becomes a shared vector before the fix merges.'],

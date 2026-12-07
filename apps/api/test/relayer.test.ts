@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_GAS_TGAS, LINKED_LOGIN_TGAS, TGAS, gasEnvVar, gasFor } from '../src/gas.ts';
 import { ALREADY_RELAYED, GOVERNANCE_METHODS, NOT_RELAYED_METHODS, POOL_METHODS, type Pool, UPDATER_METHODS } from '../src/relayer-config.ts';
 import { CLAIM_MEMORY_MS, MAX_REMEMBERED_CLAIMS, NONCE_RESERVATION, type RelayerKey, type RelayResult, parseRelayerKeys } from '../src/relayer-key.ts';
-import { claimId, claimKeyIndex, pickKeyIndex, relay, relayerKeyCount, relayerKeyName } from '../src/relayer-pool.ts';
+import { RELAY_DEADLINE_GRACE_MS, claimId, claimKeyIndex, pickKeyIndex, relay, relayerKeyCount, relayerKeyName } from '../src/relayer-pool.ts';
 import { clearViewCaches } from '../src/views.ts';
 import { appHeaders, call, chain, seedApp, seedPlan, sessionBody, uid } from './helpers.ts';
 import { NearMock } from './near-mock.ts';
@@ -970,5 +970,216 @@ describe('relayer pool', () => {
       expect(min).toBeGreaterThan(before.get(pk)!);
       expectConsecutive(nonces, min);
     }
+  });
+});
+
+describe('a relay with an overall deadline (`notAfterMs`, D972: passkey logins only; every other caller gives none)', () => {
+  const dropFirst = (near: NearMock, onFirst: () => void) => {
+    let first = true;
+    near.onSendTx = (tx) => {
+      if (!first) return undefined;
+      first = false;
+      // A higher nonce of this key was included first: this tx is gone from the pool (never executed).
+      near.akNonce.set(tx.publicKey, tx.nonce + 1n);
+      onFirst();
+      return { error: { name: 'HANDLER_ERROR', cause: { name: 'TIMEOUT_ERROR' }, message: 'Timeout', data: 'TIMEOUT' } };
+    };
+  };
+
+  /** A clock that keeps running and can be moved on (the drop check needs time to pass between its two reads). */
+  const movableClock = () => {
+    const real = Date.now.bind(Date);
+    let ahead = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => real() + ahead);
+    return {
+      get now() {
+        return real() + ahead;
+      },
+      advance: (ms: number) => void (ahead += ms),
+    };
+  };
+
+  it('already past: nothing is signed or sent, the answer is `timeout` with `notSent`', async () => {
+    const near = new NearMock();
+    near.install();
+    const res = (await freshKeyStub().relay('session', 0, revokeCall(1), 'r', undefined, Date.now() - 1)) as RelayResult;
+    expect(res).toMatchObject({ ok: false, status: 504, code: 'timeout', notSent: true });
+    expect(near.rpcMethods).not.toContain('send_tx');
+    expect(near.sent).toEqual([]);
+  });
+
+  it('a dropped transaction is not sent again once the deadline has passed; with no deadline the same case is retried as before', async () => {
+    const near = new NearMock();
+    near.defaultNonce = 50n;
+    near.install();
+    const clock = movableClock();
+    const notAfterMs = clock.now + 150_000;
+    dropFirst(near, () => clock.advance(150_001));
+    const late = (await freshKeyStub().relay('session', 0, revokeCall(1), 'r', undefined, notAfterMs)) as RelayResult;
+    expect(late).toMatchObject({ ok: false, status: 504, code: 'timeout' });
+    expect(late.ok === false && late.nearTx).toBeTruthy();
+    expect(near.rpcMethods.filter((m) => m === 'send_tx')).toHaveLength(1);
+    expect(near.sent).toEqual([]);
+    // Before the deadline the retry is made, as for every caller.
+    dropFirst(near, () => clock.advance(1000));
+    const inTime = (await freshKeyStub().relay('session', 0, revokeCall(2), 'r', undefined, clock.now + 150_000)) as RelayResult;
+    expect(inTime.ok).toBe(true);
+    // No deadline given (a Google or email login, an owner action, Home): however late, one retry, as before.
+    dropFirst(near, () => clock.advance(3_600_000));
+    const none = (await freshKeyStub().relay('session', 0, revokeCall(3))) as RelayResult;
+    expect(none.ok).toBe(true);
+    expect(near.sent).toHaveLength(2);
+  });
+
+  it('a stale nonce is not retried once the deadline has passed; with no deadline it is', async () => {
+    const near = new NearMock();
+    near.defaultNonce = 10n;
+    near.install();
+    const clock = movableClock();
+    const stub = freshKeyStub();
+    expect(((await stub.relay('session', 0, revokeCall(1))) as RelayResult).ok).toBe(true);
+    near.akNonce.set(publicKeyOf(0), 200n);
+    const notAfterMs = clock.now + 150_000;
+    // The deadline passes while the node is looking at the transaction (its first read of the key's nonce: the object
+    // is warm, so it reads nothing before the send).
+    const read = near.akNonce.get.bind(near.akNonce);
+    let armed = true;
+    near.akNonce.get = (k) => {
+      if (armed) clock.advance(150_001);
+      armed = false;
+      return read(k);
+    };
+    const sends = () => near.rpcMethods.filter((m) => m === 'send_tx').length;
+    const before = sends();
+    const late = (await stub.relay('session', 0, revokeCall(2), 'r', undefined, notAfterMs)) as RelayResult;
+    // Given up with the transaction's hash (the node refused it for its nonce, so it never ran): no second send.
+    expect(late.ok).toBe(false);
+    expect(late.ok === false && ['timeout', 'relayer_busy']).toContain(late.ok === false ? late.code : '');
+    expect(sends() - before).toBe(1);
+    // The same state with no deadline: re-read and sent once more.
+    const again = (await stub.relay('session', 0, revokeCall(3))) as RelayResult;
+    expect(again.ok).toBe(true);
+    expect(near.sent.at(-1)!.nonce).toBe(201n);
+  });
+
+  it('a broadcast that never answers is given up at the deadline, not after the RPC’s own 20 s per endpoint', async () => {
+    const near = new NearMock();
+    near.install();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    near.onSendTx = async () => {
+      await held;
+      return undefined;
+    };
+    const started = performance.now();
+    const res = (await freshKeyStub().relay('session', 0, revokeCall(1), 'r', undefined, Date.now() + 400)) as RelayResult;
+    expect(res).toMatchObject({ ok: false, status: 504, code: 'timeout' });
+    expect(res.ok === false && res.nearTx).toBeTruthy();
+    expect(res.ok === false && res.notSent).toBeFalsy();
+    expect(performance.now() - started).toBeLessThan(10_000);
+    release();
+  });
+
+  it('an outcome poll (`tx`) that never answers is given up at the deadline too, with the transaction’s hash', async () => {
+    const near = new NearMock();
+    near.sendTxTimesOut = true;
+    near.install();
+    // Every `tx` status read hangs (a node that accepts the connection and never answers); everything else is the mock's.
+    const mock = globalThis.fetch as unknown as { getMockImplementation(): typeof fetch };
+    const inner = mock.getMockImplementation();
+    let polls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const body = typeof init?.body === 'string' ? init.body : '';
+      if (body.includes('"method":"tx"')) {
+        polls++;
+        return new Promise<Response>(() => undefined);
+      }
+      return inner(input, init);
+    });
+    const started = performance.now();
+    const res = (await freshKeyStub().relay('session', 0, revokeCall(1), 'r', undefined, Date.now() + 500)) as RelayResult;
+    expect(res).toMatchObject({ ok: false, status: 504, code: 'timeout' });
+    expect(res.ok === false && res.nearTx).toBeTruthy();
+    expect(res.ok === false && res.notSent).toBeFalsy();
+    expect(polls).toBeGreaterThan(0);
+    // Far sooner than the RPC's own 20 s for one poll on one endpoint, and than the 60 s outcome wait.
+    expect(performance.now() - started).toBeLessThan(10_000);
+  });
+
+  it('a copy waiting behind the original stops waiting at its deadline', async () => {
+    const near = new NearMock();
+    near.install();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    near.onSendTx = async () => {
+      await held;
+      return undefined;
+    };
+    const stub = freshKeyStub();
+    const id = `claim-${uid()}`;
+    const original = stub.relay('session', 0, revokeCall(1), 'r1', id) as Promise<RelayResult>;
+    await until(() => near.rpcMethods.includes('send_tx'));
+    const copy = (await stub.relay('session', 0, revokeCall(1), 'r2', id, Date.now() + 300)) as RelayResult;
+    expect(copy).toMatchObject({ ok: false, code: 'timeout', notSent: true });
+    release();
+    expect((await original).ok).toBe(true);
+  });
+
+  describe('the pool', () => {
+    const sessionPublicKey = Array(32).fill(0).map((_, i) => (i * 17 + 3) % 256);
+    const claim = { sessionPublicKey, expiresAtMs: 1000, counter: 1 };
+    const derive = { method: 'derive_key', args: {} };
+    function scripted(answer: (index: number, call: number) => Promise<RelayResult>) {
+      const calls: { index: number; args: number; notAfterMs: unknown }[] = [];
+      const ns = {
+        idFromName: (name: string) => name,
+        get: () => ({
+          relay: (...args: unknown[]) => {
+            calls.push({ index: args[1] as number, args: args.length, notAfterMs: args[5] });
+            return answer(args[1] as number, calls.length);
+          },
+        }),
+      };
+      return { calls, e: { ...env, RELAYER_KEY: ns as unknown as typeof env.RELAYER_KEY } };
+    }
+    const unavailable: RelayResult = { ok: false, status: 502, code: 'near_unavailable', error: 'x' };
+    const ok: RelayResult = { ok: true, result: {}, nearTx: 'tx', relayerPk: 'pk', relayerNonce: '1' };
+
+    it('no failover to the next key once the deadline has passed; before it, and with no deadline, the failover is made as before', async () => {
+      const failing = () => scripted((_i, n) => Promise.resolve(n === 1 ? unavailable : ok));
+      const late = failing();
+      const clock = testClock();
+      const notAfterMs = clock.now + 150_000;
+      const slow = scripted((_i, n) => {
+        if (n === 1) clock.advance(150_001);
+        return Promise.resolve(n === 1 ? unavailable : ok);
+      });
+      expect(await relay(slow.e, 'session', derive, 'r', claim, { notAfterMs })).toMatchObject({ ok: false, code: 'near_unavailable' });
+      expect(slow.calls).toHaveLength(1);
+      expect(slow.calls[0]).toMatchObject({ args: 6, notAfterMs });
+      expect(await relay(late.e, 'session', derive, 'r', claim, { notAfterMs: clock.now + 150_000 })).toMatchObject({ ok: true });
+      expect(late.calls).toHaveLength(2);
+      // No deadline: the object is called exactly as before (five arguments), and the failover is made however late.
+      const plain = scripted((_i, n) => {
+        if (n === 1) clock.advance(3_600_000);
+        return Promise.resolve(n === 1 ? unavailable : ok);
+      });
+      expect(await relay(plain.e, 'session', derive, 'r', claim)).toMatchObject({ ok: true });
+      expect(plain.calls.map((c) => [c.args, c.notAfterMs])).toEqual([
+        [5, undefined],
+        [5, undefined],
+      ]);
+    });
+
+    it('an object that never answers: the caller has its answer by the deadline and the grace, `timeout`, and does not fail over', { timeout: 30_000 }, async () => {
+      const never = scripted(() => new Promise<RelayResult>(() => undefined));
+      const started = performance.now();
+      const out = await relay(never.e, 'session', derive, 'r', claim, { notAfterMs: Date.now() + 200 });
+      expect(out).toMatchObject({ ok: false, status: 504, code: 'timeout' });
+      expect(never.calls).toHaveLength(1);
+      const took = performance.now() - started;
+      expect(took).toBeGreaterThanOrEqual(RELAY_DEADLINE_GRACE_MS);
+      expect(took).toBeLessThan(RELAY_DEADLINE_GRACE_MS + 15_000);
+    });
   });
 });

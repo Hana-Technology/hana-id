@@ -291,15 +291,21 @@ describe('verify-lock: one lock per clone', () => {
     expect(lockDir(testTempDir('plain-'))).toBeNull();
 
     const live = alive(101);
-    const holder = held(await acquireLock({ dir: lockDir(main)!, cwd: main, label: 'verify (default)', pid: 101, isAlive: live }));
+    const holder = held(await acquireLock({ dir: lockDir(main)!, cwd: main, label: 'verify, default tier', pid: 101, isAlive: live }));
     const lines: string[] = [];
     const quick = { env: { HANA_VERIFY_LOCK_WAIT_MIN: '0' }, log: (l: string) => lines.push(l), lockOptions: { onExit: false, isAlive: live } };
     const fromWorktree = await V.takeLock({ lock: true, mode: 'default' }, { root: wt, ...quick });
     expect(fromWorktree.ok).toBe(false);
-    expect((fromWorktree as GaveUp).message).toContain(`held by pid 101 in ${main} (verify (default))`);
+    expect((fromWorktree as GaveUp).message).toContain(`held by pid 101 in ${main} (verify, default tier)`);
     const fromOther = held(await V.takeLock({ lock: true, mode: 'default' }, { root: other, ...quick }));
-    expect(JSON.parse(readFileSync(join(lockDir(other)!, 'lock'), 'utf8'))).toMatchObject({ cwd: other, label: 'verify (default)' });
+    expect(JSON.parse(readFileSync(join(lockDir(other)!, 'lock'), 'utf8'))).toMatchObject({ cwd: other, label: 'verify, default tier' });
     fromOther.release();
+    // The label as verify writes it for --full and --quick.
+    for (const mode of ['full', 'quick']) {
+      const r = held(await V.takeLock({ lock: true, mode }, { root: other, ...quick }));
+      expect(JSON.parse(readFileSync(join(lockDir(other)!, 'lock'), 'utf8')).label).toBe(`verify --${mode}`);
+      r.release();
+    }
     holder.release();
     // Nothing is left in either working tree.
     expect(git(main, 'status', '--porcelain', '--ignored')).toBe('');

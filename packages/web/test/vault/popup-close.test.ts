@@ -396,10 +396,12 @@ describe('the vault acks each signal it takes (D400)', () => {
     const b = new Browser();
     enableEmail(b.backend, issuer);
     const t = await tab(b);
-    void t.request('hana_login');
+    const pending = t.request('hana_login');
     const run = await popupHello(t);
     for (const stage of ['google', 'back', 'google', 'email_code', 'relayed'] as const) t.dispatch({ data: { v: 1, t: 'hana:auth-progress', stage }, origin: ENV.authOrigin, source: run.popup });
     expect(acks(run)).toEqual(['google', 'back', 'google', 'email_code', 'relayed'].map((stage) => [{ v: 1, t: 'hana:auth-progress-ack', stage }, ENV.authOrigin]));
+    expect((await t.request('hana_cancelLogin')).result).toBeNull();
+    expect((await pending).error).toMatchObject({ code: 'login_cancelled' });
   });
 
   it('never for a signal it doesn’t take: another window, another origin, before the hello, after the login ended', async () => {
@@ -426,10 +428,13 @@ describe('the vault acks each signal it takes (D400)', () => {
     enableEmail(b.backend, issuer);
     const t = await tab(b, { ...EMAIL_ENV, rpcFallback: RPC_FALLBACK });
     await login(t, g);
-    void t.request('hana_linkAccount', { method: 'email' });
+    const pending = t.request('hana_linkAccount', { method: 'email' });
     const run = await popupHello(t);
     signal(t, run, 'google');
     expect(acks(run)).toEqual([[{ v: 1, t: 'hana:auth-progress-ack', stage: 'google' }, ENV.authOrigin]]);
+    // A link task ends with a sign-out (hana_cancelLogin is the sign-in's).
+    expect((await t.request('hana_logout')).error).toBeUndefined();
+    expect((await pending).error).toMatchObject({ code: 'login_cancelled' });
   });
 
   it('a popup that can’t be posted to any more is no error: the signal still counts', async () => {
@@ -446,6 +451,7 @@ describe('the vault acks each signal it takes (D400)', () => {
     await pause(200);
     expect(settled()).toBe(false);
     expect((await t.request('hana_cancelLogin')).result).toBeNull();
+    expect((await pending).error).toMatchObject({ code: 'login_cancelled' });
   });
 });
 

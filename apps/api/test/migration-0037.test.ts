@@ -11,7 +11,10 @@ import { beforeAll, describe, expect, it } from 'vitest';
 const db = env.FRESH_DB;
 const FILE = '0037_home_address_mismatch.sql';
 const NEW_KIND = 'home_address_mismatch';
-const OLD_KINDS = SECURITY_EVENT_KINDS.filter((k) => k !== NEW_KIND);
+/** Kinds later migrations add (0039, D972): not in 0037's list. */
+const LATER_KINDS: readonly string[] = ['passkey_first_time_high', 'passkey_verifier_mismatch'];
+const KINDS_AT_0037 = SECURITY_EVENT_KINDS.filter((k) => !LATER_KINDS.includes(k));
+const OLD_KINDS = KINDS_AT_0037.filter((k) => k !== NEW_KIND);
 type Obj = { type: string; name: string; tbl_name: string; sql: string | null };
 const schema = async (): Promise<Map<string, Obj>> =>
   new Map((await db.prepare("SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%' ORDER BY name").all<Obj>()).results.map((r) => [r.name, r]));
@@ -63,10 +66,10 @@ describe('migration 0037_home_address_mismatch', () => {
     expect([...after.keys()].sort()).toEqual([...before.keys()].sort());
   });
 
-  it('the CHECK list is console-core’s SECURITY_EVENT_KINDS; the new kind is taken, an unknown one refused', async () => {
+  it('the CHECK list is console-core’s SECURITY_EVENT_KINDS as they stood at 0037; the new kind is taken, an unknown one refused', async () => {
     const sql = (await schema()).get('security_events')!.sql!;
     const kinds = [.../kind\s+TEXT NOT NULL CHECK \(kind IN \(([^)]*)\)\)/u.exec(sql)![1]!.matchAll(/'([^']*)'/gu)].map((m) => m[1]);
-    expect([...kinds].sort()).toEqual([...SECURITY_EVENT_KINDS].sort());
+    expect([...kinds].sort()).toEqual([...KINDS_AT_0037].sort());
     expect(await accepted("INSERT INTO security_events (id, detected_at, kind, scope_id, detail_json) VALUES ('se_new', 1, ?1, 's_t', '{}')", NEW_KIND)).toBe(true);
     expect(await accepted("INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES ('se_x', 1, 'home_other', '{}')")).toBe(false);
     expect(await accepted("INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES ('se_y', 1, ?1, 'not json')", NEW_KIND)).toBe(false);

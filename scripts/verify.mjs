@@ -953,7 +953,8 @@ export async function takeLock(o, { env = process.env, root = ROOT, log = consol
     log('verify: not a git checkout: running without the verify lock.');
     return { ok: true, skipped: 'not a git checkout' };
   }
-  const label = `verify ${o.mode === 'default' ? '(default)' : `--${o.mode}`}`;
+  // As the waiting lines show it, in brackets: `verify, default tier`, `verify --full`, `verify --quick`.
+  const label = o.mode === 'default' ? 'verify, default tier' : `verify --${o.mode}`;
   return acquire({ dir, cwd: root, label, log, ...lockLimits(env), onExit: true, ...lockOptions });
 }
 

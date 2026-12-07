@@ -242,6 +242,9 @@ export const SECURITY_EVENT_TITLES: Readonly<Record<(typeof SECURITY_EVENT_KINDS
   shared_scope_unmarked: 'A shared wallet’s mark was removed by hand',
   // D967: Passport Home found a wallet's own address differs from Journear's record (migration 0037).
   home_address_mismatch: 'Passport Home: a wallet’s address differs from Journear’s record',
+  // D972: the passkey brakes at POST /v1/login (migration 0039).
+  passkey_first_time_high: 'Passkeys: many new passkey sign-ups for one app',
+  passkey_verifier_mismatch: 'Passkeys: the contract refused a sign-in the API had accepted',
 };
 
 /** A security event's kind in words; an unknown kind reads as its own words. */

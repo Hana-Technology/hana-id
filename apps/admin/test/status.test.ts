@@ -997,8 +997,43 @@ describe('the route', () => {
   it('crosses the real API, console and email issuer Workers: their health methods answer (the D1 tiles green)', async () => {
     vi.restoreAllMocks();
     await stubWorld();
-    const real = envWith({ HANA_BUILD: BUILD, NEAR_RPC_FALLBACK: FALLBACK, USAGE_DB: { connectionString: 'postgresql://stub' } as unknown as Hyperdrive });
+    // The real Workers answer (their methods cross, their D1 queries run); only the time each measured for its query is
+    // set, to 5 ms, before the page judges it: on a loaded machine a real query took over DB_SLOW_MS (1 s) and the tile
+    // read "slow" (2026-12-07, D956's dated line). The slow rule has its own test with set times ("a D1 that fails its
+    // probe is red; a slow one amber").
+    type Db = { ok: boolean; latencyMs: number };
+    const measured: number[] = [];
+    const fast = (d: Db): Db => {
+      measured.push(d.latencyMs);
+      return { ...d, latencyMs: 5 };
+    };
+    const real = envWith({
+      HANA_BUILD: BUILD,
+      NEAR_RPC_FALLBACK: FALLBACK,
+      USAGE_DB: { connectionString: 'postgresql://stub' } as unknown as Hyperdrive,
+      API: overrideBinding(env.API, {
+        systemStatus: async (...a: unknown[]) => {
+          const s = (await (env.API.systemStatus as (...x: unknown[]) => Promise<unknown>)(...a)) as { hotDb: Db };
+          return { ...s, hotDb: fast(s.hotDb) };
+        },
+      }),
+      CONSOLE: overrideBinding(env.CONSOLE, {
+        health: async (...a: unknown[]) => {
+          const s = (await (env.CONSOLE.health as (...x: unknown[]) => Promise<unknown>)(...a)) as { db: Db };
+          return { ...s, db: fast(s.db) };
+        },
+      }),
+      ISSUER: overrideBinding(env.ISSUER!, {
+        health: async (...a: unknown[]) => {
+          const s = (await (env.ISSUER!.health as (...x: unknown[]) => Promise<unknown>)(...a)) as { db: Db };
+          return { ...s, db: fast(s.db) };
+        },
+      }),
+    });
     const a = await buildStatus(real, staff, await staffJwt(), NOW);
+    // Each Worker answered with a measured time of its own (a number, whatever the machine's load).
+    expect(measured).toHaveLength(3);
+    for (const ms of measured) expect(Number.isFinite(ms) && ms >= 0, String(ms)).toBe(true);
     expect(tile(a, 'hot-db').state).toBe('ok');
     expect(tile(a, 'console-db').state).toBe('ok');
     expect(tile(a, 'issuer-db').state).toBe('ok');

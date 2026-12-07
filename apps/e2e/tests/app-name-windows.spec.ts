@@ -12,6 +12,7 @@
 import type { Page } from '@playwright/test';
 import { API_URL, AUTH_ORIGIN, GOOGLE_CLIENT_ID, PARTNER_ORIGIN } from '../src/stack.ts';
 import { approve, chooseAccount, clickAction, clickLauncher, clickMayClose, expect, fontsLoaded, login, newApp, okValue, openPartner, runAction, test } from './fixtures.ts';
+import { readableMarkup } from './address-leaks.ts';
 import { HOME_CORS, homeRow, routeApps, signIn } from './home-steps.ts';
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
@@ -30,11 +31,15 @@ const PAGE_SIZES = [
 const rand = (): string => Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => 'hjkmnpqrstuvwxyz'[b % 16]).join('');
 const newSub = (): string => `1${Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => String(b % 10)).join('')}`;
 
-/** Nothing of the stored name in the window: not in its text, its markup or its title. */
+/**
+ * Nothing of the stored name in the window: not in its text, its markup or its title. The 4-character piece is looked
+ * for in the markup no one reads taken out (address-leaks.ts `readableMarkup`, 2026-12-07): the build id in a `<meta>`
+ * is hex and could hold it by chance on some commit. The 8-character pieces are looked for in all of the markup.
+ */
 async function expectNoAddressName(p: Page): Promise<void> {
-  const { html, title } = await p.evaluate(() => ({ html: document.documentElement.outerHTML.toLowerCase(), title: document.title.toLowerCase() }));
+  const { html, title } = await p.evaluate(() => ({ html: document.documentElement.outerHTML, title: document.title.toLowerCase() }));
   for (const piece of ['9f1e', '4b7a0c3d', '8c9d0e1f']) {
-    expect(html, piece).not.toContain(piece);
+    expect((piece.length < 8 ? readableMarkup(html) : html).toLowerCase(), piece).not.toContain(piece);
     expect(title, piece).not.toContain(piece);
   }
 }

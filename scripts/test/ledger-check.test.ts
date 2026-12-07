@@ -8,7 +8,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { APP_CHANGE_KINDS, SECURITY_EVENT_KINDS } from '@hana-id/console-core';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { CliError } from '../lib/cli.ts';
 import { type Checkout, type FeedState, type LedgerCheckDeps, type LedgerSnapshot, FEED_CURSOR_KEYS, VERDICT_EXIT, KIND_TRIGGERS, LEDGER_TABLES, SECURITY_EVENT_KINDS_AT_0021, SECURITY_EVENT_KIND_STEPS, compareSnapshots, expectedTableSql, ledgerCheck, levelOf, lifecycleProblem, pageSql, referenceSchema, securityEventsLevel, takeSnapshot } from '../lib/ledger-check.ts';
 import { MIGRATIONS_DIR, newHotDb } from './hot-db.ts';
@@ -141,18 +141,34 @@ describe('ledger-check: snapshot and compare around migration 0027', () => {
     expect(text).not.toContain('sub-1"');
   });
 
-  it('a rebuild that loses a row, changes one, moves a job-written column as no job does, renumbers seq, drops a table rule, or drops or alters an index or trigger: roll back', async () => {
-    for (const [what, mutate, finding] of BROKEN) {
-      const db = populated();
-      const before = await snap(db);
+  // 2026-12-07 (D956's dated line): the 20 broken rebuilds ran in one test, each on a database built afresh (every
+  // migration to 0026, then the rows: 60% of the test's 0.5 s on a quiet machine), and it passed vitest's 5 s only until
+  // the unit tests' other lanes loaded the machine. Now the database and its snapshot are made once, and each rebuild is
+  // a test of its own run inside a savepoint that is rolled back after it; the last test checks nothing was left behind.
+  describe('a rebuild that loses a row, changes one, moves a job-written column as no job does, renumbers seq, drops a table rule, or drops or alters an index or trigger: roll back', () => {
+    let db: DatabaseSync;
+    let before: LedgerSnapshot;
+    beforeAll(async () => {
+      db = populated();
+      before = await snap(db);
+    });
+    it.each(BROKEN)('%s', async (what, mutate, finding) => {
       const bad = mutate(UNCHECKED);
       expect(bad, what).not.toBe(UNCHECKED);
-      db.exec(bad);
-      const c = compareSnapshots(before, await snap(db));
-      expect(c.verdict, what).toBe('roll_back');
-      expect(c.lines.join('\n'), what).toMatch(finding);
-      expect(c.lines.at(-1), what).toMatch(/^Verdict: ROLL BACK/u);
-    }
+      db.exec('SAVEPOINT broken');
+      try {
+        db.exec(bad);
+        const c = compareSnapshots(before, await snap(db));
+        expect(c.verdict, what).toBe('roll_back');
+        expect(c.lines.join('\n'), what).toMatch(finding);
+        expect(c.lines.at(-1), what).toMatch(/^Verdict: ROLL BACK/u);
+      } finally {
+        db.exec('ROLLBACK TO broken; RELEASE broken');
+      }
+    });
+    it('each rebuild was rolled back: the database is as it was made', async () => {
+      expect(await snap(db)).toEqual(before);
+    });
   });
 
   it('the jobs’ writes in between (a notice acknowledged, an event emailed, new rows): kept, each named', async () => {
@@ -587,6 +603,42 @@ describe('ledger-check: a snapshot taken at any level from 0021 to 0026 (D924)',
     expect(() => broken.exec(`BEGIN; ${sql37.replace("'label_live', ", '')}`)).toThrow(/CHECK constraint failed/u);
     broken.exec('ROLLBACK');
     broken.exec(sql37.replace('CREATE INDEX security_events_unnotified ON security_events (notified_at);', ''));
+    const bad = compareSnapshots(bBefore, { ...(await snap(broken)), applied: toAfter }, ref(toAfter), ref(toBefore));
+    expect(bad.verdict).toBe('roll_back');
+    expect(bad.lines.join('\n')).toMatch(/MISSING index security_events_unnotified/u);
+  });
+
+  it('D972: 0039 (two new passkey tables, security_events rebuilt with two passkey kinds) leaves every ledger row as it was: a snapshot taken just before 0039, or at 0035, compared after it is identical, the kinds at 0039 after; a kind left out is a rollback', async () => {
+    const db = populated('0027');
+    applyRange(db, '0027', '0036');
+    const to35 = FILES.filter((f) => f < '0036');
+    const at35 = { ...(await snap(db)), applied: to35 };
+    applyRange(db, '0036', '0039');
+    const toBefore = FILES.filter((f) => f < '0039');
+    const atBefore = { ...(await snap(db)), applied: toBefore };
+    applyRange(db, '0039', '0040');
+    const toAfter = FILES.filter((f) => f < '0040');
+    const atAfter = { ...(await snap(db)), applied: toAfter };
+    expect(levelOf(toAfter, FILES)).toBe(file('0039'));
+    const ref = (applied: readonly string[]) => referenceSchema(MIGRATIONS_DIR, levelOf(applied, FILES));
+    for (const [from, applied, was] of [[atBefore, toBefore, '0037'], [at35, to35, '0027']] as const) {
+      const c = compareSnapshots(from, atAfter, ref(toAfter), ref(applied));
+      expect(c.verdict, c.lines.join('\n')).toBe('identical');
+      expect(c.lines.join('\n')).toContain(`security_events' kinds: at migration ${was} before, 0039 after`);
+      expect(c.lines.join('\n')).not.toMatch(/MISSING|UNEXPECTED|CHANGED|UNKNOWN LEVEL/u);
+      for (const t of LEDGER_TABLES) expect(atAfter.tables[t.name]!.sha256, t.name).toBe(from.tables[t.name]!.sha256);
+    }
+    expect(securityEventsLevel(atAfter.schema.security_events!.sql!)).toBe('0039');
+    const tables = (db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'passkey_%' ORDER BY name").all() as { name: string }[]).map((r) => r.name);
+    expect(tables).toEqual(['passkey_relay_stops', 'passkey_seen']);
+    // A rebuild that left a kind out can't copy that kind's rows; one that left the index out is a rollback.
+    const broken = populated('0027');
+    applyRange(broken, '0027', '0039');
+    const bBefore = { ...(await snap(broken)), applied: toBefore };
+    const sql39 = readFileSync(join(MIGRATIONS_DIR, file('0039')), 'utf8');
+    expect(() => broken.exec(`BEGIN; ${sql39.replace("'label_live', ", '')}`)).toThrow(/CHECK constraint failed/u);
+    broken.exec('ROLLBACK');
+    broken.exec(sql39.replace('CREATE INDEX security_events_unnotified ON security_events (notified_at);', ''));
     const bad = compareSnapshots(bBefore, { ...(await snap(broken)), applied: toAfter }, ref(toAfter), ref(toBefore));
     expect(bad.verdict).toBe('roll_back');
     expect(bad.lines.join('\n')).toMatch(/MISSING index security_events_unnotified/u);

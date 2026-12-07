@@ -266,6 +266,15 @@ describe('wrangler.jsonc', () => {
     expect((wranglerConfig(loadEnv('sandbox-dev'), LOCAL_D1_ID) as { vars: Record<string, string> }).vars.PARTNER_LABELS).toBeUndefined();
   });
 
+  it('never writes PASSKEYS (D972): passkey sign-in at /v1/login stays off in every generated config, whatever the manifest says, until the manifest gets its own switch', () => {
+    const vars = (m: unknown) => (wranglerConfig(manifestSchema.parse(m), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
+    for (const m of [manifest, { ...manifest, partnerLabels: { enabled: true } }]) expect(vars(m)).not.toHaveProperty('PASSKEYS');
+    expect((wranglerConfig(loadEnv('sandbox-dev'), LOCAL_D1_ID) as { vars: Record<string, string> }).vars).not.toHaveProperty('PASSKEYS');
+    // Neither the generator nor the secrets file it writes names the variable at all.
+    const source = readFileSync(new URL('../gen-wrangler.ts', import.meta.url), 'utf8');
+    expect(source).not.toMatch(/PASSKEYS/u);
+  });
+
   it('writes HANA_ORG_ID only when the manifest names Hana’s own org', () => {
     const vars = (m: unknown) => (wranglerConfig(manifestSchema.parse(m), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
     expect(vars(manifest).HANA_ORG_ID).toBeUndefined();

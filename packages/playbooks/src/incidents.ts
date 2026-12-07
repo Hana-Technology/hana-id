@@ -1352,7 +1352,7 @@ const passkeyFirstTimeHigh: Playbook = {
   id: 'passkey-first-time-high',
   title: 'Passkeys: many new passkey sign-ups for one app',
   kind: 'incident',
-  severity: 'medium',
+  severity: 'warning',
   status: 'live',
   summary:
     "A `passkey_first_time_high` security event: in one clock hour an app passed 80% of its limit on first-time passkey sign-ins (a passkey the app has not seen before, or any sign-up). A passkey costs nothing to make, so a script can make “users” without limit; the limit is what keeps that from spending the relayer's NEAR. Written only where passkey sign-in is on (the API's `PASSKEYS` switch, off in every env today, D972).",
@@ -1380,7 +1380,7 @@ const passkeyVerifierMismatch: Playbook = {
   id: 'passkey-verifier-mismatch',
   title: 'Passkeys: the contract refused a sign-in the API had accepted',
   kind: 'incident',
-  severity: 'high',
+  severity: 'critical',
   status: 'live',
   summary:
     "A `passkey_verifier_mismatch` security event: the API checked a passkey sign-in, found it good, paid to relay it, and the contract refused it. The two checks are held to the same test vectors, so this should not happen: either they have drifted apart (a bug, or a contract upgrade the API does not match), or someone has found an input they read differently and is using it to spend the relayer's NEAR. Written only where passkey sign-in is on (the API's `PASSKEYS` switch, off in every env today, D972).",

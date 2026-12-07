@@ -67,8 +67,8 @@ alert kind means: `docs/operations.md` "Watchdog alerts (runbook)".
 | [A network’s platform key reached a limit](#platform-quota) | warning | — |
 | [Many failed requests for one platform key](#platform-auth-failures) | warning | — |
 | [Passport Home: a wallet’s address differs from Journear’s record](#home-address-mismatch) | critical | — |
-| [Passkeys: many new passkey sign-ups for one app](#passkey-first-time-high) | medium | — |
-| [Passkeys: the contract refused a sign-in the API had accepted](#passkey-verifier-mismatch) | high | — |
+| [Passkeys: many new passkey sign-ups for one app](#passkey-first-time-high) | warning | — |
+| [Passkeys: the contract refused a sign-in the API had accepted](#passkey-verifier-mismatch) | critical | — |
 | [`KEYS_UPDATER_KEY` stolen (API secrets leaked)](#updater-key-stolen) | critical | — |
 | [A relayer key stolen (session pool or owner pool)](#relayer-key-stolen) | warning | — |
 | [`VAULT_KEK` leaked (and routine rotation)](#vault-kek-leaked) | critical | — |
@@ -2107,7 +2107,7 @@ A `home_address_mismatch` security event: Passport Home opened a wallet (to show
 
 ### Passkeys: many new passkey sign-ups for one app
 
-`passkey-first-time-high` · medium
+`passkey-first-time-high` · warning
 
 A `passkey_first_time_high` security event: in one clock hour an app passed 80% of its limit on first-time passkey sign-ins (a passkey the app has not seen before, or any sign-up). A passkey costs nothing to make, so a script can make “users” without limit; the limit is what keeps that from spending the relayer's NEAR. Written only where passkey sign-in is on (the API's `PASSKEYS` switch, off in every env today, D972).
 
@@ -2144,7 +2144,7 @@ A `passkey_first_time_high` security event: in one clock hour an app passed 80% 
 
 ### Passkeys: the contract refused a sign-in the API had accepted
 
-`passkey-verifier-mismatch` · high
+`passkey-verifier-mismatch` · critical
 
 A `passkey_verifier_mismatch` security event: the API checked a passkey sign-in, found it good, paid to relay it, and the contract refused it. The two checks are held to the same test vectors, so this should not happen: either they have drifted apart (a bug, or a contract upgrade the API does not match), or someone has found an input they read differently and is using it to spend the relayer's NEAR. Written only where passkey sign-in is on (the API's `PASSKEYS` switch, off in every env today, D972).
 

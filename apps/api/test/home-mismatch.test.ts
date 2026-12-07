@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HOME_MISMATCH_ENDPOINT, HOME_MISMATCH_PER_KEY_MINUTE, parseMismatchReport } from '../src/home/mismatch.ts';
 import { clearIdentitySignerCache } from '../src/identity/signer.ts';
 import { clearViewCaches } from '../src/views.ts';
-import { GOOGLE_ISS, call, chain, google } from './helpers.ts';
+import { GOOGLE_ISS, call, chain, google, startOfMinuteClock } from './helpers.ts';
 import { emailEnv, emailToken, ikSync, withEmail } from './email-helpers.ts';
 import type { Chain } from './helpers.ts';
 
@@ -116,6 +116,7 @@ describe('POST /v1/home/address-mismatch (D967)', () => {
   });
 
   it('at most one event per identity, wallet, day and outcome: repeats answer 200 and write nothing; a “stopped” after a “shown” is kept; another wallet or person is its own', async () => {
+    await startOfMinuteClock(); // one UTC day for the repeats (never the last minute of an hour, helpers.ts)
     const scope = newScope();
     const other = newScope();
     const me = await home();
@@ -220,6 +221,7 @@ describe('POST /v1/home/address-mismatch (D967)', () => {
   });
 
   it(`the per Home key limit: past ${HOME_MISMATCH_PER_KEY_MINUTE} a minute, 429 with a retry time`, async () => {
+    await startOfMinuteClock(); // a fixed minute window: start a second into one (helpers.ts)
     const scope = newScope();
     const me = await home();
     await holds(scope, me.sub);

@@ -21,6 +21,7 @@ import type { PlatformAdmission, RateLimiter } from '../src/rate-limiter.ts';
 import { read, seedKey, send, switchOn } from './platform-helpers.ts';
 import { hana, orgApp, rows } from './rpc-helpers.ts';
 import { inside, platformIn } from './limiter-helpers.ts';
+import { startOfMinuteClock } from './helpers.ts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -479,8 +480,11 @@ describe('after PR 161’s third review', () => {
   };
 
   it('M1: with the clamp, a caller time an hour or ten years ahead moves the clock at most 5 s, logged; nonce replay, the console’s bucket and a key’s window behave normally', async () => {
+    // A second into a minute (the objects share this isolate's clock): the key's minute window, filled on the object's
+    // own clock (the caller's times are clamped to it), can't end before the call it should refuse.
+    await startOfMinuteClock();
     const errors: string[] = [];
-    const spy = vi.spyOn(console, 'error').mockImplementation((l: unknown) => void errors.push(String(l)));
+    vi.spyOn(console, 'error').mockImplementation((l: unknown) => void errors.push(String(l)));
     try {
       for (const ahead of [HOUR, 10 * 365 * DAY]) {
         // The nonce object: a nonce reserved with a far-future caller time is still held a moment later.
@@ -508,7 +512,7 @@ describe('after PR 161’s third review', () => {
       }
       expect(errors.some((l) => l.includes('"caller_clock_ahead"') && l.includes('"aheadMs"'))).toBe(true);
     } finally {
-      spy.mockRestore();
+      vi.restoreAllMocks();
     }
   });
 
@@ -612,14 +616,17 @@ describe('after PR 161’s focused review', () => {
   });
 
   it('`caller_clock_ahead` is logged at most once a minute per object', async () => {
+    // Once a calendar minute of the object's clock (by design: a bound on log lines, not a rolling count): the five
+    // calls start a second into a minute, so they can't straddle one.
+    await startOfMinuteClock();
     const lines: string[] = [];
-    const spy = vi.spyOn(console, 'error').mockImplementation((l: unknown) => void lines.push(String(l)));
+    vi.spyOn(console, 'error').mockImplementation((l: unknown) => void lines.push(String(l)));
     try {
       const stub = await clampedStub();
       for (let i = 0; i < 5; i++) await stub.hit([{ name: 'w', windowMs: MIN, max: 100 }], Date.now() + HOUR);
       expect(lines.filter((l) => l.includes('"caller_clock_ahead"'))).toHaveLength(1);
     } finally {
-      spy.mockRestore();
+      vi.restoreAllMocks();
     }
   });
 });

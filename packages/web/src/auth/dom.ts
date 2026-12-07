@@ -92,6 +92,13 @@ export function frameNote(d: Dom, frame: FrameSite): HTMLElement {
 }
 
 /**
+ * The requesting app's name inside a sentence (D970, the Tech Lead 2026-12-07): bold when the window shows it, else
+ * `unnamed` as plain words ("this app", or "This app" at a sentence's start: app-name.ts APP_IN_LINE, APP_AT_START).
+ * `name` is the window's shown name (app-name.ts `shownAppName`: `''` when not shown).
+ */
+export const appWords = (d: Dom, name: string, unnamed: string): Child => (name.trim() === '' ? unnamed : d.h('strong', {}, name));
+
+/**
  * Who is asking, as the sign-in, export and email windows say it: "{lead} at {page asking}" in one box (`.asker`), as
  * before. Framed (P11): the same paragraph, then the frame note in the same box. Not framed: exactly the one paragraph.
  */

@@ -38,7 +38,8 @@ import { type AutoApprovePolicyV1, type AutoApproveReason, policyId, validateAut
 import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
 import { ApproveGuard, GUARD_DELAY_MS, type GuardInput, guardInputOf } from './approve-guard.ts';
-import { type Dom, dom, errorView, frameNote, originText, row, rows } from './dom.ts';
+import { type Dom, appWords, dom, errorView, frameNote, originText, row, rows } from './dom.ts';
+import { APP_AT_START, APP_IN_LINE, appAtStart, appInLine, appTitle, shownAppName } from './app-name.ts';
 import { GuardHint, coarsePointer, quietly } from './guard-hint.ts';
 import { appLogo } from './logo.ts';
 import { type GestureCheck, type PageWindow, VAULT_FRAME_NAME, childFrame, fromPartnerVault, isFramed, isUserGesture } from './page-window.ts';
@@ -148,9 +149,10 @@ export const AUTO_APPROVE_REASON_TEXT: Readonly<Record<AutoApproveReason, string
 /** Beside the Support ID on the request screen (batch C15). */
 export const SUPPORT_ID_HINT = 'Give this code to the app’s support if they ask; it doesn’t show your account or email.';
 /** The account line's email sharing note (D442). */
+/** `app` is the shown name (app-name.ts `shownAppName`): "This app" or "this app" when the window doesn't show it (D970). */
 export const EMAIL_SHARED_TEXT = {
-  line: (app: string) => `Your email is shared with ${app}.`,
-  stopped: (app: string) => `Stopped. ${app} no longer gets your email from ${BRAND.company}; it may keep the address it already received, so ask ${app} to delete it.`,
+  line: (app: string) => `Your email is shared with ${appInLine(app)}.`,
+  stopped: (app: string) => `Stopped. ${appAtStart(app)} no longer gets your email from ${BRAND.company}; it may keep the address it already received, so ask ${appInLine(app)} to delete it.`,
   failed: `${BRAND.company} couldn’t stop sharing. Try again.`,
 };
 /** The mainnet demo's banner headline (D428): every approval of a request for Base or Stellar's public network. */
@@ -323,8 +325,11 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     }
     clearIdle();
     clearTimeout(loadingTimer);
-    if (msg.t === 'hana:approve-request') showRequest(msg);
-    else showConsent(msg);
+    // D967 (extended 2026-12-04): the app's own name as the window shows it everywhere, `''` if it isn't shown (a wallet
+    // address's shape): "Unnamed app" in the header and the headline, "this app" in a sentence (D970). Only what is
+    // shown changes, the request and its answer don't.
+    if (msg.t === 'hana:approve-request') showRequest({ ...msg, appName: shownAppName(msg.appName) });
+    else showConsent({ ...msg, appName: shownAppName(msg.appName) });
   }
 
   /** Closing the popup with something on screen answers it: Reject (the vault also maps a closed popup to 4001). */
@@ -356,7 +361,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       { class: 'app' },
       // The app's logo (batch C11), when the vault sent one on this build's files origin. "Request 2 of 3 from" only
       // when more are waiting (D853); a single request reads "From {App}".
-      d.h('p', {}, appLogo(d, env, msg.logoUrl), extra ? `${extra} from ` : 'From ', d.h('strong', {}, msg.appName)),
+      d.h('p', {}, appLogo(d, env, msg.logoUrl), extra ? `${extra} from ` : 'From ', d.h('strong', {}, appTitle(msg.appName))),
       originText(d, msg.parentOrigin, 'p'),
       // P11 (D934): a framed page asking: a neutral line under its address, never in its place.
       msg.frame ? frameNote(d, msg.frame) : null,
@@ -454,7 +459,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   function onEmailRevoked(ok: boolean): void {
     const box = emailBox;
     if (!box) return;
-    const app = box.dataset.app ?? 'The app';
+    const app = box.dataset.app ?? '';
     if (ok) {
       box.replaceChildren(EMAIL_SHARED_TEXT.stopped(app));
       emailBox = null;
@@ -546,7 +551,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    */
   const unreadable = (problem: string, app: string, address?: string): HTMLElement[] => [
     alert(d, 'danger', { class: 'danger' }, `${BRAND.company} can’t read this request, so it can’t be approved.`),
-    d.h('p', { class: 'unreadable-next' }, UNREADABLE_NEXT[0], d.h('strong', {}, app), UNREADABLE_NEXT[1]),
+    d.h('p', { class: 'unreadable-next' }, UNREADABLE_NEXT[0], appWords(d, app, APP_IN_LINE), UNREADABLE_NEXT[1]),
     d.h('details', { class: 'request-details unreadable-reason' }, d.h('summary', { class: 'details-toggle' }, 'Show details'), address ? accountRow(address) : null, d.h('p', { class: 'muted' }, 'Error (for support): ', d.h('code', { class: 'mono' }, problem))),
   ];
 
@@ -585,7 +590,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       const notes = [
         demo ? demoBanner(input, demo, msg.id, msg.demoPrices) : testAppNote(msg, decoded),
         // The out-of-policy case (the confirm pattern's warning alert): why the app's rules didn't sign this one.
-        auto?.reason ? alert(d, 'warning', { class: 'note out-of-policy' }, d.h('span', {}, d.h('strong', {}, msg.appName), OUT_OF_POLICY_TEXT), ' ', d.h('span', {}, `Why: ${autoApproveReasonText(auto.reason)}.`)) : null,
+        auto?.reason ? alert(d, 'warning', { class: 'note out-of-policy' }, d.h('span', {}, appWords(d, msg.appName, APP_AT_START), OUT_OF_POLICY_TEXT), ' ', d.h('span', {}, `Why: ${autoApproveReasonText(auto.reason)}.`)) : null,
       ];
       screen = d.h(
         'section',
@@ -718,7 +723,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     const consent = c.kind === 'consent';
     const heading = accepted ? (consent ? 'Allowed' : 'Approved') : consent ? 'Not allowed' : 'Rejected';
     const lines = accepted
-      ? [d.h('p', {}, 'You can go back to ', d.h('strong', {}, c.msg.appName), '.'), d.h('p', { class: 'muted' }, 'If it needs another approval, it’ll appear here.')]
+      ? [d.h('p', {}, 'You can go back to ', appWords(d, c.msg.appName, APP_IN_LINE), '.'), d.h('p', { class: 'muted' }, 'If it needs another approval, it’ll appear here.')]
       : [d.h('p', {}, consent ? 'Automatic approvals weren’t turned on.' : 'Nothing was sent or approved.')];
     const closeNow = d.h('button', { class: 'secondary jp-btn jp-btn-secondary', attrs: { type: 'button', id: 'approve-close' } }, 'Close now');
     const shownAt = now();

@@ -85,6 +85,12 @@ describe('SendGrid sender', () => {
     expect(displayAppName('Wallet')).toBe('Wallet');
     expect(displayAppName('Wal‮let')).toBeNull();
     expect(displayAppName('x'.repeat(65))).toBeNull();
+    // D967 (extended 2026-12-04): a stored name shaped like a wallet address is not named either.
+    expect(displayAppName('0x2c7536E3605D9C16a7a3D7b1898e529396a65c23')).toBeNull();
+    const addressNamed = codeMail({ to: 'a@example.com', code: '654321', appName: '2c75 36e3 605d 9c16 a7a3 d7b1 898e 5293 96a6 5c23', authOrigin: 'https://auth.test', purpose: 'session' });
+    expect(addressNamed.subject).toBe('Your sign-in code');
+    expect(addressNamed.text).toContain('sign in to an app');
+    expect(addressNamed.text).not.toContain('2c75');
     const unsafe = codeMail({ to: 'a@example.com', code: '654321', appName: 'Evil​', authOrigin: 'https://auth.test', purpose: 'session' });
     expect(unsafe.subject).toBe('Your sign-in code');
     expect(unsafe.text).toContain('sign in to an app');

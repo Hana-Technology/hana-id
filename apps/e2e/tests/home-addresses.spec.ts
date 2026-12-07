@@ -27,7 +27,7 @@ const NEAR = 'ab'.repeat(32);
 const HIDDEN_LINE = 'Your addresses stay hidden until you press “Show my addresses”. You’ll sign in again so Journear can check they’re really yours.';
 const INTRO = 'To show your addresses, sign in again. This checks that they really are yours.';
 const MISMATCH_TITLE = 'Check before you send';
-const MISMATCH = 'Journear’s records show a different address for this wallet on Stellar and NEAR. The addresses below come from your wallet itself: use these. If you’re unsure, contact support with your Support ID.';
+const MISMATCH = 'Journear’s records show a different address for this wallet on Stellar and NEAR. The addresses below come from your wallet itself: use these. If you’re unsure, contact the app’s support team with your Support ID.';
 
 /** Random letters that are never hex or base32 digits, so nothing random in the page can look like part of an address. */
 const rand = (): string => Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => 'hjkmnpqrstuvwxyz'[b % 16]).join('');

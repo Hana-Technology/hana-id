@@ -697,6 +697,20 @@ describe('settings', () => {
     expect(await s({ googleWebClientId: 'web-client.apps.googleusercontent.com' }, 3)).toMatchObject({ ok: false, code: 'near_unavailable' });
   });
 
+  it('D967 (2026-12-04): a name shaped like a wallet address is refused at save time with a plain reason; one stored before still lets other settings save', async () => {
+    const app = await orgApp();
+    const s = (x: Record<string, unknown>, v = 0) => consoleRpc(clock).updateSettings({ ...member(), orgId: app.org, appId: app.id, expectedVersion: v, ...x });
+    for (const name of ['0x2c7536E3605D9C16a7a3D7b1898e529396a65c23', 'Pay 2c75 36e3 605d 9c16 a7a3 d7b1 898e 5293 96a6 5c23', 'GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVSGZ']) {
+      expect(await s({ name }), name).toMatchObject({ ok: false, code: 'bad_request', error: "The name can't look like a wallet address. Add spaces or choose another name." });
+    }
+    expect((await appRow(app.id)).name).not.toMatch(/2c75/u);
+    // A name stored before the rule is never rewritten, and doesn't stop the owner saving anything else.
+    await env.DB.prepare('UPDATE apps SET name = ?1 WHERE id = ?2').bind('0x2c7536E3605D9C16a7a3D7b1898e529396a65c23', app.id).run();
+    expect(await s({ persistence: 'none' })).toEqual({ ok: true, version: 1 });
+    expect((await appRow(app.id)).name).toBe('0x2c7536E3605D9C16a7a3D7b1898e529396a65c23');
+    expect(await s({ name: 'Acme Swap' }, 1)).toEqual({ ok: true, version: 2 });
+  });
+
   it('a session TTL lowered under a stored or proposed policy’s maxConsentMs is policy_invalid', async () => {
     const app = await orgApp({ live: true });
     await ok(adminRpc().proposeChange({ ...hana(), orgId: app.org, appId: app.id, kind: 'policy_set', policy: autoApprovePolicy('12h'), expectedVersion: 0 }));

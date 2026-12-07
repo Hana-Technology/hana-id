@@ -831,7 +831,7 @@ describe('D967: an address is hidden until the wallet is opened here; “Show my
     // "Check before you send" in bold, then the networks that differ (Stellar and NEAR here; EVM is the same).
     expect(document.getElementById('home-address-mismatch-title')?.textContent).toBe('Check before you send');
     expect(document.getElementById('home-address-mismatch-title')?.tagName).toBe('B');
-    expect(document.getElementById('home-address-mismatch-text')?.textContent).toBe('Journear’s records show a different address for this wallet on Stellar and NEAR. The addresses below come from your wallet itself: use these. If you’re unsure, contact support with your Support ID.');
+    expect(document.getElementById('home-address-mismatch-text')?.textContent).toBe('Journear’s records show a different address for this wallet on Stellar and NEAR. The addresses below come from your wallet itself: use these. If you’re unsure, contact the app’s support team with your Support ID.');
     expect(document.getElementById('home-address-mismatch')?.getAttribute('role')).toBe('alert');
     expect(fullRows()).toEqual([
       ['home-address-stellar', w.stellar],
@@ -883,8 +883,8 @@ describe('D967: an address is hidden until the wallet is opened here; “Show my
     expect(document.querySelectorAll('#home-panel-addresses a')).toHaveLength(0);
     expect(zeroed.has(vector(ROOT).prkHex)).toBe(true);
     expect(h.page.moving.holdsSecret).toBe(false);
-    // Its own words: it stopped, nothing was shown, contact support; no "Try again" (it would find the same).
-    expect(document.querySelector('#home-export-problem p')?.textContent).toBe('Journear stopped because your wallet doesn’t match its records. Nothing was shown. Contact support with your Support ID.');
+    // Its own words: it stopped, nothing was shown, contact the app’s support team; no "Try again" (it would find the same).
+    expect(document.querySelector('#home-export-problem p')?.textContent).toBe('Journear stopped because your wallet doesn’t match its records. Nothing was shown. Contact the app’s support team with your Support ID.');
     expect(document.getElementById('home-export-again')).toBeNull();
     expectNothingOf(recorded, vector(ROOT).accounts[0]!.stellar.address);
     await until(() => h.reports().length > 0, 'the report');
@@ -894,6 +894,33 @@ describe('D967: an address is hidden until the wallet is opened here; “Show my
     expect(h.page.moving.purpose).toBe('move');
     expect(document.getElementById('home-show-addresses')).not.toBeNull();
     expect(document.activeElement?.id).toBe('home-show-addresses');
+  });
+
+  it('D970 (the Tech Lead, 2026-12-07): on a wallet several partners’ apps share, both warnings send the person to Journear support with the Journear Support ID, as its Support ID box does', async () => {
+    const w = want();
+    const planted = vector(ROOT).accounts[0]!.stellar.address;
+    // Shown (own path, the API's own answer).
+    const shown = start({ scopes: [mineScope({ sharedScope: true, addresses: [{ chain: 'stellar', address: planted }, { chain: 'evm', address: w.evm }] })] });
+    await shown.toApp();
+    document.getElementById('home-tab-addresses')?.click();
+    await openForAddresses(shown);
+    expect(document.getElementById('home-address-mismatch-text')?.textContent).toBe('Journear’s records show a different address for this wallet on Stellar. The addresses below come from your wallet itself: use these. If you’re unsure, contact Journear support with your Journear Support ID.');
+    expect(document.getElementById('home-support-line')?.textContent).toMatch(/^Give this only to Journear support/u);
+    // Stopped (a linked member's path).
+    resetDom();
+    const stopped = start({ identity: member, chainPath: ROOT, scopes: [mineScope({ sharedScope: true })] });
+    await stopped.toApp();
+    await openForAddresses(stopped);
+    expect(stopped.page.moving.errorCode).toBe('address_mismatch');
+    expect(document.querySelector('#home-export-problem p')?.textContent).toBe('Journear stopped because your wallet doesn’t match its records. Nothing was shown. Contact Journear support with your Journear Support ID.');
+    expect(HOME_SHOW_TEXT.mismatchStoppedShared).toBe('Journear stopped because your wallet doesn’t match its records. Nothing was shown. Contact Journear support with your Journear Support ID.');
+  });
+
+  it('D970: every other wallet keeps “the app’s support team” in both warnings', () => {
+    expect(HOME_TEXT.addressesMismatch('Stellar')).toBe('Journear’s records show a different address for this wallet on Stellar. The addresses below come from your wallet itself: use these. If you’re unsure, contact the app’s support team with your Support ID.');
+    expect(HOME_TEXT.addressesMismatch('Stellar', false)).toBe(HOME_TEXT.addressesMismatch('Stellar'));
+    expect(HOME_TEXT.addressesMismatch('Stellar', true)).toBe('Journear’s records show a different address for this wallet on Stellar. The addresses below come from your wallet itself: use these. If you’re unsure, contact Journear support with your Journear Support ID.');
+    expect(HOME_SHOW_TEXT.mismatchStopped).toBe('Journear stopped because your wallet doesn’t match its records. Nothing was shown. Contact the app’s support team with your Support ID.');
   });
 
   it('a difference in the move flow is reported too, once; the same record again in the same flow sends nothing more', async () => {

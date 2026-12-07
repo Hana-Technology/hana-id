@@ -4,6 +4,7 @@ import { createPrivateKey, createPublicKey, verify } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { base64UrlEncode, fromHex, sha256, toHex, utf8 } from '../src/bytes.ts';
 import {
+  AUTO_APPROVE_PERSON_MS,
   CONSENT_ID_BYTES,
   HOME_EMAIL_AUDIENCE,
   HOME_HEADER_MAX_CHARS,
@@ -74,6 +75,10 @@ describe('homeNonce', () => {
     expect(HOME_KEY_BYTES).toBe(32);
     expect(HOME_SALT_BYTES).toBe(32);
     expect(HOME_IDENTITY_MAX_LIFETIME_MS).toBe(20 * 60_000);
+  });
+
+  it('the auto-approve person check’s limit is 2 hours (D971): one number for the API and the vault', () => {
+    expect(AUTO_APPROVE_PERSON_MS).toBe(2 * 60 * 60_000);
   });
 
   it('can never equal a session nonce for the same key, expiry and salt: the domains differ', () => {

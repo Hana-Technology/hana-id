@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-07 (address-like app names; mismatch warnings; not deployed); 2026-12-04 (default limits; idle-tab key limit; account() after links; not deployed), SDK 0.5.2.
+Last verified against code: 2026-12-07 (address-like app names; mismatch warnings; auto-approve asks once after 2 idle hours, nobody signed out; default limits; not deployed), SDK 0.5.3.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -259,13 +259,13 @@ release with their SHA-256 checksums: check them (`shasum -a 256 *.tgz`), then i
 or yarn. Install every package you use, `@hana-id/core` included, from its tarball, never from a registry:
 
 ```sh
-npm install ./hana-id-core-0.5.2.tgz ./hana-id-web-0.5.2.tgz              # always
-npm install ./hana-id-react-0.5.2.tgz                                      # React apps
-npm install ./hana-id-sodax-0.5.2.tgz @sodax/types@2.2.0                   # Sodax adapters
+npm install ./hana-id-core-0.5.3.tgz ./hana-id-web-0.5.3.tgz              # always
+npm install ./hana-id-react-0.5.3.tgz                                      # React apps
+npm install ./hana-id-sodax-0.5.3.tgz @sodax/types@2.2.0                   # Sodax adapters
 ```
 
 Commit the tarballs to your repository (or a private artifact store) and depend on them by path
-(`"@hana-id/web": "file:vendor/hana-id-web-0.5.2.tgz"`), so every install gets the same bytes.
+(`"@hana-id/web": "file:vendor/hana-id-web-0.5.3.tgz"`), so every install gets the same bytes.
 
 | Package | What | Peer dependencies (tested) |
 |---|---|---|
@@ -287,6 +287,22 @@ pilot ships `sandbox-dev`, whose Journear Passport side runs on NEAR testnet (yo
 at the top). A new environment means a new release.
 
 ### Release notes
+
+**0.5.3** (after 0.5.2, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
+environments: `sandbox-dev`). Code written for 0.5.2 builds as it is: no type you use changed, and nothing the SDK does
+changed. One sentence for your users changed. Replace all the tarballs you use together (they depend on each other at
+`^0.5.3`). Coming from 0.5.1 or earlier, follow those steps first, then these.
+
+- Changed: `error.userMessage` for `api_unavailable` with `data.reason: 'share_unconfirmed'` now reads "Journear
+  Passport couldn’t be reached, so nothing was signed. Try again in a few seconds." Before, it was the general
+  sentence for `api_unavailable`, which asks the user to check whether their action went through. With this reason
+  nothing was signed or sent, and the user is still signed in.
+
+**Upgrading from 0.5.2 to 0.5.3:**
+
+1. Replace the four tarballs (or the ones you use) together, check them against the new `SHA256SUMS`, reinstall, and
+   clear your bundler's cache (Vite: delete `node_modules/.vite`), or it keeps serving the old SDK.
+2. Nothing else: no code of yours changes.
 
 **0.5.2** (after 0.5.1, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
 environments: `sandbox-dev`). Code written for 0.5.1 builds as it is: no type changed. One behaviour changed: a
@@ -325,6 +341,10 @@ and no code of yours changes. **Not yet live on `sandbox-dev`**; Journear will t
 
 - Users now stay signed in for about a day (23 hours 50 minutes), where before it was 12 hours, or 2 hours without use.
 - Every existing app moves to the new limits. To set shorter ones, use **Login & sessions**.
+- With auto-approve on: after 2 hours with no approval from the user (or your idle limit, if shorter), the next
+  request auto-approve would have signed shows the approval window once. The user presses Approve and auto-approve
+  goes on. Nobody is signed out. Before, opening your page counted as the user being there, and the limit was your
+  idle limit ([section 9](#9-auto-approve-policies)).
 - No code change needed. If a request fails because Journear Passport can't be reached, let the user try again in a few seconds.
 
 **0.5.1** (after 0.5.0, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
@@ -760,7 +780,9 @@ button.addEventListener('click', async () => {
   or addresses doesn't count. Your page sees nothing (status, addresses, `expiresAtMs` and auto-approve status keep
   answering, and no event fires), and the next request that uses the key restores it with one API call, as a reload
   does, while the session is still alive on Journear Passport's side: all day with the default limits, and until
-  your idle limit otherwise (with an idle limit of 2 hours or less, a tab left that long needs a new sign-in). If
+  your idle limit otherwise. The idle limit counts from when the user last opened your app or approved something;
+  a request from a tab left alone doesn't count as use (with an idle limit of 2 hours or less, a tab left that long
+  needs a new sign-in). If
   Journear Passport's API can't be reached for that call, the request fails with `api_unavailable` and
   `data.reason: 'share_unconfirmed'`; the user stays signed in, and the same request works once the API answers. With `'none'`, every page
   load is a new login, and an open tab's session ends after 2 hours without such a request (or your idle limit, if shorter). If the browser blocks storage (some private modes), the vault falls back to `'none'` and
@@ -2110,11 +2132,19 @@ stops auto-approve in Journear Passport on another device, an open tab stops aut
 appears for the next matching request. Requests go to the popup the same way while Journear Passport's API can't be reached; your
 page needs no code for this.
 
-Auto-signed requests don't extend the session's idle limit: only a signature the user approved in a Journear Passport popup does. A
-session that only auto-signs ends at your app's idle limit, and the user has to sign in again. If your app can run for
-longer than that on auto-approve alone, plan for that sign-in. With the default limits the idle limit is as long as
-the session, so covered requests can be signed for the whole day after sign-in, with nobody at the computer, within
-your policy's limits; set a shorter idle limit on **Login & sessions** to end such a session sooner.
+**Auto-approve asks for your user now and then.** After 2 hours with no approval from the user (or your app's idle
+limit, if that is shorter), the next request auto-approve would have signed shows the normal approval window once.
+The user presses Approve, the request is signed, and auto-approve goes on. The user stays signed in and is not asked
+to allow auto-approve again.
+
+What counts as an approval: the sign-in, Approve on a request, or Allow on the consent screen. Auto-signed requests
+don't count, and neither does opening or reloading your page, because your page can do those with nobody there.
+
+Your page needs no code for this. The request resolves when the user approves, and rejects with `4001` if they
+decline, like any request that shows the window. If you send it outside a click, the user sees the "Review in
+Journear Passport" button first, as for any request that needs approval. `autoApproveStatus()` still returns the
+consent while this happens. The 2 hours can run up to 10 minutes long or short; with `'none'` persistence they are
+exact.
 
 ## 10. React
 
@@ -2369,7 +2399,7 @@ window, not returned.
 | `config_mismatch` | Journear Passport's pages disagree about the signer, scope or client, or the scope doesn't match the on-chain registry (`data.reason: 'scope_mismatch'`) | report it to Journear; never retry around it |
 | `ckd_failed`, `derive_failed`, `pairing_failed`, `address_mismatch` | The key couldn't be produced (`derive_failed` with `data.reason: 'link_restart'`: a linking login was interrupted and its session revoked; `'webcrypto_unsupported'`: the browser has no Ed25519 in WebCrypto, so Journear Passport can't make the sign-in's session key: Chrome and Edge before 137, Firefox before 129, Safari before 17; `'webcrypto_failed'`: the browser refused to make the key, `data.error` the platform error's name; both in a login, `linkAccount()` and the export window's sign-in) | the user logs in again; with `webcrypto_unsupported`, ask them to update the browser or use another |
 | `session_consumed` | Someone replayed the login transaction first | the vault offers "Continue signing in" |
-| `rate_limited`, `app_suspended`, `origin_not_allowed`, `api_unavailable` | From Journear Passport's API (`rate_limited` also after 3 key exports of one account in an hour), or NEAR's RPC couldn't be read. `api_unavailable` with `data.reason`: `mainnet_demo_unconfirmed` (Journear's sandbox mainnet demo couldn't be confirmed on, section 12), `email_match_unavailable` (Journear Passport's email service didn't answer for a new Google user), `path_unconfirmed` (a linked sign-in method's wallet couldn't be confirmed on both of Journear Passport's NEAR providers), `path_disputed` (they disagree: report it), `share_unconfirmed` (a signature or an identity token: Journear Passport's API couldn't confirm for 3 minutes that this device is still signed in, "Signed out from Journear Passport" in section 4; or it couldn't be reached when a tab left unused for 2 hours needed its key back, "Sessions" in section 4. The user stays signed in either way: try again in a few seconds) | back off, or contact Journear |
+| `rate_limited`, `app_suspended`, `origin_not_allowed`, `api_unavailable` | From Journear Passport's API (`rate_limited` also after 3 key exports of one account in an hour), or NEAR's RPC couldn't be read. `api_unavailable` with `data.reason`: `mainnet_demo_unconfirmed` (Journear's sandbox mainnet demo couldn't be confirmed on, section 12), `email_match_unavailable` (Journear Passport's email service didn't answer for a new Google user), `path_unconfirmed` (a linked sign-in method's wallet couldn't be confirmed on both of Journear Passport's NEAR providers), `path_disputed` (they disagree: report it), `share_unconfirmed` (a signature or an identity token: Journear Passport's API couldn't confirm for 3 minutes that this device is still signed in, "Signed out from Journear Passport" in section 4; or it couldn't be reached when a tab left unused for 2 hours needed its key back, "Sessions" in section 4. The user stays signed in either way and nothing was signed: try again in a few seconds, as its `userMessage` says from SDK 0.5.3) | back off, or contact Journear |
 | `near_*` reasons, and the codes of `hana.near.relay` and `hana.near.activate` | NEAR: refusals before Journear Passport's window, and Journear Passport's relay (`4100`, `rate_limited` or `api_unavailable` with the API's code in `data.reason`) | the table in [section 8, NEAR](#near-errors) |
 | `storage_unavailable` | The Journear Passport popup couldn't store what its next step needs (blocked or full browser storage). From `logout()` with `data.reason: 'logout_incomplete'`: the browser kept the saved sign-in and Journear Passport couldn't be reached; the user is signed out in that tab | ask the user to allow site data, or try another browser; after a `logout_incomplete`, let them sign out again |
 | `busy` | An export is already running, or a sponsored action of the same user (`data.reason: 'sponsor_in_flight'`) | wait |

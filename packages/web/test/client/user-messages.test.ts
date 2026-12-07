@@ -115,6 +115,15 @@ describe('userMessage (D861)', () => {
     expect(Object.keys(p)).not.toContain('userMessage');
   });
 
+  it('share_unconfirmed (Journear’s API gave no answer about this device’s sign-in): says nothing was signed and to try again shortly, not the general "check whether it went through"', () => {
+    const text = 'Journear Passport couldn’t be reached, so nothing was signed. Try again in a few seconds.';
+    expect(userMessageFor('api_unavailable', { reason: 'share_unconfirmed' })).toBe(text);
+    expect(new HanaError('api_unavailable', 'Could not confirm with Journear that this device is still signed in', { reason: 'share_unconfirmed' }).userMessage).toBe(text);
+    expect(toProviderRpcError(new HanaError('api_unavailable', 'x', { reason: 'share_unconfirmed' })).userMessage).toBe(text);
+    // Only under that code: the reason alone picks nothing elsewhere.
+    expect(userMessageFor('rate_limited', { reason: 'share_unconfirmed' })).toBe('Too many attempts. Wait a minute and try again.');
+  });
+
   it('every sponsored action reason has its own sentence, the vault’s words, whatever code carries it', () => {
     expect(SPONSOR_REASON_LIST.length).toBeGreaterThan(30);
     for (const [r, key] of sponsorPairs()) {

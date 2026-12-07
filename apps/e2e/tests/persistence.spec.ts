@@ -39,8 +39,12 @@ test('a reload restores the wallet with one unlock: no /v1/derive, no login, no 
   expect(requests.count(`${API_URL}/v1/login-relay/`, since)).toBe(0);
   expect(requests.count(NEAR_RPC, since)).toBe(0);
   expect(google.requests.length).toBe(googleBefore);
-  // The unlock used the share's next counter.
-  expect(await shares(app)).toEqual([{ counter: 1, revoked: false, partnerOrigin: PARTNER_ORIGIN }]);
+  // The unlock used the share's next counter, and counts as opening the app, not as a person's press (D971): the
+  // press the API holds is still the sign-in's.
+  const [row, ...others] = await shares(app);
+  expect(others).toEqual([]);
+  expect(row).toEqual({ counter: 1, revoked: false, partnerOrigin: PARTNER_ORIGIN, lastOpenedAtMs: expect.any(Number), lastApprovedAtMs: expect.any(Number) });
+  expect(row!.lastOpenedAtMs).toBeGreaterThan(row!.lastApprovedAtMs!);
 });
 
 test('a second tab unlocks', async ({ context, requests }) => {

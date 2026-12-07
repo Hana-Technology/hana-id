@@ -137,22 +137,28 @@ describe('migration 0036_longer_stay_unlocked', () => {
 });
 
 describe('a share made under the old limits, after 0036 (D967: the safer choice, its absolute end is never raised)', () => {
+  // The API of this build names the columns migration 0038 adds in every share write (its deploy requires 0038, and
+  // 0036 to 0038 are applied in one step), so its code is run here with the later migrations applied too.
+  beforeAll(async () => {
+    await applyD1Migrations(db, env.TEST_MIGRATIONS);
+  });
+
   it('its next touch keeps the absolute end it was made with (12 h after its sign-in, not 23 h 50 min) and slides its idle limit by the new value, up to that end', async () => {
-    const moved = await advanceShare(db, 'app_old', shareId(1), 4, NOW, { kind: 'slide' });
+    const moved = await advanceShare(db, 'app_old', shareId(1), 4, NOW, { kind: 'slide', use: 'approved' });
     // NOW + 23 h 50 min is past the share's own end, so the idle limit is that end.
     expect(moved).toEqual({ counter: 4, idleUntil: OLD_ABS, absExpiresAt: OLD_ABS });
     expect(await share(1)).toEqual({ counter: 4, idle_until: OLD_ABS, abs_expires_at: OLD_ABS, revoked_at: null });
     // One millisecond before its old end it still moves; at that end it is over, whatever the app's limits say now.
-    expect(await advanceShare(db, 'app_old', shareId(1), 5, OLD_ABS - 1, { kind: 'slide' })).toEqual({ counter: 5, idleUntil: OLD_ABS, absExpiresAt: OLD_ABS });
-    expect(await advanceShare(db, 'app_old', shareId(1), 6, OLD_ABS, { kind: 'slide' })).toBeNull();
+    expect(await advanceShare(db, 'app_old', shareId(1), 5, OLD_ABS - 1, { kind: 'slide', use: 'approved' })).toEqual({ counter: 5, idleUntil: OLD_ABS, absExpiresAt: OLD_ABS });
+    expect(await advanceShare(db, 'app_old', shareId(1), 6, OLD_ABS, { kind: 'slide', use: 'approved' })).toBeNull();
     expect(await share(1)).toMatchObject({ counter: 5, abs_expires_at: OLD_ABS });
   });
 
   it('a share of an app that had chosen 2 h keeps its 2 h end; a revoke still ends it at once', async () => {
     const end = CREATED + 2 * HOUR;
-    expect(await advanceShare(db, 'app_chosen', shareId(2), 4, NOW, { kind: 'slide' })).toEqual({ counter: 4, idleUntil: end, absExpiresAt: end });
+    expect(await advanceShare(db, 'app_chosen', shareId(2), 4, NOW, { kind: 'slide', use: 'approved' })).toEqual({ counter: 4, idleUntil: end, absExpiresAt: end });
     expect(await advanceShare(db, 'app_chosen', shareId(2), 5, NOW + 1, { kind: 'revoke' })).toMatchObject({ counter: 5 });
     expect((await share(2))!.revoked_at).toBe(NOW + 1);
-    expect(await advanceShare(db, 'app_chosen', shareId(2), 6, NOW + 2, { kind: 'slide' })).toBeNull();
+    expect(await advanceShare(db, 'app_chosen', shareId(2), 6, NOW + 2, { kind: 'slide', use: 'approved' })).toBeNull();
   });
 });

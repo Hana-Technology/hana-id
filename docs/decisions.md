@@ -12165,6 +12165,9 @@ approval popup vs auto-approve", `docs/security.md` "Browser (`packages/web`)".
   the fee as rows; one short caution line; the rest behind one "Advanced" fold; two buttons. A design with mockups
   comes to the Tech Lead before any build. It has to say how D809 (warnings always visible) and D810 (a request
   Journear can't explain states its risk) hold in the shorter window; neither is changed by this line.
+  The same day the Tech Lead asked for an investigation of transaction simulation (showing which tokens a request
+  moves, as that example does): an outside service (Portals' Foresight was named as one to look at) or our own. It
+  is a roadmap row of its own; nothing is chosen.
 
 ### D809. Every warning is always visible, never folded, never hideable
 - Date 2026-11-17 · Status: **decided by the user 2026-11-17**; the list below **confirmed by the user 2026-11-17** ·

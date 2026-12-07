@@ -643,6 +643,7 @@ const SIGN_IN_AS: Record<string, string> = { staff: E2E_STAFF, outsider: E2E_OUT
  *   block|allow {changeId?, note?} AdminRpc.labelStaffAct as the stack's staff member (default: the newest version)
  *   switch {target: all|org|entry, what: off|on|review_on|review_off, note?}  AdminRpc.labelControl
  *   scenario {name}               one of LABEL_SCENARIOS (lane-labels.ts), from a reset
+ *   name {name}                   the lane app's stored name, by SQL (a name saved before the app-name rule, D970)
  */
 async function labelsControl(b: Record<string, unknown>): Promise<Record<string, unknown>> {
   const l = lane.labels;
@@ -671,8 +672,12 @@ async function labelsControl(b: Record<string, unknown>): Promise<Record<string,
     case 'scenario':
       await l.scenario(String(b.name));
       return done({ scenario: b.name });
+    case 'name':
+      if (typeof b.name !== 'string' || b.name.length < 1 || b.name.length > 64) throw new Error('labels name: name is 1 to 64 characters');
+      await l.storeName(b.name);
+      return done();
     default:
-      throw new Error(`labels: action is reset, propose, announce, cron, app, state, block, allow, switch or scenario (${LABEL_SCENARIOS.join(', ')})`);
+      throw new Error(`labels: action is reset, propose, announce, cron, app, state, block, allow, switch, scenario (${LABEL_SCENARIOS.join(', ')}) or name`);
   }
 }
 

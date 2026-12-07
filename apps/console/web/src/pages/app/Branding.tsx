@@ -21,10 +21,9 @@ export const UNNAMED_NOTE = 'Users see this name as “Unnamed app” because it
 export const UNNAMED_NOTE_ASK = 'Users see this name as “Unnamed app” because it looks like a wallet address. Ask an owner to rename it.';
 /**
  * The same for every member of a frozen organisation (owners included): nobody can rename it until Journear unfreezes
- * it, so it sends them to Journear in the console's words for a frozen organisation (2026-12-07, D970).
+ * it, so it sends them to Journear; the line under the name says why (the Tech Lead's wording, 2026-12-07, D970).
  */
-export const UNNAMED_NOTE_FROZEN =
-  'Users see this name as “Unnamed app” because it looks like a wallet address. Journear has frozen this organisation, so the name can’t be changed. Contact Journear.';
+export const UNNAMED_NOTE_FROZEN = 'Users see this name as “Unnamed app” because it looks like a wallet address. Contact Journear.';
 const MAX_BYTES = 512 * 1024;
 
 /** Why a chosen file can't be a logo (checked again by the console), or null. */
@@ -80,7 +79,7 @@ export function Branding() {
         ) : null}
         {!can ? (
           <>
-            <p className="strong">{app.name}</p>
+            <p className="strong app-name">{app.name}</p>
             <Why>{owner ? 'The name can’t be changed while Journear has frozen the organisation.' : 'Only owners can rename the app.'}</Why>
           </>
         ) : (

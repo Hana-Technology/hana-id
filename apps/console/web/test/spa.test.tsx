@@ -150,7 +150,7 @@ describe('signed in', () => {
     const ADDRESS = 'Send to 0x9f1E4b7A0c3D5e6F8a1B2c3D4e5F6a7B8c9D0e1F';
     const OWNER_NOTE = 'Users see this name as “Unnamed app” because it looks like a wallet address. Rename it.';
     const ASK_NOTE = 'Users see this name as “Unnamed app” because it looks like a wallet address. Ask an owner to rename it.';
-    const FROZEN_NOTE = 'Users see this name as “Unnamed app” because it looks like a wallet address. Journear has frozen this organisation, so the name can’t be changed. Contact Journear.';
+    const FROZEN_NOTE = 'Users see this name as “Unnamed app” because it looks like a wallet address. Contact Journear.';
     const cases = [
       { name: ADDRESS, role: 'owner', status: 'active', note: OWNER_NOTE },
       { name: ADDRESS, role: 'viewer', status: 'active', note: ASK_NOTE },

@@ -79,7 +79,7 @@ export function Usage() {
             <legend className="jp-label">Apps <span className="opt">none ticked: all apps and the owner actions</span></legend>
             <div className="apps-filter">
             {apps.data!.apps.map((a) => (
-              <label key={a.id} className="jp-check">
+              <label key={a.id} className="jp-check app-name">
                 <input
                   type="checkbox"
                   checked={form.apps.includes(a.id)}

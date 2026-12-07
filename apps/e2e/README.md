@@ -29,6 +29,11 @@ pinned as this stack derived them on `next` @ e59e9c64 before the change; the ap
 ID; each new app's token carries a `sub` of its own, and `hana.supportId` on each page is the short form of that page's
 `sub`; `/__e2e/wallets` lists the person's `end_user_apps` rows (`apps`) with each app's IDs.
 
+The console with such a name (D970, 2026-12-07): `tests/console-app-name-wrap.spec.ts`, in each browser's admin lane,
+stores the lane app's name as `Send to 0x…` (40 hex digits, no spaces) with `POST /__e2e/lane/labels {action: 'name'}`
+and checks at 390 px that the apps list, the app's header and its Branding page (with the owner's "Rename it." note)
+are no wider than the screen.
+
 App names shaped like a wallet address (D967, the Tech Lead's decisions of 2026-12-04): `tests/app-name-windows.spec.ts`
 gives an app such a name straight in the stack's database (as a name stored before the rule refused it), and checks the
 sign-in, approval and export windows call it "Unnamed app" beside its website, with nothing of the name in their markup,
@@ -595,7 +600,8 @@ and everyone's, the lane's clock):
   origin) → `{status, partnerLabels}` (null when the answer has no such field).
 - `state`; `block` / `allow {changeId?, note?}` (`AdminRpc.labelStaffAct` as `staff@e2e.invalid`, default the newest
   version; no audit row, which the admin Worker writes before its own call); `switch {target: all|org|entry, what:
-  off|on|review_on|review_off, note?}` (`AdminRpc.labelControl`); `scenario {name}` (below).
+  off|on|review_on|review_off, note?}` (`AdminRpc.labelControl`); `scenario {name}` (below); `name {name}` (the lane
+  app's stored name set by SQL, as a name saved before the app-name rule, D970: no rule applied).
 
 Time is the lane's clock (`POST clock`), never a wait. The hand-test states, each from a reset, are
 `pnpm --filter @hana-id/e2e staff-demo <state>`: `labels-waiting` (proposed and announced: goes live in 24 h),

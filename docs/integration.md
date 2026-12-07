@@ -80,7 +80,7 @@ refused (when an app is created or renamed, by Journear staff or on **Branding**
   refused when you save it, with "The name can't look like a wallet address. Add spaces or choose another name." A name
   saved before this rule keeps working: the app signs in and asks for approvals as before, and users see "Unnamed
   app" beside your website until you rename it (the **Branding** page says so; while Journear has frozen your
-  organisation, it says the name can't be changed and to contact Journear);
+  organisation, the name can't be changed and the page asks you to contact Journear);
 - a name holding "Journear" (anywhere, even inside a word: "MyJournear"), "Passport Home" as words, or a word starting
   with "Hana" (the product's former name), in any case or spelling: accents, full-width letters, look-alike letters
   from other alphabets (a Cyrillic "Н" for H, for example), digits or symbols for letters ("H4na", "J0urnear"), or

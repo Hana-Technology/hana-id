@@ -2,6 +2,7 @@ import { createExecutionContext, runDurableObjectAlarm, runInDurableObject, wait
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { base64UrlEncode, sha256 } from '../src/bytes.ts';
+import { ipSubject } from '../src/ip.ts';
 import { RELAY_MAX_BODY, RELAY_READS_PER_IP_MINUTE, RELAY_TOMBSTONE_MS, RELAY_TTL_MS, RELAY_WRITES_PER_IP_MINUTE } from '../src/login-relay.ts';
 import worker from '../src/index.ts';
 import { ORIGIN, call, startOfMinuteClock } from './helpers.ts';
@@ -198,16 +199,25 @@ describe('login relay', () => {
     // The windows are fixed minutes: start the run a second into one (helpers.ts startOfMinuteClock).
     await startOfMinuteClock();
     const ip = `198.51.100.${Math.floor(Math.random() * 250)}`;
+    // The IP's windows filled to two short of their limits in the IP's own object (as the handler names it), then the
+    // last two through the handler pass and the next is refused. Before, all 162 requests went through the handler: 30 s
+    // and more on a loaded machine, and the test's timeout left its requests running into the next test's log count.
+    const ipObject = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(`ip:${ipSubject(ip)}`));
+    const minute = (name: string, max: number) => [{ name, windowMs: 60_000, max }];
+    expect(await ipObject.hit(minute('relay:write:minute', RELAY_WRITES_PER_IP_MINUTE), Date.now(), RELAY_WRITES_PER_IP_MINUTE - 2)).toEqual({ ok: true });
+    expect(await ipObject.hit(minute('relay:read:minute', RELAY_READS_PER_IP_MINUTE), Date.now(), RELAY_READS_PER_IP_MINUTE - 2)).toEqual({ ok: true });
     const statuses: number[] = [];
-    for (let i = 0; i <= RELAY_WRITES_PER_IP_MINUTE; i++) statuses.push((await write((await newRelay()).id, value(), AUTH, ip)).status);
-    expect(statuses).toEqual([...Array(RELAY_WRITES_PER_IP_MINUTE).fill(204), 429]);
+    for (let i = 0; i < 3; i++) statuses.push((await write((await newRelay()).id, value(), AUTH, ip)).status);
+    expect(statuses).toEqual([204, 204, 429]);
     const r = await newRelay();
     const reads: number[] = [];
-    for (let i = 0; i <= RELAY_READS_PER_IP_MINUTE; i++) reads.push((await read(r.id, r.readKey, { ip })).status);
-    expect(reads.slice(0, RELAY_READS_PER_IP_MINUTE).every((s) => s === 204)).toBe(true);
+    for (let i = 0; i < 2; i++) reads.push((await read(r.id, r.readKey, { ip })).status);
+    expect(reads).toEqual([204, 204]);
     const limited = await read(r.id, r.readKey, { ip });
     expect([limited.status, (await body(limited)).code]).toEqual([429, 'rate_limited']);
     expect(Number(limited.headers.get('retry-after'))).toBeGreaterThan(0);
+    // Another IP is not limited.
+    expect((await write((await newRelay()).id, value(), AUTH, '198.51.100.251')).status).toBe(204);
   });
 
   it('routing: preflight for the Hana origins only, 405 for other methods', async () => {

@@ -157,6 +157,11 @@ async function boot(env: Partial<PageEnv> = {}): Promise<void> {
   await import('../src/direct.ts');
 }
 
+// The page's modules loaded once while the file is collected, under no test's timeout: each test's `boot` then only runs
+// them again. The first import's transforms queue at the vitest server behind every other file's, and on a loaded
+// machine that took the first test past its 5 s (2026-12-07; 0.14 s unloaded, 0.06 s for each later test).
+await boot();
+
 const button = (id: string) => document.getElementById(id) as HTMLButtonElement;
 const text = (id: string) => document.getElementById(id)!.textContent ?? '';
 

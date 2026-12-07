@@ -606,6 +606,14 @@ async fn v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path() ->
     advance_to(&w.worker, due).await?;
     exit_logins_keep_paths(&w, &path, &e_root_path, "on the old build").await?;
 
+    // The world's shared client, pending for the change delay since it was built, comes into force first: left pending,
+    // it came due between two snapshots whenever the run was slow enough (the sandbox's clock runs with the wall clock
+    // between the upgrades' fast-forwards: a view differed after the rollback on 2026-12-07).
+    let pending = w.signer.view("get_config").await?.json::<Value>()?["pending_shared_clients"].clone();
+    for p in pending.as_array().context("pending_shared_clients")? {
+        advance_to(&w.worker, p["effective_at_ms"].as_u64().context("effective_at_ms")? + 1_000).await?;
+    }
+    assert_eq!(w.signer.view("get_config").await?.json::<Value>()?["pending_shared_clients"], json!([]));
     // The views count links and exit sessions in fixed UTC hours: start the rest early in an hour, so no hour ends
     // between the snapshots below.
     let now = w.now_ms().await?;
@@ -613,8 +621,9 @@ async fn v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path() ->
         advance_to(&w.worker, now - now % 3_600_000 + 3_600_000 + 1_000).await?;
     }
     // Pending changes that must outlast both upgrades: a longer change delay (an increase applies at once), then under
-    // it a pending console audience, a delayed link and a pending decrease; and a pending withdrawal.
-    w.council_call("set_change_delay_ms", json!({"change_delay_ms": 600_000})).await?.into_result()?;
+    // it a pending console audience, a delayed link and a pending decrease; and a pending withdrawal. Six hours, far past
+    // any run (the sandbox's clock follows the wall clock): 10 minutes was a margin a slow run could use up.
+    w.council_call("set_change_delay_ms", json!({"change_delay_ms": 6 * 3_600_000})).await?.into_result()?;
     let consoles = w.signer.view("get_config").await?.json::<Value>()?["console_audiences"].clone();
     let mut audiences = consoles.as_array().context("console_audiences")?.clone();
     audiences.push(json!([PROVIDER, APP_E]));

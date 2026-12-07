@@ -222,7 +222,7 @@ describe('a marker’s sweep: the call answers only once its alarm is armed, or 
       await withAlarm(stub, 'setAlarm', held, async (o) => {
         let answered = false;
         const p = call(o).then((r) => ((answered = true), r));
-        await expect.poll(() => set, name).toEqual([until + 1]);
+        await expect.poll(() => set, { message: name }).toEqual([until + 1]);
         await new Promise((r) => setTimeout(r, 10));
         expect(answered, name).toBe(false);
         armed();

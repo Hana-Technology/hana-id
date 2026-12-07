@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-07 (wallet-address app names; address warnings); 2026-12-04 (default limits, a 2 h key limit in unused tabs; `hana.account()` after a link), SDK 0.5.2.
+Last verified against code: 2026-12-07 (address-like app names; mismatch warnings; not deployed); 2026-12-04 (default limits; idle-tab key limit; account() after links; not deployed), SDK 0.5.2.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works

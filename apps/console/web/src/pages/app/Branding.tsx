@@ -17,6 +17,8 @@ const TYPES = ['image/png', 'image/jpeg', 'image/webp'];
  * "Unnamed app" (the API keeps it as it is; renaming fixes it).
  */
 export const UNNAMED_NOTE = 'Users see this name as “Unnamed app” because it looks like a wallet address. Rename it.';
+/** The same for someone who can't rename the app here (not an owner, or the organisation is frozen). */
+export const UNNAMED_NOTE_ASK = 'Users see this name as “Unnamed app” because it looks like a wallet address. Ask an owner to rename it.';
 const MAX_BYTES = 512 * 1024;
 
 /** Why a chosen file can't be a logo (checked again by the console), or null. */
@@ -67,7 +69,7 @@ export function Branding() {
       <Panel title="Name" description="Shown to users in the popups: “Signing in to {name} at {origin}”.">
         {hasAddressShape(app.name) ? (
           <Callout tone="warn" role="note" className="unnamed-note">
-            {UNNAMED_NOTE}
+            {can ? UNNAMED_NOTE : UNNAMED_NOTE_ASK}
           </Callout>
         ) : null}
         {!can ? (

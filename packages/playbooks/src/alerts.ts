@@ -26,7 +26,7 @@ const forgedKeyChange: Playbook = {
   steps: [
     {
       title: 'Read what happened',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "Acknowledge the page (it stops only the re-sends). Read `details.outcome` and `details.by` in the watchdog's alert history. `executed`: the key is active and the same run paused the contract: go to forged-active-key now. `failed`, `not_sent` or `unknown`: the change may still be pending: step 2 at once.",
       commands: [c.watchdogAlerts, c.watchdogActions],
@@ -47,13 +47,13 @@ const forgedKeyChange: Playbook = {
     },
     {
       title: 'Find the leak',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "Signer account as proposer: `KEYS_UPDATER_KEY` is stolen. It lives in the API Worker's secrets and `.secrets/<env>/keys-updater.json`: follow updater-key-stolen (and api-or-cloudflare-compromised if the Worker or the Cloudflare account is how it leaked). Owner as proposer: the proposal needed two council votes: follow unexpected-owner-action.",
     },
     {
       title: 'An email key that should have been pinned',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "If the council meant to post a new email key (a rotation, or the first keys of batch 6), the pins were not updated first: the watchdog's pins come from its own manifest, never from chain or Journear's JWKS. Check the thumbprint against the key the issuer was given (`details.thumbprint`), add it under its signer in `watchdog.pinnedIssuerKeys.email`, regenerate and redeploy the watchdog, then the council posts the key again (it waits `governance_delay_ms`). Never pin a thumbprint you can't trace to Journear's own key.",
       commands: [c.watchdogGen, c.watchdogDeploy],
@@ -62,14 +62,14 @@ const forgedKeyChange: Playbook = {
       title: 'Install a fresh updater key',
       who: 'council (2 of 3)',
       detail:
-        "A founder moves the old key file aside (never re-add a key that may be compromised) and runs `deploy-contract`, which generates a new key into `.secrets/<env>/keys-updater.json` and plans the owner's `add_updater_key` (a council proposal; dev envs add `--approve-with <member>`). Then a founder uploads it as `KEYS_UPDATER_KEY` from the repo root (needs `apps/api/wrangler.jsonc` for the env: `gen <env>`; the documented pipe can print a key fragment on a malformed file, security sweep OPER-5: check the file first).",
+        "The Tech Lead moves the old key file aside (never re-add a key that may be compromised) and runs `deploy-contract`, which generates a new key into `.secrets/<env>/keys-updater.json` and plans the owner's `add_updater_key` (a council proposal; dev envs add `--approve-with <member>`). Then the Tech Lead uploads it as `KEYS_UPDATER_KEY` from the repo root (needs `apps/api/wrangler.jsonc` for the env: `gen <env>`; the documented pipe can print a key fragment on a malformed file, security sweep OPER-5: check the file first).",
       commands: [c.moveUpdaterKeyAside, c.deployContractPlan, c.deployContract, c.uploadUpdaterKey],
     },
     {
       title: "Re-sync Google's keys",
       who: 'the API cron',
       detail:
-        'The 15-min cron proposes Google kids that are neither active nor pending again (a proposal of ours that was cancelled is held 1 h). To sync at once a founder runs `post-google-keys` (it signs with the updater key only).',
+        'The 15-min cron proposes Google kids that are neither active nor pending again (a proposal of ours that was cancelled is held 1 h). To sync at once the Tech Lead runs `post-google-keys` (it signs with the updater key only).',
       commands: [c.postGoogleKeysDry, c.postGoogleKeys],
     },
   ],
@@ -108,7 +108,7 @@ const forgedActiveKey: Playbook = {
   steps: [
     {
       title: 'Stay paused and acknowledge',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "Acknowledge the page. The watchdog paused and deleted every updater key, and pauses again (and deletes any updater key added) at every run while the key stays active. Don't unpause until the key is removed, the session floor raised and a fresh updater key installed, in that order.",
       commands: [c.watchdogActions],
@@ -130,7 +130,7 @@ const forgedActiveKey: Playbook = {
       title: 'Install a fresh updater key',
       who: 'council (2 of 3)',
       detail:
-        "Only after the key is removed (an updater key added while the forged key is still active is deleted again by the watchdog). A founder moves the key file aside and runs `deploy-contract` (generates a new key, plans the owner's `add_updater_key` as a council proposal), then uploads it as `KEYS_UPDATER_KEY` (needs `apps/api/wrangler.jsonc` for the env).",
+        "Only after the key is removed (an updater key added while the forged key is still active is deleted again by the watchdog). The Tech Lead moves the key file aside and runs `deploy-contract` (generates a new key, plans the owner's `add_updater_key` as a council proposal), then uploads it as `KEYS_UPDATER_KEY` (needs `apps/api/wrangler.jsonc` for the env).",
       commands: [c.moveUpdaterKeyAside, c.deployContractPlan, c.deployContract, c.uploadUpdaterKey],
     },
     {
@@ -148,7 +148,7 @@ const forgedActiveKey: Playbook = {
     },
     {
       title: 'Find how the key got there',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "A delay that ran out while the watchdog was down (watchdog-down), an owner post (unexpected-owner-action), or an upgrade. An email key: the council posted it and the pins didn't list it, or an upgrade's migrate installed it; if it is Journear's own key that was never pinned, fix the pins (`watchdog.pinnedIssuerKeys.email`, then redeploy the watchdog) before the unpause, or the next run pauses again. Fix that path before closing.",
     },
@@ -184,7 +184,7 @@ const publishedKeyRemoval: Playbook = {
   steps: [
     {
       title: 'Check who proposed it and whether it is intended',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Read `details.by` and the change id. Check Google's JWKS still lists the kid (`keyChanges` shows the verdict). An intended removal is rare: ask the council.",
       commands: [c.apiGovernance, c.ownerProposals],
     },
@@ -196,7 +196,7 @@ const publishedKeyRemoval: Playbook = {
     },
     {
       title: 'Treat the proposer as compromised',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Signer account as proposer: follow updater-key-stolen (the watchdog doesn't delete updater keys for a removal). Owner as proposer: unexpected-owner-action.",
     },
   ],
@@ -221,7 +221,7 @@ const unverifiableKeyChange: Playbook = {
   steps: [
     {
       title: 'Check it with the whole council',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Ask every council member whether they proposed it; compare the key with the issuer's published keys by hand.",
       commands: [c.ownerProposals, c.apiGovernance],
     },
@@ -231,7 +231,7 @@ const unverifiableKeyChange: Playbook = {
       detail: 'Before its executable time.',
       commands: [c.ownerCall('cancel_issuer_key_change', '{"id":<id>}')],
     },
-    { title: 'If nobody proposed it', who: 'a founder', detail: 'Two council keys were used: follow unexpected-owner-action.' },
+    { title: 'If nobody proposed it', who: 'the Tech Lead', detail: 'Two council keys were used: follow unexpected-owner-action.' },
   ],
   verify: ['The change is gone from `keyChanges` (or verified and intended); the alert resolves at the next run.'],
   followUps: ['Email keys are judged against the pins instead (forged-key-change, self-issued-key-change). Another new issuer added on purpose needs its own watchdog rules first.'],
@@ -254,7 +254,7 @@ const unknownActiveKeyFirstRun: Playbook = {
   steps: [
     {
       title: "Check the kid against Google's history",
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Compare the kid and its `n`/`e` with what the API recorded (`admin <env> issuer-keys:lead-times --remote` lists every kid it has seen) and with Google's JWKS.",
       commands: ['corepack pnpm --filter @hana-id/scripts run admin <env> issuer-keys:lead-times --remote', c.apiGovernance],
     },
@@ -266,12 +266,12 @@ const unknownActiveKeyFirstRun: Playbook = {
     },
     {
       title: 'A forgery: treat it as an active forged key',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'With other key material, or if it was never Google\'s: follow forged-active-key from its step 2 (the session floor) as well, since sessions it opened may still derive.',
     },
     {
       title: 'An unexpected first run',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'A first run on a watchdog that ran before means its D1 was emptied or replaced: follow watchdog-compromised.',
     },
   ],
@@ -301,7 +301,7 @@ const governanceChange: Playbook = {
   steps: [
     {
       title: 'Match each line with a council action',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "Find the council proposal that made it (`owner:proposals`, its votes) and ask the members who voted. Expected changes (a drill, a member change, a planned upgrade): acknowledge. A `paused` change: follow contract-paused. An `owner_policy` change during a planned member change: council-member-key.",
       commands: [c.ownerProposals, c.governanceStatus],
@@ -315,13 +315,13 @@ const governanceChange: Playbook = {
     },
     {
       title: 'A removed Google kid Google still publishes',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: '`issuer_keys` lost a kid without a queued removal (`remove_issuer_key`): logins signed with it break until the updater re-proposes it and it waits the issuer-key delay.',
       commands: [c.postGoogleKeysDry, c.postGoogleKeys],
     },
     {
       title: 'A DAO policy that is no longer 2 of 3',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "`owner_policy` or `owner_code_hash` changed: `deploy-contract` now blocks on every run and `governance:status` reports it. Unless it was a planned member change, the council itself was reshaped: follow unexpected-owner-action.",
       commands: [c.deployContractPlan, c.governanceStatus],
@@ -350,7 +350,7 @@ const watchdogActedAgain: Playbook = {
   steps: [
     {
       title: 'Find the incident',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "The title names the kid or change. Open the original `forged_active_key` or `forged_key_change` alert and its actions.",
       commands: [c.watchdogAlerts, c.watchdogActions],
     },
@@ -392,7 +392,7 @@ const protectiveActionFailed: Playbook = {
     },
     {
       title: "Fix the watchdog's ability to act",
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Read the error in `GET /actions`. Usual causes: `WATCHDOG_KEY`'s 1 NEAR allowance is spent, the RPC failed, the account is no longer a watchdog. Follow watchdog-cannot-act.",
       commands: [c.watchdogActions, c.watchdogStatus],
     },
@@ -420,7 +420,7 @@ const watchdogCannotAct: Playbook = {
   steps: [
     {
       title: 'Watch the queue by hand meanwhile',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Check pending key changes at least hourly; any pending Add Google doesn't publish (`jwks: absent` / `mismatch`): the council cancels it.",
       commands: [c.apiGovernance, c.ownerCall('cancel_issuer_key_change', '{"id":<id>}')],
     },
@@ -433,20 +433,20 @@ const watchdogCannotAct: Playbook = {
     },
     {
       title: '`watchdog_key_missing`: restore the key',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "`secrets <env> check` names what is missing. If `WATCHDOG_KEY` is in the file, upload the file again; if it was lost, `init` creates a new one and prints the near CLI command that adds it to `watchdog.account` (run it), then upload. Delete a lost key on chain once the new one works.",
       commands: [c.watchdogSecretsCheck, c.watchdogSecretsInit, c.watchdogSecretBulk],
     },
     {
       title: '`wrong_network`: fix the RPC',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'The manifest `rpc` (or `rpcFallback`) answers another `chain_id`. Fix `envs/<env>.json` (code-owner review), regenerate the watchdog config and redeploy it, logged in to the watchdog\'s Cloudflare account.',
       commands: [c.watchdogGen, c.watchdogDeploy],
     },
     {
       title: '`pins_invalid`: regenerate the pins',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "`EMAIL_PINS` doesn't parse, so no email key counts as pinned: pending email keys are cancelled and an active one pauses (D190). `gen` writes it from `watchdog.pinnedIssuerKeys.email`, which the schema validates: a broken value was set by hand or by a broken deploy. Regenerate and redeploy; if the watchdog paused on Journear's own keys meanwhile, the council unpauses once the next run is clean, and re-posts any email key it cancelled.",
       commands: [c.watchdogGen, c.watchdogDeploy, c.watchdogStatus],
@@ -473,18 +473,18 @@ const watchdogDegraded: Playbook = {
   steps: [
     {
       title: 'RPC',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'Both `rpc` and `rpcFallback` failed. A provider outage: follow near-rpc-outage (the watchdog reads its RPC from the manifest: `gen` and redeploy after a change).',
       commands: [c.watchdogStatus],
     },
     {
       title: "Google's JWKS",
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'A Google-side outage or a network block on the watchdog: follow google-jwks-outage.',
     },
     {
       title: 'Heartbeat or a channel',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "`secrets <env> check` names the missing credentials; paste them into `.secrets/<env>/watchdog-secrets.json` (never print them) and upload the file. A heartbeat provider outage needs nothing here.",
       commands: [c.watchdogSecretsCheck, c.watchdogSecretBulk],
     },
@@ -512,7 +512,7 @@ const retiredKeyChange: Playbook = {
   steps: [
     {
       title: 'Check it was a retirement',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "Google's JWKS no longer lists the kid, and `details.n` matches what the watchdog recorded for it (`/status` `seen_kids`). Repeats for the same kid more than an hour apart, or any `forged_key_change`, are not a race: see forged-key-change. Before D422 a new key mid-rollout could land here repeatedly (sandbox-dev, 2026-11-04/05): that no longer happens.",
       commands: [c.watchdogAlerts, c.apiGovernance],
@@ -545,14 +545,14 @@ const unseenKeyChange: Playbook = {
   steps: [
     {
       title: "Check whether Google publishes it",
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "Fetch Google's JWKS (https://www.googleapis.com/oauth2/v3/certs) a few times, from more than one network if you can: during a rotation its edges serve different key sets. If one of them lists the kid with `n` and `e` equal to `details.n`/`details.e`, it is Google's key: nothing to do, the watchdog confirms it once its own fetch lists it (or the API cron executes it after the delay).",
       commands: [c.watchdogStatus, c.apiGovernance],
     },
     {
       title: 'Not listed anywhere, or listed with other material',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "Treat it as forged now rather than waiting for the deadline: go to forged-key-change and updater-key-stolen. Other key material for the same kid is forged for certain (the watchdog cancels it at its next fetch that lists the kid). Not listed anywhere 1 h after the proposal is very unlikely for a real rotation.",
     },
@@ -560,7 +560,7 @@ const unseenKeyChange: Playbook = {
       title: 'Cancel early if it is forged',
       who: 'council (2 of 3)',
       detail:
-        'The owner cancels the change and deletes every updater key before the deadline when a founder judged it forged (the watchdog does both at the deadline, and at once if it sees the updater forge anything else). Never cancel it on a hunch alone: the updater keys of a real rotation are then gone too.',
+        'The owner cancels the change and deletes every updater key before the deadline when the Tech Lead judged it forged (the watchdog does both at the deadline, and at once if it sees the updater forge anything else). Never cancel it on a hunch alone: the updater keys of a real rotation are then gone too.',
       commands: [c.ownerCall('cancel_issuer_key_change', '{"id":<id>}'), c.ownerCall('delete_updater_key', '{"public_key":"<ed25519:…>"}')],
     },
   ],
@@ -583,7 +583,7 @@ const keySyncStalled: Playbook = {
   steps: [
     {
       title: 'Check the API cron',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'It executes due changes and proposes removals every 15 min. A missing or deleted `KEYS_UPDATER_KEY` stops it (`jwks_sync_skipped`, `send_failed`): see the Keys-updater key runbook.',
       commands: [c.apiGovernanceUpdater, c.apiTailErrors],
     },
@@ -596,7 +596,7 @@ const keySyncStalled: Playbook = {
     {
       title: 'Propose the stale removal',
       who: 'the API cron',
-      detail: 'The cron proposes removing a kid missing from every fetch for ≥ 24 h (never one that signed a token in the last 24 h, never the last key; D422); a founder can run the same sync at once.',
+      detail: 'The cron proposes removing a kid missing from every fetch for ≥ 24 h (never one that signed a token in the last 24 h, never the last key; D422); the Tech Lead can run the same sync at once.',
       commands: [c.postGoogleKeys],
     },
   ],
@@ -644,7 +644,7 @@ const configChange: Playbook = {
   steps: [
     {
       title: 'Match it with a council action',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'Every one of these needed two council votes.',
       commands: [c.ownerProposals],
     },
@@ -675,13 +675,13 @@ const confirmFailed: Playbook = {
   steps: [
     {
       title: 'Read the error',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Usual causes: the watchdog's confirm power hasn't started (`confirm_from_ms`, `governance_delay_ms` after `add_watchdog`), `WATCHDOG_KEY`'s allowance is spent, an RPC failure, or the change already left the queue.",
       commands: [c.watchdogActions, c.apiGovernance],
     },
     {
       title: "Restore the watchdog key's allowance",
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'An allowance spent: rotate `WATCHDOG_KEY` (watchdog-compromised step "Rotate WATCHDOG_KEY") with a fresh 1 NEAR key.',
     },
     {
@@ -710,7 +710,7 @@ const keyChangeLifecycle: Playbook = {
   steps: [
     {
       title: 'Check unexpected cancellations',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "A `key_change_cancelled` that the watchdog didn't make (no `forged_key_change`) was the owner or another watchdog. A cancelled genuine Google key stalls that rotation (the API cron re-proposes it after a 1 h hold); one nobody on the council made: unexpected-owner-action, or watchdog-compromised for another watchdog.",
       commands: [c.ownerProposals, c.apiGovernance],
@@ -735,7 +735,7 @@ const configMatured: Playbook = {
   steps: [
     {
       title: 'Check it is still wanted',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'Match it with the council proposal that scheduled it.',
       commands: [c.ownerProposals],
     },
@@ -764,13 +764,13 @@ const watchdogFirstRun: Playbook = {
   steps: [
     {
       title: 'After a deploy: finish the setup checks',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "`last_run.outcome: \"ok\"`, `heartbeat.ok`, every channel `configured`. Acknowledge the first-run critical alerts after checking them (unknown-active-key-first-run). Then send a test critical page (D449): `watchdog:test-page` shows the channels the deployed watchdog would use, `--yes` sends one labelled TEST and \"no action needed\" through the real path, reports each channel and opens no alert; both founders confirm it arrived on the phone, in Slack and by email (operations \"Test page\"). It needs the watchdog deployed with D449.",
       commands: [c.watchdogStatus, c.watchdogTestPagePlan, c.watchdogTestPage],
     },
     {
       title: 'Not after a deploy: investigate',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Its D1 was emptied or replaced: follow watchdog-compromised. A restore of its D1 to a minute before (Time Travel, 30 days; operations \"The watchdog's D1\") brings its history back; until then this first run's baseline stands.",
       commands: [c.watchdogD1BookmarkAt, c.watchdogD1Restore],
     },
@@ -801,31 +801,31 @@ const relayerOutOfFunds: Playbook = {
   steps: [
     {
       title: 'Read what is low',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "The alert's details name the account, the pool and the key (`public_key`), what is left and the thresholds; `/status` `relayer_funds` lists every pool key. A drop that the request logs (`relayInstance` per relay) don't explain: follow relayer-key-stolen. 3 keys × 2 NEAR covered ~1,500 logins on testnet; allowances drop by gas burnt.",
       commands: [c.watchdogStatus, c.apiTailErrors],
     },
     {
       title: 'Low balance: fund the relayer account',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'Send NEAR to `<relayer>` from a funded testnet account (testnet only, never a mainnet account). `relayer_balance_critical` saying the account does not exist: create it again first (operations "Create an environment" step 1), then re-run `deploy-contract` for its keys.',
       commands: [c.fundRelayer],
     },
     {
       title: 'Low allowance: replace the key',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Same as a leaked key: delete it on chain, remove it from its `.secrets` file, re-run `deploy-contract` (pass larger `--relayer-allowance` / `--owner-relayer-allowance` if needed, and the same flags on every later re-run), upload the pool. Delete the used-up key: left there it keeps its last allowance and its alert stays open.",
       commands: [c.deleteRelayerKey, c.deployContractPlan, c.deployContract, c.uploadRelayerKeys, c.uploadOwnerRelayerKeys, c.uploadHomeRelayerKeys],
     },
     {
       title: 'No key in a pool: add the pool again',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "`deploy-contract` adds every key of `.secrets/<env>/relayer-keys.json` / `owner-relayer-keys.json` / `home-relayer-keys.json` that isn't on chain. Only the relayer account's full-access key can delete keys: if nobody here did, treat that key as compromised (follow api-or-cloudflare-compromised).",
       commands: [c.deployContractPlan, c.deployContract, c.uploadRelayerKeys, c.uploadOwnerRelayerKeys, c.uploadHomeRelayerKeys],
     },
     {
       title: 'Thresholds that no longer fit',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "After raising the allowances (or for a busier env), set `watchdog.relayerFunds` in `envs/<env>.json` (NEAR; `balance`, `sessionAllowance`, `ownerAllowance`, each `{warn, critical}` with critical below warn), then regenerate the watchdog's config and redeploy it.",
       commands: [c.watchdogGen, c.watchdogDeploy],
     },
@@ -857,13 +857,13 @@ const signerPolicyMismatch: Playbook = {
   steps: [
     {
       title: 'Read both sides',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Acknowledge. Compare `details.pinned` (from the watchdog's manifest) with `details.chain`. Find the council action or upgrade that changed the chain side (`owner:proposals`; a `governance_change` alert for `email_signer_policy`, `email_issuer` or `pending_upgrade` should precede it).",
       commands: [c.watchdogStatus, c.ownerProposals],
     },
     {
       title: 'Planned change: bring the pins in line',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "Level 1 (adding a co-signer): pin the new signer's keys first, with the current `required`; after the upgrade executes, raise the pinned `required` (D191). Replacing a signer: pin the new id's keys before the upgrade, drop the old id after. Edit `watchdog.pinnedIssuerKeys.email` in `envs/<env>.json`, regenerate the watchdog's config and redeploy it (the watchdog's own Cloudflare account). If it paused for a planned change, the council unpauses only after the pins match.",
       commands: [c.watchdogGen, c.watchdogDeploy],
@@ -899,13 +899,13 @@ const unrecordedWallets: Playbook = {
   steps: [
     {
       title: 'Find how the env got here',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'Only a migration from pre-v3 state (`migrate`, `migrate_v1`) sets it. Check the env\'s upgrade history (`owner:proposals`, the `governance_change` alert for `state_version`). On a staging or production env this is a deviation from the mainnet runbook (`docs/email-login-spec.md` "Migration").',
       commands: [c.ownerProposals, c.governanceStatus],
     },
     {
       title: 'Decide whether pre-v3 wallets matter',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Accepting is only safe when every wallet derived before v3 is test data that will be discarded (as on sandbox-dev). Otherwise leave it set (links stay off) and plan a fresh signer created with `new` on v3.",
     },
     {
@@ -937,18 +937,18 @@ const emailJwksMismatch: Playbook = {
   steps: [
     {
       title: 'Compare the three lists',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Pins (`watchdog.pinnedIssuerKeys.email`), the chain's active email kids (`/status` `email.chain.active_kids`) and the published JWKS. A rotation in progress (new key published before the council posts it) is expected: pin it before the post.",
       commands: [c.watchdogStatus],
     },
     {
       title: 'An unknown published key',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Nobody on the team added it: the issuer Worker or Journear's Cloudflare account may be compromised. Follow email-issuer-key-compromised and api-or-cloudflare-compromised.",
     },
     {
       title: 'Fetch failing',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "The issuer Worker is down or its route moved (email logins then fail too). Check the issuer's deployment; if the URL changed on purpose, set `jwksUrl` in the pins and redeploy the watchdog.",
       commands: [c.watchdogGen, c.watchdogDeploy],
     },
@@ -980,7 +980,7 @@ const linkVolume: Playbook = {
   steps: [
     {
       title: 'Check for a partner launch',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "Ask the scope's partner whether they launched or migrated users this hour, and compare with the API's logins for the window. Many automatic links (case B) for Google-hosted addresses the partner can't explain, links in scopes with no traffic, or every scope at once point to a stolen email key.",
       commands: [c.watchdogStatus, c.watchdogAlerts],
@@ -1032,7 +1032,7 @@ const exitClientUnpinned: Playbook = {
   steps: [
     {
       title: 'Establish whether the list change was planned',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "Compare `get_config().exit_clients` and `pending_exit_clients` with `watchdog.pinnedExitClients` in the manifest and with the council's recent proposals. A planned addition whose pin was forgotten: pin it (manifest, watchdog `gen` and deploy) and, if the watchdog already paused, unpause after the check.",
       commands: [c.watchdogStatus, c.watchdogAlerts],
@@ -1053,7 +1053,7 @@ const exitClientUnpinned: Playbook = {
     },
     {
       title: 'Only if the alarm level is wrong for real traffic: change the threshold',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'A rescue rush needs nothing (nothing was refused). If ordinary traffic, or someone inflating the counter on their own identity, keeps crossing the level, raise `watchdog.exitAlertPerHour` in the manifest and redeploy the watchdog (the combined level moves with it, at 1.5 times). 20 is provisional: raise it once real traffic is known.',
     },
   ],
@@ -1076,7 +1076,7 @@ const selfIssuedKeyChange: Playbook = {
   steps: [
     {
       title: 'Match it with a council proposal',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'A rotation or the first keys: expected. Unexpected: the council posted it without the team (follow unexpected-owner-action), and cancel it before it executes.',
       commands: [c.ownerProposals, c.ownerCall('cancel_issuer_key_change', '{"id":<id>}')],
     },
@@ -1116,34 +1116,34 @@ const identityJwksForged: Playbook = {
   steps: [
     {
       title: 'Rule out a rotation deployed in the wrong order, or a page expected during an incident',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "Compare the published kids with `identity-key show` and the manifest's `watchdog.pinnedIdentityKeys`. After `next` (or `init`) the watchdog must be deployed before the API: if the API went first, deploy the watchdog now (the manifest already pins the key: `identity-key` writes both). After `retire` the API must be deployed before the watchdog: if the watchdog went first, the retired key is unpinned but still published until the API deploy, so deploy the API now. During an incident rotation that retires one key and publishes another (both keys exposed), this page is expected until both deploys are done (`docs/operations.md` \"Identity token keys\"): acknowledge it once both are deployed and the next run resolves it. Anything else is an incident.",
       commands: [c.watchdogStatus, c.identityKeyShow, c.watchdogGen, c.watchdogDeploy, c.apiGen, c.apiDeploy],
     },
     {
       title: 'Read what is published, from outside Cloudflare',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Fetch the JWKS and the discovery document yourself and keep a copy for the post-mortem; run the outside probe too. Never paste a published private member anywhere: the key is burned either way. An unreadable answer whose cause you can't see from here (a redirect, padding, a failure only the watchdog gets) is treated as an unpinned key.",
       commands: ['curl -s <apiUrl>/v1/identity/jwks.json', 'curl -s <apiUrl>/v1/identity/.well-known/openid-configuration', c.identityProbe],
     },
     {
       title: 'Treat the API Worker or the Cloudflare account as compromised',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "The JWKS and the discovery document come from the manifest at deploy time, so a key nobody on the team added means a deploy nobody made, a changed Worker, or a taken account. Follow api-or-cloudflare-compromised: take the account back and redeploy known-good code from the repo; the redeploy restores the pinned JWKS.",
       commands: [c.apiGen, c.apiDeploy],
     },
     {
       title: 'Rotate the identity signing keys',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "Whoever could change what the API serves could also read its secrets, the active identity key among them: follow identity-signing-key-compromised (switch to the offline standby, or a fresh key if both may be exposed; unpublish the exposed ones; the watchdog's pins follow in the order it gives). A published private member: that key is exposed whatever else happened.",
       commands: [c.identityKeySwitchStandby, c.identityKeyRetirePrevious],
     },
     {
       title: 'Tell partners',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Their security contacts: the kids that were published, the window, and what to re-check (tokens accepted with an unknown kid). Partners that pin thumbprints were not exposed; tell them the new pins after the rotation.",
     },
   ],
@@ -1171,14 +1171,14 @@ const identityJwksDegraded: Playbook = {
   steps: [
     {
       title: 'A rotation step half done',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "`identity-key next` pins the new key and publishes it in the same manifest change: the watchdog is deployed first (it warns until the API deploy), then the API. After `retire`, the pin goes with the key: deploy the API first, then the watchdog. Finish whichever deploy is missing.",
       commands: [c.identityKeyShow, c.apiGen, c.apiDeploy, c.watchdogGen, c.watchdogDeploy],
     },
     {
       title: 'The key is missing for no planned reason',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: "Check the API's health and the JWKS itself; a 503 `identity_unavailable` means the API Worker lost its identity configuration (regenerate and redeploy). A key under another kid or with extra members is a changed Worker: see identity-jwks-forged.",
       commands: [c.apiHealth, 'curl -s <apiUrl>/v1/identity/jwks.json', c.apiTailErrors],
     },
@@ -1208,13 +1208,13 @@ const identityKeyOnChain: Playbook = {
   steps: [
     {
       title: 'Follow the issuer-key alert of the same run',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail: 'Follow forged-key-change or forged-active-key: they cancel, pause and recover. This alert only says the kid is an identity key.',
       commands: [c.watchdogAlerts],
     },
     {
       title: 'Find who posted it',
-      who: 'a founder',
+      who: 'the Tech Lead',
       detail:
         "The change's proposer (`details` of the issuer-key alert): the updater account means its key is stolen (updater-key-stolen); the owner means a council action nobody explained (unexpected-owner-action). Using an identity kid suggests someone with access to Journear's identity configuration: check it with identity-signing-key-compromised in mind.",
       commands: [c.apiGovernance],

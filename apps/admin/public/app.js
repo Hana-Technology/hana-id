@@ -399,7 +399,7 @@ const ERRORS = {
   network: ['Can’t reach the admin console', 'Check your connection and try again. If your Access session expired, reload the page to sign in again.'],
   session_expired: ['Not sent: your sign-in had expired', 'Nothing was changed. Sign in again (the banner at the top), then do it again.'],
   unauthenticated: ['Your sign-in has expired', 'Reload the page to sign in through Cloudflare Access again.'],
-  not_staff: [`This account isn’t on the ${BRAND.company} staff list`, `Sign in with your ${BRAND.company} staff account. A founder adds staff to the environment’s staff list.`],
+  not_staff: [`This account isn’t on the ${BRAND.company} staff list`, `Sign in with your ${BRAND.company} staff account. The Tech Lead adds staff to the environment’s staff list.`],
   csrf: ['The browser’s same-origin check failed', 'Reload the page and try again. If it keeps happening, turn off browser extensions that change requests.'],
   access_unavailable: ['Cloudflare Access can’t be checked right now', 'Try again in a minute.'],
   upstream_unavailable: [`A ${BRAND.company} service didn’t answer`, 'Nothing was changed. Try again in a minute; if it keeps failing, check the API and console Workers.'],

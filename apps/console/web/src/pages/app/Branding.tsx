@@ -17,8 +17,14 @@ const TYPES = ['image/png', 'image/jpeg', 'image/webp'];
  * "Unnamed app" (the API keeps it as it is; renaming fixes it).
  */
 export const UNNAMED_NOTE = 'Users see this name as “Unnamed app” because it looks like a wallet address. Rename it.';
-/** The same for someone who can't rename the app here (not an owner, or the organisation is frozen). */
+/** The same for a member who isn't an owner, in an organisation that isn't frozen. */
 export const UNNAMED_NOTE_ASK = 'Users see this name as “Unnamed app” because it looks like a wallet address. Ask an owner to rename it.';
+/**
+ * The same for every member of a frozen organisation (owners included): nobody can rename it until Journear unfreezes
+ * it, so it sends them to Journear in the console's words for a frozen organisation (2026-12-07, D970).
+ */
+export const UNNAMED_NOTE_FROZEN =
+  'Users see this name as “Unnamed app” because it looks like a wallet address. Journear has frozen this organisation, so the name can’t be changed. Contact Journear.';
 const MAX_BYTES = 512 * 1024;
 
 /** Why a chosen file can't be a logo (checked again by the console), or null. */
@@ -69,7 +75,7 @@ export function Branding() {
       <Panel title="Name" description="Shown to users in the popups: “Signing in to {name} at {origin}”.">
         {hasAddressShape(app.name) ? (
           <Callout tone="warn" role="note" className="unnamed-note">
-            {can ? UNNAMED_NOTE : UNNAMED_NOTE_ASK}
+            {frozen ? UNNAMED_NOTE_FROZEN : owner ? UNNAMED_NOTE : UNNAMED_NOTE_ASK}
           </Callout>
         ) : null}
         {!can ? (

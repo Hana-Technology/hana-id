@@ -15,6 +15,7 @@ import {
   SHARE_GRACE_MS,
   SHARE_NO_ANSWER_REUSE_MS,
   SHARE_WAIT_MS,
+  MEMORY_IDLE_MAX_MS,
   STATUS_READ_TIMEOUT_MS,
   STATUS_IDLE_AFTER_MS,
   STATUS_IDLE_READ_MS,
@@ -392,6 +393,33 @@ describe('it only ever ends a session, never extends one', () => {
     expect(checks(t).length).toBe(before);
     expect(t.browser.backend.count('/v1/vault/unlock')).toBe(unlocks);
     expect(internals(t).dormant).not.toBeNull();
+  });
+
+  it('D967, the default limits (23 h 50 min for both): the share is asked about while the key is in memory, and not once after the tab went dormant at 2 h, shown or hidden, until a signature wakes it', async () => {
+    const DAY = 23 * HOUR + 50 * 60_000;
+    const t = await signedIn({ settings: { sessionTtlMs: DAY, idleTtlMs: DAY } });
+    await minutes(t, 10, { active: true });
+    expect(checks(t).length).toBeGreaterThanOrEqual(8);
+    expect(internals(t).session).not.toBeNull();
+    // 2 h since the sign-in with no request that uses the key: dormant, though the server share has its whole day.
+    t.browser.timers.advance(MEMORY_IDLE_MAX_MS - 10 * 60_000);
+    await settle();
+    expect(internals(t).dormant).not.toBeNull();
+    const before = checks(t).length;
+    const calls = t.browser.backend.calls.length;
+    await minutes(t, 60, { active: true });
+    t.setVisibility('hidden');
+    t.setVisibility('visible');
+    await settle();
+    expect(checks(t).length).toBe(before);
+    // Nothing at all went to the API in that hour.
+    expect(t.browser.backend.calls.length).toBe(calls);
+    expect(await statusOf(t)).toBe('logged_in');
+    // A signature wakes it (one unlock), and the reads go on.
+    expect((await approvedMessage(t)).error).toBeUndefined();
+    expect(t.browser.backend.count('/v1/vault/unlock')).toBe(1);
+    await minutes(t, 5, { active: true });
+    expect(checks(t).length).toBeGreaterThan(before);
   });
 
   it('failed reads neither end nor extend the session, and back off: 1, 2, 4, 8, 8 minutes apart', async () => {

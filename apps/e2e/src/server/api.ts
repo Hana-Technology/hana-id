@@ -76,6 +76,7 @@ import {
   verifyEd25519,
 } from '@hana-id/core';
 import { createHash, generateKeyPairSync } from 'node:crypto';
+import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS } from '@hana-id/console-core';
 import { base58 } from '@scure/base';
 import { e2eRelayer } from '../relayer-key.ts';
 import { API_URL, AUTH_ORIGIN, DEMO_PK, E2E_DEMO_SPONSOR_TARGETS, E2E_ENV, E2E_SPONSOR_TARGETS, ENV_NAME, LIVE_SCOPE_ID, NEAR_RPC, VAULT_ORIGIN, e2eEvmSponsorVar } from '../stack.ts';
@@ -156,7 +157,8 @@ export interface AppSpec {
   scopeId?: string;
   origins: string[];
   status?: 'active' | 'suspended';
-  settings?: { persistence?: 'session' | 'none'; rawSign?: 'off' | 'approval'; autoApprovePolicy?: Body | null };
+  /** `sessionTtlMs` and `idleTtlMs`: a new app's limits (D967: 23 h 50 min for both) unless a test needs shorter ones. */
+  settings?: { persistence?: 'session' | 'none'; rawSign?: 'off' | 'approval'; autoApprovePolicy?: Body | null; sessionTtlMs?: number; idleTtlMs?: number };
   /** `apps.mainnet_demo` (migration 0013, D428): Hana staff's switch for the mainnet demo exception (a test app only). */
   mainnetDemo?: boolean;
   /** A fixed key, for a page that bakes its key in at build time (the demo): the app is created on first use only. */
@@ -308,10 +310,24 @@ export class MockApi {
     // The User ID mode from the scope's mark, as the API's createApp writes it (D919): 'app' on a marked scope.
     this.d1.db
       .prepare(
-        `INSERT INTO apps (id, name, scope_id, publishable_key, status, persistence, raw_sign, auto_approve_policy, user_ids)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, CASE s.app_user_ids WHEN 1 THEN 'app' WHEN 0 THEN 'scope' END FROM scopes s WHERE s.scope_id = ?`,
+        // The limits a new app gets, as the API's createApp names them (D967), so the suite signs in for 23 h 50 min
+        // as production does; never the columns' own DEFAULTs (12 h, 2 h).
+        `INSERT INTO apps (id, name, scope_id, publishable_key, status, persistence, raw_sign, auto_approve_policy, session_ttl_ms, idle_ttl_ms, user_ids)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE s.app_user_ids WHEN 1 THEN 'app' WHEN 0 THEN 'scope' END FROM scopes s WHERE s.scope_id = ?`,
       )
-      .run(appId, spec.name ?? 'E2E Partner', scopeId, pk, spec.status ?? 'active', s.persistence ?? 'session', s.rawSign ?? 'off', s.autoApprovePolicy ? JSON.stringify(s.autoApprovePolicy) : null, scopeId);
+      .run(
+        appId,
+        spec.name ?? 'E2E Partner',
+        scopeId,
+        pk,
+        spec.status ?? 'active',
+        s.persistence ?? 'session',
+        s.rawSign ?? 'off',
+        s.autoApprovePolicy ? JSON.stringify(s.autoApprovePolicy) : null,
+        s.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS,
+        s.idleTtlMs ?? DEFAULT_IDLE_TTL_MS,
+        scopeId,
+      );
     if (spec.status === 'suspended') this.d1.db.prepare('UPDATE apps SET suspended_by = 1 WHERE id = ?').run(appId);
     if (spec.loginMethods) this.d1.db.prepare('UPDATE apps SET login_methods = ? WHERE id = ?').run(spec.loginMethods, appId);
     if (spec.mainnetDemo) this.d1.db.prepare('UPDATE apps SET mainnet_demo = 1 WHERE id = ?').run(appId);

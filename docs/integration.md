@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-04 (wallet-address app names refused; address warnings forwarded; not deployed), SDK 0.5.2.
+Last verified against code: 2026-12-04 (default limits, a 2 h key limit in unused tabs; `hana.account()` after a link; wallet-address app names; address warnings; not deployed), SDK 0.5.2.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -319,6 +319,13 @@ depend on each other at `^0.5.2`). Coming from 0.5.0 or earlier, follow those st
    `hana.addresses` first (above).
 3. Nothing else: everything else behaves as in 0.5.1.
 
+**2026-12-04: users stay signed in longer** (a change on Journear's side, not an SDK release: nothing to install,
+and no code of yours changes. **Not yet live on `sandbox-dev`**; Journear will tell you when it is.)
+
+- Users now stay signed in for about a day (23 hours 50 minutes), where before it was 12 hours, or 2 hours without use.
+- Every existing app moves to the new limits. To set shorter ones, use **Login & sessions**.
+- No code change needed. If a request fails because Journear Passport can't be reached, let the user try again in a few seconds.
+
 **0.5.1** (after 0.5.0, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
 environments: `sandbox-dev`). Code written for 0.5.0 builds as it is: every change to the types is an addition. One
 behaviour changed: an EVM disconnect now signs the user out (step 2 below). Replace all the tarballs you use together
@@ -346,7 +353,7 @@ behaviour changed: an EVM disconnect now signs the user out (step 2 below). Repl
   wouldn't delete the saved sign-in and Journear Passport couldn't be reached either. The user is signed out in that
   tab; show `error.userMessage` and let them try again.
 - What stays, if Journear Passport's servers never hear of a sign-out (the network failed, the page closed first):
-  the sign-in can't be used on this device any more, but until it times out (2 hours unused, by default) Passport Home
+  the sign-in can't be used on this device any more, but until it times out (23 h 50 min after the sign-in, by default) Passport Home
   still lists it as active, and someone who copied this browser's stored data in that time could still use it. A
   sign-out that hangs makes `eth_accounts` and `eth_requestAccounts` wait up to 5 seconds.
 
@@ -739,21 +746,33 @@ button.addEventListener('click', async () => {
 - A first login takes several seconds after the Google account choice (one NEAR transaction plus the MPC; estimated
   6.5–7 s, to be measured on testnet). Show progress with `loginProgress`. A reload needs one API call (estimated
   0.1–0.3 s).
-- **Sessions.** With the default `'session'` persistence the wallet survives reloads and new tabs for up to 12 h,
-  or until it has been idle for 2 h. Then `sessionExpired` fires and the user signs in again. An open tab that sends
-  the vault no request that uses the key (a signature, an export, revoking other devices, an auto-approve consent
-  request) for the idle limit drops its key from memory; polling status or addresses doesn't count. Your page sees
-  nothing (status, addresses and auto-approve status keep answering), and the next request that uses the key restores
-  it with one API call, as a reload does, while the session is still alive on Journear Passport's side. With `'none'`, every page
-  load is a new login. If the browser blocks storage (some private modes), the vault falls back to `'none'` and
-  `hana.warning` is `storage_unavailable`. `login()` resolves as soon as the wallet is ready; the vault then saves
+- **Sessions.** With the default `'session'` persistence the wallet survives reloads and new tabs for 23 h 50 min
+  after the sign-in, whether the user comes back in between or not. Then `sessionExpired` fires and the user signs in
+  again. The session's `expiresAtMs` is the sign-in plus the session limit. (Earlier the defaults were 12 h, and 2 h
+  without use. Every existing app was moved to the new defaults with this change. A user who was signed in when it
+  went live keeps the end they had, at most 12 hours after their sign-in, and gets the new limits at their next
+  sign-in.) You can set shorter limits, including a shorter idle limit, in the partner portal
+  ([section 7](#7-app-settings)): on a shared or public computer a user who doesn't sign out leaves the wallet usable
+  by the next person for as long as these limits allow, so choose them for where your users are. An open tab that
+  sends the vault no request that uses the key (a signature, an export, revoking other devices, an auto-approve
+  consent request) for 2 hours, or for your idle limit if that is shorter, drops its key from memory; polling status
+  or addresses doesn't count. Your page sees nothing (status, addresses, `expiresAtMs` and auto-approve status keep
+  answering, and no event fires), and the next request that uses the key restores it with one API call, as a reload
+  does, while the session is still alive on Journear Passport's side: all day with the default limits, and until
+  your idle limit otherwise (with an idle limit of 2 hours or less, a tab left that long needs a new sign-in). If
+  Journear Passport's API can't be reached for that call, the request fails with `api_unavailable` and
+  `data.reason: 'share_unconfirmed'`; the user stays signed in, and the same request works once the API answers. With `'none'`, every page
+  load is a new login, and an open tab's session ends after 2 hours without such a request (or your idle limit, if shorter). If the browser blocks storage (some private modes), the vault falls back to `'none'` and
+  `hana.warning` is `storage_unavailable`. The same if the browser's storage fails while a saved sign-in is being
+  opened at page load: the page starts signed out with that warning, and a sign-in then lasts for that tab only. `login()` resolves as soon as the wallet is ready; the vault then saves
   the session for reloads in the background (one API call). If that fails, the wallet keeps working in this tab,
   `hana.persistence` becomes `'none'` (with a `persistenceChanged` event; `useHana()` re-renders), and the next page
   load needs a new login; a reload within that moment after `login()` resolved is a new login too.
 - **Signed out from Journear Passport.** A user can sign a device out of your app from Journear Passport's own page (for a lost or stolen
   device). A tab of your app already open there can't sign after about a minute, and ends its session within about a
   minute while it is shown and in use (a few minutes in a tab nobody is using, at once when a hidden tab is shown
-  again, or at its next signature or identity-token request): your page gets `accountsChanged` with no addresses and
+  again, or at its next signature or identity-token request; a tab nobody has used for 2 hours has stopped asking and
+  ends at that next request): your page gets `accountsChanged` with no addresses and
   `disconnect` (code 4900, `reason: 'signed_out'` in SDK 0.3.1 or later), then shows signed out; tell the user
   to log in again, no reload is needed. A signature waiting for approval in that moment rejects with 4900 and
   `data.reason: 'signed_out'` (with every SDK release: it comes from the vault). To do this the vault asks Journear Passport's
@@ -960,8 +979,8 @@ You set these per app in the partner portal: **Login & sessions** for the first 
 | Setting | Values | Default |
 |---|---|---|
 | Persistence | `'session'` (the wallet survives reloads under a server-held share) or `'none'` (every page load logs in) | `'session'` |
-| Session limit | 1 h to 23 h 50 min | 12 h |
-| Idle limit | 15 min to the session limit | 2 h |
+| Session limit | 1 h to 23 h 50 min | 23 h 50 min |
+| Idle limit | 15 min to the session limit | the session limit (23 h 50 min) |
 | Raw signing | `'off'` or `'approval'` | `'off'` |
 | Auto-approve policy | none, or a policy ([section 9](#9-auto-approve-policies)) | none |
 | Google web client | your scope's web client, when it has several | the first one |
@@ -2092,7 +2111,9 @@ page needs no code for this.
 
 Auto-signed requests don't extend the session's idle limit: only a signature the user approved in a Journear Passport popup does. A
 session that only auto-signs ends at your app's idle limit, and the user has to sign in again. If your app can run for
-longer than that on auto-approve alone, plan for that sign-in.
+longer than that on auto-approve alone, plan for that sign-in. With the default limits the idle limit is as long as
+the session, so covered requests can be signed for the whole day after sign-in, with nobody at the computer, within
+your policy's limits; set a shorter idle limit on **Login & sessions** to end such a session sooner.
 
 ## 10. React
 
@@ -2347,7 +2368,7 @@ window, not returned.
 | `config_mismatch` | Journear Passport's pages disagree about the signer, scope or client, or the scope doesn't match the on-chain registry (`data.reason: 'scope_mismatch'`) | report it to Journear; never retry around it |
 | `ckd_failed`, `derive_failed`, `pairing_failed`, `address_mismatch` | The key couldn't be produced (`derive_failed` with `data.reason: 'link_restart'`: a linking login was interrupted and its session revoked; `'webcrypto_unsupported'`: the browser has no Ed25519 in WebCrypto, so Journear Passport can't make the sign-in's session key: Chrome and Edge before 137, Firefox before 129, Safari before 17; `'webcrypto_failed'`: the browser refused to make the key, `data.error` the platform error's name; both in a login, `linkAccount()` and the export window's sign-in) | the user logs in again; with `webcrypto_unsupported`, ask them to update the browser or use another |
 | `session_consumed` | Someone replayed the login transaction first | the vault offers "Continue signing in" |
-| `rate_limited`, `app_suspended`, `origin_not_allowed`, `api_unavailable` | From Journear Passport's API (`rate_limited` also after 3 key exports of one account in an hour), or NEAR's RPC couldn't be read. `api_unavailable` with `data.reason`: `mainnet_demo_unconfirmed` (Journear's sandbox mainnet demo couldn't be confirmed on, section 12), `email_match_unavailable` (Journear Passport's email service didn't answer for a new Google user), `path_unconfirmed` (a linked sign-in method's wallet couldn't be confirmed on both of Journear Passport's NEAR providers), `path_disputed` (they disagree: report it), `share_unconfirmed` (a signature or an identity token: Journear Passport's API couldn't confirm for 3 minutes that this device is still signed in, "Signed out from Journear Passport" in section 4) | back off, or contact Journear |
+| `rate_limited`, `app_suspended`, `origin_not_allowed`, `api_unavailable` | From Journear Passport's API (`rate_limited` also after 3 key exports of one account in an hour), or NEAR's RPC couldn't be read. `api_unavailable` with `data.reason`: `mainnet_demo_unconfirmed` (Journear's sandbox mainnet demo couldn't be confirmed on, section 12), `email_match_unavailable` (Journear Passport's email service didn't answer for a new Google user), `path_unconfirmed` (a linked sign-in method's wallet couldn't be confirmed on both of Journear Passport's NEAR providers), `path_disputed` (they disagree: report it), `share_unconfirmed` (a signature or an identity token: Journear Passport's API couldn't confirm for 3 minutes that this device is still signed in, "Signed out from Journear Passport" in section 4; or it couldn't be reached when a tab left unused for 2 hours needed its key back, "Sessions" in section 4. The user stays signed in either way: try again in a few seconds) | back off, or contact Journear |
 | `near_*` reasons, and the codes of `hana.near.relay` and `hana.near.activate` | NEAR: refusals before Journear Passport's window, and Journear Passport's relay (`4100`, `rate_limited` or `api_unavailable` with the API's code in `data.reason`) | the table in [section 8, NEAR](#near-errors) |
 | `storage_unavailable` | The Journear Passport popup couldn't store what its next step needs (blocked or full browser storage). From `logout()` with `data.reason: 'logout_incomplete'`: the browser kept the saved sign-in and Journear Passport couldn't be reached; the user is signed out in that tab | ask the user to allow site data, or try another browser; after a `logout_incomplete`, let them sign out again |
 | `busy` | An export is already running, or a sponsored action of the same user (`data.reason: 'sponsor_in_flight'`) | wait |
@@ -2692,7 +2713,7 @@ cache expires, ≤ 10 min). Pinned thumbprints are the only defence that doesn't
 
 | Privy | Journear Passport |
 |---|---|
-| access token `sid` | `sid` (same semantics; a Journear Passport session lasts ≤ 12 h by default, 2 h idle) |
+| access token `sid` | `sid` (same semantics; a Journear Passport session lasts ≤ 23 h 50 min, used or not, by default) |
 | `sub` (`did:privy:…`) | `sub` (`u1_…`, per scope, or per app on a wallet several partners share). Users get new wallets with Journear Passport; map existing users to new `sub`s yourself |
 | `iss: "privy.io"` | `iss: "{Hana API}/v1/identity"` |
 | `aud: <Privy app id>` | `aud: app_…` |

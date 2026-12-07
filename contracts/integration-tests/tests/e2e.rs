@@ -1107,6 +1107,58 @@ async fn combined_login_matches_create_then_derive() -> Result<()> {
     Ok(())
 }
 
+/// D969: an app key that is the identity point in pk1, pk2 or both (with which the real MPC would answer with the
+/// wallet's secret unencrypted) is refused by both entry points before any MPC request, even signed by the session
+/// key: the combined login leaves no session (its token stays usable), `derive_key` counts no use. A real key then
+/// derives as usual, and a text that merely starts like the identity is not mistaken for it.
+#[tokio::test]
+async fn identity_app_key_is_refused_before_any_mpc_request() -> Result<()> {
+    let env = Env::setup().await?;
+    let signer = env.signer.id();
+    let path = format!("{}#google#{}#0", env.scope_a, USER_SUB);
+    let identity_keys = [(G1_IDENTITY_KEY, REAL_PK2), (REAL_PK1, G2_IDENTITY_KEY), (G1_IDENTITY_KEY, G2_IDENTITY_KEY)];
+
+    // create_session_and_derive.
+    let (mut s, jwt) = env.new_session_with_uses(APP_A, USER_SUB, &env.scope_a, 0, 2, 600_000).await?;
+    for (pk1, pk2) in identity_keys {
+        expect_failure(env.login(&env.relayer_fc, &s.login_args(&jwt, pk1, pk2)).await, "BLS key is the identity point");
+        assert_eq!(env.get_session(&s).await?, None);
+        assert!(!env.session_key_in_use(&s).await?);
+    }
+    assert!(env.mpc_calls().await?.is_empty(), "a refused login reached the MPC");
+    let response: CkdResponse = env.login(&env.relayer_fc, &s.login_args(&jwt, REAL_PK1, REAL_PK2)).await?.into_result()?.json()?;
+    assert_eq!(response, env.expected_ckd(&path, REAL_PK1, REAL_PK2).await?);
+    assert_eq!(env.get_session(&s).await?.unwrap().used, 1);
+
+    // derive_key, on that session's spare use and on a session from create_session.
+    let (mut split, jwt_split) = env.new_session(APP_A, USER_SUB, &env.scope_a, 0, 600_000).await?;
+    env.create_session(&env.relayer_fc, &split, &jwt_split).await?.into_result()?;
+    for session in [&mut s, &mut split] {
+        let used = env.get_session(session).await?.unwrap().used;
+        for (pk1, pk2) in identity_keys {
+            session.counter = u64::from(used);
+            let args = session.derive_args(pk1, pk2);
+            expect_failure(tx(env.relayer_fc.call(signer, "derive_key").args_json(args).gas(api_gas("derive_key")).transact().await), "BLS key is the identity point");
+            assert_eq!(env.get_session(session).await?.unwrap().used, used, "a refused derive counted a use");
+        }
+    }
+    assert_eq!(env.mpc_calls().await?.len(), 1, "a refused derive reached the MPC");
+    split.counter = 0;
+    let response: CkdResponse =
+        env.relayer_fc.call(signer, "derive_key").args_json(split.derive_args(REAL_PK1, REAL_PK2)).gas(api_gas("derive_key")).transact().await?.into_result()?.json()?;
+    assert_eq!(response, env.expected_ckd(&path, REAL_PK1, REAL_PK2).await?);
+
+    // Only the exact identity texts are refused: one more character is another key (the real MPC refuses it as
+    // malformed), so it reaches the (mock) MPC like any other key.
+    let longer = format!("{G1_IDENTITY_KEY}1");
+    split.counter = 1;
+    env.relayer_fc.call(signer, "derive_key").args_json(split.derive_args(&longer, REAL_PK2)).gas(api_gas("derive_key")).transact().await?.into_result()?;
+    let calls = env.mpc_calls().await?;
+    assert_eq!(calls.len(), 3);
+    assert!(calls.iter().all(|c| c.pk1 != G1_IDENTITY_KEY && c.pk2 != G2_IDENTITY_KEY));
+    Ok(())
+}
+
 /// Someone who sees the token (the API, the mempool) can front-run the login, but never derives for themselves:
 /// - a front-run create_session: the vault's combined call fails "Session key already in use", and it recovers with
 ///   derive_key at counter 1 (`max_uses = 1`), or counter 1 and then its spare counter 2 (`max_uses = 2`);

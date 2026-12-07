@@ -3,7 +3,7 @@
 A private briefing for the Tech Lead: how Hana ID works, what it protects, where it is weak, and how to answer hard
 questions honestly. It states every gap plainly. Decide later what to share outside the company.
 
-Last verified: 2026-11-18 (branch `chore/ci-on-next`, not merged: the CI line, ready to switch on, D857); 2026-11-17 (branch `feat/approval-plain-summary`, not merged, not deployed: 2.4's plain summary, details always folded, D808–D813); 2026-11-13 (branch `chore/pre-public-wording`, not merged, not deployed: section 3's billing line (the usage ledger) reworded before the repository went public, no behaviour change); 2026-11-13 (branch `chore/judging-week-limits`, not merged, not deployed: section 6's email budget, 333 a day within 30% of a shared SendGrid plan, D793); 2026-11-12 (branch `feat/near-move-wallet`, not merged, not deployed: section 4e, Passport Home's "Move this wallet" offers the NEAR key, D779); 2026-11-12 (branch `feat/journear-design`, not merged, not deployed: the product's names users read, the user's line in section 1, the export's three steps and checkbox in 2.6, D765); 2026-11-12 (branch `docs/near-deployed`, docs only: the login's step 8, NEAR's key merged and on sandbox-dev since 2026-11-12); 2026-11-11 (branch `feat/near-directory`, not merged, not deployed: the NEAR account beside Stellar and EVM where this briefing names a user's chains: derivation, the NEAR halt row, export, shutdown, Q18, PRK); 2026-11-10 against `origin/develop` @ 5bbd2a60 (branch `docs/system-overview`: new doc, written from the
+Last verified: 2026-12-04 (branch `feat/longer-stay-unlocked`, from `next` @ `39678870`, not merged, not deployed: 2.3's limits and the key table's root secret row, with the 2 h in-memory limit, D967; nothing else re-checked); 2026-11-18 (branch `chore/ci-on-next`, not merged: the CI line, ready to switch on, D857); 2026-11-17 (branch `feat/approval-plain-summary`, not merged, not deployed: 2.4's plain summary, details always folded, D808–D813); 2026-11-13 (branch `chore/pre-public-wording`, not merged, not deployed: section 3's billing line (the usage ledger) reworded before the repository went public, no behaviour change); 2026-11-13 (branch `chore/judging-week-limits`, not merged, not deployed: section 6's email budget, 333 a day within 30% of a shared SendGrid plan, D793); 2026-11-12 (branch `feat/near-move-wallet`, not merged, not deployed: section 4e, Passport Home's "Move this wallet" offers the NEAR key, D779); 2026-11-12 (branch `feat/journear-design`, not merged, not deployed: the product's names users read, the user's line in section 1, the export's three steps and checkbox in 2.6, D765); 2026-11-12 (branch `docs/near-deployed`, docs only: the login's step 8, NEAR's key merged and on sandbox-dev since 2026-11-12); 2026-11-11 (branch `feat/near-directory`, not merged, not deployed: the NEAR account beside Stellar and EVM where this briefing names a user's chains: derivation, the NEAR halt row, export, shutdown, Q18, PRK); 2026-11-10 against `origin/develop` @ 5bbd2a60 (branch `docs/system-overview`: new doc, written from the
 reference docs and checked against the code where they were vague; no code changed). Where the docs lag the code or git,
 this file says so. Sandbox-dev's live state is as `docs/operations.md` "What sandbox-dev runs" records it, corrected on
 2026-11-10 by the person who ran that day's deploy and tests (Hana Home, the email co-signer, alerting, the Google
@@ -173,8 +173,12 @@ methods open one wallet. Linking never moves an address: the newer method opens 
 In the default **persistence** mode, after login the vault stores the wallet's root secret on the device, encrypted
 under a key (**K_s**, the **share**) that only Hana's API holds (itself wrapped by a server secret, `VAULT_KEK`). On
 reload, the vault proves possession of the session key and the API hands back K_s for that one share. No NEAR
-transaction, no MPC call. Neither half alone opens the wallet. Shares end at the session's limits (default 12 h
-absolute, 2 h idle; partners can set up to 23 h 50 min), at logout, or when revoked.
+transaction, no MPC call. Neither half alone opens the wallet. Shares end at the session's limits (since D967, by
+default 23 h 50 min after the sign-in whether the wallet was used or not; before, 12 h, or 2 h without use; partners
+can set shorter ones, down to 1 h and 15 min without use), at logout, or when revoked. A tab left open drops the
+key from its memory after 2 hours without use and gets it back the same way a reload does, with one API call. The
+price of the longer default: a browser someone left signed in is useful to whoever sits down at it for about a day,
+not 2 hours (`security.md`, "How long a browser stays unlocked").
 
 ### 2.4 Signing with the approval popup
 
@@ -455,7 +459,7 @@ runs"; `docs/mainnet-readiness.md` rows 5.4, 7.8, 7.15, 9.7; `envs/sandbox-dev.j
 |---|---|---|---|
 | MPC master secret | Split across NEAR's MPC nodes | Permanent (it defines every address) | With Hana |
 | The CKD answer (48 bytes) | Browser memory | Zeroed as soon as the root secret is derived | On a server, on disk |
-| Root secret (PRK) | Vault memory; on disk only encrypted under the server share | Until idle limit (default 2 h), session end (default 12 h), logout or a newer login | In plaintext on disk; at Hana |
+| Root secret (PRK) | Vault memory; on disk only encrypted under the server share | In an open tab's memory: until 2 hours without a use of the key (or the app's idle limit, if shorter), the session's end, logout or a newer login; on disk, encrypted: until the session's end (default 23 h 50 min after the sign-in since D967) | In plaintext on disk; at Hana |
 | Stellar / EVM private keys | Derived per signature inside the vault, zeroed after | Milliseconds | Anywhere but the vault and the export window |
 | Exported key | The export window's screen; the clipboard if the user copies it | Erased 5 min after derivation; hidden 60 s after Show | Sent to any server |
 | Session key | Browser, non-extractable | ≤ the session (≤ 24 h on chain) | Readable by any script |

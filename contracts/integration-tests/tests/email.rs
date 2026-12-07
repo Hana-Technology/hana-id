@@ -382,6 +382,34 @@ async fn automatic_links_open_the_root_wallet() -> Result<()> {
     Ok(())
 }
 
+/// D969: a combined login that carries a link (case B at once) and the identity app key, signed by the session key
+/// over the linked payload, is refused (`BLS key is the identity point`) before any MPC request, and the whole
+/// receipt reverts: no link, no session, no MPC call. The same tokens then log in with a real key and make the link.
+#[tokio::test]
+async fn a_linked_login_with_the_identity_app_key_links_nothing() -> Result<()> {
+    let w = email_world().await?;
+    let env = &w.env;
+    let (g, e) = ("g-9".to_string(), email_sub("e9@example.com"));
+    w.google_login(&g).await?;
+    let calls = env.mpc_calls().await?.len();
+    let identity_before = env.get_identity(&w.scope, EMAIL, &e).await?;
+    let (mut s, jwt) = w.google_session(&g).await?;
+    let link = w.auto_link_token(&s, &w.ik(PROVIDER, &g), &e, JOIN_LINK, &w.ik(PROVIDER, &g), 0, true).await?;
+    for (pk1, pk2) in [(G1_IDENTITY_KEY, REAL_PK2), (REAL_PK1, G2_IDENTITY_KEY), (G1_IDENTITY_KEY, G2_IDENTITY_KEY)] {
+        let args = s.linked_login_args(&jwt, pk1, pk2, &link, Some(true));
+        let outcome = env.relayer_fc.call(w.signer(), "create_session_and_derive").args_json(args).gas(LINKED_LOGIN_GAS).transact().await;
+        expect_failure(tx(outcome), "BLS key is the identity point");
+        assert_eq!(env.get_session(&s).await?, None);
+        assert_eq!(env.get_identity(&w.scope, EMAIL, &e).await?, identity_before, "a refused login changed the email identity");
+    }
+    assert_eq!(env.mpc_calls().await?.len(), calls, "a refused login reached the MPC");
+    let args = s.linked_login_args(&jwt, REAL_PK1, REAL_PK2, &link, Some(true));
+    env.relayer_fc.call(w.signer(), "create_session_and_derive").args_json(args).gas(LINKED_LOGIN_GAS).transact().await?.into_result()?;
+    assert_eq!(env.get_identity(&w.scope, EMAIL, &e).await?["status"], json!("member"));
+    assert_eq!(env.mpc_calls().await?.len(), calls + 1);
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Explicit links
 

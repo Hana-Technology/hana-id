@@ -76,10 +76,14 @@ export function clockTime(atMs: number, nowMs: number): string {
   return d.toDateString() === new Date(nowMs).toDateString() ? hm : `${hm} on ${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
 }
 
-/** A duration in ms as the largest whole unit that fits (2 h, 30 min, 45 s). */
+/**
+ * A duration in ms as the largest whole unit that fits (2 h, 30 min, 45 s); whole minutes over an hour as hours and
+ * minutes (23 h 50 min, a new app's session length since D967, never "1430 min").
+ */
 export function duration(ms: number): string {
   if (ms % 86_400_000 === 0 && ms >= 86_400_000) return `${ms / 86_400_000} d`;
   if (ms % 3_600_000 === 0 && ms >= 3_600_000) return `${ms / 3_600_000} h`;
+  if (ms % 60_000 === 0 && ms > 3_600_000) return `${Math.floor(ms / 3_600_000)} h ${(ms % 3_600_000) / 60_000} min`;
   if (ms % 60_000 === 0 && ms >= 60_000) return `${ms / 60_000} min`;
   return `${Math.round(ms / 1000)} s`;
 }

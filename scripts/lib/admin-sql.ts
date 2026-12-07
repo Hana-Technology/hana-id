@@ -11,6 +11,8 @@
 // planned from a stale read changes nothing and says so ("writes" below).
 import {
   appNameProblem,
+  DEFAULT_IDLE_TTL_MS,
+  DEFAULT_SESSION_TTL_MS,
   type Environment,
   LEGACY_ORG_ID,
   MAX_APP_ORIGINS,
@@ -333,9 +335,11 @@ export function createAppWrite(app: NewApp, opts: { createScope: boolean; now: n
     // writes it: 'app' on a marked scope, 'scope' otherwise (0030's trigger refuses any other), and only while the mark
     // is the one the plan read (`userIds`, which the ledger row records): a mark set in between inserts no app, and the
     // key's insert then stops the write (`app_keys: no such app`). Before 0030 there is no column to write.
+    // D967: both forms name the session limits (DEFAULT_SESSION_TTL_MS, DEFAULT_IDLE_TTL_MS; columns of migration
+    // 0003), as AdminRpc.createApp does, never the columns' DEFAULTs.
     opts.userIds
-      ? sql`INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_at, origins_version, user_ids) SELECT ${app.id}, ${app.name}, ${app.scopeId}, ${app.orgId}, ${app.publishableKey}, ${'active'}, ${app.plan}, ${now}, ${app.origins.length ? 1 : 0}, CASE s.app_user_ids WHEN 1 THEN 'app' WHEN 0 THEN 'scope' END FROM scopes s WHERE s.scope_id = ${app.scopeId} AND s.app_user_ids = ${opts.userIds === 'app' ? 1 : 0}`
-      : sql`INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_at, origins_version) VALUES (${app.id}, ${app.name}, ${app.scopeId}, ${app.orgId}, ${app.publishableKey}, ${'active'}, ${app.plan}, ${now}, ${app.origins.length ? 1 : 0})`,
+      ? sql`INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_at, origins_version, session_ttl_ms, idle_ttl_ms, user_ids) SELECT ${app.id}, ${app.name}, ${app.scopeId}, ${app.orgId}, ${app.publishableKey}, ${'active'}, ${app.plan}, ${now}, ${app.origins.length ? 1 : 0}, ${DEFAULT_SESSION_TTL_MS}, ${DEFAULT_IDLE_TTL_MS}, CASE s.app_user_ids WHEN 1 THEN 'app' WHEN 0 THEN 'scope' END FROM scopes s WHERE s.scope_id = ${app.scopeId} AND s.app_user_ids = ${opts.userIds === 'app' ? 1 : 0}`
+      : sql`INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_at, origins_version, session_ttl_ms, idle_ttl_ms) VALUES (${app.id}, ${app.name}, ${app.scopeId}, ${app.orgId}, ${app.publishableKey}, ${'active'}, ${app.plan}, ${now}, ${app.origins.length ? 1 : 0}, ${DEFAULT_SESSION_TTL_MS}, ${DEFAULT_IDLE_TTL_MS})`,
     sql`INSERT INTO app_keys (id, app_id, key, created_by, created_at) VALUES (${app.keyId}, ${app.id}, ${app.publishableKey}, ${actor.id}, ${now})`,
   );
   const waiver = opts.createScope ? 'no_session' : null;

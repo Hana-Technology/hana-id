@@ -1449,7 +1449,7 @@ export const MOVE_TEXT = Object.freeze({
   to: 'To',
   spender: 'Who gets the permission',
   program: 'Program',
-  yourAccount: 'To your account',
+  yourAccount: 'Your account',
 } as const);
 
 /** The words of one movement for screen readers: "You send 25 USDC", "You allow no limit on USDC". */

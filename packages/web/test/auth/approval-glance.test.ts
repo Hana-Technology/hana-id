@@ -6,7 +6,7 @@
 // title, every movement is a named group outside the fold, and D859's id rules hold. Then one test per kind for what
 // must stay in view and what moved into the fold.
 import { encodeNep413Message, evmTxSigningPayload, nearImplicitAccountId, parseEvmTxRequest, utf8 } from '@hana-id/core';
-import { type DecodedApproval, decodeApprovalRequest, parseFunctionSignature, shortId, summarizeApproval } from '@hana-id/core/decode';
+import { type DecodedApproval, decodeApprovalRequest, isRealTokenLine, parseFunctionSignature, shortId, summarizeApproval, summaryString } from '@hana-id/core/decode';
 import { CIRCLE_STELLAR_ISSUERS } from '@hana-id/core';
 import { Asset, Operation } from '@stellar/stellar-base';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -54,6 +54,12 @@ const FIXTURES: readonly (readonly [string, () => DecodedApproval, string])[] = 
   ['NEAR: an unlisted ft_transfer', () => near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '5' }, 30_000_000_000_000n, 1n)], 'usdc.testnet'), NEAR_USER],
   ['NEAR: a call with NEAR attached', () => near([functionCall('add_message', { text: 'gm' }, 30_000_000_000_000n, 10n ** 23n)]), NEAR_USER],
   ['NEAR: a call that may move tokens', () => near([functionCall('withdraw', { amount: '5' }, 30_000_000_000_000n, 0n)], 'pool.testnet'), NEAR_USER],
+  ['NEAR: a non-standard ft_transfer with 1 NEAR', () => near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '5', extra: 1 }, 30_000_000_000_000n, 10n ** 24n)], 'usdc.testnet'), NEAR_USER],
+  // The review's four cases (M1): a call Journear reads that moves something the card doesn't model: no card.
+  ['NEAR: ft_transfer_call of 1,000 wNEAR with 1 yoctoNEAR', () => near([functionCall('ft_transfer_call', { receiver_id: 'carol.testnet', amount: (1000n * 10n ** 24n).toString(), msg: '' }, 30_000_000_000_000n, 1n)], 'wrap.testnet'), NEAR_USER],
+  ['NEAR: nft_transfer with 1 yoctoNEAR', () => near([functionCall('nft_transfer', { receiver_id: 'carol.testnet', token_id: '7' }, 30_000_000_000_000n, 1n)], 'nft.testnet'), NEAR_USER],
+  ['EVM: transferFrom of 25 USDC with 1 wei', () => evm({ to: USDC, value: '0x1', data: call('transferFrom(address,address,uint256)', ME, SPENDER, 25_000_000n) }), ME],
+  ['EVM: setApprovalForAll with 1 wei', () => evm({ to: UNLISTED, value: '0x1', data: call('setApprovalForAll(address,bool)', SPENDER, 1n) }), ME],
   [
     'NEAR: a signed message',
     () => decodeApprovalRequest({ kind: 'near_message', chain: 'near', address: NEAR_USER, context: {}, bytes: encodeNep413Message({ message: 'hello', recipient: 'bank.example', nonce: new Uint8Array(32).fill(3), callbackUrl: null }) }),
@@ -62,6 +68,8 @@ const FIXTURES: readonly (readonly [string, () => DecodedApproval, string])[] = 
   ['Stellar: an XLM payment', () => stellar([Operation.payment({ destination: OTHER, asset: Asset.native(), amount: '1' })]), USER],
   ['Stellar: a listed USDC payment', () => stellar([Operation.payment({ destination: OTHER, asset: TEST_USDC, amount: '5' })]), USER],
   ['Stellar: a look-alike USDC payment', () => stellar([Operation.payment({ destination: OTHER, asset: LOOKALIKE_USDC, amount: '5' })]), USER],
+  ['Stellar: a path payment to someone else (no card)', () => stellar([Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: '12', destination: OTHER, destAsset: TEST_USDC, destAmount: '5', path: [] })]), USER],
+  ['Stellar: a new signer and a look-alike USDC payment (a red and an amber box)', () => stellar([addSignerOp(), Operation.payment({ destination: OTHER, asset: LOOKALIKE_USDC, amount: '5' })]), USER],
   ['Stellar: a path payment to yourself', () => stellar([Operation.pathPaymentStrictSend({ sendAsset: Asset.native(), sendAmount: '10', destination: USER, destAsset: TEST_USDC, destMin: '4.9', path: [] })]), USER],
   ['Stellar: a new signer', () => stellar([addSignerOp()]), USER],
   ['Stellar: closing the account', () => stellar([Operation.accountMerge({ destination: ATTACKER })]), USER],
@@ -119,6 +127,25 @@ describe('every fixture (D974): what must stay in view stays there', () => {
       expect(fold(el).querySelector('summary')?.textContent).toBe(DETAILS_LABELS.show);
       expect(DETAILS_LABELS).toEqual({ show: 'More details', hide: 'Hide details' });
       expect(idProblems(el)).toEqual([]);
+      // The card is complete (review M1): every token, collectible, spender or permission the summary names is one of its
+      // rows' tokens or counterparties, or the card says "and maybe more" under a "can't check" line; else there is none.
+      if (card) {
+        const named = [summary.headline, ...summary.lines, ...summary.warnings.flatMap((w) => [w.text, w.short ?? []])].flatMap((t) =>
+          t.flatMap((p) => (typeof p !== 'string' && p.kind === 'code' && p.role && ['token', 'collection', 'spender', 'permission', 'owner'].includes(p.role) ? [p.text] : [])),
+        );
+        // A token is named by a row's token; a spender or permission holder by an "allow" row's counterparty.
+        const known = new Set(moves.flatMap((m) => [...(m.direction === 'allow' ? [m.counterparty] : []), ...(m.token.kind === 'native' ? [] : [m.token.id])]).map((v) => v.toLowerCase()));
+        const stated = moves.some((m) => m.maybeMore) && summary.warnings.some((w) => w.code === 'cannot_explain');
+        if (!stated) for (const v of named) expect(known.has(v.toLowerCase()), `${v} is named but not in the card`).toBe(true);
+        if (/collectible/u.test(summaryString(summary.headline, 'A'))) expect(stated).toBe(true);
+        if (/spend|permission/u.test(summaryString(summary.headline, 'A'))) expect(moves.some((m) => m.direction === 'allow') || stated).toBe(true);
+      }
+      // Only a listed card token's own "real token" line is folded: every other line stays in view, one paragraph each.
+      const listedIds = moves.flatMap((m) => (m.token.kind === 'listed' ? [m.token.id] : []));
+      const isFolded = (l: (typeof summary.lines)[number]) => listedIds.some((id) => isRealTokenLine(l, id));
+      const plainLines = summary.lines.filter((l) => !l.some((p) => typeof p !== 'string' && p.kind === 'quote'));
+      expect(el.querySelectorAll(':scope > p.summary-line').length).toBe(plainLines.filter((l) => !isFolded(l)).length);
+      expect(fold(el).querySelectorAll('p.summary-line.folded').length).toBe(summary.lines.filter(isFolded).length);
     });
   }
 });
@@ -191,11 +218,18 @@ describe('the "What changes" card and the fold, by kind (D974)', () => {
     expect(aboveFold(el)).toContain('Sign in to Partner App');
   });
 
-  it('a NEAR call with NEAR attached: "and maybe more", to the contract by name', () => {
+  it('a NEAR call Journear reads, with NEAR attached: no card; the NEAR leaving the account in view as before', () => {
     const el = render(near([functionCall('add_message', { text: 'gm' }, 30_000_000_000_000n, 10n ** 23n)]), NEAR_USER);
-    expect(el.querySelector('section.moves .move')?.getAttribute('aria-label')).toBe('You send 0.1 NEAR and maybe more');
+    expect(el.querySelector('section.moves')).toBeNull();
+    expect(aboveFold(el)).toContain('NEAR leaving your account');
+  });
+
+  it('a NEAR call Journear can’t read, with NEAR attached: "and maybe more" under the red line, to the contract by name', () => {
+    const el = render(near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '5', extra: 1 }, 30_000_000_000_000n, 10n ** 24n)], 'usdc.testnet'), NEAR_USER);
+    expect(el.children[1]?.matches('.danger-box')).toBe(true);
+    expect(el.querySelector('section.moves .move')?.getAttribute('aria-label')).toBe('You send 1 NEAR and maybe more');
     expect(el.querySelector('section.moves dl.move-who dt')?.textContent).toBe('Program');
-    expect(el.querySelector('section.moves dl.move-who dd')?.textContent).toBe('bob.testnet');
+    expect(el.querySelector('section.moves dl.move-who dd')?.textContent).toBe('usdc.testnet');
     // A readable name: never an id row (D859), in a sentence and the card alike.
     expect(el.querySelector('section.moves dl.id-rows')).toBeNull();
   });
@@ -208,6 +242,19 @@ describe('the "What changes" card and the fold, by kind (D974)', () => {
     expect([...path.querySelectorAll('section.moves .move')].map((m) => m.getAttribute('aria-label'))).toEqual(['You send 10 XLM', 'You get at least 4.9 USDC']);
     expect(path.querySelector('section.moves .group.in dd')?.textContent).toBe(MOVE_TEXT.yourAccount);
     expect(path.querySelector('section.moves .group.in .amt-main')?.textContent).toBe('+4.9');
+  });
+
+  it('a red and an amber box: red right under the title, amber right under it (never above)', () => {
+    const el = render(stellar([addSignerOp(), Operation.payment({ destination: OTHER, asset: LOOKALIKE_USDC, amount: '5' })]), USER);
+    expect(el.children[1]?.matches('.danger-box')).toBe(true);
+    expect(el.children[2]?.matches('.warning-box')).toBe(true);
+  });
+
+  it('a path payment to someone else: no card (what they receive isn’t a row); the USDC line stays in view', () => {
+    const el = render(stellar([Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: '12', destination: OTHER, destAsset: TEST_USDC, destAmount: '5', path: [] })]), USER);
+    expect(el.querySelector('section.moves')).toBeNull();
+    expect(aboveFold(el)).toContain('This is the real USDC token');
+    expect(fold(el).querySelector('p.summary-line.folded')).toBeNull();
   });
 
   it('the account row among the facts, when the page gives it', () => {

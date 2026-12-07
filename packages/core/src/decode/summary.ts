@@ -1951,18 +1951,24 @@ export const isRealTokenLine = (line: SummaryText, id: string): boolean =>
   line.length === 3 && typeof line[0] === 'string' && line[0].startsWith('This is the real ') && typeof line[1] !== 'string' && line[1]?.kind === 'code' && line[1].role === 'token' && line[1].text === id && line[2] === ').';
 
 /**
- * D974 (phase 0): what a request moves or allows, read exactly from the decoded bytes, for the requests whose whole
- * effect on the user's money Journear reads: an EVM send of the network's coin; an ERC-20 `transfer` (a listed token by
- * its symbol, any other as units); an ERC-20 `approve` of a listed token; the coin an EVM program call sends with it
- * ("and maybe more": what else the call does is unknown); NEAR transfers, one `ft_transfer` or one call's attached
- * NEAR; a Stellar payment or path payment from the user's account. Anything else gets none, and reads exactly as
- * before. The summary's text is unchanged: the movements are beside it.
+ * D974 (phase 0): what a request moves or allows, read exactly from the decoded bytes. The rule: the rows are the
+ * complete set of what the request moves or allows, or their incompleteness is stated ("and maybe more") under the red or
+ * amber line that says Journear can't check the call; otherwise there are none and the window reads as before. So:
+ * an EVM send of the network's coin; an ERC-20 `transfer` (a listed token by its symbol, any other as units); an ERC-20
+ * `approve` of a listed token; NEAR transfers; one standard `ft_transfer`; a Stellar payment from the user's account, or a
+ * path payment from and to it; and coin (more than NEAR's one-yoctoNEAR security deposit) sent with a call Journear can't read ("and
+ * maybe more", only with its `cannot_explain` line). A call Journear reads that moves tokens, collectibles or permissions
+ * it doesn't model here (`transferFrom`, `setApprovalForAll`, `ft_transfer_call`, `nft_transfer`, …) gets none. The
+ * summary's text is unchanged: the movements are beside it.
  */
 function withMovements(s: ApprovalSummary, decoded: DecodedApproval, ctx: SummaryContext): ApprovalSummary {
   const found = exactMovement(decoded, ctx.address);
   if (found === null) return s;
   const movements = Array.isArray(found) ? found : [found];
   if (movements.length === 0) return s;
+  // Coin sent with a call: only where the summary says Journear can't check that call (its red or amber line states
+  // what the card can't). A call it reads may move something the card doesn't model: then no card at all.
+  if (movements.some((m) => m.maybeMore) && !s.warnings.some((w) => w.code === 'cannot_explain')) return s;
   return { ...s, movements };
 }
 
@@ -1996,7 +2002,8 @@ function exactMovement(decoded: DecodedApproval, me: string): SummaryMovement | 
           ? { direction: 'allow', chain: 'evm', token: token_, amount: null, unit: token.symbol, counterparty: spender, basis: 'exact', noLimit: true }
           : { direction: 'allow', chain: 'evm', token: token_, amount: displayUnits(amount, token.decimals), unit: token.symbol, counterparty: spender, basis: 'exact' };
       }
-      // Any other program call that sends coin with it: that coin leaves, and maybe more.
+      // Any other program call that sends coin with it: that coin leaves, and maybe more (kept only for a call Journear
+      // can't read: withMovements).
       return tx.value > 0n && sig !== 'transfer(address,uint256)' && sig !== 'approve(address,uint256)' ? native(true) : null;
     }
     case 'near_tx':
@@ -2017,10 +2024,12 @@ function exactMovement(decoded: DecodedApproval, me: string): SummaryMovement | 
       switch (op.type) {
         case 'payment':
           return isMeStellar(op.destination, me) || BigInt(op.amount) <= 0n ? null : [row('out', op.asset, op.amount, op.destination)];
+        // A path payment to the user's own account: what leaves and what arrives. To someone else, what they receive (in
+        // another asset) isn't a row the card has: no card, the sentence says it as before.
         case 'pathPaymentStrictReceive':
-          return isMeStellar(op.destination, me) ? [row('out', op.sendAsset, op.sendMax, op.destination, 'at_most'), row('in', op.destAsset, op.destAmount, op.destination)] : [row('out', op.sendAsset, op.sendMax, op.destination, 'at_most')];
+          return isMeStellar(op.destination, me) ? [row('out', op.sendAsset, op.sendMax, op.destination, 'at_most'), row('in', op.destAsset, op.destAmount, op.destination)] : null;
         case 'pathPaymentStrictSend':
-          return isMeStellar(op.destination, me) ? [row('out', op.sendAsset, op.sendAmount, op.destination), row('in', op.destAsset, op.destMin, op.destination, 'at_least')] : [row('out', op.sendAsset, op.sendAmount, op.destination)];
+          return isMeStellar(op.destination, me) ? [row('out', op.sendAsset, op.sendAmount, op.destination), row('in', op.destAsset, op.destMin, op.destination, 'at_least')] : null;
         default:
           return null;
       }
@@ -2033,7 +2042,8 @@ function exactMovement(decoded: DecodedApproval, me: string): SummaryMovement | 
 /**
  * A NEAR transaction's movements (D974): transfers only (their sum, to the receiver); or one standard `ft_transfer`
  * (the token by Journear's list or as units; the standard's one-yoctoNEAR deposit isn't a row, a larger one is); or
- * one other call that attaches NEAR ("and maybe more"). Anything else: none.
+ * one other call that attaches more than one yoctoNEAR ("and maybe more", kept only for a call Journear can't read).
+ * Anything else: none.
  */
 function nearMovements(actions: readonly NearAction[], receiverId: string, signerId: string, network: NearNetwork): SummaryMovement[] | null {
   if (actions.length === 0 || receiverId === signerId) return null;
@@ -2056,7 +2066,9 @@ function nearMovements(actions: readonly NearAction[], receiverId: string, signe
       : { direction: 'out', chain: 'near', token: { kind: 'unlisted', id: receiverId }, amount: groupDigits(n.toString()), unit: units(n), counterparty: to, basis: 'exact' };
     return a.deposit > 1n ? [ft, native(a.deposit, false)] : [ft];
   }
-  return a.deposit > 0n ? [native(a.deposit, true)] : null;
+  // Any other call that attaches more than the standard one-yoctoNEAR security deposit: that NEAR, and maybe more (kept
+  // only for a call Journear can't read: withMovements).
+  return a.deposit > 1n ? [native(a.deposit, true)] : null;
 }
 
 function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSummary {

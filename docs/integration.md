@@ -289,14 +289,18 @@ at the top). A new environment means a new release.
 ### Release notes
 
 **0.5.3** (after 0.5.2, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
-environments: `sandbox-dev`). Code written for 0.5.2 builds as it is: no type you use changed, and nothing the SDK does
-changed. One sentence for your users changed. Replace all the tarballs you use together (they depend on each other at
+environments: `sandbox-dev`). Code written for 0.5.2 builds as it is: no type you use changed (one type gained optional
+fields, below), and nothing the SDK does changed. One sentence for your users changed. Replace all the tarballs you use together (they depend on each other at
 `^0.5.3`). Coming from 0.5.1 or earlier, follow those steps first, then these.
 
 - Changed: `error.userMessage` for `api_unavailable` with `data.reason: 'share_unconfirmed'` now reads "Journear
   Passport couldn’t be reached, so nothing was signed. Try again in a few seconds." Before, it was the general
   sentence for `api_unavailable`, which asks the user to check whether their action went through. With this reason
   nothing was signed or sent, and the user is still signed in.
+- Added, types only: in `@hana-id/core/decode`, the approval summary (`ApprovalSummary`) has an optional `movements`
+  list (what the approval window's "What changes" card shows), a warning (`SummaryWarning`) has optional `reason` and
+  `lead`, and there are new exports `SummaryMovement`, `summaryTitle` and `isRealTokenLine`. These describe Journear
+  Passport's own window; you don't need them, and nothing that existed changed.
 
 **Upgrading from 0.5.2 to 0.5.3:**
 

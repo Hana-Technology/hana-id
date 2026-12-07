@@ -2811,9 +2811,13 @@ handshake removes the frame and closes its port, as `destroy()` does.
   the title (the headline without "{App} wants to", every value kept), the red box, the amber box, the "What changes"
   card (rows read only from the signed bytes, `summary.movements`: never an estimate, never a symbol a token gives
   itself, each counterparty whole once in its row), the title's id rows, the lines, the account, network and fee rows,
-  the notes, the partner's box, then the fold ("More details"). Two facts moved into the fold: a "can't check" line's
-  bracketed reason (D810: the visible line still states the risk in its colour; the reason is Journear's own wording,
-  not a fact of the request), and, only when the card names a listed token, that token's contract and its "This is the
+  the notes, the partner's box, then the fold ("More details"). The card appears only if its rows are the complete set
+  of what the request moves or allows, or it says "and maybe more" under the line saying Journear can't check the call;
+  a call Journear reads that moves something the card doesn't model (`transferFrom`, `setApprovalForAll`,
+  `ft_transfer_call`, `nft_transfer`, …) gets no card, never a row of only its dust coin (PR 224's review, M1). Two
+  facts moved into the fold: a "can't check" line's bracketed reason (D810: the visible line still states the risk in
+  its colour; the reason is Journear's own wording, not a fact of the request; every `cannotTell` line, the amber
+  `contract_creation` one included; a bullet keeps its bracket), and, only when the card names a listed token, that token's contract and its "This is the
   real {symbol} token" sentence (D859 amended: the token was matched on Journear's reviewed list by exactly that
   contract on exactly that network, D860, and the card says "Real {symbol}, checked by Journear"; an unlisted or
   look-alike token keeps its contract and warning in view). A test over every window fixture holds it: every

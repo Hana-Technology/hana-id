@@ -1023,9 +1023,12 @@ NEP-413's recipient lines). Then the "What changes" card (D974, `movementsCard` 
 groups "You send", "You get", "You allow"; one row per movement with a lettered disc, the token (a listed one with
 "Real USDC, checked by Journear", an unlisted one as "Unlisted token" and units), the amount ("−" red, "+" green, "at
 most", "at least", "up to", "No limit", "and maybe more"), each row a `role="group"` named "You send 25 USDC"; then
-the recipient, spender or program whole, or "To your account"), for an EVM coin send, an ERC-20 `transfer`, a listed
-ERC-20 `approve`, coin sent with any other call, NEAR transfers, one `ft_transfer` or one call's attached NEAR, and a
-Stellar payment or path payment from the user's own account; where there is none, the amount headline of the design
+the recipient, spender or program whole, or "Your account"), for an EVM coin send, an ERC-20 `transfer`, a listed
+ERC-20 `approve`, NEAR transfers, one standard `ft_transfer`, a Stellar payment from the user's own account or a path
+payment from and to it, and coin (more than NEAR's one-yoctoNEAR deposit) sent with a call Journear can't read ("and
+maybe more", only under its "can't check" line). The rows are the complete set of what the request moves or allows,
+or there is no card (a call Journear reads that moves something else, such as `transferFrom`, `setApprovalForAll`,
+`ft_transfer_call` or `nft_transfer`, gets none: `withMovements`); where there is none, the amount headline of the design
 system's confirm and sign (D765, `amountHeadline`) where it applies. Then the title's whole values in their rows
 (D859), the summary's plain lines (at most four grouped lines, D814; a listed token's "This is the real … token" line
 goes to the fold when the card names that token), the rows "Your account" (the page's `accountValue`), "Network" and

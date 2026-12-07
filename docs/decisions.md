@@ -28787,22 +28787,32 @@ From `next` @ `9abc0486`; not merged, not deployed.
   per movement (a lettered disc, never a picture the token supplies: its symbol's first letter, "?" for an unlisted
   token; the amount, "−" in red for out, "+" in green for in, "at most", "at least", "up to", "No limit" with "all of
   it, now or later", "and maybe more" for coin sent with a call Journear can't read), then the recipient, spender or
-  program whole ("To your account" for the user's own); the rows "Your account", "Network", "Network fee"; the notes
+  program whole ("Your account" for the user's own); the rows "Your account", "Network", "Network fee"; the notes
   (the test-app note now "Test app: test money only. Don't keep real money in this account."); one closed fold, "More
   details" / "Hide details"; Reject / Approve. No dollar values.
-- The movements are exact, read only from the signed bytes, beside the summary's text (which is unchanged): an EVM
-  send of the coin; an ERC-20 `transfer` (a listed token by symbol and decimals, any other as "N units"); an ERC-20
-  `approve` of a listed token (an unlisted one may be a collectible: no row, its warning as before); coin sent with any
-  other call ("and maybe more"); NEAR transfers (summed), one standard `ft_transfer` (the standard's one-yoctoNEAR
-  deposit isn't a row, a larger one is), one call's attached NEAR ("and maybe more"); a Stellar payment, path payment
-  ("at most" out, "at least" in when the user receives) from the user's own account, fee paid by the user. Typed data,
-  messages, raw signing: never a row. Anything else has no card and reads as before.
+- The movements are exact, read only from the signed bytes, beside the summary's text (which is unchanged). **The
+  rule** (after the security review of PR 224, M1): a card appears only if its rows are the complete set of what the
+  request moves or allows, or their incompleteness is stated in the card ("and maybe more") under the red or amber line
+  that says Journear can't check the call; otherwise there is no card and the window reads as before (title and lines
+  intact). So: an EVM send of the coin; an ERC-20 `transfer` (a listed token by symbol and decimals, any other as "N
+  units"); an ERC-20 `approve` of a listed token (an unlisted one may be a collectible: no row, its warning as before);
+  NEAR transfers (summed); one standard `ft_transfer` (the standard's one-yoctoNEAR deposit isn't a row, a larger one
+  is); a Stellar payment from the user's own account, or a path payment from and to it ("at most" out, "at least" in),
+  fee paid by the user; and coin sent with a call Journear can't read (a `cannot_explain` line, or no decoded call), as
+  "and maybe more", never NEAR's one-yoctoNEAR security deposit. **No card** for: a call Journear reads that moves
+  tokens, collectibles or permissions it doesn't model here (`transferFrom`, `setApprovalForAll`, `increaseAllowance`,
+  `permit`, `ft_transfer_call`, `nft_transfer`, `nft_approve`, any other NEAR call it reads, whatever it attaches); a
+  path payment to someone else; several operations or actions; sponsored EVM batches; typed data, messages and raw
+  signing. A test over every window fixture holds the rule: a token, collectible, spender or permission the summary
+  names is a row's, or there is no card.
 - Moved into the fold, and why that is allowed: (1) a "can't check" line's bracketed reason (D810): the visible line
   still states the risk and its colour; the reason is Journear's own explanation, not a fact about the request;
   (2) a listed token's contract and its "real token" sentence (D859): the token is matched on Journear's reviewed list
   by exactly that contract on exactly that network (D860), so "Real USDC, checked by Journear" states the same fact; an
   unlisted or look-alike token keeps its contract and its warning in view. Nothing else moves; every warning stays in
-  view (a test over every fixture holds it).
+  view (a test over every fixture holds it). (1) covers every line built by `cannotTell` with a reason, the amber
+  `contract_creation` line ("it creates a new program Journear can't read") included. A "can't check" item shown as a
+  bullet rather than a box's lead keeps its bracketed reason (it errs towards more words); left as it is.
 - Not in this phase (decided, separate work): Sodax swaps as exact rows for every app (it removes a red line and needs
   the vault to bind the receiver for live apps: its own branch and security review); estimates from simulation
   (parked; the card can take an "estimate" group later, no estimate wording ships); the consent window (mockups
@@ -28810,6 +28820,9 @@ From `next` @ `9abc0486`; not merged, not deployed.
   rows (their warnings and sentences are unchanged and in view).
 - Not changed: what is decoded, what the vault checks and signs, the approval digest, the protocol messages, the
   Approve guard (D36, D113), auto-approve and its paused line (D971), the partner labels box (D896), the free fee in the
-  fold (D884). No SDK change: the auth pages are not part of the SDK packages, and `@hana-id/core`'s new fields are
-  additions to an internal type.
+  fold (D884). The auth pages are not part of the SDK packages. `@hana-id/core` is packed, so partners' type
+  declarations gain, additively: `ApprovalSummary.movements` (optional), `SummaryWarning.reason` and `.lead`
+  (optional), and the exports `SummaryMovement`, `summaryTitle`, `isRealTokenLine`. No version bump: 0.5.3 is not yet
+  published (the precedent of D881's item 8: no bump while a release isn't with partners); its release notes in
+  `docs/integration.md` say it ("Added, types only").
 - Address impact: none. No path, key or derivation changes.

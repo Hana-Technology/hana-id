@@ -4,7 +4,7 @@
 import { Asset, Operation } from '@stellar/stellar-base';
 import { describe, expect, it } from 'vitest';
 import { CIRCLE_STELLAR_ISSUERS, evmTxSigningPayload, parseEvmTxRequest } from '../src/index.ts';
-import { type ApprovalSummary, type DecodedApproval, type SummaryText, decodeApprovalRequest, parseFunctionSignature, summarizeApproval, summaryString, summaryTitle, UNEXPLAINED_SUMMARY } from '../src/decode/index.ts';
+import { type ApprovalSummary, type DecodedApproval, type SummaryText, decodeApprovalRequest, isRealTokenLine, parseFunctionSignature, summarizeApproval, summaryString, summaryTitle, UNEXPLAINED_SUMMARY } from '../src/decode/index.ts';
 import { NEAR_USER, functionCall, nearTxBytes, transfer } from './near-fixtures.ts';
 import { OTHER, PASSPHRASE, USER, addSignerOp, txBytes } from './stellar-fixtures.ts';
 
@@ -62,7 +62,7 @@ describe('movements (D974): exact rows for the phase-0 kinds', () => {
     expect(sum(evm({ data: '0xdeadbeef' }), ME).movements).toBeUndefined();
   });
 
-  it('NEAR: transfers summed; one standard ft_transfer (listed or units); one call’s attached NEAR "and maybe more"', () => {
+  it('NEAR: transfers summed; one standard ft_transfer (listed or units); NEAR attached to a call Journear can’t read, "and maybe more"', () => {
     expect(sum(near([transfer(10n ** 24n), transfer(10n ** 24n)]), NEAR_USER).movements).toEqual([{ direction: 'out', chain: 'near', token: { kind: 'native', symbol: 'NEAR' }, amount: '2', unit: 'NEAR', counterparty: 'bob.testnet', basis: 'exact' }]);
     const ft = (receiver: string) => sum(near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '2500000000000000000000000' }, 30_000_000_000_000n, 1n)], receiver), NEAR_USER);
     expect(ft('wrap.testnet').movements).toEqual([{ direction: 'out', chain: 'near', token: { kind: 'listed', symbol: 'wNEAR', id: 'wrap.testnet' }, amount: '2.5', unit: 'wNEAR', counterparty: 'carol.testnet', basis: 'exact' }]);
@@ -73,12 +73,17 @@ describe('movements (D974): exact rows for the phase-0 kinds', () => {
       ['out', 'units', '5', 'carol.testnet'],
       ['out', 'NEAR', '1', 'usdc.testnet'],
     ]);
-    expect(sum(near([functionCall('add_message', { text: 'gm' }, 30_000_000_000_000n, 10n ** 23n)]), NEAR_USER).movements).toEqual([{ direction: 'out', chain: 'near', token: { kind: 'native', symbol: 'NEAR' }, amount: '0.1', unit: 'NEAR', counterparty: 'bob.testnet', basis: 'exact', maybeMore: true }]);
+    // A call Journear reads (no "can't check" line): no card, whatever it attaches; the window reads as before.
+    const call = sum(near([functionCall('add_message', { text: 'gm' }, 30_000_000_000_000n, 10n ** 23n)]), NEAR_USER);
+    expect(call.warnings.some((w) => w.code === 'cannot_explain')).toBe(false);
+    expect(call.movements).toBeUndefined();
     expect(sum(near([functionCall('add_message', { text: 'gm' }, 30_000_000_000_000n, 0n)]), NEAR_USER).movements).toBeUndefined();
-    // A non-standard ft_transfer (an extra key): no token row (the red line says why), only its attached NEAR, "and maybe more".
-    const odd = sum(near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '5', extra: 1 }, 30_000_000_000_000n, 1n)], 'usdc.testnet'), NEAR_USER);
-    expect(odd.movements?.map((m) => [m.unit, m.amount, m.maybeMore ?? false])).toEqual([['NEAR', 'less than 0.000001', true]]);
-    expect(odd.warnings.some((w) => w.level === 'danger' && w.code === 'cannot_explain')).toBe(true);
+    // A non-standard ft_transfer (an extra key): the red line says Journear can't check it; with the standard one
+    // yoctoNEAR, no row at all; with more, that NEAR "and maybe more", under the red line.
+    const odd = (deposit: bigint) => sum(near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '5', extra: 1 }, 30_000_000_000_000n, deposit)], 'usdc.testnet'), NEAR_USER);
+    expect(odd(1n).warnings.some((w) => w.level === 'danger' && w.code === 'cannot_explain')).toBe(true);
+    expect(odd(1n).movements).toBeUndefined();
+    expect(odd(10n ** 24n).movements?.map((m) => [m.unit, m.amount, m.maybeMore ?? false])).toEqual([['NEAR', '1', true]]);
   });
 
   it('Stellar: a payment (XLM, a listed asset, any other); path payments with "at most" and "at least"', () => {
@@ -91,17 +96,51 @@ describe('movements (D974): exact rows for the phase-0 kinds', () => {
       ['in', 'at_least', '4.9', 'USDC'],
     ]);
     const strictReceive = sum(stellar([Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: '12', destination: OTHER, destAsset: TEST_USDC, destAmount: '5', path: [] })]), USER);
-    // To someone else: only what leaves the user.
-    expect(strictReceive.movements?.map((m) => [m.direction, m.bound ?? null, m.amount, m.unit, m.counterparty])).toEqual([['out', 'at_most', '12', 'XLM', OTHER]]);
+    // To someone else: what they receive isn't a row the card has, so no card (its sentence says it).
+    expect(strictReceive.movements).toBeUndefined();
+    const toMe = sum(stellar([Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: '12', destination: USER, destAsset: TEST_USDC, destAmount: '5', path: [] })]), USER);
+    expect(toMe.movements?.map((m) => [m.direction, m.bound ?? null, m.amount, m.unit])).toEqual([
+      ['out', 'at_most', '12', 'XLM'],
+      ['in', null, '5', 'USDC'],
+    ]);
     // More than one operation, or an account-control one: no row.
     expect(sum(stellar([Operation.payment({ destination: OTHER, asset: Asset.native(), amount: '1' }), Operation.payment({ destination: OTHER, asset: Asset.native(), amount: '1' })]), USER).movements).toBeUndefined();
     expect(sum(stellar([addSignerOp()]), USER).movements).toBeUndefined();
+  });
+
+  it('the review’s four cases (M1): a call Journear reads that moves something else gets no card, never only its dust', () => {
+    // NEAR ft_transfer_call of 1,000 wNEAR to carol with the standard 1 yoctoNEAR.
+    const ftCall = sum(near([functionCall('ft_transfer_call', { receiver_id: 'carol.testnet', amount: (1000n * 10n ** 24n).toString(), msg: '' }, 30_000_000_000_000n, 1n)], 'wrap.testnet'), NEAR_USER);
+    expect(summaryString(ftCall.headline, 'A')).toContain('1,000 wNEAR');
+    expect(ftCall.movements).toBeUndefined();
+    // NEAR nft_transfer with 1 yoctoNEAR.
+    const nft = sum(near([functionCall('nft_transfer', { receiver_id: 'carol.testnet', token_id: '7' }, 30_000_000_000_000n, 1n)], 'nft.testnet'), NEAR_USER);
+    expect(summaryString(nft.headline, 'A')).toContain('collectible');
+    expect(nft.movements).toBeUndefined();
+    // EVM transferFrom(me, attacker, 25 USDC) on the real USDC, with 1 wei.
+    const from = sum(evm({ to: BASE_SEPOLIA_USDC, value: '0x1', data: call('transferFrom(address,address,uint256)', ME, SPENDER, 25_000_000n) }), ME);
+    expect(summaryString(from.headline, 'A')).toContain('25 USDC');
+    expect(from.movements).toBeUndefined();
+    // EVM setApprovalForAll(attacker, true) with 1 wei: its red line, and no card.
+    const all = sum(evm({ to: UNLISTED, value: '0x1', data: call('setApprovalForAll(address,bool)', SPENDER, 1n) }), ME);
+    expect(all.warnings.map((w) => w.code)).toContain('collection_operator');
+    expect(all.movements).toBeUndefined();
   });
 
   it('typed data, messages, raw signing: never a row', () => {
     expect(sum(decodeApprovalRequest({ kind: 'personal_sign', chain: 'evm', address: ME, context: {}, bytes: new TextEncoder().encode('hello') }), ME).movements).toBeUndefined();
     expect(sum(decodeApprovalRequest({ kind: 'raw', chain: 'evm', address: ME, context: {}, bytes: new Uint8Array(32).fill(1) }), ME).movements).toBeUndefined();
     expect(UNEXPLAINED_SUMMARY.movements).toBeUndefined();
+  });
+});
+
+describe('isRealTokenLine (D974): only that token’s own line', () => {
+  it('matches the listed token’s exact line, never another token’s', () => {
+    const line = sum(evm({ to: BASE_SEPOLIA_USDC, data: call('transfer(address,uint256)', TO, 1n) }), ME).lines[0]!;
+    expect(isRealTokenLine(line, BASE_SEPOLIA_USDC)).toBe(true);
+    expect(isRealTokenLine(line, '0x808456652fdb597867f38412077A9182bf77359F')).toBe(false);
+    expect(isRealTokenLine(['This is the real USDC token (', { kind: 'code', text: BASE_SEPOLIA_USDC }, ').'], BASE_SEPOLIA_USDC)).toBe(false);
+    expect(isRealTokenLine(['Journear doesn’t know this token (', { kind: 'code', text: BASE_SEPOLIA_USDC, role: 'token' }, ').'], BASE_SEPOLIA_USDC)).toBe(false);
   });
 });
 

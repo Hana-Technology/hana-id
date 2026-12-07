@@ -13,7 +13,7 @@
 import type { BrowserContext, Page } from '@playwright/test';
 import type { GoogleStub } from '../src/google-stub.ts';
 import { API_URL, AUTH_ORIGIN, EVM_CHAIN_ID } from '../src/stack.ts';
-import { ageLastApproved, approve, clickAction, closeOf, errorCode, errorOf, expect, login, newApp, okValue, openPartner, runAction, shares, status, test, waitPersisted, waitReady, walletDirectory } from './fixtures.ts';
+import { ageLastApproved, approve, clickAction, closeOf, errorCode, errorOf, expect, fontsLoaded, login, newApp, okValue, openPartner, runAction, shares, status, test, waitPersisted, waitReady, walletDirectory } from './fixtures.ts';
 import { HOME_CORS, homeTab, routeApps, shots, signIn } from './home-steps.ts';
 
 /**
@@ -111,6 +111,10 @@ const depositTx = (nonce: number) => ({
   data: `0xb6b55f25${(5).toString(16).padStart(64, '0')}`,
 });
 
+/** The approval window's line for a covered request that is asked only because auto-approve is paused (D971). */
+const PAUSED_LINE = '.note.auto-approve-paused';
+const PAUSED_TEXT = 'Auto-approve is paused. Approving this turns it back on.';
+
 /** One covered request from a click: auto-signed (the popup opens and closes by itself) or shown for approval. */
 async function deposit(page: Page, name: string, nonce: number): Promise<Page> {
   const popupP = page.waitForEvent('popup');
@@ -182,6 +186,8 @@ test('stopping auto-approve in Hana Home stops auto-signing in the open partner 
   const shown = await deposit(page, 'after', 1);
   await expect(shown.getByRole('button', { name: 'Approve', exact: true })).toBeVisible({ timeout: 10_000 });
   expect(Date.now() - stoppedAt).toBeLessThan(25_000);
+  // Stopped is not paused: the window doesn't say that an Approve would turn auto-approve back on.
+  await expect(shown.locator(PAUSED_LINE)).toHaveCount(0);
   await shown.getByRole('button', { name: 'Reject', exact: true }).click();
   expect(await errorCode(page, 'after')).toBe(4001);
 
@@ -237,10 +243,31 @@ test('auto-approve needs a person (D971): with the API’s time of the last pres
   const autoApprove = () => page.evaluate(() => (window as unknown as { e2e: { hana: { autoApproveStatus(): Promise<unknown> } } }).e2e.hana.autoApproveStatus());
   const lastApprovedAgeMs = async () => Date.now() - ((await shares(app))[0]!.lastApprovedAtMs ?? 0);
 
+  /**
+   * The paused window at the popup's size and a phone's, light theme: the line is in view with no sideways scroll, and
+   * with HANA_SHOTS_DIR (Chromium, the first paused request) saved as `paused-line-{window,phone}-light.png`.
+   */
+  const pausedShots = async (asked: Page, name: string) => {
+    await asked.emulateMedia({ colorScheme: 'light' });
+    for (const [size, viewport] of Object.entries({ window: { width: 420, height: 680 }, phone: { width: 390, height: 844 } })) {
+      await asked.setViewportSize(viewport);
+      await fontsLoaded(asked);
+      expect(await asked.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${size}: no sideways scroll`).toBe(true);
+      await expect(asked.locator(PAUSED_LINE)).toBeVisible();
+      if (SHOTS && browserName === 'chromium' && name === 'asked1') await asked.screenshot({ path: `${SHOTS}/paused-line-${size}-light.png`, fullPage: true, animations: 'disabled' });
+    }
+  };
+
   /** A covered request that is asked: the normal approval window (no consent screen), approved by the person. */
   const askedAndApproved = async (name: string, nonce: number) => {
     const asked = await deposit(page, name, nonce);
     await expect(asked.getByRole('button', { name: 'Allow', exact: true })).toHaveCount(0);
+    // The window says why it asks, in one line, and nothing else of auto-approve (no out-of-policy note).
+    await expect(asked.locator(PAUSED_LINE)).toHaveText(PAUSED_TEXT);
+    await expect(asked.locator(PAUSED_LINE)).toHaveCount(1);
+    await expect(asked.locator(PAUSED_LINE)).toBeVisible();
+    await expect(asked.locator('.note.out-of-policy')).toHaveCount(0);
+    await pausedShots(asked, name);
     await approve(asked);
     expect(await okValue(page, name)).toMatchObject({ valid: true });
     // The press is told to the API at once, whatever the tab's 10-minute window.
@@ -259,6 +286,19 @@ test('auto-approve needs a person (D971): with the API’s time of the last pres
   // Auto-approve works again under the same consent: signed with nobody asked.
   await closeOf(await deposit(page, 'auto2', 2), 10_000);
   expect(await okValue(page, 'auto2')).toMatchObject({ valid: true });
+  // An ordinary approval (a deposit that sends more than the policy allows, so it is asked with auto-approve on):
+  // the out-of-policy note, and no word of a pause.
+  const ordinaryP = page.waitForEvent('popup');
+  await clickAction(page, 'ordinary', 'ethSignTx', { ...depositTx(9), value: '0x30d40' });
+  const ordinary = await ordinaryP;
+  await expect(ordinary.getByRole('button', { name: 'Approve', exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(ordinary.locator('.note.out-of-policy')).toHaveCount(1);
+  await expect(ordinary.locator(PAUSED_LINE)).toHaveCount(0);
+  await expect(ordinary.getByText('Auto-approve is paused')).toHaveCount(0);
+  await ordinary.getByRole('button', { name: 'Reject', exact: true }).click();
+  expect(await errorCode(page, 'ordinary')).toBe(4001);
+  await ordinary.close().catch(() => undefined);
+  await page.waitForTimeout(800);
 
   // Again 2 h 1 min with nobody, and the user comes back to the page (a reload: opening the app is no press). Still
   // signed in, auto-approve still shown as granted; the next covered request is asked, once.

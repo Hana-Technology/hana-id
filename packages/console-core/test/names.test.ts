@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { APP_NAME_BADGES, APP_NAME_PASSPORT_TIER_WORDS, APP_NAME_PASSPORT_TIER_WORDS_BEFORE, APP_NAME_PASSPORT_TIER_WORDS_BEFORE_AT_END, appNameProblem, brandNameIn, hanaWordIn, journearWordIn, lookalikeLettersIn, looksLikeAddress, nameSkeleton, normalisePartnerAppName, passportNameIn, passportProblemIn, sentenceClaimIn, vouchingWordIn } from '../src/names.ts';
 import { CHECK_MARKS } from '../../core/src/verified-contracts.ts';
 import { appNameLookalikeKey, namesLookAlike } from '../src/names.ts';
+import { perCallCosts } from './cpu-cost.ts';
 import { PLATFORM_OPS_LIMITS, platformAddOriginsBody, platformCreateAppBody, platformEmptyBody, platformRemoveOriginsBody, platformSuspendBody } from '../src/platform-ops.ts';
 
 const ch = (n: number): string => String.fromCodePoint(n);
@@ -416,21 +417,11 @@ describe('D891: no rule is slow (no catastrophic backtracking)', () => {
   // each, so a busy moment of the machine (or the first, unoptimised calls) falls on both alike. Before, all of the
   // long name's batches ran, then all of the short one's: a ratio of 45.9 against the bound of 32 was seen under load
   // (load average about 15, `verify --full`) for a name whose ratio is about 7 to 9 on a quiet machine.
-  const costs = (fs: readonly (() => void)[], batch: number): number[] => {
-    for (const f of fs) f();
-    const best = fs.map(() => Number.POSITIVE_INFINITY);
-    for (let r = 0; r < 7; r++) {
-      for (let j = 0; j < fs.length; j++) {
-        const k = r % 2 === 0 ? j : fs.length - 1 - j;
-        const t = performance.now();
-        for (let i = 0; i < batch; i++) fs[k]!();
-        best[k] = Math.min(best[k]!, performance.now() - t);
-      }
-    }
-    return best.map((b) => Math.max(b, 0.05)); // below the timer's resolution, a floor rather than a zero
-  };
-  // Its timings are its subject: 2.5–2.8 s at a load average of about 200 (3.5–3.9 s with the batches before D956, at the
-  // same load), near vitest's 5 s: a limit of its own, 30 s, so a loaded machine slows it without failing it (D956).
+  // 2026-12-07 (D956's dated line): each call's cost in this thread's CPU time, samples of about equal length whatever
+  // the text's, and the long names over 16 times the characters instead of 4, as for the address-shape rule:
+  // `perCallCosts`, cpu-cost.ts, says why.
+  // Its timings are its subject: about 1.5 s on a quiet machine; a limit of its own, 30 s, so a loaded machine slows it
+  // without failing it (D956).
   it('64-character adversarial names: no rule’s work explodes with the length, and none costs far more than a plain name', { timeout: 30_000 }, () => {
     const inputs = [
       'P'.repeat(64), 'p a s s p o r t '.repeat(4), 'Passport '.repeat(7), 'P-a-s-s-p-o-r-t-'.repeat(4), `${'a '.repeat(31)}!`, '. '.repeat(32), `Passport${' '.repeat(55)}|`,
@@ -440,23 +431,24 @@ describe('D891: no rule is slow (no catastrophic backtracking)', () => {
     ];
     const plainName = 'Coffee Club Rewards and Loyalty for Small Shops Downtown Seattle W'.slice(0, 64);
     for (const name of inputs) {
-      const [full, half, plain] = costs([() => appNameProblem(name.slice(0, 64)), () => appNameProblem(name.slice(0, 32)), () => appNameProblem(plainName)], 20) as [number, number, number];
+      const [full, half, plain] = perCallCosts([() => appNameProblem(name.slice(0, 64)), () => appNameProblem(name.slice(0, 32)), () => appNameProblem(plainName)]) as [number, number, number];
       expect(full / half, `${name}: 64 vs 32 characters`).toBeLessThan(32);
       expect(full / plain, `${name}: against a plain name`).toBeLessThan(200);
     }
-    // The version and trade-mark steps on 2,000 characters (far past the 64 a name may have): the same, 2,000 against 1,000.
-    for (const name of [`Passport ${'v'.repeat(2000)}`, `Passport ${'1.'.repeat(1000)}x`, `Passport${'v.'.repeat(1000)}`, `Pa55port${'9.'.repeat(1000)}`, `${'Pass port'.repeat(220)}V2`, `Passport ${'(TM) '.repeat(400)}`, `${'v  '.repeat(700)}2`]) {
+    // The version and trade-mark steps on 4,000 characters (far past the 64 a name may have), against 250.
+    for (const name of [`Passport ${'v'.repeat(4000)}`, `Passport ${'1.'.repeat(2000)}x`, `Passport${'v.'.repeat(2000)}`, `Pa55port${'9.'.repeat(2000)}`, `${'Pass port'.repeat(440)}V2`, `Passport ${'(TM) '.repeat(800)}`, `${'v  '.repeat(1400)}2`]) {
       const check = (n: string) => () => {
         passportProblemIn(n);
         brandNameIn(n);
       };
-      const [full, quarter] = costs([check(name), check(name.slice(0, Math.ceil(name.length / 4)))], 10) as [number, number];
-      // Four times the characters: a quadratic rule costs 16 times as much, a cubic one 64 (after PR 151's review, L8:
-      // the doubling ratio under 32 caught only n^5). Measured over the quadrupling, not a doubling, so the bound sits
-      // between the two with room for a loaded machine's noise (the version step is quadratic: 0.15, 0.38, 1.27 and 4.53
-      // ms at 500 to 4,000 characters, 2026-11-25), and none may take seconds outright.
-      expect(full / quarter, `${name.slice(0, 20)}: 2,000 vs 500 characters`).toBeLessThan(32);
-      expect(full / 10, `${name.slice(0, 20)}: one call on 2,000 characters`).toBeLessThan(2000);
+      const [full, short] = perCallCosts([check(name), check(name.slice(0, Math.ceil(name.length / 16)))]) as [number, number];
+      // Sixteen times the characters: a quadratic rule costs 256 times as much, a cubic one 4,096 (after PR 151's
+      // review, L8: the doubling ratio under 32 caught only n^5). The bound, 1,024 (the length to the power 2.5), sits
+      // between the two, a factor of 4 from each (over 2,000 against 500, as until 2026-12-07, it was 32 between 16 and
+      // 64, a factor of 2). The version step is quadratic (0.15, 0.38, 1.27 and 4.53 ms at 500 to 4,000 characters,
+      // 2026-11-25; its ratio here about 90, the others' 10 to 20), and none may take seconds outright.
+      expect(full / short, `${name.slice(0, 20)}: 4,000 vs 250 characters`).toBeLessThan(1_024);
+      expect(full, `${name.slice(0, 20)}: one call on 4,000 characters`).toBeLessThan(2000);
     }
   });
 });

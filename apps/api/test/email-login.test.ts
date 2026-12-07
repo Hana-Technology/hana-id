@@ -60,6 +60,19 @@ async function emailUsage(appId: string): Promise<{ email_sessions: number; link
 const sessions = (app: { key: string }, req: unknown, bindings: Partial<typeof env> = emailEnv()) => call('/v1/sessions', { headers: appHeaders(app), body: req, env: bindings });
 
 describe('POST /v1/sessions: email tokens and the proof of possession (D137)', () => {
+  it('an email sign-in’s session must end at least a minute from now and at most 24 hours less a minute (D973): refused 400 outside, nothing relayed; relayed just inside', async () => {
+    const { app, near } = await setup();
+    const DAY = 24 * 3_600_000;
+    for (const ahead of [1_500, 55_000, DAY - 55_000, DAY + 4 * 60_000]) {
+      const res = await sessions(app, await emailSessionBody(app.scope, { expiresAtMs: Date.now() + ahead }));
+      expect(res.status, String(ahead)).toBe(400);
+      expect(await res.json(), String(ahead)).toMatchObject({ code: 'bad_request', error: 'expiresAtMs must be at least 1 minute and at most 23 hours 59 minutes from now' });
+    }
+    expect(near.sent).toEqual([]);
+    for (const ahead of [75_000, DAY - 75_000]) expect((await sessions(app, await emailSessionBody(app.scope, { expiresAtMs: Date.now() + ahead }))).status, String(ahead)).toBe(200);
+    expect(near.sent).toHaveLength(2);
+  });
+
   it('an email login sets the app’s first-login marker, as a Google login does (D462)', async () => {
     const { app } = await setup();
     await env.DB.prepare('UPDATE apps SET first_login_at = NULL WHERE id = ?1').bind(app.id).run();

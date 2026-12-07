@@ -21,7 +21,7 @@ import { log } from './log.ts';
 import { signerPanic } from './panics.ts';
 import { type FirstTimeHit, type RelaySlot, hitPasskeyFirstTime, isPasskeyVerifierMismatch, passkeyIpBlocked, passkeySeen, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, recordPasskeySuccess, reservePasskeyRelay, settledPasskeyRelay } from './passkey/limits.ts';
 import { forgetPasskeyConfig } from './passkey/chain.ts';
-import { PASSKEY_RELAY_MARGIN_MS, passkeyRequestKey, passkeysOn, verifyPasskeyLogin } from './passkey/verify.ts';
+import { passkeyRequestKey, passkeysOn, verifyPasskeyLogin } from './passkey/verify.ts';
 import { recalledPanic, rememberPanic, requestKey } from './panic-cache.ts';
 import { sessionStanding } from './session-standing.ts';
 import { isTestApp } from './origins.ts';
@@ -31,7 +31,7 @@ import { relay } from './relayer-pool.ts';
 import { ckdPayload, linkedCkdPayload, sessionNonce, sessionNoncePreimage, verifySessionSignature } from './session-crypto.ts';
 import { claimCounter } from './session-use.ts';
 import { beginUsage, finishUsageOnThrow, notePath } from './usage/event.ts';
-import { type Checked, type CreateSessionRequest, MAX_BODY, MAX_SESSION_MS, isError, isToken, toCreateSession, toDeriveKey } from './validate.ts';
+import { type Checked, type CreateSessionRequest, MAX_BODY, isError, isToken, toCreateSession, toDeriveKey } from './validate.ts';
 import { forgetSession, getConfig, sessionKeyInUse } from './views.ts';
 
 export const LOGIN_ENDPOINT = '/v1/login';
@@ -85,13 +85,6 @@ export function toLogin(body: unknown, scopeId: string, now = Date.now()): Check
   // The sign-up backup (the one link a passkey login may carry) is not built: its nonce's bytes are not fixed yet
   // (docs/passkey-spec.md "To confirm" 22). Refused, never dropped.
   if (isPasskeyProofText(create.request.jwt) && linkJwt !== undefined) return { error: 'A passkey sign-in does not carry linkJwt' };
-  // A passkey session's end is held a margin away from both of the contract's edges (it must be later than the
-  // block's time and at most 24 hours after it, sessions.rs): the block is seconds after this check and its clock is
-  // not this Worker's, so a session ending a second from now would pass here and be refused there, at the relayer's
-  // cost. Token logins keep their own rule (validate.ts), unchanged.
-  if (isPasskeyProofText(create.request.jwt) && (create.request.expiresAtMs < now + PASSKEY_RELAY_MARGIN_MS || create.request.expiresAtMs > now + MAX_SESSION_MS - PASSKEY_RELAY_MARGIN_MS)) {
-    return { error: 'expiresAtMs must be at least 1 minute and at most 23 hours 59 minutes from now for a passkey sign-in' };
-  }
   // The export window's label for the key_exported event (D430): never relayed, never in the nonce or the CKD payload.
   // 'near' since D755 (an export page sends it only to an API whose GET /v1/app lists it in `walletChains`).
   if (exportChain !== undefined && !(EXPORT_CHAINS as readonly unknown[]).includes(exportChain)) return { error: "exportChain must be 'stellar', 'evm' or 'near'" };

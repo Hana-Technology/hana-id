@@ -84,10 +84,16 @@ export async function createShare(app: SeededApp, near: Chain, opts: { parent?: 
 }
 
 export async function actionBody(share: Pick<Share, 'spk' | 'shareId'>, appId: string, action: ShareAction, counter: number): Promise<Record<string, unknown>> {
-  return { shareId: share.shareId, counter, signature: await signVault(share.spk, appId, Uint8Array.from(share.shareId), counter, actionPayload(action)) };
+  // A wake (D971) is an unlock that says so: `wake: true`, signed under the action `wake`.
+  return {
+    shareId: share.shareId,
+    counter,
+    signature: await signVault(share.spk, appId, Uint8Array.from(share.shareId), counter, actionPayload(action)),
+    ...(action === 'wake' ? { wake: true } : {}),
+  };
 }
 
-const PATHS: Record<ShareAction, string> = { unlock: '/v1/vault/unlock', touch: '/v1/vault/touch', revoke: '/v1/vault/revoke', 'revoke-all': '/v1/vault/revoke-all' };
+const PATHS: Record<ShareAction, string> = { unlock: '/v1/vault/unlock', wake: '/v1/vault/unlock', touch: '/v1/vault/touch', revoke: '/v1/vault/revoke', 'revoke-all': '/v1/vault/revoke-all' };
 
 export async function act(
   app: SeededApp,
@@ -113,6 +119,9 @@ export interface StoredShare {
   revoked_at: number | null;
   path_hash: number[];
   partner_origin: string;
+  /** Migration 0038 (D971). */
+  last_opened_at: number | null;
+  last_approved_at: number | null;
 }
 
 /** The share's D1 row, BLOBs as number arrays. */
@@ -123,7 +132,10 @@ export async function storedShare(shareId: number[]): Promise<StoredShare | null
   return { ...(row as unknown as StoredShare), share_enc: arr(row.share_enc), path_hash: arr(row.path_hash) };
 }
 
-export async function setShare(shareId: number[], fields: Partial<Record<'counter' | 'created_at' | 'idle_until' | 'abs_expires_at' | 'revoked_at', number | null>>): Promise<void> {
+export async function setShare(
+  shareId: number[],
+  fields: Partial<Record<'counter' | 'created_at' | 'idle_until' | 'abs_expires_at' | 'revoked_at' | 'last_opened_at' | 'last_approved_at', number | null>>,
+): Promise<void> {
   const keys = Object.keys(fields);
   await env.DB.prepare(`UPDATE vault_shares SET ${keys.map((k, i) => `${k} = ?${i + 2}`).join(', ')} WHERE share_id = ?1`)
     .bind(Uint8Array.from(shareId), ...keys.map((k) => fields[k as keyof typeof fields]))

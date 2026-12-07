@@ -1,6 +1,14 @@
 // D1 access to `vault_shares` (migration 0003). Every read and write is scoped to the gate app's id, so one app's
 // request can never see or move another app's share. The counter rule (counter = n + 1 only while the share is live)
 // is one atomic UPDATE, so of concurrent requests with the same counter exactly one wins.
+//
+// A share's last use (migration 0038, D971) is two times, each the API's own clock, written only here and in
+// consent-store.ts, in the statement the action already runs:
+//   - `last_opened_at`: the sign-in and each page load's unlock. A page can cause a page load by itself (a reload, a
+//     new frame), so nothing is decided by it; Passport Home shows it.
+//   - `last_approved_at`: the sign-in, an approval a person pressed (its touch) and an Allow of auto-approve. Nothing
+//     a page does alone moves it. The auto-approve person check reads it (consent-store.ts `consentStatus`).
+// A quiet tab's wake (`{ kind: 'wake' }`) writes neither and doesn't slide `idle_until`: it is not a person's use.
 
 export interface ShareRow {
   share_id: Uint8Array;
@@ -61,8 +69,9 @@ export interface NewShare {
 export async function insertShare(db: D1Database, s: NewShare): Promise<boolean> {
   const res = await db
     .prepare(
-      `INSERT INTO vault_shares (share_id, app_id, session_pk, path_hash, partner_origin, share_enc, kek_id, counter, created_at, idle_until, abs_expires_at, device_label)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10, ?11)
+      // A sign-in is both an opening and a person's own action: the two last-use times start at `created_at`.
+      `INSERT INTO vault_shares (share_id, app_id, session_pk, path_hash, partner_origin, share_enc, kek_id, counter, created_at, idle_until, abs_expires_at, device_label, last_opened_at, last_approved_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10, ?11, ?8, ?8)
        ON CONFLICT (session_pk) DO NOTHING`,
     )
     .bind(s.shareId, s.appId, s.sessionPk, s.pathHash, s.partnerOrigin, s.shareEnc, s.kekId, s.createdAt, s.idleUntil, s.absExpiresAt, s.deviceLabel)
@@ -105,10 +114,19 @@ const CAPPED_ABS = 'created_at + (SELECT session_ttl_ms FROM apps WHERE id = ?2)
 
 export type ShareUpdate =
   /**
-   * unlock, touch: only while the app's persistence is 'session'; caps `abs_expires_at` at created_at + the app's
-   * current session_ttl_ms, then slides `idle_until` to min(now + its idle_ttl_ms, that cap); unlock may re-wrap.
+   * A person's use, a page load's unlock (`use: 'opened'`) or an approved signature's touch (`use: 'approved'`): only
+   * while the app's persistence is 'session'; caps `abs_expires_at` at created_at + the app's current session_ttl_ms,
+   * then slides `idle_until` to min(now + its idle_ttl_ms, that cap), and writes that use's time (`last_opened_at` or
+   * `last_approved_at`, migration 0038); unlock may re-wrap.
    */
-  | { kind: 'slide'; rewrap?: { shareEnc: Uint8Array; kekId: number } }
+  | { kind: 'slide'; use: 'opened' | 'approved'; rewrap?: { shareEnc: Uint8Array; kekId: number } }
+  /**
+   * A quiet tab's wake (D971): an unlock that is not a person's use. The same conditions and the same cap of
+   * `abs_expires_at` as a slide, but `idle_until` and both last-use times stay as they are, so the app's idle limit
+   * goes on counting from the last time the app was opened or an approval pressed, and a page that keeps waking a tab
+   * keeps nothing alive. It may re-wrap.
+   */
+  | { kind: 'wake'; rewrap?: { shareEnc: Uint8Array; kekId: number } }
   /** revoke: end the share. (revoke-all goes through revokeAllFrom.) */
   | { kind: 'revoke' };
 
@@ -120,14 +138,18 @@ export async function advanceShare(db: D1Database, appId: string, shareId: Uint8
   const sets = ['counter = ?3'];
   const binds: unknown[] = [shareId, appId, counter, now];
   const where = ['share_id = ?1', 'app_id = ?2', 'counter = ?3 - 1', '?4 < idle_until', '?4 < abs_expires_at', 'revoked_at IS NULL'];
-  if (update.kind === 'slide') {
+  if (update.kind === 'slide' || update.kind === 'wake') {
     // The app's settings as they are now, in the same statement (so a change made after the caller's check still
     // applies): only while it keeps logins, and never past created_at + the current session TTL. SQLite evaluates
     // every SET expression against the row as it was, so idle_until is capped by the old and the new limit alike.
-    sets.push(
-      `abs_expires_at = MIN(abs_expires_at, ${CAPPED_ABS})`,
-      `idle_until = MIN(?4 + (SELECT idle_ttl_ms FROM apps WHERE id = ?2), abs_expires_at, ${CAPPED_ABS})`,
-    );
+    sets.push(`abs_expires_at = MIN(abs_expires_at, ${CAPPED_ABS})`);
+    if (update.kind === 'slide') {
+      sets.push(
+        `idle_until = MIN(?4 + (SELECT idle_ttl_ms FROM apps WHERE id = ?2), abs_expires_at, ${CAPPED_ABS})`,
+        // The column name comes from the two literals above, never from a request.
+        `${update.use === 'opened' ? 'last_opened_at' : 'last_approved_at'} = ?4`,
+      );
+    }
     where.push(`?4 < ${CAPPED_ABS}`, "(SELECT persistence FROM apps WHERE id = ?2) = 'session'");
     if (update.rewrap) {
       sets.push('share_enc = ?5', 'kek_id = ?6');

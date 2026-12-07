@@ -1,0 +1,36 @@
+-- D971 (2026-12-04; D967 item 3, D610 reopened): a signed-in browser's last use is stored with its share. Since D967
+-- an app's idle limit is as long as its session, so the old way of working it out (`idle_until - idle_ttl_ms`, D610)
+-- gives nothing: Passport Home lost "Last opened or approved here", and a session that only auto-approves lost the
+-- check that a person is there (D539). Two times, because the two uses need different proof:
+--
+--   last_opened_at    when the app was last opened in this browser: the sign-in, then each page load's unlock. A page
+--                     can cause one by itself (a reload, a new frame), so nothing is decided by it. Passport Home shows
+--                     it to the account's owner.
+--   last_approved_at  when a person last pressed something in Journear's own window for this sign-in: the sign-in
+--                     itself, an approval (the touch after it, at most one per 10 minutes and tab), an Allow of
+--                     auto-approve. Nothing a page does alone moves it: not a reload, not a new frame, not a quiet
+--                     tab's wake, not an auto-approved request, not a status read. Auto-approve needs it to be recent
+--                     (apps/api/src/vault/consent-store.ts `consentStatus`), and Passport Home shows the later of the
+--                     two.
+--
+-- Both are the API's own clock (`Date.now()` in the Worker), written only by the vault's signed share calls, in the
+-- UPDATE or INSERT each of those already runs: no new statement, no new index, nothing read or written per request.
+-- They are deleted with the share's row (the hourly prune, a sign-out, an app's deletion).
+--
+-- Schema only, two nullable columns with no DEFAULT: SQLite adds them without rewriting a row, so every share that
+-- exists keeps its values and reads NULL in both. The code treats NULL as "not stored": the person check falls back
+-- to the sign-in (`created_at`), and Passport Home to the old estimate, until the share's next unlock or approval
+-- (a share lives a day at most). No table is rebuilt; no index, trigger, CHECK or view changes; no other table is
+-- touched. Running it twice fails on the second ADD COLUMN ("duplicate column name"), which d1_migrations prevents.
+--
+-- No ledger row: no migration after 0021 writes `app_changes`, and `ledger-check` reads no column of `vault_shares`
+-- (a snapshot taken before 0036 or 0037 and compared after this reads `identical`, tested).
+--
+-- Order: in name order after 0037, in the same `wrangler d1 migrations apply` as 0036 and 0037 (docs/operations.md
+-- "Longer stay-unlocked limits": one database step for the three), before the API of this build deploys. That API
+-- names both columns in every share write, so it needs this first: its `deploy` requires it (`--require-migrations
+-- DB:0038_share_last_use.sql`, which also refuses while 0036 or 0037 is pending). An older API on this schema is
+-- fine: it never names the columns, and the shares it makes read NULL.
+
+ALTER TABLE vault_shares ADD COLUMN last_opened_at INTEGER;
+ALTER TABLE vault_shares ADD COLUMN last_approved_at INTEGER;

@@ -526,11 +526,31 @@ describe('the Hana API: apps/api’s Worker, /v1/login and /v1/derive mocked', (
     expect(u1.status).toBe(200);
     expect(((await u1.json()) as { ks: number[] }).ks).toEqual(ks);
     expect(await (await unlock(1)).json()).toMatchObject({ code: 'bad_counter', expected: 2 });
-    expect(api.shares(pk)).toEqual([{ counter: 1, revoked: false, partnerOrigin: PARTNER_ORIGIN }]);
+    // D971: the share's row holds when it was last opened (the page load's unlock just now) and when a person last
+    // pressed something (the sign-in), on the API's clock.
+    const [opened] = api.shares(pk);
+    expect(opened).toMatchObject({ counter: 1, revoked: false, partnerOrigin: PARTNER_ORIGIN });
+    expect(opened!.lastApprovedAtMs).toEqual(expect.any(Number));
+    expect(opened!.lastOpenedAtMs).toBeGreaterThanOrEqual(opened!.lastApprovedAtMs!);
+    // A quiet tab's wake: the same call with `wake: true`, signed as `wake`. It hands back the key and writes neither time;
+    // signed as a plain unlock, or sent to another share action, it is refused.
+    const wake = (counter: number, payload: Uint8Array, path = '/v1/vault/unlock') =>
+      share(Uint8Array.from(shareId), counter, payload).then((signature) => call(api, path, { method: 'POST', ...vault, body: { shareId, counter, signature, wake: true } }));
+    expect((await wake(2, vaultPayload.unlock())).status).toBe(401);
+    expect((await wake(2, vaultPayload.touch(), '/v1/vault/touch')).status).toBe(400);
+    const w = await wake(2, vaultPayload.wake());
+    expect(w.status).toBe(200);
+    expect(((await w.json()) as { ks: number[] }).ks).toEqual(ks);
+    expect(api.shares(pk)).toEqual([{ ...opened, counter: 2 }]);
+    // The control that moves the stored press back (the Playwright person-check test): that time only.
+    expect(api.ageLastApproved(pk, 7_260_000)).toBe(1);
+    expect(api.shares(pk)).toEqual([{ ...opened, counter: 2, lastApprovedAtMs: opened!.lastApprovedAtMs! - 7_260_000 }]);
+    expect((await call(api, `/__e2e/apps/${pk}/age-approved`, { method: 'POST', body: { ageMs: -1 } })).status).toBe(400);
+    expect(await (await call(api, `/__e2e/apps/${pk}/age-approved`, { method: 'POST', body: { ageMs: 0 } })).json()).toEqual({ moved: 1 });
     expect(api.revokeApp(pk)).toBe(1);
     expect(api.revokeApp(pk)).toBe(0);
-    expect(api.shares(pk)).toEqual([{ counter: 1, revoked: true, partnerOrigin: PARTNER_ORIGIN }]);
-    expect(await (await unlock(2)).json()).toMatchObject({ code: 'share_revoked' });
+    expect(api.shares(pk)).toMatchObject([{ counter: 2, revoked: true, partnerOrigin: PARTNER_ORIGIN }]);
+    expect(await (await unlock(3)).json()).toMatchObject({ code: 'share_revoked' });
   });
 
   it('refuses a Google token with a claim outside the allow-list (apps/api’s token_has_pii) before relaying it, and records what it relays', async () => {

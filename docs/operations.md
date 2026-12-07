@@ -3343,7 +3343,12 @@ API of this build requires it; passkey sign-in itself stays off (`PASSKEYS` is s
      `… --command "SELECT COUNT(*) AS events, COUNT(notified_at) AS notified FROM security_events"` gives step 2's
      figures (plus any event written since);
      `… --command "SELECT name FROM sqlite_schema WHERE name LIKE 'passkey_%' ORDER BY name"` lists `passkey_relay_stops`
-     and `passkey_seen`, both empty.
+     and `passkey_seen`, both empty; and
+     `… --command "SELECT COUNT(*) AS stops, COUNT(expires_at) AS ending FROM passkey_relay_stops"` answers `0 | 0`
+     (the `expires_at` column exists: the automatic stop's end).
+     **A local D1 that applied an earlier 0039** (the file was edited on its branch before any env had it: the
+     first version had no `expires_at`) keeps the old table, since wrangler never re-runs an applied file: delete
+     the local state (`apps/api/.wrangler/state`) and apply again. No deployed env is affected.
 5. `corepack pnpm deploy:env <env> --dry-run`, then without `--dry-run` ("One-command deploy"): its pre-flight now
    finds nothing pending (the API's deploy gate names the last of the four, `--require-migrations
    DB:0039_passkey_limits.sql`, and so refuses while any of them is pending). The API, the vault and auth pages (`deploy:pages`: the 2 h in-memory limit, the wake and

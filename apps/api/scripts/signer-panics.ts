@@ -14,6 +14,10 @@ const MIN_LENGTH = 10;
 
 // The message of `env::panic_str(…)`, `panic!(…)`, `.expect(…)`, and the last string of `assert!` / `require!`.
 const PANIC = /(?:panic_str\(\s*&?(?:format!\(\s*)?|panic!\(\s*|expect\(\s*|(?:assert|require)!\((?:[^;"]|"(?:[^"\\]|\\.)*")*?,\s*)"((?:[^"\\]|\\.)*)"\s*[,)]/gsu;
+// The texts of a `Result`'s error that end in `env::panic_str(&err)` (the token checks in oidc.rs and self_issued.rs
+// return them: "JWT must have three parts", "Invalid token signature"): `Err("…")`, `Err(format!("…"`,
+// `.map_err(|_| "…")`, `.ok_or("…")`, `.ok_or_else(|| "…")`, with or without `.into()` / `.to_string()`.
+const ERR = /(?:\bErr\(\s*(?:format!\(\s*)?|\bmap_err\(\s*\|[^|]*\|\s*(?:format!\(\s*)?|\bok_or\(\s*|\bok_or_else\(\s*\|\|\s*(?:format!\(\s*)?)"((?:[^"\\]|\\.)*)"/gsu;
 
 /** Every refusal text in the contract's own code: the part before a `{…}` placeholder, unescaped, sorted. */
 export function signerPanicTexts(root: string): string[] {
@@ -24,7 +28,7 @@ export function signerPanicTexts(root: string): string[] {
     const all = readFileSync(join(dir, name), 'utf8');
     const cut = all.indexOf('#[cfg(test)]');
     const source = cut === -1 ? all : all.slice(0, cut);
-    for (const m of source.matchAll(PANIC)) {
+    for (const m of [...source.matchAll(PANIC), ...source.matchAll(ERR)]) {
       const text = m[1]!.replace(/\\(["\\'])/gu, '$1').split('{')[0]!.trim();
       if (text.length >= MIN_LENGTH && text.includes(' ')) out.add(text);
     }

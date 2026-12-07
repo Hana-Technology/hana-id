@@ -313,7 +313,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     if (passkey) {
       let taken: RelaySlot;
       try {
-        taken = await reservePasskeyRelay(env, request, app, now, requestId);
+        taken = await reservePasskeyRelay(env, request, app, requestId);
       } catch {
         if (counted) await counted.undo();
         return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
@@ -341,7 +341,8 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
       return quota;
     }
 
-    const relayed = relay(env, 'session', { method: call.method, args: call.args }, requestId, { sessionPublicKey: req.sessionPublicKey, expiresAtMs: req.expiresAtMs, counter: 1 });
+    // A passkey relay carries its slot's deadline (the slot's lease outlasts it); every other login's relay is as before.
+    const relayed = relay(env, 'session', { method: call.method, args: call.args }, requestId, { sessionPublicKey: req.sessionPublicKey, expiresAtMs: req.expiresAtMs, counter: 1 }, slot ? { notAfterMs: slot.notAfterMs } : {});
     const noted = firstSession(env, app, ctx, relayed, exec);
     // A passkey relay's slot is settled on every path, and whether or not the caller is still there: the chain
     // "relay, settle, record a mismatch" is handed to waitUntil before it is awaited (settledPasskeyRelay), a relay

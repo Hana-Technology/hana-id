@@ -18,7 +18,7 @@ describe('the signer’s refusal texts held by the API', () => {
 
   it('hold the refusals a login can meet that are not about a proof, and nothing about passkeys yet', () => {
     const texts = signerPanicTexts(repoRoot);
-    for (const t of ['Session expiry must be within 24 hours', 'Session key already in use', 'Token is for an unregistered app', 'Client is not in this scope', 'Sign-in method link is pending', 'Account is full']) expect(texts).toContain(t);
+    for (const t of ['JWT must have three parts', 'Invalid token signature', 'Malformed JWT claims', 'Session expiry must be within 24 hours', 'Session key already in use', 'Token is for an unregistered app', 'Client is not in this scope', 'Sign-in method link is pending', 'Account is full']) expect(texts).toContain(t);
     expect(texts.filter((t) => /passkey/iu.test(t))).toEqual([]);
     for (const t of texts) expect(t.length >= 10 && t.includes(' ') && !t.includes('{'), t).toBe(true);
   });

@@ -764,7 +764,6 @@ export class RateLimiter extends DurableObject<Env> {
     return { ...r, marked: this.reserve(mark, untilMs), ...(fromReserve ? { reserve: true as const } : {}) };
   }
 
-  /** Drops a marker (a reservation whose relay definitely did not execute). */
   /**
    * Leases: at most `max` holders of `name` at once, each until its own `untilMs` unless given back first (D972: a
    * passkey relay in flight). Unlike a window count, a lease its holder never gives back (a cancelled request, an
@@ -806,6 +805,7 @@ export class RateLimiter extends DurableObject<Env> {
     return Object.fromEntries(Object.entries(this.ctx.storage.kv.get<Record<string, number>>(`lease:${name}`) ?? {}).filter(([, until]) => until > now));
   }
 
+  /** Drops a marker (a reservation whose relay definitely did not execute). */
   release(key: string): void {
     this.ctx.storage.kv.delete(`mark:${key}`);
   }

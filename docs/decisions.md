@@ -28429,8 +28429,8 @@ From `next` @ `1781edae` (with PR 200); not merged, not deployed. The follow-up 
 From `next` @ `9abc0486`; not merged, not deployed.
 
 ### D972. Passkey proofs at `POST /v1/login`: verified before the relay, with the first-time limits, the mismatch alarm and stop, behind a switch that is off; the build's choices
-- Date 2026-12-07 · Status: **the build's choices (1 to 19), then the Tech Lead's decisions of 2026-12-07 (T1 to
-  T6), which replace choices 5 and 6.** Each build's choice is the conservative option, marked in the code, and open
+- Date 2026-12-07 · Status: **the build's choices (1 to 24), then the Tech Lead's decisions of 2026-12-07 (T1 to
+  T7), which replace choices 5 and 6.** Each build's choice is the conservative option, marked in the code, and open
   to the Tech Lead's change · Built: `apps/api/src/passkey/` (`verify.ts`, `chain.ts`, `limits.ts`), `apps/api/src/login.ts`,
   `validate.ts`, migration `0039_passkey_limits.sql`, two security event kinds with their playbooks, tests; nothing
   deployed, no testnet transaction · Docs: `passkey-spec.md` (status, the Abuse section's "Built so far", build
@@ -28515,11 +28515,38 @@ From `next` @ `9abc0486`; not merged, not deployed.
   hourly count given back only on the handled paths: a request cancelled mid-relay, or an evicted Worker, left it
   taken until the hour ended, so abandoned requests from seven addresses could hold an app's 20 slots and block its
   passkey sign-in for everyone. Changed:
-  19. **A slot is a lease of 90 s** (the relay's 60 s time limit and half again; `RateLimiter.lease` / `unlease` /
-      `holdLease`): unsettled, it frees itself. **It is settled on every path** (`settledPasskeyRelay`): the chain
-      "relay, settle, record a mismatch" is handed to `waitUntil` before it is awaited, a throw settles it as no
-      verdict, and the mismatch's record now runs in that chain too (so a hang-up no longer loses it). A mismatch
-      keeps the address's slot for an hour from the mismatch (was: the rest of the clock hour).
+  19. **A slot is a lease, settled on every path** (`RateLimiter.lease` / `unlease` / `holdLease`;
+      `settledPasskeyRelay`): unsettled, it frees itself. The chain "relay, settle, record a mismatch" is handed to
+      `waitUntil` before it is awaited, a throw settles it as no verdict, and the mismatch's record runs in that
+      chain (so a hang-up does not lose it while `waitUntil` runs, about 30 s). A recorded mismatch keeps the
+      address's slot for an hour from the mismatch (was: the rest of the clock hour).
+- **After the reviewer's re-check at `5c12ba7b` (2026-12-07; L1 to L3).** The first lease was 90 s from the
+  request's start, called "the relay's 60 s time limit and half again". That was wrong twice: 60 s is only the
+  outcome wait, checked between polls (the broadcast and each poll can take 20 s per endpoint over up to three
+  endpoints, a dropped or stale-nonce transaction gets a second attempt, a claimed relay a second key: minutes in
+  the worst case), and the lease started before the slot was taken. The reviewer took 3 slots, moved the clock 91 s
+  and took 3 more with the first still open. Changed:
+  20. **A passkey login's relay has an overall deadline: 150 s from the reserve** (`PASSKEY_RELAY_DEADLINE_MS`,
+      passed as `notAfterMs` through `relay()` to the relayer object). Nothing starts after it (first send, retry,
+      failover to the next key), and the wait behind a copy, the broadcast's answer, the outcome wait and each poll
+      are cut to fit; the handler has its answer 5 s after it at the latest. **The lease is 180 s from the moment
+      the slot is taken** (150 + 5 + 25 for the settle). Why 150: one attempt at its slowest ordinary pace is 20 s
+      for the broadcast on one endpoint and 60 s of outcome wait; 150 s leaves room for the one retry a dropped
+      transaction is allowed, where 90 s would have cut retries that succeed today. **No other caller passes a
+      deadline** (Google and email logins, owner actions, Home, the NEAR relay): for them the relayer is called
+      with the same five arguments and takes the same paths, tested. Bound: at most 3 passkey relays waited for
+      per address and 20 per app at any moment.
+  21. **The gap that remains:** a relay that answers after a caller hung up and `waitUntil`'s allowance (about
+      30 s) ran out is never settled (its slots free at the lease's end) and a mismatch it ended in is not
+      recorded. Recording it from the relayer object was not built (the object knows neither the app, the address
+      nor what a mismatch is); `security.md` "Slots nobody settles" states the gap and its bound. A follow-up.
+  22. **The generated list of today's refusals also reads `Err("…")` texts** that reach `env::panic_str(&err)`
+      (`oidc.rs`: "JWT must have three parts", "Invalid token signature" and ten more), which the first generator
+      missed, so they counted as mismatches.
+  23. **The event's `stopped` is true only when that call wrote the stop** (it was true whenever the threshold was
+      passed, even with a stop already in force and no row written).
+  24. **For the piece-3 branch** (also in the spec's "Before the switch goes on"): test `login.ts` end to end with
+      a non-empty `PASSKEY_VERIFIER_PANICS`; never reuse an existing refusal text for a passkey refusal.
 - **The Tech Lead's decisions, 2026-12-07** (the Tech Lead's own, not the build's; asked after the review of PR 213,
   answered "agreed" to the four questions and "ok" to the wording; built in the same branch). They replace choices
   5 and 6 and settle the questions above:
@@ -28554,13 +28581,15 @@ From `next` @ `9abc0486`; not merged, not deployed.
   - **T6. One deploy, one apply** (the Tech Lead, the same day): the deploy waits for this change, so 0039 ships in
     the same remote `migrations apply` as 0036, 0037 and 0038 (`operations.md` "Longer stay-unlocked limits": the
     combined steps list all four, with each one's checks; the deploy gate names 0039).
-- **Still open.** Three sentences added by the review's fixes after the wording was approved, for the Tech Lead:
-  "Too many passkey sign-ins from this network at once, try again shortly", "Too many passkey sign-ins for this app
-  at once, try again shortly" (`429`, `reason: "passkey_busy"`), and the `400` for a passkey session's end
-  ("expiresAtMs must be at least 1 minute and at most 23 hours 59 minutes from now for a passkey sign-in").
-  **A question raised by 13:** token logins accept a session
-  that ends any time after the Worker's "now" and up to 24 h plus 5 minutes ahead, while the contract refuses one not
-  later than the block's time or more than 24 h after it. The same margins would save the relayer the same paid
-  refusals there, but would change what Google and email logins accept; not changed here.
+  - **T7. The three later sentences: approved as built** (the Tech Lead, 2026-12-07, "ok"): "Too many passkey
+    sign-ins from this network at once, try again shortly", "Too many passkey sign-ins for this app at once, try
+    again shortly" (`429`, `reason: "passkey_busy"`), and the `400` for a passkey session's end ("expiresAtMs must
+    be at least 1 minute and at most 23 hours 59 minutes from now for a passkey sign-in").
+- **A question raised by 13, answered:** token logins accept a session that ends any time after the Worker's "now"
+  and up to 24 h plus 5 minutes ahead, while the contract refuses one not later than the block's time or more than
+  24 h after it. The same margins would save the relayer the same paid refusals there, but would change what Google
+  and email logins accept; not changed in this branch. The Tech Lead decided "yes" on 2026-12-07: built separately
+  (branch `fix/session-expiry-margins`, its own decision line).
+- **Still open:** the hang-up gap (21), and everything in the spec's "Before the switch goes on".
 - Address impact: **none.** The identity rule, the challenge forms and the proof's bytes are the core module's,
   unchanged (the vectors file's hash is as it was); nothing here derives a path or a key.

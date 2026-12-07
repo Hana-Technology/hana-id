@@ -35,7 +35,6 @@ import type { RelayResult } from '../relayer-key.ts';
 import { signerPanic } from '../panics.ts';
 import { SIGNER_PANICS_BEFORE_PASSKEYS } from './signer-panics.ts';
 import { usageDay } from '../apps.ts';
-import { OUTCOME_TIMEOUT_MS } from '../near/tx.ts';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -88,10 +87,21 @@ const IP_BLOCK_MARK = 'passkey-mismatch-block';
  */
 export const PASSKEY_OPEN = { perIp: PASSKEY_MISMATCH.perIpHour, perApp: 20 } as const;
 /**
- * How long an open-relay slot lasts when nobody gives it back (the request was cancelled, the Worker was evicted): the
- * relay's own time limit (OUTCOME_TIMEOUT_MS, 60 s) and half as much again. After it the slot frees itself.
+ * A passkey login's relay must be over this long after its slot was taken: the relayer starts nothing after it (no
+ * first send, no retry, no failover to another key) and cuts every wait to fit (relayer-pool.ts `notAfterMs`). 150 s:
+ * one whole attempt at its slowest ordinary pace (the broadcast's answer, up to 20 s on one endpoint, then the 60 s
+ * outcome wait) leaves room for the one retry of a dropped or stale-nonce transaction; relays answer in a few seconds
+ * otherwise. Without it one relay could run for minutes (three endpoints at 20 s each for the broadcast and for every
+ * poll, a second attempt, a second key).
  */
-export const PASSKEY_OPEN_LEASE_MS = OUTCOME_TIMEOUT_MS + 30_000;
+export const PASSKEY_RELAY_DEADLINE_MS = 150_000;
+/**
+ * How long an open-relay slot lasts when nobody gives it back (the request was cancelled, the Worker was evicted),
+ * counted from the moment the slot is taken: the relay's deadline, the 5 s its caller waits beyond it
+ * (RELAY_DEADLINE_GRACE_MS), and 25 s for the settle itself. So a slot never ends while its own relay is still being
+ * waited for; after it the slot frees itself.
+ */
+export const PASSKEY_OPEN_LEASE_MS = PASSKEY_RELAY_DEADLINE_MS + 30_000;
 /** The lease names: on the address's limiter object (`ip:<ipSubject>`) and on the app's (passkeyOpenLimiterKey). */
 export const PASSKEY_OPEN_IP_LEASE = 'passkey-open';
 export const PASSKEY_OPEN_APP_LEASE = 'open';
@@ -120,11 +130,12 @@ export async function passkeySeen(db: D1Database, appId: string, seenKey: string
   return (await db.prepare('SELECT 1 AS ok FROM passkey_seen WHERE app_id = ?1 AND key_hash = ?2').bind(appId, seenKey).first()) !== null;
 }
 
-export type RelaySlot = { ok: true; settle: (mismatch: boolean) => Promise<void> } | { ok: false; limit: 'ip' | 'app' };
+export type RelaySlot = { ok: true; /** The relay's deadline: PASSKEY_RELAY_DEADLINE_MS after the slot was taken. */ notAfterMs: number; settle: (mismatch: boolean) => Promise<void> } | { ok: false; limit: 'ip' | 'app' };
 
 /**
  * Takes one open-relay slot for this address and this app (PASSKEY_OPEN), atomically in each limiter object, before a
- * passkey relay. A slot is a LEASE: it ends by itself PASSKEY_OPEN_LEASE_MS after it was taken, so a request that never
+ * passkey relay. A slot is a LEASE: it ends by itself PASSKEY_OPEN_LEASE_MS after it was taken (this function's own
+ * clock, not the request's start), longer than the relay can be waited for (`notAfterMs`), so a request that never
  * settles (cancelled by its caller, its Worker evicted, anything thrown on the way) holds its slots for that long and
  * no longer. `settle(false)` gives both back at once (the relay succeeded, was not sent, or failed for a reason that
  * is no verdict on the proof); `settle(true)` (a verifier mismatch) gives the app's back and keeps the address's for
@@ -132,10 +143,12 @@ export type RelaySlot = { ok: true; settle: (mismatch: boolean) => Promise<void>
  * taken. Throws when a limiter can't be reached (the caller refuses: fail closed). A slot that can't be given back
  * ends with its lease.
  */
-export async function reservePasskeyRelay(env: Env, request: Request, app: { id: string }, now: number, requestId?: string): Promise<RelaySlot> {
+export async function reservePasskeyRelay(env: Env, request: Request, app: { id: string }, requestId?: string): Promise<RelaySlot> {
   const ip = limiter(env, ipKey(request));
   const appLimiter = limiter(env, passkeyOpenLimiterKey(app.id));
   const id = crypto.randomUUID();
+  // The lease runs from now, the moment the slot is taken, not from the request's start (its checks came first).
+  const now = Date.now();
   const until = now + PASSKEY_OPEN_LEASE_MS;
   const quietly = async (run: () => Promise<unknown>): Promise<void> => {
     try {
@@ -159,6 +172,7 @@ export async function reservePasskeyRelay(env: Env, request: Request, app: { id:
   let settled = false;
   return {
     ok: true,
+    notAfterMs: now + PASSKEY_RELAY_DEADLINE_MS,
     settle: async (mismatch) => {
       if (settled) return;
       settled = true;
@@ -326,15 +340,17 @@ export async function recordPasskeyMismatch(env: Env, request: Request, app: { i
     if (isListedPasskeyRefusal(refusal, listed) && !(await counts.hit(APP_LISTED, now)).ok) {
       // A new stop, or one in place of an automatic stop that has ended; a stop in force (a person's, or a live
       // automatic one) is left as it is.
-      await env.DB.prepare(
+      const written = await env.DB.prepare(
         `INSERT INTO passkey_relay_stops (app_id, stopped_at, mismatches, expires_at) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT (app_id) DO UPDATE SET stopped_at = excluded.stopped_at, mismatches = excluded.mismatches, expires_at = excluded.expires_at
          WHERE passkey_relay_stops.expires_at IS NOT NULL AND passkey_relay_stops.expires_at <= excluded.stopped_at`,
       )
         .bind(app.id, now, PASSKEY_MISMATCH.perAppHour, now + PASSKEY_AUTO_STOP_MS)
         .run();
-      stopped = true;
-      log({ event: 'passkey_relays_stopped', requestId, appId: app.id, endpoint: '/v1/login' }, 'error');
+      // True only when this call wrote the stop: with a stop already in force (a person's, or a live automatic one)
+      // no row is written and the event says so.
+      stopped = (written.meta.changes ?? 0) > 0;
+      if (stopped) log({ event: 'passkey_relays_stopped', requestId, appId: app.id, endpoint: '/v1/login' }, 'error');
     }
   } catch {
     log({ event: 'passkey_alarm_failed', requestId, appId: app.id, endpoint: '/v1/login', what: 'app_mismatch_count' }, 'error');

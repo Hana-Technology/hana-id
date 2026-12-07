@@ -47,7 +47,7 @@ export function idProblems(el: Element): string[] {
   for (const f of fulls) counts.set(norm(f), (counts.get(norm(f)) ?? 0) + 1);
   for (const [f, n] of counts) if (n !== 1) out.push(`${f} has ${n} rows`);
   for (const s of q('code.short-id')) {
-    if (s.closest('p.account')) continue;
+    if (s.closest('p.account') || s.classList.contains('own-account')) continue;
     const short = s.textContent ?? '';
     if (!fulls.some((f) => shortId(f) === short)) out.push(`short form ${short} has no row with its whole value`);
     if (s.getAttribute('aria-hidden') !== 'true') out.push(`short form ${short} is read aloud`);

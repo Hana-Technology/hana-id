@@ -81,7 +81,7 @@ describe('renderApproval: NEAR transactions', () => {
     expect(el.querySelector('details.request-details pre.message')!.textContent!).toContain('"receiver_id": "attacker.testnet"');
     // ft_transfer's receiver and amount are read into the summary, outside the fold.
     const ft = tx([{ ...call('{"receiver_id":"attacker.testnet","amount":"5"}', 1n), methodName: 'ft_transfer' } as NearAction], 'usdc.testnet');
-    expect(ft.querySelector('h2.summary-headline')?.textContent).toBe('Partner App wants to send 5 units of the unlisted token usdc.testnet to attacker.testnet');
+    expect(ft.querySelector('h2.summary-headline')?.textContent).toBe('Send 5 units of the unlisted token usdc.testnet to attacker.testnet');
     expect(tx([call(new Uint8Array(1000).fill(0xff))]).querySelector('pre.message')!.textContent).toBe('ff'.repeat(1000));
   });
 

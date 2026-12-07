@@ -102,14 +102,14 @@ test('the demo check-in, first and later: one window, the setup note only the fi
 
   // First: Journear's demo check-in (on the verified list, D854) with the account's one-time setup.
   let popup = await sponsoredWindow(page, 'first', [CHECK_IN_CALL]);
-  await expect(popup.locator('h2.summary-headline')).toHaveText('E2E Partner wants to check you in');
+  await expect(popup.locator('h2.summary-headline')).toHaveText('Check in');
   await expect(fee(popup)).toHaveText('Free. Sponsored by E2E Partner.');
   await expect(mainFee(popup)).toHaveCount(0);
   await expect(popup.locator('.warning-box p.risk-lead.account-setup')).toHaveText(SETUP);
   await expect(popup.locator('.danger-box')).toHaveCount(0);
   expect(await popup.locator('body').innerText()).not.toMatch(/upgrade|smart account/iu);
   await shot(popup, 'sponsored-first-time', browserName);
-  await popup.getByText('Show details', { exact: true }).click();
+  await popup.getByText('More details', { exact: true }).click();
   await expect(details(popup).getByText('Account setup (EIP-7702)', { exact: true })).toBeVisible();
   await shot(popup, 'sponsored-first-time-details', browserName);
   const first = (await approveAndWait(page, popup, 'first')) as { transactionHash: string; status: string };
@@ -125,7 +125,7 @@ test('the demo check-in, first and later: one window, the setup note only the fi
 
   // The check-in's selector on a contract Journear doesn't know: the red "can't tell" line, no name.
   popup = await sponsoredWindow(page, 'unknown', [{ to: UNKNOWN_CONTRACT, data: '0x183ff085' }]);
-  await expect(popup.locator('.danger-box p.risk-lead.summary-warning.cannot-explain')).toContainText('Journear can’t check what this does (it asks for an action Journear doesn’t know).');
+  await expect(popup.locator('.danger-box p.risk-lead.summary-warning.cannot-explain')).toContainText('Journear can’t check what this does. It could take your money or tokens.');
   await shot(popup, 'sponsored-unknown-call', browserName);
   expect(await approveAndWait(page, popup, 'unknown')).toMatchObject({ status: 'executed' });
 
@@ -139,7 +139,7 @@ test('the demo check-in, first and later: one window, the setup note only the fi
 test('a token transfer, first and later: the calls’ own summary, the setup note only the first time', async ({ page, browserName }) => {
   await freshSession(page);
   let popup = await sponsoredWindow(page, 'first', [TRANSFER]);
-  await expect(popup.locator('h2.summary-headline')).toHaveText(`E2E Partner wants to send 5,000,000 units of an unlisted token to ${short(RECIPIENT)}`);
+  await expect(popup.locator('h2.summary-headline')).toHaveText(`Send 5,000,000 units of an unlisted token to ${short(RECIPIENT)}`);
   await expect(popup.locator('.warning-box p.risk-lead.account-setup')).toHaveText(SETUP);
   await expect(popup.locator('.danger-box')).toHaveCount(0);
   await shot(popup, 'sponsored-token-first-time', browserName);

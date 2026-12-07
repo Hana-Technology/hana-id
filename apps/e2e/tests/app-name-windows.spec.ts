@@ -78,8 +78,9 @@ test('A: an app named like a wallet address reads “Unnamed app” beside its w
   const approval = await clickLauncher(page, 'Review in Journear Passport');
   await expect(approval.locator('header.app p').first()).toHaveText('From Unnamed app');
   await expect(approval.locator('header.app .origin')).toHaveText(PARTNER_ORIGIN);
-  // D970 (2026-12-07): the headline (a heading) says "Unnamed app"; no sentence of the window names it otherwise.
-  await expect(approval.locator('h2.summary-headline')).toHaveText(/^Unnamed app wants /u);
+  // D970 (2026-12-07): the header says "Unnamed app"; no sentence of the window names it otherwise. D974: the title
+  // doesn't name the app.
+  await expect(approval.locator('h2.summary-headline')).toHaveText('Sign a message');
   await expectNoAddressName(approval);
   await shot(approval, 'a2-approval', browserName);
   await approve(approval);

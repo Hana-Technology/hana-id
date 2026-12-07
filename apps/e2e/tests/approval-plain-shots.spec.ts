@@ -164,7 +164,7 @@ test.describe('plain-wording screens', () => {
       minGas: 100_000n,
     };
     await inject(popup, 'evm_sponsored', encodeSponsorSubject(subject), me, EVM_CHAIN_ID);
-    await expect(popup.locator('h2.summary-headline')).toHaveText('E2E Partner wants to check you in');
+    await expect(popup.locator('h2.summary-headline')).toHaveText('Check in');
     await shot(popup, 'sponsored-check-in');
 
     // Reject it: the result screen.

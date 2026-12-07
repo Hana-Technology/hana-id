@@ -82,7 +82,7 @@ describe('a sponsored call’s value in the chain’s own unit (D922, PR 150’s
 describe('a sponsored action’s window', () => {
   it('first time, one known call: its headline, the fee line, the amber setup note (lead); the details folded with the setup row', () => {
     const el = render(decodeSponsored({ authNonce: 0n, calls: [sponsoredCall(TOKEN, TRANSFER)] }));
-    expect(shownText(el.querySelector('h2.summary-headline'))).toBe(`${APP} wants to send 5,000,000 units of an unlisted token to ${shortId(RECIPIENT)}`);
+    expect(shownText(el.querySelector('h2.summary-headline'))).toBe(`Send 5,000,000 units of an unlisted token to ${shortId(RECIPIENT)}`);
     expect(el.dataset.explainable).toBe('true');
     expect(el.querySelector('.danger-box')).toBeNull();
     expect(el.querySelectorAll('.warning-box')).toHaveLength(1);
@@ -126,7 +126,9 @@ describe('a sponsored action’s window', () => {
   it('an unknown call: the red "can’t tell" line leads; its raw data is in the details', () => {
     const el = render(decodeSponsored({ calls: [sponsoredCall(UNKNOWN, CHECK_IN_DATA)] }));
     expect(el.dataset.explainable).toBe('false');
-    expect(el.querySelector('.danger-box p.risk-lead.summary-warning.cannot-explain')?.textContent).toContain('Journear can’t check what this does (it asks for an action Journear doesn’t know).');
+    expect(el.querySelector('.danger-box p.risk-lead.summary-warning.cannot-explain')?.textContent).toBe('Journear can’t check what this does. It could take your money or tokens. If you’re not sure, reject it.');
+    // D974: the reason in the fold.
+    expect(details(el).querySelector('p.why-unchecked')?.textContent).toBe('Why Journear can’t check it: it asks for an action Journear doesn’t know');
     expect(details(el).textContent).toContain(`Unknown function ${CHECK_IN_DATA}. Its raw data:`);
   });
 
@@ -136,15 +138,16 @@ describe('a sponsored action’s window', () => {
       `This lets ${shortId(SPENDER)} (not checked by Journear) take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later, with no limit. Approve only if you trust them completely.`,
     );
     expect(el.querySelector('.warning-box p.risk-lead')?.textContent).toBe(SETUP);
-    // The red box comes right under the headline, the amber one after the facts (the network row; the fee is in the details).
+    // The red box comes right under the headline, the amber one right under it (D974: both before the facts).
     const kids = [...el.children];
     expect(kids.indexOf(el.querySelector('.danger-box') as Element)).toBe(1);
-    expect(kids.indexOf(el.querySelector('.warning-box') as Element)).toBeGreaterThan(kids.indexOf(el.querySelector('.summary-facts') as Element));
+    expect(kids.indexOf(el.querySelector('.warning-box') as Element)).toBe(2);
+    expect(kids.indexOf(el.querySelector('.warning-box') as Element)).toBeLessThan(kids.indexOf(el.querySelector('.summary-facts') as Element));
   });
 
   it('several calls: grouped lines; every call in the details, numbered', () => {
     const el = render(decodeSponsored({ calls: [sponsoredCall(TOKEN, TRANSFER), sponsoredCall(TOKEN, TRANSFER), sponsoredCall(UNKNOWN, CHECK_IN_DATA)] }));
-    expect(el.querySelector('h2.summary-headline')?.textContent).toBe(`${APP} wants to do 3 things at once`);
+    expect(el.querySelector('h2.summary-headline')?.textContent).toBe(`Do 3 things at once`);
     expect(lines(el)).toEqual([`2 times: send 5,000,000 units of an unlisted token to ${shortId(RECIPIENT)}. Journear doesn’t know this token (${shortId(TOKEN)}), so it can’t tell what 5,000,000 units are worth. Check the amount in ${APP} first.`, `Use the program ${shortId(UNKNOWN)}`]);
     expect([...details(el).querySelectorAll('ol.ops > li.op > h3')].map((h) => h.textContent)).toEqual(['1. Call', '2. Call', '3. Call']);
     expect(details(el).querySelector('h2')?.textContent).toBe('3 calls');
@@ -163,7 +166,7 @@ describe('a sponsored action’s window', () => {
 describe('Journear’s demo check-in (D854)', () => {
   it('reads plainly with no box, its name and address in view; the details name its function', () => {
     const el = render(decodeSponsored({ calls: [sponsoredCall(CHECK_IN, CHECK_IN_DATA)] }));
-    expect(el.querySelector('h2.summary-headline')?.textContent).toBe(`${APP} wants to check you in`);
+    expect(el.querySelector('h2.summary-headline')?.textContent).toBe(`Check in`);
     expect(lines(el)).toEqual(['This is Journear’s demo check-in. It doesn’t move any money or tokens.', `It uses Journear demo check-in (${shortId(CHECK_IN)}, checked by Journear).`]);
     // D859: the whole address once, in its own row right under its line.
     expect(shownText(el.querySelector('p.summary-line + p.summary-line + dl.id-rows'))).toBe(`Program${CHECK_IN}`);
@@ -228,8 +231,8 @@ describe('/approve: a sponsored action is checked against this build', () => {
     start(SPONSOR_ENV);
     const m = request({ authNonce: 0n, calls: [sponsoredCall(TOKEN, TRANSFER)] });
     win.message(m, ENV.vaultOrigin, vault);
-    expect(shownText(document.querySelector('h2.summary-headline'))).toBe(`${APP} wants to send 5,000,000 units of an unlisted token to ${shortId(RECIPIENT)}`);
-    expect(shownText(document.querySelector('p.account'))).toBe(`Your account: ${shortId(SPONSOR_ME)} (Ethereum-style)`);
+    expect(shownText(document.querySelector('h2.summary-headline'))).toBe(`Send 5,000,000 units of an unlisted token to ${shortId(RECIPIENT)}`);
+    expect(shownText(document.querySelector('dl.summary-facts dd'))).toBe(`${shortId(SPONSOR_ME)} (Ethereum-style)`);
     expect(approveButton()).not.toBeNull();
     vi.advanceTimersByTime(GUARD_DELAY_MS);
     win.dispatch('pointermove', { pointerType: 'mouse', movementX: 3, movementY: 1 });
@@ -295,7 +298,7 @@ describe('Stellar: the user’s own key set to weight 0 keeps its bullet (PR 65�
 
   it('the line says "set your own key’s weight to 0"; the bullet says the user loses control, and stays', () => {
     const el = renderStellar([Operation.setOptions({ masterWeight: 0 })]);
-    expect(el.querySelector('h2.summary-headline')?.textContent).toBe(`${APP} wants to set your own key’s strength to 0`);
+    expect(el.querySelector('h2.summary-headline')?.textContent).toBe(`Set your own key’s strength to 0`);
     expect(el.querySelector('.danger-box .risk-lead')?.textContent).toBe(ACCOUNT_CONTROL_BANNER);
     expect([...el.querySelectorAll('.danger-box li')].map((li) => li.textContent)).toEqual(['Sets your own Journear Passport key’s strength to 0: you lose control of the account']);
   });
@@ -320,7 +323,7 @@ describe('Stellar: any signing-threshold change keeps its bullet (review, Low)',
   ] as const)('%s', (_name, opts) => {
     const el = renderApproval(dom(document), decodeApprovalRequest({ kind: 'stellar_tx', chain: 'stellar', address: USER, context: { networkPassphrase: PASSPHRASE }, bytes: txBytes([Operation.setOptions(opts)]) }), APP, { envNetwork: 'testnet', testApp: false, address: USER });
     document.body.replaceChildren(el);
-    expect(el.querySelector('h2.summary-headline')?.textContent).toBe(`${APP} wants to change how many approvals the account needs`);
+    expect(el.querySelector('h2.summary-headline')?.textContent).toBe(`Change how many approvals the account needs`);
     expect([...el.querySelectorAll('.danger-box li')].map((li) => li.textContent)).toEqual(['Changes how many approvals the account needs: wrong numbers can lock you out']);
   });
 });

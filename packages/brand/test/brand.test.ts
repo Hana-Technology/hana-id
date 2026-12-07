@@ -147,6 +147,10 @@ describe('tokens', () => {
     ...['--jp-success', '--jp-warning', '--jp-danger', '--jp-info'].map((s): [string, string, number] => [s, '--jp-bg', 4.5]),
     ...['--jp-success-bg', '--jp-warning-bg', '--jp-danger-bg', '--jp-info-bg'].map((bg): [string, string, number] => ['--jp-fg', bg, 4.5]),
     ...[...BGS, '--jp-primary-soft'].map((bg): [string, string, number] => ['--jp-focus', bg, 3]),
+    // D974: the approval window's "What changes" card: amounts out (red) and in (green), muted words and the unlisted
+    // token's "?" on the card's surface; a token's letter on its disc.
+    ...['--jp-danger', '--jp-success', '--jp-warning', '--jp-fg-muted'].map((fg): [string, string, number] => [fg, '--jp-surface', 4.5]),
+    ['--jp-fg', '--jp-primary-soft', 4.5],
     ['--jp-ink-fg', '--jp-ink-surface', 7],
     ['--jp-ink-muted', '--jp-ink-surface', 4.5],
     ['--jp-ink-link', '--jp-ink-surface', 4.5],

@@ -101,7 +101,7 @@ async function checkInWindow(page: Page): Promise<Page> {
   const popupP = page.waitForEvent('popup');
   await page.getByRole('button', { name: 'Check in', exact: true }).click();
   const popup = await popupP;
-  await expect(popup.locator('h2.summary-headline')).toHaveText('Journear demo wants to check you in');
+  await expect(popup.locator('h2.summary-headline')).toHaveText('Check in');
   await expect(popup.locator('.summary-failed')).toHaveCount(0);
   await expectPlainWindow(popup);
   return popup;

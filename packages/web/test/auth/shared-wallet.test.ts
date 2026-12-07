@@ -396,11 +396,11 @@ describe('the approval window (/approve)', () => {
     }
   });
 
-  it('a request: the line with "From {App}", right under the box, before the account line and the summary', () => {
+  it('a request: the line with "From {App}", right under the box, before the summary (D974: the account is a row in it)', () => {
     send(evmRequest({ otherApps: TWO }));
     expect(lines()).toHaveLength(1);
     expect(document.querySelector('header.app')!.nextElementSibling).toBe(line());
-    expect(line()!.nextElementSibling!.className).toBe('account');
+    expect(line()!.nextElementSibling!.className).toBe('request jp-confirm');
     // Never inside the box that holds the app's own name and address, nor in the partner's labels.
     expect(document.querySelector('header.app .shared-wallet')).toBeNull();
     expect(document.querySelector('.partner-labels .shared-wallet')).toBeNull();
@@ -428,7 +428,7 @@ describe('the approval window (/approve)', () => {
     send(evmRequest({ otherAppsUnknown: true }));
     expect(document.querySelector('header.app')!.nextElementSibling).toBe(line());
     expect(line()!.textContent).toBe('This wallet may also be used on other apps.');
-    expect(line()!.nextElementSibling!.className).toBe('account');
+    expect(line()!.nextElementSibling!.className).toBe('request jp-confirm');
     resetDom();
     send(consentRequest({ otherAppsUnknown: true }));
     expect(document.querySelector('header.app')!.nextElementSibling).toBe(line());
@@ -440,11 +440,11 @@ describe('the approval window (/approve)', () => {
     expect(pageText()).toContain('This wallet is also used on 2 other apps.');
   });
 
-  it('an app alone: no line, no new text; the box is followed by the account line as before', () => {
+  it('an app alone: no line, no new text; the box is followed by the request (D974: the account is a row in it)', () => {
     send(evmRequest());
     expect(lines()).toHaveLength(0);
     expect(pageText()).not.toContain('also used');
-    expect(document.querySelector('header.app')!.nextElementSibling!.className).toBe('account');
+    expect(document.querySelector('header.app')!.nextElementSibling!.className).toBe('request jp-confirm');
     resetDom();
     send(consentRequest());
     expect(lines()).toHaveLength(0);

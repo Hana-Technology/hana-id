@@ -141,9 +141,9 @@ test.describe('partner labels in the approval window (D896)', () => {
     await expect(box.locator('dl')).toHaveCount(0);
     await expect(box).not.toContainText(TILL);
     await expect(popup.locator('dl.id-rows code.id-full')).toHaveText(TILL);
-    await expect(popup.locator('h2.summary-headline')).toHaveText(/^Coffee Club wants to send 2\.5 XLM to /u);
+    await expect(popup.locator('h2.summary-headline')).toHaveText(/^Send 2\.5 XLM to /u);
     // Journear's headline, facts and memo row, the test-app note, then the box, then only the details.
-    expect(await order(popup)).toEqual(['summary-headline', 'jp-kv', 'headline', 'summary-line', 'jp-kv', 'jp-kv', 'note', 'partner-label', 'request-details']);
+    expect(await order(popup)).toEqual(['summary-headline', 'moves', 'summary-line', 'jp-kv', 'jp-kv', 'note', 'partner-label', 'request-details']);
     await check(popup, 'with-label', browserName);
     await finish(page, popup, 'pay', 'approve');
 

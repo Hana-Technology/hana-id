@@ -69,7 +69,7 @@ describe('renderApproval: Stellar account-control operations', () => {
     expect(el.querySelectorAll('.danger-box')).toHaveLength(1);
     // A single step: the headline names the signer whole, so the box keeps only its banner (no repeated bullet).
     expect(takeovers(el)).toEqual([ACCOUNT_CONTROL_BANNER]);
-    expect(shownText(el.querySelector('h2.summary-headline'))).toContain(`let the key ${shortId(ATTACKER)} act for the account (strength 255)`);
+    expect(shownText(el.querySelector('h2.summary-headline'))).toContain(`Let the key ${shortId(ATTACKER)} act for the account (strength 255)`);
     // D859: the whole key once, right under the red box (a control change's key row is never left out).
     const keyRow = el.querySelector('.danger-box + dl.id-rows');
     expect(keyRow?.textContent).toBe(`Key${ATTACKER}`);
@@ -100,7 +100,7 @@ describe('renderApproval: Stellar account-control operations', () => {
   it('shows the accountMerge destination in the warning and the rows', () => {
     const el = render([mergeOp(OTHER)]);
     expect(takeovers(el)).toEqual([ACCOUNT_CONTROL_BANNER]);
-    expect(shownText(el.querySelector('h2.summary-headline'))).toContain(`close the account and send all its XLM to ${shortId(OTHER)}`);
+    expect(shownText(el.querySelector('h2.summary-headline'))).toContain(`Close the account and send all its XLM to ${shortId(OTHER)}`);
     expect(el.querySelector('.danger-box + dl.id-rows')?.textContent).toBe(`To${OTHER}`);
     expect(el.textContent).toContain(`Sends all XLM to${OTHER}`);
   });

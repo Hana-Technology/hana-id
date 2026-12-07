@@ -116,7 +116,7 @@ async function collectWith(page: Page, id: ReviewedStampId, open: Page | null, n
  * Journear, no amber "acts as you" line; the raw account and method in the folded details.
  */
 async function expectReviewedStamp(window: Page, id: ReviewedStampId, note?: string): Promise<void> {
-  await expect(window.locator('h2.summary-headline')).toHaveText(`Stamp Trail wants to collect the ${REVIEWED_STAMP_TITLES[id]} stamp for you`);
+  await expect(window.locator('h2.summary-headline')).toHaveText(`Collect the ${REVIEWED_STAMP_TITLES[id]} stamp for you`);
   if (note !== undefined) await expect(window.locator('div.summary-quote')).toHaveText(note);
   await expect(window.locator('p.summary-line').last()).toHaveText(`It uses Journear demo stamps (${E2E_STAMPS}, checked by Journear).`);
   await expect(window.locator('.warning-box')).toHaveCount(0);
@@ -126,7 +126,7 @@ async function expectReviewedStamp(window: Page, id: ReviewedStampId, note?: str
 
 /** D885: the Signature stamp's first approval, its NEP-413 message, read as the reviewed one. */
 async function expectReviewedSignatureMessage(window: Page): Promise<void> {
-  await expect(window.locator('h2.summary-headline')).toHaveText('Stamp Trail wants you to sign a message for your Signature stamp');
+  await expect(window.locator('h2.summary-headline')).toHaveText('Sign a message for your Signature stamp');
   await expect(window.locator('p.summary-line').last()).toHaveText(`It’s for Journear demo stamps (${E2E_STAMPS}, checked by Journear).`);
   await expect(window.locator('.warning-box')).toHaveCount(0);
   await expectPlainWindow(window);

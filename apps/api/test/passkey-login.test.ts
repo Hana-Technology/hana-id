@@ -170,7 +170,8 @@ describe('POST /v1/login with a passkey proof: the session’s own times and wha
       const body = await passkeyLoginBody(es256Passkey(), app.scope, { sessionExpiresInMs: ahead });
       const res = await login(app, body);
       expect(res.status, String(ahead)).toBe(400);
-      expect(await json(res)).toMatchObject({ code: 'bad_request' });
+      // The rule and its sentence are every sign-in method's since D973 (validate.ts).
+      expect(await json(res)).toMatchObject({ code: 'bad_request', error: 'expiresAtMs must be at least 1 minute and at most 23 hours 59 minutes from now' });
     }
     expect(near.viewCalls.filter((v) => v.method.includes('passkey'))).toEqual([]);
     expect(near.sent).toEqual([]);

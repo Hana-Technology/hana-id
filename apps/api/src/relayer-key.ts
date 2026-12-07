@@ -195,10 +195,13 @@ export class RelayerKey extends DurableObject<Env> {
 
   /**
    * `notAfterMs` (D972, a passkey login only; absent for every other caller, whose relays are unchanged): an instant
-   * after which this relay is over. Nothing is started after it (no first send, no retry), a wait behind a copy of the
-   * same request or behind the key's other dispatches ends at it, and the broadcast's answer and the outcome wait are
-   * cut to fit. The answer is then `timeout` (504; `notSent` when nothing was broadcast). The transaction, if sent,
-   * may still land: as for every timeout.
+   * after which this relay is over. Nothing is started after it (no first send, no retry); a wait behind a copy of the
+   * same request ends at it; the broadcast's answer and the outcome wait (each poll included) are cut to fit. A wait
+   * behind the key's other dispatches does NOT end at it inside this object: the request keeps its place in the
+   * queue and gives up when its turn comes (nothing is signed or sent then). Its caller is not held by that: it
+   * stops waiting RELAY_DEADLINE_GRACE_MS after the deadline (relayer-pool.ts `relayThrough`). The answer is
+   * `timeout` (504; `notSent` when nothing was broadcast). The transaction, if sent, may still land: as for every
+   * timeout.
    */
   async relay(pool: Pool, keyIndex: number, request: ContractCall, requestId?: string, claim?: string, notAfterMs?: number): Promise<RelayResult> {
     return this.claimed(claim, () => this.relayOnce(pool, keyIndex, request, requestId, notAfterMs), notAfterMs);

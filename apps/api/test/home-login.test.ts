@@ -468,6 +468,13 @@ describe('POST /v1/home/login: nothing relayed on any failed check', () => {
     await refused(async () => derive(await body(scope, SHARED, { keyIndex: 1 })), 400, 'bad_request');
     await refused(async () => derive(await body(scope, SHARED, { maxUses: 2 })), 400, 'bad_request');
     await refused(async () => derive(await body(scope, SHARED, { expiresAtMs: Date.now() + HOME_SESSION_MAX_MS + 60_000 })), 400, 'bad_request');
+    // The session-end margin of every sign-in (D973): under a minute from now is refused here too, nothing relayed.
+    for (const ahead of [1_500, 30_000, 55_000]) {
+      const before = near.sent.length;
+      const r = await derive(await body(scope, SHARED, { expiresAtMs: Date.now() + ahead }));
+      expect([r.status, (await json(r)).error], String(ahead)).toEqual([400, 'expiresAtMs must be at least 1 minute and at most 23 hours 59 minutes from now']);
+      expect(near.sent.length).toBe(before);
+    }
     await refused(async () => derive(await body(scope, SHARED, { extra: { linkJwt: 'x' } })), 400, 'bad_request');
     await refused(async () => derive(await body(scope, SHARED, { extra: { exportChain: 'evm' } })), 400, 'bad_request');
     await refused(async () => derive({ ...(await body(scope, SHARED)), unknown: 1 }), 400, 'bad_request');
@@ -783,7 +790,7 @@ describe('POST /v1/home/login: the limits, all before the relay', () => {
 describe('Home shape and pool rules', () => {
   it('toHomeLogin takes /v1/login’s body plus scopeId, and refuses what a Home derive can’t carry', async () => {
     const now = Date.now();
-    const b = (x: Record<string, unknown> = {}) => ({ scopeId: 's1', jwt: 'a.b.c', sessionPublicKey: new Array(32).fill(1), expiresAtMs: now + 10_000, salt: new Array(16).fill(1), keyIndex: 0, maxUses: 1, signature: new Array(64).fill(1), pk1: 'bls12381g1:x', pk2: 'bls12381g2:x', ...x });
+    const b = (x: Record<string, unknown> = {}) => ({ scopeId: 's1', jwt: 'a.b.c', sessionPublicKey: new Array(32).fill(1), expiresAtMs: now + 10 * 60_000, salt: new Array(16).fill(1), keyIndex: 0, maxUses: 1, signature: new Array(64).fill(1), pk1: 'bls12381g1:x', pk2: 'bls12381g2:x', ...x });
     expect(toHomeLogin(b(), now)).toMatchObject({ scopeId: 's1', method: 'create_session_and_derive' });
     expect(toHomeLogin('x', now)).toEqual({ error: expect.any(String) });
     expect(toHomeLogin(b({ scopeId: undefined }), now)).toEqual({ error: expect.any(String) });

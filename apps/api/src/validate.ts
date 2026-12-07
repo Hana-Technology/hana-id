@@ -5,8 +5,18 @@ import type { ContractCall } from './near/tx.ts';
 export const MAX_JWT = 7168;
 export const MAX_BODY = 16 * 1024;
 export const MAX_SESSION_MS = 24 * 60 * 60 * 1000;
-/** Clock skew tolerated between us and the chain when checking expiry windows. */
-const SKEW_MS = 5 * 60 * 1000;
+/**
+ * How far a new session's end is kept from each of the contract's two edges (the Tech Lead, 2026-12-07, D973). The
+ * contract takes a session that ends later than the block's time and at most MAX_SESSION_MS after it (sessions.rs),
+ * and judges by the block's clock, a few seconds after this Worker's check: a session ending a second from now, or
+ * 24 hours from now to the second, passes here and is refused there at the relayer's cost. So every sign-in method's
+ * session must end at least this long from now and at most MAX_SESSION_MS less this. Journear's own pages are far
+ * inside both (the vault asks for 23 h 50 min at most and an hour at least, the export pages and Home for 15 minutes,
+ * all on the API's clock).
+ */
+export const SESSION_EDGE_MARGIN_MS = 60_000;
+/** The refusal's sentence (developer-facing, `400 bad_request`). */
+export const SESSION_EXPIRY_ERROR = 'expiresAtMs must be at least 1 minute and at most 23 hours 59 minutes from now';
 export const MAX_USES = 500;
 /** Largest usable `key_index`: values ≥ 2^31 are reserved (the contract, the API and the SDK refuse them). */
 export const KEY_INDEX_LIMIT = 0x7fffffff;
@@ -86,7 +96,7 @@ export function toCreateSession(
   if (!isBytes(sessionPublicKey, 32, 32)) return { error: 'sessionPublicKey must be 32 bytes' };
   if (!isBytes(salt, 16, 64)) return { error: 'salt must be 16 to 64 bytes' };
   if (!isCount(expiresAtMs)) return { error: 'expiresAtMs must be a timestamp in ms' };
-  if (expiresAtMs <= now || expiresAtMs > now + MAX_SESSION_MS + SKEW_MS) return { error: 'expiresAtMs must be in the next 24 hours' };
+  if (expiresAtMs < now + SESSION_EDGE_MARGIN_MS || expiresAtMs > now + MAX_SESSION_MS - SESSION_EDGE_MARGIN_MS) return { error: SESSION_EXPIRY_ERROR };
   if (!isKeyIndex(keyIndex)) return { error: 'keyIndex must be 0 to 2^31 - 1 (2^31 and above are reserved)' };
   if (!isCount(maxUses) || maxUses > MAX_USES) return { error: `maxUses must be 1 to ${MAX_USES}` };
   const args = { jwt, scope_id: scopeId, session_public_key: sessionPublicKey, expires_at_ms: expiresAtMs, salt, key_index: keyIndex, max_uses: maxUses };

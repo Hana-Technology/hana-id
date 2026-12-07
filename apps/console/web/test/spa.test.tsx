@@ -146,16 +146,19 @@ describe('signed in', () => {
     }
   });
 
-  it('D967, D970: Branding says when the stored name is one users see as “Unnamed app”: owners are told to rename it, anyone who can’t is told to ask an owner; nothing for an ordinary name', async () => {
+  it('D967, D970: Branding says when the stored name is one users see as “Unnamed app”: owners are told to rename it, viewers to ask an owner, every member of a frozen organisation that it can’t be changed; nothing for an ordinary name', async () => {
     const ADDRESS = 'Send to 0x9f1E4b7A0c3D5e6F8a1B2c3D4e5F6a7B8c9D0e1F';
     const OWNER_NOTE = 'Users see this name as “Unnamed app” because it looks like a wallet address. Rename it.';
     const ASK_NOTE = 'Users see this name as “Unnamed app” because it looks like a wallet address. Ask an owner to rename it.';
+    const FROZEN_NOTE = 'Users see this name as “Unnamed app” because it looks like a wallet address. Contact Journear.';
     const cases = [
       { name: ADDRESS, role: 'owner', status: 'active', note: OWNER_NOTE },
       { name: ADDRESS, role: 'viewer', status: 'active', note: ASK_NOTE },
-      { name: ADDRESS, role: 'owner', status: 'frozen', note: ASK_NOTE },
+      { name: ADDRESS, role: 'owner', status: 'frozen', note: FROZEN_NOTE },
+      { name: ADDRESS, role: 'viewer', status: 'frozen', note: FROZEN_NOTE },
       { name: 'Wallet', role: 'owner', status: 'active', note: null },
       { name: 'Wallet', role: 'viewer', status: 'active', note: null },
+      { name: 'Wallet', role: 'owner', status: 'frozen', note: null },
     ] as const;
     for (const c of cases) {
       cleanup();
@@ -175,6 +178,12 @@ describe('signed in', () => {
       const label = `${c.name} ${c.role} ${c.status}`;
       expect(screen.queryByText(OWNER_NOTE) !== null, label).toBe(c.note === OWNER_NOTE);
       expect(screen.queryByText(ASK_NOTE) !== null, label).toBe(c.note === ASK_NOTE);
+      expect(screen.queryByText(FROZEN_NOTE) !== null, label).toBe(c.note === FROZEN_NOTE);
+      // The rename control: only an owner of an organisation that isn't frozen gets the field; anyone else sees why not.
+      const canRename = c.role === 'owner' && c.status === 'active';
+      expect(screen.queryByRole('textbox', { name: 'App name' }) !== null, label).toBe(canRename);
+      const why = c.role === 'viewer' ? 'Only owners can rename the app.' : 'The name can’t be changed while Journear has frozen the organisation.';
+      expect(screen.queryByText(why) !== null, label).toBe(!canRename);
     }
   });
 

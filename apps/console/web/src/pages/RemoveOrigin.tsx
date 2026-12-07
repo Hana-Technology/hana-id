@@ -107,7 +107,7 @@ export function RemoveOrigin() {
         </Callout>
       ) : (
         <>
-          <p className="lede">
+          <p className="lede app-name">
             This stops {p.appName} using this wallet on {p.display} at once. Anyone signed in there is signed out. You don’t need to sign in.
           </p>
           <p>Press the button to remove it. Nothing happens until you do.</p>

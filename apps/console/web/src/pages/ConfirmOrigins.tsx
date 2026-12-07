@@ -130,7 +130,7 @@ export function ConfirmOrigins() {
   const others = v.app.otherAppsTotal > 0 ? appNames(v.app.otherApps, v.app.otherAppsTotal) : null;
   return (
     <>
-      <PageHeader title={CONFIRM_WORDS.pageTitle} back={back} description={CONFIRM_WORDS.intro(v.app.name)} />
+      <PageHeader title={CONFIRM_WORDS.pageTitle} back={back} description={<span className="app-name">{CONFIRM_WORDS.intro(v.app.name)}</span>} />
       <div className="stack">
         <Panel>
           <dl className="facts jp-kv key-facts">
@@ -144,7 +144,7 @@ export function ConfirmOrigins() {
             <dd>{when(v.proposedAt)}</dd>
           </dl>
           {others && (
-            <Callout tone="info" className="oc-shared">
+            <Callout tone="info" className="oc-shared app-name">
               This wallet is also used on {others}.
             </Callout>
           )}

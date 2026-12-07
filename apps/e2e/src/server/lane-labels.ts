@@ -224,6 +224,15 @@ export class LabelsLane {
     return this.org ?? (await this.reset());
   }
 
+  /**
+   * D970: the lane app's stored name set by SQL, as a name saved before the app-name rule refused wallet-address shapes
+   * (no rule applied: the console must show whatever is stored).
+   */
+  async storeName(name: string): Promise<void> {
+    const s = await this.current();
+    this.d.d1.db.prepare('UPDATE apps SET name = ? WHERE id = ?').run(name, s.appId);
+  }
+
   private version(scopeId: string): number {
     return Number((this.d.d1.db.prepare('SELECT labels_version AS v FROM scopes WHERE scope_id = ?').get(scopeId) as { v: number }).v);
   }

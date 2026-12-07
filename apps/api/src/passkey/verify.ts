@@ -1,0 +1,103 @@
+// A passkey proof at POST /v1/login: verified here before anything is relayed (docs/passkey-spec.md "Flows" step 8,
+// "What the contract verifies"; piece 5 of its build plan, first part, D972). The check is `@hana-id/core/passkey`'s,
+// the one the vault runs and the shared vectors hold equal to the contract's: this file only gives it its three
+// inputs, each from its one right source (the spec's "Verifier wiring"), and turns its answer into the API's.
+//
+//   - the passkey domains and web addresses in force: the chain (`get_passkey_config`, chain.ts);
+//   - an ordinary proof's record: the chain (`get_passkey`, both RPC providers agreeing, chain.ts);
+//   - the time: this Worker's clock, with PASSKEY_RELAY_MARGIN_MS on both sides (below).
+//
+// Only the contract's check counts. This one exists so the relayer never pays for a proof the contract would refuse.
+//
+// THE SWITCH. `PASSKEYS` must be `on`, else every passkey proof is refused before it is read. No generated or
+// deployed config sets it: the contract that checks passkeys (pieces 2 and 3) and the pages that make them (piece 6)
+// are not built, and the manifest's own switch comes with piece 7.
+//
+// SECURITY: a proof is a credential while it is fresh. Nothing here logs it, and no answer carries any part of it:
+// a refusal names a fixed code and a fixed sentence (core's errors.ts), never a value.
+import { type PasskeyRefusal, type VerifiedPasskeyProof, PASSKEY_MAX_AHEAD_MS, PASSKEY_PROVIDER, passkeyAud, verifyPasskeyProofFor } from '@hana-id/core/passkey';
+import { hex, sha256 } from '../bytes.ts';
+import type { Env } from '../env.ts';
+import type { LoginToken, LoginTokenResult } from '../login-token.ts';
+import { PasskeyRecordDisagreement, passkeyOrigins, readPasskeyRecord } from './chain.ts';
+
+/** `PASSKEYS`: only this value turns passkey sign-in on. */
+export const PASSKEYS_ON = 'on';
+export const passkeysOn = (env: Pick<Env, 'PASSKEYS'>): boolean => env.PASSKEYS === PASSKEYS_ON;
+
+/**
+ * The contract judges `expires_at_ms` against the block time of the block the relayed transaction lands in:
+ * `now < expires_at_ms ≤ now + 1 hour`. That block is seconds after this check, and its clock is not this Worker's, so
+ * a proof this close to either edge could pass here and be refused there, at the relayer's cost (and as a verifier
+ * mismatch). Refused here instead: a proof must still have this long to live, and must end this long before the
+ * hour's edge. The page sets about 10 minutes, far from both.
+ */
+export const PASSKEY_RELAY_MARGIN_MS = 60_000;
+
+export type PasskeyLoginResult = { ok: true; token: LoginToken; proof: VerifiedPasskeyProof } | Extract<LoginTokenResult, { ok: false }>;
+
+const refuse = (status: number, code: string, error: string, reason?: PasskeyRefusal): Extract<LoginTokenResult, { ok: false }> => ({ ok: false, status, code, error, ...(reason ? { data: { reason } } : {}) });
+
+const SENTENCES: Partial<Record<PasskeyRefusal, string>> = {
+  expired: 'The passkey sign-in took too long, start again',
+  expires_too_far: 'The passkey sign-in is dated too far ahead, start again',
+  signature_invalid: 'The passkey sign-in could not be confirmed',
+};
+
+/**
+ * Verifies a passkey proof for a sign-in to `scopeId` whose session nonce is `nonce` (the 32 bytes: SHA-256 of the
+ * session nonce preimage). Every refusal is an answer; it throws only on an unexpected error.
+ */
+export async function verifyPasskeyLogin(env: Env, text: string, now: number, expect: { scopeId: string; nonce: Uint8Array }): Promise<PasskeyLoginResult> {
+  if (!passkeysOn(env)) return refuse(403, 'login_method_disabled', 'Passkey sign-in is not turned on');
+  let origins;
+  try {
+    origins = await passkeyOrigins(env, now);
+  } catch {
+    // The view failed, or the contract has no passkey settings (one from before the passkey change).
+    return refuse(502, 'near_unavailable', 'Could not read the passkey settings');
+  }
+  if (origins.length === 0) return refuse(403, 'login_method_disabled', 'Passkey sign-in is not turned on');
+
+  const read: { failed: 'disagree' | 'read' | null } = { failed: null };
+  const result = await verifyPasskeyProofFor(
+    text,
+    {
+      nowMs: now,
+      origins,
+      record: async (cred, keyId) => {
+        try {
+          return await readPasskeyRecord(env, cred, keyId);
+        } catch (err) {
+          // Not "no record": the chain could not be read, or its two views differ. The verifier is told nothing is
+          // there (it then stops), and the answer below says which it was.
+          read.failed = err instanceof PasskeyRecordDisagreement ? 'disagree' : 'read';
+          return null;
+        }
+      },
+    },
+    { aud: passkeyAud(expect.scopeId), nonce: expect.nonce },
+  );
+  if (read.failed === 'disagree') return refuse(502, 'passkey_record_unconfirmed', 'The passkey could not be confirmed on chain, try again');
+  if (read.failed === 'read') return refuse(502, 'near_unavailable', 'Could not read the passkey on chain');
+  if (!result.ok) {
+    if (result.code === 'no_record') return refuse(409, 'passkey_not_set_up', 'This passkey is not set up yet', 'no_record');
+    if (result.code === 'aud_mismatch') return refuse(403, 'scope_mismatch', 'The passkey sign-in is for a different app', 'aud_mismatch');
+    if (result.code === 'nonce_mismatch') return refuse(400, 'nonce_mismatch', 'The passkey sign-in does not commit to this session', 'nonce_mismatch');
+    const status = result.code === 'signature_invalid' || result.code === 'expired' ? 401 : 400;
+    return refuse(status, 'invalid_passkey_proof', SENTENCES[result.code] ?? 'The passkey sign-in is not valid', result.code);
+  }
+  const p = result.proof;
+  if (p.expiresAtMs - now < PASSKEY_RELAY_MARGIN_MS) return refuse(401, 'invalid_passkey_proof', SENTENCES.expired!, 'expired');
+  if (p.expiresAtMs > now + PASSKEY_MAX_AHEAD_MS - PASSKEY_RELAY_MARGIN_MS) return refuse(400, 'invalid_passkey_proof', SENTENCES.expires_too_far!, 'expires_too_far');
+  return { ok: true, token: { provider: PASSKEY_PROVIDER, aud: p.aud, sub: p.sub, nonce: p.nonce, kid: null, email: false }, proof: p };
+}
+
+/**
+ * The panic cache's key for a passkey request (panic-cache.ts; the spec's "Abuse" table): from the verified content
+ * (the method, the scope, the passkey's id and the nonce), not the request's text. A proof has one byte form, so its
+ * text would do; this way the key cannot depend on that staying true. Never logged.
+ */
+export async function passkeyRequestKey(method: string, scopeId: string, proof: Pick<VerifiedPasskeyProof, 'cred' | 'keyId' | 'nonceBytes'>): Promise<string> {
+  return hex(await sha256(new TextEncoder().encode(`passkey\n${method}\n${scopeId}\n${hex(proof.cred)}\n${hex(proof.keyId)}\n${hex(proof.nonceBytes)}`)));
+}

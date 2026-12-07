@@ -6,6 +6,7 @@ import { appKeyPairs, appKeyProblem } from './bls.ts';
 import { isJsonForm } from './email-token.ts';
 import { countEmailUsage } from './email-usage.ts';
 import { countLinkUsage } from './link-usage.ts';
+import { isPasskeyProofText, passkeyCkdPayload, type VerifiedPasskeyProof } from '@hana-id/core/passkey';
 import type { Env } from './env.ts';
 import { hex, sha256 } from './bytes.ts';
 import { type Ctx, appGate, appQuota, chainGate, chainGateResponse, checkClientScope, done, firstLogin, firstSession, lap, lapRelay, limiter, loginTokenRefusal, newCtx, reject, settle } from './handlers.ts';
@@ -18,6 +19,9 @@ import { getAccount, getIdentity } from './link-views.ts';
 import { type LoginToken, verifyLoginToken } from './login-token.ts';
 import { log } from './log.ts';
 import { signerPanic } from './panics.ts';
+import { type FirstTimeHit, hitPasskeyFirstTime, isPasskeyVerifierMismatch, passkeyIpBlocked, passkeySeenKey, passkeyStanding, recordPasskeyMismatch, recordPasskeySuccess } from './passkey/limits.ts';
+import { forgetPasskeyConfig } from './passkey/chain.ts';
+import { passkeyRequestKey, verifyPasskeyLogin } from './passkey/verify.ts';
 import { recalledPanic, rememberPanic, requestKey } from './panic-cache.ts';
 import { sessionStanding } from './session-standing.ts';
 import { isTestApp } from './origins.ts';
@@ -62,12 +66,14 @@ export interface LoginCall {
  * Checks 2–3: a /v1/sessions body plus `{signature, pk1, pk2}` and, for email login's automatic link, `linkJwt` (an
  * email token) and `linkImmediate` (a boolean, only with `linkJwt`), nothing else, each by the rules of /v1/sessions
  * and /v1/derive (keyIndex < 2^31 included). The scope is the app's (D1), never the client's; the counter is always 1.
- * Without a link the relayed arguments are exactly batch B's (no `link_jwt`, no `link_immediate`).
+ * Without a link the relayed arguments are exactly batch B's (no `link_jwt`, no `link_immediate`). `jwt` may be a
+ * passkey proof's text (its outer shape only is checked here); such a login carries no `linkJwt` in this build.
  */
 export function toLogin(body: unknown, scopeId: string, now = Date.now()): Checked<LoginCall> {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return { error: 'Body must be a JSON object' };
   const { signature, pk1, pk2, linkJwt, linkImmediate, exportChain, ...rest } = body as Record<string, unknown>;
-  const create = toCreateSession(rest, scopeId, now);
+  // `jwt` may be a passkey proof's text here, and only here (D972): POST /v1/sessions takes tokens only.
+  const create = toCreateSession(rest, scopeId, now, { passkey: true });
   if (isError(create)) return create;
   const extra = Object.keys(rest).find((k) => !CREATE_FIELDS.has(k));
   if (extra !== undefined) return { error: `Unexpected field ${extra.slice(0, 64)}` };
@@ -76,6 +82,9 @@ export function toLogin(body: unknown, scopeId: string, now = Date.now()): Check
   if (linkJwt !== undefined && !(isToken(linkJwt) && isJsonForm(linkJwt))) return { error: 'linkJwt must be an email token' };
   if (linkImmediate !== undefined && typeof linkImmediate !== 'boolean') return { error: 'linkImmediate must be a boolean' };
   if (linkImmediate !== undefined && linkJwt === undefined) return { error: 'linkImmediate needs a linkJwt' };
+  // The sign-up backup (the one link a passkey login may carry) is not built: its nonce's bytes are not fixed yet
+  // (docs/passkey-spec.md "To confirm" 22). Refused, never dropped.
+  if (isPasskeyProofText(create.request.jwt) && linkJwt !== undefined) return { error: 'A passkey sign-in does not carry linkJwt' };
   // The export window's label for the key_exported event (D430): never relayed, never in the nonce or the CKD payload.
   // 'near' since D755 (an export page sends it only to an API whose GET /v1/app lists it in `walletChains`).
   if (exportChain !== undefined && !(EXPORT_CHAINS as readonly unknown[]).includes(exportChain)) return { error: "exportChain must be 'stellar', 'evm' or 'near'" };
@@ -150,11 +159,22 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
   // 4. A genuine, unexpired token, carrying only allow-listed claims, whose nonce commits to this session in this app's
   //    scope on this signer: a Google ID token, or an email token for an app with email on (login-token.ts). A link
   //    token is an email token too, for the same app.
-  const verified = await verifyLoginToken(env, req.jwt, now, { appId: app.id, exec });
-  if (!verified.ok) return loginTokenRefusal(ctx, verified);
-  const token = verified.token;
-  if (token.nonce === null) return reject(ctx, 400, 'nonce_mismatch', 'The ID token has no nonce');
+  //    Or a passkey proof (passkey/verify.ts, behind the PASSKEYS switch): verified as the contract verifies it, for
+  //    this app's passkey audience and this session's nonce; its `sub` is computed from the key it verified under.
   const session = { signer: env.SIGNER_ACCOUNT, scopeId: app.scope_id, ...req };
+  let passkey: VerifiedPasskeyProof | null = null;
+  let token: LoginToken;
+  if (isPasskeyProofText(req.jwt)) {
+    const proved = await verifyPasskeyLogin(env, req.jwt, now, { scopeId: app.scope_id, nonce: await sha256(sessionNoncePreimage(session)) });
+    if (!proved.ok) return loginTokenRefusal(ctx, proved);
+    passkey = proved.proof;
+    token = proved.token;
+  } else {
+    const verified = await verifyLoginToken(env, req.jwt, now, { appId: app.id, exec });
+    if (!verified.ok) return loginTokenRefusal(ctx, verified);
+    token = verified.token;
+  }
+  if (token.nonce === null) return reject(ctx, 400, 'nonce_mismatch', 'The ID token has no nonce');
   const expected = await sessionNonce(session);
   if (token.nonce !== expected) return reject(ctx, 400, 'nonce_mismatch', 'The ID token nonce does not commit to this session');
   // Only the export window labels its login (D430).
@@ -169,9 +189,29 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     link = linked.token;
   }
   // The same request already panicked for a link state in this isolate (panic-cache.ts): answered from here.
-  const panicKey = await requestKey(call.method, call.args);
+  const panicKey = passkey ? await passkeyRequestKey(call.method, app.scope_id, passkey) : await requestKey(call.method, call.args);
   const recalled = recalledPanic(panicKey);
   if (recalled) return done(ctx, recalled.status, { error: recalled.error, code: recalled.code });
+  // A passkey proof's brakes (passkey/limits.ts): the app's stop, this IP address's block, and whether this passkey
+  // has signed in to the app before (if not, its relay counts against the first-time limit, below).
+  let firstTime = false;
+  let seenKey: string | null = null;
+  if (passkey) {
+    seenKey = await passkeySeenKey(app.id, passkey.keyId);
+    let standing;
+    try {
+      standing = await passkeyStanding(env.DB, app.id, seenKey);
+    } catch {
+      return reject(ctx, 503, 'config_unavailable', 'App config is unavailable, try again');
+    }
+    if (standing.stopped) return reject(ctx, 503, 'passkey_relays_stopped', 'Passkey sign-in is paused for this app');
+    try {
+      if (await passkeyIpBlocked(env, request, now)) return reject(ctx, 429, 'rate_limited', 'Too many passkey sign-ins were refused, try again later');
+    } catch {
+      return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
+    }
+    firstTime = passkey.form === 'registering' || !standing.seen;
+  }
   // Where the session identity stands (session-standing.ts): a pending member is refused, and a member's login derives
   // its account root's path, the uid's and the export limit's input (kept in memory, never sent or logged). Started
   // now, awaited beside the other chain reads (or here for an export, which needs the path first).
@@ -215,7 +255,10 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
 
     // 6. The session key signed the CKD request with counter 1: with a link, the linked CKD payload, which binds the
     //    link token and its mode (D133), so only the key holder decides whether a link is attached and which.
-    const payload = req.linkJwt === null ? ckdPayload(req.pk1, req.pk2) : await linkedCkdPayload(req.pk1, req.pk2, req.linkJwt, req.linkImmediate);
+    //    For a passkey session the payload also covers the proof's exact text (the passkey CKD payload), so a session
+    //    key opens a session only with the one proof its vault chose (docs/passkey-spec.md "The session key signs the
+    //    proof too").
+    const payload = passkey ? passkeyCkdPayload(req.jwt, req.pk1, req.pk2) : req.linkJwt === null ? ckdPayload(req.pk1, req.pk2) : await linkedCkdPayload(req.pk1, req.pk2, req.linkJwt, req.linkImmediate);
     if (!(await verifySessionSignature(req.sessionPublicKey, 1, req.signature, payload))) {
       return reject(ctx, 401, 'invalid_signature', 'Invalid session signature');
     }
@@ -235,9 +278,29 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     if (keyProblem) return reject(ctx, 400, 'invalid_app_key', keyProblem);
     if (env.BLS_PRECHECK === '1' && !(await appKeyPairs(req.pk1, req.pk2))) return reject(ctx, 400, 'invalid_app_key', 'pk1 and pk2 are not the same key');
     lap(ctx, 'checks');
+    // 8b. A first-time passkey proof counts against its own limits, per IP address and per app, now that a relay is
+    //     about to be attempted (not when it succeeds: a proof the contract then refuses has still used the limit).
+    let counted: Extract<FirstTimeHit, { ok: true }> | null = null;
+    if (passkey && firstTime) {
+      let hit: FirstTimeHit;
+      try {
+        hit = await hitPasskeyFirstTime(env, request, app, now, requestId);
+      } catch {
+        return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
+      }
+      if (!hit.ok) {
+        const error = hit.limit === 'ip' ? 'Too many new passkeys from this network, try again later' : 'Too many new passkeys for this app right now, try again later';
+        return done(ctx, 429, { error, code: 'rate_limited', reason: 'passkey_first_time' }, { 'retry-after': String(hit.retryAfterS) });
+      }
+      counted = hit;
+    }
     // 9. The app's quota (plan per_minute / per_day), counted only now that the request passed every check (D100).
     const quota = await appQuota(env, ctx, app);
-    if (quota) return quota;
+    if (quota) {
+      // Not relayed after all: the first-time count is taken back.
+      if (counted) await counted.undo();
+      return quota;
+    }
 
     const relayed = relay(env, 'session', { method: call.method, args: call.args }, requestId, { sessionPublicKey: req.sessionPublicKey, expiresAtMs: req.expiresAtMs, counter: 1 });
     const noted = firstSession(env, app, ctx, relayed, exec);
@@ -248,6 +311,12 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     forgetSession(req.sessionPublicKey);
     if (!result.ok && result.code === ALREADY_RELAYED) return reject(ctx, 409, 'session_exists', 'This session key is already in use');
     if (!result.ok) {
+      // A proof this API verified and the contract refused (passkey/limits.ts): an alarm, a count against this IP
+      // address and the app, and a fresh read of the passkey settings for the next proof.
+      if (passkey && isPasskeyVerifierMismatch(env, result)) {
+        forgetPasskeyConfig();
+        await inBackground(exec, () => recordPasskeyMismatch(env, request, app, result.nearTx, Date.now(), requestId));
+      }
       const failure = loginFailure(env, result);
       if (typeof failure.body.code === 'string' && typeof failure.body.error === 'string') rememberPanic(panicKey, { status: failure.status, code: failure.body.code, error: failure.body.error });
       return done(ctx, failure.status, failure.body);
@@ -255,6 +324,11 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     const r = result.result as { big_y?: unknown; big_c?: unknown } | null;
     if (!r || typeof r.big_y !== 'string' || typeof r.big_c !== 'string') return done(ctx, 502, { error: 'The contract returned no key', code: 'bad_contract_result', nearTx: result.nearTx });
     await firstLogin(env, app, ctx, exec);
+    // The passkey is known in this app from now on: its later sign-ins are not first-time.
+    if (passkey && seenKey) {
+      const key = seenKey;
+      await inBackground(exec, () => recordPasskeySuccess(env, app.id, key, Date.now(), requestId));
+    }
     // Email logins and new links per app and day (D1 `email_usage`, copied hourly to the ledger, D233).
     if (token.email) await countEmailUsage(env, app.id, 'email_sessions', ctx, exec);
     if (link) await countEmailUsage(env, app.id, 'links', ctx, exec);

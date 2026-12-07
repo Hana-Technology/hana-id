@@ -396,12 +396,14 @@ describe('passkey challenges', () => {
 });
 
 describe('passkey code is internal for now', () => {
-  it('is not in the root entry or in package.json exports (piece 4: not used by any sign-in flow yet)', () => {
+  it('is not in the root entry or in the published exports; inside this repository it is `@hana-id/core/passkey`, from source (D972: the API verifies proofs with it)', () => {
     for (const name of ['passkeySub', 'passkeyKeyId', 'verifyPasskeyProof', 'ordinaryChallenge', 'registeringChallenge', 'PASSKEY_PROVIDER', 'encodePasskeyProof']) {
       expect(name in core, name).toBe(false);
     }
     const pkg = readJson<{ exports: Record<string, string>; publishConfig: { exports: Record<string, unknown> } }>('../package.json');
-    expect(Object.keys(pkg.exports).some((k) => k.includes('passkey'))).toBe(false);
+    // One workspace entry, the source itself (apps in this repository only): the published package has none.
+    expect(Object.entries(pkg.exports).filter(([k]) => k.includes('passkey'))).toEqual([['./passkey', './src/passkey/index.ts']]);
+    expect(JSON.stringify(pkg.publishConfig)).not.toMatch(/passkey/u);
     expect(Object.keys(pkg.publishConfig.exports).some((k) => k.includes('passkey'))).toBe(false);
     expect(readText('../src/index.ts')).not.toMatch(/passkey/u);
   });

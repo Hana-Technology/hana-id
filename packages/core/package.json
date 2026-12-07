@@ -31,7 +31,8 @@
     "./evm-sponsor": "./src/evm-sponsor/index.ts",
     "./sponsor-session": "./src/sponsor-session.ts",
     "./partner-labels": "./src/partner-labels/index.ts",
-    "./display-safe": "./src/display-safe.ts"
+    "./display-safe": "./src/display-safe.ts",
+    "./passkey": "./src/passkey/index.ts"
   },
   "files": [
     "dist",

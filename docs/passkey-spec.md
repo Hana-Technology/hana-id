@@ -2,8 +2,11 @@
 
 **Status: DRAFT for the Tech Lead's review, 2026-12-04, revised twice the same day after an independent review of the
 first draft and a re-check of the revision (PR 195), and corrected again the same day after an independent security
-review of the first piece built (PR 202). One piece is built: piece 4, the TypeScript core module
-(`packages/core/src/passkey/`), which no sign-in flow uses yet. Nothing else is built.** The corrections from that
+review of the first piece built (PR 202). Two pieces are built: piece 4, the TypeScript core module
+(`packages/core/src/passkey/`), and the first part of piece 5, the API's check of a passkey proof at `POST /v1/login`
+with its limits, alarm and stop (`apps/api/src/passkey/`, D972), behind a switch that is off in every env. No sign-in
+flow uses either yet: the contract pieces (2 and 3) and the pages (6) are not built.** Last verified against code:
+2026-12-07 (branch `feat/passkey-server`, from `next` @ `9abc0486`, not merged, not deployed). The corrections from that
 review are marked "(review of piece 4)" where they stand: the proof's byte form, the grammar of the browser's
 statement, the RSA rules, and what is still to be defined before piece 3. Designs `docs/decisions.md` D964 (passkey
 sign-in, shown to users as part of "Journear Passport"). The code was read on `origin/next` @ `437a6ecf`; the branch
@@ -580,7 +583,7 @@ Two clicks and two passkey prompts.
    vault's parameters, `aud = passkey:<scope>`, `allowCredentials` = the new id, `userVerification: "required"`.
    Second prompt.
 6. The window converts an ES256 signature from DER to 64 raw bytes with `s` in the lower half
-   ([low-S](#what-the-contract-verifies)), verifies the result itself (WebCrypto), builds the proof and relays it to
+   ([low-S](#what-the-contract-verifies)), verifies the result itself (with the core module's verifier, which uses no WebCrypto: [check 7](#what-the-contract-verifies)), builds the proof and relays it to
    the vault through the login relay, encrypted under the relay key, exactly as the Google token travels today.
 7. The vault verifies the proof again, computes the `sub`, reads `get_identity` for the path, signs the passkey CKD
    request (which covers the proof's hash, and the backup token's if there is one) with the session key and sends
@@ -882,6 +885,11 @@ Short notes on what the first built piece showed that this spec had left unsaid 
 - **Verifier wiring** (pieces 5 and 6). The TypeScript verifier takes three things from its caller, and each has
   one right source: the allowed passkey domains and web addresses from `get_passkey_config`; an ordinary proof's
   record from the chain, with both RPC providers agreeing; the time from the server-corrected clock.
+- **The same vectors in the Workers runtime, and a guard on noble's options** (D972). The Wycheproof files and the
+  shared proof vectors also run inside workerd, with workerd's WebCrypto as the second opinion
+  (`apps/api/test/passkey-workerd.test.ts`). `packages/core/test/passkey-noble-guard.test.ts` pins the three options
+  the ES256 check passes to noble (`prehash: false`, `lowS: true`, `format: 'compact'`), what each means, and noble's
+  defaults as they are today; the version is pinned exactly.
 - **No COSE path.** Keys come only from `getPublicKey()`, as SPKI, converted to the identity rule's form. To confirm
   in the device round (Firefox, and Windows Hello's RSA keys): if a browser can't answer `getPublicKey()` for a key
   it made, a COSE fallback (reading the key from the attestation object) is added then, with its own vectors.
@@ -1298,6 +1306,21 @@ passkey**, verified by the API before a registering proof is relayed (Cloudflare
 candidate; that it is free at our volume is to confirm). Decided: before mainnet, not for the first testnet build
 (decision 11, D966). A partner can also switch passkeys off for its app at once (`remove_client`).
 
+**Built so far (piece 5, first part, D972; behind the API's `PASSKEYS` switch, off in every env).** At
+`POST /v1/login` only. The figures are the build's, for the Tech Lead to confirm, and move to the manifest with
+piece 7:
+
+| Brake | As built [code: `apps/api/src/passkey/limits.ts`] |
+|---|---|
+| First-time passkey identities | 10 an hour per IP address (across apps); 100 an hour and 500 a day per app. Counted just before the relay; taken back only when the app's own quota then refuses the request. A `passkey_first_time_high` security event once an app passes 80% of its hour. "Seen" is a row in `passkey_seen` (migration 0039): a hash of the app and the key's fingerprint, nothing else |
+| Verifier mismatch | One `passkey_verifier_mismatch` security event per refused transaction. 3 from one IP address in a clock hour: that address's passkey sign-ins are refused for an hour. 5 in one app in a clock hour: a row in `passkey_relay_stops` stops that app's passkey relays until staff delete it (`operations.md` "Passkey brakes") |
+| What counts as a mismatch | **Provisional** until the contract's passkey panics exist ([To confirm](#to-confirm) 26): any refusal in the signer's own receipt except a link state, a session key in use and a pause |
+| The margin | A proof must have 60 seconds left, and end 60 seconds before the hour's edge, or the API refuses it without a relay: the contract judges the same field by the block's time a few seconds later |
+| The cache key | From the verified content: the method, the scope, `cred`, the key's fingerprint and the nonce |
+
+Not built yet: the bot check, the usage ledger's `first_time` mark (`passkey_seen.returned_at` is stored for it), the
+limits in the manifest, and a staff command to clear a stop (today a D1 statement).
+
 ## Threat model
 
 | # | Threat | Outcome |
@@ -1335,7 +1358,7 @@ candidate; that it is free at our volume is to confirm). Decided: before mainnet
 | Auth pages (`packages/web/src/auth`) | The chooser's passkey buttons, create, **Continue** and sign-in, finding the key from the signature and the record's read on both RPCs, the backup step at sign-up and the later prompt, the "not set up yet" screen, the notice's and banners' "passkey" wording, Home's sign-in and "Ways to sign in" with remove and replace; `Permissions-Policy` headers (`apps/api/src/pages`). No Signal API call anywhere |
 | Vault (`packages/web/src/vault`) | The proof's own verification, the passkey CKD payload, `loginPath` / `isOwnLoginPath` for `passkey`, the registry check for the passkey client, link and removal tasks with a passkey as either party; no WebAuthn call ever |
 | SDK | `hana.login({method: 'passkey'})`, `hana.linkAccount({method: 'passkey'})`, `passkey` in `loginMethods`; a minor version with release notes |
-| API (`apps/api`) | `/v1/login`, `/v1/link*`, a route for removing a passkey, Home's identity gate and Home's login accept and verify a passkey proof before relaying (the record read from the chain); `login_methods` gains `passkey` (a migration); the first-time limit counted on attempts, the mismatch alarm and stop, the cache key ([Abuse](#abuse-identities-that-cost-nothing)); the `first_time` mark on usage events; gas table; the wallet directory and the identity token's account kinds carry `passkey` |
+| API (`apps/api`) | **Built in part (piece 5, first part, D972; `apps/api/src/passkey/`, behind the `PASSKEYS` switch, off in every env):** `/v1/login` verifies a passkey proof before relaying (the settings and the record read from the chain, the record on both RPC providers), the first-time limit, the mismatch alarm and stop, the cache key, migration 0039. **Still to build:** everything else in this row. The whole row: `/v1/login`, `/v1/link*`, a route for removing a passkey, Home's identity gate and Home's login accept and verify a passkey proof before relaying (the record read from the chain); `login_methods` gains `passkey` (a migration); the first-time limit counted on attempts, the mismatch alarm and stop, the cache key ([Abuse](#abuse-identities-that-cost-nothing)); the `first_time` mark on usage events; gas table; the wallet directory and the identity token's account kinds carry `passkey` |
 | Email issuer | A new code purpose for the sign-up backup, with a mail that says what the code does, and its notice mail. It still never sees a passkey proof |
 | Console and admin | An app's "Passkeys" switch (the `AddClient` owner action without a proof, the timelock shown; off is immediate); the Users screens show the kind `passkey`; statements show first-time passkey sign-ups apart |
 | Watchdog | Pins for the passkey domains and addresses; alerts on `passkey_origins_set` and on a list that differs from the pins |
@@ -1452,6 +1475,15 @@ Each is a reviewable PR (or a few), in dependency order. Days are working days o
 | 7 | Console, admin, watchdog, manifest, scripts, the email issuer's new purpose | 3 (beside 5 and 6) | 4–5 |
 | 8 | End-to-end tests, the device round, in-app browsers and the recovery drill by hand, two internal security reviews with fixes, reference docs | 5, 6, 7 | 12–15 |
 | 9 | Testnet: the governed upgrade, the staging domain live, partners trying it, fixes | 8, DNS, testnet on company accounts (D404; decision 10) | 10–15 elapsed |
+
+**Piece 5 is built in parts** (D972, 2026-12-07). The first part came before pieces 2 and 3, so it reads the
+contract's two passkey views in shapes the build assumed ([To confirm](#to-confirm) 26) and stays behind a switch
+(`PASSKEYS`, which no generated config sets). It covers `POST /v1/login`: verification before the relay, the
+first-time limits, the mismatch alarm and stop, the cache key and migration 0039. Left for later parts, each needing
+piece 3 or 7: `POST /v1/sessions`, `/v1/link*`, removing a passkey, Home's gate and login, `passkey` in
+`login_methods` (a rebuild of `apps`) and in `GET /v1/app`, the sign-up backup's `linkJwt`
+([To confirm](#to-confirm) 22), the usage ledger's `first_time` mark, the gas table, the limits in the manifest and
+the staff command that clears a stop.
 
 The longest chain is 1 → 2 → 3 → 6 → 8 → 9: **51 to 68 working days, about 10 to 14 weeks.** The first draft said 7
 to 10; the review said 10 to 14 was more realistic, and it is right, for two reasons. The fixes and additions in
@@ -1654,6 +1686,8 @@ Each is checked before or during the piece named; none changes the design's shap
 | 22 | The exact bytes of two things this spec names only in words: "the passkey's identity key" in the sign-up backup's nonce, and the action string of a removal's `link_change` nonce with the way it names a passkey party. Each defined byte for byte, with a shared vector, and the purposes of an ordinary proof checked against [Why two forms](#why-two-forms) (session-bound, or a nonce that commits to the identity key) | Before piece 3 |
 | 23 | Whether every browser answers `getPublicKey()` with SPKI for the keys it makes (Firefox; Windows Hello's RSA keys). The core module has no COSE path; if one is needed it is added then, with vectors | Piece 8, the device round |
 | 24 | Whether any real authenticator returns an ES256 signature the page's strict DER conversion refuses. Each refusal is recorded; the rule is widened only for a form seen on a device | Piece 8, the device round |
+| 25 | **Whether an ES256 check fits the Workers free plan's 10 ms of CPU a request.** Measured 2026-12-07 inside workerd (the API's own test runtime, on a laptop; its clock has 1 ms steps; 8 fresh isolates): the **first** ES256 check an isolate makes took 10 to 25 ms (noble builds its tables then), the second 0 to 6 ms, and after that about 0.5 to 0.6 ms a check and about 0.7 ms for a whole proof. RS256: at most 1 ms first, about 0.07 ms after, about 0.2 ms a whole proof. **Warm, both fit with a wide margin. The first ES256 check in an isolate does not fit the 10 ms figure on its own:** it relies on the allowance Cloudflare documents for a Worker that "infrequently" runs over, and local workerd enforces no limit, so only a deployed free-plan run can confirm it (Cloudflare's machines are slower than the laptop). If it fails there: run one known-answer check at Worker startup, which has its own 1 second budget (measured: 11 to 31 ms at startup, then a request's first check at most 1 ms). A paid plan is not needed either way; it would be the Tech Lead's decision if it ever were. The measurement is `apps/api/test/passkey-cpu.test.ts` (run on request only) | Before the `PASSKEYS` switch goes on in sandbox-dev (piece 9 at the latest) |
+| 26 | **The contract's side of what the API's first part assumed** (D972): the JSON of `get_passkey_config` (`{origins: [[rp_id, origin]], pending_origins: [{rp_id, origin, effective_at_ms}]}`) and of `get_passkey({cred, key_id})` (hex in; `{alg, key}` with the key in hex, or `null`), and the panic texts of the proof checks, which become the list the API counts as a verifier mismatch. Piece 3 fixes them; `apps/api/src/passkey/chain.ts` and `isPasskeyVerifierMismatch` follow | Piece 3 |
 
 ## Docs to update when built
 

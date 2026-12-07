@@ -1348,6 +1348,64 @@ const homeAddressMismatch: Playbook = {
   related: ['api-or-cloudflare-compromised'],
 };
 
+const passkeyFirstTimeHigh: Playbook = {
+  id: 'passkey-first-time-high',
+  title: 'Passkeys: many new passkey sign-ups for one app',
+  kind: 'incident',
+  severity: 'medium',
+  status: 'live',
+  summary:
+    "A `passkey_first_time_high` security event: in one clock hour an app passed 80% of its limit on first-time passkey sign-ins (a passkey the app has not seen before, or any sign-up). A passkey costs nothing to make, so a script can make “users” without limit; the limit is what keeps that from spending the relayer's NEAR. Written only where passkey sign-in is on (the API's `PASSKEYS` switch, off in every env today, D972).",
+  signals: [
+    "A `passkey_first_time_high` row in the admin's security events, emailed by the feed: the app, its scope and org, `window` (`hour`), `windowStart`, `max` (the hour's limit) and `thresholdPct` (80). One per app and clock hour. Nothing of a passkey.",
+    'At the limit itself, new passkey sign-ups for the app answer 429 `rate_limited` (reason `passkey_first_time`) until the hour ends; people whose passkey has signed in to the app before are not affected.',
+  ],
+  impact: [
+    'Either the app is growing fast (a launch, a campaign) and real sign-ups are about to be refused for the rest of the hour, or a script is making identities to spend the relayer’s gas and the contract’s storage.',
+    'No wallet is at risk: an identity made this way holds nothing.',
+    'How urgent: today.',
+  ],
+  steps: [
+    { title: 'Tell growth from a script', who: 'a founder', detail: "In the admin portal's usage view for the app, compare the hour's sign-ins with the days before, and ask the partner whether they launched something. Many first-time sign-ins that never come back on a later day, from few networks, is a script." },
+    { title: 'If it is a script', who: 'a founder', detail: "The per-address limit (10 an hour) already slows one network. If it goes on, suspend the app's publishable key in the admin portal (`suspend`) and tell the partner; the app's other sign-in methods stop with it, so say so." },
+    { title: 'If it is real growth', who: 'a founder', detail: 'Nothing to do within the hour: the limit resets at the next clock hour. The figures live in `apps/api/src/passkey/limits.ts` (`PASSKEY_FIRST_TIME`); raising them is a code change and a deploy, decided by the Tech Lead (docs/decisions.md D972).' },
+  ],
+  verify: ['No further `passkey_first_time_high` row for the app in the next hours, or the partner confirms the sign-ups are theirs.'],
+  followUps: ['If the limit was too low for a real launch, record the figure that would have fitted in the decision log.'],
+  refs: ['docs/operations.md#passkey-brakes-hot-db-migration-0039-d972', 'docs/passkey-spec.md', 'D972'],
+  related: ['near-relay-budget-high'],
+};
+
+const passkeyVerifierMismatch: Playbook = {
+  id: 'passkey-verifier-mismatch',
+  title: 'Passkeys: the contract refused a sign-in the API had accepted',
+  kind: 'incident',
+  severity: 'high',
+  status: 'live',
+  summary:
+    "A `passkey_verifier_mismatch` security event: the API checked a passkey sign-in, found it good, paid to relay it, and the contract refused it. The two checks are held to the same test vectors, so this should not happen: either they have drifted apart (a bug, or a contract upgrade the API does not match), or someone has found an input they read differently and is using it to spend the relayer's NEAR. Written only where passkey sign-in is on (the API's `PASSKEYS` switch, off in every env today, D972).",
+  signals: [
+    "A `passkey_verifier_mismatch` row in the admin's security events, emailed by the feed: the app, its scope and org, `nearTx` (the refused transaction, public on chain), `stopped` and `stopAfter` (5). One per refused transaction. Nothing of the passkey or its proof.",
+    'Three from one network address in a clock hour: that address’s passkey sign-ins answer 429 for an hour.',
+    "`stopped: true` (the fifth for one app in a clock hour): passkey sign-in for that app answers 503 `passkey_relays_stopped` for everyone until staff clear the stop. The app's other sign-in methods go on.",
+  ],
+  impact: [
+    'Each one cost the relayer the gas of a failed transaction. Left alone, a script that has found such an input drains the relayer; the stop is what prevents that.',
+    'While an app is stopped, its people cannot sign in with a passkey. Nobody loses a wallet: the stop only refuses new sign-ins.',
+    'No wallet is at risk from the mismatch itself: the contract’s check is the one that counts, and it refused.',
+    'How urgent: now when `stopped` is true, today otherwise.',
+  ],
+  steps: [
+    { title: 'Read the refusal', who: 'a founder', detail: "Open `nearTx` in a NEAR explorer and read the contract's panic text in the failed receipt. It names the check that refused (the signature, the time, the web address, the record)." },
+    { title: 'Find which side is wrong', who: 'a founder', detail: "A time refusal a few seconds from the edge is the clocks (the API keeps a minute's margin: `PASSKEY_RELAY_MARGIN_MS`). A web address or record refusal just after an owner action is the API's cached read of the passkey settings (it reads them again after every mismatch). Anything about the signature or the proof's bytes is a real difference between the two checks: add the case to the shared vectors (`packages/core/test/vectors/passkey-proof-v1.json`), fix the side that is wrong, and treat repeats from one network as an attack until shown otherwise." },
+    { title: 'Clear the stop, only once the cause is known', who: 'a founder', detail: "The stop is one row. After the cause is fixed or shown harmless: `corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command \"DELETE FROM passkey_relay_stops WHERE app_id = '<app id>'\"` (docs/operations.md “Passkey brakes”). Cleared with the cause still there, the app stops again after five more." },
+  ],
+  verify: ['A passkey sign-in to the app succeeds, and no further `passkey_verifier_mismatch` row follows it.'],
+  followUps: ['Record the cause in the decision log; a real difference between the two checks becomes a shared vector before the fix merges.'],
+  refs: ['docs/operations.md#passkey-brakes-hot-db-migration-0039-d972', 'docs/passkey-spec.md', 'D972'],
+  related: ['relayer-key-stolen', 'near-relay-budget-high'],
+};
+
 export const INCIDENT_PLAYBOOKS: readonly Playbook[] = [
   homeBudgetHigh,
   nearRelayBudgetHigh,
@@ -1367,6 +1425,8 @@ export const INCIDENT_PLAYBOOKS: readonly Playbook[] = [
   platformQuota,
   platformAuthFailures,
   homeAddressMismatch,
+  passkeyFirstTimeHigh,
+  passkeyVerifierMismatch,
   updaterKeyStolen,
   relayerKeyStolen,
   vaultKekLeaked,

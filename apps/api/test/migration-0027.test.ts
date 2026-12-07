@@ -18,8 +18,8 @@ const KEY: Record<(typeof TABLES)[number], string> = { app_changes: 'seq', guard
 const OLD_ACTORS = ['member', 'hana', 'system', 'link'];
 const OLD_PROPOSERS = ['member', 'hana', 'system'];
 const NEW_EVENT_KINDS = ['platform_quota', 'platform_auth_failures', 'link_lookup_volume', 'shared_wallet_policy', 'shared_scope_unmarked'];
-/** Kinds later migrations add (0037, D967): not in 0027's list. */
-const LATER_EVENT_KINDS = ['home_address_mismatch'];
+/** Kinds later migrations add (0037, D967; 0039, D972): not in 0027's list. */
+const LATER_EVENT_KINDS = ['home_address_mismatch', 'passkey_first_time_high', 'passkey_verifier_mismatch'];
 const KINDS_AT_0027 = SECURITY_EVENT_KINDS.filter((k) => !LATER_EVENT_KINDS.includes(k));
 const OLD_EVENT_KINDS = KINDS_AT_0027.filter((k) => !NEW_EVENT_KINDS.includes(k));
 const MONTH = 31 * 86_400_000;

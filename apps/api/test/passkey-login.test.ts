@@ -1,0 +1,581 @@
+// Passkey sign-in at POST /v1/login (docs/passkey-spec.md piece 5, first part; D972): the switch, verify-before-relay
+// for every refusal, the session key's signature over the proof, the first-time limits counted on attempts, the
+// verifier-mismatch alarm with its IP block and app stop, the panic cache's key, and what is never logged. The
+// contract here is a stand-in that does not check proofs (passkey-helpers.ts): what the API itself refuses is the
+// subject. Proofs come from throwaway keys made in each test.
+import { PASSKEY_MAX_AHEAD_MS, passkeyAud } from '@hana-id/core/passkey';
+import { env } from 'cloudflare:workers';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { hex } from '../src/bytes.ts';
+import { ipKey, limiter } from '../src/handlers.ts';
+import { clearPanicCache } from '../src/panic-cache.ts';
+import { PasskeyViewError, forgetPasskeyConfig, parsePasskeyConfig, parsePasskeyRecord } from '../src/passkey/chain.ts';
+import { PASSKEY_FIRST_TIME, PASSKEY_MISMATCH, isPasskeyVerifierMismatch, passkeyFirstLimiterKey, passkeySeenKey } from '../src/passkey/limits.ts';
+import { PASSKEY_RELAY_MARGIN_MS, passkeyRequestKey } from '../src/passkey/verify.ts';
+import { ckdPayload } from '../src/session-crypto.ts';
+import { clearViewCaches } from '../src/views.ts';
+import { ORIGIN, call, seedApp, seedPlan, signSession, startOfMinuteClock, uid } from './helpers.ts';
+import { AUTH, hanaHeaders } from './login-helpers.ts';
+import { receiptFailure } from './near-mock.ts';
+import { PASSKEYS_ENV, RP_ID, type PasskeyChain, type TestPasskey, es256Passkey, passkeyChain, passkeyLoginBody, recordKey, rs256Passkey } from './passkey-helpers.ts';
+import { usageOf } from './usage-ledger.ts';
+
+beforeEach(() => {
+  forgetPasskeyConfig();
+  clearViewCaches();
+  clearPanicCache();
+});
+afterEach(() => vi.restoreAllMocks());
+
+type Json = Record<string, unknown>;
+const json = async (res: Response): Promise<Json> => (await res.json()) as Json;
+let ipCounter = 0;
+/** The RateLimiter object of an IP address, as the Worker names it. */
+const ipLimiter = (ip: string) => limiter(env, ipKey(new Request('https://api.test/', { headers: { 'cf-connecting-ip': ip } })));
+const newIp = (): string => `10.77.${Math.floor(ipCounter / 250) % 250}.${ipCounter++ % 250}`;
+/** POST /v1/login from the vault, with passkeys on unless `bindings` says otherwise. */
+const login = (app: { key: string }, body: unknown, o: { ip?: string; bindings?: Partial<typeof env>; headers?: Record<string, string> } = {}): Promise<Response> =>
+  call('/v1/login', { headers: { ...(o.headers ?? hanaHeaders(app)), 'cf-connecting-ip': o.ip ?? newIp() }, body, env: o.bindings ?? PASSKEYS_ENV });
+const usage = (appId: string): string[] => usageOf(appId).map((e) => [e.endpoint, e.outcome, e.code, e.relayed ? 'relayed' : '-'].filter(Boolean).join(' '));
+const events = async (appId: string, kind: string): Promise<{ id: string; org_id: string | null; scope_id: string | null; detail: Json }[]> =>
+  (await env.DB.prepare('SELECT id, org_id, scope_id, detail_json FROM security_events WHERE app_id = ?1 AND kind = ?2 ORDER BY detected_at, id').bind(appId, kind).all<{ id: string; org_id: string | null; scope_id: string | null; detail_json: string }>()).results.map((r) => ({
+    id: r.id,
+    org_id: r.org_id,
+    scope_id: r.scope_id,
+    detail: JSON.parse(r.detail_json) as Json,
+  }));
+const seenRows = async (appId: string) => (await env.DB.prepare('SELECT key_hash, first_ok_day, returned_at FROM passkey_seen WHERE app_id = ?1').bind(appId).all<{ key_hash: string; first_ok_day: string; returned_at: number | null }>()).results;
+
+async function setup(known: TestPasskey[] = []): Promise<{ app: Awaited<ReturnType<typeof seedApp>>; near: PasskeyChain }> {
+  const app = await seedApp();
+  return { app, near: passkeyChain(app.scope, known) };
+}
+
+describe('POST /v1/login with a passkey proof: the switch', () => {
+  it('without PASSKEYS (every generated config): refused 403 login_method_disabled before the proof is read; no passkey view is read, nothing is relayed', async () => {
+    const { app, near } = await setup();
+    const body = await passkeyLoginBody(es256Passkey(), app.scope);
+    for (const bindings of [{}, { PASSKEYS: '1' }, { PASSKEYS: 'true' }, { PASSKEYS: 'ON' }, { PASSKEYS: '' }] as Partial<typeof env>[]) {
+      const res = await login(app, body, { bindings });
+      expect(res.status).toBe(403);
+      expect(await json(res)).toMatchObject({ code: 'login_method_disabled', error: 'Passkey sign-in is not turned on' });
+    }
+    // Even a text that is no proof at all is not read with the switch off.
+    const junk = await login(app, { ...body, jwt: 'passkey:AAAA' }, { bindings: {} });
+    expect(await json(junk)).toMatchObject({ code: 'login_method_disabled' });
+    expect(near.viewCalls.filter((v) => v.method.includes('passkey'))).toEqual([]);
+    expect(near.sent).toEqual([]);
+    expect(await seenRows(app.id)).toEqual([]);
+  });
+
+  it('POST /v1/sessions never takes a passkey proof, with the switch on or off', async () => {
+    const { app, near } = await setup();
+    const { pk1: _1, pk2: _2, ...session } = await passkeyLoginBody(es256Passkey(), app.scope);
+    for (const bindings of [{}, PASSKEYS_ENV] as Partial<typeof env>[]) {
+      const res = await call('/v1/sessions', { headers: { 'x-hana-key': app.key, origin: ORIGIN }, body: session, env: bindings });
+      expect(res.status).toBe(400);
+      expect(await json(res)).toMatchObject({ code: 'bad_request', error: 'jwt must be an ID token' });
+    }
+    expect(near.sent).toEqual([]);
+  });
+
+  it('a passkey login carries no linkJwt (the sign-up backup is not built): refused 400, never dropped', async () => {
+    const { app, near } = await setup();
+    const body = await passkeyLoginBody(es256Passkey(), app.scope, { overrides: { linkJwt: '{"payload":"x","signatures":[]}' } });
+    const res = await login(app, body);
+    expect(res.status).toBe(400);
+    expect(await json(res)).toMatchObject({ code: 'bad_request', error: 'A passkey sign-in does not carry linkJwt' });
+    expect(near.sent).toEqual([]);
+  });
+});
+
+describe('POST /v1/login with a passkey proof: verified, then relayed', () => {
+  it('a registering ES256 proof: relays create_session_and_derive with the proof text as `jwt`, exactly as sent, and answers as any login', async () => {
+    const { app, near } = await setup();
+    const passkey = es256Passkey();
+    const body = await passkeyLoginBody(passkey, app.scope);
+    const res = await login(app, body);
+    const out = await json(res);
+    expect(res.status).toBe(200);
+    expect(out).toMatchObject({ result: { big_y: 'bls12381g1:Y', big_c: 'bls12381g1:C' }, session: { scope_id: app.scope, expires_at_ms: body.expiresAtMs, max_uses: 1, used: 1 }, nearTx: expect.any(String) });
+    expect(near.sent).toHaveLength(1);
+    const tx = near.sent[0]!;
+    expect([tx.receiverId, tx.method]).toEqual([env.SIGNER_ACCOUNT, 'create_session_and_derive']);
+    expect(tx.args).toEqual({ jwt: body.jwt, scope_id: app.scope, session_public_key: body.sessionPublicKey, expires_at_ms: body.expiresAtMs, salt: body.salt, key_index: 0, max_uses: 1, signature: body.signature, pk1: body.pk1, pk2: body.pk2 });
+    expect(String(body.jwt).startsWith('passkey:')).toBe(true);
+    // A registering proof needs no record: the chain was asked for the settings and the registry, not for a passkey.
+    expect(near.viewCalls.map((v) => v.method)).toContain('get_passkey_config');
+    expect(near.viewCalls.map((v) => v.method)).not.toContain('get_passkey');
+    expect(near.viewCalls.find((v) => v.method === 'scope_for_client')!.args).toEqual({ provider: 'passkey', aud: passkeyAud(app.scope) });
+    expect(usage(app.id)).toEqual(['login ok relayed']);
+    // The passkey is known in the app from now on, under a hash: no fingerprint, `sub` or credential id is stored.
+    const rows = await seenRows(app.id);
+    expect(rows).toEqual([{ key_hash: await passkeySeenKey(app.id, passkey.keyId), first_ok_day: new Date().toISOString().slice(0, 10), returned_at: null }]);
+    expect(rows[0]!.key_hash).not.toBe(passkey.sub);
+    expect(rows[0]!.key_hash).not.toBe(hex(passkey.cred));
+  });
+
+  it('an ordinary proof is checked against the record read from the chain (cred and key_id as hex); an RS256 passkey works the same', async () => {
+    const es = es256Passkey();
+    const rs = await rs256Passkey();
+    const { app, near } = await setup([es, rs]);
+    for (const passkey of [es, rs]) {
+      near.viewCalls.length = 0;
+      const res = await login(app, await passkeyLoginBody(passkey, app.scope, { form: 'ordinary' }));
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(200);
+      expect(near.viewCalls.filter((v) => v.method === 'get_passkey').map((v) => v.args)).toEqual([{ cred: hex(passkey.cred), key_id: hex(passkey.keyId) }]);
+    }
+    expect((await login(app, await passkeyLoginBody(rs, app.scope))).status).toBe(200);
+    expect(near.sent).toHaveLength(3);
+  });
+
+  it('with two RPC endpoints the record is read from both, and they must agree: a record only one shows is refused 502, nothing relayed', async () => {
+    const passkey = es256Passkey();
+    const { app, near } = await setup([passkey]);
+    const bindings = { ...PASSKEYS_ENV, NEAR_RPC_FALLBACKS: JSON.stringify([`${env.NEAR_RPC}/second`]) };
+    const ok = await login(app, await passkeyLoginBody(passkey, app.scope, { form: 'ordinary' }), { bindings });
+    expect(ok.status).toBe(200);
+    expect(near.viewCalls.filter((v) => v.method === 'get_passkey')).toHaveLength(2);
+    // Now one provider shows the record and the other none; then two different keys.
+    const record = near.passkeyRecords.get(recordKey(passkey))!;
+    for (const other of [null, { alg: record.alg, key: hex(es256Passkey().key) }]) {
+      let n = 0;
+      near.views.get_passkey = () => (n++ % 2 === 0 ? record : other);
+      const res = await login(app, await passkeyLoginBody(passkey, app.scope, { form: 'ordinary' }), { bindings });
+      expect(res.status).toBe(502);
+      expect(await json(res)).toMatchObject({ code: 'passkey_record_unconfirmed' });
+    }
+    expect(near.sent).toHaveLength(1);
+  });
+
+  it('the export window signs in the same way (a passkey export is a sign-in), under the export limit', async () => {
+    const passkey = es256Passkey();
+    const { app, near } = await setup([passkey]);
+    const res = await login(app, await passkeyLoginBody(passkey, app.scope, { form: 'ordinary', overrides: { exportChain: 'evm' } }), { headers: hanaHeaders(app, AUTH) });
+    expect(res.status).toBe(200);
+    expect(near.sent).toHaveLength(1);
+  });
+});
+
+describe('POST /v1/login with a passkey proof: what is refused before a relay', () => {
+  const refusedCases: [string, Parameters<typeof passkeyLoginBody>[2], number, string, string | undefined][] = [
+    ['a signature that does not verify', { breakSignature: true }, 401, 'invalid_passkey_proof', 'signature_invalid'],
+    ['“user verified” not set', { flags: 0x01 }, 400, 'invalid_passkey_proof', 'user_not_verified'],
+    ['“user present” not set', { flags: 0x04 }, 400, 'invalid_passkey_proof', 'user_not_present'],
+    ['“backed up” without “can be backed up”', { flags: 0x15 }, 400, 'invalid_passkey_proof', 'backup_flags'],
+    ['another passkey domain', { rpId: 'evil.test' }, 400, 'invalid_passkey_proof', 'rp_id_hash'],
+    ['a web address that is not on the list', { origin: 'https://x.auth.test' }, 400, 'invalid_passkey_proof', 'client_data_origin'],
+    ['a creation statement', { type: 'webauthn.create' }, 400, 'invalid_passkey_proof', 'client_data_type'],
+    ['a prompt inside a frame', { crossOrigin: true }, 400, 'invalid_passkey_proof', 'client_data_cross_origin'],
+    ['a proof already past its end', { expiresAtMs: Date.now() - 1 }, 401, 'invalid_passkey_proof', 'expired'],
+    ['a proof with less than the relay margin left', { expiresAtMs: Date.now() + PASSKEY_RELAY_MARGIN_MS - 5_000 }, 401, 'invalid_passkey_proof', 'expired'],
+    ['a proof dated more than an hour ahead', { expiresAtMs: Date.now() + PASSKEY_MAX_AHEAD_MS + 60_000 }, 400, 'invalid_passkey_proof', 'expires_too_far'],
+    ['a proof inside the margin before the hour’s edge', { expiresAtMs: Date.now() + PASSKEY_MAX_AHEAD_MS - PASSKEY_RELAY_MARGIN_MS + 30_000 }, 400, 'invalid_passkey_proof', 'expires_too_far'],
+    ['a proof for another app’s audience', { aud: 'passkey:someoneelse' }, 403, 'scope_mismatch', 'aud_mismatch'],
+    ['a proof for Passport Home’s audience', { aud: 'hana-home' }, 403, 'scope_mismatch', 'aud_mismatch'],
+    ['a proof whose nonce commits to another scope’s session', { nonceScope: 'otherscope' }, 400, 'nonce_mismatch', 'nonce_mismatch'],
+  ];
+  it.each(refusedCases)('%s: refused, nothing relayed, nothing counted or stored', async (_what, options, status, code, reason) => {
+    const { app, near } = await setup();
+    for (const form of ['registering', 'ordinary'] as const) {
+      const passkey = es256Passkey();
+      near.passkeyRecords.set(recordKey(passkey), { alg: passkey.alg, key: hex(passkey.key) });
+      const res = await login(app, await passkeyLoginBody(passkey, app.scope, { ...options, form }));
+      const out = await json(res);
+      expect([res.status, out.code, (out.data as Json | undefined)?.reason], form).toEqual([status, code, reason]);
+    }
+    expect(near.sent).toEqual([]);
+    expect(await seenRows(app.id)).toEqual([]);
+    expect(usage(app.id)).toEqual([`login rejected ${code} -`, `login rejected ${code} -`]);
+  });
+
+  it('a proof within both margins is taken (10 minutes ahead, as the page sets it; and just inside each edge)', async () => {
+    const { app, near } = await setup();
+    for (const expiresAtMs of [Date.now() + PASSKEY_RELAY_MARGIN_MS + 30_000, Date.now() + PASSKEY_MAX_AHEAD_MS - PASSKEY_RELAY_MARGIN_MS - 30_000]) {
+      expect((await login(app, await passkeyLoginBody(es256Passkey(), app.scope, { expiresAtMs }))).status).toBe(200);
+    }
+    expect(near.sent).toHaveLength(2);
+  });
+
+  it('an ordinary proof with no record on chain: 409 passkey_not_set_up; a record that cannot be read: 502; a record that is not the key its fingerprint names: refused', async () => {
+    const passkey = es256Passkey();
+    const { app, near } = await setup();
+    const none = await login(app, await passkeyLoginBody(passkey, app.scope, { form: 'ordinary' }));
+    expect(none.status).toBe(409);
+    expect(await json(none)).toMatchObject({ code: 'passkey_not_set_up', error: 'This passkey is not set up yet', data: { reason: 'no_record' } });
+    // The view fails (an RPC error), then answers something that is not a record.
+    for (const view of [
+      () => {
+        throw new Error('boom');
+      },
+      () => ({ alg: 3, key: 'zz' }),
+      () => 'yes',
+    ]) {
+      near.views.get_passkey = view;
+      const res = await login(app, await passkeyLoginBody(passkey, app.scope, { form: 'ordinary' }));
+      expect(res.status).toBe(502);
+      expect(await json(res)).toMatchObject({ code: 'near_unavailable', error: 'Could not read the passkey on chain' });
+    }
+    // A reader that hands back someone else's key under this passkey's place.
+    near.views.get_passkey = () => ({ alg: 1, key: hex(es256Passkey().key) });
+    const lying = await login(app, await passkeyLoginBody(passkey, app.scope, { form: 'ordinary' }));
+    expect([lying.status, ((await json(lying)).data as Json).reason]).toEqual([400, 'record_mismatch']);
+    expect(near.sent).toEqual([]);
+  });
+
+  it('a text that is not a proof in its one byte form is refused: by its shape (400 bad_request) or by the reader (400 invalid_passkey_proof)', async () => {
+    const { app, near } = await setup();
+    const good = await passkeyLoginBody(es256Passkey(), app.scope);
+    const text = String(good.jwt);
+    const shapes: [string, string, string | undefined][] = [
+      ['passkey:', 'bad_request', undefined],
+      [`${text}=`, 'bad_request', undefined],
+      [`${text} `, 'bad_request', undefined],
+      [`passkey:${'A'.repeat(4096)}`, 'bad_request', undefined],
+      [`Passkey:${text.slice(8)}`, 'bad_request', undefined],
+      ['passkey:A', 'invalid_passkey_proof', 'text_base64'],
+      [`${text}AAAA`, 'invalid_passkey_proof', 'proof_trailing'],
+      [text.slice(0, -8), 'invalid_passkey_proof', 'proof_truncated'],
+      ['passkey:Ag', 'invalid_passkey_proof', 'proof_version'],
+    ];
+    for (const [jwt, code, reason] of shapes) {
+      const res = await login(app, { ...good, jwt });
+      const out = await json(res);
+      expect([res.status, out.code, (out.data as Json | undefined)?.reason], jwt.slice(0, 24)).toEqual([400, code, reason]);
+    }
+    expect(near.sent).toEqual([]);
+  });
+
+  it('the session key must have signed the passkey CKD payload, which covers the proof’s exact text: the plain CKD payload, or another proof’s, is refused 401', async () => {
+    const { app, near } = await setup();
+    const passkey = es256Passkey();
+    const body = await passkeyLoginBody(passkey, app.scope);
+    const plain = await signSession(body.sessionPublicKey as number[], 1, ckdPayload(body.pk1 as string, body.pk2 as string));
+    const res = await login(app, { ...body, signature: plain });
+    expect(res.status).toBe(401);
+    expect(await json(res)).toMatchObject({ code: 'invalid_signature' });
+    // The untouched request passes: the refusal above was the signature's alone.
+    expect((await login(app, body)).status).toBe(200);
+    expect(near.sent).toHaveLength(1);
+  });
+
+  it('an app whose scope has no passkey client on chain: refused 403 by the registry check, nothing relayed', async () => {
+    const { app, near } = await setup();
+    near.views.scope_for_client = () => null;
+    const res = await login(app, await passkeyLoginBody(es256Passkey(), app.scope));
+    expect(res.status).toBe(403);
+    expect(await json(res)).toMatchObject({ code: 'unregistered_client' });
+    // The passkey client of another scope: the audience is this app's, the registry says it is someone else's.
+    clearViewCaches();
+    near.views.scope_for_client = () => 'someoneelse';
+    const other = await login(app, await passkeyLoginBody(es256Passkey(), app.scope));
+    expect([other.status, (await json(other)).code]).toEqual([403, 'scope_mismatch']);
+    expect(near.sent).toEqual([]);
+  });
+
+  it('while the contract is paused: 503 paused, nothing relayed', async () => {
+    const { app, near } = await setup();
+    near.paused = true;
+    const res = await login(app, await passkeyLoginBody(es256Passkey(), app.scope));
+    expect([res.status, (await json(res)).code]).toEqual([503, 'paused']);
+    expect(near.sent).toEqual([]);
+  });
+});
+
+describe('the passkey settings read from the chain (get_passkey_config)', () => {
+  it('a contract with no such view, an RPC failure or an answer in another shape: 502 near_unavailable; an empty list: 403 login_method_disabled', async () => {
+    const { app, near } = await setup();
+    const body = () => passkeyLoginBody(es256Passkey(), app.scope);
+    const answers: [unknown, number, string][] = [
+      [undefined, 502, 'near_unavailable'],
+      [() => null, 502, 'near_unavailable'],
+      [() => ({ origins: 'https://auth.test' }), 502, 'near_unavailable'],
+      [() => ({ origins: [[RP_ID]] }), 502, 'near_unavailable'],
+      [() => ({ origins: [{ rp_id: RP_ID, origin: 'https://auth.test' }] }), 502, 'near_unavailable'],
+      [() => ({ origins: [[RP_ID, 'https://auth.test']], pending_origins: [{ rp_id: 'a', origin: 'b' }] }), 502, 'near_unavailable'],
+      [() => ({ origins: Array.from({ length: 5 }, () => [RP_ID, 'https://auth.test']) }), 502, 'near_unavailable'],
+      [() => ({ origins: [], pending_origins: [] }), 403, 'login_method_disabled'],
+    ];
+    for (const [view, status, code] of answers) {
+      forgetPasskeyConfig();
+      if (view === undefined) delete near.views.get_passkey_config;
+      else near.views.get_passkey_config = view as () => unknown;
+      const res = await login(app, await body());
+      expect([res.status, (await json(res)).code]).toEqual([status, code]);
+    }
+    expect(near.sent).toEqual([]);
+  });
+
+  it('is cached for a minute; an address still waiting does not count until its time has come', async () => {
+    const { app, near } = await setup();
+    near.passkeyOrigins = [];
+    near.pendingPasskeyOrigins = [{ rp_id: RP_ID, origin: 'https://auth.test', effective_at_ms: Date.now() + 3_000_000 }];
+    const early = await login(app, await passkeyLoginBody(es256Passkey(), app.scope));
+    expect([early.status, (await json(early)).code]).toEqual([403, 'login_method_disabled']);
+    forgetPasskeyConfig();
+    near.pendingPasskeyOrigins = [{ rp_id: RP_ID, origin: 'https://auth.test', effective_at_ms: Date.now() - 1 }];
+    near.viewCalls.length = 0;
+    expect((await login(app, await passkeyLoginBody(es256Passkey(), app.scope))).status).toBe(200);
+    expect((await login(app, await passkeyLoginBody(es256Passkey(), app.scope))).status).toBe(200);
+    expect(near.viewCalls.filter((v) => v.method === 'get_passkey_config')).toHaveLength(1);
+  });
+
+  it('the parsers take only the documented shapes', () => {
+    expect(parsePasskeyConfig({ origins: [['a.test', 'https://a.test']] })).toEqual({ origins: [{ rpId: 'a.test', origin: 'https://a.test' }], pending: [] });
+    expect(parsePasskeyConfig({ origins: [], pending_origins: [{ rp_id: 'a.test', origin: 'https://a.test', effective_at_ms: 7 }] })).toEqual({ origins: [], pending: [{ rpId: 'a.test', origin: 'https://a.test', effectiveAtMs: 7 }] });
+    for (const bad of [null, [], {}, { origins: [['a', 'b', 'c']] }, { origins: [['', 'b']] }, { origins: [[1, 'b']] }, { origins: [], pending_origins: {} }, { origins: [], pending_origins: [{ rp_id: 'a', origin: 'b', effective_at_ms: -1 }] }, { origins: [], pending_origins: [{ rp_id: 'a', origin: 'b', effective_at_ms: 1.5 }] }]) {
+      expect(() => parsePasskeyConfig(bad), JSON.stringify(bad)).toThrow(PasskeyViewError);
+    }
+    expect(parsePasskeyRecord(null)).toBeNull();
+    expect(parsePasskeyRecord({ alg: 1, key: '02ab' })).toEqual({ alg: 1, key: Uint8Array.of(2, 0xab) });
+    for (const bad of [undefined, 'x', {}, { alg: 0, key: '02' }, { alg: 3, key: '02' }, { alg: '1', key: '02' }, { alg: 1, key: '2' }, { alg: 1, key: '02AB' }, { alg: 1, key: '' }, { alg: 1, key: [2] }, { alg: 1, key: 'ab'.repeat(600) }]) {
+      expect(() => parsePasskeyRecord(bad), JSON.stringify(bad)).toThrow(PasskeyViewError);
+    }
+  });
+});
+
+describe('first-time passkey identities: counted when a relay is attempted', () => {
+  it('per IP address: the limit’s worth of new passkeys from one address pass, the next is refused 429 with Retry-After; another address and a known passkey are not affected', async () => {
+    await startOfMinuteClock();
+    const { app, near } = await setup();
+    const ip = newIp();
+    const first = es256Passkey();
+    expect((await login(app, await passkeyLoginBody(first, app.scope), { ip })).status).toBe(200);
+    near.passkeyRecords.set(recordKey(first), { alg: first.alg, key: hex(first.key) });
+    for (let i = 1; i < PASSKEY_FIRST_TIME.perIpHour; i++) expect((await login(app, await passkeyLoginBody(es256Passkey(), app.scope), { ip })).status, String(i)).toBe(200);
+    const over = await login(app, await passkeyLoginBody(es256Passkey(), app.scope), { ip });
+    expect(over.status).toBe(429);
+    expect(await json(over)).toMatchObject({ code: 'rate_limited', reason: 'passkey_first_time', error: 'Too many new passkeys from this network, try again later' });
+    expect(Number(over.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect(near.sent).toHaveLength(PASSKEY_FIRST_TIME.perIpHour);
+    // A passkey that has signed in to this app before is not first-time: its ordinary proof passes from the same address.
+    expect((await login(app, await passkeyLoginBody(first, app.scope, { form: 'ordinary' }), { ip })).status).toBe(200);
+    // Its registering proof again (a sign-up sent twice) is first-time by rule, and is refused there.
+    expect((await login(app, await passkeyLoginBody(first, app.scope), { ip })).status).toBe(429);
+    // Another address still signs up.
+    expect((await login(app, await passkeyLoginBody(es256Passkey(), app.scope))).status).toBe(200);
+  });
+
+  it('a passkey known on chain but new to this app is first-time until its first success here', async () => {
+    await startOfMinuteClock();
+    const passkey = es256Passkey();
+    const { app } = await setup([passkey]);
+    const ip = newIp();
+    await ipLimiter(ip).hit([{ name: 'passkey-first:hour', windowMs: 3_600_000, max: PASSKEY_FIRST_TIME.perIpHour }], Date.now(), PASSKEY_FIRST_TIME.perIpHour - 1);
+    expect((await login(app, await passkeyLoginBody(passkey, app.scope, { form: 'ordinary' }), { ip })).status).toBe(200);
+    // The address's limit is now used up; the passkey, seen here once, still signs in from it.
+    expect((await login(app, await passkeyLoginBody(es256Passkey(), app.scope), { ip })).status).toBe(429);
+    expect((await login(app, await passkeyLoginBody(passkey, app.scope, { form: 'ordinary' }), { ip })).status).toBe(200);
+  });
+
+  it('per app: past 80% of the hour one passkey_first_time_high event; at the limit new sign-ups are refused and existing users are not; the refused address’s own count is given back', async () => {
+    await startOfMinuteClock();
+    const known = es256Passkey();
+    const { app, near } = await setup([known]);
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }))).status).toBe(200);
+    const sent = near.sent.length;
+    const appLimiter = limiter(env, passkeyFirstLimiterKey(app.id));
+    const threshold = Math.floor((PASSKEY_FIRST_TIME.perAppHour * PASSKEY_FIRST_TIME.alarmPct) / 100);
+    const windows = [
+      { name: 'hour', windowMs: 3_600_000, max: PASSKEY_FIRST_TIME.perAppHour },
+      { name: 'day', windowMs: 86_400_000, max: PASSKEY_FIRST_TIME.perAppDay },
+      { name: 'hour:alarm', windowMs: 3_600_000, max: threshold, soft: true },
+    ];
+    // The app's hour already holds one (the known passkey's first sign-in here). Fill it to the threshold.
+    await appLimiter.hit(windows, Date.now(), threshold - 1);
+    expect(await events(app.id, 'passkey_first_time_high')).toEqual([]);
+    expect((await login(app, await passkeyLoginBody(es256Passkey(), app.scope))).status).toBe(200);
+    expect((await login(app, await passkeyLoginBody(es256Passkey(), app.scope))).status).toBe(200);
+    const alarms = await events(app.id, 'passkey_first_time_high');
+    expect(alarms).toHaveLength(1);
+    expect(alarms[0]).toMatchObject({ org_id: 'org_legacy', scope_id: app.scope, detail: { window: 'hour', max: PASSKEY_FIRST_TIME.perAppHour, thresholdPct: PASSKEY_FIRST_TIME.alarmPct, windowStart: expect.any(Number) } });
+    expect(Object.keys(alarms[0]!.detail).sort()).toEqual(['max', 'thresholdPct', 'window', 'windowStart']);
+    // Fill the hour.
+    await appLimiter.hit(windows, Date.now(), PASSKEY_FIRST_TIME.perAppHour - threshold - 2);
+    const ip = newIp();
+    const over = await login(app, await passkeyLoginBody(es256Passkey(), app.scope), { ip });
+    expect(over.status).toBe(429);
+    expect(await json(over)).toMatchObject({ code: 'rate_limited', reason: 'passkey_first_time', error: 'Too many new passkeys for this app right now, try again later' });
+    expect(near.sent).toHaveLength(sent + 2);
+    // The refusal cost that address nothing: its whole hour is still there.
+    expect(await ipLimiter(ip).hit([{ name: 'passkey-first:hour', windowMs: 3_600_000, max: PASSKEY_FIRST_TIME.perIpHour }], Date.now(), PASSKEY_FIRST_TIME.perIpHour)).toEqual({ ok: true });
+    // An existing user of the app signs in as before.
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }))).status).toBe(200);
+    expect(await events(app.id, 'passkey_first_time_high')).toHaveLength(1);
+  });
+
+  it('a proof the contract refuses still uses the limit up (attempts count, not successes); one the app’s own quota refuses does not', async () => {
+    await startOfMinuteClock();
+    const { app, near } = await setup();
+    const ip = newIp();
+    near.refuseWith = 'Invalid passkey signature';
+    for (let i = 0; i < 2; i++) expect((await login(app, await passkeyLoginBody(es256Passkey(), app.scope), { ip })).status).toBe(422);
+    near.refuseWith = null;
+    // Two of the address's hour are gone: exactly max - 2 more fit.
+    const window = [{ name: 'passkey-first:hour', windowMs: 3_600_000, max: PASSKEY_FIRST_TIME.perIpHour }];
+    expect((await ipLimiter(ip).hit(window, Date.now(), PASSKEY_FIRST_TIME.perIpHour - 1)).ok).toBe(false);
+    expect((await ipLimiter(ip).hit(window, Date.now(), PASSKEY_FIRST_TIME.perIpHour - 2)).ok).toBe(true);
+
+    // An app whose plan allows one relay a minute: the second sign-up is refused by the quota and is not counted.
+    const plan = `plan_${uid()}`;
+    await seedPlan(plan, 1, 1000, 100);
+    const small = await seedApp({ plan });
+    passkeyChain(small.scope);
+    const ip2 = newIp();
+    expect((await login(small, await passkeyLoginBody(es256Passkey(), small.scope), { ip: ip2 })).status).toBe(200);
+    const refused = await login(small, await passkeyLoginBody(es256Passkey(), small.scope), { ip: ip2 });
+    expect([refused.status, (await json(refused)).error]).toEqual([429, 'Rate limit exceeded (app per minute)']);
+    expect((await ipLimiter(ip2).hit(window, Date.now(), PASSKEY_FIRST_TIME.perIpHour - 1)).ok).toBe(true);
+  });
+
+  it('a later sign-in on another UTC day sets returned_at once; the same day does not', async () => {
+    const passkey = es256Passkey();
+    const { app, near } = await setup();
+    expect((await login(app, await passkeyLoginBody(passkey, app.scope))).status).toBe(200);
+    near.passkeyRecords.set(recordKey(passkey), { alg: passkey.alg, key: hex(passkey.key) });
+    expect((await login(app, await passkeyLoginBody(passkey, app.scope, { form: 'ordinary' }))).status).toBe(200);
+    expect((await seenRows(app.id))[0]!.returned_at).toBeNull();
+    // As if the first sign-in had been yesterday.
+    await env.DB.prepare("UPDATE passkey_seen SET first_ok_day = '2026-01-01' WHERE app_id = ?1").bind(app.id).run();
+    expect((await login(app, await passkeyLoginBody(passkey, app.scope, { form: 'ordinary' }))).status).toBe(200);
+    const returned = (await seenRows(app.id))[0]!.returned_at;
+    expect(returned).toEqual(expect.any(Number));
+    expect((await login(app, await passkeyLoginBody(passkey, app.scope, { form: 'ordinary' }))).status).toBe(200);
+    expect(await seenRows(app.id)).toEqual([{ key_hash: await passkeySeenKey(app.id, passkey.keyId), first_ok_day: '2026-01-01', returned_at: returned }]);
+  });
+});
+
+describe('a proof the API accepted and the contract refused (verifier mismatch)', () => {
+  it('each one: the contract’s refusal as the answer, one passkey_verifier_mismatch event with the transaction and no part of the proof, and the passkey settings read again', async () => {
+    await startOfMinuteClock();
+    const { app, near } = await setup();
+    near.refuseWith = 'Invalid passkey signature';
+    const passkey = es256Passkey();
+    const res = await login(app, await passkeyLoginBody(passkey, app.scope));
+    const out = await json(res);
+    expect([res.status, out.code]).toEqual([422, 'contract_rejected']);
+    const found = await events(app.id, 'passkey_verifier_mismatch');
+    expect(found).toEqual([{ id: expect.stringMatching(/^se_/u), org_id: 'org_legacy', scope_id: app.scope, detail: { nearTx: out.nearTx, stopped: false, stopAfter: PASSKEY_MISMATCH.perAppHour } }]);
+    expect(await seenRows(app.id)).toEqual([]);
+    near.viewCalls.length = 0;
+    await login(app, await passkeyLoginBody(es256Passkey(), app.scope));
+    expect(near.viewCalls.filter((v) => v.method === 'get_passkey_config')).toHaveLength(1);
+  });
+
+  it('from one address: after the third in an hour that address’s passkey sign-ins are refused 429; other addresses are not', async () => {
+    await startOfMinuteClock();
+    const known = es256Passkey();
+    const { app, near } = await setup([known]);
+    const ip = newIp();
+    near.refuseWith = 'Invalid passkey signature';
+    for (let i = 0; i < PASSKEY_MISMATCH.perIpHour; i++) expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip })).status).toBe(422);
+    near.refuseWith = null;
+    const sent = near.sent.length;
+    const blocked = await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip });
+    expect(blocked.status).toBe(429);
+    expect(await json(blocked)).toMatchObject({ code: 'rate_limited', error: 'Too many passkey sign-ins were refused, try again later' });
+    expect(near.sent).toHaveLength(sent);
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }))).status).toBe(200);
+    expect(await events(app.id, 'passkey_verifier_mismatch')).toHaveLength(PASSKEY_MISMATCH.perIpHour);
+  });
+
+  it('in one app: the fifth in an hour stops passkey relays for the app (503 passkey_relays_stopped, for everyone) until the row is cleared; token sign-ins and other apps go on', async () => {
+    await startOfMinuteClock();
+    const known = es256Passkey();
+    const { app, near } = await setup([known]);
+    near.refuseWith = 'The passkey proof is refused';
+    for (let i = 0; i < PASSKEY_MISMATCH.perAppHour; i++) expect((await login(app, await passkeyLoginBody(es256Passkey(), app.scope))).status).toBe(422);
+    near.refuseWith = null;
+    const found = await events(app.id, 'passkey_verifier_mismatch');
+    expect(found.map((e) => e.detail.stopped)).toEqual([false, false, false, false, true]);
+    expect(await env.DB.prepare('SELECT mismatches FROM passkey_relay_stops WHERE app_id = ?1').bind(app.id).first()).toEqual({ mismatches: PASSKEY_MISMATCH.perAppHour });
+    const sent = near.sent.length;
+    for (const body of [await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), await passkeyLoginBody(es256Passkey(), app.scope)]) {
+      const res = await login(app, body);
+      expect(res.status).toBe(503);
+      expect(await json(res)).toMatchObject({ code: 'passkey_relays_stopped', error: 'Passkey sign-in is paused for this app' });
+    }
+    expect(near.sent).toHaveLength(sent);
+    // Another app's passkeys are untouched.
+    const other = await setup();
+    expect((await login(other.app, await passkeyLoginBody(es256Passkey(), other.app.scope))).status).toBe(200);
+    // Staff clear the row: passkey sign-in works again.
+    passkeyChain(app.scope, [known]);
+    await env.DB.prepare('DELETE FROM passkey_relay_stops WHERE app_id = ?1').bind(app.id).run();
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }))).status).toBe(200);
+  });
+
+  it('is not raised for a refusal that is no verdict on the proof: a session key in use, a pause, a link state, the MPC’s receipt, a relay that never ran', async () => {
+    await startOfMinuteClock();
+    const { app, near } = await setup();
+    for (const panic of ['Session key already in use', 'Paused', 'Sign-in method link is pending', 'Account is full']) {
+      clearPanicCache();
+      near.refuseWith = panic;
+      const res = await login(app, await passkeyLoginBody(es256Passkey(), app.scope));
+      expect(res.status, panic).toBeGreaterThanOrEqual(400);
+    }
+    near.refuseWith = null;
+    near.contract.create_session_and_derive = () => receiptFailure(env.MPC_ACCOUNT, 'MPC failed');
+    expect((await json(await login(app, await passkeyLoginBody(es256Passkey(), app.scope)))).code).toBe('ckd_failed');
+    expect(await events(app.id, 'passkey_verifier_mismatch')).toEqual([]);
+    expect(await env.DB.prepare('SELECT 1 AS x FROM passkey_relay_stops WHERE app_id = ?1').bind(app.id).first()).toBeNull();
+
+    const failure = (error: string, executor: string | null = env.SIGNER_ACCOUNT, code = 'contract_rejected') => ({ ok: false as const, status: 422, code, error, executor }) as unknown as Parameters<typeof isPasskeyVerifierMismatch>[1];
+    expect(isPasskeyVerifierMismatch(env, failure('Smart contract panicked: Invalid passkey signature'))).toBe(true);
+    expect(isPasskeyVerifierMismatch(env, failure('Smart contract panicked: No such passkey'))).toBe(true);
+    expect(isPasskeyVerifierMismatch(env, failure('Smart contract panicked: Paused'))).toBe(false);
+    expect(isPasskeyVerifierMismatch(env, failure('Smart contract panicked: Session key already in use'))).toBe(false);
+    expect(isPasskeyVerifierMismatch(env, failure('Smart contract panicked: Wrong epoch'))).toBe(false);
+    expect(isPasskeyVerifierMismatch(env, failure('anything', env.MPC_ACCOUNT))).toBe(false);
+    expect(isPasskeyVerifierMismatch(env, failure('anything', null))).toBe(false);
+    expect(isPasskeyVerifierMismatch(env, failure('anything', env.SIGNER_ACCOUNT, 'near_unavailable'))).toBe(false);
+  });
+});
+
+describe('the panic cache and the logs', () => {
+  it('a refusal for a link state is remembered under the verified content: the same request again is answered without a relay', async () => {
+    const { app, near } = await setup();
+    near.refuseWith = 'Sign-in method link is pending';
+    const body = await passkeyLoginBody(es256Passkey(), app.scope);
+    const first = await login(app, body);
+    expect([first.status, (await json(first)).code]).toEqual([409, 'link_pending']);
+    near.sessions.clear();
+    const again = await login(app, body);
+    expect([again.status, (await json(again)).code]).toEqual([409, 'link_pending']);
+    expect(near.sent).toHaveLength(1);
+  });
+
+  it('the cache key depends on the method, the scope, the passkey’s id, its key and the nonce, and on nothing else', async () => {
+    const base = { cred: new Uint8Array(32).fill(1), keyId: new Uint8Array(32).fill(2), nonceBytes: new Uint8Array(32).fill(3) };
+    const key = await passkeyRequestKey('create_session_and_derive', 's1', base);
+    expect(key).toMatch(/^[0-9a-f]{64}$/u);
+    expect(await passkeyRequestKey('create_session_and_derive', 's1', { ...base })).toBe(key);
+    expect(await passkeyRequestKey('create_session', 's1', base)).not.toBe(key);
+    expect(await passkeyRequestKey('create_session_and_derive', 's2', base)).not.toBe(key);
+    for (const field of ['cred', 'keyId', 'nonceBytes'] as const) expect(await passkeyRequestKey('create_session_and_derive', 's1', { ...base, [field]: new Uint8Array(32).fill(9) }), field).not.toBe(key);
+  });
+
+  it('nothing of a proof reaches the logs or an answer: not its text, its key, the fingerprint (`sub`) or the credential id', async () => {
+    const lines: string[] = [];
+    for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void lines.push(args.map(String).join(' ')));
+    const passkey = es256Passkey();
+    const { app, near } = await setup();
+    const answers: string[] = [];
+    const run = async (body: Record<string, unknown>): Promise<void> => {
+      const res = await login(app, body);
+      answers.push(await res.text());
+    };
+    const ok = await passkeyLoginBody(passkey, app.scope);
+    await run(ok);
+    await run(await passkeyLoginBody(passkey, app.scope, { breakSignature: true }));
+    await run(await passkeyLoginBody(passkey, app.scope, { form: 'ordinary' }));
+    near.refuseWith = 'Invalid passkey signature';
+    await run(await passkeyLoginBody(passkey, app.scope));
+    expect(lines.length).toBeGreaterThan(3);
+    expect(lines.some((l) => l.includes('passkey_verifier_mismatch'))).toBe(true);
+    const secrets = [String(ok.jwt), String(ok.jwt).slice(8, 60), passkey.sub, hex(passkey.key), hex(passkey.cred), hex(passkey.credentialId)];
+    for (const text of [...lines, ...answers]) for (const s of secrets) expect(text.includes(s), text.slice(0, 80)).toBe(false);
+    const stored = JSON.stringify([await seenRows(app.id), await events(app.id, 'passkey_verifier_mismatch')]);
+    for (const s of secrets) expect(stored.includes(s)).toBe(false);
+  });
+});

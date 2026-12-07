@@ -160,14 +160,15 @@ describe('D884: the app’s name in the fee line', () => {
     }
   });
 
-  it('with no name to show, says "the app" (a whole, true sentence), in the fee line and the relayed note', () => {
+  it('with no name to show, says "this app" (a whole, true sentence; D970: the form every window uses), in the fee line and the relayed note', () => {
+    expect(NO_APP_NAME).toBe('this app');
     for (const name of ['', '   ']) {
       const evm = feeRows(detailsBody(render(sponsored(), SPONSOR_ME, name)))[0] as HTMLElement;
       expect(evm.textContent).toBe(`Free. Sponsored by ${NO_APP_NAME}.`);
       expect(evm.querySelector('strong.app-name')).toBeNull();
       const near = render(nearDelegate([call('collect')]), NEAR_ME, name);
-      expect(feeRows(detailsBody(near))[0]?.textContent).toBe('Free. Sponsored by the app.');
-      expect(near.querySelector('p.relayer-note')?.textContent).toMatch(/^Someone else sends this for you, sponsored by the app\. /u);
+      expect(feeRows(detailsBody(near))[0]?.textContent).toBe('Free. Sponsored by this app.');
+      expect(near.querySelector('p.relayer-note')?.textContent).toMatch(/^Someone else sends this for you, sponsored by this app\. /u);
     }
   });
 

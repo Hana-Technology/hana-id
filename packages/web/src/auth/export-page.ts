@@ -67,6 +67,7 @@ import type { AuthApi } from './api.ts';
 import { ChainLoginError, loginOnChain } from './chain-login.ts';
 import { ServerClock } from './clock.ts';
 import { type Dom, askerBox, dom, errorView } from './dom.ts';
+import { windowAppName } from './app-name.ts';
 import { PageError, apiErrorCode, errorMessage, safetyStop, sessionKeyText } from './errors.ts';
 import { appLogo } from './logo.ts';
 import type { NearReader } from './near-rpc.ts';
@@ -382,7 +383,7 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
         { class: 'panel export' },
         d.h('h1', {}, `Export your ${CHAIN_NAMES[ctx.chain]} key`),
         exportSteps(d, 1),
-        askerBox(d, [appLogo(d, env, logoUrl()), 'For your wallet in ', d.h('strong', {}, app?.name ?? ctx.appName)], ctx.parentOrigin, ctx.frame),
+        askerBox(d, [appLogo(d, env, logoUrl()), 'For your wallet in ', d.h('strong', {}, windowAppName(app?.name ?? ctx.appName))], ctx.parentOrigin, ctx.frame),
         account('Address', ctx.address),
         alert(d, 'danger', { class: 'warn' }, EXPORT_WARNING),
         d.h('p', { class: 'muted' }, both ? 'To be sure it’s you, sign in again first, with Google or with a code sent to your email.' : 'To be sure it’s you, sign in with Google again first.'),
@@ -454,6 +455,7 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
         v: 1,
         t: 'hana:auth-params',
         pk: ctx.pk,
+        // The name as the export window got it: the sign-in window applies the same rule itself (D967, D970).
         appName: a.name ?? ctx.appName,
         ...(logoUrl() ? { logoUrl: logoUrl()! } : {}),
         parentOrigin: ctx.parentOrigin,

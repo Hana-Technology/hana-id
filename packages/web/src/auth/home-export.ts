@@ -161,8 +161,13 @@ export const HOME_SHOW_TEXT = Object.freeze({
   opening: 'Checking your addresses',
   /** The email path's wait before its code box (the move flow's says "Checking this app…"). */
   emailWait: 'Getting ready…',
-  /** A difference from the record that stops the opening (a root's path, or an answer looked up on NEAR): no retry offered. */
-  mismatchStopped: `${BRAND.company} stopped because your wallet doesn’t match its records. Nothing was shown. Contact support with your Support ID.`,
+  /**
+   * A difference from the record that stops the opening (a root's path, or an answer looked up on NEAR): no retry
+   * offered. Who to contact follows the Support ID box (D970, 2026-12-07): on a wallet several partners' apps share
+   * (D925), Journear support with the Journear Support ID.
+   */
+  mismatchStopped: `${BRAND.company} stopped because your wallet doesn’t match its records. Nothing was shown. Contact the app’s support team with your Support ID.`,
+  mismatchStoppedShared: `${BRAND.company} stopped because your wallet doesn’t match its records. Nothing was shown. Contact ${BRAND.company} support with your ${BRAND.company} Support ID.`,
   /** Coverage not read yet while the page is reading it ("Check now" isn't drawn then). */
   checking: `Your addresses stay hidden until ${BRAND.company} checks whether it can open this wallet here.`,
   /** Why the page can't open the wallet for its addresses (the Addresses tab says it, with no button). */
@@ -849,7 +854,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
           void deps.api.reportAddressMismatch(live.identity, { scopeId: p.scopeId, chains, outcome: stopped ? 'stopped' : 'shown', path: linked ? 'root' : 'own', source: result === answered ? 'api' : 'near' }).catch(() => {});
         }
         if (stopped) {
-          return refuse(plainProblem('address_mismatch', p.forAddresses ? HOME_SHOW_TEXT.mismatchStopped : undefined));
+          return refuse(plainProblem('address_mismatch', p.forAddresses ? (s.sharedScope ? HOME_SHOW_TEXT.mismatchStoppedShared : HOME_SHOW_TEXT.mismatchStopped) : undefined));
         }
         if (p.forAddresses) {
           // D967: the addresses alone. PRK is zeroed here, before anything else happens: it is never kept, no timer

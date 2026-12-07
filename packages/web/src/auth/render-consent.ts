@@ -22,6 +22,7 @@ import {
 } from '@hana-id/core';
 import type { AutoApprovePolicyV1, FunctionRule } from '@hana-id/core/policy';
 import { BRAND } from '@hana-id/brand';
+import { appAtStart, appInLine, appTitle } from './app-name.ts';
 import { type Child, type Dom, originText, row, rows, withoutEmptyLists } from './dom.ts';
 import { formatUnits } from './format-units.ts';
 import { alert } from './ui.ts';
@@ -69,7 +70,7 @@ export function contractLine(d: Dom, chains: readonly ContractChain[], address: 
       'span',
       { class: 'partner-named' },
       d.h('strong', {}, displayPartnerName(partnerName) || 'Unnamed program'),
-      d.h('span', { class: 'muted' }, ` · named by ${appName}`),
+      d.h('span', { class: 'muted' }, ` · named by ${appInLine(appName)}`),
       collision ? d.h('strong', { class: 'danger name-warning' }, ` — ${collisionText(collision)}`) : null,
     );
   }
@@ -147,14 +148,17 @@ export interface ConsentView {
  * already has.
  */
 export const lingeringSignaturesNote = (appName: string): string =>
-  `Approvals made under these rules go to ${appName}. Stopping doesn’t cancel the ones it already has. Each one stays usable until its own end time, which can be later than when you stop.`;
+  `Approvals made under these rules go to ${appInLine(appName)}. Stopping doesn’t cancel the ones it already has. Each one stays usable until its own end time, which can be later than when you stop.`;
 
-/** The consent body (everything above the Allow / Don't allow buttons). */
+/**
+ * The consent body (everything above the Allow / Don't allow buttons). `appName` is the window's shown name (`''` when
+ * it isn't shown, D970): "Unnamed app" in the "… at {website}" line, "This app" or "this app" in a sentence.
+ */
 export function renderConsent(d: Dom, view: ConsentView): HTMLElement {
   const { policy, appName, parentOrigin } = view;
   const parts: Child[] = [
     d.h('h1', {}, 'Allow automatic approvals?'),
-    d.h('p', {}, d.h('strong', {}, appName), ' at ', originText(d, parentOrigin), ` wants ${BRAND.company} to approve some requests without asking you each time.`),
+    d.h('p', {}, d.h('strong', {}, appTitle(appName)), ' at ', originText(d, parentOrigin), ` wants ${BRAND.company} to approve some requests without asking you each time.`),
     d.h('p', { class: 'label' }, `“${policy.label}”`),
     alert(
       d,
@@ -164,7 +168,7 @@ export function renderConsent(d: Dom, view: ConsentView): HTMLElement {
     ),
     hasAny(policy) ? alert(d, 'danger', { class: 'danger' }, 'Some actions below can send your money or tokens to anyone. Allow this only if you trust this app completely.') : null,
     hasImitation(policy)
-      ? alert(d, 'danger', { class: 'danger' }, `${appName} gave some programs below names that look like ones ${BRAND.company} checked, but they are different programs. It may be a scam. Don’t allow this unless you know why.`)
+      ? alert(d, 'danger', { class: 'danger' }, `${appAtStart(appName)} gave some programs below names that look like ones ${BRAND.company} checked, but they are different programs. It may be a scam. Don’t allow this unless you know why.`)
       : null,
   ];
 

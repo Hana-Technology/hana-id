@@ -28,6 +28,7 @@ import type { HanaEnv } from '../hana-env.ts';
 import type { AuthApi } from './api.ts';
 import { ApproveGuard, type GuardInput, guardInputOf } from './approve-guard.ts';
 import { type Dom, dom, errorView, frameNote, originText } from './dom.ts';
+import { appAtStart, appInLine, appTitle, shownAppName } from './app-name.ts';
 import { GuardHint, coarsePointer, quietly } from './guard-hint.ts';
 import { appLogo } from './logo.ts';
 import { BTN, alert } from './ui.ts';
@@ -72,17 +73,20 @@ export interface SharePage {
   stop(): void;
 }
 
-/** The sheet's words, in one place (tests read them). */
+/**
+ * The sheet's words, in one place (tests read them). `app` is the shown name (app-name.ts `shownAppName`, `''` when the
+ * window doesn't show it): the headings say "Unnamed app" then, a sentence "This app" or "this app" (D970).
+ */
 export const SHARE_TEXT = {
-  ask: (app: string) => `Share your email with ${app}?`,
-  wants: (app: string) => `${app} would like your email address:`,
-  use: (app: string) => `${app} can then email you and recognise your account. You can stop sharing later; ${app} may keep the address it already received.`,
-  ownGoogle: (app: string) => `${app} uses its own Google sign-in, so Google may give ${app} your address whatever you choose here.`,
-  shared: (app: string) => `Email shared with ${app}`,
-  sharedText: (app: string) => `${app} gets this address from ${BRAND.company} when you sign in:`,
-  stopNote: (app: string) => `If you stop sharing, ${app} may keep the address it already received; ask ${app} to delete it.`,
-  savedShared: (app: string) => `${app} now gets your email address.`,
-  savedNotShared: (app: string) => `${app} doesn’t get your email address from ${BRAND.company}.`,
+  ask: (app: string) => `Share your email with ${appTitle(app)}?`,
+  wants: (app: string) => `${appAtStart(app)} would like your email address:`,
+  use: (app: string) => `${appAtStart(app)} can then email you and recognise your account. You can stop sharing later; ${appInLine(app)} may keep the address it already received.`,
+  ownGoogle: (app: string) => `${appAtStart(app)} uses its own Google sign-in, so Google may give ${appInLine(app)} your address whatever you choose here.`,
+  shared: (app: string) => `Email shared with ${appTitle(app)}`,
+  sharedText: (app: string) => `${appAtStart(app)} gets this address from ${BRAND.company} when you sign in:`,
+  stopNote: (app: string) => `If you stop sharing, ${appInLine(app)} may keep the address it already received; ask ${appInLine(app)} to delete it.`,
+  savedShared: (app: string) => `${appAtStart(app)} now gets your email address.`,
+  savedNotShared: (app: string) => `${appAtStart(app)} doesn’t get your email address from ${BRAND.company}.`,
 };
 
 export function startSharePage(deps: SharePageDeps): SharePage {
@@ -196,7 +200,7 @@ export function startSharePage(deps: SharePageDeps): SharePage {
 
   function header(m: WindowMessage<'hana:email-share-request'>): HTMLElement {
     // P11 (D934): a framed page asking gets the approval window's neutral line under its address.
-    return d.h('header', { class: 'app' }, d.h('p', {}, appLogo(d, env, m.logoUrl), 'From ', d.h('strong', {}, m.appName)), originText(d, m.parentOrigin, 'p'), m.frame ? frameNote(d, m.frame) : null);
+    return d.h('header', { class: 'app' }, d.h('p', {}, appLogo(d, env, m.logoUrl), 'From ', d.h('strong', {}, appTitle(m.appName))), originText(d, m.parentOrigin, 'p'), m.frame ? frameNote(d, m.frame) : null);
   }
 
   function answer(a: 'granted' | 'declined' | 'revoke' | 'keep'): void {
@@ -212,7 +216,7 @@ export function startSharePage(deps: SharePageDeps): SharePage {
       fail('Couldn’t save your choice', 'Close this window and try again from the app.');
       return;
     }
-    d.show(d.h('section', { class: 'panel share' }, d.h('h1', {}, 'Saving…'), d.h('p', { class: 'muted' }, app)));
+    d.show(d.h('section', { class: 'panel share' }, d.h('h1', {}, 'Saving…'), d.h('p', { class: 'muted' }, appTitle(app))));
   }
 
   function showAsk(m: WindowMessage<'hana:email-share-request'>, email: string): void {
@@ -276,8 +280,11 @@ export function startSharePage(deps: SharePageDeps): SharePage {
     );
   }
 
-  async function onRequest(m: WindowMessage<'hana:email-share-request'>, source: Window): Promise<void> {
+  async function onRequest(request: WindowMessage<'hana:email-share-request'>, source: Window): Promise<void> {
     if (current) return;
+    // D967 (extended 2026-12-04): the app's own name as every screen here shows it, `''` if it isn't shown (a wallet
+    // address's shape: "Unnamed app" in a heading, "this app" in a sentence, D970); the request itself is unchanged.
+    const m = { ...request, appName: shownAppName(request.appName) };
     current = m;
     vault = source;
     if (helloTimer !== null) timers.clearTimeout(helloTimer);

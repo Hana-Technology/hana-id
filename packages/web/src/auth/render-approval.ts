@@ -46,6 +46,7 @@ import {
 import { DEMO_CHECK_IN_CALLDATA, EVM_NATIVE_DECIMALS, type NearAction, type ReviewedNearAccounts, evmChainInfo, evmNativeUnits, isDemoCheckInCall, toHex } from '@hana-id/core';
 import { BRAND } from '@hana-id/brand';
 import type { LabelDocument } from '@hana-id/core/partner-labels';
+import { APP_AT_START, APP_IN_LINE, appTitle } from './app-name.ts';
 import { type Child, type Dom, dom, row, rows, withoutEmptyLists } from './dom.ts';
 import { LABEL_MISMATCH, LABEL_NOT_LISTED, type LabelOutcome, type WindowLabelFacts, labelBox, labelOutcome } from './render-labels.ts';
 import { alert, icon } from './ui.ts';
@@ -1304,7 +1305,7 @@ export function fullId(d: Dom, full: string, grouped = false): HTMLElement {
  * number when its short form is shared; each such value goes to `refs` for its row.
  */
 function summaryNodes(d: Dom, t: SummaryText, appName: string, book?: IdBook, refs?: IdRef[]): Child[] {
-  return t.flatMap((p): Child[] => {
+  return sponsorText(t, appName).flatMap((p): Child[] => {
     if (typeof p === 'string') return [p];
     if (p.kind === 'app') return [d.h('strong', { class: 'app-name' }, appName)];
     if (p.kind === 'strong') return [d.h('strong', {}, p.text)];
@@ -1325,15 +1326,23 @@ function summaryNodes(d: Dom, t: SummaryText, appName: string, book?: IdBook, re
  */
 const quoteBox = (d: Dom, text: string): HTMLElement => d.h('div', { class: 'summary-quote', attrs: { dir: 'auto' } }, text);
 
-/** What a sentence that names the app as its sponsor says when the app has no name to show (D884). */
-export const NO_APP_NAME = 'the app';
+/** What a sentence says for the app when there is no name to show (D884; D970: the form every window uses). */
+export const NO_APP_NAME = APP_IN_LINE;
 
 /**
- * A sentence naming the app as a free fee's sponsor (D884), with "the app" in place of the name when there is none to
- * show (the window always has a registered name today, D686: this only keeps such a sentence true and whole).
+ * A sentence with "this app" (or "This app" at a sentence's start) in place of the app's name when there is none to
+ * show: none registered (D884: a free fee's sponsor; D686 makes that unlikely), or one the window doesn't show, shaped
+ * like a wallet address (D967, D970: app-name.ts `shownAppName` gives `''`). Plain words, as every window says it.
+ * Every sentence goes through it (`summaryNodes`); the headline gets "Unnamed app" instead (`appTitle`).
  */
 function sponsorText(t: SummaryText, appName: string): SummaryText {
-  return appName.trim() === '' ? t.map((p) => (typeof p !== 'string' && p.kind === 'app' ? NO_APP_NAME : p)) : t;
+  if (appName.trim() !== '') return t;
+  return t.map((p, i) => {
+    if (typeof p === 'string' || p.kind !== 'app') return p;
+    const before = t[i - 1];
+    const atStart = i === 0 || (typeof before === 'string' && /[.!?]\s*$/u.test(before));
+    return atStart ? APP_AT_START : APP_IN_LINE;
+  });
 }
 
 /** A sentence and, right under it, the rows of the long values it names first (D859). */
@@ -1587,7 +1596,8 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   // The headline's values are the first to get their rows, which come right after the red box (D809: nothing comes
   // between the headline and the red box; D814: a control change's key row comes right under it).
   const headRefs: IdRef[] = [];
-  const headlineEl = d.h('h2', { class: 'summary-headline' }, ...summaryNodes(d, summary.headline, appName, book, headRefs));
+  // The headline is the window's heading: a name it doesn't show reads "Unnamed app" there (D970).
+  const headlineEl = d.h('h2', { class: 'summary-headline' }, ...summaryNodes(d, summary.headline, appTitle(appName), book, headRefs));
   const headRows = book.rows(d, headRefs);
   const redBox = riskBox(d, 'danger', red, appName, book);
   // The headline's rows are placed now, after the red box: only later sentences see them above.

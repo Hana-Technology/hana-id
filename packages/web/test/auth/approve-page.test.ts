@@ -1463,6 +1463,38 @@ describe('/approve after an answer (D471)', () => {
     expect(heading()).toBe('Rejected');
   });
 
+  it('D967 (2026-12-04): an app name shaped like a wallet address reads “Unnamed app” beside the website; the request is answered as before', () => {
+    const name = 'Pay 0x9f1e4b7a0c3d5e6f8a1b2c3d4e5f6a7b8c9d0e1f';
+    const r = evmRequest({ appName: name, autoApprove: { label: 'Swaps', active: true, reason: 'daily_count_reached' } });
+    send(r);
+    expect(pageText()).toContain('From Unnamed app');
+    expect(document.querySelector('header.app')?.textContent).toContain(PARTNER);
+    // D970 (2026-12-07): the heading says "Unnamed app"; a sentence says "This app" or "this app", in plain words.
+    expect(document.querySelector('h2.summary-headline')?.textContent).toMatch(/^Unnamed app wants /u);
+    expect(document.querySelector('p.note.out-of-policy')?.textContent).toMatch(/^This app usually signs these without asking/u);
+    expect(document.querySelector('p.note.out-of-policy strong')).toBeNull();
+    expect(document.body.innerHTML).not.toContain('9f1e');
+    // Only the name shown changed: Approve answers with the digest of the request itself.
+    arm();
+    click(primary());
+    expect(results()[0]).toMatchObject({ approved: true, digest: approvalDigest(digestInput(r)) });
+    expect(pageText()).toContain('You can go back to this app.');
+    expect(pageText()).not.toContain('back to Unnamed app');
+    expect(document.body.innerHTML).not.toContain('9f1e');
+  });
+
+  it('D967 (2026-12-04): the consent screen names such an app “Unnamed app” too, and Allow still answers', () => {
+    send(consentRequest({ appName: '9f1e 4b7a 0c3d 5e6f 8a1b 2c3d 4e5f 6a7b 8c9d 0e1f' }));
+    expect(pageText()).toContain('From Unnamed app');
+    expect(pageText()).toContain('Unnamed app at ');
+    expect(pageText()).toContain('Approvals made under these rules go to this app.');
+    expect(document.querySelector('header.app')?.textContent).toContain(PARTNER);
+    expect(document.body.innerHTML).not.toContain('9f1e');
+    arm();
+    click(primary());
+    expect(results()[0]).toMatchObject({ allowed: true });
+  });
+
   it('the app’s name is text only: markup in it is not parsed, and it is bidi-isolated in a <strong>', () => {
     const name = '<img src=x onerror="alert(1)"><b>App</b>';
     send(evmRequest({ appName: name }));

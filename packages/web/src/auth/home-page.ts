@@ -158,11 +158,13 @@ export const HOME_TEXT = Object.freeze({
   addressesShow: 'Show my addresses',
   /**
    * D967: the opened wallet's addresses differ from Journear's records (the Addresses tab's words): a bold first line,
-   * then which networks differ (`networks`: "Stellar", "Stellar and NEAR", …).
+   * then which networks differ (`networks`: "Stellar", "Stellar and NEAR", …). Who to contact follows the Support ID
+   * box (D970, the Tech Lead 2026-12-07): the app's support team, or on a wallet several partners' apps share (D925),
+   * Journear support with the Journear Support ID.
    */
   addressesMismatchTitle: 'Check before you send',
-  addressesMismatch: (networks: string): string =>
-    `${BRAND.company}’s records show a different address for this wallet on ${networks}. The addresses below come from your wallet itself: use these. If you’re unsure, contact support with your Support ID.`,
+  addressesMismatch: (networks: string, shared = false): string =>
+    `${BRAND.company}’s records show a different address for this wallet on ${networks}. The addresses below come from your wallet itself: use these. If you’re unsure, ${shared ? `contact ${BRAND.company} support with your ${BRAND.company} Support ID` : 'contact the app’s support team with your Support ID'}.`,
   /**
    * D925 (D913 question 10): on a wallet several partners' apps share (a scope Journear marked), the organisation behind
    * them can see which of them the person uses. Home doesn't hold that organisation's name, so it isn't named (to
@@ -2595,7 +2597,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
                   { class: 'home-addresses' },
                   own !== null && scope.addresses.length === 0 ? d.h('p', { class: 'muted', attrs: { id: 'home-opened-note' } }, 'From the wallet you opened on this page. Journear had no address on record for you here.') : null,
                   hiddenNote,
-                  differs ? alert(d, 'warning', { tag: 'div', class: 'warn home-address-mismatch', attrs: { id: 'home-address-mismatch', role: 'alert' } }, d.h('b', { attrs: { id: 'home-address-mismatch-title' } }, HOME_TEXT.addressesMismatchTitle), d.h('p', { attrs: { id: 'home-address-mismatch-text' } }, HOME_TEXT.addressesMismatch(networkList(differing)))) : null,
+                  differs ? alert(d, 'warning', { tag: 'div', class: 'warn home-address-mismatch', attrs: { id: 'home-address-mismatch', role: 'alert' } }, d.h('b', { attrs: { id: 'home-address-mismatch-title' } }, HOME_TEXT.addressesMismatchTitle), d.h('p', { attrs: { id: 'home-address-mismatch-text' } }, HOME_TEXT.addressesMismatch(networkList(differing), scope.sharedScope))) : null,
                   ...addressRows,
                   // The copy line, at the card's foot (its space kept, so nothing anywhere moves when it speaks).
                   copyLine.box,

@@ -243,6 +243,13 @@ const V3_CHANGE_DELAY_MS: u64 = 180_000;
 async fn upgrade_world(code: &[u8], state_version: u64) -> Result<UpgradeWorld> {
     let (_, mpc_wasm) = wasms()?;
     let worker = near_workspaces::sandbox().await?;
+    // The views count links in fixed hours (`LINK_WINDOW_MS`, on the hour): the world and its test start in the first 20
+    // minutes of an hour, before anything is made, so no hour ends between a test's snapshots (one did at 07:59 UTC on
+    // 2026-12-07: `.link_stats.current.total` 1 → 0 between the v3 → v4 test's two reads).
+    let start = now_ms(&worker).await?;
+    if start % 3_600_000 > 1_200_000 {
+        advance_to(&worker, start - start % 3_600_000 + 3_600_000 + 1_000).await?;
+    }
     let root = worker.root_account()?;
     let admin = subaccount(&root, "admin", 20).await?;
     let alice = subaccount(&root, "alice", 20).await?;

@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-07 (the approval window's "at a glance" layout: short title, "What changes" card, "More details", D974; branch `feat/approval-windows-glance`, not merged, not deployed); 2026-12-07 (address-like app names; mismatch warnings; the auto-approve paused line; account() after a removal elsewhere; default limits; not deployed), SDK 0.5.3.
+Last verified against code: 2026-12-07 (approval window layout; address-like app names; mismatch warnings; auto-approve paused line; account() after removal; default limits; not deployed), SDK 0.5.3.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -1026,7 +1026,7 @@ title), any red or amber line right under it, then a "What changes" card when Jo
 moves: "You send", "You get" or "You allow" rows (an EVM coin or ERC-20 send, an allowance of a token on Journear's
 reviewed list, NEAR transfers and `ft_transfer`, NEAR attached to a call, Stellar payments and path payments) with the
 recipient, spender or program written out whole; then the user's account, the network and the most the network fee
-can be as rows (since 2026-12-07, D974). An address or key in a
+can be as rows (since 2026-12-07). An address or key in a
 sentence is shortened (`0x3333…3333`) and written out whole once, in its own labelled row right under it (two that
 look alike are numbered "account 1", "account 2"). Every warning is
 always in view, the red ones right under that sentence: changes to who controls the account, raw signing, and any request that lets someone spend the
@@ -1114,7 +1114,7 @@ are yours.
 - **The approval window** starts with your app's name, logo and website, then one short title about what your app
   asks for ("Send 0.1 NEAR to bob.testnet"). A risk is always in view, in red or amber, right under that title; then
   what changes ("You send 0.1 NEAR", the recipient whole), the account, the network, and the most the network fee can
-  be (D974). The technical details are folded under **More details**. When Journear Passport can't
+  be. The technical details are folded under **More details**. When Journear Passport can't
   tell what a request does, it says so and advises: "If you're not sure, reject it."
 - **Reject** and **Approve** sit at the bottom. Approve works only after the window has been on screen and in focus for
   a moment, then a mouse move, a tap or a key press, so a stray double-click can't approve. Until then a line under

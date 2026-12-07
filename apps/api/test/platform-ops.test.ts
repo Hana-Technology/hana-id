@@ -938,22 +938,23 @@ describe('the key and the org, checked again inside each write’s commit', () =
     ['the org frozen', (net) => freeze(net.org)],
     ['the key revoked', (net) => env.DB.prepare("UPDATE platform_keys SET status = 'revoked', revoked_at = ?2, revoked_by_kind = 'hana', revoked_by = 'staff' WHERE id = ?1").bind(net.k.id, Date.now()).run()],
   ];
-  it('the switch off, a freeze (for all but the kill switches) or the key revoked between the plan read and the batch: nothing written (`version_conflict`)', async () => {
-    for (const [what, hook] of hooks) {
-      for (const op of WRITES) {
-        const net = await network();
-        const s = await op.setup(net);
-        const killSwitch = ['remove', 'cancel', 'suspend', 'key revoke'].includes(op.name);
-        const before = await written();
-        const r = await post(net.k, op.path(s), bodyFor(op, net, s), { bindings: { DB: beforeFirstBatch(() => hook(net)) } });
-        if (what === 'the org frozen' && killSwitch) {
-          expect(r.status, `${what}: ${op.name}`).toBe(200);
-          continue;
-        }
-        expect([r.status, r.body.code], `${what}: ${op.name}`).toEqual([409, 'version_conflict']);
-        expect(await written(), `${what}: ${op.name}`).toEqual(before);
-      }
+  // One test a case (2026-12-07, D956's dated line): the 21 cases in one test made about 1,365 D1 statements and 126
+  // batches in a row (80% of them building each case's org: 30 statements for the network, 22 for the write's setup;
+  // the write itself about 11), 0.9 s on a quiet machine and over the suite's 30 s once the unit tests' workers shared
+  // the local D1 at a load average near 60. Each case is now its own test with the same checks, about 65 statements.
+  const cases = hooks.flatMap(([what, hook]) => WRITES.map((op) => ({ what, hook, op })));
+  it.each(cases)('the switch off, a freeze (for all but the kill switches) or the key revoked between the plan read and the batch: nothing written (`version_conflict`): $what, $op.name', async ({ what, hook, op }) => {
+    const net = await network();
+    const s = await op.setup(net);
+    const killSwitch = ['remove', 'cancel', 'suspend', 'key revoke'].includes(op.name);
+    const before = await written();
+    const r = await post(net.k, op.path(s), bodyFor(op, net, s), { bindings: { DB: beforeFirstBatch(() => hook(net)) } });
+    if (what === 'the org frozen' && killSwitch) {
+      expect(r.status).toBe(200);
+      return;
     }
+    expect([r.status, r.body.code]).toEqual([409, 'version_conflict']);
+    expect(await written()).toEqual(before);
   });
 
   it('a frozen org keeps only the kill switches: reads, create, proposals, new keys and resume are `403 forbidden`; remove, cancel, suspend and key revoke work', async () => {

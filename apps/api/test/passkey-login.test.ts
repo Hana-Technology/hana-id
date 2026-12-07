@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hex } from '../src/bytes.ts';
 import { ipKey, limiter } from '../src/handlers.ts';
 import { clearPanicCache } from '../src/panic-cache.ts';
+import { RateLimiter } from '../src/rate-limiter.ts';
 import { PASSKEY_ORIGIN_MARGIN_MS, PasskeyViewError, forgetPasskeyConfig, parsePasskeyConfig, parsePasskeyRecord } from '../src/passkey/chain.ts';
 import { PASSKEY_AUTO_STOP_MS, PASSKEY_FIRST_TIME, PASSKEY_MISMATCH, PASSKEY_OPEN, PASSKEY_OPEN_APP_LEASE, PASSKEY_OPEN_IP_LEASE, PASSKEY_OPEN_LEASE_MS, PASSKEY_RELAY_DEADLINE_MS, PASSKEY_VERIFIER_PANICS, isListedPasskeyRefusal, isPasskeyVerifierMismatch, passkeyFirstLimiterKey, passkeyOpenLimiterKey, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, reservePasskeyRelay, settledPasskeyRelay } from '../src/passkey/limits.ts';
 import { env as startupEnv } from 'cloudflare:workers';
@@ -558,6 +559,27 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
     expect(near.sent).toHaveLength(sent);
     expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }))).status).toBe(200);
     expect(await events(app.id, 'passkey_verifier_mismatch')).toHaveLength(PASSKEY_MISMATCH.perIpHour);
+  });
+
+  it('from one address, when the block can’t be kept (its marker’s sweep alarm fails): the mismatches still answer 422, the failure is logged, and the address isn’t blocked (no marker left behind; its held relay slots still slow it)', async () => {
+    await startOfMinuteClock();
+    const known = es256Passkey();
+    const { app, near } = await setup([known]);
+    const ip = newIp();
+    const reserve = RateLimiter.prototype.reserve;
+    vi.spyOn(RateLimiter.prototype, 'reserve').mockImplementation(function (this: RateLimiter, ...a: Parameters<RateLimiter['reserve']>) {
+      return a[0] === 'passkey-mismatch-block' ? Promise.reject(new Error('storage down')) : reserve.apply(this, a);
+    });
+    const lines: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => void lines.push(args.map(String).join(' ')));
+    near.refuseWith = 'Invalid passkey signature';
+    for (let i = 0; i < PASSKEY_MISMATCH.perIpHour; i++) expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip })).status).toBe(422);
+    near.refuseWith = null;
+    expect(lines.filter((l) => l.includes('"passkey_alarm_failed"') && l.includes('"ip_mismatch_count"'))).toHaveLength(1);
+    expect(await ipLimiter(ip).marked('passkey-mismatch-block', Date.now())).toBe(false);
+    // Not the block's refusal: only the mismatches' held relay slots still slow the address.
+    const after = await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip });
+    expect([after.status, (await json(after)).reason]).toEqual([429, 'passkey_busy']);
   });
 
   it('in one app the brake only alerts (until the contract’s passkey refusals are listed): the fifth in an hour marks its event `overThreshold`, nothing is stopped, and everyone still signs in', async () => {

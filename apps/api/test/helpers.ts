@@ -407,5 +407,5 @@ export async function minuteHeadroom(headroomMs = 8000): Promise<void> {
  * `vi.restoreAllMocks()`.
  */
 export function staleMarkers(): void {
-  vi.spyOn(RateLimiter.prototype, 'reserveFresh').mockReturnValue('stale');
+  vi.spyOn(RateLimiter.prototype, 'reserveFresh').mockResolvedValue('stale');
 }

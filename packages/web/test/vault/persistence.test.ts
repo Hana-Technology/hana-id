@@ -2057,6 +2057,8 @@ describe('D967: the default limits, 23 h 50 min after the sign-in at most and as
     expect(unlocks(browser)).toBe(1);
     // The approval's touch, sent at once after an unlock (an unlock proves no person, so it doesn't count as a touch).
     await until(() => browser.backend.count('/v1/vault/touch') === 1, 'the touch');
+    // (The call is counted when it arrives; the fake API writes once it has checked the signature.)
+    await until(() => shareOf(browser).lastApprovedAtMs !== START_MS, 'the touch to be written');
     expect(shareOf(browser).idleUntilMs).toBe(START_MS + 3 * HOUR + 4 * HOUR);
     expect(shareOf(browser).lastApprovedAtMs).toBe(START_MS + 3 * HOUR);
     // 4 h after that approval with no use: the API refuses the wake (its idle limit), and the session ends.
@@ -2112,6 +2114,7 @@ describe('D967: the default limits, 23 h 50 min after the sign-in at most and as
       // An approval there: its touch goes at once (the unlock was no touch) and writes the person's time.
       await signMessage(second, 'approved');
       await until(() => browser.backend.count('/v1/vault/touch') === 1, 'the touch');
+      await until(() => shareOf(browser).lastApprovedAtMs !== START_MS, 'the touch to be written');
       expect(shareOf(browser)).toMatchObject({ lastOpenedAtMs: START_MS + 4 * HOUR, lastApprovedAtMs: START_MS + 4 * HOUR });
     });
 

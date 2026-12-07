@@ -759,6 +759,14 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
   }
   /** Everything that tells a page its user was signed out. */
   const endings = (s: Session) => s.t.events.filter((e) => e.event === 'sessionExpired' || e.event === 'disconnect' || (e.event === 'accountsChanged' && (e.data as { addresses: unknown }).addresses === null)).length;
+  /**
+   * The API has written the press: the share's stored time is `ms`. (A touch is counted when it arrives and written
+   * once the fake API has checked its signature, so a test waits for the value, not for the count.)
+   */
+  async function written(s: Session, ms: number): Promise<void> {
+    for (let i = 0; i < 400 && shareOf(s).lastApprovedAtMs !== ms; i++) await sleepReal(5);
+    expect(shareOf(s).lastApprovedAtMs).toBe(ms);
+  }
   const DAY_LONG = { settings: { idleTtlMs: 12 * HOUR } };
   /** The test policy with room for a long test: 50 auto-signatures a day and no daily value limit in the way. */
   const ROOMY = () => {
@@ -857,8 +865,7 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
     expect(m.autoApprove).toBeUndefined();
     expect(await status(s)).toBe('logged_in');
     // The approval's touch tells the API (the first since the sign-in: more than 10 minutes ago).
-    for (let i = 0; i < 200 && s.t.browser.backend.count('/v1/vault/touch') === 0; i++) await sleepReal(5);
-    expect(shareOf(s).lastApprovedAtMs).toBe(s.t.browser.timers.now);
+    await written(s, s.t.browser.timers.now);
     expect((await covered(s, '0x2')).result).toMatch(/^0x02/u);
     expect(autoSigned(s)).toBe(2);
     expect((await s.t.request('hana_autoApproveStatus')).result).toMatchObject({ policyId: PID, used: { count: 2 } });
@@ -971,7 +978,7 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
     const b = await reload(browser);
     browser.timers.advance(30 * 60_000);
     await approveUncovered(a);
-    for (let i = 0; i < 200 && browser.backend.count('/v1/vault/touch') === 0; i++) await sleepReal(5);
+    await written(a, browser.timers.now);
     // 2 h 30 min after the Allow, an hour after the approval in the other tab.
     browser.timers.advance(HOUR);
     expect((await covered(b, '0x1')).result).toMatch(/^0x02/u);
@@ -1000,6 +1007,16 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
       for (let i = 0; i < 200 && touches(b) < n; i++) await sleepReal(5);
       expect(touches(b)).toBe(n);
     };
+    /**
+     * The touch on its way has been answered, well or badly, and the vault has dealt with the answer. A touch is
+     * counted when it arrives at the fake API, before it is answered: a test that moves the clock next must wait
+     * for this, or the touch's own 15-second limit fires in the jump.
+     */
+    const answered = async (x: Session) => {
+      const touching = () => (x.t.vault as unknown as { session: { touching?: unknown } | null }).session?.touching;
+      for (let i = 0; i < 400 && touching(); i++) await sleepReal(5);
+      expect(touching() ?? null).toBeNull();
+    };
 
     it('a press inside the 10-minute window is not dropped: one delayed touch at the window’s end reports it, so another tab is auto-approved 1 h 56 min after that press', async () => {
       const browser = new Browser();
@@ -1009,7 +1026,7 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
       const b = await reload(browser);
       await approveUncovered(a);
       await touched(browser, 1);
-      expect(shareOf(a).lastApprovedAtMs).toBe(START_MS + HOUR);
+      await written(a, START_MS + HOUR);
       // The person approves again 9 minutes later: inside the window, so no touch yet.
       browser.timers.advance(9 * MIN);
       await approveUncovered(a);
@@ -1019,7 +1036,7 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
       // The window's end, a minute later: the press is reported.
       browser.timers.advance(MIN);
       await touched(browser, 2);
-      expect(shareOf(a).lastApprovedAtMs).toBe(START_MS + HOUR + 10 * MIN);
+      await written(a, START_MS + HOUR + 10 * MIN);
       // Nothing re-arms: with no further press, no further touch.
       browser.timers.advance(10 * MIN);
       await settle();
@@ -1043,6 +1060,7 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
       browser.timers.advance(HOUR);
       await approveUncovered(s);
       await touched(browser, 1);
+      await answered(s);
       // 5 minutes into the tab's window, the API's time is found far behind (as a test stack that moves it back does).
       browser.timers.advance(5 * MIN);
       shareOf(s).lastApprovedAtMs = browser.timers.now - 2 * HOUR - MIN;
@@ -1065,6 +1083,7 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
       browser.timers.advance(HOUR);
       await approveUncovered(s);
       await touched(browser, 1);
+      await answered(s);
       // Covered requests, status reads and time: no touch, and no timer is left armed for one.
       expect((await covered(s, '0x1')).result).toMatch(/^0x02/u);
       await s.t.request('hana_autoApproveStatus');
@@ -1076,6 +1095,7 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
       // A press inside a new window, then the device sleeps: the timer fires an hour late and reports nothing.
       await approveUncovered(s);
       await touched(browser, 2);
+      await answered(s);
       browser.timers.advance(5 * MIN);
       await approveUncovered(s);
       const stored = shareOf(s).lastApprovedAtMs;
@@ -1086,6 +1106,7 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
       // A press inside a window, then a sign-out before the window's end: the timer is gone with the session.
       await approveUncovered(s);
       await touched(browser, 3);
+      await answered(s);
       browser.timers.advance(5 * MIN);
       await approveUncovered(s);
       expect((await s.t.request('hana_logout')).error).toBeUndefined();
@@ -1120,6 +1141,7 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
       await retryArmed(s);
       browser.timers.advance(30_000);
       await touched(browser, 4);
+      await answered(s);
       await settle();
       expect(touchTimerOf(s)).toBeNull();
       browser.timers.advance(30_000);
@@ -1150,6 +1172,7 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
         browser.backend.overrides.set('/v1/vault/touch', () => apiError(httpStatus, code));
         await approveUncovered(s);
         await touched(browser, ++n);
+        await answered(s);
         await settle();
         expect(touchTimerOf(s), String(httpStatus)).toBeNull();
         browser.timers.advance(30_000);

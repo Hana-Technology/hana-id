@@ -322,7 +322,8 @@ describe('the first action: one window with the setup, then the authorization an
     const second = await windowOf(t, { popup: first.popup, n: 1 });
     answer(t, second.popup, second.m, true);
     expect((await reply).result).toMatchObject({ status: 'executed' });
-    for (let i = 0; i < 200 && t.browser.backend.count('/v1/vault/touch') === 0; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    // (The call is counted when it arrives; the fake API writes once it has checked the signature.)
+    for (let i = 0; i < 400 && share.lastApprovedAtMs === START_MS; i++) await new Promise((resolve) => setTimeout(resolve, 5));
     expect(t.browser.backend.count('/v1/vault/touch')).toBe(1);
     expect(share.lastApprovedAtMs).toBe(START_MS + 11 * 60_000);
     expect(share.lastOpenedAtMs).toBe(START_MS);

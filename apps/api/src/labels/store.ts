@@ -188,6 +188,9 @@ export function contextKey(c: { chain: 'near'; network: string; account: string 
  */
 export async function labelEvent(w: Writer, kind: 'label_proposed' | 'label_blocked' | 'label_live', c: { id: string; labelId: string; orgId: string; scopeId: string }, detail: Record<string, unknown>): Promise<Q> {
   const id = await eventId(kind, c.id);
-  return q`INSERT OR IGNORE INTO security_events (id, detected_at, kind, org_id, scope_id, detail_json)
-           SELECT ${id}, ${w.now}, ${kind}, ${c.orgId}, ${c.scopeId}, ${JSON.stringify({ changeId: c.id, labelId: c.labelId, ...detail })} WHERE ${committed(w.requestId)}`;
+  // Only a repeat of the id is ignored: a row the table refuses (a CHECK, a NOT NULL) fails the whole write, as its
+  // ledger row would (`INSERT OR IGNORE` would commit the change without its event, silently).
+  return q`INSERT INTO security_events (id, detected_at, kind, org_id, scope_id, detail_json)
+           SELECT ${id}, ${w.now}, ${kind}, ${c.orgId}, ${c.scopeId}, ${JSON.stringify({ changeId: c.id, labelId: c.labelId, ...detail })} WHERE ${committed(w.requestId)}
+           ON CONFLICT (id) DO NOTHING`;
 }

@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-04 (the default limits, a 2 h key limit in unused tabs; `hana.account()` after a link; the Support ID item for an address mismatch; not deployed), SDK 0.5.2.
+Last verified against code: 2026-12-07 (`hana.account()` after a removal in another tab; 2026-12-04: the default limits, `hana.account()` after a link; not deployed), SDK 0.5.2.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -822,7 +822,8 @@ button.addEventListener('click', async () => {
     root}]}`: the wallet's own method (`root: true`) and the ones linked to it. No identifiers, no addresses. Calls
     within 5 s of a read share it. After a login, a link or a banner's action the vault reads afresh, and a call made
     then waits for that read, so it always includes the change; if that read fails, the call fails with
-    `api_unavailable` (try again) rather than answer the list from before. **Show
+    `api_unavailable` (try again) rather than answer the list from before. When a sign-in method is removed or a
+    waiting one cancelled in another tab or window of your app, the next call in this one reads afresh too. **Show
     pending methods to the user** ("An email will be able to open this wallet from …") and tell them to sign in to
     cancel it if it isn't theirs: the mailbox of a pending email may be an attacker's.
   - `hana.on('linkChanged', ({provider, status, effectiveAtMs}) => …)`: a method was added (`pending` or `active`),

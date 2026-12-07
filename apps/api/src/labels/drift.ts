@@ -83,7 +83,7 @@ export async function detectLabelDrift(env: Pick<Env, 'DB'>, now = Date.now()): 
     if (findings.length >= 2 * DRIFT_BATCH) break;
     if ((await sha256Hex(s.doc_text)) !== s.doc_sha256) findings.push({ finding: 'text_changed', org_id: s.org_id, scope_id: s.scope_id, change_id: s.id, label_id: s.label_id, target: null });
   }
-  const insert = 'INSERT OR IGNORE INTO security_events (id, detected_at, kind, org_id, scope_id, detail_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)';
+  const insert = 'INSERT INTO security_events (id, detected_at, kind, org_id, scope_id, detail_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (id) DO NOTHING';
   const events: D1PreparedStatement[] = [];
   for (const x of findings) {
     const detail = { what: 'partner_label', finding: x.finding, ...(x.change_id ? { changeId: x.change_id } : {}), ...(x.label_id ? { labelId: x.label_id } : {}), ...(x.target ? { target: x.target } : {}) };

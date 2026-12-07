@@ -289,7 +289,7 @@ export async function dueForRemoval(db: D1Database, provider: string, missing: s
       if (!missing.includes(kid)) stmts.push(db.prepare('DELETE FROM issuer_key_missing WHERE provider = ?1 AND kid = ?2').bind(provider, kid));
     }
     for (const kid of missing) {
-      if (!since.has(kid)) stmts.push(db.prepare('INSERT OR IGNORE INTO issuer_key_missing (provider, kid, first_missing_at) VALUES (?1, ?2, ?3)').bind(provider, kid, now));
+      if (!since.has(kid)) stmts.push(db.prepare('INSERT INTO issuer_key_missing (provider, kid, first_missing_at) VALUES (?1, ?2, ?3) ON CONFLICT (provider, kid) DO NOTHING').bind(provider, kid, now));
     }
     if (stmts.length) await db.batch(stmts);
     return missing.filter((kid) => {
@@ -367,7 +367,7 @@ export async function reconcileProposals(db: D1Database, provider: string, signe
       if (c.provider !== provider || c.by !== signer || rows.results.some((r) => r.kid === c.kid && r.op === c.op)) continue;
       stmts.push(
         db
-          .prepare('INSERT OR IGNORE INTO issuer_key_proposals (provider, kid, op, change_id, proposed_at, cancelled_seen_at) VALUES (?1, ?2, ?3, ?4, ?5, NULL)')
+          .prepare('INSERT INTO issuer_key_proposals (provider, kid, op, change_id, proposed_at, cancelled_seen_at) VALUES (?1, ?2, ?3, ?4, ?5, NULL) ON CONFLICT (provider, kid, op) DO NOTHING')
           .bind(provider, c.kid, c.op, c.id, c.proposed_at_ms),
       );
     }

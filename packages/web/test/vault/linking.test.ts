@@ -2006,3 +2006,194 @@ describe('an abandoned popup on a follow-up screen ends the wait (no runaway rel
     expect(b.backend.abortedRelayReads).toBe(0);
   });
 });
+
+describe('another tab’s link change drops this tab’s cached sign-in methods (the `links` broadcast)', () => {
+  const SINCE = 1_799_000_000_000;
+  const EMAIL_ACTIVE = { provider: 'email', status: 'active', effectiveAtMs: SINCE, root: false };
+
+  /** Tab A signed in as G, the root of an account E is a member of; its hana.account() list cached. */
+  async function rootTab(o: { active: boolean; effectiveAtMs: number }) {
+    const b = emailBrowser();
+    b.backend.opened.add(hex(ik(G)));
+    b.backend.link(G, E, o);
+    const a = await tab(b);
+    expect((await login(a, g)).reply.error).toBeUndefined();
+    // The vault's own read after the login settles first.
+    await new Promise((r) => setTimeout(r, 20));
+    return { b, a };
+  }
+
+  /** An email login of E in a new tab B of `b`, as the D865 tests run it: the reply and the run. */
+  async function emailLoginOn(b: Browser) {
+    const t = await tab(b);
+    const pending = t.request('hana_login', { method: 'email' });
+    pending.catch(() => undefined);
+    const run = await popupHello(t);
+    await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await issuer.token(emailClaims(run.params, {}, t.browser.timers.now)) });
+    return { t, run, pending };
+  }
+
+  const reads = (b: Browser) => b.backend.rpcCalls.filter((c) => c.params.method_name === 'get_account').length;
+  const disconnects = (t: Tab) => t.events.filter((e) => e.event === 'disconnect').length;
+
+  it('“I didn’t do this” in tab B (D865’s removal): tab A’s next hana.account() reads the chain, within its 5 s, and drops the email', async () => {
+    const { b, a } = await rootTab({ active: true, effectiveAtMs: SINCE });
+    expect((await a.request('hana_account')).result).toEqual({ methods: [GOOGLE_ROOT, EMAIL_ACTIVE] });
+    const m = await emailLoginOn(b);
+    expect((await notice(m.t, m.run, 2)).t).toBe('member_link');
+    await answer(m.t, m.run, 2, { choice: 'remove' });
+    expect((await m.pending).error).toMatchObject({ code: 'login_cancelled', data: { reason: 'link_remove' } });
+    const r = (await notice(m.t, m.run, 4)) as Extract<FollowNotice, { t: 'member_remove' }>;
+    const c = (r.prove as unknown as { commitment: { rootIk: string; memberIk: string; epoch: number; salt: number[] } }).commitment;
+    const nonce = linkChangeNonce(ENV.signer, SCOPE, 'unlink', fromHex(c.rootIk), fromHex(c.memberIk), c.epoch, Uint8Array.from(c.salt));
+    await answer(m.t, m.run, 4, { idToken: await issuer.token(emailClaims(m.run.params, { nonce, jti: 'jti-email-3' }, m.t.browser.timers.now)), as: 'proof' });
+    expect(await notice(m.t, m.run, 6)).toEqual({ t: 'member_removed', outcome: 'removed' });
+    // No time has passed: before the fix tab A answered the list from before for up to ACCOUNT_CACHE_MS.
+    expect((await a.request('hana_account')).result).toEqual({ methods: [GOOGLE_ROOT] });
+    expect(b.bus.sent.map((s) => s.data)).toContainEqual({ v: 1, t: 'links' });
+    // Tab A's partner hears the change from its own read of the chain; its session is untouched.
+    expect(linkEvents(a)).toContainEqual({ provider: 'email', status: 'removed', effectiveAtMs: null });
+    expect(disconnects(a)).toBe(0);
+    expect((await a.request('hana_status')).error).toBeUndefined();
+  });
+
+  it('a cancel in tab B (D864, the email that waits to join): tab A’s next hana.account() no longer lists the pending email', async () => {
+    const PENDING_AT = 1_800_090_000_000;
+    const { b, a } = await rootTab({ active: false, effectiveAtMs: PENDING_AT });
+    expect((await a.request('hana_account')).result).toEqual({ methods: [GOOGLE_ROOT, { provider: 'email', status: 'pending', effectiveAtMs: PENDING_AT, root: false }] });
+    const w = await emailLoginOn(b);
+    expect((await w.pending).error?.code).toBe('link_pending');
+    const n = (await notice(w.t, w.run, 2)) as Extract<FollowNotice, { t: 'link_waiting' }>;
+    const c = (n.prove as unknown as { commitment: { rootIk: string; memberIk: string; epoch: number; salt: number[] } }).commitment;
+    const nonce = linkChangeNonce(ENV.signer, SCOPE, 'cancel', fromHex(c.rootIk), fromHex(c.memberIk), c.epoch, Uint8Array.from(c.salt));
+    await answer(w.t, w.run, 2, { idToken: await issuer.token(emailClaims(w.run.params, { nonce, jti: 'jti-email-2' }, w.t.browser.timers.now)), as: 'proof' });
+    expect(await notice(w.t, w.run, 4)).toEqual({ t: 'link_cancel', outcome: 'cancelled' });
+    expect((await a.request('hana_account')).result).toEqual({ methods: [GOOGLE_ROOT] });
+    expect(disconnects(a)).toBe(0);
+  });
+
+  it('a relay that fails still drops the caches (a lost answer may have landed): the next read says what the chain says', async () => {
+    const { b, a } = await rootTab({ active: true, effectiveAtMs: SINCE });
+    expect((await a.request('hana_account')).result).toEqual({ methods: [GOOGLE_ROOT, EMAIL_ACTIVE] });
+    b.backend.overrides.set('/v1/link/unlink', () => {
+      b.backend.accounts.get(hex(ik(G)))!.members.splice(0);
+      return apiError(503, 'near_unavailable');
+    });
+    const m = await emailLoginOn(b);
+    await notice(m.t, m.run, 2);
+    await answer(m.t, m.run, 2, { choice: 'remove' });
+    const r = (await notice(m.t, m.run, 4)) as Extract<FollowNotice, { t: 'member_remove' }>;
+    const c = (r.prove as unknown as { commitment: { rootIk: string; memberIk: string; epoch: number; salt: number[] } }).commitment;
+    const nonce = linkChangeNonce(ENV.signer, SCOPE, 'unlink', fromHex(c.rootIk), fromHex(c.memberIk), c.epoch, Uint8Array.from(c.salt));
+    await answer(m.t, m.run, 4, { idToken: await issuer.token(emailClaims(m.run.params, { nonce, jti: 'jti-email-3' }, m.t.browser.timers.now)), as: 'proof' });
+    expect(await notice(m.t, m.run, 6)).toEqual({ t: 'member_removed', outcome: 'removed' });
+    expect((await a.request('hana_account')).result).toEqual({ methods: [GOOGLE_ROOT] });
+  });
+
+  it('a `links` message carries nothing and only clears: no read of its own, no event, no session change; the next call reads once', async () => {
+    const { b, a } = await rootTab({ active: true, effectiveAtMs: SINCE });
+    expect((await a.request('hana_account')).result).toEqual({ methods: [GOOGLE_ROOT, EMAIL_ACTIVE] });
+    const before = { reads: reads(b), events: a.events.length };
+    // Another tab of the app (any code on the vault's origin) posts it.
+    const other = b.bus.channel(`hana-vault:${(a.vault as unknown as { config: { appId: string } }).config.appId}`);
+    other.postMessage({ v: 1, t: 'links' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(reads(b)).toBe(before.reads);
+    expect(a.events.length).toBe(before.events);
+    expect(disconnects(a)).toBe(0);
+    // Unchanged chain: the same list, read once more (the cache was dropped), then shared again.
+    expect((await a.request('hana_account')).result).toEqual({ methods: [GOOGLE_ROOT, EMAIL_ACTIVE] });
+    expect((await a.request('hana_account')).result).toEqual({ methods: [GOOGLE_ROOT, EMAIL_ACTIVE] });
+    expect(reads(b)).toBe(before.reads + 1);
+    expect(linkEvents(a).filter((e) => (e as { status: string }).status === 'removed')).toEqual([]);
+    // Anything more than `{v, t}` is dropped: it is never data.
+    other.postMessage({ v: 1, t: 'links', methods: [] });
+    await new Promise((r) => setTimeout(r, 20));
+    expect((await a.request('hana_account')).result).toEqual({ methods: [GOOGLE_ROOT, EMAIL_ACTIVE] });
+    expect(reads(b)).toBe(before.reads + 1);
+    expect((await a.request('hana_status')).error).toBeUndefined();
+    other.close();
+  });
+
+  it('a read in flight when `links` comes answers its own callers but is not kept; a call meanwhile reads the chain again', async () => {
+    const { b, a } = await rootTab({ active: true, effectiveAtMs: SINCE });
+    a.browser.timers.advance(ACCOUNT_CACHE_MS);
+    const h = holdAccountReads(a);
+    const first = a.request('hana_account');
+    await a.waitUntil(() => h.held.length === 1, 'the read before the change');
+    b.backend.accounts.get(hex(ik(G)))!.members.splice(0);
+    const other = b.bus.channel(`hana-vault:${(a.vault as unknown as { config: { appId: string } }).config.appId}`);
+    other.postMessage({ v: 1, t: 'links' });
+    await new Promise((r) => setTimeout(r, 20));
+    h.open();
+    expect((await a.request('hana_account')).result).toEqual({ methods: [GOOGLE_ROOT] });
+    h.held[0]!.settle();
+    expect((await first).result).toEqual({ methods: [GOOGLE_ROOT, EMAIL_ACTIVE] });
+    expect((await a.request('hana_account')).result).toEqual({ methods: [GOOGLE_ROOT] });
+    other.close();
+  });
+});
+
+describe('linkChanged comes from the newest read only', () => {
+  /** Holds the vault's `get_account` reads of the chain (the answer is the chain's when each starts), in order. */
+  function holdChainReads(t: Tab) {
+    const near = (t.vault as unknown as { near: { account(...a: unknown[]): Promise<unknown> } }).near;
+    const real = near.account.bind(near);
+    const held: { settle(): void }[] = [];
+    vi.spyOn(near, 'account').mockImplementation((...args: unknown[]) => {
+      const own = real(...args);
+      own.catch(() => undefined);
+      return new Promise((resolve, reject) => held.push({ settle: () => void own.then(resolve, reject) }));
+    });
+    return held;
+  }
+
+  async function signedIn() {
+    const b = emailBrowser();
+    b.backend.opened.add(hex(ik(G)));
+    const t = await tab(b);
+    await login(t, g);
+    await new Promise((r) => setTimeout(r, 20));
+    t.browser.timers.advance(ACCOUNT_CACHE_MS);
+    return { b, t };
+  }
+
+  const fresh = (t: Tab) => (t.vault as unknown as { account(fresh: boolean): Promise<unknown> }).account(true);
+
+  it('an older read that ends after a newer one: no linkChanged from it (no spurious “removed”, no repeated “pending”)', async () => {
+    const { b, t } = await signedIn();
+    const held = holdChainReads(t);
+    // A partner read starts before a link; the vault's own fresh read (as after a link) starts after it.
+    const older = t.request('hana_account');
+    await t.waitUntil(() => held.length === 1, 'the older read');
+    b.backend.link(G, E, { active: false, effectiveAtMs: 1_800_090_000_000 });
+    const newer = fresh(t);
+    await t.waitUntil(() => held.length === 2, 'the newer read');
+    held[1]!.settle();
+    await newer;
+    await new Promise((r) => setTimeout(r, 0));
+    held[0]!.settle();
+    expect((await older).result).toEqual({ methods: [GOOGLE_ROOT] });
+    vi.restoreAllMocks();
+    // The next read sees the chain as it is: nothing changed since the newest read.
+    expect((await t.request('hana_account')).result).toEqual({ methods: [GOOGLE_ROOT, EMAIL_PENDING] });
+    expect(linkEvents(t)).toEqual([{ provider: 'email', status: 'pending', effectiveAtMs: 1_800_090_000_000 }]);
+  });
+
+  it('reads that end in order: the newest read’s change is reported once', async () => {
+    const { b, t } = await signedIn();
+    const held = holdChainReads(t);
+    const older = t.request('hana_account');
+    await t.waitUntil(() => held.length === 1, 'the older read');
+    b.backend.link(G, E, { active: false, effectiveAtMs: 1_800_090_000_000 });
+    const newer = fresh(t);
+    await t.waitUntil(() => held.length === 2, 'the newer read');
+    held[0]!.settle();
+    expect((await older).result).toEqual({ methods: [GOOGLE_ROOT] });
+    held[1]!.settle();
+    await newer;
+    vi.restoreAllMocks();
+    expect((await t.request('hana_account')).result).toEqual({ methods: [GOOGLE_ROOT, EMAIL_PENDING] });
+    expect(linkEvents(t)).toEqual([{ provider: 'email', status: 'pending', effectiveAtMs: 1_800_090_000_000 }]);
+  });
+});

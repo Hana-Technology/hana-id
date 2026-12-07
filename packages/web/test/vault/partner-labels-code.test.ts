@@ -139,13 +139,14 @@ describe('the vault’s read', () => {
   it('a provider that never answers: the request is shown after PARTNER_LABELS_WAIT_MS, without a code hash', async () => {
     const s = await session();
     s.t.browser.backend.nearCode.set(CLUB, { codeHash: H });
-    const { popup, m } = await shown(s, CLUB, () => {
+    const { reply, popup, m } = await shown(s, CLUB, () => {
       s.t.browser.backend.rpcHang.add(RPC_FALLBACK);
       // The block check (before the popup) is done; only the code read hangs. The vault's own wait ends it.
       setTimeout(() => s.t.browser.timers.advance(PARTNER_LABELS_WAIT_MS), 20);
     });
     expect(m).not.toHaveProperty('partnerLabelFacts');
     answer(s.t, popup, m, false);
+    expect((await reply).error?.code).toBe(4001);
   });
 
   it('no read for a request to an account no document describes, nor for a Stellar request', async () => {
@@ -184,6 +185,7 @@ describe('the vault’s read', () => {
     expect(r.m.partnerLabelFacts).toEqual({ near: { account: CLUB, codeHash: H2 } });
     expect(codeReads(s)).toHaveLength(4);
     answer(s.t, r.popup, r.m, false);
+    expect((await r.reply).error?.code).toBe(4001);
   });
 
   it('a failed read is kept too: one wait per 10 s, not one per request', async () => {
@@ -202,24 +204,27 @@ describe('the vault’s read', () => {
     expect(r.m).not.toHaveProperty('partnerLabelFacts');
     expect(codeReads(s)).toHaveLength(after);
     answer(s.t, r.popup, r.m, false);
+    expect((await r.reply).error?.code).toBe(4001);
   });
 
   it('an env with one provider outside local envs (a live app’s transaction): no read, no code hash', async () => {
     const s = await session({ env: { ...ENV }, live: true });
     s.t.browser.backend.nearCode.set(CLUB, { codeHash: H });
-    const { popup, m } = await shown(s);
+    const { reply, popup, m } = await shown(s);
     expect(m.partnerLabels).toEqual([NEAR_DOC]);
     expect(m).not.toHaveProperty('partnerLabelFacts');
     expect(codeReads(s)).toHaveLength(0);
     answer(s.t, popup, m, false);
+    expect((await reply).error?.code).toBe(4001);
   });
 
   it('a node that omits the global fields: the all-1s hash is sent as read (the window then shows the plain window: no code of its own)', async () => {
     const s = await session();
     s.t.browser.backend.nearCode.set(CLUB, { codeHash: NO_CODE, omitGlobal: true });
-    const { popup, m } = await shown(s);
+    const { reply, popup, m } = await shown(s);
     expect(m.partnerLabelFacts).toEqual({ near: { account: CLUB, codeHash: NO_CODE } });
     answer(s.t, popup, m, false);
+    expect((await reply).error?.code).toBe(4001);
   });
 
   it('a live app’s delegate action (its network not checked by the vault): no read at all', async () => {

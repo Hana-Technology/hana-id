@@ -101,16 +101,16 @@ export interface SummaryWarning {
   readonly short?: SummaryText;
   /**
    * Why Journear can't check the request, in its own plain words ("it asks for an action Journear doesn't know"): the
-   * page shows it in the fold, under "More details" (D974: it was the bracket in the visible line, D810). Never a risk
-   * of its own: `lead` states the risk.
+   * page shows it in the fold, under "More details" (it was the bracket in the visible line). Never a risk of its own:
+   * `lead` states the risk.
    */
   readonly reason?: SummaryText;
-  /** With `reason`: `text` without the bracketed reason, the line the page shows (D974). */
+  /** With `reason`: `text` without the bracketed reason, the line the page shows. */
   readonly lead?: SummaryText;
 }
 
 /**
- * One thing the request moves or allows, read exactly from the signed bytes (D974, phase 0: never an estimate). The
+ * One thing the request moves or allows, read exactly from the signed bytes (never an estimate). The
  * page shows it in its "What changes" card. Only a request whose movement Journear reads in full gets one; anything
  * else has none and reads as before.
  */
@@ -123,7 +123,7 @@ export interface SummaryMovement {
   readonly chain: 'evm' | 'stellar' | 'near';
   /**
    * What moves: the network's own coin (`symbol` "ETH", "XLM", "NEAR"), a token on Journear's reviewed list (its
-   * symbol and its id), or a token that isn't (its id only: never a symbol the token claims, D860).
+   * symbol and its id), or a token that isn't (its id only: never a symbol the token claims).
    */
   readonly token: { readonly kind: 'native'; readonly symbol: string } | { readonly kind: 'listed'; readonly symbol: string; readonly id: string } | { readonly kind: 'unlisted'; readonly id: string };
   /** The amount as the summary shows it ("25", "about 0.1", "5,000,000"); null for a permission with no limit. */
@@ -132,7 +132,7 @@ export interface SummaryMovement {
   readonly unit: string;
   /** Who it goes to, or who may take it: the address, as in the signed request. */
   readonly counterparty: string;
-  /** Always `exact` here: from the signed bytes. (An estimate is another kind, not built: D974.) */
+  /** Always `exact` here: from the signed bytes. (An estimate would be another kind; none is built.) */
   readonly basis: 'exact';
   /** The request may take more than this (a program call that also sends coin: what else it does is unknown). */
   readonly maybeMore?: true;
@@ -179,7 +179,7 @@ export interface ApprovalSummary {
    * a visible grouped line. A bullet repeating such a step's control change is dropped by the page.
    */
   readonly shownSteps?: readonly number[];
-  /** What the request moves or allows, exactly (D974); absent when Journear can't read it in full. */
+  /** What the request moves or allows, exactly; absent when Journear can't read it in full. */
   readonly movements?: readonly SummaryMovement[];
 }
 
@@ -1923,7 +1923,7 @@ export function summarizeApproval(decoded: DecodedApproval, ctx: SummaryContext)
 }
 
 /**
- * A summary's headline as the window's short title (D974): the app is named in the window's header, so "{App} wants
+ * A summary's headline as the window's short title: the app is named in the window's header, so "{App} wants
  * to send 25 USDC to …" reads "Send 25 USDC to …" and "{App} wants you to sign a message" "Sign a message". Every
  * other part (the values, their roles) is kept as it is. A headline of another shape is returned unchanged.
  */
@@ -1945,7 +1945,7 @@ export function summaryTitle(headline: SummaryText): SummaryText {
 
 /**
  * "This is the real {SYMBOL} token ({id})." exactly, for the listed token `id`: the page shows it in the fold when a
- * movement row names that token as checked (D974, amending D859).
+ * movement row names that token as checked.
  */
 export const isRealTokenLine = (line: SummaryText, id: string): boolean =>
   line.length === 3 && typeof line[0] === 'string' && line[0].startsWith('This is the real ') && typeof line[1] !== 'string' && line[1]?.kind === 'code' && line[1].role === 'token' && line[1].text === id && line[2] === ').';

@@ -894,6 +894,10 @@ const NO_SPACE_NAMES = [
   'ហាងកាហ្វេនិងភោជនីយដ្ឋាននៅក្នុងទីក្រុងភ្នំពេញសម្រាប់អ្នកទាំងអស់គ្នា',
   'ကော်ဖီဆိုင်နှင့်စားသောက်ဆိုင်များအတွက်ဒီဂျစ်တယ်ပိုက်ဆံအိတ်အက်ပ်လီကေးရှင်း',
   'แอปกระเป๋าเงินดิจิทัลสำหรับร้านกาแฟJournearPassportในกรุงเทพมหานคร', // a Latin brand inside, 15 letters
+  // With digits of their own (2026-12-04: those digits count for the 40-run, the letters still don't).
+  'แอปกระเป๋าเงินดิจิทัลสำหรับร้านกาแฟในกรุงเทพมหานครตั้งแต่ปี๒๕๖๕',
+  '上海咖啡店会员积分与数字钱包应用程序官方版本二〇二五年测试环境用户中心服务平台与合作伙伴管理系统',
+  'ကော်ဖီဆိုင်နှင့်စားသောက်ဆိုင်များအတွက်ဒီဂျစ်တယ်ပိုက်ဆံအိတ်၂၀၂၅',
 ];
 /** The EVM address in small letters, its letters a–f swapped for lookalikes of another script. */
 const lookalike = (swap: Record<string, string>): string => `0x${[...EVM_ADDR.toLowerCase()].map((c) => swap[c] ?? c).join('')}`;
@@ -1135,6 +1139,13 @@ describe('partner strings are text only', () => {
       [`an EVM address in groups with ${what} after each character`, groups(EVM_ADDR, 4, ' ').replace(/[0-9a-z]/giu, (c) => c + mark)],
     ]),
     ['an EVM address in groups with accented letters', groups(EVM_ADDR.toLowerCase(), 4, ' ').replaceAll('a', 'á').replaceAll('e', 'é')],
+    // The Tech Lead, 2026-12-04 (C): the scripts written without spaces count as spaces by their letters only, so an
+    // address written whole with its zeros swapped for those scripts' own zeros is one run again, as before PR 205.
+    ['an EVM address with its zeros swapped for Han 〇', `0x${EVM_ADDR.toLowerCase().replaceAll('0', '\u3007')}`],
+    ['an EVM address without its 0x, its zeros swapped for Han 〇', EVM_ADDR.replaceAll('0', '\u3007')],
+    ['an EVM address with its zeros swapped for Thai ๐', `0x${EVM_ADDR.replaceAll('0', '\u0E50')}`],
+    ['an EVM address with its zeros swapped for Myanmar ၀', `0x${EVM_ADDR.replaceAll('0', '\u1040')}`],
+    ['an EVM address with its zeros swapped for Lao, Khmer and Tibetan zeros', `${EVM_ADDR.replace('0', '\u0ED0')} ${EVM_ADDR.replace('0', '\u17E0')} ${EVM_ADDR.replace('0', '\u0F20')}`],
   ])('a name with %s is never shown: “Unnamed app” takes its place', (_, name) => {
     expect(hasAddressShape(name), name).toBe(true);
     expect(homeAppName(name)).toBe(HOME_UNNAMED_APP);
@@ -1161,8 +1172,9 @@ describe('partner strings are text only', () => {
     // Shown though it holds an address: a Stellar address in groups of small or mixed letters (no rule for it can tell an
     // ordinary name in small letters apart, and a partner can choose an address with few digits), groups split by
     // Latin letters or by digits a Stellar address doesn't use, an address in groups with lookalikes NFKC leaves alone in
-    // place of some characters (taken out, they leave it short), a lookalike from a script written without spaces (Han 〇
-    // for 0, which counts as a space), a NEAR named account, a shortened address.
+    // place of some characters (taken out, they leave it short), a letter from a script written without spaces standing
+    // in for one of the address's (Hangul ㅇ for 0: those scripts' letters count as spaces; since 2026-12-04 their
+    // digits don't, so Han 〇 for 0 is refused, above), a NEAR named account, a shortened address.
     const mixed = groups(STELLAR_G, 4, ' ').split(' ').map((g, i) => (i % 2 === 0 ? g : g.toLowerCase())).join(' ');
     for (const name of [
       groups(STELLAR_G.toLowerCase(), 4, ' '),
@@ -1170,7 +1182,7 @@ describe('partner strings are text only', () => {
       groups(EVM_ADDR, 4, ' x '),
       groups(STELLAR_G, 4, ' 0 '),
       groups(EVM_ADDR.toLowerCase().replaceAll('a', '\u0430'), 4, ' '),
-      `0x${EVM_ADDR.toLowerCase().replaceAll('0', '\u3007')}`,
+      `0x${EVM_ADDR.toLowerCase().replaceAll('0', '\u3147')}`,
       'alice.near',
       '0x2c75…5c23',
     ]) expect(hasAddressShape(name), name).toBe(false);

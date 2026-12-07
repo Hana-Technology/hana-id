@@ -266,6 +266,21 @@ describe('/login', () => {
     expect(s.win.sessionStorage.getItem(LOGIN_ENTRY_PREFIX + params.relayId)).not.toBeNull();
   });
 
+  it('D967 (2026-12-04): an app name shaped like a wallet address reads “Unnamed app” beside the website; the sign-in goes on', async () => {
+    for (const appName of ['0x2c7536E3605D9C16a7a3D7b1898e529396a65c23', 'Pay 2c75 36e3 605d 9c16 a7a3 d7b1 898e 5293 96a6 5c23']) {
+      resetDom();
+      const s = setup('partner');
+      const params = authParams({ appName });
+      s.win.message(params, ENV.vaultOrigin, s.vault);
+      const state = await s.page.done;
+      // Only the name shown changes: the page still goes to Google with the vault's nonce.
+      expect(state.stage).toBe('redirecting');
+      expect(new URL(s.win.location.assigned[0] as string).searchParams.get('nonce')).toBe(params.nonce);
+      expect(pageText()).toContain('Signing in to Unnamed app at https://partner.example');
+      expect(document.body.innerHTML).not.toContain('2c75');
+    }
+  });
+
   it('shows partner strings as text, never markup', async () => {
     const s = setup('vault');
     s.win.message(authParams({ appName: '<img src=x onerror=alert(1)>' }), ENV.vaultOrigin, s.opener);

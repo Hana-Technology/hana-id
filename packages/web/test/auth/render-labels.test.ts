@@ -510,10 +510,16 @@ describe('the window’s own sentences', () => {
       expect(line.querySelector('strong.app-name')?.textContent, app).toBe(app);
     }
     expect(partnerAttribution('Coffee Beans')).toBe('These are Coffee Beans’s words, not Journear’s.');
-    // No name (only spaces): "The app" heads the box, "the app" mid-sentence.
-    const el = render(payment(), [PAYMENT], {}, '   ');
-    expect(text(el.querySelector('p.partner-says strong.app-name'))).toBe('The app');
-    expect(text(el.querySelector('p.partner-attribution'))).toBe('These are the app’s words, not Journear’s.');
+    // No name (only spaces, or one the window doesn't show, D970): "This app" heads the box, "this app" mid-sentence,
+    // in plain words (no bold name).
+    for (const none of ['   ', '']) {
+      const el = render(payment(), [PAYMENT], {}, none);
+      expect(text(el.querySelector('p.partner-says'))).toMatch(/^This app says: /u);
+      expect(el.querySelector('p.partner-says strong.app-name')).toBeNull();
+      expect(text(el.querySelector('p.partner-attribution'))).toBe('These are this app’s words, not Journear’s.');
+      expect(el.querySelector('p.partner-attribution strong')).toBeNull();
+      expect(el.querySelector('div.partner-label')?.getAttribute('aria-label')).toBe('What this app says');
+    }
   });
 });
 

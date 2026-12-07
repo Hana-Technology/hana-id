@@ -889,6 +889,9 @@ importers:
       '@hana-id/brand':
         specifier: workspace:*
         version: link:../brand
+      '@hana-id/console-core':
+        specifier: workspace:*
+        version: link:../console-core
       '@hana-id/env':
         specifier: workspace:*
         version: link:../env

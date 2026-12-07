@@ -134,6 +134,18 @@ describe('/login method chooser', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it('D967 (2026-12-04): an app name shaped like a wallet address reads “Unnamed app”, and the email step is told it isn’t shown', async () => {
+    const s = loginSetup();
+    const params = authParams({ methods: ['google', 'email'], appName: 'Pay 2c75 36e3 605d 9c16 a7a3 d7b1 898e 5293 96a6 5c23' });
+    s.win.message(params, ENV.vaultOrigin, s.vault);
+    expect((await s.page.done).stage).toBe('choosing');
+    expect(pageText()).toContain('Signing in to Unnamed app at https://partner.example');
+    expect(document.body.innerHTML).not.toContain('2c75');
+    click('continue-email');
+    // D970: `''`, so its screens say "Unnamed app" beside the website and "this app" in a sentence.
+    expect(readEmailContext(s.win.sessionStorage, params.relayId, NOW)!.context.appName).toBe('');
+  });
+
   it('batch C11: shows the app’s logo from the build’s files origin beside the name, and hands it to the email step', async () => {
     const env = { ...EMAIL_ENV, filesOrigin: FILES };
     const s = loginSetup(env);
@@ -246,7 +258,7 @@ interface EmailSetup {
 }
 
 function emailSetup(
-  opts: { hint?: string | null; clientId?: string | null; env?: HanaEnv; storeEntry?: boolean; framed?: boolean; f?: Fakes; now?: number; timings?: Record<string, number>; perfNow?: () => number; logoUrl?: string } = {},
+  opts: { hint?: string | null; clientId?: string | null; env?: HanaEnv; storeEntry?: boolean; framed?: boolean; f?: Fakes; now?: number; timings?: Record<string, number>; perfNow?: () => number; logoUrl?: string; appName?: string } = {},
 ): EmailSetup {
   const p = authParams();
   const relayId = p.relayId;
@@ -267,7 +279,7 @@ function emailSetup(
         createdAt: NOW,
         c: {
           pk: PK,
-          appName: 'Partner App',
+          appName: opts.appName ?? 'Partner App',
           ...(opts.logoUrl ? { logoUrl: opts.logoUrl } : {}),
           parentOrigin: PARTNER,
           scopeId: 's1',
@@ -311,6 +323,16 @@ async function toCode(s: EmailSetup, address = 'Ada@Example.com'): Promise<void>
 }
 
 describe('/login/email', () => {
+  it('D967 (2026-12-04): a stored app name shaped like a wallet address reads “Unnamed app” beside the website; the code is still sent', async () => {
+    const s = emailSetup({ appName: '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23' });
+    await flush();
+    expect(pageText()).toContain('Signing in to Unnamed app at https://partner.example');
+    expect(document.body.innerHTML).not.toContain('2c75');
+    await toCode(s);
+    expect(pageText()).toContain('Signing in to Unnamed app at https://partner.example');
+    expect(document.body.innerHTML).not.toContain('2c75');
+  });
+
   it('batch C11: shows the stored logo beside the app’s name, only from the build’s files origin', async () => {
     emailSetup({ env: { ...EMAIL_ENV, filesOrigin: FILES }, logoUrl: LOGO });
     await flush();

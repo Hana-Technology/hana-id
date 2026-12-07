@@ -66,7 +66,7 @@ export async function labelsMaintenance(env: Pick<Env, 'DB'>, now = Date.now()):
         )
         .bind(c.id, now, c.org_id, c.scope_id, c.label_id, c.active_from, `cron:labels:activated:${c.id}`),
       db
-        .prepare(`INSERT OR IGNORE INTO security_events (id, detected_at, kind, org_id, scope_id, detail_json) SELECT ?3, ?2, 'label_live', ?4, ?5, json_object('changeId', ?1, 'labelId', ?6) WHERE ${recorded}`)
+        .prepare(`INSERT INTO security_events (id, detected_at, kind, org_id, scope_id, detail_json) SELECT ?3, ?2, 'label_live', ?4, ?5, json_object('changeId', ?1, 'labelId', ?6) WHERE ${recorded} ON CONFLICT (id) DO NOTHING`)
         .bind(c.id, now, live, c.org_id, c.scope_id, c.label_id),
     ];
     if (await apply(db, stmts, c.id, 'activate')) run.activated++;

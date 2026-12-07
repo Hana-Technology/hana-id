@@ -8,7 +8,7 @@ import { HOUR_MS, eventId } from '../changes/guard.ts';
 /** A security event, written once (its id is deterministic). Never throws. */
 export async function platformSecurityEvent(env: Env, kind: 'platform_quota' | 'platform_auth_failures', idParts: string[], orgId: string, detail: Record<string, unknown>, now: number): Promise<void> {
   try {
-    await env.DB.prepare('INSERT OR IGNORE INTO security_events (id, detected_at, kind, org_id, detail_json) VALUES (?1, ?2, ?3, ?4, ?5)')
+    await env.DB.prepare('INSERT INTO security_events (id, detected_at, kind, org_id, detail_json) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (id) DO NOTHING')
       .bind(await eventId(kind, ...idParts), now, kind, orgId, JSON.stringify(detail))
       .run();
   } catch {

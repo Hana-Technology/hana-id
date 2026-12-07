@@ -131,7 +131,7 @@ export async function hitPasskeyFirstTime(env: Env, request: Request, app: { id:
 async function firstTimeAlarm(env: Env, app: { id: string; org_id: string | null; scope_id: string }, now: number, requestId?: string): Promise<void> {
   const windowStart = Math.floor(now / HOUR) * HOUR;
   try {
-    await env.DB.prepare("INSERT OR IGNORE INTO security_events (id, detected_at, kind, org_id, app_id, scope_id, detail_json) VALUES (?1, ?2, 'passkey_first_time_high', ?3, ?4, ?5, ?6)")
+    await env.DB.prepare("INSERT INTO security_events (id, detected_at, kind, org_id, app_id, scope_id, detail_json) VALUES (?1, ?2, 'passkey_first_time_high', ?3, ?4, ?5, ?6) ON CONFLICT (id) DO NOTHING")
       .bind(await eventId('passkey_first_time_high', app.id, String(windowStart)), now, app.org_id, app.id, app.scope_id, JSON.stringify({ window: 'hour', windowStart, max: PASSKEY_FIRST_TIME.perAppHour, thresholdPct: PASSKEY_FIRST_TIME.alarmPct }))
       .run();
     await limiter(env, passkeyFirstLimiterKey(app.id)).markAlerted(APP_FIRST, [APP_FIRST_ALARM], now);
@@ -190,7 +190,7 @@ export async function recordPasskeyMismatch(env: Env, request: Request, app: { i
   try {
     const hit = await limiter(env, passkeyMismatchLimiterKey(app.id)).hit(APP_MISMATCH, now);
     if (!hit.ok) {
-      await env.DB.prepare('INSERT OR IGNORE INTO passkey_relay_stops (app_id, stopped_at, mismatches) VALUES (?1, ?2, ?3)').bind(app.id, now, PASSKEY_MISMATCH.perAppHour).run();
+      await env.DB.prepare('INSERT INTO passkey_relay_stops (app_id, stopped_at, mismatches) VALUES (?1, ?2, ?3) ON CONFLICT (app_id) DO NOTHING').bind(app.id, now, PASSKEY_MISMATCH.perAppHour).run();
       stopped = true;
       log({ event: 'passkey_relays_stopped', requestId, appId: app.id, endpoint: '/v1/login' }, 'error');
     }
@@ -205,7 +205,7 @@ export async function recordPasskeyMismatch(env: Env, request: Request, app: { i
     log({ event: 'passkey_alarm_failed', requestId, appId: app.id, endpoint: '/v1/login', what: 'ip_mismatch_count' }, 'error');
   }
   try {
-    await env.DB.prepare("INSERT OR IGNORE INTO security_events (id, detected_at, kind, org_id, app_id, scope_id, detail_json) VALUES (?1, ?2, 'passkey_verifier_mismatch', ?3, ?4, ?5, ?6)")
+    await env.DB.prepare("INSERT INTO security_events (id, detected_at, kind, org_id, app_id, scope_id, detail_json) VALUES (?1, ?2, 'passkey_verifier_mismatch', ?3, ?4, ?5, ?6) ON CONFLICT (id) DO NOTHING")
       .bind(await eventId('passkey_verifier_mismatch', app.id, nearTx ?? `${requestId ?? ''}:${now}`), now, app.org_id, app.id, app.scope_id, JSON.stringify({ nearTx: nearTx ?? null, stopped, stopAfter: PASSKEY_MISMATCH.perAppHour }))
       .run();
   } catch {

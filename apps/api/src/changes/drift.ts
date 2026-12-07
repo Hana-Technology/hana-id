@@ -23,8 +23,10 @@
 // D916: since migration 0027 these two findings are security events of their own kinds (`shared_wallet_policy`,
 // `shared_scope_unmarked`), so the admin's feed and security screen give them their own titles and playbooks instead
 // of the generic "App setting in force without a notice". Their detail keeps `what` as before. On a D1 without 0027
-// (its `security_events` CHECK doesn't list them) they stay `drift` events, since an `INSERT OR IGNORE` of a kind the
-// CHECK refuses would drop the finding silently; a finding already recorded under either kind isn't recorded again.
+// (its `security_events` CHECK doesn't list them) they stay `drift` events, since a kind the CHECK refuses would fail
+// the run's write; a finding already recorded under either kind isn't recorded again. Only a repeat of an event's id
+// is ignored (`ON CONFLICT (id) DO NOTHING`, never `INSERT OR IGNORE`, which would also drop a row the CHECK or a NOT
+// NULL refuses, silently): such a row fails the batch, and the cron logs `drift_detection` `error`.
 //
 // D934: a web address whose row reads usable anywhere (`frame_only` 0) while the ledger says it is frame-only (its
 // proposal marked it: `origin.proposed` or `app.created` detail for its change id with `frameOnly`; or an
@@ -252,7 +254,7 @@ export async function detectDrift(env: Pick<Env, 'DB'>, now = Date.now()): Promi
   const sharedKind = ownKinds ? 'shared_wallet_policy' : 'drift';
   const unmarkedKind = ownKinds ? 'shared_scope_unmarked' : 'drift';
   const events: D1PreparedStatement[] = [];
-  const insert = 'INSERT OR IGNORE INTO security_events (id, detected_at, kind, org_id, app_id, scope_id, detail_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)';
+  const insert = 'INSERT INTO security_events (id, detected_at, kind, org_id, app_id, scope_id, detail_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (id) DO NOTHING';
   for (const f of origins) {
     const detail = { what: 'origin', origin: f.origin, activeFrom: f.active_from, changeId: f.change_id };
     events.push(db.prepare(insert).bind(await eventId('drift', f.app_id, 'origin', f.origin, String(f.active_from)), now, 'drift', f.org_id, f.app_id, f.scope_id, JSON.stringify(detail)));

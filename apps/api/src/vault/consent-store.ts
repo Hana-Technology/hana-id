@@ -1,10 +1,11 @@
 // D1 access to `vault_consents` (migration 0017; docs/hana-home-spec.md "Consents and devices"). Every read and write is
 // scoped to the gate app's id, so one app's request can never see or move another app's consent. A consent is active
-// when `revoked_at IS NULL`, `now < expires_at` and its share (if any) is live.
+// when `revoked_at IS NULL`, `now < expires_at` and its share (if any) is live. A consent under a share may auto-sign
+// only while a person pressed something for that sign-in recently (`consentStatus`: `'idle'` otherwise, D971).
 //
 // Kept apart from consents.ts (the endpoints) so `handlers.ts` (GET /v1/app's status) and `cron.ts` can use it without
 // an import cycle through vault/endpoints.ts.
-import { CONSENT_ID_BYTES } from '@hana-id/core/home';
+import { AUTO_APPROVE_PERSON_MS, CONSENT_ID_BYTES } from '@hana-id/core/home';
 import { base64UrlDecode } from '../bytes.ts';
 import { blob } from './shares.ts';
 
@@ -36,7 +37,11 @@ export const CONSENT_REVOKED_KEEP_MS = 60 * 60 * 1000;
  */
 export const CONSENT_MAX_PER_SESSION_KEY = 20;
 
-export type ConsentStatus = 'active' | 'revoked' | 'unknown';
+/**
+ * `'idle'` (D971): the consent stands and its share is live, but nobody has pressed anything for this sign-in within
+ * the person check's limit, so nothing may be auto-signed under it until someone does.
+ */
+export type ConsentStatus = 'active' | 'idle' | 'revoked' | 'unknown';
 
 export interface ConsentRow {
   consent_id: Uint8Array;
@@ -79,9 +84,16 @@ export interface NewConsent {
 const liveAt = (share: string, app: string, counter: string, now: string): string =>
   `EXISTS (SELECT 1 FROM vault_shares s WHERE s.share_id = ${share} AND s.app_id = ${app} AND s.counter = ${counter} - 1 AND s.revoked_at IS NULL AND ${now} < s.idle_until AND ${now} < s.abs_expires_at)`;
 
-const advance = (db: D1Database, appId: string, shareId: Uint8Array, counter: number, now: number): D1PreparedStatement =>
+/**
+ * The counter move of a consent call. `approved`: the call is the Allow a person just pressed in Journear's window
+ * (the register), so the share's `last_approved_at` is written with it (D971, migration 0038), in this same
+ * statement. The device's revoke proves no person (the partner page can ask for it) and writes no time.
+ */
+const advance = (db: D1Database, appId: string, shareId: Uint8Array, counter: number, now: number, approved: boolean): D1PreparedStatement =>
   db
-    .prepare('UPDATE vault_shares SET counter = ?3 WHERE share_id = ?1 AND app_id = ?2 AND counter = ?3 - 1 AND ?4 < idle_until AND ?4 < abs_expires_at AND revoked_at IS NULL RETURNING counter')
+    .prepare(
+      `UPDATE vault_shares SET counter = ?3${approved ? ', last_approved_at = ?4' : ''} WHERE share_id = ?1 AND app_id = ?2 AND counter = ?3 - 1 AND ?4 < idle_until AND ?4 < abs_expires_at AND revoked_at IS NULL RETURNING counter`,
+    )
     .bind(shareId, appId, counter, now);
 
 /**
@@ -104,7 +116,7 @@ export async function registerConsent(db: D1Database, c: NewConsent, counter: nu
            ON CONFLICT (consent_id) DO NOTHING`,
         )
         .bind(c.consentId, c.appId, c.shareId, c.sessionPk, c.pathHash, c.partnerOrigin, c.policyId, c.label, c.grantedAt, c.expiresAt, counter),
-      advance(db, c.appId, c.shareId, counter, now),
+      advance(db, c.appId, c.shareId, counter, now, true),
     ]);
     const row = advanced?.results[0];
     return { created: (inserted?.meta.changes ?? 0) === 1, advanced: row ? row.counter : null };
@@ -141,7 +153,7 @@ export async function revokeConsent(
   }
   const [revoked, advanced] = await db.batch<{ counter: number }>([
     db.prepare(`${revoke} AND ${liveAt('?4', '?2', '?5', '?3')}`).bind(consentId, appId, now, share.shareId, share.counter),
-    advance(db, appId, share.shareId, share.counter, now),
+    advance(db, appId, share.shareId, share.counter, now, false),
   ]);
   const row = advanced?.results[0];
   return { revoked: (revoked?.meta.changes ?? 0) === 1, advanced: row ? row.counter : null };
@@ -188,9 +200,26 @@ interface StatusRow {
   idle_until: number | null;
   abs_expires_at: number | null;
   created_at: number | null;
+  last_approved_at: number | null;
   partner_origin: string | null;
   persistence: string;
   session_ttl_ms: number;
+  idle_ttl_ms: number;
+}
+
+/**
+ * How long after a person's last press a share's consent may auto-sign (D971): AUTO_APPROVE_PERSON_MS (2 hours), or
+ * the app's idle limit when that is shorter (the limit D539 used before D967 made it as long as the session).
+ */
+export const personCheckMs = (idleTtlMs: number): number => Math.min(idleTtlMs, AUTO_APPROVE_PERSON_MS);
+
+/**
+ * Whether a person pressed something for this sign-in within the person check's limit: `last_approved_at` (the
+ * sign-in, an approval's touch, an Allow), or the sign-in (`created_at`) for a share from before migration 0038.
+ * `last_opened_at` is never read here: a page can open the app by itself (a reload, a new frame).
+ */
+export function personRecent(s: { last_approved_at: number | null; created_at: number }, idleTtlMs: number, now: number): boolean {
+  return now < (s.last_approved_at ?? s.created_at) + personCheckMs(idleTtlMs);
 }
 
 /** A consent's own end and revocation, and (in 'session' mode) whether its share is live; null share: 'none' mode. */
@@ -205,12 +234,18 @@ export function consentActive(c: { revoked_at: number | null; expires_at: number
  * has no such row. A consent under a share is active only while that share is live, as unlock judges it: not revoked,
  * before `idle_until`, before min(`abs_expires_at`, `created_at` + the app's current session TTL), the app still keeping
  * logins and the share's origin still allowed. A share row already pruned reads 'revoked'.
+ *
+ * The person check (D539, D967, D971): such a consent reads `'idle'`, not `'active'`, once nobody has pressed
+ * anything for that sign-in within `personCheckMs` (`personRecent`). The vault auto-signs only on an `'active'`
+ * answer a few seconds old, so this is where "a session that only auto-approves needs a person every 2 hours" is
+ * enforced, on the API's clock. The read writes nothing, so asking can't move it. A consent with no share (`'none'`
+ * mode) has no stored time and is not checked here: it lives in one tab's memory and ends with it, as before D967.
  */
 export async function consentStatus(db: D1Database, appId: string, consentId: Uint8Array, now: number, originAllowed: (origin: string) => boolean): Promise<ConsentStatus> {
   const r = await db
     .prepare(
-      `SELECT c.revoked_at, c.expires_at, c.share_id, s.share_id AS live_share, s.revoked_at AS share_revoked_at, s.idle_until, s.abs_expires_at, s.created_at, s.partner_origin,
-              a.persistence, a.session_ttl_ms
+      `SELECT c.revoked_at, c.expires_at, c.share_id, s.share_id AS live_share, s.revoked_at AS share_revoked_at, s.idle_until, s.abs_expires_at, s.created_at, s.last_approved_at,
+              s.partner_origin, a.persistence, a.session_ttl_ms, a.idle_ttl_ms
          FROM vault_consents c
          JOIN apps a ON a.id = c.app_id
          LEFT JOIN vault_shares s ON s.share_id = c.share_id AND s.app_id = c.app_id
@@ -225,7 +260,9 @@ export async function consentStatus(db: D1Database, appId: string, consentId: Ui
       : r.live_share === null
         ? 'gone'
         : { revoked_at: r.share_revoked_at, idle_until: r.idle_until!, abs_expires_at: r.abs_expires_at!, created_at: r.created_at!, partner_origin: r.partner_origin!, persistence: r.persistence, session_ttl_ms: r.session_ttl_ms };
-  return consentActive(r, share, now, originAllowed) ? 'active' : 'revoked';
+  if (!consentActive(r, share, now, originAllowed)) return 'revoked';
+  if (share !== null && share !== 'gone' && !personRecent({ last_approved_at: r.last_approved_at, created_at: r.created_at! }, r.idle_ttl_ms, now)) return 'idle';
+  return 'active';
 }
 
 /**

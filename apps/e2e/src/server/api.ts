@@ -380,11 +380,25 @@ export class MockApi {
   }
 
   /** The app's shares, oldest first. */
-  shares(pk: string): { counter: number; revoked: boolean; partnerOrigin: string }[] {
+  shares(pk: string): { counter: number; revoked: boolean; partnerOrigin: string; lastOpenedAtMs: number | null; lastApprovedAtMs: number | null }[] {
     return this.d1.db
-      .prepare('SELECT counter, revoked_at, partner_origin FROM vault_shares WHERE app_id = (SELECT app_id FROM app_keys WHERE key = ?) ORDER BY created_at, rowid')
+      .prepare('SELECT counter, revoked_at, partner_origin, last_opened_at, last_approved_at FROM vault_shares WHERE app_id = (SELECT app_id FROM app_keys WHERE key = ?) ORDER BY created_at, rowid')
       .all(pk)
-      .map((r) => ({ counter: Number(r.counter), revoked: r.revoked_at !== null, partnerOrigin: String(r.partner_origin) }));
+      .map((r) => ({
+        counter: Number(r.counter),
+        revoked: r.revoked_at !== null,
+        partnerOrigin: String(r.partner_origin),
+        lastOpenedAtMs: r.last_opened_at === null ? null : Number(r.last_opened_at),
+        lastApprovedAtMs: r.last_approved_at === null ? null : Number(r.last_approved_at),
+      }));
+  }
+
+  /**
+   * D971: moves the stored time of the last press back by `ageMs` on every share of the app, as if that long had
+   * passed with nobody approving anything (the auto-approve person check reads it; a test can't wait 2 hours).
+   */
+  ageLastApproved(pk: string, ageMs: number): number {
+    return Number(this.d1.db.prepare('UPDATE vault_shares SET last_approved_at = last_approved_at - ? WHERE app_id = (SELECT app_id FROM app_keys WHERE key = ?) AND last_approved_at IS NOT NULL').run(ageMs, pk).changes);
   }
 
   // ---- HTTP ----
@@ -755,9 +769,14 @@ export class MockApi {
       if (typeof rootSub !== 'string' || !Number.isSafeInteger(ageMs) || (ageMs as number) < 0) return json(400, { error: 'bad_request' });
       return json(200, { moved: this.chain.ageMembers(rootSub, ageMs as number) });
     }
-    const m = /^\/__e2e\/apps\/(pk_(?:test|live)_[1-9A-HJ-NP-Za-km-z]+)\/(revoke|shares)$/u.exec(p);
+    const m = /^\/__e2e\/apps\/(pk_(?:test|live)_[1-9A-HJ-NP-Za-km-z]+)\/(revoke|shares|age-approved)$/u.exec(p);
     if (m?.[2] === 'revoke' && req.method === 'POST') return json(200, { revoked: this.revokeApp(m[1] as string) });
     if (m?.[2] === 'shares' && req.method === 'GET') return json(200, this.shares(m[1] as string));
+    if (m?.[2] === 'age-approved' && req.method === 'POST') {
+      const { ageMs } = (await req.json()) as { ageMs?: unknown };
+      if (!Number.isSafeInteger(ageMs) || (ageMs as number) < 0) return json(400, { error: 'bad_request' });
+      return json(200, { moved: this.ageLastApproved(m[1] as string, ageMs as number) });
+    }
     return json(404, { error: 'not_found' });
   }
 }

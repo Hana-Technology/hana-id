@@ -11,7 +11,7 @@ import { SHARE_TOMBSTONE_MS, pruneShares, vaultMaintenance } from '../src/vault/
 import { clearKekCache } from '../src/vault/kek.ts';
 import { NO_SHARE_ID } from '../src/vault/message.ts';
 import { ORIGIN, type Chain, type SeededApp, call, newSessionKey, seedApp } from './helpers.ts';
-import { HOUR, VAULT, autoApprovePolicy, createShare, createShareBody, pathFor, pathHash, setSettings, setShare, signVault, spentSession, storedShare, vaultHeaders, vaultSetup } from './vault-helpers.ts';
+import { HOUR, VAULT, act, autoApprovePolicy, createShare, createShareBody, pathFor, pathHash, setSettings, setShare, signVault, spentSession, storedShare, vaultHeaders, vaultSetup } from './vault-helpers.ts';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -453,6 +453,112 @@ describe('the status read on GET /v1/app', () => {
     const old = await appStatus(app, near, null);
     expect(old).not.toHaveProperty('consent');
     expect(old.serverTimeMs).toBeTypeOf('number');
+  });
+});
+
+describe('D971: the person check on a share’s consent (the stored last-use time)', () => {
+  const TWO_HOURS = 2 * HOUR;
+  /** A share's consent whose last press by a person (the Allow) was `ago` ago, on an app with the given idle limit. */
+  async function pressed(ago: number, idleTtlMs = SESSION_TTL): Promise<{ app: SeededApp; near: Chain; device: Device; consentId: number[]; at: number }> {
+    const { app, near, device } = await setup('session');
+    await setSettings(app.id, { idle_ttl_ms: idleTtlMs });
+    const { res, consentId } = await register(app, device);
+    expect(res.status).toBe(201);
+    const at = Date.now() - ago;
+    await setShare(device.shareId!, { last_approved_at: at });
+    return { app, near, device, consentId, at };
+  }
+  const statusOf = async (x: { app: SeededApp; near: Chain; consentId: number[] }) => (await appStatus(x.app, x.near, x.consentId)).consent;
+  const shareAct = async (x: { app: SeededApp; device: Device }, action: 'unlock' | 'wake' | 'touch'): Promise<number> =>
+    (await act(x.app, { spk: x.device.spk, shareId: x.device.shareId! }, action, (await counterOf(x.device.shareId!)) + 1)).status;
+
+  it('an Allow is a person’s press: the register writes the share’s last_approved_at in its own counter move, and leaves last_opened_at and the idle limit alone', async () => {
+    const { app, device } = await setup('session');
+    const created = Date.now() - HOUR;
+    await setShare(device.shareId!, { created_at: created, last_opened_at: created, last_approved_at: created, idle_until: created + 5 * HOUR });
+    const before = Date.now();
+    expect((await register(app, device)).res.status).toBe(201);
+    const row = (await storedShare(device.shareId!))!;
+    expect(row.last_approved_at!).toBeGreaterThanOrEqual(before);
+    expect(row.last_approved_at!).toBeLessThanOrEqual(Date.now());
+    expect(row).toMatchObject({ last_opened_at: created, idle_until: created + 5 * HOUR, counter: 1 });
+  });
+
+  it('a refused or replayed register writes no time, and neither does the device’s revoke (the partner page can ask for one)', async () => {
+    const { app, device } = await setup('session');
+    const created = Date.now() - HOUR;
+    await setShare(device.shareId!, { last_approved_at: created });
+    expect((await register(app, device, { counter: 5 })).res.status).toBe(409);
+    expect((await storedShare(device.shareId!))!.last_approved_at).toBe(created);
+    const { consentId } = await register(app, device);
+    await setShare(device.shareId!, { last_approved_at: created });
+    expect((await revoke(app, device, consentId, { counter: 2 })).status).toBe(200);
+    expect((await storedShare(device.shareId!))!).toMatchObject({ last_approved_at: created, counter: 2 });
+  });
+
+  it('the status is active until 2 hours after the last press, then idle: not revoked, the consent and its share stand', async () => {
+    const recent = await pressed(TWO_HOURS - 60_000);
+    expect(await statusOf(recent)).toBe('active');
+    const stale = await pressed(TWO_HOURS + 1000);
+    expect(await statusOf(stale)).toBe('idle');
+    expect((await storedShare(stale.device.shareId!))!.revoked_at).toBeNull();
+    const row = await env.DB.prepare('SELECT revoked_at FROM vault_consents WHERE consent_id = ?1').bind(Uint8Array.from(stale.consentId)).first<{ revoked_at: number | null }>();
+    expect(row!.revoked_at).toBeNull();
+  });
+
+  it('only a person’s press brings it back: the read itself, a page load’s unlock and a wake leave it idle; an approval’s touch makes it active', async () => {
+    const x = await pressed(TWO_HOURS + 60_000);
+    expect(await statusOf(x)).toBe('idle');
+    expect(await statusOf(x)).toBe('idle');
+    expect(await shareAct(x, 'unlock')).toBe(200);
+    expect(await statusOf(x)).toBe('idle');
+    expect(await shareAct(x, 'wake')).toBe(200);
+    expect(await statusOf(x)).toBe('idle');
+    expect((await storedShare(x.device.shareId!))!.last_approved_at).toBe(x.at);
+    expect(await shareAct(x, 'touch')).toBe(200);
+    expect(await statusOf(x)).toBe('active');
+  });
+
+  it('a new Allow is a press too: a consent granted on a sign-in nobody had touched for hours is active', async () => {
+    const { app, near, device } = await setup('session');
+    const created = Date.now() - 5 * HOUR;
+    await setShare(device.shareId!, { created_at: created, last_opened_at: created, last_approved_at: created, abs_expires_at: created + SESSION_TTL, idle_until: created + SESSION_TTL });
+    await setSettings(app.id, { idle_ttl_ms: SESSION_TTL });
+    const { res, consentId } = await register(app, device);
+    expect(res.status).toBe(201);
+    expect(await statusOf({ app, near, consentId })).toBe('active');
+  });
+
+  it('the limit is the app’s idle limit when that is shorter than 2 hours, and never more than 2 hours', async () => {
+    const short = await pressed(31 * 60_000, HOUR / 2);
+    // A page load since keeps the share itself live past its 30 minutes (D55); the consent has no recent person.
+    await setShare(short.device.shareId!, { idle_until: Date.now() + HOUR / 2 });
+    expect(await statusOf(short)).toBe('idle');
+    const inside = await pressed(29 * 60_000, HOUR / 2);
+    await setShare(inside.device.shareId!, { idle_until: Date.now() + HOUR / 2 });
+    expect(await statusOf(inside)).toBe('active');
+    const long = await pressed(TWO_HOURS + 60_000, 6 * HOUR);
+    expect(await statusOf(long)).toBe('idle');
+  });
+
+  it('a share from before migration 0038 (no stored time) is judged from its sign-in', async () => {
+    const x = await pressed(0);
+    const created = Date.now() - TWO_HOURS - 60_000;
+    await setShare(x.device.shareId!, { created_at: created, abs_expires_at: created + SESSION_TTL, idle_until: created + SESSION_TTL, last_opened_at: null, last_approved_at: null });
+    expect(await statusOf(x)).toBe('idle');
+    await setShare(x.device.shareId!, { created_at: Date.now() - HOUR, abs_expires_at: Date.now() + HOUR, idle_until: Date.now() + HOUR });
+    expect(await statusOf(x)).toBe('active');
+  });
+
+  it('a dead share still reads revoked, not idle; and a consent with no share ("none" mode) has no stored time and stays active', async () => {
+    const x = await pressed(TWO_HOURS + 60_000);
+    await setShare(x.device.shareId!, { idle_until: Date.now() - 1 });
+    expect(await statusOf(x)).toBe('revoked');
+    const none = await setup('none');
+    const { res, consentId } = await register(none.app, none.device);
+    expect(res.status).toBe(201);
+    await setConsent(consentId, { granted_at: Date.now() - 5 * HOUR });
+    expect(await statusOf({ app: none.app, near: none.near, consentId })).toBe('active');
   });
 });
 

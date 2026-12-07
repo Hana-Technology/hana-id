@@ -245,8 +245,9 @@ export class VaultApi {
     return (await this.post('/v1/vault/unlock', body, isUnlockResponse, undefined, signal ? { signal } : {})).value;
   }
 
-  async touch(body: ShareActionBody): Promise<TouchResponse> {
-    return (await this.post('/v1/vault/touch', body, isTouchResponse)).value;
+  /** POST /v1/vault/touch. `signal` ends the wait (the vault gives the call up after TOUCH_TIMEOUT_MS). */
+  async touch(body: ShareActionBody, signal?: AbortSignal): Promise<TouchResponse> {
+    return (await this.post('/v1/vault/touch', body, isTouchResponse, undefined, signal ? { signal } : {})).value;
   }
 
   /**

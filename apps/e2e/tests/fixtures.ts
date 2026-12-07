@@ -139,8 +139,23 @@ export async function revokeShares(app: App): Promise<number> {
   return ((await res.json()) as { revoked: number }).revoked;
 }
 
-export async function shares(app: App): Promise<{ counter: number; revoked: boolean; partnerOrigin: string }[]> {
-  return (await (await fetch(`${API_URL}/__e2e/apps/${app.pk}/shares`)).json()) as { counter: number; revoked: boolean; partnerOrigin: string }[];
+/** The app's share rows on the API; the two times are the stored last use (D971), null for a row from before them. */
+export interface ShareView {
+  counter: number;
+  revoked: boolean;
+  partnerOrigin: string;
+  lastOpenedAtMs: number | null;
+  lastApprovedAtMs: number | null;
+}
+
+export async function shares(app: App): Promise<ShareView[]> {
+  return (await (await fetch(`${API_URL}/__e2e/apps/${app.pk}/shares`)).json()) as ShareView[];
+}
+
+/** Moves the API's stored time of the last press back by `ageMs` on the app's shares (D971): how many rows moved. */
+export async function ageLastApproved(app: App, ageMs: number): Promise<number> {
+  const res = await fetch(`${API_URL}/__e2e/apps/${app.pk}/age-approved`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ageMs }) });
+  return ((await res.json()) as { moved: number }).moved;
 }
 
 /** A relayed hana-signer transaction that carried ID tokens (src/server/chain.ts RelayedTx): identities and claim names. */

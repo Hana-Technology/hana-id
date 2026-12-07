@@ -304,6 +304,31 @@ describe('the first action: one window with the setup, then the authorization an
     expect(api.sends[0]).not.toHaveProperty('authorization');
   });
 
+  it('an approved sponsored action is a person’s press (D971): its touch writes the share’s last-approved time; a declined one writes nothing', async () => {
+    const { t } = await session();
+    await persisted(t);
+    const share = [...t.browser.backend.shares.values()].at(-1)!;
+    expect(share.lastApprovedAtMs).toBe(START_MS);
+    // 11 minutes after the sign-in (which counted as a touch): a declined window first, then an approved one.
+    t.browser.timers.advance(11 * 60_000);
+    const declined = send(t);
+    const first = await windowOf(t);
+    answer(t, first.popup, first.m, false);
+    expect((await declined).error?.code).toBe(4001);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(t.browser.backend.count('/v1/vault/touch')).toBe(0);
+    expect(share.lastApprovedAtMs).toBe(START_MS);
+    const reply = send(t);
+    const second = await windowOf(t, { popup: first.popup, n: 1 });
+    answer(t, second.popup, second.m, true);
+    expect((await reply).result).toMatchObject({ status: 'executed' });
+    // (The call is counted when it arrives; the fake API writes once it has checked the signature.)
+    for (let i = 0; i < 400 && share.lastApprovedAtMs === START_MS; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(t.browser.backend.count('/v1/vault/touch')).toBe(1);
+    expect(share.lastApprovedAtMs).toBe(START_MS + 11 * 60_000);
+    expect(share.lastOpenedAtMs).toBe(START_MS);
+  });
+
   it('declined: 4001, nothing signed or sent', async () => {
     const { t, api } = await session();
     const reply = send(t);

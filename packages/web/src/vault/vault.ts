@@ -18,6 +18,11 @@
 // - An auto-approve consent exists on the API too (Hana Home): the vault records it before storing it, and auto-signs
 //   only with an `'active'` answer for that consent from GET /v1/app younger than POLICY_FRESH_MS (the same read). A
 //   consent's id never leaves the vault except to the API.
+// - Auto-approve needs a person now and then (D971): the API answers `'idle'`, not `'active'`, once nobody has pressed
+//   anything in a Hana window for this sign-in within min(the app's idle limit, AUTO_APPROVE_PERSON_MS); a session
+//   with no server share ('none' mode) applies the same limit to this tab's own memory of the last press. Nothing is
+//   auto-signed then and nothing ends: the request goes to the approval popup, and an Approve there (a press) brings
+//   auto-approve back under the same consent. No request, read or timer counts as a press.
 // - The session's share is checked too (Hana Home's "Sign out this device", D680): about once a minute (STATUS_READ_MS)
 //   while a session with a share is live in this tab and the tab is shown, every STATUS_IDLE_READ_MS once the tab has
 //   seen no activity for STATUS_IDLE_AFTER_MS, at once when a hidden tab is shown again, and at most every
@@ -383,8 +388,10 @@ interface Session {
   touchTimer?: unknown;
   /**
    * D971: when a person last pressed something in Journear's own window in this tab for this session (the sign-in, an
-   * approval, an Allow), on both clocks; null after an unlock, which proves nobody. Read only by `endIfNobodyThere`,
-   * and only to hold back the end of a session: it never lets anything be auto-signed (the API's answer does that).
+   * approval, an Allow), on both clocks; null after an unlock, which proves nobody. Written only at those three
+   * presses: no request from the page, no read, no timer and no auto-signature moves it. Read only by `personHere`,
+   * for a session with no server share (`'none'` mode, where the API stores no time to ask): auto-approve's person
+   * check is then this tab's own memory. A session with a share never reads it: there the API's answer decides.
    */
   personSeen: { at: number; perf: number } | null;
   /** Server-corrected time of the partner page's last request for this session (the in-memory idle limit). */
@@ -573,8 +580,6 @@ export const EXPORT_START_MS = 5 * 60_000;
 export const EXPORT_MAX_MS = 15 * 60_000;
 /** "Signed by Journear Passport under {label}" shows this long. */
 export const AUTO_APPROVED_FLASH_MS = 3_000;
-/** D971: the developer's message of the request that ended a session for want of a person (`endIfNobodyThere`). */
-export const NOBODY_THERE_MESSAGE = 'This session ended: nobody has approved anything here for a while. Sign in again.';
 /** How long the launcher says why the mainnet demo refused a request (D428). */
 export const DEMO_REFUSAL_FLASH_MS = 6_000;
 /**
@@ -1276,8 +1281,8 @@ export class Vault {
    * shape is no answer: no auto-sign, and the local consent stays. `'revoked'` and `'unknown'` are recorded here and the
    * consent cleared by `confirmConsent` (a request) or the 60 s read's `dropEndedConsent`, so a request in progress can
    * see the answer and send itself to the popup. `'idle'` (D971: nobody has pressed anything for this sign-in within
-   * the person check's limit) is recorded too and clears nothing: the consent stands, and only a request it would
-   * have covered acts on it (`endIfNobodyThere`).
+   * the person check's limit) is recorded too and clears nothing and ends nothing: the consent stands, nothing is
+   * auto-signed under it while the answer is `'idle'`, and each request is asked in the approval popup (`sign`).
    */
   private applyServedConsent(app: AppConfig, id: string | null, at: number, sent: number): void {
     if (id === null) return;
@@ -3194,9 +3199,10 @@ export class Vault {
   }
 
   /**
-   * After a signature a person approved: the tab notes the press (`personSeen`), and the API is told with a touch,
-   * which slides the server idle limit and writes the share's `last_approved_at` (D971: what the auto-approve person
-   * check and Passport Home read). Best effort. Never called for an auto-signature (D539).
+   * After a signature a person approved: the tab notes the press (`personSeen`: the whole person check of a session
+   * with no server share, see `personHere`), and the API is told with a touch, which slides the server idle limit and
+   * writes the share's `last_approved_at` (D971: what the auto-approve person check and Passport Home read). Best
+   * effort. Never called for an auto-signature (D539).
    *
    * At most one touch per TOUCH_EVERY_MS and tab (but at once while the API says the consent is `'idle'`). A press
    * inside that window is not dropped: it is reported by one delayed touch at the window's end, so the API's time is
@@ -3779,11 +3785,11 @@ export class Vault {
       const standing = await this.confirmConsent(s, policy);
       if (this.live() !== s) throw sessionEnded(s);
       // 'idle' (D971): the consent stands, but nobody has pressed anything for this sign-in within the person check's
-      // limit. A request it would have covered ends the session (a new sign-in); any other goes to the approval popup.
-      if (standing === 'idle') await this.endIfNobodyThere(s, subject, policy);
-      // 'hold': no answer for this consent, or it was just found revoked: this request goes to the approval popup,
-      // with no consent screen and no note.
-      else if (standing !== 'hold') {
+      // limit. Nothing is auto-signed: this request, covered or not, goes to the approval popup, with no consent
+      // screen and no note. Nothing ends: an Approve there is a person's press, and auto-approve works again after it
+      // under the same consent.
+      // 'hold': no answer for this consent, or it was just found revoked: the approval popup too, the same way.
+      if (standing === 'active' || standing === 'none') {
         let auto = await this.tryAutoSign(s, request, subject, policy);
         if (auto.kind === 'signed') return auto.result;
         if (auto.kind === 'no_consent' && this.declinedPolicyId !== policy.policyId && this.clock.now() - this.consentRegisterFailedAt >= CONSENT_ASK_AGAIN_MS) {
@@ -4093,6 +4099,10 @@ export class Vault {
       if (!consentActive(consent, policy, now, s.expiresAtMs)) return { value: { kind: 'no_consent' } };
       // Under the lock, on the consent actually read: never a consent the API hasn't just confirmed.
       if (!this.consentConfirmed(consent.consentId!)) return { value: { kind: 'unconfirmed' } };
+      // D971, a session with no server share (the API stores no time for it and said `'active'`): the person check is
+      // this tab's own memory, read here, in the same turn as the signature below, so nothing awaited before this
+      // point can stretch its limit. Past it the request goes to the approval popup, as an `'idle'` answer's does.
+      if (!s.share && !this.personHere(s)) return { value: { kind: 'unconfirmed' } };
       const match = matchAutoApprovePolicy(policy.policy, subject, { usage: consent, nowMs: now });
       if (!match.ok) return { value: { kind: 'miss', reason: match.reason } };
       const result = signRequest(s.prk, request, subject);
@@ -4197,9 +4207,12 @@ export class Vault {
 
   /**
    * Whether this session's consent may auto-sign now: `'none'` (no consent in force: the usual consent path), `'active'`
-   * (confirmed `'active'` within POLICY_FRESH_MS), or `'hold'`: the status couldn't be confirmed (the read failed, or
-   * gave no answer; the consent stays), or the answer was `'revoked'` or `'unknown'` (the consent is cleared). A `'hold'`
-   * request goes to the approval popup. This is the existing read: it re-asks only when the last answer is older.
+   * (confirmed `'active'` within POLICY_FRESH_MS), `'idle'` (D971: the API said the consent stands, but no person has
+   * pressed anything for this sign-in within the person check's limit), or `'hold'`: the status couldn't be confirmed
+   * (the read failed, or gave no answer; the consent stays), or the answer was `'revoked'` or `'unknown'` (the consent
+   * is cleared). An `'idle'` or `'hold'` request goes to the approval popup. This is the existing read: it re-asks
+   * only when the last answer is older. A session with no server share is always `'active'` to the API, which stores
+   * no time for it: its person check is `personHere`, made in `tryAutoSign`.
    */
   private async confirmConsent(s: Session, policy: PolicyInForce): Promise<'none' | 'active' | 'idle' | 'hold'> {
     const consent = await this.withConsent(s, async (c) => ({ value: c }));
@@ -4213,7 +4226,7 @@ export class Vault {
       // D971: 'idle' just after a person approved something in this tab: the touch that tells the API may still be on
       // its way. Wait for it and ask once more, so the request after an approval isn't sent to the popup for nothing.
       // The wait is bounded by the touch's own limit (TOUCH_TIMEOUT_MS). If the touch didn't land the answer stays
-      // 'idle', and `endIfNobodyThere` holds the end back because this tab saw the press.
+      // 'idle', and this request is asked in the popup like the one before it.
       if (this.live() === s && this.consentIdle(id) && s.touching) {
         await s.touching.catch(() => undefined);
         if (this.live() === s) await this.refreshPolicy().catch(() => undefined);
@@ -4249,44 +4262,25 @@ export class Vault {
   }
 
   /**
-   * D971 (D539 as it worked before D967, on the stored last-use time): the API just said this session's consent is
-   * `'idle'`, meaning nobody has pressed anything in Journear's own window for this sign-in within the person check's
-   * limit (2 hours, or the app's idle limit when shorter). If the request is one the consent would have signed with
-   * nobody asked, the session ends here as at its expiry: the key is zeroed, the record deleted, the share revoked
-   * (best effort), other tabs told, `sessionExpired`, and the request is refused. The next step is a new sign-in.
-   * This is "a session that only auto-approves ends after 2 hours without a person", and it is how a quiet tab woken
-   * by a covered request with nobody there ends too. A request the consent doesn't cover returns, and goes to the
-   * approval popup like any other; an approval pressed there is a person's use, and auto-approve works again after it.
+   * D971, the person check of a session with no server share (`'none'` mode: no saved sign-in, so the API stores no
+   * last-use time and answers `'active'` for its consent): true while a person's press in this tab for this session
+   * (`personSeen`: the sign-in, a pressed approval, an Allow) is younger than the person check's limit. Read in
+   * `tryAutoSign`, in the same turn as the signature: once it is false the consent still stands and nothing is
+   * auto-signed under it; the request is asked in the approval popup, and the Approve there (a press: `maybeTouch`)
+   * makes it true again. A session with a share never asks this: its tab forgets every press at a reload, and another
+   * tab's press counts too, so the API's stored time is what is asked.
    *
-   * A CHOICE, the conservative reading of D539 ("auto-signing stops, and the session ends"), marked for the Tech Lead
-   * in D971: the milder alternative is to return here in every case, so the covered request is asked in the approval
-   * popup and one press brings auto-approve back with no new sign-in.
+   * The larger of two clocks, as `consentConfirmed`: the vault's corrected wall clock, which counts the time a device
+   * sleeps, and the monotonic timer, which a device clock set back doesn't move. Both live in the vault's own frame:
+   * the partner page can read or set neither. No press on record is nobody.
    *
-   * Held back (the request goes to the popup instead) while this tab itself saw a person's press within the limit:
-   * the API hears of an approval through a touch, sent at most once per TOUCH_EVERY_MS and possibly still on its way
-   * or lost, so its time can be up to that much behind. `personSeen` only ever holds an end back; it never lets
-   * anything be auto-signed.
+   * What can't refresh it: `personSeen` is written at a sign-in, at a pressed approval and at an Allow, nowhere else.
+   * A covered request restarts the in-memory idle limit (`lastActivityAt`: how long the key stays in memory), which
+   * is another field with another purpose; it arms no timer and writes nothing that this reads.
    */
-  private async endIfNobodyThere(s: Session, subject: ReturnType<typeof approvalSubject>, policy: PolicyInForce): Promise<void> {
+  private personHere(s: Session): boolean {
     const seen = s.personSeen;
-    if (seen && Math.max(this.clock.now() - seen.at, this.perfNow() - seen.perf) < this.personCheckMs()) return;
-    const covered = await this.withConsent(s, async (c) => {
-      const now = this.clock.now();
-      return { value: consentActive(c, policy, now, s.expiresAtMs) && matchAutoApprovePolicy(policy.policy, subject, { usage: c, nowMs: now }).ok };
-    });
-    if (this.live() !== s) throw sessionEnded(s);
-    if (!covered) return;
-    const share = s.share;
-    this.endSession(false);
-    if (share) {
-      await this.deleteRecordIf(s).catch(() => undefined);
-      this.broadcastRevoked(share.shareId);
-      void this.startLogoutRevoke({ keyPair: s.keyPair, share: { shareId: Uint8Array.from(share.shareId), counter: share.counter } }).catch(() => undefined);
-    }
-    this.emit('sessionExpired', null);
-    this.emit('accountsChanged', { addresses: null });
-    // 4100, as a request to a session that is over gets (and as a refused wake's request gets): "sign in again".
-    throw new VaultError(ErrorCode.unauthorized, NOBODY_THERE_MESSAGE);
+    return !!seen && Math.max(this.clock.now() - seen.at, this.perfNow() - seen.perf) < this.personCheckMs();
   }
 
   /** Clears the local consent if it is still `id` (another tab may have replaced it since). */
@@ -4354,7 +4348,8 @@ export class Vault {
       return false;
     }
     this.declinedPolicyId = null;
-    // An Allow is a person's press (the register below tells the API, which writes the share's `last_approved_at`).
+    // An Allow is a person's press (the register below tells the API, which writes the share's `last_approved_at`;
+    // with no server share this is the tab's own record of it, see `personHere`).
     s.personSeen = { at: this.clock.now(), perf: this.perfNow() };
     const consentId = randomHex128();
     try {

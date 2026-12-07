@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-04 (the default limits; auto-approve needs the user every 2 hours; `hana.account()` after a link; the Support ID address item; not deployed), SDK 0.5.3.
+Last verified against code: 2026-12-07 (after 2 hours with no approval, auto-approve asks the user once and nobody is signed out; the default limits; not deployed), SDK 0.5.3.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -335,11 +335,10 @@ and no code of yours changes. **Not yet live on `sandbox-dev`**; Journear will t
 
 - Users now stay signed in for about a day (23 hours 50 minutes), where before it was 12 hours, or 2 hours without use.
 - Every existing app moves to the new limits. To set shorter ones, use **Login & sessions**.
-- With auto-approve on, a request is signed with no popup only while the user has pressed something in a Journear
-  Passport window in the last 2 hours (or your idle limit, if shorter): the sign-in, Approve, or Allow. After that,
-  the next such request ends the session. The user signs in again, and must also allow auto-approve again, because
-  the consent belonged to the sign-in that ended. Before, opening your page counted too, and the limit was your idle
-  limit ([section 9](#9-auto-approve-policies)).
+- With auto-approve on: after 2 hours with no approval from the user (or your idle limit, if shorter), the next
+  request auto-approve would have signed shows the approval window once. The user presses Approve and auto-approve
+  goes on. Nobody is signed out. Before, opening your page counted as the user being there, and the limit was your
+  idle limit ([section 9](#9-auto-approve-policies)).
 - No code change needed. If a request fails because Journear Passport can't be reached, let the user try again in a few seconds.
 
 **0.5.1** (after 0.5.0, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
@@ -2124,20 +2123,19 @@ stops auto-approve in Journear Passport on another device, an open tab stops aut
 appears for the next matching request. Requests go to the popup the same way while Journear Passport's API can't be reached; your
 page needs no code for this.
 
-**Auto-approve needs your user to be there now and then.** A request is signed with no popup only while the user
-has pressed something in a Journear Passport window in the last 2 hours (or within your app's idle limit, if that is
-shorter): the sign-in, Approve on a request, or Allow on the consent screen. Auto-signed requests don't count, and
-neither does opening or reloading your page, because your page can do those with nobody there.
+**Auto-approve asks for your user now and then.** After 2 hours with no approval from the user (or your app's idle
+limit, if that is shorter), the next request auto-approve would have signed shows the normal approval window once.
+The user presses Approve, the request is signed, and auto-approve goes on. The user stays signed in and is not asked
+to allow auto-approve again.
 
-When that time has run out, the next request auto-approve would have signed is not signed. The session ends:
-`sessionExpired` fires, the request rejects with code 4100, and the user signs in again. They must also allow
-auto-approve again (the consent belonged to the sign-in that ended), so call `requestAutoApprove()` after the new
-sign-in, or let the first matching request show the consent screen. A request your policy doesn't
-cover is not affected: it opens the normal popup, and the user's Approve there starts the 2 hours again, with no new
-consent. `autoApproveStatus()` doesn't show this: it still returns the consent. If your app runs for longer than 2
-hours on auto-approve alone, plan for that sign-in, and show `error.userMessage` when it comes. The 2 hours can run
-up to 10 minutes long or short. With `'none'` persistence there is no such check today: auto-approve goes on until
-the session ends (with the tab, or at your session limit).
+What counts as an approval: the sign-in, Approve on a request, or Allow on the consent screen. Auto-signed requests
+don't count, and neither does opening or reloading your page, because your page can do those with nobody there.
+
+Your page needs no code for this. The request resolves when the user approves, and rejects with `4001` if they
+decline, like any request that shows the window. If you send it outside a click, the user sees the "Review in
+Journear Passport" button first, as for any request that needs approval. `autoApproveStatus()` still returns the
+consent while this happens. The 2 hours can run up to 10 minutes long or short; with `'none'` persistence they are
+exact.
 
 ## 10. React
 

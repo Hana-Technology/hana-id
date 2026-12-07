@@ -213,7 +213,7 @@ test('stopping auto-approve in Hana Home stops auto-signing in the open partner 
   expect(await status(page)).toBe('logged_out');
 });
 
-test('auto-approve needs a person (D971): with the API’s time of the last press 2 h 1 min old, the next covered request signs nothing and ends the session; a request the policy doesn’t cover is asked first, and its Approve brings auto-approve back', async ({ page, browserName, google }) => {
+test('auto-approve needs a person (D971): with the API’s time of the last press 2 h 1 min old, the next covered request is asked in the approval window; Approve brings auto-approve back with no sign-out and no new Allow, and the same after a reload', async ({ page, browserName, google }) => {
   test.setTimeout(180_000);
   ownAccount(google, 'idle');
   const app = await newApp({ name: 'Person check E2E', scopeId: `homeidle${browserName}`, settings: { autoApprovePolicy: AUTO_POLICY } });
@@ -234,44 +234,56 @@ test('auto-approve needs a person (D971): with the API’s time of the last pres
   expect(row!.lastOpenedAtMs).not.toBeNull();
   expect(row!.lastApprovedAtMs).toBeGreaterThanOrEqual(row!.lastOpenedAtMs!);
   expect(Date.now() - row!.lastApprovedAtMs!).toBeLessThan(120_000);
+  const autoApprove = () => page.evaluate(() => (window as unknown as { e2e: { hana: { autoApproveStatus(): Promise<unknown> } } }).e2e.hana.autoApproveStatus());
+  const lastApprovedAgeMs = async () => Date.now() - ((await shares(app))[0]!.lastApprovedAtMs ?? 0);
+
+  /** A covered request that is asked: the normal approval window (no consent screen), approved by the person. */
+  const askedAndApproved = async (name: string, nonce: number) => {
+    const asked = await deposit(page, name, nonce);
+    await expect(asked.getByRole('button', { name: 'Allow', exact: true })).toHaveCount(0);
+    await approve(asked);
+    expect(await okValue(page, name)).toMatchObject({ valid: true });
+    // The press is told to the API at once, whatever the tab's 10-minute window.
+    await expect.poll(lastApprovedAgeMs, { timeout: 10_000 }).toBeLessThan(60_000);
+    await asked.close().catch(() => undefined);
+    await page.waitForTimeout(800);
+  };
 
   // 2 h 1 min with nobody pressing anything (the stored time is moved back: a test can't wait). The vault's last
   // `active` answer is good for 10 s, so the next request is sent after that.
   expect(await ageLastApproved(app, 2 * 3_600_000 + 60_000)).toBe(1);
   await page.waitForTimeout(10_500);
-  // A request the policy doesn't cover: the approval window, nothing ended. Approve is a person's press.
-  const askedP = page.waitForEvent('popup');
-  await clickAction(page, 'other', 'ethSignTx', { ...depositTx(1), to: '0x00000000000000000000000000000000000000aa' });
-  const asked = await askedP;
-  await approve(asked);
-  expect(await okValue(page, 'other')).toMatchObject({ valid: true });
-  expect(await status(page)).toBe('logged_in');
-  await expect.poll(async () => Date.now() - ((await shares(app))[0]!.lastApprovedAtMs ?? 0), { timeout: 10_000 }).toBeLessThan(60_000);
-  // Auto-approve works again under the same consent, with no new Allow.
-  await asked.close().catch(() => undefined);
-  await page.waitForTimeout(800);
+  // Still shown as granted: it now means "will ask once".
+  expect(await autoApprove()).not.toBeNull();
+  await askedAndApproved('asked1', 1);
+  // Auto-approve works again under the same consent: signed with nobody asked.
   await closeOf(await deposit(page, 'auto2', 2), 10_000);
   expect(await okValue(page, 'auto2')).toMatchObject({ valid: true });
 
-  // Again 2 h 1 min with nobody, and the user comes back to the page (a reload: this tab has then seen no press
-  // itself, and opening the app is not one). Still signed in; but the next request is a covered one, so nothing is
-  // signed and the session ends.
+  // Again 2 h 1 min with nobody, and the user comes back to the page (a reload: opening the app is no press). Still
+  // signed in, auto-approve still shown as granted; the next covered request is asked, once.
   expect(await ageLastApproved(app, 2 * 3_600_000 + 60_000)).toBe(1);
   await page.reload();
   await waitReady(page);
   expect(await status(page)).toBe('logged_in');
-  const ended = await deposit(page, 'idle', 3);
-  expect(await errorCode(page, 'idle')).toBe(4100);
-  await expect.poll(() => status(page), { timeout: 10_000 }).toBe('logged_out');
-  await ended.close().catch(() => undefined);
-  await expect.poll(async () => (await shares(app))[0]!.revoked, { timeout: 10_000 }).toBe(true);
-  // A reload stays signed out, and after a new sign-in auto-approve has to be allowed again (the consent belonged to
-  // the sign-in that ended).
+  expect(await lastApprovedAgeMs()).toBeGreaterThan(2 * 3_600_000);
+  expect(await autoApprove()).not.toBeNull();
+  await askedAndApproved('asked2', 3);
+  await closeOf(await deposit(page, 'auto3', 4), 10_000);
+  expect(await okValue(page, 'auto3')).toMatchObject({ valid: true });
+
+  // Nobody was signed out at any point: the same sign-in (one share, not revoked), no disconnect told to the page,
+  // and one more reload is still signed in with auto-approve working.
+  expect(await status(page)).toBe('logged_in');
+  expect(await disconnects(page)).toEqual([]);
+  const after = await shares(app);
+  expect(after).toHaveLength(1);
+  expect(after[0]!.revoked).toBe(false);
   await page.reload();
   await waitReady(page);
-  expect(await status(page)).toBe('logged_out');
-  await login(page, { name: 'login2' });
-  expect(await page.evaluate(() => (window as unknown as { e2e: { hana: { autoApproveStatus(): Promise<unknown> } } }).e2e.hana.autoApproveStatus())).toBeNull();
+  expect(await status(page)).toBe('logged_in');
+  await closeOf(await deposit(page, 'auto4', 5), 10_000);
+  expect(await okValue(page, 'auto4')).toMatchObject({ valid: true });
 });
 
 test('signing a device out in Hana Home ends an open tab of an app with no policy within about a minute, by itself', async ({ page, context, browserName, google }) => {

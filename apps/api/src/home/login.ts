@@ -319,9 +319,9 @@ async function holdsActiveRow(env: Pick<Env, 'DB'>, scopeId: string, identity: {
  * The day's alert (D541): one `home_budget_high` security event, which the admin's Security & monitoring view shows and its
  * feed emails. A fixed id per day, so at most one row. Counts only: no `sub`, path, scope or address. Never throws.
  */
-async function noteBudgetHigh(env: Pick<Env, 'DB'>, day: string, derives: number, ceiling: number, requestId: string): Promise<void> {
+export async function noteBudgetHigh(env: Pick<Env, 'DB'>, day: string, derives: number, ceiling: number, requestId: string): Promise<void> {
   try {
-    await env.DB.prepare("INSERT OR IGNORE INTO security_events (id, detected_at, kind, detail_json) VALUES (?1, ?2, 'home_budget_high', ?3)")
+    await env.DB.prepare("INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES (?1, ?2, 'home_budget_high', ?3) ON CONFLICT (id) DO NOTHING")
       .bind(await eventId('home_budget_high', day), Date.now(), JSON.stringify({ day, derives, ceiling, thresholdPct: HOME_USAGE_ALERT_PCT }))
       .run();
   } catch {

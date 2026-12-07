@@ -64,7 +64,7 @@ export async function noteNeonWake(env: Pick<Env, 'DB' | 'NEON_PLAN'>, startMs: 
     for (const t of NEON_ALERT_PCTS) {
       if (t <= row.alerted || t > level) continue;
       const detail = { month, threshold: t, hoursUsed: Math.round(hours * 10) / 10, allowanceHours: plan.computeHoursPerMonth, computeUnits: plan.computeUnits, estimate: true };
-      await env.DB.prepare("INSERT OR IGNORE INTO security_events (id, detected_at, kind, detail_json) VALUES (?1, ?2, 'neon_compute_high', ?3)")
+      await env.DB.prepare("INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES (?1, ?2, 'neon_compute_high', ?3) ON CONFLICT (id) DO NOTHING")
         .bind(await eventId('neon_compute_high', month, String(t)), now, JSON.stringify(detail))
         .run();
     }

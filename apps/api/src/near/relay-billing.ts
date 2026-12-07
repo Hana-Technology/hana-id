@@ -539,7 +539,7 @@ export async function checkNearBillingLate(env: Env, now: number = Date.now()): 
   const counts = { misses, parked, notFinal, unmirrored, unrecordedLast };
   if (Object.values(counts).some((n) => n > 0)) {
     try {
-      await env.DB.prepare("INSERT OR IGNORE INTO security_events (id, detected_at, kind, detail_json) VALUES (?1, ?2, 'near_billing_late', ?3)")
+      await env.DB.prepare("INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES (?1, ?2, 'near_billing_late', ?3) ON CONFLICT (id) DO NOTHING")
         .bind(await eventId('near_billing_late', String(Math.floor(now / DAY) * DAY)), now, JSON.stringify(counts))
         .run();
     } catch {

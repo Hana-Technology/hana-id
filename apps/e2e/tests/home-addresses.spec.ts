@@ -67,7 +67,12 @@ async function expectNothingOf(home: Page, ...addresses: string[]): Promise<void
     html: document.documentElement.outerHTML,
     names: [...document.querySelectorAll('*')].map((e) => [e.getAttribute('aria-label'), e.getAttribute('title'), e.getAttribute('alt')].filter(Boolean).join(' ')).join('\n'),
   }));
-  const words = `${html}\n${names}`.split(/[^0-9A-Za-z]+/u).filter((w) => w.length >= 4);
+  // All-digit words are left out of this pass: the stack's own ports (`localhost:5240` with HANA_E2E_PORT_BASE 5210)
+  // and other numbers in the page share runs with an address's digits by chance (a run "5240" of a random address made
+  // this flake). What that misses: a piece of an address made only of 4 to 7 digits, shown as a word of its own (an
+  // EVM address's `0x5290…` cut to `5290`, or a 7-digit run of a NEAR account). Any 8 or more characters of an address,
+  // digits only or not, are still caught by the raw pass below.
+  const words = `${html}\n${names}`.split(/[^0-9A-Za-z]+/u).filter((w) => w.length >= 4 && !/^[0-9]+$/u.test(w));
   for (const a of addresses) {
     const own = new Set(a);
     const candidates = words.filter((w) => [...w].every((c) => own.has(c)));

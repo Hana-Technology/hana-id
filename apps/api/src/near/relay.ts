@@ -311,10 +311,10 @@ async function reserveBudget(env: Env, ctx: Ctx, app: App, config: NearRelayConf
 }
 
 /** One `near_relay_budget_high` security event per UTC day (a fixed id). Amounts only. Never throws. */
-async function noteBudgetHigh(env: Env, ctx: Ctx, spent: bigint, budget: bigint, now: number): Promise<void> {
+export async function noteBudgetHigh(env: Env, ctx: Ctx, spent: bigint, budget: bigint, now: number): Promise<void> {
   const day = new Date(Math.floor(now / DAY) * DAY).toISOString().slice(0, 10);
   try {
-    await env.DB.prepare("INSERT OR IGNORE INTO security_events (id, detected_at, kind, detail_json) VALUES (?1, ?2, 'near_relay_budget_high', ?3)")
+    await env.DB.prepare("INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES (?1, ?2, 'near_relay_budget_high', ?3) ON CONFLICT (id) DO NOTHING")
       .bind(await eventId('near_relay_budget_high', day), now, JSON.stringify({ day, spentYocto: spent.toString(), budgetYocto: budget.toString(), thresholdPct: NEAR_RELAY_LIMITS.budgetAlertPct }))
       .run();
   } catch {

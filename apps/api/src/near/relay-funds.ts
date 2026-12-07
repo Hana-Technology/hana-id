@@ -30,7 +30,7 @@ export async function checkNearRelayFunds(env: Env, now: number = Date.now()): P
   if (balance !== null && balance >= config.lowBalanceYocto) return 0;
   const day = new Date(Math.floor(now / DAY_MS) * DAY_MS).toISOString().slice(0, 10);
   try {
-    const r = await env.DB.prepare("INSERT OR IGNORE INTO security_events (id, detected_at, kind, detail_json) VALUES (?1, ?2, 'near_relay_balance_low', ?3)")
+    const r = await env.DB.prepare("INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES (?1, ?2, 'near_relay_balance_low', ?3) ON CONFLICT (id) DO NOTHING")
       .bind(
         await eventId('near_relay_balance_low', config.account, day),
         now,

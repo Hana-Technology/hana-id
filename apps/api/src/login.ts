@@ -19,7 +19,7 @@ import { getAccount, getIdentity } from './link-views.ts';
 import { type LoginToken, verifyLoginToken } from './login-token.ts';
 import { log } from './log.ts';
 import { signerPanic } from './panics.ts';
-import { type FirstTimeHit, type RelaySlot, hitPasskeyFirstTime, isPasskeyVerifierMismatch, passkeyIpBlocked, passkeySeen, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, recordPasskeySuccess, reservePasskeyRelay } from './passkey/limits.ts';
+import { type FirstTimeHit, type RelaySlot, hitPasskeyFirstTime, isPasskeyVerifierMismatch, passkeyIpBlocked, passkeySeen, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, recordPasskeySuccess, reservePasskeyRelay, settledPasskeyRelay } from './passkey/limits.ts';
 import { forgetPasskeyConfig } from './passkey/chain.ts';
 import { PASSKEY_RELAY_MARGIN_MS, passkeyRequestKey, passkeysOn, verifyPasskeyLogin } from './passkey/verify.ts';
 import { recalledPanic, rememberPanic, requestKey } from './panic-cache.ts';
@@ -326,7 +326,14 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
       slot = taken;
     }
     // 9. The app's quota (plan per_minute / per_day), counted only now that the request passed every check (D100).
-    const quota = await appQuota(env, ctx, app);
+    let quota: Response | null;
+    try {
+      quota = await appQuota(env, ctx, app);
+    } catch (err) {
+      // Nothing relayed: the slot goes back whatever was thrown.
+      if (slot) await slot.settle(false);
+      throw err;
+    }
     if (quota) {
       // Not relayed after all: the first-time count and the slot are taken back.
       if (counted) await counted.undo();
@@ -336,29 +343,34 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
 
     const relayed = relay(env, 'session', { method: call.method, args: call.args }, requestId, { sessionPublicKey: req.sessionPublicKey, expiresAtMs: req.expiresAtMs, counter: 1 });
     const noted = firstSession(env, app, ctx, relayed, exec);
+    // A passkey relay's slot is settled on every path, and whether or not the caller is still there: the chain
+    // "relay, settle, record a mismatch" is handed to waitUntil before it is awaited (settledPasskeyRelay), a relay
+    // that throws settles as no verdict, and a slot nothing settles ends with its lease (PASSKEY_OPEN_LEASE_MS).
+    // A proof this API verified and the contract refused (passkey/limits.ts): an alarm, a count against this IP
+    // address and the app, and a fresh read of the passkey settings for the next proof.
     let result: RelayResult;
-    try {
+    if (slot) {
+      const settled = await settledPasskeyRelay(
+        slot,
+        exec,
+        relayed,
+        (r) => !r.ok && isPasskeyVerifierMismatch(env, r),
+        async (r, wasMismatch) => {
+          if (!wasMismatch || r.ok) return;
+          forgetPasskeyConfig();
+          await recordPasskeyMismatch(env, request, app, r.nearTx, r.error, Date.now(), requestId);
+        },
+      );
+      result = settled.result;
+    } else {
       result = await relayed;
-    } catch (err) {
-      // No answer at all: no verdict on the proof.
-      if (slot) await slot.settle(false);
-      throw err;
     }
     await noted;
-    // The slot is settled before anything else can return: kept only for a verifier mismatch.
-    const mismatch = passkey !== null && !result.ok && isPasskeyVerifierMismatch(env, result);
-    if (slot) await slot.settle(mismatch);
     lapRelay(ctx, result);
     // Whatever happened, the session (if any) is read from chain next time.
     forgetSession(req.sessionPublicKey);
     if (!result.ok && result.code === ALREADY_RELAYED) return reject(ctx, 409, 'session_exists', 'This session key is already in use');
     if (!result.ok) {
-      // A proof this API verified and the contract refused (passkey/limits.ts): an alarm, a count against this IP
-      // address and the app, and a fresh read of the passkey settings for the next proof.
-      if (mismatch) {
-        forgetPasskeyConfig();
-        await inBackground(exec, () => recordPasskeyMismatch(env, request, app, result.nearTx, result.error, Date.now(), requestId));
-      }
       const failure = loginFailure(env, result);
       if (typeof failure.body.code === 'string' && typeof failure.body.error === 'string') rememberPanic(panicKey, { status: failure.status, code: failure.body.code, error: failure.body.error });
       return done(ctx, failure.status, failure.body);

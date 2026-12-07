@@ -765,6 +765,47 @@ export class RateLimiter extends DurableObject<Env> {
   }
 
   /** Drops a marker (a reservation whose relay definitely did not execute). */
+  /**
+   * Leases: at most `max` holders of `name` at once, each until its own `untilMs` unless given back first (D972: a
+   * passkey relay in flight). Unlike a window count, a lease its holder never gives back (a cancelled request, an
+   * evicted Worker) frees itself at `untilMs`. One small record per name; ended leases are dropped at each call.
+   * `id` is the holder's own random id. False when `max` others hold one.
+   */
+  lease(name: string, max: number, id: string, untilMs: number, caller?: number): boolean {
+    const kv = this.ctx.storage.kv;
+    const now = this.clock(caller);
+    const held = this.liveLeases(name, now);
+    if (!(id in held) && Object.keys(held).length >= max) return false;
+    held[id] = untilMs;
+    kv.put(`lease:${name}`, held);
+    return true;
+  }
+
+  /** Gives a lease back. A lease that has ended or was never taken: nothing. */
+  unlease(name: string, id: string): void {
+    const held = this.liveLeases(name, this.clock());
+    if (!(id in held)) return;
+    delete held[id];
+    if (Object.keys(held).length > 0) this.ctx.storage.kv.put(`lease:${name}`, held);
+    else this.ctx.storage.kv.delete(`lease:${name}`);
+  }
+
+  /** Keeps a lease until `untilMs` instead of its own end (it then counts against `max` until then), held or not. */
+  holdLease(name: string, id: string, untilMs: number): void {
+    const held = this.liveLeases(name, this.clock());
+    held[id] = untilMs;
+    this.ctx.storage.kv.put(`lease:${name}`, held);
+  }
+
+  /** How many leases of `name` are held now. */
+  leases(name: string, caller?: number): number {
+    return Object.keys(this.liveLeases(name, this.clock(caller))).length;
+  }
+
+  private liveLeases(name: string, now: number): Record<string, number> {
+    return Object.fromEntries(Object.entries(this.ctx.storage.kv.get<Record<string, number>>(`lease:${name}`) ?? {}).filter(([, until]) => until > now));
+  }
+
   release(key: string): void {
     this.ctx.storage.kv.delete(`mark:${key}`);
   }

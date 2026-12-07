@@ -1886,7 +1886,7 @@ relayer's NEAR, the MPC's work and the contract's storage, never a wallet. The w
 | A proof the API accepted and the contract refused with a text that is none of its refusals of today raises `passkey_verifier_mismatch`; three from an address block it for an hour. A refusal that is one of the contract's refusals of today (the session's times, the registry, a link state, a pause) never counts | `isPasskeyVerifierMismatch`, `recordPasskeyMismatch`; the mismatch tests; `signer-panics.test.ts` |
 | **No outsider's requests can stop an app today** (the Tech Lead, 2026-12-07): the app's mismatch count only marks the event (`overThreshold`). An automatic stop is written only for refusals in `PASSKEY_VERIFIER_PANICS` (the contract's own passkey refusals; empty until the contract piece), lifts by itself after an hour, and never replaces a person's stop. A person's stop (a row with no `expires_at`) holds until deleted | `recordPasskeyMismatch`, `passkeyStopped`; "the brake only alerts", "the automatic stop, as it will work", "a stop a person writes"; `migration-0039.test.ts` |
 | The first ES256 check runs at the Worker's startup only where `PASSKEYS` is on, and can never stop the Worker from starting: a wrong answer or a throw is logged once and the check falls back to first use. It uses a throwaway test key and a fixed label, nothing of a user | `passkey/warm.ts`; "the first ES256 check is made when the Worker starts" |
-| Requests sent side by side cannot outrun those counts: every passkey relay takes a slot per address (3) and per app (20) before it is sent; a mismatch keeps the address's for the rest of the hour and never the app's | `reservePasskeyRelay`; "six at once from one address" |
+| Requests sent side by side cannot outrun those counts: every passkey relay takes a slot per address (3) and per app (20) before it is sent; a mismatch keeps the address's for an hour and never the app's. A slot is a lease of 90 s, settled on every path (a throw, a caller who hangs up: the settle runs in a chain held by `waitUntil`), so nobody can hold an app's or an address's slots by abandoning requests | `reservePasskeyRelay`, `settledPasskeyRelay`, `RateLimiter.lease`; "an open-relay slot is a lease" tests; "six at once from one address" |
 | A stopped app and a blocked address are refused before anything is read from the chain | `passkeyStopped`, `passkeyIpBlocked` ahead of `verifyPasskeyLogin`; "refused before the chain is read" |
 | A passkey session's end is at least 60 s from now and at most 24 h less 60 s, and a waiting passkey address counts 60 s after its time: nothing the contract would refuse on the block's time is relayed | `toLogin`, `PASSKEY_ORIGIN_MARGIN_MS`; the two margin tests |
 | Nothing of a proof is logged, stored or sent back: not its text, the key, the `sub`, the fingerprint or the credential id. What a passkey sign-in stores: its `passkey_seen` row (a hash); the usage event every login writes (the keyed user id, as for tokens); for a key export the `key_exported` row (an internal id); events hold the app, the public transaction hash and counts. **No wallet directory row** (`end_users`, `end_user_identities`, which keep a `sub` in clear) and so no Support ID, until the directory's passkey part is built | "nothing of a proof reaches the logs or an answer"; migration 0039's CHECK on `key_hash` |
@@ -1926,6 +1926,15 @@ Known limits, all open while the switch is off:
   minute on the free plan); a stopped app or a blocked address costs no read.
 - **An app's open relays (20)** bound how many passkey sign-ins it can have in flight at once; a busy app would see
   `429` "try again shortly". The figure is the build's.
+- **Slots nobody settles** (the automated review of PR 213's second push: as first built a slot was an hourly count,
+  so requests abandoned mid-relay could hold an app's 20 for the rest of the hour). Now a slot is a lease of 90 s
+  and is settled on every path. What can still be left unsettled, and for how long: (a) a request cancelled, or its
+  Worker evicted, between the reserve and the relay's start (the app's quota check, milliseconds): 90 s; (b) a
+  relay still unanswered when `waitUntil`'s allowance after a hang-up runs out (about 30 s), or whose Worker is
+  evicted mid-relay: until 90 s after the reserve; (c) a limiter that cannot be reached at the settle: the same
+  90 s. In each case one address holds at most its own 3 slots, so 3 of an app's 20; filling all 20 takes 7
+  addresses each abandoning 3 requests every 90 s, and it ends 90 s after they stop. The address's slot after a
+  **mismatch** is kept on purpose for an hour.
 - **A waiting passkey address is read as an addition** to the list in force. If the contract piece makes a waiting
   change a replacement list, the API would go on accepting an address the contract dropped; each such proof would be a
   paid refusal and count as a mismatch (`passkey-spec.md` "To confirm" 26).

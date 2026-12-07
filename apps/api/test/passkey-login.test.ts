@@ -10,7 +10,7 @@ import { hex } from '../src/bytes.ts';
 import { ipKey, limiter } from '../src/handlers.ts';
 import { clearPanicCache } from '../src/panic-cache.ts';
 import { PASSKEY_ORIGIN_MARGIN_MS, PasskeyViewError, forgetPasskeyConfig, parsePasskeyConfig, parsePasskeyRecord } from '../src/passkey/chain.ts';
-import { PASSKEY_AUTO_STOP_MS, PASSKEY_FIRST_TIME, PASSKEY_MISMATCH, PASSKEY_OPEN, PASSKEY_VERIFIER_PANICS, isListedPasskeyRefusal, isPasskeyVerifierMismatch, passkeyFirstLimiterKey, passkeyOpenLimiterKey, passkeySeenKey, passkeyStopped, recordPasskeyMismatch } from '../src/passkey/limits.ts';
+import { PASSKEY_AUTO_STOP_MS, PASSKEY_FIRST_TIME, PASSKEY_MISMATCH, PASSKEY_OPEN, PASSKEY_OPEN_APP_LEASE, PASSKEY_OPEN_IP_LEASE, PASSKEY_OPEN_LEASE_MS, PASSKEY_VERIFIER_PANICS, isListedPasskeyRefusal, isPasskeyVerifierMismatch, passkeyFirstLimiterKey, passkeyOpenLimiterKey, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, reservePasskeyRelay, settledPasskeyRelay } from '../src/passkey/limits.ts';
 import { env as startupEnv } from 'cloudflare:workers';
 import { PASSKEY_WARM, passkeyKnownAnswer, warmPasskeyVerifier } from '../src/passkey/warm.ts';
 import { SIGNER_PANICS_BEFORE_PASSKEYS } from '../src/passkey/signer-panics.ts';
@@ -573,7 +573,7 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
     expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }))).status).toBe(200);
     expect((await login(app, await passkeyLoginBody(es256Passkey(), app.scope))).status).toBe(200);
     // The mismatches used none of the app's open relays up.
-    expect((await limiter(env, passkeyOpenLimiterKey(app.id)).hit([{ name: 'hour', windowMs: 3_600_000, max: PASSKEY_OPEN.perApp }], Date.now(), PASSKEY_OPEN.perApp)).ok).toBe(true);
+    expect(await limiter(env, passkeyOpenLimiterKey(app.id)).leases(PASSKEY_OPEN_APP_LEASE, Date.now())).toBe(0);
   });
 
   it('a stop a person writes holds until it is deleted (503 for everyone, other sign-in methods and other apps go on); one with an end lifts by itself', async () => {
@@ -697,8 +697,8 @@ describe('open relays: requests sent side by side cannot outrun the mismatch cou
     near.refuseWith = null;
     expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip })).status).toBe(200);
     // Both objects are back at nothing open: the whole allowance is there.
-    expect((await ipLimiter(ip).hit([{ name: 'passkey-open:hour', windowMs: 3_600_000, max: PASSKEY_OPEN.perIp }], Date.now(), PASSKEY_OPEN.perIp)).ok).toBe(true);
-    expect((await limiter(env, passkeyOpenLimiterKey(app.id)).hit([{ name: 'hour', windowMs: 3_600_000, max: PASSKEY_OPEN.perApp }], Date.now(), PASSKEY_OPEN.perApp)).ok).toBe(true);
+    expect(await ipLimiter(ip).leases(PASSKEY_OPEN_IP_LEASE, Date.now())).toBe(0);
+    expect(await limiter(env, passkeyOpenLimiterKey(app.id)).leases(PASSKEY_OPEN_APP_LEASE, Date.now())).toBe(0);
 
     const plan = `plan_${uid()}`;
     await seedPlan(plan, 1, 1000, 100);
@@ -708,22 +708,149 @@ describe('open relays: requests sent side by side cannot outrun the mismatch cou
     const ip2 = newIp();
     expect((await login(small, await passkeyLoginBody(smallKnown, small.scope, { form: 'ordinary' }), { ip: ip2 })).status).toBe(200);
     for (let i = 0; i < PASSKEY_OPEN.perIp + 2; i++) expect((await login(small, await passkeyLoginBody(smallKnown, small.scope, { form: 'ordinary' }), { ip: ip2 })).status).toBe(429);
-    expect((await ipLimiter(ip2).hit([{ name: 'passkey-open:hour', windowMs: 3_600_000, max: PASSKEY_OPEN.perIp }], Date.now(), PASSKEY_OPEN.perIp)).ok).toBe(true);
+    expect(await ipLimiter(ip2).leases(PASSKEY_OPEN_IP_LEASE, Date.now())).toBe(0);
   });
 
   it('an app with its open relays used up refuses a further passkey relay 429 `passkey_busy`, and takes nothing from the caller', async () => {
     await startOfMinuteClock();
     const known = es256Passkey();
     const { app, near } = await setup([known]);
-    await limiter(env, passkeyOpenLimiterKey(app.id)).hit([{ name: 'hour', windowMs: 3_600_000, max: PASSKEY_OPEN.perApp }], Date.now(), PASSKEY_OPEN.perApp);
+    for (let i = 0; i < PASSKEY_OPEN.perApp; i++) expect(await limiter(env, passkeyOpenLimiterKey(app.id)).lease(PASSKEY_OPEN_APP_LEASE, PASSKEY_OPEN.perApp, `held_${i}`, Date.now() + PASSKEY_OPEN_LEASE_MS, Date.now())).toBe(true);
     const ip = newIp();
     const res = await login(app, await passkeyLoginBody(es256Passkey(), app.scope), { ip });
     expect(res.status).toBe(429);
     expect(await json(res)).toMatchObject({ code: 'rate_limited', reason: 'passkey_busy', error: 'Too many passkey sign-ins for this app at once, try again shortly' });
     expect(res.headers.get('retry-after')).toBe('5');
     expect(near.sent).toEqual([]);
-    expect((await ipLimiter(ip).hit([{ name: 'passkey-open:hour', windowMs: 3_600_000, max: PASSKEY_OPEN.perIp }], Date.now(), PASSKEY_OPEN.perIp)).ok).toBe(true);
+    expect(await ipLimiter(ip).leases(PASSKEY_OPEN_IP_LEASE, Date.now())).toBe(0);
     expect((await ipLimiter(ip).hit([{ name: 'passkey-first:hour', windowMs: 3_600_000, max: PASSKEY_FIRST_TIME.perIpHour }], Date.now(), PASSKEY_FIRST_TIME.perIpHour)).ok).toBe(true);
+  });
+});
+
+describe('an open-relay slot is a lease, settled on every path (the review of PR 213’s second push)', () => {
+  const requestFrom = (ip: string) => new Request('https://api.test/v1/login', { headers: { 'cf-connecting-ip': ip } });
+  const open = async (appId: string, ip: string, at = Date.now()) => ({ ip: await ipLimiter(ip).leases(PASSKEY_OPEN_IP_LEASE, at), app: await limiter(env, passkeyOpenLimiterKey(appId)).leases(PASSKEY_OPEN_APP_LEASE, at) });
+  const take = async (appId: string, ip: string, at = Date.now()) => {
+    const slot = await reservePasskeyRelay(env, requestFrom(ip), { id: appId }, at, 'req_test');
+    if (!slot.ok) throw new Error(`no slot: ${slot.limit}`);
+    return slot;
+  };
+
+  it('a throw between the reserve and the settle: the relay rejecting, or the mismatch test itself throwing, gives both slots back and throws on; settling twice counts once', async () => {
+    await startOfMinuteClock();
+    const { app } = await setup();
+    const ip = newIp();
+    await expect(settledPasskeyRelay(await take(app.id, ip), undefined, Promise.reject(new Error('relay broke')), () => true)).rejects.toThrow('relay broke');
+    expect(await open(app.id, ip)).toEqual({ ip: 0, app: 0 });
+    await expect(
+      settledPasskeyRelay(await take(app.id, ip), undefined, Promise.resolve('answer'), () => {
+        throw new Error('judge broke');
+      }),
+    ).rejects.toThrow('judge broke');
+    expect(await open(app.id, ip)).toEqual({ ip: 0, app: 0 });
+    // What runs after the settle (the mismatch's record) may throw: the answer still comes back, the slot is settled.
+    expect(await settledPasskeyRelay(await take(app.id, ip), undefined, Promise.resolve('answer'), () => false, () => Promise.reject(new Error('record broke')))).toEqual({ result: 'answer', mismatch: false });
+    expect(await open(app.id, ip)).toEqual({ ip: 0, app: 0 });
+    const slot = await take(app.id, ip);
+    const other = await take(app.id, ip);
+    await slot.settle(false);
+    await slot.settle(true);
+    await slot.settle(false);
+    expect(await open(app.id, ip)).toEqual({ ip: 1, app: 1 });
+    await other.settle(false);
+    expect(await open(app.id, ip)).toEqual({ ip: 0, app: 0 });
+  });
+
+  it('the caller hangs up mid-relay: nobody awaits the answer, and the chain handed to waitUntil still settles the slot when the relay answers; a mismatch is still recorded and still keeps the address’s slot', async () => {
+    await startOfMinuteClock();
+    const { app } = await setup();
+    const target = { id: app.id, org_id: 'org_legacy', scope_id: app.scope };
+    for (const refused of [false, true]) {
+      const ip = newIp();
+      const kept: Promise<unknown>[] = [];
+      const exec = { waitUntil: (p: Promise<unknown>) => void kept.push(p) };
+      let answer!: (r: { ok: boolean; nearTx: string; error: string }) => void;
+      const relayed = new Promise<{ ok: boolean; nearTx: string; error: string }>((r) => (answer = r));
+      // The handler's own await is dropped with the request: the returned promise is deliberately not awaited.
+      void settledPasskeyRelay(
+        await take(app.id, ip),
+        exec,
+        relayed,
+        (r) => !r.ok,
+        async (r, mismatch) => {
+          if (mismatch) await recordPasskeyMismatch(env, requestFrom(ip), target, r.nearTx, r.error, Date.now(), `req_${r.nearTx}`);
+        },
+      ).catch(() => undefined);
+      expect(kept).toHaveLength(1);
+      expect(await open(app.id, ip)).toEqual({ ip: 1, app: 1 });
+      const nearTx = `tx_hangup_${refused ? 'refused' : 'ok'}`;
+      answer({ ok: !refused, nearTx, error: refused ? 'Smart contract panicked: a passkey refusal' : '' });
+      await Promise.all(kept);
+      // The app's slot is always back; the address's is kept only by the mismatch, for an hour.
+      expect(await open(app.id, ip)).toEqual({ ip: refused ? 1 : 0, app: 0 });
+      expect((await events(app.id, 'passkey_verifier_mismatch')).filter((e) => e.detail.nearTx === nearTx)).toHaveLength(refused ? 1 : 0);
+      if (refused) {
+        expect(await ipLimiter(ip).leases(PASSKEY_OPEN_IP_LEASE, Date.now() + PASSKEY_OPEN_LEASE_MS + 1)).toBe(1);
+        expect(await ipLimiter(ip).leases(PASSKEY_OPEN_IP_LEASE, Date.now() + 3_600_000 + 1000)).toBe(0);
+      }
+    }
+  });
+
+  it('the login handler hands the relay’s chain to waitUntil, so a hang-up cannot stop the settle', async () => {
+    await startOfMinuteClock();
+    const known = es256Passkey();
+    const { app } = await setup([known]);
+    const ip = newIp();
+    const kept: Promise<unknown>[] = [];
+    const exec = { waitUntil: (p: Promise<unknown>) => void kept.push(p), passThroughOnException: () => undefined, props: {} } as unknown as ExecutionContext;
+    const before = kept.length;
+    const res = await call('/v1/login', { headers: { ...hanaHeaders(app), 'cf-connecting-ip': ip }, body: await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), env: PASSKEYS_ENV, exec });
+    expect(res.status).toBe(200);
+    expect(kept.length).toBeGreaterThan(before);
+    await Promise.all(kept);
+    expect(await open(app.id, ip)).toEqual({ ip: 0, app: 0 });
+  });
+
+  it('requests that never settle (cancelled, or their Worker evicted): one address holds at most its own three slots, another address and the app go on, and the slots free themselves after the lease', async () => {
+    await startOfMinuteClock();
+    const known = es256Passkey();
+    const { app, near } = await setup([known]);
+    const abuser = newIp();
+    const started = Date.now();
+    // Many requests from one address, each abandoned after its reserve: only three get a slot at all.
+    const got = await Promise.all(Array.from({ length: 30 }, () => reservePasskeyRelay(env, requestFrom(abuser), { id: app.id }, started, 'req_abandoned')));
+    expect(got.filter((g) => g.ok)).toHaveLength(PASSKEY_OPEN.perIp);
+    expect(got.filter((g) => !g.ok).every((g) => !g.ok && g.limit === 'ip')).toBe(true);
+    expect(await open(app.id, abuser)).toEqual({ ip: PASSKEY_OPEN.perIp, app: PASSKEY_OPEN.perIp });
+    // That address is refused meanwhile, without a relay; everyone else signs in, in this app and in others.
+    const busy = await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip: abuser });
+    expect([busy.status, (await json(busy)).reason]).toEqual([429, 'passkey_busy']);
+    expect(near.sent).toEqual([]);
+    for (let i = 0; i < 5; i++) expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }))).status, String(i)).toBe(200);
+    expect((await login(app, await passkeyLoginBody(es256Passkey(), app.scope))).status).toBe(200);
+    // Nothing gave the three back. Just before the lease ends they are still held; after it they are gone, with no
+    // one settling them, and the address signs in again.
+    expect(await open(app.id, abuser, started + PASSKEY_OPEN_LEASE_MS - 1000)).toEqual({ ip: PASSKEY_OPEN.perIp, app: PASSKEY_OPEN.perIp });
+    const later = started + PASSKEY_OPEN_LEASE_MS + 1000;
+    vi.spyOn(Date, 'now').mockReturnValue(later);
+    expect(await open(app.id, abuser, later)).toEqual({ ip: 0, app: 0 });
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip: abuser })).status).toBe(200);
+    expect(PASSKEY_OPEN_LEASE_MS).toBe(90_000);
+  });
+
+  it('even twenty abandoned requests from seven addresses hold an app’s slots only for the lease, never the hour', async () => {
+    await startOfMinuteClock();
+    const known = es256Passkey();
+    const { app } = await setup([known]);
+    const started = Date.now();
+    const addresses = Array.from({ length: 7 }, () => newIp());
+    let held = 0;
+    for (const a of addresses) for (let i = 0; i < PASSKEY_OPEN.perIp && held < PASSKEY_OPEN.perApp; i++, held++) await take(app.id, a, started);
+    expect(held).toBe(PASSKEY_OPEN.perApp);
+    const res = await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }));
+    expect([res.status, (await json(res)).error]).toEqual([429, 'Too many passkey sign-ins for this app at once, try again shortly']);
+    vi.spyOn(Date, 'now').mockReturnValue(started + PASSKEY_OPEN_LEASE_MS + 1000);
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }))).status).toBe(200);
   });
 });
 

@@ -19,8 +19,9 @@
 //    contract's passkey check exists (PASSKEY_VERIFIER_PANICS is empty): until then a mismatch only alerts (the Tech
 //    Lead, 2026-12-07, D972; docs/operations.md "Passkey brakes").
 // 4. OPEN RELAYS. Every passkey relay, first-time or not, takes a slot per IP address and per app before it is sent
-//    and gives it back unless it ends in a mismatch (reservePasskeyRelay), so requests sent side by side cannot
-//    outrun counts 2 and 3, which are written after the relay.
+//    (reservePasskeyRelay), so requests sent side by side cannot outrun counts 2 and 3, which are written after the
+//    relay. A slot is a lease that ends by itself after PASSKEY_OPEN_LEASE_MS, and is settled on every path
+//    (settledPasskeyRelay): a caller who hangs up mid-relay cannot keep slots.
 //
 // What is stored: `passkey_seen` holds a hash of (app, the key's fingerprint), never the fingerprint, the `sub`, the
 // credential id or the key. Events and logs carry the app, the public transaction hash and counts, nothing of a proof.
@@ -34,6 +35,7 @@ import type { RelayResult } from '../relayer-key.ts';
 import { signerPanic } from '../panics.ts';
 import { SIGNER_PANICS_BEFORE_PASSKEYS } from './signer-panics.ts';
 import { usageDay } from '../apps.ts';
+import { OUTCOME_TIMEOUT_MS } from '../near/tx.ts';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -79,14 +81,20 @@ const APP_LISTED: Limit[] = [{ name: 'listed:hour', windowMs: HOUR, max: PASSKEY
 const IP_BLOCK_MARK = 'passkey-mismatch-block';
 /**
  * Passkey relays that are open (sent, not yet answered), per IP address and per app; an address's slot is also kept
- * for the rest of the clock hour by a verifier mismatch. A slot is taken BEFORE every passkey relay, first-time or
+ * for an hour by a verifier mismatch. A slot is taken BEFORE every passkey relay, first-time or
  * not. So requests sent side by side cannot all pass a count that is only written afterwards: one address gets at
  * most `perIp` mismatches an hour however it times them, and an app has at most `perApp` open at once (which bounds
  * how far past PASSKEY_MISMATCH.perAppHour a burst from many addresses can run before an automatic stop).
  */
 export const PASSKEY_OPEN = { perIp: PASSKEY_MISMATCH.perIpHour, perApp: 20 } as const;
-const IP_OPEN: Limit[] = [{ name: 'passkey-open:hour', windowMs: HOUR, max: PASSKEY_OPEN.perIp }];
-const APP_OPEN: Limit[] = [{ name: 'hour', windowMs: HOUR, max: PASSKEY_OPEN.perApp }];
+/**
+ * How long an open-relay slot lasts when nobody gives it back (the request was cancelled, the Worker was evicted): the
+ * relay's own time limit (OUTCOME_TIMEOUT_MS, 60 s) and half as much again. After it the slot frees itself.
+ */
+export const PASSKEY_OPEN_LEASE_MS = OUTCOME_TIMEOUT_MS + 30_000;
+/** The lease names: on the address's limiter object (`ip:<ipSubject>`) and on the app's (passkeyOpenLimiterKey). */
+export const PASSKEY_OPEN_IP_LEASE = 'passkey-open';
+export const PASSKEY_OPEN_APP_LEASE = 'open';
 export const passkeyOpenLimiterKey = (appId: string): string => `passkey-open:${appId}`;
 
 export const passkeyFirstLimiterKey = (appId: string): string => `passkey-first:${appId}`;
@@ -116,43 +124,78 @@ export type RelaySlot = { ok: true; settle: (mismatch: boolean) => Promise<void>
 
 /**
  * Takes one open-relay slot for this address and this app (PASSKEY_OPEN), atomically in each limiter object, before a
- * passkey relay. `settle(false)` gives both back (the relay succeeded, was not sent, or failed for a reason that is
- * no verdict on the proof); `settle(true)` (a verifier mismatch) gives the app's back and keeps the address's for
- * the rest of the clock hour. Refused
- * by either, nothing is left taken. Throws when a limiter can't be reached (the caller refuses: fail closed). A slot
- * that can't be given back stays taken until the hour ends: stricter, never laxer.
+ * passkey relay. A slot is a LEASE: it ends by itself PASSKEY_OPEN_LEASE_MS after it was taken, so a request that never
+ * settles (cancelled by its caller, its Worker evicted, anything thrown on the way) holds its slots for that long and
+ * no longer. `settle(false)` gives both back at once (the relay succeeded, was not sent, or failed for a reason that
+ * is no verdict on the proof); `settle(true)` (a verifier mismatch) gives the app's back and keeps the address's for
+ * PASSKEY_IP_BLOCK_MS. `settle` is safe to call twice (the first call counts). Refused by either, nothing is left
+ * taken. Throws when a limiter can't be reached (the caller refuses: fail closed). A slot that can't be given back
+ * ends with its lease.
  */
 export async function reservePasskeyRelay(env: Env, request: Request, app: { id: string }, now: number, requestId?: string): Promise<RelaySlot> {
   const ip = limiter(env, ipKey(request));
   const appLimiter = limiter(env, passkeyOpenLimiterKey(app.id));
-  const giveBack = async (l: typeof ip, limits: Limit[]): Promise<void> => {
+  const id = crypto.randomUUID();
+  const until = now + PASSKEY_OPEN_LEASE_MS;
+  const quietly = async (run: () => Promise<unknown>): Promise<void> => {
     try {
-      await l.unhit(limits, now);
+      await run();
     } catch {
       log({ event: 'rate_limit_unhit_failed', requestId, endpoint: '/v1/login' }, 'warn');
     }
   };
-  if (!(await ip.hit(IP_OPEN, now)).ok) return { ok: false, limit: 'ip' };
-  let appHit;
+  if (!(await ip.lease(PASSKEY_OPEN_IP_LEASE, PASSKEY_OPEN.perIp, id, until, now))) return { ok: false, limit: 'ip' };
+  let appTaken;
   try {
-    appHit = await appLimiter.hit(APP_OPEN, now);
+    appTaken = await appLimiter.lease(PASSKEY_OPEN_APP_LEASE, PASSKEY_OPEN.perApp, id, until, now);
   } catch (err) {
-    await giveBack(ip, IP_OPEN);
+    await quietly(() => ip.unlease(PASSKEY_OPEN_IP_LEASE, id));
     throw err;
   }
-  if (!appHit.ok) {
-    await giveBack(ip, IP_OPEN);
+  if (!appTaken) {
+    await quietly(() => ip.unlease(PASSKEY_OPEN_IP_LEASE, id));
     return { ok: false, limit: 'app' };
   }
+  let settled = false;
   return {
     ok: true,
     settle: async (mismatch) => {
+      if (settled) return;
+      settled = true;
       // The app's slot is only ever "in flight": a mismatch must not use an app's allowance up (that would be a stop
       // by another name). The address's is kept by a mismatch.
-      await giveBack(appLimiter, APP_OPEN);
-      if (!mismatch) await giveBack(ip, IP_OPEN);
+      await quietly(() => appLimiter.unlease(PASSKEY_OPEN_APP_LEASE, id));
+      await quietly(() => (mismatch ? ip.holdLease(PASSKEY_OPEN_IP_LEASE, id, Date.now() + PASSKEY_IP_BLOCK_MS) : ip.unlease(PASSKEY_OPEN_IP_LEASE, id)));
     },
   };
+}
+
+/**
+ * A passkey relay's answer with its slot settled on EVERY path, whoever is still listening. The chain "relay, then
+ * settle (and `after`, the mismatch's record)" is handed to `exec.waitUntil` before it is awaited, so a caller who
+ * hangs up mid-relay does not stop it: the slot is settled when the relay answers. A relay that throws settles the
+ * slot as "no verdict" and throws on. What neither reaches (the Worker gone before the relay answered, or longer
+ * after the hang-up than waitUntil allows) ends with the slot's lease.
+ */
+export function settledPasskeyRelay<T>(slot: Extract<RelaySlot, { ok: true }>, exec: Pick<ExecutionContext, 'waitUntil'> | undefined, relayed: Promise<T>, isMismatch: (result: T) => boolean, after?: (result: T, mismatch: boolean) => Promise<void>): Promise<{ result: T; mismatch: boolean }> {
+  const chain = relayed.then(
+    async (result) => {
+      let mismatch = false;
+      try {
+        mismatch = isMismatch(result);
+      } finally {
+        await slot.settle(mismatch);
+      }
+      if (after) await after(result, mismatch).catch(() => undefined);
+      return { result, mismatch };
+    },
+    async (err: unknown) => {
+      await slot.settle(false);
+      throw err;
+    },
+  );
+  exec?.waitUntil(chain.catch(() => undefined));
+  return chain;
 }
 
 /** Whether this IP address is past its mismatch count (the block's marker, written by `recordPasskeyMismatch`). Throws when the limiter can't be reached. */

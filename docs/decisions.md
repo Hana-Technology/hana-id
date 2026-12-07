@@ -28429,7 +28429,7 @@ From `next` @ `1781edae` (with PR 200); not merged, not deployed. The follow-up 
 From `next` @ `9abc0486`; not merged, not deployed.
 
 ### D972. Passkey proofs at `POST /v1/login`: verified before the relay, with the first-time limits, the mismatch alarm and stop, behind a switch that is off; the build's choices
-- Date 2026-12-07 · Status: **the build's choices (1 to 18), then the Tech Lead's decisions of 2026-12-07 (T1 to
+- Date 2026-12-07 · Status: **the build's choices (1 to 19), then the Tech Lead's decisions of 2026-12-07 (T1 to
   T6), which replace choices 5 and 6.** Each build's choice is the conservative option, marked in the code, and open
   to the Tech Lead's change · Built: `apps/api/src/passkey/` (`verify.ts`, `chain.ts`, `limits.ts`), `apps/api/src/login.ts`,
   `validate.ts`, migration `0039_passkey_limits.sql`, two security event kinds with their playbooks, tests; nothing
@@ -28511,6 +28511,15 @@ From `next` @ `9abc0486`; not merged, not deployed.
   `REFERENCES apps (id) ON DELETE CASCADE`. A rebuild that drops and re-creates `apps` with foreign keys on would
   delete every stop and every seen row: it must keep them (as the earlier rebuilds kept their dependants: foreign
   keys deferred or the rows copied out and back), and its test must hold a stop row across the migration.
+- **After the automated review of the second push (2026-12-07; a denial of service, real).** A slot (15) was an
+  hourly count given back only on the handled paths: a request cancelled mid-relay, or an evicted Worker, left it
+  taken until the hour ended, so abandoned requests from seven addresses could hold an app's 20 slots and block its
+  passkey sign-in for everyone. Changed:
+  19. **A slot is a lease of 90 s** (the relay's 60 s time limit and half again; `RateLimiter.lease` / `unlease` /
+      `holdLease`): unsettled, it frees itself. **It is settled on every path** (`settledPasskeyRelay`): the chain
+      "relay, settle, record a mismatch" is handed to `waitUntil` before it is awaited, a throw settles it as no
+      verdict, and the mismatch's record now runs in that chain too (so a hang-up no longer loses it). A mismatch
+      keeps the address's slot for an hour from the mismatch (was: the rest of the clock hour).
 - **The Tech Lead's decisions, 2026-12-07** (the Tech Lead's own, not the build's; asked after the review of PR 213,
   answered "agreed" to the four questions and "ok" to the wording; built in the same branch). They replace choices
   5 and 6 and settle the questions above:

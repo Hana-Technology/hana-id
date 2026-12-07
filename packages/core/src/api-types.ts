@@ -36,8 +36,9 @@ export interface AppConfig {
    */
   mainnetDemoPrices?: unknown;
   /**
-   * The status of the auto-approve consent the vault named on its own read: 'active', 'revoked' or 'unknown'. Absent
-   * on any other read and when the API couldn't read it. Typed unknown on purpose: anything else counts as no answer.
+   * The status of the auto-approve consent the vault named on its own read: 'active', 'idle' (it stands, but nobody
+   * has pressed anything for this sign-in within the person check's limit), 'revoked' or 'unknown'. Absent on
+   * any other read and when the API couldn't read it. Typed unknown on purpose: anything else counts as no answer.
    */
   consent?: unknown;
   /**
@@ -243,6 +244,11 @@ export interface ShareActionBody {
   shareId: number[];
   counter: number;
   signature: number[];
+  /**
+   * Only on POST /v1/vault/unlock, and only ever `true`: this unlock is a quiet tab's wake, signed under the
+   * action `wake`. The API then counts it as nobody's use: no idle slide, no last-use time. Absent: a page load's.
+   */
+  wake?: true;
 }
 
 export interface UnlockResponse {

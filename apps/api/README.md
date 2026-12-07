@@ -256,7 +256,7 @@ pnpm --filter @hana-id/scripts run deploy-check <env> --d1   # API, page Workers
 `deploy` and `deploy:pages` run the shared wrapper `packages/env/src/stamped-deploy.ts` (D406, D931), which checks the
 one generated config (`-c <file>`, else `wrangler.jsonc` here) and runs `wrangler deploy -c <it> [--dry-run] --var
 HANA_BUILD:<build id>` (this checkout's commit, `-dirty` for uncommitted changes; `@hana-id/env/local-build`); it takes
-no other argument. `deploy` first checks that the remote D1 has migration 0037 and every one before it (`--require-migrations`, always the latest: 0035 because the login path reads `app_origins.frame_only`, D934; 0036 is D967's data migration, the longer default limits; 0037 adds the `home_address_mismatch` security event kind, D967), which runs
+no other argument. `deploy` first checks that the remote D1 has migration 0038 and every one before it (`--require-migrations`, always the latest: 0035 because the login path reads `app_origins.frame_only`, D934; 0036 is D967's data migration, the longer default limits; 0037 adds the `home_address_mismatch` security event kind, D967; 0038 adds the two last-use times every share write names, D971), which runs
 `wrangler d1 migrations list … --remote` even with `--dry-run`, so it needs credentials). Never deploy with a raw
 `wrangler deploy`: the Worker then reports `build: null` and `deploy-check` fails.
 

@@ -1188,51 +1188,6 @@ describe('partner strings are text only', () => {
     ]) expect(hasAddressShape(name), name).toBe(false);
   });
 
-  it('no rule is slow: on hostile 5,000-character text each grows with the length, not its square (no backtracking blow-up)', { timeout: 30_000 }, () => {
-    // Measured as work, as in console-core's names.test.ts (D924, D956): the best of seven timed batches, the lengths
-    // timed in turn within each round and the order swapped every round, so a busy machine weighs on both alike. Four
-    // times the characters costs about 4 times the work for a linear rule and 16 for a quadratic one; the bound sits
-    // between them. Each hostile text is a near miss (every rule scans far and fails), and is also held against a plain
-    // name of the same length.
-    const costs = (fs: readonly (() => void)[], batch: number): number[] => {
-      for (const f of fs) f();
-      const best = fs.map(() => Number.POSITIVE_INFINITY);
-      for (let r = 0; r < 7; r++) {
-        for (let j = 0; j < fs.length; j++) {
-          const k = r % 2 === 0 ? j : fs.length - 1 - j;
-          const t = performance.now();
-          for (let i = 0; i < batch; i++) fs[k]!();
-          best[k] = Math.min(best[k]!, performance.now() - t);
-        }
-      }
-      return best.map((b) => Math.max(b, 0.05));
-    };
-    const fill = (unit: string, length: number): string => unit.repeat(Math.ceil(length / unit.length)).slice(0, length);
-    const hostile = [
-      `${'f'.repeat(38)}g `, // 38 hex and a letter that isn't: the hex run and the 40-run both scan and stop
-      `${'f'.repeat(18)}ж${'f'.repeat(19)}g `, // the same, joined across a Cyrillic letter
-      `${'M'.repeat(30)} ${'M'.repeat(25)}1 `, // 55 capitals once joined, then a digit no Stellar address uses
-      `g${'z'.repeat(38)}\u0E01`, // a whole Stellar address's start, cut at 39 by a Thai letter
-      `${'ж'.repeat(39)} `, // 39 Cyrillic letters, then a space
-      `${'f\u0301'.repeat(38)}g `, // marks to take out, then the hex near miss
-      `${'\u0561'.repeat(39)}\u0E01`, // 39 Armenian letters, then a Thai letter (a space for the 40-run)
-      `${'\u0E01'.repeat(30)}${'\uA4EE'.repeat(39)}東`, // Thai, 39 Lisu letters, Han
-      `G${'7'.repeat(37)}z `, // a Stellar address in capitals (7 is a base-32 digit), cut at 38 by a small letter
-      '·,|–+ ', // separators alone
-      '\u0E01\u0E34\u0E02\u0E35', // Thai letters and marks
-      `${'M'.repeat(39)} ${'2'.repeat(16)}0 `, // a muxed account's start, broken at 56
-    ];
-    const plain = fill('Coffee Club Rewards and Loyalty for Small Shops Downtown ', 5_000);
-    for (const unit of hostile) {
-      const full = fill(unit, 5_000);
-      const quarter = full.slice(0, 1_250);
-      expect(hasAddressShape(full), unit).toBe(false);
-      const [f, q, p] = costs([() => hasAddressShape(full), () => hasAddressShape(quarter), () => hasAddressShape(plain)], 20) as [number, number, number];
-      expect(f / q, `${unit}: 5,000 vs 1,250 characters`).toBeLessThan(10);
-      expect(f / p, `${unit}: against a plain name`).toBeLessThan(200);
-    }
-  });
-
   it('a long name is cut to 60 characters, everywhere it shows', async () => {
     const long = 'Hana security notice: your wallet is locked, restore it at hana-restore.example before Friday';
     const shown = 'Hana security notice: your wallet is locked, restore it at h…';

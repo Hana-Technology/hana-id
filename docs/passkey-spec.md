@@ -7,7 +7,7 @@ review of the first piece built (PR 202). Two pieces are built: piece 4, the Typ
 with its limits and alarm, a stop that for now only a person can set, and the first signature check made at Worker
 startup (`apps/api/src/passkey/`, D972, with the Tech Lead's decisions of 2026-12-07), behind a switch that is off in every env. No sign-in
 flow uses either yet: the contract pieces (2 and 3) and the pages (6) are not built.** Last verified against code:
-2026-12-07 (branch `fix/session-expiry-margins`, merged with `next` @ `08b211ac`, not merged, not deployed: "Before the switch goes on", the relay deadline against a proof's time; piece 5's first part is merged, PR 213). The corrections from that
+2026-12-07 (branch `fix/session-expiry-margins`, merged with `next` @ `08b211ac`, not merged, not deployed: "Before the switch goes on", the relay deadline against a proof's time, and line 7, late relay outcomes recorded before mainnet (D972 T8); piece 5's first part is merged, PR 213). The corrections from that
 review are marked "(review of piece 4)" where they stand: the proof's byte form, the grammar of the browser's
 statement, the RSA rules, and what is still to be defined before piece 3. Designs `docs/decisions.md` D964 (passkey
 sign-in, shown to users as part of "Journear Passport"). The code was read on `origin/next` @ `437a6ecf`; the branch
@@ -1363,6 +1363,11 @@ statement).
 5. **The manifest's own switch and limits** (piece 7), the app's `login_methods` carrying `passkey`, and the
    per-app first-time figures confirmed with the partner at onboarding.
 6. **The pages** (piece 6), and for mainnet the bot check (decision 11).
+7. **Before mainnet only: late relay outcomes are recorded.** Today a refusal is never recorded when the relay
+   answers after the caller hung up and `waitUntil`'s allowance (about 30 s) ran out, or when the 150 s deadline
+   ended the wait after the transaction was sent. The Tech Lead accepted this for testnet on 2026-12-07 (D972 T8;
+   `security.md` "Slots nobody settles"). The fix: the relayer writes late outcomes to a queue the API reads and
+   records. It does not hold the switch back on testnet.
 
 ## Threat model
 

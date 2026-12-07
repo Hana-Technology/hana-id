@@ -20,6 +20,7 @@ import type { Page, Request } from '@playwright/test';
 import type { GoogleStub } from '../src/google-stub.ts';
 import { API_URL, AUTH_ORIGIN, GOOGLE_CLIENT_ID } from '../src/stack.ts';
 import { chooseAccount, expect, login, newApp, openPartner, test, walletDirectory } from './fixtures.ts';
+import { addressLeaks } from './address-leaks.ts';
 import { homeRow, homeTab, routeApps, shots, signIn } from './home-steps.ts';
 
 const G = 'GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVSGZ';
@@ -55,48 +56,13 @@ async function stubClipboard(home: Page): Promise<void> {
 }
 const copied = (home: Page): Promise<string[]> => home.evaluate(() => (window as unknown as { __copied: string[] }).__copied);
 
-/**
- * Nothing of `addresses` in the page: no run of 4 of their characters in the markup (text, ids, labels, titles, data
- * attributes, links) or in any element's accessible name. The markup is split into words at every character that is
- * not a letter or digit; a piece of an address would be a word made only of that address's characters (`GA7Q`, `0x2a3f`,
- * `9b1c`), so only those words are searched. A real wallet's hex address otherwise "leaks" through ordinary words of the
- * page (its run `defa` in `default`): a run of it inside a word with any other character is not a piece of it.
- */
+/** Nothing of `addresses` in the page: its markup and every element's accessible name (the rules: address-leaks.ts). */
 async function expectNothingOf(home: Page, ...addresses: string[]): Promise<void> {
   const { html, names } = await home.evaluate(() => ({
     html: document.documentElement.outerHTML,
     names: [...document.querySelectorAll('*')].map((e) => [e.getAttribute('aria-label'), e.getAttribute('title'), e.getAttribute('alt')].filter(Boolean).join(' ')).join('\n'),
   }));
-  // All-digit words are left out of this pass: the stack's own ports (`localhost:5240` with HANA_E2E_PORT_BASE 5210)
-  // and other numbers in the page share runs with an address's digits by chance (a run "5240" of a random address made
-  // this flake). What that misses: a piece of an address made only of 4 to 7 digits, shown as a word of its own (an
-  // EVM address's `0x5290…` cut to `5290`, or a 7-digit run of a NEAR account). Any 8 or more characters of an address,
-  // digits only or not, are still caught by the raw pass below.
-  const words = `${html}\n${names}`.split(/[^0-9A-Za-z]+/u).filter((w) => w.length >= 4 && !/^[0-9]+$/u.test(w));
-  for (const a of addresses) {
-    const own = new Set(a);
-    const candidates = words.filter((w) => [...w].every((c) => own.has(c)));
-    for (let i = 0; i + 4 <= a.length; i++) {
-      const run = a.slice(i, i + 4);
-      expect(
-        candidates.find((w) => w.includes(run)),
-        `“${run}” of an address on record is in the page`,
-      ).toBeUndefined();
-    }
-  }
-  // A second pass over the raw markup and names, words or not (PR 201's second review): no run of 8 or more characters
-  // of an address anywhere, so one glued to other letters (`id="near${a}"`, `title="${a}wallet"`) is caught too. A hex
-  // address is compared without letter case (an EVM address's checksum case is not part of it).
-  const raw = `${html}\n${names}`;
-  for (const a of addresses) {
-    const hex = /^(0x)?[0-9a-f]+$/iu.test(a);
-    const hay = hex ? raw.toLowerCase() : raw;
-    const needle = hex ? a.toLowerCase() : a;
-    for (let i = 0; i + 8 <= needle.length; i++) {
-      const run = needle.slice(i, i + 8);
-      expect(hay.includes(run), `“${run}” of an address on record is in the page's markup`).toBe(false);
-    }
-  }
+  expect(addressLeaks(html, names, addresses)).toEqual([]);
 }
 
 /** The address mismatch reports the page sent. */

@@ -252,15 +252,16 @@ export class RateLimiter extends DurableObject<Env> {
    * One-time markers (e.g. an owner token reserved for, or already used by, one relay). `reserve` is an atomic
    * test-and-set: true (and marked until `untilMs`) only if no unexpired marker exists, so concurrent requests with
    * the same key can't all pass. A call reads one row however many markers the object holds (D475): an expired marker
-   * no longer counts, and the alarm deletes it.
+   * no longer counts, and the alarm deletes it. The test-and-set runs before the first await, so it stays atomic; the
+   * answer then waits for the sweep (`scheduleMarkerSweep`).
    */
-  reserve(key: string, untilMs: number, caller?: number): boolean {
+  async reserve(key: string, untilMs: number, caller?: number): Promise<boolean> {
     const kv = this.ctx.storage.kv;
     const now = this.clock(caller);
     const until = kv.get<number>(`mark:${key}`);
     if (until !== undefined && until > now) return false;
     kv.put(`mark:${key}`, untilMs);
-    void this.scheduleMarkerSweep(untilMs);
+    await this.scheduleMarkerSweep(`mark:${key}`, untilMs);
     return true;
   }
 
@@ -269,14 +270,14 @@ export class RateLimiter extends DurableObject<Env> {
    * `notAfter` on its own clock: `'stale'` when this object's clock is already past it (a stall between the check and
    * here), `'used'` when an unexpired marker exists, else `'ok'` and marked until `untilMs`. Atomic in the object.
    */
-  reserveFresh(key: string, untilMs: number, notAfter: number, caller?: number): 'ok' | 'used' | 'stale' {
+  async reserveFresh(key: string, untilMs: number, notAfter: number, caller?: number): Promise<'ok' | 'used' | 'stale'> {
     const kv = this.ctx.storage.kv;
     const now = this.clock(caller);
     if (now > notAfter) return 'stale';
     const until = kv.get<number>(`mark:${key}`);
     if (until !== undefined && until > now) return 'used';
     kv.put(`mark:${key}`, untilMs);
-    void this.scheduleMarkerSweep(untilMs);
+    await this.scheduleMarkerSweep(`mark:${key}`, untilMs);
     return 'ok';
   }
 
@@ -296,9 +297,22 @@ export class RateLimiter extends DurableObject<Env> {
    * shared object with steady traffic (`owner-actions:tokens`, `link-tokens`): the next marker would always arrive
    * first, and expired ones would pile up with nothing to delete them. Left alone, a marker waits at most one further
    * marker lifetime past its own end, and `alarm` re-arms itself for any that outlive it.
+   *
+   * Awaited by every call that writes a marker, so its answer waits for the alarm: an object that goes away right after
+   * answering still sweeps the marker. If the alarm can't be read or set, the marker just written is taken back and the
+   * call fails, so there's no reservation without a sweep. Only while the stored value is still `untilMs`: a live
+   * marker can't have been replaced meanwhile (every other reserve of the key is refused), and an expired one counts
+   * for nothing.
    */
-  private async scheduleMarkerSweep(untilMs: number): Promise<void> {
-    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(untilMs + 1);
+  private async scheduleMarkerSweep(markKey: string, untilMs: number): Promise<void> {
+    try {
+      if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(untilMs + 1);
+    } catch (e) {
+      const kv = this.ctx.storage.kv;
+      if (kv.get<number>(markKey) === untilMs) kv.delete(markKey);
+      log({ event: 'rate_limiter', outcome: 'error', code: 'marker_sweep_unarmed' }, 'error');
+      throw e;
+    }
   }
 
   /** Deletes expired markers, and re-arms for the latest live one. The only place markers are listed. */
@@ -727,7 +741,7 @@ export class RateLimiter extends DurableObject<Env> {
    * `cap` is empty (a valid self-revoke, which can succeed once per key: F1), the marker is held until `untilMs` and the
    * answer is `ok`; else `full`, and nothing is written. Atomic in the object.
    */
-  reserveNonce(nonce: string, untilMs: number, cap: Limit[], caller?: number, notAfter?: number): 'ok' | 'replayed' | 'full' | 'stale' {
+  async reserveNonce(nonce: string, untilMs: number, cap: Limit[], caller?: number, notAfter?: number): Promise<'ok' | 'replayed' | 'full' | 'stale'> {
     const kv = this.ctx.storage.kv;
     const now = this.clock(caller);
     // D935 (L1): the request's timestamp window ends at `notAfter`; on this clock past it, the nonce isn't reserved (a
@@ -737,7 +751,7 @@ export class RateLimiter extends DurableObject<Env> {
     if (until !== undefined && until > now) return 'replayed';
     if (cap.length > 0 && !this.hit(cap, caller).ok) return 'full';
     kv.put(`mark:n:${nonce}`, untilMs);
-    void this.scheduleMarkerSweep(untilMs);
+    await this.scheduleMarkerSweep(`mark:n:${nonce}`, untilMs);
     return 'ok';
   }
 
@@ -747,7 +761,7 @@ export class RateLimiter extends DurableObject<Env> {
    * set the marker. D935: with `reserve` (a kill switch's own windows), a request the ordinary windows refuse is counted
    * there instead when they have room (`reserve: true`: give back those windows, not the ordinary ones).
    */
-  hitMark(limits: Limit[], mark: string, untilMs: number, caller?: number, reserve: Limit[] = []): HitResult & { marked?: boolean; reserve?: true } {
+  async hitMark(limits: Limit[], mark: string, untilMs: number, caller?: number, reserve: Limit[] = []): Promise<HitResult & { marked?: boolean; reserve?: true }> {
     let r = this.hit(limits, caller);
     let fromReserve = false;
     // D935: a kill switch past the ordinary windows takes from its own reserve windows instead (counted apart, in the
@@ -761,7 +775,7 @@ export class RateLimiter extends DurableObject<Env> {
       fromReserve = true;
     }
     if (!r.ok) return r;
-    return { ...r, marked: this.reserve(mark, untilMs), ...(fromReserve ? { reserve: true as const } : {}) };
+    return { ...r, marked: await this.reserve(mark, untilMs), ...(fromReserve ? { reserve: true as const } : {}) };
   }
 
   /** Drops a marker (a reservation whose relay definitely did not execute). */

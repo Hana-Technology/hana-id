@@ -238,8 +238,10 @@ describe('a marker’s sweep: the call answers only once its alarm is armed, or 
       await expect(o.reserve('k', until)).rejects.toThrow('storage down');
       await expect(o.reserveFresh('f', until, until)).rejects.toThrow('storage down');
       await expect(o.reserveNonce('n', until, [])).rejects.toThrow('storage down');
-      await expect(o.hitMark(WINDOW, 'last-used', until)).rejects.toThrow('storage down');
+      // hitMark's marker is only a hint: not marked, the call still answers, its window counted.
+      expect(await o.hitMark(WINDOW, 'last-used', until)).toEqual({ ok: true, marked: false });
       expect(marks()).toEqual([]);
+      expect(o.hit([{ ...WINDOW[0]!, max: 1 }], Date.now()).ok).toBe(false);
     });
     // Storage back: the same keys reserve, and arm the sweep.
     expect(await stub.reserve('k', until)).toBe(true);
@@ -259,13 +261,13 @@ describe('a marker’s sweep: the call answers only once its alarm is armed, or 
       // The test-and-set ran before the await: a second reserve of the key is refused while the first waits.
       expect(await o.reserve('k', until + 5)).toBe(false);
       expect(await o.reserveFresh('k', until + 5, until + 5)).toBe('used');
-      // The key freed meanwhile and taken by another call: the first one's failure must not take that marker.
+      // The key freed meanwhile and taken by another call with the same end: the first one's failure must not take it.
       o.release('k');
-      const second = o.reserve('k', until + 10);
+      const second = o.reserve('k', until);
       await expect.poll(() => pending.length).toBe(2);
       pending[0]!.reject(new Error('storage down'));
       await expect(first).rejects.toThrow('storage down');
-      expect(marks()).toEqual([['mark:k', until + 10]]);
+      expect(marks()).toEqual([['mark:k', until]]);
       pending[1]!.resolve();
       expect(await second).toBe(true);
     });

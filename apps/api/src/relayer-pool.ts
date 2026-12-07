@@ -3,7 +3,7 @@ import { concatBytes, hex } from './bytes.ts';
 import type { Env } from './env.ts';
 import { log } from './log.ts';
 import { placedStub } from './placement.ts';
-import type { ContractCall } from './near/tx.ts';
+import { type ContractCall, DeadlinePassed, before } from './near/tx.ts';
 import { POOL_SECRET, type Pool, parseRelayerKeys, poolAllows, relayerKeyName, poolsSharingAKey } from './relayer-config.ts';
 import type { RelayResult } from './relayer-key.ts';
 
@@ -104,7 +104,20 @@ function notExecutedOnKey(r: PoolRelayResult): boolean {
  * on the first, so copies still meet at one object, and without this a session pinned to a bad key could neither derive
  * nor revoke. A relay without a claim has no failover: the client's resend picks another key round-robin.
  */
-export async function relay(env: Env, pool: Pool, call: ContractCall, requestId: string, claim?: RelayClaim): Promise<RelayResult & { keyIndex?: number }> {
+/**
+ * How long past a relay's `notAfterMs` its caller still waits for the relayer object's answer (the object stops by
+ * itself at the deadline; this covers its last steps and the call's way back).
+ */
+export const RELAY_DEADLINE_GRACE_MS = 5_000;
+
+/**
+ * `opts.notAfterMs` (D972, a passkey login only): the relay's overall deadline. The relayer object starts nothing
+ * after it and cuts its waits to fit (relayer-key.ts), the failover to the next key is not started after it, and this
+ * function answers by `notAfterMs + RELAY_DEADLINE_GRACE_MS` whatever the object does. Absent (every other caller):
+ * nothing here differs from before.
+ */
+export async function relay(env: Env, pool: Pool, call: ContractCall, requestId: string, claim?: RelayClaim, opts: { notAfterMs?: number } = {}): Promise<RelayResult & { keyIndex?: number }> {
+  const notAfterMs = opts.notAfterMs;
   if (!poolAllows(pool, call.method)) return { ok: false, status: 400, code: 'method_not_allowed', error: `Method ${call.method} is not relayed by the ${pool} pool` };
   let count: number;
   try {
@@ -114,21 +127,30 @@ export async function relay(env: Env, pool: Pool, call: ContractCall, requestId:
   }
   if (count === 0) return { ok: false, status: 503, code: 'relayer_unconfigured', error: 'The relayer is not configured' };
   const keyIndex = claim ? await claimKeyIndex(pool, env[POOL_SECRET[pool]] as string, claim.sessionPublicKey, count) : pickKeyIndex(count, pool);
-  const first = await relayThrough(env, pool, call, requestId, claim, keyIndex);
+  const first = await relayThrough(env, pool, call, requestId, claim, keyIndex, notAfterMs);
   if (!claim || count < 2 || first.ok || !notExecutedOnKey(first)) return first;
+  if (notAfterMs !== undefined && Date.now() >= notAfterMs) return first;
   log({ event: 'relay_failover', requestId, pool, keyIndex, method: call.method, code: first.code }, 'warn');
-  const second = await relayThrough(env, pool, call, requestId, claim, (keyIndex + 1) % count);
+  const second = await relayThrough(env, pool, call, requestId, claim, (keyIndex + 1) % count, notAfterMs);
   // A first outcome that may have left the object stays the answer unless the second says more than "not executed": the
   // client must keep polling for it rather than resend blind (packages/web NOT_EXECUTED).
   return first.code === 'relayer_unavailable' && notExecutedOnKey(second) ? first : second;
 }
 
-async function relayThrough(env: Env, pool: Pool, call: ContractCall, requestId: string, claim: RelayClaim | undefined, keyIndex: number): Promise<PoolRelayResult> {
+async function relayThrough(env: Env, pool: Pool, call: ContractCall, requestId: string, claim: RelayClaim | undefined, keyIndex: number, notAfterMs?: number): Promise<PoolRelayResult> {
   const stub = placedStub(env, env.RELAYER_KEY, relayerKeyName(pool, keyIndex));
   try {
-    const result = (await stub.relay(pool, keyIndex, { method: call.method, args: call.args }, requestId, claim ? claimId(claim) : undefined)) as RelayResult;
+    // Without a deadline the call is exactly the one made before (five arguments, awaited as it is).
+    const result = (notAfterMs === undefined
+      ? await stub.relay(pool, keyIndex, { method: call.method, args: call.args }, requestId, claim ? claimId(claim) : undefined)
+      : await before(stub.relay(pool, keyIndex, { method: call.method, args: call.args }, requestId, claim ? claimId(claim) : undefined, notAfterMs) as Promise<RelayResult>, notAfterMs + RELAY_DEADLINE_GRACE_MS)) as RelayResult;
     return { ...result, keyIndex };
-  } catch {
+  } catch (err) {
+    // The object did not answer by its deadline and the grace: what it sent, if anything, is unknown here.
+    if (err instanceof DeadlinePassed) {
+      log({ event: 'relay_deadline', requestId, pool, keyIndex, method: call.method, code: 'timeout' }, 'warn');
+      return { ok: false, status: 504, code: 'timeout', error: 'The relay took too long, try again', keyIndex };
+    }
     return { ok: false, status: 503, code: 'relayer_unavailable', error: 'The relayer is unavailable, try again', keyIndex };
   }
 }

@@ -608,6 +608,42 @@ describe('ledger-check: a snapshot taken at any level from 0021 to 0026 (D924)',
     expect(bad.lines.join('\n')).toMatch(/MISSING index security_events_unnotified/u);
   });
 
+  it('D972: 0039 (two new passkey tables, security_events rebuilt with two passkey kinds) leaves every ledger row as it was: a snapshot taken just before 0039, or at 0035, compared after it is identical, the kinds at 0039 after; a kind left out is a rollback', async () => {
+    const db = populated('0027');
+    applyRange(db, '0027', '0036');
+    const to35 = FILES.filter((f) => f < '0036');
+    const at35 = { ...(await snap(db)), applied: to35 };
+    applyRange(db, '0036', '0039');
+    const toBefore = FILES.filter((f) => f < '0039');
+    const atBefore = { ...(await snap(db)), applied: toBefore };
+    applyRange(db, '0039', '0040');
+    const toAfter = FILES.filter((f) => f < '0040');
+    const atAfter = { ...(await snap(db)), applied: toAfter };
+    expect(levelOf(toAfter, FILES)).toBe(file('0039'));
+    const ref = (applied: readonly string[]) => referenceSchema(MIGRATIONS_DIR, levelOf(applied, FILES));
+    for (const [from, applied, was] of [[atBefore, toBefore, '0037'], [at35, to35, '0027']] as const) {
+      const c = compareSnapshots(from, atAfter, ref(toAfter), ref(applied));
+      expect(c.verdict, c.lines.join('\n')).toBe('identical');
+      expect(c.lines.join('\n')).toContain(`security_events' kinds: at migration ${was} before, 0039 after`);
+      expect(c.lines.join('\n')).not.toMatch(/MISSING|UNEXPECTED|CHANGED|UNKNOWN LEVEL/u);
+      for (const t of LEDGER_TABLES) expect(atAfter.tables[t.name]!.sha256, t.name).toBe(from.tables[t.name]!.sha256);
+    }
+    expect(securityEventsLevel(atAfter.schema.security_events!.sql!)).toBe('0039');
+    const tables = (db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'passkey_%' ORDER BY name").all() as { name: string }[]).map((r) => r.name);
+    expect(tables).toEqual(['passkey_relay_stops', 'passkey_seen']);
+    // A rebuild that left a kind out can't copy that kind's rows; one that left the index out is a rollback.
+    const broken = populated('0027');
+    applyRange(broken, '0027', '0039');
+    const bBefore = { ...(await snap(broken)), applied: toBefore };
+    const sql39 = readFileSync(join(MIGRATIONS_DIR, file('0039')), 'utf8');
+    expect(() => broken.exec(`BEGIN; ${sql39.replace("'label_live', ", '')}`)).toThrow(/CHECK constraint failed/u);
+    broken.exec('ROLLBACK');
+    broken.exec(sql39.replace('CREATE INDEX security_events_unnotified ON security_events (notified_at);', ''));
+    const bad = compareSnapshots(bBefore, { ...(await snap(broken)), applied: toAfter }, ref(toAfter), ref(toBefore));
+    expect(bad.verdict).toBe('roll_back');
+    expect(bad.lines.join('\n')).toMatch(/MISSING index security_events_unnotified/u);
+  });
+
   it('from 0021: every damaged copy of 0027 is still a rollback', async () => {
     for (const [what, mutate, finding] of BROKEN) {
       const db = populated('0022');

@@ -15,7 +15,7 @@ import { log } from './log.ts';
 import { ALREADY_RELAYED, POOL_SECRET, type Pool, isPool, parseRelayerKeys, poolAllows } from './relayer-config.ts';
 import { RELAY_WAIT_UNTIL, type Rpc, type RpcError, nearRpc, invalidNonce, isDefiniteRejection, isExpired, type SendTxResult } from './near/rpc.ts';
 import type { LinkTally } from './link-usage.ts';
-import { type ContractCall, type SignedTx, parseKeyPair, signFunctionCall, waitForOutcome } from './near/tx.ts';
+import { type ContractCall, DeadlinePassed, type SignedTx, before, parseKeyPair, signFunctionCall, waitForOutcome } from './near/tx.ts';
 import { type RelayAction, encodeRelayTransaction, encodeSignedTransaction } from './near/delegate.ts';
 import { parseNearRelayConfig } from './near/relay-config.ts';
 
@@ -148,6 +148,12 @@ export const CLAIM_MEMORY_MS = 30_000;
 /** At most this many remembered claims per object; the oldest go first. */
 export const MAX_REMEMBERED_CLAIMS = 5_000;
 
+/** A relay given up at its caller's deadline (`notAfterMs`): `notSent` when nothing was broadcast. */
+const deadlinePassed = (nearTx: string | undefined): RelayResult =>
+  nearTx === undefined
+    ? { ok: false, status: 504, code: 'timeout', error: 'The relay took too long, try again', notSent: true }
+    : { ok: false, status: 504, code: 'timeout', error: 'Timed out waiting for the transaction outcome', nearTx };
+
 export class RelayerKey extends DurableObject<Env> {
   /** The role this object serves, fixed by its first relay: a pool, or the NEAR relay (never two). */
   private role: Pool | 'near' | null = null;
@@ -187,8 +193,15 @@ export class RelayerKey extends DurableObject<Env> {
     return this.inflight;
   }
 
-  async relay(pool: Pool, keyIndex: number, request: ContractCall, requestId?: string, claim?: string): Promise<RelayResult> {
-    return this.claimed(claim, () => this.relayOnce(pool, keyIndex, request, requestId));
+  /**
+   * `notAfterMs` (D972, a passkey login only; absent for every other caller, whose relays are unchanged): an instant
+   * after which this relay is over. Nothing is started after it (no first send, no retry), a wait behind a copy of the
+   * same request or behind the key's other dispatches ends at it, and the broadcast's answer and the outcome wait are
+   * cut to fit. The answer is then `timeout` (504; `notSent` when nothing was broadcast). The transaction, if sent,
+   * may still land: as for every timeout.
+   */
+  async relay(pool: Pool, keyIndex: number, request: ContractCall, requestId?: string, claim?: string, notAfterMs?: number): Promise<RelayResult> {
+    return this.claimed(claim, () => this.relayOnce(pool, keyIndex, request, requestId, notAfterMs), notAfterMs);
   }
 
   /**
@@ -200,13 +213,17 @@ export class RelayerKey extends DurableObject<Env> {
   }
 
   /** Runs `run` once per claim at a time; a claim that succeeded is refused for CLAIM_MEMORY_MS (D455). */
-  private async claimed(claim: string | undefined, run: () => Promise<RelayResult>): Promise<RelayResult> {
+  private async claimed(claim: string | undefined, run: () => Promise<RelayResult>, notAfterMs?: number): Promise<RelayResult> {
     if (claim === undefined) return run();
     for (;;) {
       if (this.isRelayed(claim)) return alreadyRelayed;
       const held = this.claims.get(claim);
       if (!held) break;
-      await held;
+      try {
+        await before(held, notAfterMs);
+      } catch {
+        return deadlinePassed(undefined);
+      }
     }
     let settle!: () => void;
     this.claims.set(claim, new Promise<void>((resolve) => (settle = resolve)));
@@ -240,8 +257,8 @@ export class RelayerKey extends DurableObject<Env> {
     this.relayed.set(claim, now + CLAIM_MEMORY_MS);
   }
 
-  private relayOnce(pool: Pool, keyIndex: number, request: ContractCall, requestId?: string): Promise<RelayResult> {
-    return this.timed((mark, parts, instance) => this.relayTimed(pool, keyIndex, request, requestId, mark, parts, instance));
+  private relayOnce(pool: Pool, keyIndex: number, request: ContractCall, requestId?: string, notAfterMs?: number): Promise<RelayResult> {
+    return this.timed((mark, parts, instance) => this.relayTimed(pool, keyIndex, request, requestId, mark, parts, instance, notAfterMs));
   }
 
   private async timed(run: (mark: { dispatched: number }, parts: DispatchTiming, instance: RelayInstance) => Promise<RelayResult>): Promise<RelayResult> {
@@ -263,6 +280,7 @@ export class RelayerKey extends DurableObject<Env> {
     mark: { dispatched: number },
     parts: DispatchTiming,
     instance: RelayInstance,
+    notAfterMs?: number,
   ): Promise<RelayResult> {
     if (!isPool(pool)) return { ok: false, status: 400, code: 'method_not_allowed', error: 'Unknown relayer pool' };
     const method = request.method;
@@ -278,7 +296,7 @@ export class RelayerKey extends DurableObject<Env> {
       this.loadKey(pool, keyIndex);
       const keyPair = this.keyPair as KeyPair;
       const sign: SignFor = (nonce, blockHash) => signFunctionCall({ keyPair, signerId: this.env.RELAYER_ACCOUNT, receiverId: this.env.SIGNER_ACCOUNT, nonce, blockHash, call });
-      return await this.sendWithRetry(rpc, sign, { pool, keyIndex, method: call.method }, { linkEventsFrom: this.env.SIGNER_ACCOUNT }, requestId, mark, parts, instance);
+      return await this.sendWithRetry(rpc, sign, { pool, keyIndex, method: call.method }, { linkEventsFrom: this.env.SIGNER_ACCOUNT, ...(notAfterMs === undefined ? {} : { notAfterMs }) }, requestId, mark, parts, instance);
     } catch {
       // Key loading or an RPC read failed: the text could name a secret's binding or the RPC URL, so it isn't returned.
       log({ event: 'relay_failed', requestId, pool, keyIndex, method: call.method, code: 'relayer_unavailable' }, 'error');
@@ -335,18 +353,31 @@ export class RelayerKey extends DurableObject<Env> {
     rpc: Rpc,
     sign: SignFor,
     label: { pool: string; keyIndex: number; method: string },
-    waitOpts: { linkEventsFrom?: string; timeoutMs?: number },
+    waitOpts: { linkEventsFrom?: string; timeoutMs?: number; notAfterMs?: number },
     requestId: string | undefined,
     mark: { dispatched: number },
     parts: DispatchTiming,
     instance: RelayInstance,
   ): Promise<RelayResult> {
     const { pool, keyIndex, method } = label;
+    // The caller's overall deadline, if it gave one (a passkey login, D972): undefined for every other caller, and
+    // then nothing below differs from before.
+    const notAfterMs = waitOpts.notAfterMs;
+    const late = (): boolean => notAfterMs !== undefined && Date.now() >= notAfterMs;
+    const gaveUp = (nearTx: string | undefined, signer?: RelaySigner): RelayResult => {
+      log({ event: 'relay_deadline', requestId, pool, keyIndex, method, code: 'timeout', nearTx }, 'warn');
+      return { ...deadlinePassed(nearTx), ...signer };
+    };
     for (let attempt = 0; ; attempt++) {
       let sent: Dispatched;
       try {
-        sent = await this.exclusive(() => this.dispatch(rpc, sign, parts, instance), parts);
-      } catch {
+        // Checked again once this request's turn in the key's queue has come: nothing is signed or sent after it.
+        sent = await this.exclusive(() => {
+          if (late()) throw new DeadlinePassed();
+          return this.dispatch(rpc, sign, parts, instance, notAfterMs);
+        }, parts);
+      } catch (err) {
+        if (err instanceof DeadlinePassed) return gaveUp(undefined);
         // An RPC read failed (or, rarely, the reservation write did): either way nothing was sent on this attempt (on a
         // retry an earlier attempt was broadcast, so the outcome is not "not sent").
         log({ event: 'relay_dispatch_failed', requestId, pool, keyIndex, method: method, code: 'near_unavailable' }, 'error');
@@ -360,10 +391,12 @@ export class RelayerKey extends DurableObject<Env> {
 
       let initial: SendTxResult | null = null;
       try {
-        initial = await sent.response;
+        initial = await before(sent.response, notAfterMs);
       } catch (err) {
+        // The broadcast's answer did not come in time: sent, outcome unknown.
+        if (err instanceof DeadlinePassed) return gaveUp(sent.hash, signer);
         const bad = invalidNonce(err);
-        if ((bad || isExpired(err)) && attempt === 0) {
+        if ((bad || isExpired(err)) && attempt === 0 && !late()) {
           // Another writer used this key, or our view of the nonce/block was stale: re-read and retry once.
           await this.exclusive(() => this.recover(rpc, bad?.akNonce ?? null, !bad, parts), parts);
           log({ event: 'relay_retry', requestId, pool, keyIndex, method: method, code: bad ? 'invalid_nonce' : 'expired', nearTx: sent.hash }, 'warn');
@@ -391,7 +424,7 @@ export class RelayerKey extends DurableObject<Env> {
       const burnt: RelaySigner = outcome.gas ? { relayGasBurnt: outcome.gas.gasBurnt.toString(), relayTokensBurnt: outcome.gas.tokensBurnt.toString() } : {};
       if (outcome.ok) return { ok: true, result: outcome.value, nearTx: sent.hash, ...signer, ...burnt, ...(outcome.linkTally ? { linkTally: outcome.linkTally } : {}) };
       if (outcome.kind === 'dropped') {
-        if (attempt === 0) {
+        if (attempt === 0 && !late()) {
           // It never executed: resend once with a fresh nonce (re-read, since other txs moved the key on).
           await this.exclusive(() => this.recover(rpc, null, false, parts), parts);
           log({ event: 'relay_retry', requestId, pool, keyIndex, method: method, code: 'dropped', nearTx: sent.hash }, 'warn');
@@ -448,7 +481,7 @@ export class RelayerKey extends DurableObject<Env> {
    * Critical section: next nonce, sign, reserve the nonce if it is above the reservation (see NONCE_RESERVATION),
    * start the broadcast. Does not wait for the broadcast to answer.
    */
-  private async dispatch(rpc: Rpc, sign: SignFor, parts: DispatchTiming, instance: RelayInstance): Promise<Dispatched> {
+  private async dispatch(rpc: Rpc, sign: SignFor, parts: DispatchTiming, instance: RelayInstance, notAfterMs?: number): Promise<Dispatched> {
     if (!this.keyPair) throw new Error('Relayer key not loaded');
     let at = Date.now();
     if (this.nonce === null) {
@@ -460,6 +493,8 @@ export class RelayerKey extends DurableObject<Env> {
       await this.refreshBlockHash(rpc);
     }
     at = addLap(parts, 'chainReadMs', at);
+    // The caller's deadline passed during the chain reads: nothing is signed, no nonce is used.
+    if (notAfterMs !== undefined && Date.now() >= notAfterMs) throw new DeadlinePassed();
     const nonce = (this.nonce ?? 0n) + 1n;
     const signed = await sign(nonce, this.blockHash as string);
     at = addLap(parts, 'signMs', at);

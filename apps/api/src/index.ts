@@ -33,6 +33,8 @@ import { EMAIL_CONSENT_ENDPOINTS, authPreflight, handleEmailConsent, isEmailCons
 import { log } from './log.ts';
 import { checkOwnerPoolAllowance } from './owner-pool.ts';
 import { LOGIN_ENDPOINT, handleLogin } from './login.ts';
+// Evaluated for its effect at startup: the first ES256 check, where passkey sign-in is on (passkey/warm.ts).
+import './passkey/warm.ts';
 import { LOGIN_RELAY_PREFIX, handleLoginRelay, loggedEndpoint } from './login-relay.ts';
 import { LINK_ENDPOINTS, type LinkEndpoint, handleLinkEndpoint } from './links.ts';
 import { syncEmailUsage } from './usage/email-sync.ts';

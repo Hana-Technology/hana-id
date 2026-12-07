@@ -1,7 +1,7 @@
 # Recovery playbooks
 
 Generated from `packages/playbooks` (D126) by `corepack pnpm --filter @hana-id/playbooks gen-docs`: edit the package,
-not this file (a test fails when it is stale). Last verified against code: 2026-12-07 (branch `docs/actor-tech-lead`, from `next` @ `5701a4cb`, not merged: the actor "a founder" is now "the Tech Lead", D126); 2026-12-04 (branch `fix/app-name-windows-and-support`, from `next` @ `199046e0`, not merged, not deployed: `home-address-mismatch` signals say a report may also arrive from a partner, whose users are told to contact the app's support team with their Support ID); 2026-12-04 (branch `fix/home-address-copy`, from `next` @ `91aa4536`, not merged, not deployed: `home-address-mismatch` added (D967): its signals say a report is not proof (any signed-in person can send one for their own wallets), at most one a person, wallet, day and outcome); 2026-11-26 (branch `fix/kill-switch-limits`, after PR 161's second full review: `platform-quota` names `platform:budget_kill` and `platform:kill_orgs`, D935); 2026-11-26 (branch `fix/kill-switch-limits`: `platform-quota` names the suspensions and key revocations limits, the breaker and each key's kill-switch reserve, D935 and PR 161's review); 2026-11-25 (branch `fix/deploy-readiness`: `near-relay-budget-high` and `near-relay-balance-low` give sandbox-dev's NEAR relay values after judging, 5 and 2 NEAR, D793, D924); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, after its review: `evm-relay-balance-low` is “Gas sponsorship: the relayer wallet is running low”, `near-billing-late` is “NEAR relay: a billing record is late”, D879); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, from `next`, not merged, not deployed: the seven EVM relayer playbooks name the feature “Gas sponsorship” for staff, D879); 2026-11-18 (branch `feat/admin-evm-sponsor` after its re-check: `evm-relay-paused` checks the wallet for a thief before a refill); 2026-11-18 (branch `feat/admin-evm-sponsor`, after its independent review: `evm-relay-paused` sends a possibly leaked key to an engineer first, no refill, Resume only on the engineer’s word, D843); 2026-11-18 (branch `feat/admin-evm-sponsor`, not merged, not deployed: the six free-network-fee playbooks `evm-relay-paused`, `evm-relay-balance-low`, `evm-relay-budget-high`, `evm-relay-receipt-odd`, `evm-billing-late` and `evm-relay-slot-taken` for the sponsorship’s events as merged (the stuck alert at 2 minutes, `quarantined`), and `near-billing-late` (its five counts), D843); 2026-11-18 (branch `fix/evm-sponsor-consumed-elsewhere-not-charged`, not merged, not deployed: the new `evm-relay-closed-slot-mined`, D869); 2026-11-13 (branch `chore/judging-week-limits`, not merged, not deployed: `near-relay-budget-high` and `near-relay-balance-low` quote sandbox-dev's 6 NEAR and 9 NEAR, D793); 2026-11-09 (branch `feat/hana-home-h6-2`, not merged, not deployed: `exit-client-unpinned`: the combined alarm, unreadable pins, the alarm's limits and the threshold, D493); 2026-11-09 (branch `feat/test-page-command`: `watchdog-first-run` with the test page, `watchdog-compromised` with what the status token can do, D449, D450); 2026-11-06 (branch `feat/api-near-rpc-fallback`: `near-rpc-outage` with the API-side RPC failover, `apiRpcFallbacks`, D435); 2026-11-06 (branch `fix/watchdog-new-key-grace`: `unseen-key-change`, and `forged-key-change` with the new-kid grace, D432); 2026-11-06 (branch `fix/google-key-hysteresis`: `retired-key-change`, `key-sync-stalled` and `updater-key-stolen` with the rollout hysteresis, D422); 2026-11-05 (branch `feat/deploy-check-all-workers`: the watchdog deploys through `run deploy`, stamped with the build id, D406); 2026-11-05 (branch `chore/ci-cost`: CI and the outside identity-JWKS probe turned off on testnet, D387); 2026-11-05 (branch `feat/coop-canary`: the `google-enforces-coop` incident, D386); 2026-11-05 (branch `chore/ci-cost`: the outside identity-JWKS probe runs every 3 hours, D383); 2026-11-05 (branch `chore/identity-probe-hourly`: the outside identity-JWKS probe runs hourly, D382); 2026-11-03 (branch `feat/email-login-8b`: `near-rpc-outage` impact, member paths confirmed on both RPCs, D263; before it branch `docs/consistency-pass`).
+not this file (a test fails when it is stale). Last verified against code: 2026-12-07 (branch `feat/passkey-server`, from `next` @ `9abc0486`, merged with `next` @ `de1c1e87`, not merged, not deployed: `passkey-first-time-high` and `passkey-verifier-mismatch` added, D972; the mismatch is an alert, not a stop, until the contract piece; 30 new passkeys an hour per address); 2026-12-07 (branch `docs/actor-tech-lead`, from `next` @ `5701a4cb`, not merged: the actor "a founder" is now "the Tech Lead", D126); 2026-12-04 (branch `fix/app-name-windows-and-support`, from `next` @ `199046e0`, not merged, not deployed: `home-address-mismatch` signals say a report may also arrive from a partner, whose users are told to contact the app's support team with their Support ID); 2026-12-04 (branch `fix/home-address-copy`, from `next` @ `91aa4536`, not merged, not deployed: `home-address-mismatch` added (D967): its signals say a report is not proof (any signed-in person can send one for their own wallets), at most one a person, wallet, day and outcome); 2026-11-26 (branch `fix/kill-switch-limits`, after PR 161's second full review: `platform-quota` names `platform:budget_kill` and `platform:kill_orgs`, D935); 2026-11-26 (branch `fix/kill-switch-limits`: `platform-quota` names the suspensions and key revocations limits, the breaker and each key's kill-switch reserve, D935 and PR 161's review); 2026-11-25 (branch `fix/deploy-readiness`: `near-relay-budget-high` and `near-relay-balance-low` give sandbox-dev's NEAR relay values after judging, 5 and 2 NEAR, D793, D924); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, after its review: `evm-relay-balance-low` is “Gas sponsorship: the relayer wallet is running low”, `near-billing-late` is “NEAR relay: a billing record is late”, D879); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, from `next`, not merged, not deployed: the seven EVM relayer playbooks name the feature “Gas sponsorship” for staff, D879); 2026-11-18 (branch `feat/admin-evm-sponsor` after its re-check: `evm-relay-paused` checks the wallet for a thief before a refill); 2026-11-18 (branch `feat/admin-evm-sponsor`, after its independent review: `evm-relay-paused` sends a possibly leaked key to an engineer first, no refill, Resume only on the engineer’s word, D843); 2026-11-18 (branch `feat/admin-evm-sponsor`, not merged, not deployed: the six free-network-fee playbooks `evm-relay-paused`, `evm-relay-balance-low`, `evm-relay-budget-high`, `evm-relay-receipt-odd`, `evm-billing-late` and `evm-relay-slot-taken` for the sponsorship’s events as merged (the stuck alert at 2 minutes, `quarantined`), and `near-billing-late` (its five counts), D843); 2026-11-18 (branch `fix/evm-sponsor-consumed-elsewhere-not-charged`, not merged, not deployed: the new `evm-relay-closed-slot-mined`, D869); 2026-11-13 (branch `chore/judging-week-limits`, not merged, not deployed: `near-relay-budget-high` and `near-relay-balance-low` quote sandbox-dev's 6 NEAR and 9 NEAR, D793); 2026-11-09 (branch `feat/hana-home-h6-2`, not merged, not deployed: `exit-client-unpinned`: the combined alarm, unreadable pins, the alarm's limits and the threshold, D493); 2026-11-09 (branch `feat/test-page-command`: `watchdog-first-run` with the test page, `watchdog-compromised` with what the status token can do, D449, D450); 2026-11-06 (branch `feat/api-near-rpc-fallback`: `near-rpc-outage` with the API-side RPC failover, `apiRpcFallbacks`, D435); 2026-11-06 (branch `fix/watchdog-new-key-grace`: `unseen-key-change`, and `forged-key-change` with the new-kid grace, D432); 2026-11-06 (branch `fix/google-key-hysteresis`: `retired-key-change`, `key-sync-stalled` and `updater-key-stolen` with the rollout hysteresis, D422); 2026-11-05 (branch `feat/deploy-check-all-workers`: the watchdog deploys through `run deploy`, stamped with the build id, D406); 2026-11-05 (branch `chore/ci-cost`: CI and the outside identity-JWKS probe turned off on testnet, D387); 2026-11-05 (branch `feat/coop-canary`: the `google-enforces-coop` incident, D386); 2026-11-05 (branch `chore/ci-cost`: the outside identity-JWKS probe runs every 3 hours, D383); 2026-11-05 (branch `chore/identity-probe-hourly`: the outside identity-JWKS probe runs hourly, D382); 2026-11-03 (branch `feat/email-login-8b`: `near-rpc-outage` impact, member paths confirmed on both RPCs, D263; before it branch `docs/consistency-pass`).
 
 One step-by-step guide for every watchdog alert kind and for every incident the watchdog does not raise. The admin
 portal's "Security & monitoring" view renders the same playbooks (`docs/batch-c-spec.md`), and every watchdog
@@ -67,6 +67,8 @@ alert kind means: `docs/operations.md` "Watchdog alerts (runbook)".
 | [A network’s platform key reached a limit](#platform-quota) | warning | — |
 | [Many failed requests for one platform key](#platform-auth-failures) | warning | — |
 | [Passport Home: a wallet’s address differs from Journear’s record](#home-address-mismatch) | critical | — |
+| [Passkeys: many new passkey sign-ups for one app](#passkey-first-time-high) | warning | — |
+| [Passkeys: the contract refused a sign-in the API had accepted](#passkey-verifier-mismatch) | critical | — |
 | [`KEYS_UPDATER_KEY` stolen (API secrets leaked)](#updater-key-stolen) | critical | — |
 | [A relayer key stolen (session pool or owner pool)](#relayer-key-stolen) | warning | — |
 | [`VAULT_KEK` leaked (and routine rotation)](#vault-kek-leaked) | critical | — |
@@ -2101,6 +2103,85 @@ A `home_address_mismatch` security event: Passport Home opened a wallet (to show
 - Note the cause and the fix in the decision log; if the database was written by someone else, follow the compromise playbook to its end.
 
 **Refs:** [`docs/operations.md#address-mismatch-reports-hot-db-migration-0037-d967`](operations.md#address-mismatch-reports-hot-db-migration-0037-d967), D967 (`docs/decisions.md`) · **See also:** [api-or-cloudflare-compromised](#api-or-cloudflare-compromised)
+
+<a id="passkey-first-time-high"></a>
+
+### Passkeys: many new passkey sign-ups for one app
+
+`passkey-first-time-high` · warning
+
+A `passkey_first_time_high` security event: in one clock hour an app passed 80% of its limit on first-time passkey sign-ins (a passkey the app has not seen before, or any sign-up). A passkey costs nothing to make, so a script can make “users” without limit; the limit is what keeps that from spending the relayer's NEAR. Written only where passkey sign-in is on (the API's `PASSKEYS` switch, off in every env today, D972).
+
+**Signals**
+
+- A `passkey_first_time_high` row in the admin's security events, emailed by the feed: the app, its scope and org, `window` (`hour`), `windowStart`, `max` (the hour's limit) and `thresholdPct` (80). One per app and clock hour. Nothing of a passkey.
+- At the limit itself, new passkey sign-ups for the app answer 429 `rate_limited` (reason `passkey_first_time`) until the hour ends; people whose passkey has signed in to the app before are not affected.
+
+**Impact**
+
+- Either the app is growing fast (a launch, a campaign) and real sign-ups are about to be refused for the rest of the hour, or a script is making identities to spend the relayer’s gas and the contract’s storage.
+- No wallet is at risk: an identity made this way holds nothing.
+- How urgent: today.
+
+**Steps**
+
+1. **Tell growth from a script** (who: the Tech Lead). In the admin portal's usage view for the app, compare the hour's sign-ins with the days before, and ask the partner whether they launched something. Many first-time sign-ins in a short time that the partner can't explain, with none of those people coming back on a later day, is a script. The admin does not show which networks the sign-ins came from.
+
+2. **If it is a script** (who: the Tech Lead). The API already holds each network address to 30 new passkeys an hour by itself. If it goes on, suspend the app's publishable key in the admin portal (`suspend`) and tell the partner; the app's other sign-in methods stop with it, so say so.
+
+3. **If it is real growth** (who: the Tech Lead). Nothing to do within the hour: the limit resets at the next clock hour. The figures live in `apps/api/src/passkey/limits.ts` (`PASSKEY_FIRST_TIME`); raising them is a code change and a deploy, decided by the Tech Lead; the per-app figures are confirmed with each partner at onboarding (docs/decisions.md D972).
+
+**Verify**
+
+- No further `passkey_first_time_high` row for the app in the next hours, or the partner confirms the sign-ups are theirs.
+
+**Follow-ups**
+
+- If the limit was too low for a real launch, record the figure that would have fitted in the decision log.
+
+**Refs:** [`docs/operations.md#passkey-brakes-hot-db-migration-0039-d972`](operations.md#passkey-brakes-hot-db-migration-0039-d972), [`docs/passkey-spec.md`](passkey-spec.md), D972 (`docs/decisions.md`) · **See also:** [near-relay-budget-high](#near-relay-budget-high)
+
+<a id="passkey-verifier-mismatch"></a>
+
+### Passkeys: the contract refused a sign-in the API had accepted
+
+`passkey-verifier-mismatch` · critical
+
+A `passkey_verifier_mismatch` security event: the API checked a passkey sign-in, found it good, paid to relay it, and the contract refused it. The two checks are held to the same test vectors, so this should not happen: either they have drifted apart (a bug, or a contract upgrade the API does not match), or someone has found an input they read differently and is using it to spend the relayer's NEAR. For now this is an alert only: nothing is stopped automatically until the contract's passkey check is built and its refusals are listed in the API (the Tech Lead, 2026-12-07, D972). Written only where passkey sign-in is on (the API's `PASSKEYS` switch, off in every env today).
+
+**Signals**
+
+- A `passkey_verifier_mismatch` row in the admin's security events, emailed by the feed: the app, its scope and org, `nearTx` (the refused transaction, public on chain), `overThreshold` (true from the fifth for the app in a clock hour), `threshold` (5) and `stopped`. One per refused transaction. Nothing of the passkey or its proof.
+- Three from one network address in a clock hour: that address’s passkey sign-ins answer 429 for an hour.
+- `overThreshold: true`: five or more for one app in a clock hour. Passkey sign-in for the app goes on; a person decides whether to stop it (the steps below).
+- `stopped: true` is not written yet. Once the contract's passkey refusals are listed in the API (`PASSKEY_VERIFIER_PANICS`), five of those for one app in a clock hour stop its passkey sign-in (503 `passkey_relays_stopped`) for one hour, after which the stop lifts by itself. The app's other sign-in methods go on.
+
+**Impact**
+
+- Each one cost the relayer the gas of a failed transaction. Each network address is held to three an hour, but nothing stops the app by itself today: left alone, a script with many addresses that has found such an input keeps spending the relayer’s NEAR, within the app’s relay quota.
+- If a person stops the app, its people cannot sign in with a passkey until the stop is cleared. Nobody loses a wallet: the stop only refuses new sign-ins.
+- No wallet is at risk from the mismatch itself: the contract’s check is the one that counts, and it refused.
+- How urgent: now when `overThreshold` or `stopped` is true, today otherwise.
+
+**Steps**
+
+1. **Read the refusal** (who: the Tech Lead). Open `nearTx` in a NEAR explorer and read the contract's panic text in the failed receipt. It names the check that refused (the signature, the time, the web address, the record). If the text is not about the passkey at all (the session's times, the app's registration, a sign-in method's link, a pause), this is not a difference between the two checks: the API should not have counted it. That list is generated from the contract's source (`apps/api/src/passkey/signer-panics.ts`, written by `apps/api/scripts/signer-panics.ts`), so the fix is in the generator: report the text and where the contract raises it, so the generator learns that form and the list is regenerated.
+
+2. **Find which side is wrong** (who: the Tech Lead). A time refusal a few seconds from the edge is the clocks (the API keeps a minute's margin: `PASSKEY_RELAY_MARGIN_MS`). A web address or record refusal just after an owner action is the API's cached read of the passkey settings (it reads them again after every mismatch). Anything about the signature or the proof's bytes is a real difference between the two checks: add the case to the shared vectors (`packages/core/test/vectors/passkey-proof-v1.json`), fix the side that is wrong, and treat repeats from one network as an attack until shown otherwise.
+
+3. **Stop the app by hand if it goes on** (who: the Tech Lead). If the refusals are about the passkey, keep coming, and the cause is not yet known, stop passkey sign-in for the app with the statement in docs/operations.md “Passkey brakes” (one row in `passkey_relay_stops` with no end time). Tell the partner: their people cannot sign in with a passkey until it is cleared; the app's other sign-in methods go on.
+
+4. **Clear a stop, only once the cause is known** (who: the Tech Lead). A stop a person wrote holds until it is deleted. After the cause is fixed or shown harmless: `corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "DELETE FROM passkey_relay_stops WHERE app_id = '<app id>'"`. An automatic stop (later) ends by itself after an hour and can be cleared the same way sooner.
+
+**Verify**
+
+- A passkey sign-in to the app succeeds, and no further `passkey_verifier_mismatch` row follows it.
+
+**Follow-ups**
+
+- Record the cause in the decision log; a real difference between the two checks becomes a shared vector before the fix merges.
+
+**Refs:** [`docs/operations.md#passkey-brakes-hot-db-migration-0039-d972`](operations.md#passkey-brakes-hot-db-migration-0039-d972), [`docs/passkey-spec.md`](passkey-spec.md), D972 (`docs/decisions.md`) · **See also:** [relayer-key-stolen](#relayer-key-stolen), [near-relay-budget-high](#near-relay-budget-high)
 
 <a id="updater-key-stolen"></a>
 

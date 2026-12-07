@@ -300,20 +300,26 @@ export class RateLimiter extends DurableObject<Env> {
    *
    * Awaited by every call that writes a marker, so its answer waits for the alarm: an object that goes away right after
    * answering still sweeps the marker. If the alarm can't be read or set, the marker just written is taken back and the
-   * call fails, so there's no reservation without a sweep. Only while the stored value is still `untilMs`: a live
-   * marker can't have been replaced meanwhile (every other reserve of the key is refused), and an expired one counts
-   * for nothing.
+   * call fails, so there's no reservation without a sweep. Only while it is still this call's: every marker write comes
+   * through here and replaces the key's writer in `markWriters` (in memory: the take-back runs in the same call), so a
+   * marker `release`d and written again meanwhile is never taken, whatever its end.
    */
   private async scheduleMarkerSweep(markKey: string, untilMs: number): Promise<void> {
+    const mine = Symbol(markKey);
+    this.markWriters.set(markKey, mine);
     try {
       if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(untilMs + 1);
     } catch (e) {
-      const kv = this.ctx.storage.kv;
-      if (kv.get<number>(markKey) === untilMs) kv.delete(markKey);
+      if (this.markWriters.get(markKey) === mine) this.ctx.storage.kv.delete(markKey);
       log({ event: 'rate_limiter', outcome: 'error', code: 'marker_sweep_unarmed' }, 'error');
       throw e;
+    } finally {
+      if (this.markWriters.get(markKey) === mine) this.markWriters.delete(markKey);
     }
   }
+
+  /** The call that last wrote each marker whose sweep is still being armed (`scheduleMarkerSweep`). */
+  private readonly markWriters = new Map<string, symbol>();
 
   /** Deletes expired markers, and re-arms for the latest live one. The only place markers are listed. */
   override async alarm(): Promise<void> {
@@ -759,7 +765,8 @@ export class RateLimiter extends DurableObject<Env> {
    * D927: `hit(limits)` and, only when it counted, a test-and-set of the marker `mark` until `untilMs` (`reserve`): one
    * call for a platform key's request windows and its once-an-hour `last_used_at` write. `marked` is true when this call
    * set the marker. D935: with `reserve` (a kill switch's own windows), a request the ordinary windows refuse is counted
-   * there instead when they have room (`reserve: true`: give back those windows, not the ordinary ones).
+   * there instead when they have room (`reserve: true`: give back those windows, not the ordinary ones). A marker that
+   * can't be kept (its sweep alarm failed) is `marked: false`, never a failed call (D956).
    */
   async hitMark(limits: Limit[], mark: string, untilMs: number, caller?: number, reserve: Limit[] = []): Promise<HitResult & { marked?: boolean; reserve?: true }> {
     let r = this.hit(limits, caller);
@@ -775,7 +782,56 @@ export class RateLimiter extends DurableObject<Env> {
       fromReserve = true;
     }
     if (!r.ok) return r;
-    return { ...r, marked: await this.reserve(mark, untilMs), ...(fromReserve ? { reserve: true as const } : {}) };
+    // The marker is only a hint (write `last_used_at` once an hour): a marker whose sweep couldn't be armed (taken back,
+    // logged) answers `marked: false` and the request goes on; its windows stay counted.
+    let marked = false;
+    try {
+      marked = await this.reserve(mark, untilMs);
+    } catch {
+      log({ event: 'rate_limiter', outcome: 'error', code: 'hit_mark_unmarked' }, 'warn');
+    }
+    return { ...r, marked, ...(fromReserve ? { reserve: true as const } : {}) };
+  }
+
+  /**
+   * Leases: at most `max` holders of `name` at once, each until its own `untilMs` unless given back first (D972: a
+   * passkey relay in flight). Unlike a window count, a lease its holder never gives back (a cancelled request, an
+   * evicted Worker) frees itself at `untilMs`. One small record per name; ended leases are dropped at each call.
+   * `id` is the holder's own random id. False when `max` others hold one.
+   */
+  lease(name: string, max: number, id: string, untilMs: number, caller?: number): boolean {
+    const kv = this.ctx.storage.kv;
+    const now = this.clock(caller);
+    const held = this.liveLeases(name, now);
+    if (!(id in held) && Object.keys(held).length >= max) return false;
+    held[id] = untilMs;
+    kv.put(`lease:${name}`, held);
+    return true;
+  }
+
+  /** Gives a lease back. A lease that has ended or was never taken: nothing. */
+  unlease(name: string, id: string): void {
+    const held = this.liveLeases(name, this.clock());
+    if (!(id in held)) return;
+    delete held[id];
+    if (Object.keys(held).length > 0) this.ctx.storage.kv.put(`lease:${name}`, held);
+    else this.ctx.storage.kv.delete(`lease:${name}`);
+  }
+
+  /** Keeps a lease until `untilMs` instead of its own end (it then counts against `max` until then), held or not. */
+  holdLease(name: string, id: string, untilMs: number): void {
+    const held = this.liveLeases(name, this.clock());
+    held[id] = untilMs;
+    this.ctx.storage.kv.put(`lease:${name}`, held);
+  }
+
+  /** How many leases of `name` are held now. */
+  leases(name: string, caller?: number): number {
+    return Object.keys(this.liveLeases(name, this.clock(caller))).length;
+  }
+
+  private liveLeases(name: string, now: number): Record<string, number> {
+    return Object.fromEntries(Object.entries(this.ctx.storage.kv.get<Record<string, number>>(`lease:${name}`) ?? {}).filter(([, until]) => until > now));
   }
 
   /** Drops a marker (a reservation whose relay definitely did not execute). */

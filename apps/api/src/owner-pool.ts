@@ -63,7 +63,7 @@ export async function checkOwnerPoolAllowance(env: Env, now: number = Date.now()
   let written = 0;
   for (const f of findings) {
     try {
-      const r = await env.DB.prepare("INSERT OR IGNORE INTO security_events (id, detected_at, kind, detail_json) VALUES (?1, ?2, 'owner_allowance_low', ?3)")
+      const r = await env.DB.prepare("INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES (?1, ?2, 'owner_allowance_low', ?3) ON CONFLICT (id) DO NOTHING")
         .bind(
           await eventId('owner_allowance_low', f.publicKey, String(day)),
           now,

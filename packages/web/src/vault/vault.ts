@@ -760,7 +760,8 @@ export class Vault {
   private freshLink: LoginMethod | null = null;
   /** `hana_account`'s last answer for a path, reused for ACCOUNT_CACHE_MS (W-L4), and the read in flight. */
   private accountCache: { path: string; atMs: number; result: AccountResult } | null = null;
-  private accountRead: { path: string; read: Promise<AccountResult> } | null = null;
+  /** The newest `get_account` read; `keep: false` once a `links` change came while it ran (not joined, not cached). */
+  private accountRead: { path: string; read: Promise<AccountResult>; keep: boolean } | null = null;
   /** Root pins (D263) of this frame's logins, in front of the stored ones (the only ones when nothing is stored). */
   private readonly memoryPins = new Map<string, string>();
   private continueIntent: LauncherHandle | null = null;
@@ -1893,10 +1894,15 @@ export class Vault {
       otherApps: () => this.otherAppsForWindow(),
       parentWindow: this.host.parent,
       progress,
+      // A cancel or removal was relayed: this tab's list and the app's other tabs' lists are read afresh.
+      linksChanged: () => {
+        this.dropAccountCache();
+        this.channel?.postMessage({ v: 1, t: 'links' });
+      },
       // A banner's Cancel or Remove in the login popup (spec "Notices"): the partner hears it, and the snapshot follows.
       linkRemoved: (provider) => {
         if (provider !== 'google' && provider !== 'email') return;
-        this.emit('linkChanged', { provider, status: 'removed', effectiveAtMs: null });
+        this.reportLinkChange(provider, 'removed', null);
         void this.account(true).catch(() => undefined);
       },
       flow: this.o.loginFlow ?? 'combined',
@@ -1941,7 +1947,9 @@ export class Vault {
    * calls share one read for ACCOUNT_CACHE_MS (W-L4: a page that polls it can't turn each poll into an RPC call);
    * the vault's own reads after a login, a link or a banner's action are `fresh`. A fresh read drops the cached answer
    * as it starts: the change it follows has happened, so a partner call meanwhile waits for this read (and gets its
-   * error if it fails) rather than the list from before. Only the newest read fills the cache.
+   * error if it fails) rather than the list from before. Only the newest read fills the cache, and only its result
+   * is compared with the last one for `linkChanged` (an older read that ends later would report a change backwards).
+   * A link change relayed in this tab or another of the app (`links`) drops the cache and the read in flight.
    */
   private async account(fresh = false): Promise<AccountResult> {
     const path = this.sessionPath();
@@ -1951,14 +1959,19 @@ export class Vault {
     const now = this.deviceNow();
     if (!fresh && cached && cached.path === path && now - cached.atMs >= 0 && now - cached.atMs < ACCOUNT_CACHE_MS) return copy(cached.result);
     const inFlight = this.accountRead;
-    if (!fresh && inFlight && inFlight.path === path) return copy(await inFlight.read);
+    if (!fresh && inFlight && inFlight.path === path && inFlight.keep) return copy(await inFlight.read);
     if (fresh) this.accountCache = null;
     const read = this.readAccount(path);
-    this.accountRead = { path, read };
+    this.accountRead = { path, read, keep: true };
     try {
       const result = await read;
-      // A read that a newer one replaced (it started before a change) answers its own callers but isn't kept.
-      if (this.accountRead?.read === read) this.accountCache = { path, atMs: this.deviceNow(), result: copy(result) };
+      // A read that a newer one replaced (it started before a change) answers its own callers but isn't kept, and
+      // says nothing to the partner: the newest read's result alone is compared with the last.
+      const newest = this.accountRead?.read === read ? this.accountRead : null;
+      if (newest) {
+        this.noteMethods(path, result.methods);
+        if (newest.keep) this.accountCache = { path, atMs: this.deviceNow(), result: copy(result) };
+      }
       return copy(result);
     } finally {
       if (this.accountRead?.read === read) this.accountRead = null;
@@ -1986,8 +1999,30 @@ export class Vault {
         methods.push({ provider: m.provider, status: active ? 'active' : 'pending', effectiveAtMs: m.effectiveAtMs, root: false });
       }
     }
-    this.noteMethods(path, methods);
     return { methods };
+  }
+
+  /**
+   * The wallet's sign-in methods changed (a link change this tab relayed, or another tab's `links`): the cached list is
+   * dropped and the read in flight, which may have started before the change, is neither joined nor cached. Nothing is
+   * read here: the next hana.account() reads the chain. `links` carries no data, so another tab can only clear this.
+   */
+  private dropAccountCache(): void {
+    this.accountCache = null;
+    if (this.accountRead) this.accountRead = { ...this.accountRead, keep: false };
+  }
+
+  /**
+   * A change the vault made itself (a link, a banner's Cancel or Remove): reported now, and written into the snapshot
+   * of the session's wallet, so the fresh read that follows doesn't report it a second time. A snapshot of another
+   * wallet, or none yet, is left alone (the next read compares from scratch).
+   */
+  private reportLinkChange(provider: LoginMethod, status: 'active' | 'pending' | 'removed', effectiveAtMs: number | null): void {
+    this.emit('linkChanged', { provider, status, effectiveAtMs });
+    const seen = this.methodsSeen;
+    if (!seen || seen.path !== this.sessionPath()) return;
+    const others = seen.methods.filter((m) => m.root || m.provider !== provider);
+    this.methodsSeen = { path: seen.path, methods: status === 'removed' ? others : [...others, { provider, status, effectiveAtMs, root: false }] };
   }
 
   /** Emits `linkChanged` for every method added, activated or removed since the last snapshot of this wallet. */
@@ -2036,7 +2071,7 @@ export class Vault {
     }
     try {
       const made = await task.done;
-      this.emit('linkChanged', { provider: made.provider, status: made.status, effectiveAtMs: made.effectiveAtMs });
+      this.reportLinkChange(made.provider, made.status, made.effectiveAtMs);
       void this.account(true).catch(() => undefined);
       return { provider: made.provider, status: made.status, effectiveAtMs: made.effectiveAtMs };
     } finally {
@@ -3001,6 +3036,11 @@ export class Vault {
     if (!m) return;
     if (m.t === 'identity') {
       this.adoptBroadcastIdentity(m);
+      return;
+    }
+    if (m.t === 'links') {
+      // Another tab relayed a link change: only this tab's cached sign-in methods go (never data, never a session end).
+      this.dropAccountCache();
       return;
     }
     const s = this.session;

@@ -71,7 +71,7 @@ export const linkOrgObject = (orgId: string): string => `console-link-org:${orgI
 /**
  * Counts one lookup for the member and the org, before anything is read: `rate_limited` past a limit (the member's
  * count given back when the org's refuses, so a refusal costs nothing). Past an alert's threshold, writes that window's
- * `link_lookup_volume` event once (INSERT OR IGNORE of an id derived from the window). A limiter that can't be reached
+ * `link_lookup_volume` event once (an id derived from the window; a repeat of it writes nothing). A limiter that can't be reached
  * throws (the RPC answers `internal`): no count, no lookup.
  */
 export async function admitLinkLookup(env: Env, a: { memberId: string; orgId: string }, now: number): Promise<void> {
@@ -113,12 +113,12 @@ export const LINK_ALERT_WRITES_MAX = 3;
  * `detail_json` holds the window and the threshold, never a person's ID. A failure is logged, never thrown: the alert
  * must not stop a look-up the limits allowed.
  */
-async function volumeEvent(db: D1Database, e: { limit: 'member_hour' | 'org_day' | 'org_week'; orgId: string; memberId: string | null; windowMs: number; threshold: number }, now: number): Promise<boolean> {
+export async function volumeEvent(db: D1Database, e: { limit: 'member_hour' | 'org_day' | 'org_week'; orgId: string; memberId: string | null; windowMs: number; threshold: number }, now: number): Promise<boolean> {
   const windowStart = Math.floor(now / e.windowMs) * e.windowMs;
   const member = e.memberId !== null;
   try {
     await db
-      .prepare("INSERT OR IGNORE INTO security_events (id, detected_at, kind, org_id, detail_json) VALUES (?1, ?2, 'link_lookup_volume', ?3, ?4)")
+      .prepare("INSERT INTO security_events (id, detected_at, kind, org_id, detail_json) VALUES (?1, ?2, 'link_lookup_volume', ?3, ?4) ON CONFLICT (id) DO NOTHING")
       .bind(
         await eventId('link_lookup_volume', e.limit, member ? e.memberId! : e.orgId, String(windowStart)),
         now,

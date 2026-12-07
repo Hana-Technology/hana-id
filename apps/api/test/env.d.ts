@@ -15,6 +15,8 @@ declare global {
       PRE_0010_ISSUER_DB: D1Database;
       /** Migration 0018's rebuild of user_events (home-login.test.ts). */
       PRE_0018_DB: D1Database;
+      /** Tables that refuse every row (event-writes.test.ts): a security event writer's error is logged, never swallowed. */
+      EVENTS_DB: D1Database;
     }
   }
 }

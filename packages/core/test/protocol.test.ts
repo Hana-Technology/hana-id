@@ -841,4 +841,13 @@ describe('vault BroadcastChannel', () => {
     expect(parseVaultBroadcast({ v: 1, t: 'unlocked', ks: new Uint8Array(32) })).toBeNull();
     expect(parseVaultBroadcast({ t: 'logout' })).toBeNull();
   });
+
+  it('`links` (a tab relayed a link change) carries nothing: any data with it is refused', () => {
+    expect(parseVaultBroadcast({ v: 1, t: 'links' })).toEqual({ v: 1, t: 'links' });
+    expect(parseVaultBroadcast({ v: 1, t: 'links', methods: [] })).toBeNull();
+    expect(parseVaultBroadcast({ v: 1, t: 'links', path: 's#google#1#0' })).toBeNull();
+    expect(parseVaultBroadcast({ v: 1, t: 'links', shareId: new Uint8Array(16) })).toBeNull();
+    expect(parseVaultBroadcast({ v: 2, t: 'links' })).toBeNull();
+    expect(parseVaultBroadcast({ t: 'links' })).toBeNull();
+  });
 });

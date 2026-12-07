@@ -285,6 +285,11 @@ export interface LoginContext {
   progress(stage: LoginStage): void;
   /** A banner's Cancel or Remove went through after the login (the vault tells the partner, `linkChanged`). */
   linkRemoved?(provider: string): void;
+  /**
+   * A link change (a cancel or a removal) was relayed, whatever its answer: the vault drops its cached list of the
+   * wallet's sign-in methods and tells the app's other tabs to drop theirs (`links`).
+   */
+  linksChanged?(): void;
   /** The split fallback (/v1/sessions then /v1/derive counter 1) until the ship gate decides. */
   flow: 'combined' | 'split';
   /** Monotonic ms (performance.now) for per-stage timings (pk_test_ apps only). */
@@ -1975,7 +1980,7 @@ class Afterword {
         return;
       }
       try {
-        await this.ctx.api.linkChange(action.kind, { jwt: answer.idToken, memberKey: action.memberKey, epoch: action.epoch, salt: Array.from(action.salt) });
+        await relayLinkChange(this.ctx, action.kind, { jwt: answer.idToken, memberKey: action.memberKey, epoch: action.epoch, salt: Array.from(action.salt) });
       } catch (e) {
         const code = e instanceof ApiError && /^[a-z_]{1,64}$/u.test(e.code) ? (e.code === 'contract_rejected' ? 'link_refused' : e.code) : 'api_unavailable';
         await this.follow.notice({ t: 'stop', code });
@@ -2051,6 +2056,14 @@ class Afterword {
     }
     return null;
   }
+}
+
+/**
+ * Relays a link change (a banner's Cancel or Remove, D864's cancel, D865's removal). Whatever the answer, the vault and
+ * the app's other tabs then drop their cached sign-in methods: a failed relay may still have landed (a lost answer).
+ */
+function relayLinkChange(ctx: LoginContext, kind: 'cancel' | 'unlink', body: Parameters<LoginContext['api']['linkChange']>[1]): Promise<void> {
+  return ctx.api.linkChange(kind, body).finally(() => ctx.linksChanged?.());
 }
 
 /** The scope's email client, the on-chain email keys and the signer policy, read now (an email proof's check). */
@@ -2138,7 +2151,7 @@ class LinkWaiting {
         return;
       }
       try {
-        await ctx.api.linkChange('cancel', { jwt: answer.idToken, memberKey: offer.memberKey, epoch: offer.epoch, salt: Array.from(offer.salt) });
+        await relayLinkChange(ctx, 'cancel', { jwt: answer.idToken, memberKey: offer.memberKey, epoch: offer.epoch, salt: Array.from(offer.salt) });
       } catch (e) {
         const code = e instanceof ApiError && /^[a-z_]{1,64}$/u.test(e.code) ? (e.code === 'contract_rejected' ? 'link_refused' : e.code) : 'api_unavailable';
         // A failure may still have landed (a lost answer), or the link activated meanwhile: the chain says which.
@@ -2283,7 +2296,7 @@ class MemberRemove {
         return;
       }
       try {
-        await ctx.api.linkChange('unlink', { jwt: answer.idToken, memberKey, epoch, salt: Array.from(salt) });
+        await relayLinkChange(ctx, 'unlink', { jwt: answer.idToken, memberKey, epoch, salt: Array.from(salt) });
       } catch (e) {
         const code = e instanceof ApiError && /^[a-z_]{1,64}$/u.test(e.code) ? (e.code === 'contract_rejected' ? 'link_refused' : e.code) : 'api_unavailable';
         // A failure may still have landed (a lost answer): the chain says which.

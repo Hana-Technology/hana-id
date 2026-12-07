@@ -1645,10 +1645,13 @@ export function approvalContent(request: Extract<PortRequest, { method: SignMeth
  * - `logout`: the user logged out of this app on this device; every tab of the app ends its session.
  * - `identity`: an identity token minted for a session; the tabs of that session share it (no key material: the token
  *   is what the partner page gets anyway).
+ * - `links`: a tab relayed a link change (a cancel or a removal of a sign-in method): every tab drops its cached list
+ *   of the wallet's sign-in methods. It carries nothing, so it can only clear a cache; a tab of an older build drops it.
  */
 export type VaultBroadcast =
   | { v: 1; t: 'counter'; shareId: Uint8Array; counter: number }
   | { v: 1; t: 'logout' }
+  | { v: 1; t: 'links' }
   | { v: 1; t: 'revoked'; shareId: Uint8Array }
   | { v: 1; t: 'signedOut'; shareId: Uint8Array }
   /** A tab minted an identity token for the session of `sessionPk`: the tabs of that session cache it too. */
@@ -1661,7 +1664,7 @@ export function parseVaultBroadcast(data: unknown): VaultBroadcast | null {
     return exactKeys(data, ['v', 't', 'shareId', 'counter']) && isBytes(data.shareId, SHARE_ID_BYTES, SHARE_ID_BYTES) && isMs(data.counter) ? (data as VaultBroadcast) : null;
   }
   if (data.t === 'revoked' || data.t === 'signedOut') return exactKeys(data, ['v', 't', 'shareId']) && isBytes(data.shareId, SHARE_ID_BYTES, SHARE_ID_BYTES) ? (data as VaultBroadcast) : null;
-  if (data.t === 'logout') return exactKeys(data, ['v', 't']) ? (data as VaultBroadcast) : null;
+  if (data.t === 'logout' || data.t === 'links') return exactKeys(data, ['v', 't']) ? (data as VaultBroadcast) : null;
   if (data.t === 'identity') {
     return exactKeys(data, ['v', 't', 'sessionPk', 'identityToken', 'iatMs', 'expiresAtMs']) &&
       isBytes(data.sessionPk, 32, 32) &&

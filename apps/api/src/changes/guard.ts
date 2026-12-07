@@ -164,7 +164,7 @@ export async function breakerEvent(db: D1Database, orgId: string | null, now: nu
   const scope = orgId === null ? 'global' : 'org';
   try {
     await db
-      .prepare('INSERT OR IGNORE INTO security_events (id, detected_at, kind, org_id, detail_json) VALUES (?1, ?2, ?3, ?4, ?5)')
+      .prepare('INSERT INTO security_events (id, detected_at, kind, org_id, detail_json) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (id) DO NOTHING')
       .bind(
         await eventId('breaker', scope, orgId ?? '', String(hour)),
         now,

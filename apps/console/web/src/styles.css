@@ -395,6 +395,15 @@ textarea {
   align-items: center;
   gap: 14px;
 }
+/*
+ * An app's name, or a line that holds one: a long run with no spaces (a name shaped like a wallet address, stored before
+ * the app-name rule refused it, D970) wraps anywhere rather than pushing the page wider than a phone's screen.
+ */
+.app-name,
+.app-row-name {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
 .id-row {
   display: flex;
   flex-wrap: wrap;

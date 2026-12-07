@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-07 (approval window layout; address-like app names; mismatch warnings; auto-approve paused line; account() after removal; default limits; not deployed), SDK 0.5.3.
+Last verified against code: 2026-12-07 (approval window layout; address-like names, frozen org; mismatch warnings; auto-approve paused line; account() after removal; default limits; not deployed), SDK 0.5.3.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -79,7 +79,8 @@ refused (when an app is created or renamed, by Journear staff or on **Branding**
   and its emails would show such a name as "Unnamed app" (or "this app" in a sentence, "an app" in an email), so it is
   refused when you save it, with "The name can't look like a wallet address. Add spaces or choose another name." A name
   saved before this rule keeps working: the app signs in and asks for approvals as before, and users see "Unnamed
-  app" beside your website until you rename it (the **Branding** page says so);
+  app" beside your website until you rename it (the **Branding** page says so; while Journear has frozen your
+  organisation, the name can't be changed and the page asks you to contact Journear);
 - a name holding "Journear" (anywhere, even inside a word: "MyJournear"), "Passport Home" as words, or a word starting
   with "Hana" (the product's former name), in any case or spelling: accents, full-width letters, look-alike letters
   from other alphabets (a Cyrillic "Н" for H, for example), digits or symbols for letters ("H4na", "J0urnear"), or

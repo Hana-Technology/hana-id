@@ -380,6 +380,11 @@ interface Session {
   /** A touch on its way: the API learns of a person's press only when it lands (D971, `confirmConsent`). */
   touching?: Promise<void> | null;
   /**
+   * When the API last answered a touch of this session (perfNow). Display only: read by `pausedLine`, so a request
+   * still waiting in the queue after an Approve was reported doesn't say auto-approve is paused. Nothing signs by it.
+   */
+  touchLandedPerf?: number;
+  /**
    * D971: a person's press in this tab that the API has not been told of yet (its touch is held back by
    * TOUCH_EVERY_MS, or failed), or null. Set only by a press (`maybeTouch`); `retried`: its one retry is used.
    */
@@ -3309,7 +3314,11 @@ export class Vault {
       dropped = true;
       throw new Error('touch dropped: the press is too old to report');
     };
-    const sent = this.shareAction('touch', undefined, guard).then(() => this.noteShareLive(share, at, perf), (e: unknown) => {
+    const landed = (): void => {
+      s.touchLandedPerf = this.perfNow();
+      this.noteShareLive(share, at, perf);
+    };
+    const sent = this.shareAction('touch', undefined, guard).then(landed, (e: unknown) => {
       if (this.session !== s) return;
       if (e instanceof ApiError && (e.status === 404 || e.status === 410)) {
         // Signed out only when the API says revoked (D695); an expired or unknown share ends without a reason.
@@ -3821,6 +3830,9 @@ export class Vault {
     const policy = eligible ? await this.freshPolicy() : null;
     if (this.live() !== s) throw sessionEnded(s);
     let note: { label: string; active: boolean; reason?: string } | undefined;
+    // The approval window's "Auto-approve is paused" line (`pausedLine`): only for a request the consent covers that
+    // is asked for no other reason than the pause. It changes nothing about what is asked, approved or signed.
+    let paused: (() => boolean) | undefined;
     if (policy) {
       const standing = await this.confirmConsent(s, policy);
       if (this.live() !== s) throw sessionEnded(s);
@@ -3853,17 +3865,22 @@ export class Vault {
             }
           }
         }
-        if (auto.kind !== 'unconfirmed') {
+        if (auto.kind === 'paused') paused = this.pausedLine(s, policy, auto.consentId);
+        else if (auto.kind !== 'unconfirmed') {
           note = { label: policy.policy.label, active: auto.kind === 'miss' };
           if (auto.kind === 'miss') note.reason = auto.reason;
         }
+      } else if (standing === 'idle') {
+        const consentId = await this.coveredWhileIdle(s, subject, policy);
+        if (this.live() !== s) throw sessionEnded(s);
+        if (consentId !== null) paused = this.pausedLine(s, policy, consentId);
       }
     }
     // D682: a device signed out from Hana Home completes no approval: checked before the popup (so a refusal costs no
     // click; usually the minute's read already answered) and again after it when the popup stayed up past the bound.
     await this.shareConfirmed(s);
     if (this.live() !== s) throw sessionEnded(s);
-    const outcome = await this.approvals!.requestApproval(subject, note, mainnetDemo?.prices);
+    const outcome = await this.approvals!.requestApproval(subject, note, mainnetDemo?.prices, paused);
     if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);
     if (outcome !== 'approved') throw userRejected();
     await this.shareConfirmed(s);
@@ -4128,8 +4145,13 @@ export class Vault {
     request: SignRequest,
     subject: ReturnType<typeof approvalSubject>,
     policy: PolicyInForce,
-  ): Promise<{ kind: 'signed'; result: unknown } | { kind: 'no_consent' } | { kind: 'miss'; reason: string } | { kind: 'unconfirmed' }> {
-    type Outcome = { kind: 'signed'; result: unknown; match: Extract<AutoApproveResult, { ok: true }> } | { kind: 'no_consent' } | { kind: 'miss'; reason: string } | { kind: 'unconfirmed' };
+  ): Promise<{ kind: 'signed'; result: unknown } | { kind: 'no_consent' } | { kind: 'miss'; reason: string } | { kind: 'unconfirmed' } | { kind: 'paused'; consentId: string }> {
+    type Outcome =
+      | { kind: 'signed'; result: unknown; match: Extract<AutoApproveResult, { ok: true }> }
+      | { kind: 'no_consent' }
+      | { kind: 'miss'; reason: string }
+      | { kind: 'unconfirmed' }
+      | { kind: 'paused'; consentId: string };
     const outcome = await this.withConsent<Outcome>(s, async (consent) => {
       // A logout or expiry while the lock was awaited zeroed PRK: never sign with it.
       if (this.live() !== s) throw sessionEnded(s);
@@ -4141,9 +4163,11 @@ export class Vault {
       if (!this.consentConfirmed(consent.consentId!)) return { value: { kind: 'unconfirmed' } };
       // D971, a session with no server share (the API stores no time for it and said `'active'`): the person check is
       // this tab's own memory, read here, in the same turn as the signature below, so nothing awaited before this
-      // point can stretch its limit. Past it the request goes to the approval popup, as an `'idle'` answer's does.
-      if (!s.share && !this.personHere(s)) return { value: { kind: 'unconfirmed' } };
+      // point can stretch its limit. Past it the request goes to the approval popup, as an `'idle'` answer's does:
+      // `'paused'` when everything else held (the consent is live and confirmed, and it covers this request), so the
+      // popup can say the pause is why it asks; `'unconfirmed'` (no note at all) for a request it doesn't cover.
       const match = matchAutoApprovePolicy(policy.policy, subject, { usage: consent, nowMs: now });
+      if (!s.share && !this.personHere(s)) return { value: match.ok ? { kind: 'paused', consentId: consent.consentId! } : { kind: 'unconfirmed' } };
       if (!match.ok) return { value: { kind: 'miss', reason: match.reason } };
       const result = signRequest(s.prk, request, subject);
       const usage = recordAutoApproveUse(consent, now, match.spend);
@@ -4299,6 +4323,39 @@ export class Vault {
    */
   private personCheckMs(): number {
     return Math.min(this.config.settings.idleTtlMs, AUTO_APPROVE_PERSON_MS);
+  }
+
+  /**
+   * For a request the API's `'idle'` answer sent to the approval popup: the consent's id when the pause is the only
+   * reason it is asked (the consent read under the lock is live and covers the request, its limits included), else
+   * null. Only the popup's "Auto-approve is paused" line depends on it; the request is asked either way.
+   */
+  private async coveredWhileIdle(s: Session, subject: ReturnType<typeof approvalSubject>, policy: PolicyInForce): Promise<string | null> {
+    return this.withConsent<string | null>(s, async (consent) => {
+      const now = this.clock.now();
+      if (!consentActive(consent, policy, now, s.expiresAtMs)) return { value: null };
+      return { value: matchAutoApprovePolicy(policy.policy, subject, { usage: consent, nowMs: now }).ok ? consent.consentId! : null };
+    });
+  }
+
+  /**
+   * Whether the approval popup may say "Auto-approve is paused. Approving this turns it back on." for a request that
+   * was found to be asked only because of the pause (`coveredWhileIdle`, or `tryAutoSign`'s `'paused'`). Asked each
+   * time the request's message is built, because a request can wait in the queue (and for the user to open the
+   * popup): false once anything this tab knows contradicts it. The policy and the consent must be the same and the
+   * consent unexpired. With a server share, the API's last word on that consent must be `'idle'`, and no touch may
+   * have been answered since that word was asked for (an Approve has then been reported). With none, the tab must
+   * still have seen no press within the limit (`personHere`). Display only: it reads state and changes none, and
+   * nothing about what is signed, the approval's digest or the Approve button depends on it.
+   */
+  private pausedLine(s: Session, policy: PolicyInForce, consentId: string): () => boolean {
+    return () => {
+      if (this.policy?.policyId !== policy.policyId) return false;
+      if (s.consent?.consentId !== consentId || !consentActive(s.consent, policy, this.clock.now(), s.expiresAtMs)) return false;
+      if (!s.share) return !this.personHere(s);
+      const read = this.consentRead;
+      return read?.id === consentId && read.status === 'idle' && !(s.touchLandedPerf !== undefined && s.touchLandedPerf >= read.sent);
+    };
   }
 
   /**

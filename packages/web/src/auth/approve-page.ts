@@ -176,6 +176,11 @@ export const TEST_APP_NOT_ONLY_TEST_NOTE = 'This app is a test version, but this
 export const TEST_APP_DEMO_NOTE = `This app is a test version with ${BRAND.company}’s real-money demo on. Besides test money, ${BRAND.product} approves real-money requests on Base and Stellar here, up to ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} each. Those always ask you first and are never approved automatically. Other real networks are refused. The keys are test keys that can be reset or lost, so keep only small amounts in this account.`;
 /** The out-of-policy note's first sentence after the app's name (D853): its automatic approvals didn't cover this one. */
 export const OUT_OF_POLICY_TEXT = ' usually signs these without asking, but this one is outside what you allowed, so please check it yourself.';
+/**
+ * The line for a request the user's auto-approve consent covers that is asked only because auto-approve is paused
+ * (D971; the Tech Lead's wording of 2026-12-07). Shown only on the vault's word (`autoApprovePaused`).
+ */
+export const AUTO_APPROVE_PAUSED_TEXT = 'Auto-approve is paused. Approving this turns it back on.';
 /** The second line of the screen for a request this window can't read (D853), around the app's name: what to do. */
 export const UNREADABLE_NEXT = ['Close this window and try again in ', '.'] as const;
 
@@ -591,6 +596,9 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         demo ? demoBanner(input, demo, msg.id, msg.demoPrices) : testAppNote(msg, decoded),
         // The out-of-policy case (the confirm pattern's warning alert): why the app's rules didn't sign this one.
         auto?.reason ? alert(d, 'warning', { class: 'note out-of-policy' }, d.h('span', {}, appWords(d, msg.appName, APP_AT_START), OUT_OF_POLICY_TEXT), ' ', d.h('span', {}, `Why: ${autoApproveReasonText(auto.reason)}.`)) : null,
+        // The paused case, in the out-of-policy line's place (the two never come together): an information line among
+        // the page's notes, so below every warning. Only on the vault's flag, and only where there is an Approve.
+        msg.autoApprovePaused === true && decoded ? alert(d, 'info', { class: 'note auto-approve-paused' }, AUTO_APPROVE_PAUSED_TEXT) : null,
       ];
       screen = d.h(
         'section',

@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-07 (address-like app names; mismatch warnings; auto-approve asks after 2 idle hours; account() after a removal elsewhere; default limits; not deployed), SDK 0.5.3.
+Last verified against code: 2026-12-07 (address-like app names; mismatch warnings; the auto-approve paused line; account() after a removal elsewhere; default limits; not deployed), SDK 0.5.3.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -341,10 +341,11 @@ and no code of yours changes. **Not yet live on `sandbox-dev`**; Journear will t
 
 - Users now stay signed in for about a day (23 hours 50 minutes), where before it was 12 hours, or 2 hours without use.
 - Every existing app moves to the new limits. To set shorter ones, use **Login & sessions**.
-- With auto-approve on: after 2 hours with no approval from the user (or your idle limit, if shorter), the next
-  request auto-approve would have signed shows the approval window once. The user presses Approve and auto-approve
-  goes on. Nobody is signed out. Before, opening your page counted as the user being there, and the limit was your
-  idle limit ([section 9](#9-auto-approve-policies)).
+- With auto-approve on: after 2 hours with no approval from the user (or your idle limit, if shorter), auto-approve
+  pauses. The next request it would have signed shows the approval window, with a line saying that auto-approve is
+  paused and that approving turns it back on. If several requests are waiting at that moment, the user is asked
+  about each. The user presses Approve and auto-approve goes on. Nobody is signed out. Before, opening your page
+  counted as the user being there, and the limit was your idle limit ([section 9](#9-auto-approve-policies)).
 - No code change needed. If a request fails because Journear Passport can't be reached, let the user try again in a few seconds.
 
 **0.5.1** (after 0.5.0, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
@@ -2134,9 +2135,14 @@ appears for the next matching request. Requests go to the popup the same way whi
 page needs no code for this.
 
 **Auto-approve asks for your user now and then.** After 2 hours with no approval from the user (or your app's idle
-limit, if that is shorter), the next request auto-approve would have signed shows the normal approval window once.
-The user presses Approve, the request is signed, and auto-approve goes on. The user stays signed in and is not asked
-to allow auto-approve again.
+limit, if that is shorter), auto-approve pauses. The next request it would have signed shows the normal approval
+window, with one extra line: "Auto-approve is paused. Approving this turns it back on." The user presses Approve,
+the request is signed, and auto-approve goes on. The user stays signed in and is not asked to allow auto-approve
+again.
+
+If your page sends several requests at the same moment while auto-approve is paused, the user is asked about each
+one that is already waiting, one after the other in the same window. Requests you send after the user has approved
+are signed without asking. If the user declines, nothing changes and the next request asks again.
 
 What counts as an approval: the sign-in, Approve on a request, or Allow on the consent screen. Auto-signed requests
 don't count, and neither does opening or reloading your page, because your page can do those with nobody there.

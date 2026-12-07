@@ -227,6 +227,10 @@ describe('POST /v1/login with a passkey proof: what is refused before a relay', 
     const { app, near } = await setup();
     const good = await passkeyLoginBody(es256Passkey(), app.scope);
     const text = String(good.jwt);
+    // Changes made to the proof's bytes, then written in the one base64url form (an ES256 signature's DER length
+    // varies, so cutting the text itself would sometimes leave stray bits and be refused for that instead).
+    const raw = Uint8Array.from(atob(text.slice(8).replace(/-/gu, '+').replace(/_/gu, '/')), (c) => c.charCodeAt(0));
+    const asText = (b: Uint8Array): string => `passkey:${btoa(String.fromCharCode(...b)).replace(/\+/gu, '-').replace(/\//gu, '_').replace(/=+$/u, '')}`;
     const shapes: [string, string, string | undefined][] = [
       ['passkey:', 'bad_request', undefined],
       [`${text}=`, 'bad_request', undefined],
@@ -234,8 +238,8 @@ describe('POST /v1/login with a passkey proof: what is refused before a relay', 
       [`passkey:${'A'.repeat(4096)}`, 'bad_request', undefined],
       [`Passkey:${text.slice(8)}`, 'bad_request', undefined],
       ['passkey:A', 'invalid_passkey_proof', 'text_base64'],
-      [`${text}AAAA`, 'invalid_passkey_proof', 'proof_trailing'],
-      [text.slice(0, -8), 'invalid_passkey_proof', 'proof_truncated'],
+      [asText(Uint8Array.of(...raw, 0, 0, 0)), 'invalid_passkey_proof', 'proof_trailing'],
+      [asText(raw.subarray(0, raw.length - 6)), 'invalid_passkey_proof', 'proof_truncated'],
       ['passkey:Ag', 'invalid_passkey_proof', 'proof_version'],
     ];
     for (const [jwt, code, reason] of shapes) {

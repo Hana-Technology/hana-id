@@ -22,6 +22,7 @@ import { GUARD_DELAY_MS, KEYBOARD_DWELL_MS } from '../../src/auth/approve-guard.
 import { GuardHint } from '../../src/auth/guard-hint.ts';
 import {
   ADOPT_TIMEOUT_MS,
+  AUTO_APPROVE_PAUSED_TEXT,
   AUTO_APPROVE_REASON_TEXT,
   KEEP_OPEN_MS,
   LOADING_DELAY_MS,
@@ -193,6 +194,88 @@ describe('/approve', () => {
     const note = document.querySelector('p.note.jp-alert');
     expect(note?.classList.contains('jp-alert-warning')).toBe(true);
     expect(note?.textContent).toBe('Partner App usually signs these without asking, but this one is outside what you allowed, so please check it yourself. Why: today’s limit of automatic approvals is reached.');
+  });
+
+  describe('D971: "Auto-approve is paused" (the vault’s flag `autoApprovePaused`; the Tech Lead’s wording of 2026-12-07)', () => {
+    const paused = () => document.querySelector('.note.auto-approve-paused');
+
+    it('shows the one line, as an information note, only on the flag: not on a plain request, an out-of-policy one or one with a consent that isn’t active', () => {
+      send(evmRequest({ autoApprovePaused: true }));
+      expect(AUTO_APPROVE_PAUSED_TEXT).toBe('Auto-approve is paused. Approving this turns it back on.');
+      expect(paused()?.textContent).toBe('Auto-approve is paused. Approving this turns it back on.');
+      expect(paused()?.classList.contains('jp-alert-info')).toBe(true);
+      expect(document.querySelectorAll('.note.auto-approve-paused')).toHaveLength(1);
+      // Nothing else of auto-approve is on this window: no out-of-policy line, no "is on" box with its Stop button.
+      expect(document.querySelector('.note.out-of-policy')).toBeNull();
+      expect(document.querySelector('.auto-approve')).toBeNull();
+      expect(document.querySelector('button.link')).toBeNull();
+      for (const other of [{}, { autoApprove: { label: 'Swaps', active: true, reason: 'daily_count_reached' } }, { autoApprove: { label: 'Swaps', active: true } }, { autoApprove: { label: 'Swaps', active: false } }]) {
+        send(evmRequest(other));
+        expect(primary(), JSON.stringify(other)).not.toBeNull();
+        expect(paused(), JSON.stringify(other)).toBeNull();
+        expect(pageText(), JSON.stringify(other)).not.toContain('paused');
+      }
+    });
+
+    it('the window never infers it: a flag that isn’t `true`, or one beside an auto-approve note, is a message it refuses whole', () => {
+      const shown = evmRequest();
+      send(shown);
+      for (const bad of [{ autoApprovePaused: false }, { autoApprovePaused: 'yes' }, { autoApprovePaused: 1 }, { autoApprovePaused: true, autoApprove: { label: 'Swaps', active: true } }, { autoApprovePaused: true, autoApprove: { label: 'Swaps', active: true, reason: 'daily_count_reached' } }]) {
+        send(evmRequest(bad));
+        expect(paused(), JSON.stringify(bad)).toBeNull();
+      }
+      // The request on screen is still the first one, unanswered.
+      expect(results()).toEqual([]);
+      arm();
+      click(primary());
+      expect(results()[0]).toMatchObject({ id: shown.id, approved: true });
+    });
+
+    it('changes nothing about what is approved: the same digest as without the line, Approve still behind the guard, and Reject answers as ever', () => {
+      const r = evmRequest({ autoApprovePaused: true });
+      send(r);
+      // Approve is the guard's: disabled until armed, and a click before that answers nothing.
+      expect(primary()?.disabled).toBe(true);
+      click(primary());
+      expect(results()).toEqual([]);
+      arm();
+      click(primary());
+      const [approved] = results();
+      expect(approved).toMatchObject({ t: 'hana:approve-result', id: r.id, approved: true });
+      expect(approved?.digest).toEqual(approvalDigest(digestInput(r)));
+      // The flag is no part of the digest's input: the same request without it has the same digest.
+      const { autoApprovePaused: _flag, ...plain } = r;
+      expect(approvalDigest(digestInput(plain as Req))).toEqual(approved?.digest);
+      const declined = evmRequest({ autoApprovePaused: true });
+      send(declined);
+      click(secondary());
+      expect(results().at(-1)).toMatchObject({ id: declined.id, approved: false });
+    });
+
+    it('sits among the page’s notes, after every warning and outside the folded details, so it pushes no warning down (D809)', () => {
+      // A message Journear can't read has an amber box above it and an amber note about networks; a test app adds its note.
+      send(evmRequest({ kind: 'personal_sign', context: {}, bytes: new Uint8Array(32).fill(0xff), testApp: true, autoApprovePaused: true }));
+      const line = paused()!;
+      expect(line.parentElement?.matches('.request')).toBe(true);
+      expect(line.closest('details')).toBeNull();
+      const warnings = [...document.querySelectorAll('.request .risk-box, .request .jp-alert-warning, .request .jp-alert-danger, .request .danger')];
+      expect(warnings.length).toBeGreaterThanOrEqual(2);
+      for (const w of warnings) expect(w.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING, w.className).toBeTruthy();
+      // The last of the main view's boxes, right after the test-app note, and before the folded details.
+      const boxes = [...document.querySelectorAll('.request > .jp-alert, .request > .risk-box')];
+      expect(boxes.at(-1)).toBe(line);
+      expect(boxes.at(-2)?.classList.contains('test-app')).toBe(true);
+      const details = document.querySelector('.request details');
+      expect(details && line.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('is not shown on a request the window can’t read: there is no Approve there for it to speak of', () => {
+      send(evmRequest({ bytes: new Uint8Array([0x02, 0xc0]), autoApprovePaused: true }));
+      expect(primary()).toBeNull();
+      expect(pageText()).toContain('can’t read this request');
+      expect(paused()).toBeNull();
+      expect(pageText()).not.toContain('paused');
+    });
   });
 
   it('says hello to its opener on vaultOrigin', () => {

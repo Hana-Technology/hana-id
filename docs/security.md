@@ -2996,8 +2996,8 @@ handshake removes the frame and closes its port, as `destroy()` does.
 - Another tab's message is never trusted as data. Each is parsed with exact keys (`parseVaultBroadcast`). `links` (a
   tab relayed a link change: a Cancel, a Remove, D864's cancel or D865's removal after "I didn't do this") carries
   nothing and only drops the cached list of the wallet's sign-in methods and the read in flight
-  (`dropAccountCache`): no list, session end, event or chain read comes from it, so the worst a forged one does is
-  one more `get_account` read on the next `hana.account()`. Tests `packages/web/test/vault/linking.test.ts`
+  (`dropAccountCache`): no list, session end, event or chain read comes from it. The worst forged ones do, sent over
+  and over, is defeat the 5 s cache: one `get_account` read per `hana.account()` call, nothing more. Tests `packages/web/test/vault/linking.test.ts`
   ("another tab's link change"), `packages/core/test/protocol.test.ts`.
 - Time checks use a server-corrected clock (`serverTimeMs`) that never goes back (`packages/web/src/vault/runtime.ts`
   `Clock`, sweep VAUL-2): a device clock set back, or an older server time, holds it until real time catches up, so

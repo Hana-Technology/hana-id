@@ -1865,7 +1865,7 @@ export class Vault {
       // A banner's Cancel or Remove in the login popup (spec "Notices"): the partner hears it, and the snapshot follows.
       linkRemoved: (provider) => {
         if (provider !== 'google' && provider !== 'email') return;
-        this.emit('linkChanged', { provider, status: 'removed', effectiveAtMs: null });
+        this.reportLinkChange(provider, 'removed', null);
         void this.account(true).catch(() => undefined);
       },
       flow: this.o.loginFlow ?? 'combined',
@@ -1975,6 +1975,19 @@ export class Vault {
     if (this.accountRead) this.accountRead = { ...this.accountRead, keep: false };
   }
 
+  /**
+   * A change the vault made itself (a link, a banner's Cancel or Remove): reported now, and written into the snapshot
+   * of the session's wallet, so the fresh read that follows doesn't report it a second time. A snapshot of another
+   * wallet, or none yet, is left alone (the next read compares from scratch).
+   */
+  private reportLinkChange(provider: LoginMethod, status: 'active' | 'pending' | 'removed', effectiveAtMs: number | null): void {
+    this.emit('linkChanged', { provider, status, effectiveAtMs });
+    const seen = this.methodsSeen;
+    if (!seen || seen.path !== this.sessionPath()) return;
+    const others = seen.methods.filter((m) => m.root || m.provider !== provider);
+    this.methodsSeen = { path: seen.path, methods: status === 'removed' ? others : [...others, { provider, status, effectiveAtMs, root: false }] };
+  }
+
   /** Emits `linkChanged` for every method added, activated or removed since the last snapshot of this wallet. */
   private noteMethods(path: string, methods: AccountMethod[]): void {
     const before = this.methodsSeen?.path === path ? this.methodsSeen.methods : null;
@@ -2021,7 +2034,7 @@ export class Vault {
     }
     try {
       const made = await task.done;
-      this.emit('linkChanged', { provider: made.provider, status: made.status, effectiveAtMs: made.effectiveAtMs });
+      this.reportLinkChange(made.provider, made.status, made.effectiveAtMs);
       void this.account(true).catch(() => undefined);
       return { provider: made.provider, status: made.status, effectiveAtMs: made.effectiveAtMs };
     } finally {

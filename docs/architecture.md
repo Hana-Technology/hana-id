@@ -619,7 +619,8 @@ message.
    Calls within `ACCOUNT_CACHE_MS` (5 s) share one `get_account` read. Only the newest read fills that cache and only
    its result is compared with the last one for `linkChanged`: an older read that ends after a newer one answers its
    own callers and says nothing (it would report a change backwards, such as a `removed` for a link the newer read
-   saw). A link change this tab relays (a banner's Cancel or Remove, D864's cancel, D865's removal after "I didn't do
+   saw). A change the vault reports itself (`linkAccount`'s new link, a banner's Cancel or Remove) is written into
+   that comparison's snapshot, so the fresh read after it doesn't report it a second time. A link change this tab relays (a banner's Cancel or Remove, D864's cancel, D865's removal after "I didn't do
    this"), whatever the API answers, drops this tab's cache and the read in flight and broadcasts `links` on the
    app's channel (`hana-vault:<appId>`); every other tab of the app drops its own the same way, so its next
    `hana.account()` reads the chain. `links` carries nothing (`{v, t}` only, anything more is refused): it can only

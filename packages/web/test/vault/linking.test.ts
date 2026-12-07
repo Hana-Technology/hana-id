@@ -669,6 +669,32 @@ describe('the wallet’s sign-in methods', () => {
     await t.waitUntil(() => linkEvents(t).some((e) => (e as { status: string }).status === 'removed'), 'linkChanged removed');
   });
 
+  it('a banner’s Cancel reports `removed` once: the vault’s own read after it finds the list already without the email', async () => {
+    const b = emailBrowser();
+    b.backend.opened.add(Buffer.from(ik(G)).toString('hex'));
+    const t = await tab(b);
+    const pending = t.request('hana_login');
+    const run = await popupHello(t);
+    const emailToken = await linkToken(t, run, { join: 2, immediate: false });
+    b.backend.googleMatch = () => ({ decision: 'case_b', googleHosted: false, linkable: true, emailToken, linkImmediate: false });
+    await googleAnswer(t, run, { caseB: { linkTicket: 'T'.repeat(43), emailSub: EMAIL_SUB } });
+    expect((await pending).error).toBeUndefined();
+    const done = (await notice(t, run, 2)) as Extract<FollowNotice, { t: 'done' }>;
+    const prove = done.banners[0]!.action!.prove as { method: 'google'; nonce: string };
+    // The login's own read has settled: the email is remembered as pending.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(((await t.request('hana_account')).result as { methods: unknown[] }).methods).toHaveLength(2);
+    const reads = () => b.backend.rpcCalls.filter((c) => c.params.method_name === 'get_account').length;
+    const before = reads();
+    await answer(t, run, 2, { idToken: await g.token(tokenClaims({ nonce: prove.nonce }, {}, t.browser.timers.now)), as: 'proof' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'done', banners: [] });
+    // The vault's own read after the Cancel has run and settled.
+    await t.waitUntil(() => reads() > before, 'the vault’s own read after the Cancel');
+    expect((await t.request('hana_account')).result).toEqual({ methods: [GOOGLE_ROOT] });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(linkEvents(t).filter((e) => (e as { status: string }).status === 'removed')).toEqual([{ provider: 'email', status: 'removed', effectiveAtMs: null }]);
+  });
+
   it('hana.linkAccount({method: email}): the new address over link_new, then the Google root over link_account, then /v1/link', async () => {
     const b = emailBrowser();
     b.backend.opened.add(Buffer.from(ik(G)).toString('hex'));
@@ -689,6 +715,11 @@ describe('the wallet’s sign-in methods', () => {
     expect(b.backend.calls.find((c) => c.path === '/v1/link')?.body).toMatchObject({ epoch: 0, salt: Array.from(salt) });
     expect(await notice(t, run, 4)).toMatchObject({ t: 'done', banners: [{ provider: 'email', status: 'pending', fresh: true }] });
     expect(linkEvents(t)).toContainEqual({ provider: 'email', status: 'pending', effectiveAtMs: expect.any(Number) });
+    // Reported once: the vault's own read after the link finds the email it already reported (it said so twice before).
+    await new Promise((r) => setTimeout(r, 50));
+    expect((await t.request('hana_account')).error).toBeUndefined();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(linkEvents(t).filter((e) => (e as { status: string }).status === 'pending')).toHaveLength(1);
   });
 
   it('D405: /v1/link refused: link_refused with its reason and the API request ID (an SDK that takes it), the old shape for an older SDK', async () => {

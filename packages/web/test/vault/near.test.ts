@@ -378,10 +378,11 @@ describe('near_signDelegateAction', () => {
       const s = await session();
       withKey(s);
       let n = 0;
+      let logout: Promise<{ result?: unknown; error?: unknown }> | null = null;
       s.t.browser.backend.rpcLies.set(RPC_FALLBACK, (b) => {
         if (b.params.request_type !== 'view_access_key' || b.params.finality !== 'final') return undefined;
         n += 1;
-        if (n === 1) void s.t.request('hana_logout');
+        if (n === 1) logout = s.t.request('hana_logout');
         return UNKNOWN;
       });
       const reply = await s.t.request('near_signDelegateAction', { network: 'testnet', delegateAction: base64Encode(delegateBytes(s)) });
@@ -389,6 +390,10 @@ describe('near_signDelegateAction', () => {
       // Fewer than the 9 reads a full wait makes: it stopped once the sign-out landed.
       expect(n).toBeLessThan(1 + NEAR_KEY_SETTLE_PAUSES_MS.length);
       expect(s.t.launcher.label).toBeNull();
+      // The sign-out's own reply comes after the request's (it ends the session first, then clears what is stored):
+      // awaited here, so its wait never outlives the test (D956's dated line of 2026-12-07).
+      expect(logout).not.toBeNull();
+      expect(await logout!).toMatchObject({ result: null });
     });
 
     it('waits until both providers show the key at final, then opens the approval and signs once', async () => {

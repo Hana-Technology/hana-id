@@ -38,8 +38,8 @@ const passThrough = <T extends object>(target: T, overrides: Record<string, unkn
   });
 
 /** Runs `fn` against the object and counts every row its key-value reads return (`get`s and listed entries). */
-function rowsRead<T>(stub: Stub, fn: (o: RateLimiter) => T): Promise<{ rows: number; result: T }> {
-  return runInDurableObject(stub, (instance: RateLimiter) => {
+function rowsRead<T>(stub: Stub, fn: (o: RateLimiter) => T | Promise<T>): Promise<{ rows: number; result: T }> {
+  return runInDurableObject(stub, async (instance: RateLimiter) => {
     const holder = instance as unknown as { ctx: DurableObjectState };
     const original = holder.ctx;
     const kv = original.storage.kv;
@@ -59,7 +59,7 @@ function rowsRead<T>(stub: Stub, fn: (o: RateLimiter) => T): Promise<{ rows: num
     const storage = passThrough(original.storage, { kv: counted });
     Object.defineProperty(holder, 'ctx', { value: passThrough(original, { storage }), configurable: true, writable: true });
     try {
-      const result = fn(instance);
+      const result = await fn(instance);
       return { rows, result };
     } finally {
       Object.defineProperty(holder, 'ctx', { value: original, configurable: true, writable: true });
@@ -68,9 +68,9 @@ function rowsRead<T>(stub: Stub, fn: (o: RateLimiter) => T): Promise<{ rows: num
 }
 
 describe('row reads do not grow with the markers held', () => {
-  const homeRequest = (o: RateLimiter, counter: string) => {
+  const homeRequest = async (o: RateLimiter, counter: string) => {
     expect(o.hit(WINDOW, NOW)).toEqual({ ok: true });
-    expect(o.reserve(`counter:${counter}`, NOW + 15 * MINUTE, NOW)).toBe(true);
+    expect(await o.reserve(`counter:${counter}`, NOW + 15 * MINUTE, NOW)).toBe(true);
   };
 
   it('a Home request (one hit, one reserve) reads the same rows with 3000 markers as with none, live or expired', async () => {
@@ -145,7 +145,8 @@ describe('the alarm deletes expired markers', () => {
     const stub = newStub();
     const first = Date.now() + 3_600_000;
     expect(await stub.reserve('a', first)).toBe(true);
-    await expect.poll(() => alarmAt(stub)).toBe(first + 1);
+    // Armed by the time the call answers (it waits for the alarm).
+    expect(await alarmAt(stub)).toBe(first + 1);
     // A later marker, then many, each ending after the armed alarm: the alarm stays where it was.
     expect(await stub.reserve('b', first + 3_600_000)).toBe(true);
     for (let i = 0; i < 20; i++) expect(await stub.reserve(`c${i}`, first + 4_000_000 + i)).toBe(true);
@@ -181,7 +182,95 @@ describe('the alarm deletes expired markers', () => {
     expect(await runDurableObjectAlarm(stub)).toBe(true);
     expect(await alarmAt(stub)).toBeNull();
     expect(await stub.reserve('k', until)).toBe(true);
-    await expect.poll(() => alarmAt(stub)).toBe(until + 1);
+    expect(await alarmAt(stub)).toBe(until + 1);
+  });
+
+});
+
+describe('a marker’s sweep: the call answers only once its alarm is armed, or fails', () => {
+  /** Runs `fn` with the object's `getAlarm` or `setAlarm` answered by `stand` instead of storage. */
+  function withAlarm<T>(stub: Stub, which: 'getAlarm' | 'setAlarm', stand: (at: number) => Promise<unknown>, fn: (o: RateLimiter, marks: () => [string, number][]) => Promise<T>): Promise<T> {
+    return runInDurableObject(stub, async (instance: RateLimiter, state) => {
+      const holder = instance as unknown as { ctx: DurableObjectState };
+      const original = holder.ctx;
+      const storage = passThrough(original.storage, { [which]: stand });
+      Object.defineProperty(holder, 'ctx', { value: passThrough(original, { storage }), configurable: true, writable: true });
+      try {
+        return await fn(instance, () => [...state.storage.kv.list<number>({ prefix: 'mark:' })]);
+      } finally {
+        Object.defineProperty(holder, 'ctx', { value: original, configurable: true, writable: true });
+      }
+    });
+  }
+
+  it('each call that writes a marker answers only after the alarm is set, with the marker’s end', async () => {
+    const until = Date.now() + 3_600_000;
+    const calls: [string, (o: RateLimiter) => Promise<unknown>, unknown][] = [
+      ['reserve', (o) => o.reserve('k', until), true],
+      ['reserveFresh', (o) => o.reserveFresh('k', until, until), 'ok'],
+      ['reserveNonce', (o) => o.reserveNonce('n', until, []), 'ok'],
+      ['hitMark', (o) => o.hitMark(WINDOW, 'last-used', until), { ok: true, marked: true }],
+    ];
+    for (const [name, call, answer] of calls) {
+      const stub = newStub();
+      const set: number[] = [];
+      let armed!: () => void;
+      const held = (at: number) => {
+        set.push(at);
+        return new Promise<void>((resolve) => (armed = resolve));
+      };
+      await withAlarm(stub, 'setAlarm', held, async (o) => {
+        let answered = false;
+        const p = call(o).then((r) => ((answered = true), r));
+        await expect.poll(() => set, { message: name }).toEqual([until + 1]);
+        await new Promise((r) => setTimeout(r, 10));
+        expect(answered, name).toBe(false);
+        armed();
+        expect(await p, name).toEqual(answer);
+      });
+    }
+  });
+
+  it.each(['getAlarm', 'setAlarm'] as const)('%s failing: the call fails and its marker is taken back, so the key can be reserved again', async (which) => {
+    const stub = newStub();
+    const until = Date.now() + 3_600_000;
+    await withAlarm(stub, which, () => Promise.reject(new Error('storage down')), async (o, marks) => {
+      await expect(o.reserve('k', until)).rejects.toThrow('storage down');
+      await expect(o.reserveFresh('f', until, until)).rejects.toThrow('storage down');
+      await expect(o.reserveNonce('n', until, [])).rejects.toThrow('storage down');
+      // hitMark's marker is only a hint: not marked, the call still answers, its window counted.
+      expect(await o.hitMark(WINDOW, 'last-used', until)).toEqual({ ok: true, marked: false });
+      expect(marks()).toEqual([]);
+      expect(o.hit([{ ...WINDOW[0]!, max: 1 }], Date.now()).ok).toBe(false);
+    });
+    // Storage back: the same keys reserve, and arm the sweep.
+    expect(await stub.reserve('k', until)).toBe(true);
+    expect(await runInDurableObject(stub, (_i, state) => state.storage.getAlarm())).toBe(until + 1);
+  });
+
+  it('while the alarm is being set the marker stands (no second reserve), and a failure takes back only its own marker', async () => {
+    const stub = newStub();
+    const until = Date.now() + 3_600_000;
+    const pending: { reject: (e: Error) => void; resolve: () => void }[] = [];
+    const slow = () =>
+      new Promise<void>((resolve, reject) => {
+        pending.push({ resolve, reject });
+      });
+    await withAlarm(stub, 'setAlarm', slow, async (o, marks) => {
+      const first = o.reserve('k', until);
+      // The test-and-set ran before the await: a second reserve of the key is refused while the first waits.
+      expect(await o.reserve('k', until + 5)).toBe(false);
+      expect(await o.reserveFresh('k', until + 5, until + 5)).toBe('used');
+      // The key freed meanwhile and taken by another call with the same end: the first one's failure must not take it.
+      o.release('k');
+      const second = o.reserve('k', until);
+      await expect.poll(() => pending.length).toBe(2);
+      pending[0]!.reject(new Error('storage down'));
+      await expect(first).rejects.toThrow('storage down');
+      expect(marks()).toEqual([['mark:k', until]]);
+      pending[1]!.resolve();
+      expect(await second).toBe(true);
+    });
   });
 });
 

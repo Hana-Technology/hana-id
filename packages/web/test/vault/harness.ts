@@ -6,6 +6,7 @@
 import { bls12_381 as bls } from '@noble/curves/bls12-381';
 import { base58 } from '@scure/base';
 import { IDBFactory } from 'fake-indexeddb';
+import { expect } from 'vitest';
 import {
   CKD_DST,
   type PortEventName,
@@ -1145,11 +1146,18 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
     else replies.push(d as unknown as Reply);
     for (const w of waiters.splice(0)) w();
   };
+  // 2026-12-07 (D956's dated line): a wait still running when the tab closes (each file's afterEach closes its tabs)
+  // ends then, in the test that left it, instead of running on to its deadline in real time and failing whichever
+  // test is running by then (a `void t.request(…)` whose reply the closed port never delivered, seen under load). A
+  // test settles every request it starts before it ends: it awaits or asserts the reply, or ends what is waiting.
+  let closed = false;
   const waitFor = async <T>(find: () => T | undefined, what: string, timeoutMs = 4000): Promise<T> => {
     const deadline = Date.now() + timeoutMs;
+    const startedIn = expect.getState().currentTestName ?? 'outside a test';
     for (;;) {
       const v = find();
       if (v !== undefined) return v;
+      if (closed) throw new Error(`The tab closed (its test ended) still waiting for ${what}, started in "${startedIn}": settle it before the test ends`);
       if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
       await new Promise<void>((resolve) => {
         const t = setTimeout(resolve, 20);
@@ -1196,8 +1204,10 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
       for (const l of restoreListeners) l();
     },
     close: () => {
+      closed = true;
       port1.close();
       port2.close();
+      for (const w of waiters.splice(0)) w();
     },
   };
   return tab;

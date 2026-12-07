@@ -8,7 +8,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { APP_CHANGE_KINDS, SECURITY_EVENT_KINDS } from '@hana-id/console-core';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { CliError } from '../lib/cli.ts';
 import { type Checkout, type FeedState, type LedgerCheckDeps, type LedgerSnapshot, FEED_CURSOR_KEYS, VERDICT_EXIT, KIND_TRIGGERS, LEDGER_TABLES, SECURITY_EVENT_KINDS_AT_0021, SECURITY_EVENT_KIND_STEPS, compareSnapshots, expectedTableSql, ledgerCheck, levelOf, lifecycleProblem, pageSql, referenceSchema, securityEventsLevel, takeSnapshot } from '../lib/ledger-check.ts';
 import { MIGRATIONS_DIR, newHotDb } from './hot-db.ts';
@@ -141,18 +141,34 @@ describe('ledger-check: snapshot and compare around migration 0027', () => {
     expect(text).not.toContain('sub-1"');
   });
 
-  it('a rebuild that loses a row, changes one, moves a job-written column as no job does, renumbers seq, drops a table rule, or drops or alters an index or trigger: roll back', async () => {
-    for (const [what, mutate, finding] of BROKEN) {
-      const db = populated();
-      const before = await snap(db);
+  // 2026-12-07 (D956's dated line): the 20 broken rebuilds ran in one test, each on a database built afresh (every
+  // migration to 0026, then the rows: 60% of the test's 0.5 s on a quiet machine), and it passed vitest's 5 s only until
+  // the unit tests' other lanes loaded the machine. Now the database and its snapshot are made once, and each rebuild is
+  // a test of its own run inside a savepoint that is rolled back after it; the last test checks nothing was left behind.
+  describe('a rebuild that loses a row, changes one, moves a job-written column as no job does, renumbers seq, drops a table rule, or drops or alters an index or trigger: roll back', () => {
+    let db: DatabaseSync;
+    let before: LedgerSnapshot;
+    beforeAll(async () => {
+      db = populated();
+      before = await snap(db);
+    });
+    it.each(BROKEN)('%s', async (what, mutate, finding) => {
       const bad = mutate(UNCHECKED);
       expect(bad, what).not.toBe(UNCHECKED);
-      db.exec(bad);
-      const c = compareSnapshots(before, await snap(db));
-      expect(c.verdict, what).toBe('roll_back');
-      expect(c.lines.join('\n'), what).toMatch(finding);
-      expect(c.lines.at(-1), what).toMatch(/^Verdict: ROLL BACK/u);
-    }
+      db.exec('SAVEPOINT broken');
+      try {
+        db.exec(bad);
+        const c = compareSnapshots(before, await snap(db));
+        expect(c.verdict, what).toBe('roll_back');
+        expect(c.lines.join('\n'), what).toMatch(finding);
+        expect(c.lines.at(-1), what).toMatch(/^Verdict: ROLL BACK/u);
+      } finally {
+        db.exec('ROLLBACK TO broken; RELEASE broken');
+      }
+    });
+    it('each rebuild was rolled back: the database is as it was made', async () => {
+      expect(await snap(db)).toEqual(before);
+    });
   });
 
   it('the jobs’ writes in between (a notice acknowledged, an event emailed, new rows): kept, each named', async () => {

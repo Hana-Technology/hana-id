@@ -92,10 +92,11 @@ describe('what the window gets', () => {
     await settled(t);
     t.browser.timers.advance(PARTNER_LABELS_FRESH_MS + 1);
     const before = appReads(t);
-    const { popup, m } = await shownPayment(t);
+    const { reply, popup, m } = await shownPayment(t);
     expect(m).not.toHaveProperty('partnerLabels');
     expect(appReads(t)).toBe(before);
     answer(t, popup, m, false);
+    expect((await reply).error?.code).toBe(4001);
   });
 
   it('an empty list, a refused document, another network, or two documents for one contract: no labels', async () => {
@@ -104,9 +105,10 @@ describe('what the window gets', () => {
     for (const served of [[], [delivered(claim)], [delivered(mainnet)], [delivered(PAYMENT_DOC), delivered(PAYMENT_DOC)], [delivered(PAYMENT_DOC, { sha256: hash(`${PAYMENT_DOC} `) })]]) {
       const t = await session(served);
       await settled(t);
-      const { popup, m } = await shownPayment(t);
+      const { reply, popup, m } = await shownPayment(t);
       expect(m).not.toHaveProperty('partnerLabels');
       answer(t, popup, m, false);
+      expect((await reply).error?.code).toBe(4001);
     }
   });
 });
@@ -117,10 +119,11 @@ describe('a stale read', () => {
     await settled(t);
     t.browser.timers.advance(PARTNER_LABELS_FRESH_MS);
     const before = appReads(t);
-    const { popup, m } = await shownPayment(t);
+    const { reply, popup, m } = await shownPayment(t);
     expect(appReads(t)).toBe(before + 1);
     expect(m.partnerLabels).toEqual([PAYMENT_DOC]);
     answer(t, popup, m, false);
+    expect((await reply).error?.code).toBe(4001);
   });
 
   it('a staff switch or block in between: the fresh read serves none, and the window gets none', async () => {
@@ -128,9 +131,10 @@ describe('a stale read', () => {
     await settled(t);
     t.browser.timers.advance(PARTNER_LABELS_FRESH_MS + 5);
     t.browser.backend.app = { ...t.browser.backend.app, partnerLabels: [] };
-    const { popup, m } = await shownPayment(t);
+    const { reply, popup, m } = await shownPayment(t);
     expect(m).not.toHaveProperty('partnerLabels');
     answer(t, popup, m, false);
+    expect((await reply).error?.code).toBe(4001);
   });
 
   it('the fresh read fails: the request is still shown, without labels', async () => {
@@ -149,9 +153,10 @@ describe('a stale read', () => {
     await settled(t);
     t.browser.timers.advance(PARTNER_LABELS_FRESH_MS + 5);
     t.browser.backend.overrides.set('/v1/app', () => new Promise<Response>(() => undefined));
-    const { popup, m } = await shownPayment(t);
+    const { reply, popup, m } = await shownPayment(t);
     expect(m).not.toHaveProperty('partnerLabels');
     answer(t, popup, m, false);
+    expect((await reply).error?.code).toBe(4001);
   });
 
   it('only the device clock went back (a monotonic clock that moved on): still stale', async () => {
@@ -159,8 +164,9 @@ describe('a stale read', () => {
     await settled(t);
     t.browser.timers.perf += PARTNER_LABELS_FRESH_MS + 5;
     t.browser.backend.app = { ...t.browser.backend.app, partnerLabels: [] };
-    const { popup, m } = await shownPayment(t);
+    const { reply, popup, m } = await shownPayment(t);
     expect(m).not.toHaveProperty('partnerLabels');
     answer(t, popup, m, false);
+    expect((await reply).error?.code).toBe(4001);
   });
 });

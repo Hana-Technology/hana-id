@@ -146,6 +146,27 @@ describe('signed in', () => {
     }
   });
 
+  it('D967, D970: Branding says when the stored name is one users see as “Unnamed app”, and not otherwise', async () => {
+    for (const [name, shown] of [['Send to 0x9f1E4b7A0c3D5e6F8a1B2c3D4e5F6a7B8c9D0e1F', true], ['Wallet', false]] as const) {
+      cleanup();
+      routes['/api/me'] = { body: ME };
+      routes['/api/orgs/org_a'] = { body: ORG };
+      routes['/api/orgs/org_a/apps'] = { body: { apps: [{ id: 'app_1', name, scopeId: 's1', environment: 'test', suspendedBy: 0, deleted: false, activeOrigins: 0, pendingChanges: 0, createdAt: 0 }] } };
+      routes['/api/orgs/org_a/apps/app_1'] = {
+        body: {
+          app: {
+            id: 'app_1', name, scopeId: 's1', environment: 'test', suspendedBy: 0, deleted: false, activeOrigins: 0, pendingChanges: 0, createdAt: 0, orgId: 'org_a', originsVersion: 1, settingsVersion: 1,
+            origins: [], settings: { persistence: 'session', sessionTtlMs: 7_200_000, idleTtlMs: 1_800_000, googleWebClientId: null, rawSign: 'off', policy: null }, changes: [], keys: [],
+          },
+        },
+      };
+      at('/orgs/org_a/apps/app_1/branding');
+      await screen.findByRole('heading', { name: 'Logo' });
+      const note = screen.queryByText('Users see this name as “Unnamed app” because it looks like a wallet address. Rename it.');
+      expect(note !== null, name).toBe(shown);
+    }
+  });
+
   it('members: roles, a pending owner, open invites with Hana as inviter', async () => {
     routes['/api/me'] = { body: ME };
     routes['/api/orgs/org_a'] = { body: ORG };

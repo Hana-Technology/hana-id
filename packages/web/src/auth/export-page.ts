@@ -455,7 +455,8 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
         v: 1,
         t: 'hana:auth-params',
         pk: ctx.pk,
-        appName: windowAppName(a.name ?? ctx.appName),
+        // The name as the export window got it: the sign-in window applies the same rule itself (D967, D970).
+        appName: a.name ?? ctx.appName,
         ...(logoUrl() ? { logoUrl: logoUrl()! } : {}),
         parentOrigin: ctx.parentOrigin,
         // P11 (D934): the "Confirm it's you" sign-in says where the page is, as the export window does.

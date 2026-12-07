@@ -34,7 +34,8 @@ gives an app such a name straight in the stack's database (as a name stored befo
 sign-in, approval and export windows call it "Unnamed app" beside its website, with nothing of the name in their markup,
 while the sign-in, a signature and the export still go through; and (Chromium) that Passport Home's address warning,
 shown or stopped (the API's answer lost on the way, so the page reads the outcome from NEAR), names the app's support
-team. With `HANA_SHOTS_DIR=<dir>` (Chromium) it saves the screens as `home-fu-…`.
+team, and on a wallet several partners' apps share (`sharedScope`) Journear support (D970, 2026-12-07). With
+`HANA_SHOTS_DIR=<dir>` (Chromium) it saves the screens as `home-fu-…`.
 
 Linking (D925): `tests/user-linking-console.spec.ts` runs the partner console in each browser's admin lane with the
 Users screen on (`USERS_SCREEN = "1"` in `src/server/lane-console.ts`); `POST /__e2e/lane/linking` seeds, in the labels

@@ -3,13 +3,20 @@
 // Save); an empty name is flagged once the field is left. The logo goes as the raw image (`application/octet-stream`) at the settings version; the page
 // checks the type and size the console checks before sending, and previews the chosen file from a data: URL (the
 // CSP's img-src allows data:, never blob:). Journear re-encodes it to a 256 × 256 PNG.
+import { hasAddressShape } from '@hana-id/console-core/address-shape';
 import { useEffect, useState } from 'react';
 import { postBytes, postJson, apiPath, withQuery } from '../../api.ts';
 import { useTouched, useWrite } from '../../lib.tsx';
-import { ConfirmButton, Field, Panel, SaveBar, SettingRow, Why, WriteNote } from '../../ui.tsx';
+import { Callout, ConfirmButton, Field, Panel, SaveBar, SettingRow, Why, WriteNote } from '../../ui.tsx';
 import { AppTile, useApp } from '../Apps.tsx';
 
 const TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+
+/**
+ * D967, D970: a name stored before the app-name rule refused wallet-address shapes, which Journear's pages show users as
+ * "Unnamed app" (the API keeps it as it is; renaming fixes it).
+ */
+export const UNNAMED_NOTE = 'Users see this name as “Unnamed app” because it looks like a wallet address. Rename it.';
 const MAX_BYTES = 512 * 1024;
 
 /** Why a chosen file can't be a logo (checked again by the console), or null. */
@@ -58,6 +65,11 @@ export function Branding() {
   return (
     <div className="stack">
       <Panel title="Name" description="Shown to users in the popups: “Signing in to {name} at {origin}”.">
+        {hasAddressShape(app.name) ? (
+          <Callout tone="warn" role="note" className="unnamed-note">
+            {UNNAMED_NOTE}
+          </Callout>
+        ) : null}
         {!can ? (
           <>
             <p className="strong">{app.name}</p>

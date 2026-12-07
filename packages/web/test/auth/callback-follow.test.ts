@@ -247,7 +247,7 @@ describe('D881: a banner’s Remove or Cancel whose Google check didn’t finish
     // The answer is relayed as before; only the name shown changes.
     expect(await decrypt(relayKey, slot, a)).toEqual({ error: 'access_denied' });
     expect(document.querySelector('.asker')?.textContent).toBe('Signing in to Unnamed app at https://partner.example');
-    expect(text('link-change-advice')).toBe('Close this window, then sign in to Unnamed app again to try again.');
+    expect(text('link-change-advice')).toBe('Close this window, then sign in to this app again to try again.');
     expect(document.body.innerHTML).not.toContain('9f1e');
   });
 

@@ -71,8 +71,8 @@ describe('appNameProblem refuses a name shaped like a wallet address (D967, at s
     }
   });
 
-  it('says why in plain words, and what users would see', () => {
-    expect(WALLET_ADDRESS_NAME_PROBLEM).toBe('The name must not look like a wallet address, or have 40 or more letters and digits without a space: Journear would show it to users as "Unnamed app"');
+  it('says why in plain words, and what to do instead', () => {
+    expect(WALLET_ADDRESS_NAME_PROBLEM).toBe("The name can't look like a wallet address. Add spaces or choose another name.");
   });
 
   it('accepts ordinary names, long ones and numbers among them', () => {

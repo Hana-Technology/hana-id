@@ -1386,13 +1386,17 @@ describe('/approve after an answer (D471)', () => {
     send(r);
     expect(pageText()).toContain('From Unnamed app');
     expect(document.querySelector('header.app')?.textContent).toContain(PARTNER);
-    expect(document.querySelector('p.note.out-of-policy')?.textContent).toMatch(/^Unnamed app usually signs these without asking/u);
+    // D970 (2026-12-07): the heading says "Unnamed app"; a sentence says "This app" or "this app", in plain words.
+    expect(document.querySelector('h2.summary-headline')?.textContent).toMatch(/^Unnamed app wants /u);
+    expect(document.querySelector('p.note.out-of-policy')?.textContent).toMatch(/^This app usually signs these without asking/u);
+    expect(document.querySelector('p.note.out-of-policy strong')).toBeNull();
     expect(document.body.innerHTML).not.toContain('9f1e');
     // Only the name shown changed: Approve answers with the digest of the request itself.
     arm();
     click(primary());
     expect(results()[0]).toMatchObject({ approved: true, digest: approvalDigest(digestInput(r)) });
-    expect(pageText()).toContain('You can go back to Unnamed app.');
+    expect(pageText()).toContain('You can go back to this app.');
+    expect(pageText()).not.toContain('back to Unnamed app');
     expect(document.body.innerHTML).not.toContain('9f1e');
   });
 
@@ -1400,6 +1404,7 @@ describe('/approve after an answer (D471)', () => {
     send(consentRequest({ appName: '9f1e 4b7a 0c3d 5e6f 8a1b 2c3d 4e5f 6a7b 8c9d 0e1f' }));
     expect(pageText()).toContain('From Unnamed app');
     expect(pageText()).toContain('Unnamed app at ');
+    expect(pageText()).toContain('Approvals made under these rules go to this app.');
     expect(document.querySelector('header.app')?.textContent).toContain(PARTNER);
     expect(document.body.innerHTML).not.toContain('9f1e');
     arm();

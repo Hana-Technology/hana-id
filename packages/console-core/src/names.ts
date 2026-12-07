@@ -668,7 +668,7 @@ function passportMessage(problem: PassportProblem): string {
 
 /** Why a name shaped like a wallet address is refused (D967, `hasAddressShape`). */
 export const WALLET_ADDRESS_NAME_PROBLEM =
-  'The name must not look like a wallet address, or have 40 or more letters and digits without a space: Journear would show it to users as "Unnamed app"';
+  "The name can't look like a wallet address. Add spaces or choose another name.";
 
 /** Why an app name is refused by D686's rule (as extended by D765 and D891), or null. Runs on the stored form (`normaliseAppName`'s output). */
 export function appNameProblem(name: string): string | null {

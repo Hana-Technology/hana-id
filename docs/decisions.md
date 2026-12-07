@@ -28130,8 +28130,9 @@ From `next` @ `afaff4a7`; docs only, not merged.
 
 ### D970. Passport Home's "Show my addresses": one Home derive under the move's limits, accepted for testnet; the address-shape rule to reach the app's own name in the sign-in, approval and export windows (not policy labels); the mismatch warning keeps sending users to the app's support team for now
 - Date 2026-12-04 · Status: **decided by the Tech Lead 2026-12-04** ("agreed", to each of the three recommendations
-  below, about the change in PR 201, D967 item 6) · Built: nothing on this branch; item 2's extension and item 3's
-  later wording are follow-ups, not built · Docs: `mainnet-readiness.md` (row 1.10), `roadmap.md` (two rows under
+  below, about the change in PR 201, D967 item 6); extended 2026-12-04 and worded 2026-12-07 by the Tech Lead (dated
+  lines below) · Built: items 2 and 3 and both later decisions on `fix/app-name-windows-and-support` (PR 207, not
+  merged, not deployed); item 3's later wording (Journear's own support channel) is not built · Docs: `mainnet-readiness.md` (row 1.10), `roadmap.md` (two rows under
   "Next" and "Later"), `security.md` (Home's known limits, the rule's reach), `integration.md` (the Support ID item: a
   line on forwarding mismatch reports) · Relates to D85, D461, D529, D540, D541, D605, D925, D967 · Number note: D969
   is reserved by an open contract branch; D970 appeared on no remote branch on 2026-12-04.
@@ -28153,6 +28154,25 @@ From `next` @ `afaff4a7`; docs only, not merged.
      share, D925, the card names Journear's support instead). The partner guide gets a line asking partners to
      forward any address-mismatch report to Journear at once (`integration.md`, the Support ID item). Journear's staff
      are alerted automatically in any case (the `home_address_mismatch` event, D967). When Journear has its own
-     support channel for end users, the warning's wording switches to it (a roadmap row).
-- No code or user-facing text changes here; the follow-ups are separate builds.
+     support channel for end users, the warning's wording switches to it (a roadmap row). On a wallet several
+     partners' apps share, both mismatch messages follow that wallet's Support ID card and name Journear's support
+     (2026-12-07, below).
+- 2026-12-04, the Tech Lead (extending item 2): the rule also covers the email-sharing window (the requesting app's
+  own name there too), and the app-name rule refuses such a name when an app is named or renamed (the API, the
+  console's Branding page, the platform API, the operator CLI), so a partner is told at save time rather than by a
+  user; a name stored before it is never rewritten. The scripts written without spaces between words count as spaces
+  for the 40-character run by their letters only: their digits (Han `〇`, Thai `๐`, Myanmar `၀` and the rest) stay in
+  the run, so an address with its zeros swapped for them is refused again, while names in those scripts still pass.
+- 2026-12-07, the Tech Lead ("OK on PR207"), three wording decisions:
+  1. On a wallet several partners' apps share (D925), the mismatch warning ends "…If you're unsure, contact Journear
+     support with your Journear Support ID." and the stopped message "…Nothing was shown. Contact Journear support
+     with your Journear Support ID.", as that wallet's Support ID card says; every other wallet keeps "the app's
+     support team".
+  2. The console's and API's refusal reads exactly "The name can't look like a wallet address. Add spaces or choose
+     another name."
+  3. A hidden name reads "Unnamed app" in a heading and in the "From …" and "… at {website}" lines, and "this app"
+     ("This app" at a sentence's start) inside a sentence: "You can go back to this app", "These are this app's
+     words, not Journear's.", "Sponsored by this app.", "Approvals made under these rules go to this app.". The
+     windows' existing words for an app with no name ("the app") take the same form.
+- No code or user-facing text changes in the branch that recorded this; the follow-ups are separate builds (PR 207).
 - Address impact: **none.** Limits, a display rule and support wording; no path, key or derivation changes.

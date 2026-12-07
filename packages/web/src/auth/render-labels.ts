@@ -33,6 +33,7 @@ import {
   withoutSharedContracts,
 } from '@hana-id/core/partner-labels';
 import type { SummaryText } from '@hana-id/core/decode';
+import { appAtStart, appInLine } from './app-name.ts';
 import { type Child, type Dom, row, rows } from './dom.ts';
 import { fullId } from './render-approval.ts';
 
@@ -191,18 +192,19 @@ function sentenceNodes(d: Dom, parts: readonly SentencePart[], app: string): Chi
  * name for screen readers; normal text colour, no mark of any kind (approval.css `div.partner-label`).
  */
 export function labelBox(d: Dom, m: LabelMatch, app: string): HTMLElement {
-  const name = app.trim() === '' ? 'The app' : app;
-  const says = d.h('p', { class: 'partner-says' }, appName(d, name), LABEL_SAYS, ...sentenceNodes(d, m.parts, name));
   // core's partnerAttribution, word for word (a test holds them equal), with the name as everywhere else in the window
-  // (D903): "’s" after any name, one ending in "s" too, as the amber line's "{App}’s description"; no name mid-sentence
-  // is "the app".
-  const inLine = app.trim() === '' ? 'the app' : app;
-  const attribution = d.h('p', { class: 'partner-attribution' }, 'These are ', appName(d, inLine), `’s words, not ${BRAND.company}’s.`);
+  // (D903): "’s" after any name, one ending in "s" too, as the amber line's "{App}’s description". No name (none
+  // registered, or one the window doesn't show, D970) is "This app" at a sentence's start and "this app" inside one,
+  // in plain words (app-name.ts, the form every window uses).
+  const named = app.trim() !== '';
+  const who = (atStart: boolean): Child => (named ? appName(d, app) : atStart ? appAtStart(app) : appInLine(app));
+  const says = d.h('p', { class: 'partner-says' }, who(true), LABEL_SAYS, ...sentenceNodes(d, m.parts, appInLine(app)));
+  const attribution = d.h('p', { class: 'partner-attribution' }, 'These are ', who(false), `’s words, not ${BRAND.company}’s.`);
   const inSentence = new Set(m.parts.flatMap((p) => (p.kind === 'value' ? [p.path] : [])));
-  const fieldRows = m.fields.filter((f) => !inSentence.has(f.path)).map((f) => row(d, f.label, valueNode(d, f.value, name, true)));
+  const fieldRows = m.fields.filter((f) => !inSentence.has(f.path)).map((f) => row(d, f.label, valueNode(d, f.value, appInLine(app), true)));
   return d.h(
     'div',
-    { class: 'partner-label', attrs: { role: 'group', 'aria-label': labelBoxName(name), 'data-format': m.format } },
+    { class: 'partner-label', attrs: { role: 'group', 'aria-label': labelBoxName(appInLine(app)), 'data-format': m.format } },
     says,
     attribution,
     fieldRows.length > 0 ? rows(d, fieldRows, 'jp-kv partner-fields') : null,

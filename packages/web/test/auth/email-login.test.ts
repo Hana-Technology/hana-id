@@ -134,7 +134,7 @@ describe('/login method chooser', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('D967 (2026-12-04): an app name shaped like a wallet address reads “Unnamed app”, and the email step gets that name', async () => {
+  it('D967 (2026-12-04): an app name shaped like a wallet address reads “Unnamed app”, and the email step is told it isn’t shown', async () => {
     const s = loginSetup();
     const params = authParams({ methods: ['google', 'email'], appName: 'Pay 2c75 36e3 605d 9c16 a7a3 d7b1 898e 5293 96a6 5c23' });
     s.win.message(params, ENV.vaultOrigin, s.vault);
@@ -142,7 +142,8 @@ describe('/login method chooser', () => {
     expect(pageText()).toContain('Signing in to Unnamed app at https://partner.example');
     expect(document.body.innerHTML).not.toContain('2c75');
     click('continue-email');
-    expect(readEmailContext(s.win.sessionStorage, params.relayId, NOW)!.context.appName).toBe('Unnamed app');
+    // D970: `''`, so its screens say "Unnamed app" beside the website and "this app" in a sentence.
+    expect(readEmailContext(s.win.sessionStorage, params.relayId, NOW)!.context.appName).toBe('');
   });
 
   it('batch C11: shows the app’s logo from the build’s files origin beside the name, and hands it to the email step', async () => {

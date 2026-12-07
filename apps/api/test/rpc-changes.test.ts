@@ -701,7 +701,7 @@ describe('settings', () => {
     const app = await orgApp();
     const s = (x: Record<string, unknown>, v = 0) => consoleRpc(clock).updateSettings({ ...member(), orgId: app.org, appId: app.id, expectedVersion: v, ...x });
     for (const name of ['0x2c7536E3605D9C16a7a3D7b1898e529396a65c23', 'Pay 2c75 36e3 605d 9c16 a7a3 d7b1 898e 5293 96a6 5c23', 'GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVSGZ']) {
-      expect(await s({ name }), name).toMatchObject({ ok: false, code: 'bad_request', error: 'The name must not look like a wallet address, or have 40 or more letters and digits without a space: Journear would show it to users as "Unnamed app"' });
+      expect(await s({ name }), name).toMatchObject({ ok: false, code: 'bad_request', error: "The name can't look like a wallet address. Add spaces or choose another name." });
     }
     expect((await appRow(app.id)).name).not.toMatch(/2c75/u);
     // A name stored before the rule is never rewritten, and doesn't stop the owner saving anything else.

@@ -94,7 +94,10 @@ describe('the sheet', () => {
     win.message(request({ appName: '9f1e 4b7a 0c3d 5e6f 8a1b 2c3d 4e5f 6a7b 8c9d 0e1f' }), ENV.vaultOrigin, vault);
     await flush();
     expect([...document.querySelector('header.app')!.children].map((c) => c.textContent)).toEqual(['From Unnamed app', PARTNER]);
-    expect(document.querySelector('h1')?.textContent).toContain('Unnamed app');
+    expect(document.querySelector('h1')?.textContent).toBe('Share your email with Unnamed app?');
+    // D970 (2026-12-07): a sentence says "This app" or "this app".
+    expect(pageText()).toContain('This app would like your email address:');
+    expect(pageText()).toContain('This app can then email you and recognise your account. You can stop sharing later; this app may keep the address it already received.');
     expect(document.title).not.toContain('9f1e');
     expect(document.body.innerHTML).not.toContain('9f1e');
     expect(preview).toHaveBeenCalledTimes(1);

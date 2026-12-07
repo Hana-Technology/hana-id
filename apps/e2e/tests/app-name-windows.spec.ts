@@ -3,7 +3,9 @@
 //   the e2e server writes it directly) is named "Unnamed app" in the sign-in, approval and export windows, beside its
 //   website, and still signs in and gets its approvals. Nothing of the name is in the window's markup.
 // - B: Passport Home's address warning sends the person to the app's support team, also when the page stopped
-//   (an answer it looked up on NEAR itself, here because the API's answer was lost on the way).
+//   (an answer it looked up on NEAR itself, here because the API's answer was lost on the way); on a wallet several
+//   partners' apps share, to Journear support with the Journear Support ID, as its Support ID box says (D970,
+//   2026-12-07).
 //
 // With HANA_SHOTS_DIR set (Chromium only) the screens are saved there as `home-fu-…`, at the window's own size and a
 // phone's, light.
@@ -71,6 +73,8 @@ test('A: an app named like a wallet address reads “Unnamed app” beside its w
   const approval = await clickLauncher(page, 'Review in Journear Passport');
   await expect(approval.locator('header.app p').first()).toHaveText('From Unnamed app');
   await expect(approval.locator('header.app .origin')).toHaveText(PARTNER_ORIGIN);
+  // D970 (2026-12-07): the headline (a heading) says "Unnamed app"; no sentence of the window names it otherwise.
+  await expect(approval.locator('h2.summary-headline')).toHaveText(/^Unnamed app wants /u);
   await expectNoAddressName(approval);
   await shot(approval, 'a2-approval', browserName);
   await approve(approval);
@@ -86,7 +90,7 @@ test('A: an app named like a wallet address reads “Unnamed app” beside its w
   await exportWindow.close();
 });
 
-test('B: the address warning on Passport Home names the app’s support team, when the page goes on and when it stops', async ({ page, context, google, browserName }) => {
+test('B: the address warning on Passport Home names the app’s support team, when the page goes on and when it stops; Journear support on a shared wallet', async ({ page, context, google, browserName }) => {
   test.skip(browserName !== 'chromium', 'one browser: home-addresses.spec.ts checks the warning in all three');
   test.setTimeout(150_000);
   google.accounts = [{ sub: newSub(), label: 'Warning user', email: `e2ewarn${rand()}@gmail.com`, emailVerified: true }];
@@ -97,6 +101,7 @@ test('B: the address warning on Passport Home names the app’s support team, wh
   await page.goto('about:blank');
 
   // A Stellar address on record that isn't the wallet's (as a compromised API or D1 could make it).
+  let sharedScope = false;
   await routeApps(context, () => ({
     status: 200,
     body: {
@@ -104,6 +109,7 @@ test('B: the address warning on Passport Home names the app’s support team, wh
         {
           scopeId,
           mine: true,
+          sharedScope,
           coverage: 'shared',
           googleClientId: GOOGLE_CLIENT_ID,
           supportId: 'HANA-7K2M-Q9XD',
@@ -150,4 +156,19 @@ test('B: the address warning on Passport Home names the app’s support team, wh
   await expect(home.locator('#home-address-stellar')).toHaveCount(0);
   await home.evaluate(() => window.scrollTo(0, 0));
   await shot(home, 'b2-mismatch-stopped', browserName, PAGE_SIZES);
+
+  // A wallet several partners' apps share (D925): the warning names Journear support, as its Support ID box does.
+  await home.unroute(`${API_URL}/v1/home/login`);
+  sharedScope = true;
+  await home.reload();
+  await signIn(home);
+  await homeRow(home, 'Sodax').click();
+  await home.getByRole('button', { name: 'Show my addresses' }).click();
+  childP = home.waitForEvent('popup');
+  await home.locator('#home-export-start').click();
+  await chooseAccount(await childP);
+  await expect(home.locator('#home-address-mismatch-text')).toHaveText('Journear’s records show a different address for this wallet on Stellar. The addresses below come from your wallet itself: use these. If you’re unsure, contact Journear support with your Journear Support ID.', { timeout: 20_000 });
+  await expect(home.locator('#home-support-line')).toHaveText(/^Give this only to Journear support/u);
+  await home.evaluate(() => window.scrollTo(0, 0));
+  await shot(home, 'b3-mismatch-warning-shared', browserName, PAGE_SIZES);
 });

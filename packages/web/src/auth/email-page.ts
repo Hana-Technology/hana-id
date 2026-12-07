@@ -105,8 +105,8 @@ import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
 import { appLogo } from './logo.ts';
 import type { AuthApi } from './api.ts';
-import { type Child, type Dom, SIGN_IN_WINDOW, askerBox, dom, errorView, supportCode } from './dom.ts';
-import { windowAppName } from './app-name.ts';
+import { type Child, type Dom, SIGN_IN_WINDOW, appWords, askerBox, dom, errorView, supportCode } from './dom.ts';
+import { APP_IN_LINE, appTitle, shownAppName } from './app-name.ts';
 import { STORAGE_BLOCKED } from './errors.ts';
 import type { EmailApi, LinkPurpose, SessionCommitment, Verified } from './email-api.ts';
 import { issuerDetail } from './email-api.ts';
@@ -439,9 +439,9 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     fatal('Sign-in stopped', 'This sign-in has expired or was already used. Start again from the app.', 'login_timeout');
     return page;
   }
-  // D967 (extended 2026-12-04): the app's own name as every screen here shows it ("Unnamed app" if it has a wallet
-  // address's shape).
-  const ctx: EmailContext = { ...read.context, appName: windowAppName(read.context.appName) };
+  // D967 (extended 2026-12-04): the app's own name as every screen here shows it, `''` if it isn't shown (a wallet
+  // address's shape): "Unnamed app" in the "Signing in to … at" line, "this app" in a sentence (D970).
+  const ctx: EmailContext = { ...read.context, appName: shownAppName(read.context.appName) };
   const rid: string = relayId;
   const createdAt = read.createdAt;
   /** The vault ends its pending login 5 min after hana_login; this page stops by then too (EMAIL_STEP_LIMIT_MS). */
@@ -545,7 +545,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   };
 
   const header = () =>
-    askerBox(d, [appLogo(d, env, ctx.logoUrl), 'Signing in to ', d.h('strong', {}, ctx.appName)], ctx.parentOrigin, ctx.frame);
+    askerBox(d, [appLogo(d, env, ctx.logoUrl), 'Signing in to ', d.h('strong', {}, appTitle(ctx.appName))], ctx.parentOrigin, ctx.frame);
   /**
    * D912: who is asking, then the shared-wallet line, on the screens that sign in to this app's wallet (the address,
    * the code, the busy screens between them, the chooser again and the way to Google); none when the app is alone, or
@@ -1743,7 +1743,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     endFollow();
     const kind = kindName(change.provider);
     const removing = change.kind === 'unlink';
-    const app = () => d.h('strong', {}, ctx.appName);
+    const app = () => appWords(d, ctx.appName, APP_IN_LINE);
     const say = (tone: 'success' | 'warning', ...text: Child[]) => alert(d, tone, { class: 'note', attrs: { role: tone === 'success' ? 'status' : 'alert', id: 'link-change-what' } }, ...text);
     const advice = (...text: Child[]) => d.h('p', { attrs: { id: 'link-change-advice' } }, ...text);
     const failure = code === null ? null : (as ?? changeFailure(code));
@@ -1887,7 +1887,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   function showLinkCancel(n: Extract<FollowNotice, { t: 'link_cancel' }>, slot: number): void {
     // Too late to cancel: the member's own removal is offered here (D865), so the channel stays open for it.
     if (n.outcome !== 'now_active') endFollow();
-    const app = () => d.h('strong', {}, ctx.appName);
+    const app = () => appWords(d, ctx.appName, APP_IN_LINE);
     const codeLine = n.code ? d.h('p', { class: 'code' }, supportCode(n.code)) : null;
     const passwordAdvice = d.h('p', { attrs: { id: 'link-cancel-advice' } }, 'If you didn’t start this link, change your email password. Someone may have used a code from your mailbox.');
     let body: (HTMLElement | null)[];
@@ -2126,7 +2126,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   /** What became of the removal (the vault re-read the chain before it said so). */
   function showMemberRemoved(n: Extract<FollowNotice, { t: 'member_removed' }>): void {
     endFollow();
-    const app = () => d.h('strong', {}, ctx.appName);
+    const app = () => appWords(d, ctx.appName, APP_IN_LINE);
     const self = memberMethod === 'google' ? 'Google account' : 'email address';
     const codeLine = n.code ? d.h('p', { class: 'code' }, supportCode(n.code)) : null;
     const fresh = d.h('p', { attrs: { id: 'member-removed-next' } }, `If you sign in with this ${self} again, it opens a new, empty wallet of its own.`);

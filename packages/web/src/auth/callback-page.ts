@@ -41,8 +41,8 @@
 import { ApiError, type FrameSite, RELAY_CLAIM_NAME, type RelayPayload, disallowedClaim, encryptRelayPayload, followSlot } from '@hana-id/core';
 import type { AuthApi } from './api.ts';
 import { BRAND } from '@hana-id/brand';
-import { type Dom, SIGN_IN_WINDOW, askerBox, dom, errorView, supportCode } from './dom.ts';
-import { windowAppName } from './app-name.ts';
+import { type Dom, SIGN_IN_WINDOW, appWords, askerBox, dom, errorView, supportCode } from './dom.ts';
+import { APP_IN_LINE, appTitle, shownAppName } from './app-name.ts';
 import { type BannerAction, dropEmailContext, readEmailContext } from './email-storage.ts';
 import {
   type AccessTokenSub,
@@ -223,7 +223,7 @@ export async function runCallbackPage(pageDeps: CallbackPageDeps): Promise<Callb
 function bannerChangeAt(storage: Storage, home: string, next: number | undefined, now: number): { action: BannerAction; appName: string; parentOrigin: string; frame?: FrameSite } | null {
   const ctx = readEmailContext(storage, home, now)?.context;
   const action = ctx?.bannerAction ?? null;
-  return ctx && action && action.slot === next ? { action, appName: windowAppName(ctx.appName), parentOrigin: ctx.parentOrigin, ...(ctx.frame ? { frame: ctx.frame } : {}) } : null;
+  return ctx && action && action.slot === next ? { action, appName: shownAppName(ctx.appName), parentOrigin: ctx.parentOrigin, ...(ctx.frame ? { frame: ctx.frame } : {}) } : null;
 }
 
 /** D881: a banner's Remove or Cancel whose Google check didn't finish: nothing changed (email-page.ts CHANGE_TEXT's words). */
@@ -241,9 +241,9 @@ function showChangeNotProved(d: Dom, win: PageWindow, home: string, now: () => n
       { class: 'panel', attrs: { id: 'link-change-result', 'data-kind': change.kind, 'data-outcome': 'not_proved' } },
       d.h('h1', {}, removing ? `The ${kind} wasn’t removed` : 'The link wasn’t cancelled'),
       // Which app, at which site, as the sign-in window's other screens say (email-page.ts `header`; no logo here).
-      askerBox(d, ['Signing in to ', d.h('strong', {}, appName)], at.parentOrigin, at.frame),
+      askerBox(d, ['Signing in to ', d.h('strong', {}, appTitle(appName))], at.parentOrigin, at.frame),
       alert(d, 'warning', { class: 'note', attrs: { role: 'alert', id: 'link-change-what' } }, removing ? `Nothing changed. The ${kind} still opens this wallet.` : 'Nothing changed. The link is still waiting.', ' ', 'Google didn’t finish checking it’s you.'),
-      d.h('p', { attrs: { id: 'link-change-advice' } }, 'Close this window, then sign in to ', d.h('strong', {}, appName), ' again to try again.'),
+      d.h('p', { attrs: { id: 'link-change-advice' } }, 'Close this window, then sign in to ', appWords(d, appName, APP_IN_LINE), ' again to try again.'),
       d.h('p', { class: 'code' }, supportCode(error)),
       d.h('div', { class: 'actions' }, close),
     ),

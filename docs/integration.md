@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-04 (default limits, a 2 h key limit in unused tabs; `hana.account()` after a link; wallet-address app names; address warnings; not deployed), SDK 0.5.2.
+Last verified against code: 2026-12-07 (wallet-address app names; address warnings); 2026-12-04 (default limits, a 2 h key limit in unused tabs; `hana.account()` after a link), SDK 0.5.2.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -76,9 +76,10 @@ refused (when an app is created or renamed, by Journear staff or on **Branding**
   letter or digit and a letter (`example.com`, "Sign in at app.example"). "Dr. Wallet" and "v2.0" are fine;
 - anything that looks like a wallet address, whole or split into groups (`0x2c75…`, `2c75 36e3 …`, a Stellar `G…`
   address), or 40 or more letters and digits with no space between them: Journear Passport's windows, Passport Home
-  and its emails would show such a name as "Unnamed app" (or "an app"), so it is refused when you save it. A name
+  and its emails would show such a name as "Unnamed app" (or "this app" in a sentence, "an app" in an email), so it is
+  refused when you save it, with "The name can't look like a wallet address. Add spaces or choose another name." A name
   saved before this rule keeps working: the app signs in and asks for approvals as before, and users see "Unnamed
-  app" beside your website until you rename it;
+  app" beside your website until you rename it (the **Branding** page says so);
 - a name holding "Journear" (anywhere, even inside a word: "MyJournear"), "Passport Home" as words, or a word starting
   with "Hana" (the product's former name), in any case or spelling: accents, full-width letters, look-alike letters
   from other alphabets (a Cyrillic "Н" for H, for example), digits or symbols for letters ("H4na", "J0urnear"), or
@@ -854,7 +855,7 @@ button.addEventListener('click', async () => {
   know). <a id="address-mismatch-reports"></a>If a user tells you Passport Home warned them that Journear's records show
   a different address for their wallet ("Check before you send"), or that it stopped because their wallet doesn't
   match its records, forward it to Journear at once, with their Support ID and when it happened: Passport Home tells
-  them to contact your support team. Journear's staff are alerted automatically too; your report links it to the
+  them to contact your support team (on a wallet several partners' apps share, it sends them to Journear support). Journear's staff are alerted automatically too; your report links it to the
   person. Tell the user to use only the addresses Passport Home shows after "Show my addresses", never one from an
   email or a message.
 - `await hana.logout()` signs this app out on this device, in every tab, for every chain. It sends no transaction. It

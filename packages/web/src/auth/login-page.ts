@@ -35,7 +35,7 @@ import { type LoginMethod, type WindowMessage, fromHex, homeNonce, isTestPublish
 import type { HanaEnv } from '../hana-env.ts';
 import { BRAND } from '@hana-id/brand';
 import { type Dom, SIGN_IN_WINDOW, askerBox, dom, errorView } from './dom.ts';
-import { windowAppName } from './app-name.ts';
+import { shownAppName, windowAppName } from './app-name.ts';
 import { PageError, STORAGE_BLOCKED, safetyStop, uncheckedStop } from './errors.ts';
 
 /** Where a partner sign-in starts again (D853's stop sentences). */
@@ -360,8 +360,8 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
             msg.relayId,
             {
               pk: msg.pk,
-              // D967: the email step's screens show the name as this window does.
-              appName: windowAppName(msg.appName),
+              // D967, D970: the email step's screens word the name as this window does (`''` when not shown).
+              appName: shownAppName(msg.appName),
               ...(msg.logoUrl ? { logoUrl: msg.logoUrl } : {}),
               // D912: for the email step's screens, which show the same line (not in export mode).
               ...(msg.otherApps && mode !== 'export' ? { otherApps: { count: msg.otherApps.count, names: [...msg.otherApps.names] } } : {}),

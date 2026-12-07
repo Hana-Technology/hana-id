@@ -307,14 +307,15 @@ describe('/export: the app’s logo (batch C11)', () => {
     expect(document.querySelector('img.app-logo')?.getAttribute('src')).toBe(logo('b'));
   });
 
-  it('D967 (2026-12-04): an app name shaped like a wallet address reads “Unnamed app” beside the website; its sign-in child is told the same', async () => {
+  it('D967 (2026-12-04): an app name shaped like a wallet address reads “Unnamed app” beside the website; its sign-in child gets the name as before and applies the rule itself', async () => {
     const r = run({ config: appConfig({ name: 'Pay 0x9f1e4b7a0c3d5e6f8a1b2c3d4e5f6a7b8c9d0e1f' }) });
     await ready(r);
     expect(document.querySelector('.asker')?.textContent).toBe(`For your wallet in Unnamed app at ${PARTNER}`);
     expect(document.body.innerHTML).not.toContain('9f1e');
-    // The export goes on as before: the "Confirm it's you" sign-in starts, with the name it shows.
+    // The export goes on as before: the "Confirm it's you" sign-in starts, given the name as before (the sign-in window
+    // shows it as "Unnamed app" and words its sentences with "this app", login-page.test.ts and email-login.test.ts).
     await signIn(r);
-    expect(parseWindowMessage(r.child.received[0], ['hana:auth-params'])?.appName).toBe('Unnamed app');
+    expect(parseWindowMessage(r.child.received[0], ['hana:auth-params'])?.appName).toBe('Pay 0x9f1e4b7a0c3d5e6f8a1b2c3d4e5f6a7b8c9d0e1f');
   });
 
   it('P11 (D934): a framed page’s context: the page asking in the box as before, the neutral note under it', async () => {

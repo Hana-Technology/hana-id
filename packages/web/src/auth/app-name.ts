@@ -46,14 +46,31 @@ export function homeAppName(v: unknown): string {
 }
 
 /**
- * The requesting app's own name as the sign-in, approval, export and email-sharing windows show it: the same rule as
- * `homeAppName` (display-safe, nothing shaped like a wallet address, else HOME_UNNAMED_APP), not cut short (the API
- * keeps names to 64 characters, and these windows have always shown them whole). Display only: the app still signs in
- * and asks for approvals as before, and each window shows its website beside the name.
+ * The requesting app's own name as the sign-in, approval, export and email-sharing windows carry it: the same rule as
+ * `homeAppName` (display-safe, nothing shaped like a wallet address), not cut short (the API keeps names to 64
+ * characters, and these windows have always shown them whole), and `''` for a name a window doesn't show. Each window
+ * then words it by where it stands (D970, the Tech Lead 2026-12-07): `appTitle` in a heading and in the "From …" and
+ * "… at {website}" lines ("Unnamed app"), `appAtStart` and `appInLine` in a sentence ("This app", "this app"). Display
+ * only: the app still signs in and asks for approvals as before, and each window shows its website beside the name.
  */
-export function windowAppName(v: unknown): string {
-  if (typeof v !== 'string') return HOME_UNNAMED_APP;
+export function shownAppName(v: unknown): string {
+  if (typeof v !== 'string') return '';
   const name = v.trim();
-  if (name.length === 0 || name.length > HOME_NAME_MAX || !isDisplaySafeLine(name) || hasAddressShape(name)) return HOME_UNNAMED_APP;
+  if (name.length === 0 || name.length > HOME_NAME_MAX || !isDisplaySafeLine(name) || hasAddressShape(name)) return '';
   return name;
 }
+
+/** What a sentence of a window says for a name it doesn't show (D970: one form for every window, as "this app"). */
+export const APP_IN_LINE = 'this app';
+/** The same at a sentence's start. */
+export const APP_AT_START = 'This app';
+
+/** A shown name (`shownAppName`) in a heading or a "From …" / "… at {website}" line: "Unnamed app" when not shown. */
+export const appTitle = (name: string): string => (name.trim() === '' ? HOME_UNNAMED_APP : name);
+/** A shown name at a sentence's start: "This app" when not shown. */
+export const appAtStart = (name: string): string => (name.trim() === '' ? APP_AT_START : name);
+/** A shown name inside a sentence: "this app" when not shown. */
+export const appInLine = (name: string): string => (name.trim() === '' ? APP_IN_LINE : name);
+
+/** The requesting app's name as a heading or a "From …" line shows it: `appTitle(shownAppName(v))`. */
+export const windowAppName = (v: unknown): string => appTitle(shownAppName(v));

@@ -1367,8 +1367,8 @@ const passkeyFirstTimeHigh: Playbook = {
     'How urgent: today.',
   ],
   steps: [
-    { title: 'Tell growth from a script', who: 'a founder', detail: "In the admin portal's usage view for the app, compare the hour's sign-ins with the days before, and ask the partner whether they launched something. Many first-time sign-ins that never come back on a later day, from few networks, is a script." },
-    { title: 'If it is a script', who: 'a founder', detail: "The per-address limit (10 an hour) already slows one network. If it goes on, suspend the app's publishable key in the admin portal (`suspend`) and tell the partner; the app's other sign-in methods stop with it, so say so." },
+    { title: 'Tell growth from a script', who: 'a founder', detail: "In the admin portal's usage view for the app, compare the hour's sign-ins with the days before, and ask the partner whether they launched something. Many first-time sign-ins in a short time that the partner can't explain, with none of those people coming back on a later day, is a script. The admin does not show which networks the sign-ins came from." },
+    { title: 'If it is a script', who: 'a founder', detail: "The API already holds each network address to 10 new passkeys an hour by itself. If it goes on, suspend the app's publishable key in the admin portal (`suspend`) and tell the partner; the app's other sign-in methods stop with it, so say so." },
     { title: 'If it is real growth', who: 'a founder', detail: 'Nothing to do within the hour: the limit resets at the next clock hour. The figures live in `apps/api/src/passkey/limits.ts` (`PASSKEY_FIRST_TIME`); raising them is a code change and a deploy, decided by the Tech Lead (docs/decisions.md D972).' },
   ],
   verify: ['No further `passkey_first_time_high` row for the app in the next hours, or the partner confirms the sign-ups are theirs.'],
@@ -1397,7 +1397,7 @@ const passkeyVerifierMismatch: Playbook = {
     'How urgent: now when `stopped` is true, today otherwise.',
   ],
   steps: [
-    { title: 'Read the refusal', who: 'a founder', detail: "Open `nearTx` in a NEAR explorer and read the contract's panic text in the failed receipt. It names the check that refused (the signature, the time, the web address, the record)." },
+    { title: 'Read the refusal', who: 'a founder', detail: "Open `nearTx` in a NEAR explorer and read the contract's panic text in the failed receipt. It names the check that refused (the signature, the time, the web address, the record). If the text is not about the passkey at all (the session's times, the app's registration, a sign-in method's link, a pause), this is not a difference between the two checks: the API should not have counted it. Clear the stop (the last step) and report the text, so it joins the list the API never counts (`apps/api/src/passkey/signer-panics.ts`)." },
     { title: 'Find which side is wrong', who: 'a founder', detail: "A time refusal a few seconds from the edge is the clocks (the API keeps a minute's margin: `PASSKEY_RELAY_MARGIN_MS`). A web address or record refusal just after an owner action is the API's cached read of the passkey settings (it reads them again after every mismatch). Anything about the signature or the proof's bytes is a real difference between the two checks: add the case to the shared vectors (`packages/core/test/vectors/passkey-proof-v1.json`), fix the side that is wrong, and treat repeats from one network as an attack until shown otherwise." },
     { title: 'Clear the stop, only once the cause is known', who: 'a founder', detail: "The stop is one row. After the cause is fixed or shown harmless: `corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command \"DELETE FROM passkey_relay_stops WHERE app_id = '<app id>'\"` (docs/operations.md “Passkey brakes”). Cleared with the cause still there, the app stops again after five more." },
   ],

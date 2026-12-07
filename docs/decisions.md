@@ -28419,5 +28419,33 @@ From `next` @ `9abc0486`; not merged, not deployed.
   a stop should also lift by itself after a time (6); whether the first ES256 check should be moved to Worker
   startup now or only if a deployed run shows it is needed (To confirm 25); whether the both-providers rule for the
   record is worth its cost in availability (3).
+- **After the security review of PR 213 (2026-12-07; the reviewer's finding M1 and its relatives; none needed a
+  decision).** The reviewer made any app's passkey sign-in stop for everyone: a valid registering proof with a
+  session ending 1.5 s ahead passed the API, the contract refused it on the block's time ("Session expiry must be
+  within 24 hours"), that counted as a mismatch, and six requests sent at once from one address all passed the
+  address's block before any was recorded. Changed:
+  13. **A passkey session ends at least 60 s from now and at most 24 h less 60 s** (the API refuses otherwise;
+      token logins keep their rule).
+  14. **A mismatch is a refusal that is none of the contract's refusals of today** (choice 7 narrowed): a list
+      generated from the contract's source (`apps/api/scripts/signer-panics.ts` →
+      `src/passkey/signer-panics.ts`), held current by a test. The session's times, the registry and login-method
+      refusals, link states and a pause never count. When the contract's passkey check exists, its refusals become
+      the list, and must not simply be added to the generated one.
+  15. **Open-relay slots**: every passkey relay takes one per address (3) and per app (20) before it is sent, kept
+      only by a mismatch. One address gets at most 3 mismatches an hour however it times its requests.
+  16. **The stop and the address's block are checked before the chain is read.**
+  17. **A waiting passkey address counts 60 s after its time.**
+  18. **A passkey sign-in writes no wallet directory row and gets no Support ID** (choice 8 made true: the
+      directory keeps a `sub` in clear; its passkey part is a later piece of the spec).
+- **For the later `apps` rebuild** (`passkey` in `login_methods`): `passkey_seen` and `passkey_relay_stops` both
+  `REFERENCES apps (id) ON DELETE CASCADE`. A rebuild that drops and re-creates `apps` with foreign keys on would
+  delete every stop and every seen row: it must keep them (as the earlier rebuilds kept their dependants: foreign
+  keys deferred or the rows copied out and back), and its test must hold a stop row across the migration.
+- **Still the Tech Lead's to decide** (nothing built for them): what the automatic stop does (hold, alert only, or
+  lift by itself); the per-address figures; whether the record needs two RPC providers to agree; whether the first
+  ES256 check is warmed at Worker startup; the wording. **A question raised by 13:** token logins accept a session
+  that ends any time after the Worker's "now" and up to 24 h plus 5 minutes ahead, while the contract refuses one not
+  later than the block's time or more than 24 h after it. The same margins would save the relayer the same paid
+  refusals there, but would change what Google and email logins accept; not changed here.
 - Address impact: **none.** The identity rule, the challenge forms and the proof's bytes are the core module's,
   unchanged (the vectors file's hash is as it was); nothing here derives a path or a key.

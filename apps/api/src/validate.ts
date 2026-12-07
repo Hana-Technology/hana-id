@@ -4,7 +4,7 @@ import type { ContractCall } from './near/tx.ts';
 
 export const MAX_JWT = 7168;
 export const MAX_BODY = 16 * 1024;
-const MAX_SESSION_MS = 24 * 60 * 60 * 1000;
+export const MAX_SESSION_MS = 24 * 60 * 60 * 1000;
 /** Clock skew tolerated between us and the chain when checking expiry windows. */
 const SKEW_MS = 5 * 60 * 1000;
 export const MAX_USES = 500;

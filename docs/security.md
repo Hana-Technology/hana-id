@@ -1883,20 +1883,44 @@ relayer's NEAR, the MPC's work and the contract's storage, never a wallet. The w
 | The session key signed the passkey CKD payload, which covers the proof's exact text: a session key opens a session only with the one proof its vault chose | `passkeyCkdPayload` in `login()`; "the plain CKD payload is refused 401" |
 | The identity's `sub` is computed from the key the proof verified under, never taken from the request; the registry check uses the provider `passkey` and that audience | `LoginToken` built in `verifyPasskeyLogin`; the registry test |
 | First-time passkeys are limited per IP address and per app, counted when a relay is attempted, so a proof the contract refuses still uses the limit; existing users are never counted | `hitPasskeyFirstTime`; the first-time tests |
-| A proof the API accepted and the contract refused raises `passkey_verifier_mismatch`; three from an address block it for an hour; five in an app stop the app's passkey relays until staff clear the row | `recordPasskeyMismatch`, `passkeyStanding`, `passkeyIpBlocked`; the mismatch tests |
-| Nothing of a proof is logged, stored or sent back: not its text, the key, the `sub`, the fingerprint or the credential id. `passkey_seen` holds a hash; events hold the app, the public transaction hash and counts | "nothing of a proof reaches the logs or an answer"; migration 0039's CHECK on `key_hash` |
+| A proof the API accepted and the contract's passkey check refused raises `passkey_verifier_mismatch`; three from an address block it for an hour; five in an app stop the app's passkey relays until staff clear the row. A refusal that is one of the contract's refusals of today (the session's times, the registry, a link state, a pause) never counts | `isPasskeyVerifierMismatch`, `recordPasskeyMismatch`; the mismatch tests; `signer-panics.test.ts` |
+| Requests sent side by side cannot outrun those counts: every passkey relay takes a slot per address (3) and per app (20) before it is sent, kept only by a mismatch | `reservePasskeyRelay`; "six at once from one address" |
+| A stopped app and a blocked address are refused before anything is read from the chain | `passkeyStopped`, `passkeyIpBlocked` ahead of `verifyPasskeyLogin`; "refused before the chain is read" |
+| A passkey session's end is at least 60 s from now and at most 24 h less 60 s, and a waiting passkey address counts 60 s after its time: nothing the contract would refuse on the block's time is relayed | `toLogin`, `PASSKEY_ORIGIN_MARGIN_MS`; the two margin tests |
+| Nothing of a proof is logged, stored or sent back: not its text, the key, the `sub`, the fingerprint or the credential id. What a passkey sign-in stores: its `passkey_seen` row (a hash); the usage event every login writes (the keyed user id, as for tokens); for a key export the `key_exported` row (an internal id); events hold the app, the public transaction hash and counts. **No wallet directory row** (`end_users`, `end_user_identities`, which keep a `sub` in clear) and so no Support ID, until the directory's passkey part is built | "nothing of a proof reaches the logs or an answer"; migration 0039's CHECK on `key_hash` |
 | The limiters fail closed: D1 or a limiter that cannot be reached refuses the request, nothing is relayed | `503 config_unavailable` / `rate_limiter_unavailable` in `login()` |
 
 Known limits, all open while the switch is off:
 
-- **What counts as a mismatch is provisional and wide**: any refusal in the signer's own receipt except a link state,
-  a session key in use and a pause. The contract's passkey panic texts do not exist yet. Until they do, a refusal that
-  is not the verifier's (a registry change inside the 60 s cache, say) can count toward an app's stop.
-- **The stop is a lever for denial of service.** Anyone who can find five proofs the API accepts and the contract
-  refuses in an hour stops passkey sign-in for an app, for everyone, until staff act; each attempt costs them nothing
-  but a first-time slot (10 an hour per address), and costs the relayer a failed transaction. The stop is still the
-  smaller harm: without it the same person drains the relayer. The first-time limit can likewise be used up to block
-  **new** passkey sign-ups for an app for the rest of the hour (`passkey-spec.md` "Abuse"; the bot check is not built).
+- **What counts as a mismatch is provisional.** It is a refusal in the signer's own receipt that is none of the
+  refusals the contract has today (a generated list, `apps/api/src/passkey/signer-panics.ts`, held to the contract's
+  source by a test). The contract's passkey refusals do not exist yet; when they do they become the list
+  (`passkey-spec.md` "To confirm" 26). Until then an unknown new refusal text counts.
+- **What an outsider can do to the stop** (found by the review of PR 213 and closed there). A request whose session
+  ends a second from now was accepted by the API and refused by the contract on the block's time, and counted: five
+  such requests stopped an app for everyone. Now: the API refuses such a session itself (60 s from each of the
+  contract's edges); that refusal and every other refusal that is not about the proof never counts; and every passkey
+  relay takes an open-relay slot before it is sent (3 per address, 20 per app), kept only by a mismatch, so requests
+  sent side by side cannot outrun the counts. **What is left:** to stop an app, someone must find five proofs in an
+  hour that the API accepts and the contract's passkey check refuses, from at least two addresses (one address gets
+  three an hour). That is a real difference between the two verifiers, the case the stop exists for, and with the
+  stop it costs the relayer at most a handful of failed transactions (up to 20 if they are all in flight at once).
+  The stop still does not lift by itself (the Tech Lead decides whether it should).
+- **The first-time limit can be used up** by a script to block **new** passkey sign-ups for an app for the rest of the
+  hour (`passkey-spec.md` "Abuse"; the bot check is not built). Existing users are not affected.
+- **Paid refusals that are no mismatch.** A proof is not single-use at the API: a valid one can be sent again with the
+  same session key and be refused by the contract ("Session key already in use"), at the relayer's cost, within the
+  app's relay quota and the address's per-minute limit, exactly as a Google or email token can today. The
+  refused-request memory answers only link-state refusals from memory.
+- **Two record reads per request.** An ordinary proof whose claims, browser statement and authenticator statement are
+  right for this session reaches the two uncached `get_passkey` reads before its signature is checked (the record
+  holds the key). Anyone can build one. The limit is the app gate's per-address limit (plan `per_ip_minute`, 20 a
+  minute on the free plan); a stopped app or a blocked address costs no read.
+- **An app's open relays (20)** bound how many passkey sign-ins it can have in flight at once; a busy app would see
+  `429` "try again shortly". The figure is the build's, with the others.
+- **A waiting passkey address is read as an addition** to the list in force. If the contract piece makes a waiting
+  change a replacement list, the API would go on accepting an address the contract dropped; each such proof would be a
+  paid refusal and count as a mismatch (`passkey-spec.md` "To confirm" 26).
 - **The view shapes are assumed** (`passkey/chain.ts`); a contract that answers differently makes every passkey
   sign-in fail closed (`502`), never open.
 - **The record needs two RPC providers to agree**, so an ordinary passkey sign-in fails while either is down.

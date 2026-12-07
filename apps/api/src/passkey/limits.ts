@@ -11,9 +11,14 @@
 // 2. VERIFIER MISMATCH. A proof this API verified and the contract then refused should not exist (the tests run the
 //    same inputs through both). Each one is a `passkey_verifier_mismatch` security event, and counts against the
 //    caller's IP address and the app.
+//    Only a refusal that is none of the contract's refusals of today counts (isPasskeyVerifierMismatch): the session's
+//    times, the registry, a link state and the like are not verdicts on a proof.
 // 3. THE STOP. PASSKEY_MISMATCH.perIpHour from one IP address in a clock hour: that address's passkey relays are
 //    refused for an hour. PASSKEY_MISMATCH.perAppHour in an app in a clock hour: passkey relays for that app stop
 //    (`passkey_relay_stops`) until staff clear the row (docs/operations.md "Passkey relays stopped for an app").
+// 4. OPEN RELAYS. Every passkey relay, first-time or not, takes a slot per IP address and per app before it is sent
+//    and gives it back unless it ends in a mismatch (reservePasskeyRelay), so requests sent side by side cannot
+//    outrun counts 2 and 3, which are written after the relay.
 //
 // What is stored: `passkey_seen` holds a hash of (app, the key's fingerprint), never the fingerprint, the `sub`, the
 // credential id or the key. Events and logs carry the app, the public transaction hash and counts, nothing of a proof.
@@ -25,6 +30,7 @@ import { log } from '../log.ts';
 import type { Limit } from '../rate-limiter.ts';
 import type { RelayResult } from '../relayer-key.ts';
 import { signerPanic } from '../panics.ts';
+import { SIGNER_PANICS_BEFORE_PASSKEYS } from './signer-panics.ts';
 import { usageDay } from '../apps.ts';
 
 const HOUR = 3_600_000;
@@ -51,6 +57,17 @@ const APP_FIRST: Limit[] = [
 const IP_MISMATCH: Limit[] = [{ name: 'passkey-mismatch:hour', windowMs: HOUR, max: PASSKEY_MISMATCH.perIpHour - 1 }];
 const APP_MISMATCH: Limit[] = [{ name: 'hour', windowMs: HOUR, max: PASSKEY_MISMATCH.perAppHour - 1 }];
 const IP_BLOCK_MARK = 'passkey-mismatch-block';
+/**
+ * Passkey relays that are open (sent, not yet answered) plus this clock hour's verifier mismatches, per IP address
+ * and per app. A slot is taken BEFORE every passkey relay, first-time or not, and given back when the relay ends in
+ * anything but a mismatch. So requests sent side by side cannot all pass a count that is only written afterwards:
+ * one address gets at most `perIp` mismatches an hour however it times them, and an app at most `perApp` open at
+ * once (which bounds how far past PASSKEY_MISMATCH.perAppHour a burst from many addresses can run).
+ */
+export const PASSKEY_OPEN = { perIp: PASSKEY_MISMATCH.perIpHour, perApp: 20 } as const;
+const IP_OPEN: Limit[] = [{ name: 'passkey-open:hour', windowMs: HOUR, max: PASSKEY_OPEN.perIp }];
+const APP_OPEN: Limit[] = [{ name: 'hour', windowMs: HOUR, max: PASSKEY_OPEN.perApp }];
+export const passkeyOpenLimiterKey = (appId: string): string => `passkey-open:${appId}`;
 
 export const passkeyFirstLimiterKey = (appId: string): string => `passkey-first:${appId}`;
 export const passkeyMismatchLimiterKey = (appId: string): string => `passkey-mismatch:${appId}`;
@@ -62,20 +79,58 @@ export async function passkeySeenKey(appId: string, keyId: Uint8Array): Promise<
   return hex(await sha256(new TextEncoder().encode(`${SEEN_DOMAIN}\u0000${appId}\u0000${hex(keyId)}`)));
 }
 
-export interface PasskeyStanding {
-  /** Passkey relays are stopped for the app (`passkey_relay_stops`). */
-  stopped: boolean;
-  /** This passkey has signed in to the app before (`passkey_seen`). */
-  seen: boolean;
+/**
+ * Whether the app's passkey relays are stopped. Read BEFORE the proof is verified, so a stopped app costs no read of
+ * the chain. Throws when D1 can't answer (the caller refuses).
+ */
+export async function passkeyStopped(db: D1Database, appId: string): Promise<boolean> {
+  return (await db.prepare('SELECT 1 AS ok FROM passkey_relay_stops WHERE app_id = ?1').bind(appId).first()) !== null;
 }
 
-/** One D1 round trip: the app's stop and the passkey's row. Throws when D1 can't answer (the caller refuses). */
-export async function passkeyStanding(db: D1Database, appId: string, seenKey: string): Promise<PasskeyStanding> {
-  const [stop, seen] = await db.batch<{ ok: number }>([
-    db.prepare('SELECT 1 AS ok FROM passkey_relay_stops WHERE app_id = ?1').bind(appId),
-    db.prepare('SELECT 1 AS ok FROM passkey_seen WHERE app_id = ?1 AND key_hash = ?2').bind(appId, seenKey),
-  ]);
-  return { stopped: (stop?.results.length ?? 0) > 0, seen: (seen?.results.length ?? 0) > 0 };
+/** Whether this passkey has signed in to the app before. Throws when D1 can't answer (the caller refuses). */
+export async function passkeySeen(db: D1Database, appId: string, seenKey: string): Promise<boolean> {
+  return (await db.prepare('SELECT 1 AS ok FROM passkey_seen WHERE app_id = ?1 AND key_hash = ?2').bind(appId, seenKey).first()) !== null;
+}
+
+export type RelaySlot = { ok: true; settle: (mismatch: boolean) => Promise<void> } | { ok: false; limit: 'ip' | 'app' };
+
+/**
+ * Takes one open-relay slot for this address and this app (PASSKEY_OPEN), atomically in each limiter object, before a
+ * passkey relay. `settle(false)` gives both back (the relay succeeded, was not sent, or failed for a reason that is
+ * no verdict on the proof); `settle(true)` keeps them for the rest of the clock hour (a verifier mismatch). Refused
+ * by either, nothing is left taken. Throws when a limiter can't be reached (the caller refuses: fail closed). A slot
+ * that can't be given back stays taken until the hour ends: stricter, never laxer.
+ */
+export async function reservePasskeyRelay(env: Env, request: Request, app: { id: string }, now: number, requestId?: string): Promise<RelaySlot> {
+  const ip = limiter(env, ipKey(request));
+  const appLimiter = limiter(env, passkeyOpenLimiterKey(app.id));
+  const giveBack = async (l: typeof ip, limits: Limit[]): Promise<void> => {
+    try {
+      await l.unhit(limits, now);
+    } catch {
+      log({ event: 'rate_limit_unhit_failed', requestId, endpoint: '/v1/login' }, 'warn');
+    }
+  };
+  if (!(await ip.hit(IP_OPEN, now)).ok) return { ok: false, limit: 'ip' };
+  let appHit;
+  try {
+    appHit = await appLimiter.hit(APP_OPEN, now);
+  } catch (err) {
+    await giveBack(ip, IP_OPEN);
+    throw err;
+  }
+  if (!appHit.ok) {
+    await giveBack(ip, IP_OPEN);
+    return { ok: false, limit: 'app' };
+  }
+  return {
+    ok: true,
+    settle: async (mismatch) => {
+      if (mismatch) return;
+      await giveBack(ip, IP_OPEN);
+      await giveBack(appLimiter, APP_OPEN);
+    },
+  };
 }
 
 /** Whether this IP address is past its mismatch count (the block's marker, written by `recordPasskeyMismatch`). Throws when the limiter can't be reached. */
@@ -162,20 +217,28 @@ export async function recordPasskeySuccess(env: Env, appId: string, seenKey: str
 
 type Failure = Extract<RelayResult, { ok: false }>;
 
-/** hana-signer panics that are a state of the chain, not a verdict on the proof: never a verifier mismatch. */
-const STATE_PANICS: readonly string[] = ['Session key already in use', 'Paused'];
+/** `Paused` is too short a text for the generated list (signer-panics.ts keeps texts of 10 characters and more). */
+const SHORT_KNOWN_PANICS: readonly string[] = ['Paused'];
 
 /**
- * Whether a failed passkey relay is a proof this API accepted and the contract refused. PROVISIONAL (D972): the
- * contract's passkey panics are not written yet, so this is "every refusal in the signer's own receipt except the
- * known states" (a link state, a session key in use, a pause). When the contract piece fixes its panic texts this
- * becomes the list of the proof checks' panics. Erring this way can stop an app's passkey relays on a refusal that was
- * not the verifier's (the registry changing under a cached read, say); it never lets the relayer keep paying.
+ * Whether a failed passkey relay is a proof this API accepted and the contract's PASSKEY CHECK refused.
+ *
+ * The contract's passkey check is not built, so its refusal texts do not exist yet. What does exist is every refusal
+ * the contract can give today (signer-panics.ts, generated from its source and held current by a test), and none of
+ * those is a verdict on a passkey proof: the session's times ("Session expiry must be within 24 hours"), a session
+ * key in use, the registry and the login-method refusals (a partner switching passkeys off inside this API's cached
+ * registry read included), every link state, a pause. So: a refusal in the signer's own receipt that is NONE of
+ * today's texts. A request anyone can build to make the contract refuse for a reason of its own therefore never
+ * counts toward an address's block or an app's stop (it still costs the relayer a failed transaction; the open-relay
+ * slots and the API's own checks of the same fields are what limit that).
+ *
+ * PROVISIONAL (D972, docs/passkey-spec.md "To confirm" 26): when the contract piece writes its passkey refusals, this
+ * becomes the list of exactly those, and the generated list is regenerated without them.
  */
 export function isPasskeyVerifierMismatch(env: Pick<Env, 'SIGNER_ACCOUNT'>, result: Failure): boolean {
   if (result.code !== 'contract_rejected' || result.executor !== env.SIGNER_ACCOUNT) return false;
   if (signerPanic(env, result)) return false;
-  return !STATE_PANICS.some((p) => result.error.includes(p));
+  return ![...SIGNER_PANICS_BEFORE_PASSKEYS, ...SHORT_KNOWN_PANICS].some((p) => result.error.includes(p));
 }
 
 /**

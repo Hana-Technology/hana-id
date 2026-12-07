@@ -19,9 +19,9 @@ import { getAccount, getIdentity } from './link-views.ts';
 import { type LoginToken, verifyLoginToken } from './login-token.ts';
 import { log } from './log.ts';
 import { signerPanic } from './panics.ts';
-import { type FirstTimeHit, hitPasskeyFirstTime, isPasskeyVerifierMismatch, passkeyIpBlocked, passkeySeenKey, passkeyStanding, recordPasskeyMismatch, recordPasskeySuccess } from './passkey/limits.ts';
+import { type FirstTimeHit, type RelaySlot, hitPasskeyFirstTime, isPasskeyVerifierMismatch, passkeyIpBlocked, passkeySeen, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, recordPasskeySuccess, reservePasskeyRelay } from './passkey/limits.ts';
 import { forgetPasskeyConfig } from './passkey/chain.ts';
-import { passkeyRequestKey, verifyPasskeyLogin } from './passkey/verify.ts';
+import { PASSKEY_RELAY_MARGIN_MS, passkeyRequestKey, passkeysOn, verifyPasskeyLogin } from './passkey/verify.ts';
 import { recalledPanic, rememberPanic, requestKey } from './panic-cache.ts';
 import { sessionStanding } from './session-standing.ts';
 import { isTestApp } from './origins.ts';
@@ -31,7 +31,7 @@ import { relay } from './relayer-pool.ts';
 import { ckdPayload, linkedCkdPayload, sessionNonce, sessionNoncePreimage, verifySessionSignature } from './session-crypto.ts';
 import { claimCounter } from './session-use.ts';
 import { beginUsage, finishUsageOnThrow, notePath } from './usage/event.ts';
-import { type Checked, type CreateSessionRequest, MAX_BODY, isError, isToken, toCreateSession, toDeriveKey } from './validate.ts';
+import { type Checked, type CreateSessionRequest, MAX_BODY, MAX_SESSION_MS, isError, isToken, toCreateSession, toDeriveKey } from './validate.ts';
 import { forgetSession, getConfig, sessionKeyInUse } from './views.ts';
 
 export const LOGIN_ENDPOINT = '/v1/login';
@@ -85,6 +85,13 @@ export function toLogin(body: unknown, scopeId: string, now = Date.now()): Check
   // The sign-up backup (the one link a passkey login may carry) is not built: its nonce's bytes are not fixed yet
   // (docs/passkey-spec.md "To confirm" 22). Refused, never dropped.
   if (isPasskeyProofText(create.request.jwt) && linkJwt !== undefined) return { error: 'A passkey sign-in does not carry linkJwt' };
+  // A passkey session's end is held a margin away from both of the contract's edges (it must be later than the
+  // block's time and at most 24 hours after it, sessions.rs): the block is seconds after this check and its clock is
+  // not this Worker's, so a session ending a second from now would pass here and be refused there, at the relayer's
+  // cost. Token logins keep their own rule (validate.ts), unchanged.
+  if (isPasskeyProofText(create.request.jwt) && (create.request.expiresAtMs < now + PASSKEY_RELAY_MARGIN_MS || create.request.expiresAtMs > now + MAX_SESSION_MS - PASSKEY_RELAY_MARGIN_MS)) {
+    return { error: 'expiresAtMs must be at least 1 minute and at most 23 hours 59 minutes from now for a passkey sign-in' };
+  }
   // The export window's label for the key_exported event (D430): never relayed, never in the nonce or the CKD payload.
   // 'near' since D755 (an export page sends it only to an API whose GET /v1/app lists it in `walletChains`).
   if (exportChain !== undefined && !(EXPORT_CHAINS as readonly unknown[]).includes(exportChain)) return { error: "exportChain must be 'stellar', 'evm' or 'near'" };
@@ -165,6 +172,20 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
   let passkey: VerifiedPasskeyProof | null = null;
   let token: LoginToken;
   if (isPasskeyProofText(req.jwt)) {
+    // The app's stop and this address's block come first, before anything is read from the chain (with the switch
+    // off nothing is read at all: verifyPasskeyLogin refuses below).
+    if (passkeysOn(env)) {
+      try {
+        if (await passkeyStopped(env.DB, app.id)) return reject(ctx, 503, 'passkey_relays_stopped', 'Passkey sign-in is paused for this app');
+      } catch {
+        return reject(ctx, 503, 'config_unavailable', 'App config is unavailable, try again');
+      }
+      try {
+        if (await passkeyIpBlocked(env, request, now)) return reject(ctx, 429, 'rate_limited', 'Too many passkey sign-ins were refused, try again later');
+      } catch {
+        return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
+      }
+    }
     const proved = await verifyPasskeyLogin(env, req.jwt, now, { scopeId: app.scope_id, nonce: await sha256(sessionNoncePreimage(session)) });
     if (!proved.ok) return loginTokenRefusal(ctx, proved);
     passkey = proved.proof;
@@ -192,25 +213,17 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
   const panicKey = passkey ? await passkeyRequestKey(call.method, app.scope_id, passkey) : await requestKey(call.method, call.args);
   const recalled = recalledPanic(panicKey);
   if (recalled) return done(ctx, recalled.status, { error: recalled.error, code: recalled.code });
-  // A passkey proof's brakes (passkey/limits.ts): the app's stop, this IP address's block, and whether this passkey
-  // has signed in to the app before (if not, its relay counts against the first-time limit, below).
+  // Whether this passkey has signed in to the app before (passkey/limits.ts): if not, its relay counts against the
+  // first-time limit, below.
   let firstTime = false;
   let seenKey: string | null = null;
   if (passkey) {
     seenKey = await passkeySeenKey(app.id, passkey.keyId);
-    let standing;
     try {
-      standing = await passkeyStanding(env.DB, app.id, seenKey);
+      firstTime = passkey.form === 'registering' || !(await passkeySeen(env.DB, app.id, seenKey));
     } catch {
       return reject(ctx, 503, 'config_unavailable', 'App config is unavailable, try again');
     }
-    if (standing.stopped) return reject(ctx, 503, 'passkey_relays_stopped', 'Passkey sign-in is paused for this app');
-    try {
-      if (await passkeyIpBlocked(env, request, now)) return reject(ctx, 429, 'rate_limited', 'Too many passkey sign-ins were refused, try again later');
-    } catch {
-      return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
-    }
-    firstTime = passkey.form === 'registering' || !standing.seen;
   }
   // Where the session identity stands (session-standing.ts): a pending member is refused, and a member's login derives
   // its account root's path, the uid's and the export limit's input (kept in memory, never sent or logged). Started
@@ -294,18 +307,47 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
       }
       counted = hit;
     }
+    // 8c. Every passkey relay takes an open-relay slot for this address and this app before it is sent, given back
+    //     unless the relay ends in a verifier mismatch: requests sent side by side cannot outrun the mismatch counts.
+    let slot: Extract<RelaySlot, { ok: true }> | null = null;
+    if (passkey) {
+      let taken: RelaySlot;
+      try {
+        taken = await reservePasskeyRelay(env, request, app, now, requestId);
+      } catch {
+        if (counted) await counted.undo();
+        return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
+      }
+      if (!taken.ok) {
+        if (counted) await counted.undo();
+        const error = taken.limit === 'ip' ? 'Too many passkey sign-ins from this network at once, try again shortly' : 'Too many passkey sign-ins for this app at once, try again shortly';
+        return done(ctx, 429, { error, code: 'rate_limited', reason: 'passkey_busy' }, { 'retry-after': '5' });
+      }
+      slot = taken;
+    }
     // 9. The app's quota (plan per_minute / per_day), counted only now that the request passed every check (D100).
     const quota = await appQuota(env, ctx, app);
     if (quota) {
-      // Not relayed after all: the first-time count is taken back.
+      // Not relayed after all: the first-time count and the slot are taken back.
       if (counted) await counted.undo();
+      if (slot) await slot.settle(false);
       return quota;
     }
 
     const relayed = relay(env, 'session', { method: call.method, args: call.args }, requestId, { sessionPublicKey: req.sessionPublicKey, expiresAtMs: req.expiresAtMs, counter: 1 });
     const noted = firstSession(env, app, ctx, relayed, exec);
-    const result = await relayed;
+    let result: RelayResult;
+    try {
+      result = await relayed;
+    } catch (err) {
+      // No answer at all: no verdict on the proof.
+      if (slot) await slot.settle(false);
+      throw err;
+    }
     await noted;
+    // The slot is settled before anything else can return: kept only for a verifier mismatch.
+    const mismatch = passkey !== null && !result.ok && isPasskeyVerifierMismatch(env, result);
+    if (slot) await slot.settle(mismatch);
     lapRelay(ctx, result);
     // Whatever happened, the session (if any) is read from chain next time.
     forgetSession(req.sessionPublicKey);
@@ -313,7 +355,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     if (!result.ok) {
       // A proof this API verified and the contract refused (passkey/limits.ts): an alarm, a count against this IP
       // address and the app, and a fresh read of the passkey settings for the next proof.
-      if (passkey && isPasskeyVerifierMismatch(env, result)) {
+      if (mismatch) {
         forgetPasskeyConfig();
         await inBackground(exec, () => recordPasskeyMismatch(env, request, app, result.nearTx, Date.now(), requestId));
       }
@@ -336,12 +378,15 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     await countLinkUsage(env, app.id, result.linkTally, ctx, exec);
     // The wallet directory (D314): the user seen now, and a member's or a new link's identity rows.
     const linkRef = link ? { provider: link.provider, sub: link.sub } : null;
-    await inBackground(exec, () => syncAfterLogin(env, app.scope_id, { provider: token.provider, sub: token.sub }, linkRef, standing, { requestId, endpoint: ctx.endpoint, appId: app.id }));
+    // Not for a passkey (D972): the directory keeps an identity's `sub` in clear, and a passkey's `sub` is the hash
+    // of its public key. The directory's passkey part is a later piece of the spec; until then a passkey sign-in
+    // writes no directory row, and so has no Support ID (below).
+    if (!passkey) await inBackground(exec, () => syncAfterLogin(env, app.scope_id, { provider: token.provider, sub: token.sub }, linkRef, standing, { requestId, endpoint: ctx.endpoint, appId: app.id }));
     // The user's Support ID (C15, D276 as amended by D346), from the account root whose path the session opens: the
     // link's judged root, else the standing's (a member's root, or the identity itself). Left out when the standing is
     // only the fail-open guess (a member's root unknown) or the env can't write the directory.
     const root = linkedRoot ?? (standing.confirmed ? (standing.member?.root ?? { provider: token.provider, sub: token.sub }) : null);
-    const supportId = root ? await sessionSupportId(env, app, root) : undefined;
+    const supportId = root && !passkey ? await sessionSupportId(env, app, root) : undefined;
     // An export (D430): the key can now reach the export window, so staff see a key_exported event for the account's
     // user (the root whose path the session opened; a member's root when it isn't confirmed yet). No key, token or path.
     if (gate.caller.page === 'auth') {

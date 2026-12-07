@@ -121,11 +121,13 @@ export interface PasskeyLoginOptions extends ProofOptions {
   overrides?: Record<string, unknown>;
   /** The scope the proof's nonce commits to, when it is not the app's (a proof made for another app's session). */
   nonceScope?: string;
+  /** How far ahead the session ends; default one hour. */
+  sessionExpiresInMs?: number;
 }
 
 /** A /v1/login body whose `jwt` is `passkey`'s proof for this session, signed by the session key over the passkey CKD payload. */
 export async function passkeyLoginBody(passkey: TestPasskey, scope: string, o: PasskeyLoginOptions = {}): Promise<Record<string, unknown>> {
-  const session = { sessionPublicKey: newSessionKey(), expiresAtMs: Date.now() + 3_600_000, salt: bytes(16, 3), keyIndex: 0, maxUses: 1 };
+  const session = { sessionPublicKey: newSessionKey(), expiresAtMs: Date.now() + (o.sessionExpiresInMs ?? 3_600_000), salt: bytes(16, 3), keyIndex: 0, maxUses: 1 };
   const nonce = await sha256(sessionNoncePreimage({ signer: env.SIGNER_ACCOUNT, scopeId: o.nonceScope ?? scope, ...session }));
   const jwt = await proofFor(passkey, scope, nonce, o);
   const key = o.key ?? appKey();

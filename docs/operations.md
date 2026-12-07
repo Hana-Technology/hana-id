@@ -3484,7 +3484,8 @@ Rollback: an older API never reads the tables or writes the kinds; they can stay
 the step-1 bookmark.
 
 **When passkey sign-in is on (later): an app's passkey relays are stopped.** Five `passkey_verifier_mismatch` events
-for one app in a clock hour write its row in `passkey_relay_stops`; from then every passkey sign-in to that app
+for one app in a clock hour write its row in `passkey_relay_stops` (an event is written only for a refusal that is
+none of the contract's refusals of today, so not for a session's times, a registration or a link state); from then every passkey sign-in to that app
 answers `503 passkey_relays_stopped`, and its other sign-in methods go on. The stop does not lift by itself. Follow
 the playbook `passkey-verifier-mismatch` (docs/playbooks.md): read the refused transaction, find the cause, and only
 then clear the stop:

@@ -21,6 +21,13 @@ export const MAX_PASSKEY_ORIGINS = 4;
 /** `get_passkey_config`, ≤ 60 s, like `get_config`. Dropped when the contract refuses a proof this API accepted. */
 export const PASSKEY_CONFIG_TTL_MS = 60_000;
 
+/**
+ * An address still waiting counts only this long after its time has come: the contract judges that time against the
+ * block's clock, not this Worker's, so a proof for an address that came into force a second ago could pass here and be
+ * refused there (the same margin as a proof's end time, verify.ts).
+ */
+export const PASSKEY_ORIGIN_MARGIN_MS = 60_000;
+
 /** A view answer that isn't in the shape above (no passkey contract yet, or a broken RPC). */
 export class PasskeyViewError extends Error {}
 /** The two RPC providers gave different records for one passkey: neither is believed (as a link view that disagrees, D962). */
@@ -55,7 +62,7 @@ export function parsePasskeyConfig(raw: unknown): PasskeyConfig {
 
 /**
  * The passkey domains and web addresses in force at `now`: the list as read (≤ 60 s old) plus any waiting addition
- * whose time has come since. Throws when the view can't be read or isn't in its shape (the caller refuses).
+ * whose time came at least PASSKEY_ORIGIN_MARGIN_MS ago. Throws when the view can't be read or isn't in its shape (the caller refuses).
  */
 export async function passkeyOrigins(env: Env, now: number): Promise<PasskeyOrigin[]> {
   let config = configCache.get('config', now);
@@ -63,7 +70,7 @@ export async function passkeyOrigins(env: Env, now: number): Promise<PasskeyOrig
     config = parsePasskeyConfig(await nearRpc(env).view<unknown>(env.SIGNER_ACCOUNT, 'get_passkey_config', {}));
     configCache.set('config', config, now);
   }
-  const matured = config.pending.filter((p) => p.effectiveAtMs <= now).map(({ rpId, origin }) => ({ rpId, origin }));
+  const matured = config.pending.filter((p) => p.effectiveAtMs + PASSKEY_ORIGIN_MARGIN_MS <= now).map(({ rpId, origin }) => ({ rpId, origin }));
   return [...config.origins, ...matured].slice(0, MAX_PASSKEY_ORIGINS);
 }
 

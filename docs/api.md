@@ -225,7 +225,7 @@ The per-IP subject is the IPv4 address or the IPv6 /64 (`src/ip.ts`).
 |---|---|---|---|
 | relay kind: `/v1/sessions`, `/v1/derive`, `/v1/sessions/revoke`, `/v1/login` (one shared window) | plan `per_ip_minute` (window `<appId>:minute`), before any check | plan `per_minute` and `per_day`, counted only for a request that passed every off-chain check, right before the relay (D100) | a refused or failed request never spends the app's quota |
 | link relays (L): `/v1/link` (adds) and `/v1/link/cancel`, `/v1/link/unlink` (removals), each kind its own windows (D232; provisional) | adds 5/min (window `<appId>:link:minute`), removals 10/min (`<appId>:link-change:minute`), before any check | adds 30/min, 1000/day (`app:<appId>:link-adds`), removals 60/min, 2000/day (`app:<appId>:link-changes`), counted only for a request that passed every check | a flood of adds never uses up a cancel's windows; never the relay quota |
-| a passkey proof at `/v1/login` (D972; only with `PASSKEYS = "on"`, which no generated config sets) | **first-time** proofs (every registering proof, and a proof from a passkey with no `passkey_seen` row for the app): 10 an hour across apps (window `passkey-first:hour` on `ip:<ipSubject>`). After 3 verifier mismatches in a clock hour (`passkey-mismatch:hour`): every passkey proof from the address refused for an hour (marker `passkey-mismatch-block`) | first-time proofs: 100 an hour and 500 a UTC day (subject `passkey-first:<appId>`, windows `hour`, `day`); 5 verifier mismatches in a clock hour (subject `passkey-mismatch:<appId>`) write the app's `passkey_relay_stops` row | counted just before the relay, after every check, and before the app's relay quota (taken back when the quota refuses); a proof the contract then refuses stays counted. `429 rate_limited` + `reason: "passkey_first_time"` + `retry-after`; `503 rate_limiter_unavailable` if a limiter can't be reached. Figures in `src/passkey/limits.ts`, provisional (D972) |
+| a passkey proof at `/v1/login` (D972; only with `PASSKEYS = "on"`, which no generated config sets) | **first-time** proofs (every registering proof, and a proof from a passkey with no `passkey_seen` row for the app): 10 an hour across apps (window `passkey-first:hour` on `ip:<ipSubject>`). After 3 verifier mismatches in a clock hour (`passkey-mismatch:hour`): every passkey proof from the address refused for an hour (marker `passkey-mismatch-block`) | first-time proofs: 100 an hour and 500 a UTC day (subject `passkey-first:<appId>`, windows `hour`, `day`); 5 verifier mismatches in a clock hour (subject `passkey-mismatch:<appId>`) write the app's `passkey_relay_stops` row; open relays plus the hour's mismatches: 20 (subject `passkey-open:<appId>`), and 3 per IP address (window `passkey-open:hour`), for every passkey relay, `reason: "passkey_busy"` | counted just before the relay, after every check, and before the app's relay quota (taken back when the quota refuses); a proof the contract then refuses stays counted. `429 rate_limited` + `reason: "passkey_first_time"` + `retry-after`; `503 rate_limiter_unavailable` if a limiter can't be reached. Figures in `src/passkey/limits.ts`, provisional (D972) |
 | key exports: `/v1/login` from `AUTH_ORIGIN` | — | — | 3 per hour per user path per app (subject `export:<appId>:<hex sha256(path)>`, window `export:hour`), counted once the token and nonce are verified, before anything is relayed (D59) |
 | `GET /v1/app` | plan `per_ip_minute` (own window `<appId>:config:minute`; a Journear page's own read, the vault's or the auth pages', counts in `<appId>:config:hana:minute` instead, D912) | — | never touches the relay quota |
 | `POST /v1/vault/share-status` | 600/min across apps, *per location*, before the app lookup (binding `VAULT_STATUS_IP_LIMIT`, key `<env>:vault-status-ip:<ipSubject>`) | — | 30/min per share, *per location* (binding `VAULT_STATUS_SHARE_LIMIT`, key `<env>:vault-status-share:<appId>:<hex>`), after the body check; not counted in the vault windows below (D690) |
@@ -617,18 +617,24 @@ the limiter can't be reached; nothing is relayed in either case.
 switch, used by no page yet).** Here, and at no other endpoint, `jwt` may be a passkey proof's text: `passkey:`
 followed by base64url characters, at most 4096 characters in all (`400 bad_request` otherwise; `POST /v1/sessions`
 still answers `400 bad_request` "jwt must be an ID token"). Such a login carries no `linkJwt` (`400 bad_request`: the
-sign-up backup is not built). The relayed arguments are the same, with the proof's text as `jwt`, unchanged.
+sign-up backup is not built). Its session must end at least 60 s from now and at most 24 h less 60 s
+(`400 bad_request`; a token login's rule is unchanged): the contract judges the session's end by the block's time. The
+relayed arguments are the same, with the proof's text as `jwt`, unchanged.
 
 - **The switch.** Unless the Worker's `PASSKEYS` var is exactly `"on"`: `403 login_method_disabled`, before the
   proof is read. No generated config sets it ("Configuration"). The app's `login_methods` is not consulted yet (it
   cannot hold `passkey` until a later part); the on-chain registry is (below).
+- **Before anything is read from the chain** (switch on): `503 passkey_relays_stopped` while the app has a
+  `passkey_relay_stops` row; `429 rate_limited` while the caller's address is blocked after mismatches. D1 or the
+  limiter unreachable: `503 config_unavailable` / `503 rate_limiter_unavailable`.
 - **The token step** is replaced by the proof's check (`verifyPasskeyLogin`), run with `@hana-id/core/passkey`'s
   verifier, the one the shared vectors hold equal to the contract's:
-  1. `get_passkey_config` (cached 60 s; an addition still waiting counts once its time has come): the passkey domains
+  1. `get_passkey_config` (cached 60 s; an addition still waiting counts 60 s after its time has come): the passkey domains
      and web addresses in force. Unreadable, or not in the expected shape (a contract before the passkey change):
      `502 near_unavailable`. An empty list: `403 login_method_disabled`.
   2. The proof, against that list and this Worker's clock. An ordinary proof's record is read with `get_passkey`
-     (`cred` and `key_id` as hex), never cached; with two or more RPC endpoints configured the first two are asked
+     (`cred` and `key_id` as hex), never cached, and only after the proof's claims and both statements passed (the
+     signature is checked after the read, under the record's key); with two or more RPC endpoints configured the first two are asked
      side by side and must give the same answer (`502 passkey_record_unconfirmed` when they differ,
      `502 near_unavailable` when a read fails, `409 passkey_not_set_up` when there is no record).
   3. The proof's `aud` must be `passkey:<the app's scope>` (`403 scope_mismatch`) and its nonce the SHA-256 of this
@@ -644,17 +650,22 @@ sign-up backup is not built). The relayed arguments are the same, with the proof
   the app's scope (`403 unregistered_client`, `403 scope_mismatch`).
 - **The session signature** must be over the **passkey CKD payload** (counter 1), which covers the proof's exact
   text, not the plain CKD payload (`401 invalid_signature`).
-- **The brakes** (`src/passkey/limits.ts`, "Rate limits"), after the nonce check and the refused-request memory:
-  `503 passkey_relays_stopped` while the app has a `passkey_relay_stops` row; `429 rate_limited` while the caller's
-  address is blocked after mismatches; then, just before the relay, the first-time limits. D1 or a limiter
-  unreachable: `503 config_unavailable` / `503 rate_limiter_unavailable`, nothing relayed.
-- **A verifier mismatch.** A relay whose failed receipt is the signer's own, `contract_rejected`, and not a link
-  state, a session key in use or a pause (provisional: the contract's passkey panic texts are not written yet). The
-  answer is the usual relay error. In the background: a `passkey_verifier_mismatch` security event
+- **The brakes** (`src/passkey/limits.ts`, "Rate limits"), just before the relay and after every check: the
+  first-time limits (a first-time proof only), then an **open-relay slot** for the address (3) and the app (20),
+  taken by every passkey relay and given back when it ends in anything but a verifier mismatch
+  (`429 rate_limited` + `reason: "passkey_busy"` + `retry-after: 5` when none is free). Both are taken back when
+  the app's relay quota then refuses. A limiter unreachable: `503 rate_limiter_unavailable`, nothing relayed.
+- **A verifier mismatch.** A relay whose failed receipt is the signer's own, `contract_rejected`, and whose text is
+  **none of the refusals the contract has today** (`src/passkey/signer-panics.ts`, generated from the contract's
+  source by `scripts/signer-panics.ts`; a test fails when it is stale). The session's times, a session key in use,
+  the registry and login-method refusals, the link states and a pause therefore never count. Provisional: when the
+  contract's passkey check exists, its own refusals become the list. The answer is the usual relay error. In the background: a `passkey_verifier_mismatch` security event
   (`{nearTx, stopped, stopAfter}`), a count against the address and the app, the stop row at the fifth in a clock
   hour, and the cached passkey settings dropped.
 - **After a success** the passkey's `passkey_seen` row is written (or `returned_at` set on the first success of a
-  later UTC day). The refused-request memory's key for a passkey request is made from the verified content (method,
+  later UTC day). **The wallet directory is not written** for a passkey (`end_users`, `end_user_identities`: the
+  directory keeps a `sub` in clear, and its passkey part is a later piece), so the answer carries no `supportId`.
+  The usage event is written as for every login, and a key export's `key_exported` row (an internal id, no `sub`). The refused-request memory's key for a passkey request is made from the verified content (method,
   scope, `cred`, the key's fingerprint, the nonce), not from the request's text.
 
 → `200`:

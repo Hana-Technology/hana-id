@@ -49,6 +49,9 @@ export const SECURITY_EVENT_PLAYBOOKS: Readonly<Record<string, string>> = Object
   platform_auth_failures: 'platform-auth-failures',
   // D967: Passport Home's report of a wallet whose own address differs from the record (migration 0037).
   home_address_mismatch: 'home-address-mismatch',
+  // D972: the passkey brakes (migration 0039).
+  passkey_first_time_high: 'passkey-first-time-high',
+  passkey_verifier_mismatch: 'passkey-verifier-mismatch',
 });
 
 export function withWords(e: SecurityEvent): SecurityEvent & { title: string; playbook: { id: string; title: string } | null } {

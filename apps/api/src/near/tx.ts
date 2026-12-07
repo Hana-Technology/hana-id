@@ -107,8 +107,32 @@ export type Outcome =
 export const DROP_CHECK_MS = 2_000;
 const DROP_CHECKS = 2;
 
+/** Thrown inside `before` when the instant passes first. */
+export class DeadlinePassed extends Error {
+  constructor() {
+    super('deadline passed');
+  }
+}
+
+/** `p`, or DeadlinePassed once the clock reaches `notAfterMs` (undefined: `p` as it is). A late rejection of `p` is swallowed. */
+export function before<T>(p: Promise<T>, notAfterMs: number | undefined): Promise<T> {
+  if (notAfterMs === undefined) return p;
+  const left = notAfterMs - Date.now();
+  p.catch(() => undefined);
+  if (left <= 0) return Promise.reject(new DeadlinePassed());
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new DeadlinePassed()), left)));
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
 export interface WaitOptions {
   timeoutMs?: number;
+  /**
+   * An instant after which the wait is over whatever is in flight (D972, a passkey login's relay): the wait ends at the
+   * earlier of this and `timeoutMs`, and a poll (or a `superseded` read) still unanswered at it is abandoned. Absent
+   * (every other caller): only `timeoutMs`, checked between polls, as before.
+   */
+  notAfterMs?: number;
   /** The signer contract: its receipts' NEP-297 `identity_link*` log lines are tallied (counts only, D445). */
   linkEventsFrom?: string;
   /**
@@ -125,25 +149,27 @@ export interface WaitOptions {
  * the nonce critical section.
  */
 export async function waitForOutcome(rpc: Rpc, txHash: string, senderId: string, initial?: Partial<FinalOutcome> | null, opts: WaitOptions | number = {}): Promise<Outcome> {
-  const { timeoutMs = OUTCOME_TIMEOUT_MS, superseded, linkEventsFrom } = typeof opts === 'number' ? { timeoutMs: opts } : opts;
+  const { timeoutMs = OUTCOME_TIMEOUT_MS, superseded, linkEventsFrom, notAfterMs } = typeof opts === 'number' ? { timeoutMs: opts, notAfterMs: undefined } : opts;
   let outcome: Partial<FinalOutcome> | null = initial ?? null;
-  const deadline = Date.now() + timeoutMs;
+  const deadline = notAfterMs === undefined ? Date.now() + timeoutMs : Math.min(Date.now() + timeoutMs, notAfterMs);
+  const timedOut: Outcome = { ok: false, kind: 'timeout', error: 'Timed out waiting for the transaction outcome' };
   let first = true;
   let lastCheck = -Infinity;
   let supersededSeen = 0;
   while (!isSettled(outcome)) {
-    if (Date.now() > deadline) return { ok: false, kind: 'timeout', error: 'Timed out waiting for the transaction outcome' };
+    if (Date.now() > deadline || (notAfterMs !== undefined && Date.now() >= notAfterMs)) return timedOut;
     if (!first) await new Promise((r) => setTimeout(r, POLL_MS));
     first = false;
     try {
-      outcome = await rpc.txStatus(txHash, senderId);
+      outcome = await before(rpc.txStatus(txHash, senderId), notAfterMs);
     } catch (err) {
+      if (err instanceof DeadlinePassed) return timedOut;
       if (!isTransient(err)) return { ok: false, kind: 'rpc', error: err instanceof Error ? err.message : String(err) };
       if (superseded && isUnknownTx(err) && Date.now() - lastCheck >= DROP_CHECK_MS) {
         lastCheck = Date.now();
         let gone = false;
         try {
-          gone = await superseded();
+          gone = await before(superseded(), notAfterMs);
         } catch {
           gone = false;
         }

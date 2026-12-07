@@ -4,7 +4,7 @@ import type { ContractCall } from './near/tx.ts';
 
 export const MAX_JWT = 7168;
 export const MAX_BODY = 16 * 1024;
-const MAX_SESSION_MS = 24 * 60 * 60 * 1000;
+export const MAX_SESSION_MS = 24 * 60 * 60 * 1000;
 /** Clock skew tolerated between us and the chain when checking expiry windows. */
 const SKEW_MS = 5 * 60 * 1000;
 export const MAX_USES = 500;
@@ -27,6 +27,14 @@ const isJwt = (v: unknown): v is string => typeof v === 'string' && v.length > 0
  * the issuer writes it; email-token.ts parses it). At most MAX_JWT characters, as the contract's MAX_JWT_BYTES.
  */
 export const isToken = (v: unknown): v is string => isJwt(v) || (typeof v === 'string' && v.length <= MAX_JWT && /^\{[\x20-\x7e]+\}$/u.test(v));
+/** A passkey proof's text is at most this long, `passkey:` included (docs/passkey-spec.md "What the contract verifies"). */
+export const MAX_PASSKEY_PROOF = 4096;
+/**
+ * The outer shape of a passkey proof (docs/passkey-spec.md "The proof's byte form"): `passkey:` and base64url
+ * characters, at most MAX_PASSKEY_PROOF in all. Only the shape: passkey/verify.ts reads and verifies it. Taken only
+ * where a caller says so (`toCreateSession`'s `passkey`): everywhere else such a text is not a token.
+ */
+export const isPasskeyProofShape = (v: unknown): v is string => typeof v === 'string' && v.length <= MAX_PASSKEY_PROOF && /^passkey:[A-Za-z0-9_-]+$/u.test(v);
 const isPoint = (v: unknown, prefix: string): v is string => typeof v === 'string' && v.startsWith(prefix) && v.length < 300;
 /** Provider names and `sub` must not contain `#` (it separates path parts). */
 const utf8Len = (s: string): number => new TextEncoder().encode(s).length;
@@ -62,18 +70,19 @@ export interface CreateSessionRequest {
  * `create_session` for the app's `scopeId` (from D1). The client never chooses the scope: a body with `scopeId` (or
  * `scope_id`) is rejected rather than silently ignored. With `proof` (POST /v1/sessions), the body also carries
  * `signature`, the session key's proof of possession (D137), relayed as create_session's `signature` argument: contract
- * v3 requires it, v2 ignores it, so the API sends it either way.
+ * v3 requires it, v2 ignores it, so the API sends it either way. With `passkey` (POST /v1/login only), `jwt` may be a
+ * passkey proof's text instead of a token.
  */
 export function toCreateSession(
   body: unknown,
   scopeId: string,
   now = Date.now(),
-  opts: { proof?: boolean } = {},
+  opts: { proof?: boolean; passkey?: boolean } = {},
 ): Checked<ContractCall & { request: CreateSessionRequest & { signature?: number[] } }> {
   if (!isObj(body)) return { error: 'Body must be a JSON object' };
   if ('scopeId' in body || 'scope_id' in body) return { error: 'scopeId is not accepted: the app’s scope is used' };
   const { jwt, sessionPublicKey, expiresAtMs, salt, keyIndex, maxUses } = body;
-  if (!isToken(jwt)) return { error: 'jwt must be an ID token' };
+  if (!isToken(jwt) && !(opts.passkey === true && isPasskeyProofShape(jwt))) return { error: 'jwt must be an ID token' };
   if (!isBytes(sessionPublicKey, 32, 32)) return { error: 'sessionPublicKey must be 32 bytes' };
   if (!isBytes(salt, 16, 64)) return { error: 'salt must be 16 to 64 bytes' };
   if (!isCount(expiresAtMs)) return { error: 'expiresAtMs must be a timestamp in ms' };

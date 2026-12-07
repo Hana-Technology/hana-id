@@ -64,6 +64,8 @@ describe('@hana-id/core', () => {
       './sponsor-session': './src/sponsor-session.ts',
       './partner-labels': './src/partner-labels/index.ts',
       './display-safe': './src/display-safe.ts',
+      // Workspace only (D972): the API's passkey check. Not in publishConfig.exports (passkey-identity.test.ts).
+      './passkey': './src/passkey/index.ts',
     });
     for (const path of Object.values(pkg.exports)) expect(existsSync(new URL(`../${path}`, import.meta.url))).toBe(true);
   });

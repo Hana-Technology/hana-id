@@ -1,10 +1,12 @@
 // D967 (extended by the Tech Lead on 2026-12-04): the one wallet-address-shape rule, shared by Journear's pages (web
-// `app-name.ts`, whose own tests in home-page.test.ts hold the rule's full cases) and the app-name rule applied when an
-// app is named or renamed (`appNameProblem`), so a partner is told at save time instead of users seeing "Unnamed app".
+// `app-name.ts`, whose own tests in home-page.test.ts hold the rule's full cases; its timing test is here, below) and
+// the app-name rule applied when an app is named or renamed (`appNameProblem`), so a partner is told at save time
+// instead of users seeing "Unnamed app".
 import { describe, expect, it } from 'vitest';
 import { hasAddressShape } from '../src/address-shape.ts';
 import { WALLET_ADDRESS_NAME_PROBLEM, appNameProblem, normalisePartnerAppName } from '../src/names.ts';
 import * as root from '../src/index.ts';
+import { perCallCosts } from './cpu-cost.ts';
 
 const EVM = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
 const STELLAR = 'GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVSGZ';
@@ -48,6 +50,40 @@ describe('the wallet-address shape (address-shape.ts)', () => {
     expect(hasAddressShape('๑'.repeat(40))).toBe(true);
     expect(hasAddressShape('๑'.repeat(39))).toBe(false);
     expect(hasAddressShape(`ร้าน${'๑'.repeat(39)}`)).toBe(false);
+  });
+
+  // Moved here from web's home-page.test.ts with the function (PR 207), 2026-12-07; measured as in names.test.ts
+  // (D924, D956), its measure and why in cpu-cost.ts. Sixteen times the characters costs about 16 times the work for a
+  // linear rule and 256 for a quadratic one; the bound, 64, sits between them (growth as the length to the power 1.5),
+  // a factor of 4 from each. Before, four times the characters against a bound of 10 (linear 4, quadratic 16) left a
+  // loaded machine a factor of 2.5, and it failed by chance. Each hostile text is a near miss (every rule scans far
+  // and fails), and is also held against a plain name of the same length. Its timings are its subject: a limit of its
+  // own, 30 s.
+  it('no rule is slow: on hostile 20,000-character text each grows with the length, not its square (no backtracking blow-up)', { timeout: 30_000 }, () => {
+    const fill = (unit: string, length: number): string => unit.repeat(Math.ceil(length / unit.length)).slice(0, length);
+    const hostile = [
+      `${'f'.repeat(38)}g `, // 38 hex and a letter that isn't: the hex run and the 40-run both scan and stop
+      `${'f'.repeat(18)}ж${'f'.repeat(19)}g `, // the same, joined across a Cyrillic letter
+      `${'M'.repeat(30)} ${'M'.repeat(25)}1 `, // 55 capitals once joined, then a digit no Stellar address uses
+      `g${'z'.repeat(38)}ก`, // a whole Stellar address's start, cut at 39 by a Thai letter
+      `${'ж'.repeat(39)} `, // 39 Cyrillic letters, then a space
+      `${'f́'.repeat(38)}g `, // marks to take out, then the hex near miss
+      `${'ա'.repeat(39)}ก`, // 39 Armenian letters, then a Thai letter (a space for the 40-run)
+      `${'ก'.repeat(30)}${'ꓮ'.repeat(39)}東`, // Thai, 39 Lisu letters, Han
+      `G${'7'.repeat(37)}z `, // a Stellar address in capitals (7 is a base-32 digit), cut at 38 by a small letter
+      '·,|–+ ', // separators alone
+      'กิขี', // Thai letters and marks
+      `${'M'.repeat(39)} ${'2'.repeat(16)}0 `, // a muxed account's start, broken at 56
+    ];
+    const plain = fill('Coffee Club Rewards and Loyalty for Small Shops Downtown ', 20_000);
+    for (const unit of hostile) {
+      const long = fill(unit, 20_000);
+      const short = long.slice(0, 1_250);
+      expect(hasAddressShape(long), unit).toBe(false);
+      const [l, s, p] = perCallCosts([() => hasAddressShape(long), () => hasAddressShape(short), () => hasAddressShape(plain)]) as [number, number, number];
+      expect(l / s, `${unit}: 20,000 vs 1,250 characters`).toBeLessThan(64);
+      expect(l / p, `${unit}: against a plain name`).toBeLessThan(200);
+    }
   });
 });
 

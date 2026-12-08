@@ -116,10 +116,10 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
   instant-signin:on --reason "<why>" [--yes]   turns the env's switch on (refused with disputed records or a contract
                before v5); instant-signin:off --reason "<why>" [--yes] turns it off (always allowed). Dry run without --yes
   instant-signin:member-pin --set on|off --reason "<why>" [--yes]   decision 16's member pin rule. Dry run without --yes
-  instant-signin:release <scope id> --reason "<why>" [--yes]   ends a scope's held reports (D986: its later reports are
-               taken as final again; refused while it has disputed records; the whole env's by instant-signin:on)
-  instant-signin:resolve-disputed <scope id | *> --as withdrawn|restored --reason "<why>" [--yes]   the scope's disputed
-               records: withdrawn (the reports were right; a once-pending one is deleted) or back to what they were
+  instant-signin:release <scope id | *> --reason "<why>" [--yes]   ends a scope's held reports (D986: its later reports are
+               taken as final again; refused while it has disputed records; '*' or instant-signin:on for every scope's)
+  instant-signin:resolve-disputed <scope id | *> --as withdrawn|restored [--support-id <HANA-XXXX-XXXX>] --reason "<why>" [--yes]   the scope's disputed
+               records (or one wallet's): withdrawn (the reports were right; a once-pending one is deleted) or restored (a confirmed one to on_chain)
   instant-signin:stop-sending <scope id | *> --reason "<why>" [--yes]   confirmed records back to on_chain (no page gets
                their addresses until a later sign-in confirms them again)
   instant-signin:replay <scope id> --support-id <HANA-XXXX-XXXX> --chain stellar|evm|near --reason "<why>" [--yes]
@@ -468,7 +468,7 @@ async function main(): Promise<void> {
       const reason = parseReason(args.str('reason'));
       const o = { reason, yes: args.flag('yes'), where };
       if (command === 'instant-signin:release') await instantSigninRelease(m, rest[0], o, deps);
-      else if (command === 'instant-signin:resolve-disputed') await instantSigninResolveDisputed(m, rest[0], args.str('as'), o, deps);
+      else if (command === 'instant-signin:resolve-disputed') await instantSigninResolveDisputed(m, rest[0], args.str('as'), { ...o, supportId: args.str('support-id') }, deps);
       else if (command === 'instant-signin:stop-sending') await instantSigninStopSending(m, rest[0], o, deps);
       else if (command === 'instant-signin:replay') await instantSigninReplay(m, rest[0], args.str('support-id'), args.str('chain'), o, deps);
       else if (command === 'instant-signin:member-pin') await instantSigninSet(m, 'member_pin_rule', parseOnOff(args.str('set'), '--set'), { reason, yes: args.flag('yes'), where }, deps);

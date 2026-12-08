@@ -126,7 +126,6 @@ describe('withdrawal holds (decision 19 as refined)', () => {
     await expect(instantSigninRelease(M, 'sb', { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/1 record\(s\) of scope sb are disputed/u);
     expect(await instantSigninRelease(M, 'sc', { reason: 'r', yes: true, where: 'x' }, deps())).toBe(false);
     expect(out.join('\n')).toContain('scope sc in sandbox-test: not held, nothing written');
-    await expect(instantSigninRelease(M, '*', { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/takes a scope id/u);
     await expect(instantSigninRelease(M, undefined, { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/takes a scope id/u);
     expect(() => assertCommandPositionals('instant-signin:release', [])).toThrow();
     expect(() => assertCommandPositionals('instant-signin:release', ['sa'])).not.toThrow();
@@ -220,17 +219,63 @@ describe('staff changes to records, each with one audit line', () => {
     expect(await instantSigninResolveDisputed(M, 'sa', 'withdrawn', { reason: 'r', yes: true, where: 'x' }, deps())).toBe(false);
   });
 
-  it('resolve-disputed --as restored, for the whole env: each back to the state it had', async () => {
+  it('resolve-disputed --as restored, for the whole env: back in service but never straight to confirmed (A2): confirmed → on_chain, pending stays pending', async () => {
     const a = user('sa', 'cccc');
     const b = user('sb', 'dddd');
     row(a, 'evm', 'disputed', 'confirmed');
+    row(a, 'stellar', 'disputed', 'on_chain');
     row(b, 'near', 'disputed', 'pending');
     expect(await instantSigninResolveDisputed(M, '*', 'restored', { reason: 'faulty release, rolled back', yes: true, where: 'x' }, deps())).toBe(true);
-    expect(states(a)).toEqual([{ chain: 'evm', state: 'confirmed', prior_state: null }]);
+    expect(states(a)).toEqual([
+      { chain: 'evm', state: 'on_chain', prior_state: null },
+      { chain: 'stellar', state: 'on_chain', prior_state: null },
+    ]);
+    expect(db.prepare('SELECT confirmed_at, confirmed_by_pk FROM wallet_fingerprints WHERE user_id = ? AND chain = ?').get(a, 'evm')).toEqual({ confirmed_at: null, confirmed_by_pk: null });
     expect(states(b)).toEqual([{ chain: 'near', state: 'pending', prior_state: null }]);
-    expect(audit()[0]).toMatchObject({ name: 'resolve_disputed', value: 0 });
+    expect(audit()[0]).toMatchObject({ name: 'resolve_disputed', value: 0, reason: 'the whole env, 3 record(s) restored: faulty release, rolled back' });
     await expect(instantSigninResolveDisputed(M, 'sa', 'maybe', { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/--as must be/u);
     await expect(instantSigninResolveDisputed(M, undefined, 'restored', { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/takes a scope id/u);
+  });
+
+  it('resolve-disputed --support-id: only that wallet’s disputed records, in that scope; a scope is required', async () => {
+    const a = user('sa', 'hhhh');
+    const b = user('sa', 'jjjj');
+    row(a, 'evm', 'disputed', 'on_chain');
+    row(b, 'evm', 'disputed', 'on_chain');
+    const supportId = 'HANA-HHHH-2222';
+    expect(await instantSigninResolveDisputed(M, 'sa', 'withdrawn', { reason: 'their report was right', yes: true, where: 'x', supportId }, deps())).toBe(true);
+    expect(states(a)).toEqual([{ chain: 'evm', state: 'withdrawn', prior_state: null }]);
+    expect(states(b)).toEqual([{ chain: 'evm', state: 'disputed', prior_state: 'on_chain' }]);
+    expect(audit()[0]).toMatchObject({ reason: `${supportId} in scope sa, 1 record(s) withdrawn: their report was right` });
+    await expect(instantSigninResolveDisputed(M, '*', 'withdrawn', { reason: 'r', yes: true, where: 'x', supportId }, deps())).rejects.toThrow(/takes a scope id/u);
+    await expect(instantSigninResolveDisputed(M, 'sa', 'withdrawn', { reason: 'r', yes: true, where: 'x', supportId: 'nope' }, deps())).rejects.toThrow(/--support-id/u);
+  });
+
+  it('release \'*\': every scope’s held reports (the A4 hold), refused while any record is disputed; the switch untouched', async () => {
+    db.exec("INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES ('*', 1, 'r1'), ('sa', 1, 'r2')");
+    const a = user('sb', 'kkkk');
+    row(a, 'evm', 'disputed', 'on_chain');
+    await expect(instantSigninRelease(M, '*', { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/1 record\(s\) of the whole env are disputed/u);
+    db.exec("UPDATE wallet_fingerprints SET state = 'on_chain', prior_state = NULL, disputed_at = NULL");
+    expect(await instantSigninRelease(M, '*', { reason: 'all clear', yes: true, where: 'x' }, deps())).toBe(true);
+    expect(db.prepare('SELECT scope_id FROM fingerprint_holds').all()).toEqual([{ scope_id: 'sa' }]);
+    expect(audit()).toEqual([{ name: 'withdrawal_hold', value: 0, actor: 'cli:tester', reason: 'environment: all clear' }]);
+  });
+
+  it('the audit line’s count is taken inside the write: a record changed between the dry count and the write is counted as it is', async () => {
+    const a = user('sa', 'mmmm');
+    row(a, 'evm', 'disputed', 'on_chain');
+    let done = false;
+    const d = deps();
+    const racing = { ...d, d1: (q: string) => {
+      if (!done && q.startsWith('INSERT INTO env_setting_changes')) {
+        done = true;
+        row(user('sa', 'nnnn'), 'evm', 'disputed', 'on_chain');
+      }
+      return d.d1(q);
+    } };
+    expect(await instantSigninResolveDisputed(M, 'sa', 'withdrawn', { reason: 'r', yes: true, where: 'x' }, racing)).toBe(true);
+    expect(audit()[0]).toMatchObject({ reason: 'scope sa, 2 record(s) withdrawn: r' });
   });
 
   it('stop-sending: confirmed → on_chain (and a disputed one’s prior state), in one scope or the env', async () => {

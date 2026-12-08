@@ -1,0 +1,11 @@
+-- D986 as decided by the Tech Lead on 2026-12-09 ("spike rule: yes"): the automatic switch-off (the spike rule) counts
+-- only reports on records that had been on chain for at least 24 hours when reported. Numbered 0042, not an edit of
+-- 0041: both are merged on `next`, and wrangler tracks migrations by name in `d1_migrations`, so a D1 that already
+-- applied 0041 (a developer's local database, a test stack's) would never see an edit to it.
+--
+-- `fingerprint_withdrawals.spike_counted`: 1 only for a counted report (an established record) whose record's
+-- `on_chain_at` was at least SPIKE_RECORD_AGE_MS (apps/api/src/fingerprints/withdraw.ts) before the report; set when
+-- the report is logged. The per-scope holds and the "holds in two scopes hold every scope" rule keep counting
+-- `counted` as before. Rows logged before this migration get 0 (they never count towards a switch-off: the safe side;
+-- the log is kept two days and no deployed env has any).
+ALTER TABLE fingerprint_withdrawals ADD COLUMN spike_counted INTEGER NOT NULL DEFAULT 0 CHECK (spike_counted IN (0, 1));

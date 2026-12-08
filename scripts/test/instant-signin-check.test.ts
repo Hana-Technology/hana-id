@@ -287,22 +287,23 @@ describe('check-instant-signin: --d1 (the switch’s row and the migrations, rea
     return checkInstantSignin(env, { ...OPTS, expect }, { fetch: s.fetch, now: () => NOW, statusRows: typeof rows === 'function' ? rows : () => rows, pendingMigrations: () => pending });
   };
 
-  it('the row agrees with GET /v1/app and --expect, 0040 and 0041 applied: passes; another pending migration is a note', async () => {
-    const r = await d1({}, [{ name: 'instant_signin', value: 0 }, { name: 'member_pin_rule', value: 1 }], ['0042_next.sql']);
+  it('the row agrees with GET /v1/app and --expect, 0040, 0041 and 0042 applied: passes; another pending migration is a note', async () => {
+    const r = await d1({}, [{ name: 'instant_signin', value: 0 }, { name: 'member_pin_rule', value: 1 }], ['0043_next.sql']);
     expect(r.failures).toEqual([]);
     expect(r.lines.join('\n')).toContain('d1   env_settings instant_signin: off (as instant-signin:status reads it)');
-    expect(r.lines.join('\n')).toContain('d1   migrations 0040 and 0041: applied');
-    expect(r.notes).toEqual(['other migrations of this checkout not applied: 0042_next.sql (deploy-check sandbox-dev --d1 lists them all)']);
+    expect(r.lines.join('\n')).toContain('d1   migrations 0040, 0041 and 0042: applied');
+    expect(r.notes).toEqual(['other migrations of this checkout not applied: 0043_next.sql (deploy-check sandbox-dev --d1 lists them all)']);
     const on = await d1({ on: true }, [{ name: 'instant_signin', value: 1 }], [], 'on');
     expect(on.failures).toEqual([]);
   });
 
   it('the row disagreeing with GET /v1/app or --expect fails; a migration not applied fails; unreadable output fails', async () => {
-    const r = await d1({}, [{ name: 'instant_signin', value: 1 }], ['0041_instant_signin_alerts.sql']);
+    const r = await d1({}, [{ name: 'instant_signin', value: 1 }], ['0041_instant_signin_alerts.sql', '0042_instant_signin_spike_age.sql']);
     expect(r.failures).toEqual([
       "d1: the env's switch is on but GET /v1/app says off (the API reads it on every vault read: a stale deploy or another database?)",
       "d1: the env's switch is on, not off as --expect says",
       'd1: 0041_instant_signin_alerts.sql is not applied',
+      'd1: 0042_instant_signin_spike_age.sql is not applied',
     ]);
     expect((await d1({}, [], [])).failures).toEqual(['d1: env_settings has no instant_signin row']);
     expect((await d1({}, () => { throw new Error('wrangler d1 execute failed (exit 1):\nnot logged in'); }, null)).failures).toEqual([
@@ -330,7 +331,7 @@ describe('check-instant-signin: the command', () => {
     expect(bad.lines.at(-1)).toBe('1 failure(s); nothing was changed');
     // --d1 runs the two reads.
     const withD1 = await main(['sandbox-dev', '--key', KEY, '--d1']);
-    expect(withD1.lines.join('\n')).toContain('d1   migrations 0040 and 0041: applied');
+    expect(withD1.lines.join('\n')).toContain('d1   migrations 0040, 0041 and 0042: applied');
   });
 
   it('refuses a missing or malformed key, a bad origin or --expect, a local env, two envs', async () => {

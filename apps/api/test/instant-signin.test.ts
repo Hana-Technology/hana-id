@@ -30,6 +30,7 @@ import {
   PENDING_ALERT_MIN,
   SPIKE_FLOOR,
   SPIKE_MIN_WALLETS,
+  SPIKE_RECORD_AGE_MS,
   SPIKE_SCOPES,
   SPIKE_SHARE,
   HELD_CTE,
@@ -1015,13 +1016,19 @@ describe('held reports (D986): per record, per scope past its threshold; the env
   // The held alert's id is per hour (and scope): earlier tests' alerts would be taken for this one's.
   beforeEach(() => env.DB.prepare("DELETE FROM security_events WHERE kind = 'fingerprint_withdrawals_held'").run());
   const NOW = () => Date.now();
-  /** A wallet of `scope` (a made-up internal id) with records on all three chains. */
-  async function wallet(scope: string, state: 'on_chain' | 'confirmed' | 'pending' = 'on_chain'): Promise<string> {
+  /**
+   * A wallet of `scope` (a made-up internal id) with records on all three chains. Its records went on chain two days ago
+   * (a returning person's, old enough for the spike rule) unless `onChainAt` says otherwise.
+   */
+  async function wallet(scope: string, state: 'on_chain' | 'confirmed' | 'pending' = 'on_chain', onChainAt = Date.now() - 2 * SPIKE_RECORD_AGE_MS): Promise<string> {
     const userId = `hu_${uid()}`;
     const a = addressesOf();
-    for (const c of ['stellar', 'evm', 'near'] as const) await putRow(userId, c, a[c], state);
+    for (const c of ['stellar', 'evm', 'near'] as const) await putRow(userId, c, a[c], state, { onChainAt });
     return userId;
   }
+  /** A wallet whose records went on chain an hour ago (younger than SPIKE_RECORD_AGE_MS). */
+  const youngWallet = (scope: string) => wallet(scope, 'on_chain', Date.now() - HOUR);
+  const spikeFlags = async (scopeId: string) => (await env.DB.prepare('SELECT counted, spike_counted FROM fingerprint_withdrawals WHERE scope_id = ?1 ORDER BY id').bind(scopeId).all<{ counted: number; spike_counted: number }>()).results;
   const report = (scopeId: string, userId: string, chain: FingerprintChain = 'evm', source: 'vault' | 'home' = 'vault') =>
     applyWithdrawal(env, { userId, scopeId, chain, address: addressesOf()[chain], source, app: null, sentToPage: false, shownInWindow: false, requestId: `r${uid()}`, now: NOW() });
   /**
@@ -1039,6 +1046,8 @@ describe('held reports (D986): per record, per scope past its threshold; the env
 
   it('the numbers: a scope holds past max(5, 1% of its wallets looked up); a spike scope has ≥ 50 wallets looked up, ≥ 2 counted and ≥ 10%; three switch the env off; two held scopes hold all', () => {
     expect([HOLD_SCOPE_MIN, HOLD_SHARE, SPIKE_FLOOR, SPIKE_MIN_WALLETS, SPIKE_SHARE, SPIKE_SCOPES, HOLD_ALL_SCOPES]).toEqual([5, 0.01, 50, 2, 0.1, 3, 2]);
+    // The spike rule counts only reports on records on chain for a day (the Tech Lead's decision of 2026-12-09).
+    expect(SPIKE_RECORD_AGE_MS).toBe(24 * HOUR);
     expect([holdThreshold(0), holdThreshold(599), holdThreshold(600)]).toEqual([5, 5, 6]);
     expect([isSpikeScope(49, 49), isSpikeScope(50, 4), isSpikeScope(50, 5), isSpikeScope(1000, 99), isSpikeScope(1000, 100), isSpikeScope(10, 1)]).toEqual([false, false, true, false, true, false]);
   });
@@ -1138,7 +1147,7 @@ describe('held reports (D986): per record, per scope past its threshold; the env
     for (const b of bystanders) expect((await rows(b)).map((r) => r.state)).toEqual(['confirmed', 'confirmed', 'confirmed']);
   });
 
-  it('a faulty release across three busy scopes (≥ 50 wallets looked up, ≥ 10% reporting) switches the env off and holds every scope’s reports', async () => {
+  it('a faulty release across three busy scopes (≥ 50 wallets looked up, ≥ 10% reporting) on returning people’s records (on chain over a day) switches the env off and holds every scope’s reports', async () => {
     await setSwitch('instant_signin', true);
     const [a, b, c, d] = [`s${uid()}`, `s${uid()}`, `s${uid()}`, `s${uid()}`];
     for (const scope of [a, b, c]) await lookups(scope, 60);
@@ -1155,6 +1164,67 @@ describe('held reports (D986): per record, per scope past its threshold; the env
     expect(env_[0]).toMatchObject({ switchedOff: true, spikeScopes: 3, source: 'home' });
     // Every scope's reports are held now.
     expect(await report(d, await wallet(d))).toBe('disputed');
+  });
+
+  it('spike rule age (2026-12-09): a report on a record on chain 23 h 59 m doesn’t count towards a spike; one on chain exactly 24 h does', { retry: 0 }, async () => {
+    await setSwitch('instant_signin', true);
+    // A fixed clock: every report of this test is made at T, and the records' ages are measured from it.
+    const T = Date.now();
+    const at = (scopeId: string, userId: string, chain: FingerprintChain = 'evm') =>
+      applyWithdrawal(env, { userId, scopeId, chain, address: addressesOf()[chain], source: 'vault', app: null, sentToPage: false, shownInWindow: false, requestId: `r${uid()}`, now: T });
+    const [a, b, c] = [`s${uid()}`, `s${uid()}`, `s${uid()}`];
+    for (const scope of [a, b, c]) await lookups(scope, 60);
+    // Two spike scopes: six reports each on day-old records.
+    for (const scope of [a, b]) for (let i = 0; i < 6; i++) await at(scope, await wallet(scope, 'on_chain', T - SPIKE_RECORD_AGE_MS));
+    // The third: five day-old reports (5 of 60 is under 10%), then one on a record a minute short of a day: it counts
+    // towards the scope's hold (disputed) but not towards a spike, so the env stays on.
+    for (let i = 0; i < 5; i++) await at(c, await wallet(c, 'on_chain', T - SPIKE_RECORD_AGE_MS));
+    expect(await at(c, await wallet(c, 'on_chain', T - SPIKE_RECORD_AGE_MS + 60_000))).toBe('disputed');
+    expect((await spikeFlags(c)).at(-1)).toEqual({ counted: 1, spike_counted: 0 });
+    expect(await switchValue()).toBe(1);
+    expect((await heldAlerts()).filter((x) => x.level === 'environment')).toEqual([]);
+    // One on a record exactly a day old: the sixth spike-counted wallet of 60, the third spike scope: switched off.
+    expect(await at(c, await wallet(c, 'on_chain', T - SPIKE_RECORD_AGE_MS))).toBe('disputed');
+    expect((await spikeFlags(c)).at(-1)).toEqual({ counted: 1, spike_counted: 1 });
+    expect(await switchValue()).toBe(0);
+    const env_ = (await heldAlerts()).filter((x) => x.level === 'environment');
+    expect(env_).toHaveLength(1);
+    expect(env_[0]).toMatchObject({ switchedOff: true, spikeScopes: 3, scopeWallets: 7, scopeSpikeWallets: 6 });
+  });
+
+  it('the reviewer’s attack (150 wallets, records under a day old, three scopes) no longer switches the env off, but still holds and alerts as before; the same is the rule’s blind spot: in the first day after an env’s first records, nothing counts towards a switch-off', { retry: 0 }, async () => {
+    await setSwitch('instant_signin', true);
+    const scopes = [`s${uid()}`, `s${uid()}`, `s${uid()}`];
+    const bystanders: string[] = [];
+    for (const scope of scopes) {
+      // 50 wallets made this hour, all looked up (the spike rule's floor), then six of them report (12%: over 10%).
+      const us: string[] = [];
+      for (let i = 0; i < SPIKE_FLOOR; i++) us.push(await youngWallet(scope));
+      await lookups(scope, us);
+      bystanders.push(await wallet(scope, 'confirmed'));
+      for (let i = 0; i < 6; i++) await report(scope, us[i]!);
+    }
+    // Every report counted towards the holds, none towards a spike.
+    for (const scope of scopes) expect((await spikeFlags(scope)).every((f) => f.counted === 1 && f.spike_counted === 0)).toBe(true);
+    // The holds and alerts as before: each scope held at its sixth report, two held scopes hold every scope's.
+    expect((await holds()).sort()).toEqual([ENV_HOLD, ...scopes].sort());
+    expect((await heldAlerts()).map((a) => a.level)).toEqual(['scope', 'scope', 'all_scopes', 'scope']);
+    // Not switched off, and no spike scope seen.
+    expect(await switchValue()).toBe(1);
+    expect((await heldAlerts()).every((a) => a.spikeScopes === 0 && a.switchedOff === false)).toBe(true);
+    for (const b of bystanders) expect((await rows(b)).map((r) => r.state)).toEqual(['confirmed', 'confirmed', 'confirmed']);
+  });
+
+  it('a pending record or a report on a disputed one is never spike-counted, whatever its age', { retry: 0 }, async () => {
+    const scope = `s${uid()}`;
+    expect(await report(scope, await wallet(scope, 'pending'))).toBe('withdrawn');
+    const d = `hu_${uid()}`;
+    await putRow(d, 'evm', addressesOf().evm, 'disputed', { onChainAt: Date.now() - 2 * SPIKE_RECORD_AGE_MS });
+    expect(await report(scope, d)).toBe('counted');
+    expect(await spikeFlags(scope)).toEqual([
+      { counted: 0, spike_counted: 0 },
+      { counted: 0, spike_counted: 0 },
+    ]);
   });
 
   // The staff side of `instant-signin:on` / `release` (scripts/lib/admin-instant-signin.ts), as one transaction: every

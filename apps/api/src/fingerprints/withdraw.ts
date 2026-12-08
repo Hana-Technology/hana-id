@@ -34,11 +34,15 @@
 //     alert (level `scope`) goes to staff. Nothing else changes: the scope's other records keep being looked up and
 //     confirmed, so an abuser can only take away their own early display.
 //   - The env is switched off automatically only on a signal that grows with traffic: SPIKE_SCOPES spike scopes in the
-//     hour, a spike scope having at least SPIKE_FLOOR wallets looked up, at least SPIKE_MIN_WALLETS counted wallets, and
-//     counted wallets at least SPIKE_SHARE of its wallets looked up. Then the env's reports are held (`*`), the API sets
-//     the env's switch off (an audit line, actor `api`) and raises one alert (level `environment`). A faulty vault or
-//     Home release across busy apps trips this; a faulty release in a quiet env is held and alerted, not switched off,
-//     until staff act (accepted in D986).
+//     hour, a spike scope having at least SPIKE_FLOOR wallets looked up, at least SPIKE_MIN_WALLETS spike-counted wallets,
+//     and spike-counted wallets at least SPIKE_SHARE of its wallets looked up. Then the env's reports are held (`*`),
+//     the API sets the env's switch off (an audit line, actor `api`) and raises one alert (level `environment`). A
+//     faulty vault or Home release across busy apps trips this; a faulty release in a quiet env is held and alerted,
+//     not switched off, until staff act (accepted in D986). A report is spike-counted only when the reported record
+//     had been on chain at least SPIKE_RECORD_AGE_MS (24 h) when reported (`spike_counted`, migration 0042; the Tech
+//     Lead's decision of 2026-12-09, D986): an attacker's reporting wallets must be a day old for every round, while a
+//     faulty release still trips it on returning people's records. Its blind spot: in the first day after an env's
+//     first records no report counts towards a switch-off (the holds still work). Only this rule uses the age.
 //   - Every scope's reports are held (`*`) without switching anything off once HOLD_ALL_SCOPES scopes' reports were held
 //     in the hour (re-review A4, inside D986): each later report disputes only its own record, lookups and confirms go
 //     on, one alert (level `all_scopes`). Before any hold, up to max(5, 1%) reports per scope are final.
@@ -110,6 +114,12 @@ export const SPIKE_MIN_WALLETS = 2;
 export const SPIKE_SHARE = 0.1;
 export const SPIKE_SCOPES = 3;
 export const HOLD_ALL_SCOPES = 2;
+/**
+ * How long a record must have been on chain for a report on it to count towards the spike rule (the automatic
+ * switch-off only; the holds count every established record). `on_chain_at` is the chain's block time and the report's
+ * time the Worker's clock: any skew between them is seconds, nothing next to a day.
+ */
+export const SPIKE_RECORD_AGE_MS = 24 * 3_600_000;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
@@ -133,12 +143,17 @@ export interface Withdrawal {
 /** A scope's threshold for holding its reports, for an hour with `looked` distinct wallets looked up. */
 export const holdThreshold = (looked: number): number => Math.max(HOLD_SCOPE_MIN, Math.floor(looked * HOLD_SHARE));
 
-/** Whether a scope with `looked` wallets looked up and `counted` counted wallets in the hour is a spike scope. */
+/**
+ * Whether a scope with `looked` wallets looked up and `counted` spike-counted wallets (reports on records on chain at
+ * least SPIKE_RECORD_AGE_MS) in the hour is a spike scope.
+ */
 export const isSpikeScope = (looked: number, counted: number): boolean => looked >= SPIKE_FLOOR && counted >= SPIKE_MIN_WALLETS && counted >= SPIKE_SHARE * looked;
 
 export interface HoldCounts {
   /** This scope's distinct wallets with an established record withdrawn or held in the hour. */
   scopeWallets: number;
+  /** Of those, the wallets whose reported record had been on chain at least SPIKE_RECORD_AGE_MS (the spike rule's). */
+  scopeSpikeWallets: number;
   /** This scope's distinct wallets looked up in the hour. */
   scopeLooked: number;
   scopeThreshold: number;
@@ -158,16 +173,27 @@ const ESTABLISHED_LOOKUP = "chains <> ''";
 export async function holdCounts(env: Pick<Env, 'DB'>, w: Pick<Withdrawal, 'scopeId' | 'now'>): Promise<HoldCounts> {
   const since = w.now - HOUR;
   const [perScope, lookups, heldScopes] = await env.DB.batch([
-    env.DB.prepare(`SELECT fw.scope_id, COUNT(DISTINCT fw.user_id) AS n FROM fingerprint_withdrawals fw WHERE fw.at > ${countFrom('fw.scope_id', '?1')} AND fw.counted = 1 GROUP BY fw.scope_id`).bind(since),
+    env.DB.prepare(
+      `SELECT fw.scope_id, COUNT(DISTINCT fw.user_id) AS n, COUNT(DISTINCT CASE WHEN fw.spike_counted = 1 THEN fw.user_id END) AS m FROM fingerprint_withdrawals fw WHERE fw.at > ${countFrom('fw.scope_id', '?1')} AND fw.counted = 1 GROUP BY fw.scope_id`,
+    ).bind(since),
     env.DB.prepare(`SELECT scope_id, COUNT(DISTINCT user_id) AS n FROM wallet_lookups WHERE at > ?1 AND ${ESTABLISHED_LOOKUP} GROUP BY scope_id`).bind(since),
     env.DB.prepare("SELECT COUNT(*) AS n FROM fingerprint_holds WHERE scope_id <> '*' AND held_at > ?1").bind(since),
   ]);
-  const wallets = new Map(((perScope?.results ?? []) as { scope_id: string; n: number }[]).map((r) => [r.scope_id, Number(r.n)]));
+  const rows = (perScope?.results ?? []) as { scope_id: string; n: number; m: number }[];
+  const wallets = new Map(rows.map((r) => [r.scope_id, Number(r.n)]));
+  const spikeWallets = new Map(rows.map((r) => [r.scope_id, Number(r.m)]));
   const looked = new Map(((lookups?.results ?? []) as { scope_id: string; n: number }[]).map((r) => [r.scope_id, Number(r.n)]));
   let spikeScopes = 0;
-  for (const [scope, n] of wallets) if (isSpikeScope(looked.get(scope) ?? 0, n)) spikeScopes++;
+  for (const [scope, m] of spikeWallets) if (isSpikeScope(looked.get(scope) ?? 0, m)) spikeScopes++;
   const scopeLooked = looked.get(w.scopeId) ?? 0;
-  return { scopeWallets: wallets.get(w.scopeId) ?? 0, scopeLooked, scopeThreshold: holdThreshold(scopeLooked), spikeScopes, heldScopes: Number((heldScopes?.results?.[0] as { n?: number } | undefined)?.n ?? 0) };
+  return {
+    scopeWallets: wallets.get(w.scopeId) ?? 0,
+    scopeSpikeWallets: spikeWallets.get(w.scopeId) ?? 0,
+    scopeLooked,
+    scopeThreshold: holdThreshold(scopeLooked),
+    spikeScopes,
+    heldScopes: Number((heldScopes?.results?.[0] as { n?: number } | undefined)?.n ?? 0),
+  };
 }
 
 /** Pending withdrawals in a scope in an hour past which one `fingerprint_mismatch` alert (level `pending`) is raised. */
@@ -197,14 +223,15 @@ const CAS = `${PK} AND state = ?6 AND address = ?7`;
  */
 // The hour's lookups are counted only in the scopes that have counted reports (the only ones `s` keeps), through the
 // (scope_id, at) index, so a report's transaction never scans every scope's lookups of the hour (review L11).
+// `n` (every counted wallet) feeds the scope's hold; `m` (spike-counted wallets only) the spike rule.
 export const HELD_CTE = `WITH
-  w AS (SELECT fw.scope_id, COUNT(DISTINCT fw.user_id) AS n FROM fingerprint_withdrawals fw WHERE fw.at > ${countFrom('fw.scope_id', '?9')} AND fw.counted = 1 GROUP BY fw.scope_id),
+  w AS (SELECT fw.scope_id, COUNT(DISTINCT fw.user_id) AS n, COUNT(DISTINCT CASE WHEN fw.spike_counted = 1 THEN fw.user_id END) AS m FROM fingerprint_withdrawals fw WHERE fw.at > ${countFrom('fw.scope_id', '?9')} AND fw.counted = 1 GROUP BY fw.scope_id),
   l AS (SELECT scope_id, COUNT(DISTINCT user_id) AS n FROM wallet_lookups WHERE scope_id IN (SELECT scope_id FROM w) AND at > ?9 AND chains <> '' GROUP BY scope_id),
-  s AS (SELECT w.scope_id, w.n, COALESCE(l.n, 0) AS looked FROM w LEFT JOIN l ON l.scope_id = w.scope_id),
+  s AS (SELECT w.scope_id, w.n, w.m, COALESCE(l.n, 0) AS looked FROM w LEFT JOIN l ON l.scope_id = w.scope_id),
   d AS (SELECT
     EXISTS (SELECT 1 FROM fingerprint_holds WHERE scope_id IN (?10, '*')) AS already,
     COALESCE((SELECT s.n > MAX(?11, CAST(s.looked * ?12 AS INTEGER)) FROM s WHERE s.scope_id = ?10), 0) AS trip_scope,
-    (SELECT COUNT(*) FROM s WHERE s.looked >= ?13 AND s.n >= ?14 AND s.n >= ?15 * s.looked) >= ?16 AS trip_env),
+    (SELECT COUNT(*) FROM s WHERE s.looked >= ?13 AND s.m >= ?14 AND s.m >= ?15 * s.looked) >= ?16 AS trip_env),
   h AS (SELECT (already OR trip_scope OR trip_env) AS held FROM d)`;
 
 /**
@@ -227,14 +254,17 @@ async function withdrawOnce(env: Env, w: Withdrawal): Promise<WithdrawOutcome | 
   if (row.address === w.address) return 'same';
   const since = w.now - HOUR;
   const binds = [w.userId, FINGERPRINT_KEY_INDEX, FINGERPRINT_GENERATION, FINGERPRINT_DERIVATION_VERSION, w.chain, row.state, row.address];
+  // Spike-counted (the automatic switch-off's count) only for an established record on chain for SPIKE_RECORD_AGE_MS.
+  const spike: 0 | 1 = row.on_chain_at !== null && w.now - row.on_chain_at >= SPIKE_RECORD_AGE_MS ? 1 : 0;
   const insertLog = (held: 0 | 1, counted: 0 | 1, onlyIfChanged: boolean) =>
-    env.DB.prepare(`INSERT INTO fingerprint_withdrawals (at, held, source, scope_id, user_id, counted) SELECT ?1, ?2, ?3, ?4, ?5, ?6${onlyIfChanged ? ' WHERE changes() = 1' : ''}`).bind(
+    env.DB.prepare(`INSERT INTO fingerprint_withdrawals (at, held, source, scope_id, user_id, counted, spike_counted) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7${onlyIfChanged ? ' WHERE changes() = 1' : ''}`).bind(
       w.now,
       held,
       w.source,
       w.scopeId,
       w.userId,
       counted,
+      counted === 1 ? spike : 0,
     );
   const scopeHour = env.DB.prepare('SELECT COUNT(*) AS n, SUM(CASE WHEN counted = 0 AND held = 0 THEN 1 ELSE 0 END) AS pending FROM fingerprint_withdrawals WHERE scope_id = ?1 AND at > ?2').bind(w.scopeId, since);
   const tally = (r: D1Result | undefined) => {

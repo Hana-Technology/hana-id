@@ -673,6 +673,22 @@ describe('ledger-check: a snapshot taken at any level from 0021 to 0026 (D924)',
     expect(bad.lines.join('\n')).toMatch(/MISSING index security_events_unnotified/u);
   });
 
+  it('D986 (the spike rule\'s record age): 0042 (a column on fingerprint_withdrawals, not a ledger table) leaves every ledger row and the kinds as they were: a snapshot taken just before 0042 compared after it is identical, the kinds at 0041 both times', async () => {
+    const db = populated('0027');
+    applyRange(db, '0027', '0042');
+    const toBefore = FILES.filter((f) => f < '0042');
+    const atBefore = { ...(await snap(db)), applied: toBefore };
+    applyRange(db, '0042', '0043');
+    const toAfter = FILES.filter((f) => f < '0043');
+    const atAfter = { ...(await snap(db)), applied: toAfter };
+    const ref = (applied: readonly string[]) => referenceSchema(MIGRATIONS_DIR, levelOf(applied, FILES));
+    const c = compareSnapshots(atBefore, atAfter, ref(toAfter), ref(toBefore));
+    expect(c.verdict, c.lines.join('\n')).toBe('identical');
+    expect(c.lines.join('\n')).not.toMatch(/MISSING|UNEXPECTED|CHANGED|UNKNOWN LEVEL/u);
+    for (const t of LEDGER_TABLES) expect(atAfter.tables[t.name]!.sha256, t.name).toBe(atBefore.tables[t.name]!.sha256);
+    expect(securityEventsLevel(atAfter.schema.security_events!.sql!)).toBe('0041');
+  });
+
   it('from 0021: every damaged copy of 0027 is still a rollback', async () => {
     for (const [what, mutate, finding] of BROKEN) {
       const db = populated('0022');

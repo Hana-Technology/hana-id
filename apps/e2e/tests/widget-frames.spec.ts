@@ -22,7 +22,8 @@ import { PAGE, WIDGET, approvalWindow, finishSignIn, launcherWindow, neverReady,
 const SHOTS = process.env.HANA_SHOTS_DIR;
 const INSIDE = `Shown inside a page at ${PAGE}.`;
 
-const lines = (popup: Page, sel: string) => popup.locator(`${sel} > p`).allTextContents().then((t) => t.map((x) => x.replace(/\s+/gu, ' ').trim()));
+// D974's second pass: a request window's header holds its lines beside the app's tile (`.who`); the consent window's, as before.
+const lines = (popup: Page, sel: string) => popup.locator(`${sel} > p, ${sel} > .who > p`).allTextContents().then((t) => t.map((x) => x.replace(/\s+/gu, ' ').trim()));
 
 async function shoot(popup: Page, name: string): Promise<void> {
   if (!SHOTS) return;

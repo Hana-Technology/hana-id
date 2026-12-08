@@ -1514,13 +1514,17 @@ function movementRow(d: Dom, m: SummaryMovement): HTMLElement {
  * (summary.movements): it repeats the sentences' facts in one place, never replaces a warning or a row.
  */
 function movementsCard(d: Dom, moves: readonly SummaryMovement[], book: IdBook, me: string): HTMLElement {
-  // Each counterparty whole once (D859): a later group naming the same one (a path payment's "They get") has no row.
-  const shownWho = new Set<string>();
+  // Every group names who its rows go to or who may take them, in its own words ("To", "Who can spend it",
+  // "Program"), even when that is an address an earlier group named: a second role is a second fact. The one fact
+  // never repeated is a path payment's "They get" recipient, the same "To" as its "You send" right above. D859: a long
+  // value is whole once, in the first row naming it; a later row names it by its short form, "(written out above)" for
+  // screen readers, as a sentence does.
+  const sentTo = new Set(moves.filter((m) => m.direction === 'out').map((m) => idKey(m.counterparty)));
+  const whole = new Set<string>();
   const groups = (['out', 'arrive', 'in', 'allow'] as const).flatMap((dir) => {
     const ms = moves.filter((m) => m.direction === dir);
     if (ms.length === 0) return [];
-    const whos = [...new Set(ms.map((m) => m.counterparty))].filter((w) => dir === 'in' || !shownWho.has(w));
-    for (const w of whos) shownWho.add(w);
+    const whos = [...new Set(ms.map((m) => m.counterparty))].filter((w) => !(dir === 'arrive' && sentTo.has(idKey(w))));
     // Coin sent with a call goes to the program it calls: its row says "Program".
     const program = new Set(ms.filter((m) => m.maybeMore).map((m) => m.counterparty));
     // A long value whole in its own row (D859's id rows: the sentences show its short form); a readable name (bob.testnet)
@@ -1540,7 +1544,10 @@ function movementsCard(d: Dom, moves: readonly SummaryMovement[], book: IdBook, 
             : MOVE_TEXT.to;
       if (dir === 'in' || who === me) return rows(d, [row(d, label, MOVE_TEXT.yourAccount)], 'jp-kv move-who');
       if (!isLongId(who)) return rows(d, [row(d, label, mono(d, who))], 'jp-kv move-who');
-      return rows(d, [row(d, n ? `${label} (${n})` : label, fullId(d, who, COUNTERPARTY_GROUPS))], 'jp-kv id-rows move-who');
+      const named = n ? `${label} (${n})` : label;
+      if (whole.has(idKey(who))) return rows(d, [row(d, named, d.h('code', { class: 'mono short-id', attrs: { 'aria-hidden': 'true' } }, shortId(who)), d.h('span', { class: 'sr-only' }, ' (written out above)'))], 'jp-kv move-who');
+      whole.add(idKey(who));
+      return rows(d, [row(d, named, fullId(d, who, COUNTERPARTY_GROUPS))], 'jp-kv id-rows move-who');
     });
     return [d.h('div', { class: `group ${dir}` }, d.h('h3', { class: 'group-title' }, MOVE_TEXT[dir]), ...ms.map((m) => movementRow(d, m)), ...whoRows)];
   });

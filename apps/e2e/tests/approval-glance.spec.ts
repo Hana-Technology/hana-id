@@ -83,3 +83,22 @@ test('an unlisted token transfer: units, the "?" disc, the recipient whole in th
   await expect(popup.locator('section.moves dl.id-rows dd')).toHaveText(RECIPIENT);
   await expect(popup.getByText('Journear doesn’t know this token', { exact: false })).toBeVisible();
 });
+
+// D974's second pass: who is asking (the app's tile, name and website), and a kind that gains a card.
+test('the header names the app beside its tile; a collection permission: the red line, then "You allow all your collectibles", who can take them', async ({ page }) => {
+  await openPartner(page, await newApp());
+  await login(page);
+  const popup = await popupFor(page, 'collection', 'ethSignTx', evmTx({ to: TOKEN, value: 0n, data: call('setApprovalForAll(address,bool)', RECIPIENT, 1n) }));
+  const head = popup.locator('section.panel.approve > header.app.app-head');
+  await expect(head.locator('.app-tile')).toBeVisible();
+  await expect(head.locator('.app-tile')).toHaveText('E');
+  await expect(head.locator('p.app-name')).toHaveText('From E2E Partner');
+  await expect(head.locator('.who .origin')).toBeVisible();
+  const box = await head.locator('.app-tile').boundingBox();
+  expect([Math.round(box?.width ?? 0), Math.round(box?.height ?? 0)]).toEqual([40, 40]);
+  await closedFold(popup);
+  await expect(popup.locator('div.request > h2.summary-headline + .danger-box p.risk-lead strong.risk-title')).toHaveText('No limit.');
+  await expect(popup.getByRole('group', { name: 'You allow all your collectibles' })).toBeVisible();
+  await expect(popup.locator('section.moves dl.id-rows dt')).toHaveText('Who can take them');
+  await expect(popup.locator('section.moves dl.id-rows dd')).toHaveText(RECIPIENT);
+});

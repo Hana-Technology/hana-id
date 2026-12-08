@@ -106,6 +106,9 @@ const FIXTURES: readonly (readonly [string, () => DecodedApproval, string])[] = 
   ['EVM: a sponsored transfer and check-in', () => sponsored([sponsoredCall(SPONSOR_TOKEN, calldata('transfer(address,uint256)', TO, 5n)), sponsoredCall(CHECK_IN, CHECK_IN_DATA)]), SPONSOR_ME],
   ['EVM: a sponsored transfer and approve (no card)', () => sponsored([sponsoredCall(SPONSOR_TOKEN, calldata('transfer(address,uint256)', TO, 5n)), sponsoredCall(SPONSOR_TOKEN, calldata('approve(address,uint256)', SPENDER, 5n))]), SPONSOR_ME],
   ['NEAR: nft_approve with storage NEAR', () => near([functionCall('nft_approve', { token_id: '7', account_id: 'market.testnet' }, 30_000_000_000_000n, 10n ** 22n)], 'nft.testnet'), NEAR_USER],
+  // The same account as recipient and as grantee (the review of the second pass): both labelled rows.
+  ['NEAR: a collectible sent to an account that may also take another one', () => near([functionCall('nft_transfer', { receiver_id: IMPLICIT, token_id: '7' }, 30_000_000_000_000n, 1n), functionCall('nft_approve', { token_id: '8', account_id: IMPLICIT }, 30_000_000_000_000n, 1n)], 'nft.testnet'), NEAR_USER],
+  ['NEAR: the same, by name', () => near([functionCall('nft_transfer', { receiver_id: 'carol.testnet', token_id: '7' }, 30_000_000_000_000n, 1n), functionCall('nft_approve', { token_id: '8', account_id: 'carol.testnet' }, 30_000_000_000_000n, 1n)], 'nft.testnet'), NEAR_USER],
   ['NEAR: two ft_transfers', () => near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '5' }, 30_000_000_000_000n, 1n), functionCall('ft_transfer', { receiver_id: 'dave.testnet', amount: '6' }, 30_000_000_000_000n, 1n)], 'usdc.testnet'), NEAR_USER],
   ['NEAR: storage_deposit then ft_transfer (no card)', () => near([functionCall('storage_deposit', {}, 30_000_000_000_000n, 1_250_000_000_000_000_000_000n), functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '5' }, 30_000_000_000_000n, 1n)], 'usdc.testnet'), NEAR_USER],
   ['Stellar: an account creation', () => stellar([Operation.createAccount({ destination: OTHER, startingBalance: '2' })]), USER],
@@ -200,6 +203,15 @@ describe('every fixture (D974): what must stay in view stays there', () => {
             if (p.kind === 'code' && p.role === 'to') expect(receivers.has(low(p.text)), `${p.text} is named but no row's recipient`).toBe(true);
             if (p.kind === 'strong' && /\d/u.test(p.text)) expect(amounts.has(p.text), `${p.text} is named but no row's amount`).toBe(true);
           }
+        }
+        // Each group names each of its counterparties in a row of its own (never only another group's row), but a path
+        // payment's "They get", whose recipient is its "You send" one's.
+        for (const dir of ['out', 'arrive', 'in', 'allow'] as const) {
+          const whos = new Set(moves.filter((m) => m.direction === dir).map((m) => low(m.counterparty)));
+          if (whos.size === 0) continue;
+          const sent = new Set(moves.filter((m) => m.direction === 'out').map((m) => low(m.counterparty)));
+          const want = dir === 'arrive' ? [...whos].filter((w) => !sent.has(w)).length : whos.size;
+          expect(card.querySelectorAll(`.group.${dir} dl.move-who`).length, `${dir} rows`).toBe(want);
         }
         if (/collectible/u.test(summaryString(summary.headline, 'A'))) expect(moves.some((m) => m.token.kind === 'collectible') || stated).toBe(true);
         if (/spend|permission/u.test(summaryString(summary.headline, 'A'))) expect(moves.some((m) => m.direction === 'allow') || stated).toBe(true);
@@ -339,6 +351,24 @@ describe('the "What changes" card and the fold, by kind (D974)', () => {
     const approve = render(near([functionCall('nft_approve', { token_id: '7', account_id: 'market.testnet' }, 30_000_000_000_000n, 10n ** 22n)], 'nft.testnet'), NEAR_USER);
     expect([...approve.querySelectorAll('section.moves .move')].map((m) => m.getAttribute('aria-label'))).toEqual(['You send 0.01 NEAR', 'You allow collectible 7']);
     expect([...approve.querySelectorAll('section.moves .group.allow dt')].map((d) => d.textContent)).toEqual([MOVE_TEXT.takesIt]);
+  });
+
+  it('the same address as recipient and grantee: both labelled rows, the whole value once, then its short form "(written out above)"', () => {
+    const el = render(near([functionCall('nft_transfer', { receiver_id: IMPLICIT, token_id: '7' }, 30_000_000_000_000n, 1n), functionCall('nft_approve', { token_id: '8', account_id: IMPLICIT }, 30_000_000_000_000n, 1n)], 'nft.testnet'), NEAR_USER);
+    const out = el.querySelector('section.moves .group.out dl.move-who')!;
+    const allow = el.querySelector('section.moves .group.allow dl.move-who')!;
+    expect(out.querySelector('dt')?.textContent).toBe(MOVE_TEXT.to);
+    expect(out.querySelector('dd')?.textContent).toBe(IMPLICIT);
+    expect(allow.querySelector('dt')?.textContent).toBe(MOVE_TEXT.takesIt);
+    expect(allow.querySelector('dd code.short-id')?.textContent).toBe(shortId(IMPLICIT));
+    expect(allow.querySelector('dd code.short-id')?.getAttribute('aria-hidden')).toBe('true');
+    expect(allow.querySelector('dd .sr-only')?.textContent).toBe(' (written out above)');
+    expect(idProblems(el)).toEqual([]);
+    const named = render(near([functionCall('nft_transfer', { receiver_id: 'carol.testnet', token_id: '7' }, 30_000_000_000_000n, 1n), functionCall('nft_approve', { token_id: '8', account_id: 'carol.testnet' }, 30_000_000_000_000n, 1n)], 'nft.testnet'), NEAR_USER);
+    expect([...named.querySelectorAll('section.moves dl.move-who')].map((x) => [x.querySelector('dt')?.textContent, x.querySelector('dd')?.textContent])).toEqual([
+      [MOVE_TEXT.to, 'carol.testnet'],
+      [MOVE_TEXT.takesIt, 'carol.testnet'],
+    ]);
   });
 
   it('increaseAllowance: "a further"; one unit of an unlisted asset: "1 unit"', () => {

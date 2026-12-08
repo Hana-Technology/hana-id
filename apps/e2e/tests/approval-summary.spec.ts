@@ -360,7 +360,7 @@ test('D886: a message comes right after the headline, then one note about networ
       'Sign a message',
       'The message',
       'Sign in to Stamp Trail',
-      'This app is a test version, but your signature counts on every network, real-money ones included. Sign only if you agree with what the message says, and don’t keep real money in this account.',
+      'Test app, but your signature counts on every network, real-money ones included. Sign only if you agree with what the message says, and don’t keep real money in this account.',
     ]);
     await expect(popup.getByText('test money only', { exact: false })).toHaveCount(0);
     await done(page, popup, name);
@@ -375,7 +375,7 @@ test('D886: a message comes right after the headline, then one note about networ
       'Journear can’t read this message, so it’s shown below in its raw form. Approve only if you expected this from E2E Partner.',
       'The message',
       /^0x[0-9a-f]+$/u,
-      'This app is a test version, but your signature counts on every network, real-money ones included. Sign only if you know why you’re signing it, and don’t keep real money in this account.',
+      'Test app, but your signature counts on every network, real-money ones included. Sign only if you know why you’re signing it, and don’t keep real money in this account.',
     ]);
     await expect(popup.getByText('isn’t readable text', { exact: false })).toHaveCount(0);
     await done(page, popup, name);

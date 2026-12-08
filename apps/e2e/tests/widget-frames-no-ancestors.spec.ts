@@ -21,7 +21,8 @@ test.skip(({ browserName }) => browserName !== 'firefox', 'Firefox only: the bro
 // The project's own pref (Total Cookie Protection) and ancestorOrigins off.
 test.use({ launchOptions: { firefoxUserPrefs: { 'network.cookie.cookieBehavior': 5, 'dom.location.ancestorOrigins.enabled': false } } });
 
-const lines = (popup: Page, sel: string) => popup.locator(`${sel} > p`).allTextContents().then((t) => t.map((x) => x.replace(/\s+/gu, ' ').trim()));
+// D974's second pass: a request window's header holds its lines beside the app's tile (`.who`); the consent window's, as before.
+const lines = (popup: Page, sel: string) => popup.locator(`${sel} > p, ${sel} > .who > p`).allTextContents().then((t) => t.map((x) => x.replace(/\s+/gu, ' ').trim()));
 const UNKNOWN = 'Shown inside another page. Check your browser’s address bar shows a site you trust.';
 
 async function shoot(popup: Page, name: string): Promise<void> {

@@ -151,7 +151,7 @@ describe('D978: the property: on a contract Journear doesn’t know, a recognise
   const word = (): bigint => pick([0n, 1n, 7n, 1000n, 10n ** 18n, 10n ** 27n, MAX - 1n, MAX, BigInt(rand(1_000_000))]);
   const who = (): string => pick([ME, TO, SPENDER, UNKNOWN, `0x${'0'.repeat(40)}`]);
   const argsOf = (sig: string): unknown[] => {
-    const types = (parseAbiItem(`function ${sig}`) as { inputs: { type: string }[] }).inputs.map((i) => i.type);
+    const types = (parseAbiItem(`function ${sig}`) as unknown as { inputs: { type: string }[] }).inputs.map((i) => i.type);
     return types.map((t) => (t === 'address' ? who() : t === 'bool' ? rand(2) === 1 : t === 'uint8' ? rand(256) : t === 'bytes32' ? `0x${'ab'.repeat(32)}` : t === 'bytes' ? '0x' : t === 'uint256[]' ? Array.from({ length: rand(8) }, word) : t === 'bytes[]' ? [] : word()));
   };
   const sigs = Object.keys(CALLS);

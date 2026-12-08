@@ -603,7 +603,8 @@ describe('instant-signin:check-record (read only; the playbook fingerprint-recor
     wallet();
     const before = snapshot();
     const r = await instantSigninCheckRecord(MF, 'HANA-ABCD-EFGH', undefined, 'local D1', checkDeps());
-    expect(r).toEqual({ stellar: { state: 'on_chain', outcome: 'matches' }, evm: { state: 'confirmed', outcome: 'matches' }, near: { state: 'on_chain', outcome: 'matches' } });
+    expect(r).toEqual({ stellar: { state: 'on_chain', outcome: 'matches', real: false }, evm: { state: 'confirmed', outcome: 'matches', real: false }, near: { state: 'on_chain', outcome: 'matches', real: false } });
+    expect(out.join('\n')).toContain('No real difference (none on a served record).');
     expect(viewCalls.map((c) => c.which).sort()).toEqual(['primary', 'second']);
     for (const c of viewCalls) expect(c).toMatchObject({ method: 'get_wallet_fingerprints', args: { path: PATH, derivation_version: 1 } });
     expect(out.join('\n')).toContain(`${formatSupportId('ABCDEFGH')} in scope ${SCOPE}`);
@@ -618,11 +619,13 @@ describe('instant-signin:check-record (read only; the playbook fingerprint-recor
     primary = second = { generation: 1, entries: [{ chain: 'stellar', entry: entryOf('stellar', ADDR.stellar, 'ff'.repeat(32)) }, { chain: 'evm', entry: entryOf('evm', '0x0000000000000000000000000000000000000001') }, { chain: 'near', entry: entryOf('near') }] };
     const r = await instantSigninCheckRecord(MF, 'HANA-ABCD-EFGH', undefined, 'local D1', checkDeps());
     expect([r.stellar?.outcome, r.evm?.outcome, r.near?.outcome]).toEqual(['differs', 'differs', 'matches']);
-    expect(out.join('\n')).toContain('  stellar: record on_chain; providers agree: yes; differs');
+    expect([r.stellar?.real, r.evm?.real, r.near?.real]).toEqual([true, true, false]);
+    expect(out.join('\n')).toContain('  stellar: record on_chain; providers agree: yes; differs (a served record: a real difference)');
+    expect(out.join('\n')).toContain('A real difference (a served record): stellar, evm.');
     clean();
   });
 
-  it('`no entry on chain` and `providers disagree` (another entry, one missing, another generation); --chain narrows it', async () => {
+  it('`no entry on chain` and `providers disagree` (another entry, one missing, the providers at different generations); --chain narrows it', async () => {
     wallet();
     const h = honest();
     primary = { generation: 1, entries: h.entries.filter((e) => e.chain !== 'near') };
@@ -630,21 +633,59 @@ describe('instant-signin:check-record (read only; the playbook fingerprint-recor
     let r = await instantSigninCheckRecord(MF, 'HANA-ABCD-EFGH', undefined, 'local D1', checkDeps());
     expect([r.stellar?.outcome, r.evm?.outcome, r.near?.outcome]).toEqual(['matches', 'providers disagree', 'no entry on chain']);
     expect(out.join('\n')).toContain('  evm: record confirmed; providers agree: no; providers disagree');
+    expect(out.join('\n')).toContain('  near: record on_chain; providers agree: yes; no entry on chain (a served record: a real difference)');
+    expect([r.evm?.real, r.near?.real]).toEqual([false, true]);
     second = { generation: 1, entries: h.entries.filter((e) => e.chain === 'stellar') };
     primary = h;
     r = await instantSigninCheckRecord(MF, 'HANA-ABCD-EFGH', 'near', 'local D1', checkDeps());
-    expect(r).toEqual({ near: { state: 'on_chain', outcome: 'providers disagree' } });
+    expect(r).toEqual({ near: { state: 'on_chain', outcome: 'providers disagree', real: false } });
     second = { ...h, generation: 2 };
     r = await instantSigninCheckRecord(MF, 'hu_cccccccccccccccccccccccccc', 'evm', 'local D1', checkDeps());
-    expect(r).toEqual({ evm: { state: 'confirmed', outcome: 'providers disagree' } });
+    expect(r).toEqual({ evm: { state: 'confirmed', outcome: 'providers disagree', real: false } });
+    clean();
+  });
+
+  it('`generation differs`, before any entry: the contract and the API at different generations (a release mismatch, never a real difference)', async () => {
+    wallet();
+    // Both providers agree on generation 2 (and on entries the API's generation-1 rows don't recompute to).
+    primary = second = { generation: 2, entries: [{ chain: 'evm', entry: new Array(32).fill(7) }] };
+    const r = await instantSigninCheckRecord(MF, 'HANA-ABCD-EFGH', undefined, 'local D1', checkDeps());
+    expect(r).toEqual({ stellar: { state: 'on_chain', outcome: 'generation differs', real: false }, evm: { state: 'confirmed', outcome: 'generation differs', real: false }, near: { state: 'on_chain', outcome: 'generation differs', real: false } });
+    expect(out.join('\n')).toContain('  evm: record confirmed; providers agree: yes; generation differs');
+    expect(out.join('\n')).toContain('No real difference (none on a served record).');
+    clean();
+  });
+
+  it('a record that isn’t served (refused, pending, disputed, withdrawn): its difference is printed as expected, never as a real one', async () => {
+    wallet({ stellar: 'pending', evm: 'on_chain', near: 'on_chain' });
+    db.exec("UPDATE wallet_fingerprints SET state = 'withdrawn', withdrawn_at = 9 WHERE chain = 'near'");
+    // The chain holds another entry for each (an earlier direct write, as a refused record has).
+    primary = second = { generation: 1, entries: (['stellar', 'evm', 'near'] as const).map((chain) => ({ chain, entry: entryOf(chain, ADDR[chain], 'dd'.repeat(32)) })) };
+    const r = await instantSigninCheckRecord(MF, 'HANA-ABCD-EFGH', undefined, 'local D1', checkDeps());
+    expect(r).toEqual({ stellar: { state: 'pending', outcome: 'differs', real: false }, evm: { state: 'on_chain', outcome: 'differs', real: true }, near: { state: 'withdrawn', outcome: 'differs', real: false } });
+    const text = out.join('\n');
+    expect(text).toContain('  stellar: record pending; providers agree: yes; differs (expected for a pending record: not a served record)');
+    expect(text).toContain('  near: record withdrawn; providers agree: yes; differs (expected for a withdrawn record: not a served record)');
+    expect(text).toContain('A real difference (a served record): evm.');
+    clean();
+  });
+
+  it('a refused record (its chain entry written by someone else first): `differs (expected for a refused record)`, no real difference', async () => {
+    wallet({ evm: 'pending' });
+    db.exec("UPDATE wallet_fingerprints SET state = 'refused' WHERE chain = 'evm'");
+    primary = second = { generation: 1, entries: [{ chain: 'evm', entry: entryOf('evm', '0x0000000000000000000000000000000000000002') }] };
+    const r = await instantSigninCheckRecord(MF, 'HANA-ABCD-EFGH', 'evm', 'local D1', checkDeps());
+    expect(r).toEqual({ evm: { state: 'refused', outcome: 'differs', real: false } });
+    expect(out.join('\n')).toContain('  evm: record refused; providers agree: yes; differs (expected for a refused record: not a served record)');
+    expect(out.join('\n')).toContain('No real difference (none on a served record).');
     clean();
   });
 
   it('a chain with no record at Journear says so (and what the chain holds)', async () => {
     wallet({ stellar: 'on_chain' });
     const r = await instantSigninCheckRecord(MF, 'HANA-ABCD-EFGH', undefined, 'local D1', checkDeps());
-    expect(r.evm).toEqual({ state: null, outcome: 'differs' });
-    expect(out.join('\n')).toContain('  evm: no record at Journear; providers agree: yes; an entry on chain, no record here');
+    expect(r.evm).toEqual({ state: null, outcome: 'differs', real: false });
+    expect(out.join('\n')).toContain('  evm: no record at Journear; providers agree: yes; an entry on chain, no record here (not a served record)');
     clean();
   });
 

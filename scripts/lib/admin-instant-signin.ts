@@ -537,7 +537,10 @@ export interface CheckRecordDeps {
 }
 
 /** What one chain's check found (never a salt, an entry or an address). */
-export type CheckOutcome = 'matches' | 'differs' | 'no entry on chain' | 'providers disagree';
+export type CheckOutcome = 'matches' | 'differs' | 'no entry on chain' | 'providers disagree' | 'generation differs';
+
+/** The states whose records the lookup serves: only a difference on one of these is a real one (an incident). */
+export const SERVED_STATES: readonly string[] = ['on_chain', 'confirmed'];
 
 export const ONE_PROVIDER =
   "instant-signin:check-record needs both NEAR providers (rpc and rpcFallback in envs/<env>.json): a record is only checked against an entry both agree on. This env has one: nothing checked";
@@ -564,24 +567,42 @@ export function parseChainView(v: unknown): ChainView | null {
 }
 
 /**
- * One chain's verdict: both providers must hold the same entry (and generation) before a record is judged; then the
- * entry recomputed from the row (`mine`, null when there is no row or it can't be recomputed) matches it or not.
+ * One chain's verdict: both providers must agree on the generation and hold the same entry before a record is judged.
+ * A chain generation other than the API's (`generation`) is `generation differs`, checked before any entry: the
+ * contract and the API are at different generations (a release mismatch, not a record problem; the vault treats it
+ * as `generation_differs` and reports nothing). Then the entry recomputed from the row (`mine`, null when there is no
+ * row or it can't be recomputed) matches it or not.
  */
 export function checkOutcome(p: ChainView, s: ChainView, chain: FingerprintChain, mine: Uint8Array | null, generation: number): CheckOutcome {
   const onP = p.entries.get(chain);
   const onS = s.entries.get(chain);
   if (p.generation !== s.generation) return 'providers disagree';
+  if (p.generation !== generation) return 'generation differs';
   if (onP === undefined && onS === undefined) return 'no entry on chain';
   if (onP === undefined || onS === undefined || !bytesEqual(onP, onS)) return 'providers disagree';
-  if (mine === null || p.generation !== generation || !bytesEqual(mine, onP)) return 'differs';
+  if (mine === null || !bytesEqual(mine, onP)) return 'differs';
   return 'matches';
+}
+
+/** True only for a real difference: `differs` or `no entry on chain` on a record the lookup serves. */
+export const isRealDifference = (state: string | null, outcome: CheckOutcome): boolean =>
+  state !== null && SERVED_STATES.includes(state) && (outcome === 'differs' || outcome === 'no entry on chain');
+
+/** The line's verdict, saying when a difference is expected (a record that isn't served) and so not an incident. */
+function verdictText(state: string | null, outcome: CheckOutcome): string {
+  if (state === null) return outcome === 'differs' ? 'an entry on chain, no record here (not a served record)' : outcome;
+  if (SERVED_STATES.includes(state)) return isRealDifference(state, outcome) ? `${outcome} (a served record: a real difference)` : outcome;
+  if (outcome === 'differs' || outcome === 'no entry on chain') return `${outcome} (expected for a ${state} record: not a served record)`;
+  return `${outcome} (not a served record)`;
 }
 
 /**
  * instant-signin:check-record <support id | hu_… | u1_…> [--chain stellar|evm|near]: reads the wallet's fingerprint
  * rows, reads `get_wallet_fingerprints` for its path (the account root's, as the contract stores it) on BOTH of the
  * env's providers, recomputes each row's entry here, and prints per chain only the row's state, whether the providers
- * agree, and `matches` / `differs` / `no entry on chain` / `providers disagree`. Never the salt, an entry, an address,
+ * agree, and `matches` / `differs` / `no entry on chain` / `providers disagree` / `generation differs`, marking a
+ * difference on a record that isn't served (pending, refused, disputed, withdrawn) as expected, and naming the real
+ * ones (a difference on an `on_chain` or `confirmed` record). Never the salt, an entry, an address,
  * the path or a sub. Read only: it writes nothing, and works whatever the env's switch says. Refuses an env with one
  * provider. Returns the outcomes (tests).
  */
@@ -591,7 +612,7 @@ export async function instantSigninCheckRecord(
   chainArg: string | undefined,
   where: string,
   deps: CheckRecordDeps,
-): Promise<Partial<Record<FingerprintChain, { state: string | null; outcome: CheckOutcome }>>> {
+): Promise<Partial<Record<FingerprintChain, { state: string | null; outcome: CheckOutcome; real: boolean }>>> {
   if (!m.rpcFallback) throw new CliError(ONE_PROVIDER);
   const q = query === undefined ? null : parseSupportQuery(query);
   if (!q) throw new CliError('instant-signin:check-record takes a Support ID (HANA-XXXX-XXXX), a User ID (u1_…) or an internal id (hu_…)');
@@ -626,7 +647,7 @@ export async function instantSigninCheckRecord(
   };
   const [p, s] = await Promise.all([read(deps.views.primary, 'first (rpc)'), read(deps.views.second, 'second (rpcFallback)')]);
   deps.log(`instant-signin:check-record in ${m.name} (${where}, signer ${m.signer}): ${user.supportId} in scope ${user.scopeId}, generation ${FINGERPRINT_GENERATION} (on chain: ${p.generation === s.generation ? p.generation : 'the providers disagree'})`);
-  const result: Partial<Record<FingerprintChain, { state: string | null; outcome: CheckOutcome }>> = {};
+  const result: Partial<Record<FingerprintChain, { state: string | null; outcome: CheckOutcome; real: boolean }>> = {};
   for (const chain of chains) {
     const row = rows.find((r) => r.chain === chain);
     let mine: Uint8Array | null = null;
@@ -643,10 +664,13 @@ export async function instantSigninCheckRecord(
     const outcome = checkOutcome(p, s, chain, mine, FINGERPRINT_GENERATION);
     mine?.fill(0);
     const agree = outcome === 'providers disagree' ? 'no' : 'yes';
-    result[chain] = { state: row?.state ?? null, outcome };
-    deps.log(`  ${chain}: ${row ? `record ${row.state}` : 'no record at Journear'}; providers agree: ${agree}; ${row ? outcome : outcome === 'providers disagree' ? outcome : outcome === 'no entry on chain' ? 'no entry on chain' : 'an entry on chain, no record here'}`);
+    const state = row?.state ?? null;
+    result[chain] = { state, outcome, real: isRealDifference(state, outcome) };
+    deps.log(`  ${chain}: ${row ? `record ${row.state}` : 'no record at Journear'}; providers agree: ${agree}; ${verdictText(state, outcome)}`);
   }
   for (const r of rows) r.salt = '';
-  deps.log('Read only: nothing was changed. Switch the environment off only if a record really differs (playbook fingerprint-record-unverified).');
+  const real = Object.entries(result).filter(([, v]) => v.real).map(([c]) => c);
+  deps.log(real.length ? `A real difference (a served record): ${real.join(', ')}. Follow the playbook fingerprint-record-unverified.` : 'No real difference (none on a served record).');
+  deps.log('Read only: nothing was changed.');
   return result;
 }

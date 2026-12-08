@@ -129,7 +129,8 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
                Each of these writes one audit line; dry run without --yes
   instant-signin:check-record <HANA-XXXX-XXXX | hu_… | u1_…> [--chain stellar|evm|near]   read only: for each of the
                wallet's records, its state, whether both NEAR providers agree, and matches / differs / no entry on
-               chain / providers disagree (recomputed here; never a salt, an entry or an address shown). Needs rpcFallback
+               chain / providers disagree / generation differs (recomputed here; never a salt, an entry or an address
+               shown); a difference is real only on an on_chain or confirmed record. Needs rpcFallback
   home:listing --scope <scope id> (--quiet | --normal) [--yes]
                a scope's quieter listing in Hana Home (D98): it then appears only for a search of its full app name, by
                its link, or for its own users; never removed. Dry run without --yes

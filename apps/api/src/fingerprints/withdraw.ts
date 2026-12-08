@@ -40,9 +40,11 @@
 //     faulty vault or Home release across busy apps trips this; a faulty release in a quiet env is held and alerted,
 //     not switched off, until staff act (accepted in D986). A report is spike-counted only when the reported record
 //     had been on chain at least SPIKE_RECORD_AGE_MS (24 h) when reported (`spike_counted`, migration 0042; the Tech
-//     Lead's decision of 2026-12-09, D986): an attacker's reporting wallets must be a day old for every round, while a
-//     faulty release still trips it on returning people's records. Its blind spot: in the first day after an env's
-//     first records no report counts towards a switch-off (the holds still work). Only this rule uses the age.
+//     Lead's decision of 2026-12-09, D986): it removes the cheapest attack (reporting wallets minutes old) and forces a
+//     day of preparation once; it does not slow repeats (a pool of day-old wallets can switch the env off again each
+//     time it is switched on, about 15 used up a round), while a faulty release still trips it on returning people's
+//     records. Its blind spot: in the first day after an env's first records no report counts towards a switch-off (the
+//     holds still work). Only this rule uses the age.
 //   - Every scope's reports are held (`*`) without switching anything off once HOLD_ALL_SCOPES scopes' reports were held
 //     in the hour (re-review A4, inside D986): each later report disputes only its own record, lookups and confirms go
 //     on, one alert (level `all_scopes`). Before any hold, up to max(5, 1%) reports per scope are final.

@@ -9,6 +9,7 @@
 // origin's whole static-assets root (apps/api wrangler.auth.jsonc; the vault origin's is `<env>/vault`, so neither
 // origin can serve the other's files):
 //   login.html, login/email.html, login/callback.html, approve.html, export.html   static HTML: a <meta> CSP, one stylesheet, one module,
+//                                                               the module's chunks as modulepreload links (D979),
 //                                                               and the build id (`<meta name="hana-build">`, D384)
 //   assets/*.js, assets/*.css                                   content-hashed bundles (no inline script or style),
 //                                                               served at /assets/…
@@ -105,7 +106,7 @@ const NOSCRIPT = `${BRAND.product} needs JavaScript to continue.`;
  * One page's HTML: no inline script or style, nothing from another origin. `buildId` is the build id (D384), which
  * `deploy-check` reads from `{authOrigin}/login`; the bundles stay content-hashed by their code alone.
  */
-export function pageHtml(env: HanaEnv, page: AuthPage, script: string, stylesheet: string, buildId: string): string {
+export function pageHtml(env: HanaEnv, page: AuthPage, script: string, stylesheet: string, buildId: string, preload: readonly string[] = []): string {
   return [
     '<!doctype html>',
     // No auto-translation (AUTH-4): a translator could reword a signing request, and would send an exported key to
@@ -121,6 +122,9 @@ export function pageHtml(env: HanaEnv, page: AuthPage, script: string, styleshee
     `<title>${escapeAttr(page.title)}</title>`,
     `<link rel="stylesheet" href="${escapeAttr(stylesheet)}">`,
     `<script type="module" src="${escapeAttr(script)}"></script>`,
+    // D979: the module's own chunks, asked for at once instead of after the module is read (same origin, script-src
+    // 'self'; content-hashed names, so a page always names the chunks of its own build).
+    ...preload.map((chunk) => `<link rel="modulepreload" href="${escapeAttr(chunk)}">`),
     '</head>',
     isPopup(page)
       ? `<body class="popup"><div class="jp-modal popup-modal"><main id="app"><noscript>${NOSCRIPT}</noscript></main>${PASSPORT_BADGE}</div></body>`
@@ -128,6 +132,24 @@ export function pageHtml(env: HanaEnv, page: AuthPage, script: string, styleshee
     '</html>',
     '',
   ].join('\n');
+}
+
+/**
+ * D979: every chunk an entry's bundle imports statically, directly or through another chunk, in the order first met
+ * (output paths as esbuild names them). Dynamic imports are left out: they load only when the page asks for them.
+ */
+export function staticChunks(outputs: Record<string, { imports: readonly { path: string; kind: string }[] }>, entry: string): string[] {
+  const seen = new Set<string>();
+  const queue = [entry];
+  while (queue.length > 0) {
+    const out = queue.shift() as string;
+    for (const i of outputs[out]?.imports ?? []) {
+      if (i.kind !== 'import-statement' || !i.path.endsWith('.js') || seen.has(i.path) || i.path === entry) continue;
+      seen.add(i.path);
+      queue.push(i.path);
+    }
+  }
+  return [...seen];
 }
 
 /** The licence files of the brand's fonts esbuild emitted (by the source file each output came from). */
@@ -145,8 +167,8 @@ export interface BuiltEnv {
   env: string;
   /** The auth origin's assets root, `<outRoot>/<env>/auth`. */
   dir: string;
-  /** Page name → its script and stylesheet URL paths. */
-  pages: Record<AuthPage['name'], { file: string; script: string; stylesheet: string }>;
+  /** Page name → its script and stylesheet URL paths, and the chunks its page preloads (D979). */
+  pages: Record<AuthPage['name'], { file: string; script: string; stylesheet: string; preload: string[] }>;
   /** The build id in every page's `<meta name="hana-build">`. */
   buildId: string;
 }
@@ -188,7 +210,12 @@ export async function buildAuthPages(env: HanaEnv, outRoot: string = PAGES_DIST,
   });
   const url = (out: string) => `/${relative(dir, join(webRoot, out)).split('\\').join('/')}`;
   const byEntry = new Map<string, string>();
-  for (const [out, meta] of Object.entries(result.metafile.outputs)) if (meta.entryPoint) byEntry.set(meta.entryPoint, url(out));
+  const outputOf = new Map<string, string>();
+  for (const [out, meta] of Object.entries(result.metafile.outputs)) {
+    if (!meta.entryPoint) continue;
+    byEntry.set(meta.entryPoint, url(out));
+    outputOf.set(meta.entryPoint, out);
+  }
   const stylesheet = byEntry.get('src/auth/auth.css');
   if (!stylesheet) throw new Error('esbuild produced no stylesheet');
   // The fonts' licences (SIL OFL 1.1) beside them, as the licence asks of a copy: one per family shipped.
@@ -199,9 +226,10 @@ export async function buildAuthPages(env: HanaEnv, outRoot: string = PAGES_DIST,
   for (const page of AUTH_PAGES) {
     const script = byEntry.get(ENTRIES[page.name]);
     if (!script) throw new Error(`esbuild produced no bundle for ${page.name}`);
+    const preload = staticChunks(result.metafile.outputs, outputOf.get(ENTRIES[page.name]) as string).map(url);
     mkdirSync(dirname(join(dir, page.file)), { recursive: true });
-    writeFileSync(join(dir, page.file), pageHtml(env, page, script, stylesheet, buildId));
-    pages[page.name] = { file: page.file, script, stylesheet };
+    writeFileSync(join(dir, page.file), pageHtml(env, page, script, stylesheet, buildId, preload));
+    pages[page.name] = { file: page.file, script, stylesheet, preload };
   }
   return { env: env.name, dir, pages, buildId };
 }

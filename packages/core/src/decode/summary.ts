@@ -109,8 +109,8 @@ export interface SummaryWarning {
   readonly lead?: SummaryText;
   /**
    * What a screen reader reads for the bullet (`short`) instead, when the bullet names a value the page shows by a
-   * short form it hides from screen readers (D859): a whole sentence without the value, which is read in its row
-   * (D978: "Journear doesn't know this program. …").
+   * short form it hides from screen readers: a whole sentence without the value, which is read in full in its own row
+   * ("Journear doesn't know this program. It could take your money or tokens.").
    */
   readonly spoken?: SummaryText;
 }

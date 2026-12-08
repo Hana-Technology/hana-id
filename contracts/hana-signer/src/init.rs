@@ -86,6 +86,7 @@ impl HanaSigner {
             exit_clients: vec![],
             pending_exit_clients: vec![],
             exit_window: crate::exit::ExitWindow::default(),
+            wallet_fingerprints: LookupMap::new(StorageKey::WalletFingerprints),
         };
         for public_key in updater_keys {
             this.install_updater_key(public_key).detach();

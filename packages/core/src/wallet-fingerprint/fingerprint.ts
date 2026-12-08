@@ -245,15 +245,53 @@ function cofactorlessHolds(signature: Uint8Array, message: Uint8Array, publicKey
 }
 
 /**
+ * The Ed25519 public keys the contract refuses as session keys (D987; `contracts/hana-signer/src/sessions.rs`
+ * `SMALL_ORDER_ED25519_KEYS`): the eight small-order points in their canonical encodings, then the identity and the
+ * order-2 point (x = 0) with the sign bit set. Hex, little-endian as sent.
+ */
+export const SMALL_ORDER_ED25519_KEYS_HEX: readonly string[] = Object.freeze([
+  '0100000000000000000000000000000000000000000000000000000000000000',
+  'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  '0000000000000000000000000000000000000000000000000000000000000000',
+  '0000000000000000000000000000000000000000000000000000000000000080',
+  '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05',
+  '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85',
+  'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a',
+  'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa',
+  '0100000000000000000000000000000000000000000000000000000000000080',
+  'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+]);
+
+const ED25519_P = 2n ** 255n - 19n;
+
+/**
+ * True for a 32-byte Ed25519 public key the contract refuses (D987): one of SMALL_ORDER_ED25519_KEYS_HEX, or an
+ * encoding whose y (the low 255 bits, little-endian) is not below p = 2^255 − 19. The same rule as the contract's
+ * `ed25519_key_is_weak`, so the API and the contract refuse the same keys whatever the signature library does. Input
+ * that isn't 32 bytes (or isn't a Uint8Array) is not a usable key either: true, so a caller that checks only this
+ * refuses it.
+ */
+export function isWeakEd25519PublicKey(key: Uint8Array): boolean {
+  if (!(key instanceof Uint8Array) || key.length !== 32) return true;
+  let hex = '';
+  let y = 0n;
+  for (let i = 0; i < 32; i++) hex += key[i]!.toString(16).padStart(2, '0');
+  for (let i = 31; i >= 0; i--) y = (y << 8n) | BigInt(i === 31 ? key[i]! & 0x7f : key[i]!);
+  return SMALL_ORDER_ED25519_KEYS_HEX.includes(hex) || y >= ED25519_P;
+}
+
+/**
  * True when `signature` is the session key's (raw 32-byte Ed25519 public key) over walletFingerprintWriteMessage(i).
- * False for any malformed input. Two checks, both needed: @noble/curves' with zip215 off (A and R canonical
- * encodings, 0 ≤ S < L, a small-order public key refused, the cofactored equation), then the cofactorless equation
- * (cofactorlessHolds), so a signature the API relays is one the contract's `env::ed25519_verify` accepts too: a
- * signature whose R has a small-order part passes noble but fails on chain, which would spend a relay on a refusal.
- * The vectors' `refused_signatures` list the edge cases and the contract's answer to each.
+ * False for any malformed input, and for a key the contract refuses (`isWeakEd25519PublicKey`, D987). Two checks,
+ * both needed: @noble/curves' with zip215 off (A and R canonical encodings, 0 ≤ S < L, a small-order public key
+ * refused, the cofactored equation), then the cofactorless equation (cofactorlessHolds), so a signature the API relays
+ * is one the contract's `env::ed25519_verify` accepts too: a signature whose R has a small-order part passes noble but
+ * fails on chain, which would spend a relay on a refusal (re-review of PR 248, B3). The vectors' `refused_signatures`
+ * are refused by both, pinned by the contract's tests.
  */
 export function verifyWalletFingerprintWrite(sessionPublicKey: Uint8Array, i: WalletFingerprintWriteInput, signature: Uint8Array): boolean {
   if (!(sessionPublicKey instanceof Uint8Array) || sessionPublicKey.length !== 32) return false;
+  if (isWeakEd25519PublicKey(sessionPublicKey)) return false;
   if (!(signature instanceof Uint8Array) || signature.length !== 64) return false;
   try {
     const message = walletFingerprintWriteMessage(i);

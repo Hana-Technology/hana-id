@@ -16,7 +16,7 @@ use near_sdk::{env, near, AccountId, Allowance, CryptoHash, Gas, NearToken, Prom
 use crate::{events, DelayChange, HanaSigner, HanaSignerExt};
 
 /// Layout version of the state this code reads and writes (`HanaSigner::state_version`).
-pub const STATE_VERSION: u32 = 4;
+pub const STATE_VERSION: u32 = 5;
 pub const MAX_ISSUER_KEY_DELAY_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 pub const MAX_GOVERNANCE_DELAY_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 pub const MAX_WATCHDOGS: usize = 3;
@@ -416,6 +416,12 @@ impl HanaSigner {
     /// Tracks `public_key` as pending and adds it to this account with the fixed updater permission; the callback
     /// confirms it (moves it to `updater_keys`) if the `AddKey` succeeded, else drops it.
     pub(crate) fn install_updater_key(&mut self, public_key: PublicKey) -> Promise {
+        // An Ed25519 key (curve byte 0, then 32 bytes) must not be small-order or non-canonical (D987): such an access
+        // key could be usable by anyone. Other key types are unchanged.
+        if let [0, key @ ..] = public_key.as_bytes() {
+            let key: &[u8; 32] = key.try_into().unwrap_or_else(|_| env::panic_str("Updater key is malformed"));
+            assert!(!crate::sessions::ed25519_key_is_weak(key), "Updater key is small-order or not canonical");
+        }
         assert!(!self.updater_keys.contains(&public_key) && !self.pending_updater_keys.contains(&public_key), "Already an updater key");
         assert!(self.updater_keys.len() + self.pending_updater_keys.len() < MAX_UPDATER_KEYS, "Too many updater keys");
         self.pending_updater_keys.push(public_key.clone());

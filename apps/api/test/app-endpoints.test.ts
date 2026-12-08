@@ -50,10 +50,12 @@ describe('POST /v1/sessions', () => {
     });
     expect(near.viewCalls).toEqual([
       { method: 'scope_for_client', args: { provider: 'google', aud } },
+      // D983: get_config starts beside scope_for_client (the one read the governance check below joins). An own
+      // client: no get_scope.
+      { method: 'get_config', args: {} },
       // The session key must not be in use already.
       { method: 'session_key_in_use', args: { session_public_key: req.sessionPublicKey } },
-      // Governance, alongside: not paused, and the token's kid is active on chain.
-      { method: 'get_config', args: {} },
+      // Governance, alongside: not paused (the get_config above), and the token's kid is active on chain.
       { method: 'get_issuer', args: { provider: 'google' } },
       // D979: the identity's standing, read beside get_config (the verified token's sub); links aren't open on this
       // chain, so its answer is dropped unused, as when it wasn't read.
@@ -70,8 +72,9 @@ describe('POST /v1/sessions', () => {
     const exec = { waitUntil: (p: Promise<unknown>) => void pending.push(p), passThroughOnException: () => undefined, props: {} } as unknown as ExecutionContext;
     const res = await call('/v1/sessions', { headers: appHeaders(app), body: await sessionBody(app.scope, aud), exec });
     expect(res.status).toBe(200);
-    // The JWKS fetch and the token's kid (key lead time, key-observations.ts), then usage: all after the response.
-    expect(pending).toHaveLength(3);
+    // The JWKS fetch and the token's kid (key lead time, key-observations.ts), the scope check's early reads (D983:
+    // settled under waitUntil), then usage: all after the response.
+    expect(pending).toHaveLength(4);
     expect(usage(app.id)).toEqual([]);
     await Promise.all(pending);
     expect(usage(app.id)).toEqual(['session ok']);

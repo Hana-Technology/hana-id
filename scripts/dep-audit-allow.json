@@ -94,5 +94,27 @@
     ],
     "reviewBy": "2026-12-31",
     "reason": "crypto-bigint 0.5.5 through near-sdk (unit-testing) > near-vm-runner > p256, host unit-test builds only: cargo tree --target wasm32-unknown-unknown -e normal -i crypto-bigint prints nothing for hana-signer, so it is not in the contract wasm, and the unit-test VM handles no secret. The fix (0.7.6) is out of p256 0.13's reach. Arrived with the toolchain step (near-sdk 5.30.2)."
+  },
+  "RUSTSEC-2026-0650": {
+    "where": [
+      "contracts/hana-signer/Cargo.lock",
+      "contracts/integration-tests/Cargo.lock",
+      "contracts/mock-mpc/Cargo.lock",
+      "contracts/hana-guestbook/Cargo.lock",
+      "contracts/hana-stamps/Cargo.lock"
+    ],
+    "reviewBy": "2026-12-15",
+    "reason": "serde_json 1.0.154 (D975). Every build here has serde_json without its raw_value feature: cargo tree -e features -i serde_json, for wasm32-unknown-unknown and for --target all with dev-dependencies, names raw_value 0 times in all five lockfiles. The re-parse of a \"$serde_json::private::RawValue\" key that bypasses the depth limit is behind #[cfg(feature = \"raw_value\")] in 1.0.154 (src/value/de.rs:131-134, 1364-1365, 1378-1379; src/de.rs:1284, 1726-1729), so it is not compiled in. Fixed in 1.0.157, published 2026-12-07 03:08 UTC: held back by the 7-day release age (D966) until 2026-12-14 03:08 UTC; then hana-signer, mock-mpc and integration-tests move to it and drop out of this entry. hana-guestbook and hana-stamps stay on 1.0.154: their Cargo.lock is pinned by sha256 in packages/core/src/reviewed-near-calls.ts and their sandbox-dev copies are locked; their place here is renewed to 2026-12-31 then (one reviewBy per entry, so all five carry the earlier date now)."
+  },
+  "RUSTSEC-2026-0649": {
+    "where": [
+      "contracts/hana-signer/Cargo.lock",
+      "contracts/integration-tests/Cargo.lock",
+      "contracts/mock-mpc/Cargo.lock",
+      "contracts/hana-guestbook/Cargo.lock",
+      "contracts/hana-stamps/Cargo.lock"
+    ],
+    "reviewBy": "2026-12-15",
+    "reason": "serde_json 1.0.154 (D975). RawValue exists only with serde_json's raw_value feature (src/value/mod.rs:108-110, src/lib.rs:440 in 1.0.154), which no build here enables (cargo tree -e features -i serde_json, wasm32 and --target all: 0 times in all five lockfiles), and nothing uses RawValue: no RawValue or raw_value in the repo's Rust or Cargo.toml files, nor in near-sdk 5.30.2 / 5.24.0 or near-sdk-macros. Fixed in 1.0.157 (2026-12-07 03:08 UTC), held back by the 7-day release age (D966) until 2026-12-14 03:08 UTC; then hana-signer, mock-mpc and integration-tests move to it and drop out of this entry. hana-guestbook and hana-stamps stay on 1.0.154 (Cargo.lock pinned by sha256 in packages/core/src/reviewed-near-calls.ts, their sandbox-dev copies locked) and are renewed to 2026-12-31 then (one reviewBy per entry, so all five carry the earlier date now)."
   }
 }

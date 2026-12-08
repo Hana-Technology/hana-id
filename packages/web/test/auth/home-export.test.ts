@@ -868,16 +868,14 @@ describe('D967: an address is hidden until the wallet is opened here; “Show my
       await openForAddresses(h);
       await until(() => h.withdrawals().length === 2, 'the withdrawals');
       await h.page.idle();
-      // Sent side by side (each signs on its own), so in either order.
-      const byChain = (a: Record<string, unknown>, b: Record<string, unknown>) => String(a.chain).localeCompare(String(b.chain));
-      expect(h.withdrawals().sort(byChain)).toEqual([
-        { scopeId: SCOPE, chain: 'near', address: w.near },
-        { scopeId: SCOPE, chain: 'stellar', address: w.stellar },
-      ]);
+      // The two calls are sent side by side (each signs on its own), so they may arrive in either order: both are
+      // checked, each body byte for byte, without assuming which came first.
       // Exactly the three fields, in this order (the key signs these bytes), and never the record's address.
       const bodies = h.fetches.filter((f) => f.url.pathname === '/v1/home/fingerprint-withdraw');
-      const stellarBody = bodies.map((b) => new TextDecoder().decode(b.body!)).find((t) => t.includes('"stellar"'));
-      expect(stellarBody).toBe(JSON.stringify({ scopeId: SCOPE, chain: 'stellar', address: w.stellar }));
+      expect(bodies).toHaveLength(2);
+      expect(bodies.map((b) => new TextDecoder().decode(b.body!)).sort()).toEqual(
+        [JSON.stringify({ scopeId: SCOPE, chain: 'stellar', address: w.stellar }), JSON.stringify({ scopeId: SCOPE, chain: 'near', address: w.near })].sort(),
+      );
       for (const b of bodies) {
         expect(b.method).toBe('POST');
         expect(b.header).not.toBeNull();

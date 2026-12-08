@@ -5,7 +5,9 @@
 //
 // The entry, one per chain (spec "The fingerprint"):
 //
-//   entry = SHA-256( "hana-id/wallet-fingerprint/v1"     29 ASCII bytes, no length prefix, no terminator
+//   entry = SHA-256( "hana-id/wallet-fingerprint/v1"     29 ASCII bytes, no length prefix
+//                  ‖ 0x00                                 ends the text (as "hana-id/wallet-record/v1" ‖ 0x00)
+//                                                         (added after PR 242's review, 2026-12-08)
 //                  ‖ salt                                 32 bytes, made by the API
 //                  ‖ borsh(signer)                        the hana-signer account id
 //                  ‖ borsh(path)                          scope#provider#sub#key_index, as the session stores it
@@ -23,13 +25,19 @@
 //
 // borsh(s) is u32 LE byte length ‖ UTF-8 (bytes.ts borshString). `count ‖ count × (borsh(chain) ‖ entry)` is exactly
 // Borsh's `Vec<(String, [u8; 32])>`. Every variable-length part carries its length and every other part has a fixed
-// size, so no two different inputs give the same bytes. The entries go into the payload in the order given: the spec
-// fixes no order (reported with piece 1; the contract decides).
+// size, so no two different inputs give the same bytes. Every text must be well-formed UTF-16 (no lone surrogate):
+// UTF-8 encoding would turn one into U+FFFD, so two different strings would give the same bytes.
+//
+// The entries of a write are in the fixed list's order, stellar, evm, near; a subset keeps that order ([evm, near]
+// is a write, [near, evm] is refused), so a set of entries has exactly one payload (spec "What authorises a write"
+// item 4). The builders take any u32 for the generation and the derivation version, so the vectors can show that
+// each value gives another entry; the contract puts its own generation (1) into the payload, accepts only the
+// derivation versions in its list ([1]) and never 0 for either.
 //
 // Domain separation (each point has a test in test/wallet-fingerprint.test.ts):
-// - The entry's text is prefix-free against every other "hana-id…/vN" text in the repository (a test scans the
-//   sources), so no other hash in the system has an entry's preimage. It has no terminator, so that scan is what keeps
-//   it separate: a later text that starts with it (say "…/v1x") would break it, and the test fails on one.
+// - The entry's text is followed by 0x00, which no domain text contains, so a later text that starts with it (say
+//   "…/v10") still can't give an entry's preimage. It is also prefix-free against every other "hana-id…/vN" text in the
+//   repository (a test scans the sources).
 // - The payload's prefix "hana-id-wallet-fp-v1:" differs, within the first 9 bytes, from every other payload a session
 //   key signs under "hana-id-session-v1:" ("hana-id-ckd-v1:", "hana-id-ckd-link-v1:", "hana-id-ckd-passkey-v1:",
 //   "hana-id-create-v1:", "hana-id-create-passkey-v1:", "revoke"), so no two of them have the same SHA-256 and no
@@ -41,10 +49,10 @@
 // entry, and a later reader would see that as a mismatch, not as a typo.
 import { ed25519 } from '@noble/curves/ed25519';
 import { STRKEY_VERSION, checksumEvmAddress, decodeStrKey, isNearAccountId, isNearImplicitAccountId, parseEvmAddress } from '../addresses.ts';
-import { type Bytes, borshString, concatBytes, sha256, toBytes, u32le, utf8, utf8Length } from '../bytes.ts';
+import { type Bytes, borshString, concatBytes, sha256, toBytes, u32le, utf8, utf8Length, zero } from '../bytes.ts';
 import { KEY_INDEX_LIMIT, sessionMessage } from '../layouts.ts';
 
-/** The entry's leading text (29 ASCII bytes, hashed with no length prefix and no terminator). A changed layout is "…/v2". */
+/** The entry's leading text (29 ASCII bytes, hashed with no length prefix, then a 0x00 byte). A changed layout is "…/v2". */
 export const WALLET_FINGERPRINT_DOMAIN = 'hana-id/wallet-fingerprint/v1';
 /** The write payload's leading text. */
 export const WALLET_FINGERPRINT_WRITE_PREFIX = 'hana-id-wallet-fp-v1:';
@@ -91,15 +99,23 @@ export interface WalletFingerprintWriteInput {
   path: string;
   generation: number;
   derivationVersion: number;
-  /** 1 to 3 entries, no chain twice, in the order they are sent. */
+  /** 1 to 3 entries in the fixed list's order (stellar, evm, near; a subset keeps it), no chain twice. */
   entries: readonly WalletFingerprintEntry[];
 }
 
 export const isFingerprintChain = (v: unknown): v is FingerprintChain => typeof v === 'string' && (FINGERPRINT_CHAINS as readonly string[]).includes(v);
 
+/** A lone UTF-16 surrogate: UTF-8 encoding turns it into U+FFFD, so two strings would give the same bytes. */
+const LONE_SURROGATE = /\p{Cs}/u;
+
+function checkText(s: unknown, what: string): asserts s is string {
+  if (typeof s !== 'string') throw new Error(`${what} must be a string`);
+  if (LONE_SURROGATE.test(s)) throw new Error(`${what} is not well-formed text`);
+}
+
 /** True only for `address` in `chain`'s canonical form (the text itself, never a normalised copy). */
 export function isCanonicalFingerprintAddress(chain: FingerprintChain, address: unknown): address is string {
-  if (typeof address !== 'string') return false;
+  if (typeof address !== 'string' || LONE_SURROGATE.test(address)) return false;
   try {
     if (chain === 'stellar') {
       // 56 characters of [A-Z2-7] are exactly 35 bytes with no spare bits, so a checked StrKey has one spelling.
@@ -123,12 +139,14 @@ function checkU32(n: unknown, what: string): asserts n is number {
 }
 
 function checkSigner(signer: unknown): asserts signer is string {
+  checkText(signer, 'signer');
   if (!isNearAccountId(signer)) throw new Error('signer must be a NEAR account id');
 }
 
 /** `scope#provider#sub#key_index` with four non-empty parts and a decimal key_index (0..2^31 − 1, no leading zero). */
 function checkPath(path: unknown): asserts path is string {
-  if (typeof path !== 'string' || path.length === 0 || utf8Length(path) > MAX_PATH_BYTES) throw new Error('path must be a session path');
+  checkText(path, 'path');
+  if (path.length === 0 || utf8Length(path) > MAX_PATH_BYTES) throw new Error('path must be a session path');
   const parts = path.split('#');
   if (parts.length !== 4 || parts.some((p) => p.length === 0)) throw new Error('path must be scope#provider#sub#key_index');
   const keyIndex = parts[3]!;
@@ -150,6 +168,7 @@ export function walletFingerprintPreimage(i: WalletFingerprintInput): Bytes {
   if (!(i.salt instanceof Uint8Array) || i.salt.length !== FINGERPRINT_SALT_BYTES) throw new Error(`salt must be ${FINGERPRINT_SALT_BYTES} bytes`);
   return concatBytes(
     utf8(WALLET_FINGERPRINT_DOMAIN),
+    Uint8Array.of(0),
     toBytes(i.salt),
     borshString(i.signer),
     borshString(i.path),
@@ -160,21 +179,33 @@ export function walletFingerprintPreimage(i: WalletFingerprintInput): Bytes {
   );
 }
 
-/** The 32-byte entry: SHA-256 of walletFingerprintPreimage. */
-export const walletFingerprint = (i: WalletFingerprintInput): Bytes => sha256(walletFingerprintPreimage(i));
+/** The 32-byte entry: SHA-256 of walletFingerprintPreimage. The preimage (it holds the salt) is zeroed once hashed. */
+export function walletFingerprint(i: WalletFingerprintInput): Bytes {
+  const preimage = walletFingerprintPreimage(i);
+  try {
+    return sha256(preimage);
+  } finally {
+    zero(preimage);
+  }
+}
 
-/** The write payload (layout in the header). Throws on a malformed input, 0 or more than 3 entries, or a repeated chain. */
+/**
+ * The write payload (layout in the header). Throws on a malformed input, 0 or more than 3 entries, a repeated chain, or
+ * entries out of the fixed list's order.
+ */
 export function walletFingerprintWritePayload(i: WalletFingerprintWriteInput): Bytes {
   checkHeader(i);
   if (!Array.isArray(i.entries) || i.entries.length < 1 || i.entries.length > FINGERPRINT_MAX_ENTRIES) {
     throw new Error(`A write carries 1 to ${FINGERPRINT_MAX_ENTRIES} entries`);
   }
-  const seen = new Set<string>();
   const parts: Uint8Array[] = [];
+  let previous = -1;
   for (const e of i.entries) {
     checkChain(e?.chain);
-    if (seen.has(e.chain)) throw new Error('A chain appears twice');
-    seen.add(e.chain);
+    const at = FINGERPRINT_CHAINS.indexOf(e.chain);
+    if (at === previous) throw new Error('A chain appears twice');
+    if (at < previous) throw new Error('Entries must be in the order stellar, evm, near');
+    previous = at;
     if (!(e.entry instanceof Uint8Array) || e.entry.length !== FINGERPRINT_ENTRY_BYTES) throw new Error(`An entry must be ${FINGERPRINT_ENTRY_BYTES} bytes`);
     parts.push(borshString(e.chain), toBytes(e.entry));
   }
@@ -193,8 +224,11 @@ export function walletFingerprintWritePayload(i: WalletFingerprintWriteInput): B
 export const walletFingerprintWriteMessage = (i: WalletFingerprintWriteInput): Bytes => sessionMessage(WALLET_FINGERPRINT_WRITE_COUNTER, walletFingerprintWritePayload(i));
 
 /**
- * True when `signature` is the session key's (raw 32-byte Ed25519 public key, strict RFC 8032 as the contract) over
- * walletFingerprintWriteMessage(i). False for any malformed input.
+ * True when `signature` is the session key's (raw 32-byte Ed25519 public key) over walletFingerprintWriteMessage(i).
+ * False for any malformed input. The check is @noble/curves' with zip215 off: A and R must be canonical encodings,
+ * 0 ≤ S < L, a small-order public key is refused, and the equation is the cofactored one. Whether the contract
+ * (`env::ed25519_verify`) agrees on every edge case is not verified here: the vectors' `refused_signatures` list the
+ * cases, and piece 2 pins the contract's answer to each.
  */
 export function verifyWalletFingerprintWrite(sessionPublicKey: Uint8Array, i: WalletFingerprintWriteInput, signature: Uint8Array): boolean {
   if (!(sessionPublicKey instanceof Uint8Array) || sessionPublicKey.length !== 32) return false;

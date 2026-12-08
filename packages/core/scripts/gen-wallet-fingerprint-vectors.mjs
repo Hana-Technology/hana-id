@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Writes test/vectors/wallet-fingerprint-v1.json: worked examples of instant sign-in's wallet fingerprint
 // (docs/instant-signin-spec.md "The fingerprint" and "What authorises a write"; D982 piece 1): each chain's entry, the
-// write payload, the counter-0 session message and a signature over it, the inputs that must give other entries, and
-// the inputs that must be refused. An independent implementation (node:crypto and Buffer only, its own StrKey encoder;
+// write payload, the counter-0 session message and a signature over it, the inputs that must give other entries, the
+// inputs and writes that must be refused, and signatures that must not verify (refused_signatures, for the contract). An independent implementation (node:crypto and Buffer only, its own StrKey encoder;
 // the EVM addresses are EIP-55's own examples, so no keccak is needed here) that src/wallet-fingerprint must agree with
 // byte for byte (test/wallet-fingerprint.test.ts), and that the contract's tests are to read unchanged (piece 2).
 // Test-only keys; the file's SHA-256 is pinned in the test.
@@ -88,7 +88,8 @@ const OTHER_EVM = '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359';
 const base = (chain) => ({ signer: SIGNER, path: PATH, generation: GENERATION, derivation_version: DERIVATION_VERSION, chain, address: ADDRESSES[chain], salt_hex: hex(SALT) });
 
 const entryParts = (i) => [
-  [`"${DOMAIN}" (29 bytes, no length, no terminator)`, ascii(DOMAIN)],
+  [`"${DOMAIN}" (29 bytes, no length)`, ascii(DOMAIN)],
+  ['0x00 (ends the text)', Buffer.from([0])],
   ['salt (32)', Buffer.from(i.salt_hex, 'hex')],
   [`borsh(signer "${i.signer}")`, str(i.signer)],
   [`borsh(path "${i.path}")`, str(i.path)],
@@ -122,6 +123,9 @@ const variations = [
   ['generation 2', { generation: 2 }],
   ['derivation_version 2', { derivation_version: 2 }],
   ['another EVM address (EIP-55\'s second example)', { address: OTHER_EVM }],
+  // Multi-byte UTF-8 in the sub (2, 3 and 4 bytes a character): borsh counts bytes, not characters.
+  ['a short scope and a multi-byte sub ("é漢😀", 9 UTF-8 bytes)', { path: 's#google#é漢😀#0' }],
+  ['key_index 2^31 − 1, the largest', { path: 'scope_demo#google#109876543210987654321#2147483647' }],
   // The signer and the path's text joined are the same as the base's ("hana-signer.testne" + "tscope_demo#…" is
   // "hana-signer.testnet" + "scope_demo#…"): only the length prefixes tell them apart.
   ['one character moved from the signer to the path (same text joined)', { signer: 'hana-signer.testne', path: `t${PATH}` }],
@@ -206,7 +210,11 @@ const writeExample = (title, list) => {
   };
 };
 const anEntry = entries.evm.entry_hex;
+const ent = (chain) => [chain, entries[chain].entry_hex];
 const refusedWrites = [
+  ['the three entries out of order (near, evm, stellar)', [ent('near'), ent('evm'), ent('stellar')]],
+  ['near before evm', [ent('near'), ent('evm')]],
+  ['evm before stellar', [ent('evm'), ent('stellar')]],
   ['no entries', []],
   ['four entries', [['stellar', anEntry], ['evm', anEntry], ['near', anEntry], ['stellar', anEntry]]],
   ['a chain twice', [['evm', anEntry], ['evm', anEntry]]],
@@ -216,6 +224,44 @@ const refusedWrites = [
 ].map(([title, list]) => ({
   title,
   input: { signer: SIGNER, path: PATH, generation: GENERATION, derivation_version: DERIVATION_VERSION, entries: list.map(([chain, entry_hex]) => ({ chain, entry_hex })) },
+}));
+
+// ---- signatures that must not verify as the "three" write, under the key named ----
+const L = (1n << 252n) + 27742317777372353535851937790883648493n;
+const leToBig = (b) => BigInt(`0x${hex(Buffer.from(b).reverse()) || '0'}`);
+const bigToLe32 = (n) => Buffer.from(n.toString(16).padStart(64, '0'), 'hex').reverse();
+const threeParts = writeParts(['stellar', 'evm', 'near']);
+const threePayload = concat(threeParts);
+const sessionMsg = (counter, payload) => Buffer.concat([ascii(SESSION_DOMAIN), u64(counter), sha256(payload)]);
+const threeMessage = sessionMsg(0, threePayload);
+const goodSig = sign(null, threeMessage, seedKey(SESSION_SEED));
+// A bare create_session's proof (layouts.ts createProofPayload, independently): "hana-id-create-v1:" ‖ sha256(session
+// nonce preimage), the preimage "hana-id/session/v1" ‖ borsh(signer) ‖ borsh(scope) ‖ pk ‖ expires u64 ‖ key_index u32 ‖
+// max_uses u32 ‖ salt.
+const noncePreimage = Buffer.concat([ascii('hana-id/session/v1'), str(SIGNER), str('scope_demo'), SESSION_PK, u64(1_800_000_000_000), u32(0), u32(1), Buffer.alloc(32, 5)]);
+const createPayload = Buffer.concat([ascii('hana-id-create-v1:'), sha256(noncePreimage)]);
+const sPlusL = Buffer.concat([goodSig.subarray(0, 32), bigToLe32(leToBig(goodSig.subarray(32)) + L)]);
+const identityPoint = Buffer.concat([Buffer.from([1]), Buffer.alloc(31)]);
+const refusedSignatures = [
+  ['the same payload signed at counter 1 (what derive_key would take)', SESSION_PK, sign(null, sessionMsg(1, threePayload), seedKey(SESSION_SEED)), 'refused', 'refused'],
+  [
+    'a create proof\'s signature at counter 0 (signer, scope_demo, this session key, expires 1800000000000, key_index 0, max_uses 1, salt [5; 32])',
+    SESSION_PK,
+    sign(null, sessionMsg(0, createPayload), seedKey(SESSION_SEED)),
+    'refused',
+    'refused',
+  ],
+  ['the right message signed by another key (seed [10; 32])', SESSION_PK, sign(null, threeMessage, seedKey(Buffer.alloc(32, 10))), 'refused', 'refused'],
+  ['the valid signature with S + L (a non-canonical S)', SESSION_PK, sPlusL, 'refused', 'to_be_pinned_by_piece_2'],
+  ['a small-order public key (the identity point) with the trivial signature R = identity, S = 0', identityPoint, Buffer.concat([identityPoint, Buffer.alloc(32)]), 'refused', 'to_be_pinned_by_piece_2'],
+].map(([title, pk, signature, typescript, contract]) => ({
+  title,
+  write: 'three',
+  public_key_hex: hex(pk),
+  message_hex: hex(threeMessage),
+  signature_hex: hex(signature),
+  typescript,
+  contract,
 }));
 
 const fixture = {
@@ -235,11 +281,13 @@ const fixture = {
   must_differ: variations,
   refused_entries: [...refusedAddresses, ...refusedChains, ...refusedOther],
   writes: {
-    three: writeExample('Write of all three entries in the fixed list\'s order', ['stellar', 'evm', 'near']),
+    three: writeExample('Write of all three entries in the fixed order stellar, evm, near', ['stellar', 'evm', 'near']),
     one: writeExample('Write of the EVM entry alone', ['evm']),
-    reordered: writeExample('The same three entries in another order: another payload (the order is signed)', ['near', 'evm', 'stellar']),
+    stellar_near: writeExample('Write of a subset, in order: stellar, near', ['stellar', 'near']),
+    evm_near: writeExample('Write of a subset, in order: evm, near', ['evm', 'near']),
   },
   refused_writes: refusedWrites,
+  refused_signatures: refusedSignatures,
 };
 writeFileSync(OUT, `${JSON.stringify(fixture, null, 2)}\n`);
 console.log(`wrote ${OUT}`);

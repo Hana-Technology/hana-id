@@ -38,6 +38,7 @@ import {
   WALLET_FINGERPRINT_DOMAIN,
   WALLET_FINGERPRINT_WRITE_COUNTER,
   WALLET_FINGERPRINT_WRITE_PREFIX,
+  type WalletFingerprintEntry,
   type WalletFingerprintInput,
   type WalletFingerprintWriteInput,
   isCanonicalFingerprintAddress,
@@ -54,7 +55,7 @@ const VECTORS_FILE = new URL('vectors/wallet-fingerprint-v1.json', import.meta.u
  * The vector file's SHA-256. A change here is a change of the layout the contract, the API and the vault share: it
  * needs a new text version ("…/v2"), not an edit of v1, once anything has been written on chain.
  */
-const VECTORS_SHA256 = '5ea5623467a6f52f7407eea5da0a7ef428119d23590746b62e31df93ec407253';
+const VECTORS_SHA256 = '5d38adbbebc3986dcdb0b39e1d41ce2744cb21e67f720937ea8264c5ec49fb29';
 
 interface EntryVectorInput {
   signer: string;
@@ -102,8 +103,17 @@ interface Vectors {
   entries: Record<FingerprintChain, EntryVector>;
   must_differ: EntryVector[];
   refused_entries: { title: string; input: EntryVectorInput }[];
-  writes: Record<'three' | 'one' | 'reordered', WriteVector>;
+  writes: Record<'three' | 'one' | 'stellar_near' | 'evm_near', WriteVector>;
   refused_writes: { title: string; input: WriteVectorInput }[];
+  refused_signatures: {
+    title: string;
+    write: 'three';
+    public_key_hex: string;
+    message_hex: string;
+    signature_hex: string;
+    typescript: 'refused' | 'accepted';
+    contract: 'refused' | 'to_be_pinned_by_piece_2';
+  }[];
 }
 
 const RAW = readFileSync(VECTORS_FILE);
@@ -136,6 +146,8 @@ describe('wallet-fingerprint-v1.json', () => {
   it('agrees with the module\'s constants', () => {
     expect(V.domain).toBe(WALLET_FINGERPRINT_DOMAIN);
     expect(utf8(WALLET_FINGERPRINT_DOMAIN)).toHaveLength(29);
+    // The text is ended by 0x00 in every preimage.
+    for (const chain of FINGERPRINT_CHAINS) expect(V.entries[chain].preimage_hex.slice(0, 60)).toBe(`${toHex(utf8(WALLET_FINGERPRINT_DOMAIN))}00`);
     expect(V.write_prefix).toBe(WALLET_FINGERPRINT_WRITE_PREFIX);
     expect(V.session_domain).toBe(SESSION_MESSAGE_DOMAIN);
     expect(V.write_counter).toBe(WALLET_FINGERPRINT_WRITE_COUNTER);
@@ -166,7 +178,7 @@ describe('the entry', () => {
 
   it('gives another entry for each input changed, the field boundary included', () => {
     const seen = new Set(FINGERPRINT_CHAINS.map((c) => V.entries[c].entry_hex));
-    expect(V.must_differ.length).toBeGreaterThanOrEqual(9);
+    expect(V.must_differ.length).toBeGreaterThanOrEqual(11);
     for (const v of V.must_differ) {
       expect(toHex(walletFingerprintPreimage(entryInput(v.input))), v.title).toBe(v.preimage_hex);
       const e = toHex(walletFingerprint(entryInput(v.input)));
@@ -193,6 +205,22 @@ describe('the entry', () => {
     expect(() => walletFingerprint({ ...entryInput(V.entries.evm.input), address: lower })).toThrow(/canonical/u);
   });
 
+  it('refuses text that is not well-formed UTF-16: a lone surrogate would encode as U+FFFD and collide', () => {
+    const base = entryInput(V.entries.evm.input);
+    const lone = 's#google#ab\uD800#0';
+    const replaced = 's#google#ab\uFFFD#0';
+    // The hazard: both strings give the same UTF-8 bytes.
+    expect(toHex(utf8(lone))).toBe(toHex(utf8(replaced)));
+    expect(walletFingerprint({ ...base, path: replaced })).toHaveLength(32);
+    expect(() => walletFingerprint({ ...base, path: lone })).toThrow(/well-formed/u);
+    for (const path of ['s#google#\uDC00#0', '\uD800s#google#ab#0', 's#google#ab\uD83D\uD83D#0']) expect(() => walletFingerprint({ ...base, path })).toThrow(/well-formed/u);
+    // A paired surrogate (one character outside the BMP) is fine.
+    expect(walletFingerprint({ ...base, path: 's#google#\uD83D\uDE00#0' })).toHaveLength(32);
+    expect(() => walletFingerprint({ ...base, signer: 'hana-signer.testnet\uD800' })).toThrow();
+    expect(isCanonicalFingerprintAddress('evm', `${V.addresses.evm}\uD800`)).toBe(false);
+    expect(() => walletFingerprintWritePayload({ ...writeInput(V.writes.one.input), path: lone })).toThrow(/well-formed/u);
+  });
+
   it('refuses inputs a JSON body could carry in the wrong type', () => {
     const base = entryInput(V.entries.evm.input);
     const bad: unknown[] = [
@@ -208,7 +236,7 @@ describe('the entry', () => {
     for (const b of bad) expect(() => walletFingerprintPreimage(b as WalletFingerprintInput)).toThrow();
   });
 
-  it('builds for any u32 generation and derivation version (which ones the contract accepts is its own rule)', () => {
+  it('builds for any u32 generation and derivation version (the contract uses its own generation, 1, accepts derivation versions [1] and never 0)', () => {
     const base = entryInput(V.entries.evm.input);
     expect(walletFingerprint({ ...base, generation: 0xffffffff })).toHaveLength(32);
     expect(walletFingerprint({ ...base, derivationVersion: 0 })).toHaveLength(32);
@@ -272,9 +300,48 @@ describe('the write', () => {
     for (const e of V.writes.three.input.entries) expect(e.entry_hex).toBe(V.entries[e.chain as FingerprintChain].entry_hex);
   });
 
-  it('signs the entries\' order: the same set in another order is another payload', () => {
-    expect(V.writes.reordered.payload_hex).not.toBe(V.writes.three.payload_hex);
-    expect(verifyWalletFingerprintWrite(SESSION_PK, writeInput(V.writes.reordered.input), fromHex(V.writes.three.signature_hex))).toBe(false);
+  it('takes entries only in the fixed order stellar, evm, near; a subset keeps it', () => {
+    expect(V.writes.stellar_near.input.entries.map((e) => e.chain)).toEqual(['stellar', 'near']);
+    expect(V.writes.evm_near.input.entries.map((e) => e.chain)).toEqual(['evm', 'near']);
+    const three = writeInput(V.writes.three.input);
+    const [st, ev, ne] = three.entries as [WalletFingerprintEntry, WalletFingerprintEntry, WalletFingerprintEntry];
+    const orders = [
+      [st, ev, ne],
+      [st, ne, ev],
+      [ev, st, ne],
+      [ev, ne, st],
+      [ne, st, ev],
+      [ne, ev, st],
+      [st, ev],
+      [ev, st],
+      [st, ne],
+      [ne, st],
+      [ev, ne],
+      [ne, ev],
+    ];
+    for (const entries of orders) {
+      const inOrder = entries.every((e, k) => k === 0 || FINGERPRINT_CHAINS.indexOf(entries[k - 1]!.chain) < FINGERPRINT_CHAINS.indexOf(e.chain));
+      const build = () => walletFingerprintWritePayload({ ...three, entries });
+      if (inOrder) expect(build).not.toThrow();
+      else expect(build, entries.map((e) => e.chain).join(',')).toThrow(/order/u);
+    }
+    expect(V.refused_writes.map((w) => w.title)).toEqual(expect.arrayContaining(['near before evm', 'evm before stellar']));
+  });
+
+  it('refused_signatures: each verifies as the vectors say for TypeScript (the contract\'s answers are piece 2\'s)', () => {
+    expect(V.refused_signatures).toHaveLength(5);
+    for (const r of V.refused_signatures) {
+      const w = V.writes[r.write];
+      expect(r.message_hex, r.title).toBe(w.message_hex);
+      expect(toHex(walletFingerprintWriteMessage(writeInput(w.input))), r.title).toBe(r.message_hex);
+      expect(verifyWalletFingerprintWrite(fromHex(r.public_key_hex), writeInput(w.input), fromHex(r.signature_hex)), r.title).toBe(r.typescript === 'accepted');
+      expect(['refused', 'to_be_pinned_by_piece_2']).toContain(r.contract);
+    }
+    // The small-order case: noble accepts it only with zip215 on, which the verifier never uses.
+    const small = V.refused_signatures.find((r) => r.title.startsWith('a small-order public key'))!;
+    expect(small.contract).toBe('to_be_pinned_by_piece_2');
+    expect(ed25519.verify(fromHex(small.signature_hex), fromHex(small.message_hex), fromHex(small.public_key_hex), { zip215: true })).toBe(true);
+    expect(ed25519.verify(fromHex(small.signature_hex), fromHex(small.message_hex), fromHex(small.public_key_hex), { zip215: false })).toBe(false);
   });
 
   it('refuses every vector write marked refused (0 or 4 entries, a chain twice, an unknown chain, wrong entry lengths)', () => {

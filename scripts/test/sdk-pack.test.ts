@@ -331,7 +331,7 @@ describe('sdk-version', () => {
 describe("the partner guide's samples (pack check)", () => {
   it('every part the pack check type-checks is in docs/integration.md, with samples, one module file each', () => {
     const guide = readFileSync(new URL('../../docs/integration.md', import.meta.url), 'utf8');
-    expect(GUIDE_PARTS.map((p) => p.file)).toEqual(['guide-login.ts', 'guide-gas-free.ts', 'guide-near.ts', 'guide-errors.ts']);
+    expect(GUIDE_PARTS.map((p) => p.file)).toEqual(['guide-login.ts', 'guide-early.ts', 'guide-gas-free.ts', 'guide-near.ts', 'guide-errors.ts']);
     for (const part of GUIDE_PARTS) {
       expect(codeBlocks(guide, part.start, part.end).length, part.start).toBeGreaterThan(0);
       const module = guideModule(part, guide);

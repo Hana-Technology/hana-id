@@ -3,7 +3,7 @@
 // (`@hana-id/core/derivation`), signers, approval decoders, the ID-token check and the protocol message schemas.
 
 /** Package version, kept equal to package.json (test/index.test.ts). */
-export const VERSION = '0.5.3';
+export const VERSION = '0.6.0';
 
 export * from './addresses.ts';
 export * from './api-request-id.ts';
@@ -12,6 +12,7 @@ export * from './bytes.ts';
 export * from './ckd.ts';
 export * from './consent.ts';
 export * from './display-safe.ts';
+export * from './early-addresses.ts';
 export * from './derivation.ts';
 export * from './export.ts';
 export * from './home.ts';

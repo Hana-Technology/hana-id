@@ -20,6 +20,8 @@ import {
   type HanaProfile,
   type HanaStatus,
   ProviderRpcError,
+  type UnconfirmedAddress,
+  type UnconfirmedAddresses,
   createHana,
 } from '@hana-id/web';
 import { HanaIdModule } from '@hana-id/web/stellar-wallets-kit';
@@ -53,6 +55,19 @@ export function wire(): {
   void listed?.request({ method: 'eth_chainId' });
   void announced?.info.uuid.toLowerCase();
   hana.on('destroyed', () => void hana.destroyed);
+  // Addresses before the key confirms them: objects, not strings; the full one only through readOnlyAddress.
+  const early = createHana({ ...config, unconfirmedAddresses: 'read-only' });
+  early.on('unconfirmedAddresses', ({ attempt, addresses }) => {
+    const evm: UnconfirmedAddress | undefined = addresses.evm;
+    const shown: string | undefined = evm?.display;
+    const forBalance: string | undefined = evm?.readOnlyAddress;
+    // @ts-expect-error an unconfirmed address is not an address string
+    const asString: string | undefined = evm;
+    void [attempt, shown, forBalance, asString];
+  });
+  early.on('unconfirmedAddressesEnd', ({ outcome }) => void (outcome === 'confirmed' || outcome === 'discard'));
+  const latest: UnconfirmedAddresses | null = early.unconfirmedAddresses;
+  void latest;
   return {
     hana,
     evm: createSodaxEvmProvider(hana, { chainId: 84532, rpcUrl: 'https://sepolia.base.org' }),
@@ -72,7 +87,8 @@ export function useName(): string | null {
 }
 
 export function useSignIn(): { login: UseHanaResult['login']; evm: string | null; stellar: string | null } {
-  const { login } = useHana();
+  const { login, unconfirmedAddresses } = useHana();
+  void unconfirmedAddresses?.evm?.display;
   return { login, evm: useWallet('evm').address, stellar: useWallet('stellar').address };
 }
 

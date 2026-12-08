@@ -44,7 +44,8 @@ const BY_CODE: Readonly<Record<string, string>> = Object.freeze({
   derive_failed: WALLET_NOT_OPENED,
   pairing_failed: 'Something didn’t look right while opening your wallet, so Journear stopped to keep it safe. Try again.',
   address_mismatch: 'Journear opened a different wallet from the one it expected, so it stopped. Nothing was changed.',
-  wallet_check_failed: 'The sign-in stopped to keep your wallet safe. Nothing was moved. Please sign in again.',
+  // The window's words (auth/errors.ts WALLET_CHECK_FAILED_TEXT) without " from the app": the app shows this one.
+  wallet_check_failed: 'The sign-in stopped to keep your wallet safe. No money was moved. Please sign in again.',
   session_consumed: 'This sign-in was already used, perhaps in another window. If that wasn’t you, start again and tell the app’s support.',
   rate_limited: 'Too many attempts. Wait a minute and try again.',
   app_suspended: `This app is paused in ${P} right now.`,

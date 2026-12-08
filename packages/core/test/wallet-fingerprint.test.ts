@@ -587,7 +587,7 @@ describe('the module\'s place', () => {
     expect(readFileSync(join(core, 'tsconfig.build.json'), 'utf8')).toMatch(/"exclude": \[[^\]]*"src\/wallet-fingerprint"/u);
   });
 
-  it('nothing imports it but its tests, the API (piece 3) and the vault (piece 4a: vault code only, never the partner client)', () => {
+  it('nothing imports it but its tests, the API (piece 3), the vault (piece 4a: vault code only, never the partner client) and the e2e stack’s server (its seeding route)', () => {
     const users: string[] = [];
     const walk = (d: string) => {
       for (const f of readdirSync(d)) {
@@ -602,7 +602,8 @@ describe('the module\'s place', () => {
     expect(outside.filter((u) => u.startsWith('packages/core/')).sort()).toEqual(['packages/core/test/wallet-fingerprint-messages.test.ts', 'packages/core/test/wallet-fingerprint.test.ts']);
     // The vault's early check (piece 4a) is in the pages build only: the published SDK (packages/web/tsconfig.build.json,
     // the partner client) must not reach it, since this subpath is left out of the published core.
-    const allowed = ['apps/api/src/', 'apps/api/test/', 'packages/web/src/vault/early-', 'packages/web/test/vault/early-'];
+    // The e2e stack's server (Node, never a page) seeds records and the mocked contract's entries (`/__e2e/fingerprints`).
+    const allowed = ['apps/api/src/', 'apps/api/test/', 'packages/web/src/vault/early-', 'packages/web/test/vault/early-', 'apps/e2e/src/server/api.ts'];
     expect(outside.filter((u) => !u.startsWith('packages/core/') && !allowed.some((a) => u.startsWith(a)))).toEqual([]);
     expect(outside.some((u) => u.startsWith('apps/api/src/'))).toBe(true);
     expect(outside.some((u) => u.startsWith('packages/web/src/vault/'))).toBe(true);

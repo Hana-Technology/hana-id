@@ -1,0 +1,504 @@
+// Instant sign-in joined (D982 pieces 4a + 4b), through the whole vault: the real early check (early-signin.ts, fed by
+// fake providers and a fake API) drives the display (early-addresses.ts) through its observer. What the sign-in window
+// is sent through the follow-up channel, what an opted-in page gets on the port, and what an app or SDK that didn't
+// opt in gets: nothing new at all. Every test here checks an ordering or a guard: never retried.
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { type FollowNotice, ckdAppId, decryptCkd, decryptRelayValue, deriveWalletAddresses, extractPrk, followSlot, identityKey, isFollowNotice, newAppKey, shortWalletAddress } from '@hana-id/core';
+import type { RelayPayload } from '@hana-id/core';
+import { FINGERPRINT_CHAINS, type FingerprintChain, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
+import type { HanaEnv } from '../../src/hana-env.ts';
+import { EARLY_MARKS, type EarlyOutcome, type EarlyResult } from '../../src/vault/early-signin.ts';
+import { LOGIN_PENDING_MS } from '../../src/vault/login.ts';
+import { Browser, EMAIL_ENV, type EmailIssuer, type Google, type LoginRun, RPC_FALLBACK, SCOPE, SUB, type Tab, emailIssuer, enableEmail, google, mpcAnswer, persisted, popupHello, readyTab, sleepReal, tokenClaims } from './harness.ts';
+
+let g: Google;
+let issuer: EmailIssuer;
+const tabs: Tab[] = [];
+beforeAll(async () => {
+  [g, issuer] = await Promise.all([google(), emailIssuer()]);
+});
+afterEach(() => {
+  for (const t of tabs.splice(0)) {
+    t.close();
+    t.browser.timers.dispose();
+  }
+});
+
+const SDK = '0.6.0';
+const ENV2: HanaEnv = Object.freeze({ ...EMAIL_ENV, rpcFallback: RPC_FALLBACK });
+const PATH = `${SCOPE}#google#${SUB}#0`;
+const G = { provider: 'google', sub: SUB };
+const hex = (r: { provider: string; sub: string }) => Buffer.from(identityKey(SCOPE, r.provider, r.sub)).toString('hex');
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const salt = (c: FingerprintChain) => new Uint8Array(32).fill(FINGERPRINT_CHAINS.indexOf(c) + 21);
+const saltHex = (c: FingerprintChain) => Buffer.from(salt(c)).toString('hex');
+const EARLY_ROUTES = ['/v1/wallets/lookup', '/v1/wallets/fingerprints/confirm', '/v1/wallets/fingerprints/withdraw', '/v1/wallets/early-addresses/discarded'];
+
+function walletOf(path: string): Record<FingerprintChain, string> {
+  const key = newAppKey();
+  const a = deriveWalletAddresses(extractPrk(decryptCkd(mpcAnswer(key.publicKey.AppPublicKeyPV.pk1, path), key.a, ckdAppId(ENV2.signer, path), ENV2.ckdNetworkKey)));
+  return { stellar: a.stellar, evm: a.evm, near: a.near };
+}
+const OWN = walletOf(PATH);
+const OTHER = walletOf(`${SCOPE}#google#someone-else#0`);
+
+/** GET /v1/app with the env's switch and the app's setting on; the env's switch alone. */
+const BOTH = Object.freeze({ instantSignin: true, earlyAddresses: true });
+const ENV_ONLY = Object.freeze({ instantSignin: true });
+
+/**
+ * A browser whose chain and API know this user: a returning wallet with records of `recorded` (`state`), or with
+ * `fresh`, a first sign-in (never opened). `app` is what GET /v1/app adds. Every early request is recorded in `sent`.
+ */
+function world(o: { app?: Record<string, unknown>; recorded?: Record<FingerprintChain, string>; state?: 'on_chain' | 'confirmed'; fresh?: true } = {}) {
+  const b = new Browser();
+  enableEmail(b.backend, issuer);
+  if (!o.fresh) b.backend.opened.add(hex(G));
+  if (o.app) b.backend.app = { ...b.backend.app, ...o.app };
+  const recorded = o.recorded ?? OWN;
+  const view = { generation: 1, entries: FINGERPRINT_CHAINS.map((chain) => ({ chain, entry: Array.from(walletFingerprint({ signer: ENV2.signer, path: PATH, generation: 1, derivationVersion: 1, chain, address: recorded[chain], salt: salt(chain) })) })) };
+  for (const endpoint of [ENV2.rpc, RPC_FALLBACK]) b.backend.viewLies.set(endpoint, (method) => (method === 'get_wallet_fingerprints' ? view : undefined));
+  const sent: { path: string; body: Record<string, unknown> }[] = [];
+  b.backend.overrides.set('/v1/wallets/lookup', (call) => {
+    sent.push({ path: call.path, body: call.body as Record<string, unknown> });
+    return Promise.resolve(json(200, { known: true, path: PATH, generation: 1, memberPinRule: false, entries: FINGERPRINT_CHAINS.map((chain) => ({ chain, address: recorded[chain], salt: saltHex(chain), state: o.state ?? 'confirmed' })), requestId: 'rq' }));
+  });
+  for (const route of EARLY_ROUTES.slice(1)) {
+    b.backend.overrides.set(route, (call) => {
+      sent.push({ path: call.path, body: call.body as Record<string, unknown> });
+      const body = call.body as Record<string, unknown>;
+      return Promise.resolve(json(200, route.endsWith('confirm') ? { confirmed: Object.keys(body.addresses as object) } : { reported: true }));
+    });
+  }
+  return { b, sent };
+}
+
+interface Run {
+  t: Tab;
+  results: EarlyResult[];
+  outcomes: EarlyOutcome[];
+}
+
+/**
+ * The tab (SDK `sdk`, the page asking for unconfirmed addresses when `ask`). The fake sign-in is faster than any real
+ * one: /v1/login is held until the early check has ended (its `checked` mark) and a moment more, as a real derivation's
+ * seconds would; with the check off nothing is held.
+ */
+async function tab(b: Browser, o: { sdk?: string; ask?: boolean } = {}): Promise<Run> {
+  const results: EarlyResult[] = [];
+  const outcomes: EarlyOutcome[] = [];
+  let checked!: () => void;
+  const done = new Promise<void>((r) => (checked = r));
+  let started = false;
+  b.backend.overrides.set('/v1/login', async () => {
+    if (started) {
+      await done;
+      await sleepReal(30);
+    }
+    return undefined;
+  });
+  const t = await readyTab(b, {
+    googleJwk: g.jwk,
+    env: ENV2,
+    sdk: o.sdk ?? SDK,
+    options: {
+      earlyObserver: { onResult: (r) => void results.push(r), onOutcome: (x) => void outcomes.push(x) },
+      earlyMark: (n) => {
+        if (n === EARLY_MARKS.start) started = true;
+        if (n === EARLY_MARKS.checked) checked();
+      },
+    },
+  });
+  tabs.push(t);
+  if (o.ask) await t.request('hana_unconfirmedAddresses', { mode: 'read-only' });
+  return { t, results, outcomes };
+}
+
+/** A Google sign-in of an app with email (it has the follow-up channel), the access token beside the ID token. */
+async function startLogin(t: Tab): Promise<{ run: LoginRun; pending: ReturnType<Tab['request']> }> {
+  const pending = t.request('hana_login', { method: 'google' });
+  const run = await popupHello(t);
+  const token = await g.token(tokenClaims(run.params, {}, t.browser.timers.now));
+  await t.browser.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: token, accessToken: 'ya29.test' } as RelayPayload);
+  return { run, pending };
+}
+
+/** The window's notices, in slot order, up to and including the vault's last word (`done` or `stop`). */
+async function notices(t: Tab, run: LoginRun): Promise<FollowNotice[]> {
+  const out: FollowNotice[] = [];
+  for (let slot = 2; slot <= 12; slot += 2) {
+    const n = followSlot(run.params.followKey as Uint8Array, slot);
+    const notice = await decryptRelayValue(run.params.relayKey as Uint8Array, n.id, await t.browser.backend.takeRelay(n.id), isFollowNotice);
+    out.push(notice);
+    if (notice.t === 'done' || notice.t === 'stop') return out;
+  }
+  return out;
+}
+
+const names = (t: Tab): string[] => t.events.map((e) => (e.event === 'loginProgress' ? `progress:${(e.data as { stage: string }).stage}` : e.event)).filter((e) => e !== 'ready' && e !== 'connected');
+const pageEvents = (t: Tab) => t.events.filter((e) => e.event === 'unconfirmedAddresses' || e.event === 'unconfirmedAddressesEnd');
+const ends = (t: Tab) => t.events.filter((e) => e.event === 'unconfirmedAddressesEnd').map((e) => (e.data as { outcome: string }).outcome);
+const lines = (a: Partial<Record<FingerprintChain, string>>) => FINGERPRINT_CHAINS.filter((c) => a[c]).map((chain) => ({ chain, short: shortWalletAddress(chain, a[chain]!) }));
+
+/** Every whole address and its shortened form: none may reach a page that isn't owed it. */
+const traces = (a: Record<FingerprintChain, string>) => [a.stellar, a.evm, a.near, a.evm.toLowerCase(), shortWalletAddress('stellar', a.stellar), shortWalletAddress('evm', a.evm), shortWalletAddress('near', a.near)];
+/** The port messages before `loginProgress: done`, as text. */
+function beforeDone(t: Tab): string {
+  const i = t.portMessages.findIndex((m) => (m as { event?: string; data?: { stage?: string } }).event === 'loginProgress' && (m as { data: { stage?: string } }).data.stage === 'done');
+  return JSON.stringify(i < 0 ? t.portMessages : t.portMessages.slice(0, i));
+}
+
+describe('never retried (D985): every layer on, the window and the page', { retry: 0 }, () => {
+  it('a returning wallet: the window’s lines, then the page’s addresses (the early part’s attempt), then confirmed just before done', async () => {
+    const { b, sent } = world({ app: BOTH });
+    const { t, results, outcomes } = await tab(b, { ask: true });
+    expect(t.replies.at(-1)?.result).toEqual({ enabled: true });
+    const { run, pending } = await startLogin(t);
+    const reply = await pending;
+    expect((reply.result as { addresses: unknown }).addresses).toMatchObject(OWN);
+    const n = names(t);
+    // The stage after `chain`, the page's addresses before the key's answer, their end just before `done`.
+    expect(n.indexOf('progress:chain')).toBeLessThan(n.indexOf('progress:wallet_found'));
+    expect(n.indexOf('progress:wallet_found')).toBeLessThan(n.indexOf('unconfirmedAddresses'));
+    expect(n.indexOf('unconfirmedAddressesEnd')).toBe(n.indexOf('progress:done') - 1);
+    expect(n.filter((e) => e === 'unconfirmedAddresses')).toHaveLength(1);
+    expect(n).not.toContain('progress:wallet_new');
+    const [start, end] = pageEvents(t).map((e) => e.data as Record<string, unknown>);
+    expect(start).toEqual({ attempt: results[0]!.attempt, addresses: OWN });
+    expect(end).toEqual({ attempt: results[0]!.attempt, outcome: 'confirmed' });
+    expect(outcomes).toMatchObject([{ kind: 'confirmed', pageEnd: 'confirmed' }]);
+    const ns = await notices(t, run);
+    expect(ns.map((x) => x.t)).toEqual(['early_found', 'early_confirmed', 'done']);
+    expect((ns[0] as { lines: unknown }).lines).toEqual(lines(OWN));
+    expect((ns[1] as { lines: unknown }).lines).toEqual(lines(OWN));
+    // Never a whole address to the window.
+    for (const a of Object.values(OWN)) expect(JSON.stringify(ns)).not.toContain(a);
+    expect(sent.map((s) => s.path)).toEqual(['/v1/wallets/lookup']);
+    await persisted(t);
+  });
+
+  it('a first sign-in: “Creating your wallet” stays to the last word (no plain wait); wallet_new; the page gets nothing', async () => {
+    const { b } = world({ app: BOTH, fresh: true });
+    const { t, results, outcomes } = await tab(b, { ask: true });
+    const { run, pending } = await startLogin(t);
+    await pending;
+    expect(results.map((r) => r.kind)).toEqual(['new']);
+    expect(outcomes.map((o) => o.kind)).toEqual(['void']);
+    expect(pageEvents(t)).toEqual([]);
+    expect(names(t)).toContain('progress:wallet_new');
+    expect((await notices(t, run)).map((x) => x.t)).toEqual(['early_new', 'done']);
+    await persisted(t);
+  });
+
+  it('records the key hasn’t confirmed yet (`on_chain`): the window’s “still loading” only; the page gets nothing', async () => {
+    const { b } = world({ app: BOTH, state: 'on_chain' });
+    const { t } = await tab(b, { ask: true });
+    const { run, pending } = await startLogin(t);
+    await pending;
+    expect(pageEvents(t)).toEqual([]);
+    expect(await notices(t, run)).toEqual([{ t: 'early_found', lines: [] }, expect.objectContaining({ t: 'done' })]);
+    await persisted(t);
+  });
+});
+
+describe('never retried (D985): any page layer off, the page gets nothing; the window still shows', { retry: 0 }, () => {
+  /** The port's events of one sign-in, each with its data's keys (the values differ between runs). */
+  const shape = (t: Tab) => t.events.filter((e) => e.event !== 'ready' && e.event !== 'connected').map((e) => [e.event, e.event === 'loginProgress' ? (e.data as { stage: string }).stage : Object.keys((e.data ?? {}) as object).sort().join(',')]);
+
+  it.each([
+    ['the page didn’t ask', { app: BOTH, ask: false }],
+    ['the env’s switch alone (the app’s setting off)', { app: ENV_ONLY, ask: true }],
+    ['the app’s setting not exactly true', { app: { instantSignin: true, earlyAddresses: 'true' }, ask: true }],
+    ['the SDK older than 0.6.0', { app: BOTH, ask: true, sdk: '0.5.3' }],
+  ] as const)('%s: no unconfirmedAddresses, no part of an address before done; the window shows its lines', async (_n, o) => {
+    const { b } = world({ app: o.app });
+    const { t, outcomes } = await tab(b, { ask: o.ask, ...('sdk' in o ? { sdk: o.sdk } : {}) });
+    if (o.ask) expect(t.replies.at(-1)?.result).toEqual({ enabled: false });
+    const { run, pending } = await startLogin(t);
+    await pending;
+    expect(pageEvents(t)).toEqual([]);
+    for (const a of traces(OWN)) expect(beforeDone(t)).not.toContain(a);
+    expect(outcomes).toMatchObject([{ kind: 'confirmed', pageEnd: null }]);
+    expect((await notices(t, run)).map((x) => x.t)).toEqual(['early_found', 'early_confirmed', 'done']);
+    // An SDK that predates the stages never hears them.
+    if ('sdk' in o) expect(names(t).filter((e) => e.startsWith('progress:wallet_'))).toEqual([]);
+    else expect(names(t)).toContain('progress:wallet_found');
+    await persisted(t);
+  });
+
+  it('the API silent about instant sign-in (no `instantSignin: true`): not one extra request, port message or window notice', async () => {
+    const plain = async (app: Record<string, unknown>) => {
+      const { b, sent } = world({ app });
+      const { t, results } = await tab(b, { ask: true });
+      const { run, pending } = await startLogin(t);
+      const reply = await pending;
+      await persisted(t);
+      await t.waitUntil(() => b.backend.count('/v1/wallets/record') === 1 && b.backend.count('/v1/vault/shares') === 1, 'the record and the share');
+      return {
+        reply: Object.keys(reply.result as object).sort(),
+        enabled: t.replies.find((r) => (r.result as { enabled?: unknown } | undefined)?.enabled !== undefined)?.result,
+        shape: shape(t),
+        notices: (await notices(t, run)).map((x) => x.t),
+        api: b.backend.calls.map((c) => `${c.method} ${c.path}`).sort(),
+        fingerprintReads: b.backend.rpcCalls.filter((c) => c.params.method_name === 'get_wallet_fingerprints').length,
+        early: [sent.length, results.length],
+      };
+    };
+    const runs = [];
+    for (const app of [{}, { earlyAddresses: true }, { instantSignin: 'true', earlyAddresses: true }, { instantSignin: false }]) runs.push(await plain(app));
+    for (const r of runs) {
+      expect(r.enabled).toEqual({ enabled: false });
+      expect(r.notices).toEqual(['done']);
+      expect(r.fingerprintReads).toBe(0);
+      expect(r.early).toEqual([0, 0]);
+      expect(r.api.filter((p) => EARLY_ROUTES.some((e) => p.endsWith(e)))).toEqual([]);
+      expect(r.shape.map(([e, d]) => `${e}:${d}`).filter((x) => x.includes('wallet_') || x.startsWith('unconfirmed'))).toEqual([]);
+    }
+    for (const r of runs.slice(1)) expect(r).toEqual(runs[0]);
+  });
+
+  it('the app switched off after the page asked: re-read before the send (env and app together), nothing sent', async () => {
+    const { b } = world({ app: BOTH });
+    const { t } = await tab(b, { ask: true });
+    b.backend.app = { ...b.backend.app, instantSignin: undefined };
+    t.browser.timers.advance(10_001);
+    const { pending } = await startLogin(t);
+    await pending;
+    expect(pageEvents(t)).toEqual([]);
+    for (const a of traces(OWN)) expect(beforeDone(t)).not.toContain(a);
+    await persisted(t);
+  });
+});
+
+describe('never retried (D985): the opt-in’s answer (`hana_unconfirmedAddresses`): the env’s switch and the app’s setting, fresh', { retry: 0 }, () => {
+  /** A ready tab whose GET /v1/app says `app`; the vault's monotonic clock the test's when `fakePerf`. */
+  async function optTab(app: Record<string, unknown>, o: { sdk?: string; fakePerf?: boolean } = {}): Promise<Tab> {
+    const { b } = world({ app });
+    const t = await readyTab(b, { googleJwk: g.jwk, env: ENV2, sdk: o.sdk ?? SDK, ...(o.fakePerf ? { fakePerf: true } : {}) });
+    tabs.push(t);
+    await t.waitUntil(() => b.backend.count('/v1/app') >= 1, 'the first read');
+    await sleepReal(20);
+    return t;
+  }
+  const ask = async (t: Tab) => (await t.request('hana_unconfirmedAddresses', { mode: 'read-only' })).result;
+
+  it('enabled only with both switches exactly true and an SDK of 0.6.0 or later', async () => {
+    for (const [app, sdk, enabled] of [
+      [BOTH, SDK, true],
+      [ENV_ONLY, SDK, false],
+      [{ earlyAddresses: true }, SDK, false],
+      [{ instantSignin: 'true', earlyAddresses: true }, SDK, false],
+      [{ instantSignin: true, earlyAddresses: 1 }, SDK, false],
+      [BOTH, '0.5.3', false],
+    ] as const) {
+      expect(await ask(await optTab(app, { sdk }))).toEqual({ enabled });
+    }
+  });
+
+  it('an SDK too old says no at once, without reading the app’s setting', async () => {
+    const t = await optTab(BOTH, { sdk: '0.5.3' });
+    const before = t.browser.backend.count('/v1/app');
+    t.browser.timers.advance(10_001);
+    for (let i = 0; i < 3; i++) expect(await ask(t)).toEqual({ enabled: false });
+    expect(t.browser.backend.count('/v1/app')).toBe(before);
+  });
+
+  it('a malformed opt-in is dropped, and doesn’t count as asking', async () => {
+    const { b } = world({ app: BOTH });
+    const { t } = await tab(b);
+    t.port.postMessage({ v: 1, id: 'bad', method: 'hana_unconfirmedAddresses', params: { mode: 'full' } });
+    await sleepReal(50);
+    expect(t.replies.find((r) => r.id === 'bad')).toBeUndefined();
+    const { pending } = await startLogin(t);
+    await pending;
+    expect(pageEvents(t)).toEqual([]);
+    await persisted(t);
+  });
+
+  it('a page that keeps asking can’t make reads back to back: a fresh answer (yes or no) is kept for its 10 s', async () => {
+    for (const app of [ENV_ONLY, BOTH]) {
+      const t = await optTab(app, { fakePerf: true });
+      const first = await ask(t);
+      expect(first).toEqual({ enabled: app === BOTH });
+      const reads = t.browser.backend.count('/v1/app');
+      for (let i = 0; i < 5; i++) expect(await ask(t)).toEqual(first);
+      expect(t.browser.backend.count('/v1/app')).toBe(reads);
+      t.browser.timers.advance(10_001);
+      await ask(t);
+      expect(t.browser.backend.count('/v1/app')).toBe(reads + 1);
+    }
+  });
+
+  it('failed reads: one re-read per 2 s at most, however often the page asks', async () => {
+    const t = await optTab(BOTH, { fakePerf: true });
+    t.browser.timers.advance(10_001);
+    t.browser.backend.overrides.set('/v1/app', () => new Response('{}', { status: 503 }));
+    const reads = t.browser.backend.count('/v1/app');
+    for (let i = 0; i < 5; i++) expect(await ask(t)).toEqual({ enabled: false });
+    expect(t.browser.backend.count('/v1/app')).toBe(reads + 1);
+    t.browser.timers.advance(2_001);
+    await ask(t);
+    expect(t.browser.backend.count('/v1/app')).toBe(reads + 2);
+  });
+
+  it('answers out of order: an older read’s yes never overwrites a newer read’s no', async () => {
+    const { b } = world({ app: ENV_ONLY });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let calls = 0;
+    b.backend.overrides.set('/v1/app', async () => {
+      calls += 1;
+      if (calls !== 1) return undefined;
+      await gate;
+      b.backend.app = { ...b.backend.app, ...BOTH };
+      return undefined;
+    });
+    const t = await readyTab(b, { googleJwk: g.jwk, env: ENV2, sdk: SDK });
+    tabs.push(t);
+    await t.waitUntil(() => calls >= 1, 'the first read');
+    expect(await ask(t)).toEqual({ enabled: false });
+    release();
+    await t.waitUntil(() => b.backend.app.earlyAddresses === true, 'the older answer');
+    await sleepReal(20);
+    expect(await ask(t)).toEqual({ enabled: false });
+  });
+
+  it('the device clock set back: the monotonic clock still ages the answer, so it is read again before the send', async () => {
+    const t2 = await optTab(BOTH, { fakePerf: true });
+    expect(await ask(t2)).toEqual({ enabled: true });
+    t2.browser.backend.app = { ...t2.browser.backend.app, earlyAddresses: false };
+    t2.browser.timers.now -= 60_000;
+    t2.browser.timers.perf += 10_001;
+    expect(await ask(t2)).toEqual({ enabled: false });
+  });
+
+  it('a failed re-read before the send counts as off: nothing sent', async () => {
+    const { b } = world({ app: BOTH });
+    const { t } = await tab(b, { ask: true });
+    t.browser.timers.advance(10_001);
+    t.browser.backend.overrides.set('/v1/app', () => new Response('{}', { status: 503 }));
+    const { pending } = await startLogin(t);
+    await pending;
+    expect(pageEvents(t)).toEqual([]);
+    await persisted(t);
+  });
+});
+
+describe('never retried (D985): a mismatch, a failure, a newer sign-in', { retry: 0 }, () => {
+  it('records of another wallet the page was sent: the sign-in stops (`wallet_check_failed`); discard before the error; the window shows the stop', async () => {
+    const { b, sent } = world({ app: BOTH, recorded: OTHER });
+    const { t, outcomes } = await tab(b, { ask: true });
+    const { run, pending } = await startLogin(t);
+    const reply = await pending;
+    expect((reply.error as { code: string }).code).toBe('wallet_check_failed');
+    expect(outcomes).toMatchObject([{ kind: 'mismatch', refuse: true, pageEnd: 'discard' }]);
+    expect(pageEvents(t).map((e) => e.event)).toEqual(['unconfirmedAddresses', 'unconfirmedAddressesEnd']);
+    expect(ends(t)).toEqual(['discard']);
+    const replyAt = t.portMessages.findIndex((m) => (m as { id?: string }).id === reply.id);
+    const endAt = t.portMessages.findIndex((m) => (m as { event?: string }).event === 'unconfirmedAddressesEnd');
+    expect(endAt).toBeGreaterThanOrEqual(0);
+    expect(endAt).toBeLessThan(replyAt);
+    const ns = await notices(t, run);
+    expect(ns.map((x) => x.t)).toEqual(['early_found', 'early_discard', 'stop']);
+    expect(ns.at(-1)).toMatchObject({ t: 'stop', code: 'wallet_check_failed' });
+    expect(names(t)).not.toContain('progress:done');
+    // The reports went first: the withdrawal (key's own address) and the discard.
+    expect(sent.map((s) => s.path).sort()).toEqual(['/v1/wallets/early-addresses/discarded', '/v1/wallets/fingerprints/withdraw', '/v1/wallets/fingerprints/withdraw', '/v1/wallets/fingerprints/withdraw', '/v1/wallets/lookup']);
+  });
+
+  it('records of another wallet only the window showed: the sign-in finishes; the key’s own lines replace them', async () => {
+    const { b } = world({ app: ENV_ONLY, recorded: OTHER });
+    const { t } = await tab(b, { ask: true });
+    const { run, pending } = await startLogin(t);
+    const reply = await pending;
+    expect((reply.result as { addresses: unknown }).addresses).toMatchObject(OWN);
+    expect(pageEvents(t)).toEqual([]);
+    const ns = await notices(t, run);
+    expect(ns.map((x) => x.t)).toEqual(['early_found', 'early_confirmed', 'done']);
+    expect((ns[0] as { lines: unknown }).lines).toEqual(lines(OTHER));
+    expect((ns[1] as { lines: unknown }).lines).toEqual(lines(OWN));
+    await persisted(t);
+  });
+
+  it('a sign-in that fails after the page had them: discard before the error, exactly once', async () => {
+    const { b } = world({ app: BOTH });
+    const { t } = await tab(b, { ask: true });
+    t.browser.backend.overrides.set('/v1/login', async () => {
+      await t.waitUntil(() => t.events.some((e) => e.event === 'unconfirmedAddresses'), 'the page’s addresses');
+      return json(502, { error: 'derive_failed', code: 'derive_failed', requestId: 'rq' });
+    });
+    const { run, pending } = await startLogin(t);
+    const reply = await pending;
+    expect(reply.error).toBeDefined();
+    expect(ends(t)).toEqual(['discard']);
+    const replyAt = t.portMessages.findIndex((m) => (m as { id?: string }).id === reply.id);
+    const endAt = t.portMessages.findIndex((m) => (m as { event?: string }).event === 'unconfirmedAddressesEnd');
+    expect(endAt).toBeLessThan(replyAt);
+    const ns = await notices(t, run);
+    expect(ns.at(-1)?.t).toBe('stop');
+  });
+
+  it('a newer sign-in: the first one’s addresses are discarded before anything of the new one', async () => {
+    const { b } = world({ app: BOTH });
+    const { t } = await tab(b, { ask: true });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    t.browser.backend.overrides.set('/v1/login', async () => {
+      await gate;
+      return undefined;
+    });
+    const first = await startLogin(t);
+    await t.waitUntil(() => t.events.some((e) => e.event === 'unconfirmedAddresses'), 'the first sign-in’s addresses');
+    const second = t.request('hana_login', { method: 'google' });
+    await t.waitUntil(() => t.events.some((e) => e.event === 'unconfirmedAddressesEnd'), 'the first sign-in’s end');
+    expect(ends(t)).toEqual(['discard']);
+    release();
+    expect((await first.pending).error).toBeDefined();
+    await t.request('hana_cancelLogin');
+    await second;
+    expect(ends(t)).toEqual(['discard']);
+  }, 20_000);
+
+  /** A sign-in past the point the page got addresses, its /v1/login held until `release`. */
+  async function stuckAfterSend() {
+    const { b } = world({ app: BOTH });
+    const { t, outcomes } = await tab(b, { ask: true });
+    let release!: () => void;
+    const held = new Promise<undefined>((r) => (release = () => r(undefined)));
+    const { run, pending } = await startLogin(t);
+    pending.catch(() => undefined);
+    b.backend.overrides.set('/v1/login', () => held);
+    await t.waitUntil(() => t.events.some((e) => e.event === 'unconfirmedAddresses'), 'the addresses');
+    return { b, t, run, pending, outcomes, release };
+  }
+
+  for (const [name, end, code] of [
+    ['the user cancels', (s: Awaited<ReturnType<typeof stuckAfterSend>>) => void s.t.request('hana_cancelLogin'), 'login_cancelled'],
+    ['a logout', (s: Awaited<ReturnType<typeof stuckAfterSend>>) => void s.t.request('hana_logout'), 'login_cancelled'],
+    ['the time limit', (s: Awaited<ReturnType<typeof stuckAfterSend>>) => s.b.timers.advance(LOGIN_PENDING_MS), 'login_timeout'],
+    ['the vault’s page going away (pagehide)', (s: Awaited<ReturnType<typeof stuckAfterSend>>) => s.t.pageHide(), null],
+  ] as const) {
+    it(`${name} after the page had them: exactly one discard; the window back to the plain wait`, async () => {
+      const s = await stuckAfterSend();
+      end(s);
+      await s.t.waitUntil(() => ends(s.t).length > 0, 'the end');
+      expect(ends(s.t)).toEqual(['discard']);
+      expect(s.outcomes.map((o) => o.kind)).toEqual(['void']);
+      if (code === null) {
+        // The sign-in itself isn't ended by pagehide: cancel it to settle the reply.
+        await s.t.request('hana_cancelLogin');
+      }
+      s.release();
+      const reply = await s.pending;
+      expect(reply.error?.code).toBe(code ?? 'login_cancelled');
+      // Nothing more after it, whatever else ends.
+      s.t.pageHide();
+      await s.t.request('hana_cancelLogin');
+      await sleepReal(30);
+      expect(ends(s.t)).toEqual(['discard']);
+      const ns = await notices(s.t, s.run);
+      expect(ns[0]?.t).toBe('early_found');
+      expect(ns.slice(1, -1).map((x) => x.t)).toEqual(['early_discard']);
+    });
+  }
+});

@@ -54,6 +54,7 @@ import { HanaNear } from './near.ts';
 import { HanaEvm } from './evm-sponsor.ts';
 import { HanaStellarSigner, type StellarConfig, validateStellarConfig } from './stellar.ts';
 import { type ReadyStatus, VaultConnection } from './vault-connection.ts';
+import { type UnconfirmedAddresses, type UnconfirmedAddressesEndEvent, type UnconfirmedAddressesEvent, unconfirmedAddresses } from './unconfirmed.ts';
 
 export interface HanaConfig {
   publishableKey: string;
@@ -63,9 +64,22 @@ export interface HanaConfig {
   stellar?: StellarConfig;
   /** Where the vault iframe and launcher go (default document.body). */
   container?: HTMLElement;
+  /**
+   * `'read-only'`: this page asks for a returning wallet's addresses while its sign-in is still finishing, before the
+   * key has confirmed them (the `unconfirmedAddresses` and `unconfirmedAddressesEnd` events, `hana.unconfirmedAddresses`).
+   * They come only when Journear has also switched this on for your app; otherwise nothing is ever sent. They are for
+   * read-only use (showing the shortened form, fetching balances): never show one as a deposit address, never let users
+   * copy one, never send to or sign with one until it is confirmed. Off when left out.
+   */
+  unconfirmedAddresses?: 'read-only';
 }
 
 export type HanaStatus = 'logged_out' | 'unlocking' | 'logging_in' | 'logged_in' | 'error';
+/**
+ * A sign-in's step, as `loginProgress` reports it. `wallet_found` / `wallet_new` (instant sign-in, SDK 0.6.0): after
+ * `chain`, a returning wallet was recognised, or this is a first sign-in; information only, the sign-in can still fail.
+ */
+export type HanaLoginStage = PortEventMap['loginProgress']['stage'];
 
 /** The `disconnect` event: `code` 4900, and `reason` when the vault said why (`signed_out`). */
 export interface HanaDisconnect {
@@ -145,6 +159,19 @@ export interface HanaEvents {
    * the prices change.
    */
   mainnetDemoChanged: [MainnetDemo | null];
+  /**
+   * A returning wallet's addresses while its sign-in is still finishing, NOT YET CONFIRMED by its key: only for a page
+   * created with `unconfirmedAddresses: 'read-only'`, and only when Journear switched it on for the app. Never in
+   * `login()`, `accountsChanged` or `hana.addresses`. Show `display` with a "still loading" mark and nothing to copy;
+   * `readOnlyAddress` is for read-only use such as a balance. `unconfirmedAddressesEnd` always follows.
+   */
+  unconfirmedAddresses: [UnconfirmedAddressesEvent];
+  /**
+   * What became of the last `unconfirmedAddresses` (the same `attempt`), exactly once, before `login()` settles:
+   * `confirmed`, only once `hana.addresses` already holds the signed-in addresses (right after their
+   * `accountsChanged`; use those from now on), or `discard` (drop them).
+   */
+  unconfirmedAddressesEnd: [UnconfirmedAddressesEndEvent];
   /**
    * `destroy()` ran: the client is gone for good (`hana.destroyed` is true from then on). It fires once, after
    * `hana.ethereum` said `accountsChanged []` and `disconnect`, and is the last event: every listener is dropped
@@ -273,6 +300,15 @@ export class HanaClient extends Emitter<HanaEvents> {
   /** The chains the vault's `ready` said it sponsors (`sponsoredChains`, a build property), or none. */
   #sponsoredChains: readonly number[] = [];
   readonly #windows: ApprovalWindows;
+  /** The page asked for unconfirmed addresses (`unconfirmedAddresses: 'read-only'`). */
+  readonly #unconfirmedAsked: boolean;
+  /** The open sign-in's unconfirmed addresses, between `unconfirmedAddresses` and its end; else null. */
+  #unconfirmed: UnconfirmedAddressesEvent | null = null;
+  /**
+   * The vault said `confirmed` for `#unconfirmed`: its End waits until the sign-in's own addresses are in `addresses`
+   * (the login's result, or the `accountsChanged` that comes with it), so a listener never sees neither.
+   */
+  #confirmHeld = false;
 
   constructor(config: HanaConfig, deps: HanaClientDeps) {
     super();
@@ -284,6 +320,8 @@ export class HanaClient extends Emitter<HanaEvents> {
     const live = !isTestPublishableKey(config.publishableKey);
     const evm = config.evm === undefined ? undefined : validateEvmConfig(config.evm, live);
     const stellar = config.stellar === undefined ? undefined : validateStellarConfig(config.stellar, live);
+    if (config.unconfirmedAddresses !== undefined && config.unconfirmedAddresses !== 'read-only') throw new TypeError("unconfirmedAddresses must be 'read-only' or left out");
+    this.#unconfirmedAsked = config.unconfirmedAddresses === 'read-only';
     this.#win = deps.win;
     this.#testApp = isTestPublishableKey(config.publishableKey);
     this.vaultOrigin = deps.origins.vaultOrigin;
@@ -401,6 +439,14 @@ export class HanaClient extends Emitter<HanaEvents> {
     return this.#mainnetDemoKnown;
   }
 
+  /**
+   * The open sign-in's addresses NOT YET CONFIRMED by its key (`unconfirmedAddresses`), else null: before the event,
+   * after its end, and always for a page that didn't ask. Never the same as `addresses`; see `UnconfirmedAddress`.
+   */
+  get unconfirmedAddresses(): UnconfirmedAddresses | null {
+    return this.#unconfirmed?.addresses ?? null;
+  }
+
   /** `{stellar, evm, near}` while logged in, else null. */
   get addresses(): HanaAddresses | null {
     return this.#addresses === null ? null : { ...this.#addresses };
@@ -485,6 +531,8 @@ export class HanaClient extends Emitter<HanaEvents> {
     const calledAt = this.#now();
     const popup = openLoginPopup(this.#win, this.authOrigin, this.#conn.frameName);
     const openedAt = this.#now();
+    // A sign-in still open is over: its unconfirmed addresses go before anything of this one arrives.
+    this.#endUnconfirmed('discard');
     this.#attempt?.supersede();
     const attempt = new LoginAttempt(
       { ready: () => this.#conn.ready, send: (m, p) => this.#conn.send(m, p) },
@@ -497,9 +545,16 @@ export class HanaClient extends Emitter<HanaEvents> {
     this.#setStatus('logging_in');
     return attempt.promise.then(
       (outcome) => {
-        if (this.#attempt === attempt) this.#attempt = null;
+        const current = this.#attempt === attempt;
+        if (current) {
+          this.#attempt = null;
+          // The vault ends them before it answers; if it didn't, they are void now (a held `confirmed` goes out below).
+          if (!this.#confirmHeld) this.#endUnconfirmed('discard');
+        }
         if (outcome.kind === 'login') this.#applyLogin(this.#withClientTimings(outcome.result, calledAt, openedAt, attempt));
         else if (this.#addresses) this.#setStatus('logged_in');
+        // Still open (a held `confirmed` the addresses didn't release): void.
+        if (current) this.#endUnconfirmed('discard');
         if (!this.#addresses) throw hanaError(ErrorCode.unauthorized);
         return { ...this.#addresses };
       },
@@ -507,6 +562,7 @@ export class HanaClient extends Emitter<HanaEvents> {
         const h = asHanaError(e);
         if (this.#attempt === attempt) {
           this.#attempt = null;
+          this.#endUnconfirmed('discard');
           this.#error = h;
           this.#setStatus(this.#vaultDown ? 'error' : this.#addresses ? 'logged_in' : 'logged_out');
         }
@@ -716,6 +772,7 @@ export class HanaClient extends Emitter<HanaEvents> {
     this.#destroyed = true;
     this.#attempt?.abort(hanaError(ErrorCode.disconnected));
     this.#attempt = null;
+    this.#endUnconfirmed('discard');
     // This client leaves the page's entry first: it moves at once to the next newest live client, else it stays for this
     // one's last events (so wagmi hears the wallet go). hana.ethereum refuses everything before it says them.
     this.#eip6963?.release();
@@ -787,6 +844,8 @@ export class HanaClient extends Emitter<HanaEvents> {
     }
     if (this.#status === 'unlocking') this.#setStatus(this.#addresses ? 'logged_in' : 'logged_out');
     this.ethereum.connected();
+    // The page's own layer: ask on this port. An older vault answers 4200 and never sends the events.
+    if (this.#unconfirmedAsked) this.#conn.request('hana_unconfirmedAddresses', { mode: 'read-only' }).catch(() => undefined);
   }
 
   #applyLogin(r: LoginResult): void {
@@ -798,6 +857,7 @@ export class HanaClient extends Emitter<HanaEvents> {
     this.#setSupportId(r.supportId ?? null);
     this.#error = null;
     this.#setAddresses(r.addresses);
+    this.#releaseConfirmed();
     this.#setStatus('logged_in');
   }
 
@@ -881,6 +941,24 @@ export class HanaClient extends Emitter<HanaEvents> {
       case 'emailSharingChanged':
         this.emit('emailSharingChanged', e.data.state);
         return;
+      case 'unconfirmedAddresses': {
+        // Only for a page that asked; never into the address state.
+        if (!this.#unconfirmedAsked || this.#destroyed) return;
+        const addresses = unconfirmedAddresses(e.data.addresses);
+        if (!addresses) return;
+        this.#endUnconfirmed('discard');
+        const ev: UnconfirmedAddressesEvent = Object.freeze({ attempt: e.data.attempt, addresses });
+        this.#unconfirmed = ev;
+        this.emit('unconfirmedAddresses', ev);
+        return;
+      }
+      case 'unconfirmedAddressesEnd':
+        if (this.#unconfirmed === null || this.#unconfirmed.attempt !== e.data.attempt || this.#confirmHeld) return;
+        // `confirmed` waits for the sign-in's own addresses (the login's result or its `accountsChanged`): the
+        // unconfirmed ones stay until then, so `addresses` is set when the End fires.
+        if (e.data.outcome === 'confirmed') this.#confirmHeld = true;
+        else this.#endUnconfirmed('discard');
+        return;
       case 'mainnetDemoPrices':
         if (!this.#testApp) return;
         this.#mainnetDemoPrices = demoPricesForPage(e.data);
@@ -935,6 +1013,7 @@ export class HanaClient extends Emitter<HanaEvents> {
     if (launcherWasVisible && !this.#destroyed) this.emit('launcher', { visible: false, label: '', clickable: false });
     this.#attempt?.abort(hanaError(ErrorCode.disconnected));
     this.#attempt = null;
+    this.#endUnconfirmed('discard');
     this.#setIdentity(null);
     this.#setAddresses(null);
     this.#expiresAtMs = null;
@@ -954,6 +1033,28 @@ export class HanaClient extends Emitter<HanaEvents> {
     this.#addresses = next === null ? null : { stellar: next.stellar, evm: next.evm, ...(next.near !== undefined ? { near: next.near } : {}) };
     this.emit('accountsChanged', next === null ? null : { ...next });
     this.ethereum.accountsChanged(next?.evm ?? null);
+    this.#releaseConfirmed();
+  }
+
+  /**
+   * A held `confirmed` goes out once `addresses` is set: `confirmed` only when every unconfirmed address is exactly the
+   * signed-in one for its chain, else `discard`. Nothing while `addresses` is null.
+   */
+  #releaseConfirmed(): void {
+    const open = this.#unconfirmed;
+    const now = this.#addresses;
+    if (!this.#confirmHeld || open === null || now === null) return;
+    const same = Object.values(open.addresses).every((a) => a !== undefined && now[a.chain] === a.readOnlyAddress);
+    this.#endUnconfirmed(same ? 'confirmed' : 'discard');
+  }
+
+  /** Ends the open sign-in's unconfirmed addresses (if any): cleared first, then `unconfirmedAddressesEnd`, once. */
+  #endUnconfirmed(outcome: 'confirmed' | 'discard'): void {
+    const open = this.#unconfirmed;
+    if (open === null) return;
+    this.#unconfirmed = null;
+    this.#confirmHeld = false;
+    this.emit('unconfirmedAddressesEnd', Object.freeze({ attempt: open.attempt, outcome }));
   }
 
   #setSupportId(next: string | null): void {

@@ -102,6 +102,7 @@ import {
   decryptRelayPayload,
   encryptRelayValue,
   followSlot,
+  FOLLOW_SLOTS,
   fromHex,
   identityKey,
   identityKeyHex,
@@ -136,6 +137,7 @@ import {
 import { type WalletAddresses, deriveWalletAddresses, extractPrk } from '@hana-id/core/derivation';
 import type { HanaEnv } from '../hana-env.ts';
 import type { VaultApi } from './api.ts';
+import { EarlyDisplay, type EarlyPagePort } from './early-addresses.ts';
 import { type Persistence, SESSION_TTL_CAP_MS, type VaultConfig } from './config.ts';
 import { VaultError, apiErrorToVault, sessionKeyError } from './errors.ts';
 import { type GoogleMatch, type IssuerApi, MatchBusy, type MatchRequest } from './issuer.ts';
@@ -261,7 +263,9 @@ export interface RootPins {
 }
 
 export type LoginMode = 'partner' | 'vault';
-export type LoginStage = 'popup_connected' | 'google' | 'email_code' | 'token' | 'linking' | 'chain' | 'key_pending' | 'done';
+export type LoginStage = 'popup_connected' | 'google' | 'email_code' | 'token' | 'linking' | 'chain' | 'wallet_found' | 'wallet_new' | 'key_pending' | 'done';
+/** Instant sign-in's two stages (D982): sent only to an SDK of 0.6.0 or later (vault.ts gates them). */
+export const EARLY_LOGIN_STAGES: readonly LoginStage[] = Object.freeze(['wallet_found', 'wallet_new']);
 
 /** What `hana_login` asked for: a method to open directly, an address to prefill. */
 export interface LoginRequest {
@@ -348,6 +352,11 @@ export interface LoginContext {
    * runs and no request is made.
    */
   early?: { page: EarlyPage; observer?: EarlyObserver; mark?: (name: string) => void; track?: (work: Promise<unknown>) => void };
+  /**
+   * Instant sign-in, the partner page's side of the display (early-addresses.ts `EarlyPagePort`): every page layer is
+   * checked there at the moment of sending. None: nothing is ever sent to the page.
+   */
+  earlyPort?: EarlyPagePort;
 }
 
 /** A link this login made: the method that joined, and when it opens the wallet (now, or after the delay). */
@@ -550,6 +559,10 @@ interface EmailChain {
   policy: EmailSignerPolicy | null;
 }
 
+/** Instant sign-in: how many times an early notice's write is tried, and how far apart (FollowChannel.noticeIfRoom). */
+export const EARLY_NOTICE_TRIES = 3;
+export const EARLY_NOTICE_RETRY_MS = 700;
+
 /**
  * The follow-up channel of one login (core links.ts `followSlot`): the vault writes its notices in slots 2, 4, 6, …
  * and reads the popup's answer to a notice in the next slot; slot 1 carries Google's access token (the popup's second
@@ -570,6 +583,46 @@ export class FollowChannel {
     private readonly relayKey: Uint8Array,
     private readonly followKey: Uint8Array,
   ) {}
+
+  /**
+   * Instant sign-in: writes `n` (a notice that needs no answer) at the next notice slot only when `reserve` notice slots, this one
+   * included, are still free, so the notices that must follow (the vault's last word, a banner's action) always fit.
+   * Best effort, in the background; true when a slot was taken.
+   */
+  noticeIfRoom(n: FollowNotice, reserve: number): boolean {
+    if (this.closed || this.next + 2 * (Math.max(1, reserve) - 1) > FOLLOW_SLOTS) return false;
+    void this.noticeRetried(n);
+    return true;
+  }
+
+  /**
+   * Writes `n` at the next notice slot, tried up to EARLY_NOTICE_TRIES times (EARLY_NOTICE_RETRY_MS apart) while the
+   * write fails on the network, a rate limit or a 5xx: a slot left empty would hold the window's wait. A slot already
+   * written (409: an earlier try that did land) or any other refusal ends it; so does the channel closing.
+   */
+  private async noticeRetried(n: FollowNotice): Promise<void> {
+    const slot = this.next;
+    this.next += 2;
+    if (this.closed) return;
+    const { id } = followSlot(this.followKey, slot);
+    let value;
+    try {
+      value = await encryptRelayValue(this.relayKey, id, n);
+    } catch {
+      return;
+    }
+    for (let tried = 1; ; tried++) {
+      try {
+        await this.api.relayWrite(id, value);
+        return;
+      } catch (e) {
+        const again = !(e instanceof ApiError) || e.status === 0 || e.status === 429 || e.status >= 500;
+        if (!again || tried >= EARLY_NOTICE_TRIES || this.closed) return;
+      }
+      await sleep(this.timers, EARLY_NOTICE_RETRY_MS);
+      if (this.closed) return;
+    }
+  }
 
   /** Writes `n` at the next notice slot; returns that slot number. Best effort unless `strict`. */
   async notice(n: FollowNotice, strict = false): Promise<number> {
@@ -942,6 +995,13 @@ function stopNotice(err: VaultError | null): FollowNotice {
 }
 
 export class PendingLogin extends PopupTask<LoginSuccess> {
+  /**
+   * Instant sign-in (D982 piece 4b): what this sign-in shows of the wallet before its key arrives (the window's
+   * shortened lines, an opted-in page's unconfirmed addresses), driven by the early part's observer; null without an
+   * `early` host. Inert unless the early part releases a result. The vault closes it when the sign-in ends.
+   */
+  readonly display: EarlyDisplay | null;
+
   constructor(
     ctx: LoginContext,
     mode: LoginMode,
@@ -950,6 +1010,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     private readonly request: LoginRequest = {},
   ) {
     super(ctx, mode, popupBlocked);
+    this.display = ctx.early ? new EarlyDisplay(ctx.earlyPort ?? null, ctx.timers, (stage) => ctx.progress(stage)) : null;
     this.start();
   }
 
@@ -1215,6 +1276,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
 
       // Step 9: the chain.
       ctx.progress('chain');
+      // Instant sign-in: the window this sign-in may show early lines in (the display; a link closes it).
+      this.display?.atChain(this.follow, { linked: link !== null });
       // D982's one rule: the early result is let through only for this path, with no link and the token's own identity.
       // A throwing early part never fails the sign-in.
       try {
@@ -1283,12 +1346,16 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         // D982 piece 4a: the key's addresses against the early check's, on the same path only; its requests run in the
         // background. Only a mismatch on a chain the partner's page was sent stops the sign-in (decision 15): the
         // reports first (bounded), then the session revoked, then `wallet_check_failed`.
+        // The display first holds the key's own addresses (it compares them itself and sends nothing new from here on),
+        // then the early part decides; a held outcome's window state follows at once.
+        this.display?.keyArrived({ stellar: addresses.stellar, evm: addresses.evm, near: addresses.near });
         let earlyEnd: EarlyOutcome | null = null;
         try {
           earlyEnd = instant?.settle({ path, pathMoved, addresses }) ?? null;
         } catch {
           earlyEnd = null;
         }
+        this.display?.settled(earlyEnd);
         if (earlyEnd?.kind === 'mismatch' && earlyEnd.refuse) {
           // The key is never used again: zeroed before the waits, not kept for them. The outcome holds no key material.
           prk.fill(0);
@@ -1305,6 +1372,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         // Only once /v1/login has opened the session and the key passed its check, so a refused, failed or cancelled
         // login is never recorded as a login to this app; in the background, never awaited by the login.
         const sealedEmailLater = recordOn && followKey && who.ref.provider === 'google' && relayed.payload.access === 'follow' ? this.recordGoogle(who, commitment, relayKey, followKey) : null;
+        // Instant sign-in: the window's early lines end (confirmed, or back to the plain wait) before the last word.
+        await this.display?.beforeLastWord();
+        this.check();
         this.afterword(who, path, linked);
         const supportId = pathMoved ? null : chain.supportId;
         return {
@@ -1331,6 +1401,31 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     } finally {
       zero(salt, relayKey, relayReadKey, followKey);
     }
+  }
+
+  /**
+   * D982: the early part's hooks: this sign-in's display first (piece 4b), then the host's own (tests). Each call is
+   * isolated: one that throws never stops the other, nor the early part.
+   */
+  private earlyObserver(extra: EarlyObserver | undefined): EarlyObserver {
+    const display = this.display?.observer();
+    const each = (fn: () => void) => {
+      try {
+        fn();
+      } catch {
+        // A display failure never touches the sign-in.
+      }
+    };
+    return {
+      onResult: (r, c) => {
+        each(() => display?.onResult?.(r, c));
+        each(() => extra?.onResult?.(r, c));
+      },
+      onOutcome: (o) => {
+        each(() => display?.onOutcome?.(o));
+        each(() => extra?.onOutcome?.(o));
+      },
+    };
   }
 
   /**
@@ -1365,7 +1460,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           signal: this.abortCtl.signal,
           page: switches.page,
         },
-        { api: ctx.api, page: host.page, ...(host.observer ? { observer: host.observer } : {}), ...(host.mark ? { mark: host.mark } : {}), ...(host.track ? { track: host.track } : {}), defer: (fn) => void ctx.timers.setTimeout(fn, 0) },
+        { api: ctx.api, page: host.page, observer: this.earlyObserver(host.observer), ...(host.mark ? { mark: host.mark } : {}), ...(host.track ? { track: host.track } : {}), defer: (fn) => void ctx.timers.setTimeout(fn, 0) },
       );
     } catch {
       return null;

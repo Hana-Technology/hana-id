@@ -1,6 +1,6 @@
 # Instant sign-in spec (direction B: design approved by the Tech Lead on 2026-12-08; built piece by piece)
 
-Last verified: 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
+Last verified: 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
 4 row: piece 4a, the vault's early check with no display, built); 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not
 merged: three design calls confirmed by the Tech Lead (D988: the window's shortened address for every app, kept
 shortened after the key confirms, early addresses only from records a later sign-in confirmed); the confirm route's
@@ -35,7 +35,8 @@ evening of 2026-12-08** ("yes approve decisions 0"), with their answers to every
 of the [build plan](#build-plan) is a PR reviewed on its own; piece 1 (`packages/core`) is under way (PR 242); piece 4
 is split in two: 4a, the vault's early check with no display, is built on `feat/instant-signin-vault` (on top of
 the API's PR 246, off, not merged; it also refuses a sign-in whose sent addresses differ, `wallet_check_failed`, and
-reports the page going away as `page_closed`), and 4b, the display and the SDK, is built beside it. What is
+reports the page going away as `page_closed`), and 4b, the display and the SDK, is built and joined to it on
+`feat/instant-signin-join` (2026-12-09, not merged, not deployed). What is
 still open is in [Decisions for the Tech Lead](#decisions-for-the-tech-lead): nothing in it blocks the code.
 
 **What the Tech Lead's "yes" covered, and what it did not.** On 2026-12-08, after the measurements below, the main
@@ -2311,6 +2312,19 @@ about 3 to 4 days.)* *(2026-12-08, after the security review of PR 240: was 27 t
 weeks; the stricter confirm route, the record states, the off switches, the member pin rule, the mismatch split and
 the wider leak tests add about 4 to 6 days.)* The contract piece (2) can be proposed for its upgrade as soon as it is reviewed, before the
 rest is done; nothing calls it until the vault does.
+
+**Status 2026-12-08:** piece 4b (the display half of piece 4: the window's shortened lines and words, the page's
+opt-in, the two events and their ends, the SDK's `UnconfirmedAddress` objects and SDK 0.6.0, the React field, the
+demo's opt-in, the partner docs) is built on `feat/instant-signin-window` against a fake of the early check, not
+merged, not deployed; piece 4a (the early check itself) plugs in through `VaultOptions.earlySource`
+(`architecture.md` "Instant sign-in: what the window and the page are shown early").
+
+**Status 2026-12-09:** pieces 4a and 4b are joined on `feat/instant-signin-join` (stacked on `feat/instant-signin-vault`,
+not merged, not deployed, off): the display is driven by the early check's own observer (the pull seam
+`VaultOptions.earlySource` is gone), the window's lines show for every app with the env's switch, the page's addresses
+only with the app's setting too, a page send is reported before it is made, the refusal has one wording, and
+`loginProgress` gains `wallet_found` / `wallet_new` (SDK 0.6.0, React `useHana().loginStage`). Not built: "requests
+before the key is ready are held".
 
 Under route (i) the pieces are the same, but piece 2 moves into the passkey spec's piece 3 and piece 8 waits for v5
 ([Sequencing](#sequencing-wait-for-the-passkey-upgrade-or-an-upgrade-of-its-own)).

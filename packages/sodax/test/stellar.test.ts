@@ -73,6 +73,32 @@ describe('getWalletAddress', () => {
   });
 });
 
+describe('while a sign-in’s addresses are still unconfirmed', () => {
+  it('getWalletAddress waits for the sign-in and gives its own address, never the unconfirmed one (the adapter can’t see them)', async () => {
+    const hana = stellarHana(port);
+    hana.session.addresses = null;
+    let finish!: () => void;
+    hana.session.login.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => {
+            hana.session.addresses = { stellar: STELLAR, evm: '0x' };
+            resolve({ ...hana.session.addresses });
+          };
+        }) as never,
+    );
+    Object.assign(hana, { unconfirmedAddresses: { stellar: { chain: 'stellar', status: 'unconfirmed', display: 'G…', readOnlyAddress: OTHER_STELLAR } } });
+    const p = createSodaxStellarProvider(hana, CONFIG);
+    let got: unknown = null;
+    const w = p.getWalletAddress().then((a) => (got = a));
+    await Promise.resolve();
+    expect(got).toBeNull();
+    finish();
+    await w;
+    expect(got).toBe(STELLAR);
+  });
+});
+
 describe('signTransaction', () => {
   it('without address: signs with the provider passphrase and returns the signed envelope XDR', async () => {
     const xdr = deposit();

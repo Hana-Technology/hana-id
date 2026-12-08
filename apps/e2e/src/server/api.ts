@@ -59,6 +59,12 @@
 //                                     its rpcFallback (optimistic reads see it at once), as testnet's providers lag
 //   GET  /__e2e/app-reads?pk=<pk>     {reads: [ms…]}: when the vault's GET /v1/app reads of that app arrived (D896: a test
 //                                     waits for the vault's labels read to be older than its freshness window)
+//   POST /__e2e/instant-signin        {on}: the env's instant sign-in switch (`env_settings.instant_signin`, D982), as
+//                                     staff's admin route leaves it
+//   POST /__e2e/fingerprints          {path, addresses: {stellar, evm, near}, state?}: D982: the wallet of `addresses.evm`
+//                                     gets fingerprint records (`wallet_fingerprints`, `confirmed` by default, fresh
+//                                     salts) and the mocked contract v5 their entries at `path`, generation 1, as a
+//                                     first sign-in's write and a later sign-in's confirm would leave them
 //   GET  /__e2e/wallets?address=<a>   [{userId, supportCode, internalId, scopeId, wallets: [{chain, address}],
 //                                     identities: [{provider, sub, role, status}]}]: the wallet directory's users listing
 //                                     that address (migration 0011, written by the Worker's own POST /v1/wallets/record;
@@ -75,6 +81,7 @@ import {
   toHex,
   verifyEd25519,
 } from '@hana-id/core';
+import { FINGERPRINT_CHAINS, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS } from '@hana-id/console-core';
 import { base58 } from '@scure/base';
@@ -187,6 +194,8 @@ export interface AppSpec {
    * guarded add marked frame-only leaves them once in force.
    */
   frameOnly?: string[];
+  /** `apps.early_addresses` (migration 0040, D982): staff's setting for the app's own page to get early addresses. */
+  earlyAddresses?: boolean;
 }
 
 export interface MockApiOptions {
@@ -331,6 +340,7 @@ export class MockApi {
     if (spec.status === 'suspended') this.d1.db.prepare('UPDATE apps SET suspended_by = 1 WHERE id = ?').run(appId);
     if (spec.loginMethods) this.d1.db.prepare('UPDATE apps SET login_methods = ? WHERE id = ?').run(spec.loginMethods, appId);
     if (spec.mainnetDemo) this.d1.db.prepare('UPDATE apps SET mainnet_demo = 1 WHERE id = ?').run(appId);
+    if (spec.earlyAddresses) this.d1.db.prepare('UPDATE apps SET early_addresses = 1 WHERE id = ?').run(appId);
     if (spec.launched) this.d1.db.prepare('UPDATE apps SET first_login_at = ? WHERE id = ?').run(now, appId);
     this.d1.db.prepare("INSERT INTO app_keys (id, app_id, key, created_by, created_at) VALUES (?, ?, ?, 'e2e', ?)").run(`key_${appId}`, appId, pk, now);
     const insert = this.d1.db.prepare('INSERT INTO app_origins (app_id, origin, active_from) VALUES (?, ?, 0)');
@@ -338,6 +348,32 @@ export class MockApi {
     const frameOnly = this.d1.db.prepare('UPDATE app_origins SET frame_only = 1 WHERE app_id = ? AND origin = ?');
     for (const o of spec.frameOnly ?? []) frameOnly.run(appId, o);
     return { appId, pk };
+  }
+
+  /**
+   * D982: the wallet of `addresses.evm` gets a fingerprint record per chain (a fresh salt each; `state`), and the
+   * mocked contract their entries at `path`, generation 1, derivation version 1: what a first sign-in's record and a
+   * later sign-in's confirm leave (the API's write path for them is not built yet). Test only.
+   */
+  seedFingerprints(path: string, addresses: Record<string, string>, state: 'on_chain' | 'confirmed'): { chains: string[] } {
+    const user = this.d1.db.prepare('SELECT user_id FROM end_user_wallets WHERE address = ?').get(addresses.evm ?? '') as { user_id: string } | undefined;
+    if (!user) throw new HttpError(404, 'no_wallet');
+    const now = Date.now();
+    const pk = crypto.getRandomValues(new Uint8Array(32));
+    const entries: { chain: string; entry: number[] }[] = [];
+    const insert = this.d1.db.prepare(
+      `INSERT INTO wallet_fingerprints (user_id, key_index, generation, derivation_version, chain, address, salt, state, writer_session_pk, confirmed_by_pk, created_at, on_chain_at, confirmed_at)
+       VALUES (?, 0, 1, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const chain of FINGERPRINT_CHAINS) {
+      const address = addresses[chain];
+      if (typeof address !== 'string') continue;
+      const salt = crypto.getRandomValues(new Uint8Array(32));
+      insert.run(user.user_id, chain, address, salt, state, pk, state === 'confirmed' ? pk : null, now, now, state === 'confirmed' ? now : null);
+      entries.push({ chain, entry: Array.from(walletFingerprint({ signer: E2E_ENV.signer, path, generation: 1, derivationVersion: 1, chain, address, salt })) });
+    }
+    this.chain.fingerprints.set(path, { generation: 1, entries });
+    return { chains: entries.map((e) => e.chain) };
   }
 
   /**
@@ -730,6 +766,23 @@ export class MockApi {
     if (p === '/__e2e/evm-sponsor') return this.sponsorControl(req, url);
     if (p === '/__e2e/wallets' && req.method === 'GET') return json(200, this.walletUsers(url.searchParams.get('address') ?? ''));
     if (p === '/__e2e/apps' && req.method === 'POST') return json(201, this.createApp((await req.json()) as AppSpec));
+    if (p === '/__e2e/instant-signin' && req.method === 'POST') {
+      const { on } = (await req.json()) as { on?: unknown };
+      if (typeof on !== 'boolean') return json(400, { error: 'bad_request' });
+      this.d1.db
+        .prepare("INSERT INTO env_settings (name, value, changed_at, changed_by) VALUES ('instant_signin', ?, ?, 'e2e') ON CONFLICT (name) DO UPDATE SET value = excluded.value, changed_at = excluded.changed_at")
+        .run(on ? 1 : 0, Date.now());
+      return json(200, { on });
+    }
+    if (p === '/__e2e/fingerprints' && req.method === 'POST') {
+      const b = (await req.json()) as { path?: unknown; addresses?: Record<string, unknown>; state?: unknown };
+      if (typeof b.path !== 'string' || typeof b.addresses !== 'object' || b.addresses === null) return json(400, { error: 'bad_request' });
+      try {
+        return json(201, this.seedFingerprints(b.path, b.addresses as Record<string, string>, b.state === 'on_chain' ? 'on_chain' : 'confirmed'));
+      } catch (e) {
+        return e instanceof HttpError ? json(e.status, { error: e.code }) : json(400, { error: 'bad_fingerprints' });
+      }
+    }
     if (p === '/__e2e/labels' && req.method === 'POST') {
       const { appId, text } = (await req.json()) as { appId?: unknown; text?: unknown };
       if (typeof appId !== 'string' || typeof text !== 'string') return json(400, { error: 'bad_request' });

@@ -240,6 +240,12 @@ export class Chain {
     return s && s.expires_at_ms > Date.now() ? s : null;
   }
 
+  /**
+   * D982: contract v5's wallet fingerprints, by path (the view `get_wallet_fingerprints(path, derivation_version)`, both
+   * providers alike). Set by tests (`/__e2e/fingerprints`); a path with none answers no entries, as the contract does.
+   */
+  readonly fingerprints = new Map<string, { generation: number; entries: { chain: string; entry: number[] }[] }>();
+
   /** The contract's view methods the stack's callers use, or undefined for any other. */
   private view(method: unknown, args: Record<string, unknown>): { value: unknown } | undefined {
     switch (method) {
@@ -280,6 +286,8 @@ export class Chain {
         };
       case 'get_identity':
         return typeof args.scope_id === 'string' && typeof args.provider === 'string' && typeof args.sub === 'string' ? { value: this.identityView(args.scope_id, args.provider, args.sub) } : undefined;
+      case 'get_wallet_fingerprints':
+        return typeof args.path === 'string' && args.derivation_version === 1 ? { value: this.fingerprints.get(args.path) ?? { generation: 1, entries: [] } } : undefined;
       case 'get_account':
         return typeof args.scope_id === 'string' && typeof args.provider === 'string' && typeof args.sub === 'string' ? { value: this.accountView(args.scope_id, args.provider, args.sub) } : undefined;
       default:

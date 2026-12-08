@@ -356,8 +356,9 @@ async fn v3_to_v4_upgrade_through_the_dao_keeps_every_view_and_path() -> Result<
     let v3 = v3_wasm()?;
     let mut w = upgrade_world(&v3, 3).await?;
     let signer = w.signer.id().clone();
-    // The exact artifact deploy-contract deploys (--no-abi), as the v3 code was.
-    let v4 = deploy_wasm()?;
+    // The v4 code sandbox-dev runs (`V4_COMMIT`), built as deploy-contract builds it (--no-abi), as the v3 code was.
+    // Today's build is v5 (D982): its v3 → v5 path is in the unit tests, v4 → v5 in tests/fingerprints.rs.
+    let v4 = v4_wasm()?;
     assert_eq!(account_code_hash(&w.worker, &signer).await?, code_hash(&v3));
     let before = w.views().await?;
     assert_eq!(before["governance"]["state_version"], json!(3));
@@ -589,14 +590,16 @@ async fn upgrade_v4_in_place(w: &UpgradeWorld, code: &[u8]) -> Result<()> {
 /// D969 today's source also refuses the identity app key (two string comparisons in `derive_with`, no state): the
 /// pending governed upgrade is the toolchain step and that refusal together, so the test now runs exactly that upgrade
 /// and checks, on the new build, that the identity key is refused for a session the old build opened and for an exit
-/// login, before any MPC request. Retire or re-pin it once that upgrade is live, or at the next source change that
-/// touches state: `migrate` would no longer be 4 → 4 with every byte kept.
+/// login, before any MPC request. That upgrade went live on sandbox-dev on 2026-12-08 and the next source change (v5,
+/// D982) touches state, so since then "the new build" is pinned too: `V4_COMMIT`, the build that upgrade deployed
+/// (`v4_wasm`). The test now records the toolchain step as it was deployed; the v4 → v5 upgrade has its own test
+/// (tests/fingerprints.rs).
 #[tokio::test]
 async fn v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path() -> Result<()> {
     let old = v4_pre_toolchain_wasm()?;
     let mut w = upgrade_world(&old, 4).await?;
     let signer = w.signer.id().clone();
-    let new = deploy_wasm()?;
+    let new = v4_wasm()?;
     assert_ne!(code_hash(&old), code_hash(&new));
     println!("CODE v4 before the toolchain step {} ({} B), today's build {} ({} B)", code_hash(&old), old.len(), code_hash(&new), new.len());
     // Information only: the pre-step build reproduces sandbox-dev's code hash on the machine that deployed it, not
@@ -720,12 +723,12 @@ async fn v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path() ->
 /// more than 0.5 Tgas over the old one in any call. Since D969 today's source also refuses the identity app key (two
 /// string comparisons in `derive_with`, measured at +0.001 Tgas on `derive_key`), so the bound covers the toolchain
 /// step and that refusal together, exactly what the upgrade deploys. Like
-/// `v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path`, retire or re-pin it once that upgrade is live,
-/// or at the next source change that costs gas: the bound would then measure that change too.
+/// `v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path`, "today's build" is pinned to `V4_COMMIT` (the
+/// build that upgrade deployed on 2026-12-08) since the next source change (v5, D982).
 #[tokio::test]
 async fn login_gas_across_the_toolchain_step() -> Result<()> {
     let (_, mpc_wasm) = wasms()?;
-    let new = deploy_wasm()?;
+    let new = v4_wasm()?;
     let old = v4_pre_toolchain_wasm()?;
     let worker = near_workspaces::sandbox().await?;
     let root = worker.root_account()?;
@@ -796,7 +799,7 @@ async fn login_gas_across_the_toolchain_step() -> Result<()> {
 #[tokio::test]
 async fn login_gas_of_v4_against_v3_and_of_an_exit_login() -> Result<()> {
     let (_, mpc_wasm) = wasms()?;
-    let v4 = deploy_wasm()?;
+    let v4 = v4_wasm()?;
     let v3 = v3_wasm()?;
     let worker = near_workspaces::sandbox().await?;
     let root = worker.root_account()?;
@@ -935,14 +938,14 @@ async fn execute_upgrade_deploys_and_migrates_in_one_receipt() -> Result<()> {
 
     // Anyone sends the exact wasm.
     let outcome = execute_upgrade(&env.alice, signer, &next).await?;
-    report_gas(&format!("execute_upgrade v4 → v4 ({} KB wasm, deploy + migrate)", next.len() / 1024), &outcome, Gas::from_tgas(300));
+    report_gas(&format!("execute_upgrade v5 → v5 ({} KB wasm, deploy + migrate)", next.len() / 1024), &outcome, Gas::from_tgas(300));
     let events = hana_events(&outcome);
     outcome.into_result()?;
     assert_eq!(events_named(&events, "upgrade_executed")[0]["data"][0], json!({"code_hash": code_hash(&next)}));
-    assert_eq!(events_named(&events, "state_migrated")[0]["data"][0], json!({"from_version": 4, "to_version": 4}));
+    assert_eq!(events_named(&events, "state_migrated")[0]["data"][0], json!({"from_version": 5, "to_version": 5}));
     assert_eq!(account_code_hash(&env.worker, signer).await?, code_hash(&next));
     let governance = env.get_governance().await?;
-    assert_eq!((governance["pending_upgrade"].clone(), governance["state_version"].clone()), (Value::Null, json!(4)));
+    assert_eq!((governance["pending_upgrade"].clone(), governance["state_version"].clone()), (Value::Null, json!(5)));
     assert_eq!(env.get_config().await?["paused"], json!(true));
 
     // State and sessions survive; the owner unpauses at once and derivation works again.
@@ -974,7 +977,7 @@ async fn a_failing_migrate_rolls_the_upgrade_back() -> Result<()> {
     assert_eq!(env.get_governance().await?["pending_upgrade"], Value::Null);
 
     // Code whose migrate refuses this state fails the same way: the v3 code (its migrate reads only the v3 layout, or a
-    // v2 state, which this isn't), so v4 can't be downgraded by upgrade.
+    // v2 state, which this isn't), so today's code (v5) can't be downgraded by upgrade.
     let v3 = v3_wasm()?;
     let due = propose_upgrade(&env.admin, signer, &v3).await?;
     env.advance_to(due).await?;

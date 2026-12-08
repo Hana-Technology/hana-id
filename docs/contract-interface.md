@@ -1,6 +1,6 @@
 # hana-signer contract interface (batch A, A.2, B, governance and email login)
 
-Last verified against code: 2026-12-08 (branch `docs/deploy-record-20261208`, from `next` @ `1cd702c0`, docs only, not merged: sandbox-dev's code hash `2Vv9ihza…` since that day's governed upgrade (the toolchain step and D969), in the overview, "Gas and size after the toolchain step" and the v4 section; no method, layout or path changed); 2026-12-04 (branch `fix/refuse-identity-app-key`, from `next` @ `afaff4a7`, not merged, not deployed: `derive_key`'s and `create_session_and_derive`'s new refusal `BLS key is the identity point`, the security note "The app key is never the identity", its gas in "Gas and size after the toolchain step", D969; no method, argument, layout, path or state changed); 2026-12-04 (branch `chore/contract-toolchain-upgrade`, from `next` @ `eeff1265`, not merged, not deployed: the intro's toolchain step (near-sdk 5.30.2 after PR 197's review, Rust 1.95.0, no layout or path change; near-sdk's `PublicKey` now also parses `ml-dsa-65:` keys), the wasm size and the gas figures re-measured on 5.30.2, with 5.31.0's beside them); 2026-11-10 (branch `docs/tidy-deployed-1110`: the intro and the v3 and v4 "Changed in" sections say what sandbox-dev runs: v4, code hash `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`; the "not merged, not deployed" notes in the older clauses are history); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6: state v4, the exit client, the audience-shape rule, event version 1.3.0, gas); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6, the exit client: state version 4, `exit_clients`, `pending_exit_clients`, `exit_window`, `set_exit_clients`, `exit_session_opened`, the audience-shape rule, the gas of an exit login, D468, D480–D494); 2026-11-09 (branch `fix/before-mainnet-sweep`: the API's gas list without the methods it no longer relays, D456; the contract is unchanged); 2026-11-04 (branch `fix/sessions-allow-list`: "No claim allow-list on chain", the API's allow-list on every relayed token, D271, D274); 2026-11-02 (branch `feat/email-login-6`: the API's gas values in the conventions and in "Gas
+Last verified against code: 2026-12-08 (branch `feat/instant-signin-contract`, from `feat/instant-signin-core` @ `8422f596`, not merged, not deployed: layout v5 with wallet fingerprints (instant sign-in option B, D982 piece 2): `record_wallet_fingerprints`, `get_wallet_fingerprints`, `get_session_opened`, the write payload, events 1.4.0, `migrate` v4 → v5, gas, storage and size measured in the sandbox, [Changed in the wallet fingerprint upgrade](#changed-in-the-wallet-fingerprint-upgrade-v5-d982); no path, key or address changed); 2026-12-08 (branch `docs/deploy-record-20261208`, from `next` @ `1cd702c0`, docs only, not merged: sandbox-dev's code hash `2Vv9ihza…` since that day's governed upgrade (the toolchain step and D969), in the overview, "Gas and size after the toolchain step" and the v4 section; no method, layout or path changed); 2026-12-04 (branch `fix/refuse-identity-app-key`, from `next` @ `afaff4a7`, not merged, not deployed: `derive_key`'s and `create_session_and_derive`'s new refusal `BLS key is the identity point`, the security note "The app key is never the identity", its gas in "Gas and size after the toolchain step", D969; no method, argument, layout, path or state changed); 2026-12-04 (branch `chore/contract-toolchain-upgrade`, from `next` @ `eeff1265`, not merged, not deployed: the intro's toolchain step (near-sdk 5.30.2 after PR 197's review, Rust 1.95.0, no layout or path change; near-sdk's `PublicKey` now also parses `ml-dsa-65:` keys), the wasm size and the gas figures re-measured on 5.30.2, with 5.31.0's beside them); 2026-11-10 (branch `docs/tidy-deployed-1110`: the intro and the v3 and v4 "Changed in" sections say what sandbox-dev runs: v4, code hash `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`; the "not merged, not deployed" notes in the older clauses are history); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6: state v4, the exit client, the audience-shape rule, event version 1.3.0, gas); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6, the exit client: state version 4, `exit_clients`, `pending_exit_clients`, `exit_window`, `set_exit_clients`, `exit_session_opened`, the audience-shape rule, the gas of an exit login, D468, D480–D494); 2026-11-09 (branch `fix/before-mainnet-sweep`: the API's gas list without the methods it no longer relays, D456; the contract is unchanged); 2026-11-04 (branch `fix/sessions-allow-list`: "No claim allow-list on chain", the API's allow-list on every relayed token, D271, D274); 2026-11-02 (branch `feat/email-login-6`: the API's gas values in the conventions and in "Gas
 of the email login calls", D155); 2026-11-02 (branch `feat/batch-c-6`: the security note on unregistered clients names the
 console sink scope; the owner-action nonce is now also recomputed by the API's precheck, against the contract's
 `test_fixture.json`); 2026-11-02 (branch `docs/consistency-pass`: the conventions' gas note points at the
@@ -39,6 +39,12 @@ the public key, expected 32 got N`). A `PublicKey` argument reaches the contract
 updater key ever stored, the old build could not read the state, so a rollback to it would fail and change nothing.
 Whether to accept ed25519 keys only is left to the passkey contract change (`passkey-spec.md` "To confirm").
 The way back on sandbox-dev is another governed upgrade, of the old build over the new one (the same sandbox test runs it).
+Layout v5 (built 2026-12-08, **not deployed**; instant sign-in option B, D982 piece 2) adds wallet fingerprints: a
+session on a wallet's path records, once per chain, a 32-byte salted hash of the wallet's address
+(`record_wallet_fingerprints`, `get_wallet_fingerprints`), and the view `get_session_opened`. It migrates v4 state in
+place, adding only an empty map; **no path, key or address changes** ([Changed in the wallet fingerprint
+upgrade](#changed-in-the-wallet-fingerprint-upgrade-v5-d982)). It needs a governed upgrade by a person
+(`operations.md` "Upgrading the signer to v5").
 
 Conventions:
 
@@ -356,7 +362,26 @@ session_message(counter, payload) = "hana-id-session-v1:" ‖ counter u64 LE ‖
 - `create_session` (v3, D137): the proof of possession, `counter = 0`, `payload = "hana-id-create-v1:" ‖
   sha256(session nonce preimage)` (the preimage of "Session nonce" above, for this call's parameters). Counter 0
   is never accepted by `derive_key` or `revoke_session`, so the proof can't spend a session.
+- `record_wallet_fingerprints` (v5, D982): `counter = 0`, `payload` = the write payload below. Counter 0 counts no use.
 - `counter` must equal `used + 1` (derive, revoke). The view `session_message(counter, payload)` returns these bytes.
+
+### Wallet fingerprint write (`record_wallet_fingerprints`, v5)
+
+```
+payload = "hana-id-wallet-fp-v1:" ‖ borsh(signer) ‖ borsh(path) ‖ generation u32 LE ‖ derivation_version u32 LE
+          ‖ count u32 LE ‖ count × ( borsh(chain) ‖ entry (32 bytes) )
+message = session_message(0, payload)        (59 bytes)
+```
+
+`signer` is this contract's account and `path` the session's stored path (a linked member's session stores the
+account root's path); the contract supplies both and its own `generation` (`FINGERPRINT_GENERATION`, 1), so a
+signature is good for one wallet on one deployment. `count` is 1 to 3 and the entries are in the fixed order
+`stellar`, `evm`, `near` (a subset keeps it). The payload's prefix differs from every other payload a session key
+signs (`hana-id-ckd-v1:`, `hana-id-ckd-link-v1:`, `hana-id-create-v1:`, `revoke`). The entry itself is computed off
+chain from the address and a salt the contract never sees: SHA-256(`"hana-id/wallet-fingerprint/v1"` ‖ 0x00 ‖ salt
+(32) ‖ borsh(signer) ‖ borsh(path) ‖ generation u32 LE ‖ derivation_version u32 LE ‖ borsh(chain) ‖ borsh(address))
+(`architecture.md` "Wallet fingerprints"). The contract's tests rebuild every entry, payload, message and signature
+of `packages/core/test/vectors/wallet-fingerprint-v1.json` byte for byte (`src/tests/email/fingerprints.rs`).
 
 ### Vault message (off-chain only; the contract never accepts it)
 
@@ -951,7 +976,7 @@ can add or delete keys on it.
 | `propose_upgrade(code_hash)` | owner | `{"code_hash":"8Tf3..."}` (base58 sha256 of the wasm, NEAR's account `code_hash` format) | `executable_at_ms = now + governance_delay_ms`. Replaces a pending upgrade (event `upgrade_cancelled` for the old one). Event `upgrade_proposed {code_hash, executable_at_ms}`. Nobody but the owner can cancel (no guardian at launch, D84). Mainnet: a reproducible build whose hash, commit and build command are published first (D86). |
 | `cancel_upgrade()` | owner | `{}` | `No pending upgrade`. Event `upgrade_cancelled {code_hash}`. |
 | `execute_upgrade()` | **anyone**, once due | **raw wasm bytes** as the input (not JSON) | `No pending upgrade`, `Upgrade is still delayed`, `Code doesn't match the proposed hash` (`sha256(input)`). Not blocked by pause (a fix must be deployable). Clears `pending_upgrade`, emits `upgrade_executed {code_hash}`, and returns one promise to the contract account with two actions: `DeployContract(code)` then `FunctionCall migrate({}, 0 deposit, 50 Tgas)`. They are one receipt: if the new code's `migrate` panics (or doesn't exist), the deploy is rolled back with it and the old code stays. The pending upgrade is consumed either way (re-propose a fixed build); `upgrade_executed` is logged by the committed execute receipt, so success is the deploy receipt's outcome, `state_migrated` in its logs, and `view_account.code_hash`. Attach 300 Tgas; the transaction must fit NEAR's 1.5 MiB limit; the account balance must cover the new code's storage. |
-| `migrate()` | the contract account only (`#[private]`, `#[init(ignore_state)]`) | — | Called by `execute_upgrade`'s deploy receipt on the **new** code. This version (layout v3): on a v2 state (the exact v2 root struct, `src/migrate.rs` `HanaSignerV2`, checked against a v2 state fixture built by the v2 code) with `state_version == 2`, keeps every field and appends the v3 ones empty (no self-issued issuer, no account, nothing in `opened`) with `unrecorded_wallets = true` (links wait for `accept_unrecorded_wallets`, D135), event `state_migrated {from_version: 2, to_version: 3}`; on a v3 state with `state_version == 3` (a later v3 fix), keeps it, event `{3, 3}`; anything else panics `Unexpected state version`, reverting the deploy. A v3 state doesn't parse as v2, so a later upgrade back to v2 code fails in v2's `migrate` and is reverted (the way back is a fixed v3). Each future version ships its own `migrate` reading a copy of the previous layout. |
+| `migrate()` | the contract account only (`#[private]`, `#[init(ignore_state)]`) | — | Called by `execute_upgrade`'s deploy receipt on the **new** code. This version (layout v5, D982): on a v5 state with `state_version == 5` (a later v5 fix), keeps it, event `state_migrated {from_version: 5, to_version: 5}`; on a v4 state (the exact v4 root struct, `src/migrate.rs` `HanaSignerV4`, checked against `src/v4_state_fixture.json` built by the v4 code) with `state_version == 4`, keeps every field and appends the empty fingerprint map, event `{4, 5}`; on a v3 state (`HanaSignerV3`, the v3 fixture) with `state_version == 3`, v3 → v4 → v5 in one step, event `{3, 5}`; anything else panics `Unexpected state version`, reverting the deploy. A v5 state doesn't parse as v4, so a later upgrade back to v4 code fails in v4's `migrate` and is reverted (the way back is a fixed v5). Each future version ships its own `migrate` reading a copy of the previous layout. (v2 state was migrated by the v3 code; v4 dropped that path, D494.) |
 
 There is no v1 migration any more: `migrate_v1` and the v1 layout copy were removed with v3 (build-plan batch 2), since
 no deployment is on v1 (sandbox-dev is v2); `deploy-contract` refuses a v1 contract (D154).
@@ -1304,6 +1329,50 @@ longer-lived one for at most 24 h.
 | `get_session(session_public_key)` | `{"session_public_key":[...32]}` | Session or `null` (also `null` once revoked, or when opened before `sessions_valid_from_ms`) |
 | `session_key_in_use(session_public_key)` | `{"session_public_key":[...32]}` | `bool`: `true` while a session for this key (revoked or not) has not expired, i.e. when `create_session` would panic `Session key already in use` |
 | `session_message(counter, payload)` | `{"counter":1,"payload":[...]}` | bytes to sign (`Vec<u8>`) |
+| `get_session_opened(session_public_key)` (v5) | `{"session_public_key":[...32]}` | `u64` or `null`: the time the session was opened (`created_at_ms`, stored since v2) while it is live; `null` for no session, a revoked one, one opened before `sessions_valid_from_ms`, an expired one (unlike `get_session`, which still shows an expired session until it is pruned), or one opened by v1 code (no time stored). `get_session`'s answer is unchanged |
+
+#### Wallet fingerprints (v5, D982)
+
+Instant sign-in, option B (`instant-signin-spec.md` "Contract changes"): a session on a wallet's path records, per
+chain, a 32-byte salted hash of the wallet's address, so a later sign-in can check addresses read from the API
+before the key arrives. The contract never sees an address or a salt. Nothing here touches a session's use count,
+a path, an account, `opened` or the MPC request.
+
+`record_wallet_fingerprints(session_public_key, signature, derivation_version, entries)` — anyone, payable.
+
+```json
+{"session_public_key":[...32],"signature":[...64],"derivation_version":1,
+ "entries":[{"chain":"stellar","entry":[...32]},{"chain":"evm","entry":[...32]},{"chain":"near","entry":[...32]}]}
+```
+
+→ `["recorded","same","different"]`, one per entry, in order: `recorded` (written now, event
+`wallet_fingerprint_recorded`), `same` (already there with these bytes), `different` (already there with other bytes;
+nothing changes, event `wallet_fingerprint_refused`). **Written once:** under (the path's identity key, `key_index`,
+generation, `derivation_version`) each chain has at most one entry, never changed or deleted; a refusal for one
+entry never panics the call, so the others are still recorded. Any live session on the path may write, once it has
+been used at least once (a combined login, or a `derive_key`, whatever the MPC answered); a write counts no use and
+may be repeated. Checks in this order, each a panic: `Paused`; `No such session` (missing, revoked, or opened before
+`sessions_valid_from_ms`); `Session expired`; `Session has not been used`; `Unknown derivation version` (only 1;
+never 0); `A write carries 1 to 3 entries`, `Unknown chain`, `A chain appears twice`, `Entries out of order (stellar,
+evm, near)`; `Invalid session signature` (over the message above); then storage: a sponsor (the relayer) pays nothing
+and gets any deposit back; another caller must attach the storage it adds (`Attached deposit doesn't cover storage`,
+the rest refunded). Byte arguments are JSON number arrays only; an entry of another length, or bytes as base64 or
+hex, fail JSON decoding (`Failed to deserialize input from JSON`). The relayer's session-pool key can't call it yet
+(the API piece adds the method to the pool, an access-key change).
+
+`get_wallet_fingerprints(path, derivation_version)` — view, needs no session: `{"path":"s1#google#1234#0",
+"derivation_version":1}` → `{"generation":1,"entries":[{"chain":"stellar","entry":[...32]},...]}` for the current
+generation, in the fixed chain order, `[]` when there are none. `path` must be `{scope_id}#{provider}#{sub}#{key_index}`
+with a valid provider and sub and `key_index` in plain decimal (no sign, no leading zero) below 2^31, else
+`Invalid path`.
+
+Constants (changed only by an upgrade; no owner method): `FINGERPRINT_GENERATION` 1, `FINGERPRINT_CHAINS`
+`stellar`, `evm`, `near`, `FINGERPRINT_DERIVATION_VERSIONS` [1].
+
+Gas and storage (sandbox, `contracts/integration-tests/tests/fingerprints.rs`, 2026-12-08): a first write of three
+entries burns 3.42 Tgas in all (3.07 in the signer's receipt; the test fails above 6), the same write again 2.92; the
+API is to attach 30. One wallet path's record of three chains holds 211 bytes (a 45-byte key, a 126-byte value, the
+protocol's 40 per record), ≈ 0.0021 NEAR at 10^19 yocto per byte, once; a chain added later +43 bytes.
 
 ### Accounts and links
 
@@ -1535,13 +1604,14 @@ bytes, and `view_account.code_hash` reads it.
 
 ## Events (NEP-297)
 
-Logged as `EVENT_JSON:{"standard":"hana-id","version":"1.3.0","event":"<name>","data":[{...}]}` (`data` is a
+Logged as `EVENT_JSON:{"standard":"hana-id","version":"1.4.0","event":"<name>","data":[{...}]}` (`data` is a
 one-element array, as in NEP-171). Version `1.1.0` (governance batch, D86) is additive over `1.0.0`: new events,
 and `issuer_key_set` / `issuer_key_removed` gain fields and are now emitted when a key enters or leaves the active
 set (execution or confirmation, or an owner removal), no longer when a key is posted. Version `1.2.0` (email login)
 is additive over `1.1.0`: the self-issued and link events below, and `issuer_key_proposed` gains `signer` for a
 self-issued issuer's key. Link events carry identity keys in hex, never `sub`s. Version `1.3.0` (the exit client, H6) is
-additive over `1.2.0`: `exit_clients_set` and `exit_session_opened`.
+additive over `1.2.0`: `exit_clients_set` and `exit_session_opened`. Version `1.4.0` (wallet fingerprints, v5, D982)
+is additive over `1.3.0`: `wallet_fingerprint_recorded` and `wallet_fingerprint_refused`.
 
 | event | data |
 |---|---|
@@ -1576,6 +1646,7 @@ additive over `1.2.0`: `exit_clients_set` and `exit_session_opened`.
 | `state_migrated` | `{"from_version","to_version"}` (logged by `migrate` in the deploy receipt: the upgrade really happened) |
 | `exit_clients_set` | `{"exit_clients":[[provider,aud]],"pending_exit_clients":[{"provider","aud","effective_at_ms"}]}` |
 | `exit_session_opened` | `{"scope_id","provider","aud","identity_key":"<hex>","expires_at_ms","max_uses"}`: one per exit session; never a `sub` |
+| `wallet_fingerprint_recorded` / `wallet_fingerprint_refused` | `{"identity_key":"<hex>","key_index","generation","derivation_version","chain"}`: one per entry written, or per entry refused because the chain already holds other bytes; never a `sub`, a path or an entry |
 | `owner_proposed` / `owner_proposal_cancelled` / `owner_changed` | `{"owner","acceptable_at_ms"}` / `{"owner"}` / `{"old","new"}` |
 | `withdrawal_proposed` / `withdrawal_cancelled` / `withdrawal_executed` | `{"receiver","amount","executable_at_ms"}` / `{"receiver","amount"}` / `{"receiver","amount"}` (amount in yoctoNEAR, a string) |
 
@@ -1614,6 +1685,45 @@ the JWKS cron's own last run; the portal may read it instead of the views (it ru
 like the admin Worker, so it is no more independent than the portal itself). `scripts/admin.ts <env>
 governance:status --json` is an operator-side reference snapshot of the same chain state plus the council's open
 proposals, with the findings to show (`docs/operations.md` "Governance status for the admin portal").
+
+## Changed in the wallet fingerprint upgrade (v5, D982)
+
+Layout v5, migrated **in place** by `migrate` (`execute_upgrade`); built 2026-12-08 on branch
+`feat/instant-signin-contract`, **not deployed** (it needs its own governed upgrade, decision 10 of
+`instant-signin-spec.md`; `operations.md` "Upgrading the signer to v5"). **No existing byte layout, nonce, signed
+message, CKD request or path changed**, and no method's arguments or answer: a sign-in transaction is byte for byte
+v4's. In detail:
+
+- **State** (`migrate.rs`, a field-for-field copy of v4 as `HanaSignerV4`): `wallet_fingerprints`, a `LookupMap` keyed
+  `(identity key, key_index, generation, derivation_version)` with value `Vec<(chain, [u8; 32])>`, appended last, under
+  the new storage prefix `StorageKey::WalletFingerprints` (Borsh tag 13, after every v4 key, fixed for good: the
+  passkey change's keys come after it). The root struct grows by exactly 5 bytes (the prefix: `[1, 0, 0, 0, 13]`); no
+  other storage entry is rewritten (unit test `migrate_v4_to_v5_keeps_every_storage_byte_view_session_and_path` and the
+  sandbox test below compare every key and value).
+- **New** `record_wallet_fingerprints`, `get_wallet_fingerprints`, `get_session_opened` ([Wallet
+  fingerprints](#wallet-fingerprints-v5-d982)), events `wallet_fingerprint_recorded` and `wallet_fingerprint_refused`
+  (events version 1.4.0).
+- **Unchanged**: `create_session`, `create_session_and_derive`, `derive_key`, `revoke_session`, every link and registry
+  method, `get_session`'s answer. Unit test `a_write_changes_nothing_about_the_next_derive_its_request_or_the_session`
+  checks a write changes neither the session nor the next MPC request; `after_the_v4_to_v5_migration_sessions_derive_the_same_paths_revoke_and_write`
+  checks migrated sessions derive their v4 paths.
+
+**v4 → v5 through the council** (sandbox, `contracts/integration-tests/tests/fingerprints.rs`
+`the_v4_to_v5_upgrade_through_the_council_keeps_every_byte_and_path_then_an_old_session_writes`): the v4 code at
+`V4_COMMIT` (`11f0c820`, built here to sandbox-dev's live code hash `2Vv9ihza…`), with scopes, wallets, used, unused
+and revoked sessions, an updater key's pending key proposal and a pending shared client, owned by a 2-of-3 Sputnik
+DAO; `propose_upgrade` through the DAO, `execute_upgrade` by anyone once due, `state_migrated {4, 5}`. Every storage
+entry but the root struct is byte-identical, every view equal but `state_version`; the session opened before the
+upgrade derives its v4 key again and then writes its fingerprints; a fresh login gets the same path; the v4 code can't
+come back (`Unexpected state version`).
+
+Gas and size (sandbox, 2026-12-08): `execute_upgrade` v4 → v5 burns 102.8 Tgas in all (29.8 in the execute receipt;
+attach 300). The wasm built as `deploy-contract` builds it (`--no-abi`) is 625,366 bytes, code hash
+`CFAJSFexNfHLt8shKMWh9jk88EED39r12sjSAyrm2Egm` on the machine that built it, against v4's 588,600 (+36.8 KB, the
+spec's estimate was a few KB): the method and view with their JSON decoding of entries and the map's code ≈ 22.8
+KB, the rest the v4 layout copy `migrate` reads, the new view and the field. The account's storage grows by the
+same bytes plus the root struct's 5 (≈ 0.37 NEAR locked). The root struct is 844 → 849 bytes. Write gas and storage:
+[Wallet fingerprints](#wallet-fingerprints-v5-d982).
 
 ## Changed in the exit client batch (v4, H6)
 
@@ -1740,6 +1850,17 @@ prepays them. New view `session_key_in_use` (also covers revoked, unexpired sess
 `max_signatures` arguments of `create_session` (now `key_index`, `max_uses`), the `SCOPES` list.
 
 ## Security notes (for reviewers)
+
+- **Session-key signatures and small-order keys (found 2026-12-08, v5 work).** Every session-key signature is checked
+  with NEAR's `env::ed25519_verify`, which refuses S + L but accepts the identity point `01 00…00` as a public key with
+  the trivial signature (R = identity, S = 0) for any message (sandbox nearcore 2.13.4; test
+  `the_hosts_ed25519_verify_on_s_plus_l_and_on_a_small_order_key`). A session opened with that key can be used by
+  anyone who reads it on chain (`derive_key` to their own app key, `record_wallet_fingerprints`). Only a token whose
+  nonce commits to that key opens one, so today's vault never does; refusing small-order session keys in
+  `open_session` is proposed for the Tech Lead's decision (`security.md` "Known open issues").
+- **Wallet fingerprints (v5)** are never an input to a path, a key or the MPC request; a write is a session-key
+  signature at counter 0 with its own prefix over a payload the contract builds from its own account, the session's
+  path and its own generation, and each chain's entry is written once ([Wallet fingerprints](#wallet-fingerprints-v5-d982)).
 
 - **Hana's trust surface.** Whoever can install a Google key can mint any token, and whoever can replace the code
   can do anything; both are total control. Since the governance batch neither is faster than a public, cancellable

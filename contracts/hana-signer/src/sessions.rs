@@ -342,6 +342,15 @@ impl HanaSigner {
         self.sessions.get(&session_public_key).filter(|s| self.in_force(s)).map(StoredSession::view)
     }
 
+    /// When the session was opened (`created_at_ms`), for a live session: `null` if there is none for this key, it was
+    /// revoked, opened before `sessions_valid_from_ms`, or has expired, and for a session opened by v1 code, which
+    /// stored no time. Instant sign-in's confirm route reads it (`docs/instant-signin-spec.md`, D982). A view of its own
+    /// so `get_session`'s answer doesn't change.
+    pub fn get_session_opened(&self, session_public_key: Vec<u8>) -> Option<u64> {
+        let now = env::block_timestamp_ms();
+        self.sessions.get(&session_public_key).filter(|s| self.in_force(s) && now < s.expires_at_ms).and_then(|s| s.created_at_ms)
+    }
+
     /// True if create_session would refuse this key with "Session key already in use": a session for it, revoked or
     /// not, has not expired yet. Lets a relayer reject a replayed create_session without paying for it.
     pub fn session_key_in_use(&self, session_public_key: Vec<u8>) -> bool {
@@ -354,7 +363,7 @@ impl HanaSigner {
     }
 }
 
-fn verify_session_signature(session_public_key: &[u8], signature: Vec<u8>, message: &[u8]) {
+pub(crate) fn verify_session_signature(session_public_key: &[u8], signature: Vec<u8>, message: &[u8]) {
     let pk: [u8; 32] = session_public_key.try_into().unwrap_or_else(|_| env::panic_str("Bad session key"));
     let sig: [u8; 64] = signature.try_into().unwrap_or_else(|_| env::panic_str("Signature must be 64 bytes"));
     assert!(env::ed25519_verify(&sig, message, &pk), "Invalid session signature");
@@ -480,7 +489,7 @@ impl HanaSigner {
         !s.revoked && s.opened_no_earlier_than() >= self.sessions_valid_from_ms
     }
 
-    fn live_session(&self, session_public_key: &Vec<u8>) -> StoredSession {
+    pub(crate) fn live_session(&self, session_public_key: &Vec<u8>) -> StoredSession {
         self.sessions.get(session_public_key).filter(|s| self.in_force(s)).cloned().unwrap_or_else(|| env::panic_str("No such session"))
     }
 

@@ -44,7 +44,7 @@ import {
 } from './lib/admin-apps.ts';
 import { LEAD_TIMES_SQL, type ObservationRow, leadTimesReport } from './lib/admin-lead-times.ts';
 import { appSettings, defaultAppSettingsDeps, settingsAppArg } from './lib/admin-settings.ts';
-import { type InstantSigninDeps, contractHasFingerprintViews, instantSigninSet, instantSigninStatus, parseOnOff, parseReason } from './lib/admin-instant-signin.ts';
+import { type InstantSigninDeps, contractHasFingerprintViews, instantSigninRelease, instantSigninSet, instantSigninStatus, parseOnOff, parseReason } from './lib/admin-instant-signin.ts';
 import { CliError, parseCli, run } from './lib/cli.ts';
 import { scopeRegister } from './lib/admin-scope.ts';
 import { scopeAddEmailClient } from './lib/admin-email-client.ts';
@@ -105,6 +105,8 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
   instant-signin:on --reason "<why>" [--yes]   turns the env's switch on (refused with disputed records or a contract
                before v5); instant-signin:off --reason "<why>" [--yes] turns it off (always allowed). Dry run without --yes
   instant-signin:member-pin --set on|off --reason "<why>" [--yes]   decision 16's member pin rule. Dry run without --yes
+  instant-signin:release <scope id> --reason "<why>" [--yes]   releases a scope's withdrawal hold (refused while it has
+               disputed records; the whole env's hold is released by instant-signin:on). Dry run without --yes
   home:listing --scope <scope id> (--quiet | --normal) [--yes]
                a scope's quieter listing in Hana Home (D98): it then appears only for a search of its full app name, by
                its link, or for its own users; never removed. Dry run without --yes
@@ -211,6 +213,7 @@ const COMMANDS = [
   'instant-signin:on',
   'instant-signin:off',
   'instant-signin:member-pin',
+  'instant-signin:release',
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -426,7 +429,8 @@ async function main(): Promise<void> {
     case 'instant-signin:status':
     case 'instant-signin:on':
     case 'instant-signin:off':
-    case 'instant-signin:member-pin': {
+    case 'instant-signin:member-pin':
+    case 'instant-signin:release': {
       const ids = appDeps(m, remote);
       const deps: InstantSigninDeps = {
         d1: (statement) => d1Execute(m, statement, { remote }),
@@ -438,7 +442,8 @@ async function main(): Promise<void> {
       };
       if (command === 'instant-signin:status') return void (await instantSigninStatus(m, where, deps));
       const reason = parseReason(args.str('reason'));
-      if (command === 'instant-signin:member-pin') await instantSigninSet(m, 'member_pin_rule', parseOnOff(args.str('set'), '--set'), { reason, yes: args.flag('yes'), where }, deps);
+      if (command === 'instant-signin:release') await instantSigninRelease(m, rest[0], { reason, yes: args.flag('yes'), where }, deps);
+      else if (command === 'instant-signin:member-pin') await instantSigninSet(m, 'member_pin_rule', parseOnOff(args.str('set'), '--set'), { reason, yes: args.flag('yes'), where }, deps);
       else await instantSigninSet(m, 'instant_signin', command === 'instant-signin:on', { reason, yes: args.flag('yes'), where }, deps);
       return;
     }

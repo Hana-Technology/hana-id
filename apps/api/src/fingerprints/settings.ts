@@ -5,7 +5,10 @@
 //   (`{known: false}`), writes no fingerprint row, relays nothing and confirms nothing; the wallet record's answer is
 //   exactly as before. Withdrawals are still taken (they only take records out of service). Staff set it with
 //   `admin <env> instant-signin:on|off` (scripts/lib/admin-instant-signin.ts), each with an audit line; the API sets it
-//   off by itself when withdrawals cross their threshold (withdraw.ts, decision 19). Only staff set it on.
+//   off by itself when withdrawals cross the environment-wide hold rule (withdraw.ts, decision 19 as refined). Only staff
+//   set it on.
+// - `fingerprint_holds` (decision 19 as refined): a scope's hold (lookups in it answer no, confirms confirm nothing,
+//   withdrawals in it are held as `disputed`) and the env's (`*`, every scope). Set by the API, released by staff only.
 // - `member_pin_rule` (decision 16): off unless its row says 1; served in the lookup's answer as `memberPinRule`.
 // - `apps.early_addresses` (decision 12's first layer, per app): served by GET /v1/app as `earlyAddresses: true` only
 //   when it is 1 and the env's switch is on; otherwise the field is left out, so the answer is exactly as before.
@@ -41,9 +44,35 @@ export async function readInstantSignin(env: Pick<Env, 'DB'>): Promise<InstantSi
 export async function holdInstantSignin(env: Pick<Env, 'DB'>, now: number, requestId: string): Promise<boolean> {
   const [audit] = await env.DB.batch([
     env.DB.prepare(
-      "INSERT INTO env_setting_changes (at, name, value, actor, reason, request_id) SELECT ?1, 'instant_signin', 0, 'api', 'Withdrawals crossed their threshold (decision 19): held until staff clear it', ?2 WHERE EXISTS (SELECT 1 FROM env_settings WHERE name = 'instant_signin' AND value = 1)",
+      "INSERT INTO env_setting_changes (at, name, value, actor, reason, request_id) SELECT ?1, 'instant_signin', 0, 'api', 'Withdrawals crossed the environment-wide hold rule (decision 19): held until staff clear it', ?2 WHERE EXISTS (SELECT 1 FROM env_settings WHERE name = 'instant_signin' AND value = 1)",
     ).bind(now, `hold_${requestId}`),
     env.DB.prepare("UPDATE env_settings SET value = 0, changed_at = ?1, changed_by = 'api' WHERE name = 'instant_signin' AND value = 1").bind(now),
+  ]);
+  return (audit?.meta.changes ?? 0) === 1;
+}
+
+/** The env-wide hold's key in `fingerprint_holds` (a scope id is never `*`). */
+export const ENV_HOLD = '*';
+
+/**
+ * Whether withdrawals are held for this scope: its own hold, or the env's (`*`). Throws on a failed read (the caller
+ * fails closed: a withdrawal is then not taken, a lookup answers no, a confirm confirms nothing).
+ */
+export async function holdsFor(env: Pick<Env, 'DB'>, scopeId: string): Promise<{ scope: boolean; env: boolean }> {
+  const rows = (await env.DB.prepare('SELECT scope_id FROM fingerprint_holds WHERE scope_id IN (?1, ?2)').bind(scopeId, ENV_HOLD).all<{ scope_id: string }>()).results;
+  return { scope: rows.some((r) => r.scope_id === scopeId), env: rows.some((r) => r.scope_id === ENV_HOLD) };
+}
+
+/**
+ * Sets a hold on the API's own account (decision 19 as refined, withdraw.ts): its audit line (`withdrawal_hold`, the
+ * scope or `*` in the reason) only when the hold is new, then the hold, in one batch. True when this call set it.
+ */
+export async function setHold(env: Pick<Env, 'DB'>, scopeId: string, now: number, requestId: string, why: string): Promise<boolean> {
+  const [audit] = await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO env_setting_changes (at, name, value, actor, reason, request_id) SELECT ?1, 'withdrawal_hold', 1, 'api', ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM fingerprint_holds WHERE scope_id = ?4)",
+    ).bind(now, `${scopeId === ENV_HOLD ? 'environment' : `scope ${scopeId}`}: ${why}`.slice(0, 500), `hold_${scopeId === ENV_HOLD ? 'env' : 'scope'}_${requestId}`, scopeId),
+    env.DB.prepare('INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES (?1, ?2, ?3) ON CONFLICT (scope_id) DO NOTHING').bind(scopeId, now, requestId),
   ]);
   return (audit?.meta.changes ?? 0) === 1;
 }

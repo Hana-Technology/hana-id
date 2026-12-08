@@ -18,14 +18,17 @@ const NEW_OBJECTS = [
   'env_setting_changes_no_delete',
   'env_setting_changes_no_update',
   'env_settings',
+  'fingerprint_holds',
   'fingerprint_withdrawals',
   'fingerprint_withdrawals_at',
+  'fingerprint_withdrawals_scope',
   'wallet_fingerprints',
   'wallet_fingerprints_fixed',
   'wallet_fingerprints_states',
   'wallet_fingerprints_withdrawn',
   'wallet_lookups',
   'wallet_lookups_at',
+  'wallet_lookups_scope',
   'wallet_lookups_session',
 ];
 const OLD_KINDS = SECURITY_EVENT_KINDS.filter((k) => !NEW_KINDS.includes(k));
@@ -191,14 +194,22 @@ describe('migration 0040_instant_signin', () => {
   });
 
   it('wallet_lookups, fingerprint_withdrawals and the env settings keep to their shapes; the settings’ audit is append-only', async () => {
-    expect(await accepted("INSERT INTO wallet_lookups (at, app_id, session_pk, user_id, chains) VALUES (1, 'app_a', ?1, 'hu_a', 'stellar,evm')", PK)).toBe(true);
-    expect(await accepted("INSERT INTO wallet_lookups (at, app_id, session_pk) VALUES (1, 'app_a', ?1)", PK)).toBe(true);
-    expect(await accepted("INSERT INTO wallet_lookups (at, app_id, session_pk, user_id, chains) VALUES (1, 'app_a', ?1, 'hu_a', 'evm,stellar')", PK)).toBe(false);
-    expect(await accepted("INSERT INTO wallet_lookups (at, app_id, session_pk, chains) VALUES (1, 'app_a', ?1, 'evm')", PK)).toBe(false);
-    expect(await accepted("INSERT INTO wallet_lookups (at, app_id, session_pk) VALUES (1, 'app_a', ?1)", new Uint8Array(31))).toBe(false);
-    expect(await accepted("INSERT INTO fingerprint_withdrawals (at, held, source) VALUES (1, 0, 'vault')")).toBe(true);
-    expect(await accepted("INSERT INTO fingerprint_withdrawals (at, held, source) VALUES (1, 2, 'vault')")).toBe(false);
-    expect(await accepted("INSERT INTO fingerprint_withdrawals (at, held, source) VALUES (1, 0, 'other')")).toBe(false);
+    expect(await accepted("INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, user_id, chains) VALUES (1, 'app_a', 's_a', ?1, 'hu_a', 'stellar,evm')", PK)).toBe(true);
+    expect(await accepted("INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk) VALUES (1, 'app_a', 's_a', ?1)", PK)).toBe(true);
+    expect(await accepted("INSERT INTO wallet_lookups (at, app_id, session_pk) VALUES (1, 'app_a', ?1)", PK)).toBe(false);
+    expect(await accepted("INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, user_id, chains) VALUES (1, 'app_a', 's_a', ?1, 'hu_a', 'evm,stellar')", PK)).toBe(false);
+    expect(await accepted("INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, chains) VALUES (1, 'app_a', 's_a', ?1, 'evm')", PK)).toBe(false);
+    expect(await accepted("INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk) VALUES (1, 'app_a', 's_a', ?1)", new Uint8Array(31))).toBe(false);
+    expect(await accepted("INSERT INTO fingerprint_withdrawals (at, held, source, scope_id, user_id, counted) VALUES (1, 0, 'vault', 's_a', 'hu_a', 1)")).toBe(true);
+    expect(await accepted("INSERT INTO fingerprint_withdrawals (at, held, source, scope_id, user_id, counted) VALUES (1, 2, 'vault', 's_a', 'hu_a', 1)")).toBe(false);
+    expect(await accepted("INSERT INTO fingerprint_withdrawals (at, held, source, scope_id, user_id, counted) VALUES (1, 0, 'other', 's_a', 'hu_a', 1)")).toBe(false);
+    expect(await accepted("INSERT INTO fingerprint_withdrawals (at, held, source, scope_id, user_id, counted) VALUES (1, 0, 'vault', 's_a', 'hu_a', 2)")).toBe(false);
+    expect(await accepted("INSERT INTO fingerprint_withdrawals (at, held, source, user_id, counted) VALUES (1, 0, 'vault', 'hu_a', 1)")).toBe(false);
+    expect(await accepted("INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES ('*', 1, 'r1')")).toBe(true);
+    expect(await accepted("INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES ('s_a', 1, 'r2')")).toBe(true);
+    expect(await accepted("INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES ('s_a', 2, 'r3')")).toBe(false);
+    expect(await accepted("INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES ('', 1, 'r4')")).toBe(false);
+    expect(await accepted("INSERT INTO env_setting_changes (at, name, value, actor, reason, request_id) VALUES (1, 'withdrawal_hold', 1, 'api', 'scope s_a: test', 'rh')")).toBe(true);
     expect(await accepted("INSERT INTO env_settings (name, value, changed_at, changed_by) VALUES ('instant_signin', 1, 1, 'cli:x')")).toBe(true);
     expect(await accepted("INSERT INTO env_settings (name, value, changed_at, changed_by) VALUES ('member_pin_rule', 2, 1, 'cli:x')")).toBe(false);
     expect(await accepted("INSERT INTO env_settings (name, value, changed_at, changed_by) VALUES ('other', 1, 1, 'cli:x')")).toBe(false);

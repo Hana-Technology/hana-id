@@ -30374,6 +30374,22 @@ From `next` @ `bd5c7796`; docs only, not merged.
   `disputed` only keeping the state it had; the discard report is proved by the session's signature and the API's own
   lookup record, with no chain read; the API only ever turns the switch off. Address impact: **none** (records are
   computed from addresses after the key exists; no path, derivation or key changes).
+- **2026-12-08: decision 19's mechanism refined (proposed, for the Tech Lead to see; what decision 19 is for is
+  unchanged).** A review of the first build found the safeguard could be tripped cheaply: one hourly count of every
+  withdrawal request, so a person with a few sessions, even reporting the `pending` rows their own sign-in had just
+  made, could switch instant sign-in off for everyone. Built instead (`apps/api/src/fingerprints/withdraw.ts`):
+  only established records count (`on_chain`, `confirmed`; a `pending` row is withdrawn quietly, with no alert);
+  each wallet counts once (so each identity, Home identity and session at most once per scope); the scope is held
+  first, past max(5, 1% of its hour's lookups) wallets (its lookups answer no, its confirms confirm nothing, its
+  reports become `disputed`); the env only past max(10, 1% of the env's lookups) wallets with each scope counting at
+  most its own threshold and half the env's (so it needs three scopes at least), or 3 scopes held in the hour; holds
+  stay until staff release them (`instant-signin:release <scope>`, `instant-signin:on`). Why these numbers: 10 and 1%
+  are the spec's; 5 per scope is half the env's floor so a faulty release is caught in a busy scope before it spreads,
+  while one person needs 6 accounts of their own, each signed in with its entries written on chain, to hold one scope;
+  3 scopes, because a faulty vault or Home release shows up in every scope with traffic, while one person must buy
+  wallets in three. What one actor can still do: hold a scope they can create wallets in (6 accounts in an hour), or
+  the env (over 10 accounts across 3 scopes, or 18 to trip 3 scopes); the effect is the early display off there until
+  staff release it, sign-in unchanged, staff paged once.
 
 ### D985. `pnpm verify` gives a failing test one retry and names it loudly; a failed `--full` can be resumed; Playwright's workers follow the machine's load; six load-sensitive tests fixed at their cause; two working rules for merges
 - Date 2026-12-08 · Status: **the Tech Lead said yes to both changes, 2026-12-08** (the one retry, and resuming a

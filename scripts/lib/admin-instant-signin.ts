@@ -7,11 +7,14 @@
 //   instant-signin:off --reason "<why>" [--yes]            and off: the API then serves no lookup, writes no row,
 //                                                           relays and confirms nothing (withdrawals still taken)
 //   instant-signin:member-pin --set on|off --reason "<why>" [--yes]   decision 16's member pin rule
+//   instant-signin:release <scope id> --reason "<why>" [--yes]   releases a scope's withdrawal hold (decision 19 as
+//                                                           refined: apps/api/src/fingerprints/withdraw.ts)
 //
 // `on` checks first, refusing with the reason: migration 0040 applied; no `disputed` row (withdrawals were held:
 // resolve them with the playbook "Instant sign-in: withdrawals held" first); the env's contract has the fingerprint
-// views (a v5 contract). Off never checks anything: it must always work. The API sets the switch off by itself when
-// withdrawals cross their threshold; only this command sets it on.
+// views (a v5 contract); and it releases the env-wide withdrawal hold (`*`) in the same transaction. Off never checks
+// anything: it must always work. The API sets the switch off by itself when withdrawals cross the env-wide hold rule;
+// only this command sets it on. `release` refuses while the scope has a `disputed` row; it never touches the env's hold.
 import type { Manifest } from '@hana-id/env';
 import { CliError } from './cli.ts';
 import type { CliActor } from './admin-sql.ts';
@@ -63,6 +66,19 @@ export const STATUS_SQL = "SELECT name, value, changed_at, changed_by FROM env_s
 export const AUDIT_SQL = 'SELECT at, name, value, actor, reason FROM env_setting_changes ORDER BY seq DESC LIMIT 5';
 export const DISPUTED_SQL = "SELECT COUNT(*) AS n FROM wallet_fingerprints WHERE state = 'disputed'";
 export const STATES_SQL = 'SELECT state, COUNT(*) AS n FROM wallet_fingerprints GROUP BY state ORDER BY state';
+export const HOLDS_SQL = 'SELECT scope_id, held_at FROM fingerprint_holds ORDER BY held_at';
+/** A scope's disputed rows (its wallets are its directory users'). */
+export const scopeDisputedSql = (scopeId: string): string =>
+  sql`SELECT COUNT(*) AS n FROM wallet_fingerprints f JOIN end_users u ON u.user_id = f.user_id WHERE f.state = 'disputed' AND u.scope_id = ${scopeId}`;
+
+/** The statements that release one hold (a scope's, or `*` with the switch): the audit line, then the delete. */
+export function releaseHoldSql(scopeId: string, w: { now: number; actor: string; reason: string; requestId: string }): string {
+  const what = scopeId === '*' ? 'environment' : `scope ${scopeId}`;
+  return [
+    sql`INSERT INTO env_setting_changes (at, name, value, actor, reason, request_id) SELECT ${w.now}, 'withdrawal_hold', 0, ${w.actor}, ${`${what}: ${w.reason}`.slice(0, 500)}, ${`${w.requestId}_release`} WHERE EXISTS (SELECT 1 FROM fingerprint_holds WHERE scope_id = ${scopeId})`,
+    sql`DELETE FROM fingerprint_holds WHERE scope_id = ${scopeId}`,
+  ].join(';\n');
+}
 
 /** The statements that set one switch: the audit line, then the switch, then the value as now stored (one transaction). */
 export function setSwitchSql(name: EnvSwitch, on: boolean, w: { now: number; actor: string; reason: string; requestId: string }): string {
@@ -103,6 +119,8 @@ export async function instantSigninStatus(m: Pick<Manifest, 'name' | 'signer'>, 
   deps.log(`  records: ${states.length ? states.map((s) => `${s.state} ${s.n}`).join(', ') : 'none'}`);
   const disputed = Number(states.find((s) => s.state === 'disputed')?.n ?? 0);
   if (disputed > 0) deps.log(`  ${disputed} disputed record(s): withdrawals were held. See the playbook "Instant sign-in: withdrawals held" before turning it on.`);
+  const holds = deps.d1(HOLDS_SQL) as unknown as { scope_id: string; held_at: number }[];
+  deps.log(`  withdrawal holds: ${holds.length ? holds.map((h) => `${h.scope_id === '*' ? 'the whole env' : `scope ${h.scope_id}`} (since ${at(Number(h.held_at))})`).join(', ') : 'none'}`);
   let views: string;
   try {
     views = (await deps.contractHasViews()) ? 'yes (v5)' : 'no (before v5: the API does nothing on chain for instant sign-in)';
@@ -152,9 +170,38 @@ export async function instantSigninSet(
     return false;
   }
   const now = deps.now();
-  const rows = deps.d1(setSwitchSql(name, on, { now, actor: deps.actor.id, reason: opts.reason, requestId: deps.newRequestId() }));
+  const requestId = deps.newRequestId();
+  const w = { now, actor: deps.actor.id, reason: opts.reason, requestId };
+  // Turning the env's switch on also releases the env-wide withdrawal hold (the checks above found no disputed row).
+  const release = name === 'instant_signin' && on ? `${releaseHoldSql('*', w)};\n` : '';
+  const rows = deps.d1(release + setSwitchSql(name, on, w));
   if (Number(rows[rows.length - 1]?.value ?? -1) !== (on ? 1 : 0)) throw new Error(`The switch did not read back as ${on ? 'on' : 'off'}: check with instant-signin:status`);
   deps.log(`${at(now)} ${line}`);
   if (name === 'instant_signin' && on) deps.log('The API reads the switch on every request: in force now. Early addresses also need each app’s own switch (app:settings <app> --early-addresses on).');
+  return true;
+}
+
+/** instant-signin:release <scope id>: a dry run, or the release (refused while the scope has a disputed row). Returns whether it wrote. */
+export async function instantSigninRelease(m: Pick<Manifest, 'name'>, scopeId: string | undefined, opts: { reason: string; yes: boolean; where: string }, deps: InstantSigninDeps): Promise<boolean> {
+  if (!scopeId || !/^[a-z0-9]{1,64}$/u.test(scopeId)) throw new CliError('instant-signin:release takes a scope id (the whole env is released by instant-signin:on)');
+  const switches = readSwitches(deps);
+  if (!switches) throw new Error(NO_MIGRATION);
+  const held = (deps.d1(HOLDS_SQL) as unknown as { scope_id: string }[]).some((h) => h.scope_id === scopeId);
+  if (!held) {
+    deps.log(`scope ${scopeId} in ${m.name}: not held, nothing written`);
+    return false;
+  }
+  const disputed = Number(deps.d1(scopeDisputedSql(scopeId))[0]?.n ?? 0);
+  if (disputed > 0) throw new CliError(`${disputed} record(s) of scope ${scopeId} are disputed: resolve them first (playbook "Instant sign-in: withdrawals held"), then release`);
+  const line = `withdrawal hold of scope ${scopeId} in ${m.name} (${opts.where}): released, reason: ${opts.reason}`;
+  if (!opts.yes) {
+    deps.log(`Dry run: ${line}`);
+    deps.log('Run again with --yes to write it.');
+    return false;
+  }
+  const now = deps.now();
+  deps.d1(releaseHoldSql(scopeId, { now, actor: deps.actor.id, reason: opts.reason, requestId: deps.newRequestId() }));
+  if ((deps.d1(HOLDS_SQL) as unknown as { scope_id: string }[]).some((h) => h.scope_id === scopeId)) throw new Error('The hold is still there: check with instant-signin:status');
+  deps.log(`${at(now)} ${line}`);
   return true;
 }

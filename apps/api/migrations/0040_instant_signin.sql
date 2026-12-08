@@ -12,13 +12,19 @@
 --    `refused` and `withdrawn` never move), and the salt, the key columns and the creation time never
 --    change; the address changes only while the row is `pending` (a later record proved another address).
 -- 2. `wallet_lookups`: each lookup that passed its checks, for the confirm route (the same session key made a lookup
---    that returned this row) and the per-session-key cap (3); `chains` lists the chains the answer carried. Kept two
---    days (the API's hourly run deletes older rows). Holds no address, no sub and no token.
--- 3. `fingerprint_withdrawals`: one row per withdrawal report the API counted (a change of state, or a report on a
---    `disputed` row), for the threshold over a sliding hour (decision 19). Kept two days. Nothing of the user.
+--    that returned this row), the per-session-key cap (3) and the hold rules' share of lookups (per scope and env);
+--    `chains` lists the chains the answer carried. Kept two days (the API's hourly run deletes older rows). Holds no
+--    address, no sub and no token.
+-- 3. `fingerprint_withdrawals`: one row per withdrawal report that changed a row or was made on a `disputed` one, for
+--    the hold rules over a sliding hour (decision 19 as refined: withdraw.ts). `counted` is 1 only when an
+--    established record (`on_chain` or `confirmed`) was withdrawn or held; the rules count distinct wallets
+--    (`user_id`, the directory's internal id) per scope. Kept two days. No address, no sub.
+--    `fingerprint_holds`: the scopes whose withdrawals are held (and `*`, the whole env), set by the API when the
+--    rules trip and removed only by staff (`instant-signin:release`, `instant-signin:on`).
 -- 4. `env_settings` (the env's switches: `instant_signin`, decision 17's off switch, and `member_pin_rule`, decision
 --    16, both off when absent) and `env_setting_changes`, their append-only audit lines (staff's command, and the API's
---    own when withdrawals cross the threshold).
+--    own when withdrawals cross the threshold); `withdrawal_hold` lines record each hold set (1) or released (0), the
+--    scope (or `*`) in the reason.
 -- 5. `apps.early_addresses`: staff's per-app switch (decision 12's first layer), 0 by default.
 -- 6. `security_events` gains `fingerprint_mismatch`, `fingerprint_conflict`, `fingerprint_withdrawals_held`,
 --    `lookup_budget_exhausted` and `early_addresses_discarded`. Rebuilt as 0027, 0037 and 0039 did, every row and the
@@ -85,6 +91,7 @@ CREATE TABLE wallet_lookups (
   id         INTEGER PRIMARY KEY,
   at         INTEGER NOT NULL,
   app_id     TEXT    NOT NULL CHECK (length(app_id) BETWEEN 1 AND 64),
+  scope_id   TEXT    NOT NULL CHECK (length(scope_id) BETWEEN 1 AND 64),
   session_pk BLOB    NOT NULL CHECK (typeof(session_pk) = 'blob' AND length(session_pk) = 32),
   user_id    TEXT    CHECK (user_id IS NULL OR length(user_id) BETWEEN 1 AND 64),
   chains     TEXT    NOT NULL DEFAULT '' CHECK (chains IN ('', 'stellar', 'evm', 'near', 'stellar,evm', 'stellar,near', 'evm,near', 'stellar,evm,near')),
@@ -92,14 +99,25 @@ CREATE TABLE wallet_lookups (
 );
 CREATE INDEX wallet_lookups_session ON wallet_lookups (session_pk);
 CREATE INDEX wallet_lookups_at ON wallet_lookups (at);
+CREATE INDEX wallet_lookups_scope ON wallet_lookups (scope_id, at);
 
 CREATE TABLE fingerprint_withdrawals (
-  id     INTEGER PRIMARY KEY,
-  at     INTEGER NOT NULL,
-  held   INTEGER NOT NULL CHECK (held IN (0, 1)),
-  source TEXT    NOT NULL CHECK (source IN ('vault', 'home'))
+  id       INTEGER PRIMARY KEY,
+  at       INTEGER NOT NULL,
+  held     INTEGER NOT NULL CHECK (held IN (0, 1)),
+  source   TEXT    NOT NULL CHECK (source IN ('vault', 'home')),
+  scope_id TEXT    NOT NULL CHECK (length(scope_id) BETWEEN 1 AND 64),
+  user_id  TEXT    NOT NULL CHECK (length(user_id) BETWEEN 1 AND 64),
+  counted  INTEGER NOT NULL CHECK (counted IN (0, 1))
 );
 CREATE INDEX fingerprint_withdrawals_at ON fingerprint_withdrawals (at);
+CREATE INDEX fingerprint_withdrawals_scope ON fingerprint_withdrawals (scope_id, at);
+
+CREATE TABLE fingerprint_holds (
+  scope_id   TEXT    PRIMARY KEY CHECK (scope_id = '*' OR length(scope_id) BETWEEN 1 AND 64),
+  held_at    INTEGER NOT NULL,
+  request_id TEXT    NOT NULL CHECK (length(request_id) BETWEEN 1 AND 128)
+) WITHOUT ROWID;
 
 CREATE TABLE env_settings (
   name       TEXT    PRIMARY KEY CHECK (name IN ('instant_signin', 'member_pin_rule')),
@@ -111,7 +129,7 @@ CREATE TABLE env_settings (
 CREATE TABLE env_setting_changes (
   seq        INTEGER PRIMARY KEY,
   at         INTEGER NOT NULL,
-  name       TEXT    NOT NULL CHECK (name IN ('instant_signin', 'member_pin_rule')),
+  name       TEXT    NOT NULL CHECK (name IN ('instant_signin', 'member_pin_rule', 'withdrawal_hold')),
   value      INTEGER NOT NULL CHECK (value IN (0, 1)),
   actor      TEXT    NOT NULL CHECK (length(actor) BETWEEN 1 AND 128),
   reason     TEXT    NOT NULL CHECK (length(reason) BETWEEN 1 AND 500),

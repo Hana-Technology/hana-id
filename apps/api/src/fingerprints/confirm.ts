@@ -9,7 +9,8 @@
 //
 // Checks: the vault gate and the per-IP limit (not the app's quota); the body; `issuedAtMs` within 5 minutes; every
 // address in its chain's canonical form; the signature; its own limit after the signature (CONFIRM_PER_KEY a day per
-// session key); the env's switch on and the contract's views there (else nothing is confirmed). Then the six rules,
+// session key); the env's switch on, the contract's views there, and neither the scope nor the env held (withdraw.ts's
+// hold rules) (else nothing is confirmed). Then the six rules,
 // all from the chain and the API's own records, each refusing the whole request:
 //   1. the session is live, in the app's scope, on a key-index-0 path, and has been used (`used >= 1`: it derived);
 //   2. the session key is not the row's `writer_session_pk`;
@@ -40,7 +41,7 @@ import { checkChainSession } from '../identity/token.ts';
 import { log } from '../log.ts';
 import { vaultApp, vaultIpLimit } from '../vault/endpoints.ts';
 import { fingerprintsSupported, readSessionOpened } from './chain.ts';
-import { readInstantSignin } from './settings.ts';
+import { holdsFor, readInstantSignin } from './settings.ts';
 import { FINGERPRINT_DERIVATION_VERSION, FINGERPRINT_KEY_INDEX, bytesOf, exactly, isObj, isTime, pathWallet, sameBytes, walletRows } from './store.ts';
 import { perKeyLimit } from './withdraw.ts';
 
@@ -105,6 +106,13 @@ export async function handleFingerprintConfirm(request: Request, env: Env, reque
 
   if (!(await readInstantSignin(env)).on) return none(ctx, 'confirm_off');
   if (!(await fingerprintsSupported(env, now))) return none(ctx, 'confirm_unsupported');
+  // A held scope (or env) confirms nothing (withdraw.ts's hold rules); a failed read fails closed.
+  try {
+    const holds = await holdsFor(env, app.scope_id);
+    if (holds.scope || holds.env) return none(ctx, 'confirm_held');
+  } catch {
+    return reject(ctx, 503, 'fingerprints_unavailable', 'Try again');
+  }
 
   // Rule 1: live, this scope, key index 0, used.
   const chain = await checkChainSession(env, ctx, app, req.sessionPk, now);

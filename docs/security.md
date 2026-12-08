@@ -2308,7 +2308,8 @@ docs/instant-signin-spec.md has the design and its threat model; docs/api.md "In
 holds to:
 
 - **Off by default, in three layers.** The env's switch (`env_settings.instant_signin`, absent = off, read fresh on
-  every request, failing closed to off), each app's `early_addresses` (0 for every app), and the contract: on a signer
+  every request, failing closed to off; a scope's or the env's withdrawal hold also stops lookups and confirms), each
+  app's `early_addresses` (0 for every app), and the contract: on a signer
   before v5 the API writes no row, confirms nothing and sends no transaction for instant sign-in. Only staff turn the
   switch on (`instant-signin:on`, an audit line each, refused while a row is `disputed` or the contract lacks the
   views); the API only ever turns it off. With it off, the wallet record, GET /v1/app and every existing route answer
@@ -2326,11 +2327,20 @@ holds to:
 - **The lookup reveals nothing to a stranger.** Every "no" after the signature is the same `{known: false}`. Its
   budgets (per identity, per app, per session key) answer "no" rather than 429 and raise one alert an hour. The answer
   (addresses and salts) goes only to the vault's origin and is never logged.
-- **Withdrawals can't be turned into a weapon at scale (decision 19).** One report costs one wallet its early display
-  for one chain (anyone with a live session on the wallet can send one: that is the design's accepted cost). Past
-  max(10, 1% of the hour's lookups) in an hour, the API stops withdrawing, marks each further report's row `disputed`
-  with the state it had, switches instant sign-in off and pages staff; a person decides. Withdrawals have no way back
-  but a new generation (decision 3: no staff restore), so a wrong one fails safe.
+- **Withdrawals can't be turned into a weapon at scale (decision 19, refined after a review).** One report costs one
+  wallet its early display for one chain (anyone with a live session on the wallet can send one: the design's accepted
+  cost). The safeguard that holds withdrawals when too many arrive must catch a faulty release without letting one
+  person switch the feature off for everyone, so it counts only withdrawals of established records (`on_chain` or
+  `confirmed`: a `pending` row costs nothing to make and is withdrawn quietly), counts each wallet once, and holds the
+  scope first: more than max(5, 1% of the scope's lookups an hour) wallets hold that scope only; the env is held (and
+  switched off) only past max(10, 1% of the env's lookups) wallets with each scope counting at most its own threshold
+  and half the env's, or when 3 scopes are held in the hour. **What one actor can still do:** with 6 wallets of their
+  own in one scope (6 Google or email accounts, each signed in and its entries written on chain, which costs Journear
+  a relayed transaction each, capped per session) reported within an hour, hold that scope: its people lose the early
+  display (sign-in itself is unchanged) until staff release it; one alert pages staff. To hold the env they need over
+  10 such wallets spread over at least 3 scopes in an hour (or to trip 3 scopes: 18), and the effect is the same
+  everywhere: early display off until staff turn it on. Held reports become `disputed`, never `withdrawn`, so nothing
+  is lost while a person decides; `withdrawn` has no way back but a new generation (decision 3: no staff restore).
 - **Salts (decisions 5 and 6).** Worked out from one secret, so a lost row is rebuilt and a restore loses no salt; the
   price is that the secret is as sensitive as the directory (the compromise table above; it can't be rotated short of a
   new generation). Salts reach only the vault. A partner with its own Google client can get its users' salts, which is

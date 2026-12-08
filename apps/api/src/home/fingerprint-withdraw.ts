@@ -6,7 +6,7 @@
 // mismatch report (home/mismatch.ts, which never carries an address), the page sends this one, naming the chain and the
 // address it derived, so the fingerprint row of that chain is withdrawn with the same effect as the vault's withdrawal
 // (fingerprints/withdraw.ts `applyWithdrawal`: that chain only, only when the derived address differs from the
-// fingerprint row's own, held as `disputed` over the env's threshold, one alert). Home compares with the fingerprint row,
+// fingerprint row's own, held as `disputed` while its scope or the env is held, one alert). Home compares with the fingerprint row,
 // never with a directory row (a user may have several directory rows for one chain, D179's residual).
 //
 // Who may report: a Home identity (`homeGate`: the auth origin, a fresh Google or email token, the Home key's

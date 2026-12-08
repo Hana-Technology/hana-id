@@ -1426,7 +1426,7 @@ const fingerprintMismatch: Playbook = {
   impact: [
     'If the record was wrong: the wrong address may have reached the sign-in window (`shownInWindow`) or the partner page (`sentToPage`) for a few seconds before the key arrived and the vault stopped the sign-in. A partner that acted on it before the key confirmed broke the integration rules (docs/integration.md), but find out.',
     'If the record was right: someone with a session on the wallet (or a faulty vault build) reported falsely, and the wallet lost its early display for that chain.',
-    'Several in a short time point at a faulty release or an attack: past the env’s threshold the API holds them instead (playbook `fingerprint-withdrawals-held`).',
+    'Several in a short time point at a faulty release or an attack: past the hold rules the API holds them instead, for the scope or the whole env (playbook `fingerprint-withdrawals-held`).',
     'How urgent: now when `sentToPage` is true; today otherwise.',
   ],
   steps: [
@@ -1472,24 +1472,24 @@ const fingerprintWithdrawalsHeld: Playbook = {
   severity: 'critical',
   status: 'live',
   summary:
-    "A `fingerprint_withdrawals_held` security event: more withdrawals arrived in an hour than the env's threshold (the larger of 10 and 1% of the hour's lookups), so the API stopped withdrawing: each record reported since is `disputed` (kept with the state it had), and the API set the env's instant sign-in switch off. Only staff resolve the disputed records and turn the switch on again (decision 19).",
+    "A `fingerprint_withdrawals_held` security event: in an hour, more wallets than the hold rules allow had a record withdrawn (decision 19, refined: only records that were on chain count, each wallet once). Level `scope`: more than max(5, 1% of the scope's lookups) wallets in one scope, so that scope is held: its people get no early display and each further report there is kept as `disputed`. Level `environment`: past max(10, 1% of all lookups) wallets across at least three scopes, or 3 scopes held in the hour, so every scope is held and the API switched instant sign-in off. Only staff resolve the disputed records and release the hold.",
   signals: [
-    "A `fingerprint_withdrawals_held` row in the admin's security events, emailed by the feed: the hour, the withdrawals and lookups in it, the threshold, whether this one switched it off, the chain and source of the report that crossed it. One per clock hour.",
-    '`instant-signin:status` shows the switch off (changed by `api`) and the disputed count.',
+    "A `fingerprint_withdrawals_held` row in the admin's security events, emailed by the feed: `level`, the scope (for `scope`), the hour, the scope's and the env's wallet counts, lookups and thresholds, the held scopes, whether the switch was turned off, the chain and source of the report that tripped it. One per scope and clock hour, and one per hour for the env.",
+    '`instant-signin:status` lists the holds, the switch (off, changed by `api`, for `environment`) and the disputed count.',
   ],
   impact: [
-    'Instant sign-in is off in the whole env: sign-ins work as before, without the early display. Nobody loses anything.',
-    'Either many records were wrong (an attack on the database or both RPC providers, or poisoned entries), or many reports were wrong (a faulty vault or Home release). The disputed records wait for a person to decide which.',
-    'How urgent: now.',
+    'In the held scope (or everywhere): sign-ins work as before, without the early display. Nobody loses anything.',
+    'Either many records were wrong (an attack on the database or both RPC providers, or poisoned entries), or many reports were wrong (a faulty vault or Home release, which shows up across scopes), or someone used several accounts of their own to hold a scope (each needs its own sign-in and a record written on chain): a scope hold with nothing elsewhere and wallets created recently points at the last.',
+    'How urgent: now for `environment`; today for one scope.',
   ],
   steps: [
-    { title: 'Read the disputed records', who: 'the Tech Lead', detail: 'List them (chain, the state each had, when). Look at which apps and releases the reports came from (the Workers logs `fingerprint_withdrawal` lines carry the app and the chain) and at what changed in the last day (a vault or Home deploy, an API deploy, a D1 edit).', commands: ["corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command \"SELECT chain, state, prior_state, disputed_at FROM wallet_fingerprints WHERE state = 'disputed' ORDER BY disputed_at\""] },
+    { title: 'Read the disputed records', who: 'the Tech Lead', detail: 'List them (chain, the state each had, when). Look at which apps and releases the reports came from (the Workers logs `fingerprint_withdrawal` lines carry the app and the chain), at what changed in the last day (a vault or Home deploy, an API deploy, a D1 edit), and, for one scope, whether the wallets are new (made in the last day or two: someone holding the scope on purpose).', commands: ["corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command \"SELECT chain, state, prior_state, disputed_at FROM wallet_fingerprints WHERE state = 'disputed' ORDER BY disputed_at\""] },
     { title: 'If the reports were right: withdraw them', who: 'the Tech Lead', detail: 'The records were wrong (the vaults found other addresses than the records said). Withdraw every disputed record, then treat the cause as its own incident (playbook `api-or-cloudflare-compromised` when the database was written by someone else). Those wallets lose their early display until a new generation.', commands: ["corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command \"UPDATE wallet_fingerprints SET state = 'withdrawn', prior_state = NULL, withdrawn_at = CAST(unixepoch('subsec') * 1000 AS INTEGER) WHERE state = 'disputed'\""] },
-    { title: 'If the reports were wrong: put them back', who: 'the Tech Lead', detail: 'A faulty release sent false reports. Roll that release back first, then return every disputed record to the state it had.', commands: ["corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command \"UPDATE wallet_fingerprints SET state = prior_state, prior_state = NULL, disputed_at = NULL WHERE state = 'disputed'\""] },
-    { title: 'Turn it on again', who: 'the Tech Lead', detail: 'Only once no record is disputed and the cause is fixed: the command refuses while any record is disputed.', commands: ["corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:on --reason \"<why>\" --remote --yes"] },
+    { title: 'If the reports were wrong or made on purpose: put them back', who: 'the Tech Lead', detail: 'A faulty release sent false reports (roll it back first), or one person reported their own wallets: return every disputed record to the state it had. The reporting wallets’ own records stay withdrawn: only their owners lose anything.', commands: ["corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command \"UPDATE wallet_fingerprints SET state = prior_state, prior_state = NULL, disputed_at = NULL WHERE state = 'disputed'\""] },
+    { title: 'Release the hold', who: 'the Tech Lead', detail: 'Only once no record of the scope is disputed and the cause is fixed: a scope with `instant-signin:release` (refused while it has a disputed record), the whole env by turning it on (refused while any record is disputed; it releases the env’s hold).', commands: ["corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:release <scope id> --reason \"<why>\" --remote --yes", "corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:on --reason \"<why>\" --remote --yes"] },
   ],
-  verify: ['`instant-signin:status` shows the switch on, no disputed record, and no new `fingerprint_withdrawals_held` row in the next hours.'],
-  followUps: ['Record the cause and which way the records were resolved in the decision log.'],
+  verify: ['`instant-signin:status` shows no hold (or only those you mean to keep), the switch on, no disputed record, and no new `fingerprint_withdrawals_held` row in the next hours.'],
+  followUps: ['Record the cause and which way the records were resolved in the decision log. If one person held a scope on purpose, consider blocking their accounts and note the cost it took them.'],
   refs: ['docs/operations.md#instant-sign-in-hot-db-migration-0040-d982', 'docs/instant-signin-spec.md', 'D982'],
   related: ['fingerprint-mismatch', 'instant-signin-stop-sending', 'api-or-cloudflare-compromised'],
 };

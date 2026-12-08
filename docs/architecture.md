@@ -2331,9 +2331,10 @@ the vault (piece 4) exist:
    `POST /v1/home/fingerprint-withdraw`.
 
 New tables (migration 0040, the API's D1): `wallet_fingerprints` (one row per wallet and chain, its state machine
-enforced by triggers), `wallet_lookups` and `fingerprint_withdrawals` (two days), `env_settings` and
+enforced by triggers), `wallet_lookups` and `fingerprint_withdrawals` (two days), `fingerprint_holds` (the scopes, or
+the whole env, whose withdrawals are held: decision 19 as refined, `security.md`), `env_settings` and
 `env_setting_changes` (the env's switches and their append-only audit), and `apps.early_addresses`. Staff commands:
-`admin <env> instant-signin:status|on|off|member-pin`, `app:settings <app> --early-addresses on|off`. No derivation
+`admin <env> instant-signin:status|on|off|member-pin|release`, `app:settings <app> --early-addresses on|off`. No derivation
 path, key or address changes: the records are computed from addresses after the key exists.
 
 ### Wallet fingerprints: core builders (D982 piece 1; built, nothing uses them)

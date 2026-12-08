@@ -3,7 +3,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { CliError } from '../lib/cli.ts';
-import { type InstantSigninDeps, contractHasFingerprintViews, instantSigninSet, instantSigninStatus, parseOnOff, parseReason, setSwitchSql } from '../lib/admin-instant-signin.ts';
+import { type InstantSigninDeps, contractHasFingerprintViews, instantSigninRelease, instantSigninSet, instantSigninStatus, parseOnOff, parseReason, setSwitchSql } from '../lib/admin-instant-signin.ts';
+import { assertCommandPositionals } from '../lib/admin-args.ts';
 import { newHotDb } from './hot-db.ts';
 
 const M = { name: 'sandbox-test', signer: 'signer.example' };
@@ -91,6 +92,48 @@ describe('instant-signin:on|off', () => {
     await instantSigninSet(M, 'instant_signin', true, { reason: "it's on'); DROP TABLE apps; --", yes: true, where: 'x' }, deps());
     expect(audit()).toEqual([{ name: 'instant_signin', value: 1, actor: 'cli:tester', reason: "it's on'); DROP TABLE apps; --" }]);
     expect(db.prepare("SELECT COUNT(*) AS n FROM sqlite_schema WHERE name = 'apps'").get()).toEqual({ n: 1 });
+  });
+});
+
+describe('withdrawal holds (decision 19 as refined)', () => {
+  const holds = () => db.prepare('SELECT scope_id FROM fingerprint_holds ORDER BY scope_id').all();
+  const disputedIn = (scope: string) => {
+    const user = `hu_${scope.padEnd(26, 'x')}`;
+    db.exec(`INSERT INTO end_users (user_id, token_sub, support_code, scope_id, created_at, last_seen_at) VALUES ('${user}', 'u1_${scope.padEnd(22, 'x')}', 'ABCDEFGH', '${scope}', 1, 1)`);
+    db.exec(`INSERT INTO wallet_fingerprints (user_id, key_index, generation, derivation_version, chain, address, salt, state, writer_session_pk, prior_state, created_at, on_chain_at, disputed_at) VALUES ('${user}', 0, 1, 1, 'evm', '0xA', zeroblob(32), 'disputed', zeroblob(32), 'on_chain', 1, 2, 3)`);
+  };
+
+  it('release: a dry run, then the scope’s hold removed with an audit line; refused while the scope has a disputed row; another scope’s disputed row doesn’t block it', async () => {
+    db.exec("INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES ('sa', 1, 'r1'), ('sb', 1, 'r2')");
+    disputedIn('sb');
+    expect(await instantSigninRelease(M, 'sa', { reason: 'false reports, rolled back', yes: false, where: 'x' }, deps())).toBe(false);
+    expect(holds()).toHaveLength(2);
+    expect(await instantSigninRelease(M, 'sa', { reason: 'false reports, rolled back', yes: true, where: 'x' }, deps())).toBe(true);
+    expect(holds()).toEqual([{ scope_id: 'sb' }]);
+    expect(audit()).toEqual([{ name: 'withdrawal_hold', value: 0, actor: 'cli:tester', reason: 'scope sa: false reports, rolled back' }]);
+    await expect(instantSigninRelease(M, 'sb', { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/1 record\(s\) of scope sb are disputed/u);
+    expect(await instantSigninRelease(M, 'sc', { reason: 'r', yes: true, where: 'x' }, deps())).toBe(false);
+    expect(out.join('\n')).toContain('scope sc in sandbox-test: not held, nothing written');
+    await expect(instantSigninRelease(M, '*', { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/takes a scope id/u);
+    await expect(instantSigninRelease(M, undefined, { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/takes a scope id/u);
+    expect(() => assertCommandPositionals('instant-signin:release', [])).toThrow();
+    expect(() => assertCommandPositionals('instant-signin:release', ['sa'])).not.toThrow();
+  });
+
+  it('on releases the env-wide hold with its audit line, and leaves scope holds', async () => {
+    db.exec("INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES ('*', 1, 'r1'), ('sa', 1, 'r2')");
+    expect(await instantSigninSet(M, 'instant_signin', true, { reason: 'resolved', yes: true, where: 'x' }, deps())).toBe(true);
+    expect(holds()).toEqual([{ scope_id: 'sa' }]);
+    expect(audit()).toEqual([
+      { name: 'withdrawal_hold', value: 0, actor: 'cli:tester', reason: 'environment: resolved' },
+      { name: 'instant_signin', value: 1, actor: 'cli:tester', reason: 'resolved' },
+    ]);
+  });
+
+  it('status lists the holds', async () => {
+    db.exec("INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES ('*', 1, 'r1'), ('sa', 2, 'r2')");
+    await instantSigninStatus(M, 'x', deps());
+    expect(out.join('\n')).toContain('withdrawal holds: the whole env (since 1970-01-01T00:00:00.001Z), scope sa (since 1970-01-01T00:00:00.002Z)');
   });
 });
 

@@ -14,11 +14,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearFingerprintChainCache } from '../src/fingerprints/chain.ts';
 import { LOOKUP_APP_FACTOR, LOOKUP_IDENTITY_PER_HOUR, LOOKUP_PER_SESSION_KEY, clearLookupAlerts } from '../src/fingerprints/lookup.ts';
 import { fingerprintSalt, fingerprintSaltInput, fingerprintSaltKey } from '../src/fingerprints/salt.ts';
-import { holdInstantSignin, readInstantSignin } from '../src/fingerprints/settings.ts';
+import { ENV_HOLD, holdInstantSignin, holdsFor, readInstantSignin, setHold } from '../src/fingerprints/settings.ts';
 import { FINGERPRINT_LOG_RETENTION_MS, hexOf, pathWallet, pruneFingerprintLogs } from '../src/fingerprints/store.ts';
 import { CONFIRM_PER_KEY, OPENED_MARGIN_MS } from '../src/fingerprints/confirm.ts';
 import { DISCARD_ALERTS_PER_HOUR } from '../src/fingerprints/discarded.ts';
-import { WITHDRAW_PER_KEY, WITHDRAW_THRESHOLD_MIN, withdrawThreshold } from '../src/fingerprints/withdraw.ts';
+import { HOLD_ENV_MIN, HOLD_ENV_SCOPES, HOLD_SCOPE_MIN, WITHDRAW_PER_KEY, applyWithdrawal, holdThreshold } from '../src/fingerprints/withdraw.ts';
 import { HOME_FINGERPRINT_WITHDRAW_ENDPOINT } from '../src/home/fingerprint-withdraw.ts';
 import { limiter } from '../src/handlers.ts';
 import { identityKey } from '../src/session-crypto.ts';
@@ -33,7 +33,7 @@ beforeEach(async () => {
   clearFingerprintChainCache();
   clearLookupAlerts();
   // The env-wide rows (one D1 for the whole file): every test starts with the switches absent (off) and empty logs.
-  await env.DB.batch([env.DB.prepare('DELETE FROM env_settings'), env.DB.prepare('DELETE FROM wallet_lookups'), env.DB.prepare('DELETE FROM fingerprint_withdrawals')]);
+  await env.DB.batch([env.DB.prepare('DELETE FROM env_settings'), env.DB.prepare('DELETE FROM wallet_lookups'), env.DB.prepare('DELETE FROM fingerprint_withdrawals'), env.DB.prepare('DELETE FROM fingerprint_holds')]);
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -503,7 +503,7 @@ async function confirmReady(s: Setup): Promise<ConfirmCase> {
   await putRow(s.userId, 'evm', a.evm, 'on_chain', { writer: Array(32).fill(1) });
   const spk = spentSession(s.near, s.scope);
   s.near.opened.set(JSON.stringify(spk), Date.now());
-  await env.DB.prepare("INSERT INTO wallet_lookups (at, app_id, session_pk, user_id, chains) VALUES (?1, ?2, ?3, ?4, 'stellar,evm')").bind(Date.now(), s.app.id, Uint8Array.from(spk), s.userId).run();
+  await env.DB.prepare("INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, user_id, chains) VALUES (?1, ?2, ?5, ?3, ?4, 'stellar,evm')").bind(Date.now(), s.app.id, Uint8Array.from(spk), s.userId, s.scope).run();
   return { near: s.near, spk, addresses: { stellar: a.stellar, evm: a.evm } };
 }
 
@@ -574,6 +574,18 @@ describe('POST /v1/wallets/fingerprints/confirm', () => {
     expect(await json(await confirm(v4, confirmBody(v4, c4.spk, c4.addresses)))).toEqual({ confirmed: [] });
     expect((await rows(v4.userId)).map((r) => r.state)).toEqual(['on_chain', 'on_chain']);
     expect(v4.near.sent).toEqual([]);
+  });
+
+  it('confirms nothing while the scope or the env is held (withdrawals held, decision 19)', async () => {
+    const s = await setup();
+    const c = await confirmReady(s);
+    await env.DB.prepare("INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES (?1, ?2, 'r')").bind(s.scope, Date.now()).run();
+    expect(await json(await confirm(s, confirmBody(s, c.spk, c.addresses)))).toEqual({ confirmed: [] });
+    await env.DB.prepare("UPDATE fingerprint_holds SET scope_id = '*'").run();
+    expect(await json(await confirm(s, confirmBody(s, c.spk, c.addresses)))).toEqual({ confirmed: [] });
+    expect((await rows(s.userId)).map((r) => r.state)).toEqual(['on_chain', 'on_chain']);
+    await env.DB.prepare('DELETE FROM fingerprint_holds').run();
+    expect(await json(await confirm(s, confirmBody(s, c.spk, c.addresses)))).toEqual({ confirmed: ['stellar', 'evm'] });
   });
 
   it('refuses a malformed, stale, non-canonical or mis-signed request, a revoked session, and more than its daily count per key', async () => {
@@ -650,6 +662,9 @@ describe('POST /v1/wallets/fingerprints/withdraw (the vault)', () => {
     expect(await json(await withdraw(s, withdrawBody(s, spk, 'near', addressesOf().near)))).toEqual({ reported: true });
     expect(await json(await withdraw(s, withdrawBody(s, spk, 'stellar', addressesOf().stellar)))).toEqual({ reported: true });
     expect((await rows(s.userId)).map((r) => r.state)).toEqual(['withdrawn', 'on_chain', 'refused']);
+    // The pending row's withdrawal is quiet: no alert, and it counts towards no hold.
+    expect(await events('fingerprint_mismatch', s.scope)).toEqual([]);
+    expect((await env.DB.prepare('SELECT held, counted FROM fingerprint_withdrawals').all()).results).toEqual([{ held: 0, counted: 0 }]);
     expect(await json(await withdraw(s, withdrawBody(s, spk, 'stellar', addressesOf().stellar)))).toEqual({ reported: true });
     expect((await rows(s.userId)).map((r) => r.state)).toEqual(['withdrawn', 'on_chain', 'refused']);
     const t = await setup();
@@ -664,54 +679,14 @@ describe('POST /v1/wallets/fingerprints/withdraw (the vault)', () => {
     expect((await rows(s.userId)).map((r) => r.state)).toEqual(['withdrawn']);
   });
 
-  it(`past max(${WITHDRAW_THRESHOLD_MIN}, 1% of the hour’s lookups) in an hour: held as \`disputed\`, the env’s switch set off with an audit line, one critical alert an hour; a report on a disputed row is counted and changes nothing`, async () => {
-    expect([withdrawThreshold(0), withdrawThreshold(999), withdrawThreshold(1500)]).toEqual([10, 10, 15]);
+  it('a report on a disputed row is logged and changes nothing', async () => {
     const s = await setup();
-    const now = Date.now();
-    await env.DB.batch(Array.from({ length: WITHDRAW_THRESHOLD_MIN }, () => env.DB.prepare("INSERT INTO fingerprint_withdrawals (at, held, source) VALUES (?1, 0, 'vault')").bind(now - 60_000)));
-    const a = addressesOf();
-    await putRow(s.userId, 'evm', a.evm, 'confirmed');
-    await putRow(s.userId, 'stellar', a.stellar, 'on_chain');
-    const spk = spentSession(s.near, s.scope);
-    expect(await json(await withdraw(s, withdrawBody(s, spk, 'evm', addressesOf().evm)))).toEqual({ reported: true });
-    const r = await rows(s.userId);
-    expect(r.map((x) => [x.chain, x.state, x.prior_state])).toEqual([
-      ['stellar', 'on_chain', null],
-      ['evm', 'disputed', 'confirmed'],
-    ]);
-    expect(await switchValue()).toBe(0);
-    const audit = await env.DB.prepare("SELECT name, value, actor FROM env_setting_changes WHERE actor = 'api' ORDER BY seq DESC LIMIT 1").first();
-    expect(audit).toEqual({ name: 'instant_signin', value: 0, actor: 'api' });
-    expect(await events('fingerprint_mismatch', s.scope)).toEqual([]);
-    const held = await events('fingerprint_withdrawals_held');
-    expect(held).toHaveLength(1);
-    expect(JSON.parse(held[0]!.detail_json as string)).toMatchObject({ withdrawalsInHour: WITHDRAW_THRESHOLD_MIN + 1, threshold: WITHDRAW_THRESHOLD_MIN, switchedOff: true });
-
-    // Another over the threshold: held too, the same one alert this hour; the switch was already off.
-    await withdraw(s, withdrawBody(s, spk, 'stellar', addressesOf().stellar));
-    expect((await rows(s.userId)).map((x) => [x.state, x.prior_state])).toEqual([
-      ['disputed', 'on_chain'],
-      ['disputed', 'confirmed'],
-    ]);
-    expect(await events('fingerprint_withdrawals_held')).toHaveLength(1);
-    // A report on a disputed row: counted (held), nothing else.
-    await withdraw(s, withdrawBody(s, spk, 'evm', addressesOf().evm));
-    expect((await rows(s.userId)).map((x) => x.state)).toEqual(['disputed', 'disputed']);
-    expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM fingerprint_withdrawals WHERE held = 1').first<{ n: number }>())!.n).toBe(3);
-  });
-
-  it('the threshold scales with the hour’s lookups', async () => {
-    const s = await setup();
-    const now = Date.now();
-    const spkBytes = Uint8Array.from(Array(32).fill(5));
-    await env.DB.batch(Array.from({ length: 1500 }, () => env.DB.prepare("INSERT INTO wallet_lookups (at, app_id, session_pk, user_id, chains) VALUES (?1, 'app_x', ?2, NULL, '')").bind(now - 60_000, spkBytes)));
-    await env.DB.batch(Array.from({ length: 12 }, () => env.DB.prepare("INSERT INTO fingerprint_withdrawals (at, held, source) VALUES (?1, 0, 'home')").bind(now - 60_000)));
-    await putRow(s.userId, 'evm', addressesOf().evm, 'on_chain');
+    await putRow(s.userId, 'evm', addressesOf().evm, 'disputed', { prior: 'confirmed' });
     await withdraw(s, withdrawBody(s, spentSession(s.near, s.scope), 'evm', addressesOf().evm));
-    expect((await rows(s.userId)).map((x) => x.state)).toEqual(['withdrawn']); // 13 ≤ 15
-    expect(await switchValue()).toBe(1);
+    expect((await rows(s.userId)).map((x) => [x.state, x.prior_state])).toEqual([['disputed', 'confirmed']]);
+    expect((await env.DB.prepare('SELECT held, counted FROM fingerprint_withdrawals').all()).results).toEqual([{ held: 1, counted: 0 }]);
+    expect(await events('fingerprint_mismatch', s.scope)).toEqual([]);
   });
-
   it('refuses a malformed, stale, non-canonical or mis-signed report, one without a live session, and more than its daily count per key', async () => {
     const s = await setup();
     const a = addressesOf();
@@ -765,6 +740,154 @@ function homeIdentity(near: Chain, shared: string, sub = `${Date.now()}${Math.fl
     },
   };
 }
+
+// ---- the hold rules (decision 19 as refined: withdraw.ts) ----
+
+describe('withdrawal holds: per scope first, then the env; only established records, counted per wallet', () => {
+  // The held alert's id is per hour (and scope): earlier tests' alerts would be taken for this one's.
+  beforeEach(() => env.DB.prepare("DELETE FROM security_events WHERE kind = 'fingerprint_withdrawals_held'").run());
+  const NOW = () => Date.now();
+  /** A wallet of `scope` (a made-up internal id) with established records on all three chains. */
+  async function wallet(scope: string, state: 'on_chain' | 'confirmed' | 'pending' = 'on_chain'): Promise<string> {
+    const userId = `hu_${uid()}`;
+    const a = addressesOf();
+    for (const c of ['stellar', 'evm', 'near'] as const) await putRow(userId, c, a[c], state);
+    return userId;
+  }
+  const report = (scopeId: string, userId: string, chain: FingerprintChain = 'evm', source: 'vault' | 'home' = 'vault') =>
+    applyWithdrawal(env, { userId, scopeId, chain, address: addressesOf()[chain], source, app: null, sentToPage: false, shownInWindow: false, requestId: `r${uid()}`, now: NOW() });
+  const lookups = (scopeId: string, n: number) =>
+    env.DB.batch(Array.from({ length: n }, () => env.DB.prepare("INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, chains) VALUES (?1, 'app_x', ?2, ?3, '')").bind(NOW() - 60_000, scopeId, new Uint8Array(32))));
+  const holds = async () => (await env.DB.prepare('SELECT scope_id FROM fingerprint_holds ORDER BY scope_id').all<{ scope_id: string }>()).results.map((r) => r.scope_id);
+  const heldAlerts = async () => (await events('fingerprint_withdrawals_held')).map((e) => JSON.parse(e.detail_json as string) as Record<string, unknown>);
+
+  it('the thresholds: a scope max(5, 1% of its lookups), the env max(10, 1% of all lookups); three held scopes make the env', () => {
+    expect([HOLD_SCOPE_MIN, HOLD_ENV_MIN, HOLD_ENV_SCOPES]).toEqual([5, 10, 3]);
+    expect([holdThreshold(0), holdThreshold(599), holdThreshold(600), holdThreshold(0, HOLD_ENV_MIN), holdThreshold(1500, HOLD_ENV_MIN)]).toEqual([5, 5, 6, 10, 15]);
+  });
+
+  it('abuse: one person can’t trip anything with their own pending rows, nor by reporting their own wallet again and again', async () => {
+    await setSwitch('instant_signin', true);
+    const scope = `s${uid()}`;
+    // Twenty wallets whose rows are only pending (made by the record, never written on chain): all withdrawn, none counted.
+    for (let i = 0; i < 20; i++) {
+      const u = await wallet(scope, 'pending');
+      for (const c of ['stellar', 'evm', 'near'] as const) expect(await report(scope, u, c)).toBe('withdrawn');
+    }
+    // One wallet with established records, reported on every chain: one wallet, counted once.
+    const mine = await wallet(scope);
+    for (const c of ['stellar', 'evm', 'near'] as const) expect(await report(scope, mine, c)).toBe('withdrawn');
+    expect(await holds()).toEqual([]);
+    expect(await switchValue()).toBe(1);
+    expect(await heldAlerts()).toEqual([]);
+    expect(await events('fingerprint_mismatch', scope)).toHaveLength(3);
+    expect((await env.DB.prepare('SELECT COUNT(DISTINCT user_id) AS n FROM fingerprint_withdrawals WHERE counted = 1').first<{ n: number }>())!.n).toBe(1);
+  });
+
+  it(`a scope: more than ${HOLD_SCOPE_MIN} wallets in an hour hold that scope only (its lookups and confirms stop, its later withdrawals are disputed), one alert, the env untouched`, async () => {
+    await setSwitch('instant_signin', true);
+    const scope = `s${uid()}`;
+    const other = `s${uid()}`;
+    for (let i = 0; i < HOLD_SCOPE_MIN; i++) expect(await report(scope, await wallet(scope))).toBe('withdrawn');
+    expect(await holds()).toEqual([]);
+    const sixth = await wallet(scope, 'confirmed');
+    expect(await report(scope, sixth)).toBe('disputed');
+    expect((await rows(sixth)).find((r) => r.chain === 'evm')).toMatchObject({ state: 'disputed', prior_state: 'confirmed' });
+    expect(await holds()).toEqual([scope]);
+    expect(await holdsFor(env, scope)).toEqual({ scope: true, env: false });
+    expect(await holdsFor(env, other)).toEqual({ scope: false, env: false });
+    expect(await switchValue()).toBe(1);
+    const alerts = await heldAlerts();
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toMatchObject({ level: 'scope', scopeWallets: HOLD_SCOPE_MIN + 1, scopeThreshold: HOLD_SCOPE_MIN, switchedOff: false });
+    const audit = await env.DB.prepare("SELECT name, value, actor, reason FROM env_setting_changes WHERE name = 'withdrawal_hold' ORDER BY seq DESC LIMIT 1").first<Record<string, unknown>>();
+    expect(audit).toMatchObject({ name: 'withdrawal_hold', value: 1, actor: 'api' });
+    expect(audit!.reason).toContain(`scope ${scope}`);
+    // Later withdrawals in the held scope: disputed, the same one alert; another scope: withdrawn as usual.
+    expect(await report(scope, await wallet(scope))).toBe('disputed');
+    expect(await heldAlerts()).toHaveLength(1);
+    expect(await report(other, await wallet(other))).toBe('withdrawn');
+  });
+
+  it('a held scope’s (or env’s) lookups answer no, before recording the lookup; released, the same lookup answers', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    const hold = (scope: string) => env.DB.prepare("INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES (?1, ?2, 'r')").bind(scope, Date.now()).run();
+    await hold(s.scope);
+    const body = await lookupBody(s);
+    expect(await json(await lookup(s, body))).toEqual({ known: false });
+    expect(await lookupsOf(body.sessionPublicKey as number[])).toEqual([]);
+    await env.DB.prepare('DELETE FROM fingerprint_holds').run();
+    await hold(ENV_HOLD);
+    expect(await json(await lookup(s, await lookupBody(s)))).toEqual({ known: false });
+    await env.DB.prepare('DELETE FROM fingerprint_holds').run();
+    expect(await json(await lookup(s, await lookupBody(s)))).toMatchObject({ known: true });
+  });
+
+  it(`the scope’s threshold scales with its lookups: with 600 lookups, 6 wallets are withdrawn and the 7th holds it`, async () => {
+    await setSwitch('instant_signin', true);
+    const scope = `s${uid()}`;
+    await lookups(scope, 600);
+    for (let i = 0; i < 6; i++) expect(await report(scope, await wallet(scope))).toBe('withdrawn');
+    expect(await report(scope, await wallet(scope))).toBe('disputed');
+  });
+
+  it(`the env: no one or two scopes can trip it; past ${HOLD_ENV_MIN} wallets across three scopes it holds everything and switches off`, async () => {
+    await setSwitch('instant_signin', true);
+    const [a, b, c, d] = [`s${uid()}`, `s${uid()}`, `s${uid()}`, `s${uid()}`];
+    for (const scope of [a, b]) for (let i = 0; i < HOLD_SCOPE_MIN; i++) expect(await report(scope, await wallet(scope))).toBe('withdrawn');
+    expect(await holds()).toEqual([]);
+    expect(await switchValue()).toBe(1);
+    // A third scope's first wallet makes 11 across three scopes.
+    expect(await report(c, await wallet(c), 'stellar', 'home')).toBe('disputed');
+    expect(await holds()).toEqual([ENV_HOLD]);
+    expect(await switchValue()).toBe(0);
+    const alerts = await heldAlerts();
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toMatchObject({ level: 'environment', envWallets: 11, envThreshold: HOLD_ENV_MIN, switchedOff: true, source: 'home' });
+    // Every scope is held now.
+    expect(await report(d, await wallet(d))).toBe('disputed');
+  });
+
+  it('one big scope counts at most half the env’s threshold: it holds itself, never the env', async () => {
+    await setSwitch('instant_signin', true);
+    const big = `s${uid()}`;
+    await lookups(big, 3000); // scope threshold 30; env threshold 30, a scope counts at most 15
+    for (let i = 0; i < 30; i++) expect(await report(big, await wallet(big))).toBe('withdrawn');
+    expect(await report(big, await wallet(big))).toBe('disputed');
+    expect(await holds()).toEqual([big]);
+    expect(await switchValue()).toBe(1);
+  });
+
+  it(`${HOLD_ENV_SCOPES} scopes held within the hour hold the env; a hold older than the hour doesn’t count`, async () => {
+    await setSwitch('instant_signin', true);
+    const [a, b, c] = [`s${uid()}`, `s${uid()}`, `s${uid()}`];
+    await env.DB.prepare("INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES (?1, ?2, 'old')").bind(a, Date.now() - 2 * HOUR).run();
+    await env.DB.prepare("INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES (?1, ?2, 'new')").bind(b, Date.now() - 60_000).run();
+    for (let i = 0; i < HOLD_SCOPE_MIN; i++) await report(c, await wallet(c));
+    expect(await report(c, await wallet(c))).toBe('disputed');
+    expect(await holds()).toEqual([a, b, c].sort());
+    expect(await switchValue()).toBe(1);
+    // A fresh third.
+    await env.DB.prepare('UPDATE fingerprint_holds SET held_at = ?1 WHERE scope_id = ?2').bind(Date.now() - 60_000, a).run();
+    const d = `s${uid()}`;
+    for (let i = 0; i < HOLD_SCOPE_MIN; i++) await report(d, await wallet(d));
+    await env.DB.prepare('DELETE FROM fingerprint_holds WHERE scope_id = ?1').bind(c).run();
+    expect(await report(d, await wallet(d))).toBe('disputed');
+    expect(await holds()).toContain(ENV_HOLD);
+    expect(await switchValue()).toBe(0);
+  });
+
+  it('setHold writes its audit line once; holdsFor reads a scope’s and the env’s', async () => {
+    const scope = `s${uid()}`;
+    expect(await setHold(env, scope, Date.now(), `r${uid()}`, 'test')).toBe(true);
+    expect(await setHold(env, scope, Date.now(), `r${uid()}`, 'test')).toBe(false);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM env_setting_changes WHERE name = 'withdrawal_hold' AND reason LIKE ?1").bind(`scope ${scope}:%`).first<{ n: number }>())!.n).toBe(1);
+    expect(await holdsFor(env, scope)).toEqual({ scope: true, env: false });
+    expect(await setHold(env, ENV_HOLD, Date.now(), `r${uid()}`, 'test')).toBe(true);
+    expect(await holdsFor(env, `s${uid()}`)).toEqual({ scope: false, env: true });
+  });
+});
 
 describe('POST /v1/home/fingerprint-withdraw (Passport Home)', () => {
   const SHARED = 'shared-client.apps.googleusercontent.com';
@@ -837,7 +960,7 @@ const discard = (s: Pick<Setup, 'app'>, body: Record<string, unknown>) => call('
 describe('POST /v1/wallets/early-addresses/discarded', () => {
   async function looked(s: Setup): Promise<number[]> {
     const spk = (await import('./helpers.ts')).newSessionKey();
-    await env.DB.prepare("INSERT INTO wallet_lookups (at, app_id, session_pk, user_id, chains) VALUES (?1, ?2, ?3, ?4, 'evm')").bind(Date.now(), s.app.id, Uint8Array.from(spk), s.userId).run();
+    await env.DB.prepare("INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, user_id, chains) VALUES (?1, ?2, ?5, ?3, ?4, 'evm')").bind(Date.now(), s.app.id, Uint8Array.from(spk), s.userId, s.scope).run();
     return spk;
   }
 
@@ -924,9 +1047,9 @@ describe('routes, the API’s hold, the prune and the logs', () => {
     const now = Date.now();
     const pk = Uint8Array.from(Array(32).fill(7));
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO wallet_lookups (at, app_id, session_pk, chains) VALUES (?1, 'a', ?2, '')").bind(now - FINGERPRINT_LOG_RETENTION_MS - 1, pk),
-      env.DB.prepare("INSERT INTO wallet_lookups (at, app_id, session_pk, chains) VALUES (?1, 'a', ?2, '')").bind(now - 1000, pk),
-      env.DB.prepare("INSERT INTO fingerprint_withdrawals (at, held, source) VALUES (?1, 0, 'vault')").bind(now - FINGERPRINT_LOG_RETENTION_MS - 1),
+      env.DB.prepare("INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, chains) VALUES (?1, 'a', 's', ?2, '')").bind(now - FINGERPRINT_LOG_RETENTION_MS - 1, pk),
+      env.DB.prepare("INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, chains) VALUES (?1, 'a', 's', ?2, '')").bind(now - 1000, pk),
+      env.DB.prepare("INSERT INTO fingerprint_withdrawals (at, held, source, scope_id, user_id, counted) VALUES (?1, 0, 'vault', 's', 'hu_a', 1)").bind(now - FINGERPRINT_LOG_RETENTION_MS - 1),
     ]);
     expect(await pruneFingerprintLogs(env, now)).toEqual({ lookups: 1, withdrawals: 1 });
     expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM wallet_lookups').first<{ n: number }>())!.n).toBe(1);

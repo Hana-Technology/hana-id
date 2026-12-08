@@ -3707,7 +3707,7 @@ What is new:
 
 - `apps/api/migrations/0040_instant_signin.sql`: `wallet_fingerprints` (one row per wallet and chain, with its state
   and salt), `wallet_lookups` and `fingerprint_withdrawals` (kept two days, for the confirm rules and the withdrawal
-  threshold; the API's hourly run deletes older rows), `env_settings` with its append-only `env_setting_changes` (the
+  hold rules; the API's hourly run deletes older rows), `fingerprint_holds` (the held scopes and env), `env_settings` with its append-only `env_setting_changes` (the
   env's switches), `apps.early_addresses` (0 for every app), and `security_events` rebuilt with five new kinds
   (`fingerprint_mismatch`, `fingerprint_conflict`, `fingerprint_withdrawals_held`, `lookup_budget_exhausted`,
   `early_addresses_discarded`) as 0037 and 0039 did: every row and index kept, the copy checking itself first.
@@ -3717,8 +3717,9 @@ What is new:
 - A new optional Worker secret, `FINGERPRINT_SALT_KEY` ("Secrets: where they live"). Without it no record is written.
 - Three switches, none needing a deploy: the env's (`instant-signin:on|off`, decision 17), the member pin rule
   (`instant-signin:member-pin`, decision 16, off) and each app's early addresses (`app:settings <app>
-  --early-addresses on|off`, off). The env's switch is also set off by the API itself when withdrawals cross their
-  threshold (decision 19: the playbook `fingerprint-withdrawals-held`); only a person sets it on.
+  --early-addresses on|off`, off). The API holds a scope, or the whole env (setting its switch off), when withdrawals
+  cross the hold rules (decision 19 as refined: the playbook `fingerprint-withdrawals-held`); only a person releases a
+  hold or sets the switch on.
 
 **Rollout (a person; each env; sandbox-dev first):**
 
@@ -3759,6 +3760,14 @@ endpoint in the Neon ledger (a usage migration, applied with `usage-migrate` bef
 **Stopping it** (the playbook `instant-signin-stop-sending`): one app,
 `corepack pnpm --filter @hana-id/scripts run admin <env> app:settings <app id> --early-addresses off --remote`; the whole env, `corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:off --reason "<why>" --remote --yes`; and the records, so none counts as confirmed:
 `corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "UPDATE wallet_fingerprints SET state = 'on_chain', confirmed_at = NULL, confirmed_by_pk = NULL WHERE state = 'confirmed'"` and `corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "UPDATE wallet_fingerprints SET prior_state = 'on_chain' WHERE state = 'disputed' AND prior_state = 'confirmed'"`.
+
+**Withdrawal holds** (decision 19, refined; docs/security.md "Instant sign-in: the API"): the API holds a scope when
+more than max(5, 1% of its lookups) of its wallets had an established record withdrawn in an hour, and the whole env
+(also switching it off) past max(10, 1% of all lookups) such wallets across at least three scopes, or when 3 scopes
+were held in the hour. A held scope's lookups answer no and its reports become `disputed`. `instant-signin:status`
+lists the holds. A scope's hold is released with
+`corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:release <scope id> --reason "<why>" --remote --yes`
+(refused while the scope has a disputed record); the env's with `instant-signin:on`.
 
 **Disputed records** (the playbook `fingerprint-withdrawals-held`): list them with
 `corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "SELECT chain, state, prior_state, disputed_at FROM wallet_fingerprints WHERE state = 'disputed' ORDER BY disputed_at"`; if the reports were right, withdraw them all with

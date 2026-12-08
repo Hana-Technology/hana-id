@@ -1205,14 +1205,15 @@ then every "no" is `200 {known: false}` with no reason: the token's audience a c
 gate (paused, unknown key) → the budgets (30 an hour per identity, twice the app's sign-ins a minute per app, 3 per
 session key; past one, `{known: false}` and one `lookup_budget_exhausted` alert per app, budget and clock hour) → the
 path from the chain (`get_identity`: its own, or its account root's for an active member; a pending member, an unread
-view or links not open are "no") → the wallet's rows in `on_chain` or `confirmed`. `200 {known: true, path, generation,
+view or links not open are "no") → the scope and the env not held (below) → the wallet's rows in `on_chain` or
+`confirmed`. `200 {known: true, path, generation,
 entries: [{chain, address, salt, state}], memberPinRule}`; `state` is `on_chain` or `confirmed`, `memberPinRule` the
 env's decision-16 switch. The API records the lookup (`wallet_lookups`, kept two days) for the confirm rules.
 
 **`POST /v1/wallets/fingerprints/confirm`.** `{sessionPublicKey, issuedAtMs, addresses: {stellar?, evm?, near?},
 signature}`, 1 to 3 chains. After a full sign-in (never an unlock). Order: gate → body (`400 bad_request`,
-`stale_confirm`) → canonical addresses → signature (`401`) → 3 a day per session key (`429`) → switch on and a v5
-contract → the six rules, any failure refusing the whole request: the session live in the app's scope on a key-index-0
+`stale_confirm`) → canonical addresses → signature (`401`) → 3 a day per session key (`429`) → switch on, a v5
+contract, and neither the scope nor the env held → the six rules, any failure refusing the whole request: the session live in the app's scope on a key-index-0
 path and used; not the row's writer; opened (`get_session_opened`) after the row went `on_chain` plus 5 s (no stored
 time: refused); this session key's lookup returned this row; each address equals the row's; an unlock fails the lookup
 rule. `200 {confirmed: [chains]}`: only `on_chain` rows of the chains named move to `confirmed`; every refusal after the
@@ -1223,12 +1224,18 @@ fingerprints_unavailable` on a D1 failure.
 shownInWindow, signature}`. Order: gate → body (`stale_report`) → canonical address → signature (`401`) → 5 a day per
 session key (`429`) → the session live on chain in the app's scope → that chain's row of the session's own path (never
 one named in the body), changed only if the reported address differs: `pending`, `on_chain`, `confirmed` →
-`withdrawn` with one `fingerprint_mismatch` alert per wallet and chain (the Support ID, the app, the chain, the two
-flags, the request id; no address, no `sub`). **The threshold (decision 19):** a withdrawal that would make more than
-max(10, 1% of the hour's lookups) in the last hour is held instead: the row becomes `disputed`, the API sets the env's
-switch off (with an `env_setting_changes` line, actor `api`), and raises `fingerprint_withdrawals_held` once per clock
-hour; a report on a `disputed` row is counted and changes nothing. Taken with the switch off too. Always `200
-{reported: true}` (`503 fingerprints_unavailable` on a D1 failure).
+`withdrawn`; for an established record (`on_chain`, `confirmed`) one `fingerprint_mismatch` alert per wallet and
+chain (the Support ID, the app, the chain, the two flags, the request id; no address, no `sub`); a `pending` row is
+withdrawn quietly (never on chain, never shown: no alert, counted towards no hold). **The hold rules (decision 19,
+refined so no one person can trip them cheaply; numbers in `withdraw.ts`):** over a sliding hour, counting only
+established records and each wallet once: more than max(5, 1% of the scope's lookups) wallets in one scope hold that
+scope (its lookups answer no, its confirms confirm nothing, its further withdrawals become `disputed` with the state
+they had; one `fingerprint_withdrawals_held` alert, level `scope`); more than max(10, 1% of the env's lookups)
+wallets across the env, each scope counting at most its own threshold and half the env's, or 3 scopes held in the
+hour, hold the whole env (the API also sets the env's switch off, with an `env_setting_changes` line, actor `api`;
+alert level `environment`). Holds (`fingerprint_holds`) stay until staff release them (`instant-signin:release
+<scope>`; `instant-signin:on` for the env). A report on a `disputed` row is logged and changes nothing. Taken with the
+switch off too. Always `200 {reported: true}` (`503 fingerprints_unavailable` on a D1 failure).
 
 **`POST /v1/wallets/early-addresses/discarded`.** `{sessionPublicKey, issuedAtMs, chains, reason, signature}`
 (`reason` one of `mismatch`, `path_moved`, `pairing_failed`, `identity_unchecked`, `timeout`, or another lowercase
@@ -1245,7 +1252,8 @@ list (`GET /v1/home/apps`) is unchanged: no salt or record goes to Home.
 
 **Housekeeping.** The hourly cron deletes `wallet_lookups` and `fingerprint_withdrawals` rows older than two days (log
 `fingerprint_logs_pruned`). The env's switches are set by `admin <env> instant-signin:on|off|member-pin` (with an
-audit line each); `on` refuses while a row is `disputed` or the contract has no views. Each new alert kind has a
+audit line each); `on` refuses while a row is `disputed` or the contract has no views, and releases the env's hold;
+`instant-signin:release <scope>` releases a scope's (refused while it has a `disputed` row). Each new alert kind has a
 playbook (docs/playbooks.md).
 
 ### NEAR relay: `POST /v1/near/activate`, `POST /v1/near/relay` (D730–D739) · N

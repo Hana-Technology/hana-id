@@ -11,6 +11,9 @@
 //   instant-signin:resolve-disputed <scope id | *> --as withdrawn|restored   the scope's disputed records
 //   instant-signin:stop-sending <scope id | *>             confirmed records back to on_chain
 //   instant-signin:replay <scope id> --support-id <id> --chain <chain>   a withdrawal a D1 restore lost, again
+//   instant-signin:check-record <support id> [--chain <chain>]   read only: does each of the wallet's records match the
+//                                                           entry on chain (both providers)? Never a salt, an entry or
+//                                                           an address in the output (the alerts piece's playbook)
 //
 // Held reports (D986, refining decision 19): past a scope's threshold the API holds its reports (`fingerprint_holds`),
 // so each later report makes only its own record `disputed` instead of final (`withdrawn`); every other record keeps
@@ -26,8 +29,11 @@
 // transaction. Off never checks anything: it must always work. The API sets the switch off by itself only on the
 // env-wide spike rule; only this command sets it on. Every command that changes records (resolve-disputed,
 // stop-sending, replay) writes one append-only audit line in the same transaction.
-import { formatSupportId, parseSupportId } from '@hana-id/console-core';
+import { formatSupportId, parseSupportId, parseSupportQuery } from '@hana-id/console-core';
+import { bytesEqual } from '@hana-id/core';
+import { FINGERPRINT_CHAINS, FINGERPRINT_ENTRY_BYTES, FINGERPRINT_GENERATION, type FingerprintChain, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
 import type { Manifest } from '@hana-id/env';
+import { parseWalletUserRow, walletUsersSql } from './admin-users.ts';
 import { CliError } from './cli.ts';
 import type { CliActor } from './admin-sql.ts';
 import { sql } from './sql.ts';
@@ -486,4 +492,133 @@ export async function instantSigninReplay(
     ],
     after: () => Number(deps.d1(countSql)[0]?.n ?? 0),
   });
+}
+
+// ---- instant-signin:check-record (read only; the playbook `fingerprint-record-unverified`) ----
+
+/** One provider's read of a contract view; throws when it can't be read. */
+export type ProviderView = (method: string, args: Record<string, unknown>) => Promise<unknown>;
+
+export interface CheckRecordDeps {
+  /** One read statement on the API's D1, privately (lib/d1.ts apiPrivateD1Execute: no id in a process argument). */
+  apiD1: (statement: string) => Promise<Record<string, unknown>[]>;
+  /** The env's two NEAR providers (`rpc`, `rpcFallback`), each read alone. */
+  views: { primary: ProviderView; second: ProviderView };
+  log: (line: string) => void;
+  now?: () => number;
+}
+
+/** What one chain's check found (never a salt, an entry or an address). */
+export type CheckOutcome = 'matches' | 'differs' | 'no entry on chain' | 'providers disagree';
+
+export const ONE_PROVIDER =
+  "instant-signin:check-record needs both NEAR providers (rpc and rpcFallback in envs/<env>.json): a record is only checked against an entry both agree on. This env has one: nothing checked";
+
+const FINGERPRINT_VIEW = 'get_wallet_fingerprints';
+const DERIVATION_VERSION = 1;
+
+type ChainView = { generation: number; entries: Map<string, Uint8Array> };
+
+/** `get_wallet_fingerprints`' answer, strictly; null for another shape (as the vault reads it, early-wire.ts). */
+export function parseChainView(v: unknown): ChainView | null {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  if (!Number.isSafeInteger(o.generation) || (o.generation as number) < 1 || !Array.isArray(o.entries)) return null;
+  const entries = new Map<string, Uint8Array>();
+  for (const e of o.entries as unknown[]) {
+    if (typeof e !== 'object' || e === null) return null;
+    const { chain, entry } = e as Record<string, unknown>;
+    if (typeof chain !== 'string' || entries.has(chain)) return null;
+    if (!Array.isArray(entry) || entry.length !== FINGERPRINT_ENTRY_BYTES || !entry.every((b) => Number.isInteger(b) && b >= 0 && b <= 255)) return null;
+    entries.set(chain, Uint8Array.from(entry as number[]));
+  }
+  return { generation: o.generation as number, entries };
+}
+
+/**
+ * One chain's verdict: both providers must hold the same entry (and generation) before a record is judged; then the
+ * entry recomputed from the row (`mine`, null when there is no row or it can't be recomputed) matches it or not.
+ */
+export function checkOutcome(p: ChainView, s: ChainView, chain: FingerprintChain, mine: Uint8Array | null, generation: number): CheckOutcome {
+  const onP = p.entries.get(chain);
+  const onS = s.entries.get(chain);
+  if (p.generation !== s.generation) return 'providers disagree';
+  if (onP === undefined && onS === undefined) return 'no entry on chain';
+  if (onP === undefined || onS === undefined || !bytesEqual(onP, onS)) return 'providers disagree';
+  if (mine === null || p.generation !== generation || !bytesEqual(mine, onP)) return 'differs';
+  return 'matches';
+}
+
+/**
+ * instant-signin:check-record <support id | hu_… | u1_…> [--chain stellar|evm|near]: reads the wallet's fingerprint
+ * rows, reads `get_wallet_fingerprints` for its path (the account root's, as the contract stores it) on BOTH of the
+ * env's providers, recomputes each row's entry here, and prints per chain only the row's state, whether the providers
+ * agree, and `matches` / `differs` / `no entry on chain` / `providers disagree`. Never the salt, an entry, an address,
+ * the path or a sub. Read only: it writes nothing, and works whatever the env's switch says. Refuses an env with one
+ * provider. Returns the outcomes (tests).
+ */
+export async function instantSigninCheckRecord(
+  m: Pick<Manifest, 'name' | 'signer'> & { rpcFallback?: string | undefined },
+  query: string | undefined,
+  chainArg: string | undefined,
+  where: string,
+  deps: CheckRecordDeps,
+): Promise<Partial<Record<FingerprintChain, { state: string | null; outcome: CheckOutcome }>>> {
+  if (!m.rpcFallback) throw new CliError(ONE_PROVIDER);
+  const q = query === undefined ? null : parseSupportQuery(query);
+  if (!q) throw new CliError('instant-signin:check-record takes a Support ID (HANA-XXXX-XXXX), a User ID (u1_…) or an internal id (hu_…)');
+  if (chainArg !== undefined && !(FINGERPRINT_CHAINS as readonly string[]).includes(chainArg)) throw new CliError('--chain must be stellar, evm or near');
+  const chains = chainArg === undefined ? [...FINGERPRINT_CHAINS] : [chainArg as FingerprintChain];
+  const now = (deps.now ?? Date.now)();
+  const users = (await deps.apiD1(walletUsersSql(q))).map((r) => parseWalletUserRow(r, now));
+  if (users.length === 0) throw new CliError('No wallet has that id in this env');
+  if (users.length > 1) throw new CliError(`${users.length} wallets share that Support ID: run again with one internal id (${users.map((u) => `${u.internalId} in scope ${u.scopeId}`).join(', ')})`);
+  const user = users[0]!;
+  const root = user.identities.find((i) => i.role === 'root' && i.sub !== null);
+  if (!root?.sub) throw new CliError('The wallet has no known root identity in the directory: its path can’t be named, nothing checked');
+  const path = `${user.scopeId}#${root.provider}#${root.sub}#0`;
+  let rows: { chain: string; salt: string; address: string; state: string }[];
+  try {
+    rows = (await deps.apiD1(
+      sql`SELECT chain, address, lower(hex(salt)) AS salt, state FROM wallet_fingerprints WHERE user_id = ${user.internalId} AND key_index = 0 AND generation = ${FINGERPRINT_GENERATION} AND derivation_version = ${DERIVATION_VERSION}`,
+    )) as unknown as typeof rows;
+  } catch {
+    throw new Error(NO_MIGRATION);
+  }
+  const read = async (view: ProviderView, which: string): Promise<ChainView> => {
+    let raw: unknown;
+    try {
+      raw = await view(FINGERPRINT_VIEW, { path, derivation_version: DERIVATION_VERSION });
+    } catch {
+      throw new CliError(`The ${which} provider didn't answer ${FINGERPRINT_VIEW} (a contract before v5, or the RPC is down): nothing checked`);
+    }
+    const parsed = parseChainView(raw);
+    if (!parsed) throw new CliError(`The ${which} provider's ${FINGERPRINT_VIEW} answer is malformed: nothing checked`);
+    return parsed;
+  };
+  const [p, s] = await Promise.all([read(deps.views.primary, 'first (rpc)'), read(deps.views.second, 'second (rpcFallback)')]);
+  deps.log(`instant-signin:check-record in ${m.name} (${where}, signer ${m.signer}): ${user.supportId} in scope ${user.scopeId}, generation ${FINGERPRINT_GENERATION} (on chain: ${p.generation === s.generation ? p.generation : 'the providers disagree'})`);
+  const result: Partial<Record<FingerprintChain, { state: string | null; outcome: CheckOutcome }>> = {};
+  for (const chain of chains) {
+    const row = rows.find((r) => r.chain === chain);
+    let mine: Uint8Array | null = null;
+    if (row && /^[0-9a-f]{64}$/u.test(row.salt)) {
+      const salt = Uint8Array.from(Buffer.from(row.salt, 'hex'));
+      try {
+        mine = walletFingerprint({ signer: m.signer, path, generation: FINGERPRINT_GENERATION, derivationVersion: DERIVATION_VERSION, chain, address: row.address, salt });
+      } catch {
+        mine = null;
+      } finally {
+        salt.fill(0);
+      }
+    }
+    const outcome = checkOutcome(p, s, chain, mine, FINGERPRINT_GENERATION);
+    mine?.fill(0);
+    const agree = outcome === 'providers disagree' ? 'no' : 'yes';
+    result[chain] = { state: row?.state ?? null, outcome };
+    deps.log(`  ${chain}: ${row ? `record ${row.state}` : 'no record at Journear'}; providers agree: ${agree}; ${row ? outcome : outcome === 'providers disagree' ? outcome : outcome === 'no entry on chain' ? 'no entry on chain' : 'an entry on chain, no record here'}`);
+  }
+  for (const r of rows) r.salt = '';
+  deps.log('Read only: nothing was changed. Switch the environment off only if a record really differs (playbook fingerprint-record-unverified).');
+  return result;
 }

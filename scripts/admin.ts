@@ -56,6 +56,7 @@ import {
   instantSigninStopSending,
   parseOnOff,
   parseReason,
+  instantSigninCheckRecord,
 } from './lib/admin-instant-signin.ts';
 import { CliError, parseCli, run } from './lib/cli.ts';
 import { scopeRegister } from './lib/admin-scope.ts';
@@ -126,6 +127,9 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
   instant-signin:replay <scope id> --support-id <HANA-XXXX-XXXX> --chain stellar|evm|near --reason "<why>" [--yes]
                applies again a withdrawal a database restore lost (from the fingerprint_withdrawal_trail log lines).
                Each of these writes one audit line; dry run without --yes
+  instant-signin:check-record <HANA-XXXX-XXXX | hu_… | u1_…> [--chain stellar|evm|near]   read only: for each of the
+               wallet's records, its state, whether both NEAR providers agree, and matches / differs / no entry on
+               chain / providers disagree (recomputed here; never a salt, an entry or an address shown). Needs rpcFallback
   home:listing --scope <scope id> (--quiet | --normal) [--yes]
                a scope's quieter listing in Hana Home (D98): it then appears only for a search of its full app name, by
                its link, or for its own users; never removed. Dry run without --yes
@@ -236,6 +240,7 @@ const COMMANDS = [
   'instant-signin:resolve-disputed',
   'instant-signin:stop-sending',
   'instant-signin:replay',
+  'instant-signin:check-record',
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -448,6 +453,18 @@ async function main(): Promise<void> {
         },
       );
       return;
+    case 'instant-signin:check-record': {
+      // Read only (the playbook fingerprint-record-unverified): the private executor, so no id goes in a process argument.
+      await instantSigninCheckRecord(m, rest[0], args.str('chain'), where, {
+        apiD1: (statement) => apiPrivateD1Execute(m, statement, { remote }),
+        views: {
+          primary: (method, a) => new NearRpc(m.rpc).view(m.signer, method, a),
+          second: (method, a) => new NearRpc(m.rpcFallback ?? m.rpc).view(m.signer, method, a),
+        },
+        log: (line) => console.log(line),
+      });
+      return;
+    }
     case 'instant-signin:status':
     case 'instant-signin:on':
     case 'instant-signin:off':

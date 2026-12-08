@@ -3,7 +3,12 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { CliError } from '../lib/cli.ts';
+import { formatSupportId } from '@hana-id/console-core';
+import { walletFingerprint } from '@hana-id/core/wallet-fingerprint';
 import {
+  type CheckRecordDeps,
+  ONE_PROVIDER,
+  instantSigninCheckRecord,
   type InstantSigninDeps,
   type RelayerKeyEntry,
   contractHasFingerprintViews,
@@ -500,5 +505,136 @@ describe('arguments and the contract probe', () => {
         's',
       ),
     ).rejects.toThrow('fetch failed');
+  });
+});
+
+describe('instant-signin:check-record (read only; the playbook fingerprint-record-unverified)', () => {
+  const SCOPE = 's_check';
+  const SUB = 'g-sub-1234567890';
+  const PATH = `${SCOPE}#google#${SUB}#0`;
+  const MF = { ...M, rpcFallback: 'https://second.example' };
+  const ADDR = { stellar: 'GB6P4XKBY2HSYZIDPKWCH34ASTZUC3WW7NCAFWS72X2RJIO5JTPEMIKD', evm: '0x52908400098527886E0F7030069857D2E4169EE7', near: 'ab'.repeat(32) } as const;
+  const SALT = { stellar: 'a1'.repeat(32), evm: 'b2'.repeat(32), near: 'c3'.repeat(32) } as const;
+  type Ch = keyof typeof ADDR;
+  const entryOf = (chain: Ch, address: string = ADDR[chain], salt: string = SALT[chain]) =>
+    Array.from(walletFingerprint({ signer: M.signer, path: PATH, generation: 1, derivationVersion: 1, chain, address, salt: Uint8Array.from(Buffer.from(salt, 'hex')) }));
+  const hex = (b: number[]) => Buffer.from(b).toString('hex');
+
+  /** The wallet (support code ABCDEFGH) with a row per chain in `rows`, and what each provider answers. */
+  function wallet(rows: Partial<Record<Ch, string>> = { stellar: 'on_chain', evm: 'confirmed', near: 'on_chain' }) {
+    db.exec("INSERT INTO end_users (user_id, token_sub, support_code, scope_id, created_at, last_seen_at) VALUES ('hu_cccccccccccccccccccccccccc', 'u1_aaaaaaaaaaaaaaaaaaaaaa', 'ABCDEFGH', 's_check', 1, 2)");
+    db.prepare("INSERT INTO end_user_identities (scope_id, identity_key, user_id, provider, sub, role, status, first_seen_at, observed_at) VALUES (?, ?, 'hu_cccccccccccccccccccccccccc', 'google', ?, 'root', 'active', 1, 2)").run(SCOPE, 'e'.repeat(64), SUB);
+    for (const [chain, state] of Object.entries(rows) as [Ch, string][]) {
+      db.prepare(
+        "INSERT INTO wallet_fingerprints (user_id, key_index, generation, derivation_version, chain, address, salt, state, writer_session_pk, confirmed_by_pk, created_at, on_chain_at, confirmed_at) VALUES ('hu_cccccccccccccccccccccccccc', 0, 1, 1, ?, ?, unhex(?), ?, zeroblob(32), ?, 1, 2, ?)",
+      ).run(chain, ADDR[chain], SALT[chain], state, state === 'confirmed' ? new Uint8Array(32).fill(3) : null, state === 'confirmed' ? 3 : null);
+    }
+  }
+  const honest = () => ({ generation: 1, entries: (['stellar', 'evm', 'near'] as const).map((chain) => ({ chain, entry: entryOf(chain) })) });
+  let primary: unknown;
+  let second: unknown;
+  let viewCalls: { which: string; method: string; args: Record<string, unknown> }[];
+  const checkDeps = (): CheckRecordDeps => ({
+    apiD1: async (statement) => d1(statement),
+    views: {
+      primary: async (method, args) => {
+        viewCalls.push({ which: 'primary', method, args });
+        if (primary instanceof Error) throw primary;
+        return primary;
+      },
+      second: async (method, args) => {
+        viewCalls.push({ which: 'second', method, args });
+        if (second instanceof Error) throw second;
+        return second;
+      },
+    },
+    log: (line) => out.push(line),
+    now: () => NOW,
+  });
+  const snapshot = () => JSON.stringify([db.prepare('SELECT * FROM wallet_fingerprints ORDER BY chain').all(), db.prepare('SELECT * FROM env_setting_changes').all(), db.prepare('SELECT * FROM env_settings').all()], (_k, v) => (v instanceof Uint8Array ? hex([...v]) : v));
+  /** Nothing salt-, entry- or address-like in what it printed, nor the path or the sub. */
+  const clean = () => {
+    const text = out.join('\n');
+    for (const c of ['stellar', 'evm', 'near'] as const) {
+      expect(text).not.toContain(SALT[c]);
+      expect(text).not.toContain(hex(entryOf(c)));
+      expect(text.toLowerCase()).not.toContain(ADDR[c].toLowerCase());
+    }
+    expect(text).not.toContain(SUB);
+    expect(text).not.toContain(PATH);
+    expect(text).not.toMatch(/[0-9a-f]{32,}/u);
+  };
+  beforeEach(() => {
+    primary = honest();
+    second = honest();
+    viewCalls = [];
+  });
+
+  it('every record matching: each chain’s state, providers agree, `matches`; both providers asked for the root’s path; works with the switch off; writes nothing', async () => {
+    wallet();
+    const before = snapshot();
+    const r = await instantSigninCheckRecord(MF, 'HANA-ABCD-EFGH', undefined, 'local D1', checkDeps());
+    expect(r).toEqual({ stellar: { state: 'on_chain', outcome: 'matches' }, evm: { state: 'confirmed', outcome: 'matches' }, near: { state: 'on_chain', outcome: 'matches' } });
+    expect(viewCalls.map((c) => c.which).sort()).toEqual(['primary', 'second']);
+    for (const c of viewCalls) expect(c).toMatchObject({ method: 'get_wallet_fingerprints', args: { path: PATH, derivation_version: 1 } });
+    expect(out.join('\n')).toContain(`${formatSupportId('ABCDEFGH')} in scope ${SCOPE}`);
+    expect(out.join('\n')).toContain('  evm: record confirmed; providers agree: yes; matches');
+    expect(snapshot()).toBe(before);
+    expect(value()).toBeUndefined();
+    clean();
+  });
+
+  it('a row that doesn’t recompute to the entry both providers agree on: `differs` (another address or another salt)', async () => {
+    wallet();
+    primary = second = { generation: 1, entries: [{ chain: 'stellar', entry: entryOf('stellar', ADDR.stellar, 'ff'.repeat(32)) }, { chain: 'evm', entry: entryOf('evm', '0x0000000000000000000000000000000000000001') }, { chain: 'near', entry: entryOf('near') }] };
+    const r = await instantSigninCheckRecord(MF, 'HANA-ABCD-EFGH', undefined, 'local D1', checkDeps());
+    expect([r.stellar?.outcome, r.evm?.outcome, r.near?.outcome]).toEqual(['differs', 'differs', 'matches']);
+    expect(out.join('\n')).toContain('  stellar: record on_chain; providers agree: yes; differs');
+    clean();
+  });
+
+  it('`no entry on chain` and `providers disagree` (another entry, one missing, another generation); --chain narrows it', async () => {
+    wallet();
+    const h = honest();
+    primary = { generation: 1, entries: h.entries.filter((e) => e.chain !== 'near') };
+    second = { generation: 1, entries: h.entries.filter((e) => e.chain !== 'near').map((e) => (e.chain === 'evm' ? { chain: 'evm', entry: new Array(32).fill(1) } : e)) };
+    let r = await instantSigninCheckRecord(MF, 'HANA-ABCD-EFGH', undefined, 'local D1', checkDeps());
+    expect([r.stellar?.outcome, r.evm?.outcome, r.near?.outcome]).toEqual(['matches', 'providers disagree', 'no entry on chain']);
+    expect(out.join('\n')).toContain('  evm: record confirmed; providers agree: no; providers disagree');
+    second = { generation: 1, entries: h.entries.filter((e) => e.chain === 'stellar') };
+    primary = h;
+    r = await instantSigninCheckRecord(MF, 'HANA-ABCD-EFGH', 'near', 'local D1', checkDeps());
+    expect(r).toEqual({ near: { state: 'on_chain', outcome: 'providers disagree' } });
+    second = { ...h, generation: 2 };
+    r = await instantSigninCheckRecord(MF, 'hu_cccccccccccccccccccccccccc', 'evm', 'local D1', checkDeps());
+    expect(r).toEqual({ evm: { state: 'confirmed', outcome: 'providers disagree' } });
+    clean();
+  });
+
+  it('a chain with no record at Journear says so (and what the chain holds)', async () => {
+    wallet({ stellar: 'on_chain' });
+    const r = await instantSigninCheckRecord(MF, 'HANA-ABCD-EFGH', undefined, 'local D1', checkDeps());
+    expect(r.evm).toEqual({ state: null, outcome: 'differs' });
+    expect(out.join('\n')).toContain('  evm: no record at Journear; providers agree: yes; an entry on chain, no record here');
+    clean();
+  });
+
+  it('refuses an env with one provider (before reading anything), a bad id, an unknown wallet, a bad --chain, and a provider that fails or answers malformed', async () => {
+    wallet();
+    await expect(instantSigninCheckRecord(M, 'HANA-ABCD-EFGH', undefined, 'x', checkDeps())).rejects.toThrow(ONE_PROVIDER);
+    expect(viewCalls).toEqual([]);
+    await expect(instantSigninCheckRecord(MF, 'nope', undefined, 'x', checkDeps())).rejects.toThrow(CliError);
+    await expect(instantSigninCheckRecord(MF, 'HANA-ZZZZ-ZZZZ', undefined, 'x', checkDeps())).rejects.toThrow(/No wallet/u);
+    await expect(instantSigninCheckRecord(MF, 'HANA-ABCD-EFGH', 'sol', 'x', checkDeps())).rejects.toThrow(/--chain/u);
+    second = new Error('down');
+    await expect(instantSigninCheckRecord(MF, 'HANA-ABCD-EFGH', undefined, 'x', checkDeps())).rejects.toThrow(/second \(rpcFallback\) provider didn't answer/u);
+    second = { generation: 1, entries: [{ chain: 'evm', entry: [1, 2] }] };
+    await expect(instantSigninCheckRecord(MF, 'HANA-ABCD-EFGH', undefined, 'x', checkDeps())).rejects.toThrow(/malformed/u);
+    clean();
+  });
+
+  it('takes one positional', () => {
+    expect(() => assertCommandPositionals('instant-signin:check-record', [])).toThrow();
+    expect(() => assertCommandPositionals('instant-signin:check-record', ['HANA-ABCD-EFGH'])).not.toThrow();
   });
 });

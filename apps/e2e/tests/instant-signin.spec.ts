@@ -1,11 +1,25 @@
-// Instant sign-in end to end (D982 pieces 4a + 4b joined) on the local stack: the real vault, sign-in window, SDK and
-// API Worker, the mocked chain as contract v5 (`get_wallet_fingerprints` on both providers, `/__e2e/fingerprints`) and
-// the env's switch on (`/__e2e/instant-signin`). /v1/login is held until what must come before the key has come, as a
-// real derivation's seconds would; then released. A first sign-in shows "Creating your wallet"; a returning one shows
-// the shortened lines before the key, the opted-in page gets the unconfirmed addresses then `confirmed`, and an app
-// without the setting gets nothing on its page while the window still shows its lines.
+// Instant sign-in end to end (D982 pieces 4a, 4b and 4c) on the local stack: the real vault, sign-in window, SDK and
+// API Worker, the mocked chain as contract v5 (`get_wallet_fingerprints` on both providers, `get_session_opened`,
+// `record_wallet_fingerprints` through the relay stand-in) and the env's switch on (`/__e2e/instant-signin`). The records
+// come from real sign-ins, never the seed: the first sign-in ("Creating your wallet") writes them (POST /v1/wallets/record
+// makes the `pending` rows, the vault signs and sends POST /v1/wallets/fingerprints, the Worker relays); a second,
+// different sign-in finds them only `on_chain` (nothing shown, nothing sent to the page) and confirms them; the third
+// shows the shortened lines before the key, and the opted-in page gets the unconfirmed addresses then `confirmed`. An
+// app without the setting gets nothing on its page while the window still shows its lines. /v1/login is held until what
+// must come before the key has come, as a real derivation's seconds would; then released.
 import type { Page, Route } from '@playwright/test';
 import { API_URL } from '../src/stack.ts';
+
+/** The confirm's margin after a record went on chain (apps/api fingerprints/confirm.ts OPENED_MARGIN_MS), with room. */
+const CONFIRM_MARGIN_MS = 5_000 + 1_000;
+
+type Row = { chain: string; state: string; written: boolean; confirmed: boolean; confirmerIsWriter: boolean };
+async function rows(evm: string): Promise<Row[]> {
+  const r = await fetch(`${API_URL}/__e2e/fingerprint-rows?address=${encodeURIComponent(evm)}`);
+  if (!r.ok) throw new Error(`fingerprint-rows: ${r.status}`);
+  return (await r.json()) as Row[];
+}
+const statesOf = async (evm: string): Promise<string[]> => (await rows(evm)).map((r) => `${r.chain}:${r.state}`);
 import { type App, LOGIN_ENDPOINT, clickAction, closeOf, expect, newApp, okValue, openPartner, runAction, test, waitPersisted, walletDirectory } from './fixtures.ts';
 
 const newSub = (): string => `1${Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => String(b % 10)).join('')}`;
@@ -58,8 +72,8 @@ test.describe('never retried (D985)', () => {
   test.describe.configure({ retries: 0 });
   test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium: one browser is enough for the stack’s wiring');
 
-  test('the env’s switch on: “Creating your wallet”, then a returning wallet’s lines before the key; the opted-in page gets them then confirmed; another app’s page nothing', async ({ page, google, context }) => {
-    test.setTimeout(90_000);
+  test('the env’s switch on: “Creating your wallet” and its records written, a second sign-in confirms them, the third shows the lines before the key; the opted-in page gets them then confirmed; another app’s page nothing', async ({ page, google, context }) => {
+    test.setTimeout(120_000);
     const sub = newSub();
     google.accounts = [{ sub, label: 'IS', email: `e2e-is-${sub.slice(0, 8)}@mail-e2e.example.com`, emailVerified: true }];
     await control('/__e2e/instant-signin', { on: true });
@@ -80,12 +94,33 @@ test.describe('never retried (D985)', () => {
       expect(await stages(page)).toContain('wallet_new');
       const dir = await walletDirectory(wallet.evm);
       const near = dir[0]!.wallets.find((w) => w.chain === 'near')!.address;
-      const addresses = { stellar: wallet.stellar, evm: wallet.evm, near };
-      await control('/__e2e/fingerprints', { path: `e2e#google#${sub}#0`, addresses });
+      // The first sign-in wrote its records, after it finished, in the background: on chain, with its session as writer.
+      await expect.poll(() => statesOf(wallet.evm), { timeout: 15_000 }).toEqual(['stellar:on_chain', 'evm:on_chain', 'near:on_chain']);
+      expect((await rows(wallet.evm)).every((r) => r.written && !r.confirmed)).toBe(true);
       await runAction(page, 'out', 'logout');
       await okValue(page, 'out');
+      // The confirm needs a session opened after the records went on chain, with the API's margin for clocks.
+      await page.waitForTimeout(CONFIRM_MARGIN_MS);
 
-      // 2. The same wallet again: the window's lines and the page's unconfirmed addresses before the key.
+      // 2. A second, different sign-in: the records are only `on_chain`, so nothing is shown in the window's lines or
+      //    sent to the page; once the key derived the same addresses, it confirms them.
+      hold = await holdLogin(page);
+      popup = await googleStart(page, 'second');
+      await hold.held;
+      await expect(popup.getByRole('heading', { name: 'Loading your wallet' })).toBeVisible({ timeout: 15_000 });
+      expect(await popup.content()).not.toContain(short('evm', wallet.evm));
+      await hold.release();
+      await closeOf(popup);
+      expect(await okValue(page, 'second')).toMatchObject({ stellar: wallet.stellar, evm: wallet.evm });
+      await expect.poll(() => statesOf(wallet.evm), { timeout: 15_000 }).toEqual(['stellar:confirmed', 'evm:confirmed', 'near:confirmed']);
+      // Confirmed by a session that is not the writer (decision 11).
+      expect((await rows(wallet.evm)).every((r) => r.confirmed && !r.confirmerIsWriter)).toBe(true);
+      expect(await earlyEvents(page)).toEqual([]);
+      await waitPersisted(page, wallet.evm);
+      await runAction(page, 'out2', 'logout');
+      await okValue(page, 'out2');
+
+      // 3. The third sign-in: the window's lines and the page's unconfirmed addresses before the key.
       hold = await holdLogin(page);
       popup = await googleStart(page, 'again');
       await hold.held;
@@ -111,7 +146,7 @@ test.describe('never retried (D985)', () => {
       expect(end).toMatchObject({ attempt: start!.attempt, outcome: 'confirmed' });
       expect(await stages(page)).toContain('wallet_found');
 
-      // 3. An app without the setting (same scope, same wallet), its page asking too: nothing on the page, the window's
+      // 4. An app without the setting (same scope, same wallet), its page asking too: nothing on the page, the window's
       //    lines all the same.
       const other = await newApp({ loginMethods: 'google,email' });
       const page2 = await context.newPage();

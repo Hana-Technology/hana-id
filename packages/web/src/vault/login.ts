@@ -146,7 +146,7 @@ import { type NearView, ckdResultOf } from './near.ts';
 import { readServedOtherApps, windowOtherApps } from './other-apps.ts';
 import { type IndependentViews, PathCheckError, type ViewRead, confirmPath } from '../path-check.ts';
 import { sharedViews } from './early-check.ts';
-import { type EarlyObserver, type EarlyOutcome, type EarlyPage, type EarlySignin, startEarlySignin } from './early-signin.ts';
+import { type EarlyObserver, type EarlyOutcome, type EarlyWritePlan, type EarlyPage, type EarlySignin, startEarlySignin } from './early-signin.ts';
 import { earlySwitches } from './early-wire.ts';
 import { type Clock, type Timers, type WindowMessageEvent, type WindowRef, realTimers, sleep } from './runtime.ts';
 
@@ -403,6 +403,11 @@ export interface LoginSuccess {
    */
   emailShare: boolean;
   popup: WindowRef | null;
+  /**
+   * D982 piece 4c: the record write this sign-in may make (early-signin.ts `writePlan`), or null: instant sign-in off,
+   * no second provider, a link attached or another identity at `chain`, a moved path, a mismatch.
+   */
+  earlyWrite: EarlyWritePlan | null;
 }
 
 /**
@@ -1377,7 +1382,15 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         this.check();
         this.afterword(who, path, linked);
         const supportId = pathMoved ? null : chain.supportId;
+        // D982 piece 4c: the record write this sign-in may make once it is done (early-write.ts), or null.
+        let earlyWrite: EarlyWritePlan | null = null;
+        try {
+          earlyWrite = instant?.writePlan() ?? null;
+        } catch {
+          earlyWrite = null;
+        }
         return {
+          earlyWrite,
           prk,
           addresses,
           path,

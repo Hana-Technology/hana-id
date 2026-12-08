@@ -132,6 +132,7 @@ import { type Persistence, type PolicyInForce, type RawSign, type VaultConfig, p
 import { VaultError, apiErrorToVault, consentNotRecorded, disconnected, isConsentNotRecorded, notLoggedIn, toProtocolError, userRejected } from './errors.ts';
 import { Launcher, type LauncherHandle, type LauncherView } from './launcher.ts';
 import { EarlyPage, type EarlyObserver } from './early-signin.ts';
+import { EarlyWriter } from './early-write.ts';
 import type { EarlyPagePort } from './early-addresses.ts';
 import { earlySwitches } from './early-wire.ts';
 import { EARLY_LOGIN_STAGES, type LoginContext, type LoginMode, type LoginRequest, type LoginStage, type LoginSuccess, PendingLink, PendingLogin, type PopupWatch, type RootPins, isOwnLoginPath, pathOwner, serverDetail } from './login.ts';
@@ -422,6 +423,8 @@ interface Session {
   idleTimer: unknown;
   /** Set when the session ended because its share was revoked (D695): its refused requests say `signed_out`. */
   signedOut?: true;
+  /** D982 piece 4c: the full sign-in's record write (early-write.ts); never on a session an unlock opened. */
+  earlyWriter?: EarlyWriter | null;
 }
 
 /** The background persist of one login (D79). */
@@ -2351,6 +2354,7 @@ export class Vault {
       expiryTimer: null,
       idleTimer: null,
     };
+    s.earlyWriter = this.earlyWriterFor(s, success);
     this.adopt(s);
     if (persistence === 'session') s.persist = this.startPersist(s, success, revoked);
     // The wallet directory (D310, D317): the active path's addresses, in the background, never awaited.
@@ -2363,6 +2367,8 @@ export class Vault {
     if (this.session !== s) throw new VaultError('login_cancelled', 'The sign-in ended');
     // D982 piece 4a: the early part's `confirmed` end only now, when nothing can fail the sign-in any more.
     pending.earlyDone();
+    // D982 piece 4c: the record write may start now (once the record's answer is in too), in the background.
+    s.earlyWriter?.signedIn();
     // Instant sign-in: `confirmed` (or `discard`) for a page that had unconfirmed addresses, just before `done`, after
     // the display's own check of what it sent against the session's addresses.
     pending.display?.close('success', s.addresses);
@@ -3525,6 +3531,35 @@ export class Vault {
     this.timers.setTimeout(() => void this.sendWalletRecords(s, unlock), 0);
   }
 
+  /**
+   * D982 piece 4c: the record write of a full sign-in whose early part allowed one (early-write.ts), or null. Its sends
+   * go only while this session is still the signed-in one.
+   */
+  private earlyWriterFor(s: Session, success: LoginSuccess): EarlyWriter | null {
+    const plan = success.earlyWrite;
+    const api = this.api;
+    if (!plan || !api || plan.path !== s.path) return null;
+    try {
+      return new EarlyWriter(
+        plan,
+        {
+          envName: this.env.name,
+          signer: this.env.signer,
+          appId: this.config.appId,
+          scopeId: this.config.scopeId,
+          path: s.path,
+          sessionPublicKey: Uint8Array.from(s.sessionPk),
+          addresses: { stellar: s.addresses.stellar, evm: s.addresses.evm, near: s.addresses.near },
+          sign: async (message) => new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, s.keyPair.privateKey, message)),
+          now: () => this.clock.now(),
+        },
+        { api, live: () => this.api === api && this.session === s, ...(this.o.earlyTrack ? { track: this.o.earlyTrack } : {}) },
+      );
+    } catch {
+      return null;
+    }
+  }
+
   private async sendWalletRecords(s: Session, unlock: boolean): Promise<void> {
     const api = this.api;
     const live = () => this.api === api && this.session === s && !s.prk.every((b) => b === 0);
@@ -3548,6 +3583,8 @@ export class Vault {
     }
     if (this.session !== s) return;
     void reportWallets((body, signal) => api.recordWallets(body, signal), signed.body, this.timers).then((answer) => {
+      // D982 piece 4c: the full sign-in's answer (its `fingerprints`) to the record write; never an unlock's.
+      if (!unlock) s.earlyWriter?.recordAnswered(answer);
       if (!withNear) return;
       if (nearRecordedIn(answer)) {
         void this.markNearRecorded(s, null).catch(() => undefined);

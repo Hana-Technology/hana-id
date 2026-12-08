@@ -234,6 +234,14 @@ export interface EarlyDeps {
   track?(work: Promise<unknown>): void;
 }
 
+/** What a sign-in's record write may cover (EarlySignin.writePlan; early-write.ts). */
+export interface EarlyWritePlan {
+  /** The path the key derived for, the one the one rule let through. */
+  readonly path: string;
+  /** Chains already on chain with the key's address (the check's, on both providers): not written again. */
+  readonly skip: readonly FingerprintChain[];
+}
+
 /** The marks this module sets, in order: for measuring when an early result could show (piece 8). */
 export const EARLY_MARKS = Object.freeze({ start: 'hana-early:start', checked: 'hana-early:checked', released: 'hana-early:released', settled: 'hana-early:settled' });
 
@@ -295,6 +303,9 @@ export class EarlySignin {
   private phase: Phase = { at: 'open' };
   private sentChains: FingerprintChain[] = [];
   private windowShown = false;
+  /** The path the one rule let through at `chain` (piece 4c's write), null when it didn't hold. */
+  private writePath: string | null = null;
+  private plan: EarlyWritePlan | null = null;
   private readonly ctx: Omit<FingerprintMessageContext, 'issuedAtMs'>;
   private readonly timers: Timers;
   /** Settles when the check has (tests). */
@@ -365,6 +376,8 @@ export class EarlySignin {
       this.gate = { at: 'closed' };
       return;
     }
+    // The record write (piece 4c) holds to the same rule, whatever the check finds: no link, the token's identity.
+    this.writePath = o.path;
     this.gate = { at: 'open', path: o.path };
     const release = this.check.then((r) => this.release(r, o.path)).catch(() => undefined);
     this.track(release);
@@ -417,6 +430,7 @@ export class EarlySignin {
     this.mark(EARLY_MARKS.settled);
     const released = this.gate.at === 'released';
     const outcome = this.decide(o);
+    this.plan = this.planWrite(o, outcome);
     // Only a confirming outcome (`confirmed`, or a mismatch on chains the page never got: its page end `confirmed` or
     // none) waits for the sign-in to be done: its last steps can still fail, and may wait on the user (the email-sharing
     // step). A `void`, and anything the page must discard, is told now, never minutes late.
@@ -427,6 +441,23 @@ export class EarlySignin {
       if (released) this.tell(outcome);
     }
     return outcome;
+  }
+
+  /**
+   * The record write this sign-in may make (piece 4c, early-write.ts), or null. Set by `settle` only when the one rule
+   * held at `chain` (no link, the token's own identity), the key's path is that path (no move) and the comparison found
+   * no mismatch; cleared by any failure. `skip`: chains the check found on chain, on both providers, equal to the key's
+   * address (nothing to write). Holds no address: the writer takes the key's from the session.
+   */
+  writePlan(): EarlyWritePlan | null {
+    return this.plan;
+  }
+
+  private planWrite(o: { path: string; pathMoved: boolean; addresses: Readonly<Record<FingerprintChain, string>> }, outcome: EarlyOutcome): EarlyWritePlan | null {
+    if (this.writePath === null || o.pathMoved || o.path !== this.writePath || outcome.kind === 'mismatch') return null;
+    const gate = this.gate;
+    const skip = gate.at === 'released' && gate.check.kind === 'found' && gate.path === o.path ? gate.check.chains.filter((c) => o.addresses[c.chain] === c.address).map((c) => c.chain) : [];
+    return Object.freeze({ path: o.path, skip: Object.freeze(skip) });
   }
 
   /** The sign-in is really done (vault.ts, before `loginProgress: done`): the held outcome is told. Once. */
@@ -503,6 +534,8 @@ export class EarlySignin {
   }
 
   private end(reason: string | null, now: boolean): void {
+    // A sign-in that failed (or whose page went away) writes nothing.
+    this.plan = null;
     if (this.phase.at === 'over') return;
     const released = this.gate.at === 'released';
     this.phase = { at: 'over' };

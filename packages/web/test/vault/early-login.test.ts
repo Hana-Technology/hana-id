@@ -5,7 +5,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { base64Decode, ckdAppId, decryptCkd, deriveWalletAddresses, encryptRelayPayload, extractPrk, followSlot, fromUtf8, identityKey, newAppKey } from '@hana-id/core';
 import type { RelayPayload } from '@hana-id/core';
-import { FINGERPRINT_CHAINS, type FingerprintChain, verifyWalletLookup, verifyWalletWithdraw, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
+import { FINGERPRINT_CHAINS, type FingerprintChain, verifyWalletFingerprintWrite, verifyWalletLookup, verifyWalletWithdraw, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { EARLY_MARKS, EARLY_REPORT_WAIT_MS, type EarlyOutcome, type EarlyResult, sendableAddresses, windowAddresses } from '../../src/vault/early-signin.ts';
 import { VaultError } from '../../src/vault/errors.ts';
@@ -586,6 +586,126 @@ describe('the env switch and the app setting (D988 point 1); a mismatch with and
     await idle(works);
     expect(outcomes).toMatchObject([{ kind: 'void', pageEnd: 'discard' }]);
     expect(sent.filter((s) => s.path === '/v1/wallets/early-addresses/discarded').map((s) => s.body.reason)).toEqual(['timeout']);
+  });
+});
+
+describe('the record write after a first sign-in (D982 piece 4c)', { retry: 0 }, () => {
+  const WRITE = '/v1/wallets/fingerprints';
+  /** A wallet with no record on chain yet: the lookup knows nothing, both providers answer no entries. */
+  function unrecorded(o: { app?: Record<string, unknown>; rows?: Record<string, unknown>[] | null } = {}) {
+    const { b, sent } = returning({ app: o.app ?? BOTH });
+    for (const endpoint of [ENV.rpc, RPC_FALLBACK]) b.backend.viewLies.set(endpoint, (method) => (method === 'get_wallet_fingerprints' ? { generation: 1, entries: [] } : undefined));
+    b.backend.overrides.set('/v1/wallets/lookup', (call) => {
+      sent.push({ path: call.path, body: call.body as Record<string, unknown> });
+      return Promise.resolve(json(200, { known: false, requestId: 'rq' }));
+    });
+    const rows = o.rows === undefined ? FINGERPRINT_CHAINS.map((chain) => ({ chain, address: KEY[chain], state: 'pending', salt: saltHex(chain) })) : o.rows;
+    b.backend.walletRecord = () => (rows === null ? { recorded: true } : { recorded: true, fingerprints: rows });
+    const writes: { body: Record<string, unknown>; stages: string[] }[] = [];
+    let t: Tab | null = null;
+    b.backend.overrides.set(WRITE, (call) => {
+      // The sign-in's stages the page had been told when the write arrived.
+      const stages = (t?.events ?? []).filter((e) => e.event === 'loginProgress').map((e) => (e.data as { stage: string }).stage);
+      writes.push({ body: call.body as Record<string, unknown>, stages });
+      return Promise.resolve(json(200, { fingerprints: [], requestId: 'rq' }));
+    });
+    return { b, sent, writes, watch: (tab_: Tab) => (t = tab_) };
+  }
+
+  it('one write, once the sign-in is done and the record answered: the key’s own entries in the fixed order, signed by the session key for its path; no confirm', async () => {
+    const works: Promise<unknown>[] = [];
+    const u = unrecorded();
+    const t = await tab(u.b, { works });
+    u.watch(t);
+    const { reply } = await login(t, g);
+    expect(reply.error).toBeUndefined();
+    await until(t, () => u.writes.length === 1, 'the write');
+    await idle(works);
+    expect(u.writes).toHaveLength(1);
+    const w = u.writes[0]!;
+    expect(w.stages).toContain('done');
+    const paths = u.b.backend.calls.map((c) => c.path);
+    expect(paths.indexOf('/v1/wallets/record')).toBeLessThan(paths.indexOf(WRITE));
+    expect(Object.keys(w.body).sort()).toEqual(['entries', 'sessionPublicKey', 'signature']);
+    const entries = (w.body.entries as { chain: FingerprintChain; entry: number[] }[]).map((e) => ({ chain: e.chain, entry: Uint8Array.from(e.entry) }));
+    expect(entries.map((e) => e.chain)).toEqual(['stellar', 'evm', 'near']);
+    for (const e of entries) expect(Array.from(e.entry)).toEqual(Array.from(walletFingerprint({ signer: ENV.signer, path: PATH, generation: 1, derivationVersion: 1, chain: e.chain, address: KEY[e.chain], salt: salt(e.chain) })));
+    const loginBody = u.b.backend.calls.find((c) => c.path === '/v1/login')!.body as Record<string, unknown>;
+    expect(w.body.sessionPublicKey).toEqual(loginBody.sessionPublicKey);
+    expect(verifyWalletFingerprintWrite(Uint8Array.from(w.body.sessionPublicKey as number[]), { signer: ENV.signer, path: PATH, generation: 1, derivationVersion: 1, entries }, Uint8Array.from(w.body.signature as number[]))).toBe(true);
+    // The writing sign-in confirms nothing (only a different, later one may).
+    expect(u.sent.some((x) => x.path === '/v1/wallets/fingerprints/confirm')).toBe(false);
+    // Nothing logged with an address or a salt: the vault logs nothing here (the console is quiet).
+  });
+
+  it('only rows whose address is the key’s own; a row with another address recorded before is reported, never written', async () => {
+    const works: Promise<unknown>[] = [];
+    const u = unrecorded({
+      rows: [
+        { chain: 'stellar', address: KEY.stellar, state: 'pending', salt: saltHex('stellar') },
+        { chain: 'evm', address: WRONG.evm, state: 'on_chain' },
+        { chain: 'near', address: WRONG.near, state: 'pending', salt: saltHex('near') },
+      ],
+    });
+    const t = await tab(u.b, { works });
+    await login(t, g);
+    await until(t, () => u.writes.length === 1, 'the write');
+    await idle(works);
+    expect((u.writes[0]!.body.entries as { chain: string }[]).map((e) => e.chain)).toEqual(['stellar']);
+    expect(u.sent.filter((x) => x.path === '/v1/wallets/fingerprints/withdraw').map((x) => x.body)).toMatchObject([{ chain: 'evm', address: KEY.evm, sentToPage: false, shownInWindow: false }]);
+  });
+
+  it('nothing sent: the env’s switch off in this sign-in’s GET /v1/app answer, or a record answer without `fingerprints` (a v4 contract, the API’s switch)', async () => {
+    for (const o of [{ app: { earlyAddresses: true } }, { rows: null }] as const) {
+      const works: Promise<unknown>[] = [];
+      const u = unrecorded(o);
+      const t = await tab(u.b, { works });
+      const { reply } = await login(t, g);
+      expect(reply.error).toBeUndefined();
+      await until(t, () => u.b.backend.count('/v1/wallets/record') === 1, 'the record');
+      await idle(works);
+      expect(u.writes).toEqual([]);
+    }
+  });
+
+  it('a write that fails changes nothing for the sign-in and is not tried again; an unlock never writes', async () => {
+    const works: Promise<unknown>[] = [];
+    const u = unrecorded();
+    u.b.backend.overrides.set(WRITE, (call) => {
+      u.writes.push({ body: call.body as Record<string, unknown>, stages: [] });
+      return Promise.resolve(apiError(503, 'fingerprints_unavailable'));
+    });
+    const t = await tab(u.b, { works });
+    const { reply } = await login(t, g);
+    expect(addressesOf(reply)).toMatchObject({ stellar: KEY.stellar, evm: KEY.evm });
+    await until(t, () => u.writes.length === 1, 'the write');
+    await idle(works);
+    expect(u.writes).toHaveLength(1);
+    // A new page of the same vault opens the stored session: no sign-in, no write (whatever the record answers).
+    const again = await readyTab(u.b, { googleJwk: g.jwk, env: ENV2, options: { earlyTrack: (w) => void works.push(w) } });
+    tabs.push(again);
+    expect((await again.ready()).status).toBe('logged_in');
+    await idle(works);
+    expect(u.writes).toHaveLength(1);
+  });
+
+  it('a refused sign-in (a mismatch on a chain sent to the page) writes nothing', async () => {
+    const works: Promise<unknown>[] = [];
+    const { b } = returning({ app: BOTH, recorded: { ...KEY, evm: WRONG.evm } });
+    const writes: unknown[] = [];
+    b.backend.walletRecord = () => ({ recorded: true, fingerprints: FINGERPRINT_CHAINS.map((chain) => ({ chain, address: KEY[chain], state: 'pending', salt: saltHex(chain) })) });
+    b.backend.overrides.set(WRITE, (call) => {
+      writes.push(call.body);
+      return Promise.resolve(json(200, { fingerprints: [] }));
+    });
+    const t = await tab(b, { send: true, works });
+    const pending = t.request('hana_login');
+    const run = await popupHello(t);
+    await deliverToken(t, g, run);
+    expect((await pending).error?.code).toBe('wallet_check_failed');
+    await idle(works);
+    expect(writes).toEqual([]);
+    expect(b.backend.count('/v1/wallets/record')).toBe(0);
   });
 });
 

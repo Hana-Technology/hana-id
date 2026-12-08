@@ -10,6 +10,13 @@
 //   POST /v1/wallets/fingerprints/confirm           {sessionPublicKey, issuedAtMs, addresses: {stellar?, evm?, near?}, signature} → {confirmed: [chains]}
 //   POST /v1/wallets/fingerprints/withdraw          {sessionPublicKey, issuedAtMs, chain, address, sentToPage, shownInWindow, signature} → {reported: true}
 //   POST /v1/wallets/early-addresses/discarded      {sessionPublicKey, issuedAtMs, chains, reason, signature} → {reported: true}
+// and, for the record write (D982 piece 4c; early-write.ts), the API of `feat/instant-signin-relay` (PR 248):
+//   POST /v1/wallets/record (its answer only)       … `fingerprints: [{chain, address, state, salt?}]` (every row of the
+//                                                   wallet in the fixed order; `salt`, 64 hex, only on `pending` rows;
+//                                                   the field is absent when the env's switch is off, the session's key
+//                                                   index isn't 0, the salt key is unset or the contract is v4)
+//   POST /v1/wallets/fingerprints                   {sessionPublicKey, entries: [{chain, entry: [32 numbers]}], signature}
+//                                                   → {fingerprints: [{chain, state}]}
 //   view get_wallet_fingerprints(path, derivation_version) → {generation, entries: [{chain, entry: [32 numbers]}]}
 // Bytes are JSON number arrays (the API's `bytesOf`, the contract's `[u8; 32]`); a lookup's `salt` is 64 lowercase hex.
 // The signed messages are core's (`@hana-id/core/wallet-fingerprint` messages.ts), not repeated here.
@@ -155,6 +162,51 @@ export interface EarlyDiscardedBody {
   issuedAtMs: number;
   chains: FingerprintChain[];
   reason: string;
+  signature: number[];
+}
+
+// ---- the record write: POST /v1/wallets/record's `fingerprints`, POST /v1/wallets/fingerprints ----
+
+export const FINGERPRINT_WRITE_ENDPOINT = '/v1/wallets/fingerprints';
+
+/** A row of the wallet record's answer. `salt` (32 bytes) only on a `pending` row. */
+export interface RecordFingerprintRow {
+  chain: FingerprintChain;
+  address: string;
+  state: string;
+  salt: Uint8Array | null;
+}
+
+const ROW_STATES = new Set(['pending', 'on_chain', 'confirmed', 'refused', 'withdrawn', 'disputed']);
+
+/**
+ * The wallet record answer's `fingerprints`, or null: absent (the API says instant sign-in doesn't apply: the switch,
+ * the key index, the salt key or a v4 contract), or any part malformed (a chain twice or out of the fixed order, an
+ * unknown state, a `pending` row without a 64-hex salt, a salt on another row, an address that isn't a string).
+ */
+export function parseRecordFingerprints(answer: unknown): RecordFingerprintRow[] | null {
+  if (!isObj(answer) || !Array.isArray(answer.fingerprints)) return null;
+  const rows: RecordFingerprintRow[] = [];
+  let last = -1;
+  for (const r of answer.fingerprints) {
+    if (!isObj(r) || !isFingerprintChain(r.chain) || typeof r.address !== 'string' || r.address.length > 128 || typeof r.state !== 'string' || !ROW_STATES.has(r.state)) return null;
+    const at = FINGERPRINT_CHAINS.indexOf(r.chain);
+    if (at <= last) return null;
+    last = at;
+    let salt: Uint8Array | null = null;
+    if (r.state === 'pending') {
+      if (typeof r.salt !== 'string' || !HEX64.test(r.salt)) return null;
+      salt = Uint8Array.from(r.salt.match(/../gu)!.map((h) => parseInt(h, 16)));
+    } else if (r.salt !== undefined) return null;
+    rows.push({ chain: r.chain, address: r.address, state: r.state, salt });
+  }
+  return rows;
+}
+
+export interface FingerprintWriteBody {
+  sessionPublicKey: number[];
+  /** 1 to 3, in the fixed chain order, 32 numbers each, never all zeros. */
+  entries: { chain: FingerprintChain; entry: number[] }[];
   signature: number[];
 }
 

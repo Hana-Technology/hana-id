@@ -701,3 +701,64 @@ describe('every exit ends the early part exactly once', { retry: 0 }, () => {
     expect([v.results, v.outcomes]).toEqual([[], []]);
   });
 });
+
+describe('the record write’s plan (piece 4c, `writePlan`)', { retry: 0 }, () => {
+  async function chained(o: Parameters<typeof world>[0] = {}, at: { linked?: boolean; sameIdentity?: boolean } = {}) {
+    const t = await world(o);
+    await t.e.check;
+    t.e.atChain({ path: t.path, linked: at.linked ?? false, sameIdentity: at.sameIdentity ?? true });
+    await t.idle();
+    return t;
+  }
+
+  it('nothing before the key; after an equal comparison: the path, and the chains found on chain with the key’s address skipped', async () => {
+    const t = await chained();
+    expect(t.e.writePlan()).toBeNull();
+    t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
+    expect(t.e.writePlan()).toEqual({ path: t.path, skip: ['stellar', 'evm', 'near'] });
+    // Nothing in it is an address.
+    expect(JSON.stringify(t.e.writePlan())).not.toContain(ADDR.evm);
+  });
+
+  it('a first-ever sign-in (`new`) or a check that found nothing: every chain may be written', async () => {
+    for (const o of [{ fresh: true }, { answer: lookupAnswer(pathOf(ME), { addresses: {} }) }] as const) {
+      const t = await chained(o);
+      t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
+      expect(t.e.writePlan()).toEqual({ path: t.path, skip: [] });
+    }
+  });
+
+  it('none: a link attached or another identity at `chain`, a moved path, another path, a mismatch, a failure after the key', async () => {
+    const linked = await chained({}, { linked: true });
+    linked.e.settle({ path: linked.path, pathMoved: false, addresses: derived(ADDR) });
+    expect(linked.e.writePlan()).toBeNull();
+    const other = await chained({}, { sameIdentity: false });
+    other.e.settle({ path: other.path, pathMoved: false, addresses: derived(ADDR) });
+    expect(other.e.writePlan()).toBeNull();
+    const moved = await chained();
+    moved.e.settle({ path: moved.path, pathMoved: true, addresses: derived(ADDR) });
+    expect(moved.e.writePlan()).toBeNull();
+    const elsewhere = await chained();
+    elsewhere.e.settle({ path: pathOf(ROOT), pathMoved: false, addresses: derived(ADDR) });
+    expect(elsewhere.e.writePlan()).toBeNull();
+    const mismatch = await chained();
+    mismatch.e.settle({ path: mismatch.path, pathMoved: false, addresses: derived({ ...ADDR, evm: OTHER.evm }) });
+    expect(mismatch.e.writePlan()).toBeNull();
+    const failed = await chained();
+    failed.e.settle({ path: failed.path, pathMoved: false, addresses: derived(ADDR) });
+    failed.e.fail({ code: 'api_unavailable' });
+    expect(failed.e.writePlan()).toBeNull();
+  });
+
+  it('the writing sign-in confirms only records it found on chain before it (never one it writes)', async () => {
+    const t = await chained({ answer: lookupAnswer(pathOf(ME), { state: 'on_chain', addresses: { stellar: ADDR.stellar } }) });
+    t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
+    expect(t.e.writePlan()).toEqual({ path: t.path, skip: ['stellar'] });
+    t.e.done();
+    await t.idle();
+    // The confirm names only the record found on chain before this sign-in (another session wrote it); evm and near,
+    // which this sign-in may write, are never in it.
+    const confirms = t.calls.filter((c) => c.route === 'confirm');
+    expect(confirms.map((c) => Object.keys(c.body.addresses as object))).toEqual([['stellar']]);
+  });
+});

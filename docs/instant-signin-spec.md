@@ -1,6 +1,6 @@
 # Instant sign-in spec (direction B: design approved by the Tech Lead on 2026-12-08; built piece by piece)
 
-Last verified: 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
+Last verified: 2026-12-09 (branch `feat/instant-signin-write`, not merged: the status line, piece 4c); 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
 4 row: piece 4a, the vault's early check with no display, built); 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not
 merged: three design calls confirmed by the Tech Lead (D988: the window's shortened address for every app, kept
 shortened after the key confirms, early addresses only from records a later sign-in confirmed); the confirm route's
@@ -36,7 +36,9 @@ of the [build plan](#build-plan) is a PR reviewed on its own; piece 1 (`packages
 is split in two: 4a, the vault's early check with no display, is built on `feat/instant-signin-vault` (on top of
 the API's PR 246, off, not merged; it also refuses a sign-in whose sent addresses differ, `wallet_check_failed`, and
 reports the page going away as `page_closed`), and 4b, the display and the SDK, is built and joined to it on
-`feat/instant-signin-join` (2026-12-09, not merged, not deployed). What is
+`feat/instant-signin-join` (2026-12-09, not merged, not deployed); 4c, the vault's record write after a full sign-in
+(never after an unlock: "After an unlock too, possibly" below is settled as no), is built on
+`feat/instant-signin-write` with the API's write route of PR 248 (2026-12-09, not merged, not deployed). What is
 still open is in [Decisions for the Tech Lead](#decisions-for-the-tech-lead): nothing in it blocks the code.
 
 **What the Tech Lead's "yes" covered, and what it did not.** On 2026-12-08, after the measurements below, the main
@@ -1030,7 +1032,9 @@ spent on junk through the API. A direct caller pays its own.
 **After an unlock too, possibly.** The wallet record is also sent once after an unlock for a session whose record
 was missed (`vault.ts:2750-2751`). A wallet from before the upgrade that is inside its stay-unlocked window could
 get its entries then, without waiting for its next full sign-in: an unlocked session is live on chain and has been
-used. Whether to do that is settled at build; the checks are the same [to confirm].
+used. Whether to do that is settled at build; the checks are the same [to confirm]. Settled at build (piece 4c,
+2026-12-09): no. An unlock has no early part (no fresh lookup, no comparison against the chain), so the vault writes
+only after a full sign-in; a wallet from before the upgrade gets its entries at its next full sign-in.
 
 ### The withdrawal
 

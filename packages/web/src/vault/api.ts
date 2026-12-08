@@ -55,10 +55,12 @@ import {
   EARLY_DISCARDED_ENDPOINT,
   EARLY_LOOKUP_ENDPOINT,
   EARLY_WITHDRAW_ENDPOINT,
+  FINGERPRINT_WRITE_ENDPOINT,
   type EarlyConfirmBody,
   type EarlyDiscardedBody,
   type EarlyLookupBody,
   type EarlyWithdrawBody,
+  type FingerprintWriteBody,
 } from './early-wire.ts';
 
 type Fetch = typeof fetch;
@@ -106,6 +108,8 @@ const isConsentRevoked = (v: unknown): v is { revoked: boolean } => isObj(v) && 
 
 /** Instant sign-in's four calls (early-signin.ts). */
 export type EarlyApi = Pick<VaultApi, 'earlyLookup' | 'earlyConfirm' | 'earlyWithdraw' | 'earlyDiscarded'>;
+/** The record write's calls (early-write.ts, D982 piece 4c). */
+export type EarlyWriteApi = Pick<VaultApi, 'earlyWrite' | 'earlyWithdraw'>;
 
 export class VaultApi {
   private readonly base: string;
@@ -306,6 +310,14 @@ export class VaultApi {
   /** POST /v1/wallets/fingerprints/withdraw (keepalive: a sign-in that ends right after may unload the frame). */
   async earlyWithdraw(body: EarlyWithdrawBody): Promise<Record<string, unknown>> {
     return (await this.request(EARLY_WITHDRAW_ENDPOINT, { method: 'POST', headers: this.headers(true), body: JSON.stringify(body), keepalive: true })).body;
+  }
+
+  /**
+   * POST /v1/wallets/fingerprints (D982 piece 4c, early-write.ts): this sign-in's entries for the wallet's `pending`
+   * rows, signed by the session key over the contract's write message. The body carries no address or salt.
+   */
+  async earlyWrite(body: FingerprintWriteBody, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    return (await this.request(FINGERPRINT_WRITE_ENDPOINT, { method: 'POST', headers: this.headers(true), body: JSON.stringify(body), ...(signal ? { signal } : {}) })).body;
   }
 
   /** POST /v1/wallets/early-addresses/discarded (keepalive, as the withdrawal). */

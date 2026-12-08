@@ -8,6 +8,8 @@
   "include": [
     "src",
     "test",
-    "vitest.config.ts"
+    "test-anvil",
+    "vitest.config.ts",
+    "vitest.anvil.config.ts"
   ]
 }

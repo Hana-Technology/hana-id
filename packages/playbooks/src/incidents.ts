@@ -864,8 +864,8 @@ const nearRpcOutage: Playbook = {
       title: 'If every API endpoint fails, or the outage lasts',
       who: 'the Tech Lead',
       detail:
-        "Change `rpc` (and keep `rpcFallback` a different provider), or reorder or replace `apiRpcFallbacks` (1–3 https URLs, none of them `rpc`), in `envs/<env>.json` (code-owner review; testnet only: every script and the watchdog refuse another `chain_id`). An `apiRpcFallbacks` change is the API's alone: `gen` and redeploy the API. `rpc` and `rpcFallback` are built into the vault and auth bundles and their CSP: regenerate, rebuild and redeploy the API and both page Workers, and the watchdog.",
-      commands: [c.apiGen, c.apiDeploy, c.webBuild, c.pagesDeploy, c.watchdogGen, c.watchdogDeploy],
+        "Change `rpc` (and keep `rpcFallback` a different provider), or reorder or replace `apiRpcFallbacks` (1–3 https URLs, none of them `rpc`), in `envs/<env>.json` (code-owner review; testnet only: every script and the watchdog refuse another `chain_id`). A new provider must answer browsers (CORS) and every read within its own request limit (dRPC's free plan ends a request after 2 s with HTTP 408, D977). An `apiRpcFallbacks` change is the API's alone (and the admin status page's probes): `gen` and redeploy the API, or run `deploy:env`. `rpc` and `rpcFallback` are in much more: the vault and auth bundles and their CSP, the API, the email issuer, the admin, the watchdog, and on `sandbox*` envs the demo and stamps sites. Redeploy all of it with `deploy:env` (the dry run first).",
+      commands: [c.apiGen, c.apiDeploy, c.deployEnvPlan, c.deployEnv],
     },
   ],
   verify: ["`GET /v1/health` and a smoke login work; `near_rpc_failover` lines stop (or name only the endpoint you replaced); the watchdog's `rpc_failing` resolves."],

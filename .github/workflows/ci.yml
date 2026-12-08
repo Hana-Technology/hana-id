@@ -257,6 +257,10 @@ jobs:
       - run: pnpm --filter @hana-id/api run test:anvil
         env:
           HANA_ANVIL_REQUIRED: '1'
+      # The EVM preview's engine on a local anvil (D976), as `pnpm verify`'s anvil-preview lane runs it. Required.
+      - run: pnpm --filter @hana-id/core run test:anvil
+        env:
+          HANA_ANVIL_REQUIRED: '1'
 
   # Packs @hana-id/core, web, react and sodax, checks the tarballs, installs them with npm into a project outside the
   # workspace, type-checks and imports them there (scripts/pack-check.ts). Publishes nothing.

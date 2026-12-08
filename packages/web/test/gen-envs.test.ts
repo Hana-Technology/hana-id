@@ -70,7 +70,8 @@ describe('hanaEnv', () => {
   });
 
   it('passes rpcFallback through when the manifest sets it, and leaves it out otherwise', async () => {
-    expect(sandbox.rpcFallback).toBe('https://rpc.testnet.near.org');
+    // D977: sandbox-dev's second provider is dRPC (rpc.testnet.near.org until 2026-12-08: about 3.3 s a read).
+    expect(sandbox.rpcFallback).toBe('https://near-testnet.drpc.org');
     // With an emailIssuer block rpcFallback is required (D263), so the no-fallback case drops the block too.
     expect(hanaEnv(manifest({ name: 'sandbox-nofb', rpcFallback: undefined, emailIssuer: undefined }))).not.toHaveProperty('rpcFallback');
     const withFallback = manifest({ name: 'sandbox-fb', rpcFallback: 'https://rpc.fallback.example' });

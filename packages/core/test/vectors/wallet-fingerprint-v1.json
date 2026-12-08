@@ -1808,6 +1808,15 @@
       "contract": "refused"
     },
     {
+      "title": "the valid key with R moved by a point of order 2 (R + T; S recomputed): the cofactored check accepts it, the contract's cofactorless one refuses it",
+      "write": "three",
+      "public_key_hex": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
+      "message_hex": "68616e612d69642d73657373696f6e2d76313a00000000000000001728e76392a7490e4ac50f003c4b0e1ffc606385c1ee6f6511a5dc449dbee4c0",
+      "signature_hex": "9adb109b17b76098729ad704ed6766bfd3f1802e6b73bb56a3bfcd2f2d42013f685b727aef3b0200110b690c40d8eda0c167818cbf09802235fc1248a4ce2305",
+      "typescript": "refused",
+      "contract": "refused"
+    },
+    {
       "title": "a small-order public key (the identity point) with the trivial signature R = identity, S = 0",
       "write": "three",
       "public_key_hex": "0100000000000000000000000000000000000000000000000000000000000000",

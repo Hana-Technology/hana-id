@@ -30414,7 +30414,9 @@ From `next` @ `bd5c7796`; docs only, not merged.
   `verify`; checked by running a signature whose R carries a small-order part through near-sdk 5.30.2's unit-test
   host, which runs the node's host function: refused, while `@noble/curves` with zip215 off accepts it), so
   `verifyWalletFingerprintWrite` now also checks the cofactorless equation; the API never relays a signature the
-  contract would refuse. (B4) `on_chain_at` is the time after the view or the relay answered, not the request's start,
+  contract would refuse. The shared vectors gained this case in `refused_signatures` ("the valid key with R moved by a
+  point of order 2"), pinned in both the TypeScript and the contract tests (SHA-256
+  `81757d64689e5299bc374d0c4620675092f330a150d702925223fcc4f74c6ff8`). (B4) `on_chain_at` is the time after the view or the relay answered, not the request's start,
   since confirm's rule 3 has only a 5 s margin. (B5) the pre-flight and `instant-signin:on`/`status` also require the
   relayer account to be in `get_config().sponsors`: a function-call key can't attach the storage deposit a
   non-sponsor pays, so every write would fail on chain. Address impact: **none**.

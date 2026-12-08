@@ -784,4 +784,38 @@ describe('the chain fake keeps to PR 244’s contract', () => {
     expect(() => s.near.views.get_wallet_fingerprints!({ path: 'not-a-path', derivation_version: 1 })).toThrow('Invalid path');
     expect(s.near.views.get_wallet_fingerprints!({ path: `${s.scope}#google#1#0`, derivation_version: 1 })).toEqual({ generation: 1, entries: [] });
   });
+
+  it('D987 and the rest of PR 244’s order: a weak or wrong-length key never opens a session; a stored one is refused (Bad session key, weak key); a session opened before sessions_valid_from_ms reads as absent; a corrupt stored path', async () => {
+    const s = await setup();
+    const store = (key: number[], path = s.path) => {
+      s.near.sessions.set(JSON.stringify(key), { path, scope_id: s.scope, expires_at_ms: Date.now() + HOUR, max_uses: 1, used: 1 });
+      s.near.opened.set(JSON.stringify(key), Date.now());
+      return key;
+    };
+    const ok = argsOf(s, spentSession(s.near, s.scope), both(s));
+    // create_session refuses them before storing anything.
+    const identity = [1, ...Array(31).fill(0)];
+    const create = (key: number[]) => () => s.near.contract.create_session!({ jwt: `x.${btoa(JSON.stringify({ aud: Object.keys(s.near.clients)[0] }))}.y`, scope_id: s.scope, session_public_key: key, key_index: 0, expires_at_ms: Date.now() + HOUR, max_uses: 1 }, {} as never);
+    expect(create(identity)).toThrow('Session key is small-order or not canonical');
+    expect(create(Array(31).fill(3))).toThrow('Session key must be a 32-byte Ed25519 public key');
+    // Stored anyway (state from before D987, or a hand-made fake): refused after the entries, before the signature.
+    expect(callFake(s.near, { ...ok, session_public_key: store(Array(31).fill(3)) })).toEqual({ panic: 'Bad session key' });
+    expect(callFake(s.near, { ...ok, session_public_key: store(identity) })).toEqual({ panic: 'Session key is small-order or not canonical' });
+    // The owner's floor: a session opened before it is absent everywhere.
+    const early = spentSession(s.near, s.scope);
+    s.near.opened.set(JSON.stringify(early), Date.now() - HOUR);
+    s.near.sessionsValidFromMs = Date.now() - 1000;
+    expect(callFake(s.near, argsOf(s, early, both(s)))).toEqual({ panic: 'No such session' });
+    expect(s.near.views.get_session!({ session_public_key: early })).toBeNull();
+    expect(s.near.views.get_session_opened!({ session_public_key: early })).toBeNull();
+    s.near.sessionsValidFromMs = 0;
+    expect(s.near.views.get_session!({ session_public_key: early })).not.toBeNull();
+    // A stored path the contract can't parse (a provider not in its form), with a good signature over it.
+    const bad = `${s.scope}#BAD#1#0`;
+    const odd = spentSession(s.near, s.scope);
+    s.near.sessions.set(JSON.stringify(odd), { ...s.near.sessions.get(JSON.stringify(odd))!, path: bad });
+    const b = writeBody(s, odd, [{ chain: 'evm', entry: entryOf(s, 'evm', { path: bad }) }], { path: bad });
+    expect(callFake(s.near, { session_public_key: odd, signature: b.signature, derivation_version: 1, entries: b.entries })).toEqual({ panic: 'Corrupt session path' });
+    expect(s.near.fingerprints.size).toBe(0);
+  });
 });

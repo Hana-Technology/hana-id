@@ -8,7 +8,7 @@ import { RateLimiter } from '../src/rate-limiter.ts';
 import worker from '../src/index.ts';
 import { ckdPayload, createProofPayload, revokePayload, sessionMessage, sessionNonce } from '../src/session-crypto.ts';
 import { NearMock, type RsaSigner, rsaSigner } from './near-mock.ts';
-import { FINGERPRINT_CHAINS, FINGERPRINT_DERIVATION_VERSIONS, FINGERPRINT_GENERATION, type FingerprintChain, verifyWalletFingerprintWrite } from '@hana-id/core/wallet-fingerprint';
+import { FINGERPRINT_CHAINS, FINGERPRINT_DERIVATION_VERSIONS, FINGERPRINT_GENERATION, type FingerprintChain, isWeakEd25519PublicKey, verifyWalletFingerprintWrite } from '@hana-id/core/wallet-fingerprint';
 
 export const GOOGLE_ISS = 'https://accounts.google.com';
 export const ORIGIN = 'https://wallet.example.com';
@@ -270,6 +270,11 @@ export interface Chain extends NearMock {
   fingerprintEvents: { event: 'wallet_fingerprint_recorded' | 'wallet_fingerprint_refused'; data: Record<string, unknown> }[];
   /** get_config().sponsors (the relayer account by default); null leaves the field out (an older contract's answer). */
   sponsors: string[] | null;
+  /**
+   * The owner's `sessions_valid_from_ms` floor (0: none): a session opened before it reads as absent and can't be used
+   * (the contract's `in_force`; the opening time is `opened`'s, else expiry minus 24 h, as `opened_no_earlier_than`).
+   */
+  sessionsValidFromMs: number;
 }
 
 /**
@@ -299,13 +304,18 @@ export function chain(clients: Record<string, string> = {}, opts: { shared?: str
     fingerprints: new Map<string, Map<string, number[]>>(),
     fingerprintEvents: [] as Chain['fingerprintEvents'],
     sponsors: [env.RELAYER_ACCOUNT] as string[] | null,
+    sessionsValidFromMs: 0,
   });
+  /** The contract's in_force: not revoked, and opened no earlier than the floor. */
+  const inForce = (k: string, s: Record<string, unknown> | undefined): s is Record<string, unknown> =>
+    s !== undefined && !s.revoked && (near.opened.get(k) ?? (s.expires_at_ms as number) - 24 * 60 * 60 * 1000) >= near.sessionsValidFromMs;
   near.jwks = { keys: [google.jwk] };
   near.views.get_issuer = (a) => (a.provider === 'google' ? { provider: 'google', iss_values: [GOOGLE_ISS, 'accounts.google.com'], kids: [...near.activeKids] } : null);
   near.views.scope_for_client = (a) => (a.provider === 'google' ? (near.clients[a.aud as string] ?? null) : null);
   near.views.get_session = (a) => {
-    const s = near.sessions.get(JSON.stringify(a.session_public_key));
-    return s && !s.revoked ? s : null;
+    const k = JSON.stringify(a.session_public_key);
+    const s = near.sessions.get(k);
+    return inForce(k, s) ? s : null;
   };
   near.views.session_key_in_use = (a) => {
     const s = near.sessions.get(JSON.stringify(a.session_public_key));
@@ -337,6 +347,10 @@ export function chain(clients: Record<string, string> = {}, opts: { shared?: str
     } else if (near.shared.includes(aud)) {
       if (!near.allowShared.has(scopeId)) throw new Error('Scope does not allow shared login');
     } else throw new Error('Token is for an unregistered app');
+    // D987 (PR 244): a key that isn't 32 bytes, or a weak one (small-order, non-canonical), never opens a session.
+    const key = a.session_public_key as number[];
+    if (!Array.isArray(key) || key.length !== 32) throw new Error('Session key must be a 32-byte Ed25519 public key');
+    if (isWeakEd25519PublicKey(Uint8Array.from(key))) throw new Error('Session key is small-order or not canonical');
     const session = { path: `${scopeId}#google#1234567890#${a.key_index}`, scope_id: scopeId, expires_at_ms: a.expires_at_ms, max_uses: a.max_uses, used: 0 };
     near.sessions.set(JSON.stringify(a.session_public_key), session);
     if (opts.fingerprints) near.opened.set(JSON.stringify(a.session_public_key), Date.now());
@@ -347,7 +361,7 @@ export function chain(clients: Record<string, string> = {}, opts: { shared?: str
     near.views.get_session_opened = (a) => {
       const k = JSON.stringify(a.session_public_key);
       const s = near.sessions.get(k);
-      if (!s || s.revoked || Date.now() >= (s.expires_at_ms as number)) return null;
+      if (!inForce(k, s) || Date.now() >= (s.expires_at_ms as number)) return null;
       return near.opened.get(k) ?? null;
     };
     // get_wallet_fingerprints (PR 244, fingerprints.rs): `Invalid path` for anything but scope#provider#sub#key_index
@@ -376,7 +390,7 @@ export function chain(clients: Record<string, string> = {}, opts: { shared?: str
       if (near.paused) throw new Error('Paused');
       const k = JSON.stringify(a.session_public_key);
       const s = near.sessions.get(k);
-      if (!s || s.revoked) throw new Error('No such session');
+      if (!inForce(k, s)) throw new Error('No such session');
       if (Date.now() >= (s.expires_at_ms as number)) throw new Error('Session expired');
       if ((s.used as number) < 1) throw new Error('Session has not been used');
       const dv = a.derivation_version as number;
@@ -393,10 +407,17 @@ export function chain(clients: Record<string, string> = {}, opts: { shared?: str
         if (e.entry.every((b) => b === 0)) throw new Error("An entry can't be all zeros");
         last = i;
       }
+      // verify_session_signature: the key's length, then D987's weak-key refusal, then the signature's length and check.
+      const sessionKey = a.session_public_key as number[];
+      if (sessionKey.length !== 32) throw new Error('Bad session key');
+      if (isWeakEd25519PublicKey(Uint8Array.from(sessionKey))) throw new Error('Session key is small-order or not canonical');
       if (!Array.isArray(a.signature) || (a.signature as number[]).length !== 64) throw new Error('Signature must be 64 bytes');
       const path = s.path as string;
       const write = { signer: env.SIGNER_ACCOUNT, path, generation: FINGERPRINT_GENERATION, derivationVersion: dv, entries: entries.map((e) => ({ chain: e.chain as FingerprintChain, entry: Uint8Array.from(e.entry) })) };
       if (!verifyWalletFingerprintWrite(Uint8Array.from(a.session_public_key as number[]), write, Uint8Array.from(a.signature as number[]))) throw new Error('Invalid session signature');
+      // parse_path: a stored path not of the form scope#provider#sub#key_index (canonical, below 2^31).
+      const parts = path.split('#');
+      if (parts.length !== 4 || !parts[0] || !/^[a-z][a-z0-9_-]{0,31}$/u.test(parts[1]!) || !parts[2] || !/^(?:0|[1-9]\d{0,9})$/u.test(parts[3]!) || Number(parts[3]) >= 2 ** 31) throw new Error('Corrupt session path');
       const key = `${path}|${dv}`;
       const stored = new Map(near.fingerprints.get(key) ?? []);
       const keyIndex = Number(path.split('#')[3]);
@@ -424,10 +445,11 @@ export function chain(clients: Record<string, string> = {}, opts: { shared?: str
     // A v4 contract has no such method: the call fails in the signer's receipt.
     near.contract.record_wallet_fingerprints = () => ({ Failure: { ActionError: { index: 0, kind: { FunctionCallError: { MethodResolveError: 'MethodNotFound' } } } } });
   }
-  /** The contract's live_session: the stored session unless missing or revoked. */
+  /** The contract's live_session: the stored session unless missing, revoked or opened before the floor. */
   const live = (a: Record<string, unknown>): Record<string, unknown> => {
-    const s = near.sessions.get(JSON.stringify(a.session_public_key));
-    if (!s || s.revoked) throw new Error('No such session');
+    const k = JSON.stringify(a.session_public_key);
+    const s = near.sessions.get(k);
+    if (!inForce(k, s)) throw new Error('No such session');
     return s;
   };
   // use_session's checks in the contract's order (the signature was checked by the API); a use bumps `used`.

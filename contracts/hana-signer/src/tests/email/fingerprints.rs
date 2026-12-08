@@ -27,7 +27,7 @@ fn vectors_text() -> String {
 }
 /// The vectors file this code was checked against (D982 piece 1 after PR 242's review, 8422f596). A changed file must be
 /// read again here, not just re-pinned.
-const VECTORS_SHA256: &str = "4c9eb11114eea244eca1ee6fc9c45d5e83ef71016d310e95ff3b8cd53fbf297d";
+const VECTORS_SHA256: &str = "81757d64689e5299bc374d0c4620675092f330a150d702925223fcc4f74c6ff8";
 
 /// The entry's leading text and its 0x00 terminator (spec "The fingerprint", as revised for PR 242). Test-only: the
 /// contract never computes an entry, it only stores what a session signed.

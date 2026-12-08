@@ -99,7 +99,13 @@ export class FakeChain implements Chain {
     this.calls.push('get_scope');
     return this.scopes.get(scopeId) ?? null;
   }
+  /** `get_config().shared_clients` reads (kept apart from `calls`, which tests compare whole). */
+  sharedReads = 0;
+  /** The shared-client read of `get_config` fails (an RPC outage). */
+  failShared = false;
   async sharedGoogleClients(): Promise<string[]> {
+    this.sharedReads += 1;
+    if (this.failShared) throw new (await import('../src/chain.ts')).ChainUnavailable('down');
     return this.shared;
   }
   async unrecordedWallets(): Promise<boolean> {
@@ -148,6 +154,8 @@ export interface GoogleAccount {
   /** tokeninfo answers for this audience (default: the ID token's). */
   tokenAud?: string;
   tokenSub?: string;
+  /** userinfo answers for this `sub` (default: the account's). */
+  userinfoSub?: string;
 }
 
 export class FakeGoogle {
@@ -159,6 +167,8 @@ export class FakeGoogle {
   /** access token → account */
   readonly tokens = new Map<string, { account: GoogleAccount; aud: string }>();
   userinfoStatus = 200;
+  /** tokeninfo's status for a known token (200: its normal answer). */
+  tokeninfoStatus = 200;
 
   static async create(): Promise<FakeGoogle> {
     const g = new FakeGoogle();
@@ -192,13 +202,14 @@ export class FakeGoogle {
     if (url === GOOGLE_TOKENINFO_URL) {
       const t = this.tokens.get(new URLSearchParams(body).get('access_token') ?? '');
       if (!t) return j(400, { error: 'invalid_token' });
+      if (this.tokeninfoStatus !== 200) return j(this.tokeninfoStatus, { error: 'invalid_token' });
       return j(200, { aud: t.account.tokenAud ?? t.aud, azp: t.account.tokenAud ?? t.aud, sub: t.account.tokenSub ?? t.account.sub, scope: 'openid email', expires_in: '3500' });
     }
     if (url === GOOGLE_USERINFO_URL) {
       const t = this.tokens.get((auth ?? '').replace(/^Bearer /u, ''));
       if (!t || this.userinfoStatus !== 200) return j(this.userinfoStatus === 200 ? 401 : this.userinfoStatus, { error: 'invalid_token' });
       const a = t.account;
-      return j(200, { sub: a.sub, email: a.email, email_verified: a.emailVerified ?? true, ...(a.hd ? { hd: a.hd } : {}) });
+      return j(200, { sub: a.userinfoSub ?? a.sub, email: a.email, email_verified: a.emailVerified ?? true, ...(a.hd ? { hd: a.hd } : {}) });
     }
     if (url === GOOGLE_REVOKE_URL) {
       const token = new URLSearchParams(body).get('token') ?? '';

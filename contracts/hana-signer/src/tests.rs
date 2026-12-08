@@ -3,6 +3,7 @@
 //! key; scenario constants here must match that script. Email login's tests are in `tests/email.rs`.
 
 mod email;
+mod weak_keys;
 
 use ed25519_dalek::{Signer, SigningKey};
 use near_sdk::mock::MockAction;

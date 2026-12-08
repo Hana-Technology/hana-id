@@ -41,8 +41,10 @@ import {
   type WalletFingerprintEntry,
   type WalletFingerprintInput,
   type WalletFingerprintWriteInput,
+  SMALL_ORDER_ED25519_KEYS_HEX,
   isCanonicalFingerprintAddress,
   isFingerprintChain,
+  isWeakEd25519PublicKey,
   verifyWalletFingerprintWrite,
   walletFingerprint,
   walletFingerprintPreimage,
@@ -55,7 +57,7 @@ const VECTORS_FILE = new URL('vectors/wallet-fingerprint-v1.json', import.meta.u
  * The vector file's SHA-256. A change here is a change of the layout the contract, the API and the vault share: it
  * needs a new text version ("…/v2"), not an edit of v1, once anything has been written on chain.
  */
-const VECTORS_SHA256 = 'ed33f8417ee8e708c3d49d617d33d5f137bcf6806c15f1c339d497c0f2d26830';
+const VECTORS_SHA256 = '4c9eb11114eea244eca1ee6fc9c45d5e83ef71016d310e95ff3b8cd53fbf297d';
 
 interface EntryVectorInput {
   signer: string;
@@ -112,7 +114,7 @@ interface Vectors {
     message_hex: string;
     signature_hex: string;
     typescript: 'refused' | 'accepted';
-    contract: 'refused' | 'to_be_pinned_by_piece_2';
+    contract: 'refused';
   }[];
 }
 
@@ -328,20 +330,47 @@ describe('the write', () => {
     expect(V.refused_writes.map((w) => w.title)).toEqual(expect.arrayContaining(['near before evm', 'evm before stellar']));
   });
 
-  it('refused_signatures: each verifies as the vectors say for TypeScript (the contract\'s answers are piece 2\'s)', () => {
-    expect(V.refused_signatures).toHaveLength(5);
+  it('refused_signatures: each verifies as the vectors say for TypeScript, and the contract refuses every one (D987)', () => {
+    expect(V.refused_signatures).toHaveLength(16);
     for (const r of V.refused_signatures) {
       const w = V.writes[r.write];
       expect(r.message_hex, r.title).toBe(w.message_hex);
       expect(toHex(walletFingerprintWriteMessage(writeInput(w.input))), r.title).toBe(r.message_hex);
       expect(verifyWalletFingerprintWrite(fromHex(r.public_key_hex), writeInput(w.input), fromHex(r.signature_hex)), r.title).toBe(r.typescript === 'accepted');
-      expect(['refused', 'to_be_pinned_by_piece_2']).toContain(r.contract);
+      expect(r.contract, r.title).toBe('refused');
     }
     // The small-order case: noble accepts it only with zip215 on, which the verifier never uses.
-    const small = V.refused_signatures.find((r) => r.title.startsWith('a small-order public key'))!;
-    expect(small.contract).toBe('to_be_pinned_by_piece_2');
+    const small = V.refused_signatures.find((r) => r.title.startsWith('a small-order public key (the identity point)'))!;
     expect(ed25519.verify(fromHex(small.signature_hex), fromHex(small.message_hex), fromHex(small.public_key_hex), { zip215: true })).toBe(true);
     expect(ed25519.verify(fromHex(small.signature_hex), fromHex(small.message_hex), fromHex(small.public_key_hex), { zip215: false })).toBe(false);
+  });
+
+  it('refuses the keys the contract refuses (D987): the small-order list, y >= p, every weak-key vector; not ordinary keys', () => {
+    expect(SMALL_ORDER_ED25519_KEYS_HEX).toHaveLength(10);
+    for (const h of SMALL_ORDER_ED25519_KEYS_HEX) expect(isWeakEd25519PublicKey(fromHex(h)), h).toBe(true);
+    // The first eight are the canonical small-order points: noble decodes each and finds it small-order.
+    for (const h of SMALL_ORDER_ED25519_KEYS_HEX.slice(0, 8)) {
+      const point = ed25519.Point.fromHex(h);
+      expect(point.isSmallOrder(), h).toBe(true);
+      expect(point.toHex(), h).toBe(h);
+    }
+    const weakVectors = V.refused_signatures.filter((r) => r.title.includes('small-order') || r.title.includes('non-canonical key'));
+    expect(weakVectors).toHaveLength(12);
+    for (const r of weakVectors) expect(isWeakEd25519PublicKey(fromHex(r.public_key_hex)), r.title).toBe(true);
+    // y >= p with or without the sign bit; y = p - 2 and ordinary keys pass.
+    const p = fromHex('edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f');
+    for (const [first, last] of [[0xed, 0x7f], [0xf0, 0xff], [0xff, 0x7f], [0xff, 0xff]] as const) {
+      const k = Uint8Array.from(p);
+      k[0] = first;
+      k[31] = last;
+      expect(isWeakEd25519PublicKey(k), toHex(k)).toBe(true);
+    }
+    const below = Uint8Array.from(p);
+    below[0] = 0xeb;
+    expect(isWeakEd25519PublicKey(below)).toBe(false);
+    expect(isWeakEd25519PublicKey(SESSION_PK)).toBe(false);
+    for (let seed = 0; seed < 64; seed++) expect(isWeakEd25519PublicKey(ed25519.getPublicKey(new Uint8Array(32).fill(seed))), String(seed)).toBe(false);
+    expect(isWeakEd25519PublicKey(new Uint8Array(31))).toBe(false);
   });
 
   it('refuses every vector write marked refused (0 or 4 entries, a chain twice, an unknown chain, wrong entry lengths)', () => {

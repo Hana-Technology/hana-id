@@ -18,7 +18,7 @@ use crate::{WalletFingerprint, WalletFingerprintsView, FINGERPRINT_CHAINS, FINGE
 const VECTORS: &str = include_str!("../../../../../packages/core/test/vectors/wallet-fingerprint-v1.json");
 /// The vectors file this code was checked against (D982 piece 1 after PR 242's review, 8422f596). A changed file must be
 /// read again here, not just re-pinned.
-const VECTORS_SHA256: &str = "ed33f8417ee8e708c3d49d617d33d5f137bcf6806c15f1c339d497c0f2d26830";
+const VECTORS_SHA256: &str = "4c9eb11114eea244eca1ee6fc9c45d5e83ef71016d310e95ff3b8cd53fbf297d";
 
 /// The entry's leading text and its 0x00 terminator (spec "The fingerprint", as revised for PR 242). Test-only: the
 /// contract never computes an entry, it only stores what a session signed.
@@ -291,23 +291,25 @@ fn every_refused_write_vector_is_refused_by_the_contract() {
 fn every_refused_signature_vector_is_refused_by_the_contract() {
     let v = vectors();
     let sigs = v["refused_signatures"].as_array().unwrap();
-    assert!(sigs.len() >= 5);
+    assert!(sigs.len() >= 16);
     for s in sigs {
         let title = s["title"].as_str().unwrap();
         let w = &v["writes"][s["write"].as_str().unwrap()];
         assert_eq!(s["message_hex"], w["message_hex"], "{title}: the write's own message");
         let (key, sig, message) = (unhex(s["public_key_hex"].as_str().unwrap()), unhex(s["signature_hex"].as_str().unwrap()), unhex(s["message_hex"].as_str().unwrap()));
-        // What the host function says on its own. Piece 1 marked two cases `to_be_pinned_by_piece_2`: the host refuses
-        // S + L (a non-canonical S), and ACCEPTS the small-order key (the identity point) with the trivial signature,
-        // for any message (cofactorless verification without a small-order check). The sandbox test
-        // (integration-tests/tests/fingerprints.rs) pins the same on the real runtime. Reported for a decision: an
-        // explicit refusal of small-order session keys where a session is opened (see the PR).
+        // What the host function says on its own: it refuses S + L (a non-canonical S) but ACCEPTS the identity point
+        // as a key with the trivial signature, for any message (cofactorless, no small-order check; the sandbox test
+        // pins the same on the real runtime). So the contract refuses weak keys itself (D987): every vector here is
+        // refused by the contract, and an ordinary key's by the host function.
+        let weak_key = crate::sessions::ed25519_key_is_weak(&key.clone().try_into().unwrap());
         let host = env::ed25519_verify(&sig.clone().try_into().unwrap(), &message, &key.clone().try_into().unwrap());
-        let small_order = title.contains("small-order");
-        match s["contract"].as_str().unwrap() {
-            "refused" => assert!(!host, "{title}: env::ed25519_verify accepted it"),
-            "to_be_pinned_by_piece_2" => assert_eq!(host, small_order, "{title}: the host function's answer changed"),
-            other => panic!("{title}: unexpected {other}"),
+        println!("REFUSED_SIGNATURE {title:?}: host function {}, weak key {weak_key}", if host { "accepts" } else { "refuses" });
+        assert_eq!(s["contract"], "refused", "{title}");
+        if !weak_key {
+            assert!(!host, "{title}: env::ed25519_verify accepted it");
+        }
+        if title.starts_with("a small-order public key (the identity point)") {
+            assert!(weak_key && host, "{title}: the host function's answer changed (D987's check stays right either way; update this pin)");
         }
         // And through the contract, with a live used session under that key on the write's path.
         let entries = vector_entries(&w["input"]).unwrap();
@@ -323,9 +325,9 @@ fn every_refused_signature_vector_is_refused_by_the_contract() {
         };
         c.sessions.insert(key.clone(), stored);
         ctx(RELAYER, NOW_MS);
-        if small_order {
-            // Pinned, not endorsed: with such a key in a live session the contract takes the trivial signature.
-            assert_eq!(c.record_wallet_fingerprints(key.clone(), sig.clone(), 1, entries.clone()), vec!["recorded"; 3]);
+        if weak_key {
+            // D987: refused for the key itself, before the host function (which would accept the trivial signature).
+            expect_panic("Session key is small-order or not canonical", || drop(c.record_wallet_fingerprints(key.clone(), sig.clone(), 1, entries.clone())));
         } else {
             expect_panic("Invalid session signature", || drop(c.record_wallet_fingerprints(key.clone(), sig.clone(), 1, entries.clone())));
         }

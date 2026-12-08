@@ -1,6 +1,6 @@
 # hana-signer contract interface (batch A, A.2, B, governance and email login)
 
-Last verified against code: 2026-12-08 (branch `feat/instant-signin-contract`, from `feat/instant-signin-core` @ `8422f596`, merged with `next` @ `2833caf6` (piece 1 merged, vectors `ed33f841…` with the all-zero refused writes), not merged, not deployed: layout v5 with wallet fingerprints (instant sign-in option B, D982 piece 2; after PR 244's review: events after the storage charge, failed receipts' logs, the all-zero entry refused, code hash `9Femfz72…`): `record_wallet_fingerprints`, `get_wallet_fingerprints`, `get_session_opened`, the write payload, events 1.4.0, `migrate` v4 → v5, gas, storage and size measured in the sandbox, [Changed in the wallet fingerprint upgrade](#changed-in-the-wallet-fingerprint-upgrade-v5-d982); no path, key or address changed); 2026-12-08 (branch `docs/deploy-record-20261208`, from `next` @ `1cd702c0`, docs only, not merged: sandbox-dev's code hash `2Vv9ihza…` since that day's governed upgrade (the toolchain step and D969), in the overview, "Gas and size after the toolchain step" and the v4 section; no method, layout or path changed); 2026-12-04 (branch `fix/refuse-identity-app-key`, from `next` @ `afaff4a7`, not merged, not deployed: `derive_key`'s and `create_session_and_derive`'s new refusal `BLS key is the identity point`, the security note "The app key is never the identity", its gas in "Gas and size after the toolchain step", D969; no method, argument, layout, path or state changed); 2026-12-04 (branch `chore/contract-toolchain-upgrade`, from `next` @ `eeff1265`, not merged, not deployed: the intro's toolchain step (near-sdk 5.30.2 after PR 197's review, Rust 1.95.0, no layout or path change; near-sdk's `PublicKey` now also parses `ml-dsa-65:` keys), the wasm size and the gas figures re-measured on 5.30.2, with 5.31.0's beside them); 2026-11-10 (branch `docs/tidy-deployed-1110`: the intro and the v3 and v4 "Changed in" sections say what sandbox-dev runs: v4, code hash `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`; the "not merged, not deployed" notes in the older clauses are history); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6: state v4, the exit client, the audience-shape rule, event version 1.3.0, gas); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6, the exit client: state version 4, `exit_clients`, `pending_exit_clients`, `exit_window`, `set_exit_clients`, `exit_session_opened`, the audience-shape rule, the gas of an exit login, D468, D480–D494); 2026-11-09 (branch `fix/before-mainnet-sweep`: the API's gas list without the methods it no longer relays, D456; the contract is unchanged); 2026-11-04 (branch `fix/sessions-allow-list`: "No claim allow-list on chain", the API's allow-list on every relayed token, D271, D274); 2026-11-02 (branch `feat/email-login-6`: the API's gas values in the conventions and in "Gas
+Last verified against code: 2026-12-08 (branch `feat/instant-signin-contract`, from `feat/instant-signin-core` @ `8422f596`, merged with `next` @ `2833caf6` (piece 1 merged, vectors `ed33f841…` with the all-zero refused writes), not merged, not deployed: layout v5 with wallet fingerprints (instant sign-in option B, D982 piece 2; after PR 244's review: events after the storage charge, failed receipts' logs, the all-zero entry refused; D987: small-order and non-canonical session and updater keys refused, code hash `7VG1jN2v…`): `record_wallet_fingerprints`, `get_wallet_fingerprints`, `get_session_opened`, the write payload, events 1.4.0, `migrate` v4 → v5, gas, storage and size measured in the sandbox, [Changed in the wallet fingerprint upgrade](#changed-in-the-wallet-fingerprint-upgrade-v5-d982); no path, key or address changed); 2026-12-08 (branch `docs/deploy-record-20261208`, from `next` @ `1cd702c0`, docs only, not merged: sandbox-dev's code hash `2Vv9ihza…` since that day's governed upgrade (the toolchain step and D969), in the overview, "Gas and size after the toolchain step" and the v4 section; no method, layout or path changed); 2026-12-04 (branch `fix/refuse-identity-app-key`, from `next` @ `afaff4a7`, not merged, not deployed: `derive_key`'s and `create_session_and_derive`'s new refusal `BLS key is the identity point`, the security note "The app key is never the identity", its gas in "Gas and size after the toolchain step", D969; no method, argument, layout, path or state changed); 2026-12-04 (branch `chore/contract-toolchain-upgrade`, from `next` @ `eeff1265`, not merged, not deployed: the intro's toolchain step (near-sdk 5.30.2 after PR 197's review, Rust 1.95.0, no layout or path change; near-sdk's `PublicKey` now also parses `ml-dsa-65:` keys), the wasm size and the gas figures re-measured on 5.30.2, with 5.31.0's beside them); 2026-11-10 (branch `docs/tidy-deployed-1110`: the intro and the v3 and v4 "Changed in" sections say what sandbox-dev runs: v4, code hash `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`; the "not merged, not deployed" notes in the older clauses are history); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6: state v4, the exit client, the audience-shape rule, event version 1.3.0, gas); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6, the exit client: state version 4, `exit_clients`, `pending_exit_clients`, `exit_window`, `set_exit_clients`, `exit_session_opened`, the audience-shape rule, the gas of an exit login, D468, D480–D494); 2026-11-09 (branch `fix/before-mainnet-sweep`: the API's gas list without the methods it no longer relays, D456; the contract is unchanged); 2026-11-04 (branch `fix/sessions-allow-list`: "No claim allow-list on chain", the API's allow-list on every relayed token, D271, D274); 2026-11-02 (branch `feat/email-login-6`: the API's gas values in the conventions and in "Gas
 of the email login calls", D155); 2026-11-02 (branch `feat/batch-c-6`: the security note on unregistered clients names the
 console sink scope; the owner-action nonce is now also recomputed by the API's precheck, against the contract's
 `test_fixture.json`); 2026-11-02 (branch `docs/consistency-pass`: the conventions' gas note points at the
@@ -724,7 +724,8 @@ owner** = authenticated via `OwnerAuth`, **anyone**.
 
 Panics: `change_delay_ms must be at most 7 days`, `issuer_key_delay_ms must be at most 7 days`,
 `governance_delay_ms must be at most 30 days`, `Too many watchdogs` (> 3), `Already a watchdog` (duplicate),
-`Too many updater keys` (> 2), `Already an updater key` (duplicate). Starts with no issuers, no scopes,
+`Too many updater keys` (> 2), `Already an updater key` (duplicate), `Updater key is small-order or not canonical`
+(v5, D987: an Ed25519 key that is small-order or not canonically encoded). Starts with no issuers, no scopes,
 `public_registration = false`, no sponsors, no console audiences, no shared clients, `paused = false`,
 `state_version = 3`, no self-issued issuer, no accounts. Watchdogs given here may confirm at once (`confirm_from_ms = 0`). Each updater key is added to
 the contract account by the contract itself, exactly as `add_updater_key` does (a promise; the key is pending until
@@ -963,7 +964,7 @@ can add or delete keys on it.
 
 | Method | Who | Args example | Notes |
 |---|---|---|---|
-| `add_updater_key(public_key)` | owner | `{"public_key":"ed25519:6E8s..."}` | ≤ 2 keys, pending and confirmed together (`Too many updater keys`), `Already an updater key` (either list). Adds the key to the contract account as a function-call key with exactly `UPDATER_METHODS` = `set_issuer_key`, `propose_issuer_key_removal`, `execute_issuer_key_change`, receiver the contract account, allowance 1 NEAR. Method list, receiver and allowance are constants: the contract can never add a full-access key or a key for any other method. The key is in `pending_updater_keys` until the `AddKey` receipt resolves. Returns (via its callback `on_updater_key_added`, `#[private]`) `true` if the `AddKey` succeeded, and the callback moves the key to `updater_keys`; on failure (e.g. the key is already on the account, with any permission, possibly as a full-access key) the callback drops it, emits `updater_key_add_failed {public_key}` and returns `false`. Event `updater_key_added {public_key}` when requested. |
+| `add_updater_key(public_key)` | owner | `{"public_key":"ed25519:6E8s..."}` | ≤ 2 keys, pending and confirmed together (`Too many updater keys`), `Already an updater key` (either list), `Updater key is small-order or not canonical` (v5, D987; Ed25519 keys only). Adds the key to the contract account as a function-call key with exactly `UPDATER_METHODS` = `set_issuer_key`, `propose_issuer_key_removal`, `execute_issuer_key_change`, receiver the contract account, allowance 1 NEAR. Method list, receiver and allowance are constants: the contract can never add a full-access key or a key for any other method. The key is in `pending_updater_keys` until the `AddKey` receipt resolves. Returns (via its callback `on_updater_key_added`, `#[private]`) `true` if the `AddKey` succeeded, and the callback moves the key to `updater_keys`; on failure (e.g. the key is already on the account, with any permission, possibly as a full-access key) the callback drops it, emits `updater_key_add_failed {public_key}` and returns `false`. Event `updater_key_added {public_key}` when requested. |
 | `delete_updater_key(public_key)` | owner or any watchdog | `{"public_key":"ed25519:6E8s..."}` | `DeleteKey` on the contract account. A watchdog may delete only confirmed keys in `updater_keys` (`Not an updater key`), never a pending one: until its `AddKey` succeeds the key may be one already on the account with another permission. The owner may delete any key on the account (cleanup of an untracked key without a full-access key); deleting a pending key also drops it, so its callback never tracks it. Event `updater_key_deleted {public_key, by}`. The watchdog deletes every updater key the moment it sees a forged proposal from the contract account (one call per key, or one transaction with two actions). |
 
 `updater_keys` lists the keys whose `AddKey` succeeded; deploy tooling compares it (and `updater_methods`) with
@@ -1191,7 +1192,9 @@ Apply to `propose_change`, `cancel_change`, `remove_client` and `disable_shared_
  "salt":[9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9],"key_index":0,"max_uses":3,"signature":[...64]}
 ```
 
-Returns Session. Checks, in order: `Paused`, `Session key must be a 32-byte Ed25519 public key`, `Salt must be 16-64 bytes`,
+Returns Session. Checks, in order: `Paused`, `Session key must be a 32-byte Ed25519 public key`, `Session key is
+small-order or not canonical` (v5, D987: one of the eight small-order points, either x = 0 point with the sign bit
+set, or an encoding whose y is not below 2^255 − 19; [Security notes](#security-notes-for-reviewers)), `Salt must be 16-64 bytes`,
 `Session expiry must be within 24 hours` (now < expires_at_ms ≤ now + 24 h), `max_uses must be 1-500`,
 `key_index must be below 2^31` (batch B),
 `Session key already in use` (an unexpired session, including a revoked one, exists for this key), token
@@ -1213,8 +1216,8 @@ session storage (≈ 250 bytes, freed by pruning). `create_session` alone does *
 `derive_key` does (D130).
 
 Last, the **proof of possession** (v3, D137): `signature` = Ed25519 by the session key over `session_message(0,
-"hana-id-create-v1:" ‖ sha256(session nonce preimage))` (`Bad session key`, `Signature must be 64 bytes`, `Invalid
-session signature`). The proof is bound to this call's parameters (signer, scope, session key, expiry, key_index,
+"hana-id-create-v1:" ‖ sha256(session nonce preimage))` (`Bad session key`, `Session key is small-order or not
+canonical`, `Signature must be 64 bytes`, `Invalid session signature`). The proof is bound to this call's parameters (signer, scope, session key, expiry, key_index,
 max_uses, salt), so one seen in a transaction can't open the key with any other ones; its domain differs from every
 other signed payload. Only the key
 holder can open a session on its key, so a token copied from a published login (a case-A login with a link, say) can't
@@ -1241,7 +1244,8 @@ scope, whatever its `clients` and `allow_shared` (panic `No such scope` if it do
 `signature` = Ed25519 over `session_message(counter, "hana-id-ckd-v1:" ‖ pk1 ‖ ":" ‖ pk2)`. Panics:
 `Paused` (first),
 `No such session` (missing, revoked, or opened before `sessions_valid_from_ms`), `Session expired`, `Session use limit reached`,
-`Wrong counter (replayed or out of order)`, `Bad session key`, `Signature must be 64 bytes`, `Invalid session signature`,
+`Wrong counter (replayed or out of order)`, `Bad session key`, `Session key is small-order or not canonical` (v5, D987;
+for a session stored before the upgrade), `Signature must be 64 bytes`, `Invalid session signature`,
 `BLS key too long` (pk1/pk2 > 512 bytes), `BLS key is the identity point` (pk1 is exactly
 `bls12381g1:83VnBdpeT9ioHuUTBD2zcitXg7JqNiebUs5yxDaYaLgZYDLLk2gayHrJKNyRt4vBQB` or pk2 exactly
 `bls12381g2:2995BcogDeU9PQxbssLWhG9J76ubezYVpjbceWnwcmRs9ypA2vYDikf8mpuzankQX6WMsDockieKarmDerS2xTPzR1dktiHiGkjvPpRYpDip6unu4WgtPqeCPtxqppMzuGwy`,
@@ -1312,7 +1316,8 @@ attach **250 Tgas** (D155); [Gas of the email login calls](#gas-of-the-email-log
 
 `signature` over `session_message(counter, "revoke")`, `counter == used + 1`. The session becomes unusable at once
 and `get_session` returns `null`; a tombstone is kept until `expires_at_ms` so its (public) token can't be replayed
-to reopen it, then pruned. Panics: `No such session`, `Wrong counter (replayed or out of order)`,
+to reopen it, then pruned. Panics: `No such session`, `Wrong counter (replayed or out of order)`, `Session key is
+small-order or not canonical` (v5, D987),
 `Invalid session signature`.
 
 #### `prune_sessions(limit)` — anyone
@@ -1356,6 +1361,7 @@ may be repeated. Checks in this order, each a panic: `Paused`; `No such session`
 never 0); `A write carries 1 to 3 entries`, `Unknown chain`, `A chain appears twice`, `Entries out of order (stellar,
 evm, near)`, `An entry can't be all zeros` (32 zero bytes: an unset buffer, never a real entry; written once it
 would block the chain for good); `Bad session key` (not 32 bytes; in practice `No such session` comes first),
+`Session key is small-order or not canonical` (D987),
 `Signature must be 64 bytes`, `Invalid session signature` (over the message above); then storage: a sponsor (the
 relayer) pays nothing and gets any deposit back; another caller must attach the storage it adds (`Attached deposit
 doesn't cover storage`, the rest refunded). The events are logged only after the storage charge, as the call's
@@ -1728,12 +1734,12 @@ entry but the root struct is byte-identical, every view equal but `state_version
 upgrade derives its v4 key again and then writes its fingerprints; a fresh login gets the same path; the v4 code can't
 come back (`Unexpected state version`).
 
-Gas and size (sandbox, 2026-12-08): `execute_upgrade` v4 → v5 burns 102.8 Tgas in all (29.8 in the execute receipt;
-attach 300). The wasm built as `deploy-contract` builds it (`--no-abi`) is 625,853 bytes, code hash
-`9Femfz72nRTDJ833vgrVMdGjTXg76HArKPD48TPL85n8` on the machine that built it, against v4's 588,600 (+37.3 KB, the
+Gas and size (sandbox, 2026-12-08, with D987): `execute_upgrade` v4 → v5 burns 102.9 Tgas in all (29.8 in the execute receipt;
+attach 300). The wasm built as `deploy-contract` builds it (`--no-abi`) is 626,599 bytes, code hash
+`7VG1jN2vFCGijaaZVqEfRihXRRikDSRQW9aGTqWEjnSU` on the machine that built it, against v4's 588,600 (+38.0 KB, the
 spec's estimate was a few KB): the method and view with their JSON decoding of entries and the map's code ≈ 23
-KB, the rest the v4 layout copy `migrate` reads, the new view and the field. The account's storage grows by the
-same bytes plus the root struct's 5 (≈ 0.373 NEAR locked; the runbook checks the signer has it free). The root struct is 844 → 849 bytes. Write gas and storage:
+KB, D987's key check 0.7 KB, the rest the v4 layout copy `migrate` reads, the new view and the field. The account's storage grows by the
+same bytes plus the root struct's 5 (≈ 0.380 NEAR locked; the runbook checks the signer has it free). The root struct is 844 → 849 bytes. Write gas and storage:
 [Wallet fingerprints](#wallet-fingerprints-v5-d982).
 
 ## Changed in the exit client batch (v4, H6)
@@ -1862,13 +1868,15 @@ prepays them. New view `session_key_in_use` (also covers revoked, unexpired sess
 
 ## Security notes (for reviewers)
 
-- **Session-key signatures and small-order keys (found 2026-12-08, v5 work).** Every session-key signature is checked
-  with NEAR's `env::ed25519_verify`, which refuses S + L but accepts the identity point `01 00…00` as a public key with
-  the trivial signature (R = identity, S = 0) for any message (sandbox nearcore 2.13.4; test
-  `the_hosts_ed25519_verify_on_s_plus_l_and_on_a_small_order_key`). A session opened with that key can be used by
-  anyone who reads it on chain (`derive_key` to their own app key, `record_wallet_fingerprints`). Only a token whose
-  nonce commits to that key opens one, so today's vault never does; refusing small-order session keys in
-  `open_session` is proposed for the Tech Lead's decision (`security.md` "Known open issues").
+- **Session-key signatures and small-order keys (D987, v5).** Every session-key signature is checked with NEAR's
+  `env::ed25519_verify`, which refuses S + L but accepts the identity point `01 00…00` as a public key with the trivial
+  signature (R = identity, S = 0) for any message, and two non-canonical encodings of it too (sign bit set; y = p + 1)
+  (sandbox nearcore 2.13.4; test `small_order_and_non_canonical_session_keys_are_refused_and_were_accepted_by_v4`,
+  which shows v4 opening and deriving such a session). v5 refuses those keys itself before any signature is checked:
+  `SMALL_ORDER_ED25519_KEYS` (the eight small-order points, and the identity and order-2 point with the sign bit set)
+  and any y ≥ p, as a session key where a session is opened and wherever its signature is checked, and as an Ed25519
+  updater key. No path or address uses a session key; ordinary keys pass (`src/tests/weak_keys.rs`). Gas: +0.06 Tgas on
+  a first login (v4 against v5 side by side, all of v5 included).
 - **Wallet fingerprints (v5)** are never an input to a path, a key or the MPC request; a write is a session-key
   signature at counter 0 with its own prefix over a payload the contract builds from its own account, the session's
   path and its own generation, and each chain's entry is written once ([Wallet fingerprints](#wallet-fingerprints-v5-d982)).

@@ -263,56 +263,129 @@ fn s_plus_l(sig: &[u8]) -> Vec<u8> {
     out
 }
 
-/// What the real runtime's `env::ed25519_verify` does with the two signatures piece 1's vectors left to the contract
-/// (`refused_signatures`, `to_be_pinned_by_piece_2`). S + L: refused. A small-order public key (the identity point,
-/// `01 00…00`) with the trivial signature (R = identity, S = 0): ACCEPTED for any message, so the contract takes it
-/// wherever it checks a session-key signature: `create_session`'s proof of possession, `derive_key`, and the write.
-/// Only someone who can get a token whose nonce commits to that key (their own sign-in) can open such a session, and
-/// it reaches only their own wallet; reported for a decision (an explicit refusal of small-order session keys where a
-/// session is opened), not changed here.
+/// create_session with `key` as the session key and the trivial signature (R = identity, S = 0) as its proof, on
+/// `signer`, for `sub` in `scope`, sent by the relayer account (its full key: the session-pool key is for the main
+/// deployment only).
+async fn create_with_key(env: &Env, signer: &AccountId, scope: &str, sub: &str, key: &[u8]) -> Result<ExecutionFinalResult> {
+    let trivial: Vec<u8> = std::iter::once(1u8).chain([0u8; 63]).collect();
+    let now = env.now_ms().await?;
+    let (expires, salt, max_uses) = (now + 600_000, vec![7u8; 16], 3u32);
+    let nonce = session_nonce(signer.as_str(), scope, key, expires, 0, max_uses, &salt);
+    let jwt = env.jwt(APP_A, sub, Some(&nonce)).await?;
+    Ok(env
+        .relayer
+        .call(signer, "create_session")
+        .args_json(json!({"jwt": jwt, "scope_id": scope, "session_public_key": key, "expires_at_ms": expires, "salt": salt, "key_index": 0, "max_uses": max_uses, "signature": trivial}))
+        .gas(GAS)
+        .transact()
+        .await?)
+}
+
+/// D987 on the real runtime. NEAR's `env::ed25519_verify` refuses S + L, but accepts the identity point as a public key
+/// with the trivial signature (R = identity, S = 0) for any message, and also two non-canonical encodings of it (the
+/// sign bit set; y = p + 1). Shown on the v4 code sandbox-dev runs (`V4_COMMIT`), where such a session opens and
+/// derives with a signature anyone can make; today's build refuses every small-order and non-canonical key before
+/// any signature is checked, as a session key (create_session, create_session_and_derive) and as an updater key.
+/// Also measures the login gas of the two builds side by side (the check's cost).
 #[tokio::test]
-async fn the_hosts_ed25519_verify_on_s_plus_l_and_on_a_small_order_key() -> Result<()> {
+async fn small_order_and_non_canonical_session_keys_are_refused_and_were_accepted_by_v4() -> Result<()> {
     let env = Env::setup().await?;
     let signer = env.signer.id().clone();
     let (s, path) = login(&env, USER_SUB, 600_000).await?;
-    // S + L over the right message: refused.
+    // S + L over the right message: refused (by the host function).
     let mut args = fp_args(&s, &signer, &path, &three(1));
     let sig: Vec<u8> = serde_json::from_value(args["signature"].clone())?;
     args["signature"] = json!(s_plus_l(&sig));
     expect_failure(write(&env.relayer, &signer, args).await, "Invalid session signature");
     println!("ED25519 S + L: refused by env::ed25519_verify");
 
-    // The identity point as a session key, with the trivial signature everywhere.
     let identity: Vec<u8> = std::iter::once(1u8).chain([0u8; 31]).collect();
+    let identity_signed: Vec<u8> = std::iter::once(1u8).chain([0u8; 30]).chain([0x80]).collect();
+    let identity_y_p1: Vec<u8> = std::iter::once(0xeeu8).chain([0xffu8; 30]).chain([0x7f]).collect();
+    let order8 = hex_bytes("c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a");
+
+    // The v4 build: the identity point (and its non-canonical encodings) open a session with the trivial signature.
+    let v4 = v4_wasm()?;
+    let root = env.worker.root_account()?;
+    let old = deploy_signer_code(&root, "signe4", &v4, &env.admin, &env.watchdog, env.mpc.id(), &env.issuer, env.relayer.id()).await?;
+    let old_scope = env.admin_register_on(old.id(), vec![near_owner(env.alice.id())], &[APP_A], false).await?;
+    let relayer_v4 = env.relayer.clone();
+    for (i, key) in [&identity, &identity_signed, &identity_y_p1].into_iter().enumerate() {
+        let outcome = create_with_key(&env, old.id(), &old_scope, &format!("v4-weak-{i}"), key).await?;
+        println!("ED25519 v4 build, session key {}: create_session {}", hex(key), if outcome.is_success() { "ACCEPTED" } else { "refused" });
+        assert!(outcome.is_success(), "v4 refused {}: {:?}", hex(key), outcome.into_result().err());
+    }
     let trivial: Vec<u8> = std::iter::once(1u8).chain([0u8; 63]).collect();
-    let now = env.now_ms().await?;
-    let (expires, salt, max_uses) = (now + 600_000, vec![7u8; 16], 3u32);
-    let nonce = session_nonce(signer.as_str(), &env.scope_a, &identity, expires, 0, max_uses, &salt);
-    let jwt = env.jwt(APP_A, "small-order-user", Some(&nonce)).await?;
-    let create = env
-        .relayer_fc
-        .call(&signer, "create_session")
-        .args_json(json!({"jwt": jwt, "scope_id": env.scope_a, "session_public_key": identity, "expires_at_ms": expires, "salt": salt, "key_index": 0, "max_uses": max_uses, "signature": trivial}))
-        .gas(GAS)
-        .transact()
-        .await?;
-    let accepted = create.is_success();
-    println!("ED25519 small-order key with the trivial signature: create_session {}", if accepted { "ACCEPTED" } else { "refused" });
-    assert!(accepted, "the runtime now refuses the small-order key: update the pin, the vectors' note and the PR's finding ({:?})", create.into_result().err());
-    let derive = env
-        .relayer_fc
-        .call(&signer, "derive_key")
+    let derive = relayer_v4
+        .call(old.id(), "derive_key")
         .args_json(json!({"session_public_key": identity, "counter": 1, "signature": trivial, "pk1": PK1, "pk2": PK2}))
         .gas(api_gas("derive_key"))
         .transact()
         .await?;
-    assert!(derive.is_success(), "derive_key with the trivial signature: {:?}", derive.into_result().err());
-    let small_path = format!("{}#{PROVIDER}#small-order-user#0", env.scope_a);
-    let args = json!({"session_public_key": identity, "signature": trivial, "derivation_version": 1, "entries": entries_json(&three(1))});
-    assert_eq!(write(&env.relayer, &signer, args).await?.into_result()?.json::<Vec<String>>()?, vec!["recorded"; 3]);
-    assert_eq!(fingerprints(&env.signer, &small_path).await?["entries"].as_array().map(Vec::len), Some(3));
-    println!("ED25519 small-order key with the trivial signature: derive_key and record_wallet_fingerprints ACCEPTED");
+    assert!(derive.is_success(), "v4 derive_key with the trivial signature: {:?}", derive.into_result().err());
+    println!("ED25519 v4 build: derive_key with the trivial signature ACCEPTED (anyone could spend the session)");
+
+    // Today's build: every one refused where the session is opened, before the signature, both entry points.
+    for (i, key) in [&identity, &identity_signed, &identity_y_p1, &order8, &vec![0u8; 32], &vec![0xffu8; 32]].into_iter().enumerate() {
+        let outcome = create_with_key(&env, &signer, &env.scope_a, &format!("v5-weak-{i}"), key).await?;
+        expect_failure(Ok(outcome), "Session key is small-order or not canonical");
+    }
+    let now = env.now_ms().await?;
+    let nonce = session_nonce(signer.as_str(), &env.scope_a, &identity, now + 600_000, 0, 3, &[7u8; 16]);
+    let jwt = env.jwt(APP_A, "v5-weak-login", Some(&nonce)).await?;
+    let login_args = json!({"jwt": jwt, "scope_id": env.scope_a, "session_public_key": identity, "expires_at_ms": now + 600_000, "salt": vec![7u8; 16], "key_index": 0, "max_uses": 3, "signature": trivial, "pk1": PK1, "pk2": PK2});
+    expect_failure(env.login(&env.relayer_fc, &login_args).await, "Session key is small-order or not canonical");
+    // ...and as an updater key.
+    let weak_updater = format!("ed25519:{}", bs58_encode(&identity));
+    expect_failure(
+        tx(env.admin.call(&signer, "add_updater_key").args_json(json!({"public_key": weak_updater})).gas(GAS).transact().await),
+        "Updater key is small-order or not canonical",
+    );
+    println!("ED25519 today's build: small-order and non-canonical keys refused as session and updater keys");
+
+    // The check's cost: the same Google login on both builds (same-length account names).
+    let mut burnt = vec![];
+    for (id, scope) in [(old.id().clone(), old_scope.clone()), (signer.clone(), env.scope_a.clone())] {
+        let now = env.now_ms().await?;
+        let mut t = TestSession::new(&scope, now + 600_000, 0, 3);
+        let jwt = env.jwt(APP_A, "gas-user-7", Some(&t.nonce(&id))).await?;
+        let outcome = env.relayer.call(&id, "create_session_and_derive").args_json(t.login_args(&jwt, PK1, PK2)).gas(api_gas("create_session_and_derive")).transact().await?;
+        burnt.push((signer_receipts_gas(&outcome, &id).as_gas() as f64 / 1e12, outcome.total_gas_burnt.as_gas() as f64 / 1e12));
+        outcome.into_result()?;
+    }
+    println!(
+        "GAS create_session_and_derive (Google, first login): v4 {:.3} Tgas in the signer's receipts ({:.3} in all), v5 {:.3} ({:.3}); +{:.3} Tgas",
+        burnt[0].0,
+        burnt[0].1,
+        burnt[1].0,
+        burnt[1].1,
+        burnt[1].0 - burnt[0].0
+    );
+    assert!(burnt[1].0 - burnt[0].0 < 0.5, "v5's login costs more than 0.5 Tgas over v4's: {burnt:?}");
     Ok(())
+}
+
+fn hex_bytes(h: &str) -> Vec<u8> {
+    (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect()
+}
+
+fn bs58_encode(bytes: &[u8]) -> String {
+    const A: &[u8] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    let mut digits: Vec<u8> = vec![];
+    for &b in bytes {
+        let mut carry = u32::from(b);
+        for d in digits.iter_mut() {
+            carry += u32::from(*d) << 8;
+            *d = (carry % 58) as u8;
+            carry /= 58;
+        }
+        while carry > 0 {
+            digits.push((carry % 58) as u8);
+            carry /= 58;
+        }
+    }
+    let zeros = bytes.iter().take_while(|&&b| b == 0).count();
+    std::iter::repeat_n(b'1', zeros).chain(digits.iter().rev().map(|&d| A[d as usize])).map(char::from).collect()
 }
 
 // ---------------------------------------------------------------------------------------------------------------

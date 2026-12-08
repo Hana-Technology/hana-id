@@ -11,7 +11,9 @@
 //                 <db> --remote`, as `deploy-check --d1`); the Neon ledger's (`usage-migrate <env>`, which lists
 //                 without --yes); the reviewed NEAR contracts (`deploy-check <env> --only near-reviewed`)
 //   3. deploy     files, api (`run deploy`), pages (`run deploy:pages`: vault, then sign-in), email-issuer, console,
-//                 console-auth, admin, demo, stamps, watchdog
+//                 console-auth, admin, demo, stamps, watchdog. Just before the pages (also with `--only pages` or
+//                 `--from pages`), a read: the live API must answer the login relay's fixed route (D984), or the
+//                 pages of this checkout would break every sign-in
 //   4. checks     deploy-check <env> --d1; --only watchdog --d1; --only near-reviewed
 //
 // It never applies a migration, deploys a contract or uploads a secret: those stay manual by design (a pending
@@ -26,7 +28,7 @@ import { chmodSync, createWriteStream, existsSync, mkdtempSync, readFileSync, wr
 import { constants as osConstants, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
+import { LOGIN_RELAY_PATH, RELAY_ID_HEADER, REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 import { type Manifest, isDevEnv, parseManifest, repoRoot } from '@hana-id/env';
 import { WRANGLER_ENV_REFUSED } from '@hana-id/env/local-build';
 import { type Stamp, checkoutState, gitIn, readStamp, stampProblem } from '../verify-stamp.mjs';
@@ -87,7 +89,9 @@ export interface Step {
   /** The command, or null for a check this script makes itself. */
   cmd: Cmd | null;
   /** For cmd null: the check. */
-  internal?: () => Verdict;
+  internal?: () => Verdict | Promise<Verdict>;
+  /** For cmd null: what the plan shows for it. */
+  shows?: string;
   skip: string | null;
   judge: (r: RunResult) => Verdict;
   /** Runs on the terminal (a deploy: wrangler must see a terminal to ask its questions, H1 of PR 188's review). */
@@ -207,6 +211,44 @@ export function judgeRollbackPoint(env: string): (r: RunResult) => Verdict {
 /** The rollback point's build id from its step's note, or null. */
 const rollbackOf = (note: string | undefined): string | null => /every piece on (\S+)/u.exec(note ?? '')?.[1] ?? null;
 
+// ---- the login relay's fixed route, before the pages (D984) ----
+
+/** The step that reads it; it runs just before the pages, and only when the pages are deployed. */
+export const RELAY_ROUTE_STEP = 'relay-route';
+/** The request headers the pages' relay calls send (the preflight a browser makes for them). */
+const RELAY_REQUEST_HEADERS = `${RELAY_ID_HEADER}, x-hana-relay-key`;
+
+/** What the plan shows for the read. */
+export const relayRouteShows = (apiUrl: string, vaultOrigin: string): string =>
+  `OPTIONS ${apiUrl.replace(/\/+$/u, '')}${LOGIN_RELAY_PATH} (Origin: ${vaultOrigin}): must answer 204 allowing ${RELAY_ID_HEADER}`;
+
+/**
+ * The pages of this checkout call the login relay at its fixed route with the relay id in a header (D984); an API from
+ * before D984 answers that route 404 without CORS, so every sign-in would fail. Asks the live API the browser's own
+ * question (a preflight from the vault's origin) and passes only on 204 with RELAY_ID_HEADER among the allowed headers.
+ * A read: nothing is changed, no key is sent.
+ */
+export async function checkRelayRoute(fetchFn: typeof fetch, apiUrl: string, vaultOrigin: string, timeoutMs = 15_000): Promise<Verdict> {
+  const url = `${apiUrl.replace(/\/+$/u, '')}${LOGIN_RELAY_PATH}`;
+  const fix = `the pages of this checkout use that route (D984) and would break every sign-in against this API: deploy the API from this checkout first (\`--only api,pages\`), then the pages`;
+  let res: Response;
+  try {
+    res = await fetchFn(url, {
+      method: 'OPTIONS',
+      headers: { origin: vaultOrigin, 'access-control-request-method': 'GET', 'access-control-request-headers': RELAY_REQUEST_HEADERS },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (e) {
+    return { ok: false, why: `OPTIONS ${url} failed (${e instanceof Error ? e.message : String(e)}): the API's fixed login-relay route could not be checked, so the pages are not deployed` };
+  }
+  await res.body?.cancel().catch(() => undefined);
+  const allowed = (res.headers.get('access-control-allow-headers') ?? '').split(',').map((h) => h.trim().toLowerCase());
+  if (res.status !== 204) return { ok: false, why: `OPTIONS ${url} from ${vaultOrigin} answered ${res.status}, not 204: ${fix}` };
+  if (!allowed.includes(RELAY_ID_HEADER)) return { ok: false, why: `OPTIONS ${url} from ${vaultOrigin} answered 204 without ${RELAY_ID_HEADER} in access-control-allow-headers: ${fix}` };
+  return { ok: true, note: `the API answers ${LOGIN_RELAY_PATH} (${RELAY_ID_HEADER} allowed)` };
+}
+
 // ---- the plan ----
 
 const pnpm = (...args: string[]): string[] => ['corepack', 'pnpm', ...args];
@@ -219,7 +261,7 @@ export const hasReviewedNear = (env: string): boolean => Object.keys(REVIEWED_NE
  * Every step for the env, in order, each skipped (with why) when the manifest has no such piece. The stamps site's
  * public key comes from the manifest (`near.demoStampsPublishableKey`, D958). `treeClean`: whether git status is empty.
  */
-export function planSteps(m: Manifest, o: { treeClean: () => boolean }): Step[] {
+export function planSteps(m: Manifest, o: { treeClean: () => boolean; fetch?: typeof fetch }): Step[] {
   const env = m.name;
   const steps: Step[] = [];
   const ledger = m.usage !== undefined;
@@ -263,7 +305,21 @@ export function planSteps(m: Manifest, o: { treeClean: () => boolean }): Step[] 
   const deploy = (app: string, script = 'deploy') => pnpm('--filter', `@hana-id/${app}`, 'run', script);
   add('files', 'deploy files', 'deploy', cmd(deploy('files')), genSkip.files);
   add('api', 'deploy api', 'deploy', cmd(deploy('api')), null);
-  add('pages', 'deploy pages (vault, then sign-in)', 'deploy', cmd(deploy('api', 'deploy:pages')), m.vaultOrigin && m.authOrigin ? null : missing('vaultOrigin and authOrigin'), (r) => judgeDeploy(r, 2));
+  const pagesSkip = m.vaultOrigin && m.authOrigin ? null : missing('vaultOrigin and authOrigin');
+  // A read, not a deploy: the live API (just deployed, or already there with --only pages / --from pages) must answer
+  // the pages' relay route before they go live (D984; PR 243's review).
+  steps.push({
+    id: RELAY_ROUTE_STEP,
+    title: 'the API answers the login relay route the pages use (D984)',
+    kind: 'preflight',
+    cmd: null,
+    internal: () => checkRelayRoute(o.fetch ?? fetch, m.apiUrl, m.vaultOrigin!),
+    shows: m.vaultOrigin ? relayRouteShows(m.apiUrl, m.vaultOrigin) : '',
+    skip: pagesSkip,
+    judge: () => ({ ok: true }),
+    terminal: false,
+  });
+  add('pages', 'deploy pages (vault, then sign-in)', 'deploy', cmd(deploy('api', 'deploy:pages')), pagesSkip, (r) => judgeDeploy(r, 2));
   add('email-issuer', 'deploy email-issuer', 'deploy', cmd(deploy('email-issuer')), genSkip['email-issuer']);
   add('console', 'deploy console', 'deploy', cmd(deploy('console')), genSkip.console);
   add('console-auth', 'deploy console-auth', 'deploy', cmd(deploy('console-auth')), genSkip['console-auth']);
@@ -294,6 +350,7 @@ export function selectSteps(steps: Step[], sel: { from?: string; only?: string[]
     if (s.skip !== null) return s;
     if (SELECTABLE.includes(s.id) && !keep.has(s.id)) return { ...s, skip: why };
     if (s.id === 'migrations-watchdog' && watchdogOut) return { ...s, skip: 'the watchdog is neither deployed nor checked in this run' };
+    if (s.id === RELAY_ROUTE_STEP && !keep.has('pages')) return { ...s, skip: 'the pages are not deployed in this run' };
     return s;
   });
 }
@@ -469,6 +526,8 @@ export interface DeployEnvDeps {
   now?: () => number;
   /** True once the person pressed Ctrl-C. */
   interrupted?: () => boolean;
+  /** For the read of the API's login relay route before the pages. */
+  fetch?: typeof fetch;
 }
 
 /** The exit status for a child ended by a signal: 128 + its number, as a shell reports it. */
@@ -625,7 +684,7 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
   });
 
   const treeClean = () => git1(git, ['status', '--porcelain=v1', '--untracked-files=normal']) === '';
-  const steps = pre.manifest ? selectSteps(planSteps(pre.manifest, { treeClean }), { ...(from !== undefined ? { from } : {}), ...(only.length ? { only } : {}) }) : [];
+  const steps = pre.manifest ? selectSteps(planSteps(pre.manifest, { treeClean, ...(deps.fetch ? { fetch: deps.fetch } : {}) }), { ...(from !== undefined ? { from } : {}), ...(only.length ? { only } : {}) }) : [];
   const build = pre.head ? `${pre.head.slice(0, 12)}` : '?';
 
   // The plan.
@@ -645,7 +704,7 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
   if (steps.length) {
     log('\nSteps (in order; a step stops the run when it fails; deploys run on the terminal):');
     steps.forEach((s, i) => {
-      const what = s.cmd ? showCmd(s.cmd) : '(git status: nothing uncommitted or untracked)';
+      const what = s.cmd ? showCmd(s.cmd) : (s.shows ?? '(git status: nothing uncommitted or untracked)');
       log(`  ${String(i + 1).padStart(2)}  ${s.kind.padEnd(9)} ${s.id.padEnd(22)} ${s.skip ? `skip: ${s.skip}` : what}`);
     });
   }
@@ -702,12 +761,12 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
       }
     }
     const started = now();
-    log(`\n── ${s.title}${s.cmd ? `\n$ ${showCmd(s.cmd)}` : ''}`);
+    log(`\n── ${s.title}${s.cmd ? `\n$ ${showCmd(s.cmd)}` : s.shows ? `\n  ${s.shows}` : ''}`);
     let v: Verdict;
     if (s.cmd) {
       const r = await run(s.cmd, join(dir, `${String(i + 1).padStart(2, '0')}-${s.id}.log`), { terminal: s.terminal });
       v = deps.interrupted?.() ? { ok: false, why: 'interrupted (Ctrl-C)' } : s.judge(r);
-    } else v = s.internal!();
+    } else v = await s.internal!();
     const ms = now() - started;
     if (v.ok) {
       results.set(s.id, { result: v.note ? `pass (${v.note})` : 'pass', ms });
@@ -755,9 +814,11 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
       if (failed.step.kind === 'check') say('The deploys finished; the check found a problem: its FAIL lines are above (docs/operations.md "Checking a deploy").');
       else if (deployed.length || partly) say(`The env is now on mixed commits: those on ${build}, the rest on what they ran before${rollback ? ` (${rollback})` : ''}.`);
       const rest = steps.filter((s) => SELECTABLE.includes(s.id) && !s.skip).map((s) => s.id);
-      const remaining = rest.slice(Math.max(0, rest.indexOf(failed.step.id)));
+      // The read before the pages resumes with the pages (it runs again with them).
+      const at = failed.step.id === RELAY_ROUTE_STEP ? 'pages' : failed.step.id;
+      const remaining = rest.slice(Math.max(0, rest.indexOf(at)));
       say('Resume, once the cause is fixed (from the same checkout, on the same commit):');
-      say(`  corepack pnpm deploy:env ${env}${only.length ? ` --only ${remaining.join(',')}` : ` --from ${failed.step.id}`}${resumeFlags({ skipVerify })}`);
+      say(`  corepack pnpm deploy:env ${env}${only.length ? ` --only ${remaining.join(',')}` : ` --from ${at}`}${resumeFlags({ skipVerify })}`);
       const back = [...deployed, ...(partly ? [partly] : [])].reverse();
       if (back.length) say(`Or roll back these, newest first: ${back.join(', ')}${rollback ? `, to ${rollback}` : ''} (docs/operations.md "One-command deploy", "If it stops": each Worker's \`wrangler rollback\`).`);
     }

@@ -382,11 +382,12 @@ it, so many transactions per key are in flight. Nonces are reserved in blocks of
 holds a reservation R ("no tx of this key was ever sent above R"), and a nonce above R first writes R + 100 − 1 and
 waits for the write to be confirmed, so one relay in 100 waits for storage. A cold start (objects are evicted after
 ~10 s idle) trusts the stored reservation for this key's public key with no chain read (skipping up to 99 nonces) and
-reuses the stored block hash while it is under 60 min old (`BLOCK_HASH_MAX_AGE_MS`, D984; a transaction is valid for
-86,400 blocks, about 14 h); only a key with no stored reservation (new, or a replaced
+reuses the stored block hash while it is under 60 min old (`BLOCK_HASH_MAX_AGE_MS`, D984, counted from the block's
+own timestamp; a transaction is valid for 86,400 blocks, about 14 h); only a key with no stored reservation (new, or a replaced
 secret at that index) reads the access-key nonce and a final block from chain. On `InvalidNonce` the object re-reads
-the access key (`max(local, chain, ak_nonce from the error)`) and retries once; a block hash refused as `Expired` or
-`InvalidChain` is refreshed and retried once; a tx superseded twice 2 s apart while unknown is treated as dropped and resent once with a fresh nonce. The object only relays its pool's methods, always to `SIGNER_ACCOUNT`, no deposit, with
+the access key (`max(local, chain, ak_nonce from the error)`) and retries once; a block hash refused as `Expired` (too old or unknown
+to the node) or `InvalidChain` (a node whose head is behind the block, or that is on another fork) is refreshed and
+retried once; a tx superseded twice 2 s apart while unknown is treated as dropped and resent once with a fresh nonce. The object only relays its pool's methods, always to `SIGNER_ACCOUNT`, no deposit, with
 per-method gas from `src/gas.ts` (never the caller's): `create_session` 100 Tgas, `create_session_and_derive` 150 (250
 with a `link_jwt`), `link_identity` 250, `cancel_link` and `unlink_identity` 150 (D155: 4096-bit issuer keys),
 `derive_key` 60, `revoke_session` 20, owner-pool methods 50. **To

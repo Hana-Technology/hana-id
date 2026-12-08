@@ -9,16 +9,35 @@ const API = 'https://api.test';
 const id = (fill: string): string => fill.repeat(43);
 const value = { iv: 'A'.repeat(16), ct: 'B'.repeat(24) };
 
-function recorder(answer: () => Response): { fetch: typeof fetch; seen: { url: string; method: string; headers: Record<string, string>; keepalive: boolean }[] } {
-  const seen: { url: string; method: string; headers: Record<string, string>; keepalive: boolean }[] = [];
+interface Seen {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  keepalive: boolean;
+  cache: RequestCache | undefined;
+  credentials: RequestCredentials | undefined;
+  referrerPolicy: ReferrerPolicy | undefined;
+}
+
+function recorder(answer: () => Response): { fetch: typeof fetch; seen: Seen[] } {
+  const seen: Seen[] = [];
   const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const headers: Record<string, string> = {};
     new Headers(init?.headers).forEach((v, k) => (headers[k] = v));
-    seen.push({ url: String(input), method: init?.method ?? 'GET', headers, keepalive: init?.keepalive === true });
+    seen.push({ url: String(input), method: init?.method ?? 'GET', headers, keepalive: init?.keepalive === true, cache: init?.cache, credentials: init?.credentials, referrerPolicy: init?.referrerPolicy });
     return answer();
   }) as typeof fetch;
   return { fetch: fetchFn, seen };
 }
+
+/**
+ * Every relay request: `no-store` (one URL serves every slot, so a long-poll must never be answered from, or wait behind
+ * another in, the browser's HTTP cache), no cookies, no referrer (PR 243's review).
+ */
+const expectPrivateNoStore = (seen: Seen[]): void => {
+  expect(seen.length).toBeGreaterThan(0);
+  for (const s of seen) expect({ cache: s.cache, credentials: s.credentials, referrerPolicy: s.referrerPolicy }).toEqual({ cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
+};
 
 describe('the login relay route (D984)', () => {
   it('names the API’s fixed route and header', () => {
@@ -43,6 +62,7 @@ describe('the login relay route (D984)', () => {
       [`${API}/v1/login-relay?wait=25`, 'GET', id('d'), id('k')],
     ]);
     for (const s of [...w.seen, ...r.seen]) for (const slot of ['a', 'b', 'c', 'd']) expect(s.url).not.toContain(id(slot));
+    expectPrivateNoStore([...w.seen, ...r.seen]);
   });
 
   it('auth pages: a malformed relayId is refused before any request', async () => {
@@ -68,6 +88,7 @@ describe('the login relay route (D984)', () => {
       [`${API}/v1/login-relay`, 'POST', id('g')],
     ]);
     expect(rec.seen[0]!.headers['x-hana-relay-key']).toBe(base64UrlEncode(readKey));
+    expectPrivateNoStore(rec.seen);
     // Not app-gated: no publishable key or parent origin goes with a relay call.
     for (const s of rec.seen) expect(Object.keys(s.headers).filter((h) => h.startsWith('x-hana-')).sort()).toEqual(s.method === 'GET' ? ['x-hana-relay-id', 'x-hana-relay-key'] : ['x-hana-relay-id']);
   });

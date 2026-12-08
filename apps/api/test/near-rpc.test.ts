@@ -10,6 +10,7 @@ import {
   Rpc,
   RpcError,
   RpcHealth,
+  blockTimeMs,
   invalidNonce,
   isDefiniteRejection,
   isExpired,
@@ -251,7 +252,18 @@ describe('failover: transactions', () => {
     expect(isExpired(expired)).toBe(true);
   });
 
-  it('InvalidChain (a reference block off the chain) is a block to refresh, like Expired (D984); InvalidNonce is not', async () => {
+  it('the latest final block comes with its own time: the header\'s timestamp_nanosec, in ms (D984, PR 243\'s review)', async () => {
+    const { calls } = stubRpc({ [A]: [jsonrpc({ result: { header: { hash: 'h1', height: 7, timestamp_nanosec: '1765190400123456789' } } }), jsonrpc({ result: { header: { hash: 'h2' } } })] });
+    const rpc = rpcOf([A]);
+    expect(await rpc.latestBlock()).toEqual({ hash: 'h1', timeMs: 1765190400123 });
+    expect(calls[0]!.body.params).toEqual({ finality: 'final' });
+    // A node that doesn't say: no time (the relayer then counts from the read).
+    expect(await rpc.latestBlock()).toEqual({ hash: 'h2', timeMs: null });
+    for (const bad of [undefined, null, 1765190400123456789, '', '-5', '1.5e18', '12345678901234567890123456', ' 1']) expect(blockTimeMs(bad)).toBeNull();
+    expect(blockTimeMs('0')).toBe(0);
+  });
+
+  it('InvalidChain (a node whose head is behind the block, or on another fork) is a block to refresh, like Expired (D984); InvalidNonce is not', async () => {
     const invalidChain = handlerError('INVALID_TRANSACTION', { data: { TxExecutionError: { InvalidTxError: 'InvalidChain' } } });
     stubRpc({ [A]: [invalidChain, invalidNonceAnswer] });
     const rpc = rpcOf([A]);
@@ -287,7 +299,7 @@ describe('failover: transactions', () => {
     await rpc.view('signer.test', 'v', {});
     await rpc.viewAccessKey('relayer.test', 'ed25519:x').catch(() => null);
     await rpc.viewAccessKeyList('relayer.test').catch(() => null);
-    await rpc.latestBlockHash().catch(() => null);
+    await rpc.latestBlock().catch(() => null);
     await rpc.sendTx(tx, 'EXECUTED').catch(() => null);
     await rpc.txStatus('h', 'relayer.test').catch(() => null);
     expect(signals).toHaveLength(6);

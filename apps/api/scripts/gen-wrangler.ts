@@ -173,7 +173,9 @@ export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriv
     // Workers Logs keeps the Worker's own JSON log lines (src/log.ts: no tokens, keys, signatures or relay ids), but
     // not the platform's per-request invocation records, which carry the request URL: the login relay's older route is
     // `/v1/login-relay/<relayId>`, a live capability for its 120 s slot (security sweep APIV-3, D100). Pages built since
-    // D984 send the relayId in a header to a fixed URL; the path route stays for older pages, so these stay off.
+    // D984 send the relayId in a header to a fixed URL (the path route stays for older pages). These stay off for good,
+    // or until someone has checked how `x-hana-relay-id` and `x-hana-relay-key` appear in Cloudflare's request records
+    // and tail events: removing the path route takes the id out of the URL, not out of the request's headers.
     observability: { enabled: true, logs: { invocation_logs: false } },
     // Run next to D1 and the Durable Objects rather than where the request lands: workers.dev routing from
     // Malaysia lands many requests in Europe (MRS), and each serial D1 query then crosses continents.

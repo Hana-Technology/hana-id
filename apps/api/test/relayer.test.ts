@@ -590,6 +590,67 @@ describe('RelayerKey Durable Object', () => {
     expect(methods.filter((m) => m === 'block')).toHaveLength(2);
   });
 
+  // PR 243's review: a stuck or lagging node can hand over a "final" block that is already old. Its age counts from the
+  // block's own time (the header's timestamp), not from the read, so it is never kept a further 60 min.
+  it('a block that is already 50 min old when read is kept 10 more min, not 60, warm and after a cold start', async () => {
+    const near = new NearMock();
+    near.install();
+    const id = env.RELAYER_KEY.idFromName(`test-${uid()}`);
+    expect(((await env.RELAYER_KEY.get(id).relay('session', 0, revokeCall(1))) as RelayResult).ok).toBe(true);
+    const t0 = Date.now();
+    const at = (min: number) => vi.spyOn(Date, 'now').mockReturnValue(t0 + min * 60_000);
+    at(61);
+    near.finalBlockHash = baseEncode(new Uint8Array(32).fill(31));
+    near.finalBlockTimeMs = t0 + 11 * 60_000; // 50 min before the read
+    const refreshed = (await env.RELAYER_KEY.get(id).relay('session', 0, revokeCall(2))) as RelayResult;
+    expect(refreshed.instance).toMatchObject({ blockRefresh: true });
+    expect(near.sent.at(-1)!.blockHash).toBe(near.finalBlockHash);
+    // 9 min later the block is 59 min old: kept.
+    at(70);
+    expect(((await env.RELAYER_KEY.get(id).relay('session', 0, revokeCall(3))) as RelayResult).instance).toMatchObject({ cold: false, blockRefresh: false });
+    // What a cold start finds is the block's time too: still kept at 59 min, re-read past 60.
+    await crash(env.RELAYER_KEY.get(id));
+    expect(((await env.RELAYER_KEY.get(id).relay('session', 0, revokeCall(4))) as RelayResult).instance).toMatchObject({ cold: true, coldChainRead: false, blockRefresh: false });
+    await crash(env.RELAYER_KEY.get(id));
+    at(72);
+    const mark = near.rpcMethods.length;
+    expect(((await env.RELAYER_KEY.get(id).relay('session', 0, revokeCall(5))) as RelayResult).instance).toMatchObject({ cold: true, coldChainRead: false, blockRefresh: true });
+    expect(near.rpcMethods.slice(mark).filter((m) => m === 'query' || m === 'block')).toEqual(['block']);
+  });
+
+  it('a block already past 60 min when read serves that send only; the next send reads again', async () => {
+    const near = new NearMock();
+    near.install();
+    const stub = freshKeyStub();
+    expect(((await stub.relay('session', 0, revokeCall(1))) as RelayResult).ok).toBe(true);
+    const t0 = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(t0 + 61 * 60_000);
+    near.finalBlockHash = baseEncode(new Uint8Array(32).fill(32));
+    near.finalBlockTimeMs = t0 + 61 * 60_000 - 2 * 3_600_000; // a stuck node: 2 h old
+    const mark = near.rpcMethods.length;
+    expect(((await stub.relay('session', 0, revokeCall(2))) as RelayResult).instance).toMatchObject({ blockRefresh: true });
+    expect(near.sent.at(-1)!.blockHash).toBe(near.finalBlockHash);
+    expect(((await stub.relay('session', 0, revokeCall(3))) as RelayResult).instance).toMatchObject({ blockRefresh: true });
+    expect(near.rpcMethods.slice(mark).filter((m) => m === 'block')).toEqual(['block', 'block']);
+    // The node catches up: a fresh block is kept again.
+    near.finalBlockTimeMs = null;
+    expect(((await stub.relay('session', 0, revokeCall(4))) as RelayResult).instance).toMatchObject({ blockRefresh: true });
+    expect(((await stub.relay('session', 0, revokeCall(5))) as RelayResult).instance).toMatchObject({ blockRefresh: false });
+  });
+
+  it('a block time ahead of this clock counts from the read, never later', async () => {
+    const near = new NearMock();
+    near.install();
+    const t0 = Date.now();
+    near.finalBlockTimeMs = t0 + 10 * 60_000;
+    const stub = freshKeyStub();
+    expect(((await stub.relay('session', 0, revokeCall(1))) as RelayResult).ok).toBe(true);
+    vi.spyOn(Date, 'now').mockReturnValue(t0 + 59 * 60_000);
+    expect(((await stub.relay('session', 0, revokeCall(2))) as RelayResult).instance).toMatchObject({ blockRefresh: false });
+    vi.spyOn(Date, 'now').mockReturnValue(t0 + BLOCK_HASH_MAX_AGE_MS + 1_000);
+    expect(((await stub.relay('session', 0, revokeCall(3))) as RelayResult).instance).toMatchObject({ blockRefresh: true });
+  });
+
   it('reports the time spent getting a nonce and broadcasting vs waiting for the outcome', async () => {
     const clock = testClock();
     const near = new NearMock();

@@ -64,11 +64,24 @@ export function invalidNonce(err: unknown): { akNonce: bigint | null } | null {
 }
 
 /**
- * The tx's reference block is unusable: too old or unknown to the node (`Expired`), or not an ancestor of the chain's
- * head (`InvalidChain`, nearcore `validity_period_validate_is_ancestor`: a block on an abandoned fork; ours are final,
- * so only a chain that broke finality could answer it, D984). Neither ran anything: refresh the block and retry.
+ * The tx's reference block is unusable: too old or unknown to the node (`Expired`), or `InvalidChain` (nearcore
+ * `validity_period_validate_is_ancestor`): a node whose head is behind the block, or that is on another fork (also when
+ * its height lookup fails). A node behind is the likely case, e.g. the one we fail over to (D984). Neither ran
+ * anything: refresh the block and retry.
  */
 export const isExpired = (err: unknown): boolean => err instanceof Error && /\b(?:Expired|InvalidChain)\b/u.test(err.message + JSON.stringify((err as RpcError).rpc ?? null));
+
+/** A final block as the relayer keeps it (D984): its hash, and when the chain made it (ms), if the node said. */
+export interface LatestBlock {
+  hash: string;
+  timeMs: number | null;
+}
+
+/** A block header's `timestamp_nanosec` (nanoseconds since 1970, a decimal string) in ms, or null. */
+export function blockTimeMs(nanos: unknown): number | null {
+  if (typeof nanos !== 'string' || !/^\d{1,25}$/u.test(nanos)) return null;
+  return Number(BigInt(nanos) / 1_000_000n);
+}
 
 export type TxWaitUntil = 'NONE' | 'INCLUDED' | 'EXECUTED_OPTIMISTIC' | 'EXECUTED' | 'FINAL';
 
@@ -332,9 +345,10 @@ export class Rpc {
     return this.call<{ keys: AccessKeyListEntry[] }>('query', { request_type: 'view_access_key_list', finality: 'optimistic', account_id: accountId }, this.viewTimeoutMs);
   }
 
-  async latestBlockHash(): Promise<string> {
-    const block = await this.call<{ header: { hash: string } }>('block', { finality: 'final' }, this.viewTimeoutMs);
-    return block.header.hash;
+  /** The latest final block: its hash and its own time (the header's `timestamp_nanosec`; null when absent or unreadable). */
+  async latestBlock(): Promise<LatestBlock> {
+    const block = await this.call<{ header: { hash: string; timestamp_nanosec?: unknown } }>('block', { finality: 'final' }, this.viewTimeoutMs);
+    return { hash: block.header.hash, timeMs: blockTimeMs(block.header.timestamp_nanosec) };
   }
 
   /** The broadcast: see the class comment for what a failover does to its errors. */

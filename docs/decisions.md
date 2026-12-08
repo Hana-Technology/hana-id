@@ -30351,6 +30351,11 @@ From `next` @ `bd5c7796`; docs only, not merged.
   `refused_signatures` vector block; the TypeScript check's strictness against `env::ed25519_verify` open until piece
   2 pins it. Still open: 18 (before production), 14 (before real partners), 9. Estimate: 38 to 48 working days; B on
   sandbox-dev about 10 to 12 weeks after the approval, around mid-February to early March 2027.
+- **2026-12-08: piece 1 built** (`packages/core`, PR 242): the fingerprint and write builders as the spec's "The
+  fingerprint" and "What authorises a write", with the review's changes (the 0x00 after the entry's text, entries in
+  the fixed order, lone surrogates refused, an all-zero entry refused as the contract refuses it); strict canonical
+  addresses; shared vectors `wallet-fingerprint-v1.json` pinned by SHA-256, with `refused_signatures` for the contract
+  piece to pin. A repo-only subpath, `@hana-id/core/wallet-fingerprint`, that nothing uses yet.
 - Address impact: **none, on either route.** The fingerprint is computed from addresses after the key exists; the
   contract's `migrate` adds an empty map and touches no session, account, path or `opened` mark; derivation v1 and
   the sign-in transaction are unchanged; the opt-in, events and the `confirmed` state are outside the contract.

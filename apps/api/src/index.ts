@@ -25,6 +25,7 @@ import { HOME_LINK_CANCEL_ENDPOINT, handleHomeLinkCancel } from './home/link-can
 import { HOME_MISMATCH_ENDPOINT, handleHomeMismatch } from './home/mismatch.ts';
 import { HOME_FINGERPRINT_WITHDRAW_ENDPOINT, handleHomeFingerprintWithdraw } from './home/fingerprint-withdraw.ts';
 import { FINGERPRINT_CONFIRM_ENDPOINT, handleFingerprintConfirm } from './fingerprints/confirm.ts';
+import { FINGERPRINT_WRITE_ENDPOINT, handleFingerprintWrite } from './fingerprints/write.ts';
 import { EARLY_DISCARDED_ENDPOINT, handleEarlyDiscarded } from './fingerprints/discarded.ts';
 import { WALLET_LOOKUP_ENDPOINT, handleWalletLookup } from './fingerprints/lookup.ts';
 import { pruneFingerprintLogs } from './fingerprints/store.ts';
@@ -195,12 +196,13 @@ export default {
         if (request.method === 'POST') return await handleWalletRecord(request, env, requestId);
         return routeError(405, 'method_not_allowed', 'Method not allowed', requestId, { allow: 'POST, OPTIONS' });
       }
-      if (pathname === WALLET_LOOKUP_ENDPOINT || pathname === FINGERPRINT_CONFIRM_ENDPOINT || pathname === FINGERPRINT_WITHDRAW_ENDPOINT || pathname === EARLY_DISCARDED_ENDPOINT) {
-        // Vault only, like the wallet record (instant sign-in, D982): the lookup, the confirm, the withdrawal and the
-        // "early addresses discarded" report.
+      if (pathname === WALLET_LOOKUP_ENDPOINT || pathname === FINGERPRINT_WRITE_ENDPOINT || pathname === FINGERPRINT_CONFIRM_ENDPOINT || pathname === FINGERPRINT_WITHDRAW_ENDPOINT || pathname === EARLY_DISCARDED_ENDPOINT) {
+        // Vault only, like the wallet record (instant sign-in, D982): the lookup, the write, the confirm, the withdrawal
+        // and the "early addresses discarded" report.
         if (request.method === 'OPTIONS') return vaultPreflight(request, env);
         if (request.method === 'POST') {
           if (pathname === WALLET_LOOKUP_ENDPOINT) return await handleWalletLookup(request, env, requestId, ctx);
+          if (pathname === FINGERPRINT_WRITE_ENDPOINT) return await handleFingerprintWrite(request, env, requestId, ctx);
           if (pathname === FINGERPRINT_CONFIRM_ENDPOINT) return await handleFingerprintConfirm(request, env, requestId);
           if (pathname === FINGERPRINT_WITHDRAW_ENDPOINT) return await handleFingerprintWithdraw(request, env, requestId);
           return await handleEarlyDiscarded(request, env, requestId);

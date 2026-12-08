@@ -108,6 +108,12 @@ export class NearMock {
   onRead?: () => Promise<void> | void;
   /** `view_access_key_list` of any account: `[{public_key, access_key: {nonce, permission}}]`. */
   accessKeyList: unknown[] = [];
+  /**
+   * When true, a function call whose key `accessKeyList` lists as a function-call key without this method is refused as
+   * a node refuses it (`InvalidAccessKeyError: MethodNameMismatch`), never included; each refusal is kept here.
+   */
+  enforceKeyMethods = false;
+  readonly keyMethodRefusals: { publicKey: string; method: string }[] = [];
   jwks: unknown = { keys: [] };
   /** When non-empty, each JWKS fetch takes the next answer from here (a status number answers that HTTP status) before falling back to `jwks`. */
   jwksSequence: unknown[] = [];
@@ -250,6 +256,15 @@ export class NearMock {
     const nonce = BigInt(t.nonce);
     const keyOwner = this.keyAccounts.get(publicKey);
     if (keyOwner !== undefined && keyOwner !== t.signerId) return rpcError('INVALID_TRANSACTION', { InvalidAccessKeyError: { AccessKeyNotFound: { account_id: t.signerId, public_key: publicKey } } });
+    if (this.enforceKeyMethods) {
+      const listed = (this.accessKeyList as { public_key: string; access_key: { permission: unknown } }[]).find((k) => k.public_key === publicKey);
+      const perm = listed?.access_key.permission as { FunctionCall?: { method_names: string[] } } | undefined;
+      const names = perm?.FunctionCall?.method_names;
+      if (names && names.length > 0 && !names.includes(fc.methodName)) {
+        this.keyMethodRefusals.push({ publicKey, method: fc.methodName });
+        return rpcError('INVALID_TRANSACTION', { InvalidAccessKeyError: { MethodNameMismatch: { method_name: fc.methodName } } });
+      }
+    }
     const ak = this.nonceOf(publicKey);
     const pool = this.pool.get(publicKey) ?? new Set<bigint>();
     this.pool.set(publicKey, pool);

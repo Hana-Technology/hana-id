@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { CliError } from '../lib/cli.ts';
 import {
   type InstantSigninDeps,
+  type RelayerKeyEntry,
   contractHasFingerprintViews,
   instantSigninRelease,
   instantSigninReplay,
@@ -14,17 +15,23 @@ import {
   instantSigninStopSending,
   parseOnOff,
   parseReason,
+  sessionKeysMissingWrite,
   setSwitchSql,
 } from '../lib/admin-instant-signin.ts';
 import { assertCommandPositionals } from '../lib/admin-args.ts';
 import { newHotDb } from './hot-db.ts';
 
-const M = { name: 'sandbox-test', signer: 'signer.example' };
+const M = { name: 'sandbox-test', signer: 'signer.example', relayer: 'relayer.example' };
 const NOW = Date.UTC(2026, 11, 8, 12);
 
 let db: DatabaseSync;
 let out: string[];
 let views: boolean | Error;
+let relayerKeys: RelayerKeyEntry[] | Error;
+let sponsors: string[] | null | Error;
+const SESSION_BEFORE = ['create_session', 'create_session_and_derive', 'derive_key', 'revoke_session', 'link_identity', 'cancel_link', 'unlink_identity'];
+const SESSION_AFTER = [...SESSION_BEFORE, 'record_wallet_fingerprints'];
+const fc = (pk: string, receiver: string, methods: string[]): RelayerKeyEntry => ({ public_key: pk, access_key: { permission: { FunctionCall: { receiver_id: receiver, method_names: methods } } } });
 let ids: number;
 
 /** Runs a command as wrangler would: every statement in turn, the last one's rows back. */
@@ -40,6 +47,14 @@ const deps = (): InstantSigninDeps => ({
     if (views instanceof Error) throw views;
     return views;
   },
+  relayerKeys: async () => {
+    if (relayerKeys instanceof Error) throw relayerKeys;
+    return relayerKeys;
+  },
+  contractSponsors: async () => {
+    if (sponsors instanceof Error) throw sponsors;
+    return sponsors;
+  },
   now: () => NOW,
   log: (line) => out.push(line),
   actor: { id: 'cli:tester' },
@@ -52,7 +67,9 @@ beforeEach(() => {
   db = newHotDb();
   out = [];
   views = true;
+  relayerKeys = [fc('ed25519:s1', M.signer, SESSION_AFTER), fc('ed25519:s2', M.signer, SESSION_AFTER), fc('ed25519:o1', M.signer, ['propose_change', 'cancel_change'])];
   ids = 0;
+  sponsors = ['other.example', M.relayer];
 });
 
 describe('instant-signin:on|off', () => {
@@ -85,8 +102,51 @@ describe('instant-signin:on|off', () => {
     expect(value()).toBe(0);
   });
 
+  it('on is refused unless the relayer is a contract sponsor (re-review B5: a function-call key can’t attach the storage deposit), or when the sponsors can’t be read', async () => {
+    sponsors = ['other.example'];
+    await expect(instantSigninSet(M, 'instant_signin', true, { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/relayer\.example is not a contract sponsor/u);
+    sponsors = null; // an answer without the field
+    await expect(instantSigninSet(M, 'instant_signin', true, { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/not a contract sponsor/u);
+    sponsors = new Error('rpc down');
+    await expect(instantSigninSet(M, 'instant_signin', true, { reason: 'r', yes: false, where: 'x' }, deps())).rejects.toThrow(/Could not read the contract's sponsors/u);
+    expect(value()).toBeUndefined();
+    sponsors = [M.relayer];
+    expect(await instantSigninSet(M, 'instant_signin', true, { reason: 'r', yes: true, where: 'x' }, deps())).toBe(true);
+  });
+
+  it('on is refused until every session-pool key can relay record_wallet_fingerprints (the access-key change), or when the keys can’t be read', async () => {
+    // One key swapped, one not: refused, naming the one left, with the command to run.
+    relayerKeys = [fc('ed25519:s1', M.signer, SESSION_AFTER), fc('ed25519:s2', M.signer, SESSION_BEFORE), { public_key: 'ed25519:full', access_key: { permission: 'FullAccess' } }];
+    await expect(instantSigninSet(M, 'instant_signin', true, { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/can't relay record_wallet_fingerprints yet \(ed25519:s2\): run deploy-contract sandbox-test/u);
+    // No session-pool key at all (only owner and Home keys, or keys for another contract).
+    relayerKeys = [fc('ed25519:o1', M.signer, ['propose_change']), fc('ed25519:h1', M.signer, ['create_session_and_derive']), fc('ed25519:x', 'other.example', SESSION_AFTER)];
+    await expect(instantSigninSet(M, 'instant_signin', true, { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/no session-pool key/u);
+    relayerKeys = new Error('rpc down');
+    await expect(instantSigninSet(M, 'instant_signin', true, { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/Could not read the relayer account's keys/u);
+    // A dry run is refused the same way (the checks come first).
+    relayerKeys = [fc('ed25519:s1', M.signer, SESSION_BEFORE)];
+    await expect(instantSigninSet(M, 'instant_signin', true, { reason: 'r', yes: false, where: 'x' }, deps())).rejects.toThrow(/can't relay/u);
+    expect(value()).toBeUndefined();
+    // Off and the member pin rule never look at the keys.
+    expect(await instantSigninSet(M, 'member_pin_rule', true, { reason: 'r', yes: true, where: 'x' }, deps())).toBe(true);
+    expect(await instantSigninSet(M, 'instant_signin', false, { reason: 'r', yes: true, where: 'x' }, deps())).toBe(false); // already off: no throw
+    // After the swap: on.
+    relayerKeys = [fc('ed25519:s1', M.signer, SESSION_AFTER)];
+    expect(await instantSigninSet(M, 'instant_signin', true, { reason: 'r', yes: true, where: 'x' }, deps())).toBe(true);
+    expect(value()).toBe(1);
+  });
+
+  it('sessionKeysMissingWrite classifies the session pool by derive_key, from the public list only', () => {
+    expect(sessionKeysMissingWrite([fc('ed25519:s1', M.signer, SESSION_AFTER)], M.signer)).toBeNull();
+    expect(sessionKeysMissingWrite([fc('ed25519:s1', M.signer, SESSION_BEFORE), fc('ed25519:s2', M.signer, SESSION_AFTER)], M.signer)).toEqual(['ed25519:s1']);
+    expect(sessionKeysMissingWrite([], M.signer)).toEqual(['(no session-pool key on the relayer account)']);
+    // A later allowlist state (no create_session) is still the session pool.
+    expect(sessionKeysMissingWrite([fc('ed25519:s1', M.signer, SESSION_AFTER.filter((x) => x !== 'create_session'))], M.signer)).toBeNull();
+  });
+
   it('the member pin rule has its own switch and audit line, with no checks', async () => {
     views = false;
+    relayerKeys = new Error('never read');
     expect(await instantSigninSet(M, 'member_pin_rule', true, { reason: 'decision 16', yes: true, where: 'x' }, deps())).toBe(true);
     expect(value('member_pin_rule')).toBe(1);
     expect(value()).toBeUndefined();
@@ -326,9 +386,31 @@ describe('instant-signin:status', () => {
     expect(text).toContain('records: disputed 1');
     expect(text).toContain('1 disputed record(s)');
     expect(text).toContain('contract has the fingerprint views: yes (v5)');
+    expect(text).toContain('session-pool keys can relay the write: yes');
+    expect(text).toContain('the relayer is a contract sponsor: yes');
     expect(text).toContain('instant_signin → on by cli:tester: go');
     // No address or salt is ever shown.
     expect(text).not.toContain('0xA');
+  });
+
+  it('says when the relayer is not a contract sponsor, or that the sponsors could not be read (B5)', async () => {
+    sponsors = ['other.example'];
+    await instantSigninStatus(M, 'x', deps());
+    expect(out.join('\n')).toContain('the relayer is a contract sponsor: no (set_sponsors must list relayer.example');
+    out = [];
+    sponsors = new Error('down');
+    await instantSigninStatus(M, 'x', deps());
+    expect(out.join('\n')).toContain('the relayer is a contract sponsor: unknown (the RPC did not answer)');
+  });
+
+  it('shows which session-pool keys still need the access-key change, or that the keys could not be read', async () => {
+    relayerKeys = [fc('ed25519:s1', M.signer, SESSION_BEFORE)];
+    await instantSigninStatus(M, 'x', deps());
+    expect(out.join('\n')).toContain('session-pool keys can relay the write: no (ed25519:s1: run deploy-contract sandbox-test --yes');
+    out = [];
+    relayerKeys = new Error('down');
+    await instantSigninStatus(M, 'x', deps());
+    expect(out.join('\n')).toContain('session-pool keys can relay the write: unknown (the RPC did not answer)');
   });
 });
 

@@ -46,6 +46,7 @@ import { LEAD_TIMES_SQL, type ObservationRow, leadTimesReport } from './lib/admi
 import { appSettings, defaultAppSettingsDeps, settingsAppArg } from './lib/admin-settings.ts';
 import {
   type InstantSigninDeps,
+  type RelayerKeyEntry,
   contractHasFingerprintViews,
   instantSigninRelease,
   instantSigninReplay,
@@ -459,6 +460,11 @@ async function main(): Promise<void> {
       const deps: InstantSigninDeps = {
         d1: (statement) => d1Execute(m, statement, { remote }),
         contractHasViews: () => contractHasFingerprintViews(new NearRpc(m.rpc), m.signer),
+        relayerKeys: () => new NearRpc(m.rpc).accessKeys(m.relayer) as Promise<RelayerKeyEntry[]>,
+        contractSponsors: async () => {
+          const s = (await new NearRpc(m.rpc).view<{ sponsors?: unknown } | null>(m.signer, 'get_config', {}))?.sponsors;
+          return Array.isArray(s) ? s.filter((x): x is string => typeof x === 'string') : null;
+        },
         now: () => Date.now(),
         log: (line) => console.log(line),
         actor: ids.actor,

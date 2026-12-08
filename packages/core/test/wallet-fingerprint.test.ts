@@ -61,7 +61,7 @@ const VECTORS_FILE = new URL('vectors/wallet-fingerprint-v1.json', import.meta.u
  * The vector file's SHA-256. A change here is a change of the layout the contract, the API and the vault share: it
  * needs a new text version ("…/v2"), not an edit of v1, once anything has been written on chain.
  */
-const VECTORS_SHA256 = '4c9eb11114eea244eca1ee6fc9c45d5e83ef71016d310e95ff3b8cd53fbf297d';
+const VECTORS_SHA256 = '81757d64689e5299bc374d0c4620675092f330a150d702925223fcc4f74c6ff8';
 
 interface EntryVectorInput {
   signer: string;
@@ -335,7 +335,11 @@ describe('the write', () => {
   });
 
   it('refused_signatures: each verifies as the vectors say for TypeScript, and the contract refuses every one (D987)', () => {
-    expect(V.refused_signatures).toHaveLength(16);
+    expect(V.refused_signatures).toHaveLength(17);
+    // B3: the R-with-a-small-order-part vector passes noble's cofactored check alone; the verifier refuses it.
+    const torsion = V.refused_signatures.find((r) => r.title.startsWith('the valid key with R moved by a point of order 2'))!;
+    expect(ed25519.verify(fromHex(torsion.signature_hex), fromHex(torsion.message_hex), fromHex(torsion.public_key_hex), { zip215: false })).toBe(true);
+    expect(verifyWalletFingerprintWrite(fromHex(torsion.public_key_hex), writeInput(V.writes.three.input), fromHex(torsion.signature_hex))).toBe(false);
     for (const r of V.refused_signatures) {
       const w = V.writes[r.write];
       expect(r.message_hex, r.title).toBe(w.message_hex);
@@ -347,6 +351,28 @@ describe('the write', () => {
     const small = V.refused_signatures.find((r) => r.title.startsWith('a small-order public key (the identity point)'))!;
     expect(ed25519.verify(fromHex(small.signature_hex), fromHex(small.message_hex), fromHex(small.public_key_hex), { zip215: true })).toBe(true);
     expect(ed25519.verify(fromHex(small.signature_hex), fromHex(small.message_hex), fromHex(small.public_key_hex), { zip215: false })).toBe(false);
+  });
+
+  it('refuses a signature whose R carries a small-order part: noble (cofactored) accepts it, the contract’s env::ed25519_verify (cofactorless) refuses it (re-review B3)', () => {
+    const P = ed25519.ExtendedPoint;
+    const L = ed25519.CURVE.n;
+    const le = (b: Uint8Array) => b.reduceRight((n, x) => (n << 8n) | BigInt(x), 0n);
+    const bytes = (n: bigint) => Uint8Array.from({ length: 32 }, (_, j) => Number((n >> BigInt(8 * j)) & 255n));
+    const seed = new Uint8Array(32).fill(7);
+    const { scalar: a, pointBytes: pk } = ed25519.utils.getExtendedPublicKey(seed);
+    const input = writeInput(V.writes.three.input);
+    const message = walletFingerprintWriteMessage(input);
+    // The point of order 2, (0, −1): R' = rB + T.
+    const T = P.fromHex('ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f');
+    expect(T.isSmallOrder()).toBe(true);
+    const r = 123456789n;
+    const rTorsion = P.BASE.multiply(r).add(T).toRawBytes();
+    const k = le(createHash('sha512').update(rTorsion).update(pk).update(message).digest()) % L;
+    const sig = new Uint8Array([...rTorsion, ...bytes((r + k * a) % L)]);
+    expect(ed25519.verify(sig, message, pk, { zip215: false })).toBe(true);
+    expect(verifyWalletFingerprintWrite(pk, input, sig)).toBe(false);
+    // The same key's ordinary signature still passes both checks.
+    expect(verifyWalletFingerprintWrite(pk, input, ed25519.sign(message, seed))).toBe(true);
   });
 
   it('refuses the keys the contract refuses (D987): the small-order list, y >= p, every weak-key vector; not ordinary keys', () => {

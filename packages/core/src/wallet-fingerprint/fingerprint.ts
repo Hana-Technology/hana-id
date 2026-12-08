@@ -48,6 +48,7 @@
 // account id (64 lowercase hex). Anything else is refused, never normalised: a non-canonical form would hash to another
 // entry, and a later reader would see that as a mismatch, not as a typo.
 import { ed25519 } from '@noble/curves/ed25519';
+import { sha512 } from '@noble/hashes/sha512';
 import { STRKEY_VERSION, checksumEvmAddress, decodeStrKey, isNearAccountId, isNearImplicitAccountId, parseEvmAddress } from '../addresses.ts';
 import { type Bytes, borshString, concatBytes, sha256, toBytes, u32le, utf8, utf8Length, zero } from '../bytes.ts';
 import { KEY_INDEX_LIMIT, sessionMessage } from '../layouts.ts';
@@ -226,6 +227,24 @@ export function walletFingerprintWritePayload(i: WalletFingerprintWriteInput): B
 export const walletFingerprintWriteMessage = (i: WalletFingerprintWriteInput): Bytes => sessionMessage(WALLET_FINGERPRINT_WRITE_COUNTER, walletFingerprintWritePayload(i));
 
 /**
+ * The cofactorless Ed25519 equation, as the contract's `env::ed25519_verify` checks it (ed25519-dalek's `verify`,
+ * which compares encodings): the encoding of [S]B − [k]A must be R's bytes exactly, k = SHA-512(R ‖ A ‖ M) mod L.
+ * @noble/curves checks the cofactored equation, which also accepts a signature whose R (or A) carries a small-order
+ * part; the contract refuses those (re-review of PR 248, B3: verified on near-sdk's unit-test host). Public data only,
+ * so variable time is fine. Call after noble's check (which has already refused non-canonical encodings and S ≥ L).
+ */
+function cofactorlessHolds(signature: Uint8Array, message: Uint8Array, publicKey: Uint8Array): boolean {
+  const P = ed25519.ExtendedPoint;
+  const L = ed25519.CURVE.n;
+  const le = (b: Uint8Array): bigint => b.reduceRight((n, x) => (n << 8n) | BigInt(x), 0n);
+  const r = signature.subarray(0, 32);
+  const s = le(signature.subarray(32, 64));
+  const k = le(sha512(concatBytes(r, publicKey, message))) % L;
+  const expected = P.BASE.multiplyUnsafe(s).subtract(P.fromHex(publicKey).multiplyUnsafe(k)).toRawBytes();
+  return expected.length === 32 && expected.every((b, j) => b === r[j]);
+}
+
+/**
  * The Ed25519 public keys the contract refuses as session keys (D987; `contracts/hana-signer/src/sessions.rs`
  * `SMALL_ORDER_ED25519_KEYS`): the eight small-order points in their canonical encodings, then the identity and the
  * order-2 point (x = 0) with the sign bit set. Hex, little-endian as sent.
@@ -263,18 +282,20 @@ export function isWeakEd25519PublicKey(key: Uint8Array): boolean {
 
 /**
  * True when `signature` is the session key's (raw 32-byte Ed25519 public key) over walletFingerprintWriteMessage(i).
- * False for any malformed input, and for a key the contract refuses (`isWeakEd25519PublicKey`, D987). The check is
- * @noble/curves' with zip215 off: A and R must be canonical encodings, 0 ≤ S < L, a small-order public key is refused,
- * and the equation is the cofactored one. The contract checks with NEAR's `env::ed25519_verify` (cofactorless, which
- * alone accepts the identity point with the trivial signature) after its own weak-key refusal; the vectors'
- * `refused_signatures` are refused by both, pinned by the contract's tests.
+ * False for any malformed input, and for a key the contract refuses (`isWeakEd25519PublicKey`, D987). Two checks,
+ * both needed: @noble/curves' with zip215 off (A and R canonical encodings, 0 ≤ S < L, a small-order public key
+ * refused, the cofactored equation), then the cofactorless equation (cofactorlessHolds), so a signature the API relays
+ * is one the contract's `env::ed25519_verify` accepts too: a signature whose R has a small-order part passes noble but
+ * fails on chain, which would spend a relay on a refusal (re-review of PR 248, B3). The vectors' `refused_signatures`
+ * are refused by both, pinned by the contract's tests.
  */
 export function verifyWalletFingerprintWrite(sessionPublicKey: Uint8Array, i: WalletFingerprintWriteInput, signature: Uint8Array): boolean {
   if (!(sessionPublicKey instanceof Uint8Array) || sessionPublicKey.length !== 32) return false;
   if (isWeakEd25519PublicKey(sessionPublicKey)) return false;
   if (!(signature instanceof Uint8Array) || signature.length !== 64) return false;
   try {
-    return ed25519.verify(signature, walletFingerprintWriteMessage(i), sessionPublicKey, { zip215: false });
+    const message = walletFingerprintWriteMessage(i);
+    return ed25519.verify(signature, message, sessionPublicKey, { zip215: false }) && cofactorlessHolds(signature, message, sessionPublicKey);
   } catch {
     return false;
   }

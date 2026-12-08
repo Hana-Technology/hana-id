@@ -32,6 +32,8 @@ export const USAGE_ENDPOINT: Readonly<Record<string, UsageEndpoint>> = {
   '/v1/home/login': 'home_login',
   /** Passport Home's cancel of a waiting link (D902): a scope and no app, relayed from the session pool; Journear's own org. */
   '/v1/home/link/cancel': 'home_link_cancel',
+  /** Instant sign-in's fingerprint write (D982): the app's org, relayed from the session pool (record_wallet_fingerprints). */
+  '/v1/wallets/fingerprints': 'wallet_fingerprints',
 };
 
 /** What a relay sent, as the ledger records it. */

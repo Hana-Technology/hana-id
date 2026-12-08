@@ -464,7 +464,7 @@ describe('RelayerKey Durable Object', () => {
     const near = new NearMock();
     near.install();
     expect(POOL_METHODS).toEqual({
-      session: ['create_session', 'create_session_and_derive', 'derive_key', 'revoke_session', 'link_identity', 'cancel_link', 'unlink_identity'],
+      session: ['create_session', 'create_session_and_derive', 'derive_key', 'revoke_session', 'link_identity', 'cancel_link', 'unlink_identity', 'record_wallet_fingerprints'],
       owner: ['propose_change', 'cancel_change', 'remove_client', 'disable_shared_login', 'execute_change'],
       home: ['create_session_and_derive'],
     });
@@ -751,7 +751,7 @@ describe('RelayerKey Durable Object', () => {
 describe('gas', () => {
   it('defaults (to measure on testnet) and overrides', () => {
     // D155: the session and link values cover issuer keys of 4096 bits.
-    expect(DEFAULT_GAS_TGAS).toMatchObject({ create_session: 100, create_session_and_derive: 150, derive_key: 60, revoke_session: 20, link_identity: 250, cancel_link: 150, unlink_identity: 150 });
+    expect(DEFAULT_GAS_TGAS).toMatchObject({ create_session: 100, create_session_and_derive: 150, derive_key: 60, revoke_session: 20, link_identity: 250, cancel_link: 150, unlink_identity: 150, record_wallet_fingerprints: 30 });
     // A linked login (create_session_and_derive with link_jwt) gets its own value and override.
     expect(gasFor('create_session_and_derive', {}, { link_jwt: '{}' })).toBe(BigInt(LINKED_LOGIN_TGAS) * TGAS);
     expect(LINKED_LOGIN_TGAS).toBe(250);

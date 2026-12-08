@@ -69,10 +69,10 @@ export class Endpoint {
     return h;
   }
 
-  async round(plan: RoundPlan, tokens: readonly string[], signal: AbortSignal): Promise<RoundOutcome> {
+  async round(plan: RoundPlan, tokens: readonly string[], signal: AbortSignal, soft: ReadonlySet<string> = new Set()): Promise<RoundOutcome> {
     const answer = await this.call((id) => roundBody(id, plan, tokens), signal);
     if ('error' in answer) return classifyError(answer.error, plan.user);
-    return readRound(parseSimulation(answer.result, roundGasLimits(plan, tokens)), plan, tokens);
+    return readRound(parseSimulation(answer.result, roundGasLimits(plan, tokens)), plan, tokens, soft);
   }
 }
 
@@ -184,23 +184,32 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
     if (listed.length > MAX_TOKENS) return { kind: 'too_many', baseBlock: n };
     const [ra, rb] = await both(eps, (e) => e.round(plan, listed, signal));
     if (ra.kind !== 'ok' || rb.kind !== 'ok') return agreeRuns(asRun(ra, n), asRun(rb, n));
-    const ownExtra = (o: { readonly nominated: readonly string[] }) => o.nominated.filter((t) => !listed.includes(t));
-    const extra = [...new Set([...ownExtra(ra), ...ownExtra(rb)])];
-    if (extra.length === 0) return agreeRuns(asRun(ra, n), asRun(rb, n));
+    // Tokens a Transfer log nominated (firm: unreadable means unavailable), then contracts only another log naming the
+    // user nominated (soft: unreadable means left out), each provider's own and then both together.
+    type Ok = Extract<RoundOutcome, { kind: 'ok' }>;
+    const ownFirm = (o: Ok) => o.nominated.filter((t) => !listed.includes(t));
+    const ownSoft = (o: Ok) => o.emitters.filter((t) => !listed.includes(t) && !o.nominated.includes(t));
+    const firm = [...new Set([...ownFirm(ra), ...ownFirm(rb)])];
+    const soft = [...new Set([...ownSoft(ra), ...ownSoft(rb)])].filter((t) => !firm.includes(t));
+    if (firm.length + soft.length === 0) return agreeRuns(asRun(ra, n), asRun(rb, n));
 
     // 4. Round 2: the nominated tokens too.
-    const tokens = [...listed, ...extra];
+    const tokens = [...listed, ...firm, ...soft];
     if (tokens.length > MAX_TOKENS) {
       // Too many only when each provider is over the cap on its own; otherwise one of them nominated tokens the other
       // didn't (their logs differ), which alone can't be allowed to turn into the amber line.
-      const over = (o: { readonly nominated: readonly string[] }) => listed.length + new Set(ownExtra(o)).size > MAX_TOKENS;
+      const over = (o: Ok) => listed.length + new Set([...ownFirm(o), ...ownSoft(o)]).size > MAX_TOKENS;
       return over(ra) && over(rb) ? { kind: 'too_many', baseBlock: n } : { kind: 'unavailable', why: 'malformed' };
     }
-    const [sa, sb] = await both(eps, (e) => e.round(plan, tokens, signal));
+    const softSet = new Set(soft);
+    const [sa, sb] = await both(eps, (e) => e.round(plan, tokens, signal, softSet));
+    const firmRead = [...listed, ...firm];
     for (const [s, r] of [[sa, ra], [sb, rb]] as const) {
       if (s.kind === 'unavailable') return s;
       // The same call on the same state: it can't fail now, nominate a token it didn't before or change its logs.
-      if (s.kind !== 'ok' || s.unmeasured !== r.unmeasured || s.nominated.some((t) => !tokens.includes(t))) throw new Malformed('round 2 differs from round 1');
+      if (s.kind !== 'ok' || s.unmeasured !== r.unmeasured || s.nominated.some((t) => !firmRead.includes(t)) || s.emitters.some((t) => !tokens.includes(t))) {
+        throw new Malformed('round 2 differs from round 1');
+      }
     }
     return agreeRuns(asRun(sa, n), asRun(sb, n));
   }

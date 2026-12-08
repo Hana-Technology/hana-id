@@ -67,8 +67,9 @@ describe('the module in the package', () => {
   });
 
   // A static or dynamic import, a re-export or a require of the module, with any quote (review of PR 230: the first
-  // scan saw only single-quoted static imports).
-  const PREVIEW_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)(['"`])[^'"`]*(?:@hana-id\/core\/evm-preview|\/evm-preview\/)[^'"`]*\1/u;
+  // scan saw only single-quoted static imports), also of its directory without a slash (`'../evm-preview'`: the
+  // re-review).
+  const PREVIEW_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)(['"`])[^'"`]*(?:@hana-id\/core\/evm-preview|\/evm-preview(?:\/|(?=\1)))[^'"`]*\1/u;
 
   it('the scan sees every way to import it, and not a mere mention', () => {
     for (const yes of [
@@ -81,8 +82,11 @@ describe('the module in the package', () => {
       'const m = await import(`@hana-id/core/evm-preview`);',
       "import '../../src/evm-preview/index.ts';",
       "const m = require('@hana-id/core/evm-preview');",
+      "import { previewSource } from '../evm-preview';",
+      "export { previewView } from './evm-preview';",
+      'const m = await import("../../src/evm-preview");',
     ]) expect(PREVIEW_IMPORT.test(yes), yes).toBe(true);
-    for (const no of ["'packages/core/src/evm-preview/',", '// see @hana-id/core/evm-preview', "import { x } from '@hana-id/core/decode';"]) expect(PREVIEW_IMPORT.test(no), no).toBe(false);
+    for (const no of ["'packages/core/src/evm-preview/',", '// see @hana-id/core/evm-preview', "import { x } from '@hana-id/core/decode';", "import { evmPreviewProbe } from './lib/evm-preview-probe.ts';"]) expect(PREVIEW_IMPORT.test(no), no).toBe(false);
   });
 
   it('nothing else in the repository imports it but its tests and the probe script', () => {

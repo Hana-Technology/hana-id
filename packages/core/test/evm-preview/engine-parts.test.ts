@@ -173,12 +173,25 @@ describe('one provider\'s round', () => {
       gasUsed: 21_000n,
       feePaidWei: fee,
       nominated: [],
+      emitters: [],
       unmeasured: false,
       deltas: [
         { asset: { kind: 'native' }, before: E, after: E - 3n - fee },
         { asset: { kind: 'erc20', token: USDC_CHECKSUMMED }, before: 7n, after: 2n },
       ],
     });
+  });
+
+  it('an emitter (soft) that can\'t be read, before or after, is left out; the others stay (the re-review of PR 230)', () => {
+    const EMITTER = '0x5555555555555555555555555555555555555555';
+    for (const [before, after] of [[null, 5n], [5n, null], [null, null]] as const) {
+      const out = readRound(sim([read(reading(1n, [7n, before])), user(), read(reading(1n, [2n, after]))]), p, [LISTED_USDC, EMITTER], new Set([EMITTER]));
+      expect(out.kind).toBe('ok');
+      if (out.kind === 'ok') expect(out.deltas.map((d) => (d.asset.kind === 'native' ? 'native' : d.asset.token.toLowerCase()))).toEqual(['native', LISTED_USDC.toLowerCase()]);
+    }
+    // Readable: it is a row like any other.
+    const read2 = readRound(sim([read(reading(1n, [7n, 9n])), user(), read(reading(1n, [2n, 4n]))]), p, [LISTED_USDC, EMITTER], new Set([EMITTER]));
+    expect(read2.kind === 'ok' && read2.deltas.length).toBe(3);
   });
 
   it('refuses a block or a reading that isn\'t exactly what was asked for; another chain is "chain"', () => {
@@ -203,6 +216,7 @@ describe('one provider\'s round', () => {
 
   it('a token that couldn\'t be read: unavailable; a failed user call: would fail, whatever the tokens', () => {
     expect(readRound(sim([read(reading(1n, [null])), user(), read(reading(1n, [5n]))]), p, [LISTED_USDC])).toEqual({ kind: 'unavailable', why: 'unsupported' });
+    expect(readRound(sim([read(reading(1n, [5n])), user(), read(reading(1n, [null]))]), p, [LISTED_USDC])).toEqual({ kind: 'unavailable', why: 'unsupported' });
     expect(readRound(sim([read(reading(1n, [null])), user({ ok: false, errorMessage: 'execution reverted' }), read(reading(1n, [null]))]), p, [LISTED_USDC])).toEqual({ kind: 'failed', why: 'revert' });
     expect(readRound(sim([read(reading(1n, [])), user({ ok: false, errorMessage: 'out of gas' }), read(reading(1n, []))]), p, [])).toEqual({ kind: 'failed', why: 'out_of_gas' });
     expect(readRound(sim([read(reading(1n, [])), user({ ok: false, gasUsed: p.tx.gasLimit, errorMessage: 'execution failed' }), read(reading(1n, []))]), p, [])).toEqual({ kind: 'failed', why: 'out_of_gas' });

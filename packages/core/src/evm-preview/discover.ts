@@ -26,7 +26,7 @@ export function nominateTokens(logs: readonly SimLog[], user: string): string[] 
   const out: string[] = [];
   for (const log of logs) {
     if (log.address === NATIVE_LOG_ADDRESS) continue;
-    if (log.topics.length !== 3 || log.topics[0] !== TRANSFER_TOPIC) continue;
+    if (!isErc20Transfer(log)) continue;
     if (log.topics[1] !== me && log.topics[2] !== me) continue;
     if (!out.includes(log.address)) out.push(log.address);
   }
@@ -34,43 +34,66 @@ export function nominateTokens(logs: readonly SimLog[], user: string): string[] 
 }
 
 /**
- * Events of changes the engine doesn't measure (it reads only coin and ERC-20 balances), each with the topic count of
- * its standard shape and the topics (by index) that name an account of the user's: a log of one of these events that
- * names the user there, or that doesn't have the standard shape (it can't be attributed), means the run is partial.
- * The topics are keccak256 of the signatures (test/evm-preview/review-230.test.ts checks them).
+ * Standard events with the topic counts of their standard shapes: a log of one of these with another count can't be
+ * attributed (it may be the user's), so it makes the run partial whoever it names. The topics are keccak256 of the
+ * signatures (test/evm-preview/review-230.test.ts checks them).
  */
-const UNMEASURED_EVENTS: readonly { readonly topic: string; readonly topics: readonly number[]; readonly user: readonly number[] }[] = [
-  // ERC-20 Approval(owner, spender, value) has 3 topics, ERC-721 Approval(owner, approved, tokenId) 4: the owner.
-  { topic: '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925', topics: [3, 4], user: [1] },
-  // ApprovalForAll(owner, operator, approved) (ERC-721, ERC-1155): the owner.
-  { topic: '0x17307eab39ab6107e8899845ad3d59bd9653f200f220920489ca2b5937696c31', topics: [3], user: [1] },
-  // ERC-721 Transfer(from, to, tokenId): 4 topics (3 is ERC-20's, measured; any other count can't be attributed).
-  { topic: TRANSFER_TOPIC, topics: [3, 4], user: [1, 2] },
+const STANDARD_SHAPES: readonly { readonly topic: string; readonly topics: readonly number[] }[] = [
+  // ERC-20 Approval(owner, spender, value) has 3 topics, ERC-721 Approval(owner, approved, tokenId) 4.
+  { topic: '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925', topics: [3, 4] },
+  // ApprovalForAll(owner, operator, approved) (ERC-721, ERC-1155).
+  { topic: '0x17307eab39ab6107e8899845ad3d59bd9653f200f220920489ca2b5937696c31', topics: [3] },
+  // Transfer(from, to, …): ERC-20's (3 topics, measured) and ERC-721's (4).
+  { topic: TRANSFER_TOPIC, topics: [3, 4] },
   // ERC-1155 TransferSingle(operator, from, to, id, value) and TransferBatch(operator, from, to, ids, values).
-  { topic: '0xc3d58168c5ae7397731d063d5bbf3d657854427343f4c083240f7aacaa2d0f62', topics: [4], user: [2, 3] },
-  { topic: '0x4a39dc06d4c0dbc64b70af90fd698a233a518aa5d07e595d983b8c0526c8f7fb', topics: [4], user: [2, 3] },
+  { topic: '0xc3d58168c5ae7397731d063d5bbf3d657854427343f4c083240f7aacaa2d0f62', topics: [4] },
+  { topic: '0x4a39dc06d4c0dbc64b70af90fd698a233a518aa5d07e595d983b8c0526c8f7fb', topics: [4] },
   // Permit2's Approval(owner, token, spender, amount, expiration) and Permit(owner, token, spender, amount,
-  // expiration, nonce): the owner.
-  { topic: '0xda9fa7c1b00402c17d0161b249b1ab8bbec047c5a52207b9c112deffd817036b', topics: [4], user: [1] },
-  { topic: '0xc6a377bfc4eb120024a8ac08eef205be16b817020812c73223e81d1bdb9708ec', topics: [4], user: [1] },
+  // expiration, nonce).
+  { topic: '0xda9fa7c1b00402c17d0161b249b1ab8bbec047c5a52207b9c112deffd817036b', topics: [4] },
+  { topic: '0xc6a377bfc4eb120024a8ac08eef205be16b817020812c73223e81d1bdb9708ec', topics: [4] },
 ];
 
+/** A log the measured balances fully account for: an ERC-20 Transfer (3 topics; nominateTokens reads its token). */
+const isErc20Transfer = (log: SimLog): boolean => log.topics.length === 3 && log.topics[0] === TRANSFER_TOPIC;
+
+/** Whether the log names the user's address in any topic (the event's own topic 0 included: anonymous events). */
+const namesUser = (log: SimLog, me: string): boolean => log.topics.some((t) => t === me);
+
 /**
- * Whether the user's call logged a change the engine doesn't measure: an allowance or operator granted by the user, a
- * collectible or multi-token moving from or to the user, or a log of one of those events it can't attribute (another
- * number of topics). The coin's synthetic logs are left out; a 3-topic Transfer is ERC-20's (nominateTokens).
+ * Whether the user's call logged a change the engine may not have measured: any log that names the user's address in
+ * any topic, other than an ERC-20 Transfer (its token is read) and the coin's synthetic logs (the coin is always read).
+ * That covers allowances, operators (ERC-721, ERC-1155, ERC-777, ERC-6909), Permit2, collectibles, ERC-6909 transfers,
+ * ownership and roles, and a wrapped coin's Deposit and Withdrawal, without a list of events to keep current. Also a
+ * log of a standard event (STANDARD_SHAPES) with another number of topics, whoever it names: it can't be attributed.
+ * A change made with no log at all can't be seen here (D976: the known gaps).
  */
 export function unmeasuredChange(logs: readonly SimLog[], user: string): boolean {
   const me = word(user);
   for (const log of logs) {
     if (log.address === NATIVE_LOG_ADDRESS) continue;
-    const event = UNMEASURED_EVENTS.find((e) => e.topic === log.topics[0]);
-    if (!event) continue;
-    if (!event.topics.includes(log.topics.length)) return true;
-    if (event.topic === TRANSFER_TOPIC && log.topics.length === 3) continue;
-    if (event.user.some((i) => log.topics[i] === me)) return true;
+    const shape = STANDARD_SHAPES.find((e) => e.topic === log.topics[0]);
+    if (shape && !shape.topics.includes(log.topics.length)) return true;
+    if (!isErc20Transfer(log) && namesUser(log, me)) return true;
   }
   return false;
+}
+
+/**
+ * The contracts (lowercase, first-seen order, no repeats) that emitted a log naming the user's address in any topic,
+ * other than an ERC-20 Transfer (nominateTokens has those) and the coin's synthetic logs. Their balances are read too,
+ * where they can be: a wrapped coin's Withdrawal(user) has no Transfer log, and its balance is the token that left.
+ * A contract that isn't a token (no readable balanceOf) is dropped from the reading, never fails the run; the log
+ * itself already made the run partial (unmeasuredChange).
+ */
+export function nominateEmitters(logs: readonly SimLog[], user: string): string[] {
+  const me = word(user);
+  const out: string[] = [];
+  for (const log of logs) {
+    if (log.address === NATIVE_LOG_ADDRESS || isErc20Transfer(log) || !namesUser(log, me)) continue;
+    if (!out.includes(log.address)) out.push(log.address);
+  }
+  return out;
 }
 
 /** Error(string)'s selector. */

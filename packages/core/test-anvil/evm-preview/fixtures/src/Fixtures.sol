@@ -240,3 +240,81 @@ contract OriginToken {
         return tx.origin.balance;
     }
 }
+
+/// A drainer whose entry point is named `transferFrom` (the re-review of PR 230): it takes all of `from`'s tokens it
+/// was once approved for, whatever amount the call names. A preview skipped by selector would never show it.
+contract NamedDrainer {
+    PlainToken public token;
+
+    function aim(PlainToken t) external {
+        token = t;
+    }
+
+    function transferFrom(address from, address to, uint256) external returns (bool) {
+        return token.transferFrom(from, to, token.balanceOf(from));
+    }
+}
+
+/// Changes that name the user in a log but move no coin or ERC-20 balance (the re-review of PR 230), each from a call
+/// no decoder knows: an ERC-777 operator, ownership, an ERC-6909 operator and transfer, a role. Not a token (no
+/// `balanceOf(address)`): the engine's reading of it as an emitter is dropped. `quietly` changes the owner with no log
+/// at all: a change the engine can't see (D976's known gaps).
+contract Registry {
+    address public owner;
+    mapping(address => mapping(address => bool)) public isOperator;
+    mapping(bytes32 => mapping(address => bool)) public hasRole;
+
+    event AuthorizedOperator(address indexed operator, address indexed holder);
+    event OwnershipTransferred(address indexed previousOwner, address indexed newOwner);
+    event OperatorSet(address indexed owner, address indexed spender, bool approved);
+    event Transfer(address caller, address indexed sender, address indexed receiver, uint256 indexed id, uint256 amount);
+    event RoleGranted(bytes32 indexed role, address indexed account, address indexed sender);
+
+    function enlist(address operator) external {
+        isOperator[msg.sender][operator] = true;
+        emit AuthorizedOperator(operator, msg.sender);
+    }
+
+    function handOver(address to) external {
+        owner = to;
+        emit OwnershipTransferred(msg.sender, to);
+    }
+
+    function allow(address spender) external {
+        isOperator[msg.sender][spender] = true;
+        emit OperatorSet(msg.sender, spender, true);
+    }
+
+    function pass(address to, uint256 id, uint256 amount) external {
+        emit Transfer(msg.sender, msg.sender, to, id, amount);
+    }
+
+    function promote(address account) external {
+        hasRole[bytes32(0)][account] = true;
+        emit RoleGranted(bytes32(0), account, msg.sender);
+    }
+
+    function quietly(address to) external {
+        owner = to;
+    }
+}
+
+/// A wrapped coin as WETH9 is: Deposit and Withdrawal events, no Transfer log for either.
+contract WrappedCoin {
+    mapping(address => uint256) public balanceOf;
+
+    event Deposit(address indexed dst, uint256 wad);
+    event Withdrawal(address indexed src, uint256 wad);
+
+    function deposit() external payable {
+        balanceOf[msg.sender] += msg.value;
+        emit Deposit(msg.sender, msg.value);
+    }
+
+    function withdraw(uint256 wad) external {
+        balanceOf[msg.sender] -= wad;
+        (bool ok, ) = msg.sender.call{value: wad}("");
+        require(ok, "send");
+        emit Withdrawal(msg.sender, wad);
+    }
+}

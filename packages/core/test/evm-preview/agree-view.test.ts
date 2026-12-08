@@ -153,11 +153,11 @@ describe('previewView', () => {
   it('each outcome', () => {
     const s = summary(UNKNOWN_CALL);
     const v = (run: PreviewRun | 'loading') => previewView(s, UNKNOWN_CALL, run);
-    expect(v('loading')).toEqual({ basis: 'estimate', rows: [], lines: [{ level: 'muted', code: 'loading' }] });
+    expect(v('loading')).toEqual({ basis: 'estimate', complete: false, rows: [], lines: [{ level: 'muted', code: 'loading' }] });
     expect(v({ kind: 'unavailable', why: 'network' }).lines).toEqual([{ level: 'muted', code: 'unavailable' }]);
     expect(v({ kind: 'disagree' }).lines).toEqual([{ level: 'warning', code: 'disagree' }]);
     expect(v({ kind: 'too_many', baseBlock: 1n }).lines).toEqual([{ level: 'warning', code: 'too_many' }]);
-    expect(v({ kind: 'reverted', baseBlock: 1n, why: 'revert', reason: 'nope' })).toEqual({ basis: 'estimate', rows: [], lines: [{ level: 'warning', code: 'would_fail' }], reason: 'nope' });
+    expect(v({ kind: 'reverted', baseBlock: 1n, why: 'revert', reason: 'nope' })).toEqual({ basis: 'estimate', complete: false, rows: [], lines: [{ level: 'warning', code: 'would_fail' }], reason: 'nope' });
     expect(v({ kind: 'reverted', baseBlock: 1n, why: 'insufficient_funds' }).lines).toEqual([{ level: 'warning', code: 'would_fail_funds' }]);
     const E = 10n ** 18n;
     const ok = v({ kind: 'ok', baseBlock: 1n, gasUsed: 1n, feePaidWei: 7n, deltas: [
@@ -166,9 +166,10 @@ describe('previewView', () => {
       { asset: { kind: 'erc20', token: USDC_CHECKSUMMED }, before: 50n, after: 25n },
     ] });
     expect(ok.lines).toEqual([]);
+    expect(ok.complete).toBe(true);
     expect(ok.rows).toEqual([
-      { basis: 'estimate', direction: 'out', chain: 'evm', token: { kind: 'listed', symbol: 'USDC', id: USDC_CHECKSUMMED, decimals: 6 }, units: 25n },
-      { basis: 'estimate', direction: 'in', chain: 'evm', token: { kind: 'unlisted', id: UNLISTED }, units: 4n },
+      { basis: 'estimate', complete: true, direction: 'out', chain: 'evm', token: { kind: 'listed', symbol: 'USDC', id: USDC_CHECKSUMMED, decimals: 6 }, units: 25n },
+      { basis: 'estimate', complete: true, direction: 'in', chain: 'evm', token: { kind: 'unlisted', id: UNLISTED }, units: 4n },
     ]);
     // Only the fee: nothing found (quiet).
     expect(v({ kind: 'ok', baseBlock: 1n, gasUsed: 1n, feePaidWei: 7n, deltas: [{ asset: { kind: 'native' }, before: E, after: E - 7n }] }).lines).toEqual([{ level: 'muted', code: 'nothing_found' }]);
@@ -204,6 +205,10 @@ describe('previewView', () => {
       const codes = view.lines.map((l) => l.code);
       // Every row is an estimate, and rows only from a successful run.
       for (const row of view.rows) expect(row.basis).toBe('estimate');
+      // Complete only for a complete successful run (these calls' selectors don't force partial), and every row says
+      // the same as its view.
+      expect(view.complete).toBe(run.kind === 'ok');
+      for (const row of view.rows) expect(row.complete).toBe(view.complete);
       if (run.kind !== 'ok' && run.kind !== 'partial') expect(view.rows).toEqual([]);
       // A partial run always says not every change was measured, and is never "nothing found".
       if (run.kind === 'partial') {
@@ -243,7 +248,7 @@ describe('previewView', () => {
   });
 
   it('an estimate can\'t be put among the exact rows (types), and NO_PREVIEW is frozen', () => {
-    const est: EstimatedMovement = { basis: 'estimate', direction: 'out', chain: 'evm', token: { kind: 'unlisted', id: UNLISTED }, units: 1n };
+    const est: EstimatedMovement = { basis: 'estimate', complete: true, direction: 'out', chain: 'evm', token: { kind: 'unlisted', id: UNLISTED }, units: 1n };
     // @ts-expect-error an estimate is not an exact movement
     const exact: SummaryMovement = est;
     void exact;

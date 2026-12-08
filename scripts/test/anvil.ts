@@ -1,9 +1,8 @@
-// A local anvil for the EVM deploy tests (D849): `anvil --hardfork prague` on a free port of 127.0.0.1, started inside
+// A local anvil for the EVM deploy tests (D849): `anvil --hardfork prague` on a port of 127.0.0.1 it picks itself, started inside
 // the test and stopped after it. Nothing here talks to a public network. Foundry is optional, as for verify's `evm`
 // step: without `anvil` and `cast` on the PATH the tests that need them skip and say why.
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -11,19 +10,6 @@ const runs = (tool: string) => spawnSync(tool, ['--version'], { stdio: 'ignore' 
 
 /** Why the anvil tests can't run here, or null. */
 export const FOUNDRY_MISSING: string | null = runs('anvil') && runs('cast') ? null : 'Foundry not installed (no `anvil`/`cast` on PATH; contracts/evm-delegate/README.md): the anvil tests are skipped';
-
-/** A free TCP port on 127.0.0.1 (the OS picks it; anvil binds it a moment later). */
-export async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const s = createServer();
-    s.once('error', reject);
-    s.listen(0, '127.0.0.1', () => {
-      const addr = s.address();
-      const port = typeof addr === 'object' && addr ? addr.port : 0;
-      s.close(() => resolve(port));
-    });
-  });
-}
 
 export interface Anvil {
   url: string;
@@ -33,23 +19,48 @@ export interface Anvil {
   stop: () => Promise<void>;
 }
 
-/** Starts anvil (Prague) on a free port and waits until it answers eth_chainId; another port if that one was taken. */
-/** `args`: further anvil flags (e.g. `--base-fee`, `--slots-in-an-epoch`). */
+/**
+ * Starts anvil (Prague) on a port it picks itself (`--port 0`), learns the port from anvil's own "Listening on" line,
+ * and waits until that port answers eth_chainId with our chain. `args`: further anvil flags (e.g. `--base-fee`,
+ * `--slots-in-an-epoch`).
+ *
+ * The first version chose a free port first and started anvil on it: between the two another anvil could take the
+ * port, ours then failed to bind, and the readiness check got its answer from the other one (same chain id) and handed
+ * it back as ours (the re-review of PR 230: two lanes or two tests at once). A port anvil reports after binding it can't
+ * be someone else's.
+ */
 export async function startAnvil(opts: { chainId?: number; noCreate2Deployer?: boolean; args?: readonly string[] } = {}): Promise<Anvil> {
-  let last: unknown;
-  for (let attempt = 0; attempt < 5; attempt++) {
-    try {
-      return await startAnvilOnce(await freePort(), opts);
-    } catch (e) {
-      last = e; // the port went to someone else between freePort and anvil's bind: try another
-    }
-  }
-  throw last;
-}
-
-async function startAnvilOnce(port: number, opts: { chainId?: number; noCreate2Deployer?: boolean; args?: readonly string[] }): Promise<Anvil> {
-  const args = ['--hardfork', 'prague', '--host', '127.0.0.1', '--port', String(port), '--silent', ...(opts.chainId ? ['--chain-id', String(opts.chainId)] : []), ...(opts.noCreate2Deployer ? ['--disable-default-create2-deployer'] : []), ...(opts.args ?? [])];
-  const child: ChildProcess = spawn('anvil', args, { stdio: 'ignore' });
+  // Not --silent: the "Listening on" line is what tells the port. Every other line is drained and dropped (anvil also
+  // prints its published development accounts: public test keys, never funded anywhere real).
+  const args = ['--hardfork', 'prague', '--host', '127.0.0.1', '--port', '0', ...(opts.chainId ? ['--chain-id', String(opts.chainId)] : []), ...(opts.noCreate2Deployer ? ['--disable-default-create2-deployer'] : []), ...(opts.args ?? [])];
+  const child: ChildProcess = spawn('anvil', args, { stdio: ['ignore', 'pipe', 'ignore'] });
+  const port = await new Promise<number>((resolve, reject) => {
+    let seen = '';
+    let done = false;
+    const finish = (e: Error | null, p = 0) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      child.off('exit', exited);
+      child.off('error', finish);
+      if (e) {
+        child.kill('SIGKILL');
+        reject(e);
+      } else resolve(p);
+    };
+    const exited = (code: number | null) => finish(new Error(`anvil exited (${code}) before listening`));
+    const timer = setTimeout(() => finish(new Error('anvil did not say which port it listens on')), 15_000);
+    child.once('exit', exited);
+    child.once('error', finish);
+    // Read until the line, then keep draining (a full pipe would stall anvil).
+    child.stdout?.on('data', (chunk: Buffer) => {
+      if (done) return;
+      seen += chunk.toString('utf8');
+      const m = /Listening on 127\.0\.0\.1:(\d+)/u.exec(seen);
+      if (m) finish(null, Number(m[1]));
+      else if (seen.length > 1_000_000) finish(new Error('anvil said too much before listening'));
+    });
+  });
   const url = `http://127.0.0.1:${port}`;
   let id = 0;
   const rpc = async <T,>(method: string, params: unknown[] = []): Promise<T> => {
@@ -62,7 +73,6 @@ async function startAnvilOnce(port: number, opts: { chainId?: number; noCreate2D
   for (;;) {
     if (child.exitCode !== null) throw new Error(`anvil exited (${child.exitCode}) on port ${port}`);
     try {
-      // Our anvil answers with the chain we asked for; anything else on the port is not ours.
       const chain = await rpc<string>('eth_chainId');
       if (Number(chain) !== (opts.chainId ?? 31337)) throw new Error('not our anvil');
       break;

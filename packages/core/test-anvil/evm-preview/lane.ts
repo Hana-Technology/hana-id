@@ -44,7 +44,10 @@ export type Fixture =
   | 'Reverter'
   | 'Collectible'
   | 'MultiToken'
-  | 'OriginToken';
+  | 'OriginToken'
+  | 'NamedDrainer'
+  | 'Registry'
+  | 'WrappedCoin';
 
 export const abi = (name: Fixture): Abi => (ARTIFACTS.contracts[name] as { abi: Abi }).abi;
 
@@ -89,16 +92,32 @@ export function decodedByTheDecoder(tx: DecodedEip1559Tx): DecodedApproval {
   return { kind: 'evm_tx', chainId: Number(tx.chainId), tx: decodeEvmTransaction(hexToBytes(bytes)) };
 }
 
+/**
+ * Sends a set-up transaction from an unlocked account and waits for its receipt, then requires success. With automine
+ * on, anvil can answer the send before the block with it is mined (under load): a receipt read at once can be null,
+ * which the first version took for a failed transaction (the re-review of PR 230 saw a `mint` "fail" once; D924 is the
+ * same race on the sponsorship lane, which waits the same way).
+ */
+export async function sendMined(rpc: Anvil['rpc'], tx: Record<string, string>, ms = 15_000): Promise<void> {
+  const hash = await rpc<string>('eth_sendTransaction', [tx]);
+  const end = Date.now() + ms;
+  for (;;) {
+    const receipt = await rpc<{ status: string } | null>('eth_getTransactionReceipt', [hash]);
+    if (receipt) {
+      if (receipt.status !== '0x1') throw new Error(`set-up transaction reverted: ${tx.to} ${(tx.data ?? '').slice(0, 10)}`);
+      return;
+    }
+    if (Date.now() > end) throw new Error(`set-up transaction not mined in ${ms} ms: ${tx.to} ${(tx.data ?? '').slice(0, 10)}`);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
 /** A local chain with Sepolia's id, a non-zero fee recipient and one block mined. */
 export async function startChain(chainId = SEPOLIA): Promise<Chain> {
   const anvil = await startAnvil({ chainId });
   await anvil.rpc('anvil_setCoinbase', [COINBASE]);
   await anvil.rpc('evm_mine', []);
-  const send = async (from: string, to: string, input: string, value = 0n) => {
-    const hash = await anvil.rpc<string>('eth_sendTransaction', [{ from, to, data: input, value: q(value), gas: q(3_000_000n) }]);
-    const receipt = await anvil.rpc<{ status: string } | null>('eth_getTransactionReceipt', [hash]);
-    if (!receipt || receipt.status !== '0x1') throw new Error(`set-up transaction failed: ${to} ${input.slice(0, 10)}`);
-  };
+  const send = (from: string, to: string, input: string, value = 0n) => sendMined(anvil.rpc, { from, to, data: input, value: q(value), gas: q(3_000_000n) });
   const chain: Chain = {
     anvil,
     place: async (name, address) => {

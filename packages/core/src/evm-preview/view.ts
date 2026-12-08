@@ -3,10 +3,14 @@
 //
 //   - Rows only from a successful run that two providers agreed on, and every coin and ERC-20 balance it read and
 //     changed (apart from the network fee) is a row: never a silent drop. The engine reads only those balances, so:
-//   - No preview at all beside a call whose effect isn't a balance (an allowance, an operator, a permit, Permit2, a
-//     transfer of a collectible or of a token Journear can't tell from one): "nothing found" there would be false.
-//   - A run whose logs show a change the engine doesn't measure (`partial`): its rows, and a warning that not every
-//     change was measured; never "nothing found".
+//   - A call whose effect may not be only a balance (an allowance, an operator, a permit, Permit2, a transfer of a
+//     collectible or of a token Journear can't tell from one: by its selector) is previewed like any other, and its
+//     view is always partial: "nothing found" there could be false. Skipping it instead would let any contract opt out
+//     of the preview by naming its entry point `transferFrom` (the re-review of PR 230).
+//   - A run whose logs show a change the engine may not have measured (`partial`): its rows, and a warning that not
+//     every change was measured; never "nothing found".
+//   - A view says whether it is complete (`complete`), and its rows carry the same flag, so a renderer that shows the
+//     rows and drops the lines can't present a partial run's rows as all there is (the types keep them apart).
 //   - Every row is an estimate (`basis: 'estimate'`), a type of its own that can't be put among the exact rows
 //     (`SummaryMovement`, `basis: 'exact'`), and the summary is never changed (it is only read).
 //   - A failure is never "nothing found": "nothing found" only for a complete successful run with no change.
@@ -29,6 +33,8 @@ const NATIVE_DECIMALS = 18;
 
 /** One estimated change to the user's balances. Never an exact row: it has no counterparty and no display text. */
 export interface EstimatedMovement {
+  /** Whether the run it came from measured every change it could see (its view's `complete`). */
+  readonly complete: boolean;
   readonly basis: 'estimate';
   readonly direction: 'out' | 'in';
   readonly chain: 'evm';
@@ -57,27 +63,51 @@ export interface PreviewLine {
   readonly code: PreviewLineCode;
 }
 
-export interface PreviewView {
+/** A row of a complete run: only these may be shown as all that changes. */
+export interface CompleteEstimatedMovement extends EstimatedMovement {
+  readonly complete: true;
+}
+
+/** A row of anything else (a partial run). */
+export interface PartialEstimatedMovement extends EstimatedMovement {
+  readonly complete: false;
+}
+
+interface ViewBase {
   readonly basis: 'estimate';
-  readonly rows: readonly EstimatedMovement[];
   readonly lines: readonly PreviewLine[];
   /** A failing contract's own words, for the folded details only. */
   readonly reason?: string;
 }
 
+/** The view of a complete successful run: every coin and token balance change found is a row. */
+export interface CompletePreviewView extends ViewBase {
+  readonly complete: true;
+  readonly rows: readonly CompleteEstimatedMovement[];
+}
+
+/** Any other view: a partial run (rows, and not every change measured), a failure, a wait, or no preview. */
+export interface PartialPreviewView extends ViewBase {
+  readonly complete: false;
+  readonly rows: readonly PartialEstimatedMovement[];
+}
+
+export type PreviewView = CompletePreviewView | PartialPreviewView;
+
 /** Nothing to show: the preview doesn't apply to this request. */
-export const NO_PREVIEW: PreviewView = Object.freeze({ basis: 'estimate', rows: Object.freeze([]), lines: Object.freeze([]) });
+export const NO_PREVIEW: PreviewView = Object.freeze({ basis: 'estimate', complete: false, rows: Object.freeze([]), lines: Object.freeze([]) });
 
 const LEVEL_ORDER = { danger: 0, warning: 1, muted: 2 } as const;
 
 /**
- * Selectors of calls whose effect isn't (only) a coin or ERC-20 balance the engine reads: ERC-20 and ERC-721
+ * Selectors of calls whose effect may not be only a coin or ERC-20 balance the engine reads (their views are always
+ * partial; the call is still previewed, since anything can be behind a name): ERC-20 and ERC-721
  * `approve`, `increaseAllowance`, `decreaseAllowance`, `setApprovalForAll`, ERC-2612 and DAI-style `permit`, Permit2's
  * `approve` and both `permit`s, `transferFrom` (ERC-20 or ERC-721: the calldata can't tell), ERC-721's two
  * `safeTransferFrom`s and ERC-1155's `safeTransferFrom` and `safeBatchTransferFrom`. keccak256 of the signatures
  * (test/evm-preview/review-230.test.ts encodes each call).
  */
-const NOT_A_BALANCE = new Set([
+const NOT_ONLY_A_BALANCE = new Set([
   '0x095ea7b3', // approve(address,uint256)
   '0x39509351', // increaseAllowance(address,uint256)
   '0xa457c2d7', // decreaseAllowance(address,uint256)
@@ -116,14 +146,18 @@ export function previewWanted(summary: ApprovalSummary, decoded: DecodedApproval
   return phaseOneCard(summary) !== null;
 }
 
-/** An ordinary EVM transaction to an existing address on a chain the engine covers, whose effect can be a balance. */
+/** An ordinary EVM transaction to an existing address on a chain the engine covers. */
 function applies(decoded: DecodedApproval): decoded is Extract<DecodedApproval, { kind: 'evm_tx' }> {
-  if (decoded.kind !== 'evm_tx' || decoded.tx.to === null || !isPreviewChain(decoded.chainId)) return false;
-  const selector = selectorOf(decoded.tx.data);
-  return selector === null || !NOT_A_BALANCE.has(selector);
+  return decoded.kind === 'evm_tx' && decoded.tx.to !== null && isPreviewChain(decoded.chainId);
 }
 
-const one = (level: PreviewLine['level'], code: PreviewLineCode): PreviewView => ({ basis: 'estimate', rows: [], lines: [{ level, code }] });
+/** Whether the call's selector is one whose effect may not be only a balance (NOT_ONLY_A_BALANCE). */
+function notOnlyABalance(decoded: Extract<DecodedApproval, { kind: 'evm_tx' }>): boolean {
+  const selector = selectorOf(decoded.tx.data);
+  return selector !== null && NOT_ONLY_A_BALANCE.has(selector);
+}
+
+const one = (level: PreviewLine['level'], code: PreviewLineCode): PreviewView => ({ basis: 'estimate', complete: false, rows: [], lines: [{ level, code }] });
 
 const failCode = (why: PreviewFailWhy): PreviewLineCode => (why === 'insufficient_funds' ? 'would_fail_funds' : 'would_fail');
 
@@ -152,11 +186,13 @@ export function previewView(summary: ApprovalSummary, decoded: DecodedApproval, 
       return one('muted', 'unavailable');
   }
 
+  // Partial: the run said so, or the call's selector is one whose effect may not be only a balance.
+  const complete = run.kind === 'ok' && !notOnlyABalance(decoded);
   const chainId = decoded.chainId;
   const symbol = evmChainInfo(chainId)?.nativeSymbol ?? 'ETH';
   const rows: EstimatedMovement[] = [];
   const row = (change: bigint, token: EstimatedMovement['token']) => {
-    if (change !== 0n) rows.push({ basis: 'estimate', direction: change < 0n ? 'out' : 'in', chain: 'evm', token, units: change < 0n ? -change : change });
+    if (change !== 0n) rows.push({ basis: 'estimate', complete, direction: change < 0n ? 'out' : 'in', chain: 'evm', token, units: change < 0n ? -change : change });
   };
   for (const d of run.deltas) {
     if (d.asset.kind === 'native') {
@@ -179,8 +215,9 @@ export function previewView(summary: ApprovalSummary, decoded: DecodedApproval, 
     const more = rows.some((r) => r.direction === 'out' && (r.token.kind !== 'native' || r.units > value));
     if (more) lines.push({ level: 'danger', code: 'more_leaving' });
   }
-  if (run.kind === 'partial') lines.push({ level: 'warning', code: 'not_measured' });
+  if (!complete) lines.push({ level: 'warning', code: 'not_measured' });
   else if (rows.length === 0) lines.push({ level: 'muted', code: 'nothing_found' });
   lines.sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level]);
-  return { basis: 'estimate', rows, lines };
+  // Every row was made with `complete`, so the casts only restate it for the types.
+  return complete ? { basis: 'estimate', complete: true, rows: rows as CompleteEstimatedMovement[], lines } : { basis: 'estimate', complete: false, rows: rows as PartialEstimatedMovement[], lines };
 }

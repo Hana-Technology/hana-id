@@ -8,7 +8,7 @@ import { relayAad } from './layouts.ts';
 import { isTimings } from './timings.ts';
 
 /**
- * The relay's route (D984): one URL for every slot, so a browser keeps its CORS preflight across sign-ins, with the
+ * The relay's route: one URL for every slot, so a browser keeps its CORS preflight across sign-ins, with the
  * slot's id in RELAY_ID_HEADER, so the id (also the OAuth `state`) is in no URL. GET adds `?wait=1..25`. The API also
  * still answers `/v1/login-relay/<relayId>`, the route before it, for pages built earlier.
  */

@@ -208,7 +208,7 @@ export function walletFingerprintWritePayload(i: WalletFingerprintWriteInput): B
     previous = at;
     if (!(e.entry instanceof Uint8Array) || e.entry.length !== FINGERPRINT_ENTRY_BYTES) throw new Error(`An entry must be ${FINGERPRINT_ENTRY_BYTES} bytes`);
     // As the contract (PR 244): an all-zero entry is a default value, never a SHA-256 anyone computed.
-    if (e.entry.every((b) => b === 0)) throw new Error("An entry can't be all zeros");
+    if (e.entry.every((b: number) => b === 0)) throw new Error("An entry can't be all zeros");
     parts.push(borshString(e.chain), toBytes(e.entry));
   }
   return concatBytes(

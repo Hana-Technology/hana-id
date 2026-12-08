@@ -41,6 +41,8 @@ const readOn = (route: Route, id: string, readKey: string | null, opts: { origin
   });
 };
 
+/** How many times the per-IP rate limit test has run in this file: each run takes its own IP from it. */
+let rateLimitRuns = 0;
 const slotOf = (id: string) => env.LOGIN_RELAY.get(env.LOGIN_RELAY.idFromName(id));
 const stored = (id: string): Promise<unknown> => runInDurableObject(slotOf(id), (_o, state) => state.storage.kv.get('slot'));
 
@@ -93,16 +95,18 @@ describe.each(['path', 'header'] as const)('login relay (relayId in the %s)', (r
   });
 
   it('the long poll returns as soon as the slot is written', async () => {
+    // Without the wall clock (it flaked on a busy machine): the reader is seen waiting in the slot before the write,
+    // and the write itself wakes it (its waiter is gone when the write answers; its own timer is 25 s away).
     const r = await newRelay();
     const v = value();
-    const started = Date.now();
-    const pending = read(r.id, r.readKey, { wait: '20' });
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    const waiting = (): Promise<number> => runInDurableObject(slotOf(r.id), (o) => (o as unknown as { waiters: Set<unknown> }).waiters.size);
+    const pending = read(r.id, r.readKey, { wait: '25' });
+    while ((await waiting()) === 0) await new Promise((resolve) => setTimeout(resolve, 5));
     expect((await write(r.id, v)).status).toBe(204);
+    expect(await waiting()).toBe(0);
     const res = await pending;
     expect(res.status).toBe(200);
     expect(await body(res)).toMatchObject({ iv: v.iv, ct: v.ct });
-    expect(Date.now() - started).toBeLessThan(5_000);
   });
 
   it('two waiting readers: exactly one gets the value', async () => {
@@ -210,7 +214,9 @@ describe.each(['path', 'header'] as const)('login relay (relayId in the %s)', (r
   it(`rate limits per IP: writes ${RELAY_WRITES_PER_IP_MINUTE} per minute, reads ${RELAY_READS_PER_IP_MINUTE} per minute`, async () => {
     // The windows are fixed minutes: start the run a second into one (helpers.ts startOfMinuteClock).
     await startOfMinuteClock();
-    const ip = `198.51.100.${Math.floor(Math.random() * 250)}`;
+    // Its own IP each time it runs (once per route): a random pick matched the other route's 1 time in 250 and started
+    // with that run's writes counted.
+    const ip = `198.51.100.${++rateLimitRuns}`;
     // The IP's windows filled to two short of their limits in the IP's own object (as the handler names it), then the
     // last two through the handler pass and the next is refused. Before, all 162 requests went through the handler: 30 s
     // and more on a loaded machine, and the test's timeout left its requests running into the next test's log count.

@@ -593,6 +593,8 @@ interface ConfirmCase {
   near: Chain;
   spk: number[];
   addresses: Partial<Record<FingerprintChain, string>>;
+  /** When both rows went on chain: one fixed time, so rule 3's boundary is exact (not two clock reads apart). */
+  onChainAt: number;
 }
 
 /**
@@ -605,11 +607,12 @@ async function confirmReady(s: Setup, o: { confirmerWrote?: boolean } = {}): Pro
   // A row's writer is fixed once it is on chain (the migration's triggers): the case where the confirmer wrote it is
   // made so from the start.
   const writer = o.confirmerWrote ? spk : Array(32).fill(1);
-  await putRow(s.userId, 'stellar', a.stellar, 'on_chain', { writer });
-  await putRow(s.userId, 'evm', a.evm, 'on_chain', { writer });
+  const onChainAt = Date.now() - 2 * HOUR;
+  await putRow(s.userId, 'stellar', a.stellar, 'on_chain', { writer, onChainAt });
+  await putRow(s.userId, 'evm', a.evm, 'on_chain', { writer, onChainAt });
   s.near.opened.set(JSON.stringify(spk), Date.now());
   await env.DB.prepare("INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, user_id, chains) VALUES (?1, ?2, ?5, ?3, ?4, 'stellar,evm')").bind(Date.now(), s.app.id, Uint8Array.from(spk), s.userId, s.scope).run();
-  return { near: s.near, spk, addresses: { stellar: a.stellar, evm: a.evm } };
+  return { near: s.near, spk, addresses: { stellar: a.stellar, evm: a.evm }, onChainAt };
 }
 
 function confirmBody(s: Pick<Setup, 'app'>, spk: number[], addresses: Partial<Record<FingerprintChain, string>>, o: { issuedAtMs?: number; signAddresses?: Partial<Record<FingerprintChain, string>>; mutate?: (b: Record<string, unknown>) => void } = {}) {
@@ -621,7 +624,10 @@ function confirmBody(s: Pick<Setup, 'app'>, spk: number[], addresses: Partial<Re
 }
 const confirm = (s: Pick<Setup, 'app'>, body: Record<string, unknown>) => call('/v1/wallets/fingerprints/confirm', { headers: vaultHeaders(s.app), body });
 
-describe('POST /v1/wallets/fingerprints/confirm', () => {
+// Never retried: every refusal here is a security rule, and one that passes on its second try has let a confirm through
+// once. Rule 3's boundary is set from the rows' own on-chain time, not from a later clock read (it was off by the
+// milliseconds between the two, and flaked).
+describe('POST /v1/wallets/fingerprints/confirm', { retry: 0 }, () => {
   it('a later, different, used session that looked the rows up and derived the same addresses confirms them (also for an app that hasn’t opted in, D988)', async () => {
     const s = await setup();
     expect(await env.DB.prepare('SELECT early_addresses FROM apps WHERE id = ?1').bind(s.app.id).first()).toEqual({ early_addresses: 0 });
@@ -646,7 +652,8 @@ describe('POST /v1/wallets/fingerprints/confirm', () => {
   const refusals: [string, (s: Setup, c: ConfirmCase) => Promise<Record<string, unknown> | void> | Record<string, unknown> | void][] = [
     ['rule 1: a session never used (it derived nothing)', (s, c) => void s.near.sessions.set(JSON.stringify(c.spk), { ...s.near.sessions.get(JSON.stringify(c.spk))!, used: 0 })],
     ['rule 2: the session that wrote the row', () => undefined],
-    ['rule 3: a session opened before the row went on chain (plus the margin)', (s, c) => void s.near.opened.set(JSON.stringify(c.spk), Date.now() - 2 * HOUR + OPENED_MARGIN_MS - 1)],
+    ['rule 3: a session opened before the row went on chain (plus the margin)', (s, c) => void s.near.opened.set(JSON.stringify(c.spk), c.onChainAt + OPENED_MARGIN_MS - 1)],
+    ['rule 3: a session opened exactly the margin after the row went on chain', (s, c) => void s.near.opened.set(JSON.stringify(c.spk), c.onChainAt + OPENED_MARGIN_MS)],
     ['rule 3: a session with no opening time (opened by v1 code)', (s, c) => void s.near.opened.delete(JSON.stringify(c.spk))],
     ['rule 4: no lookup by this session key', async (_s, c) => void (await env.DB.prepare('DELETE FROM wallet_lookups WHERE session_pk = ?1').bind(Uint8Array.from(c.spk)).run())],
     ['rule 4: a lookup that didn’t return this chain', async (_s, c) => void (await env.DB.prepare("UPDATE wallet_lookups SET chains = 'stellar' WHERE session_pk = ?1").bind(Uint8Array.from(c.spk)).run())],
@@ -664,6 +671,13 @@ describe('POST /v1/wallets/fingerprints/confirm', () => {
       expect((await rows(s.userId)).every((r) => r.state === 'on_chain')).toBe(true);
     });
   }
+
+  it('rule 3’s boundary: a session opened one millisecond past the margin confirms', async () => {
+    const s = await setup();
+    const c = await confirmReady(s);
+    s.near.opened.set(JSON.stringify(c.spk), c.onChainAt + OPENED_MARGIN_MS + 1);
+    expect(await json(await confirm(s, confirmBody(s, c.spk, c.addresses)))).toEqual({ confirmed: ['stellar', 'evm'] });
+  });
 
   it('confirms nothing with the switch off or on a v4 contract', async () => {
     const s = await setup();

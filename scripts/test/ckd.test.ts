@@ -59,14 +59,19 @@ const URLS = ['https://test.rpc.fastnear.com/', 'https://rpc.testnet.near.org/',
 const noSleep = async () => undefined;
 
 describe('ckdSources', () => {
+  /** sandbox-dev's pair before D977 (rpcFallback rpc.testnet.near.org), to test the top-up on its own. */
+  const nearOrgPair = (): Manifest => ({ ...base(), rpcFallback: 'https://rpc.testnet.near.org' });
+
   it('starts from rpc and rpcFallback and tops up with well-known providers to three', () => {
-    expect(ckdSources(base())).toEqual(URLS);
+    expect(ckdSources(nearOrgPair())).toEqual(URLS);
+    // sandbox-dev since D977: rpc, rpcFallback (dRPC), then NEAR's public endpoint topped up.
+    expect(ckdSources(base())).toEqual([URLS[0], URLS[2], URLS[1]]);
     expect(new Set(ckdSources(base()).map(providerOf)).size).toBe(3);
     expect(WELL_KNOWN_RPCS.testnet.every((u) => u.startsWith('https://'))).toBe(true);
   });
 
   it('adds every --rpc and skips well-known endpoints of providers already present', () => {
-    const urls = ckdSources(base(), ['https://near-testnet.drpc.org/?key=rpc-key-7f3a9c']);
+    const urls = ckdSources(nearOrgPair(), ['https://near-testnet.drpc.org/?key=rpc-key-7f3a9c']);
     expect(urls).toEqual([URLS[0], URLS[1], 'https://near-testnet.drpc.org/?key=rpc-key-7f3a9c']);
     const noFallback = { ...base(), rpcFallback: undefined };
     expect(ckdSources(noFallback).map(providerOf)).toEqual(['https://fastnear.com', 'https://near.org', 'https://drpc.org']);
@@ -75,7 +80,7 @@ describe('ckdSources', () => {
   it('refuses http endpoints and too few providers', () => {
     expect(() => ckdSources(base(), ['http://rpc.example.com'])).toThrow(CliError);
     expect(() => ckdSources(base(), [], [])).toThrow(/needs 3 independent RPC providers; only 2/u);
-    expect(() => ckdSources(base(), [], ['https://other.fastnear.com', 'https://rpc2.testnet.near.org'])).toThrow(/only 2/u);
+    expect(() => ckdSources(base(), [], ['https://other.fastnear.com', 'https://rpc2.drpc.org'])).toThrow(/only 2/u);
     expect(() => ckdSources(base(), ['not a url'])).toThrow(/not printed/u);
   });
 });
@@ -140,13 +145,14 @@ describe('fetch-ckd-key', () => {
 
   it('records the block and hosts beside a key it already has, and prints them (hosts only, never URLs)', async () => {
     const h = harness(base());
-    await fetchCkdKey(['sandbox-dev', '--rpc', 'https://near-testnet.drpc.org/?key=rpc-key-7f3a9c'], h.deps);
+    await fetchCkdKey(['sandbox-dev', '--rpc', 'https://rpc.testnet.near.org/?key=rpc-key-7f3a9c'], h.deps);
     expect(h.out.join('\n')).toContain(`All 3 agree at final block 1000 ${HASH}: ${KEY}`);
     expect(h.out.join('\n')).not.toContain('rpc-key-7f3a9c');
     expect(h.written).toHaveLength(1);
     const pinned = manifestSchema.parse(JSON.parse(h.written[0]!));
     expect(pinned.ckdNetworkKey).toBe(KEY);
-    expect(pinned.ckdNetworkKeySource).toEqual({ blockHeight: 1000, blockHash: HASH, rpcs: ['test.rpc.fastnear.com', 'rpc.testnet.near.org', 'near-testnet.drpc.org'] });
+    // In the order read: rpc, rpcFallback (dRPC since D977), then the --rpc.
+    expect(pinned.ckdNetworkKeySource).toEqual({ blockHeight: 1000, blockHash: HASH, rpcs: ['test.rpc.fastnear.com', 'near-testnet.drpc.org', 'rpc.testnet.near.org'] });
     expect(h.written[0]).not.toContain('rpc-key-7f3a9c');
   });
 
@@ -188,11 +194,11 @@ describe('fetch-ckd-key', () => {
     const read: string[] = [];
     const counting = (h: ReturnType<typeof harness>) => ({ ...h.deps, rpc: (url: string) => (read.push(url), h.deps.rpc(url)) });
     for (const [ops, want] of [
-      [undefined, /ckdSourceOperators must name who runs every ckdNetworkKeySource host on a production network \(mainnet\); none for test\.rpc\.fastnear\.com, rpc\.testnet\.near\.org, near-testnet\.drpc\.org/u],
+      [undefined, /ckdSourceOperators must name who runs every ckdNetworkKeySource host on a production network \(mainnet\); none for test\.rpc\.fastnear\.com, near-testnet\.drpc\.org, rpc\.testnet\.near\.org/u],
       [OPS, /at least 3 different operators on a production network \(mainnet\), got 2 \(FastNear, dRPC\)[\s\S]*Declare each host's operator in envs\/sandbox-dev\.json ckdSourceOperators/u],
     ] as const) {
       const h = harness(prod(ops), mainnet);
-      await expect(fetchCkdKey(['sandbox-dev', '--rpc', URLS[2]!], counting(h))).rejects.toThrow(want);
+      await expect(fetchCkdKey(['sandbox-dev', '--rpc', URLS[1]!], counting(h))).rejects.toThrow(want);
       expect(h.written).toEqual([]);
     }
     expect(read).toEqual([]);
@@ -200,10 +206,11 @@ describe('fetch-ckd-key', () => {
     const three = { ...OPS, 'rpc.testnet.near.org': 'Lava' };
     const start = `${JSON.stringify({ ...(JSON.parse(fixtureText()) as Record<string, unknown>), ckdSourceOperators: three }, null, 2)}\n`;
     const h = harness(prod(three), mainnet, start);
-    await fetchCkdKey(['sandbox-dev', '--rpc', URLS[2]!], counting(h));
+    await fetchCkdKey(['sandbox-dev', '--rpc', URLS[1]!], counting(h));
     expect(read).toHaveLength(3);
     const written = JSON.parse(h.written[0]!) as Record<string, unknown>;
-    expect(written.ckdNetworkKeySource).toEqual({ blockHeight: 1000, blockHash: HASH, rpcs: Object.keys(OPS) });
+    // In the order read: rpc, rpcFallback (dRPC since D977), then the --rpc (a mainnet manifest has no well-known list).
+    expect(written.ckdNetworkKeySource).toEqual({ blockHeight: 1000, blockHash: HASH, rpcs: ['test.rpc.fastnear.com', 'near-testnet.drpc.org', 'rpc.testnet.near.org'] });
     expect(written.ckdSourceOperators).toEqual(three);
     // testnet: nothing asked (sandbox-dev names none).
     const t = harness(base());

@@ -29118,7 +29118,8 @@ From `next` @ `56e9aed2`; not merged, not deployed.
   branch `fix/sandbox-dev-drpc-fallback`, from `next` @ `56e9aed2`, not merged, not deployed: `envs/sandbox-dev.json`
   (`rpcFallback`, `apiRpcFallbacks`); the playbook `near-rpc-outage`'s change step; comments; tests
   (`packages/env/src/index.test.ts`, `packages/web/test/gen-envs.test.ts`, `packages/web/test/auth/pages.test.ts`,
-  `apps/api/scripts/test/gen-wrangler.test.ts`, `apps/api/test/near-rpc.test.ts`) · Docs: `operations.md`,
+  `apps/api/scripts/test/gen-wrangler.test.ts`, `apps/api/test/near-rpc.test.ts`, `scripts/test/ckd.test.ts`,
+  `scripts/test/deploy-check.test.ts`) · Docs: `operations.md`,
   `architecture.md`, `security.md`, `mainnet-readiness.md` (4.19, 7.13), `go-live-after-freeze.md` (item 7, a dated
   note), `instant-signin-spec.md`, `context.md`, `envs/README.md`, `apps/smoke/README.md`, `packages/core/src/timings.ts`,
   `playbooks.md` (generated) · Amends D65's and D435's sandbox-dev values; dated lines under D65, D263, D435, D900,
@@ -29157,7 +29158,7 @@ From `next` @ `56e9aed2`; not merged, not deployed.
   4. The app key and signature (`chainPrep`), then `POST /v1/login`.
   - **An own-wallet Google sign-in** (the identity is its account's root, or in no account; any app, the demo's shared
     scope included; email sign-in on or off) has **no both-provider read** before `POST /v1/login`: one `get_identity`
-    on fastnear, the pin read and `chainPrep`, well under a second. On that path nothing in the code explains 4.7 s;
+    on fastnear, the pin read and `chainPrep`: normally well under a second (the pin read alone may take up to 1 s). On that path nothing in the code explains 4.7 s;
     it would have to be a slow `get_identity` (a fastnear failure costs up to 8 s before the fallback), the pin read
     hitting its 1 s limit on a loaded machine, or a slow `chainPrep` (its own number is in the same record and should
     be read).
@@ -29188,7 +29189,10 @@ From `next` @ `56e9aed2`; not merged, not deployed.
   D900) and the API's passkey pair (its first two endpoints, `apps/api/src/passkey/chain.ts:102-108`, D972) become
   fastnear + dRPC, and NEAR's public endpoint stays only as the API's last resort. `ckdNetworkKeySource.rpcs` is
   unchanged (a record of where the key was read). `rpc` is unchanged. No other env manifest exists (`envs/` holds
-  only `sandbox-dev.json`), so there is no other testnet env with the same slow fallback.
+  only `sandbox-dev.json`), so there is no other testnet env with the same slow fallback. A later re-pin
+  (`fetch-ckd-key`) reads `rpc`, then `rpcFallback`, then tops up from the well-known list, so it would now record
+  the hosts as fastnear, dRPC, `rpc.testnet.near.org` (the same three providers in another order;
+  `scripts/test/ckd.test.ts`).
 - **Operators.** The manifest names no operator (`rpcOperator`, `rpcFallbackOperator`, `apiRpcFallbackOperators` are
   optional on testnet, D903), and this change adds none, on purpose: the repo's notes assume dRPC is independent of
   FastNear, but that is **not verified**. dRPC is a network that routes each request to one of several node

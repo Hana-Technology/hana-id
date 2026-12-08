@@ -15,4 +15,7 @@ export default async function globalSetup(): Promise<void> {
         `or run on other ports: HANA_E2E_PORT_BASE=<base> (now ${portBase()}; the stack uses base … base + 50).`,
     );
   }
+  // D982 piece 7: the counted instant sign-in switch starts each run at 0 and off (src/server/switch-holders.ts).
+  const reset = await fetch(`${API_URL}/__e2e/instant-signin`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reset: true }) });
+  if (!reset.ok) throw new Error(`resetting the instant sign-in switch failed: ${reset.status}`);
 }

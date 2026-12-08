@@ -466,7 +466,9 @@ route (`POST /__e2e/fingerprints`) is gone: nothing needs records the stack's ow
 
 `tests/instant-signin-steps.ts` holds the steps the instant sign-in specs share (the controls, the held POST /v1/login,
 `writeAndConfirm`: the first sign-in writes the records, a second confirms them). `POST /__e2e/instant-signin` is
-counted (on while more `on` than `off` came): the specs run in parallel, each turning the env's switch on and off.
+counted (on while more `on` than `off` came; `src/server/switch-holders.ts`): the specs run in parallel, each turning
+the env's switch on and off. `tests/global-setup.ts` sends `{reset: true}` at each run's start, so an `on` whose `off`
+never came (a killed worker, a Ctrl-C) doesn't outlive the run on a reused stack.
 `tests/instant-signin-wrong-record.spec.ts` (D982 piece 7) plants another address in a wallet's established records
 with `POST /__e2e/fingerprint-forge {address, chain, onChain}` (D1, and with `onChain` the mocked chain's entry
 recomputed from it; D1's guard trigger is lifted for that one write) and checks, on a profile that never held the
@@ -478,10 +480,14 @@ wallet:
 - Passport Home's withdrawal, with the listing routed to name the planted address.
 
 `tests/instant-signin-sweep.spec.ts` (the spec's "Tests for B") records every channel of every frame
-(`tests/surfaces.ts`: messages, storage, IndexedDB, URLs, console, the page's reads) during a sign-in held before the
-key. It finds no unconfirmed address outside the opted-in page's two events. An app that didn't opt in gets nothing on
-any surface. A canary on each channel proves the recorder (`test/surfaces.test.ts` unit-tests the scan). These
-Node-stack routes are the test stack's own; the Worker has none of them.
+(`tests/surfaces.ts`: messages, the DOM, title and window name, storage, IndexedDB, cookies, URLs, request bodies,
+console, the page's reads) during a sign-in held before the key, and looks for each address in every form
+(`needlesFor`: full, bytes, base64, shortened, 12-character fragments). Allowed: `data.addresses` of the
+`unconfirmedAddresses` event when it is exactly the expected addresses (`allowEvents`; the rest of the event is
+scanned), and the shortened form in the window's own markup. An app that didn't opt in gets nothing on any surface.
+A canary on each recorded channel proves the recorder (`test/surfaces.test.ts` unit-tests the scan).
+`HANA_SWEEP_DEBUG=1` prints every hit before the rule. The wrong-record spec scans the same way. These Node-stack
+routes are the test stack's own; the Worker has none of them.
 
 Google is never contacted. In the browser, each test's context routes `accounts.google.com/o/oauth2/v2/auth`,
 `www.googleapis.com/oauth2/v3/certs` and `oauth2.googleapis.com/tokeninfo` to an OIDC stub (`src/google-stub.ts`)

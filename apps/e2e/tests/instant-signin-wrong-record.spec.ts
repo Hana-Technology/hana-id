@@ -22,12 +22,16 @@ import { API_URL, AUTH_ORIGIN, GOOGLE_CLIENT_ID, PARTNER_ORIGIN, VAULT_ORIGIN } 
 import { chooseAccount, expect, newApp, okValue, openPartner, settled, test } from './fixtures.ts';
 import { routeApps } from './home-steps.ts';
 import { control, earlyEvents, forge, googleStart, holdLogin, newSub, otherDevice, securityEvents, short, statesOf, writeAndConfirm } from './instant-signin-steps.ts';
-import { type Allow, type Needle, dumpSurfaces, findAddresses, isUnconfirmedEvent, recordSurfaces, watchContext } from './surfaces.ts';
+import { type Needle, type Record_, allowEvents, dumpSurfaces, findAddresses, needlesFor, recordSurfaces, watchContext } from './surfaces.ts';
 
 const STOP_TEXT = 'The sign-in stopped to keep your wallet safe. No money was moved. Please sign in again from the app.';
 
-/** The planted addresses may be on the opted-in page's port in the two events, and nowhere else at all. */
-const onlyTheEvents: Allow = (r) => (r.origin === PARTNER_ORIGIN && r.surface === 'port-in' && isUnconfirmedEvent(r.text)) || (r.origin === VAULT_ORIGIN && r.surface === 'port-out' && isUnconfirmedEvent(r.text));
+/**
+ * The planted addresses may be in `data.addresses` of an `unconfirmedAddresses` event on the page's port when it is
+ * exactly one of `expected`, and nowhere else at all, in no form: not in the rest of that event, not in its End, not in
+ * the window's markup (its lines are gone after the stop), not on any other surface.
+ */
+const onlyTheEvents = (records: readonly Record_[], expected: Record<string, string>[]): Record_[] => allowEvents(records, { pageOrigin: PARTNER_ORIGIN, vaultOrigin: VAULT_ORIGIN, expected });
 
 async function chainSessions(sub: string): Promise<number> {
   const r = await fetch(`${API_URL}/__e2e/chain?sub=${encodeURIComponent(sub)}`);
@@ -45,12 +49,15 @@ test.describe('never retried (D985)', () => {
     await control('/__e2e/instant-signin', { on: true });
     let device: BrowserContext | null = null;
     try {
-      const app = await newApp({ loginMethods: 'google,email', earlyAddresses: true });
+      // Its own scope: on a reused stack the shared scope's withdrawals in the hour would reach D986's hold, and the
+      // row would be `disputed` instead.
+      const scopeId = `wr${Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => 'hjkmnpqrstuvwxyz'[x % 16]).join('')}`;
+      const app = await newApp({ scopeId, loginMethods: 'google,email', earlyAddresses: true });
       await openPartner(page, app, { unconfirmed: true });
       const wallet = await writeAndConfirm(page, 'mk');
       const planted = { evm: await forge(wallet.evm, 'evm', true), stellar: await forge(wallet.evm, 'stellar', false) };
       expect(planted.evm.toLowerCase()).not.toBe(wallet.evm.toLowerCase());
-      const needles: Needle[] = (['evm', 'stellar'] as const).map((chain) => ({ chain, full: planted[chain], short: short(chain, planted[chain]) }));
+      const needles: Needle[] = [needlesFor('evm', planted.evm), needlesFor('stellar', planted.stellar)];
       const sessionsBefore = await chainSessions(sub);
 
       device = await otherDevice(context, google);
@@ -82,7 +89,7 @@ test.describe('never retried (D985)', () => {
       expect(await pageB.evaluate(() => (window as any).e2e.hana.addresses)).toBeNull();
       expect(await pageB.evaluate(() => (window as any).e2e.status())).toBe('logged_out');
       await expect.poll(() => chainSessions(sub), { timeout: 15_000 }).toBe(sessionsBefore);
-      // The record: EVM withdrawn (or disputed, were the scope's reports held); staff alerted for both chains.
+      // The record: EVM withdrawn (its own scope, so no D986 hold); staff alerted for both chains.
       await expect.poll(() => statesOf(wallet.evm), { timeout: 15_000 }).toEqual(['stellar:confirmed', 'evm:withdrawn', 'near:confirmed']);
       await expect
         .poll(async () => (await securityEvents(app.appId)).map((e) => `${e.kind}:${String(e.detail.chain)}`).sort(), { timeout: 15_000 })
@@ -93,7 +100,10 @@ test.describe('never retried (D985)', () => {
       // message, storage, IndexedDB, URL and console line of the page, the vault's frame and the window).
       const reads = await pageB.evaluate(() => JSON.stringify({ addresses: (window as any).e2e.hana.addresses, events: (window as any).e2e.events, results: (window as any).e2e.results, lastLogin: (window as any).e2e.hana.lastLogin }));
       const stopped = [...(await dumpSurfaces([pageB, popup])), ...seen, { origin: PARTNER_ORIGIN, surface: 'page reads', text: reads }];
-      expect(findAddresses(stopped, needles, onlyTheEvents)).toEqual([]);
+      const stoppedEvent = { evm: planted.evm, near: wallet.near };
+      expect(findAddresses(onlyTheEvents(stopped, [stoppedEvent]), needles)).toEqual([]);
+      // The stop's End and the page's DOM were in that scan; the window's markup too, with no allowance at all.
+      expect(stopped.some((r) => r.origin === AUTH_ORIGIN && r.surface === 'dom' && r.text.includes('Sign-in stopped'))).toBe(true);
       if (!popup.isClosed()) await popup.close();
 
       // A reload: still signed out (nothing stored).
@@ -115,7 +125,7 @@ test.describe('never retried (D985)', () => {
       // Its record answer still names the planted Stellar address on a confirmed row: the vault reports it (piece 4c,
       // the key's own address, sent to no page), so it is withdrawn too.
       await expect.poll(() => statesOf(wallet.evm), { timeout: 15_000 }).toEqual(['stellar:withdrawn', 'evm:withdrawn', 'near:confirmed']);
-      expect(findAddresses([...(await dumpSurfaces([pageB])), ...seen], needles, onlyTheEvents)).toEqual([]);
+      expect(findAddresses(onlyTheEvents([...(await dumpSurfaces([pageB])), ...seen], [stoppedEvent, { near: wallet.near }]), needles)).toEqual([]);
     } finally {
       await device?.close().catch(() => undefined);
       await control('/__e2e/instant-signin', { on: false });

@@ -3,6 +3,7 @@
 // deployed Worker's), the held POST /v1/login, the Google start of an app with email, and the two sign-ins that make a
 // wallet's records the way the product does (the first writes them, a second, different one confirms them).
 import type { BrowserContext, Page, Route } from '@playwright/test';
+import { shortWalletAddress } from '@hana-id/core';
 import { routeStubs } from '../src/browser-routes.ts';
 import { GoogleStub, stackGoogleKey } from '../src/google-stub.ts';
 import { API_URL } from '../src/stack.ts';
@@ -38,8 +39,8 @@ export async function forge(evm: string, chain: Chain, onChain: boolean): Promis
 }
 
 export const newSub = (): string => `1${Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => String(b % 10)).join('')}`;
-/** The shortened form the window and `display` show (core early-addresses.ts). */
-export const short = (chain: Chain, a: string): string => (chain === 'evm' ? `${a.slice(0, 6)}…${a.slice(-4)}` : chain === 'stellar' ? `${a.slice(0, 5)}…${a.slice(-4)}` : `${a.slice(0, 4)}…${a.slice(-4)}`);
+/** The shortened form the window and `display` show (core's own). */
+export const short = (chain: Chain, a: string): string => shortWalletAddress(chain, a);
 
 export async function control(path: string, body: unknown): Promise<void> {
   const r = await fetch(`${API_URL}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });

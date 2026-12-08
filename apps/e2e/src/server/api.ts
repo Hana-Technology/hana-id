@@ -59,9 +59,10 @@
 //                                     its rpcFallback (optimistic reads see it at once), as testnet's providers lag
 //   GET  /__e2e/app-reads?pk=<pk>     {reads: [ms…]}: when the vault's GET /v1/app reads of that app arrived (D896: a test
 //                                     waits for the vault's labels read to be older than its freshness window)
-//   POST /__e2e/instant-signin        {on}: the env's instant sign-in switch (`env_settings.instant_signin`, D982), as
-//                                     staff's admin route leaves it; counted (on while more `on` than `off` came), as the
-//                                     tests that use it run in parallel
+//   POST /__e2e/instant-signin        {on} | {reset: true}: the env's instant sign-in switch (`env_settings.instant_signin`,
+//                                     D982), as staff's admin route leaves it; counted (on while more `on` than `off`
+//                                     came), as the tests that use it run in parallel; `reset` (global-setup) makes it 0
+//                                     and off
 //   GET  /__e2e/fingerprint-rows?address=<evm>  [{chain, state, written, confirmed, confirmerIsWriter}]: D982 piece 4c: the
 //                                     wallet's fingerprint rows as the Worker's own record, write and confirm left them
 //   POST /__e2e/fingerprint-forge     {address: <evm>, chain, onChain}: D982 piece 7: the wallet's established record for
@@ -102,6 +103,7 @@ import type { ApiApp, ApiCtx, ApiEnv, ApiModules } from './api-modules.ts';
 import { CHANGE_DELAY_MS, type Chain, type RelayedTx, mpcAnswer } from './chain.ts';
 import type { D1Shim } from './d1.ts';
 import { json } from './http.ts';
+import { switchHolders } from './switch-holders.ts';
 import type { MockEvm } from './partner.ts';
 import { ExecContext, MemoryNamespace, allowAllLimiter, allowAllRateLimit } from './workers.ts';
 
@@ -313,13 +315,13 @@ export class MockApi {
 
   // ---- apps (D1 rows, read back by apps/api's own queries) ----
 
+  /** How many tests hold the env's instant sign-in switch on (`/__e2e/instant-signin`, switch-holders.ts). */
+  private instantSigninHolders = 0;
+
   /**
    * D982 piece 4c: the fingerprint rows of the wallet of `address` (EVM), in the fixed order: each chain's state, and
    * whether a writer and a confirmer are set and differ (never a salt, a session key or an address). Test only.
    */
-  /** How many tests hold the env's instant sign-in switch on (`/__e2e/instant-signin`). */
-  private instantSigninHolders = 0;
-
   fingerprintRows(address: string): { chain: string; state: string; written: boolean; confirmed: boolean; confirmerIsWriter: boolean }[] {
     const user = this.d1.db.prepare('SELECT user_id FROM end_user_wallets WHERE address = ?').get(address) as { user_id: string } | undefined;
     if (!user) return [];
@@ -866,11 +868,12 @@ export class MockApi {
     if (p === '/__e2e/wallets' && req.method === 'GET') return json(200, this.walletUsers(url.searchParams.get('address') ?? ''));
     if (p === '/__e2e/apps' && req.method === 'POST') return json(201, this.createApp((await req.json()) as AppSpec));
     if (p === '/__e2e/instant-signin' && req.method === 'POST') {
-      const { on } = (await req.json()) as { on?: unknown };
-      if (typeof on !== 'boolean') return json(400, { error: 'bad_request' });
-      // Counted: the switch is the env's, and the suite's instant sign-in tests run in parallel (fullyParallel), each
-      // turning it on, then off in its `finally`; it stays on while any of them holds it.
-      this.instantSigninHolders = on ? this.instantSigninHolders + 1 : Math.max(0, this.instantSigninHolders - 1);
+      // Counted (switch-holders.ts): the suite's instant sign-in tests run in parallel, each turning the env's switch on
+      // and then off in its `finally`; global-setup resets it, so an `on` left by a killed run doesn't outlive it.
+      const next = switchHolders(this.instantSigninHolders, await req.json());
+      if (next === null) return json(400, { error: 'bad_request' });
+      this.instantSigninHolders = next;
+      const on = next > 0;
       this.d1.db
         .prepare("INSERT INTO env_settings (name, value, changed_at, changed_by) VALUES ('instant_signin', ?, ?, 'e2e') ON CONFLICT (name) DO UPDATE SET value = excluded.value, changed_at = excluded.changed_at")
         .run(this.instantSigninHolders > 0 ? 1 : 0, Date.now());

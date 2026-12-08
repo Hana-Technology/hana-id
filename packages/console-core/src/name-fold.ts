@@ -159,3 +159,20 @@ export function wordsIn(text: string): Word[] {
   if (run) push(run);
   return out;
 }
+
+/**
+ * A blank that isn't the ordinary space (U+0020): every other space separator (Zs: no-break, thin, hair, wide,
+ * ideographic, Ogham, …), the blank Braille cell U+2800 and the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0).
+ * An app's name may hold only U+0020 as a space (the final review of PR 232, F1): one of these inside a word reads as
+ * a space but splits the word for every rule ("Sandb ox"), and a run of them can push words about (F3). Not part of
+ * the fold: `normaliseAppName` and `appNameProblem` refuse a name with one, and Journear's pages don't show it.
+ */
+const UNUSUAL_SPACE = String.raw`[\u{2800}\u{115f}\u{1160}\u{3164}\u{ffa0}]|(?! )\p{Zs}`;
+const UNUSUAL_SPACE_ONE = new RegExp(UNUSUAL_SPACE, 'u');
+const UNUSUAL_SPACE_ALL = new RegExp(UNUSUAL_SPACE, 'gu');
+
+/** Whether `text` holds a blank other than the ordinary space (`UNUSUAL_SPACE`). */
+export const hasUnusualSpace = (text: string): boolean => UNUSUAL_SPACE_ONE.test(text);
+
+/** `text` without its blanks other than the ordinary space. */
+export const withoutUnusualSpaces = (text: string): string => text.replace(UNUSUAL_SPACE_ALL, '');

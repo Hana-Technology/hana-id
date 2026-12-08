@@ -5,7 +5,7 @@
 // was a copy until then); test/rpc.test.ts checks it is that function, core's and env's tests what it refuses.
 import { isDisplaySafeLine } from '@hana-id/core/display-safe';
 import { hasAddressShape } from './address-shape.ts';
-import { type Word, canon, nameSkeleton, wordsIn } from './name-fold.ts';
+import { type Word, canon, hasUnusualSpace, nameSkeleton, wordsIn } from './name-fold.ts';
 import { testAppWordIn, testAppWordProblem } from './test-app-words.ts';
 
 export { nameSkeleton };
@@ -16,12 +16,20 @@ export const isDisplaySafeName: (text: string) => boolean = isDisplaySafeLine;
 /** The longest app name, in code points, after NFC and trimming. */
 export const APP_NAME_MAX = 64;
 
+/**
+ * Why a name with a blank other than the ordinary space is refused (the final review of PR 232, F1): only U+0020 may
+ * separate words (`name-fold.ts` `hasUnusualSpace`).
+ */
+export const APP_NAME_SPACE_PROBLEM =
+  'The name can only use ordinary spaces between words (not a no-break, thin, wide or other special space). Retype the spaces and save again.';
+
 /** The stored form of an app name (NFC, trimmed), or why it is refused. */
 export function normaliseAppName(input: string): { ok: true; name: string } | { ok: false; problem: string } {
   const name = input.normalize('NFC').trim();
   const length = [...name].length;
   if (length < 1 || length > APP_NAME_MAX) return { ok: false, problem: `The name must be 1..${APP_NAME_MAX} characters` };
   if (!isDisplaySafeName(name)) return { ok: false, problem: 'The name has a control, format (bidi, zero-width), separator or other invisible character' };
+  if (hasUnusualSpace(name)) return { ok: false, problem: APP_NAME_SPACE_PROBLEM };
   return { ok: true, name };
 }
 
@@ -518,6 +526,8 @@ export const WALLET_ADDRESS_NAME_PROBLEM =
 
 /** Why an app name is refused by D686's rule (as extended by D765 and D891), or null. Runs on the stored form (`normaliseAppName`'s output). */
 export function appNameProblem(name: string): string | null {
+  // Also here, for the paths that check a stored name with this alone (the operator CLI, the email issuer).
+  if (hasUnusualSpace(name)) return APP_NAME_SPACE_PROBLEM;
   if (looksLikeAddress(name)) return 'The name must not look like a web address (no "://", "www." or a dot before a letter, as in "example.com")';
   // D967 (extended by the Tech Lead on 2026-12-04): Journear's pages show such a name as "Unnamed app", so the owner is
   // told here rather than finding out from a user.

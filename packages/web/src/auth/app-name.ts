@@ -4,7 +4,7 @@
 // 2026-12-04). One rule for all of them.
 import { isDisplaySafeLine } from '@hana-id/core';
 import { hasAddressShape } from '@hana-id/console-core/address-shape';
-import { testAppWordIn } from '@hana-id/console-core/test-app-words';
+import { hasUnusualSpace, testAppWordIn } from '@hana-id/console-core/test-app-words';
 
 export const HOME_NAME_MAX = 200;
 /** How much of an app's name the page shows, in characters; a longer one ends in "…". */
@@ -61,6 +61,8 @@ export function shownAppName(v: unknown): string {
   // The test-app badge's words (after the security review of PR 232): a name stored before the API refused
   // them could put the badge, or what it says, beside itself (console-core `test-app-words.ts`).
   if (testAppWordIn(name) !== null) return '';
+  // A blank other than the ordinary space (the final review of PR 232, F1): the API refuses it now.
+  if (hasUnusualSpace(name)) return '';
   return name;
 }
 

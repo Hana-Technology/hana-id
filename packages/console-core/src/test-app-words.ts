@@ -14,7 +14,10 @@
 // purpose (an ordinary English word, not the badge's), and these are the only English words built on the reserved
 // ones; what only folds to them ("Sandboxᵉᵈ", "Sandbox3d") is refused (`TEST_APP_ORDINARY_ENDINGS`). Two words in a row ("Test app") count only when the first is exactly "test" or "sand" (with a
 // mark or a number glued on, "Test™ App"), so "Contest App", "Latest App" and "Protest App" pass.
-import { type Word, canon, nameSkeleton, wordsIn } from './name-fold.ts';
+import { type Word, canon, hasUnusualSpace, nameSkeleton, withoutUnusualSpaces, wordsIn } from './name-fold.ts';
+
+/** For Journear's pages, which take this subpath only (`app-name.ts` `shownAppName`). */
+export { hasUnusualSpace };
 
 /**
  * The words, in the folded form (NFKC, accents dropped, look-alike letters and digits mapped, lower case: "ＳＡＮＤＢＯＸ",
@@ -58,7 +61,8 @@ export const TEST_APP_ORDINARY_ENDINGS: readonly string[] = Object.freeze(['ed',
  * have an NFKC form.) Folding them in `name-fold.ts` would change the look-alike and brand checks for every name.
  */
 function lettersInSymbols(name: string): string {
-  return name.replace(/[\u{1F150}-\u{1F169}\u{1F170}-\u{1F189}\u{1F1E6}-\u{1F1FF}]/gu, (c) => {
+  // The final review of PR 232 (F2): multiplication signs and crosses read as "x", a dagger as "t", here only.
+  return name.replace(/[×✕✖⨯╳]/gu, 'x').replace(/†/gu, 't').replace(/[\u{1F150}-\u{1F169}\u{1F170}-\u{1F189}\u{1F1E6}-\u{1F1FF}]/gu, (c) => {
     const cp = c.codePointAt(0)!;
     const base = cp >= 0x1f1e6 ? 0x1f1e6 : cp >= 0x1f170 ? 0x1f170 : 0x1f150;
     return String.fromCharCode(0x41 + cp - base);
@@ -141,7 +145,9 @@ function pairIn(seq: readonly string[]): string | null {
  * Each word is read whole and in its CamelCase parts; two words in a row are read across the words, then the parts.
  */
 export function testAppWordIn(name: string): string | null {
-  const found = testAppWordInSetAside(setAsideOrdinaryWords(lettersInSymbols(name)));
+  // Blanks other than the ordinary space are dropped first (F1: "Sandb ox" with a hair space); the name rule refuses
+  // them anyway, so this is defence in depth.
+  const found = testAppWordInSetAside(setAsideOrdinaryWords(lettersInSymbols(withoutUnusualSpaces(name))));
   return found === null ? null : found.replace(/[\u01C1\u01C2]/gu, (c) => BACK[c] ?? c);
 }
 

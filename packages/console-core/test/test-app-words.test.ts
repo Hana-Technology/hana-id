@@ -6,8 +6,8 @@
 // word: "Sandboxed Games", "Contest Hub" and "Latest News" pass, and "test" or "testing" alone pass.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { appNameLookalikeKey, appNameProblem, brandNameIn, nameSkeleton, normalisePartnerAppName } from '../src/names.ts';
-import { TEST_APP_RESERVED_PAIRS, TEST_APP_RESERVED_WORDS, testAppWordIn, testAppWordProblem } from '../src/test-app-words.ts';
+import { APP_NAME_SPACE_PROBLEM, appNameLookalikeKey, appNameProblem, brandNameIn, nameSkeleton, normaliseAppName, normalisePartnerAppName } from '../src/names.ts';
+import { TEST_APP_RESERVED_PAIRS, TEST_APP_RESERVED_WORDS, hasUnusualSpace, testAppWordIn, testAppWordProblem } from '../src/test-app-words.ts';
 
 /** Refused, with the word as the name wrote it. */
 const REFUSED: readonly [string, string][] = [
@@ -237,5 +237,48 @@ describe('the test-app badge’s words in app names (after the security review o
     for (const name of refused) expect(testAppWordIn(name), name).not.toBeNull();
     for (const name of allowed) expect(testAppWordIn(name), name).toBeNull();
     for (const name of allowed) expect(appNameProblem(name), name).toBeNull();
+  });
+
+  // The final review of PR 232 (F1): a blank that isn't the ordinary space split a word past the rule ("Acme Sandb ox"
+  // with a hair space). An app's name may hold only U+0020 as a space; this check also drops the others before it
+  // reads the words. (F3: no padding a name with no-break spaces either.)
+  const UNUSUAL = [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', '　', '⠀', 'ㅤ', 'ᅟ', 'ᅠ', 'ﾠ'];
+  it('refuses a name with any space but the ordinary one, or a blank-looking letter, with a plain message (F1)', () => {
+    for (const c of UNUSUAL) {
+      const code = `U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`;
+      expect(hasUnusualSpace(`Acme${c}Pay`), code).toBe(true);
+      expect(normaliseAppName(`Acme${c}Pay`), code).toEqual({ ok: false, problem: expect.any(String) });
+      expect(testAppWordIn(`Acme Sandb${c}ox`), code).not.toBeNull();
+      expect(testAppWordIn(`Acme Tes${c}t app`), code).not.toBeNull();
+      expect(testAppWordIn(`Acme Test a${c}pp`), code).not.toBeNull();
+      expect(testAppWordIn(`Acme Tes${c}tnet`), code).not.toBeNull();
+      expect(normalisePartnerAppName(`Acme Sandb${c}ox`).ok, code).toBe(false);
+    }
+    // The ones that are separators reach the name rule's own message; the Hangul fillers were already refused as
+    // invisible characters (the display-safe rule).
+    expect(normaliseAppName('Acme Pay')).toEqual({ ok: false, problem: APP_NAME_SPACE_PROBLEM });
+    expect(normaliseAppName('Acme⠀Pay')).toEqual({ ok: false, problem: APP_NAME_SPACE_PROBLEM });
+    expect(appNameProblem('Acme Pay')).toBe(APP_NAME_SPACE_PROBLEM);
+    expect(APP_NAME_SPACE_PROBLEM).toBe('The name can only use ordinary spaces between words (not a no-break, thin, wide or other special space). Retype the spaces and save again.');
+    // Leading and trailing ones are trimmed away as before.
+    expect(normaliseAppName(' Acme Pay　')).toEqual({ ok: true, name: 'Acme Pay' });
+  });
+
+  it('still saves ordinary names: ordinary spaces, accents, CJK, emoji; the brand rule as before', () => {
+    for (const name of ['Acme Pay', 'Café Crème', 'Zürich Wallet', '東京ウォレット', '서울 지갑', 'Acme 🚀', 'Coffee Club 2', 'Ação Pagamentos']) {
+      expect(hasUnusualSpace(name), name).toBe(false);
+      expect(normalisePartnerAppName(name), name).toEqual({ ok: true, name });
+    }
+    expect(brandNameIn('Jour near')).not.toBeNull();
+    expect(appNameProblem('Jour near')).toContain('"Journear"');
+    expect(appNameProblem('Jour near')).toBe(APP_NAME_SPACE_PROBLEM);
+  });
+
+  it('reads × ✕ ✖ ⨯ ╳ as "x" and † as "t", in this check only (F2)', () => {
+    for (const x of ['×', '✕', '✖', '⨯', '╳']) expect(testAppWordIn(`Sandbo${x}`), x).not.toBeNull();
+    expect(testAppWordIn('Tes† app')).not.toBeNull();
+    expect(testAppWordIn('Tes† App')).not.toBeNull();
+    expect(nameSkeleton('Sandbo×')).toBe(nameSkeleton('Sandbo×'.normalize('NFKC')));
+    expect(testAppWordIn('3×4 Games')).toBeNull();
   });
 });

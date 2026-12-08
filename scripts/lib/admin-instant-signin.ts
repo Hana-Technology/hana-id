@@ -7,8 +7,10 @@
 //   instant-signin:off --reason "<why>" [--yes]            and off: the API then serves no lookup, writes no row,
 //                                                           relays and confirms nothing (withdrawals still taken)
 //   instant-signin:member-pin --set on|off --reason "<why>" [--yes]   decision 16's member pin rule
-//   instant-signin:release <scope id> --reason "<why>" [--yes]   ends a scope's held reports (D986)
-//   instant-signin:resolve-disputed <scope id | *> --as withdrawn|restored   the scope's disputed records
+//   instant-signin:release <scope id | *> --reason "<why>" [--yes]   ends a scope's held reports (D986); `*`: every hold
+//   instant-signin:resolve-disputed <scope id | *> --as withdrawn|restored [--support-id <id> | --release]
+//                                                           the scope's disputed records; `--release` then releases its
+//                                                           hold (every hold for `*`) in the same transaction
 //   instant-signin:stop-sending <scope id | *>             confirmed records back to on_chain
 //   instant-signin:replay <scope id> --support-id <id> --chain <chain>   a withdrawal a D1 restore lost, again
 //   instant-signin:check-record <support id> [--chain <chain>]   read only: does each of the wallet's records match the
@@ -18,17 +20,19 @@
 // Held reports (D986, refining decision 19): past a scope's threshold the API holds its reports (`fingerprint_holds`),
 // so each later report makes only its own record `disputed` instead of final (`withdrawn`); every other record keeps
 // working. Past the env-wide spike rule it also holds the env's (`*`) and switches the env off. "Release" ends a
-// scope's held reports: its later reports are final again. It is refused while the scope has a `disputed` record
-// (resolve them first), and the check is in the write itself, as is `on`'s.
+// scope's held reports: its later reports are final again; `release '*'` ends every hold at once, the env's and every
+// scope's (a scope hold left would set `*` again at the next report while two are fresh). It is refused while the scope
+// (for `*`, any scope) has a `disputed` record (resolve them first), and the check is in the write itself, as is `on`'s.
+// Each release's audit line names the holds it removes, built inside the same write.
 //
 // `on` checks first, refusing with the reason: migration 0040 applied; no `disputed` row (resolve them first, the
 // playbook "Instant sign-in: reports held"); the env's contract has the fingerprint views (a v5 contract); every
 // session-pool relayer key may call `record_wallet_fingerprints` (the access-key change: `deploy-contract <env> --yes`
 // swaps the keys; before it, a relay of the write would be refused by its key and cost a nonce, so the API never sends
-// one either, apps/api/src/fingerprints/pool.ts); and it releases the env's held reports (`*`) in the same
-// transaction. Off never checks anything: it must always work. The API sets the switch off by itself only on the
-// env-wide spike rule; only this command sets it on. Every command that changes records (resolve-disputed,
-// stop-sending, replay) writes one append-only audit line in the same transaction.
+// one either, apps/api/src/fingerprints/pool.ts); and it releases every hold (the env's `*` and every scope's) in the
+// same transaction, listing them in its dry run and its result. Off never checks anything: it must always work. The API
+// sets the switch off by itself only on the env-wide spike rule; only this command sets it on. Every command that
+// changes records (resolve-disputed, stop-sending, replay) writes one append-only audit line in the same transaction.
 import { formatSupportId, parseSupportId, parseSupportQuery } from '@hana-id/console-core';
 import { bytesEqual } from '@hana-id/core';
 import { FINGERPRINT_CHAINS, FINGERPRINT_ENTRY_BYTES, FINGERPRINT_GENERATION, type FingerprintChain, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
@@ -131,10 +135,15 @@ const noDisputedSql = (scopeId: string): string =>
  */
 export function releaseHoldSql(scopeId: string, w: { now: number; actor: string; reason: string; requestId: string }): string {
   const all = scopeId === '*';
-  const what = all ? 'environment and every scope' : `scope ${scopeId}`;
+  // For `*` the line names every hold it removes, read inside this INSERT (which runs before the DELETE below).
+  const reason = all
+    ? sql`substr('environment and every scope (holds: ' || (SELECT group_concat(scope_id, ', ') FROM (SELECT scope_id FROM fingerprint_holds ORDER BY scope_id)) || '): ' || ${w.reason}, 1, 500)`
+    : sql`${`scope ${scopeId}: ${w.reason}`.slice(0, 500)}`;
   const holds = all ? 'fingerprint_holds' : sql`fingerprint_holds WHERE scope_id = ${scopeId}`;
   return [
-    sql`INSERT INTO env_setting_changes (at, name, value, actor, reason, request_id) SELECT ${w.now}, 'withdrawal_hold', 0, ${w.actor}, ${`${what}: ${w.reason}`.slice(0, 500)}, ${`${w.requestId}_release`} WHERE EXISTS (SELECT 1 FROM ` +
+    sql`INSERT INTO env_setting_changes (at, name, value, actor, reason, request_id) SELECT ${w.now}, 'withdrawal_hold', 0, ${w.actor}, ` +
+      reason +
+      sql`, ${`${w.requestId}_release`} WHERE EXISTS (SELECT 1 FROM ` +
       holds +
       ') AND ' +
       noDisputedSql(scopeId),
@@ -277,7 +286,10 @@ export async function instantSigninSet(
     deps.log(`${label} in ${m.name}: already ${on ? 'on' : 'off'}, nothing written`);
     return false;
   }
-  const line = `${label} in ${m.name} (${opts.where}): ${current ? 'on' : 'off'} → ${on ? 'on' : 'off'}, reason: ${opts.reason}`;
+  // Turning the env on releases every hold: say which (the env's `*` and every scope's).
+  const held = name === 'instant_signin' && on ? heldFor(deps, '*') : [];
+  const releases = held.length ? `; held reports released (holds: ${held.join(', ')})` : '';
+  const line = `${label} in ${m.name} (${opts.where}): ${current ? 'on' : 'off'} → ${on ? 'on' : 'off'}${releases}, reason: ${opts.reason}`;
   if (!opts.yes) {
     deps.log(`Dry run: ${line}`);
     deps.log('Run again with --yes to write it.');
@@ -406,7 +418,23 @@ export async function instantSigninResolveDisputed(
     label = `${formatSupportId(code)} in scope ${scopeId}`;
   }
   if (!readSwitches(deps)) throw new Error(NO_MIGRATION);
+  // --release needs a hold to release: a scope's own (records disputed only under the env's `*` hold have none), or for
+  // `*` any. Decided here and enforced in the write (every statement below needs the hold to still be there).
+  let holdGuard = '';
+  if (opts.release) {
+    const held = heldFor(deps, scopeId);
+    if (held.length === 0) {
+      const envHeld = scopeId !== '*' && heldFor(deps, '*').includes('*');
+      throw new CliError(
+        scopeId === '*'
+          ? 'Nothing is held: run it without --release'
+          : `Scope ${scopeId} has no hold of its own${envHeld ? ", and the env's (*) is still held: resolve and release with instant-signin:resolve-disputed '*' --as … --release" : ': run it without --release'}`,
+      );
+    }
+    holdGuard = scopeId === '*' ? ' AND EXISTS (SELECT 1 FROM fingerprint_holds)' : sql` AND EXISTS (SELECT 1 FROM fingerprint_holds WHERE scope_id = ${scopeId})`;
+  }
   const disputed = `state = 'disputed' AND ${target}`;
+  const write = disputed + holdGuard;
   const countSql = `SELECT COUNT(*) AS n FROM wallet_fingerprints WHERE ${disputed}`;
   const count = Number(deps.d1(countSql)[0]?.n ?? 0);
   if (opts.release && count === 0) throw new CliError(`No disputed record in ${label}: release its hold with instant-signin:release ${scopeId}`);
@@ -414,15 +442,15 @@ export async function instantSigninResolveDisputed(
     count,
     line: `disputed records of ${label} ${as}${opts.release ? `, then the held reports of ${scopeId === '*' ? 'every scope' : label} released` : ''}`,
     statements: (w) => [
-      auditSql('resolve_disputed', as === 'withdrawn' ? 1 : 0, { ...w, reason: opts.reason }, `${label}, `, disputed, ` record(s) ${as}`),
+      auditSql('resolve_disputed', as === 'withdrawn' ? 1 : 0, { ...w, reason: opts.reason }, `${label}, `, write, ` record(s) ${as}`) + (holdGuard ? ` WHERE 1${holdGuard}` : ''),
       ...(as === 'withdrawn'
         ? [
-            `DELETE FROM wallet_fingerprints WHERE ${disputed} AND prior_state = 'pending' AND on_chain_at IS NULL`,
-            sql`UPDATE wallet_fingerprints SET state = 'withdrawn', prior_state = NULL, withdrawn_at = ${w.now} WHERE ` + disputed,
+            `DELETE FROM wallet_fingerprints WHERE ${write} AND prior_state = 'pending' AND on_chain_at IS NULL`,
+            sql`UPDATE wallet_fingerprints SET state = 'withdrawn', prior_state = NULL, withdrawn_at = ${w.now} WHERE ` + write,
           ]
         : [
-            `UPDATE wallet_fingerprints SET prior_state = 'on_chain', confirmed_at = NULL, confirmed_by_pk = NULL WHERE ${disputed} AND prior_state = 'confirmed'`,
-            `UPDATE wallet_fingerprints SET state = prior_state, prior_state = NULL, disputed_at = NULL WHERE ${disputed}`,
+            `UPDATE wallet_fingerprints SET prior_state = 'on_chain', confirmed_at = NULL, confirmed_by_pk = NULL WHERE ${write} AND prior_state = 'confirmed'`,
+            `UPDATE wallet_fingerprints SET state = prior_state, prior_state = NULL, disputed_at = NULL WHERE ${write}`,
           ]),
       // --release: in the same transaction, once nothing there is disputed any more (its own audit line).
       ...(opts.release ? [releaseHoldSql(scopeId, { ...w, reason: opts.reason })] : []),

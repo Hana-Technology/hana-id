@@ -198,10 +198,15 @@ describe('withdrawal holds (decision 19 as refined)', () => {
 
   it('on releases every hold, the env’s and the scopes’ (a scope hold left would set the env’s again at the next report), with its audit line', async () => {
     db.exec("INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES ('*', 1, 'r1'), ('sa', 1, 'r2')");
+    // The dry run and the result both say which holds go.
+    expect(await instantSigninSet(M, 'instant_signin', true, { reason: 'resolved', yes: false, where: 'x' }, deps())).toBe(false);
+    expect(out.join('\n')).toContain('Dry run: instant sign-in in sandbox-test (x): off → on; held reports released (holds: *, sa), reason: resolved');
+    out = [];
     expect(await instantSigninSet(M, 'instant_signin', true, { reason: 'resolved', yes: true, where: 'x' }, deps())).toBe(true);
+    expect(out.join('\n')).toMatch(/Z instant sign-in in sandbox-test \(x\): off → on; held reports released \(holds: \*, sa\), reason: resolved/u);
     expect(holds()).toEqual([]);
     expect(audit()).toEqual([
-      { name: 'withdrawal_hold', value: 0, actor: 'cli:tester', reason: 'environment and every scope: resolved' },
+      { name: 'withdrawal_hold', value: 0, actor: 'cli:tester', reason: 'environment and every scope (holds: *, sa): resolved' },
       { name: 'instant_signin', value: 1, actor: 'cli:tester', reason: 'resolved' },
     ]);
   });
@@ -326,7 +331,8 @@ describe('staff changes to records, each with one audit line', () => {
     expect(out.join('\n')).toMatch(/Dry run: held reports of every scope \(holds: [*, sacs]+\)/u);
     expect(await instantSigninRelease(M, '*', { reason: 'all clear', yes: true, where: 'x' }, deps())).toBe(true);
     expect(db.prepare('SELECT scope_id FROM fingerprint_holds').all()).toEqual([]);
-    expect(audit()).toEqual([{ name: 'withdrawal_hold', value: 0, actor: 'cli:tester', reason: 'environment and every scope: all clear' }]);
+    // The audit line names the holds removed, read in the same write.
+    expect(audit()).toEqual([{ name: 'withdrawal_hold', value: 0, actor: 'cli:tester', reason: 'environment and every scope (holds: *, sa, sc): all clear' }]);
     expect(value()).toBeUndefined();
     // Only scope holds left (no *): '*' still releases them.
     db.exec("INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES ('sa', 2, 'r4')");
@@ -352,7 +358,30 @@ describe('staff changes to records, each with one audit line', () => {
     expect(db.prepare('SELECT scope_id FROM fingerprint_holds').all()).toEqual([]);
     expect(audit().slice(before).map((x) => (x as { name: string }).name)).toEqual(['resolve_disputed', 'withdrawal_hold']);
     await expect(instantSigninResolveDisputed(M, 'sa', 'withdrawn', { reason: 'r', yes: true, where: 'x', release: true, supportId: 'HANA-PPPP-2222' }, deps())).rejects.toThrow(/not with --support-id/u);
+    db.exec("INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES ('sa', 5, 'r9')");
     await expect(instantSigninResolveDisputed(M, 'sa', 'withdrawn', { reason: 'r', yes: true, where: 'x', release: true }, deps())).rejects.toThrow(/No disputed record.*instant-signin:release sa/u);
+  });
+
+  it('resolve-disputed <scope> --release when the scope has no hold of its own (only the env’s *): refused at the dry count, pointing to * --release; enforced in the write too', async () => {
+    db.exec("INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES ('*', 1, 'r1')");
+    const a = user('sa', 'tttt');
+    row(a, 'evm', 'disputed', 'on_chain');
+    await expect(instantSigninResolveDisputed(M, 'sa', 'withdrawn', { reason: 'r', yes: false, where: 'x', release: true }, deps())).rejects.toThrow(/Scope sa has no hold of its own, and the env's \(\*\) is still held: .*'\*' --as … --release/u);
+    expect(states(a)).toEqual([{ chain: 'evm', state: 'disputed', prior_state: 'on_chain' }]);
+    // Nothing held at all.
+    db.exec('DELETE FROM fingerprint_holds');
+    await expect(instantSigninResolveDisputed(M, 'sa', 'withdrawn', { reason: 'r', yes: true, where: 'x', release: true }, deps())).rejects.toThrow(/no hold of its own: run it without --release/u);
+    await expect(instantSigninResolveDisputed(M, '*', 'withdrawn', { reason: 'r', yes: true, where: 'x', release: true }, deps())).rejects.toThrow(/Nothing is held/u);
+    // In the write: the scope's hold released by someone else after the check: nothing is written, no audit line.
+    db.exec("INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES ('sa', 1, 'r2')");
+    const d = deps();
+    const racing = { ...d, d1: (q: string) => {
+      if (q.startsWith('INSERT INTO env_setting_changes')) db.exec("DELETE FROM fingerprint_holds WHERE scope_id = 'sa'");
+      return d.d1(q);
+    } };
+    await expect(instantSigninResolveDisputed(M, 'sa', 'withdrawn', { reason: 'r', yes: true, where: 'x', release: true }, racing)).rejects.toThrow(/not changed/u);
+    expect(states(a)).toEqual([{ chain: 'evm', state: 'disputed', prior_state: 'on_chain' }]);
+    expect(audit()).toEqual([]);
   });
 
   it('resolve-disputed --release is one transaction: a record disputed after the dry count is resolved in the same write, counted in its audit line, and the hold goes', async () => {

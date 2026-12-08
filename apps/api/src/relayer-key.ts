@@ -21,8 +21,15 @@ import { parseNearRelayConfig } from './near/relay-config.ts';
 
 export { parseRelayerKeys };
 
-/** Refresh the reference block hash after this long (a tx is valid for ~24 h of blocks). */
-const BLOCK_HASH_MAX_AGE_MS = 5 * 60_000;
+/**
+ * Refresh the reference block hash after this long (D984; 5 min before it, D21). The hash is always a final block
+ * (`latestBlockHash`, finality `final`), and a transaction stays valid while the chain is at most
+ * `transaction_validity_period` blocks past it: 86,400 on testnet and mainnet (`EXPERIMENTAL_protocol_config`, read
+ * 2026-12-08), about 14 h at the ~0.58 s blocks measured that day. 60 min is about 6,200 blocks, 7% of it. A node that
+ * answers `Expired` anyway (a node behind, or a chain that slowed down) or `InvalidChain` gets the hash re-read and one
+ * retry with a fresh nonce (sendWithRetry): neither executed anything.
+ */
+export const BLOCK_HASH_MAX_AGE_MS = 60 * 60_000;
 
 /**
  * Nonces reserved per storage write. Storage holds a reservation R for the key ("no tx of this key was ever sent with

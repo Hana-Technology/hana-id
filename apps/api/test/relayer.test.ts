@@ -5,7 +5,7 @@ import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_GAS_TGAS, LINKED_LOGIN_TGAS, TGAS, gasEnvVar, gasFor } from '../src/gas.ts';
 import { ALREADY_RELAYED, GOVERNANCE_METHODS, NOT_RELAYED_METHODS, POOL_METHODS, type Pool, UPDATER_METHODS } from '../src/relayer-config.ts';
-import { CLAIM_MEMORY_MS, MAX_REMEMBERED_CLAIMS, NONCE_RESERVATION, type RelayerKey, type RelayResult, parseRelayerKeys } from '../src/relayer-key.ts';
+import { BLOCK_HASH_MAX_AGE_MS, CLAIM_MEMORY_MS, MAX_REMEMBERED_CLAIMS, NONCE_RESERVATION, type RelayerKey, type RelayResult, parseRelayerKeys } from '../src/relayer-key.ts';
 import { RELAY_DEADLINE_GRACE_MS, claimId, claimKeyIndex, pickKeyIndex, relay, relayerKeyCount, relayerKeyName } from '../src/relayer-pool.ts';
 import { clearViewCaches } from '../src/views.ts';
 import { appHeaders, call, chain, seedApp, seedPlan, sessionBody, uid } from './helpers.ts';
@@ -163,6 +163,48 @@ describe('RelayerKey Durable Object', () => {
     expect(res).toMatchObject({ ok: false, status: 503, code: 'relayer_busy' });
   });
 
+  // D984: the reference block is kept 60 min. A node that refuses it (Expired: too old or unknown to it; InvalidChain:
+  // not on the chain's head) ran nothing: the block is re-read and the request sent once more with a fresh nonce.
+  for (const refusal of ['Expired', 'InvalidChain'] as const) {
+    it(`a reference block refused as ${refusal}: one block read, one retry on the new block, and the new block is kept`, async () => {
+      const near = new NearMock();
+      near.install();
+      const id = env.RELAYER_KEY.idFromName(`test-${uid()}`);
+      const stub = env.RELAYER_KEY.get(id);
+      expect(((await stub.relay('session', 0, revokeCall(1))) as RelayResult).ok).toBe(true);
+      const old = near.finalBlockHash;
+      near.finalBlockHash = baseEncode(new Uint8Array(32).fill(21));
+      const refused: bigint[] = [];
+      near.onSendTx = (tx) => {
+        if (tx.blockHash !== old) return undefined;
+        refused.push(tx.nonce);
+        return { error: { name: 'HANDLER_ERROR', cause: { name: 'INVALID_TRANSACTION' }, data: { TxExecutionError: { InvalidTxError: refusal } } } };
+      };
+      const mark = near.rpcMethods.length;
+      const res = (await stub.relay('session', 0, revokeCall(2))) as RelayResult;
+      expect(res.ok).toBe(true);
+      expect(refused).toHaveLength(1);
+      expect(near.sent.at(-1)!.blockHash).toBe(near.finalBlockHash);
+      expect(near.sent.at(-1)!.nonce).toBe(refused[0]! + 1n);
+      expect(near.rpcMethods.slice(mark).filter((m) => m === 'query' || m === 'block')).toEqual(['block']);
+      // The new block is what a cold start finds.
+      await crash(stub);
+      const again = (await env.RELAYER_KEY.get(id).relay('session', 0, revokeCall(3))) as RelayResult;
+      expect(again.instance).toMatchObject({ cold: true, coldChainRead: false, blockRefresh: false });
+      expect(near.sent.at(-1)!.blockHash).toBe(near.finalBlockHash);
+    });
+  }
+
+  it('a second refusal of the block is the answer (502 near_rejected): one retry only, as before', async () => {
+    const near = new NearMock();
+    near.install();
+    near.onSendTx = () => ({ error: { name: 'HANDLER_ERROR', cause: { name: 'INVALID_TRANSACTION' }, data: { TxExecutionError: { InvalidTxError: 'Expired' } } } });
+    const res = (await freshKeyStub().relay('session', 0, revokeCall(1))) as RelayResult;
+    expect(res).toMatchObject({ ok: false, status: 502, code: 'near_rejected' });
+    expect(near.rpcMethods.filter((m) => m === 'send_tx')).toHaveLength(2);
+    expect(near.sent).toHaveLength(0);
+  });
+
   it('cold start trusts its stored reservation without reading the chain; a chain ahead of it is caught by InvalidNonce', async () => {
     const near = new NearMock();
     near.defaultNonce = 40n;
@@ -202,9 +244,18 @@ describe('RelayerKey Durable Object', () => {
     expect(near.rpcMethods.slice(before).filter((m) => m === 'query' || m === 'block')).toEqual([]);
     expect(near.sent.at(-1)!.nonce).toBe(301n + RESERVE);
     expect(near.sent.at(-1)!.blockHash).toBe(near.finalBlockHash);
-    // Evicted again, more than 5 min later: the stored hash is too old, so only the block is re-read.
+    // Evicted again, 55 min later (D984: the hash is kept 60 min; D21's 5 min re-read it here): still no chain read.
     await crash(env.RELAYER_KEY.get(id));
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5 * 60_000 + 1_000);
+    const t0 = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(t0 + 55 * 60_000);
+    const quiet = near.rpcMethods.length;
+    const later = (await env.RELAYER_KEY.get(id).relay('session', 0, revokeCall(4))) as RelayResult;
+    expect(later.ok).toBe(true);
+    expect(later.instance).toMatchObject({ cold: true, coldChainRead: false, blockRefresh: false });
+    expect(near.rpcMethods.slice(quiet).filter((m) => m === 'query' || m === 'block')).toEqual([]);
+    // Evicted again, more than 60 min after the hash was read: too old, so only the block is re-read.
+    await crash(env.RELAYER_KEY.get(id));
+    vi.spyOn(Date, 'now').mockReturnValue(t0 + BLOCK_HASH_MAX_AGE_MS + 1_000);
     const mark = near.rpcMethods.length;
     const stale = (await env.RELAYER_KEY.get(id).relay('session', 0, revokeCall(3))) as RelayResult;
     expect(stale.ok).toBe(true);
@@ -517,7 +568,7 @@ describe('RelayerKey Durable Object', () => {
     expect(near.sent.at(-1)!.blockHash).toBe(near.finalBlockHash);
   });
 
-  it('reports which instance served a relay: cold on its first, warm after; block refresh once the hash is 5 min old', async () => {
+  it('reports which instance served a relay: cold on its first, warm after; block refresh once the hash is 60 min old', async () => {
     const near = new NearMock();
     near.install();
     const stub = freshKeyStub();
@@ -526,12 +577,15 @@ describe('RelayerKey Durable Object', () => {
     const second = (await stub.relay('session', 0, revokeCall(2))) as RelayResult;
     expect(second.instance).toMatchObject({ cold: false, blockRefresh: false, served: 1 });
     expect(second.instance!.ageMs).toBeGreaterThanOrEqual(first.instance!.ageMs);
-    const later = Date.now() + 5 * 60_000 + 1_000;
-    vi.spyOn(Date, 'now').mockReturnValue(later);
+    const t0 = Date.now();
+    // 59 min on: the hash is still under BLOCK_HASH_MAX_AGE_MS (D984), no read.
+    vi.spyOn(Date, 'now').mockReturnValue(t0 + 59 * 60_000);
+    expect(((await stub.relay('session', 0, revokeCall(4))) as RelayResult).instance).toMatchObject({ cold: false, blockRefresh: false });
+    vi.spyOn(Date, 'now').mockReturnValue(t0 + BLOCK_HASH_MAX_AGE_MS + 1_000);
     const third = (await stub.relay('session', 0, revokeCall(3))) as RelayResult;
-    expect(third.instance).toMatchObject({ cold: false, blockRefresh: true, served: 2 });
+    expect(third.instance).toMatchObject({ cold: false, blockRefresh: true, served: 3 });
     const methods = near.rpcMethods;
-    // One cold read (access key + final block), then only the 5-min block refresh.
+    // One cold read (access key + final block), then only the 60-min block refresh.
     expect(methods.filter((m) => m === 'query')).toHaveLength(1);
     expect(methods.filter((m) => m === 'block')).toHaveLength(2);
   });

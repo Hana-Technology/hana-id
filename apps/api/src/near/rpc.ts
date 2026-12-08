@@ -63,8 +63,12 @@ export function invalidNonce(err: unknown): { akNonce: bigint | null } | null {
   return { akNonce: m?.[1] ? BigInt(m[1]) : null };
 }
 
-/** The tx's block hash is too old (or from a fork): refresh it and retry. */
-export const isExpired = (err: unknown): boolean => err instanceof Error && /\bExpired\b/u.test(err.message + JSON.stringify((err as RpcError).rpc ?? null));
+/**
+ * The tx's reference block is unusable: too old or unknown to the node (`Expired`), or not an ancestor of the chain's
+ * head (`InvalidChain`, nearcore `validity_period_validate_is_ancestor`: a block on an abandoned fork; ours are final,
+ * so only a chain that broke finality could answer it, D984). Neither ran anything: refresh the block and retry.
+ */
+export const isExpired = (err: unknown): boolean => err instanceof Error && /\b(?:Expired|InvalidChain)\b/u.test(err.message + JSON.stringify((err as RpcError).rpc ?? null));
 
 export type TxWaitUntil = 'NONE' | 'INCLUDED' | 'EXECUTED_OPTIMISTIC' | 'EXECUTED' | 'FINAL';
 

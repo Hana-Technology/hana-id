@@ -251,6 +251,18 @@ describe('failover: transactions', () => {
     expect(isExpired(expired)).toBe(true);
   });
 
+  it('InvalidChain (a reference block off the chain) is a block to refresh, like Expired (D984); InvalidNonce is not', async () => {
+    const invalidChain = handlerError('INVALID_TRANSACTION', { data: { TxExecutionError: { InvalidTxError: 'InvalidChain' } } });
+    stubRpc({ [A]: [invalidChain, invalidNonceAnswer] });
+    const rpc = rpcOf([A]);
+    const chain = await rpc.sendTx(tx, 'EXECUTED_OPTIMISTIC').catch((e: unknown) => e);
+    expect(isExpired(chain)).toBe(true);
+    expect(isDefiniteRejection(chain)).toBe(true);
+    expect(invalidNonce(chain)).toBeNull();
+    const nonce = await rpc.sendTx(tx, 'EXECUTED_OPTIMISTIC').catch((e: unknown) => e);
+    expect(isExpired(nonce)).toBe(false);
+  });
+
   it('a broadcast that every endpoint failed is an unknown outcome too', async () => {
     stubRpc({ [A]: ['network'], [B]: ['hang'] });
     const err = await rpcOf([A, B]).sendTx(tx, 'EXECUTED_OPTIMISTIC').catch((e: unknown) => e);

@@ -491,6 +491,14 @@ doesn't ask; after a user's cancel (`discard`) the sweep runs again with no allo
 A canary on each recorded channel proves the recorder (`test/surfaces.test.ts` unit-tests the scan).
 `HANA_SWEEP_DEBUG=1` prints every hit before the rule. The wrong-record spec scans the same way. These Node-stack
 routes are the test stack's own; the Worker has none of them.
+`tests/instant-signin-timing.spec.ts` (the spec's "each run records the time from the token to the display",
+Chromium) makes a wallet's records the product's way (`writeAndConfirm`), then times three sign-ins: the partner
+page's `loginProgress` `token` to its `unconfirmedAddresses` event, on the page's own clock (`window.e2e.timeline`:
+names and `performance.now()` only), and the vault's `hana-early:start` to `:checked` and `:released` marks, on the
+vault's. **Report only**: it prints the numbers, attaches `instant-signin-timing.json` and adds a `timing`
+annotation, and never compares them with a limit (the local chain answers at once, so they are the vault's own cost;
+sandbox-dev's are taken by hand, `docs/operations.md` "Instant sign-in: timing the early display"). It fails only if
+the early display never comes.
 
 Google is never contacted. In the browser, each test's context routes `accounts.google.com/o/oauth2/v2/auth`,
 `www.googleapis.com/oauth2/v3/certs` and `oauth2.googleapis.com/tokeninfo` to an OIDC stub (`src/google-stub.ts`)

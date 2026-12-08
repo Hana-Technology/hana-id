@@ -80,6 +80,10 @@ pnpm --filter @hana-id/smoke test        # vitest: both pages (mocked), results 
 pnpm --filter @hana-id/smoke typecheck
 ```
 
+The same `pk_test_` key and origin also run the read-only instant sign-in check against the deployed env
+(`check-instant-signin <env> --key <pk_test_…>`, in `scripts/`; `docs/operations.md` "Instant sign-in: checking a
+deployed environment"). It is a Node script, not a page: the routes it checks answer only the vault's origin.
+
 ## Using the vault page
 
 1. **App**: paste the publishable key (remembered in `localStorage`; it is public) and, optionally, a label for the

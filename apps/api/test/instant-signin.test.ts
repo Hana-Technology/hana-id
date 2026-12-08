@@ -1959,3 +1959,48 @@ describe('the hourly count of records written (the alerts piece)', () => {
     expect(await volumeEvents()).toEqual([]);
   });
 });
+
+// The deployed-env check (scripts/lib/instant-signin-check.ts, `check-instant-signin`) is run against sandbox-dev at any
+// time, so what it sends must change nothing there. These are its requests, against this Worker: an empty body to each
+// vault route, Home's route without a Home identity, GET /v1/app's vault read, and (the switch off only) a well-formed
+// lookup that is not signed. Each is refused, or answered, before any row, alert or relay.
+describe('the deployed-env check’s requests change nothing (check-instant-signin)', () => {
+  const VAULT_ROUTES = ['/v1/wallets/lookup', '/v1/wallets/fingerprints', '/v1/wallets/fingerprints/confirm', '/v1/wallets/fingerprints/withdraw', '/v1/wallets/early-addresses/discarded', '/v1/wallets/fingerprints/unverified'];
+  const TABLES = ['wallet_fingerprints', 'wallet_lookups', 'security_events', 'fingerprint_withdrawals', 'fingerprint_holds', 'fingerprint_hold_releases', 'fingerprint_pending_withdrawn', 'env_settings', 'env_setting_changes', 'user_events'];
+  const snapshot = async () => Promise.all(TABLES.map(async (t) => `${t}:${(await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t}`).first<{ n: number }>())!.n}`));
+  /** The check's unsigned lookup (instant-signin-check.ts unsignedLookup): a placeholder token, zero key and signature. */
+  const unsignedLookup = (now: number) => ({ jwt: 'instant-signin-check.not-a-token.unsigned', sessionPublicKey: new Array(32).fill(0), expiresAtMs: now + 10 * 60_000, salt: new Array(16).fill(0), keyIndex: 0, maxUses: 1, issuedAtMs: now, signature: new Array(64).fill(0) });
+
+  for (const on of [false, true]) {
+    it(`the switch ${on ? 'on' : 'off'}: each route refuses {} (400 bad_request; Home 401 missing_home_identity), GET /v1/app ${on ? 'carries instantSignin' : 'has no early field'}${on ? '' : ', the unsigned lookup is {known: false}'}; no row, no alert, no relay`, async () => {
+      const s = await setup({ off: !on });
+      if (on) await env.DB.prepare('UPDATE apps SET early_addresses = 1 WHERE id = ?1').bind(s.app.id).run();
+      // Rows a real sign-in would have left, so a change to any of them would show.
+      await putRow(s.userId, 'evm', addressesOf().evm, 'on_chain');
+      const before = await snapshot();
+      const sentBefore = s.near.sent.length;
+
+      const app = await call('/v1/app', { method: 'GET', headers: vaultHeaders(s.app) });
+      expect(app.status).toBe(200);
+      const config = await json(app);
+      if (on) expect({ instantSignin: config.instantSignin, earlyAddresses: config.earlyAddresses }).toEqual({ instantSignin: true, earlyAddresses: true });
+      else expect(['instantSignin', 'earlyAddresses'].filter((f) => f in config)).toEqual([]);
+
+      for (const path of VAULT_ROUTES) {
+        const r = await call(path, { headers: vaultHeaders(s.app), body: {} });
+        expect([path, r.status, (await json(r)).code]).toEqual([path, 400, 'bad_request']);
+      }
+      const home = await call(HOME_FINGERPRINT_WITHDRAW_ENDPOINT, { headers: { origin: AUTH }, body: {} });
+      expect([home.status, (await json(home)).code]).toEqual([401, 'missing_home_identity']);
+      if (!on) {
+        const r = await call('/v1/wallets/lookup', { headers: vaultHeaders(s.app), body: unsignedLookup(Date.now()) });
+        expect([r.status, await json(r)]).toEqual([200, { known: false }]);
+      }
+
+      expect(await snapshot()).toEqual(before);
+      expect(s.near.sent.length).toBe(sentBefore);
+      // Nothing on chain was read for a refused body: the requests stop before the switch, the token and the views.
+      expect(s.near.viewCalls.filter((v) => ['get_wallet_fingerprints', 'get_session_opened', 'get_session'].includes(v.method))).toEqual([]);
+    });
+  }
+});

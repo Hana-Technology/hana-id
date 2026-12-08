@@ -614,7 +614,7 @@ describe('the module\'s place', () => {
     expect(readFileSync(join(core, 'tsconfig.build.json'), 'utf8')).toMatch(/"exclude": \[[^\]]*"src\/wallet-fingerprint"/u);
   });
 
-  it('nothing imports it but its tests, the API (piece 3), the vault (piece 4a: vault code only, never the partner client), the e2e stack’s server (its seeding route) and the staff CLI’s read-only check (`instant-signin:check-record`)', () => {
+  it('nothing imports it but its tests, the API (piece 3), the vault (piece 4a: vault code only, never the partner client), the e2e stack’s server (its seeding route), the staff CLI’s read-only check (`instant-signin:check-record`) and the deployed-env check (`check-instant-signin`)', () => {
     const users: string[] = [];
     const walk = (d: string) => {
       for (const f of readdirSync(d)) {
@@ -631,7 +631,7 @@ describe('the module\'s place', () => {
     // the partner client) must not reach it, since this subpath is left out of the published core.
     // The e2e stack's server (Node, never a page) seeds records and the mocked contract's entries (`/__e2e/fingerprints`).
     // The staff CLI (Node, never a page): `instant-signin:check-record` recomputes entries to compare them with the chain.
-    const allowed = ['apps/api/src/', 'apps/api/test/', 'packages/web/src/vault/early-', 'packages/web/test/vault/early-', 'apps/e2e/src/server/api.ts', 'scripts/lib/admin-instant-signin.ts', 'scripts/test/admin-instant-signin.test.ts'];
+    const allowed = ['apps/api/src/', 'apps/api/test/', 'packages/web/src/vault/early-', 'packages/web/test/vault/early-', 'apps/e2e/src/server/api.ts', 'scripts/lib/admin-instant-signin.ts', 'scripts/test/admin-instant-signin.test.ts', 'scripts/lib/instant-signin-check.ts'];
     expect(outside.filter((u) => !u.startsWith('packages/core/') && !allowed.some((a) => u.startsWith(a)))).toEqual([]);
     expect(outside.some((u) => u.startsWith('apps/api/src/'))).toBe(true);
     expect(outside.some((u) => u.startsWith('packages/web/src/vault/'))).toBe(true);

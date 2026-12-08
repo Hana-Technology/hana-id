@@ -1,0 +1,425 @@
+// The EVM preview's engine on a real EVM (anvil, Sepolia's chain id): honest tokens give exact rows that match what
+// the real transaction then does; dishonest ones (fee on transfer, rebasing, lying logs, a "red pill", unreadable
+// balances) can't make the rows say less than the balances; failures are failures. The fixtures are
+// fixtures/src/Fixtures.sol. Nothing here talks to a public network.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { summarizeApproval } from '../../src/decode/summary.ts';
+import type { DecodedEvmTx } from '../../src/decode/evm.ts';
+import { KNOWN_TOKENS, type KnownTokenList } from '../../src/known-tokens.ts';
+import { READER_HEADER_WORDS } from '../../src/evm-preview/reader.ts';
+import { previewSource } from '../../src/evm-preview/source.ts';
+import type { PreviewRun, PreviewTransport } from '../../src/evm-preview/types.ts';
+import { NO_PREVIEW, previewView, previewWanted } from '../../src/evm-preview/view.ts';
+import { COINBASE, LISTED_EURC, LISTED_USDC, OTHER, SEPOLIA, SKIP, USER, at, type Chain, data, decodedByTheDecoder, startChain } from './lane.ts';
+
+const ROUTER = at('router');
+const TOKEN_B = at('token-b');
+const FEE = at('fee-token');
+const LYING = at('lying-token');
+const REBASING = at('rebasing-unlisted');
+const UNREADABLE = at('unreadable');
+const CLAIMS_USDC = at('claims-usdc');
+const RED_PILL = at('red-pill');
+const TIME_BOMB = at('time-bomb');
+const REVERTER = at('reverter');
+const COLLECTIBLE = at('collectible');
+const MULTI = at('multi-token');
+const ORIGIN_TOKEN = at('origin-token');
+const DRAINER = at('named-drainer');
+const REGISTRY = at('registry');
+const WRAPPED = at('wrapped-coin');
+const MAX = (1n << 256n) - 1n;
+const ETH = 10n ** 18n;
+
+let chain: Chain;
+
+/** Counts calls per transport, so the budget can be checked. */
+function counted(ts: [PreviewTransport, PreviewTransport]): { ts: [PreviewTransport, PreviewTransport]; calls: number[] } {
+  const calls = [0, 0];
+  const wrap = (t: PreviewTransport, i: number): PreviewTransport => ({ name: t.name, send: (b, s) => ((calls[i] as number)++, t.send(b, s)) });
+  return { ts: [wrap(ts[0], 0), wrap(ts[1], 1)], calls };
+}
+
+async function preview(tx: DecodedEvmTx, from = USER, transports?: [PreviewTransport, PreviewTransport], tokens?: KnownTokenList): Promise<PreviewRun> {
+  const source = previewSource({ chainId: SEPOLIA, endpoints: transports ?? chain.transports(), ...(tokens ? { tokens } : {}) });
+  return source.run({ chainId: SEPOLIA, from, tx }, new AbortController().signal);
+}
+
+/** The run's changes apart from the fee, by asset: the coin as `native`, tokens by lowercase address. */
+function changes(run: PreviewRun): Record<string, bigint> {
+  if (run.kind !== 'ok') throw new Error(`expected ok, got ${JSON.stringify(run, (_, v) => (typeof v === 'bigint' ? v.toString() : v))}`);
+  const out: Record<string, bigint> = {};
+  for (const d of run.deltas) {
+    const change = d.after - d.before + (d.asset.kind === 'native' ? run.feePaidWei : 0n);
+    if (change !== 0n) out[d.asset.kind === 'native' ? 'native' : d.asset.token.toLowerCase()] = change;
+  }
+  return out;
+}
+
+const lc = (a: string) => a.toLowerCase();
+
+describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
+  beforeAll(async () => {
+    chain = await startChain();
+    await chain.place('PlainToken', LISTED_USDC);
+    await chain.place('RebasingToken', LISTED_EURC);
+    await chain.place('Router', ROUTER);
+    await chain.place('PlainToken', TOKEN_B);
+    await chain.place('FeeToken', FEE);
+    await chain.place('LyingToken', LYING);
+    await chain.place('RebasingToken', REBASING);
+    await chain.place('UnreadableToken', UNREADABLE);
+    await chain.place('ClaimsUsdc', CLAIMS_USDC);
+    await chain.place('RedPill', RED_PILL);
+    await chain.place('TimeBomb', TIME_BOMB);
+    await chain.place('Reverter', REVERTER);
+    await chain.place('Collectible', COLLECTIBLE);
+    await chain.place('MultiToken', MULTI);
+    await chain.place('OriginToken', ORIGIN_TOKEN);
+    await chain.place('NamedDrainer', DRAINER);
+    await chain.place('Registry', REGISTRY);
+    await chain.place('WrappedCoin', WRAPPED);
+    await chain.call('NamedDrainer', DRAINER, 'aim', [LISTED_USDC]);
+    await chain.call('Collectible', COLLECTIBLE, 'mint', [USER, 1n]);
+    await chain.call('MultiToken', MULTI, 'mint', [USER, 7n, 3n]);
+    await chain.call('PlainToken', LISTED_USDC, 'mint', [USER, 1_000_000_000n]);
+    await chain.call('PlainToken', TOKEN_B, 'mint', [ROUTER, 10n ** 24n]);
+    await chain.call('FeeToken', FEE, 'mint', [USER, 1000n]);
+    await chain.call('LyingToken', LYING, 'mint', [USER, 5000n]);
+    await chain.call('RebasingToken', LISTED_EURC, 'mint', [USER, 7_000_000n]);
+    await chain.call('RebasingToken', REBASING, 'mint', [USER, 9_000_000n]);
+    await chain.call('ClaimsUsdc', CLAIMS_USDC, 'mint', [USER, 42n]);
+    // An old unlimited approval to a drainer (the re-review of PR 230).
+    for (const spender of [ROUTER, RED_PILL, TIME_BOMB, DRAINER]) await chain.call('PlainToken', LISTED_USDC, 'approve', [spender, MAX]);
+    await chain.call('WrappedCoin', WRAPPED, 'deposit', [], USER, ETH);
+    await chain.anvil.rpc('anvil_setBalance', [ROUTER, `0x${(5n * ETH).toString(16)}`]);
+  });
+  afterAll(async () => {
+    await chain?.stop();
+  });
+
+  it('a coin transfer: exactly the value leaves, and the real transaction then moves exactly that', async () => {
+    const tx = await chain.tx(OTHER, '0x', ETH / 2n, { gas: 21_000n });
+    const run = await preview(tx);
+    expect(changes(run)).toEqual({ native: -(ETH / 2n) });
+    if (run.kind !== 'ok') return;
+    expect(run.gasUsed).toBe(21_000n);
+    // The fee charged is gas used × the price the transaction pays in the simulated block.
+    const d = run.deltas.find((x) => x.asset.kind === 'native');
+    expect(d && d.before - d.after).toBe(ETH / 2n + run.feePaidWei);
+    expect(run.feePaidWei).toBeGreaterThan(0n);
+    expect(d?.before).toBe(await chain.balance(USER));
+  });
+
+  it('a listed token sent with transfer(): one row, the exact amount', async () => {
+    const run = await preview(await chain.tx(LISTED_USDC, data('PlainToken', 'transfer', [OTHER, 25_000_000n])));
+    expect(changes(run)).toEqual({ [lc(LISTED_USDC)]: -25_000_000n });
+  });
+
+  it('a swap through a router: the listed token out, an unlisted token in (found from the logs, read in a second round), as the real swap does', async () => {
+    const ts = counted(chain.transports());
+    const tx = await chain.tx(ROUTER, data('Router', 'swap', [LISTED_USDC, 30_000_000n, TOKEN_B, 1_234_500_000n]));
+    const run = await preview(tx, USER, ts.ts);
+    expect(changes(run)).toEqual({ [lc(LISTED_USDC)]: -30_000_000n, [lc(TOKEN_B)]: 1_234_500_000n });
+    expect(ts.calls).toEqual([3, 3]); // latest block, round 1, round 2
+    // The real transaction moves exactly what the run said.
+    const [usdc0, b0] = [await chain.tokenBalance(LISTED_USDC, USER), await chain.tokenBalance(TOKEN_B, USER)];
+    await chain.send(USER, ROUTER, tx.data);
+    expect((await chain.tokenBalance(LISTED_USDC, USER)) - usdc0).toBe(-30_000_000n);
+    expect((await chain.tokenBalance(TOKEN_B, USER)) - b0).toBe(1_234_500_000n);
+  });
+
+  it('a swap for the coin: the coin arrives (the synthetic coin logs nominate no token)', async () => {
+    const run = await preview(await chain.tx(ROUTER, data('Router', 'swapForCoin', [LISTED_USDC, 1_000_000n, ETH / 100n])));
+    expect(changes(run)).toEqual({ [lc(LISTED_USDC)]: -1_000_000n, native: ETH / 100n });
+  });
+
+  it('fee on transfer: the row is what leaves the account (100), not the sum of the logs (90)', async () => {
+    const run = await preview(await chain.tx(FEE, data('FeeToken', 'transfer', [OTHER, 100n])));
+    expect(changes(run)).toEqual({ [lc(FEE)]: -100n });
+  });
+
+  it('rebasing: a listed token that changes with no log is caught (listed tokens are always read)', async () => {
+    const run = await preview(await chain.tx(ROUTER, data('Router', 'rebase', [LISTED_EURC, 2n * ETH])));
+    expect(changes(run)).toEqual({ [lc(LISTED_EURC)]: 7_000_000n });
+  });
+
+  it('rebasing: an unlisted token that changes with no log is NOT seen (the documented gap)', async () => {
+    const run = await preview(await chain.tx(ROUTER, data('Router', 'rebase', [REBASING, 3n * ETH])));
+    expect(changes(run)).toEqual({});
+  });
+
+  it('lying logs: a transfer that logs 1 shows the 1000 that leave', async () => {
+    const run = await preview(await chain.tx(LYING, data('LyingToken', 'transfer', [OTHER, 1000n])));
+    expect(changes(run)).toEqual({ [lc(LYING)]: -1000n });
+  });
+
+  it('lying logs: a logged transfer "from" the user that never happens is no row', async () => {
+    const run = await preview(await chain.tx(ROUTER, data('Router', 'poke', [LYING, USER, 10n ** 24n])));
+    expect(changes(run)).toEqual({});
+    if (run.kind === 'ok') expect(run.deltas.map((d) => (d.asset.kind === 'erc20' ? lc(d.asset.token) : 'native'))).toContain(lc(LYING));
+  });
+
+  it('a token claiming to be USDC is read by its own contract and shown as unlisted', async () => {
+    const tx = await chain.tx(CLAIMS_USDC, data('ClaimsUsdc', 'transfer', [OTHER, 40n]));
+    const run = await preview(tx);
+    expect(changes(run)).toEqual({ [lc(CLAIMS_USDC)]: -40n });
+    const decoded = { kind: 'evm_tx' as const, chainId: SEPOLIA, tx };
+    const view = previewView({ ...summarizeApproval(decoded, { address: USER }), movements: undefined }, decoded, run);
+    expect(view.rows).toEqual([{ basis: 'estimate', complete: true, direction: 'out', chain: 'evm', token: { kind: 'unlisted', id: CLAIMS_USDC }, units: 40n }]);
+  });
+
+  for (const [mode, what] of [[0n, 'all four'], [1n, 'base fee'], [2n, 'fee recipient'], [3n, 'prevrandao'], [4n, 'gas price']] as const) {
+    it(`a red pill that behaves when the ${what} reads zero: the run shows its drain`, async () => {
+      const before = await chain.tokenBalance(LISTED_USDC, USER);
+      const run = await preview(await chain.tx(RED_PILL, data('RedPill', 'claim', [LISTED_USDC, mode])));
+      expect(changes(run)).toEqual({ [lc(LISTED_USDC)]: -before });
+    });
+  }
+
+  it('a time switch armed for later is NOT seen (the documented gap: the run is the next block, not the future)', async () => {
+    await chain.call('TimeBomb', TIME_BOMB, 'arm', [10n ** 12n]);
+    const run = await preview(await chain.tx(TIME_BOMB, data('TimeBomb', 'claim', [LISTED_USDC])));
+    expect(changes(run)).toEqual({});
+  });
+
+  it('a revert with a reason: would fail, with the contract\'s words', async () => {
+    const run = await preview(await chain.tx(REVERTER, data('Reverter', 'fail', [])));
+    expect(run).toMatchObject({ kind: 'reverted', why: 'revert', reason: 'nope: deadline passed' });
+  });
+
+  it('out of gas at the transaction\'s own limit: would fail', async () => {
+    const run = await preview(await chain.tx(REVERTER, data('Reverter', 'burn', []), 0n, { gas: 80_000n }));
+    expect(run).toMatchObject({ kind: 'reverted', why: 'out_of_gas' });
+    expect(run).not.toHaveProperty('reason');
+  });
+
+  it('not enough coin for the value and the fee: anvil\'s error doesn\'t name the account, so nothing is said (unavailable)', async () => {
+    // anvil 1.5.1: -32003 "Insufficient funds for gas * price + value", no address: which call failed is unknown
+    // (security review of PR 230). geth names the sender: "would fail, short of funds" there (unit tests).
+    const poor = at('poor-user');
+    const run = await preview(await chain.tx(OTHER, '0x', ETH, { gas: 21_000n, from: poor }), poor);
+    expect(run).toEqual({ kind: 'unavailable', why: 'refused' });
+  });
+
+  it('an unknown call with coin that refunds part: the net coin out, no "more leaving"', async () => {
+    const tx = await chain.tx(ROUTER, data('Router', 'deposit', [3n * ETH / 10n]), ETH);
+    const run = await preview(tx);
+    expect(changes(run)).toEqual({ native: -(7n * ETH) / 10n });
+    const decoded = { kind: 'evm_tx' as const, chainId: SEPOLIA, tx };
+    const summary = summarizeApproval(decoded, { address: USER });
+    expect(summary.movements?.[0]?.maybeMore).toBe(true);
+    expect(previewView(summary, decoded, run).lines).toEqual([]);
+  });
+
+  it('window B: coin sent with an unknown call that also pulls an old USDC approval: the red "more leaving" line, first', async () => {
+    const tx = await chain.tx(ROUTER, data('Router', 'execute', [LISTED_USDC, 500_000n]), ETH / 10n);
+    const run = await preview(tx);
+    expect(changes(run)).toEqual({ native: -(ETH / 10n), [lc(LISTED_USDC)]: -500_000n });
+    const decoded = { kind: 'evm_tx' as const, chainId: SEPOLIA, tx };
+    const view = previewView(summarizeApproval(decoded, { address: USER }), decoded, run);
+    expect(view.lines[0]).toEqual({ level: 'danger', code: 'more_leaving' });
+    expect(view.rows.map((r) => r.direction)).toEqual(['out', 'out']);
+  });
+
+  it('a token whose balance can\'t be read: nothing is shown (unavailable), never a partial list', async () => {
+    const run = await preview(await chain.tx(ROUTER, data('Router', 'touch', [UNREADABLE])));
+    expect(run).toEqual({ kind: 'unavailable', why: 'unsupported' });
+  });
+
+  it('more tokens than it reads: too many, no rows', async () => {
+    const many = Array.from({ length: 19 }, (_, i) => at(`many-${i}`));
+    for (const t of many) await chain.place('LyingToken', t);
+    const run = await preview(await chain.tx(ROUTER, data('Router', 'pokeMany', [many, USER]), 0n, { gas: 2_000_000n }));
+    expect(run.kind).toBe('too_many');
+  });
+
+  it('the providers\' latest blocks differ by one: both run on the lower one, the one ahead reads it (4 calls at most)', async () => {
+    const [a, b] = chain.transports();
+    let mined = false;
+    // B answers its first "latest" after a new block is mined, so it is one ahead.
+    const ahead: PreviewTransport = {
+      name: b.name,
+      send: async (body, s) => {
+        if (!mined && body.includes('"latest"')) {
+          mined = true;
+          await chain.anvil.rpc('evm_mine', []);
+        }
+        return b.send(body, s);
+      },
+    };
+    const ts = counted([a, ahead]);
+    const run = await preview(await chain.tx(ROUTER, data('Router', 'swap', [LISTED_USDC, 1_000n, TOKEN_B, 2_000n])), USER, ts.ts);
+    expect(changes(run)).toEqual({ [lc(LISTED_USDC)]: -1_000n, [lc(TOKEN_B)]: 2_000n });
+    expect(ts.calls).toEqual([3, 4]);
+  });
+
+  it('one provider changes a balance in its answer: disagree, no rows', async () => {
+    const [a, b] = chain.transports();
+    const tampering: PreviewTransport = {
+      name: b.name,
+      send: async (body, s) => {
+        const text = await b.send(body, s);
+        if (!body.includes('eth_simulateV1')) return text;
+        // The after-read's coin balance (word 9 of the last call's return data) is one wei higher.
+        const json = JSON.parse(text) as { result: { calls: { returnData: string }[] }[] };
+        const last = json.result[0]?.calls[2] as { returnData: string };
+        const at = 2 + 64 * (READER_HEADER_WORDS - 1);
+        const word = BigInt(`0x${last.returnData.slice(at, at + 64)}`) + 1n;
+        last.returnData = last.returnData.slice(0, at) + word.toString(16).padStart(64, '0') + last.returnData.slice(at + 64);
+        return JSON.stringify(json);
+      },
+    };
+    const run = await preview(await chain.tx(OTHER, '0x', 1n, { gas: 21_000n }), USER, [a, tampering]);
+    expect(run).toEqual({ kind: 'disagree' });
+  });
+
+  it('a provider that ignores an override (prevRandao zero inside the EVM) is refused', async () => {
+    const [a, b] = chain.transports();
+    const ignoring: PreviewTransport = {
+      name: b.name,
+      send: (body, s) => {
+        const j = JSON.parse(body) as { params: [{ blockStateCalls: { blockOverrides: Record<string, string> }[] }, string] };
+        if (j.params?.[0]?.blockStateCalls) delete (j.params[0].blockStateCalls[0] as { blockOverrides: Record<string, string> }).blockOverrides.prevRandao;
+        return b.send(JSON.stringify(j), s);
+      },
+    };
+    const run = await preview(await chain.tx(OTHER, '0x', 1n, { gas: 21_000n }), USER, [a, ignoring]);
+    expect(run).toEqual({ kind: 'unavailable', why: 'malformed' });
+  });
+
+  it('a provider on another chain (another anvil, its own blocks): unavailable (another base block is "stale")', async () => {
+    const other = await startChain();
+    try {
+      const [a] = chain.transports();
+      const [, b] = other.transports();
+      const run = await preview(await chain.tx(OTHER, '0x', 1n, { gas: 21_000n }), USER, [a, b]);
+      expect(run.kind).toBe('unavailable');
+    } finally {
+      await other.stop();
+    }
+  });
+
+  describe('after the security review of PR 230', () => {
+    const view = (tx: Awaited<ReturnType<Chain['tx']>>, run: PreviewRun) => {
+      const d = decodedByTheDecoder(tx);
+      return { wanted: previewWanted(summarizeApproval(d, { address: USER }), d, [SEPOLIA]), view: previewView(summarizeApproval(d, { address: USER }), d, run) };
+    };
+
+    it('an unlimited approve of an unlisted token: the preview runs, partial, never "nothing found" (re-review: no skipping by selector)', async () => {
+      const tx = await chain.tx(TOKEN_B, data('PlainToken', 'approve', [OTHER, MAX]));
+      const run = await preview(tx);
+      expect(run.kind).toBe('partial');
+      const v = view(tx, run);
+      expect(v.wanted).toBe(true);
+      expect(v.view).toMatchObject({ complete: false, rows: [], lines: [{ level: 'warning', code: 'not_measured' }] });
+    });
+
+    it('a collectible leaving with transferFrom: the preview runs, partial, never "nothing found"', async () => {
+      const tx = await chain.tx(COLLECTIBLE, data('Collectible', 'transferFrom', [USER, OTHER, 1n]));
+      const run = await preview(tx);
+      expect(run.kind).toBe('partial');
+      const v = view(tx, run);
+      expect(v.wanted).toBe(true);
+      expect(v.view.lines).toEqual([{ level: 'warning', code: 'not_measured' }]);
+      expect(v.view.complete).toBe(false);
+    });
+
+    it('a listed token\'s own approve: the decoder\'s exact card, so still no preview beside it', async () => {
+      const tx = await chain.tx(LISTED_USDC, data('PlainToken', 'approve', [OTHER, MAX]));
+      expect(view(tx, await preview(tx))).toEqual({ wanted: false, view: NO_PREVIEW });
+    });
+
+    it('an operator granted under an unknown name: the preview runs, and says not every change was measured', async () => {
+      const tx = await chain.tx(COLLECTIBLE, data('Collectible', 'grant', [OTHER]));
+      const run = await preview(tx);
+      expect(run.kind).toBe('partial');
+      const v = view(tx, run);
+      expect(v.wanted).toBe(true);
+      expect(v.view.lines).toEqual([{ level: 'warning', code: 'not_measured' }]);
+    });
+
+    it('a multi-token moving under an unknown name: partial', async () => {
+      const tx = await chain.tx(MULTI, data('MultiToken', 'give', [OTHER, 7n, 1n]));
+      const run = await preview(tx);
+      expect(run.kind).toBe('partial');
+      expect(view(tx, run).view.lines.map((l) => l.code)).toEqual(['not_measured']);
+    });
+
+    it('a listed token that reads its reader\'s origin coin shows no row on a plain coin send (the two reads have two senders)', async () => {
+      const list: KnownTokenList = { ...KNOWN_TOKENS, evm: { ...KNOWN_TOKENS.evm, [SEPOLIA]: { ...KNOWN_TOKENS.evm[SEPOLIA], [ORIGIN_TOKEN]: { symbol: 'ORG', name: 'Origin', decimals: 18, kind: 'token', sources: ['test'], read: '2026-12-08' } } } } as KnownTokenList;
+      const run = await preview(await chain.tx(OTHER, '0x', ETH / 1000n, { gas: 21_000n }), USER, undefined, list);
+      expect(changes(run)).toEqual({ native: -(ETH / 1000n) });
+      if (run.kind === 'ok') expect(run.deltas.find((d) => d.asset.kind === 'erc20' && lc(d.asset.token) === lc(ORIGIN_TOKEN))?.before).toBeGreaterThan(0n);
+    });
+
+    it('re-review: a drainer named transferFrom(user, attacker, 1) using an old approval: every USDC leaving is shown', async () => {
+      const held = await chain.tokenBalance(LISTED_USDC, USER);
+      const tx = await chain.tx(DRAINER, data('NamedDrainer', 'transferFrom', [USER, OTHER, 1n]));
+      const run = await preview(tx);
+      const v = view(tx, run);
+      expect(v.wanted).toBe(true);
+      expect(v.view.complete).toBe(false);
+      expect(v.view.rows.map((r) => [r.direction, r.token.kind, r.units])).toEqual([['out', 'listed', held]]);
+      expect(v.view.lines.map((l) => l.code)).toEqual(['not_measured']);
+    });
+
+    const registryCases: [string, string, readonly unknown[]][] = [
+      ['an ERC-777 operator (AuthorizedOperator)', 'enlist', [OTHER]],
+      ['ownership handed over (OwnershipTransferred)', 'handOver', [OTHER]],
+      ['an ERC-6909 operator (OperatorSet)', 'allow', [OTHER]],
+      ['an ERC-6909 transfer (its 5-field Transfer)', 'pass', [OTHER, 1n, 5n]],
+      ['a role granted (RoleGranted names the user as sender)', 'promote', [OTHER]],
+    ];
+    for (const [what, fn, args] of registryCases) {
+      it(`re-review: ${what}: partial, never "nothing found"; the emitter, no token, is left out`, async () => {
+        const tx = await chain.tx(REGISTRY, data('Registry', fn, args));
+        const run = await preview(tx);
+        expect(run.kind).toBe('partial');
+        if (run.kind !== 'partial') return;
+        expect(run.deltas.some((d) => d.asset.kind === 'erc20' && lc(d.asset.token) === lc(REGISTRY))).toBe(false);
+        const v = view(tx, run);
+        expect(v.wanted).toBe(true);
+        expect(v.view).toMatchObject({ complete: false, rows: [], lines: [{ level: 'warning', code: 'not_measured' }] });
+      });
+    }
+
+    it('re-review, the known gap: an owner changed with no log at all is not seen (complete, nothing found; D976)', async () => {
+      const tx = await chain.tx(REGISTRY, data('Registry', 'quietly', [OTHER]));
+      const run = await preview(tx);
+      expect(run.kind).toBe('ok');
+      expect(view(tx, run).view.lines.map((l) => l.code)).toEqual(['nothing_found']);
+    });
+
+    it('re-review: a wrapped coin\'s withdraw (Withdrawal, no Transfer log): the wrapped token leaving and the coin arriving', async () => {
+      const tx = await chain.tx(WRAPPED, data('WrappedCoin', 'withdraw', [ETH / 4n]));
+      const run = await preview(tx);
+      expect(run.kind).toBe('partial');
+      const v = view(tx, run);
+      expect(v.view.rows.map((r) => [r.direction, r.token.kind, r.units])).toEqual([['out', 'unlisted', ETH / 4n], ['in', 'native', ETH / 4n]]);
+      expect(v.view.lines.map((l) => l.code)).toEqual(['not_measured']);
+    });
+
+    it('re-review: a wrapped coin\'s deposit (Deposit): the coin leaving and the wrapped token arriving, beside a "maybe more" card', async () => {
+      const tx = await chain.tx(WRAPPED, data('WrappedCoin', 'deposit', []), ETH / 10n);
+      const run = await preview(tx);
+      expect(run.kind).toBe('partial');
+      const v = view(tx, run);
+      expect(v.wanted).toBe(true);
+      expect(v.view.rows.map((r) => [r.direction, r.token.kind, r.units])).toEqual([['out', 'native', ETH / 10n], ['in', 'unlisted', ETH / 10n]]);
+      expect(v.view.lines.map((l) => l.code)).toEqual(['not_measured']);
+    });
+
+    it('the user as the base block\'s fee recipient: unavailable (the fee would come back as a false coin row)', async () => {
+      await chain.anvil.rpc('anvil_setCoinbase', [USER]);
+      await chain.anvil.rpc('evm_mine', []);
+      try {
+        const run = await preview(await chain.tx(REVERTER, data('Reverter', 'fail', [])));
+        expect(run).toEqual({ kind: 'unavailable', why: 'unsupported' });
+      } finally {
+        await chain.anvil.rpc('anvil_setCoinbase', [COINBASE]);
+        await chain.anvil.rpc('evm_mine', []);
+      }
+    });
+  });
+});

@@ -409,7 +409,7 @@ describe('passkey code is internal for now', () => {
   });
 
   it('is not in the published build, and nothing else in src/ imports it', () => {
-    expect(readText('../tsconfig.build.json')).toMatch(/"exclude": \["src\/passkey"\]/u);
+    expect(readText('../tsconfig.build.json')).toMatch(/"exclude": \["src\/passkey"(?:, "[^"]+")*\]/u);
     const outside = readdirSync(new URL('../src', import.meta.url), { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts') && !f.startsWith('passkey/'));
     expect(outside.length).toBeGreaterThan(50);
     for (const file of outside) expect(readText(`../src/${file}`), file).not.toMatch(/from '[^']*\/passkey\//u);

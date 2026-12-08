@@ -152,7 +152,6 @@ saying whom to ask, or, if none of your owners is one, to contact Journear, whic
 **Journear, during the pilot**: creates your organisation and your apps, registers your scope (the on-chain record that
 holds your users' wallets and names your on-chain owners; the console calls it your **wallet settings**), sets your security contacts and adds Google test users.
 
-<!-- Wording awaiting the Tech Lead's approval (instant sign-in, SDK 0.6.0). -->
 **Optional, from SDK 0.6.0:** your page can show a returning user's addresses a few seconds sooner, while they finish
 signing in. Ask Journear to switch this on for your app. Until an address is confirmed, show it shortened, don't offer
 a copy button, and never use it as a deposit address. See section 4 of the guide.

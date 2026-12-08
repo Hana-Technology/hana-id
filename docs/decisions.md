@@ -30759,6 +30759,11 @@ From `next` @ `bd5c7796`; docs only, not merged.
   and no lookup budget counted. The timing steps say to reload before each sign-in, how to find the vault frame
   (`hana-vault-…`), and to paste only the given line. The partner wording is shorter, still awaiting approval.
   Address impact: **none.**
+- **2026-12-09: the Tech Lead approved the wording** ("both ok"): the two staff labels in the admin console's alert
+  list ("Instant sign-in: a wallet record Journear served doesn’t match the one on chain" and "Instant sign-in: many
+  more wallet records written in an hour than usual"), the partner guide's paragraph on addresses before sign-in
+  finishes (`docs/partner-start-here.md`) and the SDK 0.6.0 release-notes rule (`docs/integration.md`). The "awaiting
+  approval" markers are removed. Address impact: **none.**
 
 ### D985. `pnpm verify` gives a failing test one retry and names it loudly; a failed `--full` can be resumed; Playwright's workers follow the machine's load; six load-sensitive tests fixed at their cause; two working rules for merges
 - Date 2026-12-08 · Status: **the Tech Lead said yes to both changes, 2026-12-08** (the one retry, and resuming a

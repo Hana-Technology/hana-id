@@ -44,10 +44,18 @@ export interface EarlyPagePort {
   end(attempt: string, outcome: 'confirmed' | 'discard'): void;
 }
 
+/** One early notice's write: its slot is taken (in order) even while the write is still being tried. */
+export interface EarlyWrite {
+  /** True once the notice (or an earlier try of it) is in its slot; false when every try failed. Never rejects. */
+  readonly landed: Promise<boolean>;
+  /** Writes `n` in the same slot instead (tried as the first write was): true once the slot holds a value. Never rejects. */
+  refill(n: FollowNotice): Promise<boolean>;
+}
+
 /** The window's side: the login's follow-up channel. */
 export interface EarlyWindow {
-  /** Writes `n` in the next notice slot, if `reserve` notice slots (this one included) are still free; else nothing. */
-  noticeIfRoom(n: FollowNotice, reserve: number): boolean;
+  /** Writes `n` in the next notice slot, if `reserve` notice slots (this one included) are still free; else null. */
+  noticeIfRoom(n: FollowNotice, reserve: number): EarlyWrite | null;
 }
 
 /**
@@ -58,6 +66,11 @@ const FOUND_RESERVE = 4;
 const VERDICT_RESERVE = 3;
 /** How long the sign-in's last word waits for the window's verdict (it is decided when the key arrives). */
 export const EARLY_VERDICT_WAIT_MS = 2_000;
+/**
+ * D982 piece 8: how long `fillHoles` waits for the early notices' writes to land, and then again for the rewrites of
+ * those that didn't (each phase; in the background, never holding the sign-in's answer).
+ */
+export const EARLY_HOLE_WAIT_MS = 6_000;
 
 /** `list`'s addresses mapped to the display's (`unverifiedAddress` → `address`): canonical, known, distinct chains, in order; null for anything else. */
 function mapped(list: unknown): EarlyChainAddress[] | null {
@@ -129,8 +142,13 @@ export class EarlyDisplay {
   /** The page's attempt and the addresses it was sent, once `unconfirmedAddresses` went out; null if nothing was sent. */
   private sent: { attempt: string; addresses: readonly EarlyChainAddress[] } | null = null;
   private pageEnded = false;
+  /** An early notice's slot was taken (its write may still be in flight, or have failed). */
+  private windowTaken = false;
+  /** The window really got lines: the `early_found` write landed (what `shownInWindow` reports). */
   private windowShown = false;
   private windowEnded = false;
+  /** Every early notice's write, in slot order (`fillHoles`). */
+  private readonly writes: EarlyWrite[] = [];
   /** `confirmed` that waits for the sign-in's success to tell the page (checked again there). */
   private confirmedForPage = false;
   private resolveHandled: () => void = () => undefined;
@@ -211,7 +229,7 @@ export class EarlyDisplay {
 
   /** Before the vault's last word to the window: the verdict's notice goes first (decided at the key; capped wait). */
   async beforeLastWord(): Promise<void> {
-    if (!this.windowShown || this.windowEnded) return;
+    if (!this.windowTaken || this.windowEnded) return;
     let timer: unknown = null;
     const late = new Promise<void>((resolve) => {
       timer = this.timers.setTimeout(resolve, EARLY_VERDICT_WAIT_MS);
@@ -258,8 +276,18 @@ export class EarlyDisplay {
     this.report(() => this.stage(r.kind === 'found' ? 'wallet_found' : 'wallet_new'));
     // The window: shortened lines only.
     if (this.window) {
-      this.windowShown = this.window.noticeIfRoom(r.kind === 'found' ? { t: 'early_found', lines: earlyLines(r.window) } : { t: 'early_new' }, FOUND_RESERVE);
-      if (this.windowShown && r.kind === 'found' && r.window.length > 0) this.report(() => this.control?.shownInWindow());
+      const w = this.window.noticeIfRoom(r.kind === 'found' ? { t: 'early_found', lines: earlyLines(r.window) } : { t: 'early_new' }, FOUND_RESERVE);
+      if (w) {
+        this.windowTaken = true;
+        this.writes.push(w);
+        // Reported only once the lines are really in the window's slot: a write whose every try failed showed nothing.
+        const lines = r.kind === 'found' && r.window.length > 0;
+        void w.landed.then((ok) => {
+          if (!ok) return;
+          this.windowShown = true;
+          if (lines) this.report(() => this.control?.shownInWindow());
+        });
+      }
     }
     // The page: only `sendableAddresses`, only with every page layer on, only while nothing has made them late. A slow
     // read of the app's setting loses to the key, the outcome and the end: it never holds anything back.
@@ -310,9 +338,43 @@ export class EarlyDisplay {
   }
 
   private endWindow(n: FollowNotice): void {
-    if (!this.windowShown || this.windowEnded) return;
+    if (!this.windowTaken || this.windowEnded) return;
     this.windowEnded = true;
-    this.window?.noticeIfRoom(n, n.t === 'early_confirmed' ? VERDICT_RESERVE : 1);
+    const w = this.window?.noticeIfRoom(n, n.t === 'early_confirmed' ? VERDICT_RESERVE : 1);
+    if (w) this.writes.push(w);
+  }
+
+  /**
+   * D982 piece 8: the window reads its notices strictly in slot order, and outside the early wait it never reads past
+   * an empty slot (instant sign-in off reads exactly as before). So an early notice whose every try failed would hide
+   * everything after it: the `done` banners (the user's security notices) or the `stop`. Before the follow-up channel
+   * closes, each early write that didn't land within EARLY_HOLE_WAIT_MS has its slot written again with
+   * `early_discard` (back to the plain wait; a slot an earlier try did fill answers 409, which counts as filled). The
+   * last word is written meanwhile, in its own later slot: the window reaches it once the hole is filled. Never
+   * rejects; bounded (two phases of EARLY_HOLE_WAIT_MS).
+   */
+  async fillHoles(): Promise<void> {
+    const writes = [...this.writes];
+    if (writes.length === 0) return;
+    const landed = await Promise.all(writes.map((w) => this.within(w.landed, false)));
+    await Promise.all(writes.map((w, k) => (landed[k] ? Promise.resolve(true) : this.within(w.refill({ t: 'early_discard' }), false))));
+  }
+
+  /** `p`'s value, or `fallback` after EARLY_HOLE_WAIT_MS. Never rejects. */
+  private within<T>(p: Promise<T>, fallback: T): Promise<T> {
+    return new Promise<T>((resolve) => {
+      const timer = this.timers.setTimeout(() => resolve(fallback), EARLY_HOLE_WAIT_MS);
+      p.then(
+        (v) => {
+          this.timers.clearTimeout(timer);
+          resolve(v);
+        },
+        () => {
+          this.timers.clearTimeout(timer);
+          resolve(fallback);
+        },
+      );
+    });
   }
 
   private endPage(outcome: 'confirmed' | 'discard'): void {

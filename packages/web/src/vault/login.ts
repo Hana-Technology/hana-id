@@ -137,7 +137,7 @@ import {
 import { type WalletAddresses, deriveWalletAddresses, extractPrk } from '@hana-id/core/derivation';
 import type { HanaEnv } from '../hana-env.ts';
 import type { VaultApi } from './api.ts';
-import { EarlyDisplay, type EarlyPagePort } from './early-addresses.ts';
+import { EarlyDisplay, type EarlyPagePort, type EarlyWrite } from './early-addresses.ts';
 import { type Persistence, SESSION_TTL_CAP_MS, type VaultConfig } from './config.ts';
 import { VaultError, apiErrorToVault, sessionKeyError } from './errors.ts';
 import { type GoogleMatch, type IssuerApi, MatchBusy, type MatchRequest } from './issuer.ts';
@@ -155,6 +155,12 @@ export const LOGIN_PENDING_MS = 5 * 60_000;
 
 /** D982 piece 4a: after a refused sign-in's revocation failed, it is tried once more this much later. */
 export const EARLY_REVOKE_RETRY_MS = 2_000;
+
+/**
+ * D982 piece 8: how long a refused sign-in waits for its revocation (each try) before it gives the try up (its request
+ * aborted) and answers `wallet_check_failed`. Bounded because `get_session` alone can take NEAR's timeout per endpoint.
+ */
+export const EARLY_REVOKE_WAIT_MS = 6_000;
 
 /** D347: how the vault watches the login popup's window for a close. */
 export interface PopupWatch {
@@ -596,38 +602,40 @@ export class FollowChannel {
    * included, are still free, so the notices that must follow (the vault's last word, a banner's action) always fit.
    * Best effort, in the background; true when a slot was taken.
    */
-  noticeIfRoom(n: FollowNotice, reserve: number): boolean {
-    if (this.closed || this.next + 2 * (Math.max(1, reserve) - 1) > FOLLOW_SLOTS) return false;
-    void this.noticeRetried(n);
-    return true;
+  noticeIfRoom(n: FollowNotice, reserve: number): EarlyWrite | null {
+    if (this.closed || this.next + 2 * (Math.max(1, reserve) - 1) > FOLLOW_SLOTS) return null;
+    const slot = this.next;
+    this.next += 2;
+    return { landed: this.writeRetried(slot, n), refill: (m) => this.writeRetried(slot, m) };
   }
 
   /**
-   * Writes `n` at the next notice slot, tried up to EARLY_NOTICE_TRIES times (EARLY_NOTICE_RETRY_MS apart) while the
-   * write fails on the network, a rate limit or a 5xx: a slot left empty would hold the window's wait. A slot already
-   * written (409: an earlier try that did land) or any other refusal ends it; so does the channel closing.
+   * Writes `n` at notice slot `slot`, tried up to EARLY_NOTICE_TRIES times (EARLY_NOTICE_RETRY_MS apart) while the
+   * write fails on the network, a rate limit or a 5xx: a slot left empty would hold the window's wait. True once the
+   * slot holds a value: this write, or one before it (409: an earlier try, or the first write when this is a refill).
+   * False on any other refusal, after the last try, or once the channel closes. Never rejects.
    */
-  private async noticeRetried(n: FollowNotice): Promise<void> {
-    const slot = this.next;
-    this.next += 2;
-    if (this.closed) return;
-    const { id } = followSlot(this.followKey, slot);
+  private async writeRetried(slot: number, n: FollowNotice): Promise<boolean> {
+    if (this.closed) return false;
+    let id: string;
     let value;
     try {
+      id = followSlot(this.followKey, slot).id;
       value = await encryptRelayValue(this.relayKey, id, n);
     } catch {
-      return;
+      return false;
     }
     for (let tried = 1; ; tried++) {
+      if (this.closed) return false;
       try {
         await this.api.relayWrite(id, value);
-        return;
+        return true;
       } catch (e) {
+        if (e instanceof ApiError && e.status === 409) return true;
         const again = !(e instanceof ApiError) || e.status === 0 || e.status === 429 || e.status >= 500;
-        if (!again || tried >= EARLY_NOTICE_TRIES || this.closed) return;
+        if (!again || tried >= EARLY_NOTICE_TRIES || this.closed) return false;
       }
       await sleep(this.timers, EARLY_NOTICE_RETRY_MS);
-      if (this.closed) return;
     }
   }
 
@@ -978,6 +986,14 @@ abstract class PopupTask<T> {
     this.params = null;
   }
 
+  /**
+   * Instant sign-in (D982 piece 8): settles once no early notice's slot is left empty before the last word
+   * (`EarlyDisplay.fillHoles`, bounded); at once without instant sign-in. Never rejects.
+   */
+  protected windowSlotsFilled(): Promise<void> {
+    return Promise.resolve();
+  }
+
   /** Runs `body`; on failure the popup, which waits for the vault's last word, hears why (best effort). */
   protected async withStop<R>(body: () => Promise<R>): Promise<R> {
     try {
@@ -986,7 +1002,8 @@ abstract class PopupTask<T> {
       const follow = this.follow;
       if (follow) {
         const err = e instanceof VaultError ? e : null;
-        void follow.notice(stopNotice(err)).finally(() => follow.close());
+        // The stop goes in its slot at once; the channel closes once the window's early slots have no hole before it.
+        void Promise.allSettled([follow.notice(stopNotice(err)), this.windowSlotsFilled()]).finally(() => follow.close());
         this.follow = null;
       }
       throw e;
@@ -1019,6 +1036,10 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     super(ctx, mode, popupBlocked);
     this.display = ctx.early ? new EarlyDisplay(ctx.earlyPort ?? null, ctx.timers, (stage) => ctx.progress(stage)) : null;
     this.start();
+  }
+
+  protected override windowSlotsFilled(): Promise<void> {
+    return this.display?.fillHoles().catch(() => undefined) ?? Promise.resolve();
   }
 
   protected run(): Promise<LoginSuccess> {
@@ -1367,9 +1388,13 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           // The key is never used again: zeroed before the waits, not kept for them. The outcome holds no key material.
           prk.fill(0);
           await earlyEnd.reported;
-          // Revoked, best effort; a failed revocation is tried once more in the background (else the session simply
-          // expires, never derived on again). A cancel meanwhile changes nothing: none of these waits takes the abort.
-          if (!(await chain.revokeSession())) this.ctx.timers.setTimeout(() => void chain.revokeSession(), EARLY_REVOKE_RETRY_MS);
+          // Revoked: one try awaited for at most EARLY_REVOKE_WAIT_MS (then its request is aborted); a try that failed or
+          // ran out of time is made once more in the background, EARLY_REVOKE_RETRY_MS later, with the same bound. If
+          // that fails too, the session is left to expire (never derived on again: the key is gone). The background try
+          // holds only the revoker's own (`LoginChain.revoker`). A cancel meanwhile changes nothing: none of these waits
+          // takes the abort.
+          const revoke = chain.revoker(this.ctx.timers);
+          if (!(await revoke(EARLY_REVOKE_WAIT_MS))) this.ctx.timers.setTimeout(() => void revoke(EARLY_REVOKE_WAIT_MS), EARLY_REVOKE_RETRY_MS);
           throw fail('wallet_check_failed', 'An address shown early differed from the wallet’s own; the sign-in was stopped');
         }
         const linked = linkedRef ? await this.madeLink(linkedRef, link as LinkPlan) : null;
@@ -1952,7 +1977,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const follow = this.follow;
     this.follow = null;
     if (!follow) return;
-    void new Afterword(this.ctx, follow, who, path, linked).run().finally(() => follow.close());
+    void Promise.allSettled([new Afterword(this.ctx, follow, who, path, linked).run(), this.windowSlotsFilled()]).finally(() => follow.close());
   }
 
   /**
@@ -1984,7 +2009,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     if ('choice' in answer && answer.choice === 'keep') return;
     if ('choice' in answer && answer.choice === 'remove') {
       this.follow = null;
-      void new MemberRemove(this.ctx, follow, who).run().finally(() => follow.close());
+      void Promise.allSettled([new MemberRemove(this.ctx, follow, who).run(), this.windowSlotsFilled()]).finally(() => follow.close());
       throw fail('login_cancelled', 'The sign-in was stopped to remove this sign-in method from the wallet', { reason: 'link_remove' });
     }
     if ('error' in answer) throw this.emailAnswerError(answer.error);
@@ -2029,7 +2054,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const follow = this.follow;
     if (!follow || !(e instanceof VaultError) || e.code !== 'link_pending' || who.ref.provider !== EMAIL_PROVIDER || this.aborted) return e;
     this.follow = null;
-    void new LinkWaiting(this.ctx, follow, who, stopNotice(e)).run().finally(() => follow.close());
+    void Promise.allSettled([new LinkWaiting(this.ctx, follow, who, stopNotice(e)).run(), this.windowSlotsFilled()]).finally(() => follow.close());
     return e;
   }
 
@@ -2767,6 +2792,25 @@ class MemberRemove {
   }
 }
 
+/**
+ * revoke_session at the next counter: true when it was taken, or there was no live session to revoke; false when it
+ * failed, or `signal` aborted. Never throws.
+ */
+async function revokeSessionKey(near: NearView, api: VaultApi, publicKey: Uint8Array, privateKey: CryptoKey, signal?: AbortSignal): Promise<boolean> {
+  try {
+    const session = await near.getSession(publicKey);
+    if (signal?.aborted) return false;
+    if (!session) return true;
+    const counter = session.used + 1;
+    const signature = await signRevoke(privateKey, counter);
+    if (signal?.aborted) return false;
+    await api.revokeSession({ sessionPublicKey: Array.from(publicKey), counter, signature: Array.from(signature) }, signal);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 interface ChainInput {
   sessionKey: SessionKey;
   path: string;
@@ -2930,16 +2974,32 @@ export class LoginChain {
    * session to revoke; false when it failed (the caller may try once more). Never throws.
    */
   async revokeSession(): Promise<boolean> {
-    try {
-      const session = await this.ctx.near.getSession(this.i.sessionKey.publicKey);
-      if (!session) return true;
-      const counter = session.used + 1;
-      const signature = await signRevoke(this.i.sessionKey.keyPair.privateKey, counter);
-      await this.ctx.api.revokeSession({ sessionPublicKey: Array.from(this.i.sessionKey.publicKey), counter, signature: Array.from(signature) });
-      return true;
-    } catch {
-      return false;
-    }
+    return revokeSessionKey(this.ctx.near, this.ctx.api, this.i.sessionKey.publicKey, this.i.sessionKey.keyPair.privateKey);
+  }
+
+  /**
+   * D982 piece 8, the refusal's revoker: `revoke(ms)` is one `revokeSession`, given up after `ms` (its API request
+   * aborted; a `get_session` still running ends on NEAR's own timeout, its answer unused): true when it was taken,
+   * false when it failed or ran out of time. Never throws. It holds only what a revocation needs: the session's public
+   * key (a copy) and its signing key (a CryptoKey that can't be exported), the NEAR view and the API client; never the
+   * wallet key, the Google token, the salt or the login's body.
+   */
+  revoker(timers: Timers): (ms: number) => Promise<boolean> {
+    const { near, api } = this.ctx;
+    const publicKey = Uint8Array.from(this.i.sessionKey.publicKey);
+    const privateKey = this.i.sessionKey.keyPair.privateKey;
+    return (ms) =>
+      new Promise<boolean>((resolve) => {
+        const stop = new AbortController();
+        const timer = timers.setTimeout(() => {
+          stop.abort();
+          resolve(false);
+        }, ms);
+        void revokeSessionKey(near, api, publicKey, privateKey, stop.signal).then((ok) => {
+          timers.clearTimeout(timer);
+          resolve(ok);
+        });
+      });
   }
 
   private async revoke(): Promise<void> {

@@ -76,7 +76,7 @@ function rig(o: { allowed?: () => Promise<boolean>; noWindow?: boolean; control?
     noticeIfRoom: (n) => {
       notices.push(n);
       log.push(`window:${n.t}`);
-      return true;
+      return { landed: Promise.resolve(true), refill: async () => true };
     },
   };
   const control: EarlySentControl = {
@@ -458,7 +458,7 @@ describe('early notice writes are tried again, within bounds (M2)', { retry: 0 }
     });
     const k = keys();
     const ch = new FollowChannel(api, instantTimers, k.relay, k.follow);
-    expect(ch.noticeIfRoom({ t: 'early_new' }, 1)).toBe(true);
+    expect(ch.noticeIfRoom({ t: 'early_new' }, 1)).not.toBeNull();
     await vi.waitFor(() => expect(writes).toHaveLength(EARLY_NOTICE_TRIES));
     await settle();
     expect(writes).toHaveLength(EARLY_NOTICE_TRIES);
@@ -519,6 +519,88 @@ describe('early notice writes are tried again, within bounds (M2)', { retry: 0 }
   });
 });
 
+describe('an early write’s outcome and its rewrite (D982 piece 8)', { retry: 0 }, () => {
+  it('landed: true once written; false after EARLY_NOTICE_TRIES failures; the rewrite goes to the same slot', async () => {
+    let fail = EARLY_NOTICE_TRIES;
+    const { api, writes } = relayApi(async () => {
+      if (fail-- > 0) throw new ApiError(503, 'unavailable', 'x', null, null);
+    });
+    const k = keys();
+    const ch = new FollowChannel(api, instantTimers, k.relay, k.follow);
+    const w = ch.noticeIfRoom({ t: 'early_found', lines: [] }, 4)!;
+    expect(await w.landed).toBe(false);
+    expect(await w.refill({ t: 'early_discard' })).toBe(true);
+    expect(writes).toEqual(Array(EARLY_NOTICE_TRIES + 1).fill(followSlot(k.follow, 2).id));
+    expect(await ch.noticeIfRoom({ t: 'early_discard' }, 1)!.landed).toBe(true);
+    expect(writes.at(-1)).toBe(followSlot(k.follow, 4).id);
+  });
+
+  it('a 409 (the slot already holds a value: an earlier try, or the first write) counts as landed; any other refusal doesn’t', async () => {
+    for (const [status, ok] of [[409, true], [403, false], [400, false]] as const) {
+      const { api } = relayApi(async () => {
+        throw new ApiError(status, 'x', 'x', null, null);
+      });
+      const k = keys();
+      const ch = new FollowChannel(api, instantTimers, k.relay, k.follow);
+      const w = ch.noticeIfRoom({ t: 'early_new' }, 1)!;
+      expect(await w.landed).toBe(ok);
+      expect(await w.refill({ t: 'early_discard' })).toBe(ok);
+    }
+  });
+
+  it('a closed channel: nothing written, false', async () => {
+    const { api, writes } = relayApi(async () => undefined);
+    const k = keys();
+    const ch = new FollowChannel(api, instantTimers, k.relay, k.follow);
+    const w = ch.noticeIfRoom({ t: 'early_new' }, 1)!;
+    ch.close();
+    expect(await w.landed).toBe(false);
+    expect(await w.refill({ t: 'early_discard' })).toBe(false);
+    expect(writes).toEqual([]);
+  });
+});
+
+describe('the display reports `shownInWindow` only once the lines landed (D982 piece 8)', { retry: 0 }, () => {
+  it.each([
+    ['landed', true],
+    ['every try failed', false],
+  ] as const)('%s', async (_name, ok) => {
+    const log: string[] = [];
+    const display = new EarlyDisplay(null, handTimers(), () => undefined);
+    const observer = display.observer();
+    display.atChain({ noticeIfRoom: () => ({ landed: Promise.resolve(ok), refill: async () => true }) }, { linked: false });
+    observer.onResult!(found(OWN), { sentToPage: () => undefined, shownInWindow: () => void log.push('shownInWindow') });
+    await tick();
+    expect(log).toEqual(ok ? ['shownInWindow'] : []);
+  });
+
+  it('fillHoles: a write that didn’t land is rewritten as early_discard in its slot; one that landed is left alone', async () => {
+    const refills: string[] = [];
+    const display = new EarlyDisplay(null, handTimers(), () => undefined);
+    const observer = display.observer();
+    let k = 0;
+    display.atChain(
+      {
+        noticeIfRoom: (n) => {
+          const me = `${k++}:${n.t}`;
+          return {
+            landed: Promise.resolve(!me.startsWith('0:')),
+            refill: async (m) => {
+              refills.push(`${me}->${m.t}`);
+              return true;
+            },
+          };
+        },
+      },
+      { linked: false },
+    );
+    observer.onResult!(found(OWN), { sentToPage: () => undefined, shownInWindow: () => undefined });
+    observer.onOutcome!(refusing);
+    await display.fillHoles();
+    expect(refills).toEqual(['0:early_found->early_discard']);
+  });
+});
+
 describe('the slots kept for what must follow (with earlier screens)', { retry: 0 }, () => {
   /** A channel whose first `before` notices went to screens (member_link, email_consent, …). */
   async function after(before: number): Promise<FollowChannel> {
@@ -531,23 +613,23 @@ describe('the slots kept for what must follow (with earlier screens)', { retry: 
 
   it.each([0, 1, 2])('%i earlier screens: early_found, its verdict, the last word and one more still fit', async (before) => {
     const ch = await after(before);
-    expect(ch.noticeIfRoom({ t: 'early_found', lines: [] }, 4)).toBe(true);
-    expect(ch.noticeIfRoom({ t: 'early_discard' }, 3)).toBe(true);
+    expect(ch.noticeIfRoom({ t: 'early_found', lines: [] }, 4)).not.toBeNull();
+    expect(ch.noticeIfRoom({ t: 'early_discard' }, 3)).not.toBeNull();
     // The last word and the afterword's one notice: slots still within FOLLOW_SLOTS.
     expect((await ch.notice({ t: 'done', banners: [] })) + 2).toBeLessThanOrEqual(FOLLOW_SLOTS);
   });
 
   it('3 earlier screens (a member_link, then an email_consent and its retry): no early_found, the last word keeps its slots', async () => {
     const ch = await after(3);
-    expect(ch.noticeIfRoom({ t: 'early_found', lines: [] }, 4)).toBe(false);
+    expect(ch.noticeIfRoom({ t: 'early_found', lines: [] }, 4)).toBeNull();
     expect((await ch.notice({ t: 'done', banners: [] })) + 2).toBeLessThanOrEqual(FOLLOW_SLOTS);
   });
 
   it('early_found taken with exactly 4 slots left: the verdict (3) fits, a second early_found (4) would not', async () => {
     const ch = await after(2);
-    expect(ch.noticeIfRoom({ t: 'early_found', lines: [] }, 4)).toBe(true);
-    expect(ch.noticeIfRoom({ t: 'early_found', lines: [] }, 4)).toBe(false);
-    expect(ch.noticeIfRoom({ t: 'early_confirmed', lines: [{ chain: 'evm', short: shortWalletAddress('evm', OWN.evm) }] }, 3)).toBe(true);
-    expect(ch.noticeIfRoom({ t: 'early_discard' }, 3)).toBe(false);
+    expect(ch.noticeIfRoom({ t: 'early_found', lines: [] }, 4)).not.toBeNull();
+    expect(ch.noticeIfRoom({ t: 'early_found', lines: [] }, 4)).toBeNull();
+    expect(ch.noticeIfRoom({ t: 'early_confirmed', lines: [{ chain: 'evm', short: shortWalletAddress('evm', OWN.evm) }] }, 3)).not.toBeNull();
+    expect(ch.noticeIfRoom({ t: 'early_discard' }, 3)).toBeNull();
   });
 });

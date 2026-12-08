@@ -480,11 +480,12 @@ wallet:
 - Passport Home's withdrawal, with the listing routed to name the planted address.
 
 `tests/instant-signin-sweep.spec.ts` (the spec's "Tests for B") records every channel of every frame
-(`tests/surfaces.ts`: messages, the DOM, title and window name, storage, IndexedDB, cookies, URLs, request bodies,
-console, the page's reads) during a sign-in held before the key, and looks for each address in every form
+(`tests/surfaces.ts`: messages, the DOM, title and window name, storage, IndexedDB, cookies, URLs, request bodies
+and headers, console, the page's reads) during a sign-in held before the key, and looks for each address in every form
 (`needlesFor`: full, bytes, base64, shortened, 12-character fragments). Allowed: `data.addresses` of the
 `unconfirmedAddresses` event when it is exactly the expected addresses (`allowEvents`; the rest of the event is
-scanned), and the shortened form in the window's own markup. An app that didn't opt in gets nothing on any surface.
+scanned), and the shortened form in the window's own markup. An app that didn't opt in gets nothing on any surface, nor does the opted-in app's page that
+doesn't ask; after a user's cancel (`discard`) the sweep runs again with no allowance but the event already had.
 A canary on each recorded channel proves the recorder (`test/surfaces.test.ts` unit-tests the scan).
 `HANA_SWEEP_DEBUG=1` prints every hit before the rule. The wrong-record spec scans the same way. These Node-stack
 routes are the test stack's own; the Worker has none of them.

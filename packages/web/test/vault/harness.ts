@@ -281,6 +281,14 @@ export class FakeBackend {
   readonly nearCode = new Map<string, { codeHash: string; globalAccount?: string; globalHash?: string; omitGlobal?: true }>();
   readonly relay = new Map<string, { iv: string; ct: string } | 'consumed'>();
   readonly calls: ApiCall[] = [];
+  /**
+   * D979: Google's JWKS as the fake serves it to a vault that fetches it itself (no `jwks` option): its keys, its
+   * status, a hold before it answers, and each fetch (as the number of API calls made before it).
+   */
+  googleJwks: unknown[] = [];
+  jwksStatus = 200;
+  jwksHold: Promise<void> | null = null;
+  readonly jwksFetches: number[] = [];
   readonly rpcCalls: { method: string; params: Record<string, unknown>; endpoint: string }[] = [];
   readonly overrides = new Map<string, Handler>();
   /** The on-chain registry the RPC answers views from: `get_scope` by id, `scope_for_client` by `<provider>|<aud>`. */
@@ -543,7 +551,11 @@ export class FakeBackend {
       }
       return this.rpc(body as { method: string; params: Record<string, unknown> }, url.origin);
     }
-    if (url.href === 'https://www.googleapis.com/oauth2/v3/certs') return json(200, { keys: [] });
+    if (url.href === 'https://www.googleapis.com/oauth2/v3/certs') {
+      this.jwksFetches.push(this.calls.length);
+      if (this.jwksHold) await this.jwksHold;
+      return json(this.jwksStatus, { keys: this.googleJwks });
+    }
     if (url.origin === 'https://issuer.test' && url.pathname === '/v1/email/google-match') {
       const b = body as Record<string, unknown>;
       this.matchCalls.push(b);

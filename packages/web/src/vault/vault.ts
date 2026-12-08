@@ -805,7 +805,10 @@ export class Vault {
   /** When a register last failed (server-corrected), so a covered request doesn't re-offer the consent screen at once. */
   private consentRegisterFailedAt = Number.NEGATIVE_INFINITY;
   private readonly seenIds = new Set<string>();
-  private jwksCache: { keys: Jwk[]; at: number } | null = null;
+  /** Google's keys as last fetched; `early` when the fetch was started before a token needed it (D979). */
+  private jwksCache: { keys: Jwk[]; at: number; early: boolean } | null = null;
+  /** D979: the fetch a login started as it headed to Google, while it runs (never rejects). */
+  private jwksEarly: Promise<void> | null = null;
   /** The session's current identity token (this tab's mint or another tab's, over the channel), or null. */
   private identity: CachedIdentity | null = null;
   private readonly identityLockName: string;
@@ -1722,14 +1725,38 @@ export class Vault {
 
   private async jwks(kid: string): Promise<Jwk | null> {
     if (this.o.jwks) return this.o.jwks(kid);
-    const fresh = this.jwksCache && this.deviceNow() - this.jwksCache.at < JWKS_REFETCH_MS;
+    // D979: a fetch the login started on its way to Google is waited for, not repeated.
+    if (this.jwksEarly) await this.jwksEarly;
+    // A set fetched early never stops the unknown-kid refetch: only a set fetched for a token counts as fresh.
+    const fresh = this.jwksCache && !this.jwksCache.early && this.deviceNow() - this.jwksCache.at < JWKS_REFETCH_MS;
     const cached = this.jwksCache?.keys.find((k) => k.kid === kid);
     if (cached) return cached;
     if (fresh) return null;
     const fetchFn = this.o.fetch;
     const keys = await fetchGoogleJwks(fetchFn ? (...a) => fetchFn(...a) : undefined);
-    this.jwksCache = { keys, at: this.deviceNow() };
+    this.jwksCache = { keys, at: this.deviceNow(), early: false };
     return keys.find((k) => k.kid === kid) ?? null;
+  }
+
+  /**
+   * D979: Google's keys fetched while the user is on Google's screen, so the token check that follows has them. Only
+   * when the vault holds none and no fetch runs; a failure is dropped (the check fetches as before). The set is the
+   * same public JWKS the check fetches; it is used only by `jwks` above, which still refetches for an unknown kid.
+   */
+  private prefetchJwks(): void {
+    if (this.o.jwks || this.jwksCache || this.jwksEarly) return;
+    const fetchFn = this.o.fetch;
+    const early: Promise<void> = fetchGoogleJwks(fetchFn ? (...a) => fetchFn(...a) : undefined)
+      .then(
+        (keys) => {
+          if (!this.jwksCache) this.jwksCache = { keys, at: this.deviceNow(), early: true };
+        },
+        () => undefined,
+      )
+      .finally(() => {
+        if (this.jwksEarly === early) this.jwksEarly = null;
+      });
+    this.jwksEarly = early;
   }
 
   // ---- port ----
@@ -1894,6 +1921,7 @@ export class Vault {
       clock: this.clock,
       timers: this.timers,
       jwks: (kid) => this.jwks(kid),
+      prefetchJwks: () => this.prefetchJwks(),
       appConfig: () => this.appConfig(),
       appRtt: (app) => this.appRtts.get(app),
       otherApps: () => this.otherAppsForWindow(),

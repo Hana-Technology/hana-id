@@ -272,6 +272,8 @@ export interface LoginContext {
   timers: Timers;
   /** Google's key for a kid (may refetch on an unknown kid); throws when Google can't be reached. */
   jwks(kid: string): Promise<Jwk | null>;
+  /** D979: start fetching Google's keys now (the user is heading to Google); never throws, never awaited. */
+  prefetchJwks?(): void;
   /** GET /v1/app, cached (a failed request is dropped, so the next call asks again); throws its ApiError. */
   appConfig(): Promise<AppConfig>;
   /** pk_test_ timings: the round trip of the GET /v1/app request that answered `app`, on the vault's clock. */
@@ -721,6 +723,8 @@ abstract class PopupTask<T> {
   /** `hana:auth-progress` `google` or `relayed` from the popup (the sender checked): what the watch needs to know. */
   protected notePopup(stage: 'google' | 'email_code' | 'relayed' | 'back'): void {
     if (stage === 'google') this.leftForGoogleAt = this.ctx.perfNow();
+    // D979: the popup is on its way to Google: fetch Google's keys while the user is there.
+    if (stage === 'google') this.ctx.prefetchJwks?.();
     // Back on Hana's callback with its opener: no browsing context switch happened on this trip to Google.
     if (stage === 'back') this.leftForGoogleAt = Number.NEGATIVE_INFINITY;
     if (stage === 'relayed') {
@@ -894,6 +898,10 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const recordOn = !emailOn && (ctx.googleEmailFlow ?? GOOGLE_EMAIL_FLOW) === 'token_first' && !!(env.emailIssuerUrl && ctx.issuer);
     this.recordOffered = recordOn;
     this.emailShareOffered = app.identityEmail === 'at_login' && !!(env.emailIssuerUrl && ctx.issuer);
+    // D979: a login that can only go to Google fetches Google's keys now, while the popup opens and the user is at
+    // Google; with email offered, only once the popup says it is going to Google (notePopup), so an email sign-in
+    // never contacts Google.
+    if (!emailOn || this.request.method === 'google') ctx.prefetchJwks?.();
     mark('app');
     const appRtt = ctx.appRtt?.(app);
     if (appRtt !== undefined) timings.appRtt = Math.max(0, appRtt);
@@ -999,14 +1007,24 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
 
       const commitment = { scopeId: config.scopeId, sessionPublicKey: Array.from(sessionKey.publicKey), expiresAtMs, keyIndex: KEY_INDEX, maxUses, salt: Array.from(salt) };
       const verify = new TokenCheck(ctx, app, emailChain, () => this.check());
+      // D979: slot 1's access token (google-match's input, when the popup sent it there) is read beside the ID token's
+      // check, only where matchGoogle would read it; its value is used there, after the check passed. A failed check
+      // stops the read (its own controller) and drops whatever it read.
+      const accessRead = this.earlyAccessRead(emailOn, relayed.payload);
       // Step 7: who signed in (never the API's word), then (email on, a Google token) google-match and its case.
-      let who = await verify.first(relayed.payload, nonce);
+      let who: Who;
+      try {
+        who = await verify.first(relayed.payload, nonce);
+      } catch (e) {
+        accessRead?.stop();
+        throw e;
+      }
       let link: LinkPlan | null = null;
       // D438: an email login's own sealed address rides beside its token; a Google one comes from google-match below,
       // or from token_first's google-record after the login.
       let sealedEmail: string | null = who.ref.provider === EMAIL_PROVIDER ? (relayed.payload.sealedEmail ?? null) : null;
       if (who.ref.provider === 'google' && emailOn && this.follow) {
-        const decided = await this.matchGoogle(who, relayed.payload, commitment, verify, nonce);
+        const decided = await this.matchGoogle(who, relayed.payload, commitment, verify, nonce, accessRead?.read ?? null);
         who = decided.who;
         link = decided.link;
         sealedEmail = decided.sealedEmail;
@@ -1137,6 +1155,27 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   }
 
   /**
+   * D979: slot 1's read (matchGoogle's first `follow.answer(0)`), started when the relayed answer arrives so it runs
+   * beside the ID token's check. Only when matchGoogle would make it: email offered, the follow-up channel open, a
+   * Google token (not an email token, no `as`) without an access token beside it and with `access: 'follow'`. The read
+   * never rejects (an error is returned, and thrown where matchGoogle would have met it); its own controller ends it
+   * when the login ends or the check fails (`stop`). Nothing reads its value before the check passed.
+   */
+  private earlyAccessRead(emailOn: boolean, payload: RelayTokenPayload): { read: Promise<{ ok: true; value: RelayPayload } | { ok: false; error: unknown }>; stop: () => void } | null {
+    const follow = this.follow;
+    if (!emailOn || !follow || payload.as !== undefined || isJsonFormToken(payload.idToken) || payload.accessToken || payload.access !== 'follow') return null;
+    const ctl = new AbortController();
+    const stop = () => ctl.abort();
+    this.abortCtl.signal.addEventListener('abort', stop, { once: true });
+    const read = follow.answer(0, ctl.signal, () => this.abortError).then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+    void read.finally(() => this.abortCtl.signal.removeEventListener('abort', stop));
+    return { read, stop };
+  }
+
+  /**
    * A Google login of an app with email (step 7, batch 8b): google-match before any chain call, then the case's
    * screen through the follow-up channel. Returns who opens the session (Google, or the email identity when the user
    * chose "Sign in with email") and the link token to carry, if any.
@@ -1147,13 +1186,17 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     commitment: { scopeId: string; sessionPublicKey: number[]; expiresAtMs: number; keyIndex: number; maxUses: number; salt: number[] },
     verify: TokenCheck,
     sessionNonceValue: string,
+    /** D979: slot 1's read, started beside the ID token's check (earlyAccessRead), or null. */
+    accessRead: Promise<{ ok: true; value: RelayPayload } | { ok: false; error: unknown }> | null,
   ): Promise<{ who: Who; link: LinkPlan | null; sealedEmail: string | null }> {
     const follow = this.follow as FollowChannel;
     let accessToken: string | null = first.accessToken ?? null;
     /** Slot 1's (or a consent answer's) Google error instead of an access token. */
     let accessError: string | null = null;
     if (!accessToken && first.access === 'follow') {
-      const a = await follow.answer(0, this.abortCtl.signal, () => this.abortError);
+      const early = accessRead ? await accessRead : null;
+      if (early && !early.ok) throw early.error;
+      const a = early ? early.value : await follow.answer(0, this.abortCtl.signal, () => this.abortError);
       this.check();
       if ('accessToken' in a && !('idToken' in a)) accessToken = a.accessToken;
       else if ('error' in a) accessError = a.error;

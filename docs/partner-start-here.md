@@ -153,10 +153,9 @@ saying whom to ask, or, if none of your owners is one, to contact Journear, whic
 holds your users' wallets and names your on-chain owners; the console calls it your **wallet settings**), sets your security contacts and adds Google test users.
 
 <!-- Wording awaiting the Tech Lead's approval (instant sign-in, SDK 0.6.0). -->
-**Optional, from SDK 0.6.0:** your page can get a returning user's addresses a few seconds sooner, while their sign-in
-finishes, if you ask Journear to switch it on for your app and accept the rules in the guide's section 4, "Addresses
-before sign-in finishes" (until an address is confirmed, show it shortened, offer no copy, and never use it as a
-deposit address).
+**Optional, from SDK 0.6.0:** your page can show a returning user's addresses a few seconds sooner, while they finish
+signing in. Ask Journear to switch this on for your app. Until an address is confirmed, show it shortened, don't offer
+a copy button, and never use it as a deposit address. See section 4 of the guide.
 
 ## Limits worth knowing in the first week
 

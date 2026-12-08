@@ -30753,6 +30753,12 @@ From `next` @ `bd5c7796`; docs only, not merged.
   `login-relay` answer on the vault's own clock (operations.md). The repo had no written procedure for saving a Chrome
   profile: operations.md now has one. (3) The partner sentence and the 0.6.0 release notes' rule are written and
   marked as waiting for the Tech Lead's approval. Address impact: **none.**
+- **2026-12-09: PR 259's review** (same branch). If the switch is turned on between the check's GET /v1/app and its
+  unsigned lookup, the check reads GET /v1/app again and says so ("run again with --expect on") instead of reporting a
+  wrong answer; an API test pins that such a lookup is refused at the token (401 `invalid_token`) with nothing written
+  and no lookup budget counted. The timing steps say to reload before each sign-in, how to find the vault frame
+  (`hana-vault-…`), and to paste only the given line. The partner wording is shorter, still awaiting approval.
+  Address impact: **none.**
 
 ### D985. `pnpm verify` gives a failing test one retry and names it loudly; a failed `--full` can be resumed; Playwright's workers follow the machine's load; six load-sensitive tests fixed at their cause; two working rules for merges
 - Date 2026-12-08 · Status: **the Tech Lead said yes to both changes, 2026-12-08** (the one retry, and resuming a

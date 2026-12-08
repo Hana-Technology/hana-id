@@ -333,7 +333,7 @@ Coming from 0.5.2 or earlier, follow those steps first, then these.
   the rules in that section. Without the option, nothing changes.
   <!-- Wording awaiting the Tech Lead's approval (instant sign-in). -->
   **Until an address is confirmed, show it shortened (use `display`), offer no copy, and never use it as a deposit
-  address.** Your app gets the full address only to read balances. This rule is part of the terms you accept; the SDK
+  address.** Use the full address only to read balances. This rule is part of the terms you accept; the SDK
   can't enforce it for you.
 - Added, types only: `UnconfirmedAddress`, `UnconfirmedAddresses`, `UnconfirmedAddressJson`,
   `UnconfirmedAddressesEvent` and `UnconfirmedAddressesEndEvent` in `@hana-id/web` (the first two also from

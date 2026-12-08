@@ -175,6 +175,20 @@ describe('check-instant-signin: off means off', () => {
     expect(r.notes.join('\n')).toContain('the unsigned lookup was not sent: GET /v1/app did not answer that the switch is off');
   });
 
+  it('the switch turned on between GET /v1/app and the unsigned lookup: named as that (with --expect on), not as a wrong answer', async () => {
+    const api: Api = {};
+    const s = stub(api);
+    const flip = (async (input: string | URL, init?: RequestInit) => {
+      // The switch goes on once the routes' {} bodies were sent, before the unsigned lookup.
+      if (String(input).endsWith(HOME_ROUTE)) api.on = true;
+      return s.fetch(input, init);
+    }) as typeof fetch;
+    const r = await checkInstantSignin(env, OPTS, { fetch: flip, now: () => NOW });
+    expect(r.failures).toEqual(['the switch turned on during the check (GET /v1/app now carries instantSignin); run again with --expect on']);
+    // GET /v1/app read again after the lookup's other answer.
+    expect(s.seen.map((x) => `${x.method} ${new URL(x.url).pathname}`).filter((x) => x.includes('/v1/app') || x.includes('lookup'))).toEqual(['GET /v1/app', 'POST /v1/wallets/lookup', 'POST /v1/wallets/lookup', 'GET /v1/app']);
+  });
+
   it('a lookup that answers anything but {known: false} with the switch off fails; a stale clock is named', async () => {
     expect((await run({ lookupAnswer: { status: 200, body: { known: true, chains: [] } } })).failures).toEqual(['POST /v1/wallets/lookup, well formed and not signed, the switch off: HTTP 200, not 200 {known: false}']);
     expect((await run({ lookupAnswer: { status: 400, body: { code: 'stale_lookup' } } })).failures).toEqual(["POST /v1/wallets/lookup: stale_lookup: this machine's clock is more than 5 minutes from the API's"]);

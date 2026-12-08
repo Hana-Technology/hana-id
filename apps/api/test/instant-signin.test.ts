@@ -2003,4 +2003,33 @@ describe('the deployed-env check’s requests change nothing (check-instant-sign
       expect(s.near.viewCalls.filter((v) => ['get_wallet_fingerprints', 'get_session_opened', 'get_session'].includes(v.method))).toEqual([]);
     });
   }
+
+  it('the switch turned on between the check’s GET /v1/app and its unsigned lookup: 401 invalid_token, no row, no alert, no relay, no lookup budget counted', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'on_chain');
+    const before = await snapshot();
+    const sentBefore = s.near.sent.length;
+    // Every rate-limiter object the request asks for, by name (the lookup's budgets are `lookup-id:` and `app:` objects).
+    const names: string[] = [];
+    const real = env.RATE_LIMITER;
+    const RATE_LIMITER = new Proxy(real, {
+      get(t, k) {
+        if (k === 'idFromName')
+          return (n: string) => {
+            names.push(n);
+            return t.idFromName(n);
+          };
+        const v = Reflect.get(t, k) as unknown;
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+    const r = await call('/v1/wallets/lookup', { headers: vaultHeaders(s.app), body: unsignedLookup(Date.now()), env: { RATE_LIMITER } });
+    expect([r.status, (await json(r)).code]).toEqual([401, 'invalid_token']);
+    expect(await snapshot()).toEqual(before);
+    expect(s.near.sent.length).toBe(sentBefore);
+    expect(names.filter((n) => n.includes('lookup-id:') || n.includes(`app:${s.app.id}`))).toEqual([]);
+    // The recorder sees a budget's object when one is asked for (so the empty list above means none was).
+    limiter({ ...env, RATE_LIMITER } as typeof env, 'lookup-id:canary');
+    expect(names.some((n) => n.includes('lookup-id:canary'))).toBe(true);
+  });
 });

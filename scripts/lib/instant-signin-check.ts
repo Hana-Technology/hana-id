@@ -269,13 +269,24 @@ export async function checkInstantSignin(
       fail(`POST ${HOME_ROUTE}: ${(e as Error).name === 'TimeoutError' ? 'timed out' : 'unreachable'}`);
     }
 
-    // 3. Off means off: an unsigned lookup is a "no", only while the switch is off.
+    // 3. Off means off: an unsigned lookup is a "no", only while the switch is off. Any other answer: GET /v1/app is read
+    //    again, so a switch turned on between the two reads (the lookup then reaches the token check, 401
+    //    invalid_token, still writing nothing) is named as that, not as a wrong answer.
+    const switchNowOn = async (): Promise<boolean> => {
+      try {
+        const again = await call(deps.fetch, at(m.apiUrl, '/v1/app'), { method: 'GET', headers: { ...vault, origin: m.vaultOrigin! } });
+        return again.status === 200 && isObj(again.body) && again.body.instantSignin === true;
+      } catch {
+        return false;
+      }
+    };
     if (o.expect === 'off' && seenOn === false) {
       try {
         const r = await call(deps.fetch, at(m.apiUrl, VAULT_ROUTES[0]), { method: 'POST', headers: { ...vault, origin: m.vaultOrigin }, body: JSON.stringify(unsignedLookup(Math.floor(now()))) });
         const body = r.body;
         if (r.status === 200 && isObj(body) && Object.keys(body).length === 1 && body.known === false) out.lines.push(`  api  POST ${VAULT_ROUTES[0]}, well formed and not signed: 200 {known: false} (off means off)`);
         else if (r.status === 400 && codeOf(body) === 'stale_lookup') fail(`POST ${VAULT_ROUTES[0]}: stale_lookup: this machine's clock is more than 5 minutes from the API's`);
+        else if (await switchNowOn()) fail('the switch turned on during the check (GET /v1/app now carries instantSignin); run again with --expect on');
         else fail(`POST ${VAULT_ROUTES[0]}, well formed and not signed, the switch off: HTTP ${r.status} ${codeOf(body) ?? ''}`.trim() + ', not 200 {known: false}');
       } catch (e) {
         fail(`POST ${VAULT_ROUTES[0]}: ${(e as Error).name === 'TimeoutError' ? 'timed out' : 'unreachable'}`);

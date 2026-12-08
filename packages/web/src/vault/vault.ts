@@ -18,6 +18,11 @@
 // - An auto-approve consent exists on the API too (Hana Home): the vault records it before storing it, and auto-signs
 //   only with an `'active'` answer for that consent from GET /v1/app younger than POLICY_FRESH_MS (the same read). A
 //   consent's id never leaves the vault except to the API.
+// - Auto-approve needs a person now and then (D971): the API answers `'idle'`, not `'active'`, once nobody has pressed
+//   anything in a Hana window for this sign-in within min(the app's idle limit, AUTO_APPROVE_PERSON_MS); a session
+//   with no server share ('none' mode) applies the same limit to this tab's own memory of the last press. Nothing is
+//   auto-signed then and nothing ends: the request goes to the approval popup, and an Approve there (a press) brings
+//   auto-approve back under the same consent. No request, read or timer counts as a press.
 // - The session's share is checked too (Hana Home's "Sign out this device", D680): about once a minute (STATUS_READ_MS)
 //   while a session with a share is live in this tab and the tab is shown, every STATUS_IDLE_READ_MS once the tab has
 //   seen no activity for STATUS_IDLE_AFTER_MS, at once when a hidden tab is shown again, and at most every
@@ -28,11 +33,20 @@
 //   one younger than SHARE_GRACE_MS.
 // - A pk_test_ app never signs for a mainnet (docs/decisions.md D39): the request is refused before any popup or
 //   policy.
-// - PRK is zeroed after the app's idle limit (`idleTtlMs`) without a request that uses the key (a signature, an
-//   export, revoke-other-devices, an auto-approve consent request), not only at the session's end. Status, address and
+// - PRK is zeroed after the in-memory idle limit without a request that uses the key (a signature, an export,
+//   revoke-other-devices, an auto-approve consent request), not only at the session's end. That limit is the app's idle
+//   limit (`idleTtlMs`) and never more than MEMORY_IDLE_MAX_MS (2 h, D967): the app's own limit may be as long as the
+//   session (the default), and the key still leaves an unused tab's memory after 2 hours. Status, address and
 //   auto-approve-status reads don't count, so polling them can't keep the key in memory. In 'session' mode the session
 //   stays dormant (addresses known, no key; those reads keep answering) and the next request that uses the key unlocks
-//   the record again, which works while the server share is alive; in 'none' mode it ends.
+//   the record again (one signed API call, no sign-in), which works while the server share is alive (its own idle limit
+//   is the app's `idleTtlMs`); in 'none' mode it ends. A wake the API didn't answer (no response within
+//   UNLOCK_TIMEOUT_MS, a network failure, a 429, a 5xx, or a response that isn't the API's JSON) leaves the session
+//   dormant and refuses that request (`api_unavailable`, `share_unconfirmed`). A dormant session ends (`sessionExpired`)
+//   when its wake finds the record gone, unreadable, expired or another session's; when the API answers the unlock with
+//   anything else than a success (410 expired or revoked, 404, 401, a counter it refuses twice, any other 4xx); when
+//   the record can't be opened with the key it sent or the counter can't be written (storage); and at `expiresAtMs`,
+//   on a logout and on a `revoked` broadcast for its share.
 // - One session per app per device: a login replaces the record and revokes the shares it replaces, a logout ends
 //   every tab's session, and a `revoked` broadcast ends only the tabs holding that share.
 // - A session ended because the API said its share was revoked (a status read's `'revoked'`, a `410 share_revoked`, a
@@ -43,6 +57,7 @@ import {
   type AccountMethod,
   type AccountResult,
   type AppConfig,
+  type ShareActionBody,
   type ApprovalSubject,
   type OtherApps,
   type WalletChain,
@@ -101,7 +116,7 @@ import {
   type FrameSite,
 } from '@hana-id/core';
 import { chainAddress, deriveAddresses } from '@hana-id/core/derivation';
-import { consentRegisterPayload, consentRevokePayload } from '@hana-id/core/home';
+import { AUTO_APPROVE_PERSON_MS, consentRegisterPayload, consentRevokePayload } from '@hana-id/core/home';
 import { type AutoApproveResult, matchAutoApprovePolicy, recordAutoApproveUse } from '@hana-id/core/policy';
 import type { HanaEnv } from '../hana-env.ts';
 import { frameRuleAllows, frameSiteOf } from './frame.ts';
@@ -357,7 +372,33 @@ interface Session {
   sealedEmail: string | null;
   /** D411: the session's consent state as the API last said it (a mint's emailStatus, a state read, a decision), or null. */
   emailState: 'granted' | 'declined' | 'not_asked' | null;
+  /**
+   * When this tab last sent a touch (TOUCH_EVERY_MS). After an unlock it is "never": an unlock is not a person's
+   * press (D971), so the first approval after one is told to the API.
+   */
   lastTouchAt: number;
+  /** A touch on its way: the API learns of a person's press only when it lands (D971, `confirmConsent`). */
+  touching?: Promise<void> | null;
+  /**
+   * When the API last answered a touch of this session (perfNow). Display only: read by `pausedLine`, so a request
+   * still waiting in the queue after an Approve was reported doesn't say auto-approve is paused. Nothing signs by it.
+   */
+  touchLandedPerf?: number;
+  /**
+   * D971: a person's press in this tab that the API has not been told of yet (its touch is held back by
+   * TOUCH_EVERY_MS, or failed), or null. Set only by a press (`maybeTouch`); `retried`: its one retry is used.
+   */
+  unreported?: { at: number; perf: number; retried: boolean } | null;
+  /** The timer of the delayed touch that reports `unreported`. Armed only for a press: nothing re-arms it by itself. */
+  touchTimer?: unknown;
+  /**
+   * D971: when a person last pressed something in Journear's own window in this tab for this session (the sign-in, an
+   * approval, an Allow), on both clocks; null after an unlock, which proves nobody. Written only at those three
+   * presses: no request from the page, no read, no timer and no auto-signature moves it. Read only by `personHere`,
+   * for a session with no server share (`'none'` mode, where the API stores no time to ask): auto-approve's person
+   * check is then this tab's own memory. A session with a share never reads it: there the API's answer decides.
+   */
+  personSeen: { at: number; perf: number } | null;
   /** Server-corrected time of the partner page's last request for this session (the in-memory idle limit). */
   lastActivityAt: number;
   expiryTimer: unknown;
@@ -461,6 +502,26 @@ function shareRevokedRefusal(e: unknown): boolean {
   return e instanceof ApiError && e.status === 410 && (e.code === 'share_revoked' || (e.code === 'session_ended' && e.details.reason === 'share_revoked'));
 }
 
+/** What an unlock for a wake reports back: whether the API gave no answer (so the dormant session must stay). */
+interface UnlockAttempt {
+  unanswered: boolean;
+}
+
+/**
+ * An unlock call the API didn't answer: the network failed or the call timed out (UNLOCK_TIMEOUT_MS), the API is down
+ * (5xx), it rate-limited the call (429), or what came back isn't the API's JSON (`non_json_response`: a captive
+ * portal's, a proxy's or a challenge page's HTML, whatever its status). Anything else it said (the share expired,
+ * revoked or unknown, a bad signature or counter) is an answer. Only for an error thrown by the call itself.
+ */
+function unlockUnanswered(e: unknown): boolean {
+  return !(e instanceof ApiError) || e.status === 429 || e.status >= 500 || e.code === 'non_json_response';
+}
+
+/** The refusal of a request whose dormant session couldn't be unlocked for want of an answer (D967). */
+function wakeUnanswered(): VaultError {
+  return new VaultError('api_unavailable', 'Could not confirm with Journear that this device is still signed in', { reason: 'share_unconfirmed' });
+}
+
 /**
  * The 4900 a request of session `s` gets once `s` has ended: with `data.reason: 'signed_out'` when it ended because its
  * share was revoked (D695), so the page can tell a sign-out from a lost vault. wagmi, viem and ethers see the same 4900.
@@ -501,6 +562,22 @@ export const CONSENT_RETRY_MAX_MS = 5_000;
 export const CONSENT_ASK_AGAIN_MS = 60_000;
 /** A touch slides the server idle limit at most this often, and only after an approved signature. */
 export const TOUCH_EVERY_MS = 10 * 60_000;
+/** D971: a touch the API didn't answer is sent once more, this long after (and the next press sends one at once). */
+export const TOUCH_RETRY_MS = 30_000;
+/**
+ * D971: a touch is given up after this long (as an unlock is, UNLOCK_TIMEOUT_MS), so one the API never answers can't
+ * hold the per-app lock, or a covered request waiting to hear of the press (`confirmConsent`), for ever. It then
+ * counts as not answered: retried once.
+ */
+export const TOUCH_TIMEOUT_MS = 15_000;
+/**
+ * The longest PRK stays in a tab's memory without a request that uses the key, whatever the app's idle limit (D967):
+ * the in-memory idle limit is min(the app's `idleTtlMs`, this). An app's idle limit may be as long as its session (the
+ * default since D967: 23 h 50 min); the server share then lives that long unused, and a tab left open drops the key
+ * after 2 hours all the same and goes dormant ('session' mode: the next request that uses the key unlocks it again
+ * with one API call) or ends ('none' mode, or no share yet). An app with a shorter idle limit keeps its own.
+ */
+export const MEMORY_IDLE_MAX_MS = 2 * 60 * 60_000;
 /** revoke-all needs a share made by a fresh login this recently (R12). */
 export const FRESH_LOGIN_MS = 5 * 60_000;
 /** An export must start (launcher click) within this long; the export window counts as running up to EXPORT_MAX_MS. */
@@ -540,6 +617,13 @@ export const STATUS_IDLE_READ_MS = 5 * 60_000;
  * can't hold the one check in flight, and with it every later check and the background timer, for good.
  */
 export const STATUS_READ_TIMEOUT_MS = 15_000;
+/**
+ * POST /v1/vault/unlock is given up (aborted) after this long, on a page load and on a wake alike (D967): it runs under
+ * the per-app lock, so a connection that stalls must not hold that lock, and a wake with it, for good. A call given
+ * up counts as no answer: a wake keeps its dormant session, a page load starts logged out with its record kept. If the
+ * API did take the call, the next unlock's counter is one behind and its one retry with the API's `expected` fixes it.
+ */
+export const UNLOCK_TIMEOUT_MS = 15_000;
 /** D949: how long a logout's detached server revoke may take (both attempts) before it is given up. */
 export const LOGOUT_REVOKE_TIMEOUT_MS = 15_000;
 /** After the API showed it lacks POST /v1/vault/share-status, the light read is tried again this much later. */
@@ -663,6 +747,8 @@ export class Vault {
   private session: Session | null = null;
   private dormant: Dormant | null = null;
   private waking: Promise<void> | null = null;
+  /** When a wake last got no answer from the API (monotonic), or null: the next attempt waits SHARE_NO_ANSWER_REUSE_MS. */
+  private wakeUnansweredPerf: number | null = null;
   /**
    * D949: moves on at every logout on this device (this tab's `logout()`, another tab's `logout` broadcast). An unlock
    * (reload or dormant wake) that began before one never becomes the session: its key material is zeroed instead.
@@ -679,7 +765,8 @@ export class Vault {
   private freshLink: LoginMethod | null = null;
   /** `hana_account`'s last answer for a path, reused for ACCOUNT_CACHE_MS (W-L4), and the read in flight. */
   private accountCache: { path: string; atMs: number; result: AccountResult } | null = null;
-  private accountRead: { path: string; read: Promise<AccountResult> } | null = null;
+  /** The newest `get_account` read; `keep: false` once a `links` change came while it ran (not joined, not cached). */
+  private accountRead: { path: string; read: Promise<AccountResult>; keep: boolean } | null = null;
   /** Root pins (D263) of this frame's logins, in front of the stored ones (the only ones when nothing is stored). */
   private readonly memoryPins = new Map<string, string>();
   private continueIntent: LauncherHandle | null = null;
@@ -712,7 +799,7 @@ export class Vault {
   private readonly appRtts = new WeakMap<AppConfig, number>();
   private declinedPolicyId: string | null = null;
   /** The latest answer about a consent (GET /v1/app, or the register that recorded it), asked at server-corrected `at` and at `sent` on perfNow. */
-  private consentRead: { id: string; status: 'active' | 'revoked' | 'unknown'; at: number; sent: number } | null = null;
+  private consentRead: { id: string; status: 'active' | 'idle' | 'revoked' | 'unknown'; at: number; sent: number } | null = null;
   /** The consent id the GET /v1/app last sent asked about, or null. */
   private consentAsked: string | null = null;
   /** When a register last failed (server-corrected), so a covered request doesn't re-offer the consent screen at once. */
@@ -1199,12 +1286,14 @@ export class Vault {
    * read sent before a newer consent was granted can't clear it. A missing `consent` (a D1 failure) or a value of another
    * shape is no answer: no auto-sign, and the local consent stays. `'revoked'` and `'unknown'` are recorded here and the
    * consent cleared by `confirmConsent` (a request) or the 60 s read's `dropEndedConsent`, so a request in progress can
-   * see the answer and send itself to the popup.
+   * see the answer and send itself to the popup. `'idle'` (D971: nobody has pressed anything for this sign-in within
+   * the person check's limit) is recorded too and clears nothing and ends nothing: the consent stands, nothing is
+   * auto-signed under it while the answer is `'idle'`, and each request is asked in the approval popup (`sign`).
    */
   private applyServedConsent(app: AppConfig, id: string | null, at: number, sent: number): void {
     if (id === null) return;
     const status = app.consent;
-    if (status !== 'active' && status !== 'revoked' && status !== 'unknown') return;
+    if (status !== 'active' && status !== 'idle' && status !== 'revoked' && status !== 'unknown') return;
     if (this.consentRead?.id === id && this.consentRead.sent > sent) return;
     this.consentRead = { id, status, at, sent };
   }
@@ -1381,7 +1470,7 @@ export class Vault {
   private async dropEndedConsent(): Promise<void> {
     const r = this.consentRead;
     const s = this.session;
-    if (s && r && r.status !== 'active') await this.clearConsentId(s, r.id).catch(() => undefined);
+    if (s && r && (r.status === 'revoked' || r.status === 'unknown')) await this.clearConsentId(s, r.id).catch(() => undefined);
   }
 
   /** Raw signing stays on only while GET /v1/app (asked at `at`) serves 'approval'; a missing value counts as 'off'. */
@@ -1810,10 +1899,15 @@ export class Vault {
       otherApps: () => this.otherAppsForWindow(),
       parentWindow: this.host.parent,
       progress,
+      // A cancel or removal was relayed: this tab's list and the app's other tabs' lists are read afresh.
+      linksChanged: () => {
+        this.dropAccountCache();
+        this.channel?.postMessage({ v: 1, t: 'links' });
+      },
       // A banner's Cancel or Remove in the login popup (spec "Notices"): the partner hears it, and the snapshot follows.
       linkRemoved: (provider) => {
         if (provider !== 'google' && provider !== 'email') return;
-        this.emit('linkChanged', { provider, status: 'removed', effectiveAtMs: null });
+        this.reportLinkChange(provider, 'removed', null);
         void this.account(true).catch(() => undefined);
       },
       flow: this.o.loginFlow ?? 'combined',
@@ -1856,7 +1950,11 @@ export class Vault {
    * hana_account: the wallet's sign-in methods from `get_account` on the vault's own RPC (its root, from the session's
    * path, and its members; no sub, no address). Reports what changed since the last read as `linkChanged`. A partner's
    * calls share one read for ACCOUNT_CACHE_MS (W-L4: a page that polls it can't turn each poll into an RPC call);
-   * the vault's own reads after a login, a link or a banner's action are `fresh`.
+   * the vault's own reads after a login, a link or a banner's action are `fresh`. A fresh read drops the cached answer
+   * as it starts: the change it follows has happened, so a partner call meanwhile waits for this read (and gets its
+   * error if it fails) rather than the list from before. Only the newest read fills the cache, and only its result
+   * is compared with the last one for `linkChanged` (an older read that ends later would report a change backwards).
+   * A link change relayed in this tab or another of the app (`links`) drops the cache and the read in flight.
    */
   private async account(fresh = false): Promise<AccountResult> {
     const path = this.sessionPath();
@@ -1866,12 +1964,19 @@ export class Vault {
     const now = this.deviceNow();
     if (!fresh && cached && cached.path === path && now - cached.atMs >= 0 && now - cached.atMs < ACCOUNT_CACHE_MS) return copy(cached.result);
     const inFlight = this.accountRead;
-    if (!fresh && inFlight && inFlight.path === path) return copy(await inFlight.read);
+    if (!fresh && inFlight && inFlight.path === path && inFlight.keep) return copy(await inFlight.read);
+    if (fresh) this.accountCache = null;
     const read = this.readAccount(path);
-    this.accountRead = { path, read };
+    this.accountRead = { path, read, keep: true };
     try {
       const result = await read;
-      this.accountCache = { path, atMs: this.deviceNow(), result: copy(result) };
+      // A read that a newer one replaced (it started before a change) answers its own callers but isn't kept, and
+      // says nothing to the partner: the newest read's result alone is compared with the last.
+      const newest = this.accountRead?.read === read ? this.accountRead : null;
+      if (newest) {
+        this.noteMethods(path, result.methods);
+        if (newest.keep) this.accountCache = { path, atMs: this.deviceNow(), result: copy(result) };
+      }
       return copy(result);
     } finally {
       if (this.accountRead?.read === read) this.accountRead = null;
@@ -1899,8 +2004,30 @@ export class Vault {
         methods.push({ provider: m.provider, status: active ? 'active' : 'pending', effectiveAtMs: m.effectiveAtMs, root: false });
       }
     }
-    this.noteMethods(path, methods);
     return { methods };
+  }
+
+  /**
+   * The wallet's sign-in methods changed (a link change this tab relayed, or another tab's `links`): the cached list is
+   * dropped and the read in flight, which may have started before the change, is neither joined nor cached. Nothing is
+   * read here: the next hana.account() reads the chain. `links` carries no data, so another tab can only clear this.
+   */
+  private dropAccountCache(): void {
+    this.accountCache = null;
+    if (this.accountRead) this.accountRead = { ...this.accountRead, keep: false };
+  }
+
+  /**
+   * A change the vault made itself (a link, a banner's Cancel or Remove): reported now, and written into the snapshot
+   * of the session's wallet, so the fresh read that follows doesn't report it a second time. A snapshot of another
+   * wallet, or none yet, is left alone (the next read compares from scratch).
+   */
+  private reportLinkChange(provider: LoginMethod, status: 'active' | 'pending' | 'removed', effectiveAtMs: number | null): void {
+    this.emit('linkChanged', { provider, status, effectiveAtMs });
+    const seen = this.methodsSeen;
+    if (!seen || seen.path !== this.sessionPath()) return;
+    const others = seen.methods.filter((m) => m.root || m.provider !== provider);
+    this.methodsSeen = { path: seen.path, methods: status === 'removed' ? others : [...others, { provider, status, effectiveAtMs, root: false }] };
   }
 
   /** Emits `linkChanged` for every method added, activated or removed since the last snapshot of this wallet. */
@@ -1949,7 +2076,7 @@ export class Vault {
     }
     try {
       const made = await task.done;
-      this.emit('linkChanged', { provider: made.provider, status: made.status, effectiveAtMs: made.effectiveAtMs });
+      this.reportLinkChange(made.provider, made.status, made.effectiveAtMs);
       void this.account(true).catch(() => undefined);
       return { provider: made.provider, status: made.status, effectiveAtMs: made.effectiveAtMs };
     } finally {
@@ -2058,6 +2185,8 @@ export class Vault {
       sealedEmail: success.sealedEmail,
       emailState: null,
       lastTouchAt: this.clock.now(),
+      // A sign-in is a person's own action (the API starts the share's `last_approved_at` at it too).
+      personSeen: { at: this.clock.now(), perf: this.perfNow() },
       lastActivityAt: this.clock.now(),
       expiryTimer: null,
       idleTimer: null,
@@ -2329,7 +2458,7 @@ export class Vault {
       return null;
     }
     // The idle limit, for the same reason: a delayed idle timer never keeps PRK in memory past it.
-    if (s && this.clock.now() - s.lastActivityAt >= this.config.settings.idleTtlMs) {
+    if (s && this.clock.now() - s.lastActivityAt >= this.memoryIdleMs()) {
       this.goIdle(s);
       return null;
     }
@@ -2359,6 +2488,7 @@ export class Vault {
   private clearDormant(): void {
     if (this.dormant) this.timers.clearTimeout(this.dormant.expiryTimer);
     this.dormant = null;
+    this.wakeUnansweredPerf = null;
   }
 
   /**
@@ -2416,14 +2546,22 @@ export class Vault {
     if (s && this.live() === s) s.lastActivityAt = this.clock.now();
   }
 
+  /**
+   * The in-memory idle limit: the app's idle limit, and never more than MEMORY_IDLE_MAX_MS (D967). Only this file's
+   * idle check, its timer and nothing else read it: the server share's idle limit stays the app's own `idleTtlMs`.
+   */
+  private memoryIdleMs(): number {
+    return Math.min(this.config.settings.idleTtlMs, MEMORY_IDLE_MAX_MS);
+  }
+
   /** Arms the idle check for `s` at its current deadline (re-armed on firing while there was activity since). */
   private scheduleIdle(s: Session): void {
     this.timers.clearTimeout(s.idleTimer);
-    const delay = Math.max(0, s.lastActivityAt + this.config.settings.idleTtlMs - this.clock.now());
+    const delay = Math.max(0, s.lastActivityAt + this.memoryIdleMs() - this.clock.now());
     s.idleTimer = this.timers.setTimeout(() => {
       s.idleTimer = null;
       if (this.session !== s) return;
-      if (this.clock.now() - s.lastActivityAt >= this.config.settings.idleTtlMs) this.goIdle(s);
+      if (this.clock.now() - s.lastActivityAt >= this.memoryIdleMs()) this.goIdle(s);
       else this.scheduleIdle(s);
     }, Math.min(delay, 0x7fffffff));
   }
@@ -2464,29 +2602,42 @@ export class Vault {
    * Unlocks a dormant session (one signed API call, as on reload) before a request that needs the key. Only the same
    * share is unlocked: if the record is gone, belongs to another session or the API refuses (the server share passed
    * its idle or absolute limit, or was revoked), the session ends.
+   *
+   * D967: since the in-memory limit (MEMORY_IDLE_MAX_MS) is shorter than the default server idle limit, this is how
+   * every tab left alone for 2 hours comes back, so an unlock the API didn't answer must not sign the user out: the
+   * session stays dormant (status and addresses as before, no event), the request is refused as a share check without
+   * an answer is (`api_unavailable`, `share_unconfirmed`), and the next request tries again, at most one attempt per
+   * SHARE_NO_ANSWER_REUSE_MS so requests in a row during an outage make one call.
    */
   private async wake(): Promise<void> {
     if (this.session || !this.liveDormant()) return;
     const epoch = this.logoutEpoch;
+    if (this.wakeUnansweredPerf !== null && this.perfNow() - this.wakeUnansweredPerf < SHARE_NO_ANSWER_REUSE_MS) throw wakeUnanswered();
     this.waking ??= (async () => {
       const d = this.dormant!;
+      const tried: UnlockAttempt = { unanswered: false };
       try {
-        await this.unlock(d.shareId);
+        await this.unlock(d.shareId, undefined, tried);
       } catch {
         // As a failed unlock: the session ends below.
       }
-      if (this.dormant === d) {
-        this.clearDormant();
-        this.dropIdentity();
-        this.emit('sessionExpired', null);
-        this.emit('accountsChanged', { addresses: null });
+      if (this.dormant !== d) return;
+      if (tried.unanswered) {
+        this.wakeUnansweredPerf = this.perfNow();
+        return;
       }
+      this.clearDormant();
+      this.dropIdentity();
+      this.emit('sessionExpired', null);
+      this.emit('accountsChanged', { addresses: null });
     })().finally(() => {
       this.waking = null;
     });
     await this.waking;
     // A logout while it woke: the unlock was discarded (D949), and the request that waited ends as on a logout.
     if (this.logoutEpoch !== epoch) throw disconnected('Logged out');
+    // Still dormant: the API gave no answer. The request is refused; the session and its record stay.
+    if (!this.session && this.dormant) throw wakeUnanswered();
   }
 
   /**
@@ -2541,6 +2692,9 @@ export class Vault {
     if (s.persist) s.persist.cancelled = true;
     this.timers.clearTimeout(s.expiryTimer);
     this.timers.clearTimeout(s.idleTimer);
+    this.timers.clearTimeout(s.touchTimer);
+    s.touchTimer = null;
+    s.unreported = null;
     s.prk.fill(0);
     this.approvals?.cancelAll('cancelled');
     this.cancelExport(sessionEnded(s));
@@ -2607,9 +2761,14 @@ export class Vault {
 
   /**
    * Unlock (docs/batch-b-spec.md "Unlock"): one signed API call returns K_s; no chain call. `onlyShare` (waking a
-   * dormant session) unlocks the record only if it still holds that share.
+   * dormant session) unlocks the record only if it still holds that share, and `wake` learns whether the API gave no
+   * answer to the call (D967: the dormant session then stays; a reload's unlock passes none and is logged out as
+   * before). Only the call's own failure counts as no answer: once the API answered, a counter that can't be written
+   * is a storage failure (`storageBroken`, nothing adopted, the session ends), never a reason to call again. A
+   * response that isn't the API's JSON deletes no record, on a wake or a page load. K_s is zeroed on every path, as
+   * soon as the record is opened or given up.
    */
-  private async unlock(onlyShare?: Uint8Array, t?: Laps): Promise<void> {
+  private async unlock(onlyShare?: Uint8Array, t?: Laps, wake?: UnlockAttempt): Promise<void> {
     const store = this.store;
     if (!store) return;
     const epoch = this.logoutEpoch;
@@ -2641,30 +2800,20 @@ export class Vault {
       t?.mark('record');
       let counter = r.counter + 1;
       for (let attempt = 0; ; attempt++) {
+        const sent = this.perfNow();
+        const sentAt = this.clock.now();
+        let res: Awaited<ReturnType<Vault['unlockCall']>>;
         try {
-          const sent = this.perfNow();
-          const sentAt = this.clock.now();
-          const res = await this.callShare(r.sessionKeyPair, r.shareId, counter, 'unlock');
-          if (t) {
-            // Signing (~0.1 ms) and the round trip of the attempt that answered, next to the API's own time for it.
-            t.detail.unlockRtt = this.perfNow() - sent;
-            Object.assign(t.detail, serverDetail('unlock', res.timings, UNLOCK_SERVER_GROUPS));
-            t.mark('unlock');
-          }
-          const ks = Uint8Array.from(res.ks);
-          res.ks.fill(0);
-          r.counter = res.counter;
-          // The counter is written before the lock is released, and only over this session's record: a logout deletes
-          // it without the lock (D949), and an unlock must never bring it back.
-          if (this.logoutEpoch !== epoch || !(await store.update(this.recordId, r))) {
-            ks.fill(0);
-            discarded.record = r;
+          res = await this.unlockCall(r, counter, wake !== undefined);
+        } catch (e) {
+          // No answer to the call (D967): a wake keeps its dormant session; the record is left, as it always was here.
+          if (wake && unlockUnanswered(e)) {
+            wake.unanswered = true;
             return null;
           }
-          t?.mark('counter');
-          return { record: r, ks, absExpiresAtMs: res.absExpiresAtMs, liveAt: sentAt, livePerf: sent };
-        } catch (e) {
-          if (!(e instanceof ApiError)) return null;
+          // A response that isn't the API's JSON (a captive portal's or a proxy's page) says nothing about the share,
+          // whatever its status: on a page load too, the record is left for the next load.
+          if (!(e instanceof ApiError) || e.code === 'non_json_response') return null;
           const expected = badCounterExpected(e);
           if (expected !== null && attempt === 0) {
             counter = expected;
@@ -2675,6 +2824,38 @@ export class Vault {
             if (e.status === 410) this.broadcastRevoked(r.shareId, shareRevokedRefusal(e));
           }
           return null;
+        }
+        // The API answered: K_s is here. It leaves this block in the result, or zeroed.
+        const ks = Uint8Array.from(res.ks);
+        res.ks.fill(0);
+        let kept = false;
+        try {
+          if (t) {
+            // Signing (~0.1 ms) and the round trip of the attempt that answered, next to the API's own time for it.
+            t.detail.unlockRtt = this.perfNow() - sent;
+            Object.assign(t.detail, serverDetail('unlock', res.timings, UNLOCK_SERVER_GROUPS));
+            t.mark('unlock');
+          }
+          r.counter = res.counter;
+          // The counter is written before the lock is released, and only over this session's record: a logout deletes
+          // it without the lock (D949), and an unlock must never bring it back.
+          let written: boolean;
+          try {
+            written = this.logoutEpoch === epoch && (await store.update(this.recordId, r));
+          } catch {
+            // Storage failed after the API answered: not "no answer". Nothing is adopted and nothing is called again.
+            this.storageBroken = true;
+            return null;
+          }
+          if (!written) {
+            discarded.record = r;
+            return null;
+          }
+          t?.mark('counter');
+          kept = true;
+          return { record: r, ks, absExpiresAtMs: res.absExpiresAtMs, liveAt: sentAt, livePerf: sent };
+        } finally {
+          if (!kept) ks.fill(0);
         }
       }
     });
@@ -2741,7 +2922,10 @@ export class Vault {
       supportId: record.supportId ?? null,
       sealedEmail: record.sealedEmail ?? null,
       emailState: null,
-      lastTouchAt: this.clock.now(),
+      // D971: an unlock proves no person (a page can reload itself, and a wake follows any request), so the first
+      // approval after it is told to the API at once, not up to TOUCH_EVERY_MS later.
+      lastTouchAt: Number.NEGATIVE_INFINITY,
+      personSeen: null,
       lastActivityAt: this.clock.now(),
       expiryTimer: null,
       idleTimer: null,
@@ -2751,24 +2935,46 @@ export class Vault {
     if (this.session) this.recordWallets(this.session, true);
   }
 
+  /**
+   * The unlock call for record `r`, given up after UNLOCK_TIMEOUT_MS (a rejection that is not an ApiError, as a
+   * network failure). An answer that arrives after it was given up is zeroed: nobody takes it. `wake` (D971): a
+   * dormant tab's unlock says so (`wake: true`, signed as `wake`), and the API then counts it as nobody's use: it
+   * slides no idle limit and writes no last-use time. A page load's unlock counts as opening the app.
+   */
+  private async unlockCall(r: RecordV1, counter: number, wake: boolean): Promise<{ ks: number[]; counter: number; absExpiresAtMs: number; timings?: unknown }> {
+    let over = false;
+    try {
+      return await this.withTimeout(UNLOCK_TIMEOUT_MS, async (signal) => {
+        const res = await this.callShare(r.sessionKeyPair, r.shareId, counter, wake ? 'wake' : 'unlock', signal);
+        if (over) res.ks.fill(0);
+        return res;
+      });
+    } catch (e) {
+      over = true;
+      throw e;
+    }
+  }
+
   /** The signed body of a share action with an explicit counter. */
-  private async shareBody(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock' | 'touch' | 'revoke' | 'revoke-all'): Promise<{ shareId: number[]; counter: number; signature: number[] }> {
-    const payload = action === 'unlock' ? vaultPayload.unlock() : action === 'touch' ? vaultPayload.touch() : action === 'revoke' ? vaultPayload.revoke() : vaultPayload.revokeAll();
+  private async shareBody(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock' | 'wake' | 'touch' | 'revoke' | 'revoke-all'): Promise<ShareActionBody> {
+    const payload =
+      action === 'unlock' ? vaultPayload.unlock() : action === 'wake' ? vaultPayload.wake() : action === 'touch' ? vaultPayload.touch() : action === 'revoke' ? vaultPayload.revoke() : vaultPayload.revokeAll();
     const signature = await signVaultMessage(keyPair.privateKey, { signer: this.env.signer, appId: this.config.appId, shareId, counter, payload });
-    return { shareId: Array.from(shareId), counter, signature: Array.from(signature) };
+    return { shareId: Array.from(shareId), counter, signature: Array.from(signature), ...(action === 'wake' ? { wake: true as const } : {}) };
   }
 
   /** One signed share call with an explicit counter. */
-  private callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock'): Promise<{ ks: number[]; counter: number; absExpiresAtMs: number; timings?: unknown }>;
+  private callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock' | 'wake', signal?: AbortSignal): Promise<{ ks: number[]; counter: number; absExpiresAtMs: number; timings?: unknown }>;
   private callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'touch' | 'revoke' | 'revoke-all'): Promise<unknown>;
-  private async callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock' | 'touch' | 'revoke' | 'revoke-all'): Promise<unknown> {
+  private async callShare(keyPair: CryptoKeyPair, shareId: Uint8Array, counter: number, action: 'unlock' | 'wake' | 'touch' | 'revoke' | 'revoke-all', signal?: AbortSignal): Promise<unknown> {
     const body = await this.shareBody(keyPair, shareId, counter, action);
     const api = this.api!;
     switch (action) {
       case 'unlock':
-        return api.unlock(body);
+      case 'wake':
+        return api.unlock(body, signal);
       case 'touch':
-        return api.touch(body);
+        return this.withTimeout(TOUCH_TIMEOUT_MS, (signal) => api.touch(body, signal));
       case 'revoke':
         return api.revoke(body);
       case 'revoke-all':
@@ -2780,12 +2986,21 @@ export class Vault {
    * A signed share action for the current session, under the per-app lock, with the counter re-read from the record
    * (`n + 1`; one retry with the API's `expected` on 409 bad_counter). The new counter is written and broadcast.
    */
-  private async shareAction<T>(action: 'touch' | 'revoke' | 'revoke-all', after?: (r: RecordV1 | null) => Promise<void>): Promise<T> {
+  /** `guard` runs under the per-app lock, just before each attempt is signed and sent; if it throws, nothing is sent. */
+  private async shareAction<T>(action: 'touch' | 'revoke' | 'revoke-all', after?: (r: RecordV1 | null) => Promise<void>, guard?: () => void): Promise<T> {
     const first = this.live();
     if (first) await this.persisted(first);
     const s = this.live();
     if (!s?.share || s !== first) throw notLoggedIn();
-    return this.nextCounter(s.sessionPk, s.share, (counter) => this.callShare(s.keyPair, s.share!.shareId, counter, action) as Promise<T>, after);
+    return this.nextCounter(
+      s.sessionPk,
+      s.share,
+      async (counter) => {
+        guard?.();
+        return (await this.callShare(s.keyPair, s.share!.shareId, counter, action)) as T;
+      },
+      after,
+    );
   }
 
   /**
@@ -2826,6 +3041,11 @@ export class Vault {
     if (!m) return;
     if (m.t === 'identity') {
       this.adoptBroadcastIdentity(m);
+      return;
+    }
+    if (m.t === 'links') {
+      // Another tab relayed a link change: only this tab's cached sign-in methods go (never data, never a session end).
+      this.dropAccountCache();
       return;
     }
     const s = this.session;
@@ -3023,22 +3243,107 @@ export class Vault {
     }
   }
 
-  /** Slides the server idle limit after an approved signature, at most once per 10 min. Best effort. */
+  /**
+   * After a signature a person approved: the tab notes the press (`personSeen`: the whole person check of a session
+   * with no server share, see `personHere`), and the API is told with a touch, which slides the server idle limit and
+   * writes the share's `last_approved_at` (D971: what the auto-approve person check and Passport Home read). Best
+   * effort. Never called for an auto-signature (D539).
+   *
+   * At most one touch per TOUCH_EVERY_MS and tab (but at once while the API says the consent is `'idle'`). A press
+   * inside that window is not dropped: it is reported by one delayed touch at the window's end, so the API's time is
+   * never left behind the last press by more than a late or lost touch (another tab's auto-approve check reads the
+   * API's time, not this tab's memory).
+   *
+   * SECURITY (the property the person check rests on): a touch is sent only for a press. The timer is armed here,
+   * for the press just made, and by that press's own failed touch, once (`sendTouch`); nothing else arms it, it never
+   * re-arms itself, and it reports nothing once the press is more than TOUCH_EVERY_MS old: that is checked when the
+   * touch is started (a timer that fires late, after the device slept, is dropped) and again under the per-app lock
+   * just before each attempt is signed (a touch that waited behind another tab's call is dropped too). A signed
+   * touch is given up after TOUCH_TIMEOUT_MS. So the API's `last_approved_at` is never later than a real press plus
+   * TOUCH_EVERY_MS plus TOUCH_TIMEOUT_MS, plus whatever the network does to a request already sent; and a page with
+   * nobody there causes no touch at all.
+   */
   private maybeTouch(): void {
     const s = this.live();
-    const share = s?.share;
-    if (!s || !share || this.clock.now() - s.lastTouchAt < TOUCH_EVERY_MS) return;
-    s.lastTouchAt = this.clock.now();
+    if (!s) return;
+    const press = { at: this.clock.now(), perf: this.perfNow() };
+    s.personSeen = press;
+    if (!s.share) return;
+    s.unreported = { ...press, retried: false };
+    const wait = Math.min(s.lastTouchAt + TOUCH_EVERY_MS - press.at, TOUCH_EVERY_MS);
+    // While the API's last word on this session's consent is `'idle'`, a press is reported at once, whatever the
+    // window: it is what makes auto-approve work again, and the API is waiting to hear of it.
+    if (wait <= 0 || this.consentRead?.status === 'idle') this.sendTouch(s);
+    else this.armTouch(s, wait);
+  }
+
+  /** Arms the one delayed touch of this session, unless one is already armed (it reports the latest press). */
+  private armTouch(s: Session, ms: number): void {
+    if (s.touchTimer !== null && s.touchTimer !== undefined) return;
+    s.touchTimer = this.timers.setTimeout(() => {
+      s.touchTimer = null;
+      if (this.live() === s) this.sendTouch(s);
+    }, ms);
+  }
+
+  /**
+   * Sends the touch for the press not yet reported, if there is one and it is recent enough to report. If the API
+   * gives no answer (`unlockUnanswered`: the network, the time limit, a 5xx, a 429, a page that isn't its JSON), the
+   * press is sent once more after TOUCH_RETRY_MS. A refusal the API did answer with (a 400, 401, 403, a counter it
+   * won't take) is not retried. After either, the next press sends its touch at once, whatever the window.
+   */
+  private sendTouch(s: Session): void {
+    this.timers.clearTimeout(s.touchTimer);
+    s.touchTimer = null;
+    const press = s.unreported;
+    const share = s.share;
+    s.unreported = null;
+    if (!press || !share) return;
     const at = this.clock.now();
     const perf = this.perfNow();
-    void this.shareAction('touch').then(() => this.noteShareLive(share, at, perf), (e: unknown) => {
-      if (e instanceof ApiError && (e.status === 404 || e.status === 410) && this.session === s) {
+    // Too old to report as "a person is here": the timer fired late. The API's time stays where it is.
+    const tooOld = (): boolean => Math.max(this.clock.now() - press.at, this.perfNow() - press.perf) > TOUCH_EVERY_MS;
+    if (tooOld()) return;
+    const before = s.lastTouchAt;
+    s.lastTouchAt = at;
+    // The same check again under the lock, just before signing: the wait for the lock (another tab's call that the
+    // API is slow to answer) has no limit of its own, and a press must not be reported late.
+    let dropped = false;
+    const guard = (): void => {
+      if (!tooOld()) return;
+      dropped = true;
+      throw new Error('touch dropped: the press is too old to report');
+    };
+    const landed = (): void => {
+      s.touchLandedPerf = this.perfNow();
+      this.noteShareLive(share, at, perf);
+    };
+    const sent = this.shareAction('touch', undefined, guard).then(landed, (e: unknown) => {
+      if (this.session !== s) return;
+      if (e instanceof ApiError && (e.status === 404 || e.status === 410)) {
         // Signed out only when the API says revoked (D695); an expired or unknown share ends without a reason.
         const signedOut = shareRevokedRefusal(e);
         void this.deleteRecordIf(s).catch(() => undefined);
         this.broadcastRevoked(share.shareId, signedOut);
         this.endSession(true, signedOut ? { reason: 'signed_out' } : {});
+        return;
       }
+      // The API was not told (no answer, a refusal, or the touch was dropped as too late). The window didn't start:
+      // the next press sends at once.
+      if (s.lastTouchAt === at) s.lastTouchAt = before;
+      if (s.unreported) {
+        // A newer press came in meanwhile, waiting for a window that never started: report it soon instead.
+        this.timers.clearTimeout(s.touchTimer);
+        s.touchTimer = null;
+        this.armTouch(s, TOUCH_RETRY_MS);
+      } else if (!dropped && unlockUnanswered(e) && !press.retried) {
+        s.unreported = { ...press, retried: true };
+        this.armTouch(s, TOUCH_RETRY_MS);
+      }
+    });
+    s.touching = sent;
+    void sent.finally(() => {
+      if (s.touching === sent) s.touching = null;
     });
   }
 
@@ -3525,12 +3830,18 @@ export class Vault {
     const policy = eligible ? await this.freshPolicy() : null;
     if (this.live() !== s) throw sessionEnded(s);
     let note: { label: string; active: boolean; reason?: string } | undefined;
+    // The approval window's "Auto-approve is paused" line (`pausedLine`): only for a request the consent covers that
+    // is asked for no other reason than the pause. It changes nothing about what is asked, approved or signed.
+    let paused: (() => boolean) | undefined;
     if (policy) {
       const standing = await this.confirmConsent(s, policy);
       if (this.live() !== s) throw sessionEnded(s);
-      // 'hold': no answer for this consent, or it was just found revoked: this request goes to the approval popup,
-      // with no consent screen and no note.
-      if (standing !== 'hold') {
+      // 'idle' (D971): the consent stands, but nobody has pressed anything for this sign-in within the person check's
+      // limit. Nothing is auto-signed: this request, covered or not, goes to the approval popup, with no consent
+      // screen and no note. Nothing ends: an Approve there is a person's press, and auto-approve works again after it
+      // under the same consent.
+      // 'hold': no answer for this consent, or it was just found revoked: the approval popup too, the same way.
+      if (standing === 'active' || standing === 'none') {
         let auto = await this.tryAutoSign(s, request, subject, policy);
         if (auto.kind === 'signed') return auto.result;
         if (auto.kind === 'no_consent' && this.declinedPolicyId !== policy.policyId && this.clock.now() - this.consentRegisterFailedAt >= CONSENT_ASK_AGAIN_MS) {
@@ -3554,17 +3865,22 @@ export class Vault {
             }
           }
         }
-        if (auto.kind !== 'unconfirmed') {
+        if (auto.kind === 'paused') paused = this.pausedLine(s, policy, auto.consentId);
+        else if (auto.kind !== 'unconfirmed') {
           note = { label: policy.policy.label, active: auto.kind === 'miss' };
           if (auto.kind === 'miss') note.reason = auto.reason;
         }
+      } else if (standing === 'idle') {
+        const consentId = await this.coveredWhileIdle(s, subject, policy);
+        if (this.live() !== s) throw sessionEnded(s);
+        if (consentId !== null) paused = this.pausedLine(s, policy, consentId);
       }
     }
     // D682: a device signed out from Hana Home completes no approval: checked before the popup (so a refusal costs no
     // click; usually the minute's read already answered) and again after it when the popup stayed up past the bound.
     await this.shareConfirmed(s);
     if (this.live() !== s) throw sessionEnded(s);
-    const outcome = await this.approvals!.requestApproval(subject, note, mainnetDemo?.prices);
+    const outcome = await this.approvals!.requestApproval(subject, note, mainnetDemo?.prices, paused);
     if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);
     if (outcome !== 'approved') throw userRejected();
     await this.shareConfirmed(s);
@@ -3829,8 +4145,13 @@ export class Vault {
     request: SignRequest,
     subject: ReturnType<typeof approvalSubject>,
     policy: PolicyInForce,
-  ): Promise<{ kind: 'signed'; result: unknown } | { kind: 'no_consent' } | { kind: 'miss'; reason: string } | { kind: 'unconfirmed' }> {
-    type Outcome = { kind: 'signed'; result: unknown; match: Extract<AutoApproveResult, { ok: true }> } | { kind: 'no_consent' } | { kind: 'miss'; reason: string } | { kind: 'unconfirmed' };
+  ): Promise<{ kind: 'signed'; result: unknown } | { kind: 'no_consent' } | { kind: 'miss'; reason: string } | { kind: 'unconfirmed' } | { kind: 'paused'; consentId: string }> {
+    type Outcome =
+      | { kind: 'signed'; result: unknown; match: Extract<AutoApproveResult, { ok: true }> }
+      | { kind: 'no_consent' }
+      | { kind: 'miss'; reason: string }
+      | { kind: 'unconfirmed' }
+      | { kind: 'paused'; consentId: string };
     const outcome = await this.withConsent<Outcome>(s, async (consent) => {
       // A logout or expiry while the lock was awaited zeroed PRK: never sign with it.
       if (this.live() !== s) throw sessionEnded(s);
@@ -3840,7 +4161,13 @@ export class Vault {
       if (!consentActive(consent, policy, now, s.expiresAtMs)) return { value: { kind: 'no_consent' } };
       // Under the lock, on the consent actually read: never a consent the API hasn't just confirmed.
       if (!this.consentConfirmed(consent.consentId!)) return { value: { kind: 'unconfirmed' } };
+      // D971, a session with no server share (the API stores no time for it and said `'active'`): the person check is
+      // this tab's own memory, read here, in the same turn as the signature below, so nothing awaited before this
+      // point can stretch its limit. Past it the request goes to the approval popup, as an `'idle'` answer's does:
+      // `'paused'` when everything else held (the consent is live and confirmed, and it covers this request), so the
+      // popup can say the pause is why it asks; `'unconfirmed'` (no note at all) for a request it doesn't cover.
       const match = matchAutoApprovePolicy(policy.policy, subject, { usage: consent, nowMs: now });
+      if (!s.share && !this.personHere(s)) return { value: match.ok ? { kind: 'paused', consentId: consent.consentId! } : { kind: 'unconfirmed' } };
       if (!match.ok) return { value: { kind: 'miss', reason: match.reason } };
       const result = signRequest(s.prk, request, subject);
       const usage = recordAutoApproveUse(consent, now, match.spend);
@@ -3944,11 +4271,14 @@ export class Vault {
 
   /**
    * Whether this session's consent may auto-sign now: `'none'` (no consent in force: the usual consent path), `'active'`
-   * (confirmed `'active'` within POLICY_FRESH_MS), or `'hold'`: the status couldn't be confirmed (the read failed, or
-   * gave no answer; the consent stays), or the answer was `'revoked'` or `'unknown'` (the consent is cleared). A `'hold'`
-   * request goes to the approval popup. This is the existing read: it re-asks only when the last answer is older.
+   * (confirmed `'active'` within POLICY_FRESH_MS), `'idle'` (D971: the API said the consent stands, but no person has
+   * pressed anything for this sign-in within the person check's limit), or `'hold'`: the status couldn't be confirmed
+   * (the read failed, or gave no answer; the consent stays), or the answer was `'revoked'` or `'unknown'` (the consent
+   * is cleared). An `'idle'` or `'hold'` request goes to the approval popup. This is the existing read: it re-asks
+   * only when the last answer is older. A session with no server share is always `'active'` to the API, which stores
+   * no time for it: its person check is `personHere`, made in `tryAutoSign`.
    */
-  private async confirmConsent(s: Session, policy: PolicyInForce): Promise<'none' | 'active' | 'hold'> {
+  private async confirmConsent(s: Session, policy: PolicyInForce): Promise<'none' | 'active' | 'idle' | 'hold'> {
     const consent = await this.withConsent(s, async (c) => ({ value: c }));
     if (!consentActive(consent, policy, this.clock.now(), s.expiresAtMs)) return 'none';
     const id = consent.consentId!;
@@ -3957,18 +4287,97 @@ export class Vault {
       // A read in flight that asked about another consent (or none) answers nothing here: let it finish, then ask.
       if (this.policyCheck && this.consentAsked !== id) await this.policyCheck.catch(() => undefined);
       if (!this.consentConfirmed(id)) await this.refreshPolicy().catch(() => undefined);
+      // D971: 'idle' just after a person approved something in this tab: the touch that tells the API may still be on
+      // its way. Wait for it and ask once more, so the request after an approval isn't sent to the popup for nothing.
+      // The wait is bounded by the touch's own limit (TOUCH_TIMEOUT_MS). If the touch didn't land the answer stays
+      // 'idle', and this request is asked in the popup like the one before it.
+      if (this.live() === s && this.consentIdle(id) && s.touching) {
+        await s.touching.catch(() => undefined);
+        if (this.live() === s) await this.refreshPolicy().catch(() => undefined);
+      }
     }
     if (this.live() !== s) return 'hold';
     if (await this.consentEnded(s, id)) return 'hold';
-    return this.consentConfirmed(id) ? 'active' : 'hold';
+    if (this.consentConfirmed(id)) return 'active';
+    return this.consentIdle(id) ? 'idle' : 'hold';
+  }
+
+  /** True while consent `id` has an `'idle'` answer asked within POLICY_FRESH_MS (the clocks of `consentConfirmed`). */
+  private consentIdle(id: string): boolean {
+    const r = this.consentRead;
+    if (!r || r.id !== id || r.status !== 'idle') return false;
+    return Math.max(this.clock.now() - r.at, this.perfNow() - r.sent) < POLICY_FRESH_MS;
   }
 
   /** True when the last answer about consent `id` was `'revoked'` or `'unknown'`: the local consent is cleared here. */
   private async consentEnded(s: Session, id: string): Promise<boolean> {
     const read = this.consentRead;
-    if (read?.id !== id || read.status === 'active') return false;
+    if (read?.id !== id || read.status === 'active' || read.status === 'idle') return false;
     await this.clearConsentId(s, id);
     return true;
+  }
+
+  /**
+   * The auto-approve person check's limit as this tab applies it to its own `personSeen` (the API applies the same to
+   * the share's stored time): AUTO_APPROVE_PERSON_MS, or the app's idle limit when that is shorter.
+   */
+  private personCheckMs(): number {
+    return Math.min(this.config.settings.idleTtlMs, AUTO_APPROVE_PERSON_MS);
+  }
+
+  /**
+   * For a request the API's `'idle'` answer sent to the approval popup: the consent's id when the pause is the only
+   * reason it is asked (the consent read under the lock is live and covers the request, its limits included), else
+   * null. Only the popup's "Auto-approve is paused" line depends on it; the request is asked either way.
+   */
+  private async coveredWhileIdle(s: Session, subject: ReturnType<typeof approvalSubject>, policy: PolicyInForce): Promise<string | null> {
+    return this.withConsent<string | null>(s, async (consent) => {
+      const now = this.clock.now();
+      if (!consentActive(consent, policy, now, s.expiresAtMs)) return { value: null };
+      return { value: matchAutoApprovePolicy(policy.policy, subject, { usage: consent, nowMs: now }).ok ? consent.consentId! : null };
+    });
+  }
+
+  /**
+   * Whether the approval popup may say "Auto-approve is paused. Approving this turns it back on." for a request that
+   * was found to be asked only because of the pause (`coveredWhileIdle`, or `tryAutoSign`'s `'paused'`). Asked each
+   * time the request's message is built, because a request can wait in the queue (and for the user to open the
+   * popup): false once anything this tab knows contradicts it. The policy and the consent must be the same and the
+   * consent unexpired. With a server share, the API's last word on that consent must be `'idle'`, and no touch may
+   * have been answered since that word was asked for (an Approve has then been reported). With none, the tab must
+   * still have seen no press within the limit (`personHere`). Display only: it reads state and changes none, and
+   * nothing about what is signed, the approval's digest or the Approve button depends on it.
+   */
+  private pausedLine(s: Session, policy: PolicyInForce, consentId: string): () => boolean {
+    return () => {
+      if (this.policy?.policyId !== policy.policyId) return false;
+      if (s.consent?.consentId !== consentId || !consentActive(s.consent, policy, this.clock.now(), s.expiresAtMs)) return false;
+      if (!s.share) return !this.personHere(s);
+      const read = this.consentRead;
+      return read?.id === consentId && read.status === 'idle' && !(s.touchLandedPerf !== undefined && s.touchLandedPerf >= read.sent);
+    };
+  }
+
+  /**
+   * D971, the person check of a session with no server share (`'none'` mode: no saved sign-in, so the API stores no
+   * last-use time and answers `'active'` for its consent): true while a person's press in this tab for this session
+   * (`personSeen`: the sign-in, a pressed approval, an Allow) is younger than the person check's limit. Read in
+   * `tryAutoSign`, in the same turn as the signature: once it is false the consent still stands and nothing is
+   * auto-signed under it; the request is asked in the approval popup, and the Approve there (a press: `maybeTouch`)
+   * makes it true again. A session with a share never asks this: its tab forgets every press at a reload, and another
+   * tab's press counts too, so the API's stored time is what is asked.
+   *
+   * The larger of two clocks, as `consentConfirmed`: the vault's corrected wall clock, which counts the time a device
+   * sleeps, and the monotonic timer, which a device clock set back doesn't move. Both live in the vault's own frame:
+   * the partner page can read or set neither. No press on record is nobody.
+   *
+   * What can't refresh it: `personSeen` is written at a sign-in, at a pressed approval and at an Allow, nowhere else.
+   * A covered request restarts the in-memory idle limit (`lastActivityAt`: how long the key stays in memory), which
+   * is another field with another purpose; it arms no timer and writes nothing that this reads.
+   */
+  private personHere(s: Session): boolean {
+    const seen = s.personSeen;
+    return !!seen && Math.max(this.clock.now() - seen.at, this.perfNow() - seen.perf) < this.personCheckMs();
   }
 
   /** Clears the local consent if it is still `id` (another tab may have replaced it since). */
@@ -4036,6 +4445,9 @@ export class Vault {
       return false;
     }
     this.declinedPolicyId = null;
+    // An Allow is a person's press (the register below tells the API, which writes the share's `last_approved_at`;
+    // with no server share this is the tab's own record of it, see `personHere`).
+    s.personSeen = { at: this.clock.now(), perf: this.perfNow() };
     const consentId = randomHex128();
     try {
       await this.registerConsent(s, policy, consentId, expiresAtMs);

@@ -128,7 +128,7 @@ test('the demo writes to the NEAR guestbook with zero NEAR: activate, approve th
   await expect(page.locator('#near-stage')).toHaveText('Setting up your account… this takes a few seconds the first time. Then approve your message in the Journear Passport window.');
   // D808: the plain summary leads; the request's kind heading is in the details.
   // D885: the demo guestbook's write is a reviewed call: plain words, the contract named as checked by Journear.
-  await expect(approval.locator('h2.summary-headline')).toHaveText(/wants to add a message to the demo guestbook$/u);
+  await expect(approval.locator('h2.summary-headline')).toHaveText(/^Add a message to the demo guestbook$/u);
   await expect(approval.locator('p.summary-line').last()).toHaveText(`It uses Journear demo guestbook (${E2E_GUESTBOOK}, checked by Journear).`);
   // The user's words, quoted; the raw method stays in the folded details.
   await expect(approval.locator('div.summary-quote')).toHaveText(text);
@@ -165,7 +165,7 @@ test('the demo writes to the guestbook when clicked before Hana recorded the NEA
   const approval = await approvalP;
   // D808: the plain summary leads; the request's kind heading is in the details.
   // D885: the demo guestbook's write is a reviewed call: plain words, the contract named as checked by Journear.
-  await expect(approval.locator('h2.summary-headline')).toHaveText(/wants to add a message to the demo guestbook$/u);
+  await expect(approval.locator('h2.summary-headline')).toHaveText(/^Add a message to the demo guestbook$/u);
   await expect(approval.locator('p.summary-line').last()).toHaveText(`It uses Journear demo guestbook (${E2E_GUESTBOOK}, checked by Journear).`);
   await approve(approval);
   await expect(page.locator('#near-done')).toBeVisible();

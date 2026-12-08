@@ -1139,6 +1139,13 @@ export interface WindowMessageMap {
      * (the popup then offers "Stop auto-approving"), and why this request wasn't auto-approved (a matcher reason).
      */
     autoApprove?: AutoApproveNote;
+    /**
+     * The user's auto-approve consent covers this request, and it is asked only because auto-approve is paused (no
+     * approval from the user for a while): the popup says so in one line, and that approving turns it back on. The
+     * vault decides; the popup only shows it. Never together with `autoApprove`. It is no part of what is approved:
+     * the digest, the bytes and the Approve button are the same with it or without it.
+     */
+    autoApprovePaused?: true;
     /** A pk_test_ app: the popup says that Hana signs only for test networks for it. */
     testApp?: true;
     /**
@@ -1428,9 +1435,10 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
   'hana:auth-progress-ack': (m) => exactKeys(m, ['v', 't', 'stage']) && (m.stage === 'email_code' || m.stage === 'google' || m.stage === 'relayed' || m.stage === 'back'),
   'hana:approve-hello': (m) => exactKeys(m, ['v', 't']),
   'hana:approve-request': (m) => {
-    if (!exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'kind', 'chain', 'address', 'bytes', 'context', 'position', 'queued'], ['autoApprove', 'testApp', 'mainnetDemo', 'logoUrl', 'supportId', 'emailShared', 'demoPrices', 'partnerLabels', 'partnerLabelFacts', 'otherApps', 'otherAppsUnknown', 'frame'])) return false;
+    if (!exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'kind', 'chain', 'address', 'bytes', 'context', 'position', 'queued'], ['autoApprove', 'testApp', 'mainnetDemo', 'logoUrl', 'supportId', 'emailShared', 'demoPrices', 'partnerLabels', 'partnerLabelFacts', 'otherApps', 'otherAppsUnknown', 'frame', 'autoApprovePaused'])) return false;
     if (!otherAppsFields(m)) return false;
     if (m.frame !== undefined && !isFrameSite(m.frame, m.parentOrigin)) return false;
+    if (m.autoApprovePaused !== undefined && (m.autoApprovePaused !== true || m.autoApprove !== undefined)) return false;
     if (m.partnerLabels !== undefined && !isLabelTexts(m.partnerLabels)) return false;
     if (m.partnerLabelFacts !== undefined && (m.partnerLabels === undefined || !isLabelFacts(m.partnerLabelFacts))) return false;
     if (m.mainnetDemo !== undefined && (m.mainnetDemo !== true || m.testApp !== true)) return false;
@@ -1645,10 +1653,13 @@ export function approvalContent(request: Extract<PortRequest, { method: SignMeth
  * - `logout`: the user logged out of this app on this device; every tab of the app ends its session.
  * - `identity`: an identity token minted for a session; the tabs of that session share it (no key material: the token
  *   is what the partner page gets anyway).
+ * - `links`: a tab relayed a link change (a cancel or a removal of a sign-in method): every tab drops its cached list
+ *   of the wallet's sign-in methods. It carries nothing, so it can only clear a cache; a tab of an older build drops it.
  */
 export type VaultBroadcast =
   | { v: 1; t: 'counter'; shareId: Uint8Array; counter: number }
   | { v: 1; t: 'logout' }
+  | { v: 1; t: 'links' }
   | { v: 1; t: 'revoked'; shareId: Uint8Array }
   | { v: 1; t: 'signedOut'; shareId: Uint8Array }
   /** A tab minted an identity token for the session of `sessionPk`: the tabs of that session cache it too. */
@@ -1661,7 +1672,7 @@ export function parseVaultBroadcast(data: unknown): VaultBroadcast | null {
     return exactKeys(data, ['v', 't', 'shareId', 'counter']) && isBytes(data.shareId, SHARE_ID_BYTES, SHARE_ID_BYTES) && isMs(data.counter) ? (data as VaultBroadcast) : null;
   }
   if (data.t === 'revoked' || data.t === 'signedOut') return exactKeys(data, ['v', 't', 'shareId']) && isBytes(data.shareId, SHARE_ID_BYTES, SHARE_ID_BYTES) ? (data as VaultBroadcast) : null;
-  if (data.t === 'logout') return exactKeys(data, ['v', 't']) ? (data as VaultBroadcast) : null;
+  if (data.t === 'logout' || data.t === 'links') return exactKeys(data, ['v', 't']) ? (data as VaultBroadcast) : null;
   if (data.t === 'identity') {
     return exactKeys(data, ['v', 't', 'sessionPk', 'identityToken', 'iatMs', 'expiresAtMs']) &&
       isBytes(data.sessionPk, 32, 32) &&

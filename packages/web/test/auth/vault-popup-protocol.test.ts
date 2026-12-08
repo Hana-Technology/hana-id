@@ -143,7 +143,7 @@ describe('vault-built messages in the approval popup', () => {
       deliver(vault.approveRequest(id, SUBJECT, { label: POLICY.label, active: true, reason }));
       // Each one replaces the last on screen (which is rejected), so each is shown with its own reason.
       expect(page.state).toBe('request');
-      expect(pageText()).toContain(`usually signs these without asking, but this one is outside what you allowed, so please check it yourself. Why: ${autoApproveReasonText(reason)}.`);
+      expect(pageText()).toContain(`didn’t cover this one, so check it yourself. Why: ${autoApproveReasonText(reason)}.`);
     }
   });
 

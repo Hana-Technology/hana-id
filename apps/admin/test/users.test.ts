@@ -12,7 +12,7 @@ import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index.ts';
 import { DIRECTORY_TEST_STAFF } from './directory-staff.ts';
-import { ADMIN, CSRF, STAFF_EMAIL, adminRequest, downBinding, envWith, identityViews, json, nearCalls, overrideBinding, seedHotApp, setNearDown, staffJwt, stubNetwork, useFakeEmail, viewKey } from './helpers.ts';
+import { ADMIN, CSRF, STAFF_EMAIL, adminRequest, dayHeadroom, downBinding, envWith, identityViews, json, nearCalls, overrideBinding, seedHotApp, setNearDown, staffJwt, stubNetwork, useFakeEmail, viewKey } from './helpers.ts';
 
 beforeEach(async () => {
   await stubNetwork();
@@ -235,6 +235,8 @@ describe('GET /api/me/directory-reads (the Your account page, D951)', () => {
   const readsWith = async (e: typeof env) => worker.fetch(new Request(`${ADMIN}/api/me/directory-reads`, { headers: { 'cf-access-jwt-assertion': await staffJwt() } }), e);
 
   it('the signed-in staff member’s own counts from the issuer: reading them costs nothing and writes no audit row', async () => {
+    // Today's count is the issuer's UTC day, on its own clock: one day for the before and after reads.
+    await dayHeadroom();
     await seedDirectory({ provider: 'email', sub: 'e1.c1', email: 'c1@counts.example' }, { provider: 'email', sub: 'e1.c2', email: 'c2@counts.example' });
     const before = await json<{ recent: { count: number; limit: number; windowMs: number; retryAt: number | null }; today: { count: number; alertAfter: number; day: string; alerted: boolean } }>(await reads());
     expect(before.recent).toMatchObject({ limit: 300, windowMs: 5 * 60_000 });

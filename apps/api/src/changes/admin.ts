@@ -3,7 +3,7 @@
 // never ConsoleRpc), and the feeds the admin Worker reads (scopes, the change ledger, security events, the relayer
 // pools' public keys).
 import { KeyPair } from '@near-js/crypto';
-import { type Environment, LEGACY_ORG_ID, SHARED_SCOPE_POLICY_IN_THE_WAY, SHARED_SCOPE_TEST_ONLY, newId, newPublishableKey } from '@hana-id/console-core';
+import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS, type Environment, LEGACY_ORG_ID, SHARED_SCOPE_POLICY_IN_THE_WAY, SHARED_SCOPE_TEST_ONLY, newId, newPublishableKey } from '@hana-id/console-core';
 import type { Env } from '../env.ts';
 import { POOLS, type Pool, parseRelayerKeys, poolsSharingAKey } from '../relayer-config.ts';
 import { getApp } from './apps.ts';
@@ -112,8 +112,10 @@ export async function createApp(
     // the scope's own insert above when it is new), so a mark set between the plan read and this batch is never missed:
     // 'app' on a marked scope, 'scope' otherwise; any other mark matches neither, the NOT NULL column refuses the row
     // and 0030's trigger refuses a mode that contradicts the mark (fail closed).
-    q`INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_at, origins_version, user_ids)
-      SELECT ${appId}, ${name}, ${i.scopeId}, ${i.orgId}, ${publishableKey}, 'active', ${DEFAULT_PLAN}, ${w.now}, ${changes.length ? 1 : 0},
+    // D967: the session limits are named here (DEFAULT_SESSION_TTL_MS, DEFAULT_IDLE_TTL_MS), never left to the columns'
+    // DEFAULTs (migration 0003's 12 h and 2 h).
+    q`INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_at, origins_version, session_ttl_ms, idle_ttl_ms, user_ids)
+      SELECT ${appId}, ${name}, ${i.scopeId}, ${i.orgId}, ${publishableKey}, 'active', ${DEFAULT_PLAN}, ${w.now}, ${changes.length ? 1 : 0}, ${DEFAULT_SESSION_TTL_MS}, ${DEFAULT_IDLE_TTL_MS},
              (SELECT CASE s.app_user_ids WHEN 1 THEN 'app' WHEN 0 THEN 'scope' END FROM scopes s WHERE s.scope_id = ${i.scopeId})
        WHERE ${when}`,
     q`INSERT INTO app_keys (id, app_id, key, created_by, created_at) SELECT ${keyId}, ${appId}, ${publishableKey}, ${actorId(w.actor)}, ${w.now} WHERE ${when}`,

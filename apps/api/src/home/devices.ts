@@ -2,8 +2,9 @@
 // a Hana Home user is signed in to their apps, and what each device may do without asking. Per scope, from D1 (no key
 // derived):
 //   - devices: the live shares under the account root's path (root.ts), one per browser profile and app session, with the
-//     vault's coarse label, the partner origin, when it signed in, when it was last opened or approved there and when it
-//     ends, each with its own active auto-approve consent (read by its share, so no other list's bound can hide it);
+//     vault's coarse label, the partner origin, when it signed in, when it was last opened or approved there (the
+//     share's stored times, migration 0038) and when it ends, each with its own active auto-approve consent (read by
+//     its share, so no other list's bound can hide it);
 //   - the active consents of apps that keep no share ('none' mode);
 //   - the addresses the account shares with each app (email sharing, D411).
 //
@@ -88,6 +89,9 @@ interface ShareRow extends ShareLiveness {
   app_id: string;
   device_label: string | null;
   idle_ttl_ms: number;
+  /** Migration 0038 (D971); both NULL on a share from before it. */
+  last_opened_at: number | null;
+  last_approved_at: number | null;
   consent_id: unknown;
   consent_label: string | null;
   consent_granted_at: number | null;
@@ -136,7 +140,7 @@ function scopeStatements(db: D1Database, r: HomeRoot, now: number, withEmail: bo
     db
       .prepare(
         `SELECT s.share_id, s.app_id, s.partner_origin, s.device_label, s.created_at, s.idle_until, s.abs_expires_at, s.revoked_at,
-                a.persistence, a.session_ttl_ms, a.idle_ttl_ms,
+                s.last_opened_at, s.last_approved_at, a.persistence, a.session_ttl_ms, a.idle_ttl_ms,
                 c.consent_id, c.label AS consent_label, c.granted_at AS consent_granted_at, c.expires_at AS consent_expires_at, c.revoked_at AS consent_revoked_at
            FROM vault_shares s JOIN apps a ON a.id = s.app_id
            LEFT JOIN vault_consents c ON c.share_id = s.share_id AND c.app_id = s.app_id AND c.revoked_at IS NULL
@@ -174,12 +178,19 @@ function appStatus(a: AppRow): 'active' | 'suspended' | 'deleted' {
 }
 
 /**
- * When the device was last opened or a request approved there, from its idle limit: an unlock or an approved signature's
- * touch slides `idle_until` to that moment plus the app's idle limit (D55). Null where that can't be told: the slide was
- * cut short by the share's end. An auto-signature doesn't slide it (D539), so auto-signatures don't count. Never later
- * than now (a lowered idle limit would otherwise put it in the future).
+ * When the app was last opened on the device or something approved there (D971, D610 reopened): the later of the
+ * share's two stored times (migration 0038), each the API's clock at a signed vault call. `last_opened_at` is the
+ * sign-in or a page load's unlock; `last_approved_at` is the sign-in, an approval a person pressed (its touch, at most
+ * one per 10 minutes and tab) or an Allow of auto-approve. A quiet tab's wake, an auto-signature (D539) and a status
+ * read write neither. Never later than now, never before the sign-in.
+ *
+ * A share from before the migration holds neither: the old estimate from its idle limit stands in (D610: an unlock or
+ * a touch slid `idle_until` to that moment plus the app's idle limit), and is null where the slide was cut short by
+ * the share's end, which with an idle limit as long as the session is always.
  */
 function lastUsedAt(s: ShareRow, now: number): number | null {
+  const stored = Math.max(s.last_opened_at ?? Number.NEGATIVE_INFINITY, s.last_approved_at ?? Number.NEGATIVE_INFINITY);
+  if (Number.isFinite(stored)) return Math.min(now, Math.max(s.created_at, stored));
   const end = Math.min(s.abs_expires_at, s.created_at + s.session_ttl_ms);
   if (s.idle_until >= end) return null;
   return Math.min(now, Math.max(s.created_at, s.idle_until - s.idle_ttl_ms));

@@ -16,6 +16,7 @@ import {
   PARTNER,
   type Tab,
   TestTimers,
+  answer,
   apiError,
   google,
   login,
@@ -259,14 +260,15 @@ describe('the approval popup’s account line (D442)', () => {
     const first = await popup.next('hana:approve-request');
     expect(first).not.toHaveProperty('emailShared');
     t.dispatch({ data: { v: 1, t: 'hana:approve-bye' }, origin: ENV.authOrigin, source: popup });
-    void plain;
+    expect((await plain).error?.code).toBe(4001);
     session(t).emailState = 'granted';
-    void t.request('stellar_signMessage', { message: 'two' });
+    const second = t.request('stellar_signMessage', { message: 'two' });
     await waitLauncher(t, 'Review in Journear Passport');
     t.launcher.click();
     const again = t.opened.at(-1)!;
     t.dispatch({ data: { v: 1, t: 'hana:approve-hello' }, origin: ENV.authOrigin, source: again });
-    expect(await again.next('hana:approve-request')).toMatchObject({ emailShared: true });
+    const shown = await again.next('hana:approve-request');
+    expect(shown).toMatchObject({ emailShared: true });
     t.dispatch({ data: { v: 1, t: 'hana:email-revoke' }, origin: ENV.authOrigin, source: again });
     expect(await again.next('hana:email-revoked')).toEqual({ v: 1, t: 'hana:email-revoked', ok: true });
     expect(t.browser.backend.count(REVOKE)).toBe(1);
@@ -276,6 +278,8 @@ describe('the approval popup’s account line (D442)', () => {
     t.dispatch({ data: { v: 1, t: 'hana:email-revoke' }, origin: ENV.authOrigin, source: new FakeWindow() });
     await new Promise((r) => setTimeout(r, 30));
     expect(t.browser.backend.count(REVOKE)).toBe(1);
+    answer(t, again, shown, false);
+    expect((await second).error?.code).toBe(4001);
   });
 });
 

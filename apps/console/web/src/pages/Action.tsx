@@ -160,7 +160,7 @@ export function Decoded({ kind, d }: { kind: string; d: Record<string, unknown> 
       return (
         <>
           <p>
-            App <strong>{str(d.appName)}</strong>. The new web addresses are announced to your security contacts and become active after the delay; any owner can cancel them until then.
+            App <strong className="app-name">{str(d.appName)}</strong>. The new web addresses are announced to your security contacts and become active after the delay; any owner can cancel them until then.
           </p>
           <ul className="decoded-list">
             {add.map((o) => (
@@ -187,7 +187,7 @@ export function Decoded({ kind, d }: { kind: string; d: Record<string, unknown> 
       const by = d.proposedByKind === 'hana' ? 'Journear staff' : typeof d.keyLabel === 'string' ? `your backend (platform key “${d.keyLabel}”)` : 'your backend (its platform key)';
       return (
         <>
-          <p>
+          <p className="app-name">
             App <strong>{app}</strong>. {CONFIRM_WORDS.intro(app)}
           </p>
           <p className="muted small">Asked for by {by}.</p>
@@ -207,7 +207,7 @@ export function Decoded({ kind, d }: { kind: string; d: Record<string, unknown> 
       return (
         <>
           <p>
-            App <strong>{str(d.appName)}</strong>: policy “{str(d.label)}” <span className="mono small">{str(d.policyId)}</span>. It is announced, then active after the delay; users are asked to consent to it.
+            App <strong className="app-name">{str(d.appName)}</strong>: policy “{str(d.label)}” <span className="mono small">{str(d.policyId)}</span>. It is announced, then active after the delay; users are asked to consent to it.
           </p>
           <ConsentPreview policy={d.policy} appName={str(d.appName)} parentOrigin={typeof d.parentOrigin === 'string' ? d.parentOrigin : null} sessionTtlMs={Number(d.sessionTtlMs)} />
         </>
@@ -215,13 +215,13 @@ export function Decoded({ kind, d }: { kind: string; d: Record<string, unknown> 
     case 'raw_sign.on':
       return (
         <Callout tone="warn">
-          App <strong>{str(d.appName)}</strong>: users will be asked to approve raw signatures (messages Journear can’t decode). Announced, then active after the delay.
+          App <strong className="app-name">{str(d.appName)}</strong>: users will be asked to approve raw signatures (messages Journear can’t decode). Announced, then active after the delay.
         </Callout>
       );
     case 'app.resume':
       return (
         <p>
-          Resume <strong>{str(d.appName)}</strong> (clears your organisation’s suspension).{d.otherSuspensions === true && ' Journear’s suspension stays: the app stays suspended until Journear lifts it.'}
+          Resume <strong className="app-name">{str(d.appName)}</strong> (clears your organisation’s suspension).{d.otherSuspensions === true && ' Journear’s suspension stays: the app stays suspended until Journear lifts it.'}
         </p>
       );
     case 'app.settings': {
@@ -230,7 +230,7 @@ export function Decoded({ kind, d }: { kind: string; d: Record<string, unknown> 
       return (
         <>
           <p>
-            App <strong>{str(d.appName)}</strong>:
+            App <strong className="app-name">{str(d.appName)}</strong>:
           </p>
           <div className="jp-table-wrap">
           <table className="jp-table compact">
@@ -442,7 +442,7 @@ export function ActionPage({ me }: { me?: MeAnswer | undefined }) {
       )}
       {a.status === 'expired' && <Callout tone="warn">This confirmation expired. Nothing was changed: start again.</Callout>}
       {a.status === 'ok' && (
-        <Callout tone="ok" role="status">
+        <Callout tone="ok" role="status" className="app-name">
           {a.kind === 'origin.confirm' ? confirmedLine(typeof a.outcome?.confirmed === 'number' ? a.outcome.confirmed : Array.isArray(a.decoded.changes) ? a.decoded.changes.length : 0, str(a.decoded.appName)) : 'Done.'}
           {a.outcome?.nearTx ? ` NEAR transaction ${a.outcome.nearTx}.` : ''}
           {a.outcome?.noChange === true ? ' It was already so: nothing changed.' : ''}
@@ -472,7 +472,7 @@ export function ActionPage({ me }: { me?: MeAnswer | undefined }) {
         </Callout>
       )}
       {a.status !== 'pending' && (
-        <p>
+        <p className="app-name">
           <Link to={back.to}>{back.label}</Link>
         </p>
       )}

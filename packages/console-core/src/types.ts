@@ -7,6 +7,15 @@ import { APP_CREATOR_KINDS } from './shared-scope.ts';
 // ---- enums shared with the migrations ----
 
 export const ENVIRONMENTS = ['test', 'live'] as const;
+/**
+ * A new app's limits on how long a wallet stays unlocked in one browser ('session' mode; D967): how long after the
+ * sign-in at most (`apps.session_ttl_ms`) and how long without use (`apps.idle_ttl_ms`). Both are the longest an app
+ * may choose, 23 h 50 min (10 min under the contract's 24 h session), so a sign-in lasts about a day, used or not.
+ * Every writer that inserts an app names both columns with these: the columns' own DEFAULTs (12 h and 2 h, migration
+ * 0003; SQLite can't change a DEFAULT without rebuilding the table) are reached by no writer, which a test holds.
+ */
+export const DEFAULT_SESSION_TTL_MS = 85_800_000;
+export const DEFAULT_IDLE_TTL_MS = 85_800_000;
 export const ROLES = ['owner', 'viewer'] as const;
 /**
  * Who wrote an `app_changes` row (the API's ledger; its trigger `app_changes_actor_kind`, migration 0027). `platform`
@@ -23,7 +32,7 @@ export type ProposerKind = (typeof PROPOSER_KINDS)[number];
 export const GUARDED_CHANGE_KINDS = ['origin_add', 'policy_set', 'raw_sign_on'] as const;
 export const GUARDED_CHANGE_STATUSES = ['pending', 'active', 'cancelled', 'ended'] as const;
 export const WAIVERS = ['loopback', 'no_session'] as const;
-export const SECURITY_EVENT_KINDS = ['drift', 'breaker', 'owner_cap', 'owner_allowance_low', 'home_budget_high', 'near_relay_budget_high', 'near_relay_balance_low', 'evm_relay_budget_high', 'evm_relay_balance_low', 'evm_relay_stuck', 'evm_relay_receipt_odd', 'evm_relay_nonce_taken', 'evm_billing_late', 'near_billing_late', 'evm_relay_closed_slot_mined', 'neon_compute_high', 'evm_relay_auto_resumed', 'label_proposed', 'label_blocked', 'label_live', 'platform_quota', 'platform_auth_failures', 'link_lookup_volume', 'shared_wallet_policy', 'shared_scope_unmarked'] as const;
+export const SECURITY_EVENT_KINDS = ['drift', 'breaker', 'owner_cap', 'owner_allowance_low', 'home_budget_high', 'near_relay_budget_high', 'near_relay_balance_low', 'evm_relay_budget_high', 'evm_relay_balance_low', 'evm_relay_stuck', 'evm_relay_receipt_odd', 'evm_relay_nonce_taken', 'evm_billing_late', 'near_billing_late', 'evm_relay_closed_slot_mined', 'neon_compute_high', 'evm_relay_auto_resumed', 'label_proposed', 'label_blocked', 'label_live', 'platform_quota', 'platform_auth_failures', 'link_lookup_volume', 'shared_wallet_policy', 'shared_scope_unmarked', 'home_address_mismatch', 'passkey_first_time_high', 'passkey_verifier_mismatch'] as const;
 export const ORG_KINDS = ['partner', 'internal'] as const;
 export const ORG_STATUSES = ['active', 'frozen'] as const;
 export const GRANTOR_KINDS = ['member', 'hana'] as const;

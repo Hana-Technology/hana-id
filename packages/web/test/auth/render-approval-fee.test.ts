@@ -76,7 +76,7 @@ const feeRows = (root: Element) => [...root.querySelectorAll('dt')].filter((dt) 
 const mainView = (el: Element) => [...el.children].filter((c) => !c.matches('details'));
 const mainText = (el: Element) => mainView(el).map((c) => c.textContent).join('\n');
 /** What answers "will this cost me anything?" in a main view: a "None of your…" line or row, an amount, a red or amber line. */
-const COST = /None of your (NEAR|ETH)|doesn’t move any money|could take your money| wants to (send|move) |take all your|let someone else spend|NEAR leaving your account|NEAR locked up/u;
+const COST = /None of your (NEAR|ETH)|doesn’t move any money|could take your money|(?:^|\n)(?:Send|Move) |take all your|let someone else spend|NEAR leaving your account|NEAR locked up/u;
 const detailsBody = (el: Element) => el.querySelector('details.request-details > .details-body') as HTMLElement;
 
 beforeEach(() => document.body.replaceChildren());
@@ -155,19 +155,20 @@ describe('D884: the app’s name in the fee line', () => {
       // Nothing follows the name but the full stop: a long name can't push words of the window after it.
       expect(app.nextSibling?.textContent).toBe('.');
       expect(app.nextSibling?.nextSibling).toBeNull();
-      // The same element and text as the headline's name.
-      expect(el.querySelector('h2.summary-headline strong.app-name')?.textContent).toBe(name);
+      // D974: the title doesn't name the app (the window's header does, as `appTitle` gives it).
+      expect(el.querySelector('h2.summary-headline strong.app-name')).toBeNull();
     }
   });
 
-  it('with no name to show, says "the app" (a whole, true sentence), in the fee line and the relayed note', () => {
+  it('with no name to show, says "this app" (a whole, true sentence; D970: the form every window uses), in the fee line and the relayed note', () => {
+    expect(NO_APP_NAME).toBe('this app');
     for (const name of ['', '   ']) {
       const evm = feeRows(detailsBody(render(sponsored(), SPONSOR_ME, name)))[0] as HTMLElement;
       expect(evm.textContent).toBe(`Free. Sponsored by ${NO_APP_NAME}.`);
       expect(evm.querySelector('strong.app-name')).toBeNull();
       const near = render(nearDelegate([call('collect')]), NEAR_ME, name);
-      expect(feeRows(detailsBody(near))[0]?.textContent).toBe('Free. Sponsored by the app.');
-      expect(near.querySelector('p.relayer-note')?.textContent).toMatch(/^Someone else sends this for you, sponsored by the app\. /u);
+      expect(feeRows(detailsBody(near))[0]?.textContent).toBe('Free. Sponsored by this app.');
+      expect(near.querySelector('p.relayer-note')?.textContent).toMatch(/^Someone else sends this for you, sponsored by this app\. /u);
     }
   });
 

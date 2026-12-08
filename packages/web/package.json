@@ -1,6 +1,6 @@
 {
   "name": "@hana-id/web",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Journear Passport (formerly Hana ID) browser SDK: the createHana partner client (EIP-1193 provider, Stellar signer, Stellar Wallets Kit module). In the workspace it also builds the Journear Passport pages (vault, login, callback, approval, export) per env; those are never packed.",
   "private": true,
   "license": "Apache-2.0",
@@ -52,6 +52,7 @@
   },
   "devDependencies": {
     "@hana-id/brand": "workspace:*",
+    "@hana-id/console-core": "workspace:*",
     "@hana-id/env": "workspace:*",
     "@noble/curves": "1.9.7",
     "@scure/base": "1.2.6",

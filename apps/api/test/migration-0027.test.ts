@@ -18,7 +18,10 @@ const KEY: Record<(typeof TABLES)[number], string> = { app_changes: 'seq', guard
 const OLD_ACTORS = ['member', 'hana', 'system', 'link'];
 const OLD_PROPOSERS = ['member', 'hana', 'system'];
 const NEW_EVENT_KINDS = ['platform_quota', 'platform_auth_failures', 'link_lookup_volume', 'shared_wallet_policy', 'shared_scope_unmarked'];
-const OLD_EVENT_KINDS = SECURITY_EVENT_KINDS.filter((k) => !NEW_EVENT_KINDS.includes(k));
+/** Kinds later migrations add (0037, D967; 0039, D972): not in 0027's list. */
+const LATER_EVENT_KINDS = ['home_address_mismatch', 'passkey_first_time_high', 'passkey_verifier_mismatch'];
+const KINDS_AT_0027 = SECURITY_EVENT_KINDS.filter((k) => !LATER_EVENT_KINDS.includes(k));
+const OLD_EVENT_KINDS = KINDS_AT_0027.filter((k) => !NEW_EVENT_KINDS.includes(k));
 const MONTH = 31 * 86_400_000;
 const now = Date.now();
 
@@ -261,7 +264,7 @@ describe('migration 0027_platform_actor', () => {
     expect(list(after.get('guarded_changes_proposer_kind')!.sql!)).toEqual([...PROPOSER_KINDS]);
     expect(list(after.get('guarded_changes_proposer_kind_update')!.sql!)).toEqual([...PROPOSER_KINDS]);
     const events = [.../kind\s+TEXT NOT NULL CHECK \(kind IN \(([^)]*)\)\)/u.exec(after.get('security_events')!.sql!)![1]!.matchAll(/'([^']*)'/gu)].map((m) => m[1]);
-    expect([...events].sort()).toEqual([...SECURITY_EVENT_KINDS].sort());
+    expect([...events].sort()).toEqual([...KINDS_AT_0027].sort());
   });
 
   it('takes platform as an actor and a proposer; refuses an unknown kind, in any case or spelling, and NULL', async () => {
@@ -324,7 +327,7 @@ describe('migration 0027_platform_actor', () => {
   });
 
   it('security_events takes the three new kinds and every old one; refuses another', async () => {
-    for (const k of SECURITY_EVENT_KINDS) expect(await accepted('INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES (?1, 1, ?2, ?3)', `se_new_${k}`, k, '{}'), k).toBe(true);
+    for (const k of KINDS_AT_0027) expect(await accepted('INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES (?1, 1, ?2, ?3)', `se_new_${k}`, k, '{}'), k).toBe(true);
     expect(await accepted("INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES ('se_x', 1, 'platform_other', '{}')")).toBe(false);
     expect(await accepted("INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES ('se_y', 1, 'platform_quota', 'not json')")).toBe(false);
     expect(await accepted("UPDATE security_events SET kind = 'nope' WHERE id = 'se_drift'")).toBe(false);

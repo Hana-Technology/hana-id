@@ -267,7 +267,8 @@ design but with no reason to be on your screen. In a browser: <https://testnet.n
 and <https://testnet.nearblocks.io/address/hana-id-guestbook-dev1.testnet>.
 
 **C. Locally** (no secrets, no testnet). Needs macOS or Linux, Node 22+ (24 tested), Git, `jq`; for the Rust steps
-Rust through `rustup` (`contracts/hana-signer/rust-toolchain.toml` pins 1.85.1 with `wasm32-unknown-unknown`),
+Rust through `rustup` (`contracts/hana-signer/rust-toolchain.toml` pins 1.95.0, the demo contracts' 1.85.1, each
+with `wasm32-unknown-unknown`),
 `cargo-near` 0.22.0 (`cargo install cargo-near --version 0.22.0 --locked`) and
 [gitleaks](https://github.com/gitleaks/gitleaks) (`brew install gitleaks`). pnpm comes from Node's corepack.
 
@@ -384,7 +385,8 @@ are not NEAR integrations. The stamps site shows none of them.
   (`git log -i --grep='Co-Authored-By: Claude' --oneline develop | wc -l`); the others were made the same way without
   one. Treat all of it as AI-written.
 - **Third-party code that matters** (the full list with versions: [`docs/hackathon.md`](docs/hackathon.md)):
-  `near-sdk` 5.9, `num-bigint`, `borsh`, `serde` in the contracts; `near-workspaces` 0.23 (with `near-sandbox`),
+  `near-sdk` (5.30 in hana-signer, 5.24 in the demo contracts), `num-bigint`, `borsh`, `serde` in the contracts;
+  `near-workspaces` 0.23 (with `near-sandbox`),
   `rsa`, `ed25519-dalek` in the sandbox tests; `@near-js/crypto`, `@near-js/transactions`, `@near-js/utils` in the API,
   the watchdog and the scripts (and as the reference the NEAR codec is tested against); `@noble/curves` (BLS12-381,
   Ed25519, secp256k1) and `@noble/hashes`; `@scure/base`; `@stellar/stellar-base`; `viem`; `@sodax/types`; Cloudflare
@@ -530,8 +532,8 @@ pre-commit hook (`.githooks/pre-commit`) that refuses commits containing secrets
 (`.gitleaks.toml`). Run `pnpm secrets:scan` to scan locally.
 
 Needs Node 22+, pnpm 11, Rust (the toolchain in `contracts/hana-signer/rust-toolchain.toml` with the
-`wasm32-unknown-unknown` target), ideally `cargo-near` (`cargo install cargo-near`; CI uses 0.22.0), and near CLI
-(near-cli-rs) for creating accounts. Versions: `docs/operations.md` "Prerequisites".
+`wasm32-unknown-unknown` target), `cargo-near` 0.22.0 (`cargo install cargo-near --version 0.22.0 --locked`;
+`deploy-contract` needs exactly that version), and near CLI (near-cli-rs) for creating accounts. Versions: `docs/operations.md` "Prerequisites".
 
 ```sh
 pnpm install          # pnpm refuses packages younger than 7 days (minimumReleaseAge); pin older versions if needed
@@ -589,8 +591,8 @@ missing, so it is safe to resume after a failure. Owner steps go through the man
 the owner's keychain key, or proposed to the council DAO (`--member`; `--approve-with` on dev envs approves them in the
 same run). Steps:
 
-1. Build the wasm (`cargo near build non-reproducible-wasm`, or plain `cargo build --target wasm32-unknown-unknown`
-   if cargo-near is missing).
+1. Build the wasm (`cargo near build non-reproducible-wasm --no-abi`; exactly cargo-near 0.22.0 is required, and a
+   wasm that does not import `env.panic_utf8` and `env.sha256`, as a plain cargo build would make, is refused).
 2. Deploy to `signer` and call `new(owner, mpc, ckd_domain_id, change_delay_ms, issuer_key_delay_ms,
    governance_delay_ms, watchdogs, updater_keys)` in the same transaction (only where `allowSignerFullAccessKey`
    allows the signer a full-access key; other envs are created with the `--creation-plan` batch). On an initialised

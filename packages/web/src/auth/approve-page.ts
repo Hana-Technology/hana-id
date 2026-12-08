@@ -38,11 +38,12 @@ import { type AutoApprovePolicyV1, type AutoApproveReason, policyId, validateAut
 import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
 import { ApproveGuard, GUARD_DELAY_MS, type GuardInput, guardInputOf } from './approve-guard.ts';
-import { type Dom, dom, errorView, frameNote, originText, row, rows } from './dom.ts';
+import { type Dom, appWords, dom, errorView, frameNote, originText, row, rows } from './dom.ts';
+import { APP_IN_LINE, appAtStart, appInLine, appTitle, shownAppName } from './app-name.ts';
 import { GuardHint, coarsePointer, quietly } from './guard-hint.ts';
-import { appLogo } from './logo.ts';
+import { appLogo, appTile } from './logo.ts';
 import { type GestureCheck, type PageWindow, VAULT_FRAME_NAME, childFrame, fromPartnerVault, isFramed, isUserGesture } from './page-window.ts';
-import { fullId, renderApproval, testAppNoteKind, watchOverflowing } from './render-approval.ts';
+import { DETAILS_LABELS, fullId, renderApproval, testAppNoteKind, watchOverflowing } from './render-approval.ts';
 import { windowLabelDocuments } from './render-labels.ts';
 import { renderConsent } from './render-consent.ts';
 import { sharedWalletLine } from './shared-wallet.ts';
@@ -58,8 +59,17 @@ const ACCOUNT_CHAIN_NAMES = { stellar: 'Stellar', evm: 'Ethereum-style', near: '
  * The account line (D859): "Your account: 6e5e4e…f350 (NEAR)", the short form only, hidden from screen readers, which
  * read the whole account in the details' first row (where a sighted user finds it too).
  */
-export const accountLine = (d: Dom, chain: keyof typeof ACCOUNT_CHAIN_NAMES, address: string): HTMLElement =>
-  d.h('p', { class: 'account' }, 'Your account: ', d.h('code', { class: 'mono short-id', attrs: { 'aria-hidden': 'true' } }, shortId(address)), d.h('span', { class: 'sr-only' }, ` ${address}`), ` (${ACCOUNT_CHAIN_NAMES[chain]})`);
+export const accountLine = (d: Dom, chain: keyof typeof ACCOUNT_CHAIN_NAMES, address: string): HTMLElement => d.h('p', { class: 'account' }, 'Your account: ', ...accountValue(d, chain, address));
+
+/**
+ * The account's value (D974: the window's "Your account" row, among the network and the fee): the short form, hidden
+ * from screen readers, which read the whole account; the chain after it. The details' first row has it whole.
+ */
+export const accountValue = (d: Dom, chain: keyof typeof ACCOUNT_CHAIN_NAMES, address: string): HTMLElement[] => [
+  d.h('code', { class: 'mono short-id own-account', attrs: { 'aria-hidden': 'true' } }, shortId(address)),
+  d.h('span', { class: 'sr-only' }, ` ${address}`),
+  d.h('span', { class: 'account-chain' }, ` (${ACCOUNT_CHAIN_NAMES[chain]})`),
+];
 
 /**
  * The details' Copy for the user's own account (D876): the button, its name for screen readers, and what it says after
@@ -148,32 +158,45 @@ export const AUTO_APPROVE_REASON_TEXT: Readonly<Record<AutoApproveReason, string
 /** Beside the Support ID on the request screen (batch C15). */
 export const SUPPORT_ID_HINT = 'Give this code to the app’s support if they ask; it doesn’t show your account or email.';
 /** The account line's email sharing note (D442). */
+/** `app` is the shown name (app-name.ts `shownAppName`): "This app" or "this app" when the window doesn't show it (D970). */
 export const EMAIL_SHARED_TEXT = {
-  line: (app: string) => `Your email is shared with ${app}.`,
-  stopped: (app: string) => `Stopped. ${app} no longer gets your email from ${BRAND.company}; it may keep the address it already received, so ask ${app} to delete it.`,
+  line: (app: string) => `Your email is shared with ${appInLine(app)}.`,
+  stopped: (app: string) => `Stopped. ${appAtStart(app)} no longer gets your email from ${BRAND.company}; it may keep the address it already received, so ask ${appInLine(app)} to delete it.`,
   failed: `${BRAND.company} couldn’t stop sharing. Try again.`,
 };
 /** The mainnet demo's banner headline (D428): every approval of a request for Base or Stellar's public network. */
 export const MAINNET_DEMO_BANNER = 'Real money, test system: you could lose it.';
 /** Under the headline: why (the keys come from the testnet MPC). */
-export const MAINNET_DEMO_WHY = `This test app uses real money with keys from ${BRAND.company}’s test system, which can be reset or broken. Use small amounts only.`;
+// D974's second pass: it was "…with keys from {Journear}'s test system, which can be reset or broken…".
+export const MAINNET_DEMO_WHY = `This test app uses real money with ${BRAND.company}’s test keys, which can be reset or broken. Use small amounts only.`;
 
 // It claims no more than holds (review of PR 80): a test app's relayed NEAR approval could still run on the real
 // network if the account exists there with the same key (D729's accepted residual), and the advice covers that case.
-export const TEST_APP_NOTE = 'This app is a test version, so it works only with test money. Don’t keep real money in this account.';
+// D974: it was "This app is a test version, so it works only with test money. Don’t keep real money in this account."
+export const TEST_APP_NOTE = 'Test app: test money only. Don’t keep real money in this account.';
 /**
  * The note for a test app's typed data that names no network (D886): the plain note's "works only with test money"
  * would be untrue next to the amber line saying the signature may work on any network. (A message or raw signing says
  * it in the window's own network note: `NO_NETWORK_TEST_APP_NOTE`.)
  */
-export const TEST_APP_NOT_ONLY_TEST_NOTE = 'This app is a test version, but this signature isn’t limited to test money. Don’t keep real money in this account.';
+// D974's second pass: it began "This app is a test version, but…".
+export const TEST_APP_NOT_ONLY_TEST_NOTE = 'Test app, but this signature isn’t limited to test money. Don’t keep real money in this account.';
 /**
  * The same note for a test app with the mainnet demo on (D428), where the first one would be false: what the demo
  * signs, that it always asks, and that the custody is still test custody.
  */
 export const TEST_APP_DEMO_NOTE = `This app is a test version with ${BRAND.company}’s real-money demo on. Besides test money, ${BRAND.product} approves real-money requests on Base and Stellar here, up to ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} each. Those always ask you first and are never approved automatically. Other real networks are refused. The keys are test keys that can be reset or lost, so keep only small amounts in this account.`;
-/** The out-of-policy note's first sentence after the app's name (D853): its automatic approvals didn't cover this one. */
-export const OUT_OF_POLICY_TEXT = ' usually signs these without asking, but this one is outside what you allowed, so please check it yourself.';
+/**
+ * The out-of-policy note's first sentence, around the app's name (D853): its automatic approvals didn't cover this one,
+ * so the user checks it. D974's second pass: it was "{App} usually signs these without asking, but this one is outside
+ * what you allowed, so please check it yourself."; "Auto-approve" is the paused line's word for the same thing (D971).
+ */
+export const OUT_OF_POLICY_TEXT = ['Auto-approve for ', ' didn’t cover this one, so check it yourself.'] as const;
+/**
+ * The line for a request the user's auto-approve consent covers that is asked only because auto-approve is paused
+ * (D971; the Tech Lead's wording of 2026-12-07). Shown only on the vault's word (`autoApprovePaused`).
+ */
+export const AUTO_APPROVE_PAUSED_TEXT = 'Auto-approve is paused. Approving this turns it back on.';
 /** The second line of the screen for a request this window can't read (D853), around the app's name: what to do. */
 export const UNREADABLE_NEXT = ['Close this window and try again in ', '.'] as const;
 
@@ -323,8 +346,11 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     }
     clearIdle();
     clearTimeout(loadingTimer);
-    if (msg.t === 'hana:approve-request') showRequest(msg);
-    else showConsent(msg);
+    // D967 (extended 2026-12-04): the app's own name as the window shows it everywhere, `''` if it isn't shown (a wallet
+    // address's shape): "Unnamed app" in the header and the headline, "this app" in a sentence (D970). Only what is
+    // shown changes, the request and its answer don't.
+    if (msg.t === 'hana:approve-request') showRequest({ ...msg, appName: shownAppName(msg.appName) });
+    else showConsent({ ...msg, appName: shownAppName(msg.appName) });
   }
 
   /** Closing the popup with something on screen answers it: Reject (the vault also maps a closed popup to 4001). */
@@ -350,16 +376,40 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     return alert(d, 'info', { class: 'note test-app' }, kind === 'not_only_test' ? TEST_APP_NOT_ONLY_TEST_NOTE : TEST_APP_NOTE);
   }
 
-  function header(msg: { appName: string; parentOrigin: string; logoUrl?: string; frame?: FrameSite }, extra?: string): HTMLElement {
+  /** The consent window's header, as before (D974's second pass changes the request window's only). */
+  function header(msg: { appName: string; parentOrigin: string; logoUrl?: string; frame?: FrameSite }): HTMLElement {
     return d.h(
       'header',
       { class: 'app' },
-      // The app's logo (batch C11), when the vault sent one on this build's files origin. "Request 2 of 3 from" only
-      // when more are waiting (D853); a single request reads "From {App}".
-      d.h('p', {}, appLogo(d, env, msg.logoUrl), extra ? `${extra} from ` : 'From ', d.h('strong', {}, msg.appName)),
+      // The app's logo (batch C11), when the vault sent one on this build's files origin.
+      d.h('p', {}, appLogo(d, env, msg.logoUrl), 'From ', d.h('strong', {}, appTitle(msg.appName))),
       originText(d, msg.parentOrigin, 'p'),
       // P11 (D934): a framed page asking: a neutral line under its address, never in its place.
       msg.frame ? frameNote(d, msg.frame) : null,
+    );
+  }
+
+  /**
+   * D974's second pass: who is asking, on every request window (read, out of policy, paused, unreadable, queued). In
+   * the partner's neutral box, never the brand's colours: the app's tile (its logo, else its name's first letter, else
+   * a plain app mark: approval.css fixes its size, shape and place), its name (`appTitle`: "Unnamed app" for a name the
+   * window doesn't show, D970) and its website under it, and "2 of 3" when more are waiting (D853). Screen readers hear
+   * "From {App}" and "Request 2 of 3".
+   */
+  function requestHeader(msg: { appName: string; parentOrigin: string; logoUrl?: string; frame?: FrameSite; position: number; queued: number }): HTMLElement {
+    const queued = msg.queued > 1 || msg.position > 1;
+    return d.h(
+      'header',
+      { class: 'app app-head' },
+      appTile(d, env, msg.logoUrl, msg.appName),
+      d.h(
+        'div',
+        { class: 'who' },
+        d.h('p', { class: 'app-name' }, d.h('span', { class: 'sr-only' }, 'From '), d.h('strong', {}, appTitle(msg.appName))),
+        originText(d, msg.parentOrigin, 'p'),
+        msg.frame ? frameNote(d, msg.frame) : null,
+      ),
+      queued ? d.h('p', { class: 'queue-pill' }, d.h('span', { class: 'sr-only' }, 'Request '), `${msg.position} of ${msg.queued}`) : null,
     );
   }
 
@@ -454,7 +504,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   function onEmailRevoked(ok: boolean): void {
     const box = emailBox;
     if (!box) return;
-    const app = box.dataset.app ?? 'The app';
+    const app = box.dataset.app ?? '';
     if (ok) {
       box.replaceChildren(EMAIL_SHARED_TEXT.stopped(app));
       emailBox = null;
@@ -493,7 +543,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     // a swap's other fields against that address itself, so a recipient appears only once they are verified.
     const assessed = assessMainnetDemo(input, now(), prices, 'shown');
     const value = assessed.ok
-      ? `This can move about ${formatUsd(assessed.usdMicros)}, fees included. ${BRAND.company}’s limit is ${cap} each time.`
+      ? // D974's second pass: it was "…about $X, fees included."
+        `This can move about ${formatUsd(assessed.usdMicros)} with fees. ${BRAND.company}’s limit is ${cap} each time.`
       : `${BRAND.company}’s limit is ${cap} each time.`;
     const balance = d.h('p', { class: 'muted demo-balance', attrs: { role: 'status' } }, 'Reading this account’s balance…');
     void readDemoBalance(network, input.address, balanceFetch, prices).then((b) => {
@@ -546,8 +597,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    */
   const unreadable = (problem: string, app: string, address?: string): HTMLElement[] => [
     alert(d, 'danger', { class: 'danger' }, `${BRAND.company} can’t read this request, so it can’t be approved.`),
-    d.h('p', { class: 'unreadable-next' }, UNREADABLE_NEXT[0], d.h('strong', {}, app), UNREADABLE_NEXT[1]),
-    d.h('details', { class: 'request-details unreadable-reason' }, d.h('summary', { class: 'details-toggle' }, 'Show details'), address ? accountRow(address) : null, d.h('p', { class: 'muted' }, 'Error (for support): ', d.h('code', { class: 'mono' }, problem))),
+    d.h('p', { class: 'unreadable-next' }, UNREADABLE_NEXT[0], appWords(d, app, APP_IN_LINE), UNREADABLE_NEXT[1]),
+    d.h('details', { class: 'request-details unreadable-reason' }, d.h('summary', { class: 'details-toggle' }, DETAILS_LABELS.show), address ? accountRow(address) : null, d.h('p', { class: 'muted' }, 'Error (for support): ', d.h('code', { class: 'mono' }, problem))),
   ];
 
   function showRequest(msg: WindowMessage<'hana:approve-request'>): void {
@@ -585,27 +636,38 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       const notes = [
         demo ? demoBanner(input, demo, msg.id, msg.demoPrices) : testAppNote(msg, decoded),
         // The out-of-policy case (the confirm pattern's warning alert): why the app's rules didn't sign this one.
-        auto?.reason ? alert(d, 'warning', { class: 'note out-of-policy' }, d.h('span', {}, d.h('strong', {}, msg.appName), OUT_OF_POLICY_TEXT), ' ', d.h('span', {}, `Why: ${autoApproveReasonText(auto.reason)}.`)) : null,
+        auto?.reason ? alert(d, 'warning', { class: 'note out-of-policy' }, d.h('span', {}, OUT_OF_POLICY_TEXT[0], appWords(d, msg.appName, APP_IN_LINE), OUT_OF_POLICY_TEXT[1]), ' ', d.h('span', {}, `Why: ${autoApproveReasonText(auto.reason)}.`)) : null,
+        // The paused case, in the out-of-policy line's place (the two never come together): an information line among
+        // the page's notes, so below every warning. Only on the vault's flag, and only where there is an Approve.
+        msg.autoApprovePaused === true && decoded ? alert(d, 'info', { class: 'note auto-approve-paused' }, AUTO_APPROVE_PAUSED_TEXT) : null,
       ];
       screen = d.h(
         'section',
         { class: 'panel approve' },
-        header(msg, msg.queued > 1 || msg.position > 1 ? `Request ${msg.position} of ${msg.queued}` : undefined),
+        requestHeader(msg),
         // D912: right under who is asking, before anything else: the other apps that use this wallet (none: nothing).
         sharedWalletLine(d, msg.otherApps, msg.otherAppsUnknown),
-        accountLine(d, msg.chain, msg.address),
+        // D974: a request the window reads has the account as a row among its facts; one it can't keeps the line.
+        decoded ? null : accountLine(d, msg.chain, msg.address),
         msg.emailShared ? emailSharedLine(msg.appName) : null,
         // D808: the plain summary first, then the warnings and these notes (never folded), then the details, where the
         // Support ID goes. An unreadable request keeps the Support ID and the notes in view.
         decoded
-          ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, notes, detailsExtra: [accountRow(msg.address), supportId], nowMs: now(), ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}) })
+          ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), supportId], nowMs: now(), ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}) })
           : d.h('div', { class: 'request' }, supportId, ...notes, ...unreadable(problem, msg.appName, msg.address)),
         buttons('Approve', decoded !== null, msg.id),
         auto?.active ? stopAutoApproveButton(auto.label) : null,
       );
     } catch {
       approvable = false;
-      screen = d.h('section', { class: 'panel approve' }, d.h('div', { class: 'request' }, ...unreadable('The request could not be shown.', msg.appName)), buttons('Approve', false, msg.id));
+      // Who is asking stays named here too, unless building it is what failed.
+      let head: HTMLElement | null = null;
+      try {
+        head = requestHeader(msg);
+      } catch {
+        head = null;
+      }
+      screen = d.h('section', { class: 'panel approve' }, head, d.h('div', { class: 'request' }, ...unreadable('The request could not be shown.', msg.appName)), buttons('Approve', false, msg.id));
     }
     current = { kind: 'request', msg, input, decodable: approvable };
     state = 'request';
@@ -718,7 +780,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     const consent = c.kind === 'consent';
     const heading = accepted ? (consent ? 'Allowed' : 'Approved') : consent ? 'Not allowed' : 'Rejected';
     const lines = accepted
-      ? [d.h('p', {}, 'You can go back to ', d.h('strong', {}, c.msg.appName), '.'), d.h('p', { class: 'muted' }, 'If it needs another approval, it’ll appear here.')]
+      ? [d.h('p', {}, 'You can go back to ', appWords(d, c.msg.appName, APP_IN_LINE), '.'), d.h('p', { class: 'muted' }, 'If it needs another approval, it’ll appear here.')]
       : [d.h('p', {}, consent ? 'Automatic approvals weren’t turned on.' : 'Nothing was sent or approved.')];
     const closeNow = d.h('button', { class: 'secondary jp-btn jp-btn-secondary', attrs: { type: 'button', id: 'approve-close' } }, 'Close now');
     const shownAt = now();

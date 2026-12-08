@@ -55,7 +55,7 @@ describe('reviewed NEAR calls in the window (D885)', () => {
 
   it('a stamp: plain headline, the checked contract named in bold with its account, no amber box; the account and method in the details', () => {
     const el = render([fn('collect', { stamp: 'arrival' })]);
-    expect(headline(el)).toBe('Stamp Trail wants to collect the Arrival stamp for you');
+    expect(headline(el)).toBe('Collect the Arrival stamp for you');
     expect(lines(el)).toEqual(['Collecting a stamp doesn’t move any money or tokens.', `It uses Journear demo stamps (${STAMPS}, checked by Journear).`]);
     const uses = [...el.querySelectorAll('p.summary-line')][1]!;
     expect(uses.querySelector('strong')?.textContent).toBe('Journear demo stamps');
@@ -77,7 +77,7 @@ describe('reviewed NEAR calls in the window (D885)', () => {
     const rows = (el: Element) => [...el.querySelectorAll('dl.summary-facts')].map((d) => d.outerHTML);
     expect(rows(now)).toEqual(rows(before));
     expect(details(now).outerHTML).toBe(details(before).outerHTML);
-    expect(headline(before)).toBe(`Stamp Trail wants to use ${STAMPS} (collect)`);
+    expect(headline(before)).toBe(`Use ${STAMPS} (collect)`);
     expect(before.querySelector('.warning-box .risk-lead')?.textContent).toBe(`This acts as you: ${STAMPS} can use anything you keep with it.`);
   });
 
@@ -98,7 +98,7 @@ describe('reviewed NEAR calls in the window (D885)', () => {
     expect(el.querySelector('q')).toBeNull();
     for (const relayed of [true, false]) {
       const book = render([fn('add_message', { text: 'gm' })], { receiver: BOOK, relayed });
-      expect(headline(book)).toBe('Stamp Trail wants to add a message to the demo guestbook');
+      expect(headline(book)).toBe('Add a message to the demo guestbook');
       expect(book.querySelector('div.summary-quote')?.textContent).toBe('gm');
       expect(book.querySelector('div.summary-quote')?.previousElementSibling?.textContent).toBe('The message');
       expect(lines(book)).toContain(`It uses Journear demo guestbook (${BOOK}, checked by Journear).`);
@@ -129,7 +129,7 @@ describe('reviewed NEAR calls in the window (D885)', () => {
 
   it('the Signature stamp’s message: plain headline, no “proves to” or recipient lines; the message and its recipient still shown', () => {
     const el = renderMessage();
-    expect(headline(el)).toBe('Stamp Trail wants you to sign a message for your Signature stamp');
+    expect(headline(el)).toBe('Sign a message for your Signature stamp');
     expect(lines(el)).toEqual(['Signing it doesn’t move any money or tokens. The stamp uses it to check that this account is yours.', `It’s for Journear demo stamps (${STAMPS}, checked by Journear).`]);
     expect(el.querySelector('.warning-box')).toBeNull();
     expect(el.textContent).not.toContain(nearMessageWarning(STAMPS));
@@ -184,6 +184,6 @@ describe('reviewed NEAR calls in the window (D885)', () => {
       expect(other.textContent).toContain(testApp ? NO_NETWORK_TEST_APP_NOTE : NO_NETWORK_NOTE);
     }
     expect(REVIEWED_SIGNATURE_NOTE).toBe('This signature names your account and the stamps program. The program accepts it only from your account, to collect this one stamp.');
-    expect(REVIEWED_SIGNATURE_TEST_APP_NOTE).toBe('This app is a test version, so don’t keep real money in this account. This signature names your account and the stamps program, which accepts it only from your account, to collect this one stamp.');
+    expect(REVIEWED_SIGNATURE_TEST_APP_NOTE).toBe('Test app, so don’t keep real money in this account. This signature names your account and the stamps program, which accepts it only from your account, to collect this one stamp.');
   });
 });

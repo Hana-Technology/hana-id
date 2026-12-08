@@ -7,7 +7,8 @@
 // caller's time). A caller's time can only move it forward, never back: a `now` taken before a slow body (or any stale
 // time) can't move a bucket's `at` back and be credited the same refill twice, nor pick an older window. Methods that
 // undo an earlier call take that call's `at` (as the call returned it, or the caller's own time taken before it) and
-// undo only within the window still current.
+// undo only within the window still current. The amount budgets (`spend`) are the exception: counted in the window of
+// the caller's time, which their settlement names too, open CALLER_CLOCK_LEAD_MS past its end (D956).
 import { DurableObject } from 'cloudflare:workers';
 import type { Env } from './env.ts';
 import { log } from './log.ts';
@@ -125,6 +126,12 @@ export interface ConsoleSettlement {
   /** Its slot was also on the global overflow (the admission answered `overflow`). */
   overflow?: boolean;
 }
+
+/**
+ * `RateLimiter.spend`'s answer. `closed` (D956): refused for its time, not its total (the request's window no longer
+ * takes counts, or its time is past the object's clock): nothing counted, retry in 1 s with a fresh time.
+ */
+export type SpendResult = { ok: true; spent: string } | { ok: false; spent: string; retryAfterS: number; closed?: true };
 
 export type HitResult = { ok: true; soft?: string[] } | { ok: false; limit: string; retryAfterS: number };
 
@@ -245,15 +252,16 @@ export class RateLimiter extends DurableObject<Env> {
    * One-time markers (e.g. an owner token reserved for, or already used by, one relay). `reserve` is an atomic
    * test-and-set: true (and marked until `untilMs`) only if no unexpired marker exists, so concurrent requests with
    * the same key can't all pass. A call reads one row however many markers the object holds (D475): an expired marker
-   * no longer counts, and the alarm deletes it.
+   * no longer counts, and the alarm deletes it. The test-and-set runs before the first await, so it stays atomic; the
+   * answer then waits for the sweep (`scheduleMarkerSweep`).
    */
-  reserve(key: string, untilMs: number, caller?: number): boolean {
+  async reserve(key: string, untilMs: number, caller?: number): Promise<boolean> {
     const kv = this.ctx.storage.kv;
     const now = this.clock(caller);
     const until = kv.get<number>(`mark:${key}`);
     if (until !== undefined && until > now) return false;
     kv.put(`mark:${key}`, untilMs);
-    void this.scheduleMarkerSweep(untilMs);
+    await this.scheduleMarkerSweep(`mark:${key}`, untilMs);
     return true;
   }
 
@@ -262,14 +270,14 @@ export class RateLimiter extends DurableObject<Env> {
    * `notAfter` on its own clock: `'stale'` when this object's clock is already past it (a stall between the check and
    * here), `'used'` when an unexpired marker exists, else `'ok'` and marked until `untilMs`. Atomic in the object.
    */
-  reserveFresh(key: string, untilMs: number, notAfter: number, caller?: number): 'ok' | 'used' | 'stale' {
+  async reserveFresh(key: string, untilMs: number, notAfter: number, caller?: number): Promise<'ok' | 'used' | 'stale'> {
     const kv = this.ctx.storage.kv;
     const now = this.clock(caller);
     if (now > notAfter) return 'stale';
     const until = kv.get<number>(`mark:${key}`);
     if (until !== undefined && until > now) return 'used';
     kv.put(`mark:${key}`, untilMs);
-    void this.scheduleMarkerSweep(untilMs);
+    await this.scheduleMarkerSweep(`mark:${key}`, untilMs);
     return 'ok';
   }
 
@@ -289,10 +297,29 @@ export class RateLimiter extends DurableObject<Env> {
    * shared object with steady traffic (`owner-actions:tokens`, `link-tokens`): the next marker would always arrive
    * first, and expired ones would pile up with nothing to delete them. Left alone, a marker waits at most one further
    * marker lifetime past its own end, and `alarm` re-arms itself for any that outlive it.
+   *
+   * Awaited by every call that writes a marker, so its answer waits for the alarm: an object that goes away right after
+   * answering still sweeps the marker. If the alarm can't be read or set, the marker just written is taken back and the
+   * call fails, so there's no reservation without a sweep. Only while it is still this call's: every marker write comes
+   * through here and replaces the key's writer in `markWriters` (in memory: the take-back runs in the same call), so a
+   * marker `release`d and written again meanwhile is never taken, whatever its end.
    */
-  private async scheduleMarkerSweep(untilMs: number): Promise<void> {
-    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(untilMs + 1);
+  private async scheduleMarkerSweep(markKey: string, untilMs: number): Promise<void> {
+    const mine = Symbol(markKey);
+    this.markWriters.set(markKey, mine);
+    try {
+      if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(untilMs + 1);
+    } catch (e) {
+      if (this.markWriters.get(markKey) === mine) this.ctx.storage.kv.delete(markKey);
+      log({ event: 'rate_limiter', outcome: 'error', code: 'marker_sweep_unarmed' }, 'error');
+      throw e;
+    } finally {
+      if (this.markWriters.get(markKey) === mine) this.markWriters.delete(markKey);
+    }
   }
+
+  /** The call that last wrote each marker whose sweep is still being armed (`scheduleMarkerSweep`). */
+  private readonly markWriters = new Map<string, symbol>();
 
   /** Deletes expired markers, and re-arms for the latest live one. The only place markers are listed. */
   override async alarm(): Promise<void> {
@@ -599,21 +626,39 @@ export class RateLimiter extends DurableObject<Env> {
   }
 
   /**
-   * An amount budget over fixed windows (the NEAR relay's daily spend, D736): adds `amount` to the window's total when
-   * the total stays at most `max`, else refuses and adds nothing. Amounts are non-negative integers as decimal strings
-   * (yoctoNEAR exceeds 2^53). `spent` is the window's total after the call. Keys are `budget:<name>@<start>`.
+   * Whether a budget window starting at `start` still takes counts at `now` on the object's clock: until
+   * CALLER_CLOCK_LEAD_MS after it ends (a request timed in it may reach the object that much later; D956).
    */
-  spend(name: string, windowMs: number, max: string, amount: string, caller?: number): { ok: true; spent: string } | { ok: false; spent: string; retryAfterS: number } {
+  private budgetOpen(start: number, windowMs: number, now: number): boolean {
+    return start + windowMs + CALLER_CLOCK_LEAD_MS > now;
+  }
+
+  /**
+   * An amount budget over fixed windows (the NEAR relay's and EVM sponsorship's daily spend, D736): adds `amount` to the
+   * window's total when the total stays at most `max`, else refuses and adds nothing. Amounts are non-negative integers
+   * as decimal strings (yoctoNEAR exceeds 2^53). `spent` is the window's total after the call. Keys are
+   * `budget:<name>@<start>`.
+   *
+   * D956: the window is the caller's time's, the one `giveBack` and `charge` name with that same time, so a reservation
+   * timed just before a boundary and reaching the object just after it is counted, and later settled, in one window.
+   * Refused with `closed: true` (retry in 1 s, with a fresh time; not a used-up budget, nothing counted): a caller's
+   * window that ended CALLER_CLOCK_LEAD_MS or more ago on the object's clock (an old time can't spend an ended window's
+   * unused budget), or a caller's time past the object's clock (cut by the lead's clamp: counting it at the cut time
+   * could name a window its settlement doesn't). A window is kept that long after its end, then deleted.
+   */
+  spend(name: string, windowMs: number, max: string, amount: string, caller?: number): SpendResult {
     const kv = this.ctx.storage.kv;
     const now = this.clock(caller);
-    const start = Math.floor(now / windowMs) * windowMs;
+    const at = Number.isFinite(caller) ? (caller as number) : now;
+    const start = Math.floor(at / windowMs) * windowMs;
     const key = `budget:${name}@${start}`;
     const spent = BigInt(kv.get<string>(key) ?? '0');
+    if (at > now || !this.budgetOpen(start, windowMs, now)) return { ok: false, closed: true, spent: spent.toString(), retryAfterS: 1 };
     const next = spent + BigInt(amount);
     if (BigInt(amount) < 0n || next > BigInt(max)) return { ok: false, spent: spent.toString(), retryAfterS: Math.max(1, Math.ceil((start + windowMs - now) / 1000)) };
     kv.put(key, next.toString());
     for (const [k] of kv.list<string>({ prefix: `budget:${name}@` })) {
-      if (Number(k.slice(`budget:${name}@`.length)) + windowMs <= now) kv.delete(k);
+      if (!this.budgetOpen(Number(k.slice(`budget:${name}@`.length)), windowMs, now)) kv.delete(k);
     }
     return { ok: true, spent: next.toString() };
   }
@@ -626,23 +671,27 @@ export class RateLimiter extends DurableObject<Env> {
 
   /**
    * Adds `amount` to the window of `at` whatever its total (what a relay burnt beyond its reservation): the next
-   * `spend` sees it. An ended window is left alone.
+   * `spend` sees it. A window that no longer takes counts (`spend`'s rule, D956) is left alone.
    */
   charge(name: string, windowMs: number, amount: string, at: number, caller?: number): void {
     const now = this.clock(caller);
     const start = Math.floor(at / windowMs) * windowMs;
-    if (start + windowMs <= now || BigInt(amount) <= 0n) return;
+    if (!this.budgetOpen(start, windowMs, now) || BigInt(amount) <= 0n) return;
     const kv = this.ctx.storage.kv;
     const key = `budget:${name}@${start}`;
     kv.put(key, (BigInt(kv.get<string>(key) ?? '0') + BigInt(amount)).toString());
   }
 
-  /** Gives back part of a `spend(name, windowMs, …, at)` (what a relay didn't burn); never below zero, an ended window is left alone. */
+  /**
+   * Gives back part of a `spend(name, windowMs, …, at)` (what a relay didn't burn), in the window that spend counted it
+   * in; never below zero. A window that no longer takes counts (`spend`'s rule, D956) is left alone.
+   */
   giveBack(name: string, windowMs: number, amount: string, at: number): void {
     const kv = this.ctx.storage.kv;
-    const key = `budget:${name}@${Math.floor(at / windowMs) * windowMs}`;
+    const start = Math.floor(at / windowMs) * windowMs;
+    const key = `budget:${name}@${start}`;
     const spent = kv.get<string>(key);
-    if (spent === undefined || BigInt(amount) <= 0n) return;
+    if (spent === undefined || BigInt(amount) <= 0n || !this.budgetOpen(start, windowMs, this.clock())) return;
     const next = BigInt(spent) - BigInt(amount);
     kv.put(key, (next > 0n ? next : 0n).toString());
   }
@@ -698,7 +747,7 @@ export class RateLimiter extends DurableObject<Env> {
    * `cap` is empty (a valid self-revoke, which can succeed once per key: F1), the marker is held until `untilMs` and the
    * answer is `ok`; else `full`, and nothing is written. Atomic in the object.
    */
-  reserveNonce(nonce: string, untilMs: number, cap: Limit[], caller?: number, notAfter?: number): 'ok' | 'replayed' | 'full' | 'stale' {
+  async reserveNonce(nonce: string, untilMs: number, cap: Limit[], caller?: number, notAfter?: number): Promise<'ok' | 'replayed' | 'full' | 'stale'> {
     const kv = this.ctx.storage.kv;
     const now = this.clock(caller);
     // D935 (L1): the request's timestamp window ends at `notAfter`; on this clock past it, the nonce isn't reserved (a
@@ -708,7 +757,7 @@ export class RateLimiter extends DurableObject<Env> {
     if (until !== undefined && until > now) return 'replayed';
     if (cap.length > 0 && !this.hit(cap, caller).ok) return 'full';
     kv.put(`mark:n:${nonce}`, untilMs);
-    void this.scheduleMarkerSweep(untilMs);
+    await this.scheduleMarkerSweep(`mark:n:${nonce}`, untilMs);
     return 'ok';
   }
 
@@ -716,9 +765,10 @@ export class RateLimiter extends DurableObject<Env> {
    * D927: `hit(limits)` and, only when it counted, a test-and-set of the marker `mark` until `untilMs` (`reserve`): one
    * call for a platform key's request windows and its once-an-hour `last_used_at` write. `marked` is true when this call
    * set the marker. D935: with `reserve` (a kill switch's own windows), a request the ordinary windows refuse is counted
-   * there instead when they have room (`reserve: true`: give back those windows, not the ordinary ones).
+   * there instead when they have room (`reserve: true`: give back those windows, not the ordinary ones). A marker that
+   * can't be kept (its sweep alarm failed) is `marked: false`, never a failed call (D956).
    */
-  hitMark(limits: Limit[], mark: string, untilMs: number, caller?: number, reserve: Limit[] = []): HitResult & { marked?: boolean; reserve?: true } {
+  async hitMark(limits: Limit[], mark: string, untilMs: number, caller?: number, reserve: Limit[] = []): Promise<HitResult & { marked?: boolean; reserve?: true }> {
     let r = this.hit(limits, caller);
     let fromReserve = false;
     // D935: a kill switch past the ordinary windows takes from its own reserve windows instead (counted apart, in the
@@ -732,7 +782,56 @@ export class RateLimiter extends DurableObject<Env> {
       fromReserve = true;
     }
     if (!r.ok) return r;
-    return { ...r, marked: this.reserve(mark, untilMs), ...(fromReserve ? { reserve: true as const } : {}) };
+    // The marker is only a hint (write `last_used_at` once an hour): a marker whose sweep couldn't be armed (taken back,
+    // logged) answers `marked: false` and the request goes on; its windows stay counted.
+    let marked = false;
+    try {
+      marked = await this.reserve(mark, untilMs);
+    } catch {
+      log({ event: 'rate_limiter', outcome: 'error', code: 'hit_mark_unmarked' }, 'warn');
+    }
+    return { ...r, marked, ...(fromReserve ? { reserve: true as const } : {}) };
+  }
+
+  /**
+   * Leases: at most `max` holders of `name` at once, each until its own `untilMs` unless given back first (D972: a
+   * passkey relay in flight). Unlike a window count, a lease its holder never gives back (a cancelled request, an
+   * evicted Worker) frees itself at `untilMs`. One small record per name; ended leases are dropped at each call.
+   * `id` is the holder's own random id. False when `max` others hold one.
+   */
+  lease(name: string, max: number, id: string, untilMs: number, caller?: number): boolean {
+    const kv = this.ctx.storage.kv;
+    const now = this.clock(caller);
+    const held = this.liveLeases(name, now);
+    if (!(id in held) && Object.keys(held).length >= max) return false;
+    held[id] = untilMs;
+    kv.put(`lease:${name}`, held);
+    return true;
+  }
+
+  /** Gives a lease back. A lease that has ended or was never taken: nothing. */
+  unlease(name: string, id: string): void {
+    const held = this.liveLeases(name, this.clock());
+    if (!(id in held)) return;
+    delete held[id];
+    if (Object.keys(held).length > 0) this.ctx.storage.kv.put(`lease:${name}`, held);
+    else this.ctx.storage.kv.delete(`lease:${name}`);
+  }
+
+  /** Keeps a lease until `untilMs` instead of its own end (it then counts against `max` until then), held or not. */
+  holdLease(name: string, id: string, untilMs: number): void {
+    const held = this.liveLeases(name, this.clock());
+    held[id] = untilMs;
+    this.ctx.storage.kv.put(`lease:${name}`, held);
+  }
+
+  /** How many leases of `name` are held now. */
+  leases(name: string, caller?: number): number {
+    return Object.keys(this.liveLeases(name, this.clock(caller))).length;
+  }
+
+  private liveLeases(name: string, now: number): Record<string, number> {
+    return Object.fromEntries(Object.entries(this.ctx.storage.kv.get<Record<string, number>>(`lease:${name}`) ?? {}).filter(([, until]) => until > now));
   }
 
   /** Drops a marker (a reservation whose relay definitely did not execute). */

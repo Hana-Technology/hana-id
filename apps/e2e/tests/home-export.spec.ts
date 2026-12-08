@@ -128,7 +128,7 @@ test('a wallet made by a partner login is opened in Passport Home and its Stella
   await home.goto(`${AUTH_ORIGIN}/home?appId=${app.appId}`);
   popups = 0;
   await signIn(home);
-  await expect(home.locator('#home-address-stellar')).toHaveText(wallet.stellar);
+  await expect(home.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden');
   await homeTab(home, 'Move wallet');
   await expect(s.open).toBeVisible();
   await expect(s.root.locator('button')).toHaveCount(1);
@@ -575,7 +575,7 @@ test('every screen of an opened wallet: opening, open, a wrong address on record
   await openApp();
   await signInAgain(home);
   await expect(s.title).toHaveText('Your wallet is open', { timeout: 20_000 });
-  await expect(home.locator('#home-export-mismatch')).toContainText('record shows a different address for this wallet');
+  await expect(home.locator('#home-export-mismatch')).toContainText('records show a different address for this wallet');
   await expect(home.locator('#home-export-address-evm')).toHaveText(wallet.evm);
   await shots(home, 'h8-12-wallet-open-address-mismatch', browserName);
 

@@ -22,6 +22,7 @@ import { GUARD_DELAY_MS, KEYBOARD_DWELL_MS } from '../../src/auth/approve-guard.
 import { GuardHint } from '../../src/auth/guard-hint.ts';
 import {
   ADOPT_TIMEOUT_MS,
+  AUTO_APPROVE_PAUSED_TEXT,
   AUTO_APPROVE_REASON_TEXT,
   KEEP_OPEN_MS,
   LOADING_DELAY_MS,
@@ -192,7 +193,89 @@ describe('/approve', () => {
     send(evmRequest({ autoApprove: { label: 'Swaps', active: true, reason: 'daily_count_reached' } }));
     const note = document.querySelector('p.note.jp-alert');
     expect(note?.classList.contains('jp-alert-warning')).toBe(true);
-    expect(note?.textContent).toBe('Partner App usually signs these without asking, but this one is outside what you allowed, so please check it yourself. Why: today’s limit of automatic approvals is reached.');
+    expect(note?.textContent).toBe('Auto-approve for Partner App didn’t cover this one, so check it yourself. Why: today’s limit of automatic approvals is reached.');
+  });
+
+  describe('D971: "Auto-approve is paused" (the vault’s flag `autoApprovePaused`; the Tech Lead’s wording of 2026-12-07)', () => {
+    const paused = () => document.querySelector('.note.auto-approve-paused');
+
+    it('shows the one line, as an information note, only on the flag: not on a plain request, an out-of-policy one or one with a consent that isn’t active', () => {
+      send(evmRequest({ autoApprovePaused: true }));
+      expect(AUTO_APPROVE_PAUSED_TEXT).toBe('Auto-approve is paused. Approving this turns it back on.');
+      expect(paused()?.textContent).toBe('Auto-approve is paused. Approving this turns it back on.');
+      expect(paused()?.classList.contains('jp-alert-info')).toBe(true);
+      expect(document.querySelectorAll('.note.auto-approve-paused')).toHaveLength(1);
+      // Nothing else of auto-approve is on this window: no out-of-policy line, no "is on" box with its Stop button.
+      expect(document.querySelector('.note.out-of-policy')).toBeNull();
+      expect(document.querySelector('.auto-approve')).toBeNull();
+      expect(document.querySelector('button.link')).toBeNull();
+      for (const other of [{}, { autoApprove: { label: 'Swaps', active: true, reason: 'daily_count_reached' } }, { autoApprove: { label: 'Swaps', active: true } }, { autoApprove: { label: 'Swaps', active: false } }]) {
+        send(evmRequest(other));
+        expect(primary(), JSON.stringify(other)).not.toBeNull();
+        expect(paused(), JSON.stringify(other)).toBeNull();
+        expect(pageText(), JSON.stringify(other)).not.toContain('paused');
+      }
+    });
+
+    it('the window never infers it: a flag that isn’t `true`, or one beside an auto-approve note, is a message it refuses whole', () => {
+      const shown = evmRequest();
+      send(shown);
+      for (const bad of [{ autoApprovePaused: false }, { autoApprovePaused: 'yes' }, { autoApprovePaused: 1 }, { autoApprovePaused: true, autoApprove: { label: 'Swaps', active: true } }, { autoApprovePaused: true, autoApprove: { label: 'Swaps', active: true, reason: 'daily_count_reached' } }]) {
+        send(evmRequest(bad));
+        expect(paused(), JSON.stringify(bad)).toBeNull();
+      }
+      // The request on screen is still the first one, unanswered.
+      expect(results()).toEqual([]);
+      arm();
+      click(primary());
+      expect(results()[0]).toMatchObject({ id: shown.id, approved: true });
+    });
+
+    it('changes nothing about what is approved: the same digest as without the line, Approve still behind the guard, and Reject answers as ever', () => {
+      const r = evmRequest({ autoApprovePaused: true });
+      send(r);
+      // Approve is the guard's: disabled until armed, and a click before that answers nothing.
+      expect(primary()?.disabled).toBe(true);
+      click(primary());
+      expect(results()).toEqual([]);
+      arm();
+      click(primary());
+      const [approved] = results();
+      expect(approved).toMatchObject({ t: 'hana:approve-result', id: r.id, approved: true });
+      expect(approved?.digest).toEqual(approvalDigest(digestInput(r)));
+      // The flag is no part of the digest's input: the same request without it has the same digest.
+      const { autoApprovePaused: _flag, ...plain } = r;
+      expect(approvalDigest(digestInput(plain as Req))).toEqual(approved?.digest);
+      const declined = evmRequest({ autoApprovePaused: true });
+      send(declined);
+      click(secondary());
+      expect(results().at(-1)).toMatchObject({ id: declined.id, approved: false });
+    });
+
+    it('sits among the page’s notes, after every warning and outside the folded details, so it pushes no warning down (D809)', () => {
+      // A message Journear can't read has an amber box above it and an amber note about networks; a test app adds its note.
+      send(evmRequest({ kind: 'personal_sign', context: {}, bytes: new Uint8Array(32).fill(0xff), testApp: true, autoApprovePaused: true }));
+      const line = paused()!;
+      expect(line.parentElement?.matches('.request')).toBe(true);
+      expect(line.closest('details')).toBeNull();
+      const warnings = [...document.querySelectorAll('.request .risk-box, .request .jp-alert-warning, .request .jp-alert-danger, .request .danger')];
+      expect(warnings.length).toBeGreaterThanOrEqual(2);
+      for (const w of warnings) expect(w.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING, w.className).toBeTruthy();
+      // The last of the main view's boxes, right after the test-app note, and before the folded details.
+      const boxes = [...document.querySelectorAll('.request > .jp-alert, .request > .risk-box')];
+      expect(boxes.at(-1)).toBe(line);
+      expect(boxes.at(-2)?.classList.contains('test-app')).toBe(true);
+      const details = document.querySelector('.request details');
+      expect(details && line.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('is not shown on a request the window can’t read: there is no Approve there for it to speak of', () => {
+      send(evmRequest({ bytes: new Uint8Array([0x02, 0xc0]), autoApprovePaused: true }));
+      expect(primary()).toBeNull();
+      expect(pageText()).toContain('can’t read this request');
+      expect(paused()).toBeNull();
+      expect(pageText()).not.toContain('paused');
+    });
   });
 
   it('says hello to its opener on vaultOrigin', () => {
@@ -217,7 +300,10 @@ describe('/approve', () => {
   it('decodes and shows an EVM transaction, with the queue position', () => {
     send(evmRequest({ position: 2, queued: 3 }));
     const text = pageText();
-    expect(text).toContain('Request 2 of 3 from Partner App');
+    // D974's second pass: "2 of 3" in a pill beside who is asking; screen readers hear "Request 2 of 3".
+    expect(document.querySelector('header.app p.queue-pill')?.textContent).toBe('Request 2 of 3');
+    expect(document.querySelector('header.app p.queue-pill .sr-only')?.textContent).toBe('Request ');
+    expect(document.querySelector('header.app p.app-name')?.textContent).toBe('From Partner App');
     expect(text).toContain(PARTNER);
     expect(text).toContain('11155111');
     expect(text).toContain(EVM);
@@ -252,6 +338,71 @@ describe('/approve', () => {
     }
   });
 
+  describe('D974’s second pass: who is asking, on every request window', () => {
+    const head = () => document.querySelector('section.panel.approve > header.app.app-head');
+    const named = (name: string) => {
+      const h = head();
+      expect(h, 'the header is there').not.toBeNull();
+      // First on the screen, inside the partner's neutral box: the tile, then the name and website, then the pill.
+      expect(h?.parentElement?.firstElementChild).toBe(h);
+      expect(h?.querySelector(':scope > .app-tile')?.getAttribute('aria-hidden')).toBe('true');
+      expect(h?.querySelector(':scope > .who > p.app-name')?.textContent).toBe(`From ${name}`);
+      expect(h?.querySelector(':scope > .who > p.app-name strong')?.textContent).toBe(name);
+      expect(h?.querySelector(':scope > .who')?.textContent).toContain(PARTNER);
+    };
+
+    it('a request, one that is queued, out of policy or paused, and one it can’t read: the app named, with its website', () => {
+      for (const r of [evmRequest(), evmRequest({ position: 2, queued: 3 }), evmRequest({ autoApprove: { label: 'Swaps', active: true, reason: 'daily_count_reached' } }), evmRequest({ autoApprovePaused: true }), evmRequest({ bytes: new Uint8Array([0x02, 0xc0]) })]) {
+        send(r);
+        named('Partner App');
+      }
+      // The pill only while more are waiting.
+      send(evmRequest());
+      expect(head()?.querySelector('.queue-pill')).toBeNull();
+      send(evmRequest({ position: 1, queued: 2 }));
+      expect(head()?.querySelector('.queue-pill')?.textContent).toBe('Request 1 of 2');
+    });
+
+    it('the tile: the name’s first letter or digit, capitalised; a plain mark for "Unnamed app" or a name that starts otherwise', () => {
+      const tile = () => head()?.querySelector('.app-tile');
+      send(evmRequest({ appName: 'coffee Club' }));
+      expect(tile()?.textContent).toBe('C');
+      expect(tile()?.classList.contains('no-letter')).toBe(false);
+      send(evmRequest({ appName: 'élan' }));
+      expect(tile()?.textContent).toBe('É');
+      send(evmRequest({ appName: '7 Seas' }));
+      expect(tile()?.textContent).toBe('7');
+      for (const appName of ['★ Stars', '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23']) {
+        send(evmRequest({ appName }));
+        expect(head()?.querySelector('p.app-name strong')?.textContent, appName).toBe(appName.startsWith('0x') ? 'Unnamed app' : appName);
+        expect(tile()?.textContent, appName).toBe('');
+        expect(tile()?.classList.contains('no-letter')).toBe(true);
+        expect(tile()?.querySelector('svg')).not.toBeNull();
+      }
+      named('Unnamed app');
+    });
+
+    it('a logo sits inside the tile, inside the box, at the page’s fixed size; one that fails to load leaves the letter', () => {
+      page.stop();
+      resetDom();
+      start({ ...ENV, filesOrigin: FILES });
+      send(evmRequest({ logoUrl: LOGO }));
+      const img = document.querySelector('img.app-logo')!;
+      expect(img.parentElement?.matches('header.app.app-head > .app-tile')).toBe(true);
+      expect([img.getAttribute('width'), img.getAttribute('height'), img.getAttribute('alt')]).toEqual(['32', '32', '']);
+      expect(img.parentElement?.textContent).toBe('P');
+      img.dispatchEvent(new Event('error'));
+      expect(document.querySelector('img.app-logo')).toBeNull();
+      expect(head()?.querySelector('.app-tile')?.textContent).toBe('P');
+    });
+
+    it('the consent window keeps its header (not in this pass)', () => {
+      send(consentRequest());
+      expect(document.querySelector('header.app.app-head')).toBeNull();
+      expect(document.querySelector('header.app > p')?.textContent).toBe('From Partner App');
+    });
+  });
+
   it('batch C15: shows the session’s Support ID, as text, in the details right after the whole account (D808, D859); none without one', () => {
     const r = evmRequest({ supportId: 'HANA-2750-G5HM' });
     send(r);
@@ -265,9 +416,13 @@ describe('/approve', () => {
     expect(account?.querySelector('dd > code.id-full')?.textContent).toBe(EVM);
     expect(account?.querySelector('dd button.copy-account')?.textContent).toBe('Copy');
     expect(account?.nextElementSibling).toBe(line);
-    expect(document.querySelector('p.account')?.textContent).toBe(`Your account: ${shortId(EVM)} ${EVM} (Ethereum-style)`);
-    expect(document.querySelector('p.account code.short-id')?.getAttribute('aria-hidden')).toBe('true');
-    expect(document.querySelector('p.account .sr-only')?.textContent).toBe(` ${EVM}`);
+    // D974: the account is a row among the facts (network, fee), its short form and its chain.
+    expect(document.querySelector('p.account')).toBeNull();
+    const facts = document.querySelector('dl.summary-facts');
+    expect(facts?.querySelector('dt')?.textContent).toBe('Your account');
+    expect(facts?.querySelector('dd')?.textContent).toBe(`${shortId(EVM)} ${EVM} (Ethereum-style)`);
+    expect(facts?.querySelector('dd code.short-id')?.getAttribute('aria-hidden')).toBe('true');
+    expect(facts?.querySelector('dd .sr-only')?.textContent).toBe(` ${EVM}`);
     expect(line?.textContent).toBe(`Support ID HANA-2750-G5HM ${SUPPORT_ID_HINT}`);
     expect(line?.querySelector('code')?.textContent).toBe('HANA-2750-G5HM');
     // Decoration only: the digest binds the request, not the code.
@@ -789,7 +944,7 @@ describe('/approve', () => {
         expect(pageText()).not.toContain(TEST_APP_NOTE);
       }
       expect(NO_NETWORK_TEST_APP_NOTE).toBe(
-        'This app is a test version, but your signature counts on every network, real-money ones included. Sign only if you agree with what the message says, and don’t keep real money in this account.',
+        'Test app, but your signature counts on every network, real-money ones included. Sign only if you agree with what the message says, and don’t keep real money in this account.',
       );
     });
 
@@ -851,7 +1006,7 @@ describe('/approve', () => {
         }
       }
       expect(UNREADABLE_NO_NETWORK_NOTE).toBe('Your signature counts on every network, real-money ones included. Sign only if you know why you’re signing it.');
-      expect(UNREADABLE_NO_NETWORK_TEST_APP_NOTE).toBe('This app is a test version, but your signature counts on every network, real-money ones included. Sign only if you know why you’re signing it, and don’t keep real money in this account.');
+      expect(UNREADABLE_NO_NETWORK_TEST_APP_NOTE).toBe('Test app, but your signature counts on every network, real-money ones included. Sign only if you know why you’re signing it, and don’t keep real money in this account.');
     });
 
     it('a readable message has no amber box and no raw form (unchanged)', () => {
@@ -872,7 +1027,7 @@ describe('/approve', () => {
   it('says a test app signs only for test networks (D39), on requests and the consent screen; nothing for a live app', () => {
     send(evmRequest({ testApp: true }));
     expect(pageText()).toContain(TEST_APP_NOTE);
-    expect(TEST_APP_NOTE).toMatch(/only with test money/u);
+    expect(TEST_APP_NOTE).toMatch(/test money only/u);
     send(evmRequest());
     expect(pageText()).not.toContain(TEST_APP_NOTE);
     send(consentRequest({ testApp: true }));
@@ -916,7 +1071,7 @@ describe('/approve', () => {
 
   it('shows why a request was not auto-approved, and "Stop auto-approving" while a consent is active', () => {
     send(evmRequest({ autoApprove: { label: 'Swaps on Example', active: true, reason: 'contract_not_listed' } }));
-    expect(pageText()).toContain('Partner App usually signs these without asking, but this one is outside what you allowed, so please check it yourself. Why: it uses a program you didn’t allow.');
+    expect(pageText()).toContain('Auto-approve for Partner App didn’t cover this one, so check it yourself. Why: it uses a program you didn’t allow.');
     const stop = document.querySelector('button.link');
     expect(stop?.textContent).toBe('Stop auto-approving');
     click(stop);
@@ -1378,6 +1533,39 @@ describe('/approve after an answer (D471)', () => {
     click(secondary());
     expect(results()[0]).toMatchObject({ approved: false });
     expect(heading()).toBe('Rejected');
+  });
+
+  it('D967 (2026-12-04): an app name shaped like a wallet address reads “Unnamed app” beside the website; the request is answered as before', () => {
+    const name = 'Pay 0x9f1e4b7a0c3d5e6f8a1b2c3d4e5f6a7b8c9d0e1f';
+    const r = evmRequest({ appName: name, autoApprove: { label: 'Swaps', active: true, reason: 'daily_count_reached' } });
+    send(r);
+    expect(pageText()).toContain('From Unnamed app');
+    expect(document.querySelector('header.app')?.textContent).toContain(PARTNER);
+    // D970 (2026-12-07): the header says "Unnamed app"; a sentence says "This app" or "this app", in plain words. D974:
+    // the title doesn't name the app (the header does).
+    expect(document.querySelector('h2.summary-headline')?.textContent).toBe('Send 1 ETH to your account');
+    expect(document.querySelector('p.note.out-of-policy')?.textContent).toMatch(/^Auto-approve for this app didn’t cover this one/u);
+    expect(document.querySelector('p.note.out-of-policy strong')).toBeNull();
+    expect(document.body.innerHTML).not.toContain('9f1e');
+    // Only the name shown changed: Approve answers with the digest of the request itself.
+    arm();
+    click(primary());
+    expect(results()[0]).toMatchObject({ approved: true, digest: approvalDigest(digestInput(r)) });
+    expect(pageText()).toContain('You can go back to this app.');
+    expect(pageText()).not.toContain('back to Unnamed app');
+    expect(document.body.innerHTML).not.toContain('9f1e');
+  });
+
+  it('D967 (2026-12-04): the consent screen names such an app “Unnamed app” too, and Allow still answers', () => {
+    send(consentRequest({ appName: '9f1e 4b7a 0c3d 5e6f 8a1b 2c3d 4e5f 6a7b 8c9d 0e1f' }));
+    expect(pageText()).toContain('From Unnamed app');
+    expect(pageText()).toContain('Unnamed app at ');
+    expect(pageText()).toContain('Approvals made under these rules go to this app.');
+    expect(document.querySelector('header.app')?.textContent).toContain(PARTNER);
+    expect(document.body.innerHTML).not.toContain('9f1e');
+    arm();
+    click(primary());
+    expect(results()[0]).toMatchObject({ allowed: true });
   });
 
   it('the app’s name is text only: markup in it is not parsed, and it is bidi-isolated in a <strong>', () => {
@@ -1884,7 +2072,7 @@ describe('/approve opened by the partner page in the click (D99)', () => {
   it('shows and answers a request from the authenticated vault frame exactly as when the vault opened it', () => {
     const r = evmRequest({ position: 2, queued: 3 });
     send(r, ENV.vaultOrigin, vaultFrame);
-    expect(pageText()).toContain('Request 2 of 3 from Partner App');
+    expect(document.querySelector('header.app p.queue-pill')?.textContent).toBe('Request 2 of 3');
     arm();
     click(primary());
     const [result] = results();
@@ -2148,7 +2336,7 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
     });
     send(baseRequest());
     expect(pageText()).toContain(MAINNET_DEMO_BANNER);
-    expect(pageText()).toContain('This can move about $8.01, fees included. Journear’s limit is $9.99 each time.');
+    expect(pageText()).toContain('This can move about $8.01 with fees. Journear’s limit is $9.99 each time.');
     expect(pageText()).not.toContain(TEST_APP_NOTE);
     expect(document.querySelector('.mainnet-demo')?.getAttribute('role')).toBe('alert');
     await settle();
@@ -2216,7 +2404,7 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
       startDemo(balances);
       send(baseRequest({ demoPrices: LIVE_PRICES }));
       // 0.001 ETH at $2,251.7985, plus the 100,000 wei fee: $2.2517985…
-      expect(pageText()).toContain('This can move about $2.26, fees included. Journear’s limit is $9.99 each time.');
+      expect(pageText()).toContain('This can move about $2.26 with fees. Journear’s limit is $9.99 each time.');
       await settle();
       expect(pageText()).toContain('This account holds about $4.28.');
     });

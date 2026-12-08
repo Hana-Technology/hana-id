@@ -57,30 +57,39 @@ describe('the vectors from the independent implementation', () => {
     // The vector key, in force an hour before the vectors' timestamp (a confirmation's bare write: any date).
     const k = await seedKey({ id: vectors.key.keyId, pair: { privateKey: undefined as unknown as CryptoKey, publicRaw, thumbprint: vectors.key.thumbprint }, activeFrom: vectors.timestampMs - HOUR });
     const now = vectors.timestampMs + 1000;
-    const deliverCase = async (name: string) => {
-      const c = vectors.cases.find((x) => x.name === name)!;
-      const headers = new Headers(c.headers as Record<string, string>);
-      headers.set('cf-connecting-ip', freshIp());
-      return read(await deliver(new Request(`https://api.test${c.path}`, { method: c.method, headers, ...(c.method === 'POST' ? { body: c.body } : {}) }), now));
-    };
-    const get = await deliverCase('get');
-    expect(get.status).toBe(200);
-    expect(get.body).toMatchObject({ keyId: k.id, orgId: k.org, scopes: [k.scope], thumbprint: vectors.key.thumbprint });
-    const high = vectors.cases.find((c) => c.name === 'high_s')!;
-    expect(high.highS).toBe(true);
-    expect((await deliverCase('high_s')).status).toBe(200);
-    for (const name of ['der', 'other_env_name', 'other_signer_account']) {
-      const r = await deliverCase(name);
-      expect(r.status, name).toBe(401);
-      expect(r.body.code).toBe('unauthenticated');
+    // This isolate's clock at the vectors' time too (after the key is seeded on the real one, as D1's rules want): the
+    // vectors are signed at a fixed time (2027-01-15 08:00 UTC), and the key's nonce object reads its own clock (the
+    // greatest of it and the caller's, D935), which on the real one would call every request stale from a minute after it.
+    // Undone however the test ends (as home-identity.test.ts's gateAtNow): the other tests run on the real clock.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      const deliverCase = async (name: string) => {
+        const c = vectors.cases.find((x) => x.name === name)!;
+        const headers = new Headers(c.headers as Record<string, string>);
+        headers.set('cf-connecting-ip', freshIp());
+        return read(await deliver(new Request(`https://api.test${c.path}`, { method: c.method, headers, ...(c.method === 'POST' ? { body: c.body } : {}) }), now));
+      };
+      const get = await deliverCase('get');
+      expect(get.status).toBe(200);
+      expect(get.body).toMatchObject({ keyId: k.id, orgId: k.org, scopes: [k.scope], thumbprint: vectors.key.thumbprint });
+      const high = vectors.cases.find((c) => c.name === 'high_s')!;
+      expect(high.highS).toBe(true);
+      expect((await deliverCase('high_s')).status).toBe(200);
+      for (const name of ['der', 'other_env_name', 'other_signer_account']) {
+        const r = await deliverCase(name);
+        expect(r.status, name).toBe(401);
+        expect(r.body.code).toBe('unauthenticated');
+      }
+      // A replay of the GET vector: its nonce is held.
+      expect((await deliverCase('get')).status).toBe(409);
+      // The POST with an Idempotency-Key stops the key; the other POST then finds no key in force.
+      const stop = await deliverCase('post_idempotency');
+      expect(stop.status).toBe(200);
+      expect(await keyRow(k.id)).toMatchObject({ status: 'revoked', revoked_by_kind: 'platform', revoked_by: k.id });
+      expect((await deliverCase('post_body')).status).toBe(401);
+    } finally {
+      clock.mockRestore();
     }
-    // A replay of the GET vector: its nonce is held.
-    expect((await deliverCase('get')).status).toBe(409);
-    // The POST with an Idempotency-Key stops the key; the other POST then finds no key in force.
-    const stop = await deliverCase('post_idempotency');
-    expect(stop.status).toBe(200);
-    expect(await keyRow(k.id)).toMatchObject({ status: 'revoked', revoked_by_kind: 'platform', revoked_by: k.id });
-    expect((await deliverCase('post_body')).status).toBe(401);
   });
 
   it('the query vector: the API’s message for it is the generator’s and verifies (its route is piece P4’s)', async () => {
@@ -935,13 +944,15 @@ describe('F1: the self-revoke skips the limits only when it can stop the key', (
     const now = freshNow();
     const bodies = ['{"bad":1}', '[]', 'not json', JSON.stringify({ reason: 'x'.repeat(201) })];
     const statuses: number[] = [];
-    // D953: the minute's 60, then one more of each invalid body (before, 120 requests: the 60 past the limit were the
-    // same four bodies 15 times each, and the real handler's requests timed the test out at 30 s in a loaded verify).
-    const tries = PLATFORM_REQUEST_LIMITS.perKeyPerMinute + bodies.length;
+    // The key's windows filled to four short of the minute's 60 in its own object (as the handler names it), then one of
+    // each invalid body through the handler is counted (400, recorded) and one more of each is refused (429, not
+    // stored). D953 cut the handler's requests from 120 to 64; 64 still timed the test out at 30 s in a loaded verify
+    // (2026-12-07): the counting is the windows', the handler's part is the last few.
+    expect(await placedStub(env, env.RATE_LIMITER, `platform:key:${k.id}`).hit([...PLATFORM_WINDOWS.key], now, PLATFORM_REQUEST_LIMITS.perKeyPerMinute - bodies.length)).toEqual({ ok: true });
+    const tries = 2 * bodies.length;
     for (let i = 0; i < tries; i++) statuses.push((await send(k, { now: now + i * 300, method: 'POST', path: '/v1/platform/credential/revoke', body: bodies[i % 4] })).status);
-    expect(statuses.filter((x) => x === 400)).toHaveLength(PLATFORM_REQUEST_LIMITS.perKeyPerMinute);
-    expect(statuses.slice(PLATFORM_REQUEST_LIMITS.perKeyPerMinute)).toEqual(bodies.map(() => 429));
-    expect(await callsOf(k.id)).toHaveLength(PLATFORM_REQUEST_LIMITS.perKeyPerMinute);
+    expect(statuses).toEqual([...bodies.map(() => 400), ...bodies.map(() => 429)]);
+    expect(await callsOf(k.id)).toHaveLength(bodies.length);
     expect((await keyRow(k.id)).status).toBe('active');
     // A valid self-revoke still stops it at once, the key's minute full or not.
     expect((await send(k, { now: now + 40_000, method: 'POST', path: '/v1/platform/credential/revoke' })).status).toBe(200);

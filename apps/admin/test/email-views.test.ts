@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LINK_JUMP_ALERT_STATE, runLinkJumpAlert } from '../src/link-alerts.ts';
 import worker from '../src/index.ts';
 import { Budget } from '../src/mail.ts';
-import { ADMIN, FakeEmail, adminRequest, downBinding, emailChain, envWith, json, newOpsData, memoryOps, seedHotApp, setNearDown, staffJwt, stubNetwork } from './helpers.ts';
+import { ADMIN, FakeEmail, adminRequest, dayHeadroom, downBinding, emailChain, envWith, json, newOpsData, memoryOps, seedHotApp, setNearDown, staffJwt, stubNetwork } from './helpers.ts';
 
 beforeEach(async () => {
   await stubNetwork();
@@ -39,6 +39,8 @@ describe('GET /api/email/issuer (D446, D448)', () => {
   });
 
   it('answers the issuer’s counters, the app names, the signer policy and the KMS note; empty is empty', async () => {
+    // Rows of the real UTC day, read back through the issuer's and the API's own clocks: one day for the whole test.
+    await dayHeadroom();
     const app = await seedHotApp();
     chainPolicy();
     const nowS = Math.floor(Date.now() / 1000);
@@ -106,6 +108,8 @@ describe('GET /api/email/links (D445, D448)', () => {
   }
 
   it('is staff only and answers the app’s counts per day, marking a jump over the 7-day median', async () => {
+    // Rows of the real UTC day, read back through the issuer's and the API's own clocks: one day for the whole test.
+    await dayHeadroom();
     expect((await adminRequest('/api/email/links', { jwt: null })).status).toBe(401);
     const quiet = await seedHotApp();
     const busy = await seedHotApp();
@@ -132,6 +136,8 @@ describe('the link-rate alert (15-minute cron, D448)', () => {
   const senderOf = () => new FakeEmail();
 
   async function jumpedApp() {
+    // Rows of the real UTC day, read back through the API's own clock by the alert: one day for the rest of the test.
+    await dayHeadroom();
     const app = await seedHotApp();
     const now = Date.now();
     for (let d = 1; d <= 7; d++) await env.HOT_DB.prepare('INSERT INTO link_usage (app_id, day, proposed) VALUES (?1, ?2, 2)').bind(app.id, new Date(now - d * 86_400_000).toISOString().slice(0, 10)).run();

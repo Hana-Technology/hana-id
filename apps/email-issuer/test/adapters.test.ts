@@ -14,8 +14,11 @@ import { OutboxSender } from '../src/outbox.ts';
 import { SENDGRID_URL, SendGridSender, issuerCategory, parseFrom } from '../src/sendgrid.ts';
 import { ISSUER_CATEGORIES, derToP1363 } from '../src/webhook.ts';
 import { STAFF_NOTES } from '../src/handlers.ts';
-import { captureLogs, decodeToken, env, harness, mailboxObject, seedApp, sessionCommitment, staffHarness, uid } from './helpers.ts';
+import { AHEAD, captureLogs, decodeToken, env, harness, mailboxObject, seedApp, sessionCommitment, staffHarness, uid } from './helpers.ts';
 
+const DAY = 86_400_000;
+/** A UTC morning a year ahead of the real clock (helpers.ts AHEAD), `days` on: never a fixed date. */
+const ahead = (days: number) => AHEAD + days * DAY + 8 * 3_600_000;
 const mail = codeMail({ to: 'a@example.com', code: '123456', appName: 'Wallet', authOrigin: 'https://auth.test', purpose: 'session' });
 
 describe('SendGrid sender', () => {
@@ -82,6 +85,12 @@ describe('SendGrid sender', () => {
     expect(displayAppName('Wallet')).toBe('Wallet');
     expect(displayAppName('Wal‮let')).toBeNull();
     expect(displayAppName('x'.repeat(65))).toBeNull();
+    // D967 (extended 2026-12-04): a stored name shaped like a wallet address is not named either.
+    expect(displayAppName('0x2c7536E3605D9C16a7a3D7b1898e529396a65c23')).toBeNull();
+    const addressNamed = codeMail({ to: 'a@example.com', code: '654321', appName: '2c75 36e3 605d 9c16 a7a3 d7b1 898e 5293 96a6 5c23', authOrigin: 'https://auth.test', purpose: 'session' });
+    expect(addressNamed.subject).toBe('Your sign-in code');
+    expect(addressNamed.text).toContain('sign in to an app');
+    expect(addressNamed.text).not.toContain('2c75');
     const unsafe = codeMail({ to: 'a@example.com', code: '654321', appName: 'Evil​', authOrigin: 'https://auth.test', purpose: 'session' });
     expect(unsafe.subject).toBe('Your sign-in code');
     expect(unsafe.text).toContain('sign in to an app');
@@ -137,7 +146,7 @@ describe('staff routes (admin/*) behind Cloudflare Access', () => {
 
   it('unlock: mails a one-time grant to the address (staff never see it), clears nothing; capped; audited first (M3)', async () => {
     const { h, ask } = await staffHarness();
-    h.clock.now = Date.UTC(2027, 0, 20, 8);
+    h.clock.now = ahead(0);
     const app = await seedApp(h);
     const victim = `u${uid().replace(/[^a-z0-9]/gu, '')}@example.com`;
     // 18 failed checks from four requesters trip the backstop: a new requester is refused.
@@ -179,18 +188,18 @@ describe('staff routes (admin/*) behind Cloudflare Access', () => {
     // One a day per mailbox, three in 30 days.
     expect((await ask('/v1/email/admin/unlock', { email: victim, ticket: 'SUP-78' })).status).toBe(429);
     for (const days of [1, 2]) {
-      h.clock.now = Date.UTC(2027, 0, 20 + days, 8);
+      h.clock.now = ahead(days);
       expect((await ask('/v1/email/admin/unlock', { email: victim, ticket: `SUP-8${days}` })).status).toBe(200);
     }
-    h.clock.now = Date.UTC(2027, 0, 23, 8);
+    h.clock.now = ahead(3);
     expect((await ask('/v1/email/admin/unlock', { email: victim, ticket: 'SUP-90' })).status).toBe(429);
-    h.clock.now = Date.UTC(2027, 1, 20, 8);
+    h.clock.now = ahead(31);
     expect((await ask('/v1/email/admin/unlock', { email: victim, ticket: 'SUP-91' })).status).toBe(200);
   });
 
   it('only the mailed token’s start passes a drained mailbox, never the attacker’s; given back on failure; one-time (M1, scan 1)', async () => {
     const { h, ask } = await staffHarness();
-    h.clock.now = Date.UTC(2027, 0, 21, 8);
+    h.clock.now = ahead(1);
     const app = await seedApp(h);
     const victim = `g${uid().replace(/[^a-z0-9]/gu, '')}@gmail.com`;
     let n = 0;
@@ -260,6 +269,8 @@ describe('staff routes (admin/*) behind Cloudflare Access', () => {
 
   it('revoke-tickets: an address’s device tickets stop counting; capped; audited first', async () => {
     const { h, ask } = await staffHarness();
+    // The cap is one revocation a UTC day and the test moves a second on: from a morning, never across a midnight.
+    h.clock.now = ahead(0);
     const app = await seedApp(h);
     const a = `r${uid().replace(/[^a-z0-9]/gu, '')}@example.com`;
     const s = (await (await h.call('/v1/email/start', { pk: app.pk, email: a, purpose: 'session', commitment: sessionCommitment(app.scope, h.clock.now).json })).json()) as { challengeId: string };

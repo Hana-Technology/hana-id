@@ -22,7 +22,8 @@ export async function expectPlainWindow(popup: Page): Promise<void> {
     return {
       reviewed: req.hasAttribute('data-reviewed'),
       words: copy.join(' ').replace(/\s+/gu, ' '),
-      shorts: all('code.short-id').map((c) => ({ text: c.textContent ?? '', hidden: c.getAttribute('aria-hidden') === 'true' })),
+      // The user's own account (D974: a row among the facts) is shown short; its whole value is in the details' row.
+      shorts: all('code.short-id:not(.own-account)').map((c) => ({ text: c.textContent ?? '', hidden: c.getAttribute('aria-hidden') === 'true' })),
       fulls: all('dl.id-rows dd').map((dd) => dd.textContent ?? ''),
     };
   });

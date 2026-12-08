@@ -50,7 +50,7 @@ export type EventKind = 'evm_relay_budget_high' | 'evm_relay_balance_low' | 'evm
 /** One security event per fixed id (`kind` and `idParts`). Amounts, counts and chain ids only. Never throws. */
 export async function noteEvent(env: Env, ctx: { requestId?: string; endpoint?: string } | null, kind: EventKind, idParts: string[], detail: Record<string, unknown>, now: number): Promise<void> {
   try {
-    await env.DB.prepare('INSERT OR IGNORE INTO security_events (id, detected_at, kind, detail_json) VALUES (?1, ?2, ?3, ?4)')
+    await env.DB.prepare('INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (id) DO NOTHING')
       .bind(await eventId(kind, ...idParts), now, kind, JSON.stringify(detail))
       .run();
   } catch {

@@ -46,9 +46,9 @@ test.describe('the approval window in a real browser (D876, D878)', () => {
     await popup.setViewportSize(PHONE);
 
     // The counterparty row: the exact address, on one line at a phone's width (label above it).
-    const to = popup.locator('h2.summary-headline + dl.id-rows dd code.id-full');
+    const to = popup.locator('section.moves dl.id-rows dd code.id-full');
     await expect(to).toHaveText(RECIPIENT);
-    expect(await lineTexts(popup, 'h2.summary-headline + dl.id-rows dd code.id-full')).toEqual([RECIPIENT]);
+    expect(await lineTexts(popup, 'section.moves dl.id-rows dd code.id-full')).toEqual([RECIPIENT]);
 
     // The line under the buttons: "One moment…", then the mouse line, then nothing; the buttons never move.
     const approveBtn = popup.getByRole('button', { name: 'Approve', exact: true });

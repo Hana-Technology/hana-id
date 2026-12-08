@@ -299,15 +299,15 @@ test('a link that took effect: listed with where to remove it; removed from its 
   expect(await sectionButtons(home)).toEqual(['Show again']);
   await shot(home, 'home-sign-ins-member', browserName);
 
-  // The email's own sign-in asks first (D865); Remove, its confirmation, one more code.
+  // The email's own sign-in asks first (D865); "I didn't do this" (D961), its confirmation, one more code.
   const p = page.waitForEvent('popup');
   await clickAction(page, 'member', 'loginWith', { method: 'email' });
   const popup = await p;
   await emailCode(popup, to);
   await expect(popup.locator('#member-link')).toBeVisible();
   expect(await peek(page, 'member')).toMatchObject({ state: 'pending' });
-  await popup.click('#member-remove');
-  await expect(popup.locator('h1')).toHaveText('Remove this email from that wallet?');
+  await popup.click('#member-not-me');
+  await expect(popup.locator('h1')).toHaveText('Remove this email address from this wallet?');
   await shot(popup, 'remove-confirmation', browserName);
   const before = await codeCount(to);
   await popup.click('#member-remove-confirm');
@@ -334,7 +334,7 @@ test('a link that took effect: listed with where to remove it; removed from its 
   await home2.goto(`${AUTH_ORIGIN}/home`);
   await homeEmailSignIn(home2, to);
   await openApp(home2, scopeId, name);
-  await expect(home2.locator('#home-address-stellar')).toHaveText(own.stellar);
+  await expect(home2.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden');
   await home2.locator('#home-sign-ins-show').click();
   await expect(signInRows(home2)).toHaveCount(1);
   await expect(signInRows(home2).first()).toHaveAttribute('data-kind', 'email');

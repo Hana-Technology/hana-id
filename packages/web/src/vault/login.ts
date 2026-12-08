@@ -285,6 +285,11 @@ export interface LoginContext {
   progress(stage: LoginStage): void;
   /** A banner's Cancel or Remove went through after the login (the vault tells the partner, `linkChanged`). */
   linkRemoved?(provider: string): void;
+  /**
+   * A link change (a cancel or a removal) was relayed, whatever its answer: the vault drops its cached list of the
+   * wallet's sign-in methods and tells the app's other tabs to drop theirs (`links`).
+   */
+  linksChanged?(): void;
   /** The split fallback (/v1/sessions then /v1/derive counter 1) until the ship gate decides. */
   flow: 'combined' | 'split';
   /** Monotonic ms (performance.now) for per-stage timings (pk_test_ apps only). */
@@ -1024,11 +1029,13 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         path = loginPath(config.scopeId, judged.pathIdentity.provider as 'google' | 'email', judged.pathIdentity.sub, KEY_INDEX);
         linkedRef = judged.joiner;
       } else {
-        path = await this.ownPath(who.ref).catch((e: unknown) => {
+        const own = await this.ownPath(who.ref).catch((e: unknown) => {
           throw this.linkWaiting(e, who);
         });
-        // D865: an active member's own notice, before anything opens the shared wallet.
-        await this.memberNotice(who, path);
+        path = own.path;
+        // D865: an active member's own notice, before anything opens the shared wallet, from the view that path came
+        // from (D962: no second read that could fail and skip it).
+        await this.memberNotice(who, path, own.view);
       }
       // D263: a silent change of the root this device last opened for this identity, other than a link activating
       // (own → member, confirmed on both providers above), is confirmed on both providers again.
@@ -1067,7 +1074,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       mark('chain');
 
       // Step 10: decrypt with the pairing check against the pinned key, for the path the vault computed (a link that
-      // activated meanwhile moved the session to the root's path: re-read once, D-spec "Sessions").
+      // changed meanwhile moved the session's path: re-read once, D-spec "Sessions"; only a move back to the identity's
+      // own path is taken, D962).
       let s: Bytes;
       let pathMoved = false;
       try {
@@ -1075,6 +1083,12 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       } catch {
         const moved = link ? null : await this.movedPath(sessionKey, who.ref, path);
         if (!moved) throw fail('pairing_failed', 'The key failed its check against the pinned network key');
+        // D962: a path that moved to another identity's wallet (a link that took effect meanwhile, or a primary RPC
+        // that said "own" at first) would open that shared wallet without the member's notice. Refuse instead, before
+        // the key is read: the next sign-in reads the member view and asks.
+        if (!sameRef(pathOwner(moved) as IdentityRef, who.ref)) {
+          throw fail('api_unavailable', 'The wallet this sign-in opens changed during the sign-in; try again', { reason: 'identity_unchecked' });
+        }
         try {
           s = decryptCkd(result, appKey.a, ckdAppId(env.signer, moved), env.ckdNetworkKey);
           path = moved;
@@ -1365,9 +1379,10 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
 
   /**
    * The path a session of `self` derives (batch 7): its own, or its account root's, which must then be confirmed on
-   * both providers (D263); a pending member is refused.
+   * both providers (D263); a pending member is refused. With the view it came from (D962: the member's notice reads
+   * that one, not a second read).
    */
-  private async ownPath(self: IdentityRef): Promise<string> {
+  private async ownPath(self: IdentityRef): Promise<{ path: string; view: IdentityView }> {
     const view = await this.identityOf(self);
     let p;
     try {
@@ -1380,7 +1395,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     }
     if (p.kind === 'unsupported') throw fail('login_method_unavailable', 'This wallet’s sign-in method isn’t supported here', { reason: 'root_unsupported' });
     if (p.linked) await this.confirmed(self, view, p.identity);
-    return loginPath(this.ctx.config.scopeId, p.identity.provider, p.identity.sub, KEY_INDEX);
+    return { path: loginPath(this.ctx.config.scopeId, p.identity.provider, p.identity.sub, KEY_INDEX), view };
   }
 
   /** `get_identity` of `self` on the vault's RPC, its key checked against the one computed here (W-L2). */
@@ -1473,7 +1488,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
 
   /**
    * After a pairing failure: the path the contract gave the session, if `get_identity` now names it for this
-   * identity (a link activated between the read and the transaction); else null.
+   * identity (a link changed between the read and the transaction); else null. The caller takes it only when it is
+   * the identity's own (D962: a root's path would open the shared wallet without the member's notice).
    */
   private async movedPath(sessionKey: SessionKey, self: IdentityRef, used: string): Promise<string | null> {
     let s: SessionView | null;
@@ -1535,21 +1551,19 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    * login goes on; a device that kept this link answers at once) or `remove`: the login ends (`login_cancelled`,
    * `data.reason: 'link_remove'`) and `MemberRemove` takes the channel for the removal's own proof, with its own wait.
    * Nothing is asked of an identity on its own path, a login that just made its link (its banner says so), or a login
-   * without the channel. The root's own read can't be had: the notice is skipped (the login goes on as before).
+   * without the channel. D962: `view` is the one `ownPath` resolved the path from and confirmed on both providers (no
+   * second read, so no failed read can skip the notice); a view that doesn't say this identity is an active member of
+   * the path's owner, since a known time, refuses the sign-in (`api_unavailable`) rather than skip the notice.
    */
-  private async memberNotice(who: Who, path: string): Promise<void> {
+  private async memberNotice(who: Who, path: string, view: IdentityView): Promise<void> {
     const follow = this.follow;
     const root = pathOwner(path);
-    if (!follow || !root || sameRef(root, who.ref)) return;
+    if (!root) throw fail('api_unavailable', 'The sign-in’s path names no identity', { reason: 'identity_unchecked' });
+    if (!follow || sameRef(root, who.ref)) return;
     const scopeId = this.ctx.config.scopeId;
-    let view: IdentityView;
-    try {
-      view = await this.identityOf(who.ref);
-    } catch {
-      this.check();
-      return;
+    if (view.status !== 'member' || !view.root || !sameRef(view.root, root) || view.effectiveAtMs === null) {
+      throw fail('api_unavailable', 'The NEAR view of this sign-in method doesn’t match the wallet it opens', { reason: 'identity_unchecked' });
     }
-    if (view.status !== 'member' || !view.root || !sameRef(view.root, root) || view.effectiveAtMs === null) return;
     const rootKey = identityKeyHex(scopeId, root.provider, root.sub);
     const how = await this.memberLinkHow(who, root, view.key);
     if (how === 'silent') return;
@@ -1966,7 +1980,7 @@ class Afterword {
         return;
       }
       try {
-        await this.ctx.api.linkChange(action.kind, { jwt: answer.idToken, memberKey: action.memberKey, epoch: action.epoch, salt: Array.from(action.salt) });
+        await relayLinkChange(this.ctx, action.kind, { jwt: answer.idToken, memberKey: action.memberKey, epoch: action.epoch, salt: Array.from(action.salt) });
       } catch (e) {
         const code = e instanceof ApiError && /^[a-z_]{1,64}$/u.test(e.code) ? (e.code === 'contract_rejected' ? 'link_refused' : e.code) : 'api_unavailable';
         await this.follow.notice({ t: 'stop', code });
@@ -2042,6 +2056,14 @@ class Afterword {
     }
     return null;
   }
+}
+
+/**
+ * Relays a link change (a banner's Cancel or Remove, D864's cancel, D865's removal). Whatever the answer, the vault and
+ * the app's other tabs then drop their cached sign-in methods: a failed relay may still have landed (a lost answer).
+ */
+function relayLinkChange(ctx: LoginContext, kind: 'cancel' | 'unlink', body: Parameters<LoginContext['api']['linkChange']>[1]): Promise<void> {
+  return ctx.api.linkChange(kind, body).finally(() => ctx.linksChanged?.());
 }
 
 /** The scope's email client, the on-chain email keys and the signer policy, read now (an email proof's check). */
@@ -2129,7 +2151,7 @@ class LinkWaiting {
         return;
       }
       try {
-        await ctx.api.linkChange('cancel', { jwt: answer.idToken, memberKey: offer.memberKey, epoch: offer.epoch, salt: Array.from(offer.salt) });
+        await relayLinkChange(ctx, 'cancel', { jwt: answer.idToken, memberKey: offer.memberKey, epoch: offer.epoch, salt: Array.from(offer.salt) });
       } catch (e) {
         const code = e instanceof ApiError && /^[a-z_]{1,64}$/u.test(e.code) ? (e.code === 'contract_rejected' ? 'link_refused' : e.code) : 'api_unavailable';
         // A failure may still have landed (a lost answer), or the link activated meanwhile: the chain says which.
@@ -2274,7 +2296,7 @@ class MemberRemove {
         return;
       }
       try {
-        await ctx.api.linkChange('unlink', { jwt: answer.idToken, memberKey, epoch, salt: Array.from(salt) });
+        await relayLinkChange(ctx, 'unlink', { jwt: answer.idToken, memberKey, epoch, salt: Array.from(salt) });
       } catch (e) {
         const code = e instanceof ApiError && /^[a-z_]{1,64}$/u.test(e.code) ? (e.code === 'contract_rejected' ? 'link_refused' : e.code) : 'api_unavailable';
         // A failure may still have landed (a lost answer): the chain says which.

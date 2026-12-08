@@ -4,7 +4,8 @@
 // at each step, concurrency, the caps, the daily backstop, RPC failures on the read endpoint and on the fallback, and
 // no key, raw transaction or URL in a log or an error. Each object gets its own config (EVM_SPONSOR for the local chain
 // 31337 in a `local*` env, a test relayer key) by replacing its instance's env, as test/near-relay.test.ts does; after
-// a crash the new instance gets it again. The test clock starts in 2027, so no alarm fires on its own: tests run them.
+// a crash the new instance gets it again. The test clock starts a year ahead of the real one, so no alarm fires on its
+// own: tests run them.
 import { type ExecuteInput, SPONSOR_DELEGATES, type SignedAuthorization, encodeExecuteCalldata, executeDigest, signAuthorization, signExecute, signSponsorTx } from '@hana-id/core/evm-sponsor';
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { sha256 } from '@noble/hashes/sha256';
@@ -119,6 +120,12 @@ async function crash(stub: Stub, over: Partial<Env> = overlay()): Promise<Stub> 
 }
 
 let now = 0;
+/**
+ * The test clock's start: 08:00 UTC a year ahead of the real clock, never a fixed date. The objects' alarms are set from
+ * it, and the runtime rings at once an alarm the real clock has passed: from a fixed 2027-01-15 08:00 they would have
+ * rung by themselves from that time, under the tests' feet.
+ */
+const T0 = Math.floor(Date.now() / 86_400_000) * 86_400_000 + 365 * 86_400_000 + 8 * 3_600_000;
 const nowS = (): bigint => BigInt(Math.floor(now / 1000));
 const advance = (ms: number): void => void (now += ms);
 let executeNonce = 0n;
@@ -197,7 +204,7 @@ const WHO = 'staff@example.test';
 let chain: EvmMock;
 beforeEach(() => {
   forgetVerifiedChains();
-  now = 1_800_000_000_000;
+  now = T0;
   vi.spyOn(Date, 'now').mockImplementation(() => now);
   chain = new EvmMock({ chainId: CHAIN }).install();
 });

@@ -566,6 +566,18 @@ describe('window messages', () => {
     expect(ok({ label: 'Swaps', active: true, extra: 1 })).toBeNull();
   });
 
+  it('approve-request takes an optional "auto-approve is paused" flag: `true` only, and never beside an auto-approve note', () => {
+    const ok = (over: Record<string, unknown>) => parseWindowMessage({ ...APPROVE_REQUEST, ...over }, ['hana:approve-request']);
+    expect(ok({ autoApprovePaused: true })).toMatchObject({ autoApprovePaused: true });
+    expect(ok({})).not.toBeNull();
+    expect(ok({})).not.toHaveProperty('autoApprovePaused');
+    for (const bad of [false, 'true', 1, null, {}]) expect(ok({ autoApprovePaused: bad }), String(bad)).toBeNull();
+    expect(ok({ autoApprovePaused: true, autoApprove: { label: 'Swaps', active: true } })).toBeNull();
+    expect(ok({ autoApprovePaused: true, autoApprove: { label: 'Swaps', active: true, reason: 'contract_not_listed' } })).toBeNull();
+    // Only an approval request has it: a consent screen with the key is refused.
+    expect(parseWindowMessage({ ...VALID_WINDOW['hana:consent-request'], autoApprovePaused: true }, ['hana:consent-request'])).toBeNull();
+  });
+
   it('auth-params, approve-request, consent-request and export-context take an optional logo URL of the logo shape only (C11)', () => {
     const logo = `https://files.example/logos/app_abc/${'0f'.repeat(32)}.png`;
     for (const t of ['hana:auth-params', 'hana:approve-request', 'hana:consent-request', 'hana:export-context'] as const) {
@@ -840,5 +852,14 @@ describe('vault BroadcastChannel', () => {
     expect(parseVaultBroadcast({ v: 1, t: 'logout', prk: new Uint8Array(32) })).toBeNull();
     expect(parseVaultBroadcast({ v: 1, t: 'unlocked', ks: new Uint8Array(32) })).toBeNull();
     expect(parseVaultBroadcast({ t: 'logout' })).toBeNull();
+  });
+
+  it('`links` (a tab relayed a link change) carries nothing: any data with it is refused', () => {
+    expect(parseVaultBroadcast({ v: 1, t: 'links' })).toEqual({ v: 1, t: 'links' });
+    expect(parseVaultBroadcast({ v: 1, t: 'links', methods: [] })).toBeNull();
+    expect(parseVaultBroadcast({ v: 1, t: 'links', path: 's#google#1#0' })).toBeNull();
+    expect(parseVaultBroadcast({ v: 1, t: 'links', shareId: new Uint8Array(16) })).toBeNull();
+    expect(parseVaultBroadcast({ v: 2, t: 'links' })).toBeNull();
+    expect(parseVaultBroadcast({ t: 'links' })).toBeNull();
   });
 });

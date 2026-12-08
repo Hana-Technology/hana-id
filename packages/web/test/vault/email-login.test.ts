@@ -163,10 +163,15 @@ describe('an email login', () => {
   it('starts key export for an email wallet like a Google one (D246 lifted by batch 8b): the launcher opens /export', async () => {
     const t = await tab(emailBrowser());
     await emailLogin(t);
-    void t.request('hana_export', { chain: 'stellar' });
+    const reply = t.request('hana_export', { chain: 'stellar' });
     await waitLauncher(t, 'Export key in Journear Passport');
     t.launcher.click();
-    expect(t.opened.at(-1)?.url).toBe(`${ENV.authOrigin}/export`);
+    const w = t.opened.at(-1)!;
+    expect(w.url).toBe(`${ENV.authOrigin}/export`);
+    // The export window's hello gets its context, and the request ends there (export.test.ts has the rest).
+    t.dispatch({ data: { v: 1, t: 'hana:export-hello' }, origin: ENV.authOrigin, source: w });
+    expect(await w.next('hana:export-context')).toMatchObject({ chain: 'stellar' });
+    expect((await reply).result).toBeNull();
   });
 
   it.each([

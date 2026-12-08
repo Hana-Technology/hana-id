@@ -46,6 +46,9 @@
 //   string, and no partner string becomes a link.
 // - The page drops its opener at load, refuses to run framed, takes messages only from its own child window, and acts
 //   only on real clicks in its own page.
+// - Nothing of a wallet address the page has only from the list (Journear's records, which a compromised API or D1 could
+//   change) is in the page (D967): each chain is named "hidden until you open your wallet" until the wallet is opened on
+//   this page (home-export.ts: "Show my addresses", or the move) and its own addresses worked out here from its key.
 import { ApiError, HOME_EMAIL_AUDIENCE, type Jwk, RELAY_KEY_BYTES, type RelayReadResponse, type WindowMessage, base64UrlEncode, decryptRelayPayload, isJsonFormToken, isRelayToken, parseWindowMessage, randomBytes, relayIdFor, sessionKeyFailure, verifyGoogleIdToken } from '@hana-id/core';
 import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
@@ -59,7 +62,7 @@ import { HOME_DEVICES_TITLE, type HomeDevices, devicesLinked, startHomeDevices }
 import { HOME_NAME_TITLE, type HomeProfileSection, startHomeProfile } from './home-profile.ts';
 import { type HomeSignIns, startHomeSignIns } from './home-sign-ins.ts';
 import { EMAIL_SUB_RE, type HomeEmailApi, type HomeEmailStep, emailTokenClaims, homeEmailStep } from './home-email.ts';
-import { type HomeExport, type HomeExportState, homeExportRoute, startHomeExport } from './home-export.ts';
+import { HOME_SHOW_TEXT, type HomeExport, type HomeExportPurpose, type HomeExportState, homeExportRoute, sameAddress, startHomeExport } from './home-export.ts';
 import { type HomeProblem, homeProblem } from './home-problems.ts';
 import { type ExportClipboard, type ScreenGuard, browserClipboard as exportClipboard, screenGuard } from './key-reveal.ts';
 import type { NearReader } from './near-rpc.ts';
@@ -144,6 +147,24 @@ export const HOME_TEXT = Object.freeze({
   moreAppsButton: 'Show all apps',
   moreAppsCap: (shown: number, left: number): string => `${BRAND.home} can show only ${shown} apps here, so ${left === 1 ? 'that one can’t' : `those ${left} can’t`} be listed.`,
   noAddress: `${BRAND.company} has no address on record for this wallet yet.`,
+  /**
+   * D967: nothing of an address that comes only from Journear's records (the API's list) is shown: each chain on record
+   * is named, with these words, until the wallet is opened on this page (`Show my addresses`) and its own addresses
+   * are worked out here. Above them, this line and the button; where the page can't open the wallet, its own line
+   * (HOME_SHOW_TEXT.off) and no button.
+   */
+  addressesHidden: `Your addresses stay hidden until you press “Show my addresses”. You’ll sign in again so ${BRAND.company} can check they’re really yours.`,
+  addressHidden: (chain: string): string => `${chain}: hidden`,
+  addressesShow: 'Show my addresses',
+  /**
+   * D967: the opened wallet's addresses differ from Journear's records (the Addresses tab's words): a bold first line,
+   * then which networks differ (`networks`: "Stellar", "Stellar and NEAR", …). Who to contact follows the Support ID
+   * box (D970, the Tech Lead 2026-12-07): the app's support team, or on a wallet several partners' apps share (D925),
+   * Journear support with the Journear Support ID.
+   */
+  addressesMismatchTitle: 'Check before you send',
+  addressesMismatch: (networks: string, shared = false): string =>
+    `${BRAND.company}’s records show a different address for this wallet on ${networks}. The addresses below come from your wallet itself: use these. If you’re unsure, ${shared ? `contact ${BRAND.company} support with your ${BRAND.company} Support ID` : 'contact the app’s support team with your Support ID'}.`,
   /**
    * D925 (D913 question 10): on a wallet several partners' apps share (a scope Journear marked), the organisation behind
    * them can see which of them the person uses. Home doesn't hold that organisation's name, so it isn't named (to
@@ -271,7 +292,7 @@ export interface HomePage {
   /** How many Home API requests the page has sent. */
   readonly requests: number;
   /** The "Move this wallet" section of the app page that is open (home-export.ts). */
-  readonly moving: { readonly state: HomeExportState; readonly chain: 'stellar' | 'evm' | 'near' | null; readonly errorCode: string | null; readonly childName: string | null; readonly awaitingChild: boolean; readonly holdsSecret: boolean };
+  readonly moving: { readonly state: HomeExportState; readonly chain: 'stellar' | 'evm' | 'near' | null; readonly errorCode: string | null; readonly childName: string | null; readonly awaitingChild: boolean; readonly holdsSecret: boolean; readonly purpose: HomeExportPurpose };
   /** "Devices and auto-approve" (home-devices.ts), its own view and on each wallet's page. */
   readonly devices: Pick<HomeDevices, 'front' | 'app' | 'confirming' | 'errorCode' | 'requests'>;
   /** "Your name" (home-profile.ts), its own view and on each wallet's page. */
@@ -373,6 +394,14 @@ const NEAR_ACCOUNT_URL: Readonly<Record<HanaEnv['network'], { name: string; url:
 /** Each chain's label on an app's page, and its copy button's name. */
 const ADDRESS_LABEL = Object.freeze({ stellar: 'Stellar', evm: 'Ethereum-style (Ethereum and similar networks)', near: 'NEAR' });
 const ADDRESS_NAME = Object.freeze({ stellar: 'Stellar address', evm: 'Ethereum-style address', near: 'NEAR account' });
+const ADDRESS_CHAINS = ['stellar', 'evm', 'near'] as const;
+/** D967: a network's plain name in the mismatch warning ("… for this wallet on Stellar and NEAR."). */
+const NETWORK_NAME = Object.freeze({ stellar: 'Stellar', evm: 'Ethereum-style networks', near: 'NEAR' });
+/** "Stellar", "Stellar and NEAR", "Stellar, Ethereum-style networks and NEAR". */
+export function networkList(chains: readonly (keyof typeof NETWORK_NAME)[]): string {
+  const names = chains.map((c) => NETWORK_NAME[c]);
+  return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
 
 function browserClipboard(): HomeClipboard | null {
   try {
@@ -550,7 +579,11 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   const emailApi: HomeEmailApi | null = deps.email ?? null;
   const emailOpen = (): boolean => emailApi !== null && config?.emailSignIn === true;
 
-  /** Addresses of wallets opened in this page, by listing: shown where Hana had none on record. Memory only. */
+  /**
+   * Addresses of wallets opened in this page, by listing (worked out here from the wallet's own key, home-export.ts):
+   * the only addresses shown in full, with Copy and an explorer link (D967). Kept for the sign-in (a public value, not
+   * a secret); cleared with the screen. Memory only.
+   */
   const opened = new Map<string, HomeAddress[]>();
 
   let warnTimer: ReturnType<typeof setTimeout> | undefined;
@@ -834,9 +867,15 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     config: () => config,
     signingIn: () => signingIn,
     onSignedOut: () => endSession(),
-    onAddresses: (scopeId, addresses) => {
+    onAddresses: (scopeId, addresses, from) => {
       opened.set(scopeId, addresses);
       renderContent();
+      // D967: opened from the Addresses tab: focus goes to its heading, above the addresses now shown.
+      if (from === 'addresses') focusQuiet(byId('home-addresses-title'));
+    },
+    onAddressesClosed: () => {
+      renderContent();
+      focusQuiet(byId('home-show-addresses'));
     },
     track,
   });
@@ -1395,12 +1434,22 @@ export function startHomePage(deps: HomePageDeps): HomePage {
    * `history`: Back or Forward (never a read). A view starts at its top with focus on its heading; the front page comes
    * back where it was scrolled, with focus on the row the user opened (its heading when that row is gone).
    */
+  /** The tab whose panel the move flow's section is drawn in now, from the page itself; null when it isn't drawn. */
+  function flowTab(): HomeWalletTab | null {
+    const panel = byId('home-export')?.closest('[role="tabpanel"]');
+    const id = panel?.id ?? '';
+    return id.startsWith('home-panel-') ? (id.slice('home-panel-'.length) as HomeWalletTab) : null;
+  }
+
   function showView(next: HomeView, how: 'open' | 'back' | 'history' | 'tab'): void {
     const was = viewing;
     // Another tab of the same wallet's page (D895): the page stays, only the panel changes. Leaving "Move wallet" locks
     // and erases a wallet opened there, exactly as leaving the page does; the other tabs keep what they show.
     if (was.kind === 'wallet' && next.kind === 'wallet' && was.scope.scopeId === next.scope.scopeId) {
-      if (was.tab === 'move' && next.tab !== 'move') moving.leave();
+      // D967 (PR 201's second review): whichever tab the flow is drawn in ("Move wallet", or "Addresses" while the wallet
+      // is opened for its addresses there), leaving that tab stops it, in any state, so nothing of it is held off screen.
+      const drawnIn = moving.state === 'closed' ? null : flowTab();
+      if ((was.tab === 'move' && next.tab !== 'move') || (drawnIn !== null && was.tab === drawnIn && next.tab !== drawnIn)) moving.leave();
       viewing = next;
       problem = null;
       renderContent();
@@ -1489,6 +1538,17 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     // D897: opening Security is the person asking about it: one read of this wallet's devices (never on Back or Forward,
     // never a second time while the wallet's page is open), so its line can say where the wallet is signed in.
     if (tab === 'security') devices.openApp();
+  }
+
+  /**
+   * D967: the Addresses tab's "Show my addresses" (a real click): the wallet's opening for its addresses alone, on this
+   * tab. Nothing more starts: the person still presses "Sign in again".
+   */
+  function showAddresses(): void {
+    if (viewing.kind !== 'wallet' || viewing.tab !== 'addresses') return;
+    moving.showAddresses();
+    renderContent();
+    focusQuiet(byId('home-export-title'));
   }
 
   /**
@@ -2419,10 +2479,18 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     const cover = coverageText(scope.coverage, scope.mine, false, scope.apps.length);
     const stellar = STELLAR_ACCOUNT_URL[env.network];
     const nearExplorer = NEAR_ACCOUNT_URL[env.network];
-    // Addresses on record, or, where Hana has none, those of the wallet the user opened here in this page.
-    const fromWallet = scope.addresses.length === 0 ? (opened.get(scope.scopeId) ?? []) : [];
-    const shown: readonly HomeAddress[] = scope.addresses.length > 0 ? scope.addresses : fromWallet;
-    const addressRows = shown.map((a) => {
+    // D967: an address is shown, in full with Copy and an explorer link, only once the wallet was opened on this page
+    // and the address worked out here from its own key. Until then nothing of an address from the list (Journear's
+    // records, which a compromised API or D1 could change) is in the page: each chain on record is named, "hidden until
+    // you open your wallet", and no text, attribute, label or title carries any of it. Once open, the wallet's own three
+    // addresses are shown, whatever the record holds; where the record differs, the page says so and staff were told
+    // (home-export.ts).
+    const own = opened.get(scope.scopeId) ?? null;
+    // The chains whose address on record differs from the wallet's own, in the fixed order (the warning names them).
+    const differing = own === null ? [] : ADDRESS_CHAINS.filter((c) => scope.addresses.some((a) => a.chain === c && own.some((o) => o.chain === c && !sameAddress(c, a.address, o.address))));
+    const differs = differing.length > 0;
+    const hiddenChains = own === null ? [...new Set(scope.addresses.map((a) => a.chain))] : [];
+    const addressRows: HTMLElement[] = (own ?? []).map((a) => {
       const name = ADDRESS_NAME[a.chain];
       return d.h(
         'div',
@@ -2436,8 +2504,30 @@ export function startHomePage(deps: HomePageDeps): HomePage {
         a.chain === 'near' && nearExplorer ? d.h('p', { class: 'home-address-more' }, d.h('a', { class: 'explorer', attrs: { href: `${nearExplorer.url}${encodeURIComponent(a.address)}`, target: '_blank', rel: 'noopener noreferrer' } }, `View on ${nearExplorer.name}`, icon(d, 'ext'))) : null,
       );
     });
-    // D755: NEAR is on record only once the user signed in to this app through an SDK of 0.4.0 or later; say so plainly.
-    if (shown.length > 0 && !shown.some((a) => a.chain === 'near')) {
+    for (const chain of hiddenChains) {
+      addressRows.push(d.h('div', { class: 'home-address' }, d.h('p', { class: 'home-address-hidden', attrs: { id: `home-address-hidden-${chain}` } }, HOME_TEXT.addressHidden(ADDRESS_LABEL[chain]))));
+    }
+    // D967: above the hidden chains, why they are hidden and the button that opens the wallet for them; or, where this
+    // page can't open it (a link, no way in, or coverage not checked yet), its own line and no button. While the
+    // wallet is being opened for its addresses, the opening's screens stand in this place (home-export.ts).
+    const off = hiddenChains.length > 0 ? moving.offFor(scope, fromLink) : null;
+    const flow = moving.view(scope, fromLink);
+    const showing = hiddenChains.length > 0 && moving.purpose === 'addresses';
+    const hiddenNote =
+      hiddenChains.length === 0
+        ? null
+        : showing
+          ? d.h('div', { class: 'home-addresses-closed', attrs: { id: 'home-addresses-closed' } }, flow)
+          : d.h(
+              'div',
+              { class: 'home-addresses-closed', attrs: { id: 'home-addresses-closed' } },
+              // Coverage not read yet: the line points at "Check now", except while the page is reading it (no button then).
+              d.h('p', { class: 'muted', attrs: { id: 'home-addresses-closed-line' } }, off === null ? HOME_TEXT.addressesHidden : off === 'unknown' && busy === 'check' ? HOME_SHOW_TEXT.checking : HOME_SHOW_TEXT.off[off]),
+              off === null ? d.h('div', { class: 'actions start' }, button(HOME_TEXT.addressesShow, () => showAddresses(), { id: 'home-show-addresses', sm: true, icon: 'wallet' })) : null,
+            );
+    // D755: NEAR is on record only once the user signed in to this app through an SDK of 0.4.0 or later; say so plainly
+    // (until the wallet is opened here: its own NEAR account is shown then).
+    if (own === null && hiddenChains.length > 0 && !hiddenChains.includes('near')) {
       addressRows.push(
         d.h(
           'div',
@@ -2500,12 +2590,14 @@ export function startHomePage(deps: HomePageDeps): HomePage {
           d.h(
             'div',
             { class: 'home-app-addresses' },
-            d.h('h2', {}, 'Your addresses'),
+            d.h('h2', { attrs: { id: 'home-addresses-title', tabindex: '-1' } }, 'Your addresses'),
             addressRows.length > 0
               ? d.h(
                   'div',
                   { class: 'home-addresses' },
-                  fromWallet.length > 0 ? d.h('p', { class: 'muted', attrs: { id: 'home-opened-note' } }, 'From the wallet you opened on this page. Journear had no address on record for you here.') : null,
+                  own !== null && scope.addresses.length === 0 ? d.h('p', { class: 'muted', attrs: { id: 'home-opened-note' } }, 'From the wallet you opened on this page. Journear had no address on record for you here.') : null,
+                  hiddenNote,
+                  differs ? alert(d, 'warning', { tag: 'div', class: 'warn home-address-mismatch', attrs: { id: 'home-address-mismatch', role: 'alert' } }, d.h('b', { attrs: { id: 'home-address-mismatch-title' } }, HOME_TEXT.addressesMismatchTitle), d.h('p', { attrs: { id: 'home-address-mismatch-text' } }, HOME_TEXT.addressesMismatch(networkList(differing), scope.sharedScope))) : null,
                   ...addressRows,
                   // The copy line, at the card's foot (its space kept, so nothing anywhere moves when it speaks).
                   copyLine.box,
@@ -2548,7 +2640,8 @@ export function startHomePage(deps: HomePageDeps): HomePage {
         ),
       ),
       // Moving the wallet out, on a tab of its own (never featured: the last tab). Leaving the tab locks it.
-      panel('move', d.h('div', { class: 'home-tools' }, moving.view(scope, fromLink))),
+      // D967: the move flow's one section is on "Addresses" while it opens the wallet there for its addresses alone.
+      panel('move', d.h('div', { class: 'home-tools' }, showing ? null : flow)),
     ];
   }
 

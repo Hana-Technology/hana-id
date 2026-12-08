@@ -120,8 +120,8 @@ test('an email user signs in to Hana Home with a code and sees their app and add
   await expect(card.locator('> .badge')).toHaveText('Safe if the app closes');
   await shots(home, 'h10-04-signed-in-list', browserName);
   await card.click();
-  await expect(home.locator('#home-address-stellar')).toHaveText(wallet.stellar);
-  await expect(home.locator('#home-address-evm')).toHaveText(wallet.evm);
+  await expect(home.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden');
+  await expect(home.locator('#home-address-hidden-evm')).toHaveText('Ethereum-style (Ethereum and similar networks): hidden');
   // Memory only: Hana Home added nothing to storage (no device ticket either) and nothing to its address.
   expect(await storage()).toEqual({ ...stored, url: `${AUTH_ORIGIN}/home` });
 

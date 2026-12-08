@@ -361,14 +361,34 @@ export function minuteStartFor(t: number): number {
  * window boundary. Call it first in the test, before anything is counted. Undone by vi.restoreAllMocks().
  */
 export async function startOfMinuteClock(): Promise<void> {
+  await startOfMinuteClockAhead(0);
+}
+
+/**
+ * `startOfMinuteClock` on this isolate's clock moved `aheadMs` on first (a file's `midDayAhead`): a second into a minute
+ * of the moved clock, with time still running. Undone by vi.restoreAllMocks().
+ */
+export async function startOfMinuteClockAhead(aheadMs: number): Promise<void> {
   const { vi } = await import('vitest');
   // On top of a clock already moved (a second call, or a test's own mock): spying again reuses the same spy, so the
   // clock it moves is the spy's current implementation, never the spy itself (that would recurse).
   const now = Date.now;
   const real = vi.isMockFunction(now) ? (now.getMockImplementation() ?? (() => new Date().getTime())) : now.bind(Date);
-  const t = real();
+  const t = real() + aheadMs;
   const offset = t - minuteStartFor(t);
-  vi.spyOn(Date, 'now').mockImplementation(() => real() - offset);
+  vi.spyOn(Date, 'now').mockImplementation(() => real() + aheadMs - offset);
+}
+
+/**
+ * For a file whose tests reach hours either side of their own time and count UTC-day windows (rows aged an hour back,
+ * a reconcile an hour past a deadline, all settled into one day's budget): how far to move the file's clock, 0 or 12
+ * hours, so it is at least `marginMs` (under 6 hours) from a UTC midnight at `t`, the file's start. Decided once per
+ * file and given to every test's `startOfMinuteClockAhead`, so the file's clock runs on without a jump between its tests;
+ * a 12-hour move keeps the minute and the hour boundaries where they were.
+ */
+export function midDayAhead(marginMs: number, t: number = Date.now()): number {
+  const into = t % 86_400_000;
+  return into < marginMs || into >= 86_400_000 - marginMs ? 12 * 3_600_000 : 0;
 }
 
 /**
@@ -387,5 +407,5 @@ export async function minuteHeadroom(headroomMs = 8000): Promise<void> {
  * `vi.restoreAllMocks()`.
  */
 export function staleMarkers(): void {
-  vi.spyOn(RateLimiter.prototype, 'reserveFresh').mockReturnValue('stale');
+  vi.spyOn(RateLimiter.prototype, 'reserveFresh').mockResolvedValue('stale');
 }

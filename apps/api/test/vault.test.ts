@@ -1,3 +1,4 @@
+import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS } from '@hana-id/console-core';
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { forgetCachedApps } from '../src/app-cache.ts';
@@ -5,6 +6,7 @@ import { hex } from '../src/bytes.ts';
 import { REVOKE_ALL_FRESH_MS, SHARE_PER_MINUTE, VAULT_APP_MINUTE_FACTOR, VAULT_PER_IP_MINUTE } from '../src/vault/endpoints.ts';
 import { VAULT_LIMIT_PERIOD_S, vaultIpKey, vaultShareKey } from '../src/vault/limits.ts';
 import { clearKekCache } from '../src/vault/kek.ts';
+import { IDLE_TTL_MIN_MS, SESSION_TTL_MAX_MS } from '../src/vault/settings.ts';
 import { advanceShare } from '../src/vault/shares.ts';
 import { NO_SHARE_ID, createSharePayload, vaultMessage } from '../src/vault/message.ts';
 import { ORIGIN, appHeaders, call, chain, deriveBody, forgeKeyEnvironment, newKey, seedApp, seedPlan, sessionKeyPair, uid, minuteHeadroom } from './helpers.ts';
@@ -682,12 +684,12 @@ describe('unlock and touch follow the app’s current settings', () => {
     const share = await createShare(app, near);
     const id = Uint8Array.from(share.shareId);
     await setSettings(app.id, { persistence: 'none' });
-    expect(await advanceShare(env.DB, app.id, id, 1, Date.now(), { kind: 'slide' })).toBeNull();
+    expect(await advanceShare(env.DB, app.id, id, 1, Date.now(), { kind: 'slide', use: 'opened' })).toBeNull();
     await setSettings(app.id, { persistence: 'session' });
     const created = (await storedShare(share.shareId))!.created_at;
     await setSettings(app.id, { session_ttl_ms: HOUR, idle_ttl_ms: HOUR });
-    expect(await advanceShare(env.DB, app.id, id, 1, created + HOUR, { kind: 'slide' })).toBeNull();
-    expect(await advanceShare(env.DB, app.id, id, 1, created + HOUR - 1, { kind: 'slide' })).toMatchObject({ counter: 1, absExpiresAt: created + HOUR, idleUntil: created + HOUR });
+    expect(await advanceShare(env.DB, app.id, id, 1, created + HOUR, { kind: 'slide', use: 'opened' })).toBeNull();
+    expect(await advanceShare(env.DB, app.id, id, 1, created + HOUR - 1, { kind: 'slide', use: 'opened' })).toMatchObject({ counter: 1, absExpiresAt: created + HOUR, idleUntil: created + HOUR });
     // revoke still works on a share whose app no longer keeps logins.
     await setSettings(app.id, { persistence: 'none' });
     expect(await advanceShare(env.DB, app.id, id, 2, Date.now(), { kind: 'revoke' })).toMatchObject({ counter: 2 });
@@ -701,6 +703,264 @@ describe('unlock and touch follow the app’s current settings', () => {
     expect(await (await act(app, share, 'revoke-all', 1)).json()).toMatchObject({ revoked: 1 });
     expect(await (await act(app, share, 'revoke', 2)).json()).toMatchObject({ revoked: true });
     expect((await storedShare(device2.shareId))!.revoked_at).not.toBeNull();
+  });
+});
+
+describe('D967: the default limits, 23 h 50 min after the sign-in at most and as long without use', () => {
+  const DAY = DEFAULT_SESSION_TTL_MS;
+
+  it('the defaults are the longest an app may choose (the API’s upper bound, inside migration 0003’s CHECKs), and the idle limit is the session’s', () => {
+    expect(DEFAULT_SESSION_TTL_MS).toBe(SESSION_TTL_MAX_MS);
+    expect(DEFAULT_IDLE_TTL_MS).toBe(DEFAULT_SESSION_TTL_MS);
+    expect(DEFAULT_IDLE_TTL_MS).toBeGreaterThanOrEqual(IDLE_TTL_MIN_MS);
+  });
+  /** An app on the limits a new app gets (the fixture's insert names neither, so it starts on the columns' 12 h and 2 h). */
+  const dayApp = async () => {
+    const setup = await vaultSetup();
+    await setSettings(setup.app.id, { session_ttl_ms: DEFAULT_SESSION_TTL_MS, idle_ttl_ms: DEFAULT_IDLE_TTL_MS });
+    return setup;
+  };
+  /** The share as it stands `ago` after a sign-in nobody used since: made then, its ends as creation set them. */
+  const aged = async (shareId: number[], ago: number, ttl = DAY, idle = DAY) => {
+    const created = Date.now() - ago;
+    await setShare(shareId, { created_at: created, abs_expires_at: created + ttl, idle_until: Math.min(created + idle, created + ttl) });
+    return created;
+  };
+
+  it('a new share ends with its session, 23 h 50 min after the sign-in, and its idle limit is that same end', async () => {
+    const { app, near } = await dayApp();
+    const before = Date.now();
+    // The vault asks the chain for a session of the app's length (login.ts), a little before the share is made.
+    const share = await createShare(app, near, { expiresAtMs: before + DAY });
+    expect(share.absExpiresAtMs).toBe(before + DAY);
+    expect(share.idleUntilMs).toBe(share.absExpiresAtMs);
+    expect(await storedShare(share.shareId)).toMatchObject({ abs_expires_at: before + DAY, idle_until: before + DAY });
+    // Never past the on-chain session, whatever the app's limits: a session with 1 h left gives a share with 1 h left.
+    const short = await createShare(app, near, { expiresAtMs: before + HOUR });
+    expect([short.absExpiresAtMs, short.idleUntilMs]).toEqual([before + HOUR, before + HOUR]);
+    // And never past 23 h 50 min from now, even for a session the chain would let run its full 24 h.
+    const long = await createShare(app, near, { expiresAtMs: before + 24 * HOUR });
+    expect(long.absExpiresAtMs).toBeLessThanOrEqual(Date.now() + DAY);
+    expect(long.absExpiresAtMs).toBeLessThan(before + 24 * HOUR);
+    expect(long.idleUntilMs).toBe(long.absExpiresAtMs);
+  });
+
+  it('a browser not used for 23 h still unlocks (under the old 2 h idle limit it would not), and the unlock gives it no more than its 23 h 50 min', async () => {
+    const { app, near } = await dayApp();
+    const share = await createShare(app, near);
+    const created = await aged(share.shareId, 23 * HOUR);
+    const res = await act(app, share, 'unlock', 1);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ks: share.ks, counter: 1, idleUntilMs: created + DAY, absExpiresAtMs: created + DAY });
+    expect((await act(app, share, 'touch', 2)).status).toBe(200);
+    expect(await storedShare(share.shareId)).toMatchObject({ counter: 2, idle_until: created + DAY, abs_expires_at: created + DAY });
+    // The same 23 h without use on an app that keeps 12 h and 2 h: over, at its idle limit.
+    const old = await vaultSetup();
+    const stale = await createShare(old.app, old.near);
+    await aged(stale.shareId, 3 * HOUR, 12 * HOUR, 2 * HOUR);
+    const refused = await act(old.app, stale, 'unlock', 1);
+    expect(refused.status).toBe(410);
+    expect(await refused.json()).toMatchObject({ code: 'share_expired' });
+  });
+
+  it('it is over 23 h 50 min after the sign-in, used or not: 410 share_expired for unlock and touch, the counter unused', async () => {
+    const { app, near } = await dayApp();
+    const unused = await createShare(app, near);
+    await aged(unused.shareId, DAY + 1);
+    // Used all along (an idle limit a touch would have kept sliding can only be the end itself).
+    const used = await createShare(app, near);
+    const created = await aged(used.shareId, DAY + 1);
+    await setShare(used.shareId, { counter: 40, idle_until: created + DAY });
+    for (const [share, counter] of [[unused, 1], [used, 41]] as const) {
+      for (const action of ['unlock', 'touch'] as const) {
+        const res = await act(app, share, action, counter);
+        expect(res.status).toBe(410);
+        expect(await res.json()).toMatchObject({ code: 'share_expired' });
+      }
+      expect((await storedShare(share.shareId))!.counter).toBe(counter - 1);
+    }
+  });
+
+  it('the exact ends: live one millisecond before 23 h 50 min, over at it; the idle limit and the absolute end are the same moment', async () => {
+    const { app, near } = await dayApp();
+    const share = await createShare(app, near);
+    const created = Date.now();
+    await setShare(share.shareId, { created_at: created, abs_expires_at: created + DAY, idle_until: created + DAY });
+    const id = Uint8Array.from(share.shareId);
+    // Slides are capped by the end, so a use at any moment leaves idle_until at created + 23 h 50 min.
+    expect(await advanceShare(env.DB, app.id, id, 1, created + 12 * HOUR, { kind: 'slide', use: 'opened' })).toEqual({ counter: 1, idleUntil: created + DAY, absExpiresAt: created + DAY });
+    expect(await advanceShare(env.DB, app.id, id, 2, created + DAY - 1, { kind: 'slide', use: 'opened' })).toEqual({ counter: 2, idleUntil: created + DAY, absExpiresAt: created + DAY });
+    expect(await advanceShare(env.DB, app.id, id, 3, created + DAY, { kind: 'slide', use: 'opened' })).toBeNull();
+    expect(await advanceShare(env.DB, app.id, id, 3, created + DAY + 1, { kind: 'slide', use: 'opened' })).toBeNull();
+    expect((await storedShare(share.shareId))!.counter).toBe(2);
+  });
+
+  it('a sign-out ends it at once, with most of its day left: revoke, then 410 share_revoked for unlock and touch; revoke-all from a new sign-in ends the user’s other browsers too', async () => {
+    const { app, near } = await dayApp();
+    const share = await createShare(app, near, { expiresAtMs: Date.now() + DAY });
+    expect((await act(app, share, 'unlock', 1)).status).toBe(200);
+    expect((await storedShare(share.shareId))!.idle_until).toBeGreaterThan(Date.now() + 23 * HOUR);
+    expect((await act(app, share, 'revoke', 2)).status).toBe(200);
+    for (const action of ['unlock', 'touch'] as const) {
+      const again = await act(app, share, action, 3);
+      expect(again.status).toBe(410);
+      expect(await again.json()).toMatchObject({ code: 'share_revoked' });
+    }
+    // Another browser of the same user, signed in 20 h ago and idle since, is ended by a new sign-in's revoke-all.
+    const other = await createShare(app, near);
+    await aged(other.shareId, 20 * HOUR);
+    const fresh = await createShare(app, near);
+    const all = await act(app, fresh, 'revoke-all', 1);
+    expect(all.status).toBe(200);
+    expect(await all.json()).toMatchObject({ revoked: 1 });
+    const ended = await act(app, other, 'unlock', 1);
+    expect(ended.status).toBe(410);
+    expect(await ended.json()).toMatchObject({ code: 'share_revoked' });
+  });
+
+  it('an app that sets its own limits keeps them: a 30 min idle limit inside the day ends an unused browser after 30 min, and each use slides it by 30 min', async () => {
+    const { app, near } = await dayApp();
+    await setSettings(app.id, { idle_ttl_ms: 30 * MIN });
+    const share = await createShare(app, near, { expiresAtMs: Date.now() + DAY });
+    expect(share.absExpiresAtMs).toBeGreaterThan(Date.now() + 23 * HOUR);
+    expect(share.idleUntilMs).toBeLessThanOrEqual(Date.now() + 30 * MIN);
+    const res = await act(app, share, 'unlock', 1);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { idleUntilMs: number; absExpiresAtMs: number };
+    expect(body.idleUntilMs).toBeGreaterThan(Date.now() + 29 * MIN);
+    expect(body.idleUntilMs).toBeLessThanOrEqual(Date.now() + 30 * MIN);
+    expect(body.absExpiresAtMs).toBe(share.absExpiresAtMs);
+    // Not used for 31 minutes: over at its idle limit, with more than 23 h of its day left.
+    await setShare(share.shareId, { idle_until: Date.now() - MIN });
+    const idle = await act(app, share, 'unlock', 2);
+    expect(idle.status).toBe(410);
+    expect(await idle.json()).toMatchObject({ code: 'share_expired' });
+    // An app that sets a 2 h session keeps that too (no share of it outlives 2 h).
+    await setSettings(app.id, { session_ttl_ms: 2 * HOUR });
+    const two = await createShare(app, near, { expiresAtMs: Date.now() + 2 * HOUR });
+    expect(two.absExpiresAtMs).toBeLessThanOrEqual(Date.now() + 2 * HOUR);
+  });
+});
+
+describe('D971: a share’s last use is stored, and a quiet tab’s wake is nobody’s use (migration 0038)', () => {
+  const times = async (shareId: number[]) => {
+    const row = (await storedShare(shareId))!;
+    return { opened: row.last_opened_at, approved: row.last_approved_at, idle: row.idle_until, counter: row.counter };
+  };
+  /** The share as it stands `ago` after a sign-in nobody used since, on an app with a 12 h session and a 6 h idle limit. */
+  const aged = async (ago: number) => {
+    const { app, near } = await vaultSetup();
+    await setSettings(app.id, { session_ttl_ms: 12 * HOUR, idle_ttl_ms: 6 * HOUR });
+    const share = await createShare(app, near);
+    const created = Date.now() - ago;
+    await setShare(share.shareId, { created_at: created, abs_expires_at: created + 12 * HOUR, idle_until: created + 6 * HOUR, last_opened_at: created, last_approved_at: created });
+    return { app, share, created };
+  };
+
+  it('a sign-in starts both times at the share’s creation, on the API’s clock', async () => {
+    const { app, near } = await vaultSetup();
+    const before = Date.now();
+    const share = await createShare(app, near);
+    const row = (await storedShare(share.shareId))!;
+    expect(row.created_at).toBeGreaterThanOrEqual(before);
+    expect(row.created_at).toBeLessThanOrEqual(Date.now());
+    expect([row.last_opened_at, row.last_approved_at]).toEqual([row.created_at, row.created_at]);
+  });
+
+  it('a page load’s unlock is an opening: it writes last_opened_at and slides the idle limit, and leaves last_approved_at alone', async () => {
+    const { app, share, created } = await aged(HOUR);
+    const before = Date.now();
+    expect((await act(app, share, 'unlock', 1)).status).toBe(200);
+    const t = await times(share.shareId);
+    expect(t.opened!).toBeGreaterThanOrEqual(before);
+    expect(t.opened!).toBeLessThanOrEqual(Date.now());
+    expect(t.approved).toBe(created);
+    expect(t.idle).toBe(t.opened! + 6 * HOUR);
+  });
+
+  it('an approval’s touch is a person’s press: it writes last_approved_at and slides the idle limit, and leaves last_opened_at alone', async () => {
+    const { app, share, created } = await aged(HOUR);
+    const before = Date.now();
+    expect((await act(app, share, 'touch', 1)).status).toBe(200);
+    const t = await times(share.shareId);
+    expect(t.approved!).toBeGreaterThanOrEqual(before);
+    expect(t.approved!).toBeLessThanOrEqual(Date.now());
+    expect(t.opened).toBe(created);
+    expect(t.idle).toBe(t.approved! + 6 * HOUR);
+  });
+
+  it('a wake answers as an unlock does (K_s, the counter, the ends) and leaves the idle limit and both times exactly as they were', async () => {
+    const { app, share, created } = await aged(3 * HOUR);
+    const res = await act(app, share, 'wake', 1);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual(['absExpiresAtMs', 'counter', 'idleUntilMs', 'ks', 'requestId', 'timings']);
+    expect(body).toMatchObject({ ks: share.ks, counter: 1, idleUntilMs: created + 6 * HOUR, absExpiresAtMs: created + 12 * HOUR });
+    expect(await times(share.shareId)).toEqual({ opened: created, approved: created, idle: created + 6 * HOUR, counter: 1 });
+    // As many wakes as a page likes: nothing moves but the counter.
+    expect((await act(app, share, 'wake', 2)).status).toBe(200);
+    expect(await times(share.shareId)).toEqual({ opened: created, approved: created, idle: created + 6 * HOUR, counter: 2 });
+    // It is one unlock in the app's usage, like a page load's.
+    expect(usageOf(app.id).filter((e) => e.endpoint === 'unlock')).toHaveLength(2);
+  });
+
+  it('a wake is refused once the idle limit, counted from the last opening or approval, has passed: 410 share_expired, however often the tab was woken before', async () => {
+    const { app, share, created } = await aged(6 * HOUR - 60_000);
+    expect((await act(app, share, 'wake', 1)).status).toBe(200);
+    await setShare(share.shareId, { created_at: created - 2 * 60_000, idle_until: created - 2 * 60_000 + 6 * HOUR, last_opened_at: created - 2 * 60_000, last_approved_at: created - 2 * 60_000 });
+    const res = await act(app, share, 'wake', 2);
+    expect(res.status).toBe(410);
+    expect(((await res.json()) as { code: string }).code).toBe('share_expired');
+    expect((await storedShare(share.shareId))!.counter).toBe(1);
+  });
+
+  it('a wake follows the app’s settings as an unlock does: the session length caps it, a "none" app revokes it, and it re-wraps under a new KEK', async () => {
+    const { app, share, created } = await aged(HOUR);
+    await setSettings(app.id, { session_ttl_ms: 2 * HOUR, idle_ttl_ms: 2 * HOUR });
+    expect(await (await act(app, share, 'wake', 1)).json()).toMatchObject({ absExpiresAtMs: created + 2 * HOUR, idleUntilMs: created + 6 * HOUR });
+    // The stored end is lowered; the idle limit is not slid, so it now ends with the share.
+    expect((await storedShare(share.shareId))!.abs_expires_at).toBe(created + 2 * HOUR);
+    await setSettings(app.id, { persistence: 'none' });
+    const res = await act(app, share, 'wake', 2);
+    expect(res.status).toBe(410);
+    expect(((await res.json()) as { code: string }).code).toBe('share_revoked');
+    expect((await storedShare(share.shareId))!.revoked_at).not.toBeNull();
+  });
+
+  it('`wake` is signed: the flag on a request signed as an unlock, or a wake’s signature without the flag, is 401; anything but `true`, or the flag on another action, is 400', async () => {
+    const { app, share } = await aged(HOUR);
+    const send = (path: string, body: Record<string, unknown>) => call(path, { headers: vaultHeaders(app), body });
+    const unlockBody = await actionBody(share, app.id, 'unlock', 1);
+    const wakeBody = await actionBody(share, app.id, 'wake', 1);
+    expect((await send('/v1/vault/unlock', { ...unlockBody, wake: true })).status).toBe(401);
+    const { wake: _wake, ...stripped } = wakeBody;
+    expect((await send('/v1/vault/unlock', stripped)).status).toBe(401);
+    for (const bad of [false, 1, 'true', null]) expect((await send('/v1/vault/unlock', { ...wakeBody, wake: bad })).status).toBe(400);
+    for (const path of ['/v1/vault/touch', '/v1/vault/revoke', '/v1/vault/revoke-all']) expect((await send(path, { ...wakeBody })).status).toBe(400);
+    // Nothing above moved the share.
+    expect((await storedShare(share.shareId))!.counter).toBe(0);
+    expect((await send('/v1/vault/unlock', wakeBody)).status).toBe(200);
+  });
+
+  it('advanceShare: a slide names its use and writes that one time; a wake and a revoke write none', async () => {
+    const { app, share, created } = await aged(HOUR);
+    const id = Uint8Array.from(share.shareId);
+    const at = created + HOUR;
+    expect(await advanceShare(env.DB, app.id, id, 1, at, { kind: 'wake' })).toEqual({ counter: 1, idleUntil: created + 6 * HOUR, absExpiresAt: created + 12 * HOUR });
+    expect(await times(share.shareId)).toMatchObject({ opened: created, approved: created });
+    expect(await advanceShare(env.DB, app.id, id, 2, at + 1, { kind: 'slide', use: 'opened' })).toMatchObject({ idleUntil: at + 1 + 6 * HOUR });
+    expect(await times(share.shareId)).toMatchObject({ opened: at + 1, approved: created });
+    expect(await advanceShare(env.DB, app.id, id, 3, at + 2, { kind: 'slide', use: 'approved' })).toMatchObject({ idleUntil: at + 2 + 6 * HOUR });
+    expect(await times(share.shareId)).toMatchObject({ opened: at + 1, approved: at + 2 });
+    expect(await advanceShare(env.DB, app.id, id, 4, at + 3, { kind: 'revoke' })).toMatchObject({ counter: 4 });
+    expect(await times(share.shareId)).toMatchObject({ opened: at + 1, approved: at + 2 });
+  });
+
+  it('a share-status read writes nothing', async () => {
+    const { app, share, created } = await aged(HOUR);
+    const res = await call('/v1/vault/share-status', { headers: vaultHeaders(app), body: { shareId: share.shareId } });
+    expect(await res.json()).toMatchObject({ share: 'live' });
+    expect(await times(share.shareId)).toEqual({ opened: created, approved: created, idle: created + 6 * HOUR, counter: 0 });
   });
 });
 

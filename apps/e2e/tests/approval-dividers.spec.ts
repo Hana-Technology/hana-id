@@ -108,7 +108,7 @@ test('one divider where ruled blocks meet, on each kind of approval', async ({ p
   // The Tech Lead's case: "Program", then "Network" (later), and the first time's amber box.
   await injectSponsored(popup, subject({}));
   await expect(popup.locator('dl.id-rows dt')).toHaveText(['Program']);
-  await expect(popup.locator('dl.summary-facts dt')).toHaveText(['Network']);
+  await expect(popup.locator('dl.summary-facts dt')).toHaveText(['Your account', 'Network']);
   await check(popup, 'sponsored-check-in-later', browserName);
   await injectSponsored(popup, subject({ authNonce: 0n, executeNonce: 0n }));
   await expect(popup.locator('.warning-box')).toBeVisible();

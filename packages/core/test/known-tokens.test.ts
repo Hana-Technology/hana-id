@@ -124,7 +124,7 @@ describe('what the window says for a listed token (D860)', () => {
 
   it('a permission for a listed token says its amount in the token, from the user’s account', () => {
     const s = evm(`${parseFunctionSignature('approve(address,uint256)').selector}${word(TO)}${word(2_500_000n)}`);
-    expect(text(s.warnings[0]!.text)).toBe(`This lets ${TO} (not checked by Journear) take up to 2.5 USDC from your account. The permission lasts until they’ve used it all or you cancel it elsewhere.`);
+    expect(text(s.warnings[0]!.text)).toBe(`${TO} (not checked by Journear) can take up to 2.5 USDC from your account, until they’ve used it all or you cancel it elsewhere.`);
   });
 
   it('NEAR: wNEAR in its 24 decimals, rounded against the user both ways', () => {

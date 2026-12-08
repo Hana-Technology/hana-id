@@ -81,7 +81,7 @@ describe('renderApproval: NEAR transactions', () => {
     expect(el.querySelector('details.request-details pre.message')!.textContent!).toContain('"receiver_id": "attacker.testnet"');
     // ft_transfer's receiver and amount are read into the summary, outside the fold.
     const ft = tx([{ ...call('{"receiver_id":"attacker.testnet","amount":"5"}', 1n), methodName: 'ft_transfer' } as NearAction], 'usdc.testnet');
-    expect(ft.querySelector('h2.summary-headline')?.textContent).toBe('Partner App wants to send 5 units of the unlisted token usdc.testnet to attacker.testnet');
+    expect(ft.querySelector('h2.summary-headline')?.textContent).toBe('Send 5 units of the unlisted token usdc.testnet to attacker.testnet');
     expect(tx([call(new Uint8Array(1000).fill(0xff))]).querySelector('pre.message')!.textContent).toBe('ff'.repeat(1000));
   });
 
@@ -383,8 +383,8 @@ describe('renderApproval: NEAR delegate actions and messages', () => {
     expect([...(box?.querySelectorAll('ul.risk-more > li') ?? [])].map((li) => li.textContent)).toEqual(['Proves to r that this account is yours']);
     expect(el.textContent?.split('raw form').length).toBe(2);
     expect([...el.querySelectorAll('.request > .risk-box, .request > dl, .request > p.message-label, .request > code.mono, .request > .no-network')].map((n) => n.className.split(' ')[0] || n.tagName)).toEqual(['risk-box', 'jp-kv', 'message-label', 'mono', 'note']);
-    // With no name to show, the sentence stays whole: "the app", as the fee sentence says it (D884).
+    // With no name to show, the sentence stays whole: "this app", as the fee sentence says it (D884, D970).
     const unnamed = plain(renderApproval(dom(document), decodeApprovalRequest({ kind: 'near_message', chain: 'near', address: ME, context: {}, bytes }), ''));
-    expect(unnamed.querySelector('.warning-box p.risk-lead')?.textContent).toBe('Journear can’t read this message, so it’s shown below in its raw form. Approve only if you expected this from the app.');
+    expect(unnamed.querySelector('.warning-box p.risk-lead')?.textContent).toBe('Journear can’t read this message, so it’s shown below in its raw form. Approve only if you expected this from this app.');
   });
 });

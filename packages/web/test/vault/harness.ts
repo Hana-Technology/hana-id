@@ -6,6 +6,7 @@
 import { bls12_381 as bls } from '@noble/curves/bls12-381';
 import { base58 } from '@scure/base';
 import { IDBFactory } from 'fake-indexeddb';
+import { expect } from 'vitest';
 import {
   CKD_DST,
   type PortEventName,
@@ -33,7 +34,7 @@ import {
   verifyWalletProof,
   walletProofsHash,
 } from '@hana-id/core';
-import { consentRegisterPayload, consentRevokePayload } from '@hana-id/core/home';
+import { AUTO_APPROVE_PERSON_MS, consentRegisterPayload, consentRevokePayload } from '@hana-id/core/home';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import type { VaultConfig } from '../../src/vault/config.ts';
 import type { LauncherView } from '../../src/vault/launcher.ts';
@@ -104,6 +105,8 @@ export class TestTimers implements Timers {
    * moves only it; leaving it while `now` moves is a device that slept (a monotonic timer that stopped).
    */
   perf = 1_000;
+  /** Time that really passed (every `advance`): the fake API's clock follows it, never a device clock that was set. */
+  elapsed = 0;
   private seq = 0;
   private readonly manual = new Map<number, { at: number; fn: () => void }>();
   private readonly real = new Map<number, ReturnType<typeof setTimeout>>();
@@ -134,6 +137,7 @@ export class TestTimers implements Timers {
   advance(ms: number): void {
     this.now += ms;
     this.perf += ms;
+    this.elapsed += ms;
     for (;;) {
       const due = [...this.manual.entries()].filter(([, t]) => t.at <= this.now).sort((a, b) => a[1].at - b[1].at)[0];
       if (!due) return;
@@ -215,6 +219,14 @@ interface FakeShare {
   createdAt: number;
   /** min(session end, now + TTL), as the API sets it: a consent may not end after it (D513). */
   absExpiresAtMs: number;
+  /** `vault_shares.idle_until`: set at creation, slid by a page load's unlock or a touch (never a wake), never past the share's end. */
+  idleUntilMs: number;
+  /** `vault_shares.last_opened_at` (D971): the sign-in, then each page load's unlock. A wake doesn't write it. */
+  lastOpenedAtMs: number;
+  /** `vault_shares.last_approved_at` (D971): the sign-in, a touch, an Allow's register. What the person check reads. */
+  lastApprovedAtMs: number;
+  /** How many of its unlocks said `wake: true`. */
+  wakes: number;
 }
 
 /** A row of the fake API's `vault_consents`. */
@@ -296,7 +308,27 @@ export class FakeBackend {
   autoApprovePolicy: Record<string, unknown> | null = null;
   /** The raw-signing setting in force that GET /v1/app answers (each new tab's page sets it, as for the policy). */
   rawSign: 'off' | 'approval' = 'off';
+  /**
+   * The API's clock. A `Browser` makes it follow the time its timers were advanced by (so shares and consents age as
+   * on the real API); a test that sets a device clock (`timers.now = …`) and wants the API to agree assigns this.
+   */
   serverNow: () => number = () => START_MS;
+  /**
+   * `apps.session_ttl_ms` and `apps.idle_ttl_ms` as the API reads them: each new tab's page sets them from its config
+   * (`openTab`), as the vault page and the API read one row. Shares are judged against them as the API's `advanceShare`
+   * and `shareLive` do: refused from `idle_until` on and from min(`abs_expires_at`, created + session TTL) on.
+   */
+  limits = { sessionTtlMs: 12 * HOUR, idleTtlMs: 2 * HOUR };
+
+  /** The share's end as the API caps it now: min(`abs_expires_at`, `created_at` + the app's session TTL). */
+  shareEnd(share: FakeShare): number {
+    return Math.min(share.absExpiresAtMs, share.createdAt + this.limits.sessionTtlMs);
+  }
+
+  /** As the API's `shareLive`: not revoked, before `idle_until` and before its end. */
+  shareLive(share: FakeShare | undefined): boolean {
+    return !!share && !share.revoked && this.serverNow() < share.idleUntilMs && this.serverNow() < this.shareEnd(share);
+  }
   /** `vault_consents` (Hana Home), by consent id in hex. */
   readonly consents = new Map<string, FakeConsent>();
   /**
@@ -686,8 +718,12 @@ export class FakeBackend {
     for (const s of this.shares.values()) if (toHex(s.sessionPk) === toHex(pk)) return apiError(409, 'share_exists');
     const shareId = crypto.getRandomValues(new Uint8Array(16));
     const ks = crypto.getRandomValues(new Uint8Array(32));
-    this.shares.set(toHex(shareId), { shareId, ks, sessionPk: pk, appId: APP_ID, counter: 0, revoked: false, createdAt: this.serverNow(), absExpiresAtMs: session.expires_at_ms });
-    return json(201, { shareId: Array.from(shareId), ks: Array.from(ks), absExpiresAtMs: session.expires_at_ms, idleUntilMs: this.serverNow() + 2 * HOUR, ...this.timingsField(), requestId: 'rq' });
+    // As the API's share creation: the end is the session's or now + the app's session TTL, the idle limit inside it.
+    const now = this.serverNow();
+    const absExpiresAtMs = Math.min(session.expires_at_ms, now + this.limits.sessionTtlMs);
+    const idleUntilMs = Math.min(now + this.limits.idleTtlMs, absExpiresAtMs);
+    this.shares.set(toHex(shareId), { shareId, ks, sessionPk: pk, appId: APP_ID, counter: 0, revoked: false, createdAt: now, absExpiresAtMs, idleUntilMs, lastOpenedAtMs: now, lastApprovedAtMs: now, wakes: 0 });
+    return json(201, { shareId: Array.from(shareId), ks: Array.from(ks), absExpiresAtMs, idleUntilMs, ...this.timingsField(), requestId: 'rq' });
   }
 
   /**
@@ -710,8 +746,7 @@ export class FakeBackend {
     const answered = this.shareAnswer?.(hex);
     if (answered === 'omit') return apiError(503, 'share_status_unavailable');
     if (answered !== undefined) return json(200, { share: answered, serverTimeMs: this.serverNow(), requestId: 'rq' });
-    const share = this.shares.get(hex);
-    return json(200, { share: !share || share.revoked ? 'revoked' : 'live', serverTimeMs: this.serverNow(), requestId: 'rq' });
+    return json(200, { share: this.shareLive(this.shares.get(hex)) ? 'live' : 'revoked', serverTimeMs: this.serverNow(), requestId: 'rq' });
   }
 
   /** `share` on GET /v1/app, for the vault's `x-hana-share` header (H9): 'revoked' for a revoked or unknown share. */
@@ -721,8 +756,7 @@ export class FakeBackend {
     const answered = this.shareAnswer?.(hex);
     if (answered === 'omit') return {};
     if (answered !== undefined) return { share: answered };
-    const share = this.shares.get(hex);
-    return { share: !share || share.revoked ? 'revoked' : 'live' };
+    return { share: this.shareLive(this.shares.get(hex)) ? 'live' : 'revoked' };
   }
 
   /** `consent` on GET /v1/app, for the vault's `x-hana-consent` header. */
@@ -734,14 +768,19 @@ export class FakeBackend {
     return { consent: answered ?? this.consentStatusOf(hex) };
   }
 
-  /** As the API's consentStatus: `'unknown'` for no row, `'revoked'` for a stopped or expired consent or a dead share. */
-  consentStatusOf(hex: string): 'active' | 'revoked' | 'unknown' {
+  /**
+   * As the API's consentStatus: `'unknown'` for no row, `'revoked'` for a stopped or expired consent or a dead share,
+   * and `'idle'` (D971) for a share's consent once nobody has pressed anything for that sign-in within the person
+   * check's limit (AUTO_APPROVE_PERSON_MS, or the app's idle limit when shorter), on the API's clock.
+   */
+  consentStatusOf(hex: string): 'active' | 'idle' | 'revoked' | 'unknown' {
     const c = this.consents.get(hex);
     if (!c) return 'unknown';
     if (c.revoked || this.serverNow() >= c.expiresAtMs) return 'revoked';
     if (!c.shareId) return 'active';
     const share = this.shares.get(toHex(c.shareId));
-    return !share || share.revoked ? 'revoked' : 'active';
+    if (!this.shareLive(share)) return 'revoked';
+    return this.serverNow() < share!.lastApprovedAtMs + Math.min(this.limits.idleTtlMs, AUTO_APPROVE_PERSON_MS) ? 'active' : 'idle';
   }
 
   /** POST /v1/vault/consents and /revoke, as the API judges them in short: a signature over the vault message, the counter in order, a repeated id refused. */
@@ -766,6 +805,8 @@ export class FakeBackend {
       if (register ? this.consents.has(hex) : false) return apiError(409, 'consent_exists');
       if (b.counter !== share.counter + 1) return apiError(409, 'bad_counter', { expected: share.counter + 1 });
       share.counter = b.counter;
+      // An Allow is a person's press (the API writes it in the register's own counter move); the device's revoke isn't.
+      if (register) share.lastApprovedAtMs = this.serverNow();
     } else if (register && this.consents.has(hex)) {
       return apiError(409, 'consent_exists');
     }
@@ -782,18 +823,33 @@ export class FakeBackend {
   }
 
   private async shareAction(call: ApiCall, action: string): Promise<Response> {
-    const b = call.body as { shareId: number[]; counter: number; signature: number[] };
+    const b = call.body as { shareId: number[]; counter: number; signature: number[]; wake?: unknown };
+    // As the API's `toShareRequest`: `wake`, when present, is exactly `true` and only on unlock (D971).
+    const wake = 'wake' in b;
+    if (wake && (action !== 'unlock' || b.wake !== true)) return apiError(400, 'bad_request');
     const share = this.shares.get(toHex(Uint8Array.from(b.shareId)));
     if (!share || share.appId !== APP_ID) return apiError(404, 'unknown_share');
-    const payload = action === 'unlock' ? vaultPayload.unlock() : action === 'touch' ? vaultPayload.touch() : action === 'revoke' ? vaultPayload.revoke() : vaultPayload.revokeAll();
+    const payload =
+      action === 'unlock' ? (wake ? vaultPayload.wake() : vaultPayload.unlock()) : action === 'touch' ? vaultPayload.touch() : action === 'revoke' ? vaultPayload.revoke() : vaultPayload.revokeAll();
     const msg = vaultMessage({ signer: ENV.signer, appId: APP_ID, shareId: share.shareId, counter: b.counter, payload });
     if (!(await verifyEd25519(share.sessionPk, Uint8Array.from(b.signature), msg))) return apiError(401, 'invalid_signature');
     if (share.revoked) return apiError(410, 'share_revoked');
+    // Unlock and touch, as the API's `advanceShare`: refused from the idle limit or the end on (410 share_expired), else
+    // the idle limit slides by the app's current value, never past the end, and the use's time is written: a page
+    // load's unlock is an opening, a touch a person's approval. A wake (D971) is refused the same way but slides and
+    // writes nothing. A revoke works on an expired share too.
+    const now = this.serverNow();
+    const end = this.shareEnd(share);
+    const advances = action === 'unlock' || action === 'touch';
+    if (advances && (now >= share.idleUntilMs || now >= end)) return apiError(410, 'share_expired');
     if (b.counter !== share.counter + 1) return apiError(409, 'bad_counter', { expected: share.counter + 1 });
     share.counter = b.counter;
-    if (action === 'unlock')
-      return json(200, { ks: Array.from(share.ks), counter: share.counter, idleUntilMs: this.serverNow() + 2 * HOUR, absExpiresAtMs: this.serverNow() + 12 * HOUR, ...this.timingsField(), requestId: 'rq' });
-    if (action === 'touch') return json(200, { counter: share.counter, idleUntilMs: this.serverNow() + 2 * HOUR, requestId: 'rq' });
+    if (advances && !wake) share.idleUntilMs = Math.min(now + this.limits.idleTtlMs, end);
+    if (action === 'unlock' && wake) share.wakes += 1;
+    if (action === 'unlock' && !wake) share.lastOpenedAtMs = now;
+    if (action === 'touch') share.lastApprovedAtMs = now;
+    if (action === 'unlock') return json(200, { ks: Array.from(share.ks), counter: share.counter, idleUntilMs: share.idleUntilMs, absExpiresAtMs: end, ...this.timingsField(), requestId: 'rq' });
+    if (action === 'touch') return json(200, { counter: share.counter, idleUntilMs: share.idleUntilMs, requestId: 'rq' });
     if (action === 'revoke') {
       share.revoked = true;
       return json(200, { revoked: true, requestId: 'rq' });
@@ -963,6 +1019,11 @@ export class Browser {
   readonly timers = new TestTimers();
   storeFails = false;
 
+  constructor() {
+    // The API's clock follows the time that passed here, so a share's idle limit and end run out as on the real API.
+    this.backend.serverNow = () => START_MS + this.timers.elapsed;
+  }
+
   openStore = (): Promise<RecordStore> => (this.storeFails ? Promise.reject(new Error('blocked')) : openRecordStore(this.idb));
 }
 
@@ -1040,6 +1101,7 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
   // The page a tab loads inlines what the API serves at that moment.
   browser.backend.autoApprovePolicy = config.settings.autoApprovePolicy;
   browser.backend.rawSign = config.settings.rawSign;
+  browser.backend.limits = { sessionTtlMs: config.settings.sessionTtlMs, idleTtlMs: config.settings.idleTtlMs };
   const vault = new Vault({
     env: o.env ?? ENV,
     config,
@@ -1084,11 +1146,18 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
     else replies.push(d as unknown as Reply);
     for (const w of waiters.splice(0)) w();
   };
+  // 2026-12-07 (D956's dated line): a wait still running when the tab closes (each file's afterEach closes its tabs)
+  // ends then, in the test that left it, instead of running on to its deadline in real time and failing whichever
+  // test is running by then (a `void t.request(…)` whose reply the closed port never delivered, seen under load). A
+  // test settles every request it starts before it ends: it awaits or asserts the reply, or ends what is waiting.
+  let closed = false;
   const waitFor = async <T>(find: () => T | undefined, what: string, timeoutMs = 4000): Promise<T> => {
     const deadline = Date.now() + timeoutMs;
+    const startedIn = expect.getState().currentTestName ?? 'outside a test';
     for (;;) {
       const v = find();
       if (v !== undefined) return v;
+      if (closed) throw new Error(`The tab closed (its test ended) still waiting for ${what}, started in "${startedIn}": settle it before the test ends`);
       if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
       await new Promise<void>((resolve) => {
         const t = setTimeout(resolve, 20);
@@ -1135,8 +1204,10 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
       for (const l of restoreListeners) l();
     },
     close: () => {
+      closed = true;
       port1.close();
       port2.close();
+      for (const w of waiters.splice(0)) w();
     },
   };
   return tab;

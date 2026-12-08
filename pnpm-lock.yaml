@@ -276,6 +276,9 @@ importers:
 
   apps/e2e:
     dependencies:
+      '@hana-id/console-core':
+        specifier: workspace:*
+        version: link:../../packages/console-core
       '@hana-id/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -886,6 +889,9 @@ importers:
       '@hana-id/brand':
         specifier: workspace:*
         version: link:../brand
+      '@hana-id/console-core':
+        specifier: workspace:*
+        version: link:../console-core
       '@hana-id/env':
         specifier: workspace:*
         version: link:../env

@@ -10,7 +10,7 @@ and every signature needs the user's Approve in a Journear Passport window. This
 > `hana.*`), error codes, event names and the addresses below keep their old names, so no code change is needed.
 > Match on error codes, never on messages.
 
-Last verified against code: 2026-12-02 (the on-chain owner notes; the Wallet settings page); 2026-11-26 (the Web addresses tab); 2026-11-18 (SDK 0.5.0).
+Last verified against code: 2026-12-04 (default sign-in length; app names can't look like a wallet address; address warnings; not deployed); 2026-12-02 (Wallet settings); 2026-11-18 (SDK 0.5.0).
 
 > **This environment, `sandbox-dev`, is testnet only.** Its wallets are test wallets: until Journear Passport's address
 > freeze, Journear may still change how keys are made, which gives every user new addresses. Never keep real funds in them. A test
@@ -19,8 +19,8 @@ Last verified against code: 2026-12-02 (the on-chain owner notes; the Wallet set
 ## What to send Journear
 
 - **The app's name**, as your users will see it in Journear Passport's windows ("Signing in to {name}"). It can't look
-  like a web address, contain "Journear" or "Passport Home", or have a word starting with "Hana" (guide section 1,
-  "App names").
+  like a web address or a wallet address, contain "Journear" or "Passport Home", or have a word starting with "Hana"
+  (guide section 1, "App names").
 - **Every origin the app runs on**, exactly: scheme, host and port, no path. For development, for example
   `http://localhost:5173` (`http://localhost:5174` is a different origin). At most 20 per app.
 - **The Google account of each person who will own your organisation** (up to 5). Each gets an emailed invite and signs
@@ -132,8 +132,8 @@ funds there.
 **Journear never asks you to approve anything from an email.** An email only tells you, or lets you cancel. Approving
 happens in the console, after a fresh Google sign-in.
 
-**Sessions.** A user stays signed in across reloads and tabs for 12 hours, or until 2 hours without use (both
-adjustable on **Login & sessions**). A user can also sign a device out from Passport Home, Journear Passport's own page at
+**Sessions.** Users stay signed in for about a day, even across reloads and tabs. You can shorten this on
+**Login & sessions**. On shared computers, choose shorter. A user can also sign a device out from Passport Home, Journear Passport's own page at
 `https://hana-id-auth-sandbox-dev.tingtc.workers.dev/home` (nothing links to it yet, so users go to that address; it
 will change with Journear's permanent addresses). Your open tab then shows signed out within about a minute (a few minutes
 in a tab nobody is using), with `disconnect` and `reason: 'signed_out'` (SDK 0.3.1 or later). Show "You were signed
@@ -180,6 +180,9 @@ holds your users' wallets and names your on-chain owners; the console calls it y
   **Audit** page.
 - Send your Journear contact the Support ID, the request ID, the error `code` and `data.reason`, when it happened (with
   the time zone) and the app. Neither ID is a secret: nobody can act on a wallet with them.
+- **A user who reports an address warning from Passport Home** (its records show a different address, or it stopped
+  because the wallet doesn't match): forward it to your Journear contact at once, with the user's Support ID (the
+  guide's section 4, "Support ID").
 - **A user whose email code doesn't arrive**, or who sees "Too many attempts": the guide's section 13 ("A user who can't
   get an email code") says what to tell them: the spam folder, Resend, waiting until 00:00 UTC, and what to send
   Journear. Journear can then mail the address a one-time link that unlocks it or starts its codes again.

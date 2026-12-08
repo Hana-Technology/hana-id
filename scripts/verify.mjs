@@ -18,6 +18,13 @@
 //                  untracked files count too)
 //   --plan         print what would run and exit; with --json as JSON; with --files <path>... (only with --plan, the
 //                  rest of the arguments) for that list of changed files instead of the diff
+//   --no-lock      run without waiting for the machine-wide lock (as HANA_VERIFY_NO_LOCK=1 does; see below)
+//
+// One run at a time on the machine (2026-12-07, D413's dated line): every run but --plan first takes a lock shared by
+// every worktree of this clone (scripts/verify-lock.mjs, in git's own folder) and holds it to the end, the steps it
+// starts included. A run that finds it taken waits its turn, first come first served, printing who holds it and a
+// line a minute; a holder whose process is gone, or that has held it over HANA_VERIFY_LOCK_STALE_MIN (45) minutes, is
+// taken over; after HANA_VERIFY_LOCK_WAIT_MIN (60) minutes of waiting the run gives up with exit code 75.
 //
 // Phases run one after another; a phase's lanes run side by side, a lane's steps one after another, and a step may
 // wait for another lane's step (`after`) (D423, D942):
@@ -47,6 +54,7 @@ import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CI_FILES, EVM_DIR, classify, evmChanged, isDocOnly } from './ci-changes.mjs';
+import { SKIP_ENV, WAIT_EXIT_CODE, acquireLock, lockDir, lockLimits, skipRequested } from './verify-lock.mjs';
 import { checkoutState, gitIn, stampRefusal, writeStamp } from './verify-stamp.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -891,7 +899,7 @@ async function execute(p, before = null) {
 // ---------------------------------------------------------------------------------------------------------------
 
 export function parseArgs(argv) {
-  const o = { mode: 'default', all: false, base: 'origin/develop', plan: false, json: false, files: null, help: false };
+  const o = { mode: 'default', all: false, base: 'origin/develop', plan: false, json: false, files: null, help: false, lock: true };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--quick' || a === '--full') {
@@ -903,6 +911,7 @@ export function parseArgs(argv) {
       o.base = argv[++i];
       if (!o.base || o.base.startsWith('-')) throw new Error('--base needs a ref');
     } else if (a === '--plan') o.plan = true;
+    else if (a === '--no-lock') o.lock = false;
     else if (a === '--json') o.json = true;
     else if (a === '--files') {
       o.files = argv.slice(i + 1);
@@ -924,6 +933,31 @@ function help() {
     .join('\n');
 }
 
+/**
+ * Takes the machine-wide verify lock for this run (held until the process exits: verify-lock.mjs releases it then),
+ * or says why the run goes without it. Throws on a bad limit in the environment.
+ *
+ * @param {{ lock: boolean, mode: string }} o the parsed arguments
+ * @param {{ env?: NodeJS.ProcessEnv, root?: string, log?: (line: string) => void, acquire?: typeof acquireLock,
+ *   lockOptions?: object }} [deps] stand-ins for the tests (lockOptions: acquireLock's clock, sleep and liveness check)
+ * @returns {Promise<{ ok: true, skipped?: string } | { ok: false, message: string }>}
+ */
+export async function takeLock(o, { env = process.env, root = ROOT, log = console.log, acquire = acquireLock, lockOptions = {} } = {}) {
+  if (!o.lock || skipRequested(env)) {
+    const why = o.lock ? `${SKIP_ENV}=1` : '--no-lock';
+    log(`verify: running without the verify lock (${why}): other verify runs on this machine are not waited for.`);
+    return { ok: true, skipped: why };
+  }
+  const dir = lockDir(root);
+  if (!dir) {
+    log('verify: not a git checkout: running without the verify lock.');
+    return { ok: true, skipped: 'not a git checkout' };
+  }
+  // As the waiting lines show it, in brackets: `verify, default tier`, `verify --full`, `verify --quick`.
+  const label = o.mode === 'default' ? 'verify, default tier' : `verify --${o.mode}`;
+  return acquire({ dir, cwd: root, label, log, ...lockLimits(env), onExit: true, ...lockOptions });
+}
+
 async function main() {
   let o;
   try {
@@ -935,6 +969,20 @@ async function main() {
   if (o.help) {
     console.log(help());
     return;
+  }
+  // Before the change is measured: the run checks the tree as it is when its turn comes.
+  if (!o.plan) {
+    let lock;
+    try {
+      lock = await takeLock(o);
+    } catch (e) {
+      console.error(`verify: ${e.message}`);
+      process.exit(2);
+    }
+    if (!lock.ok) {
+      console.log(lock.message);
+      process.exit(WAIT_EXIT_CODE);
+    }
   }
   const pkgs = workspacePackages();
   const reads = scanReads(pkgs);

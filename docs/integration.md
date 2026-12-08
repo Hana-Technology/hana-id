@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-03 (SDK 0.5.2: windows open only in a click; the window that lost its app); 2026-12-02 (SDK 0.5.1: disconnect signs out), SDK 0.5.2.
+Last verified against code: 2026-12-08 (approval window header and card rows; address-like names, frozen org; mismatch warnings; auto-approve paused line; not deployed), SDK 0.5.3.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -74,6 +74,13 @@ refused (when an app is created or renamed, by Journear staff or on **Branding**
 
 - anything that looks like a web address: a name containing `://`, a word starting with `www.`, or a dot between a
   letter or digit and a letter (`example.com`, "Sign in at app.example"). "Dr. Wallet" and "v2.0" are fine;
+- anything that looks like a wallet address, whole or split into groups (`0x2c75…`, `2c75 36e3 …`, a Stellar `G…`
+  address), or 40 or more letters and digits with no space between them: Journear Passport's windows, Passport Home
+  and its emails would show such a name as "Unnamed app" (or "this app" in a sentence, "an app" in an email), so it is
+  refused when you save it, with "The name can't look like a wallet address. Add spaces or choose another name." A name
+  saved before this rule keeps working: the app signs in and asks for approvals as before, and users see "Unnamed
+  app" beside your website until you rename it (the **Branding** page says so; while Journear has frozen your
+  organisation, the name can't be changed and the page asks you to contact Journear);
 - a name holding "Journear" (anywhere, even inside a word: "MyJournear"), "Passport Home" as words, or a word starting
   with "Hana" (the product's former name), in any case or spelling: accents, full-width letters, look-alike letters
   from other alphabets (a Cyrillic "Н" for H, for example), digits or symbols for letters ("H4na", "J0urnear"), or
@@ -253,13 +260,13 @@ release with their SHA-256 checksums: check them (`shasum -a 256 *.tgz`), then i
 or yarn. Install every package you use, `@hana-id/core` included, from its tarball, never from a registry:
 
 ```sh
-npm install ./hana-id-core-0.5.2.tgz ./hana-id-web-0.5.2.tgz              # always
-npm install ./hana-id-react-0.5.2.tgz                                      # React apps
-npm install ./hana-id-sodax-0.5.2.tgz @sodax/types@2.2.0                   # Sodax adapters
+npm install ./hana-id-core-0.5.3.tgz ./hana-id-web-0.5.3.tgz              # always
+npm install ./hana-id-react-0.5.3.tgz                                      # React apps
+npm install ./hana-id-sodax-0.5.3.tgz @sodax/types@2.2.0                   # Sodax adapters
 ```
 
 Commit the tarballs to your repository (or a private artifact store) and depend on them by path
-(`"@hana-id/web": "file:vendor/hana-id-web-0.5.2.tgz"`), so every install gets the same bytes.
+(`"@hana-id/web": "file:vendor/hana-id-web-0.5.3.tgz"`), so every install gets the same bytes.
 
 | Package | What | Peer dependencies (tested) |
 |---|---|---|
@@ -281,6 +288,30 @@ pilot ships `sandbox-dev`, whose Journear Passport side runs on NEAR testnet (yo
 at the top). A new environment means a new release.
 
 ### Release notes
+
+**0.5.3** (after 0.5.2, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
+environments: `sandbox-dev`). Code written for 0.5.2 builds as it is: no type you use changed (one type gained optional
+fields, below), and nothing the SDK does changed. One sentence for your users changed. Replace all the tarballs you use together (they depend on each other at
+`^0.5.3`). Coming from 0.5.1 or earlier, follow those steps first, then these.
+
+- Changed: `error.userMessage` for `api_unavailable` with `data.reason: 'share_unconfirmed'` now reads "Journear
+  Passport couldn’t be reached, so nothing was signed. Try again in a few seconds." Before, it was the general
+  sentence for `api_unavailable`, which asks the user to check whether their action went through. With this reason
+  nothing was signed or sent, and the user is still signed in.
+- Added, types only: in `@hana-id/core/decode`, the approval summary (`ApprovalSummary`) has an optional `movements`
+  list (what the approval window's "What changes" card shows), a warning (`SummaryWarning`) has optional `reason` and
+  `lead`, and there are new exports `SummaryMovement`, `summaryTitle` and `isRealTokenLine`. A `SummaryMovement`'s
+  `direction` is `'out'`, `'in'`, `'allow'` or `'arrive'` (what reaches someone else in another asset); its `token`
+  may be a collectible (`kind: 'collectible'`, with `id` and `item`), whose `amount` may be null and `unit` "item" or
+  "items"; optional `further` (an allowance added to an existing one), `program` (it goes to a program the request
+  calls) and `once` (a one-time permission). The summary's context (`SummaryContext`) has an optional `nowMs`. These
+  describe Journear Passport's own window; you don't need them, and nothing that existed changed.
+
+**Upgrading from 0.5.2 to 0.5.3:**
+
+1. Replace the four tarballs (or the ones you use) together, check them against the new `SHA256SUMS`, reinstall, and
+   clear your bundler's cache (Vite: delete `node_modules/.vite`), or it keeps serving the old SDK.
+2. Nothing else: no code of yours changes.
 
 **0.5.2** (after 0.5.1, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
 environments: `sandbox-dev`). Code written for 0.5.1 builds as it is: no type changed. One behaviour changed: a
@@ -314,6 +345,18 @@ depend on each other at `^0.5.2`). Coming from 0.5.0 or earlier, follow those st
    `hana.addresses` first (above).
 3. Nothing else: everything else behaves as in 0.5.1.
 
+**2026-12-04: users stay signed in longer** (a change on Journear's side, not an SDK release: nothing to install,
+and no code of yours changes. **Not yet live on `sandbox-dev`**; Journear will tell you when it is.)
+
+- Users now stay signed in for about a day (23 hours 50 minutes), where before it was 12 hours, or 2 hours without use.
+- Every existing app moves to the new limits. To set shorter ones, use **Login & sessions**.
+- With auto-approve on: after 2 hours with no approval from the user (or your idle limit, if shorter), auto-approve
+  pauses. The next request it would have signed shows the approval window, with a line saying that auto-approve is
+  paused and that approving turns it back on. If several requests are waiting at that moment, the user is asked
+  about each. The user presses Approve and auto-approve goes on. Nobody is signed out. Before, opening your page
+  counted as the user being there, and the limit was your idle limit ([section 9](#9-auto-approve-policies)).
+- No code change needed. If a request fails because Journear Passport can't be reached, let the user try again in a few seconds.
+
 **0.5.1** (after 0.5.0, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
 environments: `sandbox-dev`). Code written for 0.5.0 builds as it is: every change to the types is an addition. One
 behaviour changed: an EVM disconnect now signs the user out (step 2 below). Replace all the tarballs you use together
@@ -341,7 +384,7 @@ behaviour changed: an EVM disconnect now signs the user out (step 2 below). Repl
   wouldn't delete the saved sign-in and Journear Passport couldn't be reached either. The user is signed out in that
   tab; show `error.userMessage` and let them try again.
 - What stays, if Journear Passport's servers never hear of a sign-out (the network failed, the page closed first):
-  the sign-in can't be used on this device any more, but until it times out (2 hours unused, by default) Passport Home
+  the sign-in can't be used on this device any more, but until it times out (23 h 50 min after the sign-in, by default) Passport Home
   still lists it as active, and someone who copied this browser's stored data in that time could still use it. A
   sign-out that hangs makes `eth_accounts` and `eth_requestAccounts` wait up to 5 seconds.
 
@@ -734,21 +777,35 @@ button.addEventListener('click', async () => {
 - A first login takes several seconds after the Google account choice (one NEAR transaction plus the MPC; estimated
   6.5–7 s, to be measured on testnet). Show progress with `loginProgress`. A reload needs one API call (estimated
   0.1–0.3 s).
-- **Sessions.** With the default `'session'` persistence the wallet survives reloads and new tabs for up to 12 h,
-  or until it has been idle for 2 h. Then `sessionExpired` fires and the user signs in again. An open tab that sends
-  the vault no request that uses the key (a signature, an export, revoking other devices, an auto-approve consent
-  request) for the idle limit drops its key from memory; polling status or addresses doesn't count. Your page sees
-  nothing (status, addresses and auto-approve status keep answering), and the next request that uses the key restores
-  it with one API call, as a reload does, while the session is still alive on Journear Passport's side. With `'none'`, every page
-  load is a new login. If the browser blocks storage (some private modes), the vault falls back to `'none'` and
-  `hana.warning` is `storage_unavailable`. `login()` resolves as soon as the wallet is ready; the vault then saves
+- **Sessions.** With the default `'session'` persistence the wallet survives reloads and new tabs for 23 h 50 min
+  after the sign-in, whether the user comes back in between or not. Then `sessionExpired` fires and the user signs in
+  again. The session's `expiresAtMs` is the sign-in plus the session limit. (Earlier the defaults were 12 h, and 2 h
+  without use. Every existing app was moved to the new defaults with this change. A user who was signed in when it
+  went live keeps the end they had, at most 12 hours after their sign-in, and gets the new limits at their next
+  sign-in.) You can set shorter limits, including a shorter idle limit, in the partner portal
+  ([section 7](#7-app-settings)): on a shared or public computer a user who doesn't sign out leaves the wallet usable
+  by the next person for as long as these limits allow, so choose them for where your users are. An open tab that
+  sends the vault no request that uses the key (a signature, an export, revoking other devices, an auto-approve
+  consent request) for 2 hours, or for your idle limit if that is shorter, drops its key from memory; polling status
+  or addresses doesn't count. Your page sees nothing (status, addresses, `expiresAtMs` and auto-approve status keep
+  answering, and no event fires), and the next request that uses the key restores it with one API call, as a reload
+  does, while the session is still alive on Journear Passport's side: all day with the default limits, and until
+  your idle limit otherwise. The idle limit counts from when the user last opened your app or approved something;
+  a request from a tab left alone doesn't count as use (with an idle limit of 2 hours or less, a tab left that long
+  needs a new sign-in). If
+  Journear Passport's API can't be reached for that call, the request fails with `api_unavailable` and
+  `data.reason: 'share_unconfirmed'`; the user stays signed in, and the same request works once the API answers. With `'none'`, every page
+  load is a new login, and an open tab's session ends after 2 hours without such a request (or your idle limit, if shorter). If the browser blocks storage (some private modes), the vault falls back to `'none'` and
+  `hana.warning` is `storage_unavailable`. The same if the browser's storage fails while a saved sign-in is being
+  opened at page load: the page starts signed out with that warning, and a sign-in then lasts for that tab only. `login()` resolves as soon as the wallet is ready; the vault then saves
   the session for reloads in the background (one API call). If that fails, the wallet keeps working in this tab,
   `hana.persistence` becomes `'none'` (with a `persistenceChanged` event; `useHana()` re-renders), and the next page
   load needs a new login; a reload within that moment after `login()` resolved is a new login too.
 - **Signed out from Journear Passport.** A user can sign a device out of your app from Journear Passport's own page (for a lost or stolen
   device). A tab of your app already open there can't sign after about a minute, and ends its session within about a
   minute while it is shown and in use (a few minutes in a tab nobody is using, at once when a hidden tab is shown
-  again, or at its next signature or identity-token request): your page gets `accountsChanged` with no addresses and
+  again, or at its next signature or identity-token request; a tab nobody has used for 2 hours has stopped asking and
+  ends at that next request): your page gets `accountsChanged` with no addresses and
   `disconnect` (code 4900, `reason: 'signed_out'` in SDK 0.3.1 or later), then shows signed out; tell the user
   to log in again, no reload is needed. A signature waiting for approval in that moment rejects with 4900 and
   `data.reason: 'signed_out'` (with every SDK release: it comes from the vault). To do this the vault asks Journear Passport's
@@ -794,13 +851,17 @@ button.addEventListener('click', async () => {
   more code to the address) and **Keep the link**. Your `login()` has already rejected with `link_pending` by then;
   nothing else reaches your page. A method linked to someone's wallet (it opens that wallet but isn't its first
   sign-in) is asked, before its sign-in opens the wallet, whether to keep the link or remove itself (not for a Gmail
-  address linked automatically to its own Google account). **Not now** or **Don't ask again on this device**:
-  `login()` goes on as usual. **Remove**: `login()` rejects with `login_cancelled` and `data.reason: 'link_remove'`,
+  address linked automatically to its own Google account). **That was me** (not asked again about that link in that
+  browser), or **I didn't do this** then **Sign in to move money out**: `login()` goes on as usual. **I didn't do this** then
+  **Yes, remove it**: `login()` rejects with `login_cancelled` and `data.reason: 'link_remove'`,
   and the popup finishes the removal (one more code, or Google); a later sign-in with that method opens a new wallet
   of its own. In an app without email login the popup also stays open until Journear Passport's last word.
   - `await hana.account()` → `{methods: [{provider: 'google' | 'email', status: 'active' | 'pending', effectiveAtMs,
     root}]}`: the wallet's own method (`root: true`) and the ones linked to it. No identifiers, no addresses. Calls
-    within 5 s of a read share it (the vault reads afresh after a login, a link or a banner's action). **Show
+    within 5 s of a read share it. After a login, a link or a banner's action the vault reads afresh, and a call made
+    then waits for that read, so it always includes the change; if that read fails, the call fails with
+    `api_unavailable` (try again) rather than answer the list from before. When a sign-in method is removed or a
+    waiting one cancelled in another tab or window of your app, the next call in this one reads afresh too. **Show
     pending methods to the user** ("An email will be able to open this wallet from …") and tell them to sign in to
     cancel it if it isn't theirs: the mailbox of a pending email may be an attacker's.
   - `hana.on('linkChanged', ({provider, status, effectiveAtMs}) => …)`: a method was added (`pending` or `active`),
@@ -821,10 +882,15 @@ button.addEventListener('click', async () => {
   app; Journear's support finds the user, their logins and sessions by it, and a failed request by its request ID (Journear Passport
   keeps no user id on failed requests), whether it is your app's own Support ID or the one the user's wallet has for
   all its apps. The Journear Passport
-  approval popup also shows it in its details ("Show details"), so a user can read it out. It comes from Journear Passport's API with the
+  approval popup also shows it in its details ("More details"), so a user can read it out. It comes from Journear Passport's API with the
   session: `null` for a session saved before this release (until the user's next login) and on an environment that
   can't compute it. An SDK older than 0.2.0 never receives it (the vault gives older SDKs exactly the answers they
-  know).
+  know). <a id="address-mismatch-reports"></a>If a user tells you Passport Home warned them that Journear's records show
+  a different address for their wallet ("Check before you send"), or that it stopped because their wallet doesn't
+  match its records, forward it to Journear at once, with their Support ID and when it happened: Passport Home tells
+  them to contact your support team (on a wallet several partners' apps share, it sends them to Journear support). Journear's staff are alerted automatically too; your report links it to the
+  person. Tell the user to use only the addresses Passport Home shows after "Show my addresses", never one from an
+  email or a message.
 - `await hana.logout()` signs this app out on this device, in every tab, for every chain. It sends no transaction. It
   finishes once this device is signed out (the saved sign-in gone, every tab told), without waiting for Journear
   Passport's servers, which are told right after; so a reload or a new page straight after it stays signed out. It
@@ -947,8 +1013,8 @@ You set these per app in the partner portal: **Login & sessions** for the first 
 | Setting | Values | Default |
 |---|---|---|
 | Persistence | `'session'` (the wallet survives reloads under a server-held share) or `'none'` (every page load logs in) | `'session'` |
-| Session limit | 1 h to 23 h 50 min | 12 h |
-| Idle limit | 15 min to the session limit | 2 h |
+| Session limit | 1 h to 23 h 50 min | 23 h 50 min |
+| Idle limit | 15 min to the session limit | the session limit (23 h 50 min) |
 | Raw signing | `'off'` or `'approval'` | `'off'` |
 | Auto-approve policy | none, or a policy ([section 9](#9-auto-approve-policies)) | none |
 | Google web client | your scope's web client, when it has several | the first one |
@@ -963,17 +1029,24 @@ and raw signing `'off'` refuses raw requests within 10 s too (the vault re-reads
 ## 8. Signing
 
 Every signing request goes through the user. The Journear Passport popup decodes the request bytes itself, so your page can't
-misdescribe them. It starts with one plain sentence built only from those bytes ("Your App wants to send 0.1 NEAR to
-bob.testnet", "Your App wants to use stamps.testnet (collect)", "Your App wants you to sign a message"), the network
-and the most the network fee can be; a plain transfer (EVM value with no call data on a chain it names, one native XLM
-payment or account creation, NEAR transfers only) also shows the amount large ("Sends 0.001 ETH"). An address or key in a
+misdescribe them. Under your app's name, logo and website it starts with one short title built only from those bytes ("Send 0.1 NEAR to
+bob.testnet", "Use stamps.testnet (collect)", "Sign a message"; your app is named in the header above, not in the
+title), any red or amber line right under it, then a "What changes" card when Journear Passport can read exactly what
+moves: "You send", "They get", "You get" or "You allow" rows (an EVM coin or ERC-20 send, a listed token's
+`transferFrom` from the user, an allowance of a token on Journear's reviewed list (`approve`, `increaseAllowance`,
+EIP-2612, DAI and Permit2 signatures), collectible transfers and `setApprovalForAll`, NEAR transfers, `ft_transfer`,
+`ft_transfer_call`, `nft_transfer` and `nft_approve`, NEAR attached to a call, Stellar payments, account creation,
+path payments, Soroban token transfers and approvals, several steps when each is one of these, and sponsored calls)
+with the recipient, spender or program written out whole; then the user's account, the network and the most the
+network fee can be as rows (since 2026-12-07). The window's header shows your app's logo (or its first letter in a
+tile), its name and website, and "2 of 3" when more requests are waiting. An address or key in a
 sentence is shortened (`0x3333…3333`) and written out whole once, in its own labelled row right under it (two that
 look alike are numbered "account 1", "account 2"). Every warning is
 always in view, the red ones right under that sentence: changes to who controls the account, raw signing, and any request that lets someone spend the
 user's tokens (an ERC-20 `approve` or `increaseAllowance`, `setApprovalForAll`, EIP-2612 and Permit2 signatures, a
 Soroban token `approve`, NEAR's `nft_approve`), red when the amount has no limit, with the spender named when Journear
 Passport has verified its contract. The technical details (nonces, hashes, gas, the full list of operations or
-actions, raw arguments, typed-data trees, the user's Support ID) are folded behind **Show details**, which the user can
+actions, raw arguments, typed-data trees, the user's Support ID) are folded behind **More details**, which the user can
 always open. When the popup can't explain a request in plain words (a function it doesn't recognise, typed data other
 than a permit it knows, a Soroban call that isn't a token transfer or approval or that authorizes anything else, a
 liquidity pool deposit or withdrawal, more steps than it lists, raw bytes) it says so above the details in plain words,
@@ -1020,7 +1093,7 @@ signButton.addEventListener('click', () => {
   });
   ```
 - **Sequential signatures reuse the window.** A second request while the popup is open (an approve then a swap, a
-  re-sign) goes to the same window, with its position ("Request 2 of 2"); no new popup opens.
+  re-sign) goes to the same window, with its position ("2 of 2" beside your app's name); no new popup opens.
 - **Auto-approved requests.** Under a policy the user accepted, the popup opens in the click and closes at once
   without showing anything, then the signature returns.
 - **Without a click** (a call from a timer, or after the browser dropped the gesture), nothing opens: the vault shows
@@ -1045,15 +1118,16 @@ and you don't need to: your app's name and logo (**Branding**, [section 1](#your
 are yours.
 
 - **The sign-in window** asks how to sign in (Google or email), then shows its progress. A sign-in method linked to
-  someone's wallet is first asked whether to keep the link (**Not now**, **Don't ask again on this device**, or
-  **Remove this …**, which names the email or the Google sign-in); a pending link shows a banner with a small **Cancel
+  someone's wallet is first told that both sign-ins open the same wallet, and asked **That was me** or **I didn't do
+  this** (which asks before it removes the link, and lets the user sign in once first to move money out); a pending link shows a banner with a small **Cancel
   this link** button (alone on the sign-in that just made the link; at later sign-ins, "Don't recognise it?" before
   it). The sign-in a wallet was made with sees each other sign-in with "Don't recognise it?" and a small **Remove it**
   button, which asks before it removes anything: as a banner at every sign-in for 7 days after it was added, then as
   one quiet line until the user presses Done on it in that browser.
-- **The approval window** starts with one plain sentence about what your app asks for ("Your App wants to send 0.1
-  NEAR to bob.testnet"), the network, and the most the network fee can be. A risk is always in view, in red or amber,
-  right under that sentence. The technical details are folded under **Show details**. When Journear Passport can't
+- **The approval window** starts with your app's name, logo and website, then one short title about what your app
+  asks for ("Send 0.1 NEAR to bob.testnet"). A risk is always in view, in red or amber, right under that title; then
+  what changes ("You send 0.1 NEAR", the recipient whole), the account, the network, and the most the network fee can
+  be. The technical details are folded under **More details**. When Journear Passport can't
   tell what a request does, it says so and advises: "If you're not sure, reject it."
 - **Reject** and **Approve** sit at the bottom. Approve works only after the window has been on screen and in focus for
   a moment, then a mouse move, a tap or a key press, so a stray double-click can't approve. Until then a line under
@@ -1061,7 +1135,7 @@ are yours.
   on the screen."). After an answer the window
   says "Approved" or "Rejected" and stays open 15 seconds for a follow-up request.
 - **A network fee row** in the main view means the user pays it. A fee the user doesn't pay (a sponsored action, a
-  relayed NEAR action) is only behind **Show details**, first: "Network fee: Free. Sponsored by {your app's name}."
+  relayed NEAR action) is only behind **More details**, first: "Network fee: Free. Sponsored by {your app's name}."
   Who pays today: when Journear's relayer sends it, Journear pays and records the cost against your app, and your app
   isn't charged for it during the pilot; a NEAR action your app relays itself is paid by your app.
   A sponsored action's first one also says, in view, that it turns on free network fees for their account, that their
@@ -1695,7 +1769,7 @@ account itself: deleting it (everything), staking (locked), publishing a global 
 on the user's own account (it decides what it moves: the popup says "Unknown") and fees spent through a function-call
 key the action adds (up to its allowance). The actions run as the user's account, so a contract they call acts in the
 user's name (it can move tokens the user holds there). The approval window says so: no fee row in view, and behind
-**Show details** "Network fee: Free. Sponsored by {your app's name}." (whoever relays it: the window can't tell who);
+**More details** "Network fee: Free. Sponsored by {your app's name}." (whoever relays it: the window can't tell who);
 for every call an amber "This acts as you: {contract} can use anything you keep with it." (except Journear's own
 reviewed demo calls, which say in plain words that they move no money or tokens); NEAR the action attaches
 or sends is in its own row, "NEAR it sends, not from your account"; a "NEAR leaving your account" row says what it
@@ -1812,10 +1886,9 @@ recipient first, flags one that isn't your page's host, and writes out a recipie
 ASCII (look-alikes). `nonce` is 32 bytes (`-32602` otherwise).
 
 **What the approval window shows** (decoded by Journear Passport from the bytes, never from your description): one plain
-sentence first ("Your App wants to send 0.1 NEAR to bob.testnet", "Your App wants to use your-contract.testnet
-(method)"; an `ft_transfer`'s receiver and amount and an `nft_transfer`'s item are read from its JSON arguments), the
+title first ("Send 0.1 NEAR to bob.testnet", "Use your-contract.testnet (method)"; an `ft_transfer`'s receiver and amount and an `nft_transfer`'s item are read from its JSON arguments), the
 network and whether Journear Passport checked it, the fee line (a relayed action's free fee only in the details), and the NEAR leaving the account (including what
-publishing a global contract burns: 0.0001 NEAR per byte of code). Behind **Show details**: sender and receiver, every
+publishing a global contract burns: 0.0001 NEAR per byte of code). Behind **More details**: sender and receiver, every
 action (a call with its method, attached deposit, gas in Tgas and its arguments as escaped JSON, or hex when they aren't
 JSON, always in full); arguments that aren't JSON open the details from the start. Adding or removing a key,
 deleting the account and deploying or setting a contract change who controls the account: they are shown under a red
@@ -2077,9 +2150,24 @@ stops auto-approve in Journear Passport on another device, an open tab stops aut
 appears for the next matching request. Requests go to the popup the same way while Journear Passport's API can't be reached; your
 page needs no code for this.
 
-Auto-signed requests don't extend the session's idle limit: only a signature the user approved in a Journear Passport popup does. A
-session that only auto-signs ends at your app's idle limit, and the user has to sign in again. If your app can run for
-longer than that on auto-approve alone, plan for that sign-in.
+**Auto-approve asks for your user now and then.** After 2 hours with no approval from the user (or your app's idle
+limit, if that is shorter), auto-approve pauses. The next request it would have signed shows the normal approval
+window, with one extra line: "Auto-approve is paused. Approving this turns it back on." The user presses Approve,
+the request is signed, and auto-approve goes on. The user stays signed in and is not asked to allow auto-approve
+again.
+
+If your page sends several requests at the same moment while auto-approve is paused, the user is asked about each
+one that is already waiting, one after the other in the same window. Requests you send after the user has approved
+are signed without asking. If the user declines, nothing changes and the next request asks again.
+
+What counts as an approval: the sign-in, Approve on a request, or Allow on the consent screen. Auto-signed requests
+don't count, and neither does opening or reloading your page, because your page can do those with nobody there.
+
+Your page needs no code for this. The request resolves when the user approves, and rejects with `4001` if they
+decline, like any request that shows the window. If you send it outside a click, the user sees the "Review in
+Journear Passport" button first, as for any request that needs approval. `autoApproveStatus()` still returns the
+consent while this happens. The 2 hours can run up to 10 minutes long or short; with `'none'` persistence they are
+exact.
 
 ## 10. React
 
@@ -2334,7 +2422,7 @@ window, not returned.
 | `config_mismatch` | Journear Passport's pages disagree about the signer, scope or client, or the scope doesn't match the on-chain registry (`data.reason: 'scope_mismatch'`) | report it to Journear; never retry around it |
 | `ckd_failed`, `derive_failed`, `pairing_failed`, `address_mismatch` | The key couldn't be produced (`derive_failed` with `data.reason: 'link_restart'`: a linking login was interrupted and its session revoked; `'webcrypto_unsupported'`: the browser has no Ed25519 in WebCrypto, so Journear Passport can't make the sign-in's session key: Chrome and Edge before 137, Firefox before 129, Safari before 17; `'webcrypto_failed'`: the browser refused to make the key, `data.error` the platform error's name; both in a login, `linkAccount()` and the export window's sign-in) | the user logs in again; with `webcrypto_unsupported`, ask them to update the browser or use another |
 | `session_consumed` | Someone replayed the login transaction first | the vault offers "Continue signing in" |
-| `rate_limited`, `app_suspended`, `origin_not_allowed`, `api_unavailable` | From Journear Passport's API (`rate_limited` also after 3 key exports of one account in an hour), or NEAR's RPC couldn't be read. `api_unavailable` with `data.reason`: `mainnet_demo_unconfirmed` (Journear's sandbox mainnet demo couldn't be confirmed on, section 12), `email_match_unavailable` (Journear Passport's email service didn't answer for a new Google user), `path_unconfirmed` (a linked sign-in method's wallet couldn't be confirmed on both of Journear Passport's NEAR providers), `path_disputed` (they disagree: report it), `share_unconfirmed` (a signature or an identity token: Journear Passport's API couldn't confirm for 3 minutes that this device is still signed in, "Signed out from Journear Passport" in section 4) | back off, or contact Journear |
+| `rate_limited`, `app_suspended`, `origin_not_allowed`, `api_unavailable` | From Journear Passport's API (`rate_limited` also after 3 key exports of one account in an hour), or NEAR's RPC couldn't be read. `api_unavailable` with `data.reason`: `mainnet_demo_unconfirmed` (Journear's sandbox mainnet demo couldn't be confirmed on, section 12), `email_match_unavailable` (Journear Passport's email service didn't answer for a new Google user), `path_unconfirmed` (a linked sign-in method's wallet couldn't be confirmed on both of Journear Passport's NEAR providers), `path_disputed` (they disagree: report it), `share_unconfirmed` (a signature or an identity token: Journear Passport's API couldn't confirm for 3 minutes that this device is still signed in, "Signed out from Journear Passport" in section 4; or it couldn't be reached when a tab left unused for 2 hours needed its key back, "Sessions" in section 4. The user stays signed in either way and nothing was signed: try again in a few seconds, as its `userMessage` says from SDK 0.5.3) | back off, or contact Journear |
 | `near_*` reasons, and the codes of `hana.near.relay` and `hana.near.activate` | NEAR: refusals before Journear Passport's window, and Journear Passport's relay (`4100`, `rate_limited` or `api_unavailable` with the API's code in `data.reason`) | the table in [section 8, NEAR](#near-errors) |
 | `storage_unavailable` | The Journear Passport popup couldn't store what its next step needs (blocked or full browser storage). From `logout()` with `data.reason: 'logout_incomplete'`: the browser kept the saved sign-in and Journear Passport couldn't be reached; the user is signed out in that tab | ask the user to allow site data, or try another browser; after a `logout_incomplete`, let them sign out again |
 | `busy` | An export is already running, or a sponsored action of the same user (`data.reason: 'sponsor_in_flight'`) | wait |
@@ -2679,7 +2767,7 @@ cache expires, ≤ 10 min). Pinned thumbprints are the only defence that doesn't
 
 | Privy | Journear Passport |
 |---|---|
-| access token `sid` | `sid` (same semantics; a Journear Passport session lasts ≤ 12 h by default, 2 h idle) |
+| access token `sid` | `sid` (same semantics; a Journear Passport session lasts ≤ 23 h 50 min, used or not, by default) |
 | `sub` (`did:privy:…`) | `sub` (`u1_…`, per scope, or per app on a wallet several partners share). Users get new wallets with Journear Passport; map existing users to new `sub`s yourself |
 | `iss: "privy.io"` | `iss: "{Hana API}/v1/identity"` |
 | `aud: <Privy app id>` | `aud: app_…` |

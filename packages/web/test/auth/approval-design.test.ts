@@ -77,15 +77,19 @@ describe('the amount first (amountHeadline)', () => {
     expect(amountHeadline(decodeApprovalRequest({ kind: 'personal_sign', chain: 'evm', address: EVM, context: {}, bytes: utf8('Sign in') }))).toBeNull();
   });
 
-  it('is shown right under the summary’s headline (D808), and the rows still show the same value', () => {
+  it('D974: where the request moves something exactly, the “What changes” card is right under the title instead, and the rows still show the same value', () => {
     const el = renderApproval(dom(document), evm(), 'Partner App');
     expect(el.classList.contains('jp-confirm')).toBe(true);
     expect(el.children[0]?.tagName).toBe('H2');
     expect(el.children[0]?.className).toBe('summary-headline');
-    // D859: the headline's long values have their rows right under it (here the recipient), then the amount.
-    expect(el.children[1]?.className).toBe('jp-kv id-rows');
-    expect(el.children[2]?.className).toBe('headline');
-    expect(el.querySelector('.amt')?.textContent).toBe('1ETH');
+    // D974: the "What changes" card right under it, with the amount and the recipient whole (its one row, D859).
+    expect(el.children[1]?.className).toBe('moves');
+    expect(el.querySelector('section.moves .move [class~="amt-main"]')?.textContent).toBe('−1');
+    expect(el.querySelector('section.moves .move .name')?.textContent).toBe('ETH');
+    expect(el.querySelector('section.moves .move')?.getAttribute('aria-label')).toMatch(/^You send 1 ETH, to 0x/u);
+    expect(el.querySelectorAll('dl.id-rows').length).toBe(1);
+    expect(el.querySelector('section.moves dl.id-rows dt')?.textContent).toBe('To');
+    expect(el.querySelector('.headline')).toBeNull();
     expect(el.querySelector('dl.jp-kv.summary-facts')?.textContent).toBe('NetworkSepolia (test network)Network feeLess than 0.000001 ETH');
     expect(el.querySelector('details.request-details dl.jp-kv')?.textContent).toContain('1 (1000000000000000000 wei)');
     expect(renderApproval(dom(document), evm({ data: '0xa9059cbb' + '00'.repeat(64) }), 'Partner App').querySelector('.headline')).toBeNull();
@@ -101,7 +105,7 @@ describe('the folded details count a raw native amount in the chain’s own unit
 
   it('Hedera: the value, the fee and the gas prices in weibars, at 18 decimals, the same figure as the headline’s HBAR', () => {
     const el = renderApproval(dom(document), evm(fees, 295), 'Partner App');
-    expect(el.querySelector('.amt')?.textContent).toBe('1HBAR');
+    expect(el.querySelector('section.moves .move')?.getAttribute('aria-label')).toMatch(/^You send 1 HBAR, to 0x/u);
     const r = detailRows(el);
     expect(r['Value']).toBe('1 (1000000000000000000 weibars)');
     expect(r['Maximum network fee']).toBe('0.01491 (14910000000000000 weibars)');

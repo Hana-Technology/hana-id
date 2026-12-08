@@ -23,6 +23,7 @@
 // in memory only, for the stop the user clicks. Nothing here is written to storage, a URL or a log.
 import { type Child, type Dom, originText, supportCode, supportRequest } from './dom.ts';
 import { type HomeConsent, type HomeDevice, type HomeDeviceScope, type HomeDevicesApi, type HomeDevicesQuery, type HomeIdentity, type HomeScope, type HomeStop, type HomeStopResult, type HomeTabConsent, HOME_DEVICES_MAX } from './home-api.ts';
+import { homeSiteShown } from './app-name.ts';
 import { type HomeProblem, homeProblem, plainProblem } from './home-problems.ts';
 import type { GestureCheck, PageWindow } from './page-window.ts';
 import { BTN, alert, icon } from './ui.ts';
@@ -594,7 +595,7 @@ export function startHomeDevices(deps: HomeDevicesDeps): HomeDevices {
         'home-device-row',
         [
           // The device, then where (the site on its own line, broken only where it must be: D897).
-          d.h('p', { class: 'home-device-name', attrs: { id: nameId } }, d.h('strong', {}, x.label ?? UNNAMED_DEVICE), d.h('span', { class: 'sr-only' }, ' on '), originText(d, x.partnerOrigin)),
+          d.h('p', { class: 'home-device-name', attrs: { id: nameId } }, d.h('strong', {}, x.label ?? UNNAMED_DEVICE), d.h('span', { class: 'sr-only' }, ' on '), originText(d, homeSiteShown(x.partnerOrigin))),
           showApp ? d.h('p', { class: 'muted' }, 'App: ', d.h('span', { class: 'home-device-app' }, nameOf(s, x.appId))) : null,
           d.h(
             'div',
@@ -620,7 +621,7 @@ export function startHomeDevices(deps: HomeDevicesDeps): HomeDevices {
       settingRow(
         'home-device-row',
         [
-          d.h('p', { class: 'home-device-name', attrs: { id: nameId } }, d.h('strong', {}, 'A tab (may be closed)'), d.h('span', { class: 'sr-only' }, ' on '), originText(d, c.partnerOrigin)),
+          d.h('p', { class: 'home-device-name', attrs: { id: nameId } }, d.h('strong', {}, 'A tab (may be closed)'), d.h('span', { class: 'sr-only' }, ' on '), originText(d, homeSiteShown(c.partnerOrigin))),
           showApp ? d.h('p', { class: 'muted' }, 'App: ', d.h('span', { class: 'home-device-app' }, nameOf(s, c.appId))) : null,
           d.h('p', { class: 'muted' }, 'This app keeps no sign-in on the device: the tab is signed out when it closes, and Journear can’t tell whether it still is open.'),
         ],

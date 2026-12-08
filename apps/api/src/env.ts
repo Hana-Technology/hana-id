@@ -29,6 +29,13 @@ export interface Env {
   VAULT_ORIGIN?: string;
   /** Origin of the login, callback, approval and export pages (manifest `authOrigin`). */
   AUTH_ORIGIN?: string;
+  /**
+   * `"on"`: passkey proofs are accepted at POST /v1/login (passkey/verify.ts; docs/passkey-spec.md piece 5, D972).
+   * Anything else, absent included: every passkey proof is refused (`login_method_disabled`) before it is read. No
+   * generated or deployed config sets it (scripts/gen-wrangler.ts writes none; a test checks): the contract and the
+   * pages passkey sign-in needs are not built, and the manifest's switch comes with a later piece.
+   */
+  PASSKEYS?: string;
   /** "1": BLS pairing precheck of the app key on /v1/login and /v1/derive (Workers Paid plan only). Default off. */
   BLS_PRECHECK?: string;
   /** Optional Durable Object location hint for the shared objects (manifest cloudflare.durableObjectLocation). */

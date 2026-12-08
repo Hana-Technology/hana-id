@@ -111,6 +111,9 @@ const BY_REASON: Readonly<Record<string, Readonly<Record<string, string>>>> = Ob
     near_rpc_unavailable: CANT_CHECK,
     near_rpc_single_provider: CANT_CHECK,
     mainnet_demo_unconfirmed: 'Journear couldn’t check this just now, so nothing was signed. Try again in a few seconds.',
+    // D971: Journear's API gave no answer about this device's sign-in (the check before a signature or an identity
+    // token, or a quiet tab's unlock). Always raised before anything is signed; the user stays signed in.
+    share_unconfirmed: `${P} couldn’t be reached, so nothing was signed. Try again in a few seconds.`,
   },
   email_sharing_unavailable: {
     off: 'This app doesn’t ask for your email address. Nothing was shared.',

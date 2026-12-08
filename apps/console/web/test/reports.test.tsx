@@ -61,8 +61,11 @@ const writeButtons = () =>
     .map((b) => b.textContent)
     .filter((t) => t !== 'Sign out' && t !== 'Show' && t !== 'Try again' && t !== 'read the chain again');
 
-const today = new Date().toISOString().slice(0, 10);
-const DEFAULT_USAGE = usagePath('org_a', { from: `${today.slice(0, 7)}-01`, to: today, by: 'day', apps: [] });
+/** The Usage page's default range (this UTC month up to today) on the day the test runs, as the page reads its clock. */
+const defaultUsage = (): string => {
+  const today = new Date(Date.now()).toISOString().slice(0, 10);
+  return usagePath('org_a', { from: `${today.slice(0, 7)}-01`, to: today, by: 'day', apps: [] });
+};
 
 const ROW = {
   orgId: 'org_a',
@@ -131,9 +134,15 @@ describe('exact amounts', () => {
 });
 
 describe('usage', () => {
+  // The page's default range ends on the UTC day it renders: each test within one day (a day's last 3 s waited out).
+  beforeEach(async () => {
+    const left = 86_400_000 - (Date.now() % 86_400_000);
+    if (left < 3000) await new Promise((r) => setTimeout(r, left + 50));
+  });
+
   it('this UTC month by day; every count the statement CSV has, exact NEAR and USD, app names', async () => {
     signedIn('viewer');
-    routes[DEFAULT_USAGE] = { body: { rows: [ROW, OWNER_ROW, HOME_ROW] } };
+    routes[defaultUsage()] = { body: { rows: [ROW, OWNER_ROW, HOME_ROW] } };
     at('/orgs/org_a/usage');
     expect(await screen.findByText('app_1')).toBeTruthy();
     for (const h of ['Logins', 'Derives', 'Revokes', 'Unlocks', 'Owner actions', 'Link actions', 'Identity tokens', 'Home logins', 'Active users', 'New users', 'Failures by code', 'Tgas', 'Relayed-then-rejected Tgas', 'Error Tgas', 'NEAR', 'USD', 'Unsettled'])
@@ -155,7 +164,7 @@ describe('usage', () => {
 
   it('the form: by month, filtered by app (the apps parameter), and late events shown when there are any', async () => {
     signedIn();
-    routes[DEFAULT_USAGE] = { body: { rows: [] } };
+    routes[defaultUsage()] = { body: { rows: [] } };
     const filtered = usagePath('org_a', { from: '2026-01-01', to: '2026-03-31', by: 'month', apps: ['app_1'] });
     routes[filtered] = { body: { rows: [{ ...ROW, period: '2026-01', afterStatement: 3 }] } };
     at('/orgs/org_a/usage');
@@ -173,7 +182,7 @@ describe('usage', () => {
 
   it('a start after the end is not sent', async () => {
     signedIn();
-    routes[DEFAULT_USAGE] = { body: { rows: [] } };
+    routes[defaultUsage()] = { body: { rows: [] } };
     at('/orgs/org_a/usage');
     await screen.findByText('No usage in this period.');
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-05-02' } });
@@ -184,7 +193,7 @@ describe('usage', () => {
 
   it('an error from the server is shown (rate limited, range refused)', async () => {
     signedIn();
-    routes[DEFAULT_USAGE] = { status: 429, body: { error: { code: 'rate_limited', message: 'Too many requests; try again in a minute' } } };
+    routes[defaultUsage()] = { status: 429, body: { error: { code: 'rate_limited', message: 'Too many requests; try again in a minute' } } };
     at('/orgs/org_a/usage');
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('Wait a minute, then try again');
@@ -193,7 +202,7 @@ describe('usage', () => {
 
   it('a frozen org still shows its usage, under the frozen note', async () => {
     signedIn('owner', 'frozen');
-    routes[DEFAULT_USAGE] = { body: { rows: [ROW] } };
+    routes[defaultUsage()] = { body: { rows: [ROW] } };
     at('/orgs/org_a/usage');
     expect(await screen.findByText('app_1')).toBeTruthy();
     expect(screen.getByText(/Journear has frozen this organisation/u)).toBeTruthy();

@@ -5,6 +5,7 @@
 import { logoUrlOn } from '@hana-id/core';
 import type { HanaEnv } from '../hana-env.ts';
 import type { Dom } from './dom.ts';
+import { icon } from './ui.ts';
 
 /** The logo's size on screen, in CSS pixels (the stored PNG is 256 × 256). */
 export const LOGO_PX = 32;
@@ -19,4 +20,17 @@ export function appLogo(d: Dom, env: Pick<HanaEnv, 'filesOrigin'>, logoUrl: unkn
   });
   img.addEventListener('error', () => img.remove(), { once: true });
   return img;
+}
+
+/**
+ * D974's second pass: the app's tile in a request window's header. Its first letter on a neutral tile (never the
+ * brand's colours, and only a letter or digit: anything else, or a name the window doesn't show, is a plain app mark),
+ * with the logo over it when there is one to show; a logo that fails to load is removed and the letter stays. The
+ * tile's size, shape and place are the page's (approval.css `.app-tile`), never the logo's: a partner's image can't
+ * grow, move or take another shape there. Decorative: the name beside it is the text.
+ */
+export function appTile(d: Dom, env: Pick<HanaEnv, 'filesOrigin'>, logoUrl: unknown, appName: string): HTMLElement {
+  const first = Array.from(appName.trim())[0] ?? '';
+  const letter = /^[\p{L}\p{N}]$/u.test(first) ? first.toLocaleUpperCase('en') : null;
+  return d.h('span', { class: letter ? 'app-tile' : 'app-tile no-letter', attrs: { 'aria-hidden': 'true' } }, letter ?? icon(d, 'wallet'), appLogo(d, env, logoUrl));
 }

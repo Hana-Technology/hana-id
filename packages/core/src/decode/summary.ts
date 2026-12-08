@@ -30,6 +30,7 @@ import { isDemoCheckInCall } from '../demo-check-in.ts';
 import { type ReviewedNearAccounts, type ReviewedNearCall, REVIEWED_NEAR_CONTRACTS, REVIEWED_STAMP_TITLES, reviewedNearCall, reviewedNearMessage } from '../reviewed-near-calls.ts';
 import type { AbiValue } from './abi.ts';
 import type { DecodedApproval } from './request.ts';
+import type { NearNetwork } from '../approval.ts';
 import type { DecodedEvmCall, DecodedEvmCallSite, DecodedEvmTx } from './evm.ts';
 import { JsonNumber, type StrictJsonObject, parseStrictJson } from './json.ts';
 import { nearCodeHash, nearHash58, nearKeyText, nearMethodName } from './near.ts';
@@ -98,6 +99,65 @@ export interface SummaryWarning {
   readonly text: SummaryText;
   /** One short line for this warning when it isn't the box's lead: its bullet. The full text otherwise. */
   readonly short?: SummaryText;
+  /**
+   * Why Journear can't check the request, in its own plain words ("it asks for an action Journear doesn't know"): the
+   * page shows it in the fold, under "More details" (it was the bracket in the visible line). Never a risk of its own:
+   * `lead` states the risk.
+   */
+  readonly reason?: SummaryText;
+  /** With `reason`: `text` without the bracketed reason, the line the page shows. */
+  readonly lead?: SummaryText;
+}
+
+/**
+ * One thing the request moves or allows, read exactly from the signed bytes (never an estimate). The
+ * page shows it in its "What changes" card. Only a request whose movement Journear reads in full gets one; anything
+ * else has none and reads as before.
+ */
+export interface SummaryMovement {
+  /**
+   * `out`: leaves the user's account; `in`: reaches it; `allow`: a permission for someone else to take it; `arrive`:
+   * what reaches someone else in another asset than the user sends (a Stellar path payment to another account).
+   */
+  readonly direction: 'out' | 'in' | 'allow' | 'arrive';
+  /** A bound rather than an exact amount: a Stellar path payment's "at most" (out) or "at least" (in). */
+  readonly bound?: 'at_most' | 'at_least';
+  /** The network family of the request. */
+  readonly chain: 'evm' | 'stellar' | 'near';
+  /**
+   * What moves: the network's own coin (`symbol` "ETH", "XLM", "NEAR"), a token on Journear's reviewed list (its
+   * symbol and its id), or a token that isn't (its id only: never a symbol the token claims).
+   */
+  readonly token:
+    | { readonly kind: 'native'; readonly symbol: string }
+    | { readonly kind: 'listed'; readonly symbol: string; readonly id: string }
+    | { readonly kind: 'unlisted'; readonly id: string }
+    /** A collectible (an NFT) of the collection `id`: the item `item`, or every item the user holds there (null). */
+    | { readonly kind: 'collectible'; readonly id: string; readonly item: string | null };
+  /**
+   * The amount as the summary shows it ("25", "about 0.1", "5,000,000"; how many of a collectible item, "1" for a
+   * single one); null for a permission with no limit, or for every collectible of a collection.
+   */
+  readonly amount: string | null;
+  /** What follows the amount: the symbol, "units"/"unit" for an unlisted token, "item"/"items" for a collectible. */
+  readonly unit: string;
+  /** Who it goes to, or who may take it: the address, as in the signed request. */
+  readonly counterparty: string;
+  /** Always `exact` here: from the signed bytes. (An estimate would be another kind; none is built.) */
+  readonly basis: 'exact';
+  /** The request may take more than this (a program call that also sends coin: what else it does is unknown). */
+  readonly maybeMore?: true;
+  /** A permission with no (practical) limit. */
+  readonly noLimit?: true;
+  /** A permission that adds `amount` to what the spender may already take (`increaseAllowance`): "a further". */
+  readonly further?: true;
+  /**
+   * `counterparty` is a program the request calls, not just an account: it gets the coin attached to a call, or tokens
+   * or a collectible together with instructions (`ft_transfer_call`, `nft_transfer_call`). Its row says "Program".
+   */
+  readonly program?: true;
+  /** A permission that can be used once (a Permit2 one-time transfer signature), not "now or later". */
+  readonly once?: true;
 }
 
 export interface ApprovalSummary {
@@ -139,6 +199,8 @@ export interface ApprovalSummary {
    * a visible grouped line. A bullet repeating such a step's control change is dropped by the page.
    */
   readonly shownSteps?: readonly number[];
+  /** What the request moves or allows, exactly; absent when Journear can't read it in full. */
+  readonly movements?: readonly SummaryMovement[];
 }
 
 export interface SummaryContext {
@@ -148,6 +210,11 @@ export interface SummaryContext {
   readonly parentOrigin?: string;
   /** The build's accounts of Journear's reviewed NEAR contracts (none: no NEAR request reads as reviewed). */
   readonly reviewedNear?: ReviewedNearAccounts;
+  /**
+   * The page's clock (ms since 1970). Without it a Permit2 signature has no movement rows: whether it has already
+   * expired can't be told.
+   */
+  readonly nowMs?: number;
 }
 
 const APP = { kind: 'app' } as const;
@@ -200,8 +267,11 @@ const cannotCheck = (level: RiskLevel, code: SummaryWarningCode, reason: string 
 });
 
 /** The risk line of a request Journear can't explain, written for someone who doesn't know Web3. */
-export const cannotTell = (level: RiskLevel, reason?: string): SummaryWarning =>
-  cannotCheck(level, 'cannot_explain', reason, 'It could take your money or tokens.', ['Journear can’t check what it does', ...because(reason)]);
+export const cannotTell = (level: RiskLevel, reason?: string): SummaryWarning => {
+  const w = cannotCheck(level, 'cannot_explain', reason, 'It could take your money or tokens.', ['Journear can’t check what it does', ...because(reason)]);
+  // D974 (amends D810): the page shows the line without its bracketed reason, and the reason in the fold.
+  return reason === undefined ? w : { ...w, reason: [reason], lead: cannotCheck(level, 'cannot_explain', undefined, 'It could take your money or tokens.', []).text };
+};
 
 /**
  * A message Journear can't read (not plain text): it can't say what signing it does. One amber box above the message
@@ -425,19 +495,23 @@ function spendWarning(spender: SummaryText, contract: string, token: KnownToken 
   // `owner`: the tokens are someone else's (a Soroban approve `from` another account): never "your".
   const yours: SummaryText = opts.owner ? ['the ', ...tokenName(contract, token), ' held by ', code(opts.owner, 'owner')] : token ? [`your ${token.symbol}`] : ['your ', ...tokenName(contract, token)];
   if (unlimited(amount, token)) {
-    const how = amount >= typeMax ? 'with no limit' : 'with no real limit';
+    // D974's second pass (it was "This lets {spender} take all your {token}, now or later, with no limit. Approve only
+    // if you trust them completely."): the limit first, as the box's bold lead, then who, what and when, and the advice.
+    const how = amount >= typeMax ? 'No limit.' : 'No real limit.';
     return {
       level: 'danger',
       code: 'unlimited_spend',
-      text: ['This lets ', ...spender, ' take all ', ...yours, via, opts.once ? `, ${how}.` : `, now or later, ${how}.`, ' Approve only if you trust them completely.'],
+      text: [how, ' ', ...spender, ' could take all ', ...yours, via, opts.once ? '.' : ', now or later.', ' Approve only if you trust them completely.'],
       short: ['Lets ', ...spenderShort(spender), ' take all ', ...yours, via],
     };
   }
   const much: SummaryText = token && !opts.owner ? [strong(`${displayUnits(amount, token.decimals)} ${token.symbol}`), ' from your account'] : [strong(token ? displayUnits(amount, token.decimals) : groupDigits(amount.toString())), token ? ' of ' : ` ${units(amount)} of `, ...yours];
   const nft = opts.nftToo && !token ? [` If it’s a collectible, it lets them take your item no. ${amount} instead.`] : [];
   const bound: SummaryText = opts.more ? [' take a further ', ...much] : much[0] && typeof much[0] !== 'string' && much[0].kind === 'strong' ? [' take ', ...upTo(much[0].text), ...much.slice(1)] : [' take up to ', ...much];
-  const lasts = opts.once ? [] : [' The permission lasts until they’ve used it all or you cancel it elsewhere.'];
-  return { level: 'warning', code: 'spend_permission', text: ['This lets ', ...spender, ...bound, via, '.', ...lasts, ...nft], short: ['Lets ', ...spenderShort(spender), ` take ${opts.more ? 'a further ' : 'up to '}`, ...much, via] };
+  // D974's second pass: one sentence (it was "This lets {spender} take up to {amount} from your account. The permission
+  // lasts until they've used it all or you cancel it elsewhere.").
+  const lasts: SummaryText = opts.once ? ['.'] : [', until they’ve used it all or you cancel it elsewhere.'];
+  return { level: 'warning', code: 'spend_permission', text: [...spender, ' can', ...bound, via, ...lasts, ...nft], short: ['Lets ', ...spenderShort(spender), ` take ${opts.more ? 'a further ' : 'up to '}`, ...much, via] };
 }
 
 // ---- EVM ----
@@ -562,7 +636,7 @@ function evmCall(chainId: number, tx: EvmCallInput, me: string): Draft {
     case 'setApprovalForAll(address,bool)': {
       const operator = abiAddr(a[0]) as string;
       if (abiBool(a[1]) === false) return { headline: [APP, ' wants to cancel ', code(operator, 'permission'), '’s permission to take your collectibles from ', collection], lines, warnings, explainable: true };
-      warnings.push({ level: 'danger', code: 'collection_operator', text: ['This lets ', ...spenderOf(chain, operator), ' take all your collectibles from ', collection, ', now or later, with no limit. Approve only if you trust them completely.'], short: ['Lets ', ...spenderShort(spenderOf(chain, operator)), ' take all your collectibles from ', collection] });
+      warnings.push({ level: 'danger', code: 'collection_operator', text: ['No limit. ', ...spenderOf(chain, operator), ' could take all your collectibles from ', collection, ', now or later. Approve only if you trust them completely.'], short: ['Lets ', ...spenderShort(spenderOf(chain, operator)), ' take all your collectibles from ', collection] });
       return { headline: [APP, ' wants you to let someone else take all your collectibles from ', collection], lines, warnings, explainable: true };
     }
     case 'safeTransferFrom(address,address,uint256)':
@@ -1651,7 +1725,7 @@ function nearAction(a: NearAction, receiver: string, me: string, warnings: Summa
         return same(['send the collectible ', code(args.token_id), ' from ', code(receiver, 'collection'), ' to ', ...nearWho(args.receiver_id, me)], args.receiver_id === me ? 5 : 1);
       }
       if (method === 'nft_approve' && typeof args.account_id === 'string' && isNearAccountId(args.account_id) && isTokenId(args.token_id)) {
-        warnings.push({ level: 'warning', code: 'spend_permission', text: ['This lets ', code(args.account_id, 'spender'), ' take your collectible ', code(args.token_id), ' from ', code(receiver, 'collection'), '. The permission lasts until they’ve used it or you cancel it elsewhere.'], short: ['Lets ', code(args.account_id, 'spender'), ' take your collectible ', code(args.token_id)] });
+        warnings.push({ level: 'warning', code: 'spend_permission', text: [code(args.account_id, 'spender'), ' can take your collectible ', code(args.token_id), ' from ', code(receiver, 'collection'), ', until they’ve used it or you cancel it elsewhere.'], short: ['Lets ', code(args.account_id, 'spender'), ' take your collectible ', code(args.token_id)] });
         return same(['let ', code(args.account_id, 'spender'), ' take your collectible ', code(args.token_id), ' from ', code(receiver, 'collection')], 2, true, args.account_id);
       }
       const text: SummaryText = ['use ', ...where, ' (', code(method), ')'];
@@ -1861,7 +1935,7 @@ export const UNEXPLAINED_SUMMARY: ApprovalSummary = Object.freeze({
   lines: [],
   fee: null,
   network: null,
-  warnings: [cannotCheck('danger', 'summary_failed', 'it couldn’t read this request', 'It could take your money or tokens.', ['Journear couldn’t read this request'])],
+  warnings: [{ ...cannotCheck('danger', 'summary_failed', 'it couldn’t read this request', 'It could take your money or tokens.', ['Journear couldn’t read this request']), reason: ['it couldn’t read this request'], lead: cannotCheck('danger', 'summary_failed', undefined, 'It could take your money or tokens.', []).text }],
   explainable: false,
 }) as ApprovalSummary;
 
@@ -1871,10 +1945,347 @@ export const UNEXPLAINED_SUMMARY: ApprovalSummary = Object.freeze({
  */
 export function summarizeApproval(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSummary {
   try {
-    return summarize(decoded, ctx);
+    return withMovements(summarize(decoded, ctx), decoded, ctx);
   } catch {
     return UNEXPLAINED_SUMMARY;
   }
+}
+
+/**
+ * A summary's headline as the window's short title: the app is named in the window's header, so "{App} wants
+ * to send 25 USDC to …" reads "Send 25 USDC to …" and "{App} wants you to sign a message" "Sign a message". Every
+ * other part (the values, their roles) is kept as it is. A headline of another shape is returned unchanged.
+ */
+export function summaryTitle(headline: SummaryText): SummaryText {
+  const [app, first, ...rest] = headline;
+  if (app === undefined || typeof app === 'string' || app.kind !== 'app' || typeof first !== 'string') return headline;
+  const lead = [' wants you to ', ' wants to '].find((l) => first.startsWith(l));
+  if (lead === undefined) return headline;
+  let word = first.slice(lead.length);
+  if (lead === ' wants to ' && word.startsWith('check you in')) word = `check in${word.slice('check you in'.length)}`;
+  if (word === '') {
+    const [next, ...after] = rest;
+    if (typeof next !== 'string') return headline;
+    word = next;
+    rest.splice(0, rest.length, ...after);
+  }
+  return [word.charAt(0).toUpperCase() + word.slice(1), ...rest];
+}
+
+/**
+ * "This is the real {SYMBOL} token ({id})." exactly, for the listed token `id`: the page shows it in the fold when a
+ * movement row names that token as checked.
+ */
+export const isRealTokenLine = (line: SummaryText, id: string): boolean =>
+  line.length === 3 && typeof line[0] === 'string' && line[0].startsWith('This is the real ') && typeof line[1] !== 'string' && line[1]?.kind === 'code' && line[1].role === 'token' && line[1].text === id && line[2] === ').';
+
+/**
+ * D974 (phase 0 and its second pass): what a request moves or allows, read exactly from the decoded bytes. The rule:
+ * the rows are the complete set of what the request moves or allows, or their incompleteness is stated ("and maybe
+ * more") under the red or amber line that says Journear can't check the call; otherwise there are none and the window
+ * reads as before. What is modelled is in `exactMovement` and its helpers (`evmCallMovements`, `typedDataMovements`,
+ * `stellarOpMovements`, `nearMovements`): each returns null for anything it doesn't model exactly, and one null step
+ * drops the whole card. The summary's text is unchanged: the movements are beside it.
+ */
+function withMovements(s: ApprovalSummary, decoded: DecodedApproval, ctx: SummaryContext): ApprovalSummary {
+  const movements = exactMovement(decoded, ctx.address, ctx.nowMs);
+  if (movements === null || movements.length === 0) return s;
+  // Coin sent with a call: only where the summary says Journear can't check that call (its red or amber line states
+  // what the card can't). A call it reads may move something the card doesn't model: then no card at all.
+  if (movements.some((m) => m.maybeMore) && !s.warnings.some((w) => w.code === 'cannot_explain')) return s;
+  return { ...s, movements };
+}
+
+function exactMovement(decoded: DecodedApproval, me: string, nowMs?: number): readonly SummaryMovement[] | null {
+  switch (decoded.kind) {
+    case 'evm_tx': {
+      const { tx, chainId } = decoded;
+      const info = evmChainInfo(chainId);
+      if (tx.to === null || !info) return null;
+      const native = (maybeMore: boolean): SummaryMovement => ({ direction: 'out', chain: 'evm', token: { kind: 'native', symbol: info.nativeSymbol }, amount: displayUnits(tx.value, EVM_NATIVE_DECIMALS), unit: info.nativeSymbol, counterparty: tx.to as string, basis: 'exact', ...(maybeMore ? { maybeMore: true as const, program: true as const } : {}) });
+      if (tx.data === '0x') return tx.value > 0n && !sameEvm(tx.to, me) ? [native(false)] : null;
+      if (tx.value === 0n) return evmCallMovements(chainId, tx.to, tx.data, tx.call, me);
+      // A program call that also sends coin: that coin leaves, and maybe more (kept only for a call Journear can't read:
+      // withMovements).
+      const sig = tx.call?.signature;
+      return sig !== 'transfer(address,uint256)' && sig !== 'approve(address,uint256)' ? [native(true)] : null;
+    }
+    case 'evm_sponsored': {
+      // Every call modelled, or none; never with the account's one-time setup (a change of what controls it).
+      if (decoded.setup) return null;
+      const all: SummaryMovement[] = [];
+      for (const c of decoded.calls) {
+        if (c.value !== 0n) return null;
+        const rows = evmCallMovements(decoded.chainId, c.to, c.data, c.call, me);
+        if (rows === null) return null;
+        all.push(...rows);
+      }
+      return all;
+    }
+    case 'eip712':
+      return typedDataMovements(decoded, me, nowMs);
+    case 'near_tx':
+      return nearMovements(decoded.tx.actions, decoded.tx.receiverId, decoded.tx.signerId, decoded.network);
+    case 'stellar_tx': {
+      const env = decoded.envelope;
+      const tx = env.tx;
+      // Operations from the user's own account, the user paying the fee: each one modelled, or none.
+      if (env.envelope === 'fee_bump' || tx.operations.length === 0) return null;
+      const all: SummaryMovement[] = [];
+      for (const op of tx.operations) {
+        if (!isMeStellar(op.source ?? tx.source, me)) return null;
+        const rows = stellarOpMovements(decoded.networkPassphrase, op, me);
+        if (rows === null) return null;
+        all.push(...rows);
+      }
+      return all;
+    }
+    default:
+      return null;
+  }
+}
+
+/** A token amount as a row has it: a listed token by its symbol and decimals, any other in units. */
+function tokenAmount(token: KnownToken | null, id: string, n: bigint, dir: AmountDirection = 'out'): Pick<SummaryMovement, 'token' | 'amount' | 'unit'> {
+  return token ? { token: { kind: 'listed', symbol: token.symbol, id }, amount: displayUnits(n, token.decimals, dir), unit: token.symbol } : { token: { kind: 'unlisted', id }, amount: groupDigits(n.toString()), unit: units(n) };
+}
+
+/** A collectible row's token and count. */
+const collectible = (collection: string, item: string | null, n: bigint | null): Pick<SummaryMovement, 'token' | 'amount' | 'unit'> => ({
+  token: { kind: 'collectible', id: collection, item },
+  amount: n === null ? null : groupDigits(n.toString()),
+  unit: n === 1n ? 'item' : 'items',
+});
+
+/**
+ * One EVM call's movements, sent with no coin (an ordinary transaction's, or one call of a sponsored batch): `[]` for a
+ * call that moves nothing (Journear's demo check-in), null for one the card doesn't model. Modelled: an ERC-20
+ * `transfer` (a listed token by its symbol, any other in units); `transferFrom` of a listed token from the user's own
+ * account (an unlisted one may be a collectible's: ERC-721 shares the selector); `approve` and `increaseAllowance` of a
+ * listed token; `setApprovalForAll(…, true)`; a collectible's `safeTransferFrom` (ERC-721 and ERC-1155) and
+ * `safeBatchTransferFrom` from the user's own account.
+ */
+function evmCallMovements(chainId: number, to: string, data: string, call: DecodedEvmCall | null, me: string): SummaryMovement[] | null {
+  if (isDemoCheckInCall(chainId, to, data, 0n)) return [];
+  if (!call) return null;
+  const a = call.args;
+  const token = knownEvmToken(chainId, to);
+  const row = (direction: SummaryMovement['direction'], what: Pick<SummaryMovement, 'token' | 'amount' | 'unit'>, counterparty: string, extra: Partial<SummaryMovement> = {}): SummaryMovement => ({ direction, chain: 'evm', ...what, counterparty, basis: 'exact', ...extra });
+  const allow = (spender: string, amount: bigint, further: boolean): SummaryMovement[] | null => {
+    if (!token || amount === 0n) return null;
+    const more = further ? { further: true as const } : {};
+    return [unlimited(amount, token) ? row('allow', { ...tokenAmount(token, to, amount), amount: null }, spender, { noLimit: true, ...more }) : row('allow', tokenAmount(token, to, amount), spender, more)];
+  };
+  switch (call.signature) {
+    case 'transfer(address,uint256)': {
+      const recipient = abiAddr(a[0]);
+      const amount = abiUint(a[1]);
+      if (recipient === null || amount === null || amount === 0n || sameEvm(recipient, me)) return null;
+      return [row('out', tokenAmount(token, to, amount), recipient)];
+    }
+    case 'transferFrom(address,address,uint256)': {
+      const from = abiAddr(a[0]);
+      const recipient = abiAddr(a[1]);
+      const amount = abiUint(a[2]);
+      if (!token || from === null || recipient === null || amount === null || amount === 0n || !sameEvm(from, me) || sameEvm(recipient, me)) return null;
+      return [row('out', tokenAmount(token, to, amount), recipient)];
+    }
+    case 'approve(address,uint256)':
+    case 'increaseAllowance(address,uint256)': {
+      const spender = abiAddr(a[0]);
+      const amount = abiUint(a[1]);
+      return spender === null || amount === null ? null : allow(spender, amount, call.signature.startsWith('increase'));
+    }
+    case 'setApprovalForAll(address,bool)': {
+      const operator = abiAddr(a[0]);
+      return operator === null || abiBool(a[1]) !== true ? null : [row('allow', collectible(to, null, null), operator, { noLimit: true })];
+    }
+    case 'safeTransferFrom(address,address,uint256)':
+    case 'safeTransferFrom(address,address,uint256,bytes)':
+    case 'safeTransferFrom(address,address,uint256,uint256,bytes)': {
+      const from = abiAddr(a[0]);
+      const recipient = abiAddr(a[1]);
+      const id = abiUint(a[2]);
+      const n = call.signature.includes('uint256,uint256') ? abiUint(a[3]) : 1n;
+      if (from === null || recipient === null || id === null || n === null || n === 0n || !sameEvm(from, me) || sameEvm(recipient, me)) return null;
+      return [row('out', collectible(to, id.toString(), n), recipient)];
+    }
+    case 'safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)': {
+      const from = abiAddr(a[0]);
+      const recipient = abiAddr(a[1]);
+      const ids = a[2]?.kind === 'array' ? a[2].items.map(abiUint) : [];
+      const amounts = a[3]?.kind === 'array' ? a[3].items.map(abiUint) : [];
+      if (from === null || recipient === null || !sameEvm(from, me) || sameEvm(recipient, me)) return null;
+      if (ids.length === 0 || ids.length > MAX_SUMMARY_STEPS || ids.length !== amounts.length || ids.some((x) => x === null) || amounts.some((x) => x === null || x === 0n)) return null;
+      return ids.map((id, i) => row('out', collectible(to, (id as bigint).toString(), amounts[i] as bigint), recipient));
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * The permissions a typed-data signature grants, for a network it names and tokens on Journear's list only: an
+ * EIP-2612 or DAI permit of the user's own tokens, and Permit2's allowances and one-time transfers (its own domain;
+ * the witness forms carry what Journear can't read: none). A cancel (an amount of 0) is no row; anything else: none.
+ */
+function typedDataMovements(decoded: Extract<DecodedApproval, { kind: 'eip712' }>, me: string, nowMs?: number): SummaryMovement[] | null {
+  const { typedData: td, chainId } = decoded;
+  if (chainId === null) return null;
+  const verifying = str(td.domain.verifyingContract);
+  const pt = td.primaryType;
+  const m = td.message;
+  const typeCount = Object.keys(td.types).length;
+  const allow = (tokenAddr: string, spender: string, amount: bigint): SummaryMovement | null => {
+    const token = knownEvmToken(chainId, tokenAddr);
+    if (!token) return null;
+    const what = tokenAmount(token, tokenAddr, amount);
+    return unlimited(amount, token) ? { direction: 'allow', chain: 'evm', ...what, amount: null, counterparty: spender, basis: 'exact', noLimit: true } : { direction: 'allow', chain: 'evm', ...what, counterparty: spender, basis: 'exact' };
+  };
+  if (pt === 'Permit' && verifying && typeCount === 2 && sameFields(td.types.Permit, EIP2612_PERMIT)) {
+    const owner = str(m.owner);
+    const spender = str(m.spender);
+    const value = big(m.value);
+    if (owner === null || spender === null || value === null || value === 0n || !sameEvm(owner, me)) return null;
+    const r = allow(verifying, spender, value);
+    return r ? [r] : null;
+  }
+  if (pt === 'Permit' && verifying && typeCount === 2 && sameFields(td.types.Permit, DAI_PERMIT)) {
+    const holder = str(m.holder);
+    const spender = str(m.spender);
+    if (holder === null || spender === null || m.allowed !== true || !sameEvm(holder, me)) return null;
+    const r = allow(verifying, spender, UINT256_MAX);
+    return r ? [r] : null;
+  }
+  const shape = Object.hasOwn(PERMIT2_SHAPES, pt) ? PERMIT2_SHAPES[pt] : undefined;
+  const isPermit2Domain = td.domain.name === 'Permit2' && verifying !== null && sameEvm(verifying, PERMIT2_ADDRESS) && td.domain.version === undefined;
+  if (shape && isPermit2Domain && sameFields(td.types[pt], shape.fields) && sameFields(td.types[shape.sub[0]], shape.sub[1]) && typeCount === 3) {
+    const spender = str(m.spender);
+    if (spender === null || nowMs === undefined) return null;
+    // An expired signature or allowance: no rows (it moves nothing now, and "now or later" would be wrong).
+    const now = BigInt(Math.floor(nowMs / 1000));
+    const allowance = pt === 'PermitSingle' || pt === 'PermitBatch';
+    const deadline = big(allowance ? m.sigDeadline : m.deadline);
+    if (deadline === null || deadline < now) return null;
+    const entries = (allowance ? m.details : m.permitted) as TypedDataValue;
+    const rows: SummaryMovement[] = [];
+    for (const e of Array.isArray(entries) ? (entries as readonly TypedDataValue[]) : [entries]) {
+      const s = struct(e);
+      const tokenAddr = s ? str(s.token) : null;
+      const amount = s ? big(s.amount) : null;
+      if (tokenAddr === null || amount === null) return null;
+      if (allowance) {
+        // Permit2 reads an expiration of 0 as "this block": not expired yet.
+        const expiration = s ? big(s.expiration) : null;
+        if (expiration === null || (expiration !== 0n && expiration < now)) return null;
+      }
+      if (amount === 0n) continue;
+      const r = allow(tokenAddr, spender, amount);
+      if (r === null) return null;
+      rows.push(allowance ? r : { ...r, once: true });
+    }
+    return rows;
+  }
+  return null;
+}
+
+/**
+ * One Stellar operation's movements (from the user's own account): a payment to someone else, an account creation, a
+ * path payment (to the user's own account: what leaves and what arrives; to someone else: what leaves and what reaches
+ * them), and a Soroban token's `transfer` from the user (a listed token by its symbol, any other in units) or `approve`
+ * of a listed token, when its authorizations hold exactly that call. Anything else: null.
+ */
+function stellarOpMovements(pass: string, op: StellarOperation, me: string): SummaryMovement[] | null {
+  const asset = (a: string, stroops: string, dir: AmountDirection): Pick<SummaryMovement, 'token' | 'amount' | 'unit'> => {
+    if (a === 'native') return { token: { kind: 'native', symbol: 'XLM' }, amount: displayUnits(BigInt(stroops), 7, dir), unit: 'XLM' };
+    const listed = knownStellarToken(pass, a);
+    if (listed) return { token: { kind: 'listed', symbol: listed.symbol, id: a }, amount: displayUnits(BigInt(stroops), listed.decimals, dir), unit: listed.symbol };
+    const amount = displayUnits(BigInt(stroops), 7, dir);
+    return { token: { kind: 'unlisted', id: a }, amount, unit: amount === '1' ? 'unit' : 'units' };
+  };
+  const row = (direction: SummaryMovement['direction'], a: string, stroops: string, counterparty: string, bound?: 'at_most' | 'at_least'): SummaryMovement => ({ direction, chain: 'stellar', ...asset(a, stroops, direction === 'out' ? 'out' : 'in'), counterparty, basis: 'exact', ...(bound ? { bound } : {}) });
+  switch (op.type) {
+    case 'payment':
+      return isMeStellar(op.destination, me) || BigInt(op.amount) <= 0n ? null : [row('out', op.asset, op.amount, op.destination)];
+    case 'createAccount':
+      return BigInt(op.startingBalance) <= 0n ? null : [row('out', 'native', op.startingBalance, op.destination)];
+    case 'pathPaymentStrictReceive':
+      return isMeStellar(op.destination, me) ? [row('out', op.sendAsset, op.sendMax, op.destination, 'at_most'), row('in', op.destAsset, op.destAmount, op.destination)] : [row('out', op.sendAsset, op.sendMax, op.destination, 'at_most'), row('arrive', op.destAsset, op.destAmount, op.destination)];
+    case 'pathPaymentStrictSend':
+      return isMeStellar(op.destination, me) ? [row('out', op.sendAsset, op.sendAmount, op.destination), row('in', op.destAsset, op.destMin, op.destination, 'at_least')] : [row('out', op.sendAsset, op.sendAmount, op.destination), row('arrive', op.destAsset, op.destMin, op.destination, 'at_least')];
+    case 'invokeHostFunction': {
+      const f = op.hostFunction;
+      if (f.type !== 'invokeContract') return null;
+      // Its authorizations hold exactly this call and nothing under it (else it may do more than the call says).
+      if (!op.auth.every((auth) => auth.rootInvocation.function.type === 'contractFn' && sameCall(auth.rootInvocation.function, f) && auth.rootInvocation.subInvocations.length === 0)) return null;
+      const args = f.args;
+      const token = knownStellarToken(pass, f.contract);
+      if (f.function === 'transfer' && args.length === 3 && args[2]?.type === 'i128') {
+        const from = scAddr(args[0]);
+        const to = scAddr(args[1]);
+        const amount = scInt(args[2]);
+        if (from === null || to === null || amount === null || amount <= 0n || !isMeStellar(from, me) || isMeStellar(to, me)) return null;
+        return [{ direction: 'out', chain: 'stellar', ...tokenAmount(token, f.contract, amount), counterparty: to, basis: 'exact' }];
+      }
+      if (f.function === 'approve' && args.length === 4 && args[2]?.type === 'i128' && args[3]?.type === 'u32') {
+        const from = scAddr(args[0]);
+        const spender = scAddr(args[1]);
+        const amount = scInt(args[2]);
+        if (!token || from === null || spender === null || amount === null || amount <= 0n || !isMeStellar(from, me)) return null;
+        const what = tokenAmount(token, f.contract, amount);
+        return [unlimited(amount, token) ? { direction: 'allow', chain: 'stellar', ...what, amount: null, counterparty: spender, basis: 'exact', noLimit: true } : { direction: 'allow', chain: 'stellar', ...what, counterparty: spender, basis: 'exact' }];
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * A NEAR transaction's movements (D974): every action modelled, or none. A transfer (summed, to the receiver); a
+ * standard `ft_transfer` or `ft_transfer_call` (the token by Journear's list or in units), `nft_transfer` or
+ * `nft_transfer_call` (the collectible), `nft_approve` (a permission for that one collectible), each with exactly the
+ * standard's arguments; the NEAR such a call attaches beyond the standard's one-yoctoNEAR security deposit (to the
+ * contract). One other call that attaches more than one yoctoNEAR: that NEAR, "and maybe more" (kept only for a call
+ * Journear can't read: withMovements).
+ */
+function nearMovements(actions: readonly NearAction[], receiverId: string, signerId: string, network: NearNetwork): SummaryMovement[] | null {
+  if (actions.length === 0 || receiverId === signerId) return null;
+  // NEAR sent with a call goes to the program it calls (plain transfers only: to an account).
+  const calls = actions.some((a) => a.type === 'functionCall');
+  const native = (yocto: bigint, maybeMore: boolean): SummaryMovement => ({ direction: 'out', chain: 'near', token: { kind: 'native', symbol: 'NEAR' }, amount: displayUnits(yocto, 24), unit: 'NEAR', counterparty: receiverId, basis: 'exact', ...(maybeMore ? { maybeMore: true as const } : {}), ...(calls ? { program: true as const } : {}) });
+  let attached = 0n;
+  const rows: SummaryMovement[] = [];
+  for (const a of actions) {
+    if (a.type === 'transfer') {
+      attached += a.deposit;
+      continue;
+    }
+    if (a.type !== 'functionCall') return null;
+    const m = nearMethodName(a.methodName);
+    const args = m.text !== null && NEAR_STANDARD_METHODS.has(m.text) ? jsonArgs(a.args) : null;
+    if (m.text === null || args === null || !nearStandardShape(m.text, args as StrictJsonObject)) {
+      // One call the card doesn't model: only its attached NEAR, "and maybe more", when Journear can't read it.
+      return actions.length === 1 && a.deposit > 1n ? [native(a.deposit, true)] : null;
+    }
+    if (m.text === 'ft_transfer' || m.text === 'ft_transfer_call') {
+      const to = args.receiver_id as string;
+      const n = BigInt(args.amount as string);
+      if (to === signerId || n === 0n) return null;
+      rows.push({ direction: 'out', chain: 'near', ...tokenAmount(knownNearToken(network, receiverId), receiverId, n), counterparty: to, basis: 'exact', ...(m.text === 'ft_transfer_call' ? { program: true as const } : {}) });
+    } else if (m.text === 'nft_transfer' || m.text === 'nft_transfer_call') {
+      const to = args.receiver_id as string;
+      if (to === signerId) return null;
+      rows.push({ direction: 'out', chain: 'near', ...collectible(receiverId, args.token_id as string, 1n), counterparty: to, basis: 'exact', ...(m.text === 'nft_transfer_call' ? { program: true as const } : {}) });
+    } else {
+      // nft_approve: that one collectible, for the account it names.
+      rows.push({ direction: 'allow', chain: 'near', ...collectible(receiverId, args.token_id as string, 1n), counterparty: args.account_id as string, basis: 'exact' });
+    }
+    // The standard's one-yoctoNEAR security deposit isn't a row; more is NEAR sent to the contract.
+    if (a.deposit > 1n) attached += a.deposit;
+  }
+  return attached > 0n ? [...rows, native(attached, false)] : rows;
 }
 
 function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSummary {

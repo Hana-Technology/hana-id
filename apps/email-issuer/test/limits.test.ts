@@ -8,7 +8,7 @@ import type { ChallengeRecord } from '../src/challenge.ts';
 import { normalizeEmail } from '@hana-id/email';
 import { suppressionKey as addressKey, mailboxKey } from '../src/keys.ts';
 import { appBudgetShare } from '../src/limits.ts';
-import { captureLogs, challengeObject, env, harness, seedApp, seedPlan, sessionCommitment, uid, type Harness, type TestApp } from './helpers.ts';
+import { AHEAD, captureLogs, challengeObject, env, harness, seedApp, seedPlan, sessionCommitment, uid, type Harness, type TestApp } from './helpers.ts';
 
 const startBody = (h: Harness, app: TestApp, email: string) => ({ pk: app.pk, email, purpose: 'session', commitment: sessionCommitment(app.scope, h.clock.now).json });
 const start = async (h: Harness, app: TestApp, email: string, ip?: string) => {
@@ -17,7 +17,9 @@ const start = async (h: Harness, app: TestApp, email: string, ip?: string) => {
 };
 // Each fresh requester on its own /24, so the per-/24 aggregate limit (200 starts a day) never joins unrelated tests.
 const ipN = (n: number) => `10.${Math.floor(n / 250) % 250}.${n % 250}.9`;
-const morning = Date.UTC(2027, 0, 15, 8, 0, 0);
+const DAY = 86_400_000;
+// A UTC morning a year ahead of the real clock (helpers.ts AHEAD), never a fixed date.
+const morning = AHEAD + 8 * 3_600_000;
 let ipSeq = Math.floor(Math.random() * 10_000);
 const freshIp = () => ipN(ipSeq++);
 const addr = (tag: string) => `${tag}${uid().replace(/[^a-z0-9]/gu, '')}@example.com`;
@@ -363,7 +365,7 @@ describe('wrong codes: per requester, with a mailbox-wide backstop', () => {
     expect(r.headers.get('retry-after')).toBe('900');
     expect((await h.call('/v1/email/start', { ...startBody(h, app, a), deviceTicket }, { ip: t })).status).toBe(429);
     expect((await start(h, app, a, freshIp())).status).toBe(429);
-    h.clock.now = Date.UTC(2027, 0, 16, 0, 0, 1);
+    h.clock.now = AHEAD + DAY + 1000;
     expect((await start(h, app, a, early[4]!)).status).toBe(202);
   });
   it('challenges per mailbox per day are capped at 35, every kind', async () => {
@@ -423,7 +425,7 @@ describe('wrong codes: per requester, with a mailbox-wide backstop', () => {
     const count = async () => {
       const key = await mailboxKey(await h.deps.keys(), normalizeMailbox(a));
       const stub = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(`${env2.ENV_NAME}:mbx:${key}`));
-      return runInDurableObject(stub, (_o, state) => state.storage.kv.get<number>(`challenges:1d@${Date.UTC(2027, 0, 15)}`) ?? 0);
+      return runInDurableObject(stub, (_o, state) => state.storage.kv.get<number>(`challenges:1d@${AHEAD}`) ?? 0);
     };
     // The provider refuses the first code: the challenge stays (resendable), its place in the cap doesn't.
     h.sender.next = { ok: false, reason: 'unavailable', providerStatus: 503 };
@@ -444,7 +446,7 @@ describe('wrong codes: per requester, with a mailbox-wide backstop', () => {
     if (!adm.ok) return;
     await stub.unadmit(adm.created, exp, morning);
     await runInDurableObject(stub, (_o, state) => {
-      expect(state.storage.kv.get(`challenges:1d@${Date.UTC(2027, 0, 15)}`)).toBeUndefined();
+      expect(state.storage.kv.get(`challenges:1d@${AHEAD}`)).toBeUndefined();
       expect(state.storage.kv.get('live')).toBeUndefined();
     });
   });
@@ -476,6 +478,8 @@ describe('wrong codes: per requester, with a mailbox-wide backstop', () => {
 describe('per-IP, per-app and global limits (429)', () => {
   it('start per IP: 10 per 10 min, 50 per day', async () => {
     const h = await harness();
+    // The run moves 60 minutes on and counts one UTC day: from a morning, never across a midnight.
+    h.clock.now = morning;
     const app = await seedApp(h);
     const ip = freshIp();
     // Exempt-provider addresses, so the recipient domain's per-prefix share doesn't count here.

@@ -29,6 +29,19 @@ pinned as this stack derived them on `next` @ e59e9c64 before the change; the ap
 ID; each new app's token carries a `sub` of its own, and `hana.supportId` on each page is the short form of that page's
 `sub`; `/__e2e/wallets` lists the person's `end_user_apps` rows (`apps`) with each app's IDs.
 
+The console with such a name (D970, 2026-12-07): `tests/console-app-name-wrap.spec.ts`, in each browser's admin lane,
+stores the lane app's name as `Send to 0x…` (40 hex digits, no spaces) with `POST /__e2e/lane/labels {action: 'name'}`
+and checks at 390 px that the apps list, the app's header and its Branding page (with the owner's "Rename it." note)
+are no wider than the screen.
+
+App names shaped like a wallet address (D967, the Tech Lead's decisions of 2026-12-04): `tests/app-name-windows.spec.ts`
+gives an app such a name straight in the stack's database (as a name stored before the rule refused it), and checks the
+sign-in, approval and export windows call it "Unnamed app" beside its website, with nothing of the name in their markup,
+while the sign-in, a signature and the export still go through; and (Chromium) that Passport Home's address warning,
+shown or stopped (the API's answer lost on the way, so the page reads the outcome from NEAR), names the app's support
+team, and on a wallet several partners' apps share (`sharedScope`) Journear support (D970, 2026-12-07). With
+`HANA_SHOTS_DIR=<dir>` (Chromium) it saves the screens as `home-fu-…`.
+
 Linking (D925): `tests/user-linking-console.spec.ts` runs the partner console in each browser's admin lane with the
 Users screen on (`USERS_SCREEN = "1"` in `src/server/lane-console.ts`); `POST /__e2e/lane/linking` seeds, in the labels
 org, a scope marked as shared with an app of before and one made after the mark and one person signed in on both (the
@@ -330,7 +343,7 @@ below: the table shows 4410.
 | `http://localhost:4413` | the stamps site (`apps/stamps`), built the same way with its Worker handler and CSP (`tests/stamps.spec.ts`) |
 | `http://127.0.0.1:4420` | `vaultOrigin`: apps/api's vault host, and the vault page rendered by apps/api's `handleVaultPage` from D1 |
 | `http://127.0.0.1:4430` | `authOrigin`: apps/api's auth host over the built auth pages |
-| `http://127.0.0.1:4440` | the Hana API: apps/api's Worker, with `/v1/login`, `/v1/derive`, `/v1/sessions/revoke` and `/v1/link*` mocked; plus `/__e2e/*` control endpoints (`/__e2e/google-key`: the stack's Google signing key; `/__e2e/chain`: what the relayer sent to the mocked chain) |
+| `http://127.0.0.1:4440` | the Hana API: apps/api's Worker, with `/v1/login`, `/v1/derive`, `/v1/sessions/revoke` and `/v1/link*` mocked; plus `/__e2e/*` control endpoints (`/__e2e/google-key`: the stack's Google signing key; `/__e2e/chain`: what the relayer sent to the mocked chain; `POST /__e2e/apps/<pk>/age-approved` `{ageMs}`: moves the app's shares' stored time of the last press back, so the auto-approve person check, D971, can be tested without a 2-hour wait; `GET /__e2e/apps/<pk>/shares` shows both stored times) |
 | `http://127.0.0.1:4442` | the email issuer: apps/email-issuer's Worker with the `outbox` stub; plus `GET /__e2e/outbox` (the mails, for the tests) and `GET /__e2e/directory?sub=` (one identity's rows in the user directory, D269) |
 | `http://127.0.0.1:4443` | the staff admin portal, hand-test lane: apps/admin's Worker and SPA behind the stack's Cloudflare Access stand-in (below); sign in at `/__e2e/access/sign-in?as=staff` |
 | `http://127.0.0.1:4444`, `:4445`, `:4446` | the same, one lane per browser project (Chromium, Firefox, WebKit) for `tests/admin-portal.spec.ts` |
@@ -405,7 +418,12 @@ Each test uses its own Google account and addresses: links are per scope, and th
 A linked member's key export (Google joined to an email wallet) is exported from the member: the export window
 confirms the root's path on `rpc` and on `rpcFallback` (`:4451`, the same chain on a second origin, D263), and the
 test checks both answered its `get_identity` reads, so an export page CSP without the fallback fails it
-(`path_unconfirmed`).
+(`path_unconfirmed`). A member's own notice (D865, words D961): "That was me" is kept for that one link, so after the
+link's start time moves (`POST /__e2e/links/age`, standing in for a removal and a new link) the same browser is asked
+again. `tests/link-notice-shots.spec.ts` saves the notice and its "I didn't do this" confirmation for the email
+member, the Google member and the possibly automatic Google member (google-match routed to fail for that sign-in), at
+390 × 760 and the sign-in window's 480 × 640, with `HANA_SHOTS_DIR=<dir>` (Chromium only, skipped otherwise; its
+selectors take D865's ids too, so it saves the screens before D961 as well).
 
 Google is never contacted. In the browser, each test's context routes `accounts.google.com/o/oauth2/v2/auth`,
 `www.googleapis.com/oauth2/v3/certs` and `oauth2.googleapis.com/tokeninfo` to an OIDC stub (`src/google-stub.ts`)
@@ -582,7 +600,8 @@ and everyone's, the lane's clock):
   origin) → `{status, partnerLabels}` (null when the answer has no such field).
 - `state`; `block` / `allow {changeId?, note?}` (`AdminRpc.labelStaffAct` as `staff@e2e.invalid`, default the newest
   version; no audit row, which the admin Worker writes before its own call); `switch {target: all|org|entry, what:
-  off|on|review_on|review_off, note?}` (`AdminRpc.labelControl`); `scenario {name}` (below).
+  off|on|review_on|review_off, note?}` (`AdminRpc.labelControl`); `scenario {name}` (below); `name {name}` (the lane
+  app's stored name set by SQL, as a name saved before the app-name rule, D970: no rule applied).
 
 Time is the lane's clock (`POST clock`), never a wait. The hand-test states, each from a reset, are
 `pnpm --filter @hana-id/e2e staff-demo <state>`: `labels-waiting` (proposed and announced: goes live in 24 h),

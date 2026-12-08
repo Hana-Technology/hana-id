@@ -26,7 +26,7 @@ The packages aren't on a registry yet. Journear sends you the tarballs with thei
 install them together (`@hana-id/core` too, from its tarball, never from a registry):
 
 ```sh
-npm install ./hana-id-core-0.5.2.tgz ./hana-id-web-0.5.2.tgz
+npm install ./hana-id-core-0.5.3.tgz ./hana-id-web-0.5.3.tgz
 ```
 
 ESM only, with TypeScript declarations. Use a bundler (Vite, webpack, esbuild, Next.js) or TypeScript with
@@ -170,7 +170,7 @@ button.onclick = () =>                                            // in the clic
     .then(({ transactionHash }) => done(transactionHash), (e) => show(e.userMessage));
 ```
 
-Every action shows Journear Passport's window (no fee row in view; under "Show details", first, "Network fee: Free.
+Every action shows Journear Passport's window (no fee row in view; under "More details", first, "Network fee: Free.
 Sponsored by {your app's name}."); none is approved automatically. The first one also sets the account up (an EIP-7702 authorization: the address stays the same).
 EIP-5792 `wallet_sendCalls`, `wallet_getCapabilities` and `wallet_getCallsStatus` on `hana.ethereum` do the same for
 viem and wagmi (`5710` on a chain without it, where 0.4.x answered `4200`). `eth_sendTransaction` is never sponsored.

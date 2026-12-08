@@ -1,6 +1,6 @@
 // "Gas sponsorship" (D843, named so for staff by D879): EVM gas sponsorship's relayer (D851) for staff, in plain words. The System status tile
 // (status.ts builds it from `explainChain`), the detail page's answer (`GET /api/evm-relay/:chain`) and the staff tools
-// (`POST /api/evm-relay/:chain/act`). The words are written for a founder or a support person who is not an engineer
+// (`POST /api/evm-relay/:chain/act`). The words are written for the Tech Lead or a support person who is not an engineer
 // (D853): what is wrong in one sentence, what to do as numbered steps, and the technical code only as "code for
 // engineers". docs/operations.md "The relayer: what it does, when it stops, what to do" has the same table.
 //

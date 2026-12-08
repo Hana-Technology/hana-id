@@ -61,8 +61,9 @@ beforeEach(() => document.body.replaceChildren());
 describe('the summary first, the details folded', () => {
   it('an EVM send: the headline, the network and fee lines; the technical rows in closed details', () => {
     const el = render(evm());
-    expect(el.querySelector('h2.summary-headline')?.textContent).toBe(`Partner App wants to send 1 ETH to your account`);
-    expect(el.querySelector('h2.summary-headline strong.app-name')?.textContent).toBe('Partner App');
+    expect(el.querySelector('h2.summary-headline')?.textContent).toBe(`Send 1 ETH to your account`);
+    // D974: the title doesn't name the app (the window's header does).
+    expect(el.querySelector('h2.summary-headline strong.app-name')).toBeNull();
     expect(el.dataset.explainable).toBe('true');
     const d = details(el)!;
     expect(d.open).toBe(false);
@@ -89,7 +90,10 @@ describe('the summary first, the details folded', () => {
   it('a request Journear can’t explain: the red risk line outside, the details folded (the raw data in them) (D810)', () => {
     const el = render(evm({ to: TOKEN, value: '0x0', data: '0xdeadbeef00' }));
     const warn = el.querySelector('p.summary-warning.cannot-explain');
-    expect(warn?.textContent).toBe('Journear can’t check what this does (it asks for an action Journear doesn’t know). It could take your money or tokens. If you’re not sure, reject it.');
+    // D974: the visible line without its bracket; the reason in the fold.
+    expect(warn?.textContent).toBe('Journear can’t check what this does. It could take your money or tokens. If you’re not sure, reject it.');
+    expect(warn?.querySelector('strong.risk-title')?.textContent).toBe('Journear can’t check what this does.');
+    expect(details(el)?.querySelector('p.why-unchecked')?.textContent).toBe('Why Journear can’t check it: it asks for an action Journear doesn’t know');
     expect(warn?.closest('.danger-box')?.classList.contains('jp-alert-danger')).toBe(true);
     expect(folded(warn)).toBe(false);
     expect(details(el)?.open).toBe(false);
@@ -137,7 +141,7 @@ describe('warnings are never folded', () => {
     const el = render(evm({ to: TOKEN, value: '0x0', data: approveData(2n ** 256n - 1n) }));
     const w = el.querySelector('p.summary-warning.unlimited-spend');
     expect(w?.closest('.danger-box')?.classList.contains('jp-alert-danger')).toBe(true);
-    expect(shownText(w)).toContain(`This lets ${shortId(SPENDER)} (not checked by Journear) take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later, with no limit`);
+    expect(shownText(w)).toContain(`No limit. ${shortId(SPENDER)} (not checked by Journear) could take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later`);
     expect(folded(w)).toBe(false);
     expect(details(el)?.open).toBe(false);
   });
@@ -147,7 +151,7 @@ describe('warnings are never folded', () => {
     const w = el.querySelector('p.summary-warning.spend-permission');
     expect(w?.textContent).toContain('item no. 0');
     expect(folded(w)).toBe(false);
-    expect(shownText(el.querySelector('h2.summary-headline'))).toBe(`Partner App wants to change ${shortId(SPENDER)}’s permission for ${shortId(TOKEN)}`);
+    expect(shownText(el.querySelector('h2.summary-headline'))).toBe(`Change ${shortId(SPENDER)}’s permission for ${shortId(TOKEN)}`);
   });
 
   it('99 harmless actions and one full-access key: the red banner sits right under the headline; the details start open (review M2)', () => {
@@ -200,7 +204,7 @@ describe('warnings are never folded', () => {
     expect(folded(leaving ?? null)).toBe(false);
     const network = [...el.querySelectorAll('dl.summary-facts dt')].find((x) => x.textContent === 'Network');
     expect(network?.nextElementSibling?.textContent).toBe('NEAR test network (checked by Journear)');
-    expect(el.querySelector('h2.summary-headline')?.textContent).toBe('Partner App wants to use your account (m)');
+    expect(el.querySelector('h2.summary-headline')?.textContent).toBe('Use your account (m)');
   });
 
   it('NEP-413: the recipient, its warnings and the message outside; the nonce folded', () => {
@@ -208,7 +212,7 @@ describe('warnings are never folded', () => {
     const me = nearImplicitAccountId(pub);
     const bytes = encodeNep413Message({ message: 'Sign in to Guestbook', nonce: new Uint8Array(32).fill(1), recipient: 'bank.example', callbackUrl: null });
     const el = render(decodeApprovalRequest({ kind: 'near_message', chain: 'near', address: me, context: {}, bytes }), 'Partner App', me);
-    expect(el.querySelector('h2.summary-headline')?.textContent).toBe('Partner App wants you to sign a message for bank.example');
+    expect(el.querySelector('h2.summary-headline')?.textContent).toBe('Sign a message for bank.example');
     const w = [...el.querySelectorAll('p.warn')].find((p) => p.textContent === nearMessageWarning('bank.example'));
     expect(folded(w ?? null)).toBe(false);
     expect(folded(el.querySelector('p.recipient-mismatch'))).toBe(false);
@@ -231,7 +235,7 @@ describe('hostile values stay text', () => {
     const name = '<img src=x onerror=alert(1)>';
     const el = render(evm({ to: TOKEN, value: '0x0', data: '0xdeadbeef' }), name);
     expect(el.querySelector('img')).toBeNull();
-    expect(shownText(el.querySelector('h2.summary-headline'))).toBe(`${name} wants to use the program ${shortId(TOKEN)}`);
+    expect(shownText(el.querySelector('h2.summary-headline'))).toBe(`Use the program ${shortId(TOKEN)}`);
     // The red line names no app (its ending is "If you’re not sure, reject it."); an amber one does, as text.
     expect(el.querySelector('p.cannot-explain')?.textContent).toContain('If you’re not sure, reject it.');
     const amber = render(decodeApprovalRequest({ kind: 'personal_sign', chain: 'evm', address: EVM, context: {}, bytes: new Uint8Array([0, 0xff]) }), name);
@@ -488,8 +492,9 @@ describe('D859: addresses and keys in sentences: short there, whole once in thei
 
   it('one recipient: its short form in the sentence, the whole value in a "To" row right under it, in one piece (D876)', () => {
     const el = render(evm({ to: TOKEN, value: '0x0', data: data('transfer(address,uint256)', SPENDER, 5n) }));
-    expect(shownText(el.querySelector('h2.summary-headline'))).toBe(`Partner App wants to send 5 units of an unlisted token to ${shortId(SPENDER)}`);
-    expect(el.children[1]?.matches('dl.id-rows')).toBe(true);
+    expect(shownText(el.querySelector('h2.summary-headline'))).toBe(`Send 5 units of an unlisted token to ${shortId(SPENDER)}`);
+    // D974: the "What changes" card right under the title holds it, in its "To" row.
+    expect(el.children[1]?.matches('section.moves')).toBe(true);
     expect(idRows(el.children[1]!)).toEqual([['To', SPENDER]]);
     // D876 (it replaced D859's groups of four): the exact text, four-character spans with a line-break opportunity
     // between them and nothing else, unspaced (the counterparty groups are off), so a copy of it is the value exactly.
@@ -520,7 +525,7 @@ describe('D859: addresses and keys in sentences: short there, whole once in thei
     expect(shortId(a)).toBe(shortId(b));
     const el = render(evm({ to: TOKEN, value: '0x0', data: data('transferFrom(address,address,uint256)', a, b, 5n) }));
     const head = shownText(el.querySelector('h2.summary-headline'))!;
-    expect(head).toBe('Partner App wants to move 5 units of an unlisted token from account 1 to account 2');
+    expect(head).toBe('Move 5 units of an unlisted token from account 1 to account 2');
     expect(head).not.toContain(shortId(a));
     expect(idRows(el.children[1]!).map(([l, v]) => [l, v?.toLowerCase()])).toEqual([['From (account 1)', a], ['To (account 2)', b]]);
     expect(idProblems(el)).toEqual([]);
@@ -530,7 +535,7 @@ describe('D859: addresses and keys in sentences: short there, whole once in thei
     const lookalike = `${EVM.slice(0, 6)}${'0'.repeat(32)}${EVM.slice(-4)}`;
     expect(shortId(lookalike)).toBe(shortId(EVM));
     const el = render(evm({ to: lookalike }));
-    expect(shownText(el.querySelector('h2.summary-headline'))).toBe('Partner App wants to send 1 ETH to account 1');
+    expect(shownText(el.querySelector('h2.summary-headline'))).toBe('Send 1 ETH to account 1');
     expect(el.textContent?.toLowerCase()).not.toContain(shortId(EVM).toLowerCase());
     expect(idRows(el).map(([l, v]) => [l, v?.toLowerCase()])).toEqual([['To (account 1)', lookalike]]);
   });
@@ -551,10 +556,10 @@ describe('D859: addresses and keys in sentences: short there, whole once in thei
     const other = nearImplicitAccountId(new Uint8Array(32).fill(7));
     const tx = (receiverId: string) => encodeNearTransaction({ signerId: me, publicKey: { type: 'ed25519', bytes: pub }, nonce: 1n, receiverId, blockHash: sha256(utf8('b')), actions: [{ type: 'transfer', deposit: 10n ** 24n }] });
     const named = render(decodeApprovalRequest({ kind: 'near_tx', chain: 'near', address: me, context: { nearNetwork: 'testnet' }, bytes: tx('e2e-stamps.testnet') }), 'Partner App', me);
-    expect(shownText(named.querySelector('h2.summary-headline'))).toBe('Partner App wants to send 1 NEAR to e2e-stamps.testnet');
+    expect(shownText(named.querySelector('h2.summary-headline'))).toBe('Send 1 NEAR to e2e-stamps.testnet');
     expect(named.querySelector('dl.id-rows')).toBeNull();
     const implicit = render(decodeApprovalRequest({ kind: 'near_tx', chain: 'near', address: me, context: { nearNetwork: 'testnet' }, bytes: tx(other) }), 'Partner App', me);
-    expect(shownText(implicit.querySelector('h2.summary-headline'))).toBe(`Partner App wants to send 1 NEAR to ${shortId(other)}`);
+    expect(shownText(implicit.querySelector('h2.summary-headline'))).toBe(`Send 1 NEAR to ${shortId(other)}`);
     expect(idRows(implicit)).toEqual([['To', other]]);
   });
 
@@ -562,18 +567,19 @@ describe('D859: addresses and keys in sentences: short there, whole once in thei
     const el = render(evm({ to: TOKEN, value: '0x0', data: approveData(0n) }));
     const hints = (sel: string) => [...el.querySelectorAll(`${sel} code.short-id`)].map((c) => (c.nextElementSibling?.matches('.sr-only') ? c.nextElementSibling.textContent : null));
     expect(hints('h2.summary-headline')).toEqual([' (written out below)', ' (written out below)']);
-    // The amber line names both again, after their rows.
-    expect(hints('.warning-box .risk-lead')).toEqual([' (written out above)', ' (written out above)', ' (written out above)']);
+    // D974: the amber box comes before their rows now (right under the title): a later mention before the row says nothing.
+    expect(hints('.warning-box .risk-lead')).toEqual([null, null, null]);
     expect(idProblems(el)).toEqual([]);
   });
 });
 
 describe('the renderer’s own fixed texts claim no zero cost (review of PR 80)', () => {
   it('every fixed note, row and banner passes the zero-cost scan', () => {
-    const fixed = [NEAR_DELEGATE_NONE, NEAR_DELEGATE_NONE_TOKENS, UNREADABLE_NO_NETWORK_NOTE, NEAR_OWN_CONTRACT_TOTAL, NEAR_SENT_FOR_YOU, NEAR_DELEGATE_HEADING, summaryString(NEAR_DELEGATE_NOTES.relayer, 'Partner App'), NEAR_DELEGATE_NOTES.network('testnet'), NEAR_DELEGATE_NOTES.network('mainnet'), NO_NETWORK_NOTE, TYPED_DATA_NO_CHAIN, ACCOUNT_CONTROL_BANNER, NEAR_ACCOUNT_CONTROL_BANNER, TEST_APP_NOTE, TEST_APP_DEMO_NOTE, MAINNET_DEMO_BANNER, MAINNET_DEMO_WHY, OUT_OF_POLICY_TEXT, overflowNote(10)];
+    const fixed = [NEAR_DELEGATE_NONE, NEAR_DELEGATE_NONE_TOKENS, UNREADABLE_NO_NETWORK_NOTE, NEAR_OWN_CONTRACT_TOTAL, NEAR_SENT_FOR_YOU, NEAR_DELEGATE_HEADING, summaryString(NEAR_DELEGATE_NOTES.relayer, 'Partner App'), NEAR_DELEGATE_NOTES.network('testnet'), NEAR_DELEGATE_NOTES.network('mainnet'), NO_NETWORK_NOTE, TYPED_DATA_NO_CHAIN, ACCOUNT_CONTROL_BANNER, NEAR_ACCOUNT_CONTROL_BANNER, TEST_APP_NOTE, TEST_APP_DEMO_NOTE, MAINNET_DEMO_BANNER, MAINNET_DEMO_WHY, OUT_OF_POLICY_TEXT.join('Partner App'), overflowNote(10)];
     for (const t of fixed) expect(ZERO_COST.test(t), t).toBe(false);
     // The test-app note claims no more than holds: it doesn't promise nothing is approved on a real network.
-    expect(TEST_APP_NOTE).toBe('This app is a test version, so it works only with test money. Don’t keep real money in this account.');
+    // D974: the shorter wording; it still says test money only and not to keep real money there.
+    expect(TEST_APP_NOTE).toBe('Test app: test money only. Don’t keep real money in this account.');
   });
 });
 

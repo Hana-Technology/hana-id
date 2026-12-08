@@ -236,7 +236,7 @@ export function AppLayout() {
         title={
           <span className="app-title">
             <AppTile name={a.name} logoUrl={a.logoUrl} size="lg" />
-            <span>{a.name}</span>
+            <span className="app-name">{a.name}</span>
           </span>
         }
         actions={

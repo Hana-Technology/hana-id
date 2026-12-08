@@ -8,7 +8,7 @@
 // org; the switch off, the freeze, the key revoked or expired and the scope moved between the read and the commit; two
 // keys racing; the breaker and the reserve; each route within its D1 cost; revocation and switch-off cancelling what the
 // platform proposed; the widget's origin on two apps; and what the operations may import.
-import { PLATFORM_KEY_LIFETIME_MS, PLATFORM_OPS_LIMITS, PLATFORM_REQUEST_LIMITS, appNameLookalikeKey, namesLookAlike, newId, newPublishableKey } from '@hana-id/console-core';
+import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS, PLATFORM_KEY_LIFETIME_MS, PLATFORM_OPS_LIMITS, PLATFORM_REQUEST_LIMITS, appNameLookalikeKey, namesLookAlike, newId, newPublishableKey } from '@hana-id/console-core';
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getAppByKey } from '../src/apps.ts';
@@ -273,6 +273,9 @@ describe('POST /v1/platform/apps (A4.4)', () => {
     expect((await one('SELECT user_ids, created_by_kind FROM apps WHERE id = ?1', (r.body.app as { id: string }).id))).toEqual({ user_ids: 'app', created_by_kind: 'platform' });
     const insert = seen.find((s) => s.startsWith('INSERT INTO apps'));
     if (insert) expect(insert).toMatch(/SELECT CASE s\.app_user_ids WHEN 1 THEN 'app' WHEN 0 THEN 'scope' END FROM scopes s/u);
+    // D967: the session limits are named by the insert (23 h 50 min, used or not), never left to the columns' DEFAULTs.
+    expect(await one('SELECT session_ttl_ms, idle_ttl_ms FROM apps WHERE id = ?1', (r.body.app as { id: string }).id)).toEqual({ session_ttl_ms: DEFAULT_SESSION_TTL_MS, idle_ttl_ms: DEFAULT_IDLE_TTL_MS });
+    expect([DEFAULT_SESSION_TTL_MS, DEFAULT_IDLE_TTL_MS]).toEqual([85_800_000, 85_800_000]);
     // A body that tries to say otherwise is refused (strict bodies).
     expect((await create(net.k, { scopeId: net.s1, name: 'X', userIds: 'scope' })).body.code).toBe('bad_request');
     expect((await create(net.k, { scopeId: net.s1, name: 'X', createdBy: 'hana' })).body.code).toBe('bad_request');
@@ -935,22 +938,23 @@ describe('the key and the org, checked again inside each write’s commit', () =
     ['the org frozen', (net) => freeze(net.org)],
     ['the key revoked', (net) => env.DB.prepare("UPDATE platform_keys SET status = 'revoked', revoked_at = ?2, revoked_by_kind = 'hana', revoked_by = 'staff' WHERE id = ?1").bind(net.k.id, Date.now()).run()],
   ];
-  it('the switch off, a freeze (for all but the kill switches) or the key revoked between the plan read and the batch: nothing written (`version_conflict`)', async () => {
-    for (const [what, hook] of hooks) {
-      for (const op of WRITES) {
-        const net = await network();
-        const s = await op.setup(net);
-        const killSwitch = ['remove', 'cancel', 'suspend', 'key revoke'].includes(op.name);
-        const before = await written();
-        const r = await post(net.k, op.path(s), bodyFor(op, net, s), { bindings: { DB: beforeFirstBatch(() => hook(net)) } });
-        if (what === 'the org frozen' && killSwitch) {
-          expect(r.status, `${what}: ${op.name}`).toBe(200);
-          continue;
-        }
-        expect([r.status, r.body.code], `${what}: ${op.name}`).toEqual([409, 'version_conflict']);
-        expect(await written(), `${what}: ${op.name}`).toEqual(before);
-      }
+  // One test a case (2026-12-07, D956's dated line): the 21 cases in one test made about 1,365 D1 statements and 126
+  // batches in a row (80% of them building each case's org: 30 statements for the network, 22 for the write's setup;
+  // the write itself about 11), 0.9 s on a quiet machine and over the suite's 30 s once the unit tests' workers shared
+  // the local D1 at a load average near 60. Each case is now its own test with the same checks, about 65 statements.
+  const cases = hooks.flatMap(([what, hook]) => WRITES.map((op) => ({ what, hook, op })));
+  it.each(cases)('the switch off, a freeze (for all but the kill switches) or the key revoked between the plan read and the batch: nothing written (`version_conflict`): $what, $op.name', async ({ what, hook, op }) => {
+    const net = await network();
+    const s = await op.setup(net);
+    const killSwitch = ['remove', 'cancel', 'suspend', 'key revoke'].includes(op.name);
+    const before = await written();
+    const r = await post(net.k, op.path(s), bodyFor(op, net, s), { bindings: { DB: beforeFirstBatch(() => hook(net)) } });
+    if (what === 'the org frozen' && killSwitch) {
+      expect(r.status).toBe(200);
+      return;
     }
+    expect([r.status, r.body.code]).toEqual([409, 'version_conflict']);
+    expect(await written()).toEqual(before);
   });
 
   it('a frozen org keeps only the kill switches: reads, create, proposals, new keys and resume are `403 forbidden`; remove, cancel, suspend and key revoke work', async () => {
@@ -1369,6 +1373,9 @@ const OPS_IMPORTS: Record<string, string[]> = {
   // the name and origin display rules, hashing.
   '@hana-id/console-core': [
     'Actor',
+    // D967: a new app's session limits, named by createApp's insert (the values every app writer shares).
+    'DEFAULT_IDLE_TTL_MS',
+    'DEFAULT_SESSION_TTL_MS',
     'PlatformApp',
     'PlatformChange',
     'PlatformOrigin',

@@ -861,8 +861,8 @@ export async function ownerCapEvent(env: Env, refusal: CapRefusal, c: { method: 
   if (capEventsSeen.get(id)) return;
   try {
     await env.DB.prepare(
-      `INSERT OR IGNORE INTO security_events (id, detected_at, kind, org_id, scope_id, detail_json)
-       VALUES (?1, ?2, 'owner_cap', (SELECT org_id FROM scopes WHERE scope_id = ?3), ?3, ?4)`,
+      `INSERT INTO security_events (id, detected_at, kind, org_id, scope_id, detail_json)
+       VALUES (?1, ?2, 'owner_cap', (SELECT org_id FROM scopes WHERE scope_id = ?3), ?3, ?4) ON CONFLICT (id) DO NOTHING`,
     )
       .bind(id, refusal.at, c.scopeId, JSON.stringify({ method: c.method, window: refusal.window.label, limit: refusal.limit.replace(/^safety:/u, ''), max: limit?.max ?? null, windowStart }))
       .run();

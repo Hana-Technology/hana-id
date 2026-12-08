@@ -13,8 +13,8 @@
 //
 // `dumpSurfaces` adds what is there at the moment it runs, per frame: the DOM (`dom`: the whole markup), the title, the
 // window's name, localStorage, sessionStorage, every IndexedDB database's every store (all keys and values, read-only),
-// document.cookie, the frame's URL and history length. `watchContext` records from the Node side every request's URL
-// and body, every frame navigation and every console message. Bytes become `hex:<lowercase hex>` so an address held as
+// document.cookie, the frame's URL and history length. `watchContext` records from the Node side every request's URL,
+// body and headers, every frame navigation and every console message. Bytes become `hex:<lowercase hex>` so an address held as
 // bytes is caught; CryptoKey objects can't be read and are not. Workers (dedicated, shared, service) run no init
 // script: nothing in them is recorded (the product starts none).
 //
@@ -149,8 +149,18 @@ export async function recordSurfaces(context: BrowserContext): Promise<void> {
 }
 
 /** What the context sends and logs, seen from Node: every request URL, every console message (any frame). */
-export function watchContext(context: BrowserContext): Record_[] {
-  const out: Record_[] = [];
+export type Watched = Record_[] & {
+  /** Settles once every header read started so far (and any started meanwhile) has been recorded. Await before a dump. */
+  settled(): Promise<void>;
+};
+
+export function watchContext(context: BrowserContext): Watched {
+  const pending = new Set<Promise<unknown>>();
+  const out = Object.assign([] as Record_[], {
+    async settled(): Promise<void> {
+      while (pending.size > 0) await Promise.allSettled([...pending]);
+    },
+  });
   const page = (p: Page) => {
     p.on('console', (m) => out.push({ origin: originOf(m.location().url || p.url()), surface: 'console (node)', text: m.text() }));
     p.on('request', (r) => {
@@ -163,6 +173,13 @@ export function watchContext(context: BrowserContext): Record_[] {
       out.push({ origin, surface: 'request url', text: r.url() });
       const body = r.postData();
       if (body !== null) out.push({ origin, surface: 'request body', text: `${r.url()} ${body}` });
+      // Every header the browser sent (cookies and the browser's own included), none exempt.
+      const read = r
+        .allHeaders()
+        .then((h) => out.push({ origin, surface: 'request headers', text: `${r.url()} ${JSON.stringify(h)}` }))
+        .catch(() => out.push({ origin, surface: 'request headers', text: `${r.url()} [unreadable]` }))
+        .finally(() => pending.delete(read));
+      pending.add(read);
     });
     p.on('framenavigated', (f) => out.push({ origin: originOf(f.url()), surface: 'frame url', text: f.url() }));
   };
@@ -376,6 +393,7 @@ export const CANARY_SURFACES = [
   'dom',
   'request url',
   'request body',
+  'request headers',
 ] as const;
 
 /**
@@ -384,7 +402,8 @@ export const CANARY_SURFACES = [
  * one with addEventListener and start() (`port-in` must hold both `${token}-on` and `${token}-listener`). Its own names
  * (`__canary`) stay in storage, an IndexedDB database and a BroadcastChannel nobody else reads; the cookie is written
  * and expired again; the URL gets `#token` and is put back; a `data-canary` attribute stays on the root element. The
- * request goes to `api` (every frame's CSP allows it): GET with the token in the URL, then POST with it in the body.
+ * request goes to `api` (every frame's CSP allows it): GET with the token in the URL, then POST with it in the body
+ * and in a header (Content-Language: no preflight).
  */
 export async function canary(frame: Frame, token: string, api: string): Promise<void> {
   await frame.evaluate(
@@ -443,7 +462,8 @@ export async function canary(frame: Frame, token: string, api: string): Promise<
       (window as unknown as { __canaryUrl?: string }).__canaryUrl = urlNow;
       document.documentElement.setAttribute('data-canary', t);
       await fetch(`${base}/__e2e/health?canary=${t}`).catch(() => undefined);
-      await fetch(`${base}/__e2e/health`, { method: 'POST', body: `canary ${t}` }).catch(() => undefined);
+      // Content-Language is a header a page may set without a preflight: the token in a request header.
+      await fetch(`${base}/__e2e/health`, { method: 'POST', body: `canary ${t}`, headers: { 'content-language': t } }).catch(() => undefined);
     },
     [token, api] as const,
   );

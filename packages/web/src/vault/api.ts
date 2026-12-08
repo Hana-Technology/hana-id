@@ -239,9 +239,12 @@ export class VaultApi {
     throw new ApiError(res.status, 'bad_response', 'Unexpected relay write response', null, null);
   }
 
-  /** POST /v1/sessions/revoke (revoke_session; D137's recovery of a session meant to carry a link). */
-  async revokeSession(payload: RevokeBody): Promise<void> {
-    await this.request('/v1/sessions/revoke', { method: 'POST', headers: this.headers(true), body: JSON.stringify(payload) });
+  /**
+   * POST /v1/sessions/revoke (revoke_session; D137's recovery of a session meant to carry a link, D982's refusal).
+   * `signal` ends the wait (the refusal gives the call up after EARLY_REVOKE_WAIT_MS).
+   */
+  async revokeSession(payload: RevokeBody, signal?: AbortSignal): Promise<void> {
+    await this.request('/v1/sessions/revoke', { method: 'POST', headers: this.headers(true), body: JSON.stringify(payload), ...(signal ? { signal } : {}) });
   }
 
   /** POST /v1/link (link_identity): `effectiveAtMs` of the pending link. */

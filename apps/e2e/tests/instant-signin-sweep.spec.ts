@@ -12,7 +12,8 @@
 //   - each frame's DOM, title and window name;
 //   - localStorage and sessionStorage (every write, and what they hold), IndexedDB (every put/add, and every record of
 //     every database: the vault's records and its pin store among them), cookies;
-//   - every URL (requests, frame navigations, history, each frame's URL now) and every request body, none exempt;
+//   - every URL (requests, frame navigations, history, each frame's URL now), every request body and every request's
+//     headers, none exempt;
 //   - console output (in-frame and as Playwright sees it);
 //   - the page's reads: hana.addresses, status, supportId, persistence, lastLogin, profile, identityToken, error,
 //     expiresAtMs, near.accountId and publicKey, eth_accounts through the real vault, wagmi's account, every SDK event
@@ -21,14 +22,16 @@
 // Allowed, and only there: in the `unconfirmedAddresses` event on the opted-in page's port (received by the page,
 // posted by the vault), the field `data.addresses` when it is exactly the wallet's three addresses (the rest of the
 // event is scanned); and the shortened form in the sign-in window's own markup (its lines). An app that did NOT opt
-// in, its page asking all the same, gets nothing at all (no allowance on any port). A canary on each recorded channel
+// in, its page asking all the same, gets nothing at all (no allowance on any port); nor does the opted-in app's page
+// that doesn't ask. After the user cancels (the page's `discard`), the same sweep runs twice with no window allowance. A canary on each recorded channel
 // in each frame proves the recorder caught it. What a browser can't see (the React hooks, adapters that would start a
 // sign-in) is covered at unit level: packages/react/test/hooks.test.tsx, packages/web/test/client/unconfirmed.test.ts.
 import type { BrowserContext, Page } from '@playwright/test';
 import { API_URL, AUTH_ORIGIN, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
 import { expect, newApp, okValue, openPartner, runAction, test } from './fixtures.ts';
+import type { GoogleStub } from '../src/google-stub.ts';
 import { type Wallet, control, earlyEvents, googleStart, holdLogin, newSub, otherDevice, short, writeAndConfirm } from './instant-signin-steps.ts';
-import { type Allow, CANARY_SURFACES, type Needle, type Record_, allowEvents, canary, dumpSurfaces, findAddresses, needlesFor, recordSurfaces, watchContext } from './surfaces.ts';
+import { type Allow, CANARY_SURFACES, type Needle, type Record_, type Watched, allowEvents, canary, dumpSurfaces, findAddresses, needlesFor, recordSurfaces, watchContext } from './surfaces.ts';
 
 const needles = (w: Wallet): Needle[] => (['stellar', 'evm', 'near'] as const).map((chain) => needlesFor(chain, w[chain]));
 
@@ -83,11 +86,42 @@ function expectCanaries(records: readonly Record_[], token: string, origins: rea
 
 /** Writes the canary in the page, its vault frame and the window. */
 async function canaries(page: Page, popup: Page, token: string): Promise<void> {
+  await canariesNoWindow(page, token);
+  await canary(popup.mainFrame(), token, API_URL);
+}
+
+/** Writes the canary in the page and its vault frame (the window has closed). */
+async function canariesNoWindow(page: Page, token: string): Promise<void> {
   await canary(page.mainFrame(), token, API_URL);
   const vault = page.frames().find((f) => f.url().startsWith(`${VAULT_ORIGIN}/`));
   if (!vault) throw new Error('no vault frame');
   await canary(vault, token, API_URL);
-  await canary(popup.mainFrame(), token, API_URL);
+}
+
+/**
+ * Everything recorded for `page` (and `popup`, if still open): their frames' dump, the context's Node-side records once
+ * every pending header read has landed, and the page's reads (made first, so their requests are in the records).
+ */
+async function sweepRecords(seen: Watched, page: Page, popup: Page | null): Promise<Record_[]> {
+  const reads = await pageReads(page);
+  const dump = await dumpSurfaces(popup && !popup.isClosed() ? [page, popup] : [page]);
+  await seen.settled();
+  return [...dump, ...seen, ...reads];
+}
+
+/** A held sign-in on a fresh profile ("device"), recorded from its start; the window showing the wallet's lines. */
+async function heldSignin(context: BrowserContext, google: GoogleStub, devices: BrowserContext[], app: Parameters<typeof openPartner>[1], o: { ask: boolean; name: string; wallet: Wallet }) {
+  const d = await otherDevice(context, google);
+  devices.push(d);
+  await recordSurfaces(d);
+  const seen = watchContext(d);
+  const page = await d.newPage();
+  await openPartner(page, app, o.ask ? { unconfirmed: true } : {});
+  const hold = await holdLogin(page);
+  const popup = await googleStart(page, o.name);
+  await hold.held;
+  await expect(popup.locator('#early-lines')).toContainText(short('evm', o.wallet.evm), { timeout: 15_000 });
+  return { page, popup, hold, seen };
 }
 
 test.describe('never retried (D985)', () => {
@@ -95,7 +129,7 @@ test.describe('never retried (D985)', () => {
   test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium: one browser is enough for the stack’s wiring');
 
   test('before the key, an unconfirmed address is on no ordinary surface: only the opted-in page’s two events and the window’s shortened lines; an app that didn’t opt in gets nothing', async ({ page, google, context }) => {
-    test.setTimeout(150_000);
+    test.setTimeout(240_000);
     const sub = newSub();
     google.accounts = [{ sub, label: 'SW', email: `e2e-sw-${sub.slice(0, 8)}@mail-e2e.example.com`, emailVerified: true }];
     await control('/__e2e/instant-signin', { on: true });
@@ -122,7 +156,7 @@ test.describe('never retried (D985)', () => {
       const markup = await popup.content();
       for (const n of needles(wallet)) expect(markup.toLowerCase()).not.toContain(n.forms[0]!.value.toLowerCase());
       await canaries(pageB, popup, 'canaryb7k2');
-      const recordsB = [...(await dumpSurfaces([pageB, popup])), ...seenB, ...(await pageReads(pageB))];
+      const recordsB = await sweepRecords(seenB, pageB, popup);
       expectCanaries(recordsB, 'canaryb7k2', [PARTNER_ORIGIN, VAULT_ORIGIN, AUTH_ORIGIN]);
       const allowedB = allowEvents(recordsB, { pageOrigin: PARTNER_ORIGIN, vaultOrigin: VAULT_ORIGIN, expected: [{ stellar: wallet.stellar, evm: wallet.evm, near: wallet.near }] });
       if (process.env.HANA_SWEEP_DEBUG) console.log('SWEEP-B', JSON.stringify(findAddresses(allowedB, needles(wallet)).map((h) => [h.origin, h.surface, h.chain, h.form]), null, 0));
@@ -150,7 +184,7 @@ test.describe('never retried (D985)', () => {
       await holdC.held;
       await expect(popupC.locator('#early-lines')).toContainText(short('evm', wallet.evm), { timeout: 15_000 });
       await canaries(pageC, popupC, 'canaryc7k2');
-      const recordsC = [...(await dumpSurfaces([pageC, popupC])), ...seenC, ...(await pageReads(pageC))];
+      const recordsC = await sweepRecords(seenC, pageC, popupC);
       expectCanaries(recordsC, 'canaryc7k2', [PARTNER_ORIGIN, VAULT_ORIGIN, AUTH_ORIGIN]);
       if (process.env.HANA_SWEEP_DEBUG) console.log('SWEEP-C', JSON.stringify(findAddresses(recordsC, needles(wallet)).map((h) => [h.origin, h.surface, h.chain, h.form]), null, 0));
       // Nothing allowed on a port at all: no event may carry them to this page.
@@ -161,6 +195,46 @@ test.describe('never retried (D985)', () => {
       await holdC.release();
       expect(await okValue(pageC, 'c')).toMatchObject({ evm: wallet.evm });
       expect(await earlyEvents(pageC)).toEqual([]);
+
+      // The opted-in app, its page NOT asking (no `unconfirmed`): nothing on any surface, no event; the window still
+      // shows its lines.
+      const dv = await heldSignin(context, google, devices, app, { ask: false, name: 'd', wallet });
+      await canaries(dv.page, dv.popup, 'canaryd7k2');
+      const recordsD = await sweepRecords(dv.seen, dv.page, dv.popup);
+      expectCanaries(recordsD, 'canaryd7k2', [PARTNER_ORIGIN, VAULT_ORIGIN, AUTH_ORIGIN]);
+      if (process.env.HANA_SWEEP_DEBUG) console.log('SWEEP-D', JSON.stringify(findAddresses(recordsD, needles(wallet)).map((h) => [h.origin, h.surface, h.chain, h.form]), null, 0));
+      expect(findAddresses(allowEvents(recordsD, { pageOrigin: PARTNER_ORIGIN, vaultOrigin: VAULT_ORIGIN, expected: [] }), needles(wallet), windowLines)).toEqual([]);
+      expect(await earlyEvents(dv.page)).toEqual([]);
+      await dv.hold.release();
+      expect(await okValue(dv.page, 'd')).toMatchObject({ evm: wallet.evm });
+      expect(await earlyEvents(dv.page)).toEqual([]);
+
+      // The opted-in page had the addresses, then the user cancelled (the page's cancel): `discard`, and after it the
+      // same sweep, with the sign-in's request then let go. Its End carries no address; nothing else does either.
+      const ev = await heldSignin(context, google, devices, app, { ask: true, name: 'e', wallet });
+      await expect.poll(async () => (await earlyEvents(ev.page)).map((e) => e.name), { timeout: 10_000 }).toEqual(['unconfirmedAddresses']);
+      await runAction(ev.page, 'e-cancel', 'cancelLogin');
+      await expect.poll(async () => (await earlyEvents(ev.page)).map((e) => e.outcome ?? e.name), { timeout: 10_000 }).toEqual(['unconfirmedAddresses', 'discard']);
+      await ev.hold.release();
+      await expect.poll(() => ev.page.evaluate(() => (window as any).e2e.status())).toBe('logged_out');
+      // The recorder proven after the discard too: in the page, its vault frame and the window if it is still open.
+      const windowOpen = !ev.popup.isClosed();
+      if (windowOpen) await canaries(ev.page, ev.popup, 'canarye7k2');
+      else await canariesNoWindow(ev.page, 'canarye7k2');
+      const sweepE = async () => {
+        const records = await sweepRecords(ev.seen, ev.page, ev.popup);
+        expectCanaries(records, 'canarye7k2', windowOpen ? [PARTNER_ORIGIN, VAULT_ORIGIN, AUTH_ORIGIN] : [PARTNER_ORIGIN, VAULT_ORIGIN]);
+        const allowed = allowEvents(records, { pageOrigin: PARTNER_ORIGIN, vaultOrigin: VAULT_ORIGIN, expected: [{ stellar: wallet.stellar, evm: wallet.evm, near: wallet.near }] });
+        if (process.env.HANA_SWEEP_DEBUG) console.log('SWEEP-E', JSON.stringify(findAddresses(allowed, needles(wallet)).map((h) => [h.origin, h.surface, h.chain, h.form]), null, 0));
+        // The window, if still open, holds no line after the discard: no allowance for it here.
+        expect(findAddresses(allowed, needles(wallet))).toEqual([]);
+        expect(records.some((r) => r.origin === PARTNER_ORIGIN && r.surface === 'port-in' && r.text.includes('"unconfirmedAddressesEnd"'))).toBe(true);
+      };
+      await sweepE();
+      // Again a moment later: nothing arrives late (the withheld /v1/login answered, the window's last word).
+      await ev.page.waitForTimeout(1500);
+      await sweepE();
+      expect((await earlyEvents(ev.page)).map((e) => e.outcome ?? e.name)).toEqual(['unconfirmedAddresses', 'discard']);
     } finally {
       for (const d of devices) await d.close().catch(() => undefined);
       await control('/__e2e/instant-signin', { on: false });

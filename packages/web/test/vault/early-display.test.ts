@@ -2,14 +2,29 @@
 // fake providers and a fake API) drives the display (early-addresses.ts) through its observer. What the sign-in window
 // is sent through the follow-up channel, what an opted-in page gets on the port, and what an app or SDK that didn't
 // opt in gets: nothing new at all. Every test here checks an ordering or a guard: never retried.
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type FollowNotice, ckdAppId, decryptCkd, decryptRelayValue, deriveWalletAddresses, extractPrk, followSlot, identityKey, isFollowNotice, newAppKey, shortWalletAddress } from '@hana-id/core';
 import type { RelayPayload } from '@hana-id/core';
 import { FINGERPRINT_CHAINS, type FingerprintChain, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { EARLY_MARKS, type EarlyOutcome, type EarlyResult } from '../../src/vault/early-signin.ts';
-import { LOGIN_PENDING_MS } from '../../src/vault/login.ts';
-import { Browser, EMAIL_ENV, apiError, type EmailIssuer, type Google, type LoginRun, RPC_FALLBACK, SCOPE, SUB, type Tab, emailIssuer, enableEmail, google, mpcAnswer, persisted, popupHello, readyTab, sleepReal, tokenClaims } from './harness.ts';
+import { EARLY_REVOKE_RETRY_MS, EARLY_REVOKE_WAIT_MS, LOGIN_PENDING_MS } from '../../src/vault/login.ts';
+import { EARLY_HOLE_WAIT_MS } from '../../src/vault/early-addresses.ts';
+import { Browser, EMAIL_ENV, type ApiCall, apiError, type EmailIssuer, type Google, type LoginRun, RPC_FALLBACK, SCOPE, SUB, type Tab, emailIssuer, enableEmail, google, isRelayCall, mpcAnswer, persisted, popupHello, readyTab, sleepReal, tokenClaims } from './harness.ts';
+
+// Every wallet key the vault takes from its CKD answer (to check it is zeroed before the refusal waits on anything).
+const prks = vi.hoisted(() => [] as Uint8Array[]);
+vi.mock('@hana-id/core/derivation', async (importOriginal) => {
+  const m = await importOriginal<typeof import('@hana-id/core/derivation')>();
+  return {
+    ...m,
+    extractPrk: (s: Uint8Array) => {
+      const k = m.extractPrk(s);
+      prks.push(k);
+      return k;
+    },
+  };
+});
 
 let g: Google;
 let issuer: EmailIssuer;
@@ -525,4 +540,116 @@ describe('never retried (D985): a mismatch, a failure, a newer sign-in', { retry
       expect(ns.slice(1, -1).map((x) => x.t)).toEqual(['early_discard']);
     });
   }
+});
+
+describe('never retried (D985): the refusal bounded, the window never left behind a lost notice (D982 piece 8)', { retry: 0 }, () => {
+  /** A Google sign-in like `startLogin`, with `beforeToken` run once the window's channel is known (before the token). */
+  async function startWith(t: Tab, beforeToken: (run: LoginRun) => void): Promise<{ run: LoginRun; pending: ReturnType<Tab['request']> }> {
+    const pending = t.request('hana_login', { method: 'google' });
+    const run = await popupHello(t);
+    beforeToken(run);
+    const token = await g.token(tokenClaims(run.params, {}, t.browser.timers.now));
+    await t.browser.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: token, accessToken: 'ya29.test' } as RelayPayload);
+    return { run, pending };
+  }
+
+  it('a revocation that never settles: the key zeroed before any wait; the failure and the stop within EARLY_REVOKE_WAIT_MS; the request aborted; one background retry, bounded too', async () => {
+    const { b, sent } = world({ app: BOTH, recorded: OTHER });
+    const { t } = await tab(b, { ask: true });
+    const revokes: ApiCall[] = [];
+    b.backend.overrides.set('/v1/sessions/revoke', (call) => {
+      revokes.push(call);
+      return new Promise<undefined>(() => undefined); // never settles, even when aborted
+    });
+    // The key, checked when the first report reaches the API (the refusal's first wait) and at the revocation.
+    const zeroedAt: boolean[] = [];
+    const from = prks.length;
+    const isZero = () => prks.length > from && prks.slice(from).every((k) => k.every((x) => x === 0));
+    const withdraw = b.backend.overrides.get('/v1/wallets/fingerprints/withdraw')!;
+    b.backend.overrides.set('/v1/wallets/fingerprints/withdraw', (call) => {
+      zeroedAt.push(isZero());
+      return withdraw(call);
+    });
+    const { run, pending } = await startLogin(t);
+    let answered = false;
+    void pending.then(() => (answered = true));
+    await t.waitUntil(() => revokes.length === 1, 'the revocation');
+    zeroedAt.push(isZero());
+    expect(zeroedAt.length).toBeGreaterThan(1);
+    expect(zeroedAt.every(Boolean)).toBe(true);
+    // Held by the revocation alone: no answer, no stop yet.
+    await sleepReal(50);
+    expect(answered).toBe(false);
+    expect(revokes[0]!.signal?.aborted).toBe(false);
+    b.timers.advance(EARLY_REVOKE_WAIT_MS);
+    const reply = await pending;
+    expect((reply.error as { code: string }).code).toBe('wallet_check_failed');
+    expect(revokes[0]!.signal?.aborted).toBe(true);
+    const ns = await notices(t, run);
+    expect(ns.map((x) => x.t)).toEqual(['early_found', 'early_discard', 'stop']);
+    expect(ns.at(-1)).toMatchObject({ t: 'stop', code: 'wallet_check_failed' });
+    // The background retry (EARLY_REVOKE_RETRY_MS later; the test clock runs it at once): once, bounded as well.
+    expect(EARLY_REVOKE_RETRY_MS).toBeLessThan(EARLY_REVOKE_WAIT_MS);
+    await t.waitUntil(() => revokes.length === 2, 'the background retry');
+    b.timers.advance(EARLY_REVOKE_WAIT_MS);
+    expect(revokes[1]!.signal?.aborted).toBe(true);
+    b.timers.advance(10 * EARLY_REVOKE_WAIT_MS);
+    await sleepReal(50);
+    expect(revokes).toHaveLength(2);
+    expect(sent.filter((s) => s.path === '/v1/wallets/fingerprints/withdraw').length).toBeGreaterThan(0);
+  });
+
+  for (const [name, app, recorded, last] of [
+    ['a sign-in that finishes', BOTH, OWN, 'done'],
+    ['a refused sign-in', BOTH, OTHER, 'stop'],
+  ] as const) {
+    it(`${name}: early_found’s three tries all fail; its slot is written again (early_discard), so the window reaches the ${last}; shownInWindow false`, async () => {
+      const { b, sent } = world({ app, recorded });
+      const { t } = await tab(b, { ask: true });
+      let found: string | null = null;
+      let failed = 0;
+      b.backend.overrides.set('/v1/login-relay', (call) => {
+        if (found && isRelayCall(call, found, 'POST') && failed < 3) {
+          failed += 1;
+          return Promise.resolve(apiError(503, 'unavailable'));
+        }
+        return undefined;
+      });
+      const { run, pending } = await startWith(t, (r) => void (found = followSlot(r.params.followKey as Uint8Array, 2).id));
+      const reply = await pending;
+      if (last === 'done') expect((reply.result as { addresses: unknown }).addresses).toMatchObject(OWN);
+      else expect((reply.error as { code: string }).code).toBe('wallet_check_failed');
+      expect(failed).toBe(3);
+      const ns = await notices(t, run);
+      expect(ns[0]).toEqual({ t: 'early_discard' });
+      expect(ns.at(-1)?.t).toBe(last);
+      if (last === 'stop') {
+        expect(ns.at(-1)).toMatchObject({ code: 'wallet_check_failed' });
+        expect(sent.filter((s) => s.path === '/v1/wallets/fingerprints/withdraw').map((s) => s.body.shownInWindow)).toEqual([false, false, false]);
+      }
+    });
+  }
+
+  it('a lost early_found whose rewrite hangs too: the sign-in’s answer never waits on it; the rewrite tried once, after EARLY_HOLE_WAIT_MS', async () => {
+    const { b } = world({ app: BOTH });
+    const { t } = await tab(b, { ask: true });
+    let found: string | null = null;
+    let writes = 0;
+    b.backend.overrides.set('/v1/login-relay', (call) => {
+      if (found && isRelayCall(call, found, 'POST')) {
+        writes += 1;
+        return new Promise<undefined>(() => undefined); // hangs: neither the write nor its rewrite ever lands
+      }
+      return undefined;
+    });
+    const { pending } = await startWith(t, (r) => void (found = followSlot(r.params.followKey as Uint8Array, 2).id));
+    // The sign-in's answer doesn't wait for the window's slots.
+    expect((await pending).result).toBeDefined();
+    expect(writes).toBe(1);
+    b.timers.advance(EARLY_HOLE_WAIT_MS);
+    await t.waitUntil(() => writes === 2, 'the rewrite');
+    b.timers.advance(EARLY_HOLE_WAIT_MS);
+    await sleepReal(30);
+    expect(writes).toBe(2);
+  });
 });

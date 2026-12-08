@@ -23,7 +23,7 @@ const SHOTS = process.env.HANA_SHOTS_DIR;
 const INSIDE = `Shown inside a page at ${PAGE}.`;
 
 // D974's second pass: a request window's header holds its lines beside the app's tile (`.who`); the consent window's, as before.
-/** The header's lines as read, a test app's badge left out (2026-12-08, proposed: tests/test-app-badge.spec.ts checks it). */
+/** The header's lines as read, a test app's badge left out (2026-12-08: tests/test-app-badge.spec.ts checks it). */
 const lines = (popup: Page, sel: string) =>
   popup
     .locator(`${sel} > p, ${sel} > .who > p, ${sel} > .who > .app-line`)

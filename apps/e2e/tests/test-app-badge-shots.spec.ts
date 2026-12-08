@@ -8,8 +8,9 @@
 // What each screen says is checked in tests/test-app-badge.spec.ts and the unit tests; this spec only saves them. The
 // badge says "Sandbox" (the Tech Lead's choice of 2026-12-08, from "Test app", "Testnet" and "Sandbox"). After the
 // security review of PR 232: a relayed NEAR call (its note in view), typed data naming no network with the demo on, a
-// live app whose stored name has the badge's words ("Unnamed app"), and the badge at the header's right edge, a
-// variant for the Tech Lead to compare (built here only, by a style sheet the spec adds; the window's own is inline).
+// live app whose stored name has the badge's words ("Unnamed app"). The badge sits at the header's right edge (the
+// Tech Lead's answer of 2026-12-08), with "2 of 2" under it on a queued request: shown on its own and with a long name
+// and a long website (set in the page, as the e2e stack serves the partner on localhost).
 import { type Page } from '@playwright/test';
 import { type NearAction, base64Encode, encodeNearDelegateAction, nearImplicitPublicKey } from '@hana-id/core';
 import { E2E_STAMPS, EVM_CHAIN_ID, NEAR_RPC } from '../src/stack.ts';
@@ -86,7 +87,7 @@ test('a plain test app: a transfer', async ({ page }) => {
   await done(page, popup, 'send');
 });
 
-test('a plain test app with a long name: the badge wraps whole', async ({ page }) => {
+test('a plain test app with a long name: the name wraps beside the badge', async ({ page }) => {
   test.setTimeout(120_000);
   await openPartner(page, await newApp({ name: 'The Very Long Named Partner Application For Testing Wrapping' }));
   await login(page);
@@ -158,29 +159,33 @@ test('a live app whose stored name has the badge’s words: “Unnamed app”', 
   await reject(popup);
 });
 
-/**
- * The variant to compare (not built into the window): the badge at the right edge of the name's line. Set through the
- * page's own style properties (the window's CSP refuses an added style sheet).
- */
-async function rightEdge(popup: Page): Promise<void> {
+/** A long website in the header's website line, broken where the window breaks one (dom.ts `originText`). */
+async function longWebsite(popup: Page): Promise<void> {
   await popup.evaluate(() => {
-    const line = document.querySelector<HTMLElement>('header.app.app-head > .who > .app-line')!;
-    Object.assign(line.style, { display: 'flex', alignItems: 'baseline', gap: '8px' });
-    Object.assign(line.querySelector<HTMLElement>(':scope > p.app-name')!.style, { flex: '1 1 auto', minWidth: '0' });
-    line.querySelector<HTMLElement>(':scope > .test-app-badge')!.style.flex = 'none';
+    const p = document.querySelector('header.app-head p.origin')!;
+    p.replaceChildren();
+    for (const [i, part] of ['https://', 'checkout', '.a-rather-long-partner-website-name', '.example-partner', '.co', '.uk'].entries()) {
+      if (i > 0) p.append(document.createElement('wbr'));
+      p.append(part);
+    }
   });
 }
 
-for (const [label, name] of [
-  ['plain-transfer', 'Stamp Trail'],
-  ['long-name', 'The Very Long Named Partner Application For Testing Wrapping'],
+for (const [label, name, long] of [
+  ['queued', 'Stamp Trail', false],
+  ['queued-long-name-and-website', 'The Very Long Named Partner Application For Testing Wrapping', true],
 ] as const)
-  test(`the right-edge variant, to compare: ${label}`, async ({ page }) => {
-    test.setTimeout(120_000);
+  test(`a queued request: the badge and "2 of 2" together at the right edge (${label})`, async ({ page }) => {
+    test.setTimeout(150_000);
     await openPartner(page, await newApp({ name }));
     await login(page);
-    const popup = await popupFor(page, 'send', 'ethSignTx', evmTx());
-    await rightEdge(popup);
-    await shots(popup, `right-edge-variant-${label}`);
-    await done(page, popup, 'send');
+    const popup = await popupFor(page, 'first', 'ethSignTx', evmTx());
+    await approve(popup);
+    await okValue(page, 'first');
+    await runAction(page, 'second', 'ethSignTx', evmTx());
+    await expect(popup.getByText('Request 2 of 2', { exact: false })).toBeVisible();
+    await expect(popup.locator('h2.summary-headline')).toBeVisible();
+    if (long) await longWebsite(popup);
+    await shots(popup, label);
+    await done(page, popup, 'second');
   });

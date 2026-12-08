@@ -101,8 +101,8 @@ refused (when an app is created or renamed, by Journear staff or on **Branding**
   with "Passport" followed by a comma, bracket, bar, slash, colon, dash or "by"/"from"/"of" and another name
   ("Passport | Acme"). Your brand first is fine ("Acme Passport", "Gitcoin
   Passport"), and so is "Passport" with words of your own ("Passport Photos Co", "Passport Travel", "Passport Labs");
-- the words Journear Passport marks test apps with (proposed after the security review of PR 232, awaiting Journear's
-  ok; not deployed). The rule: a name can't use "Sandbox", "testnet", "test app" or "test money" (nor "test network"),
+- the words Journear Passport marks test apps with (since the security review of PR 232; not deployed yet). The
+  rule: a name can't use "Sandbox", "testnet", "test app" or "test money" (nor "test network"),
   written as one word or two ("Sand Box", "TestApp", "Test Net"). They count however they're written: in any capitals,
   full-width or styled letters (𝐒𝐚𝐧𝐝𝐛𝐨𝐱, Ⓢⓐⓝⓓⓑⓞⓧ, 🆂🅰🅽🅳🅱🅾🆇, 🇸🇦🇳🇩🇧🇴🇽), with digits or signs for letters ("Sandb0x",
   "$andbox", "T3st App"), spaced out ("S a n d b o x"), with anything glued on before or after ("Sandbox™",
@@ -1133,7 +1133,7 @@ tricks. Message and raw requests (`personal_sign`, `stellar_signMessage`, `near_
 message first, then a line that the signature counts on every network, real-money ones included: they are valid
 wherever the key is. For a test app that line also carries the test-app advice. Typed data that names no network says,
 in amber, that it may work on any network, and a test app's note says the signature isn't limited to test money. Every
-request window of a test app has a small "Sandbox" badge beside your app's name; its other note about test money
+request window of a test app has a small "Sandbox" badge at the right edge of the box with your app's name; its other note about test money
 ("Test app: test money only. Don't keep real money in this account.") is under **More details**, except on a relayed
 NEAR call (`hana.near.signDelegateAction`), where it stays in view. The consent screen of a
 test app says that Journear Passport signs only for test networks (for a test app with Journear's mainnet demo on, it
@@ -1169,7 +1169,7 @@ are yours.
   isn't charged for it during the pilot; a NEAR action your app relays itself is paid by your app.
   A sponsored action's first one also says, in view, that it turns on free network fees for their account, that their
   address stays the same, and that they still approve every action ([Gas sponsorship](#gas-sponsorship-not-live)).
-- **A test app** has a small "Sandbox" badge beside its name on every request (and on its row in Passport Home), and "Test app: test money only.
+- **A test app** has a small "Sandbox" badge at the right edge of its name's box on every request (and on its row in Passport Home), and "Test app: test money only.
   Don't keep real money in this account." under **More details** (in view on a relayed NEAR call); on a message, raw
   signing or typed data that names no network, it says in view instead that the signature isn't limited to test money
   (with Journear's mainnet demo on, typed data's note advises keeping only small amounts).

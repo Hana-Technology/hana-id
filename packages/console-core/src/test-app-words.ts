@@ -1,5 +1,5 @@
 // The words Journear Passport marks a test app with (the test-app badge, 2026-12-08, its word "Sandbox" the Tech
-// Lead's; this rule proposed after the security review of PR 232, awaiting the Tech Lead): an app's name may not hold
+// Lead's; this rule after the security review of PR 232, the Tech Lead's ok of 2026-12-08): an app's name may not hold
 // them, so no app can put the badge, or what it says, beside its own name. Applied where an app is named or renamed
 // (`names.ts` `appNameProblem`: the API's create and settings paths, the console, the platform API, the operator CLI),
 // by the email issuer when it writes a mail, and by Journear's pages when they show a name (packages/web `app-name.ts`

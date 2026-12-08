@@ -76,7 +76,7 @@ test('a Stellar payment is shown decoded and signed after a guarded Approve', as
   await runAction(page, 'sig', 'stellarSignTx');
   const popup = await clickLauncher(page, 'Review in Journear Passport');
   await expect(popup.locator('header.app p strong').first()).toHaveText('E2E Partner');
-  // A test app: the test-app badge after its name (2026-12-08, proposed; tests/test-app-badge.spec.ts).
+  // A test app: the test-app badge after its name (2026-12-08; tests/test-app-badge.spec.ts).
   await expect(popup.locator('header.app .app-line > .test-app-badge')).toBeVisible();
   await expect(popup.getByText(stellar).first()).toBeVisible();
   await expect(popup.getByText('E2E Partner').first()).toBeVisible();
@@ -144,7 +144,7 @@ test('after an answer the popup says what happened, counts down, and Close now e
   await runAction(page, 'third', 'personalSign', 'three');
   const next = await clickLauncher(page, 'Review in Journear Passport');
   await expect(next.locator('header.app p strong').first()).toHaveText('E2E Partner');
-  // A test app: the test-app badge after its name (2026-12-08, proposed; tests/test-app-badge.spec.ts).
+  // A test app: the test-app badge after its name (2026-12-08; tests/test-app-badge.spec.ts).
   await expect(next.locator('header.app .app-line > .test-app-badge')).toBeVisible();
   await reject(next);
   expect(await errorCode(page, 'third')).toBe(4001);

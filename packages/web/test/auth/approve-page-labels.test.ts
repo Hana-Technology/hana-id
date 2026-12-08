@@ -107,7 +107,7 @@ describe('the approval page with partner labels (D896)', () => {
       expect(at, sel).toBeGreaterThanOrEqual(0);
       expect(at, sel).toBeLessThan(box);
     }
-    // The test-app badge (2026-12-08, proposed): the badge in Journear's header, above everything; the note about the
+    // The test-app badge (2026-12-08): the badge in Journear's header, above everything; the note about the
     // app in the fold, never in or after the partner's box.
     expect(document.querySelector('header .test-app-badge')).not.toBeNull();
     expect(document.querySelector('.note.test-app')).toBeNull();

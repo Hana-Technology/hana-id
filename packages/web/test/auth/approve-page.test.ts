@@ -974,7 +974,7 @@ describe('/approve', () => {
       send(typed(null));
       expect(blue()).toEqual([]);
       // With its network named, the plain note: the signature is bound to that network. Since the test-app badge
-      // (2026-12-08, proposed) it is in the fold, word for word, and the badge is in view.
+      // (2026-12-08) it is in the fold, word for word, and the badge is in view.
       send(typed(11155111, { testApp: true }));
       expect(blue()).toEqual([]);
       expect(document.querySelector('details p.test-app-details')?.textContent).toBe(TEST_APP_NOTE);
@@ -1029,7 +1029,7 @@ describe('/approve', () => {
       }
     });
 
-    it('the real-money demo on: the live app’s note about networks, unchanged; the demo’s note in the fold (test-app badge, 2026-12-08, proposed)', () => {
+    it('the real-money demo on: the live app’s note about networks, unchanged; the demo’s note in the fold (test-app badge, 2026-12-08)', () => {
       send(message({ testApp: true, mainnetDemo: true }));
       expect(blue()).toEqual([NO_NETWORK_NOTE]);
       expect(document.querySelector('details p.test-app-details')?.textContent).toBe(TEST_APP_DEMO_DETAILS);
@@ -1060,7 +1060,7 @@ describe('/approve', () => {
     // The consent window: the demo's note in view, as before (the test-app badge changes request windows only).
     send(consentRequest({ testApp: true, mainnetDemo: true }));
     expect(note()).toBe(TEST_APP_DEMO_NOTE);
-    // A test-network request (test-app badge, 2026-12-08, proposed): the badge's demo name, and the demo's facts in the
+    // A test-network request (test-app badge, 2026-12-08): the badge's demo name, and the demo's facts in the
     // fold; never "test money only", never "mainnets are refused".
     send(evmRequest({ testApp: true, mainnetDemo: true }));
     expect(note()).toBeUndefined();
@@ -1092,7 +1092,7 @@ describe('/approve', () => {
     expect(document.querySelector('details p.test-app-details')?.textContent).toBe(TEST_APP_NOTE);
   });
 
-  describe('the test-app badge (2026-12-08, proposed, awaiting the Tech Lead)', () => {
+  describe('the test-app badge (2026-12-08, the Tech Lead’s ok of that day)', () => {
     const badge = () => document.querySelector('section.panel.approve > header.app.app-head .test-app-badge');
     const badgeName = () => badge()?.querySelector('.sr-only')?.textContent;
     const foldLine = () => document.querySelector('p.test-app-details');
@@ -1293,7 +1293,7 @@ describe('/approve', () => {
       expect(TEST_APP_DEMO_DETAILS).toBe(
         'Test app with Journear’s real-money demo on: real-money requests on Base and Stellar, up to $9.99 each, always ask you first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account.',
       );
-      // Proposed after the security review of PR 232: true with the demo on (the account may hold small real amounts).
+      // After the security review of PR 232 (the Tech Lead's ok, 2026-12-08): true with the demo on (the account may hold small real amounts).
       expect(TEST_APP_DEMO_NOT_ONLY_TEST_NOTE).toBe('Test app, but this signature isn’t limited to test money. Keep only small amounts in this account.');
       // Unchanged, word for word.
       expect(TEST_APP_NOTE).toBe(OLD_NOTES.plain);
@@ -1315,8 +1315,11 @@ describe('/approve', () => {
       // Speech starts with the word shown, then names Journear Passport.
       for (const name of Object.values(TEST_APP_BADGE.name)) expect(name.startsWith(`${TEST_APP_BADGE.text}, marked by Journear Passport: `), name).toBe(true);
       expect(b?.className).toBe('jp-badge test-app-badge');
+      // Shown at the header's right edge (the Tech Lead, 2026-12-08): the header says it has the badge (approval.css).
+      expect(b?.closest('header')?.className).toBe('app app-head with-badge');
       send(evmRequest());
       expect(badge()).toBeNull();
+      expect(document.querySelector('section.panel.approve > header')?.className).toBe('app app-head');
       // A live app's header is as before: the name's paragraph right in `.who`.
       expect(document.querySelector('header.app-head .who > p.app-name')?.textContent).toBe('From Partner App');
       expect(document.querySelector('header.app-head .app-line')).toBeNull();
@@ -1325,20 +1328,24 @@ describe('/approve', () => {
     });
 
     it('on every request window of a test app: queued, out of policy, paused, unreadable, and the one that can’t be shown', () => {
+      const atRightEdge = () => expect(badge()?.closest('header')?.classList.contains('with-badge')).toBe(true);
       for (const r of [evmRequest({ testApp: true, position: 2, queued: 3 }), evmRequest({ testApp: true, autoApprove: { label: 'Swaps', active: true, reason: 'daily_count_reached' } }), evmRequest({ testApp: true, autoApprovePaused: true })]) {
         send(r);
         expect(badgeName()).toBe(TEST_APP_BADGE.name.testMoney);
+        atRightEdge();
         expect(document.querySelector('p.note.test-app')).toBeNull();
         expect(foldLine()?.textContent).toBe(TEST_APP_NOTE);
       }
-      // "2 of 3" stays its own pill, after the name's line, never inside it.
+      // "2 of 3" stays its own pill, after the name's line, never inside it; under the badge (approval.css).
       send(evmRequest({ testApp: true, position: 2, queued: 3 }));
+      expect(badge()?.closest('header')?.className).toBe('app app-head with-badge queued');
       expect(document.querySelector('header .queue-pill')?.contains(badge())).toBe(false);
       expect(badge()?.closest('.who')).not.toBeNull();
       // A request it can't read: the badge, never "test money only" (after the security review of PR 232), and the
       // note in the error's fold (no Approve: nothing to sign).
       send(evmRequest({ testApp: true, bytes: new Uint8Array([0x02, 0xc0]) }));
       expect(badgeName()).toBe(TEST_APP_BADGE.name.notOnlyTest);
+      atRightEdge();
       expect(document.querySelector('p.note.test-app')).toBeNull();
       expect(foldLine()?.closest('details.unreadable-reason')).not.toBeNull();
       expect(foldLine()?.textContent).toBe(TEST_APP_NOTE);
@@ -1359,6 +1366,7 @@ describe('/approve', () => {
       send(evmRequest({ testApp: true }));
       expect(primary()).toBeNull();
       expect(badgeName()).toBe(TEST_APP_BADGE.name.notOnlyTest);
+      expect(badge()?.closest('header')?.classList.contains('with-badge')).toBe(true);
       send(evmRequest({ testApp: true, mainnetDemo: true }));
       expect(primary()).toBeNull();
       expect(badgeName()).toBe(TEST_APP_BADGE.name.demo);
@@ -2723,7 +2731,7 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
     expect(results().at(-1)).toMatchObject({ t: 'hana:approve-result', approved: true });
   });
 
-  it('the test-app badge (2026-12-08, proposed) never replaces the banner: a real-money request keeps it, its why line and every red and amber box, in view', async () => {
+  it('the test-app badge (2026-12-08) never replaces the banner: a real-money request keeps it, its why line and every red and amber box, in view', async () => {
     startDemo(async () => rpcAnswer('0x0'));
     const inView = (sel: string) => [...document.querySelectorAll(sel)].filter((e) => !e.closest('details') && !e.closest('header'));
     const ALERT = '.jp-alert, .risk-box, [role="alert"]';

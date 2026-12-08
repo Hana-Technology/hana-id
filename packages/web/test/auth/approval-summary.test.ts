@@ -322,7 +322,7 @@ describe('/approve: the page around the summary', () => {
     vi.useRealTimers();
   });
 
-  it('the test-app badge stays in view and the test-app note folds, after the account (2026-12-08, proposed); the Support ID folds', () => {
+  it('the test-app badge stays in view and the test-app note folds, after the account (2026-12-08); the Support ID folds', () => {
     win.message(request({ testApp: true, supportId: 'HANA-2750-G5HM' }), ENV.vaultOrigin, vault);
     expect(folded(document.querySelector('p.account'))).toBe(false);
     expect(document.querySelector('p.note.test-app')).toBeNull();

@@ -58,7 +58,7 @@ export function shownAppName(v: unknown): string {
   if (typeof v !== 'string') return '';
   const name = v.trim();
   if (name.length === 0 || name.length > HOME_NAME_MAX || !isDisplaySafeLine(name) || hasAddressShape(name)) return '';
-  // The test-app badge's words (after the security review of PR 232, proposed): a name stored before the API refused
+  // The test-app badge's words (after the security review of PR 232): a name stored before the API refused
   // them could put the badge, or what it says, beside itself (console-core `test-app-words.ts`).
   if (testAppWordIn(name) !== null) return '';
   return name;

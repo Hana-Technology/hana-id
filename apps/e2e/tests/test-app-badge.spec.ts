@@ -1,4 +1,4 @@
-// The test-app badge (2026-12-08, awaiting the Tech Lead's ok of the build): in a real browser, in all three, a test
+// The test-app badge (2026-12-08, the Tech Lead's ok of that day): in a real browser, in all three, a test
 // app's request window has a small "Sandbox" badge (the Tech Lead's word, 2026-12-08) right after the app's name instead
 // of the long test-app notes; the note about the app is in the closed fold ("More details"); every note about the request itself stays in view (the amber
 // line of typed data naming no network and its test-app note; the real-money demo's red banner and its why line). The
@@ -62,6 +62,18 @@ test('a plain test app’s transfer: the badge in view, in words, with its meani
   const popup = await popupFor(page, 'send', 'ethSignTx', evmTx());
   await expect(badge(popup)).toBeVisible();
   await expect(badge(popup)).toHaveText(/^Sandbox/u);
+  // At the header's right edge, on the name's first line (the Tech Lead, 2026-12-08); with no "2 of 2" the website
+  // runs under it, on one line.
+  const at = await popup.evaluate(() => {
+    const head = document.querySelector('header.app-head')!;
+    const cs = getComputedStyle(head);
+    const r = (sel: string) => head.querySelector(sel)!.getBoundingClientRect().toJSON() as DOMRect;
+    return { edge: head.getBoundingClientRect().right - Number.parseFloat(cs.paddingRight) - Number.parseFloat(cs.borderRightWidth), badge: r('.test-app-badge'), name: r('p.app-name'), site: r('p.origin'), lineHeight: Number.parseFloat(getComputedStyle(head.querySelector('p.origin')!).lineHeight) };
+  });
+  expect(Math.abs(at.badge.right - at.edge)).toBeLessThanOrEqual(1);
+  expect(Math.abs(at.badge.top - at.name.top)).toBeLessThanOrEqual(2);
+  expect(at.name.right).toBeLessThanOrEqual(at.badge.left);
+  expect(at.site.height).toBeLessThan(at.lineHeight * 1.5);
   // What screen readers hear: the app's name, then the badge's meaning (its shown words are hidden from them).
   await expect(popup.locator('header.app-head .app-line')).toMatchAriaSnapshot(`
     - paragraph:
@@ -158,8 +170,20 @@ test('the real-money demo: a test-money request has the badge and the demo’s l
   await okValue(page, 'pubnet');
 });
 
+/** A long website in the header's website line, broken where the window breaks one (dom.ts `originText`). */
+async function longWebsite(popup: Page): Promise<void> {
+  await popup.evaluate(() => {
+    const p = document.querySelector('header.app-head p.origin')!;
+    p.replaceChildren();
+    for (const [i, part] of ['https://', 'checkout', '.a-rather-long-partner-website-name', '.example-partner', '.co', '.uk'].entries()) {
+      if (i > 0) p.append(document.createElement('wbr'));
+      p.append(part);
+    }
+  });
+}
+
 for (const scheme of ['light', 'dark'] as const)
-  test(`320 px, ${scheme}, reduced motion: beside a long name and "2 of 2" the badge wraps whole, overflows nothing, reads clearly and never moves Approve`, async ({ page }) => {
+  test(`320 px, ${scheme}, reduced motion: at the header's right edge, above "2 of 2", beside a long name and website, the badge overflows nothing, reads clearly and never moves Approve`, async ({ page }) => {
     test.setTimeout(120_000);
     await openPartner(page, await newApp({ name: 'The Very Long Named Partner Application For Testing Wrapping' }));
     await login(page);
@@ -171,6 +195,16 @@ for (const scheme of ['light', 'dark'] as const)
     await expect(popup.getByText('Request 2 of 2', { exact: false })).toBeVisible();
     await popup.setViewportSize({ width: 320, height: 640 });
     await popup.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+    await longWebsite(popup);
+    // What screen readers hear, in order: the name, the badge, the website, then "Request 2 of 2".
+    await expect(popup.locator('header.app-head')).toMatchAriaSnapshot(`
+      - paragraph:
+        - text: From
+        - strong: The Very Long Named Partner Application For Testing Wrapping
+      - text: "Sandbox, marked by Journear Passport: test app, test money only"
+      - paragraph: https://checkout.a-rather-long-partner-website-name.example-partner.co.uk
+      - paragraph: Request 2 of 2
+    `);
     const approveBtn = popup.getByRole('button', { name: 'Approve', exact: true });
     const first = await approveBtn.boundingBox();
     const geometry = await popup.evaluate(() => {
@@ -183,7 +217,11 @@ for (const scheme of ['light', 'dark'] as const)
         badge: rect('.test-app-badge').toJSON() as DOMRect,
         header: rect('header.app-head').toJSON() as DOMRect,
         pill: rect('header.app-head .queue-pill').toJSON() as DOMRect,
-        name: rect('header.app-head p.app-name strong').toJSON() as DOMRect,
+        name: rect('header.app-head p.app-name').toJSON() as DOMRect,
+        nameText: rect('header.app-head p.app-name strong').toJSON() as DOMRect,
+        site: rect('header.app-head p.origin').toJSON() as DOMRect,
+        padRight: Number.parseFloat(getComputedStyle(document.querySelector('header.app-head')!).paddingRight),
+        borderRight: Number.parseFloat(getComputedStyle(document.querySelector('header.app-head')!).borderRightWidth),
         color: cs.color,
         background: cs.backgroundColor === 'rgba(0, 0, 0, 0)' ? parentBg : cs.backgroundColor,
         animation: cs.animationName,
@@ -192,14 +230,24 @@ for (const scheme of ['light', 'dark'] as const)
     });
     // Nothing wider than the window.
     expect(geometry.overflow).toBeLessThanOrEqual(0);
-    // One line, whole, inside the header, below or beside the name's end, never on the pill.
+    // One line, whole, at the header's right edge on the name's first line (the Tech Lead, 2026-12-08), "2 of 2" under
+    // it at the same edge; neither meets the name or the website, which wrap beside them.
+    const edge = geometry.header.right - geometry.padRight - geometry.borderRight;
+    const apart = (a: DOMRect, b: DOMRect) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
     expect(geometry.badge.height).toBeLessThanOrEqual(24);
-    expect(geometry.badge.left).toBeGreaterThanOrEqual(geometry.header.left);
-    expect(geometry.badge.right).toBeLessThanOrEqual(geometry.header.right);
+    expect(Math.abs(geometry.badge.right - edge)).toBeLessThanOrEqual(1);
+    expect(Math.abs(geometry.pill.right - edge)).toBeLessThanOrEqual(1);
+    expect(Math.abs(geometry.badge.top - geometry.name.top)).toBeLessThanOrEqual(2);
+    expect(geometry.badge.bottom).toBeLessThanOrEqual(geometry.pill.top);
     expect(geometry.badge.bottom).toBeLessThanOrEqual(geometry.header.bottom);
-    const meets = !(geometry.badge.right <= geometry.pill.left || geometry.pill.right <= geometry.badge.left || geometry.badge.bottom <= geometry.pill.top || geometry.pill.bottom <= geometry.badge.top);
-    expect(meets).toBe(false);
-    expect(geometry.badge.top).toBeGreaterThanOrEqual(geometry.name.top);
+    for (const other of [geometry.name, geometry.nameText, geometry.site]) {
+      expect(apart(geometry.badge, other)).toBe(true);
+      expect(apart(geometry.pill, other)).toBe(true);
+    }
+    // The name and the website wrap in the space left of the column (the name over several lines here).
+    expect(geometry.name.right).toBeLessThanOrEqual(geometry.badge.left);
+    expect(geometry.site.right).toBeLessThanOrEqual(geometry.pill.left);
+    expect(geometry.name.height).toBeGreaterThan(40);
     // Its words read clearly in both schemes (WCAG AA for small text), and nothing on it moves.
     expect(contrast(geometry.color, geometry.background)).toBeGreaterThanOrEqual(4.5);
     expect(geometry.animation).toBe('none');

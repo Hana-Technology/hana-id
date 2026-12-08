@@ -173,7 +173,7 @@ export const MAINNET_DEMO_WHY = `This test app uses real money with ${BRAND.comp
 // It claims no more than holds (review of PR 80): a test app's relayed NEAR approval could still run on the real
 // network if the account exists there with the same key (D729's accepted residual), and the advice covers that case.
 // D974: it was "This app is a test version, so it works only with test money. Don’t keep real money in this account."
-// The test-app badge (2026-12-08, proposed): on a request window it is in view, word for word, on a relayed NEAR call
+// The test-app badge (2026-12-08): on a request window it is in view, word for word, on a relayed NEAR call
 // (where it is that caution, after the security review of PR 232); in the fold ("More details"), word for word, on a
 // request limited to test money and on one the window can't read; the consent window keeps it in view, as before.
 export const TEST_APP_NOTE = 'Test app: test money only. Don’t keep real money in this account.';
@@ -208,15 +208,15 @@ export const TEST_APP_DEMO_DETAILS = `Test app with ${BRAND.company}’s real-mo
 // D974's second pass: it began "This app is a test version, but…".
 export const TEST_APP_NOT_ONLY_TEST_NOTE = 'Test app, but this signature isn’t limited to test money. Don’t keep real money in this account.';
 /**
- * The same note with the real-money demo on (after the security review of PR 232, proposed): "Don’t keep real money"
+ * The same note with the real-money demo on (after the security review of PR 232): "Don’t keep real money"
  * would be untrue advice where the demo lets the account hold small real amounts, so it gives the demo's own advice.
  * Before the badge such a window had `TEST_APP_DEMO_NOTE` in view, which said nothing about this signature.
  */
 export const TEST_APP_DEMO_NOT_ONLY_TEST_NOTE = 'Test app, but this signature isn’t limited to test money. Keep only small amounts in this account.';
 /**
  * The same note for a test app with the mainnet demo on (D428), where the first one would be false: what the demo
- * signs, that it always asks, and that the custody is still test custody. Since the test-app badge (2026-12-08,
- * proposed) the consent window shows it, and a request window only for a relayed NEAR call (its caution there, D729);
+ * signs, that it always asks, and that the custody is still test custody. Since the test-app badge (2026-12-08)
+ * the consent window shows it, and a request window only for a relayed NEAR call (its caution there, D729);
  * any other request window has the badge and `TEST_APP_DEMO_DETAILS` in its fold.
  */
 export const TEST_APP_DEMO_NOTE = `This app is a test version with ${BRAND.company}’s real-money demo on. Besides test money, ${BRAND.product} approves real-money requests on Base and Stellar here, up to ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} each. Those always ask you first and are never approved automatically. Other real networks are refused. The keys are test keys that can be reset or lost, so keep only small amounts in this account.`;
@@ -235,7 +235,7 @@ export const AUTO_APPROVE_PAUSED_TEXT = 'Auto-approve is paused. Approving this 
 export const UNREADABLE_NEXT = ['Close this window and try again in ', '.'] as const;
 
 /**
- * What the badge's rule tells apart about a request (the test-app badge, 2026-12-08, proposed): render-approval.ts
+ * What the badge's rule tells apart about a request (the test-app badge, 2026-12-08): render-approval.ts
  * `testAppNoteKind` ('here': the window's own network note says it, a message or raw signing; 'not_only_test': typed
  * data naming no network; 'plain'), and two more: 'near_delegate', a relayed NEAR call (D729: it could also run on the
  * real network if the account exists there, and the renderer leaves out a live app's "names no network" line for a
@@ -250,7 +250,7 @@ export function testAppRequestKind(decoded: DecodedApproval | null): TestAppRequ
   return testAppNoteKind(decoded);
 }
 
-/** What a request window says about a test app (the test-app badge, 2026-12-08, proposed). */
+/** What a request window says about a test app (the test-app badge, 2026-12-08). */
 export interface TestAppMarks {
   /** The badge's name for screen readers; null: no badge (not a test app). */
   readonly badge: string | null;
@@ -261,7 +261,7 @@ export interface TestAppMarks {
 }
 
 /**
- * The test-app badge's rule (2026-12-08, proposed; amended after the security review of PR 232). The badge is on every
+ * The test-app badge's rule (2026-12-08; amended after the security review of PR 232). The badge is on every
  * request window of a test app. The two notes about the app (`TEST_APP_NOTE`, `TEST_APP_DEMO_NOTE`) leave the view
  * only where nothing about this request rests on them: the first goes to the fold word for word, the second as
  * `TEST_APP_DEMO_DETAILS`. Every note about this request stays in view, word for word: typed data naming no network
@@ -461,7 +461,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   const demoOn = (msg: { mainnetDemo?: true }): boolean => msg.mainnetDemo === true && env.devEnv && env.network === 'testnet';
 
   /**
-   * The consent window's test-app note, as before (D39, D573): the test-app badge (2026-12-08, proposed) changes the
+   * The consent window's test-app note, as before (D39, D573): the test-app badge (2026-12-08) changes the
    * request windows only; the consent window waits for its own redesign.
    */
   function consentTestAppNote(msg: { testApp?: true; mainnetDemo?: true }): HTMLElement | null {
@@ -475,7 +475,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   }
 
   /**
-   * The test-app badge (2026-12-08, proposed): words, never colour alone; screen readers hear `name` in its place. Its
+   * The test-app badge (2026-12-08): words, never colour alone; screen readers hear `name` in its place. Its
    * size is fixed and it is part of the header from the first frame, so it never moves Reject or Approve.
    */
   const testAppBadge = (name: string): HTMLElement =>
@@ -512,14 +512,16 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     const queued = msg.queued > 1 || msg.position > 1;
     return d.h(
       'header',
-      { class: 'app app-head' },
+      // Its classes place the right-hand column's marks (approval.css): the badge, and "2 of 3" under it or alone.
+      { class: ['app app-head', badge === null ? '' : 'with-badge', queued ? 'queued' : ''].filter(Boolean).join(' ') },
       appTile(d, env, msg.logoUrl, msg.appName),
       d.h(
         'div',
         { class: 'who' },
-        // A test app: the badge right after the name, on its line (the name is bidi-isolated, so it can't move it),
-        // wrapping whole; its own element outside the name's paragraph, so screen readers hear the name, then the badge
-        // (after the security review of PR 232). A live app's header is as before.
+        // A test app: the badge right after the name in the page's order, its own element outside the name's
+        // paragraph, so screen readers hear the name, then the badge (after the security review of PR 232); shown at
+        // the header's right edge, in Journear's column with "2 of 3" under it (the Tech Lead, 2026-12-08:
+        // approval.css). A live app's header is as before.
         badge === null ? appNameLine(msg.appName) : d.h('div', { class: 'app-line' }, appNameLine(msg.appName), ' ', testAppBadge(badge)),
         originText(d, msg.parentOrigin, 'p'),
         msg.frame ? frameNote(d, msg.frame) : null,
@@ -746,7 +748,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     try {
       // A test app's request the popup itself reads as for a demo mainnet (the vault signs those only under the demo).
       const demo = msg.testApp && decoded ? demoNetworkOf(decoded) : null;
-      // The test-app badge (2026-12-08, proposed): the badge in the header, a note in view only about this request's
+      // The test-app badge (2026-12-08): the badge in the header, a note in view only about this request's
       // signature, and the note about the app in the fold.
       const marks = marksFor(msg, decoded, demo !== null);
       // D896: the app's partner labels the vault sent (its own fresh read, checked there), parsed again here.

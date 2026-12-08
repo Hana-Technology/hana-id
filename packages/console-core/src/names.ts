@@ -36,8 +36,8 @@ export function normaliseAppName(input: string): { ok: true; name: string } | { 
 // "Passport Home"; "Passport" alone or as the wallet (with only a determiner, NEAR or a wallet word around it, a wallet
 // or claim word right before or after it, an edition word such as Pro, Plus, Lite or Elite beside it, a version
 // number such as 2.0 or V2 with it (D903), or as the start of "Passport by/from/| {another name}"); the test-app badge's
-// words ("Sandbox", "test app", "testnet", "test money", `test-app-words.ts`; proposed after the security review of PR
-// 232); a claim word after sentence punctuation ("Acme. Verified"); and a
+// words ("Sandbox", "test app", "testnet", "test money", `test-app-words.ts`; after the security review of PR
+// 232, the Tech Lead's ok of 2026-12-08); a claim word after sentence punctuation ("Acme. Verified"); and a
 // vouching word as the last word or after a bracket or bar ("Acme Official", "Acme (Verified)"). "{Brand} Passport" and "Passport" with words of the partner's own stay allowed. The
 // rule applies where an app is named or renamed (the API's create and settings paths, the operator CLI); stored names
 // are never rewritten; the email issuer applies it again when it writes a mail, so a stored name it refuses is shown
@@ -524,7 +524,7 @@ export function appNameProblem(name: string): string | null {
   if (hasAddressShape(name)) return WALLET_ADDRESS_NAME_PROBLEM;
   const brand = brandNameIn(name);
   if (brand) return `The name must not contain "${brand}" (in any case, spelling or alphabet): Journear's pages and mails name Journear Passport themselves`;
-  // The test-app badge's words (after the security review of PR 232, proposed, awaiting the Tech Lead): no name can
+  // The test-app badge's words (after the security review of PR 232; the Tech Lead's ok, 2026-12-08): no name can
   // put the badge, or what it says, beside itself (`test-app-words.ts`).
   const testWord = testAppWordIn(name);
   if (testWord !== null) return testAppWordProblem(testWord);

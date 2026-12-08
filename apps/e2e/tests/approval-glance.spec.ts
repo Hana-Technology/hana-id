@@ -52,7 +52,7 @@ test('a coin send: the card, the recipient whole, the account, network and fee r
   await expect(facts).toBeVisible();
   // The card comes right under the title (no red or amber line on a plain send).
   expect(await popup.evaluate(() => [...document.querySelector('div.request')!.children].slice(0, 2).map((c) => c.classList[0] ?? c.tagName.toLowerCase()))).toEqual(['summary-headline', 'moves']);
-  // The test-app badge (2026-12-08, proposed) in view; the test app's note in the closed fold (tests/test-app-badge.spec.ts).
+  // The test-app badge (2026-12-08) in view; the test app's note in the closed fold (tests/test-app-badge.spec.ts).
   await expect(popup.locator('header .test-app-badge')).toBeVisible();
   await expect(popup.getByText('Test app: test money only. Don’t keep real money in this account.', { exact: true })).toBeHidden();
 });
@@ -94,7 +94,7 @@ test('the header names the app beside its tile; a collection permission: the red
   await expect(head.locator('.app-tile')).toBeVisible();
   await expect(head.locator('.app-tile')).toHaveText('E');
   await expect(head.locator('p.app-name strong')).toHaveText('E2E Partner');
-  // A test app: the test-app badge right after the name (2026-12-08, proposed; tests/test-app-badge.spec.ts).
+  // A test app: the test-app badge right after the name (2026-12-08; tests/test-app-badge.spec.ts).
   await expect(head.locator('.app-line')).toMatchAriaSnapshot(`
     - paragraph:
       - text: From

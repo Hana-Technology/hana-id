@@ -1,4 +1,4 @@
-// The test-app badge's words (proposed after the security review of PR 232, awaiting the Tech Lead): an app's name may
+// The test-app badge's words (after the security review of PR 232; the Tech Lead's ok, 2026-12-08): an app's name may
 // not hold "Sandbox", "test app", "testnet", "test money" or "test network", in any case, width, look-alike spelling or
 // with its letters split, so a live app can't put the badge or what it says beside its own name. After the re-review
 // (N1) also with a mark, a number or a plural glued on ("Sandbox™", "Sandbox2.0", "Sandboxs"), in squared or circled
@@ -164,7 +164,7 @@ const ALLOWED_GLUED: readonly string[] = [
   'Test Netflix',
 ];
 
-describe('the test-app badge’s words in app names (after the security review of PR 232, proposed)', () => {
+describe('the test-app badge’s words in app names (after the security review of PR 232)', () => {
   it('the list', () => {
     // The words, in folded form; a word holding one anywhere is refused, "Sandboxed", "Sandboxing", "Sandboxer" aside.
     expect(TEST_APP_RESERVED_WORDS).toEqual(['sandbox', 'testnet', 'testapp', 'testmoney']);

@@ -35,6 +35,7 @@ import { readJson } from '../http.ts';
 import { log } from '../log.ts';
 import { vaultApp, vaultIpLimit } from '../vault/endpoints.ts';
 import { bytesOf, exactly, hourOf, isObj, isTime, securityEvent } from './store.ts';
+import { appSendsToPage } from './settings.ts';
 import { perKeyLimit } from './withdraw.ts';
 
 export const EARLY_DISCARDED_ENDPOINT = '/v1/wallets/early-addresses/discarded';
@@ -86,6 +87,15 @@ export async function handleEarlyDiscarded(request: Request, env: Env, requestId
   if (keyLimited) return keyLimited;
   lap(ctx, 'checks');
 
+  // D988: only an app that opted in ever sends addresses to its page; from any other app the report is impossible.
+  try {
+    if (!(await appSendsToPage(env, app.id))) {
+      log({ event: 'early_addresses_discarded', requestId, endpoint: ctx.endpoint, appId: app.id, outcome: 'rejected', code: 'discard_not_opted_in' });
+      return done(ctx, 200, { reported: true });
+    }
+  } catch {
+    return reject(ctx, 503, 'fingerprints_unavailable', 'Could not record the report, try again');
+  }
   // This session key's lookups for this app in the last day (at most LOOKUP_PER_SESSION_KEY rows): every reported
   // chain must have been answered `confirmed` by one of them.
   let lookup: { user_id: string } | null = null;

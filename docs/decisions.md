@@ -30579,8 +30579,9 @@ From `next` @ `bd5c7796`; docs only, not merged.
   4 accounts in 3 scopes). What decision 19 is for is unchanged: a burst of "this isn't my address" reports must stop
   early addresses being trusted before staff look, and staff resolve each disputed record by a playbook.
 - **The rule** (`apps/api/src/fingerprints/withdraw.ts`). Every measure is per scope and per hour, and counts
-  **distinct wallets**, never requests: "looked up" is the wallets the API answered a lookup for
-  (`COUNT(DISTINCT user_id)` on `wallet_lookups`); "reporting" is the wallets whose established record (`on_chain` or
+  **distinct wallets**, never requests: "looked up" is the wallets whose lookup in the hour **returned an established
+  record** (`COUNT(DISTINCT user_id)` on `wallet_lookups` with `chains` not empty; since the re-review, A1: a lookup
+  that found nothing never counts); "reporting" is the wallets whose established record (`on_chain` or
   `confirmed`) was reported (a `pending` row's report never counts).
   1. **Held reports, per scope.** Past max(5, 1% of the wallets looked up) reporting wallets, the scope's reports
      are held: each later report there turns **that one record** `disputed` (recoverable by staff; nothing is erased)
@@ -30596,12 +30597,18 @@ From `next` @ `bd5c7796`; docs only, not merged.
   counting at all; 10% is far above the background of real "not my address" reports and well within what a faulty
   vault or Passport Home release produces (it misreports for every wallet that signs in); 3 scopes because a faulty
   release shows in every busy app at once, while an attacker must reach 10% of real traffic in three apps.
-- **What an attacker needs now.** Raw lookups beyond the wallets that made them change nothing: each account adds at
-  most one wallet looked up per scope, whatever its lookup budget (30 an hour per identity), so inflating lookups
-  can't move either threshold. To switch the env off they need **three scopes each with at least 50 wallets looked
-  up in the hour and at least 10% of them reporting**: in quiet scopes, about 50 accounts of their own, each signed
-  in with its records written on chain in each of the 3 scopes, all reporting within one hour (≈150 wallets); in
-  busy scopes, 10% of the real wallets looked up there. Below that they can only hold reports in a scope (6 accounts
+- **What an attacker needs now** (corrected 2026-12-08 after PR 246's re-review, A1: the first text counted lookups
+  that found nothing, which ~45 throwaway accounts could fill with one cheap lookup each). Exactly what the code
+  guarantees: a scope counts towards switching the env off only when, in one hour, **at least 50 distinct wallets
+  whose lookup returned an established record** (a record written on chain, which took that wallet a full sign-in
+  and a relayed write; a lookup that found nothing counts for nothing) and **at least 10% of them (and at least 2)
+  reported their established record**. Raw lookups beyond the wallets that made them change nothing (one wallet per
+  account and scope). So: in **quiet** scopes the attacker brings the floor themselves: about 50 wallets of their own
+  with established records in each of 3 scopes (≈150 established wallets; at least 50 accounts, one wallet per scope
+  each), each looking up within the hour, 5 of each 50 reporting. In scopes with **real traffic**, real lookups fill
+  the floor and the attacker needs only reporters: 10% of the scope's established-wallet lookups in the hour (for a
+  scope with 45 real ones, 5 accounts of their own), in each of 3 such scopes. That second case is the honest cost in
+  busy environments, and it is the same signal a faulty release gives. Below that they can only hold reports in a scope (6 accounts
   in a quiet scope), which disputes their own records and nobody else's. Tested: one account in 11 scopes, 4 accounts
   in 3 scopes and 6 accounts in 3 quiet scopes (with lookups inflated to the budget) never trip the env, and each only
   disputes its own records.
@@ -30620,6 +30627,25 @@ From `next` @ `bd5c7796`; docs only, not merged.
   because it needs a new id linking a person across apps, which the design keeps apart on purpose (D982).
 - **If a further choice was needed, the safer reading was built:** a `pending` row reported while its scope's reports
   are held becomes `disputed` too (rather than deleted), and the env's spike count includes the reporting scope.
+- **2026-12-08, from PR 246's re-review (A4), inside what the Tech Lead approved above (holding is automatic and
+  costs other users nothing):** reports held in **2 or more scopes within an hour** hold every scope's reports (`*`)
+  **without** switching anything off: each later report anywhere disputes only its own record; lookups and confirms go
+  on for everyone; staff get one alert (`fingerprint_withdrawals_held`, level `all_scopes`); staff release it with
+  `instant-signin:release '*'` (refused while any record is disputed) or `instant-signin:on`. The spike rule still
+  switches the env off even when `*` is already held. **Residual:** before any hold starts, up to max(5, 1% of the
+  wallets looked up) reports per scope are final (`withdrawn`), and with the low signal at most that many in each of
+  two scopes; an attacker tripping it disputes only their own records. Also from the re-review: `resolve-disputed
+  --as restored` puts a formerly confirmed record back to `on_chain`, never straight to `confirmed` (A2), and has a
+  per-wallet form (`--support-id`); the staff commands' audit lines count their records inside the write.
+- **2026-12-08, the API side of the Tech Lead's call recorded as D988 point 1** (the sign-in window shows early
+  addresses for every app once the env's switch is on; a partner page gets them only from an app that opted in):
+  GET /v1/app's vault read adds `instantSignin: true` (the env's switch alone) beside `earlyAddresses` (app and env),
+  from the same statement, both absent when off or without migration 0040. Lookup and confirm already checked only
+  the env's switch, so they serve every app. A withdrawal with `sentToPage: true` or a discard report from an app that
+  hasn't opted in is impossible and refused quietly (the same answer, nothing written). Budgets: every app's sign-ins
+  now look up when the env is on; the per-app budget (twice the app's plan `per_minute` a minute) still fits, since
+  the window makes one lookup per sign-in and sign-ins are bounded by that same quota; the per-identity (30 an hour)
+  and per-session-key budgets are per person and unchanged.
 - **Beside the rule, PR 246's other review fixes (2026-12-08),** each a fix to the design as written, no new
   product choice:
   - **A `pending` row reported is deleted**, not withdrawn for good: nothing of it ever reached the chain, so the

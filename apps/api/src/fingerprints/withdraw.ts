@@ -26,7 +26,8 @@
 // The hold rules (D986, the Tech Lead's decision of 2026-12-08, refining decision 19). Over a sliding hour, counting
 // only established records (a `pending` row never counts) and wallets, not requests (each wallet once per scope however
 // many chains or reports), and measuring every share against the distinct wallets looked up in the scope in the hour
-// (so lookups beyond the wallets that made them change nothing):
+// (so lookups beyond the wallets that made them change nothing), and counting as looked up only a wallet whose lookup
+// returned an established record (a lookup that found nothing needs no sign-in, so it counts for nothing; re-review A1):
 //   - A hold is per record, separate from switching off. Once more than max(HOLD_SCOPE_MIN, HOLD_SHARE of its wallets
 //     looked up) of a scope's wallets were reported in the hour, the scope's reports are held (`fingerprint_holds`): each
 //     further report makes that one record `disputed` instead of `withdrawn`, and one `fingerprint_withdrawals_held`
@@ -38,7 +39,11 @@
 //     the env's switch off (an audit line, actor `api`) and raises one alert (level `environment`). A faulty vault or
 //     Home release across busy apps trips this; a faulty release in a quiet env is held and alerted, not switched off,
 //     until staff act (accepted in D986).
-//   Staff release a scope's held reports (`instant-signin:release <scope>`) or the env's (`instant-signin:on`) after
+//   - Every scope's reports are held (`*`) without switching anything off once HOLD_ALL_SCOPES scopes' reports were held
+//     in the hour (re-review A4, inside D986): each later report disputes only its own record, lookups and confirms go
+//     on, one alert (level `all_scopes`). Before any hold, up to max(5, 1%) reports per scope are final.
+//   Staff release a scope's held reports (`instant-signin:release <scope>`) or the env's (`release '*'`, or
+//   `instant-signin:on` after a switch-off) after
 //   resolving its `disputed` records (`instant-signin:resolve-disputed`, the playbook).
 //
 // Alerts: `fingerprint_mismatch` once per wallet and chain when an established row becomes `withdrawn` (the wallet's
@@ -68,7 +73,7 @@ import { readJson } from '../http.ts';
 import { checkChainSession } from '../identity/token.ts';
 import { log } from '../log.ts';
 import { vaultApp, vaultIpLimit } from '../vault/endpoints.ts';
-import { ENV_HOLD, holdInstantSignin, holdsFor, setHold } from './settings.ts';
+import { ENV_HOLD, appSendsToPage, holdInstantSignin, setHold } from './settings.ts';
 import { FINGERPRINT_DERIVATION_VERSION, FINGERPRINT_KEY_INDEX, bytesOf, exactly, hexOf, hourOf, isObj, isTime, pathWallet, securityEvent, walletRow } from './store.ts';
 
 export const FINGERPRINT_WITHDRAW_ENDPOINT = '/v1/wallets/fingerprints/withdraw';
@@ -77,13 +82,18 @@ export const FINGERPRINT_WITHDRAW_ENDPOINT = '/v1/wallets/fingerprints/withdraw'
 export const WITHDRAW_PER_KEY = 5;
 /**
  * The hold rules' numbers (D986, refining decision 19; see the top of this file). Every share is of the distinct
- * wallets looked up in the scope in the hour (`wallet_lookups`), never of raw lookups, so extra lookups change nothing.
+ * wallets looked up in the scope in the hour **whose lookup returned an established record** (`wallet_lookups` with
+ * `chains` not empty: only `on_chain` and `confirmed` records are ever answered), never of raw lookups and never of
+ * lookups that found nothing (re-review of PR 246, A1: a lookup needs only a fresh token, so a no-record lookup is
+ * cheap; a wallet with an established record took a full sign-in and a relayed write).
  * - A scope holds its reports (a counted withdrawal there becomes `disputed`, not `withdrawn`) once more than
  *   max(HOLD_SCOPE_MIN, HOLD_SHARE of its wallets looked up) of its wallets had an established record reported in the
  *   hour.
  * - A scope is a spike scope when it had at least SPIKE_FLOOR wallets looked up, at least SPIKE_MIN_WALLETS counted
  *   wallets, and counted wallets at least SPIKE_SHARE of its wallets looked up. SPIKE_SCOPES spike scopes in the hour
  *   switch the env off (and hold its reports).
+ * - HOLD_ALL_SCOPES scopes whose reports were held within the hour hold every scope's reports (`*`) without switching
+ *   the env off (D986, re-review A4): each later report anywhere disputes only its own record.
  */
 export const HOLD_SCOPE_MIN = 5;
 export const HOLD_SHARE = 0.01;
@@ -91,6 +101,7 @@ export const SPIKE_FLOOR = 50;
 export const SPIKE_MIN_WALLETS = 2;
 export const SPIKE_SHARE = 0.1;
 export const SPIKE_SCOPES = 3;
+export const HOLD_ALL_SCOPES = 2;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
@@ -125,7 +136,12 @@ export interface HoldCounts {
   scopeThreshold: number;
   /** The env's spike scopes in the hour (this one included when it is one). */
   spikeScopes: number;
+  /** Scopes whose reports were held within the hour (`fingerprint_holds`, the env's `*` not counted). */
+  heldScopes: number;
 }
+
+/** A lookup that returned at least one established record (the only lookups the hold rules count, A1). */
+const ESTABLISHED_LOOKUP = "chains <> ''";
 
 /**
  * The hold rules' counts for the hour ending at `now` (the same rule HELD_CTE decides with; this one feeds the holds'
@@ -133,16 +149,17 @@ export interface HoldCounts {
  */
 export async function holdCounts(env: Pick<Env, 'DB'>, w: Pick<Withdrawal, 'scopeId' | 'now'>): Promise<HoldCounts> {
   const since = w.now - HOUR;
-  const [perScope, lookups] = await env.DB.batch([
+  const [perScope, lookups, heldScopes] = await env.DB.batch([
     env.DB.prepare('SELECT scope_id, COUNT(DISTINCT user_id) AS n FROM fingerprint_withdrawals WHERE at > ?1 AND counted = 1 GROUP BY scope_id').bind(since),
-    env.DB.prepare('SELECT scope_id, COUNT(DISTINCT user_id) AS n FROM wallet_lookups WHERE at > ?1 GROUP BY scope_id').bind(since),
+    env.DB.prepare(`SELECT scope_id, COUNT(DISTINCT user_id) AS n FROM wallet_lookups WHERE at > ?1 AND ${ESTABLISHED_LOOKUP} GROUP BY scope_id`).bind(since),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM fingerprint_holds WHERE scope_id <> '*' AND held_at > ?1").bind(since),
   ]);
   const wallets = new Map(((perScope?.results ?? []) as { scope_id: string; n: number }[]).map((r) => [r.scope_id, Number(r.n)]));
   const looked = new Map(((lookups?.results ?? []) as { scope_id: string; n: number }[]).map((r) => [r.scope_id, Number(r.n)]));
   let spikeScopes = 0;
   for (const [scope, n] of wallets) if (isSpikeScope(looked.get(scope) ?? 0, n)) spikeScopes++;
   const scopeLooked = looked.get(w.scopeId) ?? 0;
-  return { scopeWallets: wallets.get(w.scopeId) ?? 0, scopeLooked, scopeThreshold: holdThreshold(scopeLooked), spikeScopes };
+  return { scopeWallets: wallets.get(w.scopeId) ?? 0, scopeLooked, scopeThreshold: holdThreshold(scopeLooked), spikeScopes, heldScopes: Number((heldScopes?.results?.[0] as { n?: number } | undefined)?.n ?? 0) };
 }
 
 /** Pending withdrawals in a scope in an hour past which one `fingerprint_mismatch` alert (level `pending`) is raised. */
@@ -164,7 +181,7 @@ const CAS = `${PK} AND state = ?6 AND address = ?7`;
  */
 const HELD_CTE = `WITH
   w AS (SELECT scope_id, COUNT(DISTINCT user_id) AS n FROM fingerprint_withdrawals WHERE at > ?9 AND counted = 1 GROUP BY scope_id),
-  l AS (SELECT scope_id, COUNT(DISTINCT user_id) AS n FROM wallet_lookups WHERE at > ?9 GROUP BY scope_id),
+  l AS (SELECT scope_id, COUNT(DISTINCT user_id) AS n FROM wallet_lookups WHERE at > ?9 AND chains <> '' GROUP BY scope_id),
   s AS (SELECT w.scope_id, w.n, COALESCE(l.n, 0) AS looked FROM w LEFT JOIN l ON l.scope_id = w.scope_id),
   d AS (SELECT
     EXISTS (SELECT 1 FROM fingerprint_holds WHERE scope_id IN (?10, '*')) AS already,
@@ -291,22 +308,30 @@ async function withdrawOnce(env: Env, w: Withdrawal): Promise<WithdrawOutcome | 
     try {
       const counts = await holdCounts(env, w);
       const hour = hourOf(w.now);
-      const raise = async (level: 'scope' | 'environment', switchedOff: boolean) => {
+      const raise = async (level: 'scope' | 'all_scopes' | 'environment', switchedOff: boolean) => {
         const ok = await securityEvent(env, {
           kind: 'fingerprint_withdrawals_held',
-          idParts: level === 'scope' ? ['scope', w.scopeId, String(hour)] : ['environment', String(hour)],
+          idParts: level === 'scope' ? ['scope', w.scopeId, String(hour)] : [level, String(hour)],
           now: w.now,
           ...where_,
           detail: { level, windowStart: hour, ...counts, switchedOff, chain: w.chain, source: w.source, requestId: w.requestId },
         });
         if (!ok) log({ event: 'fingerprint_alert_failed', requestId: w.requestId, code: 'fingerprint_withdrawals_held' }, 'error');
       };
-      if (counts.scopeWallets > counts.scopeThreshold && (await setHold(env, w.scopeId, w.now, w.requestId, 'withdrawals crossed the scope rule (decision 19)'))) await raise('scope', false);
+      let heldScopes = counts.heldScopes;
+      if (counts.scopeWallets > counts.scopeThreshold && (await setHold(env, w.scopeId, w.now, w.requestId, 'reports crossed the scope rule (D986)'))) {
+        heldScopes++;
+        await raise('scope', false);
+      }
       if (counts.spikeScopes >= SPIKE_SCOPES) {
-        if (await setHold(env, ENV_HOLD, w.now, w.requestId, 'withdrawals crossed the environment-wide rule (decision 19)')) {
-          const switchedOff = await holdInstantSignin(env, w.now, w.requestId);
-          await raise('environment', switchedOff);
-        }
+        // The spike rule: every scope's reports held, and the env switched off (whether or not `*` was already held by
+        // the low signal below).
+        const set = await setHold(env, ENV_HOLD, w.now, w.requestId, 'reports crossed the spike rule (D986)');
+        const switchedOff = await holdInstantSignin(env, w.now, w.requestId);
+        if (set || switchedOff) await raise('environment', switchedOff);
+      } else if (heldScopes >= HOLD_ALL_SCOPES && (await setHold(env, ENV_HOLD, w.now, w.requestId, `reports held in ${heldScopes} scopes within the hour (D986)`))) {
+        // The low signal (re-review A4): every scope's reports held, nothing switched off.
+        await raise('all_scopes', false);
       }
     } catch {
       log({ event: 'instant_signin_hold_failed', requestId: w.requestId, code: 'internal' }, 'error');
@@ -438,6 +463,12 @@ export async function handleFingerprintWithdraw(request: Request, env: Env, requ
   const wallet = await pathWallet(env, app.scope_id, chain.session.path);
   if (!wallet) return done(ctx, 200, { reported: true });
   try {
+    // D988: a partner page gets early addresses only from an app that opted in, so `sentToPage` from any other app is
+    // impossible: refused quietly (the same answer), nothing changed. Such an app's window may still have shown them.
+    if (req.sentToPage && !(await appSendsToPage(env, app.id))) {
+      log({ event: 'fingerprint_withdrawal', requestId, endpoint: ctx.endpoint, appId: app.id, outcome: 'rejected', code: 'sent_to_page_not_opted_in', what: req.chain }, 'warn');
+      return done(ctx, 200, { reported: true });
+    }
     await applyWithdrawal(env, { userId: wallet.userId, scopeId: app.scope_id, chain: req.chain, address: req.address, source: 'vault', app, sentToPage: req.sentToPage, shownInWindow: req.shownInWindow, requestId, now });
   } catch {
     return reject(ctx, 503, 'fingerprints_unavailable', 'Could not record the report, try again');

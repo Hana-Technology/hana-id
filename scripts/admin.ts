@@ -72,7 +72,7 @@ import { retentionIssuer } from './lib/admin-retention.ts';
 import { statusTokenFromSecrets, watchdogTestPage } from './lib/admin-test-page.ts';
 import { type SupportLedgerConn, supportLookupCommand } from './lib/admin-support.ts';
 import { LABELS_CHECK_USAGE, labelsCheck, readBaselineFile, writeNewSecretJson } from './lib/admin-labels-check.ts';
-import { observe } from './lib/deploy-check.ts';
+import { apiSecretNames, observe } from './lib/deploy-check.ts';
 import { localBuild } from '@hana-id/env/local-build';
 import { secretsDir } from './lib/secrets.ts';
 import { ROLE_FILES, readRoleUrl } from './lib/usage-setup.ts';
@@ -100,7 +100,8 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
                [--auto-approve <policy.json>|off] [--identity-email off|on_request|at_login]
                (no setting flags: show the settings)
                [--mainnet-demo on|off]   (alone; a test app in a dev env on testnet only: D428)
-               [--early-addresses on|off]   (alone; instant sign-in's per-app switch, D982; needs migration 0040)
+               [--early-addresses on|off --reason "<why>" [--yes]]   (alone; instant sign-in's per-app switch, D982;
+               needs migration 0040; a dry run without --yes; the reason goes in its app_changes row)
   scope:register [--client <google client id> …] [--allow-shared] (--owner-near <account> | --owner-google <sub>) […]
                  [--member <council member>] [--approve-with <council member>] [--yes]
   scope:add-email-client --scope <scope id> [--yes]
@@ -483,6 +484,7 @@ async function main(): Promise<void> {
           const s = (await new NearRpc(m.rpc).view<{ sponsors?: unknown } | null>(m.signer, 'get_config', {}))?.sponsors;
           return Array.isArray(s) ? s.filter((x): x is string => typeof x === 'string') : null;
         },
+        saltKeySet: async () => apiSecretNames(m).includes('FINGERPRINT_SALT_KEY'),
         now: () => Date.now(),
         log: (line) => console.log(line),
         actor: ids.actor,

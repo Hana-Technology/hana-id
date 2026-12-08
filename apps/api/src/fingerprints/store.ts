@@ -106,22 +106,46 @@ export const isTime = (v: unknown): v is number => Number.isSafeInteger(v) && (v
 /** How long lookups and withdrawals are kept: the threshold reads one hour, the confirm and discard routes one day. */
 export const FINGERPRINT_LOG_RETENTION_MS = 2 * 24 * 3_600_000;
 
-/** Rows the prune deletes per table per statement, and the most statements a run sends (the rest wait an hour). */
+/**
+ * The hourly prune's log line (index.ts): `ok`; `prune_backlog` at error level when rows were left past the run's rounds
+ * or time (the next run goes on, but staff look: review L11); `internal` at warn level when a statement failed.
+ */
+export function pruneLogLine(r: { lookups: number; withdrawals: number; backlog: boolean } | null): [{ event: string; outcome: 'ok' | 'error'; code?: string; pruned: number }, 'info' | 'warn' | 'error'] {
+  if (!r) return [{ event: 'fingerprint_logs_pruned', outcome: 'error', code: 'internal', pruned: 0 }, 'warn'];
+  const pruned = r.lookups + r.withdrawals;
+  return r.backlog ? [{ event: 'fingerprint_logs_pruned', outcome: 'error', code: 'prune_backlog', pruned }, 'error'] : [{ event: 'fingerprint_logs_pruned', outcome: 'ok', pruned }, 'info'];
+}
+
+/** Rows the prune deletes per table per statement (so no one statement holds D1 for long). */
 export const PRUNE_BATCH = 2_000;
-export const PRUNE_MAX_ROUNDS = 10;
+/** The most rounds a run sends: 200,000 rows per table an hour, far above the busiest hour the budgets allow. */
+export const PRUNE_MAX_ROUNDS = 100;
+/** A run stops starting rounds after this long (the cron run has minutes; the other hourly jobs share it). */
+export const PRUNE_TIME_BUDGET_MS = 20_000;
 
 /**
- * The hourly prune (index.ts `scheduled`): lookups and withdrawals older than FINGERPRINT_LOG_RETENTION_MS, at most
- * PRUNE_BATCH rows per table per statement and PRUNE_MAX_ROUNDS rounds a run, so no one statement holds D1 for long.
+ * The hourly prune (index.ts `scheduled`): lookups and withdrawals older than FINGERPRINT_LOG_RETENTION_MS, PRUNE_BATCH
+ * rows per table per statement, round after round while a full batch came back, up to PRUNE_MAX_ROUNDS rounds and
+ * PRUNE_TIME_BUDGET_MS (review L11: a fixed 20,000 rows per table a run could fall behind a busy hour for good).
+ * `backlog: true` when it stopped with old rows left (index.ts logs it as an error; the next run goes on).
  * `missing` before migration 0040 (the tables don't exist: nothing to do, no warning); null when a statement failed.
  * The fingerprint rows themselves are never pruned (a withdrawn row keeps its chain from being written again at this
  * generation).
  */
-export async function pruneFingerprintLogs(env: Pick<Env, 'DB'>, now: number = Date.now()): Promise<{ lookups: number; withdrawals: number } | 'missing' | null> {
+export async function pruneFingerprintLogs(
+  env: Pick<Env, 'DB'>,
+  now: number = Date.now(),
+  clock: () => number = Date.now,
+): Promise<{ lookups: number; withdrawals: number; backlog: boolean } | 'missing' | null> {
   const cutoff = now - FINGERPRINT_LOG_RETENTION_MS;
-  const total = { lookups: 0, withdrawals: 0 };
+  const total = { lookups: 0, withdrawals: 0, backlog: false };
+  const start = clock();
   try {
-    for (let round = 0; round < PRUNE_MAX_ROUNDS; round++) {
+    for (let round = 0; ; round++) {
+      if (round >= PRUNE_MAX_ROUNDS || clock() - start >= PRUNE_TIME_BUDGET_MS) {
+        total.backlog = true;
+        break;
+      }
       const [a, b] = await env.DB.batch([
         env.DB.prepare('DELETE FROM wallet_lookups WHERE id IN (SELECT id FROM wallet_lookups WHERE at < ?1 LIMIT ?2)').bind(cutoff, PRUNE_BATCH),
         env.DB.prepare('DELETE FROM fingerprint_withdrawals WHERE id IN (SELECT id FROM fingerprint_withdrawals WHERE at < ?1 LIMIT ?2)').bind(cutoff, PRUNE_BATCH),

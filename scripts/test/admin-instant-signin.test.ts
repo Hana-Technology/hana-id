@@ -34,6 +34,7 @@ let out: string[];
 let views: boolean | Error;
 let relayerKeys: RelayerKeyEntry[] | Error;
 let sponsors: string[] | null | Error;
+let saltKey: boolean | Error;
 const SESSION_BEFORE = ['create_session', 'create_session_and_derive', 'derive_key', 'revoke_session', 'link_identity', 'cancel_link', 'unlink_identity'];
 const SESSION_AFTER = [...SESSION_BEFORE, 'record_wallet_fingerprints'];
 const fc = (pk: string, receiver: string, methods: string[]): RelayerKeyEntry => ({ public_key: pk, access_key: { permission: { FunctionCall: { receiver_id: receiver, method_names: methods } } } });
@@ -60,6 +61,10 @@ const deps = (): InstantSigninDeps => ({
     if (sponsors instanceof Error) throw sponsors;
     return sponsors;
   },
+  saltKeySet: async () => {
+    if (saltKey instanceof Error) throw saltKey;
+    return saltKey;
+  },
   now: () => NOW,
   log: (line) => out.push(line),
   actor: { id: 'cli:tester' },
@@ -72,6 +77,7 @@ beforeEach(() => {
   db = newHotDb();
   out = [];
   views = true;
+  saltKey = true;
   relayerKeys = [fc('ed25519:s1', M.signer, SESSION_AFTER), fc('ed25519:s2', M.signer, SESSION_AFTER), fc('ed25519:o1', M.signer, ['propose_change', 'cancel_change'])];
   ids = 0;
   sponsors = ['other.example', M.relayer];
@@ -198,17 +204,57 @@ describe('withdrawal holds (decision 19 as refined)', () => {
 
   it('on releases every hold, the env’s and the scopes’ (a scope hold left would set the env’s again at the next report), with its audit line', async () => {
     db.exec("INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES ('*', 1, 'r1'), ('sa', 1, 'r2')");
-    // The dry run and the result both say which holds go.
+    // Three counted reports in the last hour (one before it, one not counted): the three are set aside (M1).
+    const report = (at: number, scope: string, counted = 1) =>
+      db.prepare("INSERT INTO fingerprint_withdrawals (at, held, source, scope_id, user_id, counted) VALUES (?, 0, 'vault', ?, ?, ?)").run(at, scope, `u${at}`, counted);
+    for (const [t, sc, c] of [[NOW - 60_000, 'sa', 1], [NOW - 120_000, 'sb', 1], [NOW - 180_000, 'sa', 1], [NOW - 2 * 3_600_000, 'sa', 1], [NOW - 60_000, 'sa', 0]] as const) report(t, sc, c);
+    // The dry run and the result both say which holds go, and how many reports are set aside.
     expect(await instantSigninSet(M, 'instant_signin', true, { reason: 'resolved', yes: false, where: 'x' }, deps())).toBe(false);
-    expect(out.join('\n')).toContain('Dry run: instant sign-in in sandbox-test (x): off → on; held reports released (holds: *, sa), reason: resolved');
+    expect(out.join('\n')).toContain('Dry run: instant sign-in in sandbox-test (x): off → on; held reports released (holds: *, sa; 3 report(s) of the last hour set aside: the hold rules count only later ones), reason: resolved');
     out = [];
     expect(await instantSigninSet(M, 'instant_signin', true, { reason: 'resolved', yes: true, where: 'x' }, deps())).toBe(true);
-    expect(out.join('\n')).toMatch(/Z instant sign-in in sandbox-test \(x\): off → on; held reports released \(holds: \*, sa\), reason: resolved/u);
+    expect(out.join('\n')).toMatch(/Z instant sign-in in sandbox-test \(x\): off → on; held reports released \(holds: \*, sa; 3 report\(s\) of the last hour set aside/u);
     expect(holds()).toEqual([]);
+    // The release is remembered (M1), in the same transaction.
+    expect(db.prepare('SELECT scope_id, released_at FROM fingerprint_hold_releases').all()).toEqual([{ scope_id: '*', released_at: NOW }]);
     expect(audit()).toEqual([
       { name: 'withdrawal_hold', value: 0, actor: 'cli:tester', reason: 'environment and every scope (holds: *, sa): resolved' },
       { name: 'instant_signin', value: 1, actor: 'cli:tester', reason: 'resolved' },
     ]);
+  });
+
+  it('M1: a scope’s release is remembered (and says what it sets aside); nothing released, nothing remembered', async () => {
+    db.exec(`INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES ('sa', 1, 'r1');
+      INSERT INTO fingerprint_withdrawals (at, held, source, scope_id, user_id, counted) VALUES (${NOW - 60_000}, 0, 'vault', 'sa', 'u1', 1), (${NOW - 60_000}, 0, 'vault', 'sb', 'u2', 1)`);
+    expect(await instantSigninRelease(M, 'sa', { reason: 'ok', yes: false, where: 'x' }, deps())).toBe(false);
+    expect(out.join('\n')).toContain('released; 1 report(s) of the last hour set aside');
+    expect(await instantSigninRelease(M, 'sa', { reason: 'ok', yes: true, where: 'x' }, deps())).toBe(true);
+    expect(db.prepare('SELECT scope_id, released_at FROM fingerprint_hold_releases').all()).toEqual([{ scope_id: 'sa', released_at: NOW }]);
+    // Released already: nothing written, nothing remembered again.
+    expect(await instantSigninRelease(M, 'sb', { reason: 'ok', yes: true, where: 'x' }, deps())).toBe(false);
+    expect(db.prepare('SELECT scope_id FROM fingerprint_hold_releases').all()).toEqual([{ scope_id: 'sa' }]);
+  });
+
+  it('L4: on refuses without FINGERPRINT_SALT_KEY, or when the secret names can’t be listed; status shows whether it is there', async () => {
+    saltKey = false;
+    await expect(instantSigninSet(M, 'instant_signin', true, { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/no FINGERPRINT_SALT_KEY/u);
+    saltKey = new Error('wrangler');
+    await expect(instantSigninSet(M, 'instant_signin', true, { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/Could not list the API Worker's secret names/u);
+    expect(value()).toBeUndefined();
+    await instantSigninStatus(M, 'x', deps());
+    expect(out.join('\n')).toContain('the API has FINGERPRINT_SALT_KEY: unknown');
+    out = [];
+    saltKey = false;
+    await instantSigninStatus(M, 'x', deps());
+    expect(out.join('\n')).toContain('the API has FINGERPRINT_SALT_KEY: no');
+    out = [];
+    saltKey = true;
+    await instantSigninStatus(M, 'x', deps());
+    expect(out.join('\n')).toContain('the API has FINGERPRINT_SALT_KEY: yes (its name only: the value is never read)');
+    // Turning it off never checks.
+    saltKey = false;
+    db.exec("INSERT INTO env_settings (name, value, changed_at, changed_by) VALUES ('instant_signin', 1, 1, 'x')");
+    expect(await instantSigninSet(M, 'instant_signin', false, { reason: 'r', yes: true, where: 'x' }, deps())).toBe(true);
   });
 
   it('status lists the holds', async () => {

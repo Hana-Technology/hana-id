@@ -322,7 +322,12 @@ export class Rpc {
 
   /** View call (`call_function`); decodes the JSON the contract returned. */
   async view<T>(accountId: string, methodName: string, args: unknown, finality: 'optimistic' | 'final' = 'optimistic'): Promise<T> {
-    const result = await this.call<{ result: number[] }>(
+    return (await this.viewInBlock<T>(accountId, methodName, args, finality)).value;
+  }
+
+  /** `view`, with the hash of the block the node answered from (null when the answer didn't carry one). */
+  async viewInBlock<T>(accountId: string, methodName: string, args: unknown, finality: 'optimistic' | 'final' = 'optimistic'): Promise<{ value: T; blockHash: string | null }> {
+    const result = await this.call<{ result: number[]; block_hash?: unknown }>(
       'query',
       {
         request_type: 'call_function',
@@ -333,7 +338,13 @@ export class Rpc {
       },
       this.viewTimeoutMs,
     );
-    return JSON.parse(new TextDecoder().decode(new Uint8Array(result.result))) as T;
+    return { value: JSON.parse(new TextDecoder().decode(new Uint8Array(result.result))) as T, blockHash: typeof result.block_hash === 'string' ? result.block_hash : null };
+  }
+
+  /** A block's own time (the header's `timestamp_nanosec`, ms) by its hash; null when absent or unreadable. */
+  async blockTime(blockHash: string): Promise<number | null> {
+    const block = await this.call<{ header: { timestamp_nanosec?: unknown } }>('block', { block_id: blockHash }, this.viewTimeoutMs);
+    return blockTimeMs(block.header.timestamp_nanosec);
   }
 
   viewAccessKey(accountId: string, publicKey: string): Promise<AccessKeyView> {

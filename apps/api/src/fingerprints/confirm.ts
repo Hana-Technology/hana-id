@@ -15,7 +15,11 @@
 //   1. the session is live, in the app's scope, on a key-index-0 path, and has been used (`used >= 1`: it derived);
 //   2. the session key is not the row's `writer_session_pk`;
 //   3. the session was opened (the contract's `get_session_opened`) after the row went `on_chain`, plus
-//      OPENED_MARGIN_MS for clocks; a session with no stored time (opened by v1 code) is refused;
+//      OPENED_MARGIN_MS; a session with no stored time (opened by v1 code) is refused. Both times are the chain's own:
+//      the opening is the block time of `create_session`, and `on_chain_at` the block time of the final block whose
+//      view showed the entry (write.ts, whole-feature review item 2), so no Worker clock is compared with the chain's;
+//      the margin covers the gap between blocks. (Rows marked before that change carry the Worker's time when it saw
+//      the entry: the same instant to within a NEAR block's clock skew, a second or so, well inside the margin.)
 //   4. the same session key made a lookup that returned this row (`wallet_lookups`: this wallet and chain) within the
 //      last LOOKUP_FRESH_MS;
 //   5. each address equals the row's;
@@ -112,8 +116,9 @@ export async function handleFingerprintConfirm(request: Request, env: Env, reque
   if (!(await readInstantSignin(env)).on) return none(ctx, 'confirm_off');
   if (!(await fingerprintsSupported(env, now))) return none(ctx, 'confirm_unsupported');
 
-  // Rule 1: live, this scope, key index 0, used.
-  const chain = await checkChainSession(env, ctx, app, req.sessionPk, now);
+  // Rule 1: live, this scope, key index 0, used. One read (M4): a confirm comes after a full sign-in, so its session
+  // is long visible on chain.
+  const chain = await checkChainSession(env, ctx, app, req.sessionPk, now, { singleRead: true });
   if (!chain.ok) return chain.response;
   if (chain.session.used < 1) return none(ctx, 'confirm_unused_session');
   const wallet = await pathWallet(env, app.scope_id, chain.session.path);

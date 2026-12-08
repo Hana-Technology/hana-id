@@ -1,5 +1,7 @@
 // Migration 0041 (D982, the alerts piece): `security_events` rebuilt with two more kinds, and an index on
-// `wallet_fingerprints.on_chain_at` for the hourly count. Applied to a database holding a row of every earlier kind and
+// `wallet_fingerprints.on_chain_at` for the hourly count; from the whole-feature review, the state trigger re-created
+// without `pending → withdrawn` (L1), the releases table (M1), the withdrawn pending records (L3) and an index for the
+// per-scope alert caps. Applied to a database holding a row of every earlier kind and
 // an on-chain record: every row is kept, unchanged; the table's SQL is the old one with exactly the new kinds added; its
 // index is back; the only other change to the schema is the new index (asked of `sqlite_schema`); the copy check leaves
 // no table behind; the hourly count's query uses the index. Applying it again changes nothing.
@@ -71,8 +73,15 @@ describe('migration 0041_instant_signin_alerts', () => {
     expect(after.get('security_events_unnotified')).toEqual(before.get('security_events_unnotified'));
     expect(after.has('ledger_copy_check')).toBe(false);
     expect(after.has('security_events_new')).toBe(false);
-    for (const [name, o] of before) if (name !== 'security_events') expect(after.get(name), name).toEqual(o);
-    expect([...after.keys()].filter((k) => !before.has(k))).toEqual(['wallet_fingerprints_on_chain_at']);
+    for (const [name, o] of before) if (name !== 'security_events' && name !== 'wallet_fingerprints_states') expect(after.get(name), name).toEqual(o);
+    expect([...after.keys()].filter((k) => !before.has(k)).sort()).toEqual(['fingerprint_hold_releases', 'fingerprint_pending_withdrawn', 'security_events_kind_scope', 'wallet_fingerprints_on_chain_at']);
+    // The trigger: the same but for the two moves into `withdrawn` from a pending record.
+    const trig = before.get('wallet_fingerprints_states')!.sql!;
+    expect(after.get('wallet_fingerprints_states')!.sql).toBe(
+      trig
+        .replace("NEW.state IN ('pending', 'on_chain', 'refused', 'withdrawn')", "NEW.state IN ('pending', 'on_chain', 'refused')")
+        .replace("(OLD.state = 'disputed' AND (NEW.state = 'withdrawn' OR NEW.state = OLD.prior_state OR (NEW.state = 'disputed' AND NEW.prior_state IS OLD.prior_state)", "(OLD.state = 'disputed' AND ((NEW.state = 'withdrawn' AND OLD.prior_state <> 'pending') OR NEW.state = OLD.prior_state\n      OR (NEW.state = 'disputed' AND NEW.prior_state IS OLD.prior_state)"),
+    );
     expect(after.get('wallet_fingerprints_on_chain_at')).toMatchObject({ type: 'index', tbl_name: 'wallet_fingerprints' });
   });
 
@@ -85,12 +94,40 @@ describe('migration 0041_instant_signin_alerts', () => {
     await db.prepare("DELETE FROM security_events WHERE id LIKE 'se_new_%'").run();
   });
 
+  it('L1: a pending record (or one disputed from pending) can’t become withdrawn; every other move into withdrawn still can', async () => {
+    const SALT = new Uint8Array(32).fill(3);
+    const PK = new Uint8Array(32).fill(4);
+    const put = (user: string, state: 'pending' | 'on_chain') =>
+      db
+        .prepare(`INSERT INTO wallet_fingerprints (user_id, key_index, generation, derivation_version, chain, address, salt, state, created_at${state === 'on_chain' ? ', writer_session_pk, on_chain_at' : ''}) VALUES (?1, 0, 1, 1, 'evm', '0xB', ?2, ?3, 1${state === 'on_chain' ? ', ?4, 2' : ''})`)
+        .bind(user, SALT, state, ...(state === 'on_chain' ? [PK] : []))
+        .run();
+    await put('hu_l1a', 'pending');
+    expect(await accepted("UPDATE wallet_fingerprints SET state = 'withdrawn', withdrawn_at = 3 WHERE user_id = 'hu_l1a'")).toBe(false);
+    await db.prepare("UPDATE wallet_fingerprints SET state = 'disputed', prior_state = 'pending', disputed_at = 3 WHERE user_id = 'hu_l1a'").run();
+    expect(await accepted("UPDATE wallet_fingerprints SET state = 'withdrawn', prior_state = NULL, withdrawn_at = 4 WHERE user_id = 'hu_l1a'")).toBe(false);
+    expect(await accepted("DELETE FROM wallet_fingerprints WHERE user_id = 'hu_l1a'")).toBe(true);
+    await put('hu_l1b', 'on_chain');
+    await db.prepare("UPDATE wallet_fingerprints SET state = 'disputed', prior_state = 'on_chain', disputed_at = 3 WHERE user_id = 'hu_l1b'").run();
+    expect(await accepted("UPDATE wallet_fingerprints SET state = 'withdrawn', prior_state = NULL, withdrawn_at = 4 WHERE user_id = 'hu_l1b'")).toBe(true);
+    await put('hu_l1c', 'on_chain');
+    expect(await accepted("UPDATE wallet_fingerprints SET state = 'withdrawn', withdrawn_at = 4 WHERE user_id = 'hu_l1c'")).toBe(true);
+    await put('hu_l1d', 'pending');
+    expect(await accepted("UPDATE wallet_fingerprints SET state = 'refused' WHERE user_id = 'hu_l1d'")).toBe(true);
+  });
+
+  it('the per-scope alert caps’ count reads the new security_events index', async () => {
+    const plan = (await db.prepare("EXPLAIN QUERY PLAN SELECT COUNT(*) AS n FROM security_events WHERE kind = 'fingerprint_mismatch' AND scope_id = ?1 AND detected_at >= ?2").bind('s', 0).all<{ detail: string }>()).results;
+    expect(plan.map((r) => r.detail).join('\n')).toContain('security_events_kind_scope');
+  });
+
   it('the hourly count (fingerprints/volume.ts) reads the new index', async () => {
     const plan = (await db.prepare('EXPLAIN QUERY PLAN SELECT COUNT(*) AS n FROM wallet_fingerprints WHERE on_chain_at >= ?1 AND on_chain_at < ?2').bind(0, 1).all<{ detail: string }>()).results;
     expect(plan.map((r) => r.detail).join('\n')).toContain('wallet_fingerprints_on_chain_at');
   });
 
   it('applying the migrations again changes nothing', async () => {
+    await db.prepare("DELETE FROM wallet_fingerprints WHERE user_id LIKE 'hu_l1%' AND state IN ('pending')").run();
     const now = await schema();
     const kept = await rows();
     await applyD1Migrations(db, env.TEST_MIGRATIONS);

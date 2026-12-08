@@ -30,7 +30,7 @@ import { EARLY_DISCARDED_ENDPOINT, handleEarlyDiscarded } from './fingerprints/d
 import { FINGERPRINT_UNVERIFIED_ENDPOINT, handleFingerprintUnverified } from './fingerprints/unverified.ts';
 import { checkRecordVolume } from './fingerprints/volume.ts';
 import { WALLET_LOOKUP_ENDPOINT, handleWalletLookup } from './fingerprints/lookup.ts';
-import { pruneFingerprintLogs } from './fingerprints/store.ts';
+import { pruneFingerprintLogs, pruneLogLine } from './fingerprints/store.ts';
 import { FINGERPRINT_WITHDRAW_ENDPOINT, handleFingerprintWithdraw } from './fingerprints/withdraw.ts';
 import { HOME_NAME_SHARING_ENDPOINT, HOME_PROFILE_ENDPOINT, handleHomeNameSharing, handleHomeProfileGet, handleHomeProfileSet } from './home/profile.ts';
 import { homePreflight } from './home/identity.ts';
@@ -340,7 +340,8 @@ export default {
       ? pruneFingerprintLogs(env).then((r) => {
           // Before migration 0040 there is nothing to prune: no line at all (review of PR 246, item 10).
           if (r === 'missing') return;
-          log({ event: 'fingerprint_logs_pruned', outcome: r ? 'ok' : 'error', code: r ? undefined : 'internal', pruned: r ? r.lookups + r.withdrawals : 0 }, r ? 'info' : 'warn');
+          const [line, level] = pruneLogLine(r);
+          log(line, level);
         })
       : undefined;
     // D982, the alerts piece: the hourly count of records written, a spike alerted once per hour; nothing while the

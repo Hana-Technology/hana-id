@@ -52,6 +52,8 @@ export interface InstantSigninDeps {
   relayerKeys: () => Promise<RelayerKeyEntry[]>;
   /** The contract's `get_config().sponsors` (null: the field is missing); throws when unreadable. */
   contractSponsors: () => Promise<string[] | null>;
+  /** Whether the API Worker has the secret FINGERPRINT_SALT_KEY (its name, from `wrangler secret list`; never a value); throws when unreadable. */
+  saltKeySet: () => Promise<boolean>;
   now: () => number;
   log: (line: string) => void;
   actor: CliActor;
@@ -148,8 +150,19 @@ export function releaseHoldSql(scopeId: string, w: { now: number; actor: string;
       ') AND ' +
       noDisputedSql(scopeId),
     `DELETE FROM ${holds} ${all ? 'WHERE' : 'AND'} ` + noDisputedSql(scopeId),
+    // Remembered only when a hold went (M1): the hold rules then count only reports made after it.
+    sql`INSERT INTO fingerprint_hold_releases (scope_id, released_at) SELECT ${scopeId}, ${w.now} WHERE changes() > 0 ON CONFLICT (scope_id) DO UPDATE SET released_at = excluded.released_at`,
   ].join(';\n');
 }
+
+/**
+ * The reports of the last hour a release of `scopeId` sets aside (M1): counted reports in the scope (for `*`, in every
+ * scope) made after the latest release already covering it. The hold rules count only reports made after a release.
+ */
+export const setAsideSql = (scopeId: string, now: number): string =>
+  sql`SELECT COUNT(*) AS n FROM fingerprint_withdrawals fw WHERE fw.counted = 1 AND fw.at > MAX(${now - 3_600_000}, COALESCE((SELECT r.released_at FROM fingerprint_hold_releases r WHERE r.scope_id = fw.scope_id), 0), COALESCE((SELECT r.released_at FROM fingerprint_hold_releases r WHERE r.scope_id = '*'), 0))` +
+  (scopeId === '*' ? '' : sql` AND fw.scope_id = ${scopeId}`);
+const setAside = (deps: Pick<InstantSigninDeps, 'd1'>, scopeId: string, now: number): number => Number(deps.d1(setAsideSql(scopeId, now))[0]?.n ?? 0);
 
 /** The holds a release of `scopeId` covers (every one for `*`). */
 const heldFor = (deps: Pick<InstantSigninDeps, 'd1'>, scopeId: string): string[] =>
@@ -226,6 +239,13 @@ export async function instantSigninStatus(m: Pick<Manifest, 'name' | 'signer' | 
     sponsor = 'unknown (the RPC did not answer)';
   }
   deps.log(`  the relayer is a contract sponsor: ${sponsor}`);
+  let salt: string;
+  try {
+    salt = (await deps.saltKeySet()) ? 'yes (its name only: the value is never read)' : `no (without it the API writes no record: docs/operations.md "Instant sign-in")`;
+  } catch {
+    salt = 'unknown (wrangler could not list the API Worker\'s secret names)';
+  }
+  deps.log(`  the API has FINGERPRINT_SALT_KEY: ${salt}`);
   const audit = deps.d1(AUDIT_SQL) as unknown as { at: number; name: string; value: number; actor: string; reason: string }[];
   if (audit.length) deps.log('  latest changes:');
   for (const a of audit) deps.log(`    ${at(Number(a.at))} ${a.name} → ${Number(a.value) === 1 ? 'on' : 'off'} by ${a.actor}: ${a.reason}`);
@@ -281,6 +301,13 @@ export async function instantSigninSet(
     if (!sponsor) {
       throw new CliError(`The relayer ${m.relayer} is not a contract sponsor: every write would fail on chain (its storage needs a deposit a function-call key can't attach). The owner adds it with set_sponsors first`);
     }
+    let salt: boolean;
+    try {
+      salt = await deps.saltKeySet();
+    } catch {
+      throw new CliError("Could not list the API Worker's secret names: try again (instant sign-in is turned on only once the API has FINGERPRINT_SALT_KEY)");
+    }
+    if (!salt) throw new CliError(`The API Worker has no FINGERPRINT_SALT_KEY: without it no record is ever written. Set it first (env-secrets ${m.name} --secret FINGERPRINT_SALT_KEY --yes, docs/operations.md "Instant sign-in")`);
   }
   if (current === on) {
     deps.log(`${label} in ${m.name}: already ${on ? 'on' : 'off'}, nothing written`);
@@ -288,7 +315,8 @@ export async function instantSigninSet(
   }
   // Turning the env on releases every hold: say which (the env's `*` and every scope's).
   const held = name === 'instant_signin' && on ? heldFor(deps, '*') : [];
-  const releases = held.length ? `; held reports released (holds: ${held.join(', ')})` : '';
+  const aside = held.length ? setAside(deps, '*', deps.now()) : 0;
+  const releases = held.length ? `; held reports released (holds: ${held.join(', ')}; ${aside} report(s) of the last hour set aside: the hold rules count only later ones)` : '';
   const line = `${label} in ${m.name} (${opts.where}): ${current ? 'on' : 'off'} → ${on ? 'on' : 'off'}${releases}, reason: ${opts.reason}`;
   if (!opts.yes) {
     deps.log(`Dry run: ${line}`);
@@ -326,7 +354,8 @@ export async function instantSigninRelease(m: Pick<Manifest, 'name'>, scopeId: s
   }
   const disputed = Number(deps.d1(scopeId === '*' ? DISPUTED_SQL : scopeDisputedSql(scopeId))[0]?.n ?? 0);
   if (disputed > 0) throw new CliError(`${disputed} record(s) of ${where(scopeId)} are disputed: resolve them first (playbook "Instant sign-in: reports held"), then release`);
-  const line = `held reports of ${scopeId === '*' ? `every scope (holds: ${held.join(', ')})` : where(scopeId)} in ${m.name} (${opts.where}): released, reason: ${opts.reason}`;
+  const aside = setAside(deps, scopeId, deps.now());
+  const line = `held reports of ${scopeId === '*' ? `every scope (holds: ${held.join(', ')})` : where(scopeId)} in ${m.name} (${opts.where}): released; ${aside} report(s) of the last hour set aside (the hold rules count only later ones), reason: ${opts.reason}`;
   if (!opts.yes) {
     deps.log(`Dry run: ${line}`);
     deps.log('Run again with --yes to write it.');

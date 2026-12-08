@@ -16,8 +16,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearFingerprintChainCache } from '../src/fingerprints/chain.ts';
 import { LOOKUP_APP_FACTOR, LOOKUP_IDENTITY_PER_HOUR, LOOKUP_PER_SESSION_KEY, clearLookupAlerts } from '../src/fingerprints/lookup.ts';
 import { fingerprintSalt, fingerprintSaltInput, fingerprintSaltKey } from '../src/fingerprints/salt.ts';
-import { ENV_HOLD, clearInstantSigninCache, holdInstantSignin, holdsFor, readInstantSignin, setHold } from '../src/fingerprints/settings.ts';
-import { FINGERPRINT_LOG_RETENTION_MS, PRUNE_BATCH, PRUNE_MAX_ROUNDS, hexOf, pathWallet, pruneFingerprintLogs } from '../src/fingerprints/store.ts';
+import { ENV_HOLD, clearInstantSigninCache, holdInstantSignin, readInstantSignin, setHold } from '../src/fingerprints/settings.ts';
+import { FINGERPRINT_LOG_RETENTION_MS, PRUNE_BATCH, PRUNE_MAX_ROUNDS, PRUNE_TIME_BUDGET_MS, hexOf, pathWallet, pruneFingerprintLogs, pruneLogLine } from '../src/fingerprints/store.ts';
 import { CONFIRM_PER_KEY, LOOKUP_FRESH_MS, OPENED_MARGIN_MS } from '../src/fingerprints/confirm.ts';
 import { DISCARD_ALERTS_PER_HOUR } from '../src/fingerprints/discarded.ts';
 import { UNVERIFIED_ALERTS_PER_HOUR, UNVERIFIED_PER_KEY } from '../src/fingerprints/unverified.ts';
@@ -32,6 +32,8 @@ import {
   SPIKE_MIN_WALLETS,
   SPIKE_SCOPES,
   SPIKE_SHARE,
+  HELD_CTE,
+  MAX_ATTEMPTS,
   WITHDRAW_PER_KEY,
   applyWithdrawal,
   holdThreshold,
@@ -52,7 +54,7 @@ beforeEach(async () => {
   clearLookupAlerts();
   clearInstantSigninCache();
   // The env-wide rows (one D1 for the whole file): every test starts with the switches absent (off) and empty logs.
-  await env.DB.batch([env.DB.prepare('DELETE FROM env_settings'), env.DB.prepare('DELETE FROM wallet_lookups'), env.DB.prepare('DELETE FROM fingerprint_withdrawals'), env.DB.prepare('DELETE FROM fingerprint_holds')]);
+  await env.DB.batch([env.DB.prepare('DELETE FROM env_settings'), env.DB.prepare('DELETE FROM wallet_lookups'), env.DB.prepare('DELETE FROM fingerprint_withdrawals'), env.DB.prepare('DELETE FROM fingerprint_holds'), env.DB.prepare('DELETE FROM fingerprint_hold_releases')]);
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -551,7 +553,26 @@ describe('POST /v1/wallets/lookup', () => {
     expect(b).toMatchObject({ known: true, path: `${s.scope}#google#42#0`, entries: [{ chain: 'stellar', address: a.stellar, state: 'confirmed' }] });
   });
 
-  it(`at most ${LOOKUP_PER_SESSION_KEY} lookups per session key; past it \`{known: false}\` and one alert`, async () => {
+  it(`item 5: a member’s lookups count against its account root’s budget too: an account’s members share ${LOOKUP_IDENTITY_PER_HOUR} an hour`, async () => {
+    const s = await setup();
+    const rootUser = await walletOf(s.scope, '42');
+    await putRow(rootUser, 'stellar', addressesOf().stellar, 'confirmed');
+    const config = s.near.views.get_config!;
+    s.near.views.get_config = (x) => ({ ...(config(x) as object), unrecorded_wallets: false });
+    s.near.views.get_identity = () => ({ key: 'ab'.repeat(32), status: 'member', opened: true, root: { provider: 'google', sub: '42' }, account_epoch: 0, effective_at_ms: 1 });
+    // The root's budget used up by its own lookups (or other members'): a member's lookup is refused, with its own budget untouched.
+    const rootIk = hexOf(await identityKey(s.scope, 'google', '42'));
+    for (let i = 0; i < LOOKUP_IDENTITY_PER_HOUR; i++) await limiter(env, `lookup-id:${rootIk}`).hit([{ name: 'lookup:hour', windowMs: HOUR, max: LOOKUP_IDENTITY_PER_HOUR }]);
+    expect(await json(await lookup(s, await lookupBody(s, { sub: 'member-1' })))).toEqual({ known: false });
+    expect(await json(await lookup(s, await lookupBody(s, { sub: 'member-2' })))).toEqual({ known: false });
+    // Another account's member, its root's budget free: answered.
+    s.near.views.get_identity = () => ({ key: 'cd'.repeat(32), status: 'member', opened: true, root: { provider: 'google', sub: '43' }, account_epoch: 0, effective_at_ms: 1 });
+    const other = await walletOf(s.scope, '43');
+    await putRow(other, 'evm', addressesOf().evm, 'confirmed');
+    expect((await json(await lookup(s, await lookupBody(s, { sub: 'member-3' })))).known).toBe(true);
+  });
+
+  it(`at most ${LOOKUP_PER_SESSION_KEY} lookups per session key; past it \`{known: false}\`, logged, no alert (one person’s retries: M3)`, async () => {
     const s = await setup();
     await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
     const body = await lookupBody(s);
@@ -559,10 +580,7 @@ describe('POST /v1/wallets/lookup', () => {
     expect(await json(await lookup(s, body))).toEqual({ known: false });
     expect(await json(await lookup(s, body))).toEqual({ known: false });
     expect(await lookupsOf(body.sessionPublicKey as number[])).toHaveLength(LOOKUP_PER_SESSION_KEY);
-    const alerts = await events('lookup_budget_exhausted', s.scope);
-    expect(alerts).toHaveLength(1);
-    expect(JSON.parse(alerts[0]!.detail_json as string)).toMatchObject({ budget: 'session_key' });
-    expect(alerts[0]).toMatchObject({ app_id: s.app.id, org_id: 'org_legacy' });
+    expect(await events('lookup_budget_exhausted', s.scope)).toEqual([]);
   });
 
   it(`the per-identity budget (${LOOKUP_IDENTITY_PER_HOUR} an hour) and the app’s (${LOOKUP_APP_FACTOR}× its sign-ins a minute): past either \`{known: false}\`, never a 429, and an alert naming the budget`, async () => {
@@ -573,7 +591,15 @@ describe('POST /v1/wallets/lookup', () => {
     const res = await lookup(s, await lookupBody(s));
     expect(res.status).toBe(200);
     expect(await json(res)).toEqual({ known: false });
-    expect((await events('lookup_budget_exhausted', s.scope)).map((e) => JSON.parse(e.detail_json as string).budget)).toEqual(['identity']);
+    // The identity budget's alert is the env's: no scope, app or organisation on it, once an hour (M3).
+    expect(await events('lookup_budget_exhausted', s.scope)).toEqual([]);
+    const envAlerts = (await env.DB.prepare("SELECT org_id, app_id, scope_id, detail_json FROM security_events WHERE kind = 'lookup_budget_exhausted' AND scope_id IS NULL").all<Record<string, unknown>>()).results;
+    expect(envAlerts.map((e) => [JSON.parse(e.detail_json as string).budget, e.org_id, e.app_id])).toEqual([['identity', null, null]]);
+    clearLookupAlerts();
+    const ik2 = hexOf(await identityKey(s.scope, 'google', 'another-account'));
+    for (let i = 0; i < LOOKUP_IDENTITY_PER_HOUR; i++) await limiter(env, `lookup-id:${ik2}`).hit([{ name: 'lookup:hour', windowMs: HOUR, max: LOOKUP_IDENTITY_PER_HOUR }]);
+    expect(await json(await lookup(s, await lookupBody(s, { sub: 'another-account' })))).toEqual({ known: false });
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM security_events WHERE kind = 'lookup_budget_exhausted' AND scope_id IS NULL").first<{ n: number }>())!.n).toBe(1);
 
     const t = await setup();
     await putRow(t.userId, 'evm', addressesOf().evm, 'confirmed');
@@ -808,6 +834,32 @@ describe('POST /v1/wallets/fingerprints/withdraw (the vault)', () => {
     const shown = await withdraw(s, withdrawBody(s, spk, 'stellar', addressesOf().stellar, { sentToPage: false, shownInWindow: true }));
     expect(await json(shown)).toEqual({ reported: true });
     expect((await rows(s.userId)).map((r) => r.state)).toEqual(['withdrawn', 'withdrawn']);
+  });
+
+  it('item 1a: a failed read of the app’s setting doesn’t drop the report: applied with sentToPage read as false', async () => {
+    const s = await setup();
+    const a = addressesOf();
+    await putRow(s.userId, 'evm', a.evm, 'confirmed');
+    await env.DB.prepare('UPDATE apps SET early_addresses = 1 WHERE id = ?1').bind(s.app.id).run();
+    const spk = spentSession(s.near, s.scope);
+    const prepare = env.DB.prepare.bind(env.DB);
+    vi.spyOn(env.DB, 'prepare').mockImplementation((q: string) => (q.startsWith('SELECT early_addresses FROM apps') ? prepare('SELECT * FROM no_such_table') : prepare(q)));
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const res = await withdraw(s, withdrawBody(s, spk, 'evm', addressesOf().evm, { sentToPage: true, shownInWindow: false }));
+    vi.restoreAllMocks();
+    expect([res.status, await json(res)]).toEqual([200, { reported: true }]);
+    expect((await rows(s.userId)).map((r) => r.state)).toEqual(['withdrawn']);
+    expect(JSON.parse((await events('fingerprint_mismatch', s.scope))[0]!.detail_json as string)).toMatchObject({ sentToPage: false });
+  });
+
+  it('M4: a report or a confirm with a bad signature costs no chain read', async () => {
+    const s = await setup();
+    const spk = spentSession(s.near, s.scope);
+    s.near.rpcMethods.length = 0;
+    const bad = (b: Record<string, unknown>) => ({ ...b, signature: Array(64).fill(1) });
+    expect((await withdraw(s, bad(withdrawBody(s, spk, 'evm', addressesOf().evm)))).status).toBe(401);
+    expect((await confirm(s, bad(confirmBody(s, spk, { evm: addressesOf().evm })))).status).toBe(401);
+    expect(s.near.rpcMethods).toEqual([]);
   });
 
   it('a `pending` row is deleted (the next proven record makes it again); the row’s own address, a missing, refused or withdrawn row change nothing (same answer)', async () => {
@@ -1105,6 +1157,95 @@ describe('held reports (D986): per record, per scope past its threshold; the env
     expect(await report(d, await wallet(d))).toBe('disputed');
   });
 
+  // The staff side of `instant-signin:on` / `release` (scripts/lib/admin-instant-signin.ts), as one transaction: every
+  // hold gone, the release remembered, the switch on.
+  const staffOn = (at: number) =>
+    env.DB.batch([
+      env.DB.prepare('DELETE FROM fingerprint_holds'),
+      env.DB.prepare("INSERT INTO fingerprint_hold_releases (scope_id, released_at) VALUES ('*', ?1) ON CONFLICT (scope_id) DO UPDATE SET released_at = excluded.released_at").bind(at),
+      env.DB.prepare("INSERT INTO env_settings (name, value, changed_at, changed_by) VALUES ('instant_signin', 1, ?1, 'cli:test') ON CONFLICT (name) DO UPDATE SET value = 1").bind(at),
+    ]);
+
+  it('M1: switched on again within the hour, the reports from before it are set aside: one more report trips nothing; a real new spike trips again and alerts again in the same hour', { retry: 0 }, async () => {
+    await setSwitch('instant_signin', true);
+    const busy = [`s${uid()}`, `s${uid()}`, `s${uid()}`];
+    for (const scope of busy) await lookups(scope, 60);
+    for (const scope of busy) for (let i = 0; i < 6; i++) await report(scope, await wallet(scope));
+    expect(await switchValue()).toBe(0);
+    expect((await heldAlerts()).filter((a) => a.level === 'environment')).toHaveLength(1);
+    // Staff resolve and switch on, within the same hour.
+    await staffOn(Date.now() - 1);
+    clearInstantSigninCache();
+    expect(await switchValue()).toBe(1);
+    // One report afterwards: the 18 before the release don't count, so nothing is held and the env stays on.
+    expect(await report(busy[0]!, await wallet(busy[0]!))).toBe('withdrawn');
+    expect(await holds()).toEqual([]);
+    expect(await switchValue()).toBe(1);
+    // A real new spike after the release trips the rule again, and its alert is a new one (named by the hold's time).
+    for (const scope of busy) for (let i = 0; i < 6; i++) await report(scope, await wallet(scope));
+    expect(await switchValue()).toBe(0);
+    expect((await heldAlerts()).filter((a) => a.level === 'environment')).toHaveLength(2);
+  });
+
+  it('M1: a scope’s own release sets aside only its own earlier reports', { retry: 0 }, async () => {
+    await setSwitch('instant_signin', true);
+    const [a, b] = [`s${uid()}`, `s${uid()}`];
+    for (const scope of [a, b]) for (let i = 0; i < HOLD_SCOPE_MIN; i++) expect(await report(scope, await wallet(scope))).toBe('withdrawn');
+    // Staff release scope a (as `instant-signin:release a` does): its five reports no longer count; b's still do.
+    await env.DB.prepare('INSERT INTO fingerprint_hold_releases (scope_id, released_at) VALUES (?1, ?2)').bind(a, Date.now() - 1).run();
+    for (let i = 0; i < HOLD_SCOPE_MIN; i++) expect(await report(a, await wallet(a))).toBe('withdrawn');
+    expect(await report(b, await wallet(b))).toBe('disputed');
+    expect(await holds()).toEqual([b]);
+    // The scope's alert is named by its hold's time: released and held again, it alerts again.
+    await env.DB.batch([env.DB.prepare('DELETE FROM fingerprint_holds WHERE scope_id = ?1').bind(b), env.DB.prepare('INSERT INTO fingerprint_hold_releases (scope_id, released_at) VALUES (?1, ?2)').bind(b, Date.now() - 1)]);
+    for (let i = 0; i < HOLD_SCOPE_MIN; i++) expect(await report(b, await wallet(b))).toBe('withdrawn');
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    expect(await report(b, await wallet(b))).toBe('disputed');
+    expect((await heldAlerts()).filter((x) => x.level === 'scope')).toHaveLength(2);
+  });
+
+  it('L6: the env-wide alerts carry no app or organisation; a scope’s alert keeps them', { retry: 0 }, async () => {
+    await setSwitch('instant_signin', true);
+    const busy = [`s${uid()}`, `s${uid()}`, `s${uid()}`];
+    for (const scope of busy) await lookups(scope, 60);
+    const app = { id: `app_${uid()}`, org_id: `org_${uid()}` };
+    for (const scope of busy)
+      for (let i = 0; i < 6; i++)
+        await applyWithdrawal(env, { userId: await wallet(scope), scopeId: scope, chain: 'evm', address: addressesOf().evm, source: 'vault', app, sentToPage: false, shownInWindow: false, requestId: `r${uid()}`, now: NOW() });
+    const all = (await env.DB.prepare("SELECT org_id, app_id, detail_json FROM security_events WHERE kind = 'fingerprint_withdrawals_held'").all<{ org_id: string | null; app_id: string | null; detail_json: string }>()).results;
+    const levels = all.map((r) => [JSON.parse(r.detail_json).level as string, r.org_id, r.app_id]);
+    expect(levels.filter(([l]) => l === 'environment')).toEqual([['environment', null, null]]);
+    expect(levels.filter(([l]) => l === 'all_scopes').every(([, o, a]) => o === null && a === null)).toBe(true);
+    expect(levels.filter(([l]) => l === 'scope').every(([, o, a]) => o === app.org_id && a === app.id)).toBe(true);
+  });
+
+  it('L3: a withdrawn pending record leaves its address for the write; a report lost to changes three times is logged as an error', { retry: 0 }, async () => {
+    const scope = `s${uid()}`;
+    const u = await wallet(scope, 'pending');
+    const before = (await rows(u)).find((r) => r.chain === 'evm')!;
+    expect(await report(scope, u)).toBe('withdrawn');
+    expect(await env.DB.prepare("SELECT address FROM fingerprint_pending_withdrawn WHERE user_id = ?1 AND chain = 'evm'").bind(u).first()).toEqual({ address: before.address });
+    // Lost to concurrent changes MAX_ATTEMPTS times (each compare-and-swap changing nothing): 'none', and an error log.
+    const v = await wallet(scope, 'on_chain');
+    const logged: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((line: unknown) => void logged.push(String(line)));
+    const realBatch = env.DB.batch.bind(env.DB);
+    let raced = 0;
+    vi.spyOn(env.DB, 'batch').mockImplementation(async (stmts) => {
+      // The established path's batch (five statements): as if another change had won the row each time.
+      if (stmts.length === 5) {
+        raced++;
+        return stmts.map(() => ({ success: true, results: [], meta: { changes: 0 } })) as never;
+      }
+      return realBatch(stmts);
+    });
+    expect(await report(scope, v)).toBe('none');
+    vi.restoreAllMocks();
+    expect(raced).toBe(MAX_ATTEMPTS);
+    expect(logged.some((l) => l.includes('"code":"withdrawal_lost"'))).toBe(true);
+    expect(await stateOf(v)).toBe('on_chain');
+  });
+
   it('one or two busy spike scopes hold their own reports, never the env', async () => {
     await setSwitch('instant_signin', true);
     const [a, b] = [`s${uid()}`, `s${uid()}`];
@@ -1198,14 +1339,15 @@ describe('held reports (D986): per record, per scope past its threshold; the env
     expect(await heldAlerts()).toHaveLength(1);
   });
 
-  it('setHold writes its audit line once; holdsFor reads a scope’s and the env’s', async () => {
+  it('setHold writes its audit line once; sets a scope’s and the env’s', async () => {
     const scope = `s${uid()}`;
     expect(await setHold(env, scope, Date.now(), `r${uid()}`, 'test')).toBe(true);
     expect(await setHold(env, scope, Date.now(), `r${uid()}`, 'test')).toBe(false);
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM env_setting_changes WHERE name = 'withdrawal_hold' AND reason LIKE ?1").bind(`scope ${scope}:%`).first<{ n: number }>())!.n).toBe(1);
-    expect(await holdsFor(env, scope)).toEqual({ scope: true, env: false });
+    const held = async () => (await env.DB.prepare('SELECT scope_id FROM fingerprint_holds WHERE scope_id IN (?1, ?2)').bind(scope, ENV_HOLD).all<{ scope_id: string }>()).results.map((r) => r.scope_id).sort();
+    expect(await held()).toEqual([scope]);
     expect(await setHold(env, ENV_HOLD, Date.now(), `r${uid()}`, 'test')).toBe(true);
-    expect(await holdsFor(env, `s${uid()}`)).toEqual({ scope: false, env: true });
+    expect(await held()).toEqual([ENV_HOLD, scope].sort());
   });
 });
 
@@ -1417,11 +1559,51 @@ describe('routes, the API’s hold, the prune and the logs', () => {
     expect(keys.some((k) => k.includes(':vault-ip:'))).toBe(false);
   });
 
-  it(`the prune deletes in batches of ${PRUNE_BATCH}, at most ${PRUNE_MAX_ROUNDS} rounds a run; before migration 0040 it says \`missing\` and logs nothing`, async () => {
+  it('L11: the hold rule counts the hour’s lookups only in scopes with reports, through the (scope, at) index', async () => {
+    const plan = (
+      await env.DB.prepare(`EXPLAIN QUERY PLAN ${HELD_CTE} SELECT held FROM h`)
+        .bind(0, 0, 0, 0, 0, 0, 0, 0, Date.now() - 3_600_000, 'sa', 5, 0.01, 50, 2, 0.1, 3)
+        .all<{ detail: string }>()
+    ).results.map((r) => r.detail);
+    expect(plan.some((d) => /wallet_lookups USING (COVERING )?INDEX wallet_lookups_scope/u.test(d)), plan.join('\n')).toBe(true);
+    expect(plan.some((d) => /SCAN wallet_lookups\b/u.test(d)), plan.join('\n')).toBe(false);
+  });
+
+  it(`L11: the prune goes on while full batches come back, up to ${PRUNE_MAX_ROUNDS} rounds or ${PRUNE_TIME_BUDGET_MS} ms, and says when rows are left`, async () => {
+    let rounds = 0;
+    let t = 0;
+    const full = { meta: { changes: PRUNE_BATCH } };
+    const fake = (stop: number) =>
+      ({
+        prepare: () => ({ bind: () => ({}) }),
+        batch: async () => {
+          rounds++;
+          return rounds >= stop ? [{ meta: { changes: 3 } }, { meta: { changes: 0 } }] : [full, full];
+        },
+      }) as unknown as D1Database;
+    // 15 full rounds (past the old cap of 10) then a short one: all done, no backlog.
+    expect(await pruneFingerprintLogs({ DB: fake(16) }, Date.now(), () => t)).toEqual({ lookups: 15 * PRUNE_BATCH + 3, withdrawals: 15 * PRUNE_BATCH, backlog: false });
+    // Never a short batch: stops at the round cap with a backlog.
+    rounds = 0;
+    expect(await pruneFingerprintLogs({ DB: fake(Infinity) }, Date.now(), () => t)).toMatchObject({ lookups: PRUNE_MAX_ROUNDS * PRUNE_BATCH, backlog: true });
+    // A slow D1: stops at the time budget with a backlog.
+    rounds = 0;
+    const slow = fake(Infinity);
+    const batch = slow.batch.bind(slow);
+    (slow as unknown as { batch: typeof batch }).batch = async (s) => ((t += PRUNE_TIME_BUDGET_MS / 4), batch(s));
+    t = 0;
+    expect(await pruneFingerprintLogs({ DB: slow }, Date.now(), () => t)).toEqual({ lookups: 4 * PRUNE_BATCH, withdrawals: 4 * PRUNE_BATCH, backlog: true });
+    // The run's log line: a backlog is an error line; a failure a warning; otherwise info.
+    expect(pruneLogLine({ lookups: 1, withdrawals: 2, backlog: true })).toEqual([{ event: 'fingerprint_logs_pruned', outcome: 'error', code: 'prune_backlog', pruned: 3 }, 'error']);
+    expect(pruneLogLine({ lookups: 1, withdrawals: 2, backlog: false })).toEqual([{ event: 'fingerprint_logs_pruned', outcome: 'ok', pruned: 3 }, 'info']);
+    expect(pruneLogLine(null)).toEqual([{ event: 'fingerprint_logs_pruned', outcome: 'error', code: 'internal', pruned: 0 }, 'warn']);
+  });
+
+  it(`the prune deletes in batches of ${PRUNE_BATCH}; before migration 0040 it says \`missing\` and logs nothing`, async () => {
     const old = Date.now() - FINGERPRINT_LOG_RETENTION_MS - 1000;
     const stmts = Array.from({ length: PRUNE_BATCH + 5 }, () => env.DB.prepare("INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, chains) VALUES (?1, 'a', 's', ?2, '')").bind(old, new Uint8Array(32)));
     for (let i = 0; i < stmts.length; i += 500) await env.DB.batch(stmts.slice(i, i + 500));
-    expect(await pruneFingerprintLogs(env)).toEqual({ lookups: PRUNE_BATCH + 5, withdrawals: 0 });
+    expect(await pruneFingerprintLogs(env)).toEqual({ lookups: PRUNE_BATCH + 5, withdrawals: 0, backlog: false });
     const { db, sql } = countingDb({ match: 'wallet_lookups', error: 'D1_ERROR: no such table: wallet_lookups: SQLITE_ERROR' });
     expect(await pruneFingerprintLogs({ DB: db })).toBe('missing');
     expect(sql.length).toBeGreaterThan(0);
@@ -1437,7 +1619,7 @@ describe('routes, the API’s hold, the prune and the logs', () => {
       env.DB.prepare("INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, chains) VALUES (?1, 'a', 's', ?2, '')").bind(now - 1000, pk),
       env.DB.prepare("INSERT INTO fingerprint_withdrawals (at, held, source, scope_id, user_id, counted) VALUES (?1, 0, 'vault', 's', 'hu_a', 1)").bind(now - FINGERPRINT_LOG_RETENTION_MS - 1),
     ]);
-    expect(await pruneFingerprintLogs(env, now)).toEqual({ lookups: 1, withdrawals: 1 });
+    expect(await pruneFingerprintLogs(env, now)).toEqual({ lookups: 1, withdrawals: 1, backlog: false });
     expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM wallet_lookups').first<{ n: number }>())!.n).toBe(1);
     expect((await rows(s.userId)).map((r) => r.state)).toEqual(['withdrawn']);
   });

@@ -35,6 +35,7 @@ import {
   writeCommand,
 } from './admin-sql.ts';
 import { type Args, CliError } from './cli.ts';
+import { parseReason } from './admin-instant-signin.ts';
 import { GOOGLE_PROVIDER, tryView } from './contract.ts';
 import { d1Execute } from './d1.ts';
 import { NearRpc } from './near.ts';
@@ -589,7 +590,7 @@ export const EARLY_ADDRESSES_NOTE =
  * `app_changes` row, like the mainnet demo's. Any env and app kind: the switch only lets the vault send addresses a
  * later sign-in already confirmed (the env's switch decides whether there are any). Null write when already so.
  */
-export function planEarlyAddresses(row: SettingsRow, current: boolean, on: boolean, ctx: { now: number; actor?: CliActor; requestId?: string }): SettingsPlan {
+export function planEarlyAddresses(row: SettingsRow, current: boolean, on: boolean, ctx: { now: number; actor?: CliActor; requestId?: string; reason?: string }): SettingsPlan {
   const warnings = on ? [EARLY_ADDRESSES_NOTE] : [];
   if (current === on) return { write: null, lines: [`early addresses: already ${on ? 'on' : 'off'}`], warnings };
   const actor = ctx.actor ?? { id: 'cli' };
@@ -598,7 +599,8 @@ export function planEarlyAddresses(row: SettingsRow, current: boolean, on: boole
     where: `${sql`id = ${row.id}`} AND ${sql`settings_version = ${row.settings_version}`} AND ${sql`early_addresses = ${current ? 1 : 0}`} AND deleted_at IS NULL`,
     set: [sql`settings_version = ${row.settings_version + 1}`, sql`early_addresses = ${on ? 1 : 0}`],
   };
-  const write = settingsWrite(row, guard, { kind: on ? 'early_addresses.on' : 'early_addresses.off', detail: { earlyAddresses: on } }, [], { now: ctx.now, actor, requestId });
+  const detail = ctx.reason === undefined ? { earlyAddresses: on } : { earlyAddresses: on, reason: ctx.reason };
+  const write = settingsWrite(row, guard, { kind: on ? 'early_addresses.on' : 'early_addresses.off', detail }, [], { now: ctx.now, actor, requestId });
   return { write, lines: [`early addresses: ${current ? 'on' : 'off'} → ${on ? 'on' : 'off'} (immediate; open vaults follow at their next read of the app)`], warnings };
 }
 
@@ -717,8 +719,17 @@ export async function appSettings(m: Manifest, idOrKey: string, args: Args, wher
     if (row.deleted_at !== null) throw new Error(`App ${row.id} is deleted`);
     const current = readEarlyAddresses(deps, row.id);
     if (current === null) throw new Error('This env’s D1 has no early_addresses column yet: apply migration 0040 first (docs/operations.md)');
-    const plan = planEarlyAddresses(row, current, earlyAddresses, { now, actor: deps.actor, requestId: deps.newRequestId?.() });
+    // Unlike the other flags (each written at once), this one has a dry run, a reason and the reason in its audit row
+    // (review L7): it decides whether a partner page gets addresses before the key confirms them.
+    const reason = parseReason(args.str('reason'));
+    const plan = planEarlyAddresses(row, current, earlyAddresses, { now, actor: deps.actor, requestId: deps.newRequestId?.(), reason });
     for (const w of plan.warnings) deps.log(w);
+    if (plan.write && !args.flag('yes')) {
+      deps.log(`Dry run: app:settings ${header}, reason: ${reason}`);
+      for (const line of plan.lines) deps.log(`  ${line}`);
+      deps.log('Run again with --yes to write it.');
+      return;
+    }
     if (plan.write) {
       const result = deps.d1(writeCommand(plan.write));
       if (Number(result[result.length - 1]?.committed ?? 0) !== 1) throw new Error(SETTINGS_CHANGED);

@@ -139,8 +139,8 @@ beforeEach(() => {
     ids: testIds(),
     run: async (argv, m = sandbox) => {
       const args = parseCli(argv, {
-        strings: ['app', 'persistence', 'session-ttl', 'idle-ttl', 'raw-sign', 'google-web-client', 'auto-approve', 'identity-email', 'mainnet-demo', 'early-addresses'],
-        booleans: ['remote'],
+        strings: ['app', 'persistence', 'session-ttl', 'idle-ttl', 'raw-sign', 'google-web-client', 'auto-approve', 'identity-email', 'mainnet-demo', 'early-addresses', 'reason'],
+        booleans: ['remote', 'yes'],
       });
       const deps: AppSettingsDeps = {
         // The harness's database as it is now (a test may swap in one at an older migration).
@@ -387,16 +387,16 @@ describe('app:settings --early-addresses (instant sign-in, D982)', () => {
 
   it('on and off, for a test or a live app: immediate, a version bump and an app_changes row each, with the note about the env’s switch', async () => {
     expect(early()).toBe(0);
-    await h.run(['--early-addresses', 'on']);
+    await h.run(['--early-addresses', 'on', '--reason', 'partner asked', '--yes']);
     expect(early()).toBe(1);
     expect(h.out).toContain(EARLY_ADDRESSES_NOTE);
     expect(output()).toContain('early addresses: off → on (immediate');
     expect(row(h.db).settings_version).toBe(1);
-    await h.run(['--early-addresses', 'on']);
+    await h.run(['--early-addresses', 'on', '--reason', 'again']);
     expect(output()).toContain('early addresses: already on');
-    await h.run(['--early-addresses', 'off']);
+    await h.run(['--early-addresses', 'off', '--reason', 'done', '--yes']);
     expect(early()).toBe(0);
-    await h.run([LIVE, '--early-addresses', 'on']);
+    await h.run([LIVE, '--early-addresses', 'on', '--reason', 'live', '--yes']);
     expect(early(LIVE)).toBe(1);
     expect(ledger(h.db).map((r) => r.kind)).toEqual(['early_addresses.on', 'early_addresses.off']);
     expect(ledger(h.db, LIVE).map((r) => r.kind)).toEqual(['early_addresses.on']);
@@ -412,6 +412,24 @@ describe('app:settings --early-addresses (instant sign-in, D982)', () => {
     await expect(h.run(['--early-addresses', 'yes'])).rejects.toThrow("--early-addresses must be 'on' or 'off'");
     expect(early()).toBe(0);
     expect(ledger(h.db)).toEqual([]);
+  });
+
+  it('L7: a dry run without --yes, refused without a reason, and the reason in its app_changes row', async () => {
+    await expect(h.run(['--early-addresses', 'on', '--yes'])).rejects.toThrow(/--reason "<why>" is required/u);
+    await expect(h.run(['--early-addresses', 'on', '--reason', 'a\nb', '--yes'])).rejects.toThrow(/one line/u);
+    expect(early()).toBe(0);
+    h.out.length = 0;
+    await h.run(['--early-addresses', 'on', '--reason', 'partner asked']);
+    expect(output()).toContain('Dry run: app:settings');
+    expect(output()).toContain('reason: partner asked');
+    expect(output()).toContain('early addresses: off → on');
+    expect(output()).toContain('Run again with --yes to write it.');
+    expect(early()).toBe(0);
+    expect(ledger(h.db)).toEqual([]);
+    expect(row(h.db).settings_version).toBe(0);
+    await h.run(['--early-addresses', 'on', '--reason', 'partner asked', '--yes']);
+    expect(early()).toBe(1);
+    expect(JSON.parse(String(ledger(h.db)[0]!.detail_json))).toEqual({ earlyAddresses: true, reason: 'partner asked' });
   });
 
   it('writes only over the row it read: a concurrent change makes it write nothing', { retry: 0 }, () => {

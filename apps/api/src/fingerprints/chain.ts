@@ -1,6 +1,8 @@
 // Instant sign-in's chain reads (D982; contract v5, docs/contract-interface.md "Wallet fingerprints"):
-// `get_session_opened(session_public_key)`, read at optimistic finality like the vault's other views, and whether the
-// env's signer has the fingerprint methods at all.
+// `get_session_opened(session_public_key)`, read at optimistic finality like the vault's other views;
+// `get_wallet_fingerprints`, read at FINAL finality (a row is marked on chain only from a block that can't be reverted:
+// whole-feature review, item 4), with the time of the block it was read from; and whether the env's signer has the
+// fingerprint methods at all.
 //
 // A contract before v5 has neither: a view answers `MethodNotFound`, and a call to a missing change method still costs
 // its gas. So the API asks first (`fingerprintsSupported`, cached) and does nothing on chain for instant sign-in until
@@ -55,11 +57,12 @@ export async function readSessionOpened(env: Env, sessionPublicKey: Uint8Array):
 }
 
 /**
- * The entries on chain for `path` at `derivationVersion` (the contract's current generation): chain → 32 bytes. Throws
- * on a failed read or a malformed answer (the caller then relays nothing for this request).
+ * The entries in the latest FINAL block for `path` at `derivationVersion` (the contract's current generation): chain →
+ * 32 bytes, and that block's hash (null when the answer had none). Throws on a failed read or a malformed answer (the
+ * caller then relays nothing for this request).
  */
-export async function readWalletFingerprints(env: Env, path: string, derivationVersion: number): Promise<{ generation: number; entries: Map<FingerprintChain, Uint8Array> }> {
-  const raw = await nearRpc(env).view<unknown>(env.SIGNER_ACCOUNT, 'get_wallet_fingerprints', { path, derivation_version: derivationVersion });
+export async function readWalletFingerprints(env: Env, path: string, derivationVersion: number): Promise<{ generation: number; entries: Map<FingerprintChain, Uint8Array>; blockHash: string | null }> {
+  const { value: raw, blockHash } = await nearRpc(env).viewInBlock<unknown>(env.SIGNER_ACCOUNT, 'get_wallet_fingerprints', { path, derivation_version: derivationVersion }, 'final');
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new FingerprintViewError('get_wallet_fingerprints');
   const o = raw as { generation?: unknown; entries?: unknown };
   if (!Number.isSafeInteger(o.generation) || (o.generation as number) < 1 || !Array.isArray(o.entries) || o.entries.length > FINGERPRINT_CHAINS.length) throw new FingerprintViewError('get_wallet_fingerprints');
@@ -70,5 +73,14 @@ export async function readWalletFingerprints(env: Env, path: string, derivationV
     if (!Array.isArray(x.entry) || x.entry.length !== FINGERPRINT_ENTRY_BYTES || !x.entry.every((b) => Number.isInteger(b) && b >= 0 && b <= 255)) throw new FingerprintViewError('get_wallet_fingerprints entry');
     entries.set(x.chain, Uint8Array.from(x.entry as number[]));
   }
-  return { generation: o.generation as number, entries };
+  return { generation: o.generation as number, entries, blockHash };
+}
+
+/**
+ * The chain's own time (ms) of the block a view was read from: rule 3 of the confirm compares it with the chain's time
+ * of a session's opening (`get_session_opened`), so both sides are the chain's clock (whole-feature review, item 2).
+ * Null when the view had no block hash or the block has no readable time. Throws on a failed read.
+ */
+export async function blockTimeOf(env: Env, blockHash: string | null): Promise<number | null> {
+  return blockHash === null ? null : await nearRpc(env).blockTime(blockHash);
 }

@@ -21,12 +21,16 @@
 //       isn't paused and has the token's key (`chainGate`): read here, after the signature, so a forged request costs
 //       no chain read;
 //   6. the lookup's own budgets, counted only now (review S7, finding 9): per identity (LOOKUP_IDENTITY_PER_HOUR, the
-//      token's identity in the scope), per app (LOOKUP_APP_FACTOR × the app's sign-ins a minute), and at most LOOKUP_PER_SESSION_KEY lookups per
-//      session key; past a budget `{known: false}` at once, never 429, and one `lookup_budget_exhausted` alert per
-//      app, budget and clock hour;
+//      token's identity in the scope, before any chain read of the path), per app (LOOKUP_APP_FACTOR × the app's
+//      sign-ins a minute), and at most LOOKUP_PER_SESSION_KEY lookups per session key; past a budget `{known: false}`
+//      at once, never 429. Alerts (`lookup_budget_exhausted`): the app's budget once per app and clock hour; the
+//      identity budgets once per env and clock hour with no app or organisation on it (one account can't mail every
+//      partner hourly through the admin feed: review M3); the session-key cap is logged only (one person's retries);
 //   7. the path from the chain (`get_identity`: the identity's own, or its account root's for an active member; a
 //      pending member, an unread view or links not open on a v2 contract: as session-standing.ts), never from the
-//      directory's identity rows;
+//      directory's identity rows; then the per-identity budget once more for the PATH's identity when it isn't the
+//      token's (a member's lookups count against its account root's budget too, so an account with N members gets
+//      LOOKUP_IDENTITY_PER_HOUR an hour, not N times it: whole-feature review, item 5);
 //   8. the rows of that path's wallet (key index 0, the current generation, derivation version 1) in `on_chain` or
 //      `confirmed`; none is `{known: false}`. The API records the lookup (`wallet_lookups`: the session key, the
 //      wallet, the chains answered and which of them were `confirmed`), which the confirm and discard routes need; a lookup past the per-session-key cap at that
@@ -97,10 +101,22 @@ const alerted = new Set<string>();
 
 async function budgetExhausted(env: Env, ctx: Ctx, app: App, budget: 'app' | 'identity' | 'session_key', now: number): Promise<Response> {
   const hour = hourOf(now);
-  const memo = `${app.id}|${budget}|${hour}`;
+  // The session-key cap is one person's retries: logged only (M3).
+  if (budget === 'session_key') return no(ctx, `lookup_budget_${budget}`);
+  // The identity budget: one alert per env and hour, nobody's app or organisation (M3).
+  const envWide = budget === 'identity';
+  const memo = envWide ? `env|${budget}|${hour}` : `${app.id}|${budget}|${hour}`;
   if (!alerted.has(memo)) {
     if (alerted.size > 1000) alerted.clear();
-    const ok = await securityEvent(env, { kind: 'lookup_budget_exhausted', idParts: [app.id, budget, String(hour)], now, appId: app.id, orgId: app.org_id, scopeId: app.scope_id, detail: { budget, windowStart: hour } });
+    const ok = await securityEvent(env, {
+      kind: 'lookup_budget_exhausted',
+      idParts: envWide ? ['env', budget, String(hour)] : [app.id, budget, String(hour)],
+      now,
+      appId: envWide ? null : app.id,
+      orgId: envWide ? null : app.org_id,
+      scopeId: envWide ? null : app.scope_id,
+      detail: { budget, windowStart: hour },
+    });
     if (ok) alerted.add(memo);
     else log({ event: 'fingerprint_alert_failed', requestId: ctx.requestId, appId: app.id, code: 'lookup_budget_exhausted' }, 'error');
   }
@@ -153,8 +169,10 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   if (gov) return no(ctx, 'lookup_chain_gate');
 
   // 6. Budgets, only now. Each refusal (or a limiter that can't answer) is a "no", never a 429 or a 503.
+  let tokenIk: string;
   try {
     const ik = hexOf(await identityKey(app.scope_id, token.provider, token.sub));
+    tokenIk = ik;
     const perIdentity = await limiter(env, `lookup-id:${ik}`).hit([{ name: 'lookup:hour', windowMs: HOUR, max: LOOKUP_IDENTITY_PER_HOUR }]);
     if (!perIdentity.ok) return await budgetExhausted(env, ctx, app, 'identity', now);
     const perApp = await limiter(env, `app:${app.id}`).hit([{ name: 'lookup:minute', windowMs: MINUTE, max: LOOKUP_APP_FACTOR * app.per_minute }]);
@@ -170,6 +188,17 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   const standing = await sessionStanding(env, app.scope_id, token.provider, token.sub, 0);
   if (!standing.confirmed) return no(ctx, 'lookup_path_unread');
   if (standing.pending) return no(ctx, 'lookup_pending_member');
+  // The path's identity's budget too, when it isn't the token's (a member's lookups count against its root: item 5).
+  try {
+    const [, provider, sub] = standing.path.split('#');
+    const pathIk = provider && sub ? hexOf(await identityKey(app.scope_id, provider, sub)) : null;
+    if (pathIk !== null && pathIk !== tokenIk) {
+      const perPath = await limiter(env, `lookup-id:${pathIk}`).hit([{ name: 'lookup:hour', windowMs: HOUR, max: LOOKUP_IDENTITY_PER_HOUR }]);
+      if (!perPath.ok) return await budgetExhausted(env, ctx, app, 'identity', now);
+    }
+  } catch {
+    return no(ctx, 'lookup_limiter_unavailable');
+  }
   const wallet = await pathWallet(env, app.scope_id, standing.path);
   if (!wallet) return no(ctx, 'lookup_no_directory');
   lap(ctx, 'path');

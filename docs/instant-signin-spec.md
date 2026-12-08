@@ -1,6 +1,6 @@
 # Instant sign-in spec (direction B: design approved by the Tech Lead on 2026-12-08; built piece by piece)
 
-Last verified: 2026-12-09 (branch `feat/instant-signin-write`, not merged: the status line, piece 4c); 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
+Last verified: 2026-12-09 (branch `feat/instant-signin-write`, not merged: the status line, piece 4c); 2026-12-09 (branch `feat/instant-signin-home`, not merged: the status line, Home's withdrawal and the pin clearing built); 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
 4 row: piece 4a, the vault's early check with no display, built); 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not
 merged: three design calls confirmed by the Tech Lead (D988: the window's shortened address for every app, kept
 shortened after the key confirms, early addresses only from records a later sign-in confirmed); the confirm route's
@@ -2329,6 +2329,11 @@ not merged, not deployed, off): the display is driven by the early check's own o
 only with the app's setting too, a page send is reported before it is made, the refusal has one wording, and
 `loginProgress` gains `wallet_found` / `wallet_new` (SDK 0.6.0, React `useHana().loginStage`). Not built: "requests
 before the key is ready are held".
+
+**Status 2026-12-09 (later):** Passport Home's withdrawal ("Passport Home" item 3: one
+`POST /v1/home/fingerprint-withdraw` per differing chain, beside the D967 report) and the vault's pin clearing
+("Clearing a pin", at the start of `MemberRemove`) are built on `feat/instant-signin-home` (stacked on
+`feat/instant-signin-join`, not merged, not deployed). Home's screens and words are unchanged.
 
 Under route (i) the pieces are the same, but piece 2 moves into the passkey spec's piece 3 and piece 8 waits for v5
 ([Sequencing](#sequencing-wait-for-the-passkey-upgrade-or-an-upgrade-of-its-own)).

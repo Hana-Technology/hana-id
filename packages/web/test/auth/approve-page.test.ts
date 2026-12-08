@@ -348,9 +348,13 @@ describe('/approve', () => {
     expect(account?.querySelector('dd > code.id-full')?.textContent).toBe(EVM);
     expect(account?.querySelector('dd button.copy-account')?.textContent).toBe('Copy');
     expect(account?.nextElementSibling).toBe(line);
-    expect(document.querySelector('p.account')?.textContent).toBe(`Your account: ${shortId(EVM)} ${EVM} (Ethereum-style)`);
-    expect(document.querySelector('p.account code.short-id')?.getAttribute('aria-hidden')).toBe('true');
-    expect(document.querySelector('p.account .sr-only')?.textContent).toBe(` ${EVM}`);
+    // D974: the account is a row among the facts (network, fee), its short form and its chain.
+    expect(document.querySelector('p.account')).toBeNull();
+    const facts = document.querySelector('dl.summary-facts');
+    expect(facts?.querySelector('dt')?.textContent).toBe('Your account');
+    expect(facts?.querySelector('dd')?.textContent).toBe(`${shortId(EVM)} ${EVM} (Ethereum-style)`);
+    expect(facts?.querySelector('dd code.short-id')?.getAttribute('aria-hidden')).toBe('true');
+    expect(facts?.querySelector('dd .sr-only')?.textContent).toBe(` ${EVM}`);
     expect(line?.textContent).toBe(`Support ID HANA-2750-G5HM ${SUPPORT_ID_HINT}`);
     expect(line?.querySelector('code')?.textContent).toBe('HANA-2750-G5HM');
     // Decoration only: the digest binds the request, not the code.
@@ -955,7 +959,7 @@ describe('/approve', () => {
   it('says a test app signs only for test networks (D39), on requests and the consent screen; nothing for a live app', () => {
     send(evmRequest({ testApp: true }));
     expect(pageText()).toContain(TEST_APP_NOTE);
-    expect(TEST_APP_NOTE).toMatch(/only with test money/u);
+    expect(TEST_APP_NOTE).toMatch(/test money only/u);
     send(evmRequest());
     expect(pageText()).not.toContain(TEST_APP_NOTE);
     send(consentRequest({ testApp: true }));
@@ -1469,8 +1473,9 @@ describe('/approve after an answer (D471)', () => {
     send(r);
     expect(pageText()).toContain('From Unnamed app');
     expect(document.querySelector('header.app')?.textContent).toContain(PARTNER);
-    // D970 (2026-12-07): the heading says "Unnamed app"; a sentence says "This app" or "this app", in plain words.
-    expect(document.querySelector('h2.summary-headline')?.textContent).toMatch(/^Unnamed app wants /u);
+    // D970 (2026-12-07): the header says "Unnamed app"; a sentence says "This app" or "this app", in plain words. D974:
+    // the title doesn't name the app (the header does).
+    expect(document.querySelector('h2.summary-headline')?.textContent).toBe('Send 1 ETH to your account');
     expect(document.querySelector('p.note.out-of-policy')?.textContent).toMatch(/^This app usually signs these without asking/u);
     expect(document.querySelector('p.note.out-of-policy strong')).toBeNull();
     expect(document.body.innerHTML).not.toContain('9f1e');

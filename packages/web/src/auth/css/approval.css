@@ -281,7 +281,7 @@ dl.id-rows dd + dt {
 }
 
 :is(.request, div.consent) dl.jp-kv:not(:empty) + dl.jp-kv,
-:is(.request, div.consent) :is(.jp-alert, div.summary-quote, div.partner-label, pre.message, :is(.request, details, .details-body) > code.mono, details.request-details) + dl.jp-kv,
+:is(.request, div.consent) :is(.jp-alert, div.summary-quote, div.partner-label, section.moves, pre.message, :is(.request, details, .details-body) > code.mono, details.request-details) + dl.jp-kv,
 :is(.request, div.consent) :not(.details-body) > dl.jp-kv:first-child {
   border-top: 0;
   padding-top: 0;
@@ -292,7 +292,7 @@ dl.id-rows dd + dt {
   padding-bottom: 0;
 }
 
-:is(.request, div.consent) dl.jp-kv:has(+ :is(.jp-alert, div.summary-quote, div.partner-label, pre.message, :is(.request, details, .details-body) > code.mono, details.request-details)) {
+:is(.request, div.consent) dl.jp-kv:has(+ :is(.jp-alert, div.summary-quote, div.partner-label, section.moves, pre.message, :is(.request, details, .details-body) > code.mono, details.request-details)) {
   border-bottom: 0;
   padding-bottom: 0;
 }
@@ -308,7 +308,7 @@ dl.id-rows dd + dt {
 }
 
 :is(.request, div.consent)
-  :is(dl.jp-kv:not(:empty), .jp-alert, div.summary-quote, div.partner-label, pre.message, :is(.request, details, .details-body) > code.mono, details.request-details)
+  :is(dl.jp-kv:not(:empty), .jp-alert, div.summary-quote, div.partner-label, section.moves, pre.message, :is(.request, details, .details-body) > code.mono, details.request-details)
   + :is(.ops, .contracts) > li:first-child:not(.takeover-op) {
   border-top: 0;
   padding-top: 0;
@@ -348,7 +348,7 @@ dl.id-rows dd + dt {
   border: 0;
 }
 
-/* ---- the technical details (D808, D810): always folded behind "Show details" at first, the user opens them ---- */
+/* ---- the technical details (D808, D810, D974): always folded behind "More details" at first, the user opens them ---- */
 .request-details {
   border: 1px solid var(--jp-border);
   border-radius: var(--jp-radius-md);
@@ -771,4 +771,160 @@ p.countdown {
   margin: 0 0 calc(-1 * var(--jp-space-2));
   color: var(--jp-fg-muted);
   font-size: var(--jp-text-sm);
+}
+
+/* ---- D974: the box's lead, its first sentence in bold ---- */
+.risk-box strong.risk-title {
+  font-weight: var(--jp-weight-semibold);
+}
+
+/* The red lead is bold as a whole (D110's strongest style): with a bold first sentence, the rest is regular. */
+.danger-box p.risk-lead:has(> strong.risk-title) {
+  font-weight: var(--jp-weight-regular);
+}
+
+.warning-box p.risk-lead strong.risk-title {
+  color: var(--jp-fg);
+}
+
+/* ---- D974: "What changes": what the request moves or allows, exactly (summary.movements) ---- */
+section.moves {
+  border: 1px solid var(--jp-border);
+  border-radius: var(--jp-radius-md);
+  background: var(--jp-surface);
+  min-width: 0;
+}
+
+section.moves > .group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jp-space-2);
+  padding: var(--jp-space-3);
+  min-width: 0;
+}
+
+section.moves > .group + .group {
+  border-top: 1px solid var(--jp-border);
+}
+
+section.moves h3.group-title {
+  margin: 0;
+  font-size: var(--jp-text-xs);
+  font-weight: var(--jp-weight-semibold);
+  letter-spacing: var(--jp-tracking-caps);
+  text-transform: uppercase;
+  color: var(--jp-fg-muted);
+}
+
+.move {
+  display: flex;
+  align-items: center;
+  gap: var(--jp-space-3);
+  min-height: 40px;
+  min-width: 0;
+}
+
+/* The token's disc: its letter, never a picture the token supplies. An unlisted token's "?" in a dashed ring. */
+.move .tok {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: var(--jp-weight-semibold);
+  font-size: var(--jp-text-sm);
+  background: var(--jp-primary-soft);
+  color: var(--jp-fg);
+  border: 1px solid var(--jp-border);
+}
+
+.move .tok.unlisted {
+  background: transparent;
+  color: var(--jp-warning);
+  border: 1.5px dashed var(--jp-warning);
+}
+
+.move .what {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.move .name {
+  font-weight: var(--jp-weight-semibold);
+  font-size: var(--jp-text-md);
+  overflow-wrap: anywhere;
+}
+
+.move .move-sub {
+  display: block;
+  font-size: var(--jp-text-xs);
+  color: var(--jp-fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.move .move-sub svg.checked-mark {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  vertical-align: -1px;
+  color: var(--jp-success);
+}
+
+.move .amt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+  font-weight: var(--jp-weight-semibold);
+  font-size: var(--jp-text-lg);
+  font-variant-numeric: tabular-nums;
+  direction: ltr;
+  unicode-bidi: isolate;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.move .amt small {
+  font-size: var(--jp-text-xs);
+  font-weight: var(--jp-weight-medium);
+  color: var(--jp-fg-muted);
+}
+
+.move .amt.out .amt-main {
+  color: var(--jp-danger);
+}
+
+.move .amt.in .amt-main {
+  color: var(--jp-success);
+}
+
+/* A long amount on its own line under the token, so the name is never squeezed. */
+.move.stack {
+  flex-wrap: wrap;
+}
+
+.move.stack .amt {
+  flex-basis: 100%;
+  align-items: flex-start;
+  text-align: left;
+  padding-left: 44px;
+  font-size: var(--jp-text-md);
+}
+
+/* Inside the card: who it goes to, no rules of its own (the card's edge and its groups' lines are the dividers). */
+.request section.moves dl.jp-kv.move-who {
+  border-top: 0;
+  border-bottom: 0;
+  padding: 0;
+}
+
+/* ---- D974: in the fold, why Journear can't check it, and a listed token's contract ---- */
+p.why-unchecked,
+p.summary-line.folded {
+  font-size: var(--jp-text-sm);
+  overflow-wrap: anywhere;
 }

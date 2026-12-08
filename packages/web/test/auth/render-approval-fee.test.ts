@@ -76,7 +76,7 @@ const feeRows = (root: Element) => [...root.querySelectorAll('dt')].filter((dt) 
 const mainView = (el: Element) => [...el.children].filter((c) => !c.matches('details'));
 const mainText = (el: Element) => mainView(el).map((c) => c.textContent).join('\n');
 /** What answers "will this cost me anything?" in a main view: a "None of your…" line or row, an amount, a red or amber line. */
-const COST = /None of your (NEAR|ETH)|doesn’t move any money|could take your money| wants to (send|move) |take all your|let someone else spend|NEAR leaving your account|NEAR locked up/u;
+const COST = /None of your (NEAR|ETH)|doesn’t move any money|could take your money|(?:^|\n)(?:Send|Move) |take all your|let someone else spend|NEAR leaving your account|NEAR locked up/u;
 const detailsBody = (el: Element) => el.querySelector('details.request-details > .details-body') as HTMLElement;
 
 beforeEach(() => document.body.replaceChildren());
@@ -155,8 +155,8 @@ describe('D884: the app’s name in the fee line', () => {
       // Nothing follows the name but the full stop: a long name can't push words of the window after it.
       expect(app.nextSibling?.textContent).toBe('.');
       expect(app.nextSibling?.nextSibling).toBeNull();
-      // The same element and text as the headline's name.
-      expect(el.querySelector('h2.summary-headline strong.app-name')?.textContent).toBe(name);
+      // D974: the title doesn't name the app (the window's header does, as `appTitle` gives it).
+      expect(el.querySelector('h2.summary-headline strong.app-name')).toBeNull();
     }
   });
 

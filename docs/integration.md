@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-07 (address-like names, frozen org; mismatch warnings; the auto-approve paused line; account() after a removal elsewhere; default limits; not deployed), SDK 0.5.3.
+Last verified against code: 2026-12-07 (approval window layout; address-like names, frozen org; mismatch warnings; auto-approve paused line; account() after removal; not deployed), SDK 0.5.3.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -290,14 +290,18 @@ at the top). A new environment means a new release.
 ### Release notes
 
 **0.5.3** (after 0.5.2, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
-environments: `sandbox-dev`). Code written for 0.5.2 builds as it is: no type you use changed, and nothing the SDK does
-changed. One sentence for your users changed. Replace all the tarballs you use together (they depend on each other at
+environments: `sandbox-dev`). Code written for 0.5.2 builds as it is: no type you use changed (one type gained optional
+fields, below), and nothing the SDK does changed. One sentence for your users changed. Replace all the tarballs you use together (they depend on each other at
 `^0.5.3`). Coming from 0.5.1 or earlier, follow those steps first, then these.
 
 - Changed: `error.userMessage` for `api_unavailable` with `data.reason: 'share_unconfirmed'` now reads "Journear
   Passport couldn’t be reached, so nothing was signed. Try again in a few seconds." Before, it was the general
   sentence for `api_unavailable`, which asks the user to check whether their action went through. With this reason
   nothing was signed or sent, and the user is still signed in.
+- Added, types only: in `@hana-id/core/decode`, the approval summary (`ApprovalSummary`) has an optional `movements`
+  list (what the approval window's "What changes" card shows), a warning (`SummaryWarning`) has optional `reason` and
+  `lead`, and there are new exports `SummaryMovement`, `summaryTitle` and `isRealTokenLine`. These describe Journear
+  Passport's own window; you don't need them, and nothing that existed changed.
 
 **Upgrading from 0.5.2 to 0.5.3:**
 
@@ -874,7 +878,7 @@ button.addEventListener('click', async () => {
   app; Journear's support finds the user, their logins and sessions by it, and a failed request by its request ID (Journear Passport
   keeps no user id on failed requests), whether it is your app's own Support ID or the one the user's wallet has for
   all its apps. The Journear Passport
-  approval popup also shows it in its details ("Show details"), so a user can read it out. It comes from Journear Passport's API with the
+  approval popup also shows it in its details ("More details"), so a user can read it out. It comes from Journear Passport's API with the
   session: `null` for a session saved before this release (until the user's next login) and on an environment that
   can't compute it. An SDK older than 0.2.0 never receives it (the vault gives older SDKs exactly the answers they
   know). <a id="address-mismatch-reports"></a>If a user tells you Passport Home warned them that Journear's records show
@@ -1021,17 +1025,20 @@ and raw signing `'off'` refuses raw requests within 10 s too (the vault re-reads
 ## 8. Signing
 
 Every signing request goes through the user. The Journear Passport popup decodes the request bytes itself, so your page can't
-misdescribe them. It starts with one plain sentence built only from those bytes ("Your App wants to send 0.1 NEAR to
-bob.testnet", "Your App wants to use stamps.testnet (collect)", "Your App wants you to sign a message"), the network
-and the most the network fee can be; a plain transfer (EVM value with no call data on a chain it names, one native XLM
-payment or account creation, NEAR transfers only) also shows the amount large ("Sends 0.001 ETH"). An address or key in a
+misdescribe them. Under your app's name, logo and website it starts with one short title built only from those bytes ("Send 0.1 NEAR to
+bob.testnet", "Use stamps.testnet (collect)", "Sign a message"; your app is named in the header above, not in the
+title), any red or amber line right under it, then a "What changes" card when Journear Passport can read exactly what
+moves: "You send", "You get" or "You allow" rows (an EVM coin or ERC-20 send, an allowance of a token on Journear's
+reviewed list, NEAR transfers and `ft_transfer`, NEAR attached to a call, Stellar payments and path payments) with the
+recipient, spender or program written out whole; then the user's account, the network and the most the network fee
+can be as rows (since 2026-12-07). An address or key in a
 sentence is shortened (`0x3333…3333`) and written out whole once, in its own labelled row right under it (two that
 look alike are numbered "account 1", "account 2"). Every warning is
 always in view, the red ones right under that sentence: changes to who controls the account, raw signing, and any request that lets someone spend the
 user's tokens (an ERC-20 `approve` or `increaseAllowance`, `setApprovalForAll`, EIP-2612 and Permit2 signatures, a
 Soroban token `approve`, NEAR's `nft_approve`), red when the amount has no limit, with the spender named when Journear
 Passport has verified its contract. The technical details (nonces, hashes, gas, the full list of operations or
-actions, raw arguments, typed-data trees, the user's Support ID) are folded behind **Show details**, which the user can
+actions, raw arguments, typed-data trees, the user's Support ID) are folded behind **More details**, which the user can
 always open. When the popup can't explain a request in plain words (a function it doesn't recognise, typed data other
 than a permit it knows, a Soroban call that isn't a token transfer or approval or that authorizes anything else, a
 liquidity pool deposit or withdrawal, more steps than it lists, raw bytes) it says so above the details in plain words,
@@ -1109,9 +1116,10 @@ are yours.
   it). The sign-in a wallet was made with sees each other sign-in with "Don't recognise it?" and a small **Remove it**
   button, which asks before it removes anything: as a banner at every sign-in for 7 days after it was added, then as
   one quiet line until the user presses Done on it in that browser.
-- **The approval window** starts with one plain sentence about what your app asks for ("Your App wants to send 0.1
-  NEAR to bob.testnet"), the network, and the most the network fee can be. A risk is always in view, in red or amber,
-  right under that sentence. The technical details are folded under **Show details**. When Journear Passport can't
+- **The approval window** starts with your app's name, logo and website, then one short title about what your app
+  asks for ("Send 0.1 NEAR to bob.testnet"). A risk is always in view, in red or amber, right under that title; then
+  what changes ("You send 0.1 NEAR", the recipient whole), the account, the network, and the most the network fee can
+  be. The technical details are folded under **More details**. When Journear Passport can't
   tell what a request does, it says so and advises: "If you're not sure, reject it."
 - **Reject** and **Approve** sit at the bottom. Approve works only after the window has been on screen and in focus for
   a moment, then a mouse move, a tap or a key press, so a stray double-click can't approve. Until then a line under
@@ -1119,7 +1127,7 @@ are yours.
   on the screen."). After an answer the window
   says "Approved" or "Rejected" and stays open 15 seconds for a follow-up request.
 - **A network fee row** in the main view means the user pays it. A fee the user doesn't pay (a sponsored action, a
-  relayed NEAR action) is only behind **Show details**, first: "Network fee: Free. Sponsored by {your app's name}."
+  relayed NEAR action) is only behind **More details**, first: "Network fee: Free. Sponsored by {your app's name}."
   Who pays today: when Journear's relayer sends it, Journear pays and records the cost against your app, and your app
   isn't charged for it during the pilot; a NEAR action your app relays itself is paid by your app.
   A sponsored action's first one also says, in view, that it turns on free network fees for their account, that their
@@ -1753,7 +1761,7 @@ account itself: deleting it (everything), staking (locked), publishing a global 
 on the user's own account (it decides what it moves: the popup says "Unknown") and fees spent through a function-call
 key the action adds (up to its allowance). The actions run as the user's account, so a contract they call acts in the
 user's name (it can move tokens the user holds there). The approval window says so: no fee row in view, and behind
-**Show details** "Network fee: Free. Sponsored by {your app's name}." (whoever relays it: the window can't tell who);
+**More details** "Network fee: Free. Sponsored by {your app's name}." (whoever relays it: the window can't tell who);
 for every call an amber "This acts as you: {contract} can use anything you keep with it." (except Journear's own
 reviewed demo calls, which say in plain words that they move no money or tokens); NEAR the action attaches
 or sends is in its own row, "NEAR it sends, not from your account"; a "NEAR leaving your account" row says what it
@@ -1870,10 +1878,9 @@ recipient first, flags one that isn't your page's host, and writes out a recipie
 ASCII (look-alikes). `nonce` is 32 bytes (`-32602` otherwise).
 
 **What the approval window shows** (decoded by Journear Passport from the bytes, never from your description): one plain
-sentence first ("Your App wants to send 0.1 NEAR to bob.testnet", "Your App wants to use your-contract.testnet
-(method)"; an `ft_transfer`'s receiver and amount and an `nft_transfer`'s item are read from its JSON arguments), the
+title first ("Send 0.1 NEAR to bob.testnet", "Use your-contract.testnet (method)"; an `ft_transfer`'s receiver and amount and an `nft_transfer`'s item are read from its JSON arguments), the
 network and whether Journear Passport checked it, the fee line (a relayed action's free fee only in the details), and the NEAR leaving the account (including what
-publishing a global contract burns: 0.0001 NEAR per byte of code). Behind **Show details**: sender and receiver, every
+publishing a global contract burns: 0.0001 NEAR per byte of code). Behind **More details**: sender and receiver, every
 action (a call with its method, attached deposit, gas in Tgas and its arguments as escaped JSON, or hex when they aren't
 JSON, always in full); arguments that aren't JSON open the details from the start. Adding or removing a key,
 deleting the account and deploying or setting a contract change who controls the account: they are shown under a red

@@ -75,15 +75,15 @@ test('an explainable request: details closed; the user opens them; the guard sti
   await openPartner(page, await newApp());
   await login(page);
   const popup = await popupFor(page, 'send', 'ethSignTx', evmTx());
-  await expect(popup.locator('h2.summary-headline')).toHaveText(`E2E Partner wants to send 0.01 ETH to ${short(RECIPIENT)}`);
+  await expect(popup.locator('h2.summary-headline')).toHaveText(`Send 0.01 ETH to ${short(RECIPIENT)}`);
   // D859: the whole recipient once, in its own row right under the headline.
-  await expect(popup.locator('h2.summary-headline + dl.id-rows')).toHaveText(`To${RECIPIENT}`);
+  await expect(popup.locator('section.moves dl.id-rows')).toHaveText(`To${RECIPIENT}`);
   await expect(popup.getByText('Network fee', { exact: true })).toBeVisible();
   await expect(details(popup)).not.toHaveAttribute('open', '');
   // The nonce is in the details: not visible until the user opens them.
   const nonce = details(popup).getByText('Nonce', { exact: true });
   await expect(nonce).toBeHidden();
-  await popup.getByText('Show details', { exact: true }).click();
+  await popup.getByText('More details', { exact: true }).click();
   await expect(details(popup)).toHaveAttribute('open', '');
   await expect(nonce).toBeVisible();
   await expect(popup.getByText('Hide details', { exact: true })).toBeVisible();
@@ -105,7 +105,7 @@ test('a request Journear can’t explain: the red risk line in view, the details
   await expect(details(popup)).not.toHaveAttribute('open', '');
   const raw = details(popup).getByText('0xdeadbeef', { exact: true });
   await expect(raw).toBeHidden();
-  await popup.getByText('Show details', { exact: true }).click();
+  await popup.getByText('More details', { exact: true }).click();
   await expect(raw).toBeVisible();
 });
 
@@ -128,7 +128,7 @@ test('raw signing: folded like any other request, the red risk line in view (D81
   const hex = popup.getByText(`0x${'03'.repeat(32)}`, { exact: true });
   await expect(hex).toBeHidden();
   await shot(popup, 'raw-signing', browserName);
-  await popup.getByText('Show details', { exact: true }).click();
+  await popup.getByText('More details', { exact: true }).click();
   await expect(hex).toBeVisible();
 });
 
@@ -167,7 +167,7 @@ test('the six other EVM chains Sodax lists: the window names each with its own c
   ];
   for (const [chainId, name, coin] of six) {
     await injectTx(popup, me, chainId);
-    await expect(headline).toHaveText(`E2E Partner wants to send 0.01 ${coin} to ${short(RECIPIENT)}`);
+    await expect(headline).toHaveText(`Send 0.01 ${coin} to ${short(RECIPIENT)}`);
     await expect(fact('Network')).toHaveText(`${name} (real money)`);
     await expect(fact('Network fee')).toHaveText(`Up to 0.0001 ${coin}`);
     // The folded details count the raw number in the chain's own unit, at the same scale (D922): weibars on Hedera.
@@ -238,7 +238,7 @@ test('a sponsored action: the calls’ own summary and warnings, the fee line, t
 
   // First time: Journear's demo check-in (D854) and the account's setup: plain words, only the amber setup note.
   await injectSponsored(popup, subject({ authNonce: 0n, calls: checkIn }));
-  await expect(headline).toHaveText('E2E Partner wants to check you in');
+  await expect(headline).toHaveText('Check in');
   await expect(popup.locator('p.summary-line')).toHaveText(checkInLines);
   await expect(fee).toHaveText('Free. Sponsored by E2E Partner.');
   await expect(fee).toBeHidden();
@@ -248,7 +248,7 @@ test('a sponsored action: the calls’ own summary and warnings, the fee line, t
   await expect(popup.locator('button.primary')).toBeVisible();
   await expect(details(popup)).not.toHaveAttribute('open', '');
   expect(await popup.locator('body').innerText()).not.toMatch(/upgrade|smart account/iu);
-  await popup.getByText('Show details', { exact: true }).click();
+  await popup.getByText('More details', { exact: true }).click();
   await expect(fee).toBeVisible();
   await expect(details(popup).getByText('Account setup (EIP-7702)', { exact: true })).toBeVisible();
   await expect(details(popup).getByText('checkIn()', { exact: true })).toBeVisible();
@@ -257,24 +257,24 @@ test('a sponsored action: the calls’ own summary and warnings, the fee line, t
   await expect(popup.getByText('None of your ETH is used.')).toHaveCount(0);
   // Later: the same check-in, no box at all.
   await injectSponsored(popup, subject({ executeNonce: 1n, calls: checkIn }));
-  await expect(headline).toHaveText('E2E Partner wants to check you in');
+  await expect(headline).toHaveText('Check in');
   await expect(popup.locator('.risk-box')).toHaveCount(0);
   await expect(fee).toHaveText('Free. Sponsored by E2E Partner.');
   await expect(mainFee).toHaveCount(0);
 
   // A token transfer, first time and later.
   await injectSponsored(popup, subject({ authNonce: 0n }));
-  await expect(headline).toHaveText(`E2E Partner wants to send 5,000,000 units of an unlisted token to ${short(RECIPIENT)}`);
+  await expect(headline).toHaveText(`Send 5,000,000 units of an unlisted token to ${short(RECIPIENT)}`);
   await expect(popup.locator('.warning-box p.risk-lead.account-setup')).toHaveText(setup);
   await expect(popup.locator('.danger-box')).toHaveCount(0);
   await injectSponsored(popup, subject({ executeNonce: 1n }));
-  await expect(headline).toHaveText(`E2E Partner wants to send 5,000,000 units of an unlisted token to ${short(RECIPIENT)}`);
+  await expect(headline).toHaveText(`Send 5,000,000 units of an unlisted token to ${short(RECIPIENT)}`);
   await expect(popup.locator('.risk-box')).toHaveCount(0);
 
   // The check-in's selector on a contract Journear doesn't know: the same red line as unsponsored, no name.
   await injectSponsored(popup, subject({ executeNonce: 1n, calls: [{ to: UNKNOWN_CONTRACT, value: 0n, data: '0x183ff085' }] }));
-  await expect(popup.locator('.danger-box p.risk-lead.summary-warning.cannot-explain')).toContainText('Journear can’t check what this does (it asks for an action Journear doesn’t know).');
-  await expect(headline).toHaveText(`E2E Partner wants to use the program ${short(UNKNOWN_CONTRACT)}`);
+  await expect(popup.locator('.danger-box p.risk-lead.summary-warning.cannot-explain')).toContainText('Journear can’t check what this does. It could take your money or tokens.');
+  await expect(headline).toHaveText(`Use the program ${short(UNKNOWN_CONTRACT)}`);
 
   // An unlimited approve, first time: as alarming as unsponsored, plus the fee line and the setup note.
   await injectSponsored(popup, subject({ authNonce: 0n, calls: [{ to: TOKEN, value: 0n, data: call('approve(address,uint256)', SPENDER, 2n ** 256n - 1n) as `0x${string}` }] }));
@@ -316,12 +316,12 @@ test('D884: a relayed NEAR call’s free fee is only in the details, naming the 
   let popup = await popupFor(page, 'delegate', 'nearSignDelegate', base64Encode(delegate));
   const mainFee = (p: Page) => p.locator('.summary-facts dt', { hasText: 'Network fee' });
   const detailsFee = details(popup).locator('dl.fee-facts dt', { hasText: 'Network fee' }).locator('xpath=following-sibling::dd[1]');
-  await expect(popup.locator('.summary-facts dt')).toHaveText(['Network']);
+  await expect(popup.locator('.summary-facts dt')).toHaveText(['Your account', 'Network']);
   await expect(mainFee(popup)).toHaveCount(0);
   // What it costs, still in view (D884's review): nothing about tokens on a plain call.
   await expect(popup.locator('div.request > dl.facts:not(.summary-facts)')).toHaveText('NEAR leaving your accountNone of your NEAR.');
   await expect(detailsFee).toBeHidden();
-  await popup.getByText('Show details', { exact: true }).click();
+  await popup.getByText('More details', { exact: true }).click();
   await expect(detailsFee).toHaveText('Free. Sponsored by E2E Partner.');
   await expect(detailsFee).toBeVisible();
   await expect(details(popup).locator('p.relayer-note')).toHaveText(/^Someone else sends this for you, sponsored by E2E Partner\. /u);
@@ -332,11 +332,11 @@ test('D884: a relayed NEAR call’s free fee is only in the details, naming the 
   // own line answering cost; the free fee first in the details all the same.
   const reviewedCall = encodeNearDelegateAction({ senderId: near, receiverId: E2E_STAMPS, actions: [collect], nonce: (NEAR_HEIGHT - 1n) * 1_000_000n + 7n, maxBlockHeight: NEAR_HEIGHT + 100n, publicKey: key });
   popup = await popupFor(page, 'reviewed', 'nearSignDelegate', base64Encode(reviewedCall));
-  await expect(popup.locator('h2.summary-headline')).toHaveText('E2E Partner wants to collect the Arrival stamp for you');
+  await expect(popup.locator('h2.summary-headline')).toHaveText('Collect the Arrival stamp for you');
   await expect(mainFee(popup)).toHaveCount(0);
   await expect(popup.locator('div.request > dl.facts:not(.summary-facts)')).toHaveCount(0);
   await expect(popup.locator('p.summary-line').first()).toHaveText('Collecting a stamp doesn’t move any money or tokens.');
-  await popup.getByText('Show details', { exact: true }).click();
+  await popup.getByText('More details', { exact: true }).click();
   await expect(details(popup).locator('dl.fee-facts dt', { hasText: 'Network fee' }).locator('xpath=following-sibling::dd[1]')).toHaveText('Free. Sponsored by E2E Partner.');
   await done(page, popup, 'reviewed');
 
@@ -357,12 +357,12 @@ test('D886: a message comes right after the headline, then one note about networ
     const popup = await popupFor(page, name, action, 'Sign in to Stamp Trail');
     const blocks = popup.locator('div.request > h2.summary-headline, div.request > p.message-label, div.request > pre.message, div.request > .jp-alert');
     await expect(blocks).toHaveText([
-      'E2E Partner wants you to sign a message',
+      'Sign a message',
       'The message',
       'Sign in to Stamp Trail',
       'This app is a test version, but your signature counts on every network, real-money ones included. Sign only if you agree with what the message says, and don’t keep real money in this account.',
     ]);
-    await expect(popup.getByText('works only with test money', { exact: false })).toHaveCount(0);
+    await expect(popup.getByText('test money only', { exact: false })).toHaveCount(0);
     await done(page, popup, name);
   }
   // D886's notes (2026-11-23): a message Journear can't read: one amber box that says so (the Tech Lead's decision),
@@ -396,7 +396,7 @@ test('screens for review', async ({ page, browserName }) => {
   const delegate = encodeNearDelegateAction({ senderId: near, receiverId: E2E_STAMPS, actions: [collect], nonce: (NEAR_HEIGHT - 1n) * 1_000_000n + 5n, maxBlockHeight: NEAR_HEIGHT + 100n, publicKey: key });
   let popup = await popupFor(page, 'delegate', 'nearSignDelegate', base64Encode(delegate));
   await shot(popup, 'near-relayed-call-closed', browserName);
-  await popup.getByText('Show details', { exact: true }).click();
+  await popup.getByText('More details', { exact: true }).click();
   await shot(popup, 'near-relayed-call-open', browserName);
   await done(page, popup, 'delegate');
 
@@ -490,7 +490,7 @@ test('screens for review', async ({ page, browserName }) => {
   popup = await popupFor(page, 'control', 'stellarSignXdr', build(Operation.setOptions({ signer: { ed25519PublicKey: other, weight: 255 } })));
   // One step: the banner, and the headline naming the signer whole; no bullet repeats it.
   await expect(popup.locator('.danger-box li')).toHaveCount(0);
-  await expect(popup.locator('h2.summary-headline')).toContainText(`let the key ${short(other)} act for the account (strength 255)`);
+  await expect(popup.locator('h2.summary-headline')).toContainText(`Let the key ${short(other)} act for the account (strength 255)`);
   await expect(popup.locator('.danger-box + dl.id-rows')).toHaveText(`Key${other}`);
   await shot(popup, 'stellar-account-control', browserName);
   await done(page, popup, 'control');

@@ -5,11 +5,11 @@
 // The layout (D808–D812): a plain summary first (`summarizeApproval`: "{App} wants to …", its lines, the network and
 // the most the fee can be), then every warning and danger line, the page's notes, the facts a user decides on (the NEAR
 // leaving the account, a NEP-413 recipient, a message's text), and last the technical details in a native
-// `<details>` the user can always open ("Show details"). The details always start folded, raw signing included (the
+// `<details>` the user can always open ("More details", D974). The details always start folded, raw signing included (the
 // Tech Lead's decision, D810): a request Journear can't explain states its risk in plain words above them instead.
 // Nothing a partner controls decides what is folded.
 import { isDisplaySafeLine } from '@hana-id/core';
-import { type ApprovalSummary, type IdRole, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, nearDisplay, shortId, summarizeApproval, summaryString } from '@hana-id/core/decode';
+import { type ApprovalSummary, type IdRole, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle } from '@hana-id/core/decode';
 import {
   type AbiValue,
   type DecodedApproval,
@@ -1143,6 +1143,8 @@ interface RiskItem {
   readonly short: SummaryText;
   /** For a control change's line: its step (operation or action index), dropped when that step's own line is in view. */
   readonly step?: number;
+  /** D974: what two items are compared by when merged into one bullet, when not `full` (a line whose reason is folded). */
+  readonly mergeKey?: SummaryText;
 }
 
 const risk = (rank: number, cls: string, full: SummaryText, short: SummaryText): RiskItem => ({ rank, cls, full, short: short.length > 0 ? short : full });
@@ -1242,6 +1244,14 @@ class IdBook {
     this.mentioned.add(k);
     if (this.placed.has(k)) return ' (written out above)';
     return first ? ' (written out below)' : null;
+  }
+
+  /**
+   * D974: `full` is shown whole in the "What changes" card, below the boxes: no box or sentence gives it a row of its
+   * own (`place` it once the card is on the page).
+   */
+  reserve(full: string): void {
+    this.seen.add(idKey(full));
   }
 
   /** The rows of `refs` are now on the page: later sentences come after them. */
@@ -1360,7 +1370,8 @@ const AMBER_RANK: Partial<Record<SummaryWarning['code'], number>> = { cannot_exp
 function summaryItem(w: SummaryWarning): RiskItem {
   const cls = `summary-warning ${w.code.replace(/_/gu, '-')} ${w.level === 'danger' ? 'danger takeover' : 'warn'}`;
   const rank = (w.level === 'danger' ? RED_RANK : AMBER_RANK)[w.code] ?? 5;
-  return risk(rank, cls, w.text, w.short ?? []);
+  // D974: a line with a reason shows its lead (no bracket); the reason is in the fold.
+  return { ...risk(rank, cls, w.lead ?? w.text, w.short ?? []), ...(w.lead ? { mergeKey: w.text } : {}) };
 }
 
 /**
@@ -1374,14 +1385,14 @@ function riskBox(d: Dom, tone: 'danger' | 'warning', items: readonly RiskItem[],
   const bullets: { item: RiskItem; key: string; count: number }[] = [];
   for (const item of rest) {
     // Merged only when their FULL texts are the same: two items whose bullets read alike stay two bullets.
-    const key = summaryString(item.full, appName);
+    const key = summaryString(item.mergeKey ?? item.full, appName);
     const same = bullets.find((b) => b.key === key);
     if (same) same.count++;
     else bullets.push({ item, key, count: 1 });
   }
   // Each sentence, then the rows of the values it names first (D859), inside the box.
   const leadRefs: IdRef[] = [];
-  const leadEl = d.h('p', { class: `risk-lead ${lead.cls}` }, ...summaryNodes(d, lead.full, appName, book, leadRefs));
+  const leadEl = d.h('p', { class: `risk-lead ${lead.cls}` }, ...boldFirstSentence(d, summaryNodes(d, lead.full, appName, book, leadRefs)));
   const leadRows = book.rows(d, leadRefs);
   book.place(leadRefs);
   const lis = bullets.map((b) => {
@@ -1402,8 +1413,113 @@ function riskBox(d: Dom, tone: 'danger' | 'warning', items: readonly RiskItem[],
   );
 }
 
-/** The words on the details' toggle. */
-export const DETAILS_LABELS = { show: 'Show details', hide: 'Hide details' } as const;
+/**
+ * D974: a box's lead in two parts, its first sentence in bold, then the rest. Only when the text starts with plain words
+ * and a sentence ends inside them ("Journear can’t check what this does. It could …"); otherwise as it is.
+ */
+function boldFirstSentence(d: Dom, nodes: Child[]): Child[] {
+  // The plain words at the start as one string (a summary text is often split: "… does", ".", " It could …").
+  const lead = nodes.findIndex((n) => typeof n !== 'string');
+  const words = (lead < 0 ? nodes : nodes.slice(0, lead)) as string[];
+  const [first, ...rest]: Child[] = words.length > 0 ? [words.join(''), ...(lead < 0 ? [] : nodes.slice(lead))] : nodes;
+  if (typeof first !== 'string') return nodes;
+  const end = first.search(/[.!?](?:\s|$)/u);
+  if (end < 0) return nodes;
+  const tail = first.slice(end + 1);
+  return [d.h('strong', { class: 'risk-title' }, first.slice(0, end + 1)), ...(tail ? [tail] : []), ...rest];
+}
+
+/** The words on the details' toggle (D974: it was "Show details"). */
+export const DETAILS_LABELS = { show: 'More details', hide: 'Hide details' } as const;
+
+/** D974: what the "What changes" card says. */
+export const MOVE_TEXT = Object.freeze({
+  card: 'What changes',
+  out: 'You send',
+  in: 'You get',
+  allow: 'You allow',
+  noLimit: 'No limit',
+  noLimitSub: 'all of it, now or later',
+  maybeMore: 'and maybe more',
+  atMost: 'at most',
+  atLeast: 'at least',
+  unlisted: 'Unlisted token',
+  unlistedSub: 'Not on Journear’s list',
+  checked: (symbol: string) => `Real ${symbol}, checked by Journear`,
+  to: 'To',
+  spender: 'Who gets the permission',
+  program: 'Program',
+  yourAccount: 'Your account',
+} as const);
+
+/** The words of one movement for screen readers: "You send 25 USDC", "You allow no limit on USDC". */
+export function movementName(m: SummaryMovement): string {
+  const verb = MOVE_TEXT[m.direction];
+  const what = m.token.kind === 'unlisted' ? `${m.unit} of an unlisted token` : m.unit;
+  if (m.direction === 'allow' && m.amount === null) return `${verb} no limit on ${m.token.kind === 'unlisted' ? 'an unlisted token' : m.unit}`;
+  const bound = m.bound === 'at_most' ? `${MOVE_TEXT.atMost} ` : m.bound === 'at_least' ? `${MOVE_TEXT.atLeast} ` : m.direction === 'allow' ? 'up to ' : '';
+  return `${verb} ${bound}${m.amount ?? ''} ${what}${m.maybeMore ? ` ${MOVE_TEXT.maybeMore}` : ''}`;
+}
+
+/** The letter on a token's disc: its symbol's first letter, "?" for an unlisted token (never a name the token gives itself). */
+const discLetter = (m: SummaryMovement): string => (m.token.kind === 'unlisted' ? '?' : m.token.symbol.charAt(0).toUpperCase());
+
+/** One movement's row: the disc, the token, the amount ("−25", "+4.9", "Up to 100", "No limit"). */
+function movementRow(d: Dom, m: SummaryMovement): HTMLElement {
+  const name = m.token.kind === 'unlisted' ? MOVE_TEXT.unlisted : m.token.symbol;
+  const sub = m.token.kind === 'listed' ? [icon(d, 'check', 'checked-mark'), MOVE_TEXT.checked(m.token.symbol)] : m.token.kind === 'unlisted' ? [MOVE_TEXT.unlistedSub] : [];
+  const words = /^(about |less than |a tiny amount )/u.exec(m.amount ?? '');
+  const number = words ? (m.amount as string).slice((words[1] as string).length) : m.amount;
+  const sign = m.direction === 'out' ? '−' : m.direction === 'in' ? '+' : '';
+  const bound = m.bound === 'at_most' ? MOVE_TEXT.atMost : m.bound === 'at_least' ? MOVE_TEXT.atLeast : m.direction === 'allow' && m.amount !== null ? 'up to' : null;
+  const amount =
+    m.amount === null
+      ? d.h('span', { class: 'amt allow no-limit' }, d.h('span', { class: 'amt-main' }, MOVE_TEXT.noLimit), d.h('small', {}, MOVE_TEXT.noLimitSub))
+      : d.h(
+          'span',
+          { class: `amt ${m.direction}` },
+          bound || words ? d.h('small', {}, [bound, words ? (words[1] as string).trim() : null].filter(Boolean).join(' ')) : null,
+          d.h('span', { class: 'amt-main' }, `${sign}${number} ${m.token.kind === 'unlisted' ? m.unit : ''}`.trim()),
+          m.maybeMore ? d.h('small', {}, MOVE_TEXT.maybeMore) : null,
+        );
+  return d.h(
+    'div',
+    { class: `move ${m.direction}${(m.amount ?? '').length > 14 ? ' stack' : ''}`, attrs: { role: 'group', 'aria-label': movementName(m) } },
+    d.h('span', { class: `tok ${m.token.kind}`, attrs: { 'aria-hidden': 'true' } }, discLetter(m)),
+    d.h('span', { class: 'what' }, d.h('span', { class: 'name' }, name), sub.length > 0 ? d.h('span', { class: 'move-sub' }, ...sub) : null),
+    amount,
+  );
+}
+
+/**
+ * D974: the "What changes" card. One group per direction ("You send", "You get", "You allow"), each movement a row, then
+ * who it goes to or who may take it, whole (the user's own account in words). Read only from the signed bytes
+ * (summary.movements): it repeats the sentences' facts in one place, never replaces a warning or a row.
+ */
+function movementsCard(d: Dom, moves: readonly SummaryMovement[], book: IdBook, me: string): HTMLElement {
+  const groups = (['out', 'in', 'allow'] as const).flatMap((dir) => {
+    const ms = moves.filter((m) => m.direction === dir);
+    if (ms.length === 0) return [];
+    const whos = [...new Set(ms.map((m) => m.counterparty))];
+    // Coin sent with a call goes to the program it calls: its row says "Program".
+    const program = new Set(ms.filter((m) => m.maybeMore).map((m) => m.counterparty));
+    // A long value whole in its own row (D859's id rows: the sentences show its short form); a readable name (bob.testnet)
+    // or the user's own account as it is, in an ordinary row.
+    const whoRows = whos.map((who) => {
+      const n = book.number(who);
+      const label = dir === 'allow' ? MOVE_TEXT.spender : program.has(who) ? MOVE_TEXT.program : MOVE_TEXT.to;
+      if (dir === 'in' || who === me) return rows(d, [row(d, label, MOVE_TEXT.yourAccount)], 'jp-kv move-who');
+      if (!isLongId(who)) return rows(d, [row(d, label, mono(d, who))], 'jp-kv move-who');
+      return rows(d, [row(d, n ? `${label} (${n})` : label, fullId(d, who, COUNTERPARTY_GROUPS))], 'jp-kv id-rows move-who');
+    });
+    return [d.h('div', { class: `group ${dir}` }, d.h('h3', { class: 'group-title' }, MOVE_TEXT[dir]), ...ms.map((m) => movementRow(d, m)), ...whoRows)];
+  });
+  book.place(moves.map((m) => ({ role: 'to', full: m.counterparty })));
+  return d.h('section', { class: 'moves', attrs: { 'aria-label': MOVE_TEXT.card } }, ...groups);
+}
+
+/** D974 (amends D810): why Journear can't check a request, in the fold. */
+export const WHY_LABEL = 'Why Journear can’t check it';
 
 /**
  * The technical details: a native `<details>` the user opens and closes (keyboard and screen readers get its
@@ -1430,6 +1546,8 @@ export interface ApprovalRenderContext extends NearRenderContext {
   readonly notes?: readonly (HTMLElement | null)[];
   /** First in the details (the Support ID). */
   readonly detailsExtra?: readonly (HTMLElement | null)[];
+  /** D974: the "Your account" row's value (the page's account line, as a row among the facts). */
+  readonly accountFact?: readonly Child[];
   /** The page's clock (ms): a sponsored action's "Valid until" names its date when it isn't today. */
   readonly nowMs?: number;
   /**
@@ -1592,15 +1710,23 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
     ...(label.kind === 'mismatch' ? [risk(5, 'warn partner-mismatch', sponsorText(LABEL_MISMATCH.full, appName), sponsorText(LABEL_MISMATCH.short, appName))] : []),
   ];
   // D859: every long value the window names, numbered where two share a short form (or one shares the user's own).
-  const book = new IdBook([summary.headline, ...summary.lines, ...[...red, ...amber].flatMap((it) => [it.full, it.short])], ctx.address ?? '');
+  // D974: the title is the headline without "{App} wants to" (the header names the app); every value kept.
+  const title = summaryTitle(summary.headline);
+  const book = new IdBook([title, ...summary.lines, ...[...red, ...amber].flatMap((it) => [it.full, it.short])], ctx.address ?? '');
+  // D974: what the request moves, exactly, and who to: each counterparty whole in the card, so no box repeats it.
+  const moves = summary.movements ?? [];
+  for (const m of moves) book.reserve(m.counterparty);
   // The headline's values are the first to get their rows, which come right after the red box (D809: nothing comes
   // between the headline and the red box; D814: a control change's key row comes right under it).
   const headRefs: IdRef[] = [];
   // The headline is the window's heading: a name it doesn't show reads "Unnamed app" there (D970).
-  const headlineEl = d.h('h2', { class: 'summary-headline' }, ...summaryNodes(d, summary.headline, appTitle(appName), book, headRefs));
+  const headlineEl = d.h('h2', { class: 'summary-headline' }, ...summaryNodes(d, title, appTitle(appName), book, headRefs));
   const headRows = book.rows(d, headRefs);
   const redBox = riskBox(d, 'danger', red, appName, book);
-  // The headline's rows are placed now, after the red box: only later sentences see them above.
+  // D974: the amber box right under the red one (both under the title, before anything a partner sizes).
+  const amberBox = riskBox(d, 'warning', amber, appName, book);
+  const card = moves.length > 0 ? movementsCard(d, moves, book, ctx.address ?? '') : null;
+  // The headline's rows are placed now, after the boxes and the card: only later sentences see them above.
   book.place(headRefs);
   const network = summary.network ? summaryNodes(d, summary.network, appName) : k.network ? [k.network] : null;
   const headline = amountHeadline(decoded);
@@ -1611,8 +1737,13 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   const paid = summary.fee && !summary.freeFee ? row(d, 'Network fee', ...summaryNodes(d, summary.fee, appName)) : null;
   const free = summary.fee && summary.freeFee ? row(d, 'Network fee', icon(d, 'check', 'fee-free-mark'), ...summaryNodes(d, sponsorText(summary.fee, appName), appName)) : null;
   free?.[1]?.classList.add(...(red.length > 0 ? ['fee-free', 'beside-danger'] : ['fee-free']));
-  const keyFacts = [network && row(d, 'Network', ...network), paid];
-  const lines = summary.lines.flatMap((l) => {
+  const keyFacts = [ctx.accountFact ? row(d, 'Your account', ...ctx.accountFact) : null, network && row(d, 'Network', ...network), paid];
+  // D974 (amends D859): a listed token's "real token" line goes to the fold when its row in the card says so.
+  const listed = moves.flatMap((m) => (m.token.kind === 'listed' ? [m.token.id] : []));
+  const folded = (l: SummaryText) => listed.some((id) => isRealTokenLine(l, id));
+  const foldLines = summary.lines.filter(folded).map((l) => d.h('p', { class: 'summary-line folded' }, ...summaryNodes(d, l, appName)));
+  const reasons = summary.warnings.flatMap((w) => (w.reason ? [d.h('p', { class: 'why-unchecked' }, d.h('strong', {}, `${WHY_LABEL}: `), ...summaryNodes(d, w.reason, appName))] : []));
+  const lines = summary.lines.filter((l) => !folded(l)).flatMap((l) => {
     const refs: IdRef[] = [];
     // A line with quoted words (D885): its label as a message's label is shown ("The note", "The message", as D886's
     // "The message"), then the words in their own box, never inside a sentence.
@@ -1624,7 +1755,6 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
     const p = d.h('p', { class: 'summary-line' }, ...summaryNodes(d, l, appName, book, refs));
     return withRows(d, book, p, refs);
   });
-  const amberBox = riskBox(d, 'warning', amber, appName, book);
   const view = d.h(
     'div',
     { class: 'request jp-confirm', attrs: { 'data-explainable': String(summary.explainable), ...(summary.reviewed ? { 'data-reviewed': 'true' } : {}) } },
@@ -1632,19 +1762,20 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
     // The red banners and lines right under the headline: nothing a partner sizes (the summary's lines, the number of
     // operations) can push them down (review M2).
     redBox,
+    amberBox,
+    // D974: what changes, exactly; else the amount (the confirm and sign pattern), where there is one to show.
+    card ?? (headline ? amountView(d, headline) : null),
     headRows,
-    // The amount (the confirm and sign pattern), where there is one to show.
-    headline ? amountView(d, headline) : null,
     ...lines,
     keyFacts.some(Boolean) ? rows(d, keyFacts, 'jp-kv facts summary-facts') : null,
-    amberBox,
     // Everything of Journear's, in its own order: the request's facts, then the page's notes (the test-app note, the
     // mainnet demo's banner, the out-of-policy line: alerts of every source the window has).
     ...journearAfterWarnings(k, ctx),
     // D896: the partner's own description of this exact request, attributed: after everything Journear says, every
     // warning of any source included, and only the folded details below it. Its one place, for every request.
     label.kind === 'match' ? guardedLabelBox(() => labelBox(d, label.match, appName)) : null,
-    detailsSection(d, [free ? rows(d, [free], 'jp-kv facts fee-facts') : null, ...(ctx.detailsExtra ?? []), ...k.details]),
+    // D974: after a free fee (first, D884), why Journear can't check it and a listed token's contract.
+    detailsSection(d, [free ? rows(d, [free], 'jp-kv facts fee-facts') : null, ...reasons, ...foldLines, ...(ctx.detailsExtra ?? []), ...k.details]),
   );
   // No list without rows: its rules would be drawn around nothing (approval.css "the dividers").
   return withoutEmptyLists(view);

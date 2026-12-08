@@ -43,7 +43,7 @@ import { APP_AT_START, APP_IN_LINE, appAtStart, appInLine, appTitle, shownAppNam
 import { GuardHint, coarsePointer, quietly } from './guard-hint.ts';
 import { appLogo } from './logo.ts';
 import { type GestureCheck, type PageWindow, VAULT_FRAME_NAME, childFrame, fromPartnerVault, isFramed, isUserGesture } from './page-window.ts';
-import { fullId, renderApproval, testAppNoteKind, watchOverflowing } from './render-approval.ts';
+import { DETAILS_LABELS, fullId, renderApproval, testAppNoteKind, watchOverflowing } from './render-approval.ts';
 import { windowLabelDocuments } from './render-labels.ts';
 import { renderConsent } from './render-consent.ts';
 import { sharedWalletLine } from './shared-wallet.ts';
@@ -59,8 +59,17 @@ const ACCOUNT_CHAIN_NAMES = { stellar: 'Stellar', evm: 'Ethereum-style', near: '
  * The account line (D859): "Your account: 6e5e4e…f350 (NEAR)", the short form only, hidden from screen readers, which
  * read the whole account in the details' first row (where a sighted user finds it too).
  */
-export const accountLine = (d: Dom, chain: keyof typeof ACCOUNT_CHAIN_NAMES, address: string): HTMLElement =>
-  d.h('p', { class: 'account' }, 'Your account: ', d.h('code', { class: 'mono short-id', attrs: { 'aria-hidden': 'true' } }, shortId(address)), d.h('span', { class: 'sr-only' }, ` ${address}`), ` (${ACCOUNT_CHAIN_NAMES[chain]})`);
+export const accountLine = (d: Dom, chain: keyof typeof ACCOUNT_CHAIN_NAMES, address: string): HTMLElement => d.h('p', { class: 'account' }, 'Your account: ', ...accountValue(d, chain, address));
+
+/**
+ * The account's value (D974: the window's "Your account" row, among the network and the fee): the short form, hidden
+ * from screen readers, which read the whole account; the chain after it. The details' first row has it whole.
+ */
+export const accountValue = (d: Dom, chain: keyof typeof ACCOUNT_CHAIN_NAMES, address: string): HTMLElement[] => [
+  d.h('code', { class: 'mono short-id own-account', attrs: { 'aria-hidden': 'true' } }, shortId(address)),
+  d.h('span', { class: 'sr-only' }, ` ${address}`),
+  d.h('span', { class: 'account-chain' }, ` (${ACCOUNT_CHAIN_NAMES[chain]})`),
+];
 
 /**
  * The details' Copy for the user's own account (D876): the button, its name for screen readers, and what it says after
@@ -162,7 +171,8 @@ export const MAINNET_DEMO_WHY = `This test app uses real money with keys from ${
 
 // It claims no more than holds (review of PR 80): a test app's relayed NEAR approval could still run on the real
 // network if the account exists there with the same key (D729's accepted residual), and the advice covers that case.
-export const TEST_APP_NOTE = 'This app is a test version, so it works only with test money. Don’t keep real money in this account.';
+// D974: it was "This app is a test version, so it works only with test money. Don’t keep real money in this account."
+export const TEST_APP_NOTE = 'Test app: test money only. Don’t keep real money in this account.';
 /**
  * The note for a test app's typed data that names no network (D886): the plain note's "works only with test money"
  * would be untrue next to the amber line saying the signature may work on any network. (A message or raw signing says
@@ -557,7 +567,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   const unreadable = (problem: string, app: string, address?: string): HTMLElement[] => [
     alert(d, 'danger', { class: 'danger' }, `${BRAND.company} can’t read this request, so it can’t be approved.`),
     d.h('p', { class: 'unreadable-next' }, UNREADABLE_NEXT[0], appWords(d, app, APP_IN_LINE), UNREADABLE_NEXT[1]),
-    d.h('details', { class: 'request-details unreadable-reason' }, d.h('summary', { class: 'details-toggle' }, 'Show details'), address ? accountRow(address) : null, d.h('p', { class: 'muted' }, 'Error (for support): ', d.h('code', { class: 'mono' }, problem))),
+    d.h('details', { class: 'request-details unreadable-reason' }, d.h('summary', { class: 'details-toggle' }, DETAILS_LABELS.show), address ? accountRow(address) : null, d.h('p', { class: 'muted' }, 'Error (for support): ', d.h('code', { class: 'mono' }, problem))),
   ];
 
   function showRequest(msg: WindowMessage<'hana:approve-request'>): void {
@@ -606,12 +616,13 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         header(msg, msg.queued > 1 || msg.position > 1 ? `Request ${msg.position} of ${msg.queued}` : undefined),
         // D912: right under who is asking, before anything else: the other apps that use this wallet (none: nothing).
         sharedWalletLine(d, msg.otherApps, msg.otherAppsUnknown),
-        accountLine(d, msg.chain, msg.address),
+        // D974: a request the window reads has the account as a row among its facts; one it can't keeps the line.
+        decoded ? null : accountLine(d, msg.chain, msg.address),
         msg.emailShared ? emailSharedLine(msg.appName) : null,
         // D808: the plain summary first, then the warnings and these notes (never folded), then the details, where the
         // Support ID goes. An unreadable request keeps the Support ID and the notes in view.
         decoded
-          ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, notes, detailsExtra: [accountRow(msg.address), supportId], nowMs: now(), ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}) })
+          ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), supportId], nowMs: now(), ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}) })
           : d.h('div', { class: 'request' }, supportId, ...notes, ...unreadable(problem, msg.appName, msg.address)),
         buttons('Approve', decoded !== null, msg.id),
         auto?.active ? stopAutoApproveButton(auto.label) : null,

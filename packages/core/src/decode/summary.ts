@@ -30,6 +30,7 @@ import { isDemoCheckInCall } from '../demo-check-in.ts';
 import { type ReviewedNearAccounts, type ReviewedNearCall, REVIEWED_NEAR_CONTRACTS, REVIEWED_STAMP_TITLES, reviewedNearCall, reviewedNearMessage } from '../reviewed-near-calls.ts';
 import type { AbiValue } from './abi.ts';
 import type { DecodedApproval } from './request.ts';
+import type { NearNetwork } from '../approval.ts';
 import type { DecodedEvmCall, DecodedEvmCallSite, DecodedEvmTx } from './evm.ts';
 import { JsonNumber, type StrictJsonObject, parseStrictJson } from './json.ts';
 import { nearCodeHash, nearHash58, nearKeyText, nearMethodName } from './near.ts';
@@ -98,6 +99,45 @@ export interface SummaryWarning {
   readonly text: SummaryText;
   /** One short line for this warning when it isn't the box's lead: its bullet. The full text otherwise. */
   readonly short?: SummaryText;
+  /**
+   * Why Journear can't check the request, in its own plain words ("it asks for an action Journear doesn't know"): the
+   * page shows it in the fold, under "More details" (it was the bracket in the visible line). Never a risk of its own:
+   * `lead` states the risk.
+   */
+  readonly reason?: SummaryText;
+  /** With `reason`: `text` without the bracketed reason, the line the page shows. */
+  readonly lead?: SummaryText;
+}
+
+/**
+ * One thing the request moves or allows, read exactly from the signed bytes (never an estimate). The
+ * page shows it in its "What changes" card. Only a request whose movement Journear reads in full gets one; anything
+ * else has none and reads as before.
+ */
+export interface SummaryMovement {
+  /** `out`: leaves the user's account; `in`: reaches it; `allow`: a permission for someone else to take it. */
+  readonly direction: 'out' | 'in' | 'allow';
+  /** A bound rather than an exact amount: a Stellar path payment's "at most" (out) or "at least" (in). */
+  readonly bound?: 'at_most' | 'at_least';
+  /** The network family of the request. */
+  readonly chain: 'evm' | 'stellar' | 'near';
+  /**
+   * What moves: the network's own coin (`symbol` "ETH", "XLM", "NEAR"), a token on Journear's reviewed list (its
+   * symbol and its id), or a token that isn't (its id only: never a symbol the token claims).
+   */
+  readonly token: { readonly kind: 'native'; readonly symbol: string } | { readonly kind: 'listed'; readonly symbol: string; readonly id: string } | { readonly kind: 'unlisted'; readonly id: string };
+  /** The amount as the summary shows it ("25", "about 0.1", "5,000,000"); null for a permission with no limit. */
+  readonly amount: string | null;
+  /** What follows the amount: the symbol, or "units"/"unit" for an unlisted token. */
+  readonly unit: string;
+  /** Who it goes to, or who may take it: the address, as in the signed request. */
+  readonly counterparty: string;
+  /** Always `exact` here: from the signed bytes. (An estimate would be another kind; none is built.) */
+  readonly basis: 'exact';
+  /** The request may take more than this (a program call that also sends coin: what else it does is unknown). */
+  readonly maybeMore?: true;
+  /** A permission with no (practical) limit. */
+  readonly noLimit?: true;
 }
 
 export interface ApprovalSummary {
@@ -139,6 +179,8 @@ export interface ApprovalSummary {
    * a visible grouped line. A bullet repeating such a step's control change is dropped by the page.
    */
   readonly shownSteps?: readonly number[];
+  /** What the request moves or allows, exactly; absent when Journear can't read it in full. */
+  readonly movements?: readonly SummaryMovement[];
 }
 
 export interface SummaryContext {
@@ -200,8 +242,11 @@ const cannotCheck = (level: RiskLevel, code: SummaryWarningCode, reason: string 
 });
 
 /** The risk line of a request Journear can't explain, written for someone who doesn't know Web3. */
-export const cannotTell = (level: RiskLevel, reason?: string): SummaryWarning =>
-  cannotCheck(level, 'cannot_explain', reason, 'It could take your money or tokens.', ['Journear can’t check what it does', ...because(reason)]);
+export const cannotTell = (level: RiskLevel, reason?: string): SummaryWarning => {
+  const w = cannotCheck(level, 'cannot_explain', reason, 'It could take your money or tokens.', ['Journear can’t check what it does', ...because(reason)]);
+  // D974 (amends D810): the page shows the line without its bracketed reason, and the reason in the fold.
+  return reason === undefined ? w : { ...w, reason: [reason], lead: cannotCheck(level, 'cannot_explain', undefined, 'It could take your money or tokens.', []).text };
+};
 
 /**
  * A message Journear can't read (not plain text): it can't say what signing it does. One amber box above the message
@@ -1861,7 +1906,7 @@ export const UNEXPLAINED_SUMMARY: ApprovalSummary = Object.freeze({
   lines: [],
   fee: null,
   network: null,
-  warnings: [cannotCheck('danger', 'summary_failed', 'it couldn’t read this request', 'It could take your money or tokens.', ['Journear couldn’t read this request'])],
+  warnings: [{ ...cannotCheck('danger', 'summary_failed', 'it couldn’t read this request', 'It could take your money or tokens.', ['Journear couldn’t read this request']), reason: ['it couldn’t read this request'], lead: cannotCheck('danger', 'summary_failed', undefined, 'It could take your money or tokens.', []).text }],
   explainable: false,
 }) as ApprovalSummary;
 
@@ -1871,10 +1916,159 @@ export const UNEXPLAINED_SUMMARY: ApprovalSummary = Object.freeze({
  */
 export function summarizeApproval(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSummary {
   try {
-    return summarize(decoded, ctx);
+    return withMovements(summarize(decoded, ctx), decoded, ctx);
   } catch {
     return UNEXPLAINED_SUMMARY;
   }
+}
+
+/**
+ * A summary's headline as the window's short title: the app is named in the window's header, so "{App} wants
+ * to send 25 USDC to …" reads "Send 25 USDC to …" and "{App} wants you to sign a message" "Sign a message". Every
+ * other part (the values, their roles) is kept as it is. A headline of another shape is returned unchanged.
+ */
+export function summaryTitle(headline: SummaryText): SummaryText {
+  const [app, first, ...rest] = headline;
+  if (app === undefined || typeof app === 'string' || app.kind !== 'app' || typeof first !== 'string') return headline;
+  const lead = [' wants you to ', ' wants to '].find((l) => first.startsWith(l));
+  if (lead === undefined) return headline;
+  let word = first.slice(lead.length);
+  if (lead === ' wants to ' && word.startsWith('check you in')) word = `check in${word.slice('check you in'.length)}`;
+  if (word === '') {
+    const [next, ...after] = rest;
+    if (typeof next !== 'string') return headline;
+    word = next;
+    rest.splice(0, rest.length, ...after);
+  }
+  return [word.charAt(0).toUpperCase() + word.slice(1), ...rest];
+}
+
+/**
+ * "This is the real {SYMBOL} token ({id})." exactly, for the listed token `id`: the page shows it in the fold when a
+ * movement row names that token as checked.
+ */
+export const isRealTokenLine = (line: SummaryText, id: string): boolean =>
+  line.length === 3 && typeof line[0] === 'string' && line[0].startsWith('This is the real ') && typeof line[1] !== 'string' && line[1]?.kind === 'code' && line[1].role === 'token' && line[1].text === id && line[2] === ').';
+
+/**
+ * D974 (phase 0): what a request moves or allows, read exactly from the decoded bytes. The rule: the rows are the
+ * complete set of what the request moves or allows, or their incompleteness is stated ("and maybe more") under the red or
+ * amber line that says Journear can't check the call; otherwise there are none and the window reads as before. So:
+ * an EVM send of the network's coin; an ERC-20 `transfer` (a listed token by its symbol, any other as units); an ERC-20
+ * `approve` of a listed token; NEAR transfers; one standard `ft_transfer`; a Stellar payment from the user's account, or a
+ * path payment from and to it; and coin (more than NEAR's one-yoctoNEAR security deposit) sent with a call Journear can't read ("and
+ * maybe more", only with its `cannot_explain` line). A call Journear reads that moves tokens, collectibles or permissions
+ * it doesn't model here (`transferFrom`, `setApprovalForAll`, `ft_transfer_call`, `nft_transfer`, …) gets none. The
+ * summary's text is unchanged: the movements are beside it.
+ */
+function withMovements(s: ApprovalSummary, decoded: DecodedApproval, ctx: SummaryContext): ApprovalSummary {
+  const found = exactMovement(decoded, ctx.address);
+  if (found === null) return s;
+  const movements = Array.isArray(found) ? found : [found];
+  if (movements.length === 0) return s;
+  // Coin sent with a call: only where the summary says Journear can't check that call (its red or amber line states
+  // what the card can't). A call it reads may move something the card doesn't model: then no card at all.
+  if (movements.some((m) => m.maybeMore) && !s.warnings.some((w) => w.code === 'cannot_explain')) return s;
+  return { ...s, movements };
+}
+
+function exactMovement(decoded: DecodedApproval, me: string): SummaryMovement | readonly SummaryMovement[] | null {
+  switch (decoded.kind) {
+    case 'evm_tx': {
+      const { tx, chainId } = decoded;
+      const info = evmChainInfo(chainId);
+      if (tx.to === null || !info) return null;
+      const native = (maybeMore: boolean): SummaryMovement => ({ direction: 'out', chain: 'evm', token: { kind: 'native', symbol: info.nativeSymbol }, amount: displayUnits(tx.value, EVM_NATIVE_DECIMALS), unit: info.nativeSymbol, counterparty: tx.to as string, basis: 'exact', ...(maybeMore ? { maybeMore: true as const } : {}) });
+      if (tx.data === '0x') return tx.value > 0n && !sameEvm(tx.to, me) ? native(false) : null;
+      const call = tx.call;
+      const sig = call?.signature;
+      if (tx.value === 0n && call && sig === 'transfer(address,uint256)') {
+        const recipient = abiAddr(call.args[0]);
+        const amount = abiUint(call.args[1]);
+        if (recipient === null || amount === null || amount === 0n || sameEvm(recipient, me)) return null;
+        const token = knownEvmToken(chainId, tx.to);
+        return token
+          ? { direction: 'out', chain: 'evm', token: { kind: 'listed', symbol: token.symbol, id: tx.to }, amount: displayUnits(amount, token.decimals), unit: token.symbol, counterparty: recipient, basis: 'exact' }
+          : { direction: 'out', chain: 'evm', token: { kind: 'unlisted', id: tx.to }, amount: groupDigits(amount.toString()), unit: units(amount), counterparty: recipient, basis: 'exact' };
+      }
+      if (tx.value === 0n && call && sig === 'approve(address,uint256)') {
+        const spender = abiAddr(call.args[0]);
+        const amount = abiUint(call.args[1]);
+        const token = knownEvmToken(chainId, tx.to);
+        // An unlisted token's approve may be a collectible's (ERC-721 shares the selector): no row for it.
+        if (spender === null || amount === null || amount === 0n || !token) return null;
+        const token_ = { kind: 'listed' as const, symbol: token.symbol, id: tx.to };
+        return unlimited(amount, token)
+          ? { direction: 'allow', chain: 'evm', token: token_, amount: null, unit: token.symbol, counterparty: spender, basis: 'exact', noLimit: true }
+          : { direction: 'allow', chain: 'evm', token: token_, amount: displayUnits(amount, token.decimals), unit: token.symbol, counterparty: spender, basis: 'exact' };
+      }
+      // Any other program call that sends coin with it: that coin leaves, and maybe more (kept only for a call Journear
+      // can't read: withMovements).
+      return tx.value > 0n && sig !== 'transfer(address,uint256)' && sig !== 'approve(address,uint256)' ? native(true) : null;
+    }
+    case 'near_tx':
+      return nearMovements(decoded.tx.actions, decoded.tx.receiverId, decoded.tx.signerId, decoded.network);
+    case 'stellar_tx': {
+      const env = decoded.envelope;
+      const tx = env.tx;
+      const op = tx.operations.length === 1 ? tx.operations[0] : undefined;
+      // One operation from the user's own account, the user paying its fee: anything else reads as before.
+      if (env.envelope === 'fee_bump' || !op || !isMeStellar(op.source ?? tx.source, me)) return null;
+      const pass = decoded.networkPassphrase;
+      const asset = (a: string, stroops: string, dir: AmountDirection): Pick<SummaryMovement, 'token' | 'amount' | 'unit'> => {
+        if (a === 'native') return { token: { kind: 'native', symbol: 'XLM' }, amount: displayUnits(BigInt(stroops), 7, dir), unit: 'XLM' };
+        const listed = knownStellarToken(pass, a);
+        return listed ? { token: { kind: 'listed', symbol: listed.symbol, id: a }, amount: displayUnits(BigInt(stroops), listed.decimals, dir), unit: listed.symbol } : { token: { kind: 'unlisted', id: a }, amount: displayUnits(BigInt(stroops), 7, dir), unit: 'units' };
+      };
+      const row = (direction: 'out' | 'in', a: string, stroops: string, counterparty: string, bound?: 'at_most' | 'at_least'): SummaryMovement => ({ direction, chain: 'stellar', ...asset(a, stroops, direction), counterparty, basis: 'exact', ...(bound ? { bound } : {}) });
+      switch (op.type) {
+        case 'payment':
+          return isMeStellar(op.destination, me) || BigInt(op.amount) <= 0n ? null : [row('out', op.asset, op.amount, op.destination)];
+        // A path payment to the user's own account: what leaves and what arrives. To someone else, what they receive (in
+        // another asset) isn't a row the card has: no card, the sentence says it as before.
+        case 'pathPaymentStrictReceive':
+          return isMeStellar(op.destination, me) ? [row('out', op.sendAsset, op.sendMax, op.destination, 'at_most'), row('in', op.destAsset, op.destAmount, op.destination)] : null;
+        case 'pathPaymentStrictSend':
+          return isMeStellar(op.destination, me) ? [row('out', op.sendAsset, op.sendAmount, op.destination), row('in', op.destAsset, op.destMin, op.destination, 'at_least')] : null;
+        default:
+          return null;
+      }
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * A NEAR transaction's movements (D974): transfers only (their sum, to the receiver); or one standard `ft_transfer`
+ * (the token by Journear's list or as units; the standard's one-yoctoNEAR deposit isn't a row, a larger one is); or
+ * one other call that attaches more than one yoctoNEAR ("and maybe more", kept only for a call Journear can't read).
+ * Anything else: none.
+ */
+function nearMovements(actions: readonly NearAction[], receiverId: string, signerId: string, network: NearNetwork): SummaryMovement[] | null {
+  if (actions.length === 0 || receiverId === signerId) return null;
+  const native = (yocto: bigint, maybeMore: boolean): SummaryMovement => ({ direction: 'out', chain: 'near', token: { kind: 'native', symbol: 'NEAR' }, amount: displayUnits(yocto, 24), unit: 'NEAR', counterparty: receiverId, basis: 'exact', ...(maybeMore ? { maybeMore: true as const } : {}) });
+  if (actions.every((a) => a.type === 'transfer')) {
+    const total = actions.reduce((n, a) => n + (a.type === 'transfer' ? a.deposit : 0n), 0n);
+    return total > 0n ? [native(total, false)] : null;
+  }
+  const a = actions.length === 1 ? actions[0] : undefined;
+  if (a?.type !== 'functionCall') return null;
+  const m = nearMethodName(a.methodName);
+  const args = m.text === 'ft_transfer' ? jsonArgs(a.args) : null;
+  if (m.text === 'ft_transfer' && args !== null && nearStandardShape('ft_transfer', args as StrictJsonObject) && typeof args.receiver_id === 'string' && isAmount(args.amount)) {
+    const to = args.receiver_id;
+    const n = BigInt(args.amount);
+    if (to === signerId || n === 0n) return null;
+    const token = knownNearToken(network, receiverId);
+    const ft: SummaryMovement = token
+      ? { direction: 'out', chain: 'near', token: { kind: 'listed', symbol: token.symbol, id: receiverId }, amount: displayUnits(n, token.decimals), unit: token.symbol, counterparty: to, basis: 'exact' }
+      : { direction: 'out', chain: 'near', token: { kind: 'unlisted', id: receiverId }, amount: groupDigits(n.toString()), unit: units(n), counterparty: to, basis: 'exact' };
+    return a.deposit > 1n ? [ft, native(a.deposit, false)] : [ft];
+  }
+  // Any other call that attaches more than the standard one-yoctoNEAR security deposit: that NEAR, and maybe more (kept
+  // only for a call Journear can't read: withMovements).
+  return a.deposit > 1n ? [native(a.deposit, true)] : null;
 }
 
 function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSummary {

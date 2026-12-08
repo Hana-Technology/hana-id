@@ -12196,6 +12196,9 @@ approval popup vs auto-approve", `docs/security.md` "Browser (`packages/web`)".
   The same day the Tech Lead asked for an investigation of transaction simulation (showing which tokens a request
   moves, as that example does): an outside service (Portals' Foresight was named as one to look at) or our own. It
   is a roadmap row of its own; nothing is chosen.
+- Amended 2026-12-07 by D974 (the Tech Lead's "yes to all"): the window is the shorter "at a glance" layout; the
+  headline is a short title without "{App} wants to" (the header names the app); the fold's label is "More details" /
+  "Hide details". The fold still always starts closed.
 
 ### D809. Every warning is always visible, never folded, never hideable
 - Date 2026-11-17 · Status: **decided by the user 2026-11-17**; the list below **confirmed by the user 2026-11-17** ·
@@ -12227,6 +12230,10 @@ approval popup vs auto-approve", `docs/security.md` "Browser (`packages/web`)".
   security review of 2026-11-17). Colours of the risk lines: red where the unreadable part could move value or
   control with no visible bound, amber otherwise (D810).
 - Address impact: none.
+- Amended 2026-12-07 by D974: the order is now the title, the red box, the amber box, the "What changes" card, the
+  facts; every item of this list stays above the fold, except two that move into it with D974's reasons: a "can't
+  check" line's bracketed reason (D810), and a listed token's contract and "real token" sentence (D859). The account
+  line is a row among the facts ("Your account").
 
 ### D810. A request Journear can't explain states its risk in plain words; the details always start folded
 - Date 2026-11-17 · Status: **decided by the user 2026-11-17**, **amended by the user 2026-11-17** (the details always
@@ -12322,6 +12329,9 @@ e2e approval tests build is checked never to be that fallback, so the catch can'
   leaving your account"), and its arguments are JSON the user can read when opened; a Soroban call's authorization tree
   can move tokens the summary can't weigh. **confirmed by the user 2026-11-18 (with D808–D813)**.
 - Address impact: none.
+- Amended 2026-12-07 by D974: the visible line drops its bracketed reason ("Journear can't check what this does. It
+  could take your money or tokens. If you're not sure, reject it."), its first sentence in bold; the reason is in the
+  fold as "Why Journear can't check it: {reason}". The colours, the risk and the ending are unchanged.
 
 ### D811. Plain warnings for requests that let someone spend the user's tokens
 - Date 2026-11-17 · Status: **decided by the user 2026-11-17**; the detection rules, thresholds and wording
@@ -13956,6 +13966,10 @@ Tech Lead approved on 2026-11-18. Current state: `docs/security.md` "Browser (`p
 - Address impact: none.
 - Amended 2026-11-19 by D876: whole values are shown in one piece (no groups of four; for the counterparty rows the
   Tech Lead's decision for the counterparty rows too; groups one switch away), the label above, and the details' "Your account" row has Copy.
+- Amended 2026-12-07 by D974: for a token on Journear's reviewed list (D860) whose movement the window shows, the
+  token's full contract and its "This is the real {symbol} token (…)" sentence move into the fold; the card says
+  "Real {symbol}, checked by Journear" under the token's name. Recipient, spender, program, unlisted-token and key
+  values stay whole above the fold; a movement's counterparty is whole once, in the card's row.
 
 ### D860. A reviewed list of well-known tokens: "5 USDC" instead of units
 - Date 2026-11-18 · Status: **decided by the user 2026-11-18**; details decided while building, **confirmed by the user 2026-11-18** (PR 80 approved); the review amendments of PR 80 amended while building, to confirm · Amends
@@ -28770,3 +28784,59 @@ From `next` @ `9abc0486`; not merged, not deployed.
   session key's signature: the API cannot change it); a smaller margin (the block is usually 2 to 5 s behind, but
   under RPC failover the relay can take tens of seconds: 60 s is the margin the passkey path already used).
 - Address impact: **none.** No path, key or nonce form changes; only which requests are relayed.
+
+### D974. Cleaner approval windows, phase 0: the "at a glance" layout from exact movements
+- Date 2026-12-07 · Status: **decided by the Tech Lead 2026-12-07** ("yes to all" on the design with mockups); the
+  wording table (current to shipped, with screenshots of the built windows) goes to the Tech Lead for a final ok
+  before merge · Amends D808, D809, D810, D859 · Built on `feat/approval-windows-glance`:
+  `packages/core/src/decode/summary.ts` (`SummaryMovement`, `ApprovalSummary.movements`, `summaryTitle`,
+  `isRealTokenLine`, a warning's `reason` and `lead`), `packages/web/src/auth/render-approval.ts` (`movementsCard`,
+  `movementRow`, `movementName`, `MOVE_TEXT`, `WHY_LABEL`, `boldFirstSentence`, `DETAILS_LABELS`, `IdBook.reserve`),
+  `auth/approve-page.ts` (`accountValue`, `TEST_APP_NOTE`), `auth/css/approval.css`; tests
+  `packages/core/test/approval-movements.test.ts`, `packages/web/test/auth/approval-glance.test.ts`,
+  `apps/e2e/tests/approval-glance.spec.ts`, the contrast pairs in `packages/brand/test/brand.test.ts`.
+- Decision (the layout as designed): who is asking (logo, name, website); a short title (the headline without
+  "{App} wants (you) to", every value kept: `summaryTitle`); the red box, then the amber box, right under the title,
+  each led by its first sentence in bold; a "What changes" card with groups "You send", "You get", "You allow", one row
+  per movement (a lettered disc, never a picture the token supplies: its symbol's first letter, "?" for an unlisted
+  token; the amount, "−" in red for out, "+" in green for in, "at most", "at least", "up to", "No limit" with "all of
+  it, now or later", "and maybe more" for coin sent with a call Journear can't read), then the recipient, spender or
+  program whole ("Your account" for the user's own); the rows "Your account", "Network", "Network fee"; the notes
+  (the test-app note now "Test app: test money only. Don't keep real money in this account."); one closed fold, "More
+  details" / "Hide details"; Reject / Approve. No dollar values.
+- The movements are exact, read only from the signed bytes, beside the summary's text (which is unchanged). **The
+  rule** (after the security review of PR 224, M1): a card appears only if its rows are the complete set of what the
+  request moves or allows, or their incompleteness is stated in the card ("and maybe more") under the red or amber line
+  that says Journear can't check the call; otherwise there is no card and the window reads as before (title and lines
+  intact). So: an EVM send of the coin; an ERC-20 `transfer` (a listed token by symbol and decimals, any other as "N
+  units"); an ERC-20 `approve` of a listed token (an unlisted one may be a collectible: no row, its warning as before);
+  NEAR transfers (summed); one standard `ft_transfer` (the standard's one-yoctoNEAR deposit isn't a row, a larger one
+  is); a Stellar payment from the user's own account, or a path payment from and to it ("at most" out, "at least" in),
+  fee paid by the user; and coin sent with a call Journear can't read (a `cannot_explain` line, or no decoded call), as
+  "and maybe more", never NEAR's one-yoctoNEAR security deposit. **No card** for: a call Journear reads that moves
+  tokens, collectibles or permissions it doesn't model here (`transferFrom`, `setApprovalForAll`, `increaseAllowance`,
+  `permit`, `ft_transfer_call`, `nft_transfer`, `nft_approve`, any other NEAR call it reads, whatever it attaches); a
+  path payment to someone else; several operations or actions; sponsored EVM batches; typed data, messages and raw
+  signing. A test over every window fixture holds the rule: a token, collectible, spender or permission the summary
+  names is a row's, or there is no card.
+- Moved into the fold, and why that is allowed: (1) a "can't check" line's bracketed reason (D810): the visible line
+  still states the risk and its colour; the reason is Journear's own explanation, not a fact about the request;
+  (2) a listed token's contract and its "real token" sentence (D859): the token is matched on Journear's reviewed list
+  by exactly that contract on exactly that network (D860), so "Real USDC, checked by Journear" states the same fact; an
+  unlisted or look-alike token keeps its contract and its warning in view. Nothing else moves; every warning stays in
+  view (a test over every fixture holds it). (1) covers every line built by `cannotTell` with a reason, the amber
+  `contract_creation` line ("it creates a new program Journear can't read") included. A "can't check" item shown as a
+  bullet rather than a box's lead keeps its bracketed reason (it errs towards more words); left as it is.
+- Not in this phase (decided, separate work): Sodax swaps as exact rows for every app (it removes a red line and needs
+  the vault to bind the receiver for live apps: its own branch and security review); estimates from simulation
+  (parked; the card can take an "estimate" group later, no estimate wording ships); the consent window (mockups
+  first); EIP-2612 permit and Permit2 signatures, Soroban SEP-41 transfers and approvals, and Stellar offers as card
+  rows (their warnings and sentences are unchanged and in view).
+- Not changed: what is decoded, what the vault checks and signs, the approval digest, the protocol messages, the
+  Approve guard (D36, D113), auto-approve and its paused line (D971), the partner labels box (D896), the free fee in the
+  fold (D884). The auth pages are not part of the SDK packages. `@hana-id/core` is packed, so partners' type
+  declarations gain, additively: `ApprovalSummary.movements` (optional), `SummaryWarning.reason` and `.lead`
+  (optional), and the exports `SummaryMovement`, `summaryTitle`, `isRealTokenLine`. No version bump: 0.5.3 is not yet
+  published (the precedent of D881's item 8: no bump while a release isn't with partners); its release notes in
+  `docs/integration.md` say it ("Added, types only").
+- Address impact: none. No path, key or derivation changes.

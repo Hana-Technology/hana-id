@@ -1303,6 +1303,24 @@ describe('POST /v1/wallets/early-addresses/discarded', () => {
     expect((await events('early_addresses_discarded', t.scope)).map((e) => JSON.parse(e.detail_json as string).reason)).toEqual(['timeout']);
   });
 
+  it('`page_closed` is taken and counted but never alerts alone; past the hour’s budget one burst alert for it; it never uses up the budget real failures alert from', async () => {
+    const s = await setup();
+    expect(await json(await discard(s, discardBody(s, await looked(s), ['evm'], 'page_closed')))).toEqual({ reported: true });
+    expect(await events('early_addresses_discarded', s.scope)).toEqual([]);
+    // The rest of the hour's page_closed budget, then one more: one burst alert, reason page_closed; a second, none more.
+    for (let i = 1; i < DISCARD_ALERTS_PER_HOUR; i++) await limiter(env, `instant-signin:alerts:${s.app.id}`).hit([{ name: 'discarded_page_closed:hour', windowMs: HOUR, max: DISCARD_ALERTS_PER_HOUR }]);
+    expect(await events('early_addresses_discarded', s.scope)).toEqual([]);
+    await discard(s, discardBody(s, await looked(s), ['evm'], 'page_closed'));
+    await discard(s, discardBody(s, await looked(s), ['evm'], 'page_closed'));
+    const alerts = await events('early_addresses_discarded', s.scope);
+    expect(alerts).toHaveLength(1);
+    expect(JSON.parse(alerts[0]!.detail_json as string)).toMatchObject({ burst: true, reason: 'page_closed', max: DISCARD_ALERTS_PER_HOUR });
+    // A real failure in the same hour still raises its own per-wallet alert.
+    await discard(s, discardBody(s, await looked(s), ['evm'], 'other'));
+    const after = (await events('early_addresses_discarded', s.scope)).map((e) => JSON.parse(e.detail_json as string));
+    expect(after.filter((d) => !d.burst)).toEqual([expect.objectContaining({ reason: 'other', sentToPage: true })]);
+  });
+
   it('from an app that hasn’t opted in (D988) a discard report is impossible: refused quietly, no alert', async () => {
     const s = await setup();
     expect(await json(await discard(s, discardBody(s, await looked(s, 'stellar,evm', 'stellar,evm', false), ['evm'], 'timeout')))).toEqual({ reported: true });

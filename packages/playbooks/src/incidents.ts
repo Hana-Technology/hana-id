@@ -1534,7 +1534,7 @@ const earlyAddressesDiscarded: Playbook = {
   summary:
     "An `early_addresses_discarded` security event: a partner page was sent a wallet's early addresses, and the sign-in then ended some other way than with the key confirming them (a mismatch, a moved path, a failed key check, a timeout or another error). The page was told to discard them.",
   signals: [
-    "An `early_addresses_discarded` row in the admin's security events: the app, the scope, the chains, `sentToPage: true` and `reason` (`mismatch`, `path_moved`, `pairing_failed`, `identity_unchecked`, `timeout` or `other`). At most one per wallet, reason and day; past 20 an hour for one app, one `burst` row for that app and hour instead. Only chains the vault's lookup had answered `confirmed` (the only ones ever sent to a page) are taken.",
+    "An `early_addresses_discarded` row in the admin's security events: the app, the scope, the chains, `sentToPage: true` and `reason` (`mismatch`, `path_moved`, `pairing_failed`, `identity_unchecked`, `timeout` or `other`). At most one per wallet, reason and day; past 20 an hour for one app, one `burst` row for that app and hour instead. A closed tab (`page_closed`) never makes a row alone: only past 20 in an hour for one app, one `burst` row with that reason (many people leaving mid sign-in, worth a look at the app). Only chains the vault's lookup had answered `confirmed` (the only ones ever sent to a page) are taken.",
   ],
   impact: [
     '`mismatch` or `path_moved`: the addresses the page had may have been wrong. A partner that follows the rules only showed them as not yet confirmed and has dropped them; a partner that acted on them early may have used a wrong address.',

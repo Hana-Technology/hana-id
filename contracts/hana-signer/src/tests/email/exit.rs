@@ -446,7 +446,7 @@ fn set_exit_clients_waits_the_governance_delay_and_reserves_at_once() {
     let cfg = c.get_config();
     assert_eq!(cfg.exit_clients, Vec::<(String, String)>::new());
     assert_eq!(cfg.pending_exit_clients, vec![PendingSharedClient { provider: "google".into(), aud: EXIT_G.into(), effective_at_ms: NOW_MS + GOV_DELAY_MS }]);
-    assert_eq!(events(), vec![ev13("exit_clients_set", json!({"exit_clients": [], "pending_exit_clients": [{"provider": "google", "aud": EXIT_G, "effective_at_ms": NOW_MS + GOV_DELAY_MS}]}))]);
+    assert_eq!(events(), vec![ev14("exit_clients_set", json!({"exit_clients": [], "pending_exit_clients": [{"provider": "google", "aud": EXIT_G, "effective_at_ms": NOW_MS + GOV_DELAY_MS}]}))]);
     // Not in force before its time, in force at it (the view counts matured entries before anyone folds them).
     ctx(ANYONE, EXIT_MS - 1);
     assert!(c.get_config().exit_clients.is_empty());

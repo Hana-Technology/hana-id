@@ -24,8 +24,14 @@ import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** Files outside contracts/ that the Rust tests read (contracts/integration-tests/tests/common/mod.rs). */
-export const RUST_EXTERNAL_INPUTS = ['scripts/lib/contract.ts', 'apps/api/src/gas.ts', 'apps/api/src/relayer-config.ts'];
+/** Files outside contracts/ that the Rust tests read (contracts/integration-tests/tests/common/mod.rs; the wallet
+ * fingerprint vectors, contracts/hana-signer/src/tests/email/fingerprints.rs). */
+export const RUST_EXTERNAL_INPUTS = [
+  'scripts/lib/contract.ts',
+  'apps/api/src/gas.ts',
+  'apps/api/src/relayer-config.ts',
+  'packages/core/test/vectors/wallet-fingerprint-v1.json',
+];
 
 /** A change to these runs every job: they decide what CI runs. */
 export const CI_FILES = ['.github/workflows/ci.yml', 'scripts/ci-changes.mjs'];

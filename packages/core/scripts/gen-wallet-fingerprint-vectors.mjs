@@ -245,6 +245,25 @@ const noncePreimage = Buffer.concat([ascii('hana-id/session/v1'), str(SIGNER), s
 const createPayload = Buffer.concat([ascii('hana-id-create-v1:'), sha256(noncePreimage)]);
 const sPlusL = Buffer.concat([goodSig.subarray(0, 32), bigToLe32(leToBig(goodSig.subarray(32)) + L)]);
 const identityPoint = Buffer.concat([Buffer.from([1]), Buffer.alloc(31)]);
+// D987: the other Ed25519 keys the contract refuses as session keys, each with the trivial signature R = identity,
+// S = 0 (NEAR's env::ed25519_verify accepts that signature for the identity point and any message): the other seven
+// small-order points in their canonical encodings, the two x = 0 points with the sign bit set, and encodings with
+// y >= p = 2^255 - 19 (non-canonical).
+const le = (h) => Buffer.from(h, 'hex');
+const ff = (first, last) => Buffer.concat([Buffer.from([first]), Buffer.alloc(30, 0xff), Buffer.from([last])]);
+const weakKeys = [
+  ['a small-order public key of order 2 (y = p - 1)', ff(0xec, 0x7f)],
+  ['a small-order public key of order 4 (y = 0)', Buffer.alloc(32)],
+  ['a small-order public key of order 4 (y = 0, x negative)', Buffer.concat([Buffer.alloc(31), Buffer.from([0x80])])],
+  ['a small-order public key of order 8 (26e8...05)', le('26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05')],
+  ['a small-order public key of order 8 (26e8...85)', le('26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85')],
+  ['a small-order public key of order 8 (c717...7a)', le('c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a')],
+  ['a small-order public key of order 8 (c717...fa)', le('c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa')],
+  ['a non-canonical key: the identity point with the sign bit set', Buffer.concat([Buffer.from([1]), Buffer.alloc(30), Buffer.from([0x80])])],
+  ['a non-canonical key: the order-2 point with the sign bit set', ff(0xec, 0xff)],
+  ['a non-canonical key: y = p (the order-4 point y = 0)', ff(0xed, 0x7f)],
+  ['a non-canonical key: y = p + 1 (the identity point)', ff(0xee, 0x7f)],
+];
 const refusedSignatures = [
   ['the same payload signed at counter 1 (what derive_key would take)', SESSION_PK, sign(null, sessionMsg(1, threePayload), seedKey(SESSION_SEED)), 'refused', 'refused'],
   [
@@ -255,8 +274,9 @@ const refusedSignatures = [
     'refused',
   ],
   ['the right message signed by another key (seed [10; 32])', SESSION_PK, sign(null, threeMessage, seedKey(Buffer.alloc(32, 10))), 'refused', 'refused'],
-  ['the valid signature with S + L (a non-canonical S)', SESSION_PK, sPlusL, 'refused', 'to_be_pinned_by_piece_2'],
-  ['a small-order public key (the identity point) with the trivial signature R = identity, S = 0', identityPoint, Buffer.concat([identityPoint, Buffer.alloc(32)]), 'refused', 'to_be_pinned_by_piece_2'],
+  ['the valid signature with S + L (a non-canonical S)', SESSION_PK, sPlusL, 'refused', 'refused'],
+  ['a small-order public key (the identity point) with the trivial signature R = identity, S = 0', identityPoint, Buffer.concat([identityPoint, Buffer.alloc(32)]), 'refused', 'refused'],
+  ...weakKeys.map(([title, key]) => [`${title}, with the trivial signature`, key, Buffer.concat([identityPoint, Buffer.alloc(32)]), 'refused', 'refused']),
 ].map(([title, pk, signature, typescript, contract]) => ({
   title,
   write: 'three',

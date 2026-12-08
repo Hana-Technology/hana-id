@@ -71,7 +71,7 @@ describe('path rules', () => {
   });
 
   it('the files the Rust tests read outside contracts/: both', () => {
-    for (const f of ['scripts/lib/contract.ts', 'apps/api/src/gas.ts', 'apps/api/src/relayer-config.ts']) {
+    for (const f of ['scripts/lib/contract.ts', 'apps/api/src/gas.ts', 'apps/api/src/relayer-config.ts', 'packages/core/test/vectors/wallet-fingerprint-v1.json']) {
       expect(classify(f), f).toEqual({ rust: true, web: true });
     }
   });
@@ -181,6 +181,12 @@ describe('base commit', () => {
     expect(fork).toMatch(/^[0-9a-f]{40}$/u);
   });
 
+  it('a change to the wallet fingerprint vectors alone runs the Rust jobs (the contract’s unit tests read the file) and the web jobs', () => {
+    const good = repo();
+    commit('packages/core/test/vectors/wallet-fingerprint-v1.json');
+    expect(run({ ...push, CI_BASE: good }).outputs).toEqual({ rust: 'true', web: 'true', evm: 'false', playwright_args: '' });
+  });
+
   it('a push to next measures from its own last good run; all three browsers after a merge, Chromium on a PR (D857)', () => {
     const good = repo();
     commit('apps/api/src/login.ts');
@@ -217,7 +223,7 @@ describe('the Rust tests’ inputs outside contracts/', () => {
         found.add([...(m[1] ?? '').matchAll(/\.join\("([^"]+)"\)/gu)].map((j) => j[1]).join('/'));
       }
     }
-    expect([...found].sort()).toEqual(['apps/api/src/gas.ts', 'apps/api/src/relayer-config.ts', 'scripts/lib/contract.ts']);
+    expect([...found].sort()).toEqual(['apps/api/src/gas.ts', 'apps/api/src/relayer-config.ts', 'packages/core/test/vectors/wallet-fingerprint-v1.json', 'scripts/lib/contract.ts']);
     for (const f of found) expect(classify(f).rust, f).toBe(true);
   });
 

@@ -20,7 +20,9 @@
 // addresses are worked out from PRK and PRK is zeroed at once: it is never kept, no 5-minute timer starts, no key screen
 // or key word is shown, and the addresses go to the Addresses tab. Any key afterwards takes a new sign-in.
 // A difference between an address on record and the wallet's own is reported to Journear's staff, once, on either path
-// (`POST /v1/home/address-mismatch`); the page doesn't wait for or depend on the report.
+// (`POST /v1/home/address-mismatch`); the page doesn't wait for or depend on the report. The same difference also
+// withdraws that chain's instant sign-in fingerprint (`POST /v1/home/fingerprint-withdraw`, one per differing chain,
+// naming the wallet's own address there, D982); nothing on the page changes for it.
 //
 // SECURITY (what holds a secret, and for how long):
 // - PRK, the secret every chain key comes from: one Uint8Array, zeroed HOME_PRK_LIFETIME_MS (5 minutes) after the
@@ -203,7 +205,7 @@ export interface HomeExportDeps {
   win: PageWindow;
   env: HanaEnv;
   d: Dom;
-  api: Pick<HomeApi, 'login' | 'reportAddressMismatch'>;
+  api: Pick<HomeApi, 'login' | 'reportAddressMismatch' | 'withdrawFingerprint'>;
   relay: Pick<AuthApi, 'readRelay'>;
   near: NearReader;
   jwks: (kid: string) => Promise<Jwk | null>;
@@ -852,6 +854,10 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
           const chains = [...new Set(s.addresses.filter((a) => !sameAddress(a.chain, a.address, opened[a.chain])).map((a) => a.chain))];
           // Not tracked as the page's own work: a report that never answers holds nothing up.
           void deps.api.reportAddressMismatch(live.identity, { scopeId: p.scopeId, chains, outcome: stopped ? 'stopped' : 'shown', path: linked ? 'root' : 'own', source: result === answered ? 'api' : 'near' }).catch(() => {});
+          // D982 (instant sign-in spec, "Passport Home" item 3): the same report also withdraws each differing chain's
+          // fingerprint row, naming the address worked out here; the API changes the row only if its own address
+          // differs from this one. One call per chain, fire and forget, whichever way the page went.
+          for (const chain of chains) void deps.api.withdrawFingerprint(live.identity, { scopeId: p.scopeId, chain, address: opened[chain] }).catch(() => {});
         }
         if (stopped) {
           return refuse(plainProblem('address_mismatch', p.forAddresses ? (s.sharedScope ? HOME_SHOW_TEXT.mismatchStoppedShared : HOME_SHOW_TEXT.mismatchStopped) : undefined));

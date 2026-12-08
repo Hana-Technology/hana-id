@@ -2084,6 +2084,11 @@ export class Vault {
         this.memoryPins.set(ik, root);
         await this.store?.put(key(ik), { v: 1, t: 'root-pin', root });
       },
+      // D982: memory first (at once), then this app's record store; another app's pin has another key and stays.
+      delete: async (ik) => {
+        this.memoryPins.delete(ik);
+        await this.store?.delete(key(ik));
+      },
     };
   }
 

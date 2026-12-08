@@ -34,6 +34,7 @@ import { openRecordStore } from '../../src/vault/record.ts';
 import { AFTERWORD_MS, EMAIL_CONSENT_ROUNDS, LOGIN_PENDING_MS, PIN_READ_TIMEOUT_MS, RECENT_LINK_MS } from '../../src/vault/login.ts';
 import { ACCOUNT_CACHE_MS } from '../../src/vault/vault.ts';
 import {
+  APP_ID,
   Browser,
   EMAIL_ENV,
   EMAIL_SUB,
@@ -838,8 +839,13 @@ describe('D864: the email that waits to join a wallet cancels the link itself', 
     members(b)[0]!.active = true;
     await answer(t, run, 2, { idToken: await proof(), as: 'proof' });
     expect(await notice(t, run, 4)).toEqual({ t: 'link_cancel', outcome: 'now_active' });
+    const store = await openRecordStore(b.idb);
+    const pinKey = `pin|${ENV.signer}|${APP_ID}|${SCOPE}|${hex(ik(E))}`;
+    await store.put(pinKey, { v: 1, t: 'root-pin', root: hex(ik(G)) });
     await answer(t, run, 4, { choice: 'remove' });
     const r = (await notice(t, run, 6)) as Extract<FollowNotice, { t: 'member_remove' }>;
+    // D982 ("Clearing a pin"): a removal started from the vault's own notice forgets this identity's pin first.
+    expect(await store.get(pinKey)).toBeUndefined();
     const c = (r.prove as unknown as { commitment: { action: string; rootIk: string; memberIk: string; epoch: number; salt: number[] } }).commitment;
     expect(c).toMatchObject({ action: 'unlink', rootIk: hex(ik(G)), memberIk: hex(ik(E)), epoch: 1 });
     const nonce = linkChangeNonce(ENV.signer, SCOPE, 'unlink', fromHex(c.rootIk), fromHex(c.memberIk), c.epoch, Uint8Array.from(c.salt));
@@ -1276,6 +1282,100 @@ describe('D865: an active member’s own notice, and its removal of itself', () 
     await answer(m.t, m.run, 2, { error: 'email_cancelled' });
     expect((await m.pending).error?.code).toBe('login_cancelled');
     expect(m.b.backend.count('/v1/login')).toBe(0);
+  });
+
+  describe('D982 (instant sign-in, “Clearing a pin”): “I didn’t do this” forgets this identity’s pinned root', () => {
+    const pinKey = (app: string) => `pin|${ENV.signer}|${app}|${SCOPE}|${hex(ik(E))}`;
+    const PIN = { v: 1 as const, t: 'root-pin' as const, root: hex(ik(G)) };
+
+    /** An email login of E in the tab `t` of `b`, up to the member notice (slot 2). */
+    async function emailLoginIn(b: Browser, t: Tab) {
+      const pending = t.request('hana_login', { method: 'email' });
+      pending.catch(() => undefined);
+      const run = await popupHello(t);
+      await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await issuer.token(emailClaims(run.params, {}, t.browser.timers.now)) });
+      expect((await notice(t, run, 2)).t).toBe('member_link');
+      return { run, pending };
+    }
+
+    it('kept through a logout; gone from the store and the vault’s memory at “I didn’t do this”, even with the removal unfinished', async () => {
+      const b = emailBrowser();
+      b.backend.opened.add(hex(ik(G)));
+      b.backend.link(G, E, { active: true, effectiveAtMs: SINCE });
+      const t = await tab(b);
+      const store = await openRecordStore(b.idb);
+      // "That was me": the sign-in opens G's wallet and pins G for E (memory and store).
+      const one = await emailLoginIn(b, t);
+      await answer(t, one.run, 2, { choice: 'keep' });
+      expect((await one.pending).error).toBeUndefined();
+      for (let i = 0; i < 50 && (await store.get(pinKey(APP_ID))) === undefined; i++) await new Promise((r) => setTimeout(r, 10));
+      expect(await store.get(pinKey(APP_ID))).toEqual(PIN);
+      // Signing out keeps it.
+      expect((await t.request('hana_logout')).error).toBeUndefined();
+      expect(await store.get(pinKey(APP_ID))).toEqual(PIN);
+      // "I didn't do this": the pin goes at once, before the removal's proof (never given here).
+      const two = await emailLoginIn(b, t);
+      await answer(t, two.run, 2, { choice: 'remove' });
+      expect((await two.pending).error?.code).toBe('login_cancelled');
+      expect((await notice(t, two.run, 4)).t).toBe('member_remove');
+      expect(await store.get(pinKey(APP_ID))).toBeUndefined();
+      // And from the vault's memory: a primary that now says own for E isn't held against a pin (no second-provider
+      // read for it, no path_disputed). That's the pin rule's own residual once cleared (the spec's "Clearing a pin").
+      b.backend.viewLies.set(EMAIL_ENV2.rpc, (method, args) =>
+        method === 'get_identity' && args.provider === E.provider && args.sub === E.sub ? { key: hex(ik(E)), status: 'own', opened: false, account_epoch: 0 } : undefined,
+      );
+      const fallbackReads = () => b.backend.rpcCalls.filter((c) => c.endpoint === RPC_FALLBACK && c.params.method_name === 'get_identity').length;
+      const before = fallbackReads();
+      const pending = t.request('hana_login', { method: 'email' });
+      const run = await popupHello(t);
+      await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await issuer.token(emailClaims(run.params, {}, t.browser.timers.now)) });
+      const reply = await pending;
+      expect(reply.error?.data).not.toMatchObject({ reason: 'path_disputed' });
+      expect(fallbackReads()).toBe(before);
+    });
+
+    it('only this app’s pin: another partner site’s pin for the same identity is neither read nor deleted', async () => {
+      const b = emailBrowser();
+      b.backend.opened.add(hex(ik(G)));
+      b.backend.link(G, E, { active: true, effectiveAtMs: SINCE });
+      const store = await openRecordStore(b.idb);
+      await store.put(pinKey('app_other'), { v: 1, t: 'root-pin', root: hex(ik(G)) });
+      const m = await memberLoginOn(b);
+      expect((await notice(m.t, m.run, 2)).t).toBe('member_link');
+      await answer(m.t, m.run, 2, { choice: 'remove' });
+      expect((await m.pending).error?.code).toBe('login_cancelled');
+      expect((await notice(m.t, m.run, 4)).t).toBe('member_remove');
+      expect(await store.get(pinKey(APP_ID))).toBeUndefined();
+      expect(await store.get(pinKey('app_other'))).toEqual(PIN);
+    });
+
+    it('a pin that can’t be deleted (storage failing) doesn’t stop the removal', async () => {
+      const b = emailBrowser();
+      b.backend.opened.add(hex(ik(G)));
+      b.backend.link(G, E, { active: true, effectiveAtMs: SINCE });
+      b.openStore = async () => {
+        const store = await openRecordStore(b.idb);
+        return { ...store, delete: (key: string) => (key.startsWith('pin|') ? Promise.reject(new Error('blocked')) : store.delete(key)) };
+      };
+      const m = await memberLoginOn(b);
+      expect((await notice(m.t, m.run, 2)).t).toBe('member_link');
+      await answer(m.t, m.run, 2, { choice: 'remove' });
+      expect((await m.pending).error?.code).toBe('login_cancelled');
+      expect((await notice(m.t, m.run, 4)).t).toBe('member_remove');
+    });
+
+    it('“That was me” keeps it', async () => {
+      const b = emailBrowser();
+      b.backend.opened.add(hex(ik(G)));
+      b.backend.link(G, E, { active: true, effectiveAtMs: SINCE });
+      const store = await openRecordStore(b.idb);
+      await store.put(pinKey(APP_ID), PIN);
+      const m = await memberLoginOn(b);
+      expect((await notice(m.t, m.run, 2)).t).toBe('member_link');
+      await answer(m.t, m.run, 2, { choice: 'keep' });
+      expect((await m.pending).error).toBeUndefined();
+      expect(await store.get(pinKey(APP_ID))).toEqual(PIN);
+    });
   });
 });
 

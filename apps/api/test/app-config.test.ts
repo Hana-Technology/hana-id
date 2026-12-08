@@ -69,19 +69,71 @@ describe('GET /v1/app (batch B)', () => {
     expect(await body(res)).not.toHaveProperty('timings');
   });
 
-  it('reads get_config only when the scope needs a shared client, after get_scope', async () => {
+  it('D979: reads get_config beside get_scope; it counts only when the scope needs a shared client', async () => {
     clearViewCaches();
     const app = await seedApp();
     const own = newAud();
     const near = chain({ [own]: app.scope });
     near.views.get_scope = (a) => ({ id: a.scope_id, owners: [], clients: [['google', own]], pending: [], action_nonce: 0, allow_shared: true });
     expect(await body(await get(appHeaders(app)))).toMatchObject({ google: { clientId: own, mode: 'own' } });
-    expect(near.viewCalls.map((c) => c.method)).toEqual(['get_scope']);
+    expect(near.viewCalls.map((c) => c.method)).toEqual(['get_scope', 'get_config']);
+    // The app's own client: a get_config that can't be read changes nothing.
+    clearViewCaches();
+    near.viewCalls.length = 0;
+    near.views.get_config = () => {
+      throw new Error('config view down');
+    };
+    const res = await get(appHeaders(app));
+    expect(res.status).toBe(200);
+    expect(await body(res)).toMatchObject({ google: { clientId: own, mode: 'own' } });
     clearViewCaches();
     const shared = newAud();
     const other = chain({}, { shared: [shared], allowShared: [app.scope] });
     expect(await body(await get(appHeaders(app)))).toMatchObject({ google: { clientId: shared, mode: 'shared' } });
     expect(other.viewCalls.map((c) => c.method)).toEqual(['get_scope', 'get_config']);
+  });
+
+  it('D979: an app with its own client never waits on get_config (a web client: not read at all; a scope client: not awaited)', async () => {
+    clearViewCaches();
+    const app = await seedApp();
+    const own = newAud();
+    const near = chain({ [own]: app.scope });
+    near.views.get_scope = (a) => ({ id: a.scope_id, owners: [], clients: [['google', own]], pending: [], action_nonce: 0, allow_shared: true });
+    // get_config hangs until released: an answer that waited on it would never come.
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    near.onView = (method) => (method === 'get_config' ? held : undefined);
+    const pending: Promise<unknown>[] = [];
+    const exec = { waitUntil: (p: Promise<unknown>) => void pending.push(p), passThroughOnException: () => undefined, props: {} } as unknown as ExecutionContext;
+    const res = await Promise.race([call('/v1/app', { headers: appHeaders(app), exec }), new Promise<'waited'>((r) => setTimeout(() => r('waited'), 1_000))]);
+    expect(res).not.toBe('waited');
+    expect(await body(res as Response)).toMatchObject({ google: { clientId: own, mode: 'own' } });
+    // Its read is handed to waitUntil, so it still settles (the isolate's shared read is never left hanging).
+    expect(pending.length).toBeGreaterThan(0);
+    release();
+    await Promise.all(pending);
+    // A web client of the app's own: get_config isn't read at all.
+    clearViewCaches();
+    near.viewCalls.length = 0;
+    near.onView = undefined;
+    await setWebClient(app.id, own);
+    expect(await body(await get(appHeaders(app)))).toMatchObject({ google: { clientId: own, mode: 'own' } });
+    expect(near.viewCalls.map((c) => c.method)).toEqual(['get_scope']);
+  });
+
+  it('D979: get_scope failing is 502 near_unavailable whatever get_config does, and both are settled first', async () => {
+    clearViewCaches();
+    const app = await seedApp();
+    const near = chain({}, { allowShared: [app.scope] });
+    near.views.get_scope = () => {
+      throw new Error('scope view down');
+    };
+    near.views.get_config = () => {
+      throw new Error('config view down');
+    };
+    const res = await get(appHeaders(app));
+    expect([res.status, (await body(res)).code]).toEqual([502, 'near_unavailable']);
+    expect(near.viewCalls.map((c) => c.method).sort()).toEqual(['get_config', 'get_scope']);
   });
 
   it('a get_config that fails is 502 when the shared client is needed; an email-only app never uses it', async () => {

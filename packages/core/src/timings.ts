@@ -53,8 +53,12 @@ export const LOGIN_TIMING_STAGES = [
   // API: the time the token sat in the relay slot before the vault's read answered (about 0 while the vault
   // long-polls; more when its poll was between requests).
   'relayHeld',
-  // Vault: `verify` the token check (with Google's JWKS fetch when it isn't cached) and, for a Google sign-in in an
-  // app with email login, google-match at the email issuer and any screen it leads to;
+  // Vault: `verify` the token check (with Google's JWKS fetch when it isn't cached: since D979 that fetch starts while
+  // the user is at Google, so only what is left of it when the token arrives falls here) and, for a Google sign-in in
+  // an app with email login, google-match at the email issuer and any screen it leads to (slot 1's read of the access
+  // token runs beside the token check, inside this stage, D979; and the path reads below start beside google-match,
+  // D980: the part of them done by then is hidden in this stage, only what is left falls in `chain`; laps between
+  // marks, so nothing is counted twice or negative);
   // `scopeWait` the wait for the registry scope check; `chain` everything from there to the CKD answer: the reads that
   // choose the path (`get_identity`, and for a member, a changed pin or a link made now, the same path confirmed on
   // both NEAR providers side by side, D263, so the slower provider sets the pace), a member's notice and its answer,
@@ -76,8 +80,9 @@ export const LOGIN_TIMING_DETAILS = [
   /**
    * Inside `app`: the GET /v1/app request the login waited for, on the vault's clock (it may have started before the
    * login, so it can be longer than `app`), and the API's own total and phases: `Gate` (the app row and the IP
-   * limiter), `Settings` (the settings and login-methods rows), `Chain` (the registry views, `get_scope` and, for a
-   * shared client, `get_config`, read side by side with the settings).
+   * limiter), `Settings` (the settings and login-methods rows), `Chain` (the registry views, `get_scope` and
+   * `get_config` side by side since D979 for an app without a web client of its own, `get_config` used and waited
+   * on only for a shared client; read side by side with the settings).
    */
   'appRtt',
   'appServer',

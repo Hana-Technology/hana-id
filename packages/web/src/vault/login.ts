@@ -80,6 +80,7 @@ import {
   type EmailSignerPolicy,
   type FollowNotice,
   type FollowProve,
+  type AccountView,
   type IdentityRef,
   type IdentityView,
   type Jwk,
@@ -141,7 +142,7 @@ import { type GoogleMatch, type IssuerApi, MatchBusy, type MatchRequest } from '
 import { GOOGLE_CANCELLED_RELAY_ERROR, GOOGLE_EMAIL_FLOW, type GoogleEmailFlow } from '../auth/google.ts';
 import { type NearView, ckdResultOf } from './near.ts';
 import { readServedOtherApps, windowOtherApps } from './other-apps.ts';
-import { PathCheckError, confirmPath } from '../path-check.ts';
+import { type IndependentViews, PathCheckError, type ViewRead, confirmPath } from '../path-check.ts';
 import { type Clock, type Timers, type WindowMessageEvent, type WindowRef, realTimers, sleep } from './runtime.ts';
 
 /** The pending login ends after this long without finishing (`login_timeout`, stage 'pending'). */
@@ -198,6 +199,39 @@ const MATCH_DEADLINE_MARGIN_MS = 90_000;
  * is confirmed on both providers (D263: fail closed).
  */
 export const PIN_READ_TIMEOUT_MS = 1_000;
+/**
+ * D980: how long the path reads started beside google-match stay usable once it answered. google-match takes about
+ * 1 to 2 s; a slower one (retries, a slow issuer) gets the reads made again after it, as before D980, so an early read
+ * never precedes its use by more than this (today's reads also precede the transaction by seconds).
+ */
+export const EARLY_PATH_MAX_AGE_MS = 5_000;
+
+type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
+const settledOf = <T>(p: Promise<T>): Promise<Settled<T>> =>
+  p.then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
+
+/**
+ * D980: the path reads a Google sign-in of an app with email login starts beside google-match, after the ID token's
+ * local check, from that token's identity (`self`) and the device's D263 pin only. Every promise is settled (never an
+ * unhandled rejection). Used only through ownPath, confirmed and memberLinkHow, with every check as before.
+ */
+interface EarlyPath {
+  self: IdentityRef;
+  /** perfNow when the reads started. */
+  at: number;
+  /** `get_identity` of `self` on the vault's RPC (identityOf's read). */
+  identity: Promise<Settled<IdentityView>>;
+  /**
+   * Only when the pin names a root other than `self` and that view names the same root (its key the pin's): confirmPath's
+   * four reads (`self` and the root on each provider alone), all answered, for that very view; else null.
+   */
+  confirm: Promise<{ view: IdentityView; root: IdentityRef; raw: Map<string, unknown> } | null>;
+  /** Only when the pin names a root other than `self`: `get_account` of `self` (memberLinkHow's read); else null. */
+  account: Promise<Settled<AccountView | null> | null>;
+}
 /**
  * The most email-consent screens (declined, another account) one login shows (D264: at most 3); a refusal after the
  * last one ends the login with `login_cancelled`.
@@ -272,6 +306,8 @@ export interface LoginContext {
   timers: Timers;
   /** Google's key for a kid (may refetch on an unknown kid); throws when Google can't be reached. */
   jwks(kid: string): Promise<Jwk | null>;
+  /** D979: start fetching Google's keys now (the user is heading to Google); never throws, never awaited. */
+  prefetchJwks?(): void;
   /** GET /v1/app, cached (a failed request is dropped, so the next call asks again); throws its ApiError. */
   appConfig(): Promise<AppConfig>;
   /** pk_test_ timings: the round trip of the GET /v1/app request that answered `app`, on the vault's clock. */
@@ -439,6 +475,46 @@ type AuthParams = {
 const fail = (code: ConstructorParameters<typeof VaultError>[0], message: string, data?: Record<string, unknown>) => new VaultError(code, message, data);
 const sameRef = (a: IdentityRef, b: IdentityRef): boolean => a.provider === b.provider && a.sub === b.sub;
 
+/**
+ * D263: the root key the device last opened for an identity key, or null; 'unknown' when the read fails or doesn't
+ * answer within PIN_READ_TIMEOUT_MS (a stuck IndexedDB). Never rejects.
+ */
+function readPin(pins: RootPins, selfKey: string): Promise<string | null | 'unknown'> {
+  return new Promise<string | null | 'unknown'>((resolve) => {
+    // Real time, not the injected clock: what it races is real I/O (a test clock that skips ahead would let it win
+    // against a read that is merely slow).
+    const timer = realTimers.setTimeout(() => resolve('unknown'), PIN_READ_TIMEOUT_MS);
+    pins.get(selfKey).then(
+      (v) => {
+        realTimers.clearTimeout(timer);
+        resolve(v);
+      },
+      () => {
+        realTimers.clearTimeout(timer);
+        resolve('unknown');
+      },
+    );
+  });
+}
+
+const earlyKey = (which: 'primary' | 'second', who: IdentityRef): string => `${which}|${who.provider}|${who.sub}`;
+
+/**
+ * D980: the two providers' answers the early round read, as confirmPath's views: each answers only the `get_identity`
+ * it holds (read from that provider alone); any other read is refused, which confirmPath takes as unreachable.
+ */
+function earlyViews(scopeId: string, raw: Map<string, unknown>): IndependentViews {
+  const at =
+    (which: 'primary' | 'second'): ViewRead =>
+    async (method, args) => {
+      const a = args as { scope_id?: unknown; provider?: unknown; sub?: unknown };
+      const key = method === 'get_identity' && a.scope_id === scopeId && typeof a.provider === 'string' && typeof a.sub === 'string' ? earlyKey(which, { provider: a.provider, sub: a.sub }) : null;
+      if (key === null || !raw.has(key)) throw new Error('not read early');
+      return raw.get(key);
+    };
+  return { primary: at('primary'), second: at('second') };
+}
+
 /** A verified sign-in: who, its token, and when the token expires. */
 interface Who {
   ref: IdentityRef & { provider: 'google' | 'email' };
@@ -470,6 +546,11 @@ interface EmailChain {
 export class FollowChannel {
   private next = 2;
   private closed = false;
+
+  /** How many notices this channel has written (D980: a screen shown since a given moment). */
+  get noticesSent(): number {
+    return (this.next - 2) / 2;
+  }
 
   constructor(
     private readonly api: VaultApi,
@@ -721,6 +802,8 @@ abstract class PopupTask<T> {
   /** `hana:auth-progress` `google` or `relayed` from the popup (the sender checked): what the watch needs to know. */
   protected notePopup(stage: 'google' | 'email_code' | 'relayed' | 'back'): void {
     if (stage === 'google') this.leftForGoogleAt = this.ctx.perfNow();
+    // D979: the popup is on its way to Google: fetch Google's keys while the user is there.
+    if (stage === 'google') this.ctx.prefetchJwks?.();
     // Back on Hana's callback with its opener: no browsing context switch happened on this trip to Google.
     if (stage === 'back') this.leftForGoogleAt = Number.NEGATIVE_INFINITY;
     if (stage === 'relayed') {
@@ -894,6 +977,10 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const recordOn = !emailOn && (ctx.googleEmailFlow ?? GOOGLE_EMAIL_FLOW) === 'token_first' && !!(env.emailIssuerUrl && ctx.issuer);
     this.recordOffered = recordOn;
     this.emailShareOffered = app.identityEmail === 'at_login' && !!(env.emailIssuerUrl && ctx.issuer);
+    // D979: a login that can only go to Google fetches Google's keys now, while the popup opens and the user is at
+    // Google; with email offered, only once the popup says it is going to Google (notePopup), so an email sign-in
+    // never contacts Google.
+    if (!emailOn || this.request.method === 'google') ctx.prefetchJwks?.();
     mark('app');
     const appRtt = ctx.appRtt?.(app);
     if (appRtt !== undefined) timings.appRtt = Math.max(0, appRtt);
@@ -999,17 +1086,35 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
 
       const commitment = { scopeId: config.scopeId, sessionPublicKey: Array.from(sessionKey.publicKey), expiresAtMs, keyIndex: KEY_INDEX, maxUses, salt: Array.from(salt) };
       const verify = new TokenCheck(ctx, app, emailChain, () => this.check());
+      // D979: slot 1's access token (google-match's input, when the popup sent it there) is read beside the ID token's
+      // check, only where matchGoogle would read it; its value is used there, after the check passed. A failed check
+      // stops the read (its own controller) and drops whatever it read.
+      const accessRead = this.earlyAccessRead(emailOn, relayed.payload);
       // Step 7: who signed in (never the API's word), then (email on, a Google token) google-match and its case.
-      let who = await verify.first(relayed.payload, nonce);
+      let who: Who;
+      try {
+        who = await verify.first(relayed.payload, nonce);
+      } catch (e) {
+        accessRead?.stop();
+        throw e;
+      }
       let link: LinkPlan | null = null;
       // D438: an email login's own sealed address rides beside its token; a Google one comes from google-match below,
       // or from token_first's google-record after the login.
       let sealedEmail: string | null = who.ref.provider === EMAIL_PROVIDER ? (relayed.payload.sealedEmail ?? null) : null;
+      /** D980: the path reads started beside google-match, kept only if its answer leaves them valid (below). */
+      let early: EarlyPath | null = null;
       if (who.ref.provider === 'google' && emailOn && this.follow) {
-        const decided = await this.matchGoogle(who, relayed.payload, commitment, verify, nonce);
+        const google = who;
+        const started = this.startEarlyPath(google.ref);
+        const noticesBefore = this.follow.noticesSent;
+        const decided = await this.matchGoogle(who, relayed.payload, commitment, verify, nonce, accessRead?.read ?? null);
         who = decided.who;
         link = decided.link;
         sealedEmail = decided.sealedEmail;
+        // Kept only when google-match answered (`matched`), the identity is the same, no link is attached and no
+        // screen was shown: anything else (a switch to email, a link, a failure, the user's answer) reads again after.
+        if (this.matched !== null && decided.who === google && decided.link === null && this.follow?.noticesSent === noticesBefore) early = started;
       }
       mark('verify');
 
@@ -1029,13 +1134,15 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         path = loginPath(config.scopeId, judged.pathIdentity.provider as 'google' | 'email', judged.pathIdentity.sub, KEY_INDEX);
         linkedRef = judged.joiner;
       } else {
-        const own = await this.ownPath(who.ref).catch((e: unknown) => {
+        // D980: the early reads only while fresh enough (EARLY_PATH_MAX_AGE_MS from their start).
+        const fresh = early && ctx.perfNow() - early.at <= EARLY_PATH_MAX_AGE_MS ? early : null;
+        const own = await this.ownPath(who.ref, fresh).catch((e: unknown) => {
           throw this.linkWaiting(e, who);
         });
         path = own.path;
         // D865: an active member's own notice, before anything opens the shared wallet, from the view that path came
         // from (D962: no second read that could fail and skip it).
-        await this.memberNotice(who, path, own.view);
+        await this.memberNotice(who, path, own.view, fresh);
       }
       // D263: a silent change of the root this device last opened for this identity, other than a link activating
       // (own → member, confirmed on both providers above), is confirmed on both providers again.
@@ -1137,6 +1244,66 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   }
 
   /**
+   * D980: the path reads of `self` (the ID token's identity, its signature already checked here) started beside
+   * google-match. Always `get_identity` on the vault's RPC. When the device's pin names a root other than `self` (a
+   * member last time): confirmPath's reads of `self` on each provider alone, at once, and of the root once the view
+   * names it, only if its key is the pin's; and `get_account` of `self` for the member-link reading. Inputs: `self` and
+   * the pin only (the root's ref comes from the view and must hash to the pin's key). Nothing here judges anything.
+   */
+  private startEarlyPath(self: IdentityRef): EarlyPath {
+    const { near, config, pins } = this.ctx;
+    const scopeId = config.scopeId;
+    const at = this.ctx.perfNow();
+    const identity = settledOf(near.identity(scopeId, self.provider, self.sub));
+    const selfKey = identityKeyHex(scopeId, self.provider, self.sub);
+    const pinnedRoot: Promise<string | null> = pins ? readPin(pins, selfKey).then((p) => (typeof p === 'string' && p !== 'unknown' && p !== selfKey ? p : null)) : Promise.resolve(null);
+    const account = pinnedRoot.then((root) => (root ? settledOf(near.account(scopeId, self.provider, self.sub)) : null));
+    const confirm = pinnedRoot
+      .then(async (rootKey) => {
+        const views = rootKey ? near.independent(this.abortCtl.signal) : null;
+        if (!rootKey || !views) return null;
+        const read = (r: ViewRead, who: IdentityRef) => settledOf(r('get_identity', { scope_id: scopeId, provider: who.provider, sub: who.sub }));
+        const viaP = read(views.primary, self);
+        const viaS = read(views.second, self);
+        const id = await identity;
+        const root = id.ok && id.value.status === 'member' ? id.value.root : null;
+        if (!id.ok || !root || identityKeyHex(scopeId, root.provider, root.sub) !== rootKey) return null;
+        const [p, s2, rp, rs] = await Promise.all([viaP, viaS, read(views.primary, root), read(views.second, root)]);
+        if (!p.ok || !s2.ok || !rp.ok || !rs.ok) return null;
+        const raw = new Map<string, unknown>([
+          [earlyKey('primary', self), p.value],
+          [earlyKey('second', self), s2.value],
+          [earlyKey('primary', root), rp.value],
+          [earlyKey('second', root), rs.value],
+        ]);
+        return { view: id.value, root, raw };
+      })
+      .catch(() => null);
+    return { self, at, identity, confirm, account };
+  }
+
+  /**
+   * D979: slot 1's read (matchGoogle's first `follow.answer(0)`), started when the relayed answer arrives so it runs
+   * beside the ID token's check. Only when matchGoogle would make it: email offered, the follow-up channel open, a
+   * Google token (not an email token, no `as`) without an access token beside it and with `access: 'follow'`. The read
+   * never rejects (an error is returned, and thrown where matchGoogle would have met it); its own controller ends it
+   * when the login ends or the check fails (`stop`). Nothing reads its value before the check passed.
+   */
+  private earlyAccessRead(emailOn: boolean, payload: RelayTokenPayload): { read: Promise<{ ok: true; value: RelayPayload } | { ok: false; error: unknown }>; stop: () => void } | null {
+    const follow = this.follow;
+    if (!emailOn || !follow || payload.as !== undefined || isJsonFormToken(payload.idToken) || payload.accessToken || payload.access !== 'follow') return null;
+    const ctl = new AbortController();
+    const stop = () => ctl.abort();
+    this.abortCtl.signal.addEventListener('abort', stop, { once: true });
+    const read = follow.answer(0, ctl.signal, () => this.abortError).then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+    void read.finally(() => this.abortCtl.signal.removeEventListener('abort', stop));
+    return { read, stop };
+  }
+
+  /**
    * A Google login of an app with email (step 7, batch 8b): google-match before any chain call, then the case's
    * screen through the follow-up channel. Returns who opens the session (Google, or the email identity when the user
    * chose "Sign in with email") and the link token to carry, if any.
@@ -1147,13 +1314,17 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     commitment: { scopeId: string; sessionPublicKey: number[]; expiresAtMs: number; keyIndex: number; maxUses: number; salt: number[] },
     verify: TokenCheck,
     sessionNonceValue: string,
+    /** D979: slot 1's read, started beside the ID token's check (earlyAccessRead), or null. */
+    accessRead: Promise<{ ok: true; value: RelayPayload } | { ok: false; error: unknown }> | null,
   ): Promise<{ who: Who; link: LinkPlan | null; sealedEmail: string | null }> {
     const follow = this.follow as FollowChannel;
     let accessToken: string | null = first.accessToken ?? null;
     /** Slot 1's (or a consent answer's) Google error instead of an access token. */
     let accessError: string | null = null;
     if (!accessToken && first.access === 'follow') {
-      const a = await follow.answer(0, this.abortCtl.signal, () => this.abortError);
+      const early = accessRead ? await accessRead : null;
+      if (early && !early.ok) throw early.error;
+      const a = early ? early.value : await follow.answer(0, this.abortCtl.signal, () => this.abortError);
       this.check();
       if ('accessToken' in a && !('idToken' in a)) accessToken = a.accessToken;
       else if ('error' in a) accessError = a.error;
@@ -1382,8 +1553,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    * both providers (D263); a pending member is refused. With the view it came from (D962: the member's notice reads
    * that one, not a second read).
    */
-  private async ownPath(self: IdentityRef): Promise<{ path: string; view: IdentityView }> {
-    const view = await this.identityOf(self);
+  private async ownPath(self: IdentityRef, early: EarlyPath | null = null): Promise<{ path: string; view: IdentityView }> {
+    const view = await this.identityOf(self, early);
     let p;
     try {
       p = pathIdentity(this.ctx.config.scopeId, self, view);
@@ -1394,29 +1565,42 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       throw fail('link_pending', 'This sign-in method’s link to an account is pending', p.effectiveAtMs === null ? undefined : { effectiveAtMs: p.effectiveAtMs });
     }
     if (p.kind === 'unsupported') throw fail('login_method_unavailable', 'This wallet’s sign-in method isn’t supported here', { reason: 'root_unsupported' });
-    if (p.linked) await this.confirmed(self, view, p.identity);
+    if (p.linked) await this.confirmed(self, view, p.identity, early);
     return { path: loginPath(this.ctx.config.scopeId, p.identity.provider, p.identity.sub, KEY_INDEX), view };
   }
 
-  /** `get_identity` of `self` on the vault's RPC, its key checked against the one computed here (W-L2). */
-  private async identityOf(self: IdentityRef): Promise<IdentityView> {
+  /**
+   * `get_identity` of `self` on the vault's RPC, its key checked against the one computed here (W-L2). D980: the early
+   * read's answer when it has one (a failed early read is dropped and the view read now, as before).
+   */
+  private async identityOf(self: IdentityRef, early: EarlyPath | null = null): Promise<IdentityView> {
     let v: IdentityView;
-    try {
-      v = await this.ctx.near.identity(this.ctx.config.scopeId, self.provider, self.sub);
-    } catch (e) {
-      this.check();
-      if (e instanceof VaultError) throw e;
-      throw fail('api_unavailable', 'Could not read the sign-in method on NEAR', { reason: 'identity_unchecked' });
+    const got = early && sameRef(early.self, self) ? await early.identity : null;
+    if (got?.ok) v = got.value;
+    else {
+      try {
+        v = await this.ctx.near.identity(this.ctx.config.scopeId, self.provider, self.sub);
+      } catch (e) {
+        this.check();
+        if (e instanceof VaultError) throw e;
+        throw fail('api_unavailable', 'Could not read the sign-in method on NEAR', { reason: 'identity_unchecked' });
+      }
     }
     this.check();
     if (v.key !== identityKeyHex(this.ctx.config.scopeId, self.provider, self.sub)) throw fail('api_unavailable', 'The NEAR RPC answered another identity', { reason: 'identity_unchecked' });
     return v;
   }
 
-  /** D263: `path`, named by `via`'s view, confirmed on both providers; refused (`api_unavailable`) otherwise. */
-  private async confirmed(via: IdentityRef, viaView: IdentityView, path: IdentityRef): Promise<void> {
+  /**
+   * D263: `path`, named by `via`'s view, confirmed on both providers; refused (`api_unavailable`) otherwise. D980: when
+   * the early round read these four views for this very view (the same object, the same root), confirmPath judges those
+   * answers, with the same rule (both providers, every answer in, all agreeing); else it reads them now.
+   */
+  private async confirmed(via: IdentityRef, viaView: IdentityView, path: IdentityRef, early: EarlyPath | null = null): Promise<void> {
+    const snap = early && sameRef(early.self, via) ? await early.confirm : null;
+    const views = snap && snap.view === viaView && sameRef(snap.root, path) ? earlyViews(this.ctx.config.scopeId, snap.raw) : this.ctx.near.independent(this.abortCtl.signal);
     try {
-      await confirmPath({ scopeId: this.ctx.config.scopeId, via, viaView, path, views: this.ctx.near.independent(this.abortCtl.signal) });
+      await confirmPath({ scopeId: this.ctx.config.scopeId, via, viaView, path, views });
     } catch (e) {
       this.check();
       if (e instanceof PathCheckError) {
@@ -1442,21 +1626,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const scopeId = this.ctx.config.scopeId;
     const selfKey = identityKeyHex(scopeId, self.provider, self.sub);
     const nowKey = identityKeyHex(scopeId, now.provider, now.sub);
-    const pinned = await new Promise<string | null | 'unknown'>((resolve) => {
-      // Real time, not the injected clock: what it races is real I/O (a test clock that skips ahead would let it win
-      // against a read that is merely slow).
-      const timer = realTimers.setTimeout(() => resolve('unknown'), PIN_READ_TIMEOUT_MS);
-      pins.get(selfKey).then(
-        (v) => {
-          realTimers.clearTimeout(timer);
-          resolve(v);
-        },
-        () => {
-          realTimers.clearTimeout(timer);
-          resolve('unknown');
-        },
-      );
-    });
+    const pinned = await readPin(pins, selfKey);
     this.check();
     if (pinned === 'unknown') {
       if (nowKey !== selfKey) await this.confirmed(self, await this.identityOf(self), now);
@@ -1555,7 +1725,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    * second read, so no failed read can skip the notice); a view that doesn't say this identity is an active member of
    * the path's owner, since a known time, refuses the sign-in (`api_unavailable`) rather than skip the notice.
    */
-  private async memberNotice(who: Who, path: string, view: IdentityView): Promise<void> {
+  private async memberNotice(who: Who, path: string, view: IdentityView, early: EarlyPath | null = null): Promise<void> {
     const follow = this.follow;
     const root = pathOwner(path);
     if (!root) throw fail('api_unavailable', 'The sign-in’s path names no identity', { reason: 'identity_unchecked' });
@@ -1565,7 +1735,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       throw fail('api_unavailable', 'The NEAR view of this sign-in method doesn’t match the wallet it opens', { reason: 'identity_unchecked' });
     }
     const rootKey = identityKeyHex(scopeId, root.provider, root.sub);
-    const how = await this.memberLinkHow(who, root, view.key);
+    const how = await this.memberLinkHow(who, root, view.key, early);
     if (how === 'silent') return;
     const linkId = toHex(sha256(utf8(`hana-id/member-link/v1|${rootKey}|${view.key}|${view.effectiveAtMs}`)));
     const slot = await follow.notice({ t: 'member_link', method: who.ref.provider, rootProvider: root.provider, sinceMs: view.effectiveAtMs, linkId, how }, true);
@@ -1592,11 +1762,13 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    * explicit link): `chosen`. Anything that can't be told (no google-match in this app, the issuer down, another
    * answer, the account unreadable): `automatic`, shown with words that don't push removal.
    */
-  private async memberLinkHow(who: Who, root: IdentityRef, memberKey: string): Promise<'chosen' | 'automatic' | 'silent'> {
+  private async memberLinkHow(who: Who, root: IdentityRef, memberKey: string, early: EarlyPath | null = null): Promise<'chosen' | 'automatic' | 'silent'> {
     if (who.ref.provider !== 'google' || root.provider !== EMAIL_PROVIDER) return 'chosen';
     let auto: boolean | null = null;
+    // D980: the early round's `get_account` when it has one (a failed early read is dropped and read now, as before).
+    const got = early && sameRef(early.self, who.ref) ? await early.account : null;
     try {
-      const account = await this.ctx.near.account(this.ctx.config.scopeId, who.ref.provider, who.ref.sub);
+      const account = got?.ok ? got.value : await this.ctx.near.account(this.ctx.config.scopeId, who.ref.provider, who.ref.sub);
       const m = account?.members.find((x) => x.key === memberKey);
       auto = m ? m.auto : null;
     } catch {

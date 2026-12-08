@@ -957,6 +957,21 @@ async function homeVerified(ctx: Ctx, cid: ChallengeId, rec: ChallengeRecord, pu
 
 // ---- google-match ----
 
+/**
+ * D979: a promise that never rejects, so reads started side by side are all settled (never an unhandled rejection)
+ * however the request ends; `valueOf` then gives the value or throws the error, in the order the caller judges them.
+ */
+type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
+const settled = <T>(p: Promise<T>): Promise<Settled<T>> =>
+  p.then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
+const valueOf = <T>(r: Settled<T>): T => {
+  if (!r.ok) throw r.error;
+  return r.value;
+};
+
 /** "a…@domain": what the popup shows of the address a case-A code goes to. */
 export const maskEmail = (normalized: string): string => {
   const at = normalized.lastIndexOf('@');
@@ -976,7 +991,9 @@ interface GoogleSignIn {
  * google-match's and google-record's shared checks, in order: the per-IP limit, the app (`gate`), the session
  * commitment and its scope, the app's Google clients, the ID token (RS256 against Google's JWKS, iss, aud, exp) and
  * its nonce over the commitment, the access token's tokeninfo (its client and `sub` must be the ID token's) and
- * userinfo (the same `sub`). A token of another Google account is `google_account_mismatch` (D264).
+ * userinfo (the same `sub`). A token of another Google account is `google_account_mismatch` (D264). D979: `get_config`
+ * is read beside `get_scope`, and userinfo beside tokeninfo (after the ID token passed); each answer is judged in the
+ * order above, so a failure gives the code it gave when the reads ran one after another.
  */
 async function checkGoogleSignIn(
   ctx: Ctx,
@@ -999,20 +1016,28 @@ async function checkGoogleSignIn(
   if (sc.value.scopeId !== app.scopeId) return refuse(fail(ctx, 400, 'scope_mismatch', 'The commitment is for another app’s scope'));
 
   // The app's Google clients: its scope's own (only its web client when it set one), shared ones when allowed.
+  // D979: `get_config`'s shared clients are read beside `get_scope` (no input from the request; a cached, read-only
+  // view): its answer, or its failure, counts only when the scope allows shared login, as when it was read after.
+  // `get_scope`'s failure is the answer first.
+  const sharedRead = settled(deps.chain.sharedGoogleClients());
   const scope = await deps.chain.scope(app.scopeId);
   const own = (scope?.clients ?? []).filter(([p, a]) => p === 'google' && (app.googleWebClientId === null || a === app.googleWebClientId)).map(([, a]) => a);
-  const audiences = [...own, ...(scope?.allowShared ? await deps.chain.sharedGoogleClients() : [])];
+  const audiences = [...own, ...(scope?.allowShared ? valueOf(await sharedRead) : [])];
   if (audiences.length === 0) return refuse(fail(ctx, 409, 'no_google_client', 'The app has no Google client'));
 
   const id = await deps.google.verifyIdToken(b.googleIdToken as string, audiences);
   if (!id.ok) return refuse(fail(ctx, 400, 'google_token_invalid', 'The Google ID token is not valid for this app'));
   if (id.value.nonce !== sessionNonceOf(deps, sc.value)) return refuse(fail(ctx, 400, 'nonce_mismatch', 'The Google ID token nonce does not commit to this session'));
-  const ti = await deps.google.checkAccessToken(accessToken, id.value.aud, id.value.sub);
+  // D979: tokeninfo and userinfo side by side, only once the ID token and its nonce passed (both take its `sub`).
+  // Judged in the order they were asked: tokeninfo's outcome (an error thrown, a refusal) is the answer before
+  // anything userinfo said, so userinfo's answer is used only when tokeninfo passed.
+  const [tiRead, uiRead] = await Promise.all([settled(deps.google.checkAccessToken(accessToken, id.value.aud, id.value.sub)), settled(deps.google.userInfo(accessToken, id.value.sub))]);
+  const ti = valueOf(tiRead);
   // Another Google account's token (the user picked another account on Google's permission screen): its own code,
   // so the popup can say so (D264).
   if (!ti.ok && ti.reason === 'tokeninfo_sub') return refuse(fail(ctx, 400, 'google_account_mismatch', 'The Google access token is another Google account’s'));
   if (!ti.ok) return refuse(fail(ctx, 400, 'google_token_invalid', 'The Google access token is not for this sign-in'));
-  const ui = await deps.google.userInfo(accessToken, id.value.sub);
+  const ui = valueOf(uiRead);
   if (!ui.ok && ui.reason === 'userinfo_sub') return refuse(fail(ctx, 400, 'google_account_mismatch', 'The Google access token is another Google account’s'));
   if (!ui.ok) return refuse(fail(ctx, 400, 'google_token_invalid', 'Google did not return the account’s address'));
   return { ok: true, value: { app, commitment: sc.value, googleSub: id.value.sub, info: ui.value, now } };
@@ -1074,14 +1099,17 @@ export async function handleGoogleMatch(request: Request, ctx: Ctx): Promise<Res
   // The hint a Google login writes for every Google-verified address (D119, D122: a hosted one kept while the scope
   // exists). A non-hosted one counts for 180 days after this login, then is pruned, and its case B links only after
   // 24 h (mode 0 below), with link notices (D199's residual risk).
-  await deps.env.DB.batch([
+  // D979: the hint's write and the chain's judgement run side by side (neither reads what the other does); both are
+  // awaited before any answer, and the write's failure is the answer before the judgement's, as when it came first.
+  const hintWrite = settled(deps.env.DB.batch([
     deps.env.DB.prepare(
       'INSERT INTO email_hints (scope_id, email_sub, google_sub, hosted, updated_at_ms) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (scope_id, email_sub, google_sub) DO UPDATE SET hosted = excluded.hosted, updated_at_ms = excluded.updated_at_ms',
     ).bind(app.scopeId, sub, googleSub, googleHosted ? 1 : 0, now),
     deps.env.DB.prepare('DELETE FROM email_hints WHERE rowid IN (SELECT rowid FROM email_hints WHERE hosted = 0 AND updated_at_ms <= ?1 LIMIT ?2)').bind(now - NON_HOSTED_HINT_TTL_MS, HINT_PRUNE_BATCH),
-  ]);
-
-  const j = await judgeChain(deps, app.scopeId, googleSub, sub);
+  ]));
+  const judged = settled(judgeChain(deps, app.scopeId, googleSub, sub));
+  valueOf(await hintWrite);
+  const j = valueOf(await judged);
   // A ticket is single use: any google-match that presents it spends it. It counts only for this address and for one
   // of the Google identities the email step found (tokens review L2).
   let ticketValid = false;

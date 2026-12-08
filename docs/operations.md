@@ -3440,7 +3440,7 @@ API of this build requires it; passkey sign-in itself stays off (`PASSKEYS` is s
   again.
 - **Order**: apply 0036 **before the deploy**, by hand. `pnpm deploy:env` does **not** apply it: it never applies a
   migration, and its pre-flight stops while one is pending; the API's own `deploy` requires it too: the check takes
-  one name, the latest migration (`--require-migrations DB:0039_passkey_limits.sql` since D972), and refuses while that
+  one name, the latest migration (`--require-migrations DB:0040_instant_signin.sql` since D982; 0039 before it, since D972), and refuses while that
   one or any before it, so 0036, is pending. Nothing in 0036 itself depends on the order for correctness (an API
   works with either set of limits); it is 0038 that the API of this build can't run without (the section after
   next).
@@ -3554,7 +3554,7 @@ monitoring view shows and its feed emails with the others; what to do is the pla
   their addresses more often than they move a wallet.
 - The API of this build **needs 0037 before it deploys**, or a report's write is refused and answered 503 (the page
   carries on, but staff hear nothing). The `deploy` script requires it (`--require-migrations
-  DB:0039_passkey_limits.sql` since D972, the latest, which refuses while 0037 is pending). The auth pages (`deploy:pages`) send the report; the admin Worker of this build
+  DB:0040_instant_signin.sql` since D982 (0039 since D972), the latest, which refuses while 0037 is pending). The auth pages (`deploy:pages`) send the report; the admin Worker of this build
   names the kind and links its playbook (an older one shows the kind's own words).
 
 **Deploy steps:** the combined steps in "Longer stay-unlocked limits" above (0036, 0037, 0038 and 0039 in one
@@ -3585,7 +3585,7 @@ the tab's own memory, with no database involved.
   Allow already runs. A status read, a share check, an auto-approved request and a quiet tab's wake write neither.
 - **The API of this build needs 0038 before it deploys**: every sign-in, unlock, touch and Allow names the new
   columns, so without them those calls fail (sign-ins with a saved session answer 5xx). Its `deploy` requires it
-  (`--require-migrations` names the latest migration, `DB:0039_passkey_limits.sql` since D972, and so 0038). `ledger-check` reads no column of `vault_shares`.
+  (`--require-migrations` names the latest migration, `DB:0040_instant_signin.sql` since D982, and so 0038). `ledger-check` reads no column of `vault_shares`.
 - **Who can read the times**: staff with access to the API's D1, and the account's owner (the later of the two, in
   Passport Home). No partner endpoint returns them. They go when the share's row goes (the hourly prune a day after
   its end, D178).

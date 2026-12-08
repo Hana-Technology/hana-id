@@ -39,9 +39,10 @@ const MAX_PATH_CHARS = 1024;
 
 /**
  * GET /v1/app's field for the ENV's switch (D988 point 1): with it `true` the vault runs the early check for every app,
- * for the sign-in window's shortened lines. The API names it (expected `earlyCheck`; one place to change here).
+ * for the sign-in window's shortened lines. The API's name (apps/api/src/handlers.ts, `instantSigninOn` in
+ * fingerprints/settings.ts): sent only on the vault's own read, only `true`, absent otherwise.
  */
-export const EARLY_CHECK_FIELD = 'earlyCheck';
+export const EARLY_CHECK_FIELD = 'instantSignin';
 
 /** What this sign-in may do early: run the check (and show the window's lines), and send addresses to the page. */
 export interface EarlySwitches {
@@ -52,18 +53,16 @@ export interface EarlySwitches {
 }
 
 /**
- * GET /v1/app's switches, `true` only (anything else is off; no answer is off):
- * - `[EARLY_CHECK_FIELD]: true` → the check runs; the page gets addresses only with `earlyAddresses: true` as well.
- * - `earlyAddresses: true` with no env field at all → both (the API before the env field sends `earlyAddresses` only
- *   when the env's switch and the app's are both on).
- * - `earlyAddresses: true` with the env field present and not `true` → off (an answer that contradicts itself).
+ * GET /v1/app's switches, `true` only (anything else is off; no answer is off), as the API sends them on the vault's
+ * own read (apps/api/src/handlers.ts):
+ * - `{instantSignin: true}`: the env's switch alone: the check runs, for the sign-in window's lines.
+ * - `{instantSignin: true, earlyAddresses: true}`: the app's setting too: the page may get confirmed addresses.
+ * - `earlyAddresses: true` without `instantSignin: true`: off (the API never sends it so; an answer that contradicts
+ *   itself is not trusted to switch anything on).
  */
 export function earlySwitches(app: unknown): EarlySwitches {
-  if (!isObj(app)) return { check: false, page: false };
-  const env = app[EARLY_CHECK_FIELD];
-  const appOn = app.earlyAddresses === true;
-  const check = env === true || (appOn && env === undefined);
-  return { check, page: check && appOn };
+  if (!isObj(app) || app[EARLY_CHECK_FIELD] !== true) return { check: false, page: false };
+  return { check: true, page: app.earlyAddresses === true };
 }
 
 // ---- POST /v1/wallets/lookup ----

@@ -200,7 +200,7 @@ describe('refusals', () => {
     // A closed list (review of PR 246, item 6): a code of the right shape that isn't named is refused; `other` is taken.
     expect(() => earlyAddressesDiscardedMessage(C, { chains: ['evm'], reason: 'please_call_me' })).toThrow(/one of mismatch, path_moved/u);
     expect(() => earlyAddressesDiscardedMessage(C, { chains: ['evm'], reason: 'other' })).not.toThrow();
-    expect(EARLY_DISCARD_REASONS).toEqual(['mismatch', 'path_moved', 'pairing_failed', 'identity_unchecked', 'timeout', 'other']);
+    expect(EARLY_DISCARD_REASONS).toEqual(['mismatch', 'path_moved', 'pairing_failed', 'identity_unchecked', 'timeout', 'other', 'page_closed']);
   });
 });
 

@@ -57,6 +57,8 @@ export type EarlyCheckResult =
   | {
       kind: 'found';
       path: string;
+      /** The records' generation (both providers' and the lookup's): a raised generation is a new set of records. */
+      generation: number;
       /** The path is another identity's (the signed-in identity is an active member of its account). */
       member: boolean;
       /** For a member: this browser's D263 pin names that root (decision 16's condition 6). True for an own path. */
@@ -247,7 +249,7 @@ async function check(i: EarlyCheckInput, views: IndependentViews, signal: AbortS
     const pin = await i.pinnedRoot().catch(() => 'unknown' as const);
     pinNamesRoot = typeof pin === 'string' && pin !== 'unknown' && pin === identityKeyHex(scopeId, pathIdentity.provider, pathIdentity.sub);
   }
-  return { kind: 'found', path, member, pinNamesRoot, memberPinRule: answer.memberPinRule, chains };
+  return { kind: 'found', path, generation: answer.generation, member, pinNamesRoot, memberPinRule: answer.memberPinRule, chains };
 }
 
 /** The own path's entries on one provider, started at once (shared: the same request serves a later read). */

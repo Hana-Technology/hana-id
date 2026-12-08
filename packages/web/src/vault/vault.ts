@@ -256,8 +256,11 @@ export interface VaultHost {
   onVisibilityChange?(listener: () => void): void;
   /** Subscribes to the vault window's `pageshow` events of a page restored from the back/forward cache (`persisted`). */
   onPageRestore?(listener: () => void): void;
-  /** Subscribes to the vault window's `pagehide` events (D982 piece 4a: a sign-in's early part reports before unload). */
-  onPageHide?(listener: () => void): void;
+  /**
+   * Subscribes to the vault window's `pagehide` events, with `persisted` (into the back/forward cache, so it may come
+   * back) (D982 piece 4a: a sign-in's early part reports before the page really goes away).
+   */
+  onPageHide?(listener: (e: { persisted: boolean }) => void): void;
 }
 
 /** What the vault reads from its own PerformanceNavigationTiming: all on the vault document's clock. */
@@ -304,6 +307,8 @@ export interface VaultOptions {
   earlyObserver?: EarlyObserver;
   /** D982 piece 4a: the early check's performance marks (default `performance.mark`; tests record them). */
   earlyMark?: (name: string) => void;
+  /** D982 piece 4a: handed each piece of the early part's background work as it starts (tests: an idle barrier). */
+  earlyTrack?: (work: Promise<unknown>) => void;
 }
 
 interface Share {
@@ -881,8 +886,11 @@ export class Vault {
     o.host.onVisibilityChange?.(() => this.onVisibilityChange());
     // A back/forward-cache restore: its timers were frozen, so it is checked as a tab shown again (D681).
     o.host.onPageRestore?.(() => this.onVisibilityChange());
-    // D982 piece 4a: the page going away ends a sign-in's early part (its discard report, keepalive), never the sign-in.
-    o.host.onPageHide?.(() => this.pending?.pageHidden());
+    // D982 piece 4a: the page really going away (not into the back/forward cache, from which it may come back) ends a
+    // sign-in's early part (its discard report, keepalive), never the sign-in.
+    o.host.onPageHide?.((e) => {
+      if (!e.persisted) this.pending?.pageHidden();
+    });
     // D912: the last answer naming other apps this vault origin kept (never a count of 0; any read replaces it: `sent` -∞).
     const kept = readKeptOtherApps(o.keptStore, o.config.appId, this.clock.now());
     if (kept) this.otherApps = { apps: kept.apps, sent: Number.NEGATIVE_INFINITY };
@@ -1987,7 +1995,7 @@ export class Vault {
       pins: this.rootPins(),
       ...(this.o.googleEmailFlow ? { googleEmailFlow: this.o.googleEmailFlow } : {}),
       ...(this.o.popupWatch ? { popupWatch: this.o.popupWatch } : {}),
-      early: { page: this.earlyPage, ...(this.o.earlyObserver ? { observer: this.o.earlyObserver } : {}), ...(this.o.earlyMark ? { mark: this.o.earlyMark } : {}) },
+      early: { page: this.earlyPage, ...(this.o.earlyObserver ? { observer: this.o.earlyObserver } : {}), ...(this.o.earlyMark ? { mark: this.o.earlyMark } : {}), ...(this.o.earlyTrack ? { track: this.o.earlyTrack } : {}) },
     };
   }
 
@@ -2217,6 +2225,16 @@ export class Vault {
    * sooner, and a failure there only means the next reload needs a full login.
    */
   private async finishLogin(pending: PendingLogin): Promise<LoginResult> {
+    try {
+      return await this.finishLoginInner(pending);
+    } catch (e) {
+      // D982 piece 4a: a sign-in that fails after the key arrived ends its early part as a failure (the page discards).
+      pending.earlyFailed(e);
+      throw e;
+    }
+  }
+
+  private async finishLoginInner(pending: PendingLogin): Promise<LoginResult> {
     const success = await pending.done;
     if (pending.aborted) {
       success.prk.fill(0);
@@ -2274,6 +2292,8 @@ export class Vault {
     // D411: an `at_login` app asks once per user and app, before the wallet opens. Never fails the login.
     if (success.emailShare) await this.loginEmailShare(s, success);
     if (this.session !== s) throw new VaultError('login_cancelled', 'The sign-in ended');
+    // D982 piece 4a: the early part's `confirmed` end only now, when nothing can fail the sign-in any more.
+    pending.earlyDone();
     if (this.pending === pending) this.emit('loginProgress', { stage: 'done' });
     this.emit('accountsChanged', { addresses: this.portAddresses(s.addresses) });
     // The link this login made (spec "Notices"); the first read of the wallet's methods then reports pending ones.

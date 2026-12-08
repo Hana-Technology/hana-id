@@ -43,7 +43,7 @@ export function bootVault(win: Window, env: HanaEnv, scriptStart?: number): Vaul
     visibility: () => (win.document.visibilityState === 'hidden' ? 'hidden' : 'visible'),
     onVisibilityChange: (listener) => win.document.addEventListener('visibilitychange', listener),
     onPageRestore: (listener) => win.addEventListener('pageshow', (e: PageTransitionEvent) => e.persisted && listener()),
-    onPageHide: (listener) => win.addEventListener('pagehide', () => listener()),
+    onPageHide: (listener) => win.addEventListener('pagehide', (e: PageTransitionEvent) => listener({ persisted: e.persisted })),
   };
   return new Vault({
     env,

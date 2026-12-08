@@ -1,6 +1,7 @@
 // D982 piece 4a: instant sign-in's early check (vault/early-check.ts) and its wire shapes (vault/early-wire.ts), on
 // their own: two fake providers and a fake lookup. Every refusal ends in "no result"; only both providers agreeing
 // with the recomputed entry lets an address through. Fail-closed checks: never retried.
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { FINGERPRINT_CHAINS } from '@hana-id/core/wallet-fingerprint';
 import type { ViewRead } from '../../src/path-check.ts';
@@ -35,7 +36,7 @@ describe('the early check', { retry: 0 }, () => {
     const { world, p, s, input } = setup({ answer: lookupAnswer(pathOf(ME), { state: 'on_chain' }) });
     world.record(pathOf(ME));
     const r = await runEarlyCheck(input);
-    expect(r).toEqual({ kind: 'found', path: pathOf(ME), member: false, pinNamesRoot: true, memberPinRule: false, chains: FINGERPRINT_CHAINS.map((chain) => ({ chain, address: ADDR[chain], state: 'on_chain' })) });
+    expect(r).toEqual({ kind: 'found', path: pathOf(ME), generation: 1, member: false, pinNamesRoot: true, memberPinRule: false, chains: FINGERPRINT_CHAINS.map((chain) => ({ chain, address: ADDR[chain], state: 'on_chain' })) });
     // One read per provider, method and argument: confirmPath's reads are the check's own (shared), never a second request.
     for (const v of [p, s]) expect(v.calls.sort()).toEqual([`get_identity:${ME.provider}|${ME.sub}`, `get_wallet_fingerprints:${pathOf(ME)}`]);
   });
@@ -293,18 +294,24 @@ describe('sharedViews', { retry: 0 }, () => {
 });
 
 describe('the wire shapes', () => {
-  it('the switches: the env field runs the check; the page needs `earlyAddresses` too; only `true` counts', () => {
-    expect(EARLY_CHECK_FIELD).toBe('earlyCheck');
+  it('the switches: `instantSignin` runs the check; the page needs `earlyAddresses` too; only `true` counts', () => {
+    expect(EARLY_CHECK_FIELD).toBe('instantSignin');
     const on = (v: unknown) => earlySwitches(v);
-    expect(on({ earlyCheck: true })).toEqual({ check: true, page: false });
-    expect(on({ earlyCheck: true, earlyAddresses: true })).toEqual({ check: true, page: true });
-    // The API before the env field: `earlyAddresses` is sent only when both switches are on.
-    expect(on({ earlyAddresses: true })).toEqual({ check: true, page: true });
-    // An answer that contradicts itself: off.
-    for (const env of [false, 'true', 1, null]) expect(on({ earlyCheck: env, earlyAddresses: true })).toEqual({ check: false, page: false });
-    for (const v of [{}, { earlyAddresses: 'true' }, { earlyAddresses: 1 }, { earlyAddresses: false }, { earlyCheck: 'true' }, { earlyCheck: 1 }, null, undefined, []]) {
+    // The API's two answers (apps/api/src/handlers.ts): the env's switch alone; the env's and the app's.
+    expect(on({ instantSignin: true })).toEqual({ check: true, page: false });
+    expect(on({ instantSignin: true, earlyAddresses: true })).toEqual({ check: true, page: true });
+    // `earlyAddresses` without the env's switch: an answer the API never sends: off.
+    for (const env of [undefined, false, 'true', 1, null]) expect(on({ instantSignin: env, earlyAddresses: true })).toEqual({ check: false, page: false });
+    for (const v of [{}, { earlyAddresses: true }, { earlyCheck: true }, { instantSignin: 'true' }, { instantSignin: 1 }, null, undefined, []]) {
       expect(on(v)).toEqual({ check: false, page: false });
     }
+    expect(on({ instantSignin: true, earlyAddresses: 'true' })).toEqual({ check: true, page: false });
+  });
+
+  it('the field is the one the API sends on GET /v1/app', () => {
+    const handlers = readFileSync(new URL('../../../../apps/api/src/handlers.ts', import.meta.url), 'utf8');
+    expect(handlers).toContain(`...(${EARLY_CHECK_FIELD} ? { ${EARLY_CHECK_FIELD} } : {})`);
+    expect(handlers).toContain('...(earlyAddresses ? { earlyAddresses } : {})');
   });
 
   it('the lookup answer: both forms; anything else refused whole', () => {

@@ -144,7 +144,7 @@ import { type NearView, ckdResultOf } from './near.ts';
 import { readServedOtherApps, windowOtherApps } from './other-apps.ts';
 import { type IndependentViews, PathCheckError, type ViewRead, confirmPath } from '../path-check.ts';
 import { sharedViews } from './early-check.ts';
-import { type EarlyObserver, type EarlyPage, type EarlySignin, startEarlySignin } from './early-signin.ts';
+import { type EarlyObserver, type EarlyOutcome, type EarlyPage, type EarlySignin, startEarlySignin } from './early-signin.ts';
 import { earlySwitches } from './early-wire.ts';
 import { type Clock, type Timers, type WindowMessageEvent, type WindowRef, realTimers, sleep } from './runtime.ts';
 
@@ -344,7 +344,7 @@ export interface LoginContext {
    * full sign-in, and only when this sign-in's GET /v1/app answer says `earlyAddresses: true`; otherwise nothing of it
    * runs and no request is made.
    */
-  early?: { page: EarlyPage; observer?: EarlyObserver; mark?: (name: string) => void };
+  early?: { page: EarlyPage; observer?: EarlyObserver; mark?: (name: string) => void; track?: (work: Promise<unknown>) => void };
 }
 
 /** A link this login made: the method that joined, and when it opens the wallet (now, or after the delay). */
@@ -952,8 +952,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
 
   protected run(): Promise<LoginSuccess> {
     return this.withStop(() => this.runLogin()).catch((e: unknown) => {
-      // D982 piece 4a: every failed exit ends the early part (once; a no-op after the key arrived).
-      this.instant?.fail(e);
+      // D982 piece 4a: every failed exit ends the early part (once).
+      this.earlyFailed(e);
       throw e;
     });
   }
@@ -964,12 +964,37 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    */
   override abort(err: VaultError): void {
     super.abort(err);
-    this.instant?.fail(err);
+    this.earlyFailed(err);
   }
 
-  /** D982 piece 4a: the vault's page is going away (`pagehide`): the early part reports at once (keepalive). */
+  /** D982 piece 4a: the vault's page is really going away (`pagehide`, not persisted): the early part reports at once. */
   pageHidden(): void {
-    this.instant?.unload();
+    try {
+      this.instant?.unload();
+    } catch {
+      // Never touches the sign-in.
+    }
+  }
+
+  /**
+   * D982 piece 4a: the sign-in is really done (vault.ts, just before `loginProgress: done`): the early part's held
+   * outcome (`confirmed`) is told now, never before, since the vault's last steps can still fail.
+   */
+  earlyDone(): void {
+    try {
+      this.instant?.done();
+    } catch {
+      // Never touches the sign-in.
+    }
+  }
+
+  /** D982 piece 4a: the vault's last steps failed after the key arrived: the early part ends as a failure. */
+  earlyFailed(e: unknown): void {
+    try {
+      this.instant?.fail(e);
+    } catch {
+      // Never touches the sign-in.
+    }
   }
 
   /** D982 piece 4a: the two providers' reads, shared by the early check and D980's early path; null when it is off. */
@@ -1188,7 +1213,12 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       // Step 9: the chain.
       ctx.progress('chain');
       // D982's one rule: the early result is let through only for this path, with no link and the token's own identity.
-      instant?.atChain({ path, linked: link !== null, sameIdentity: sameRef(who.ref, signedIn.ref) });
+      // A throwing early part never fails the sign-in.
+      try {
+        instant?.atChain({ path, linked: link !== null, sameIdentity: sameRef(who.ref, signedIn.ref) });
+      } catch {
+        // Nothing is let through.
+      }
       const prepStarted = ctx.perfNow();
       const appKey = newAppKey();
       const { pk1, pk2 } = appKey.publicKey.AppPublicKeyPV;
@@ -1248,8 +1278,19 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         const addresses = deriveWalletAddresses(prk);
         mark('decrypt');
         // D982 piece 4a: the key's addresses against the early check's, on the same path only; its requests run in the
-        // background. With nothing shown anywhere (piece 4a has no display) a mismatch never changes this sign-in.
-        instant?.settle({ path, pathMoved, addresses });
+        // background. Only a mismatch on a chain the partner's page was sent stops the sign-in (decision 15): the
+        // reports first (bounded), then the session revoked, then `wallet_check_failed`.
+        let earlyEnd: EarlyOutcome | null = null;
+        try {
+          earlyEnd = instant?.settle({ path, pathMoved, addresses }) ?? null;
+        } catch {
+          earlyEnd = null;
+        }
+        if (earlyEnd?.kind === 'mismatch' && earlyEnd.refuse) {
+          await earlyEnd.reported;
+          await chain.revokeSession();
+          throw fail('wallet_check_failed', 'An address shown early differed from the wallet’s own; the sign-in was stopped');
+        }
         const linked = linkedRef ? await this.madeLink(linkedRef, link as LinkPlan) : null;
         // In the background (memory at once, storage after): the login never waits on IndexedDB for it.
         void this.writePin(who.ref, pathOwner(path) as IdentityRef);
@@ -1317,7 +1358,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           signal: this.abortCtl.signal,
           page: switches.page,
         },
-        { api: ctx.api, page: host.page, ...(host.observer ? { observer: host.observer } : {}), ...(host.mark ? { mark: host.mark } : {}), defer: (fn) => void ctx.timers.setTimeout(fn, 0) },
+        { api: ctx.api, page: host.page, ...(host.observer ? { observer: host.observer } : {}), ...(host.mark ? { mark: host.mark } : {}), ...(host.track ? { track: host.track } : {}), defer: (fn) => void ctx.timers.setTimeout(fn, 0) },
       );
     } catch {
       return null;
@@ -2758,6 +2799,10 @@ export class LoginChain {
   }
 
   /** revoke_session at the next counter, best effort (no live session: nothing to revoke). */
+  revokeSession(): Promise<void> {
+    return this.revoke();
+  }
+
   private async revoke(): Promise<void> {
     try {
       const session = await this.ctx.near.getSession(this.i.sessionKey.publicKey);

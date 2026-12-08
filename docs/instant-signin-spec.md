@@ -1,6 +1,6 @@
 # Instant sign-in spec (direction B: design approved by the Tech Lead on 2026-12-08; built piece by piece)
 
-Last verified: 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
+Last verified: 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
 4 row: piece 4a, the vault's early check with no display, built); 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not
 merged: three design calls confirmed by the Tech Lead (D988: the window's shortened address for every app, kept
 shortened after the key confirms, early addresses only from records a later sign-in confirmed); the confirm route's
@@ -34,7 +34,8 @@ design, as revised after the security review and the re-review of PR 240, was **
 evening of 2026-12-08** ("yes approve decisions 0"), with their answers to every decision that blocked code. Each piece
 of the [build plan](#build-plan) is a PR reviewed on its own; piece 1 (`packages/core`) is under way (PR 242); piece 4
 is split in two: 4a, the vault's early check with no display, is built on `feat/instant-signin-vault` (on top of
-the API's PR 246, off, not merged), and 4b, the display and the SDK, is built beside it. What is
+the API's PR 246, off, not merged; it also refuses a sign-in whose sent addresses differ, `wallet_check_failed`, and
+reports the page going away as `page_closed`), and 4b, the display and the SDK, is built beside it. What is
 still open is in [Decisions for the Tech Lead](#decisions-for-the-tech-lead): nothing in it blocks the code.
 
 **What the Tech Lead's "yes" covered, and what it did not.** On 2026-12-08, after the measurements below, the main

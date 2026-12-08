@@ -35,7 +35,6 @@ const ENV_NAME = 'sandbox-test';
 const APP_ID = 'app-1';
 const TOKEN = 'header.payload.signature';
 const NOW = 1_800_000_000_000;
-const tick = () => new Promise((r) => setTimeout(r, 20));
 /** Waits (up to 3 s) until `check` holds: background requests sign with WebCrypto first, so their time varies under load. */
 async function soon(check: () => boolean): Promise<void> {
   const deadline = Date.now() + 3_000;
@@ -44,14 +43,14 @@ async function soon(check: () => boolean): Promise<void> {
 
 type Call = { route: 'lookup' | 'confirm' | 'withdraw' | 'discarded'; body: Record<string, unknown> };
 
-async function world(o: { deferNever?: boolean; pageAllowed?: boolean; fresh?: boolean; answer?: EarlyLookupAnswer; state?: 'on_chain' | 'confirmed'; observer?: EarlyObserver; page?: EarlyPage; member?: boolean; pin?: string | null; memberPinRule?: boolean; api?: Partial<EarlyApi>; timers?: Timers } = {}) {
+async function world(o: { world?: World; markThrows?: boolean; deferNever?: boolean; pageAllowed?: boolean; fresh?: boolean; answer?: EarlyLookupAnswer; state?: 'on_chain' | 'confirmed'; observer?: EarlyObserver; page?: EarlyPage; member?: boolean; pin?: string | null; memberPinRule?: boolean; api?: Partial<EarlyApi>; timers?: Timers } = {}) {
   const keyPair = (await crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify'])) as CryptoKeyPair;
   const publicKey = new Uint8Array(await crypto.subtle.exportKey('raw', keyPair.publicKey));
-  const w = new World();
+  const w = o.world ?? new World();
   const path = o.member ? pathOf(ROOT) : pathOf(ME);
   if (o.member) w.member(ME, ROOT);
   if (o.fresh) w.own(ME, false);
-  else w.record(path);
+  else if (!o.world) w.record(path);
   const p = provider(w);
   const s = provider(w);
   const calls: Call[] = [];
@@ -94,9 +93,33 @@ async function world(o: { deferNever?: boolean; pageAllowed?: boolean; fresh?: b
     signal: ctl.signal,
     page: o.pageAllowed ?? true,
   };
-  const e = startEarlySignin(input, { api, page, ...(o.observer ? { observer: o.observer } : {}), defer: o.deferNever ? () => undefined : (fn) => void setTimeout(fn, 0), mark: (n) => marks.push(n), ...(o.timers ? { timers: o.timers } : {}) })!;
+  // Every piece of background work, as the module starts it: `idle()` waits until all have settled and no more start
+  // (an idle barrier, so a "nothing was sent" check doesn't rest on a fixed wait). `deferNever`: deferred work is kept,
+  // never run.
+  const works: Promise<unknown>[] = [];
+  const deferred: (() => void)[] = [];
+  const idle = async () => {
+    for (;;) {
+      const n = works.length;
+      await Promise.allSettled(works);
+      await new Promise((r) => setTimeout(r, 0));
+      if (works.length === n) return;
+    }
+  };
+  const e = startEarlySignin(input, {
+    api,
+    page,
+    ...(o.observer ? { observer: o.observer } : {}),
+    defer: o.deferNever ? (fn) => void deferred.push(fn) : (fn) => void setTimeout(fn, 0),
+    mark: (n) => {
+      marks.push(n);
+      if (o.markThrows) throw new Error('a broken mark');
+    },
+    track: (w) => void works.push(w),
+    ...(o.timers ? { timers: o.timers } : {}),
+  })!;
   const ctx = (issuedAtMs: unknown): FingerprintMessageContext => ({ env: ENV_NAME, signer: SIGNER, appId: APP_ID, scopeId: SCOPE, sessionPublicKey: publicKey, issuedAtMs: issuedAtMs as number });
-  return { e, calls, marks, page, path, publicKey, salt, ctl, ctx, p, s };
+  return { e, calls, marks, page, path, publicKey, salt, ctl, ctx, p, s, idle, deferred };
 }
 
 /** An observer that records what it is handed, and sends what `send` names to the "page". */
@@ -130,7 +153,7 @@ describe('one sign-in’s early part', { retry: 0 }, () => {
     expect(verifyWalletLookup(t.ctx(lookup.issuedAtMs), TOKEN, sig(lookup))).toBe(true);
     expect(verifyWalletLookup(t.ctx(lookup.issuedAtMs), `${TOKEN}x`, sig(lookup))).toBe(false);
     t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
-    await tick();
+    await t.idle();
     t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
     expect(t.marks).toEqual([EARLY_MARKS.start, EARLY_MARKS.checked, EARLY_MARKS.released, EARLY_MARKS.settled]);
   });
@@ -152,37 +175,39 @@ describe('one sign-in’s early part', { retry: 0 }, () => {
       const v = watcher();
       const t = await world({ observer: v.observer });
       await t.e.check;
-      await tick();
+      await t.idle();
       expect(v.results).toEqual([]);
       t.e.atChain({ path: 'path' in o ? o.path : t.path, linked: o.linked, sameIdentity: o.sameIdentity });
-      await tick();
+      await t.idle();
       expect(v.results.length).toBe(shown ? 1 : 0);
     }
   });
 
   it('a result that arrives after `chain` is handed over then; not after the key arrived', async () => {
-    let answer!: (v: Record<string, unknown>) => void;
+    let answer: ((v: Record<string, unknown>) => void) | null = null;
     const held = () => new Promise<Record<string, unknown>>((r) => (answer = r));
     const v = watcher();
     const t = await world({ observer: v.observer, api: { earlyLookup: held } });
     t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
-    await tick();
+    // The lookup is asked and held: nothing can be handed over before it answers.
+    await soon(() => answer !== null);
     expect(v.results).toEqual([]);
-    answer(wireOf(lookupAnswer(t.path)));
+    answer!(wireOf(lookupAnswer(t.path)));
+    answer = null;
     await t.e.check;
-    await tick();
+    await t.idle();
     expect(v.results.length).toBe(1);
 
     const v2 = watcher();
     const late = await world({ observer: v2.observer, api: { earlyLookup: held } });
     late.e.atChain({ path: late.path, linked: false, sameIdentity: true });
     // The key arrives before the check ends: nothing is handed over, the outcome is void, no request follows.
-    await tick();
+    await soon(() => answer !== null);
     const out = late.e.settle({ path: late.path, pathMoved: false, addresses: derived(ADDR) });
     expect(out.kind).toBe('void');
-    answer(wireOf(lookupAnswer(late.path)));
+    answer!(wireOf(lookupAnswer(late.path)));
     await late.e.check;
-    await tick();
+    await late.idle();
     expect(v2.results).toEqual([]);
     expect(v2.outcomes).toEqual([]);
   });
@@ -192,7 +217,7 @@ describe('one sign-in’s early part', { retry: 0 }, () => {
     const t = await world({ observer: v.observer, state: 'on_chain' });
     await t.e.check;
     t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
-    await tick();
+    await t.idle();
     const r = v.results[0]!;
     expect(r.kind).toBe('found');
     if (r.kind !== 'found') return;
@@ -216,11 +241,11 @@ describe('one sign-in’s early part', { retry: 0 }, () => {
     const t = await world({ observer: v.observer, fresh: true });
     await t.e.check;
     t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
-    await tick();
+    await t.idle();
     expect(v.results).toEqual([{ kind: 'new', attempt: expect.stringMatching(/^[0-9a-f]{32}$/u), page: true }]);
     expect(sendableAddresses(v.results[0]!)).toEqual([]);
     expect(t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) }).kind).toBe('void');
-    await tick();
+    await t.idle();
     expect(t.calls.filter((c) => c.route !== 'lookup')).toEqual([]);
   });
 
@@ -244,14 +269,18 @@ describe('when the key arrives', { retry: 0 }, () => {
     const t = await world({ ...o, observer: v.observer });
     await t.e.check;
     t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
-    await tick();
+    await t.idle();
     return { ...t, v };
   }
 
   it('equal on every chain: `confirmed`; a confirm, signed, for the chains whose record was only `on_chain`', async () => {
     const t = await released({ state: 'on_chain' });
     const out = t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
-    expect(out).toMatchObject({ kind: 'confirmed', chains: [...FINGERPRINT_CHAINS] });
+    expect(out).toMatchObject({ kind: 'confirmed', chains: [...FINGERPRINT_CHAINS], pageEnd: null });
+    // Held until the sign-in is really done (its last steps can still fail), then told once.
+    expect(t.v.outcomes).toEqual([]);
+    t.e.done();
+    t.e.done();
     expect(t.v.outcomes).toEqual([out]);
     await soon(() => t.calls.some((c) => c.route === 'confirm'));
     const confirm = t.calls.find((c) => c.route === 'confirm')!.body;
@@ -265,7 +294,7 @@ describe('when the key arrives', { retry: 0 }, () => {
   it('equal on every chain, every record already `confirmed`: no confirm sent', async () => {
     const t = await released({ state: 'confirmed' });
     expect(t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) }).kind).toBe('confirmed');
-    await tick();
+    await t.idle();
     expect(t.calls.map((c) => c.route)).toEqual(['lookup']);
   });
 
@@ -278,7 +307,7 @@ describe('when the key arrives', { retry: 0 }, () => {
     const out = t.e.settle({ path: t.path, pathMoved: false, addresses: derived(key) });
     expect(out).toMatchObject({ kind: 'mismatch', chains: ['evm'], refuse: false });
     await soon(() => t.calls.some((c) => c.route === 'withdraw'));
-    await tick();
+    await t.idle();
     const withdraw = t.calls.filter((c) => c.route === 'withdraw');
     expect(withdraw.length).toBe(1);
     const w = withdraw[0]!.body;
@@ -287,11 +316,13 @@ describe('when the key arrives', { retry: 0 }, () => {
     expect(verifyWalletWithdraw(t.ctx(w.issuedAtMs), { chain: 'evm', address: OTHER.evm, sentToPage: false, shownInWindow: false }, sig(w))).toBe(true);
     expect(t.calls.some((c) => c.route === 'discarded' || c.route === 'confirm')).toBe(false);
     expect(t.page.stopped).toBe(true);
-    expect(stored).toEqual(new Set([EarlyPage.keyOf(t.path, 'evm')]));
+    expect(stored).toEqual(new Set([EarlyPage.keyOf(t.path, 1, 'evm')]));
     // The mark key names neither the path nor an address.
     expect([...stored][0]).not.toContain(SCOPE);
-    expect(await page.marked(t.path, 'evm')).toBe(true);
-    expect(await page.marked(t.path, 'near')).toBe(false);
+    expect(await page.marked(t.path, 1, 'evm')).toBe(true);
+    expect(await page.marked(t.path, 1, 'near')).toBe(false);
+    // A raised generation (new records after the withdrawal) is not marked (L4).
+    expect(await page.marked(t.path, 2, 'evm')).toBe(false);
     // The next sign-in on this page starts nothing.
     expect(startEarlySignin({} as EarlyStartInput, { api: {} as EarlyApi, page, defer: () => undefined })).toBeNull();
   });
@@ -329,12 +360,13 @@ describe('when the key arrives', { retry: 0 }, () => {
     const out = t.e.settle({ path: t.path, pathMoved: false, addresses: derived({ ...ADDR, evm: OTHER.evm }) });
     expect(out.kind === 'mismatch' && out.refuse).toBe(true);
     expect(fired).toEqual([EARLY_REPORT_WAIT_MS]);
+    // Every report hangs: only the timer can end `reported`.
     let done = false;
     if (out.kind === 'mismatch') void out.reported.then(() => (done = true));
-    await tick();
+    await Promise.resolve();
     expect(done).toBe(false);
     fire();
-    await tick();
+    if (out.kind === 'mismatch') await out.reported;
     expect(done).toBe(true);
   });
 
@@ -354,19 +386,74 @@ describe('when the key arrives', { retry: 0 }, () => {
       const out = t.e.settle({ ...o, addresses: derived({ ...ADDR, evm: OTHER.evm }) });
       expect(out.kind).toBe('void');
       await soon(() => t.calls.length > reports.length);
-      await tick();
+      await t.idle();
       expect(t.calls.filter((c) => c.route !== 'lookup').map((c) => c.route)).toEqual(reports);
       if (reports.length) expect(t.calls.at(-1)!.body).toMatchObject({ reason: 'path_moved', chains: ['evm'] });
       expect(t.page.stopped).toBe(false);
     }
   });
 
-  it('a derived address not in canonical form is never compared (no withdrawal of a true record)', async () => {
+  it('a mark hook that throws changes nothing (L3)', async () => {
+    const v = watcher({ page: ['evm'] });
+    const t = await world({ observer: v.observer, markThrows: true });
+    await t.e.check;
+    t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
+    await t.idle();
+    expect(v.results).toHaveLength(1);
+    const out = t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
+    expect(out).toMatchObject({ kind: 'confirmed', pageEnd: 'confirmed' });
+    t.e.done();
+    expect(v.outcomes).toEqual([out]);
+    expect(t.marks).toEqual([EARLY_MARKS.start, EARLY_MARKS.checked, EARLY_MARKS.released, EARLY_MARKS.settled]);
+  });
+
+  it('a derived address not in canonical form differs for its chain but is never withdrawn (L2)', async () => {
     const t = await released();
     const out = t.e.settle({ path: t.path, pathMoved: false, addresses: derived({ ...ADDR, evm: ADDR.evm.toLowerCase() }) });
-    expect(out.kind).toBe('void');
-    await tick();
+    expect(out).toMatchObject({ kind: 'mismatch', chains: ['evm'], refuse: false });
+    await t.idle();
     expect(t.calls.map((c) => c.route)).toEqual(['lookup']);
+  });
+
+  it('per chain: a non-canonical address on one chain doesn’t hide a real mismatch on another (L2)', async () => {
+    const t = await released({}, { page: ['stellar', 'evm', 'near'] });
+    const out = t.e.settle({ path: t.path, pathMoved: false, addresses: derived({ ...ADDR, evm: ADDR.evm.toLowerCase(), near: OTHER.near }) });
+    expect(out).toMatchObject({ kind: 'mismatch', chains: ['evm', 'near'], refuse: true, pageEnd: 'discard' });
+    if (out.kind === 'mismatch') await out.reported;
+    await t.idle();
+    // The withdrawal for near only (the real difference), naming the key's address; none for the non-canonical evm.
+    expect(t.calls.filter((c) => c.route === 'withdraw').map((c) => [c.body.chain, c.body.address])).toEqual([['near', OTHER.near]]);
+    expect(t.calls.filter((c) => c.route === 'discarded').map((c) => c.body.reason)).toEqual(['mismatch']);
+  });
+
+  it('M2: a mismatch only on a chain the page was never sent doesn’t refuse; the withdrawal for it; the sent chains end `confirmed` at done', async () => {
+    // stellar and evm confirmed and sent; near only on_chain (never sendable) and wrong.
+    const w = new World();
+    w.record(pathOf(ME), { ...ADDR, near: OTHER.near });
+    const answer = lookupAnswer(pathOf(ME), { addresses: { ...ADDR, near: OTHER.near } });
+    answer.entries[2]!.state = 'on_chain';
+    const t = await released({ answer, world: w }, { page: ['stellar', 'evm', 'near'], window: true });
+    const r = t.v.results[0]!;
+    expect(sendableAddresses(r).map((a) => a.chain)).toEqual(['stellar', 'evm']);
+    const out = t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
+    expect(out).toMatchObject({ kind: 'mismatch', chains: ['near'], refuse: false, pageEnd: 'confirmed' });
+    expect(t.v.outcomes).toEqual([]);
+    t.e.done();
+    expect(t.v.outcomes).toEqual([out]);
+    await t.idle();
+    expect(t.calls.filter((c) => c.route === 'withdraw').map((c) => c.body)).toMatchObject([{ chain: 'near', address: ADDR.near, sentToPage: false, shownInWindow: true }]);
+    expect(t.calls.some((c) => c.route === 'discarded' || c.route === 'confirm')).toBe(false);
+    expect(t.page.stopped).toBe(true);
+  });
+
+  it('a failure after the key (the vault’s last steps): `void` instead of the held `confirmed`; the report with the reason', async () => {
+    const t = await released({}, { page: ['evm'] });
+    expect(t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) }).kind).toBe('confirmed');
+    t.e.fail({ code: 'api_unavailable' });
+    t.e.done();
+    expect(t.v.outcomes).toMatchObject([{ kind: 'void', pageEnd: 'discard' }]);
+    await t.idle();
+    expect(t.calls.filter((c) => c.route === 'discarded').map((c) => c.body.reason)).toEqual(['other']);
   });
 
   it('the sign-in failing after addresses reached the page: the page told (void); a discard report with the reason, none for the user’s own cancel or with nothing sent', async () => {
@@ -385,14 +472,14 @@ describe('when the key arrives', { retry: 0 }, () => {
       t.e.fail(err);
       expect(t.v.outcomes.map((o) => o.kind)).toEqual(['void']);
       if (reason) await soon(() => t.calls.some((c) => c.route === 'discarded'));
-      await tick();
+      await t.idle();
       const d = t.calls.filter((c) => c.route === 'discarded');
       expect(d.map((c) => c.body.reason)).toEqual(reason ? [reason] : []);
       if (reason) expect(verifyEarlyAddressesDiscarded(t.ctx(d[0]!.body.issuedAtMs), { chains: ['evm'], reason }, sig(d[0]!.body))).toBe(true);
     }
     const quiet = await released();
     quiet.e.fail({ code: 'pairing_failed' });
-    await tick();
+    await quiet.idle();
     expect(quiet.calls.map((c) => c.route)).toEqual(['lookup']);
   });
 
@@ -401,12 +488,12 @@ describe('when the key arrives', { retry: 0 }, () => {
     const t = await world({ observer: { onResult: (_r, c) => (control = c) } });
     await t.e.check;
     t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
-    await tick();
+    await t.idle();
     t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
     control.sentToPage(['evm']);
     t.e.fail({ code: 'pairing_failed' });
     expect(t.e.settle({ path: t.path, pathMoved: false, addresses: derived({ ...ADDR, evm: OTHER.evm }) }).kind).toBe('void');
-    await tick();
+    await t.idle();
     expect(t.calls.map((c) => c.route)).toEqual(['lookup']);
   });
 
@@ -419,7 +506,7 @@ describe('when the key arrives', { retry: 0 }, () => {
     const t2 = await released({ api: { earlyWithdraw: boom, earlyDiscarded: boom } }, { page: ['evm'] });
     const out = t2.e.settle({ path: t2.path, pathMoved: false, addresses: derived({ ...ADDR, evm: OTHER.evm }) });
     if (out.kind === 'mismatch') await expect(out.reported).resolves.toBeUndefined();
-    await tick();
+    await t2.idle();
   });
 
   it('an observer that throws changes nothing', async () => {
@@ -436,7 +523,7 @@ describe('when the key arrives', { retry: 0 }, () => {
     });
     await t.e.check;
     t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
-    await tick();
+    await t.idle();
     expect(t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) }).kind).toBe('confirmed');
     await soon(() => t.calls.length === 2);
     expect(t.calls.map((c) => c.route)).toEqual(['lookup', 'confirm']);
@@ -449,13 +536,13 @@ describe('what may be shown', { retry: 0 }, () => {
     const t = await world({ ...o, observer: v.observer });
     await t.e.check;
     t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
-    await tick();
+    await t.idle();
     return v.results[0]!;
   }
 
   it('a chain this browser marked is not displayable; the others are', async () => {
     const page = new EarlyPage();
-    page.mark(pathOf(ME), 'evm');
+    page.mark(pathOf(ME), 1, 'evm');
     const r = await shown({ page });
     expect(r.kind === 'found' && r.addresses.map((a) => [a.chain, a.displayable])).toEqual([
       ['stellar', true],
@@ -467,11 +554,11 @@ describe('what may be shown', { retry: 0 }, () => {
 
   it('a mark store that fails or doesn’t answer counts as marked', async () => {
     const failing = new EarlyPage({ has: async () => Promise.reject(new Error('blocked')), add: async () => undefined });
-    expect(await failing.marked(pathOf(ME), 'evm')).toBe(true);
+    expect(await failing.marked(pathOf(ME), 1, 'evm')).toBe(true);
     let fire!: () => void;
     const timers: Timers = { setTimeout: (fn) => ((fire = fn), 1), clearTimeout: () => undefined };
     const stuck = new EarlyPage({ has: () => new Promise(() => undefined), add: async () => undefined }, timers);
-    const p = stuck.marked(pathOf(ME), 'evm');
+    const p = stuck.marked(pathOf(ME), 1, 'evm');
     fire();
     expect(await p).toBe(true);
   });
@@ -495,7 +582,7 @@ describe('the env switch alone: window lines only (D988 point 1)', { retry: 0 },
     const t = await world({ pageAllowed: false, observer: v.observer });
     await t.e.check;
     t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
-    await tick();
+    await t.idle();
     const r = v.results[0]!;
     expect(r.page).toBe(false);
     expect(sendableAddresses(r)).toEqual([]);
@@ -504,7 +591,7 @@ describe('the env switch alone: window lines only (D988 point 1)', { retry: 0 },
     const out = t.e.settle({ path: t.path, pathMoved: false, addresses: derived({ ...ADDR, evm: OTHER.evm }) });
     expect(out).toMatchObject({ kind: 'mismatch', refuse: false });
     await soon(() => t.calls.some((c) => c.route === 'withdraw'));
-    await tick();
+    await t.idle();
     expect(t.calls.find((c) => c.route === 'withdraw')!.body).toMatchObject({ sentToPage: false, shownInWindow: true });
     expect(t.calls.some((c) => c.route === 'discarded')).toBe(false);
   });
@@ -514,7 +601,7 @@ describe('the env switch alone: window lines only (D988 point 1)', { retry: 0 },
     const t = await world({ state: 'on_chain', observer: v.observer });
     await t.e.check;
     t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
-    await tick();
+    await t.idle();
     expect(windowAddresses(v.results[0]!)).toEqual([]);
     const out = t.e.settle({ path: t.path, pathMoved: false, addresses: derived({ ...ADDR, evm: OTHER.evm }) });
     expect(out.kind).toBe('mismatch');
@@ -529,22 +616,22 @@ describe('every exit ends the early part exactly once', { retry: 0 }, () => {
     const t = await world({ ...o, observer: v.observer });
     await t.e.check;
     t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
-    await tick();
+    await t.idle();
     return { ...t, v };
   }
 
-  it('the page going away: the discard report starts at once (no timer), reason `other`; nothing after it', async () => {
+  it('the page going away: the discard report starts at once (no timer), reason `page_closed`; nothing after it', async () => {
     const t = await sentAll();
     t.e.unload();
     expect(t.v.outcomes.map((o) => o.kind)).toEqual(['void']);
     await soon(() => t.calls.some((c) => c.route === 'discarded'));
     const d = t.calls.find((c) => c.route === 'discarded')!.body;
-    expect(d).toMatchObject({ reason: 'other', chains: ['stellar', 'evm', 'near'] });
-    expect(verifyEarlyAddressesDiscarded(t.ctx(d.issuedAtMs), { chains: ['stellar', 'evm', 'near'], reason: 'other' }, sig(d))).toBe(true);
+    expect(d).toMatchObject({ reason: 'page_closed', chains: ['stellar', 'evm', 'near'] });
+    expect(verifyEarlyAddressesDiscarded(t.ctx(d.issuedAtMs), { chains: ['stellar', 'evm', 'near'], reason: 'page_closed' }, sig(d))).toBe(true);
     t.e.fail({ code: 'login_cancelled' });
     t.e.unload();
     expect(t.e.settle({ path: t.path, pathMoved: false, addresses: derived({ ...ADDR, evm: OTHER.evm }) }).kind).toBe('void');
-    await tick();
+    await t.idle();
     expect(t.v.outcomes).toHaveLength(1);
     expect(t.calls.map((c) => c.route)).toEqual(['lookup', 'discarded']);
   });
@@ -558,11 +645,12 @@ describe('every exit ends the early part exactly once', { retry: 0 }, () => {
       const t = await world({ observer: v.observer, deferNever: true });
       await t.e.check;
       t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
-      await tick();
+      await t.idle();
       if (how === 'unload') t.e.unload();
       else t.e.fail({ code: 'login_timeout' });
-      if (reports) await soon(() => t.calls.some((c) => c.route === 'discarded'));
-      await tick();
+      // `fail` hands its report to the timer (kept here, never run); `unload` sends it itself.
+      expect(t.deferred).toHaveLength(how === 'fail' ? 1 : 0);
+      if (how === 'unload') await t.idle();
       expect(t.calls.filter((c) => c.route === 'discarded')).toHaveLength(reports);
     }
   });
@@ -574,7 +662,7 @@ describe('every exit ends the early part exactly once', { retry: 0 }, () => {
     t.e.unload();
     t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
     await soon(() => t.calls.some((c) => c.route === 'discarded'));
-    await tick();
+    await t.idle();
     expect(t.v.outcomes.map((o) => o.kind)).toEqual(['void']);
     expect(t.calls.filter((c) => c.route === 'discarded').map((c) => c.body.reason)).toEqual(['timeout']);
   });
@@ -584,9 +672,9 @@ describe('every exit ends the early part exactly once', { retry: 0 }, () => {
     const t = await world({ pageAllowed: false, observer: v.observer });
     await t.e.check;
     t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
-    await tick();
+    await t.idle();
     t.e.unload();
-    await tick();
+    await t.idle();
     expect(v.outcomes.map((o) => o.kind)).toEqual(['void']);
     expect(t.calls.map((c) => c.route)).toEqual(['lookup']);
   });
@@ -597,7 +685,7 @@ describe('every exit ends the early part exactly once', { retry: 0 }, () => {
     t.e.fail({ code: 'login_cancelled' });
     await t.e.check;
     t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
-    await tick();
+    await t.idle();
     expect([v.results, v.outcomes]).toEqual([[], []]);
   });
 });

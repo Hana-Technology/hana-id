@@ -30407,11 +30407,12 @@ From `next` @ `bd5c7796`; docs only, not merged.
     shown only if this device's pin names the root; a pin that can't be read within 1 s (or fails) shows nothing. In
     the same way, a browser mismatch mark that can't be read in 1 s counts as set.
   - **A withdrawal only for a real difference.** The key's addresses are compared only on the path that was let
-    through, only with a derived address in its canonical form, and a withdrawal is sent only for a chain that passed
-    the check and then differed, naming the key's own address. A vault bug that produced a non-canonical address
-    compares nothing, so it can't withdraw a true record.
-  Also built on the coordinator's word of 2026-12-08 (D988 point 1): the check runs on the env's switch (a separate
-  GET /v1/app field, `earlyCheck` until the API piece names it), for the sign-in window's lines; the partner's page may
+    through, and a withdrawal is sent only for a chain that passed the check and then differed, naming the key's own
+    address. A vault bug that produced a non-canonical address on a chain counts as a difference there but never
+    withdraws it (it can't withdraw a true record); since PR 249's review the comparison is per chain, so it doesn't
+    hide a real difference on another chain either.
+  Also built on the coordinator's word of 2026-12-08 (D988 point 1): the check runs on the env's switch (GET /v1/app's
+  `instantSignin`, as the API piece named it), for the sign-in window's lines; the partner's page may
   get addresses only when the app's own `earlyAddresses` is on too. And every exit after addresses reached the page
   (a cancel, a newer sign-in, a logout, the time limit, the vault's page going away) ends the early part once and
   tells the page to discard them. A discard report to the API follows the spec's line "every exit other than
@@ -30421,8 +30422,18 @@ From `next` @ `bd5c7796`; docs only, not merged.
   something the user did, and the spec names no exception) and `popup_blocked`; **a report** for the time limit
   (`timeout`), the pairing check, an unchecked identity and any other error, and for the vault's page going away
   (`other`: the vault can't tell a user closing the tab from a page removing its frame or navigating mid sign-in, and
-  the spec exempts only the user cancelling). Refusing the sign-in after a mismatch with addresses sent (`refuse`) is
-  piece 4b's.
+  the spec exempts only the user cancelling).
+- **2026-12-08: after PR 249's review (the coordinator's named changes).** (1) The sign-in is refused (`refuse`) only
+  when a chain that differs was sent to the page; a difference only on chains the page never got is "nothing sent":
+  the sign-in finishes, the withdrawal goes in the background, and the page's chains (all equal to the key's) end
+  `confirmed`. (2) The vault acts on `refuse` itself, not piece 4b: it awaits the reports (at most 3 s), revokes the
+  session and fails with the new error code `wallet_check_failed` ("The sign-in stopped to keep your wallet safe.
+  Nothing was moved. Please sign in again."). (3) `confirmed` reaches the page only when the sign-in is really done;
+  a failure in the vault's last steps gives `void`. (4) The page going away is reported with its own reason,
+  `page_closed` (added to core's closed list in this branch, so the API accepts it), and only a real `pagehide`, not
+  one into the back/forward cache. (5) A browser's mismatch mark names the records' generation too, so new records
+  after a withdrawal start unmarked. (6) `earlyAddresses: true` without `instantSignin: true` is now off: the API
+  never sends it so (its env switch gates the app's setting), and the vault no longer reads an older API's answer.
 
 ### D985. `pnpm verify` gives a failing test one retry and names it loudly; a failed `--full` can be resumed; Playwright's workers follow the machine's load; six load-sensitive tests fixed at their cause; two working rules for merges
 - Date 2026-12-08 · Status: **the Tech Lead said yes to both changes, 2026-12-08** (the one retry, and resuming a

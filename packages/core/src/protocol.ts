@@ -146,6 +146,11 @@ export const STRING_ERROR_CODES = [
    * the API or its keys).
    */
   'email_sharing_unavailable',
+  /**
+   * hana_login (instant sign-in, D982 decision 15): an address sent to the partner's page early differed from the one
+   * the key derived; the sign-in was stopped and its session revoked. Nothing was moved; the user signs in again.
+   */
+  'wallet_check_failed',
 ] as const;
 
 export type StringErrorCode = (typeof STRING_ERROR_CODES)[number];

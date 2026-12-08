@@ -1038,19 +1038,20 @@ function nearMessage(d: Dom, decoded: Extract<DecodedApproval, { kind: 'near_mes
  * network" alone. For a test app (without the real-money demo) one box says it with the test-app note's advice, which
  * would otherwise read "works only with test money", untrue for such a signature: the page leaves its own note out.
  */
+// D974's second pass: each test-app form began "This app is a test version, …".
 export const NO_NETWORK_NOTE = 'Your signature counts on every network, real-money ones included. Sign only if you agree with what the message says.';
 export const NO_NETWORK_TEST_APP_NOTE =
-  'This app is a test version, but your signature counts on every network, real-money ones included. Sign only if you agree with what the message says, and don’t keep real money in this account.';
+  'Test app, but your signature counts on every network, real-money ones included. Sign only if you agree with what the message says, and don’t keep real money in this account.';
 /**
  * A message Journear can't read (D884 review): the user can't agree with hex, so the advice is raw signing's, and the
  * box is amber like the line above it that says Journear can't read the message (never calmer than it).
  */
 export const UNREADABLE_NO_NETWORK_NOTE = 'Your signature counts on every network, real-money ones included. Sign only if you know why you’re signing it.';
 export const UNREADABLE_NO_NETWORK_TEST_APP_NOTE =
-  'This app is a test version, but your signature counts on every network, real-money ones included. Sign only if you know why you’re signing it, and don’t keep real money in this account.';
+  'Test app, but your signature counts on every network, real-money ones included. Sign only if you know why you’re signing it, and don’t keep real money in this account.';
 /** Raw signing's (no message to agree with; its red line says to reject it unless the user is sure). */
 export const RAW_NO_NETWORK_NOTE = 'Your signature counts on every network, real-money ones included.';
-export const RAW_NO_NETWORK_TEST_APP_NOTE = 'This app is a test version, but your signature counts on every network, real-money ones included. Don’t keep real money in this account.';
+export const RAW_NO_NETWORK_TEST_APP_NOTE = 'Test app, but your signature counts on every network, real-money ones included. Don’t keep real money in this account.';
 /**
  * The Signature stamp's own message, exactly (D885): in place of the "counts on every network" note, what this signature
  * is bound to. It names the user's account and Journear's reviewed stamps program as its recipient, and that program
@@ -1059,7 +1060,7 @@ export const RAW_NO_NETWORK_TEST_APP_NOTE = 'This app is a test version, but you
  */
 export const REVIEWED_SIGNATURE_NOTE = 'This signature names your account and the stamps program. The program accepts it only from your account, to collect this one stamp.';
 export const REVIEWED_SIGNATURE_TEST_APP_NOTE =
-  'This app is a test version, so don’t keep real money in this account. This signature names your account and the stamps program, which accepts it only from your account, to collect this one stamp.';
+  'Test app, so don’t keep real money in this account. This signature names your account and the stamps program, which accepts it only from your account, to collect this one stamp.';
 
 function noNetworkNote(d: Dom, kind: 'message' | 'unreadable' | 'raw', ctx: ApprovalRenderContext): HTMLElement {
   const test = ctx.testAppNoteHere === true;
@@ -1174,6 +1175,8 @@ export const ID_LABELS: Readonly<Record<IdRole, string>> = Object.freeze({
   from: 'From',
   token: 'Token',
   collection: 'Collection',
+  // The card says "Who can spend it" or "Who can take it" (D974's second pass); a row outside it may be for a token
+  // or a collectible, so it keeps the word that is true of both.
   spender: 'Who gets the permission',
   permission: 'Whose permission',
   owner: 'Owner',
@@ -1438,8 +1441,14 @@ export const MOVE_TEXT = Object.freeze({
   out: 'You send',
   in: 'You get',
   allow: 'You allow',
+  arrive: 'They get',
   noLimit: 'No limit',
   noLimitSub: 'all of it, now or later',
+  noLimitItemsSub: 'all of them, now or later',
+  further: 'a further',
+  collectible: 'Collectible',
+  allCollectibles: 'All your collectibles',
+  item: 'Item',
   maybeMore: 'and maybe more',
   atMost: 'at most',
   atLeast: 'at least',
@@ -1447,7 +1456,9 @@ export const MOVE_TEXT = Object.freeze({
   unlistedSub: 'Not on Journear’s list',
   checked: (symbol: string) => `Real ${symbol}, checked by Journear`,
   to: 'To',
-  spender: 'Who gets the permission',
+  spender: 'Who can spend it',
+  takesIt: 'Who can take it',
+  takesThem: 'Who can take them',
   program: 'Program',
   yourAccount: 'Your account',
 } as const);
@@ -1455,37 +1466,43 @@ export const MOVE_TEXT = Object.freeze({
 /** The words of one movement for screen readers: "You send 25 USDC", "You allow no limit on USDC". */
 export function movementName(m: SummaryMovement): string {
   const verb = MOVE_TEXT[m.direction];
+  if (m.token.kind === 'collectible') {
+    if (m.token.item === null) return `${verb} ${MOVE_TEXT.allCollectibles.toLowerCase()}`;
+    return `${verb} ${m.amount !== null && m.amount !== '1' ? `${m.amount} of ` : ''}${MOVE_TEXT.collectible.toLowerCase()} ${m.token.item}`;
+  }
   const what = m.token.kind === 'unlisted' ? `${m.unit} of an unlisted token` : m.unit;
   if (m.direction === 'allow' && m.amount === null) return `${verb} no limit on ${m.token.kind === 'unlisted' ? 'an unlisted token' : m.unit}`;
-  const bound = m.bound === 'at_most' ? `${MOVE_TEXT.atMost} ` : m.bound === 'at_least' ? `${MOVE_TEXT.atLeast} ` : m.direction === 'allow' ? 'up to ' : '';
+  const bound = m.bound === 'at_most' ? `${MOVE_TEXT.atMost} ` : m.bound === 'at_least' ? `${MOVE_TEXT.atLeast} ` : m.further ? `${MOVE_TEXT.further} ` : m.direction === 'allow' ? 'up to ' : '';
   return `${verb} ${bound}${m.amount ?? ''} ${what}${m.maybeMore ? ` ${MOVE_TEXT.maybeMore}` : ''}`;
 }
 
-/** The letter on a token's disc: its symbol's first letter, "?" for an unlisted token (never a name the token gives itself). */
-const discLetter = (m: SummaryMovement): string => (m.token.kind === 'unlisted' ? '?' : m.token.symbol.charAt(0).toUpperCase());
+/** The letter on a token's disc: its symbol's first letter, "?" for an unlisted token (never a name the token gives itself), "#" for a collectible. */
+const discLetter = (m: SummaryMovement): string => (m.token.kind === 'unlisted' ? '?' : m.token.kind === 'collectible' ? '#' : m.token.symbol.charAt(0).toUpperCase());
 
 /** One movement's row: the disc, the token, the amount ("−25", "+4.9", "Up to 100", "No limit"). */
 function movementRow(d: Dom, m: SummaryMovement): HTMLElement {
-  const name = m.token.kind === 'unlisted' ? MOVE_TEXT.unlisted : m.token.symbol;
-  const sub = m.token.kind === 'listed' ? [icon(d, 'check', 'checked-mark'), MOVE_TEXT.checked(m.token.symbol)] : m.token.kind === 'unlisted' ? [MOVE_TEXT.unlistedSub] : [];
+  const t = m.token;
+  const name = t.kind === 'unlisted' ? MOVE_TEXT.unlisted : t.kind === 'collectible' ? (t.item === null ? MOVE_TEXT.allCollectibles : MOVE_TEXT.collectible) : t.symbol;
+  const sub: Child[] = t.kind === 'listed' ? [icon(d, 'check', 'checked-mark'), MOVE_TEXT.checked(t.symbol)] : t.kind === 'unlisted' ? [MOVE_TEXT.unlistedSub] : t.kind === 'collectible' && t.item !== null ? [`${MOVE_TEXT.item} `, mono(d, t.item)] : [];
   const words = /^(about |less than |a tiny amount )/u.exec(m.amount ?? '');
   const number = words ? (m.amount as string).slice((words[1] as string).length) : m.amount;
+  // What reaches someone else (`arrive`) isn't the user's: no sign.
   const sign = m.direction === 'out' ? '−' : m.direction === 'in' ? '+' : '';
-  const bound = m.bound === 'at_most' ? MOVE_TEXT.atMost : m.bound === 'at_least' ? MOVE_TEXT.atLeast : m.direction === 'allow' && m.amount !== null ? 'up to' : null;
+  const bound = m.bound === 'at_most' ? MOVE_TEXT.atMost : m.bound === 'at_least' ? MOVE_TEXT.atLeast : m.further ? MOVE_TEXT.further : m.direction === 'allow' && m.amount !== null && t.kind !== 'collectible' ? 'up to' : null;
   const amount =
     m.amount === null
-      ? d.h('span', { class: 'amt allow no-limit' }, d.h('span', { class: 'amt-main' }, MOVE_TEXT.noLimit), d.h('small', {}, MOVE_TEXT.noLimitSub))
+      ? d.h('span', { class: 'amt allow no-limit' }, d.h('span', { class: 'amt-main' }, MOVE_TEXT.noLimit), d.h('small', {}, t.kind === 'collectible' ? MOVE_TEXT.noLimitItemsSub : MOVE_TEXT.noLimitSub))
       : d.h(
           'span',
           { class: `amt ${m.direction}` },
           bound || words ? d.h('small', {}, [bound, words ? (words[1] as string).trim() : null].filter(Boolean).join(' ')) : null,
-          d.h('span', { class: 'amt-main' }, `${sign}${number} ${m.token.kind === 'unlisted' ? m.unit : ''}`.trim()),
+          d.h('span', { class: 'amt-main' }, `${sign}${number} ${t.kind === 'unlisted' ? m.unit : ''}`.trim()),
           m.maybeMore ? d.h('small', {}, MOVE_TEXT.maybeMore) : null,
         );
   return d.h(
     'div',
     { class: `move ${m.direction}${(m.amount ?? '').length > 14 ? ' stack' : ''}`, attrs: { role: 'group', 'aria-label': movementName(m) } },
-    d.h('span', { class: `tok ${m.token.kind}`, attrs: { 'aria-hidden': 'true' } }, discLetter(m)),
+    d.h('span', { class: `tok ${t.kind}`, attrs: { 'aria-hidden': 'true' } }, discLetter(m)),
     d.h('span', { class: 'what' }, d.h('span', { class: 'name' }, name), sub.length > 0 ? d.h('span', { class: 'move-sub' }, ...sub) : null),
     amount,
   );
@@ -1497,17 +1514,30 @@ function movementRow(d: Dom, m: SummaryMovement): HTMLElement {
  * (summary.movements): it repeats the sentences' facts in one place, never replaces a warning or a row.
  */
 function movementsCard(d: Dom, moves: readonly SummaryMovement[], book: IdBook, me: string): HTMLElement {
-  const groups = (['out', 'in', 'allow'] as const).flatMap((dir) => {
+  // Each counterparty whole once (D859): a later group naming the same one (a path payment's "They get") has no row.
+  const shownWho = new Set<string>();
+  const groups = (['out', 'arrive', 'in', 'allow'] as const).flatMap((dir) => {
     const ms = moves.filter((m) => m.direction === dir);
     if (ms.length === 0) return [];
-    const whos = [...new Set(ms.map((m) => m.counterparty))];
+    const whos = [...new Set(ms.map((m) => m.counterparty))].filter((w) => dir === 'in' || !shownWho.has(w));
+    for (const w of whos) shownWho.add(w);
     // Coin sent with a call goes to the program it calls: its row says "Program".
     const program = new Set(ms.filter((m) => m.maybeMore).map((m) => m.counterparty));
     // A long value whole in its own row (D859's id rows: the sentences show its short form); a readable name (bob.testnet)
     // or the user's own account as it is, in an ordinary row.
     const whoRows = whos.map((who) => {
       const n = book.number(who);
-      const label = dir === 'allow' ? MOVE_TEXT.spender : program.has(who) ? MOVE_TEXT.program : MOVE_TEXT.to;
+      const theirs = ms.filter((m) => m.counterparty === who);
+      const label =
+        dir === 'allow'
+          ? theirs.every((m) => m.token.kind === 'collectible')
+            ? theirs.some((m) => m.token.kind === 'collectible' && m.token.item === null) || theirs.length > 1
+              ? MOVE_TEXT.takesThem
+              : MOVE_TEXT.takesIt
+            : MOVE_TEXT.spender
+          : program.has(who)
+            ? MOVE_TEXT.program
+            : MOVE_TEXT.to;
       if (dir === 'in' || who === me) return rows(d, [row(d, label, MOVE_TEXT.yourAccount)], 'jp-kv move-who');
       if (!isLongId(who)) return rows(d, [row(d, label, mono(d, who))], 'jp-kv move-who');
       return rows(d, [row(d, n ? `${label} (${n})` : label, fullId(d, who, COUNTERPARTY_GROUPS))], 'jp-kv id-rows move-who');

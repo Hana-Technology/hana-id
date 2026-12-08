@@ -184,6 +184,6 @@ describe('reviewed NEAR calls in the window (D885)', () => {
       expect(other.textContent).toContain(testApp ? NO_NETWORK_TEST_APP_NOTE : NO_NETWORK_NOTE);
     }
     expect(REVIEWED_SIGNATURE_NOTE).toBe('This signature names your account and the stamps program. The program accepts it only from your account, to collect this one stamp.');
-    expect(REVIEWED_SIGNATURE_TEST_APP_NOTE).toBe('This app is a test version, so don’t keep real money in this account. This signature names your account and the stamps program, which accepts it only from your account, to collect this one stamp.');
+    expect(REVIEWED_SIGNATURE_TEST_APP_NOTE).toBe('Test app, so don’t keep real money in this account. This signature names your account and the stamps program, which accepts it only from your account, to collect this one stamp.');
   });
 });

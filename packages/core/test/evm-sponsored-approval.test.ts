@@ -403,7 +403,7 @@ describe('the sponsored action’s summary (D831, D850)', () => {
     expect(text(s.headline)).toBe(text(p.headline));
     expect(s.lines.map(text)).toEqual(p.lines.map(text));
     expect(warnings(s).filter((w) => w[1] !== 'account_setup')).toEqual(warnings(p));
-    expect(warnings(s)[0]).toEqual(['danger', 'unlimited_spend', `This lets ${SPENDER} (not checked by Journear) take all your tokens from ${TOKEN} (an unlisted token), now or later, with no limit. Approve only if you trust them completely.`]);
+    expect(warnings(s)[0]).toEqual(['danger', 'unlimited_spend', `No limit. ${SPENDER} (not checked by Journear) could take all your tokens from ${TOKEN} (an unlisted token), now or later. Approve only if you trust them completely.`]);
     expect(warnings(s)[1]).toEqual(['warning', 'account_setup', SETUP]);
     expect(text(s.fee!)).toBe(`Free. Sponsored by ${APP}.`);
   });

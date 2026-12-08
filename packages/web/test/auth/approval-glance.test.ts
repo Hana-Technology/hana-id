@@ -8,12 +8,13 @@
 import { encodeNep413Message, evmTxSigningPayload, nearImplicitAccountId, parseEvmTxRequest, utf8 } from '@hana-id/core';
 import { type DecodedApproval, decodeApprovalRequest, isRealTokenLine, parseFunctionSignature, shortId, summarizeApproval, summaryString } from '@hana-id/core/decode';
 import { CIRCLE_STELLAR_ISSUERS } from '@hana-id/core';
-import { Asset, Operation } from '@stellar/stellar-base';
+import { Asset, Operation, xdr } from '@stellar/stellar-base';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { dom } from '../../src/auth/dom.ts';
 import { DETAILS_LABELS, MOVE_TEXT, WHY_LABEL, movementName, renderApproval } from '../../src/auth/render-approval.ts';
 import { NEAR_USER, functionCall, nearTxBytes, transfer } from '../../../core/test/near-fixtures.ts';
-import { ATTACKER, OTHER, PASSPHRASE, USDC as LOOKALIKE_USDC, USER, addSignerOp, txBytes } from '../../../core/test/stellar-fixtures.ts';
+import { ATTACKER, OTHER, PASSPHRASE, TOKEN as SOROBAN_UNLISTED, USDC as LOOKALIKE_USDC, USER, addSignerOp, addr, i128, invokeOp, txBytes } from '../../../core/test/stellar-fixtures.ts';
+import { CHECK_IN, CHECK_IN_DATA, SPONSOR_CHAINS, SPONSOR_ME, SPONSOR_NOW_MS, TOKEN as SPONSOR_TOKEN, calldata, sponsorSubject, sponsoredApproval, sponsoredCall } from '../../../core/test/evm-sponsored-fixture.ts';
 import { idProblems, jargonWatch, shownText } from './plain-words.ts';
 import { PARTNER } from './helpers.ts';
 
@@ -32,6 +33,29 @@ const near = (actions: Parameters<typeof nearTxBytes>[0], receiver = 'bob.testne
 const stellar = (ops: Parameters<typeof txBytes>[0]): DecodedApproval => decodeApprovalRequest({ kind: 'stellar_tx', chain: 'stellar', address: USER, context: { networkPassphrase: PASSPHRASE }, bytes: txBytes(ops) });
 const TEST_USDC = new Asset('USDC', CIRCLE_STELLAR_ISSUERS.testnet.USDC);
 const IMPLICIT = nearImplicitAccountId(new Uint8Array(32).fill(7));
+const TEST_USDC_SAC = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA';
+const PERMIT2 = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
+const DOMAIN = ['name', 'version', 'chainId', 'verifyingContract'].map((name) => ({ name, type: name === 'chainId' ? 'uint256' : name === 'verifyingContract' ? 'address' : 'string' }));
+const typed = (json: unknown): DecodedApproval => decodeApprovalRequest({ kind: 'eip712', chain: 'evm', address: ME, context: {}, bytes: utf8(JSON.stringify(json)) });
+const permit = (value: string) =>
+  typed({
+    types: { EIP712Domain: DOMAIN, Permit: ['owner:address', 'spender:address', 'value:uint256', 'nonce:uint256', 'deadline:uint256'].map((f) => ({ name: f.split(':')[0], type: f.split(':')[1] })) },
+    primaryType: 'Permit',
+    domain: { name: 'USDC', version: '2', chainId: 84532, verifyingContract: USDC },
+    message: { owner: ME, spender: SPENDER, value, nonce: '0', deadline: '1900000000' },
+  });
+const permit2 = (amount: string) =>
+  typed({
+    types: {
+      EIP712Domain: DOMAIN.filter((f) => f.name !== 'version'),
+      PermitSingle: ['details:PermitDetails', 'spender:address', 'sigDeadline:uint256'].map((f) => ({ name: f.split(':')[0], type: f.split(':')[1] })),
+      PermitDetails: ['token:address', 'amount:uint160', 'expiration:uint48', 'nonce:uint48'].map((f) => ({ name: f.split(':')[0], type: f.split(':')[1] })),
+    },
+    primaryType: 'PermitSingle',
+    domain: { name: 'Permit2', chainId: 84532, verifyingContract: PERMIT2 },
+    message: { details: { token: USDC, amount, expiration: '1900000000', nonce: '0' }, spender: SPENDER, sigDeadline: '1900000000' },
+  });
+const sponsored = (calls: ReturnType<typeof sponsoredCall>[]): DecodedApproval => decodeApprovalRequest(sponsoredApproval(sponsorSubject({ calls })), { sponsorChains: SPONSOR_CHAINS, nowMs: SPONSOR_NOW_MS });
 
 /** Every kind of request the window shows, with the address it is for. */
 const FIXTURES: readonly (readonly [string, () => DecodedApproval, string])[] = [
@@ -55,7 +79,7 @@ const FIXTURES: readonly (readonly [string, () => DecodedApproval, string])[] = 
   ['NEAR: a call with NEAR attached', () => near([functionCall('add_message', { text: 'gm' }, 30_000_000_000_000n, 10n ** 23n)]), NEAR_USER],
   ['NEAR: a call that may move tokens', () => near([functionCall('withdraw', { amount: '5' }, 30_000_000_000_000n, 0n)], 'pool.testnet'), NEAR_USER],
   ['NEAR: a non-standard ft_transfer with 1 NEAR', () => near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '5', extra: 1 }, 30_000_000_000_000n, 10n ** 24n)], 'usdc.testnet'), NEAR_USER],
-  // The review's four cases (M1): a call Journear reads that moves something the card doesn't model: no card.
+  // The review's four cases (M1): a card only where it is complete (the second pass reads the NEAR two in full).
   ['NEAR: ft_transfer_call of 1,000 wNEAR with 1 yoctoNEAR', () => near([functionCall('ft_transfer_call', { receiver_id: 'carol.testnet', amount: (1000n * 10n ** 24n).toString(), msg: '' }, 30_000_000_000_000n, 1n)], 'wrap.testnet'), NEAR_USER],
   ['NEAR: nft_transfer with 1 yoctoNEAR', () => near([functionCall('nft_transfer', { receiver_id: 'carol.testnet', token_id: '7' }, 30_000_000_000_000n, 1n)], 'nft.testnet'), NEAR_USER],
   ['EVM: transferFrom of 25 USDC with 1 wei', () => evm({ to: USDC, value: '0x1', data: call('transferFrom(address,address,uint256)', ME, SPENDER, 25_000_000n) }), ME],
@@ -68,7 +92,30 @@ const FIXTURES: readonly (readonly [string, () => DecodedApproval, string])[] = 
   ['Stellar: an XLM payment', () => stellar([Operation.payment({ destination: OTHER, asset: Asset.native(), amount: '1' })]), USER],
   ['Stellar: a listed USDC payment', () => stellar([Operation.payment({ destination: OTHER, asset: TEST_USDC, amount: '5' })]), USER],
   ['Stellar: a look-alike USDC payment', () => stellar([Operation.payment({ destination: OTHER, asset: LOOKALIKE_USDC, amount: '5' })]), USER],
-  ['Stellar: a path payment to someone else (no card)', () => stellar([Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: '12', destination: OTHER, destAsset: TEST_USDC, destAmount: '5', path: [] })]), USER],
+  // D974's second pass: the kinds that gain a card, and their neighbours that don't.
+  ['EVM: transferFrom of a listed token from your account', () => evm({ to: USDC, data: call('transferFrom(address,address,uint256)', ME, TO, 25_000_000n) }), ME],
+  ['EVM: transferFrom from someone else’s account (no card)', () => evm({ to: USDC, data: call('transferFrom(address,address,uint256)', TO, SPENDER, 25_000_000n) }), ME],
+  ['EVM: increaseAllowance of a listed token', () => evm({ to: USDC, data: call('increaseAllowance(address,uint256)', SPENDER, 5_000_000n) }), ME],
+  ['EVM: setApprovalForAll', () => evm({ to: UNLISTED, data: call('setApprovalForAll(address,bool)', SPENDER, 1n) }), ME],
+  ['EVM: an ERC-721 collectible transfer', () => evm({ to: UNLISTED, data: call('safeTransferFrom(address,address,uint256)', ME, TO, 7n) }), ME],
+  ['EVM: an ERC-1155 transfer of 3', () => evm({ to: UNLISTED, data: call('safeTransferFrom(address,address,uint256,uint256,bytes)', ME, TO, 7n, 3n, 160n, 0n) }), ME],
+  ['EVM: an ERC-1155 batch', () => evm({ to: UNLISTED, data: call('safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)', ME, TO, 160n, 256n, 352n, 2n, 7n, 8n, 2n, 1n, 2n, 0n) }), ME],
+  ['EVM: an EIP-2612 permit of a listed token', () => permit('2500000'), ME],
+  ['EVM: an EIP-2612 permit with no limit', () => permit((2n ** 256n - 1n).toString()), ME],
+  ['EVM: a Permit2 allowance', () => permit2('2500000'), ME],
+  ['EVM: a sponsored transfer and check-in', () => sponsored([sponsoredCall(SPONSOR_TOKEN, calldata('transfer(address,uint256)', TO, 5n)), sponsoredCall(CHECK_IN, CHECK_IN_DATA)]), SPONSOR_ME],
+  ['EVM: a sponsored transfer and approve (no card)', () => sponsored([sponsoredCall(SPONSOR_TOKEN, calldata('transfer(address,uint256)', TO, 5n)), sponsoredCall(SPONSOR_TOKEN, calldata('approve(address,uint256)', SPENDER, 5n))]), SPONSOR_ME],
+  ['NEAR: nft_approve with storage NEAR', () => near([functionCall('nft_approve', { token_id: '7', account_id: 'market.testnet' }, 30_000_000_000_000n, 10n ** 22n)], 'nft.testnet'), NEAR_USER],
+  ['NEAR: two ft_transfers', () => near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '5' }, 30_000_000_000_000n, 1n), functionCall('ft_transfer', { receiver_id: 'dave.testnet', amount: '6' }, 30_000_000_000_000n, 1n)], 'usdc.testnet'), NEAR_USER],
+  ['NEAR: storage_deposit then ft_transfer (no card)', () => near([functionCall('storage_deposit', {}, 30_000_000_000_000n, 1_250_000_000_000_000_000_000n), functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '5' }, 30_000_000_000_000n, 1n)], 'usdc.testnet'), NEAR_USER],
+  ['Stellar: an account creation', () => stellar([Operation.createAccount({ destination: OTHER, startingBalance: '2' })]), USER],
+  ['Stellar: a Soroban USDC transfer', () => stellar([invokeOp(TEST_USDC_SAC, 'transfer', [addr(USER), addr(OTHER), i128(25_000_000n)])]), USER],
+  ['Stellar: a Soroban unlisted transfer of one unit', () => stellar([invokeOp(SOROBAN_UNLISTED, 'transfer', [addr(USER), addr(OTHER), i128(1n)])]), USER],
+  ['Stellar: a Soroban USDC approve', () => stellar([invokeOp(TEST_USDC_SAC, 'approve', [addr(USER), addr(OTHER), i128(25_000_000n), xdr.ScVal.scvU32(5000)])]), USER],
+  ['Stellar: one unit of an unlisted asset', () => stellar([Operation.payment({ destination: OTHER, asset: new Asset('ODD', ATTACKER), amount: '1' })]), USER],
+  ['Stellar: two payments', () => stellar([Operation.payment({ destination: OTHER, asset: Asset.native(), amount: '1' }), Operation.payment({ destination: ATTACKER, asset: TEST_USDC, amount: '2' })]), USER],
+  ['Stellar: an offer (no card)', () => stellar([Operation.manageSellOffer({ selling: Asset.native(), buying: TEST_USDC, amount: '10', price: '0.5', offerId: '0' })]), USER],
+  ['Stellar: a path payment to someone else', () => stellar([Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: '12', destination: OTHER, destAsset: TEST_USDC, destAmount: '5', path: [] })]), USER],
   ['Stellar: a new signer and a look-alike USDC payment (a red and an amber box)', () => stellar([addSignerOp(), Operation.payment({ destination: OTHER, asset: LOOKALIKE_USDC, amount: '5' })]), USER],
   ['Stellar: a path payment to yourself', () => stellar([Operation.pathPaymentStrictSend({ sendAsset: Asset.native(), sendAmount: '10', destination: USER, destAsset: TEST_USDC, destMin: '4.9', path: [] })]), USER],
   ['Stellar: a new signer', () => stellar([addSignerOp()]), USER],
@@ -127,17 +174,34 @@ describe('every fixture (D974): what must stay in view stays there', () => {
       expect(fold(el).querySelector('summary')?.textContent).toBe(DETAILS_LABELS.show);
       expect(DETAILS_LABELS).toEqual({ show: 'More details', hide: 'Hide details' });
       expect(idProblems(el)).toEqual([]);
-      // The card is complete (review M1): every token, collectible, spender or permission the summary names is one of its
-      // rows' tokens or counterparties, or the card says "and maybe more" under a "can't check" line; else there is none.
+      // The card is complete (review M1; the second pass adds recipients and amounts): every token, collection, spender,
+      // permission or owner the summary names is a row's token or an "allow" row's counterparty; every recipient a row's
+      // counterparty; every amount a row's (or a collectible's item); unless the card says "and maybe more" under a
+      // "can't check" line. Else there is no card.
       if (card) {
-        const named = [summary.headline, ...summary.lines, ...summary.warnings.flatMap((w) => [w.text, w.short ?? []])].flatMap((t) =>
-          t.flatMap((p) => (typeof p !== 'string' && p.kind === 'code' && p.role && ['token', 'collection', 'spender', 'permission', 'owner'].includes(p.role) ? [p.text] : [])),
+        const texts = [summary.headline, ...summary.lines, ...summary.warnings.flatMap((w) => [w.text, w.short ?? []])];
+        const parts = texts.flatMap((t) => t.filter((p) => typeof p !== 'string'));
+        const low = (v: string) => v.toLowerCase();
+        const tokens = new Set(moves.flatMap((m) => (m.token.kind === 'native' ? [] : [m.token.id])).map(low));
+        const grantees = new Set(moves.filter((m) => m.direction === 'allow').map((m) => low(m.counterparty)));
+        const receivers = new Set(moves.filter((m) => m.direction !== 'allow').map((m) => low(m.counterparty)));
+        const amounts = new Set(
+          moves.flatMap((m) => [
+            ...(m.amount === null ? [] : [m.amount, `${m.amount} ${m.unit}`, m.amount.replace(/^about /u, ''), `${m.amount.replace(/^about /u, '')} ${m.unit}`]),
+            ...(m.token.kind === 'collectible' && m.token.item !== null ? [m.token.item] : []),
+          ]),
         );
-        // A token is named by a row's token; a spender or permission holder by an "allow" row's counterparty.
-        const known = new Set(moves.flatMap((m) => [...(m.direction === 'allow' ? [m.counterparty] : []), ...(m.token.kind === 'native' ? [] : [m.token.id])]).map((v) => v.toLowerCase()));
         const stated = moves.some((m) => m.maybeMore) && summary.warnings.some((w) => w.code === 'cannot_explain');
-        if (!stated) for (const v of named) expect(known.has(v.toLowerCase()), `${v} is named but not in the card`).toBe(true);
-        if (/collectible/u.test(summaryString(summary.headline, 'A'))) expect(stated).toBe(true);
+        if (!stated) {
+          for (const p of parts) {
+            if (p.kind !== 'code' && p.kind !== 'strong') continue;
+            if (p.kind === 'code' && (p.role === 'token' || p.role === 'collection')) expect(tokens.has(low(p.text)), `${p.text} is named but no row's token`).toBe(true);
+            if (p.kind === 'code' && (p.role === 'spender' || p.role === 'permission' || p.role === 'owner')) expect(grantees.has(low(p.text)), `${p.text} is named but no row's grantee`).toBe(true);
+            if (p.kind === 'code' && p.role === 'to') expect(receivers.has(low(p.text)), `${p.text} is named but no row's recipient`).toBe(true);
+            if (p.kind === 'strong' && /\d/u.test(p.text)) expect(amounts.has(p.text), `${p.text} is named but no row's amount`).toBe(true);
+          }
+        }
+        if (/collectible/u.test(summaryString(summary.headline, 'A'))) expect(moves.some((m) => m.token.kind === 'collectible') || stated).toBe(true);
         if (/spend|permission/u.test(summaryString(summary.headline, 'A'))) expect(moves.some((m) => m.direction === 'allow') || stated).toBe(true);
       }
       // Only a listed card token's own "real token" line is folded: every other line stays in view, one paragraph each.
@@ -188,7 +252,7 @@ describe('the "What changes" card and the fold, by kind (D974)', () => {
     expect(move.getAttribute('aria-label')).toBe('You allow no limit on USDC');
     expect(move.querySelector('.amt-main')?.textContent).toBe('No limit');
     expect(move.querySelector('.amt small')?.textContent).toBe('all of it, now or later');
-    expect(el.querySelector('section.moves dl.id-rows dt')?.textContent).toBe('Who gets the permission');
+    expect(el.querySelector('section.moves dl.id-rows dt')?.textContent).toBe('Who can spend it');
     expect(el.querySelector('section.moves dl.id-rows dd')?.textContent).toBe(SPENDER);
   });
 
@@ -250,11 +314,40 @@ describe('the "What changes" card and the fold, by kind (D974)', () => {
     expect(el.children[2]?.matches('.warning-box')).toBe(true);
   });
 
-  it('a path payment to someone else: no card (what they receive isn’t a row); the USDC line stays in view', () => {
+  it('a path payment to someone else (the second pass): "You send at most", then "They get", the recipient whole once', () => {
     const el = render(stellar([Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: '12', destination: OTHER, destAsset: TEST_USDC, destAmount: '5', path: [] })]), USER);
-    expect(el.querySelector('section.moves')).toBeNull();
-    expect(aboveFold(el)).toContain('This is the real USDC token');
-    expect(fold(el).querySelector('p.summary-line.folded')).toBeNull();
+    expect([...el.querySelectorAll('section.moves .move')].map((m) => m.getAttribute('aria-label'))).toEqual(['You send at most 12 XLM', 'They get 5 USDC']);
+    expect([...el.querySelectorAll('section.moves h3')].map((h) => h.textContent)).toEqual([MOVE_TEXT.out, MOVE_TEXT.arrive]);
+    expect(el.querySelector('section.moves .group.arrive .amt-main')?.textContent).toBe('5');
+    expect([...el.querySelectorAll('section.moves dl.id-rows dd')].map((d) => d.textContent)).toEqual([OTHER]);
+  });
+
+  it('collectibles: "Collectible", its item, "−1"; every item of a collection: "No limit", and who can take them', () => {
+    const one = render(evm({ to: UNLISTED, data: call('safeTransferFrom(address,address,uint256)', ME, TO, 7n) }), ME);
+    const row = one.querySelector('section.moves .move')!;
+    expect(row.getAttribute('aria-label')).toBe('You send collectible 7');
+    expect(row.querySelector('.tok')?.textContent).toBe('#');
+    expect(row.querySelector('.name')?.textContent).toBe(MOVE_TEXT.collectible);
+    expect(row.querySelector('.move-sub')?.textContent).toBe('Item 7');
+    expect(row.querySelector('.amt-main')?.textContent).toBe('−1');
+    const all = render(evm({ to: UNLISTED, data: call('setApprovalForAll(address,bool)', SPENDER, 1n) }), ME);
+    expect(all.children[1]?.matches('.danger-box')).toBe(true);
+    expect(all.querySelector('section.moves .move')?.getAttribute('aria-label')).toBe('You allow all your collectibles');
+    expect(all.querySelector('section.moves .amt-main')?.textContent).toBe(MOVE_TEXT.noLimit);
+    expect(all.querySelector('section.moves .amt small')?.textContent).toBe(MOVE_TEXT.noLimitItemsSub);
+    expect(all.querySelector('section.moves dl.id-rows dt')?.textContent).toBe(MOVE_TEXT.takesThem);
+    const approve = render(near([functionCall('nft_approve', { token_id: '7', account_id: 'market.testnet' }, 30_000_000_000_000n, 10n ** 22n)], 'nft.testnet'), NEAR_USER);
+    expect([...approve.querySelectorAll('section.moves .move')].map((m) => m.getAttribute('aria-label'))).toEqual(['You send 0.01 NEAR', 'You allow collectible 7']);
+    expect([...approve.querySelectorAll('section.moves .group.allow dt')].map((d) => d.textContent)).toEqual([MOVE_TEXT.takesIt]);
+  });
+
+  it('increaseAllowance: "a further"; one unit of an unlisted asset: "1 unit"', () => {
+    const more = render(evm({ to: USDC, data: call('increaseAllowance(address,uint256)', SPENDER, 5_000_000n) }), ME);
+    expect(more.querySelector('section.moves .move')?.getAttribute('aria-label')).toBe('You allow a further 5 USDC');
+    expect(more.querySelector('section.moves .amt small')?.textContent).toBe(MOVE_TEXT.further);
+    const one = render(stellar([Operation.payment({ destination: OTHER, asset: new Asset('ODD', ATTACKER), amount: '1' })]), USER);
+    expect(one.querySelector('section.moves .amt-main')?.textContent).toBe('−1 unit');
+    expect(one.querySelector('section.moves .move')?.getAttribute('aria-label')).toBe('You send 1 unit of an unlisted token');
   });
 
   it('the account row among the facts, when the page gives it', () => {

@@ -141,7 +141,7 @@ describe('warnings are never folded', () => {
     const el = render(evm({ to: TOKEN, value: '0x0', data: approveData(2n ** 256n - 1n) }));
     const w = el.querySelector('p.summary-warning.unlimited-spend');
     expect(w?.closest('.danger-box')?.classList.contains('jp-alert-danger')).toBe(true);
-    expect(shownText(w)).toContain(`This lets ${shortId(SPENDER)} (not checked by Journear) take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later, with no limit`);
+    expect(shownText(w)).toContain(`No limit. ${shortId(SPENDER)} (not checked by Journear) could take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later`);
     expect(folded(w)).toBe(false);
     expect(details(el)?.open).toBe(false);
   });

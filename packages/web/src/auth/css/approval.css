@@ -928,3 +928,83 @@ p.summary-line.folded {
   font-size: var(--jp-text-sm);
   overflow-wrap: anywhere;
 }
+
+/* ---- D974's second pass: who is asking, on a request window ----
+   The partner's neutral box (auth.css `header.app`): the app's tile, its name and website, and "2 of 3" when more are
+   waiting. The tile's size, shape and place are fixed here, whatever the logo is: a partner's image is always a 32 px
+   square inside a 40 px neutral tile at the box's start, inside the box, never beside Journear's own marks or boxes. */
+header.app.app-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--jp-space-3);
+}
+
+header.app.app-head > .app-tile {
+  flex: none;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--jp-radius-md);
+  background: var(--jp-surface);
+  border: 1px solid var(--jp-border);
+  color: var(--jp-fg-muted);
+  font-weight: var(--jp-weight-semibold);
+  font-size: var(--jp-text-lg);
+  line-height: 1;
+  overflow: hidden;
+}
+
+header.app.app-head > .app-tile > .ic {
+  width: 20px;
+  height: 20px;
+}
+
+header.app.app-head > .app-tile > img.app-logo {
+  position: absolute;
+  inset: 3px;
+  width: 32px;
+  height: 32px;
+  margin: 0;
+  object-fit: contain;
+  border-radius: var(--jp-radius-sm);
+  background: var(--jp-surface);
+}
+
+header.app.app-head > .who {
+  flex: 1;
+  min-width: 0;
+}
+
+header.app.app-head > .who > p {
+  margin: 0;
+}
+
+header.app.app-head > .who > p + p {
+  margin-top: var(--jp-space-1);
+}
+
+header.app.app-head p.app-name {
+  font-size: var(--jp-text-md);
+  line-height: var(--jp-leading-snug);
+  unicode-bidi: isolate;
+}
+
+header.app.app-head > p.queue-pill {
+  flex: none;
+  margin: 0;
+  padding: 2px var(--jp-space-2);
+  border: 1px solid var(--jp-border);
+  border-radius: 999px;
+  background: var(--jp-surface);
+  color: var(--jp-fg-muted);
+  font-size: var(--jp-text-xs);
+  font-weight: var(--jp-weight-semibold);
+  white-space: nowrap;
+}
+
+/* What reaches someone else (a path payment's "They get"): not the user's, so neither red nor green. */
+.move .amt.arrive .amt-main {
+  color: var(--jp-fg);
+}

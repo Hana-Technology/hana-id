@@ -89,7 +89,7 @@ export interface Step {
   /** The command, or null for a check this script makes itself. */
   cmd: Cmd | null;
   /** For cmd null: the check. */
-  internal?: () => Verdict | Promise<Verdict>;
+  internal?: (run: { deployed: readonly string[] }) => Verdict | Promise<Verdict>;
   /** For cmd null: what the plan shows for it. */
   shows?: string;
   skip: string | null;
@@ -223,30 +223,68 @@ export const relayRouteShows = (apiUrl: string, vaultOrigin: string): string =>
   `OPTIONS ${apiUrl.replace(/\/+$/u, '')}${LOGIN_RELAY_PATH} (Origin: ${vaultOrigin}): must answer 204 allowing ${RELAY_ID_HEADER}`;
 
 /**
+ * Waits before each retry of the read (three tries over about 30 s): it runs straight after the API's `wrangler
+ * deploy`, and a new version can take a few seconds to answer everywhere.
+ */
+export const RELAY_ROUTE_RETRY_MS: readonly number[] = [10_000, 20_000];
+
+export interface RelayRouteOptions {
+  /** The API was deployed earlier in this run: a failure then says to wait and resume, not to deploy it. */
+  apiDeployedNow?: boolean;
+  /** Per request. */
+  timeoutMs?: number;
+  retryMs?: readonly number[];
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const sleepMs = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
  * The pages of this checkout call the login relay at its fixed route with the relay id in a header (D984); an API from
  * before D984 answers that route 404 without CORS, so every sign-in would fail. Asks the live API the browser's own
  * question (a preflight from the vault's origin) and passes only on 204 with RELAY_ID_HEADER among the allowed headers.
- * A read: nothing is changed, no key is sent.
+ * A network error or a 404 is asked again (RELAY_ROUTE_RETRY_MS: a version just deployed may not answer yet); any other
+ * answer is final. A read: nothing is changed, no key is sent.
  */
-export async function checkRelayRoute(fetchFn: typeof fetch, apiUrl: string, vaultOrigin: string, timeoutMs = 15_000): Promise<Verdict> {
+export async function checkRelayRoute(fetchFn: typeof fetch, apiUrl: string, vaultOrigin: string, o: RelayRouteOptions = {}): Promise<Verdict> {
   const url = `${apiUrl.replace(/\/+$/u, '')}${LOGIN_RELAY_PATH}`;
-  const fix = `the pages of this checkout use that route (D984) and would break every sign-in against this API: deploy the API from this checkout first (\`--only api,pages\`), then the pages`;
-  let res: Response;
-  try {
-    res = await fetchFn(url, {
-      method: 'OPTIONS',
-      headers: { origin: vaultOrigin, 'access-control-request-method': 'GET', 'access-control-request-headers': RELAY_REQUEST_HEADERS },
-      redirect: 'manual',
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (e) {
-    return { ok: false, why: `OPTIONS ${url} failed (${e instanceof Error ? e.message : String(e)}): the API's fixed login-relay route could not be checked, so the pages are not deployed` };
+  const retryMs = o.retryMs ?? RELAY_ROUTE_RETRY_MS;
+  const sleep = o.sleep ?? sleepMs;
+  const tries = retryMs.length + 1;
+  // With the API deployed in this run: a network error or a 404 is most likely a version not answering yet; any other
+  // answer is not a delay.
+  const waitFix = `the API just deployed doesn't answer that route yet (${tries} tries over ${Math.round(retryMs.reduce((a, b) => a + b, 0) / 1000)} s); the pages of this checkout need it (D984): wait a minute, then resume with \`--from pages\` (the command below)`;
+  const fix = o.apiDeployedNow
+    ? `the pages of this checkout use that route (D984) and would break every sign-in against this API: check the API just deployed is this checkout's (\`deploy-check <env>\`), then resume with \`--from pages\``
+    : `the pages of this checkout use that route (D984) and would break every sign-in against this API: deploy the API from this checkout first (\`--only api,pages\`), then the pages`;
+  const ask = async (): Promise<Response | Error> => {
+    try {
+      return await fetchFn(url, {
+        method: 'OPTIONS',
+        headers: { origin: vaultOrigin, 'access-control-request-method': 'GET', 'access-control-request-headers': RELAY_REQUEST_HEADERS },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(o.timeoutMs ?? 15_000),
+      });
+    } catch (e) {
+      return e instanceof Error ? e : new Error(String(e));
+    }
+  };
+  let res = await ask();
+  let n = 1;
+  for (const wait of retryMs) {
+    if (!(res instanceof Error) && res.status !== 404) break;
+    if (!(res instanceof Error)) await res.body?.cancel().catch(() => undefined);
+    await sleep(wait);
+    res = await ask();
+    n++;
   }
+  const after = n > 1 ? ` (after ${n} tries)` : '';
+  if (res instanceof Error) return { ok: false, why: `OPTIONS ${url} failed${after} (${res.message}): the API's fixed login-relay route could not be checked, so the pages are not deployed${o.apiDeployedNow ? `; ${waitFix}` : ''}` };
   await res.body?.cancel().catch(() => undefined);
   const allowed = (res.headers.get('access-control-allow-headers') ?? '').split(',').map((h) => h.trim().toLowerCase());
-  if (res.status !== 204) return { ok: false, why: `OPTIONS ${url} from ${vaultOrigin} answered ${res.status}, not 204: ${fix}` };
+  if (res.status !== 204) return { ok: false, why: `OPTIONS ${url} from ${vaultOrigin} answered ${res.status}, not 204${after}: ${o.apiDeployedNow && res.status === 404 ? waitFix : fix}` };
   if (!allowed.includes(RELAY_ID_HEADER)) return { ok: false, why: `OPTIONS ${url} from ${vaultOrigin} answered 204 without ${RELAY_ID_HEADER} in access-control-allow-headers: ${fix}` };
-  return { ok: true, note: `the API answers ${LOGIN_RELAY_PATH} (${RELAY_ID_HEADER} allowed)` };
+  return { ok: true, note: `the API answers ${LOGIN_RELAY_PATH} (${RELAY_ID_HEADER} allowed)${after}` };
 }
 
 // ---- the plan ----
@@ -261,7 +299,7 @@ export const hasReviewedNear = (env: string): boolean => Object.keys(REVIEWED_NE
  * Every step for the env, in order, each skipped (with why) when the manifest has no such piece. The stamps site's
  * public key comes from the manifest (`near.demoStampsPublishableKey`, D958). `treeClean`: whether git status is empty.
  */
-export function planSteps(m: Manifest, o: { treeClean: () => boolean; fetch?: typeof fetch }): Step[] {
+export function planSteps(m: Manifest, o: { treeClean: () => boolean; fetch?: typeof fetch; sleep?: (ms: number) => Promise<void> }): Step[] {
   const env = m.name;
   const steps: Step[] = [];
   const ledger = m.usage !== undefined;
@@ -313,7 +351,7 @@ export function planSteps(m: Manifest, o: { treeClean: () => boolean; fetch?: ty
     title: 'the API answers the login relay route the pages use (D984)',
     kind: 'preflight',
     cmd: null,
-    internal: () => checkRelayRoute(o.fetch ?? fetch, m.apiUrl, m.vaultOrigin!),
+    internal: ({ deployed }) => checkRelayRoute(o.fetch ?? fetch, m.apiUrl, m.vaultOrigin!, { apiDeployedNow: deployed.includes('api'), ...(o.sleep ? { sleep: o.sleep } : {}) }),
     shows: m.vaultOrigin ? relayRouteShows(m.apiUrl, m.vaultOrigin) : '',
     skip: pagesSkip,
     judge: () => ({ ok: true }),
@@ -526,8 +564,9 @@ export interface DeployEnvDeps {
   now?: () => number;
   /** True once the person pressed Ctrl-C. */
   interrupted?: () => boolean;
-  /** For the read of the API's login relay route before the pages. */
+  /** For the read of the API's login relay route before the pages, and its waits between tries. */
   fetch?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
 }
 
 /** The exit status for a child ended by a signal: 128 + its number, as a shell reports it. */
@@ -684,7 +723,7 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
   });
 
   const treeClean = () => git1(git, ['status', '--porcelain=v1', '--untracked-files=normal']) === '';
-  const steps = pre.manifest ? selectSteps(planSteps(pre.manifest, { treeClean, ...(deps.fetch ? { fetch: deps.fetch } : {}) }), { ...(from !== undefined ? { from } : {}), ...(only.length ? { only } : {}) }) : [];
+  const steps = pre.manifest ? selectSteps(planSteps(pre.manifest, { treeClean, ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(deps.sleep ? { sleep: deps.sleep } : {}) }), { ...(from !== undefined ? { from } : {}), ...(only.length ? { only } : {}) }) : [];
   const build = pre.head ? `${pre.head.slice(0, 12)}` : '?';
 
   // The plan.
@@ -766,7 +805,7 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
     if (s.cmd) {
       const r = await run(s.cmd, join(dir, `${String(i + 1).padStart(2, '0')}-${s.id}.log`), { terminal: s.terminal });
       v = deps.interrupted?.() ? { ok: false, why: 'interrupted (Ctrl-C)' } : s.judge(r);
-    } else v = await s.internal!();
+    } else v = await s.internal!({ deployed });
     const ms = now() - started;
     if (v.ok) {
       results.set(s.id, { result: v.note ? `pass (${v.note})` : 'pass', ms });

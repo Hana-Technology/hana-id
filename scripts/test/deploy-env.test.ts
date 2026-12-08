@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { manifestPath, repoRoot } from '@hana-id/env';
 import { LOCAL_D1_PLACEHOLDER, adminFeedLine, rehearsalLine, usageCaptureLine } from '@hana-id/env/gen-report';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Stamp } from '../verify-stamp.mjs';
 import { CliError } from '../lib/cli.ts';
 import {
@@ -137,6 +137,8 @@ interface Harness {
   ran: string[];
   /** The reads of the API's relay route (no test touches the network). */
   fetched: Fetched[];
+  /** The waits between its tries (none is waited for). */
+  slept: number[];
   /** The run's order: commands and, as `fetch <url>`, the relay route read. */
   order: string[];
   out: string;
@@ -149,6 +151,7 @@ interface Harness {
 async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number; relayRoute?: () => Response | Promise<Response> } = {}): Promise<Harness> {
   const ran: string[] = [];
   const fetched: Fetched[] = [];
+  const slept: number[] = [];
   const order: string[] = [];
   const lines: string[] = [];
   const asked: string[] = [];
@@ -166,6 +169,9 @@ async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | n
       order.push(`fetch ${url}`);
       return (o.relayRoute ?? relayRouteOk)();
     }) as typeof fetch,
+    sleep: async (ms) => {
+      slept.push(ms);
+    },
     run: async (c: Cmd, _log: string, ro: RunOptions) => {
       const shown = showCmd(c);
       ran.push(shown);
@@ -183,7 +189,7 @@ async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | n
     interrupted: () => o.interruptAfter !== undefined && ran.length >= o.interruptAfter,
   };
   const code = await deployEnv(argv, deps);
-  return { code, ran, fetched, order, out: lines.join('\n'), asked, logDir, terminal };
+  return { code, ran, fetched, slept, order, out: lines.join('\n'), asked, logDir, terminal };
 }
 
 const deploysOf = (ran: string[]) => ran.filter((r) => / run deploy(?::pages)?$/u.test(r));
@@ -614,50 +620,122 @@ describe('deploy:env: the live API must answer the login relay\'s fixed route be
     const h = await harness([ENV, '--yes', '--only', 'pages'], { relayRoute: oldApi });
     expect(h.code).toBe(1);
     expect(deploysOf(h.ran)).toEqual([]);
-    expect(h.out).toContain(`FAILED at relay-route: OPTIONS ${URL_} from ${VAULT} answered 404, not 204: the pages of this checkout use that route (D984) and would break every sign-in against this API`);
+    // A 404 is asked three times over about 30 s (a just-deployed version may not answer yet).
+    expect(h.fetched).toHaveLength(3);
+    expect(h.slept).toEqual([10_000, 20_000]);
+    expect(h.out).toContain(`FAILED at relay-route: OPTIONS ${URL_} from ${VAULT} answered 404, not 204 (after 3 tries): the pages of this checkout use that route (D984) and would break every sign-in against this API`);
     expect(h.out).toContain('deploy the API from this checkout first (`--only api,pages`)');
     expect(h.out).toContain('Nothing was deployed by this run.');
     expect(h.out).toMatch(/^pages\s+not run$/mu);
   });
 
-  it('a full run that fails the read stops after the API, before the pages, and resumes from the pages', async () => {
+  it('a full run that fails the read stops after the API, before the pages, says to wait, and resumes from the pages', async () => {
     const h = await harness([ENV, '--yes'], { relayRoute: oldApi });
     expect(h.code).toBe(1);
     expect(deploysOf(h.ran)).toEqual(MANUAL.slice(8, 10));
+    expect(h.out).toContain("answered 404, not 204 (after 3 tries): the API just deployed doesn't answer that route yet (3 tries over 30 s); the pages of this checkout need it (D984): wait a minute, then resume with `--from pages`");
+    expect(h.out).not.toContain('deploy the API from this checkout first');
     expect(h.out).toContain('Deployed by this run, on 6576104a9541: files, api.');
     expect(h.out).toContain('  corepack pnpm deploy:env sandbox-dev --from pages');
     expect(h.out).toContain('Or roll back these, newest first: api, files');
     const only = await harness([ENV, '--yes', '--only', 'api,pages,console'], { relayRoute: oldApi });
+    expect(only.out).toContain("the API just deployed doesn't answer that route yet");
     expect(only.out).toContain('  corepack pnpm deploy:env sandbox-dev --only pages,console');
+  });
+
+  it('a just-deployed API that answers on the second or third try: the pages go on', async () => {
+    for (const late of [1, 2]) {
+      let n = 0;
+      const h = await harness([ENV, '--yes'], { relayRoute: () => (n++ < late ? oldApi() : relayRouteOk()) });
+      expect(h.code).toBe(0);
+      expect(h.fetched).toHaveLength(late + 1);
+      expect(h.slept).toEqual([10_000, 20_000].slice(0, late));
+      expect(h.out).toMatch(new RegExp(`^relay-route\\s+pass \\(the API answers /v1/login-relay \\(x-hana-relay-id allowed\\) \\(after ${late + 1} tries\\)\\)`, 'mu'));
+      expect(deploysOf(h.ran)).toContain('corepack pnpm --filter @hana-id/api run deploy:pages');
+    }
   });
 
   it('dry run: shows the read in the plan and makes no request', async () => {
     const h = await harness([ENV, '--dry-run', '--only', 'pages']);
     expect(h.code).toBe(0);
     expect(h.fetched).toEqual([]);
+    expect(h.slept).toEqual([]);
     expect(h.out).toMatch(new RegExp(`preflight relay-route\\s+OPTIONS ${URL_.replace(/[.]/gu, '\\.')} \\(Origin: ${VAULT.replace(/[.]/gu, '\\.')}\\): must answer 204 allowing x-hana-relay-id`, 'u'));
   });
 
-  it('checkRelayRoute: 204 with the header passes; anything else fails, naming what came back', async () => {
-    const with_ = (r: Response | Error) => (async () => (r instanceof Error ? Promise.reject(r) : r)) as unknown as typeof fetch;
-    expect(await checkRelayRoute(with_(relayRouteOk()), `${API}/`, VAULT)).toEqual({ ok: true, note: 'the API answers /v1/login-relay (x-hana-relay-id allowed)' });
-    // Case and spaces in the header list don't matter.
-    expect((await checkRelayRoute(with_(new Response(null, { status: 204, headers: { 'access-control-allow-headers': 'Content-Type,X-Hana-Relay-Id' } })), API, VAULT)).ok).toBe(true);
-    const fails: [Response | Error, RegExp][] = [
-      [oldApi(), /answered 404, not 204/u],
-      // An API whose preflight refuses the origin, or a generic preflight without the header.
-      [new Response(null, { status: 403 }), /answered 403, not 204/u],
-      [new Response(null, { status: 204, headers: { 'access-control-allow-headers': 'content-type, x-hana-relay-key' } }), /answered 204 without x-hana-relay-id in access-control-allow-headers/u],
-      [new Response(null, { status: 204 }), /answered 204 without x-hana-relay-id/u],
-      // A redirect (e.g. to a login page) is not followed and fails.
-      [new Response(null, { status: 302, headers: { location: 'https://elsewhere.example/' } }), /answered 302, not 204/u],
-      [new TypeError('fetch failed'), /failed \(fetch failed\): the API's fixed login-relay route could not be checked, so the pages are not deployed/u],
-    ];
-    for (const [r, re] of fails) {
-      const v = await checkRelayRoute(with_(r), API, VAULT);
-      expect(v.ok).toBe(false);
-      expect(v.ok ? '' : v.why).toMatch(re);
-    }
+  describe('checkRelayRoute', () => {
+    afterEach(() => vi.useRealTimers());
+    /** A fetch answering from `answers` in turn (the last repeats); counts its calls. */
+    const answering = (...answers: (() => Response | Error)[]) => {
+      let calls = 0;
+      const f = (async () => {
+        const a = answers[Math.min(calls++, answers.length - 1)]!();
+        if (a instanceof Error) throw a;
+        return a;
+      }) as unknown as typeof fetch;
+      return { f, calls: () => calls };
+    };
+    const noWait = { sleep: async () => undefined };
+    const ok204 = () => relayRouteOk();
+    const netErr = () => new TypeError('fetch failed');
+
+    it('204 with the header passes at once; case and spaces in the list don\'t matter', async () => {
+      const a = answering(ok204);
+      expect(await checkRelayRoute(a.f, `${API}/`, VAULT, noWait)).toEqual({ ok: true, note: 'the API answers /v1/login-relay (x-hana-relay-id allowed)' });
+      expect(a.calls()).toBe(1);
+      expect((await checkRelayRoute(answering(() => new Response(null, { status: 204, headers: { 'access-control-allow-headers': 'Content-Type,X-Hana-Relay-Id' } })).f, API, VAULT, noWait)).ok).toBe(true);
+    });
+
+    it('anything but a network error or a 404 is final at once, naming what came back', async () => {
+      const fails: [() => Response, RegExp][] = [
+        // An API whose preflight refuses the origin, or a generic preflight without the header.
+        [() => new Response(null, { status: 403 }), /answered 403, not 204: /u],
+        [() => new Response(null, { status: 204, headers: { 'access-control-allow-headers': 'content-type, x-hana-relay-key' } }), /answered 204 without x-hana-relay-id in access-control-allow-headers/u],
+        [() => new Response(null, { status: 204 }), /answered 204 without x-hana-relay-id/u],
+        // A redirect (e.g. to a login page) is not followed and fails.
+        [() => new Response(null, { status: 302, headers: { location: 'https://elsewhere.example/' } }), /answered 302, not 204: /u],
+        [() => new Response('busy', { status: 503 }), /answered 503, not 204: /u],
+      ];
+      for (const [r, re] of fails) {
+        const a = answering(r, ok204);
+        const v = await checkRelayRoute(a.f, API, VAULT, noWait);
+        expect(v.ok).toBe(false);
+        expect(v.ok ? '' : v.why).toMatch(re);
+        expect(a.calls()).toBe(1);
+      }
+    });
+
+    it('a network error or a 404 is asked again: three tries, 10 s then 20 s apart (fake timers, nothing waited)', async () => {
+      vi.useFakeTimers();
+      const a = answering(netErr, oldApi, ok204);
+      const pending = checkRelayRoute(a.f, API, VAULT);
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(a.calls()).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(a.calls()).toBe(2);
+      await vi.advanceTimersByTimeAsync(19_999);
+      expect(a.calls()).toBe(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await pending).toEqual({ ok: true, note: 'the API answers /v1/login-relay (x-hana-relay-id allowed) (after 3 tries)' });
+      expect(a.calls()).toBe(3);
+    });
+
+    it('still failing after three tries: the last answer, and with the API just deployed, wait and resume', async () => {
+      const net = answering(netErr);
+      const v = await checkRelayRoute(net.f, API, VAULT, noWait);
+      expect(net.calls()).toBe(3);
+      expect(v.ok ? '' : v.why).toMatch(/failed \(after 3 tries\) \(fetch failed\): the API's fixed login-relay route could not be checked, so the pages are not deployed$/u);
+      const now = await checkRelayRoute(answering(oldApi).f, API, VAULT, { ...noWait, apiDeployedNow: true });
+      expect(now.ok ? '' : now.why).toMatch(/answered 404, not 204 \(after 3 tries\): the API just deployed doesn't answer that route yet .*resume with `--from pages`/u);
+      const netNow = await checkRelayRoute(answering(netErr).f, API, VAULT, { ...noWait, apiDeployedNow: true });
+      expect(netNow.ok ? '' : netNow.why).toMatch(/could not be checked, so the pages are not deployed; the API just deployed doesn't answer/u);
+      // A 204 without the header is not a delay: it never says to wait.
+      const wrong = await checkRelayRoute(answering(() => new Response(null, { status: 204 }), ok204).f, API, VAULT, { ...noWait, apiDeployedNow: true });
+      expect(wrong.ok ? '' : wrong.why).toMatch(/answered 204 without x-hana-relay-id in access-control-allow-headers: .*check the API just deployed is this checkout's \(`deploy-check <env>`\), then resume with `--from pages`$/u);
+      expect(wrong.ok ? '' : wrong.why).not.toMatch(/wait a minute/u);
+      const refused = await checkRelayRoute(answering(() => new Response(null, { status: 403 })).f, API, VAULT, { ...noWait, apiDeployedNow: true });
+      expect(refused.ok ? '' : refused.why).toMatch(/answered 403, not 204: .*check the API just deployed/u);
+    });
   });
 });
 

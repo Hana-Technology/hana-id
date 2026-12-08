@@ -380,13 +380,18 @@ export class RelayerKey extends DurableObject<Env> {
       log({ event: 'relay_deadline', requestId, pool, keyIndex, method, code: 'timeout', nearTx }, 'warn');
       return { ...deadlinePassed(nearTx), ...signer };
     };
+    // True for the attempt straight after a `recover`, which has just read the block: that attempt uses it whatever
+    // its own age (a lagging node's block may already be past BLOCK_HASH_MAX_AGE_MS) rather than read it again.
+    let blockJustRead = false;
     for (let attempt = 0; ; attempt++) {
       let sent: Dispatched;
       try {
         // Checked again once this request's turn in the key's queue has come: nothing is signed or sent after it.
+        const fresh = blockJustRead;
+        blockJustRead = false;
         sent = await this.exclusive(() => {
           if (late()) throw new DeadlinePassed();
-          return this.dispatch(rpc, sign, parts, instance, notAfterMs);
+          return this.dispatch(rpc, sign, parts, instance, notAfterMs, fresh);
         }, parts);
       } catch (err) {
         if (err instanceof DeadlinePassed) return gaveUp(undefined);
@@ -411,6 +416,7 @@ export class RelayerKey extends DurableObject<Env> {
         if ((bad || isExpired(err)) && attempt === 0 && !late()) {
           // Another writer used this key, or our view of the nonce/block was stale: re-read and retry once.
           await this.exclusive(() => this.recover(rpc, bad?.akNonce ?? null, !bad, parts), parts);
+          blockJustRead = true;
           log({ event: 'relay_retry', requestId, pool, keyIndex, method: method, code: bad ? 'invalid_nonce' : 'expired', nearTx: sent.hash }, 'warn');
           continue;
         }
@@ -439,6 +445,7 @@ export class RelayerKey extends DurableObject<Env> {
         if (attempt === 0 && !late()) {
           // It never executed: resend once with a fresh nonce (re-read, since other txs moved the key on).
           await this.exclusive(() => this.recover(rpc, null, false, parts), parts);
+          blockJustRead = true;
           log({ event: 'relay_retry', requestId, pool, keyIndex, method: method, code: 'dropped', nearTx: sent.hash }, 'warn');
           continue;
         }
@@ -493,14 +500,14 @@ export class RelayerKey extends DurableObject<Env> {
    * Critical section: next nonce, sign, reserve the nonce if it is above the reservation (see NONCE_RESERVATION),
    * start the broadcast. Does not wait for the broadcast to answer.
    */
-  private async dispatch(rpc: Rpc, sign: SignFor, parts: DispatchTiming, instance: RelayInstance, notAfterMs?: number): Promise<Dispatched> {
+  private async dispatch(rpc: Rpc, sign: SignFor, parts: DispatchTiming, instance: RelayInstance, notAfterMs?: number, blockJustRead = false): Promise<Dispatched> {
     if (!this.keyPair) throw new Error('Relayer key not loaded');
     let at = Date.now();
     if (this.nonce === null) {
       instance.cold = true;
       instance.coldChainRead = (await this.initNonce(rpc)).chainRead;
     }
-    if (!this.blockHash || Date.now() - this.blockHashAt > BLOCK_HASH_MAX_AGE_MS) {
+    if (!this.blockHash || (!blockJustRead && Date.now() - this.blockHashAt > BLOCK_HASH_MAX_AGE_MS)) {
       instance.blockRefresh = true;
       await this.refreshBlockHash(rpc);
     }
@@ -578,8 +585,9 @@ export class RelayerKey extends DurableObject<Env> {
   /**
    * Keeps a block read from RPC. Its age counts from the block's own time (never later than now), not from the read: a
    * stuck or lagging node can hand over a "final" block that is already old, and it must not then be kept a further 60
-   * min (PR 243's review). One already past BLOCK_HASH_MAX_AGE_MS is used for the send that read it and read again at
-   * the next. A node that gives no readable time: the read's time, as before D984.
+   * min (PR 243's review). One already past BLOCK_HASH_MAX_AGE_MS is still used once: by the dispatch that read it, or,
+   * when `recover` read it, by the retry straight after (`blockJustRead`); any later dispatch reads again. A node that
+   * gives no readable time: the read's time, as before D984.
    */
   private setBlock(block: LatestBlock): void {
     const now = Date.now();

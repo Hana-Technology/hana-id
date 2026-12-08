@@ -638,6 +638,28 @@ describe('RelayerKey Durable Object', () => {
     expect(((await stub.relay('session', 0, revokeCall(5))) as RelayResult).instance).toMatchObject({ blockRefresh: false });
   });
 
+  it('after a refusal, the retry uses the block recover just read, even an old one: one block read, not two', async () => {
+    const near = new NearMock();
+    near.install();
+    const stub = freshKeyStub();
+    expect(((await stub.relay('session', 0, revokeCall(1))) as RelayResult).ok).toBe(true);
+    const old = near.finalBlockHash;
+    // A lagging node: its final block is 2 h old, and the stored one is refused.
+    near.finalBlockHash = baseEncode(new Uint8Array(32).fill(33));
+    near.finalBlockTimeMs = Date.now() - 2 * 3_600_000;
+    near.onSendTx = (tx) => (tx.blockHash === old ? { error: { name: 'HANDLER_ERROR', cause: { name: 'INVALID_TRANSACTION' }, data: { TxExecutionError: { InvalidTxError: 'Expired' } } } } : undefined);
+    const mark = near.rpcMethods.length;
+    const res = (await stub.relay('session', 0, revokeCall(2))) as RelayResult;
+    expect(res.ok).toBe(true);
+    expect(res.instance).toMatchObject({ blockRefresh: false });
+    expect(near.sent.at(-1)!.blockHash).toBe(near.finalBlockHash);
+    expect(near.rpcMethods.slice(mark).filter((m) => m === 'query' || m === 'block')).toEqual(['block']);
+    // The next relay finds it past 60 min and reads again.
+    const next = near.rpcMethods.length;
+    expect(((await stub.relay('session', 0, revokeCall(3))) as RelayResult).instance).toMatchObject({ blockRefresh: true });
+    expect(near.rpcMethods.slice(next).filter((m) => m === 'block')).toEqual(['block']);
+  });
+
   it('a block time ahead of this clock counts from the read, never later', async () => {
     const near = new NearMock();
     near.install();

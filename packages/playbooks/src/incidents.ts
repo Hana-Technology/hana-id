@@ -1560,19 +1560,21 @@ const fingerprintRecordUnverified: Playbook = {
   severity: 'warning',
   status: 'live',
   summary:
-    "A `fingerprint_record_unverified` security event: in a sign-in's early check, both NEAR providers agreed on a wallet's record for a chain, and the record the API served for it (its address and salt) didn't match. The API's copy is not the one on chain: a bug, a bad restore of the API's database, or someone writing to it. Nothing wrong was shown: that chain simply got no early display, and the sign-in itself is unchanged.",
+    "A `fingerprint_record_unverified` security event: in a sign-in's early check, both NEAR providers agreed on a wallet's record for a chain, and the vault said the record the API served for it (its address and salt) didn't match. It is the vault's claim, not proof: check one before acting. Nothing wrong was shown: that chain simply got no early display, and the sign-in itself is unchanged.",
   signals: [
-    "A `fingerprint_record_unverified` row in the admin's security events: the app, the scope and the chain. At most one per wallet and chain, ever; past 20 reports an hour for one app, one `burst` row for that app and hour instead (many wallets at once: a restore or a release). Only chains the vault's lookup actually served are taken; nothing is written while the environment's switch is off.",
+    "A `fingerprint_record_unverified` row in the admin's security events: the app, the scope, the chain and the wallet's Support ID. One per wallet, chain and served record (a record changed since, or a raised generation, alerts again); past 20 new ones an hour for one app, one `burst` row for that app and hour instead, and each folded report leaves a `fingerprint_unverified_trail` line in the API Worker's logs with its Support ID and chain. Only chains a lookup by that sign-in actually served, in the 10 minutes before, are taken; nothing is written while the environment's switch is off.",
+    'Any signed-in person can make a report about their own wallet, and a linked member about their account root’s wallet: a few rows can be made on purpose. Many from many wallets at once are not.',
   ],
   impact: [
     'One row: that wallet and chain get no early display until the record is put right or the generation is raised. Nothing else.',
-    'Several, or a `burst`: the API’s records may have been changed. If someone can write to the API’s database, other things in it are at risk too.',
-    'How urgent: today for one row; now for several or a burst.',
+    'Several rows that check out (the row really differs from the chain): the API’s records were changed by something; other things in its database may be too.',
+    'How urgent: today for one row; now if the first checks show real differences.',
   ],
   steps: [
-    { title: 'Many at once: stop first', who: 'the Tech Lead', detail: 'Switch the environment off, then look for a restore, a migration or a release around the first row’s time.', commands: ["corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:off --reason \"<why>\" --remote --yes"] },
-    { title: 'After a restore', who: 'the Tech Lead', detail: 'Follow `instant-signin-after-restore`: records restored to an older state are the usual cause.' },
-    { title: 'No restore, no release', who: 'the Tech Lead', detail: 'Treat it as a possible write to the API’s database: follow `api-or-cloudflare-compromised` and compare the record rows with the chain (`get_wallet_fingerprints` for the wallet’s path).' },
+    { title: 'Check one first', who: 'the Tech Lead', detail: 'Take a row’s Support ID: find the wallet and its path, read its record row for that chain (address, salt, state, when on chain), and read `get_wallet_fingerprints` for that path on both NEAR providers. Recompute the entry from the row (core’s `walletFingerprint`) and compare. Equal: the report was wrong (an old or faulty vault build, or someone reporting on purpose); note it, change nothing. Different: go on.', commands: ['corepack pnpm --filter @hana-id/scripts run admin <env> support:lookup <HANA-XXXX-XXXX> --remote', "corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command \"SELECT chain, address, hex(salt) AS salt, state, on_chain_at FROM wallet_fingerprints WHERE user_id = '<hu_… from the lookup>'\""] },
+    { title: 'Only if a row really differs: stop', who: 'the Tech Lead', detail: 'Switch the environment off only when a checked row really differs from the chain (never on reports alone: a few accounts could otherwise make staff switch the feature off for everyone). Then stop sending (playbook `instant-signin-stop-sending`).', commands: ["corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:off --reason \"<why>\" --remote --yes"] },
+    { title: 'Find the cause', who: 'the Tech Lead', detail: 'The real causes: (1) a release that changed how an entry or a canonical address is computed (the shared vectors would show it: packages/core/test/wallet-fingerprint.test.ts against the deployed builds); (2) a restore of the API’s D1 from another environment or a wrong backup (playbook `instant-signin-after-restore` for the replay); (3) a hand edit past the triggers: check they still exist (`SELECT name FROM sqlite_master WHERE type = \'trigger\' AND tbl_name = \'wallet_fingerprints\'`), and if they don’t, or nobody made the edit, follow `api-or-cloudflare-compromised`.' },
+    { title: 'Not the salt key', who: 'the Tech Lead', detail: '`FINGERPRINT_SALT_KEY` cannot cause this alert: each salt is computed once, when the row is made, and stored; changing the key later changes no stored salt. Do not rotate it for this.' },
   ],
   verify: ['No new rows after the cause is fixed; sign-ins of those wallets show early again after their records are made right (or after a generation raise).'],
   followUps: ['Note the cause in the decision log.'],
@@ -1599,7 +1601,7 @@ const fingerprintWriteVolume: Playbook = {
   steps: [
     { title: 'Which apps', who: 'the Tech Lead', detail: 'Compare with the apps’ sign-ins in the console for the same hour, and the Workers logs `fingerprint_write` lines for the hour.' },
     { title: 'A launch', who: 'the Tech Lead', detail: 'Nothing to do; check the relayer’s balance (`near-relay-balance-low`).' },
-    { title: 'Not a launch', who: 'the Tech Lead', detail: 'Turn the app’s early addresses off, or the environment’s switch, while you look.', commands: ["corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:off --reason \"<why>\" --remote --yes"] },
+    { title: 'Not a launch', who: 'the Tech Lead', detail: 'Switch the environment off while you look: only the environment’s switch stops the writes (an app’s early addresses setting only decides what its page is sent; its sign-ins still write records).', commands: ["corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:off --reason \"<why>\" --remote --yes"] },
   ],
   verify: ['The next hours are back to the usual count.'],
   followUps: ['If launches trip it often, change `RECORD_SPIKE_MIN` or `RECORD_SPIKE_FACTOR` (apps/api/src/fingerprints/volume.ts) and note it in the decision log.'],

@@ -601,11 +601,10 @@ export class EarlySignin {
 
   /** The "unverified record" report (early-check.ts's header): chains only, once per sign-in. Failures dropped. */
   private async unverified(chains: FingerprintChain[]): Promise<boolean> {
-    const send = this.deps.api.earlyUnverified;
-    if (!send || chains.length === 0) return false;
+    if (chains.length === 0) return false;
     const issuedAtMs = Math.floor(this.i.now());
     const signature = await this.i.sign(walletUnverifiedMessage({ ...this.ctx, issuedAtMs }, chains));
-    return isReportedAnswer(await send.call(this.deps.api, { sessionPublicKey: Array.from(this.ctx.sessionPublicKey), issuedAtMs, chains, signature: Array.from(signature) }));
+    return isReportedAnswer(await this.deps.api.earlyUnverified({ sessionPublicKey: Array.from(this.ctx.sessionPublicKey), issuedAtMs, chains, signature: Array.from(signature) }));
   }
 
   private async discarded(reason: string): Promise<boolean> {

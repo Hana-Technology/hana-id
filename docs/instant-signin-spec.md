@@ -1,6 +1,6 @@
 # Instant sign-in spec (direction B: design approved by the Tech Lead on 2026-12-08; built piece by piece)
 
-Last verified: 2026-12-09 (branch `feat/instant-signin-alerts`, not merged: the status line, piece 6 built on the API side, the contract counter left for later); 2026-12-09 (branch `feat/instant-signin-home`, not merged: the status line, Home's withdrawal and the pin clearing built); 2026-12-09 (branch `feat/instant-signin-write`, not merged: the status line, piece 4c); 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
+Last verified: 2026-12-09 (branch `feat/instant-signin-alerts`, after PR 254's review: the status line's alert wording); 2026-12-09 (branch `feat/instant-signin-alerts`, not merged: the status line, piece 6 built on the API side, the contract counter left for later); 2026-12-09 (branch `feat/instant-signin-home`, not merged: the status line, Home's withdrawal and the pin clearing built); 2026-12-09 (branch `feat/instant-signin-write`, not merged: the status line, piece 4c); 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
 4 row: piece 4a, the vault's early check with no display, built); 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not
 merged: three design calls confirmed by the Tech Lead (D988: the window's shortened address for every app, kept
 shortened after the key confirms, early addresses only from records a later sign-in confirmed); the confirm route's
@@ -2340,8 +2340,9 @@ before the key is ready are held".
 makes view calls on one RPC, the contract has no counter view, and it can't read the environment's switch, so the
 table's "Watchdog" row is done by the API, inert while the switch is off. Built: (1) the "unverified record" report
 (`POST /v1/wallets/fingerprints/unverified`: the vault tells staff when a record the lookup served fails the check
-while both providers agree on the entry; security.md's "Known residual" detection), alert
-`fingerprint_record_unverified` once per wallet and chain, at most 20 an app and hour then one `burst`; (2) the
+while both providers agree on the entry; with `fingerprint_conflict`, security.md's "Known residual" is covered), alert
+`fingerprint_record_unverified` once per wallet, chain and served record with the Support ID, at most 20 new ones an
+app and hour then one `burst`; (2) the
 hourly count of records written (`wallet_fingerprints.on_chain_at` in the last full hour against the 24 hours
 before; past max(200, 5 × the hourly average) one `fingerprint_write_volume` alert for the hour); migration 0041 for
 the two kinds and the count's index; the playbooks `fingerprint-record-unverified` and `fingerprint-write-volume`.

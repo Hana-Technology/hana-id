@@ -331,6 +331,28 @@ describe('the "unverified record" report (the alerts piece)', { retry: 0 }, () =
     expect(t.told).toEqual([]);
   });
 
+  it('never when the lookup names another path or generation, even with both providers agreeing and its records wrong', async () => {
+    for (const [answer, why] of [
+      [lookupAnswer(pathOf(ROOT), { addresses: OTHER }), 'path_differs'],
+      [lookupAnswer(pathOf(ME), { generation: 2, addresses: OTHER }), 'generation_differs'],
+    ] as const) {
+      const t = reporting({ answer });
+      t.world.record(pathOf(ME));
+      expect(await runEarlyCheck(t.input)).toEqual({ kind: 'none', why });
+      expect(t.told).toEqual([]);
+    }
+  });
+
+  it('a member: a bad served record of the root’s wallet, which both providers contradict, is told', async () => {
+    const t = reporting({ answer: lookupAnswer(pathOf(ROOT), { addresses: { ...ADDR, stellar: OTHER.stellar } }), pin: keyOf(ROOT) });
+    t.world.member(ME, ROOT);
+    t.world.record(pathOf(ROOT));
+    const r = await runEarlyCheck(t.input);
+    expect(r).toMatchObject({ kind: 'found', path: pathOf(ROOT), member: true });
+    expect(r.kind === 'found' && r.chains.map((c) => c.chain)).toEqual(['evm', 'near']);
+    expect(t.told).toEqual([['stellar']]);
+  });
+
   it('a report that throws never touches the check', async () => {
     const t = setup({ answer: lookupAnswer(pathOf(ME), { addresses: { ...ADDR, evm: OTHER.evm } }) });
     t.world.record(pathOf(ME));

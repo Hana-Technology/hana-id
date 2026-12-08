@@ -570,7 +570,7 @@ describe('the "unverified record" report (the alerts piece)', { retry: 0 }, () =
     expect(t.calls.filter((c) => c.route === 'unverified')).toHaveLength(1);
   });
 
-  it('nothing when every record passes; nothing sent (and nothing thrown) when the API refuses or the client has no such route', async () => {
+  it('nothing when every record passes; a refused report is swallowed', async () => {
     const ok = await world();
     await ok.e.check;
     await ok.idle();
@@ -579,10 +579,6 @@ describe('the "unverified record" report (the alerts piece)', { retry: 0 }, () =
     const failing = await world({ answer, api: { earlyUnverified: async () => Promise.reject(new Error('503')) } });
     expect((await failing.e.check).kind).toBe('found');
     await failing.idle();
-    const without = await world({ answer: lookupAnswer(pathOf(ME), { addresses: { ...ADDR, evm: OTHER.evm } }), api: { earlyUnverified: undefined } });
-    expect((await without.e.check).kind).toBe('found');
-    await without.idle();
-    expect(without.calls.filter((c) => c.route === 'unverified')).toEqual([]);
   });
 });
 

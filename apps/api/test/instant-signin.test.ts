@@ -1467,23 +1467,48 @@ describe('POST /v1/wallets/fingerprints/unverified (the alerts piece)', () => {
       .run();
     return spk;
   }
+  /** The wallet's person row (as a sign-in makes it), so it has a Support ID; returns the formatted Support ID. */
+  const supportOf = async (userId: string, scope: string): Promise<string> => {
+    const have = await env.DB.prepare('SELECT support_code FROM end_users WHERE user_id = ?1').bind(userId).first<{ support_code: string }>();
+    if (have) return formatSupportId(have.support_code);
+    const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => letters[b % letters.length]).join('');
+    const sub = `u1_${Array.from(crypto.getRandomValues(new Uint8Array(22)), (b) => 'abcdefghijklmnopqrstuvwxyz'[b % 26]).join('')}`;
+    await env.DB.prepare('INSERT INTO end_users (user_id, token_sub, support_code, scope_id, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?4, 1, 1)').bind(userId, sub, code, scope).run();
+    return formatSupportId(code);
+  };
+  const details = async (scope: string) => (await events('fingerprint_record_unverified', scope)).map((e) => JSON.parse(e.detail_json as string) as Record<string, unknown>);
+  /** env.RATE_LIMITER, recording the name of every limiter the request reaches. */
+  function countingLimiter(): { ns: typeof env.RATE_LIMITER; names: string[] } {
+    const names: string[] = [];
+    const real = env.RATE_LIMITER;
+    const ns = new Proxy(real, {
+      get(t, k) {
+        if (k === 'idFromName') return (n: string) => (names.push(n), t.idFromName(n));
+        const v = Reflect.get(t, k) as unknown;
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+    return { ns, names };
+  }
 
-  it('from the session key of a lookup that served the chains: one alert per wallet and chain, ever, with the app, the scope and the chain (no address, no sub, no salt); no row changes', async () => {
+  it('from the session key of a recent lookup that served the chains: one alert per wallet, chain and served record, with the app, the scope, the chain and the wallet’s Support ID (no address, no sub, no salt); no row changes', async () => {
     const s = await setup();
     const a = addressesOf();
     await putRow(s.userId, 'evm', a.evm, 'on_chain');
+    const support = await supportOf(s.userId, s.scope);
     const res = await unverified(s, unverifiedBody(s, await served(s), ['stellar', 'evm']));
     expect(res.status).toBe(200);
     expect(await json(res)).toEqual({ reported: true });
-    // Another sign-in of the same wallet (a new session key) reports the same chain again: nothing new.
+    // Another sign-in of the same wallet (a new session key) reports the same records again: nothing new.
     await unverified(s, unverifiedBody(s, await served(s), ['evm']));
     const alerts = await events('fingerprint_record_unverified', s.scope);
-    expect(alerts.map((e) => JSON.parse(e.detail_json as string).chain).sort()).toEqual(['evm', 'stellar']);
-    for (const e of alerts) {
-      expect(e).toMatchObject({ app_id: s.app.id, scope_id: s.scope });
-      expect(Object.keys(JSON.parse(e.detail_json as string)).sort()).toEqual(['chain', 'requestId']);
-    }
-    expect(alerts.map((e) => e.detail_json).join()).not.toContain(G_SUB);
+    expect((await details(s.scope)).sort((x, y) => String(x.chain).localeCompare(String(y.chain)))).toEqual([
+      { chain: 'evm', supportId: support, requestId: expect.any(String) },
+      { chain: 'stellar', supportId: support, requestId: expect.any(String) },
+    ]);
+    for (const e of alerts) expect(e).toMatchObject({ app_id: s.app.id, scope_id: s.scope });
+    for (const secret of [G_SUB, a.evm, pathFor(s.scope)]) expect(alerts.map((e) => e.detail_json).join()).not.toContain(secret);
     expect((await rows(s.userId)).map((r) => [r.state, r.address])).toEqual([['on_chain', a.evm]]);
     // Another wallet's report of the same chain is its own alert.
     const other = await walletOf(s.scope, '99887766');
@@ -1491,30 +1516,65 @@ describe('POST /v1/wallets/fingerprints/unverified (the alerts piece)', () => {
     expect(await events('fingerprint_record_unverified', s.scope)).toHaveLength(3);
   });
 
-  it('inert while the env’s switch is off: same answer, no alert, nothing read but the switch', async () => {
+  it('a record changed since the last alert alerts again (the id covers the generation and the served row), so one early report can’t silence a later real one', async () => {
+    const s = await setup();
+    // A first report while the wallet has no Stellar row (a false report from a linked member, say).
+    await unverified(s, unverifiedBody(s, await served(s, 'stellar'), ['stellar']));
+    expect(await details(s.scope)).toHaveLength(1);
+    // The row appears (a real record now served): the same wallet and chain alert again; the same row again doesn't.
+    await putRow(s.userId, 'stellar', addressesOf().stellar, 'on_chain');
+    await unverified(s, unverifiedBody(s, await served(s, 'stellar'), ['stellar']));
+    await unverified(s, unverifiedBody(s, await served(s, 'stellar'), ['stellar']));
+    expect(await details(s.scope)).toHaveLength(2);
+    const ids = (await events('fingerprint_record_unverified', s.scope)).map((e) => e.id);
+    expect(new Set(ids).size).toBe(2);
+  });
+
+  it('fully inert while the env’s switch is off: same answer, no alert, no limiter and no table but the switch', async () => {
     const s = await setup();
     const spk = await served(s);
     await setSwitch('instant_signin', false);
     const { db, sql } = countingDb();
-    const res = await call('/v1/wallets/fingerprints/unverified', { headers: vaultHeaders(s.app), body: unverifiedBody(s, spk, ['evm']), env: { DB: db } });
+    const { ns, names } = countingLimiter();
+    const res = await call('/v1/wallets/fingerprints/unverified', { headers: vaultHeaders(s.app), body: unverifiedBody(s, spk, ['evm']), env: { DB: db, RATE_LIMITER: ns } });
     expect(await json(res)).toEqual({ reported: true });
     expect(await events('fingerprint_record_unverified', s.scope)).toEqual([]);
-    expect(sql.some((q) => q.includes('wallet_lookups') || q.includes('security_events'))).toBe(false);
+    expect(sql.some((q) => /wallet_lookups|wallet_fingerprints|security_events/u.test(q))).toBe(false);
+    expect(names.filter((n) => n.includes('fingerprint-key:') || n.includes('instant-signin:alerts'))).toEqual([]);
+    // The control: with the switch on the same request reaches the per-key limit.
+    await setSwitch('instant_signin', true);
+    const on = countingLimiter();
+    await call('/v1/wallets/fingerprints/unverified', { headers: vaultHeaders(s.app), body: unverifiedBody(s, spk, ['evm']), env: { RATE_LIMITER: on.ns } });
+    expect(on.names.some((n) => n.includes('fingerprint-key:'))).toBe(true);
   });
 
-  it('only chains a lookup by that session key, for that app, in the last day served: otherwise dropped quietly with the same answer', async () => {
+  it('only chains ONE lookup by that session key, for that app, in the last 10 minutes served: otherwise dropped quietly with the same answer', async () => {
     const s = await setup();
+    const support = await supportOf(s.userId, s.scope);
     const nobody = (await import('./helpers.ts')).newSessionKey();
     expect(await json(await unverified(s, unverifiedBody(s, nobody, ['evm'])))).toEqual({ reported: true });
-    // A chain the lookup didn't serve, a lookup that served nothing, a lookup older than a day.
+    // A chain the lookup didn't serve, a lookup that served nothing, a lookup older than 10 minutes.
     expect(await json(await unverified(s, unverifiedBody(s, await served(s, 'evm'), ['stellar', 'evm'])))).toEqual({ reported: true });
     expect(await json(await unverified(s, unverifiedBody(s, await served(s, ''), ['evm'])))).toEqual({ reported: true });
-    expect(await json(await unverified(s, unverifiedBody(s, await served(s, 'evm', s.userId, Date.now() - 25 * HOUR), ['evm'])))).toEqual({ reported: true });
+    expect(await json(await unverified(s, unverifiedBody(s, await served(s, 'evm', s.userId, Date.now() - LOOKUP_FRESH_MS - 1000), ['evm'])))).toEqual({ reported: true });
+    // Two lookups by one session key, each serving one of the chains (of two different wallets): no single one covers both.
+    const spk = await served(s, 'stellar');
+    const other = await walletOf(s.scope, '11223344');
+    await env.DB.prepare('INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, user_id, chains, confirmed) VALUES (?1, ?2, ?5, ?3, ?4, ?6, ?7)')
+      .bind(Date.now(), s.app.id, Uint8Array.from(spk), other, s.scope, 'evm', '')
+      .run();
+    expect(await json(await unverified(s, unverifiedBody(s, spk, ['stellar', 'evm'])))).toEqual({ reported: true });
     // Another app's lookup, reported through this app.
     const t = await setup();
     expect(await json(await unverified(s, unverifiedBody(s, await served(t, 'evm'), ['evm'])))).toEqual({ reported: true });
     expect(await events('fingerprint_record_unverified', s.scope)).toEqual([]);
     expect(await events('fingerprint_record_unverified', t.scope)).toEqual([]);
+    // The newest lookup that covers the report names the wallet: here the one that served both.
+    await env.DB.prepare('INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, user_id, chains, confirmed) VALUES (?1, ?2, ?5, ?3, ?4, ?6, ?7)')
+      .bind(Date.now() - 1000, s.app.id, Uint8Array.from(spk), s.userId, s.scope, 'stellar,evm', '')
+      .run();
+    await unverified(s, unverifiedBody(s, spk, ['stellar', 'evm']));
+    expect((await details(s.scope)).map((d) => d.supportId)).toEqual([support, support]);
   });
 
   it('refuses a malformed, stale or mis-signed report, one signed for another message, one without the vault’s gate, and more than its daily count per key', async () => {
@@ -1544,20 +1604,45 @@ describe('POST /v1/wallets/fingerprints/unverified (the alerts piece)', () => {
     expect(await events('fingerprint_record_unverified', s.scope)).toEqual([]);
     for (let i = 0; i < UNVERIFIED_PER_KEY; i++) expect((await unverified(s, unverifiedBody(s, spk, ['near']))).status).toBe(200);
     expect((await unverified(s, unverifiedBody(s, spk, ['evm']))).status).toBe(429);
-    expect((await events('fingerprint_record_unverified', s.scope)).map((e) => JSON.parse(e.detail_json as string).chain)).toEqual(['near']);
+    expect((await details(s.scope)).map((d) => d.chain)).toEqual(['near']);
   });
 
-  it(`past ${UNVERIFIED_ALERTS_PER_HOUR} reports an hour for one app, one burst alert for that app and hour (no wallet in it); another app’s reports still alert`, async () => {
+  it(`past ${UNVERIFIED_ALERTS_PER_HOUR} reports with a new alert an hour for one app, one burst alert for that app and hour (no wallet in it) and a trail line per folded chain with its Support ID; another app’s reports still alert`, async () => {
     const s = await setup();
     for (let i = 0; i < UNVERIFIED_ALERTS_PER_HOUR; i++) await limiter(env, `instant-signin:alerts:${s.app.id}`).hit([{ name: 'unverified:hour', windowMs: HOUR, max: UNVERIFIED_ALERTS_PER_HOUR }]);
+    const lines: string[] = [];
+    for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...a: unknown[]) => void lines.push(a.map(String).join(' ')));
+    const first = await supportOf(s.userId, s.scope);
     await unverified(s, unverifiedBody(s, await served(s), ['evm']));
-    await unverified(s, unverifiedBody(s, await served(s, 'stellar', await walletOf(s.scope, '55443322')), ['stellar']));
-    const alerts = await events('fingerprint_record_unverified', s.scope);
-    expect(alerts).toHaveLength(1);
-    expect(JSON.parse(alerts[0]!.detail_json as string)).toEqual({ burst: true, windowStart: expect.any(Number), max: UNVERIFIED_ALERTS_PER_HOUR, requestId: expect.any(String) });
+    const second = await walletOf(s.scope, '55443322');
+    const secondSupport = await supportOf(second, s.scope);
+    await unverified(s, unverifiedBody(s, await served(s, 'stellar', second), ['stellar']));
+    const alerts = await details(s.scope);
+    expect(alerts).toEqual([{ burst: true, windowStart: expect.any(Number), max: UNVERIFIED_ALERTS_PER_HOUR, requestId: expect.any(String) }]);
+    const trail = lines.filter((l) => l.includes('fingerprint_unverified_trail'));
+    expect(trail).toHaveLength(2);
+    expect(trail.join('\n')).toContain(first);
+    expect(trail.join('\n')).toContain(secondSupport);
+    expect(trail.join('\n')).not.toContain(G_SUB);
     const t = await setup();
     await unverified(t, unverifiedBody(t, await served(t), ['evm']));
-    expect((await events('fingerprint_record_unverified', t.scope)).map((e) => JSON.parse(e.detail_json as string).chain)).toEqual(['evm']);
+    expect((await details(t.scope)).map((d) => d.chain)).toEqual(['evm']);
+  });
+
+  it('a repeat (every alert already written) uses none of the hourly budget', async () => {
+    const s = await setup();
+    const first = await supportOf(s.userId, s.scope);
+    await unverified(s, unverifiedBody(s, await served(s), ['evm']));
+    // All but the budget's last place, then repeats of the same record by other sign-ins: they use nothing.
+    for (let i = 2; i < UNVERIFIED_ALERTS_PER_HOUR; i++) await limiter(env, `instant-signin:alerts:${s.app.id}`).hit([{ name: 'unverified:hour', windowMs: HOUR, max: UNVERIFIED_ALERTS_PER_HOUR }]);
+    for (let i = 0; i < 3; i++) await unverified(s, unverifiedBody(s, await served(s), ['evm']));
+    // A new record still gets its own alert (the budget's last place), not a burst.
+    const second = await walletOf(s.scope, '66554433');
+    const secondSupport = await supportOf(second, s.scope);
+    await unverified(s, unverifiedBody(s, await served(s, 'evm', second), ['evm']));
+    const alerts = await details(s.scope);
+    expect(alerts.filter((d) => d.burst)).toEqual([]);
+    expect(alerts.map((d) => d.supportId).sort()).toEqual([first, secondSupport].sort());
   });
 
   it('a failed alert write is logged at error level and still answers `{reported: true}`', async () => {
@@ -1652,6 +1737,19 @@ describe('the hourly count of records written (the alerts piece)', () => {
     await waitOnExecutionContext(ctx);
     const alerts = (await events('fingerprint_write_volume')).filter((e) => JSON.parse(e.detail_json as string).windowStart === Date.UTC(2025, 0, day, 12));
     expect(alerts.map((e) => JSON.parse(e.detail_json as string).records)).toEqual([RECORD_SPIKE_MIN + 1]);
+  });
+
+  it('the hourly run carries on when the count fails: the failure is logged, the run resolves, the other hourly work still runs', async () => {
+    await setup();
+    const lines: string[] = [];
+    for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...a: unknown[]) => void lines.push(a.map(String).join(' ')));
+    const { db } = countingDb({ match: 'COUNT(*) AS n FROM wallet_fingerprints', error: 'D1_ERROR: boom' });
+    const ctx = createExecutionContext();
+    await expect(worker.scheduled(createScheduledController({ cron: '0 * * * *', scheduledTime: Date.UTC(2025, 0, day, 14, 5) }), { ...env, DB: db }, ctx)).resolves.toBeUndefined();
+    await waitOnExecutionContext(ctx);
+    const text = lines.join('\n');
+    expect(text).toMatch(/fingerprint_record_volume[^\n]*internal|internal[^\n]*fingerprint_record_volume/u);
+    expect(text).toContain('fingerprint_logs_pruned');
   });
 
   it('a failed read answers null and alerts nothing (the run goes on)', async () => {

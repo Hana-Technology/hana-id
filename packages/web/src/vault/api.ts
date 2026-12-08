@@ -109,7 +109,7 @@ const isConsentRegistered = (v: unknown): v is { counter: number; grantedAtMs: n
 const isConsentRevoked = (v: unknown): v is { revoked: boolean } => isObj(v) && typeof v.revoked === 'boolean';
 
 /** Instant sign-in's four calls (early-signin.ts). */
-export type EarlyApi = Pick<VaultApi, 'earlyLookup' | 'earlyConfirm' | 'earlyWithdraw' | 'earlyDiscarded'> & Partial<Pick<VaultApi, 'earlyUnverified'>>;
+export type EarlyApi = Pick<VaultApi, 'earlyLookup' | 'earlyConfirm' | 'earlyWithdraw' | 'earlyDiscarded' | 'earlyUnverified'>;
 /** The record write's calls (early-write.ts, D982 piece 4c). */
 export type EarlyWriteApi = Pick<VaultApi, 'earlyWrite' | 'earlyWithdraw'>;
 
@@ -327,9 +327,9 @@ export class VaultApi {
     return (await this.request(EARLY_DISCARDED_ENDPOINT, { method: 'POST', headers: this.headers(true), body: JSON.stringify(body), keepalive: true })).body;
   }
 
-  /** POST /v1/wallets/fingerprints/unverified (the alerts piece): served records both providers contradict. */
+  /** POST /v1/wallets/fingerprints/unverified (the alerts piece): served records both providers contradict (keepalive, as the withdrawal). */
   async earlyUnverified(body: EarlyUnverifiedBody): Promise<Record<string, unknown>> {
-    return (await this.request(EARLY_UNVERIFIED_ENDPOINT, { method: 'POST', headers: this.headers(true), body: JSON.stringify(body) })).body;
+    return (await this.request(EARLY_UNVERIFIED_ENDPOINT, { method: 'POST', headers: this.headers(true), body: JSON.stringify(body), keepalive: true })).body;
   }
 
   /**

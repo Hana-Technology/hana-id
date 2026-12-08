@@ -373,7 +373,7 @@ async function withdrawOnce(env: Env, w: Withdrawal): Promise<WithdrawOutcome | 
 }
 
 /** The wallet's Support ID (as Home's mismatch alert has it, D967), or null if unreadable. */
-async function supportIdOf(env: Env, userId: string): Promise<string | null> {
+export async function supportIdOf(env: Pick<Env, 'DB'>, userId: string): Promise<string | null> {
   try {
     const u = await env.DB.prepare('SELECT support_code FROM end_users WHERE user_id = ?1').bind(userId).first<{ support_code: string }>();
     return u ? formatSupportId(u.support_code) : null;

@@ -27,13 +27,17 @@ import {
   KEEP_OPEN_MS,
   LOADING_DELAY_MS,
   MAINNET_DEMO_BANNER,
+  MAINNET_DEMO_WHY,
   COPIED_MS,
   COPY_ACCOUNT_TEXT,
   SUPPORT_ID_HINT,
+  TEST_APP_BADGE,
+  TEST_APP_DEMO_DETAILS,
   TEST_APP_DEMO_NOTE,
   TEST_APP_NOTE,
   TEST_APP_NOT_ONLY_TEST_NOTE,
   approveOpenerMode,
+  testAppMarks,
   autoApproveReasonText,
   startApprovePage,
 } from '../../src/auth/approve-page.ts';
@@ -964,9 +968,11 @@ describe('/approve', () => {
       expect(blue()).toEqual([TEST_APP_NOT_ONLY_TEST_NOTE]);
       send(typed(null));
       expect(blue()).toEqual([]);
-      // With its network named, the plain note: the signature is bound to that network.
+      // With its network named, the plain note: the signature is bound to that network. Since the test-app badge
+      // (2026-12-08, proposed) it is in the fold, word for word, and the badge is in view.
       send(typed(11155111, { testApp: true }));
-      expect(blue()).toEqual([TEST_APP_NOTE]);
+      expect(blue()).toEqual([]);
+      expect(document.querySelector('details p.test-app-details')?.textContent).toBe(TEST_APP_NOTE);
     });
 
     it('a message Journear can’t read: one amber box above it, then the label, the raw form and the amber note about networks (D886 note of 2026-11-23)', () => {
@@ -1018,9 +1024,10 @@ describe('/approve', () => {
       }
     });
 
-    it('the real-money demo on: its own note, unchanged, and the live app’s note about networks', () => {
+    it('the real-money demo on: the live app’s note about networks, unchanged; the demo’s note in the fold (test-app badge, 2026-12-08, proposed)', () => {
       send(message({ testApp: true, mainnetDemo: true }));
-      expect(blue()).toEqual([NO_NETWORK_NOTE, TEST_APP_DEMO_NOTE]);
+      expect(blue()).toEqual([NO_NETWORK_NOTE]);
+      expect(document.querySelector('details p.test-app-details')?.textContent).toBe(TEST_APP_DEMO_DETAILS);
     });
   });
 
@@ -1039,22 +1046,29 @@ describe('/approve', () => {
     expect(pageText()).not.toContain(TEST_APP_NOTE);
   });
 
-  it('a test app with the mainnet demo on gets a note that is true for it, on requests and the consent screen (D428)', () => {
+  it('a test app with the mainnet demo on gets words that are true for it, on requests and the consent screen (D428)', () => {
     const note = () => document.querySelector('p.note.test-app')?.textContent;
+    const folded = () => document.querySelector('details p.test-app-details')?.textContent;
     expect(TEST_APP_DEMO_NOTE).toBe(
       'This app is a test version with Journear’s real-money demo on. Besides test money, Journear Passport approves real-money requests on Base and Stellar here, up to $9.99 each. Those always ask you first and are never approved automatically. Other real networks are refused. The keys are test keys that can be reset or lost, so keep only small amounts in this account.',
     );
-    // A test-network request and the consent screen: the demo's note, never "mainnets are refused".
-    for (const m of [evmRequest({ testApp: true, mainnetDemo: true }), consentRequest({ testApp: true, mainnetDemo: true })]) {
-      send(m);
-      expect(note()).toBe(TEST_APP_DEMO_NOTE);
-      expect(pageText()).not.toContain('Requests for Stellar, NEAR or EVM mainnets are refused');
-    }
-    // The demo off: the note as it was.
-    for (const m of [evmRequest({ testApp: true }), consentRequest({ testApp: true })]) {
-      send(m);
-      expect(note()).toBe(TEST_APP_NOTE);
-    }
+    // The consent window: the demo's note in view, as before (the test-app badge changes request windows only).
+    send(consentRequest({ testApp: true, mainnetDemo: true }));
+    expect(note()).toBe(TEST_APP_DEMO_NOTE);
+    // A test-network request (test-app badge, 2026-12-08, proposed): the badge's demo name, and the demo's facts in the
+    // fold; never "test money only", never "mainnets are refused".
+    send(evmRequest({ testApp: true, mainnetDemo: true }));
+    expect(note()).toBeUndefined();
+    expect(document.querySelector('header .test-app-badge .sr-only')?.textContent).toBe(TEST_APP_BADGE.name.demo);
+    expect(folded()).toBe(TEST_APP_DEMO_DETAILS);
+    expect(pageText()).not.toContain('test money only');
+    expect(pageText()).not.toContain('Requests for Stellar, NEAR or EVM mainnets are refused');
+    // The demo off: the note as it was, in view on the consent window, in the fold on a request.
+    send(consentRequest({ testApp: true }));
+    expect(note()).toBe(TEST_APP_NOTE);
+    send(evmRequest({ testApp: true }));
+    expect(note()).toBeUndefined();
+    expect(folded()).toBe(TEST_APP_NOTE);
     // The flag without `testApp` is not a valid message: nothing new is shown.
     const before = pageText();
     send(consentRequest({ mainnetDemo: true }));
@@ -1067,6 +1081,194 @@ describe('/approve', () => {
     start({ ...ENV, devEnv: false });
     send(consentRequest({ testApp: true, mainnetDemo: true }));
     expect(document.querySelector('p.note.test-app')?.textContent).toBe(TEST_APP_NOTE);
+    // A request: the plain badge and the plain note in the fold, never the demo's.
+    send(evmRequest({ testApp: true, mainnetDemo: true }));
+    expect(document.querySelector('header .test-app-badge .sr-only')?.textContent).toBe(TEST_APP_BADGE.name.testMoney);
+    expect(document.querySelector('details p.test-app-details')?.textContent).toBe(TEST_APP_NOTE);
+  });
+
+  describe('the test-app badge (2026-12-08, proposed, awaiting the Tech Lead)', () => {
+    const badge = () => document.querySelector('section.panel.approve > header.app.app-head .test-app-badge');
+    const badgeName = () => badge()?.querySelector('.sr-only')?.textContent;
+    const foldLine = () => document.querySelector('p.test-app-details');
+    /** The window outside the header and the fold: what the user sees without opening anything. */
+    const inView = () => {
+      const panel = document.querySelector('section.panel.approve')!;
+      return [...panel.querySelectorAll('*')].filter((e) => !e.closest('details') && !e.closest('header'));
+    };
+    const viewText = () => inView().filter((e) => e.children.length === 0).map((e) => e.textContent).join(' ');
+    const ALERT = '.jp-alert, .risk-box, [role="alert"]';
+    /** Every box in view (the outermost only), as its colour and words. */
+    const boxes = () =>
+      inView()
+        .filter((e) => e.matches(ALERT) && !e.parentElement?.closest(ALERT))
+        .map((e) => {
+          const tone = e.matches('.jp-alert-danger, .danger-box') ? 'red' : e.matches('.jp-alert-warning, .warning-box') ? 'amber' : e.matches('.jp-alert-info') ? 'blue' : 'other';
+          return `${tone}: ${e.textContent}`;
+        });
+    const redAmber = () => boxes().filter((b) => b.startsWith('red') || b.startsWith('amber'));
+    const blueBoxes = () => boxes().filter((b) => b.startsWith('blue'));
+
+    const message = (over: Record<string, unknown> = {}) => evmRequest({ kind: 'personal_sign', context: {}, bytes: utf8('Sign in to Partner'), ...over });
+    const typedData = (chainId: number | null, over: Record<string, unknown> = {}) =>
+      evmRequest({
+        kind: 'eip712',
+        context: {},
+        bytes: utf8(
+          JSON.stringify({
+            types: { EIP712Domain: chainId === null ? [{ name: 'name', type: 'string' }] : [{ name: 'chainId', type: 'uint256' }], Hello: [{ name: 'text', type: 'string' }] },
+            primaryType: 'Hello',
+            domain: chainId === null ? { name: 'Partner' } : { chainId },
+            message: { text: 'hi' },
+          }),
+        ),
+        ...over,
+      });
+    const approveAll = `0x095ea7b3${'0'.repeat(24)}${'33'.repeat(20)}${'f'.repeat(64)}`;
+    /** One of each kind of window the rule tells apart; `kind`: render-approval.ts `testAppNoteKind`. */
+    const FIXTURES: readonly [string, (o: Record<string, unknown>) => Req, 'plain' | 'not_only_test' | 'here'][] = [
+      ['an EVM send', (o) => evmRequest(o), 'plain'],
+      ['an unlimited token permission (red)', (o) => evmRequest({ bytes: evmTxSigningPayload(parseEvmTxRequest({ ...TX, value: '0x0', data: approveAll })), ...o }), 'plain'],
+      ['a call Journear can’t read (red)', (o) => evmRequest({ bytes: evmTxSigningPayload(parseEvmTxRequest({ ...TX, value: '0x0', data: '0xdeadbeef00' })), ...o }), 'plain'],
+      ['a Stellar payment', (o) => stellarRequest(o), 'plain'],
+      ['typed data naming its network', (o) => typedData(11155111, o), 'plain'],
+      ['typed data naming no network (amber)', (o) => typedData(null, o), 'not_only_test'],
+      ['a message', (o) => message(o), 'here'],
+      ['a Stellar message', (o) => stellarRequest({ kind: 'stellar_message', context: {}, bytes: utf8('Sign in to Partner'), ...o }), 'here'],
+      ['a message Journear can’t read (amber)', (o) => message({ bytes: new Uint8Array(32).fill(0xff), ...o }), 'here'],
+      [
+        'a NEAR message (amber)',
+        (o) => evmRequest({ kind: 'near_message', chain: 'near', address: 'a'.repeat(64), context: {}, bytes: encodeNep413Message({ message: 'Sign in', nonce: new Uint8Array(32), recipient: 'localhost', callbackUrl: null }), ...o }),
+        'here',
+      ],
+      ['raw signing (red)', (o) => evmRequest({ kind: 'raw', context: {}, bytes: new Uint8Array(32).fill(7), ...o }), 'here'],
+    ];
+    /** A live app's network notes in a test app's words (D886): what a test app's window has said since then. */
+    const TEST_WORDS = new Map([
+      [NO_NETWORK_NOTE, NO_NETWORK_TEST_APP_NOTE],
+      [RAW_NO_NETWORK_NOTE, RAW_NO_NETWORK_TEST_APP_NOTE],
+      [UNREADABLE_NO_NETWORK_NOTE, UNREADABLE_NO_NETWORK_TEST_APP_NOTE],
+    ]);
+    /** A whole box's words only, never a part (one note's words begin another's). */
+    const asTestApp = (b: string) => {
+      const at = b.indexOf(': ');
+      const text = b.slice(at + 2);
+      return `${b.slice(0, at)}: ${TEST_WORDS.get(text) ?? text}`;
+    };
+
+    it('the rule: the badge for every test app; a note in view only about this request; the note about the app in the fold', () => {
+      expect(testAppMarks({ testApp: false, demoOn: true, demoRequest: true, kind: 'plain' })).toEqual({ badge: null, inView: null, inDetails: null });
+      expect(testAppMarks({ testApp: true, demoOn: false, demoRequest: false, kind: 'plain' })).toEqual({ badge: TEST_APP_BADGE.name.testMoney, inView: null, inDetails: TEST_APP_NOTE });
+      expect(testAppMarks({ testApp: true, demoOn: false, demoRequest: false, kind: 'not_only_test' })).toEqual({ badge: TEST_APP_BADGE.name.notOnlyTest, inView: TEST_APP_NOT_ONLY_TEST_NOTE, inDetails: null });
+      expect(testAppMarks({ testApp: true, demoOn: false, demoRequest: false, kind: 'here' })).toEqual({ badge: TEST_APP_BADGE.name.notOnlyTest, inView: null, inDetails: null });
+      for (const kind of ['plain', 'not_only_test', 'here'] as const) {
+        expect(testAppMarks({ testApp: true, demoOn: true, demoRequest: false, kind }), kind).toEqual({ badge: TEST_APP_BADGE.name.demo, inView: null, inDetails: TEST_APP_DEMO_DETAILS });
+        // A request for a demo mainnet: the red banner says it (a test app's, whether the vault said the demo is on).
+        for (const demoOn of [false, true]) expect(testAppMarks({ testApp: true, demoOn, demoRequest: true, kind }), kind).toEqual({ badge: TEST_APP_BADGE.name.demo, inView: null, inDetails: null });
+      }
+      // "Test money only" is claimed only where the old note claimed it.
+      expect(Object.values(TEST_APP_BADGE.name).filter((n) => n.includes('test money only'))).toEqual([TEST_APP_BADGE.name.testMoney]);
+    });
+
+    it('the words', () => {
+      expect(TEST_APP_BADGE).toEqual({
+        text: 'Test app',
+        name: { testMoney: 'Test app: test money only', notOnlyTest: 'Test app: don’t keep real money in this account', demo: 'Test app with Journear’s real-money demo' },
+      });
+      expect(TEST_APP_DEMO_DETAILS).toBe(
+        'Test app with Journear’s real-money demo on: real-money requests on Base and Stellar, up to $9.99 each, always ask you first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account.',
+      );
+      // Unchanged, word for word.
+      expect(TEST_APP_NOTE).toBe('Test app: test money only. Don’t keep real money in this account.');
+      expect(TEST_APP_NOT_ONLY_TEST_NOTE).toBe('Test app, but this signature isn’t limited to test money. Don’t keep real money in this account.');
+    });
+
+    it('the badge: right after the name, in words (never colour alone), its meaning for screen readers; nothing for a live app', () => {
+      send(evmRequest({ testApp: true }));
+      const b = badge();
+      expect(b?.parentElement?.matches('p.app-name')).toBe(true);
+      expect(b?.previousElementSibling?.matches('strong')).toBe(true);
+      expect(b?.querySelector('[aria-hidden="true"]')?.textContent).toBe('Test app');
+      expect(badgeName()).toBe('Test app: test money only');
+      expect(b?.className).toBe('jp-badge test-app-badge');
+      // Screen readers hear the name, then what the badge means.
+      expect(b?.closest('p.app-name')?.textContent).toBe('From Partner App Test appTest app: test money only');
+      send(evmRequest());
+      expect(badge()).toBeNull();
+      expect(pageText()).not.toContain('Test app');
+    });
+
+    it('on every request window of a test app: queued, out of policy, paused, unreadable, and the one that can’t be shown', () => {
+      for (const r of [evmRequest({ testApp: true, position: 2, queued: 3 }), evmRequest({ testApp: true, autoApprove: { label: 'Swaps', active: true, reason: 'daily_count_reached' } }), evmRequest({ testApp: true, autoApprovePaused: true })]) {
+        send(r);
+        expect(badgeName()).toBe(TEST_APP_BADGE.name.testMoney);
+        expect(document.querySelector('p.note.test-app')).toBeNull();
+        expect(foldLine()?.textContent).toBe(TEST_APP_NOTE);
+      }
+      // "2 of 3" stays its own pill, after the name's line, never inside it.
+      send(evmRequest({ testApp: true, position: 2, queued: 3 }));
+      expect(document.querySelector('header .queue-pill')?.contains(badge())).toBe(false);
+      expect(badge()?.closest('.who')).not.toBeNull();
+      // A request it can't read: the badge, and the note in the error's fold (no Approve: nothing to sign).
+      send(evmRequest({ testApp: true, bytes: new Uint8Array([0x02, 0xc0]) }));
+      expect(badgeName()).toBe(TEST_APP_BADGE.name.testMoney);
+      expect(document.querySelector('p.note.test-app')).toBeNull();
+      expect(foldLine()?.closest('details.unreadable-reason')).not.toBeNull();
+      expect(foldLine()?.textContent).toBe(TEST_APP_NOTE);
+    });
+
+    it('a renderer that fails: the header keeps the badge, with words true for any request', () => {
+      page.stop();
+      resetDom();
+      win = new FakeWindow('/approve');
+      vault = remoteWindow();
+      win.opener = asWindow(vault);
+      page = startApprovePage({ win, env: ENV, isGesture: () => true, render: () => { throw new Error('boom'); } });
+      win.dispatch('focus');
+      send(evmRequest({ testApp: true }));
+      expect(primary()).toBeNull();
+      expect(badgeName()).toBe(TEST_APP_BADGE.name.notOnlyTest);
+    });
+
+    it('never moves Approve late: in the header from the first frame, and the header never changes after', () => {
+      send(evmRequest({ testApp: true, position: 2, queued: 3 }));
+      const header = document.querySelector('section.panel.approve > header')!;
+      expect(header.querySelector('.test-app-badge')).not.toBeNull();
+      const before = header.outerHTML;
+      vi.advanceTimersByTime(5 * GUARD_DELAY_MS);
+      arm();
+      expect(header.isConnected).toBe(true);
+      expect(header.outerHTML).toBe(before);
+      // Its line is fixed: nothing in it loads, waits or moves.
+      expect(header.querySelector('.test-app-badge img, .test-app-badge [role="status"]')).toBeNull();
+    });
+
+    it('property: every red and amber box, and every note about this request, is in view exactly as a live app’s (in a test app’s words since D886); only the notes about the app left', () => {
+      for (const [name, make, kind] of FIXTURES) {
+        send(make({}));
+        const live = { redAmber: redAmber(), blue: blueBoxes() };
+        expect(badge(), name).toBeNull();
+        for (const demo of [false, true]) {
+          const at = `${name}, demo ${demo ? 'on' : 'off'}`;
+          send(make(demo ? { testApp: true, mainnetDemo: true } : { testApp: true }));
+          // The red and amber boxes: the live app's, word for word (a test app's network note in its own words).
+          expect(redAmber(), at).toEqual(demo ? live.redAmber : live.redAmber.map(asTestApp));
+          // The blue notes: the live app's, and typed data naming no network keeps its test-app note; the two notes
+          // about the app (TEST_APP_NOTE, TEST_APP_DEMO_NOTE) are no longer in view.
+          expect(blueBoxes(), at).toEqual(demo ? live.blue : [...live.blue.map(asTestApp), ...(kind === 'not_only_test' ? [`blue: ${TEST_APP_NOT_ONLY_TEST_NOTE}`] : [])]);
+          expect(viewText(), at).not.toContain(TEST_APP_NOTE);
+          expect(viewText(), at).not.toContain(TEST_APP_DEMO_NOTE);
+          expect(viewText(), at).not.toContain('test money only');
+          // A request that isn't limited to test money still says so in view (demo off: in a test app's words).
+          if (kind !== 'plain') expect(viewText(), at).toMatch(demo ? /real-money ones included/u : /real-money ones included|isn’t limited to test money/u);
+          // The badge, and the fold's line as the rule says.
+          const marks = testAppMarks({ testApp: true, demoOn: demo, demoRequest: false, kind });
+          expect(badgeName(), at).toBe(marks.badge);
+          expect(foldLine()?.textContent ?? null, at).toBe(marks.inDetails);
+          if (marks.inDetails !== null) expect(foldLine()?.closest('details.request-details'), at).not.toBeNull();
+        }
+      }
+    });
   });
 
   it('shows why a request was not auto-approved, and "Stop auto-approving" while a consent is active', () => {
@@ -2346,6 +2548,39 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
     arm();
     click(primary());
     expect(results().at(-1)).toMatchObject({ t: 'hana:approve-result', approved: true });
+  });
+
+  it('the test-app badge (2026-12-08, proposed) never replaces the banner: a real-money request keeps it, its why line and every red and amber box, in view', async () => {
+    startDemo(async () => rpcAnswer('0x0'));
+    const inView = (sel: string) => [...document.querySelectorAll(sel)].filter((e) => !e.closest('details') && !e.closest('header'));
+    const ALERT = '.jp-alert, .risk-box, [role="alert"]';
+    const redAmber = () =>
+      inView(ALERT)
+        .filter((e) => !e.parentElement?.closest(ALERT) && !e.matches('.mainnet-demo') && e.matches('.jp-alert-danger, .danger-box, .jp-alert-warning, .warning-box'))
+        .map((e) => e.textContent);
+    // Base (EVM) and Stellar's public network, the demo flag on and off (the banner is the popup's own reading).
+    const without = (r: Req, key: string): Req => Object.fromEntries(Object.entries(r).filter(([k]) => k !== key)) as Req;
+    for (const make of [baseRequest, pubnetRequest]) {
+      send(without(make(), 'testApp'));
+      const live = redAmber();
+      expect(document.querySelector('.mainnet-demo')).toBeNull();
+      for (const demoFlag of [true, false]) {
+        send(demoFlag ? make({ mainnetDemo: true }) : make());
+        await settle();
+        const banner = inView('.mainnet-demo');
+        expect(banner).toHaveLength(1);
+        expect(banner[0]?.getAttribute('role')).toBe('alert');
+        expect(banner[0]?.classList.contains('jp-alert-danger')).toBe(true);
+        expect(banner[0]?.querySelector('p.danger.takeover')?.textContent).toBe(MAINNET_DEMO_BANNER);
+        expect([...banner[0]!.querySelectorAll('p.muted')].map((p) => p.textContent)).toContain(MAINNET_DEMO_WHY);
+        // Every other red and amber box as for a live app, word for word.
+        expect(redAmber()).toEqual(live);
+        // The badge says what kind of app this is; nothing in the fold repeats the banner.
+        expect(document.querySelector('header .test-app-badge .sr-only')?.textContent).toBe(TEST_APP_BADGE.name.demo);
+        expect(document.querySelector('p.test-app-details')).toBeNull();
+        expect(pageText()).not.toContain('test money only');
+      }
+    }
   });
 
   it('warns strongly when the wallet holds more than $10, and says “Balance unknown” when it can’t read it', async () => {

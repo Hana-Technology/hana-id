@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-08 (approval window header and card rows; address-like names, frozen org; mismatch warnings; auto-approve paused line; not deployed), SDK 0.5.3.
+Last verified against code: 2026-12-08 (test-app badge; approval header, card rows; address-like names, frozen org; mismatch warnings; paused line; not deployed), SDK 0.5.3.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -1107,8 +1107,10 @@ tricks. Message and raw requests (`personal_sign`, `stellar_signMessage`, `near_
 message first, then a line that the signature counts on every network, real-money ones included: they are valid
 wherever the key is. For a test app that line also carries the test-app advice. Typed data that names no network says,
 in amber, that it may work on any network, and a test app's note says the signature isn't limited to test money. Every
-other request and consent screen of a test app says that Journear Passport signs only for test networks (for a test
-app with Journear's mainnet demo on, it says what the demo signs instead). The consent screen names the EVM chains Journear Passport knows ("Sepolia (test network)", with "network no.
+request window of a test app has a small "Test app" badge beside your app's name; its other note about test money
+("Test app: test money only. Don't keep real money in this account.") is under **More details**. The consent screen of a
+test app says that Journear Passport signs only for test networks (for a test app with Journear's mainnet demo on, it
+says what the demo signs instead). The consent screen names the EVM chains Journear Passport knows ("Sepolia (test network)", with "network no.
 11155111" beside it) and gives native amounts their unit ("0.001 ETH"); a chain it doesn't know shows as its number.
 
 ### What your users see
@@ -1140,8 +1142,9 @@ are yours.
   isn't charged for it during the pilot; a NEAR action your app relays itself is paid by your app.
   A sponsored action's first one also says, in view, that it turns on free network fees for their account, that their
   address stays the same, and that they still approve every action ([Gas sponsorship](#gas-sponsorship-not-live)).
-- **A test app** says, on every request, that Journear Passport signs only for test networks; on a message, raw
-  signing or typed data that names no network, it says instead that the signature isn't limited to test money.
+- **A test app** has a small "Test app" badge beside its name on every request, and "Test app: test money only.
+  Don't keep real money in this account." under **More details**; on a message, raw signing or typed data that names no
+  network, it says in view instead that the signature isn't limited to test money.
 - **Journear's own demo contracts** read in plain words when a request is exactly one of their reviewed calls (the
   stamps contract's `collect`, the demo guestbook's `add_message`, on the environment's locked accounts): "Your App
   wants to collect the Arrival stamp for you", "It uses **Journear demo stamps** (…, checked by Journear)." Any other

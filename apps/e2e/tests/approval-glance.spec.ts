@@ -1,6 +1,6 @@
 // D974 (phase 0, "at a glance"): in a real browser, with the fold closed, every fact the window must keep in view is
 // visible: the title, the red or amber line, the "What changes" card (each row by its accessible name, the counterparty
-// whole), the account, network and fee rows, the test-app note; the fold is closed under "More details", and what
+// whole), the account, network and fee rows, the test-app badge; the fold is closed under "More details", and what
 // moved into it (a "can't check" line's reason) is hidden until it is opened. In all three browsers.
 import { type Page } from '@playwright/test';
 import { parseFunctionSignature } from '@hana-id/core/decode';
@@ -52,8 +52,9 @@ test('a coin send: the card, the recipient whole, the account, network and fee r
   await expect(facts).toBeVisible();
   // The card comes right under the title (no red or amber line on a plain send).
   expect(await popup.evaluate(() => [...document.querySelector('div.request')!.children].slice(0, 2).map((c) => c.classList[0] ?? c.tagName.toLowerCase()))).toEqual(['summary-headline', 'moves']);
-  // The test app's note, the new words, in view.
-  await expect(popup.getByText('Test app: test money only. Don’t keep real money in this account.', { exact: true })).toBeVisible();
+  // The test-app badge (2026-12-08, proposed) in view; the test app's note in the closed fold (tests/test-app-badge.spec.ts).
+  await expect(popup.locator('header .test-app-badge')).toBeVisible();
+  await expect(popup.getByText('Test app: test money only. Don’t keep real money in this account.', { exact: true })).toBeHidden();
 });
 
 test('an unknown program: the red line right under the title, without its bracket; the reason only in the opened fold', async ({ page }) => {
@@ -92,7 +93,14 @@ test('the header names the app beside its tile; a collection permission: the red
   const head = popup.locator('section.panel.approve > header.app.app-head');
   await expect(head.locator('.app-tile')).toBeVisible();
   await expect(head.locator('.app-tile')).toHaveText('E');
-  await expect(head.locator('p.app-name')).toHaveText('From E2E Partner');
+  await expect(head.locator('p.app-name strong')).toHaveText('E2E Partner');
+  // A test app: the test-app badge right after the name (2026-12-08, proposed; tests/test-app-badge.spec.ts).
+  await expect(head.locator('p.app-name')).toMatchAriaSnapshot(`
+    - paragraph:
+      - text: From
+      - strong: E2E Partner
+      - text: "Test app: test money only"
+  `);
   await expect(head.locator('.who .origin')).toBeVisible();
   const box = await head.locator('.app-tile').boundingBox();
   expect([Math.round(box?.width ?? 0), Math.round(box?.height ?? 0)]).toEqual([40, 40]);

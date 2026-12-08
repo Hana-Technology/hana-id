@@ -76,7 +76,7 @@ test('A: an app named like a wallet address reads “Unnamed app” beside its w
   // The approval window: "From Unnamed app", the website under it; Approve answers as before.
   await runAction(page, 'sign', 'personalSign', 'Hello from the name rule test');
   const approval = await clickLauncher(page, 'Review in Journear Passport');
-  await expect(approval.locator('header.app p').first()).toHaveText('From Unnamed app');
+  await expect(approval.locator('header.app p strong').first()).toHaveText('Unnamed app');
   await expect(approval.locator('header.app .origin')).toHaveText(PARTNER_ORIGIN);
   // D970 (2026-12-07): the header says "Unnamed app"; no sentence of the window names it otherwise. D974: the title
   // doesn't name the app.

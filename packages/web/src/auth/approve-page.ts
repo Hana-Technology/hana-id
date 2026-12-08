@@ -173,7 +173,28 @@ export const MAINNET_DEMO_WHY = `This test app uses real money with ${BRAND.comp
 // It claims no more than holds (review of PR 80): a test app's relayed NEAR approval could still run on the real
 // network if the account exists there with the same key (D729's accepted residual), and the advice covers that case.
 // D974: it was "This app is a test version, so it works only with test money. Don’t keep real money in this account."
+// The test-app badge (2026-12-08, proposed): on a request window it is in the fold ("More details"), word for word, on
+// a request limited to test money (the badge is in view); the consent window keeps it in view, as before.
 export const TEST_APP_NOTE = 'Test app: test money only. Don’t keep real money in this account.';
+/**
+ * The test-app badge (2026-12-08, proposed, awaiting the Tech Lead): a small quiet badge beside the app's name in the
+ * request window's header, on every request window of a test app, in place of the long test-app notes. It has words
+ * (never colour alone); screen readers hear `name` in its place, which says only what is true for this request: "test
+ * money only" only where the old note said it (a request limited to test money, the real-money demo off).
+ */
+export const TEST_APP_BADGE = Object.freeze({
+  text: 'Test app',
+  name: Object.freeze({
+    testMoney: 'Test app: test money only',
+    notOnlyTest: 'Test app: don’t keep real money in this account',
+    demo: `Test app with ${BRAND.company}’s real-money demo`,
+  }),
+});
+/**
+ * In the fold, for a test app with the real-money demo on (D428), in place of `TEST_APP_DEMO_NOTE` in view: the same
+ * facts, shorter (what the demo signs, its limit, that it always asks, other real networks refused, test keys).
+ */
+export const TEST_APP_DEMO_DETAILS = `Test app with ${BRAND.company}’s real-money demo on: real-money requests on Base and Stellar, up to ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} each, always ask you first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account.`;
 /**
  * The note for a test app's typed data that names no network (D886): the plain note's "works only with test money"
  * would be untrue next to the amber line saying the signature may work on any network. (A message or raw signing says
@@ -183,7 +204,8 @@ export const TEST_APP_NOTE = 'Test app: test money only. Don’t keep real money
 export const TEST_APP_NOT_ONLY_TEST_NOTE = 'Test app, but this signature isn’t limited to test money. Don’t keep real money in this account.';
 /**
  * The same note for a test app with the mainnet demo on (D428), where the first one would be false: what the demo
- * signs, that it always asks, and that the custody is still test custody.
+ * signs, that it always asks, and that the custody is still test custody. Since the test-app badge (2026-12-08,
+ * proposed) only the consent window shows it; a request window has the badge and `TEST_APP_DEMO_DETAILS` in its fold.
  */
 export const TEST_APP_DEMO_NOTE = `This app is a test version with ${BRAND.company}’s real-money demo on. Besides test money, ${BRAND.product} approves real-money requests on Base and Stellar here, up to ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} each. Those always ask you first and are never approved automatically. Other real networks are refused. The keys are test keys that can be reset or lost, so keep only small amounts in this account.`;
 /**
@@ -199,6 +221,34 @@ export const OUT_OF_POLICY_TEXT = ['Auto-approve for ', ' didn’t cover this on
 export const AUTO_APPROVE_PAUSED_TEXT = 'Auto-approve is paused. Approving this turns it back on.';
 /** The second line of the screen for a request this window can't read (D853), around the app's name: what to do. */
 export const UNREADABLE_NEXT = ['Close this window and try again in ', '.'] as const;
+
+/** What a request window says about a test app (the test-app badge, 2026-12-08, proposed). */
+export interface TestAppMarks {
+  /** The badge's name for screen readers; null: no badge (not a test app). */
+  readonly badge: string | null;
+  /** A test-app note in view: only one about this request's signature (typed data naming no network). */
+  readonly inView: string | null;
+  /** The test-app line in the fold ("More details"). */
+  readonly inDetails: string | null;
+}
+
+/**
+ * The test-app badge's rule (2026-12-08, proposed). The badge is on every request window of a test app. The two notes
+ * about the app (`TEST_APP_NOTE`, `TEST_APP_DEMO_NOTE`) leave the view: the first goes to the fold word for word, the
+ * second as `TEST_APP_DEMO_DETAILS`. Every note about this request stays where it was, word for word: typed data naming
+ * no network keeps `TEST_APP_NOT_ONLY_TEST_NOTE` in view; a message or raw signing (`kind` 'here') keeps its own
+ * network note (render-approval.ts, unchanged); a request for a demo mainnet (`demoRequest`) keeps the red banner.
+ * `kind` is render-approval.ts `testAppNoteKind` ('plain' for a request the window can't read).
+ */
+export function testAppMarks(r: { readonly testApp: boolean; readonly demoOn: boolean; readonly demoRequest: boolean; readonly kind: 'here' | 'not_only_test' | 'plain' }): TestAppMarks {
+  if (!r.testApp) return { badge: null, inView: null, inDetails: null };
+  // The red banner says what matters for a real-money request (and the demo's facts): nothing more in the fold.
+  if (r.demoRequest) return { badge: TEST_APP_BADGE.name.demo, inView: null, inDetails: null };
+  if (r.demoOn) return { badge: TEST_APP_BADGE.name.demo, inView: null, inDetails: TEST_APP_DEMO_DETAILS };
+  if (r.kind === 'here') return { badge: TEST_APP_BADGE.name.notOnlyTest, inView: null, inDetails: null };
+  if (r.kind === 'not_only_test') return { badge: TEST_APP_BADGE.name.notOnlyTest, inView: TEST_APP_NOT_ONLY_TEST_NOTE, inDetails: null };
+  return { badge: TEST_APP_BADGE.name.testMoney, inView: null, inDetails: TEST_APP_NOTE };
+}
 
 /** The text for a reason code (an unknown code, from a newer vault, is shown generically). */
 export function autoApproveReasonText(reason: string): string {
@@ -359,22 +409,35 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     stop();
   }
 
-  /** A test app's note: what the mainnet demo allows when the vault says it is on (a dev testnet build only). */
-  /** Whether the mainnet demo is on for this test app (D428): its own note then. */
+  /**
+   * Whether the mainnet demo is on for this test app (D428), when the vault says it is on (a dev testnet build only):
+   * the badge's demo name and fold line then, and the consent window's demo note.
+   */
   const demoOn = (msg: { mainnetDemo?: true }): boolean => msg.mainnetDemo === true && env.devEnv && env.network === 'testnet';
 
   /**
-   * The test-app note. For a request (`decoded`) whose signature names no network (D886): a message or raw signing gets
-   * it inside the window's own network note (none here); typed data with no network gets the "not limited to test
-   * money" form. The real-money demo's note is unchanged.
+   * The consent window's test-app note, as before (D39, D573): the test-app badge (2026-12-08, proposed) changes the
+   * request windows only; the consent window waits for its own redesign.
    */
-  function testAppNote(msg: { testApp?: true; mainnetDemo?: true }, decoded?: DecodedApproval | null): HTMLElement | null {
+  function consentTestAppNote(msg: { testApp?: true; mainnetDemo?: true }): HTMLElement | null {
     if (!msg.testApp) return null;
-    if (demoOn(msg)) return alert(d, 'info', { class: 'note test-app' }, TEST_APP_DEMO_NOTE);
-    const kind = decoded ? testAppNoteKind(decoded) : 'plain';
-    if (kind === 'here') return null;
-    return alert(d, 'info', { class: 'note test-app' }, kind === 'not_only_test' ? TEST_APP_NOT_ONLY_TEST_NOTE : TEST_APP_NOTE);
+    return alert(d, 'info', { class: 'note test-app' }, demoOn(msg) ? TEST_APP_DEMO_NOTE : TEST_APP_NOTE);
   }
+
+  /** A request's test-app marks (`testAppMarks`): `decoded` null for one the window can't read. */
+  function marksFor(msg: { testApp?: true; mainnetDemo?: true }, decoded: DecodedApproval | null, demoRequest: boolean): TestAppMarks {
+    return testAppMarks({ testApp: msg.testApp === true, demoOn: demoOn(msg), demoRequest, kind: decoded ? testAppNoteKind(decoded) : 'plain' });
+  }
+
+  /**
+   * The test-app badge (2026-12-08, proposed): words, never colour alone; screen readers hear `name` in its place. Its
+   * size is fixed and it is part of the header from the first frame, so it never moves Reject or Approve.
+   */
+  const testAppBadge = (name: string): HTMLElement =>
+    d.h('span', { class: 'jp-badge test-app-badge' }, d.h('span', { attrs: { 'aria-hidden': 'true' } }, TEST_APP_BADGE.text), d.h('span', { class: 'sr-only' }, name));
+
+  /** The test-app line in the fold, after the user's account (its advice is about that account). */
+  const testAppDetails = (text: string | null): HTMLElement | null => (text === null ? null : d.h('p', { class: 'test-app-details' }, text));
 
   /** The consent window's header, as before (D974's second pass changes the request window's only). */
   function header(msg: { appName: string; parentOrigin: string; logoUrl?: string; frame?: FrameSite }): HTMLElement {
@@ -394,9 +457,10 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    * the partner's neutral box, never the brand's colours: the app's tile (its logo, else its name's first letter, else
    * a plain app mark: approval.css fixes its size, shape and place), its name (`appTitle`: "Unnamed app" for a name the
    * window doesn't show, D970) and its website under it, and "2 of 3" when more are waiting (D853). Screen readers hear
-   * "From {App}" and "Request 2 of 3".
+   * "From {App}" and "Request 2 of 3". A test app's name is followed by the test-app badge (`badge`: its name for
+   * screen readers, `testAppMarks`; null: none).
    */
-  function requestHeader(msg: { appName: string; parentOrigin: string; logoUrl?: string; frame?: FrameSite; position: number; queued: number }): HTMLElement {
+  function requestHeader(msg: { appName: string; parentOrigin: string; logoUrl?: string; frame?: FrameSite; position: number; queued: number }, badge: string | null): HTMLElement {
     const queued = msg.queued > 1 || msg.position > 1;
     return d.h(
       'header',
@@ -405,7 +469,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       d.h(
         'div',
         { class: 'who' },
-        d.h('p', { class: 'app-name' }, d.h('span', { class: 'sr-only' }, 'From '), d.h('strong', {}, appTitle(msg.appName))),
+        // The test-app badge right after the name (the name is bidi-isolated, so it can't move it), wrapping whole.
+        d.h('p', { class: 'app-name' }, d.h('span', { class: 'sr-only' }, 'From '), d.h('strong', {}, appTitle(msg.appName)), ...(badge === null ? [] : [' ', testAppBadge(badge)])),
         originText(d, msg.parentOrigin, 'p'),
         msg.frame ? frameNote(d, msg.frame) : null,
       ),
@@ -595,10 +660,10 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    * The refusal for a request this window can't read or show: no Approve. The plain line, what to do, and the reason
    * (a developer's words) folded, for support (D853).
    */
-  const unreadable = (problem: string, app: string, address?: string): HTMLElement[] => [
+  const unreadable = (problem: string, app: string, address?: string, testAppLine: HTMLElement | null = null): HTMLElement[] => [
     alert(d, 'danger', { class: 'danger' }, `${BRAND.company} can’t read this request, so it can’t be approved.`),
     d.h('p', { class: 'unreadable-next' }, UNREADABLE_NEXT[0], appWords(d, app, APP_IN_LINE), UNREADABLE_NEXT[1]),
-    d.h('details', { class: 'request-details unreadable-reason' }, d.h('summary', { class: 'details-toggle' }, DETAILS_LABELS.show), address ? accountRow(address) : null, d.h('p', { class: 'muted' }, 'Error (for support): ', d.h('code', { class: 'mono' }, problem))),
+    d.h('details', { class: 'request-details unreadable-reason' }, d.h('summary', { class: 'details-toggle' }, DETAILS_LABELS.show), address ? accountRow(address) : null, testAppLine, d.h('p', { class: 'muted' }, 'Error (for support): ', d.h('code', { class: 'mono' }, problem))),
   ];
 
   function showRequest(msg: WindowMessage<'hana:approve-request'>): void {
@@ -631,10 +696,13 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     try {
       // A test app's request the popup itself reads as for a demo mainnet (the vault signs those only under the demo).
       const demo = msg.testApp && decoded ? demoNetworkOf(decoded) : null;
+      // The test-app badge (2026-12-08, proposed): the badge in the header, a note in view only about this request's
+      // signature, and the note about the app in the fold.
+      const marks = marksFor(msg, decoded, demo !== null);
       // D896: the app's partner labels the vault sent (its own fresh read, checked there), parsed again here.
       const labels = windowLabelDocuments(msg.partnerLabels, env.network);
       const notes = [
-        demo ? demoBanner(input, demo, msg.id, msg.demoPrices) : testAppNote(msg, decoded),
+        demo ? demoBanner(input, demo, msg.id, msg.demoPrices) : marks.inView === null ? null : alert(d, 'info', { class: 'note test-app' }, marks.inView),
         // The out-of-policy case (the confirm pattern's warning alert): why the app's rules didn't sign this one.
         auto?.reason ? alert(d, 'warning', { class: 'note out-of-policy' }, d.h('span', {}, OUT_OF_POLICY_TEXT[0], appWords(d, msg.appName, APP_IN_LINE), OUT_OF_POLICY_TEXT[1]), ' ', d.h('span', {}, `Why: ${autoApproveReasonText(auto.reason)}.`)) : null,
         // The paused case, in the out-of-policy line's place (the two never come together): an information line among
@@ -644,7 +712,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       screen = d.h(
         'section',
         { class: 'panel approve' },
-        requestHeader(msg),
+        requestHeader(msg, marks.badge),
         // D912: right under who is asking, before anything else: the other apps that use this wallet (none: nothing).
         sharedWalletLine(d, msg.otherApps, msg.otherAppsUnknown),
         // D974: a request the window reads has the account as a row among its facts; one it can't keeps the line.
@@ -653,8 +721,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         // D808: the plain summary first, then the warnings and these notes (never folded), then the details, where the
         // Support ID goes. An unreadable request keeps the Support ID and the notes in view.
         decoded
-          ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), supportId], nowMs: now(), ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}) })
-          : d.h('div', { class: 'request' }, supportId, ...notes, ...unreadable(problem, msg.appName, msg.address)),
+          ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), testAppDetails(marks.inDetails), supportId], nowMs: now(), ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}) })
+          : d.h('div', { class: 'request' }, supportId, ...notes, ...unreadable(problem, msg.appName, msg.address, testAppDetails(marks.inDetails))),
         buttons('Approve', decoded !== null, msg.id),
         auto?.active ? stopAutoApproveButton(auto.label) : null,
       );
@@ -663,7 +731,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       // Who is asking stays named here too, unless building it is what failed.
       let head: HTMLElement | null = null;
       try {
-        head = requestHeader(msg);
+        // The badge's name here claims nothing about the request (it couldn't be shown): its advice, true for any.
+        head = requestHeader(msg, msg.testApp ? TEST_APP_BADGE.name.notOnlyTest : null);
       } catch {
         head = null;
       }
@@ -703,7 +772,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         { class: 'panel consent' },
         header(msg),
         sharedWalletLine(d, msg.otherApps, msg.otherAppsUnknown),
-        testAppNote(msg),
+        consentTestAppNote(msg),
         policy
           ? renderPolicy(d, { policy, appName: msg.appName, parentOrigin: msg.parentOrigin, expiresAtMs: msg.expiresAtMs, nowMs: now() })
           : consentRefusal(),

@@ -991,6 +991,24 @@ header.app.app-head p.app-name {
   unicode-bidi: isolate;
 }
 
+/* The test-app badge (2026-12-08, proposed): the system's neutral badge (as Passport Home's "Test app"), right after
+   the name on its line, wrapping whole to the next line when the name is long; its own size, so the header's height is
+   set when the window first shows and nothing under it moves. No colour of its own: its words say it. No motion. */
+header.app.app-head p.app-name > .test-app-badge {
+  height: 20px;
+  padding: 0 7px;
+  background: var(--jp-surface);
+  color: var(--jp-fg-muted);
+  border-color: var(--jp-border-strong);
+  vertical-align: 1px;
+}
+
+/* In the fold, after the user's account: the test-app line, as ordinary text. */
+p.test-app-details {
+  font-size: var(--jp-text-sm);
+  margin: var(--jp-space-2) 0 0;
+}
+
 header.app.app-head > p.queue-pill {
   flex: none;
   margin: 0;

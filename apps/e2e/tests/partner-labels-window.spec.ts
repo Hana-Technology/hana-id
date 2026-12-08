@@ -142,8 +142,10 @@ test.describe('partner labels in the approval window (D896)', () => {
     await expect(box).not.toContainText(TILL);
     await expect(popup.locator('dl.id-rows code.id-full')).toHaveText(TILL);
     await expect(popup.locator('h2.summary-headline')).toHaveText(/^Send 2\.5 XLM to /u);
-    // Journear's headline, facts and memo row, the test-app note, then the box, then only the details.
-    expect(await order(popup)).toEqual(['summary-headline', 'moves', 'summary-line', 'jp-kv', 'jp-kv', 'note', 'partner-label', 'request-details']);
+    // Journear's headline, facts and memo row, then the box, then only the details (the test-app note is in the
+    // details since the test-app badge, 2026-12-08, proposed; the badge is in Journear's header, above everything).
+    expect(await order(popup)).toEqual(['summary-headline', 'moves', 'summary-line', 'jp-kv', 'jp-kv', 'partner-label', 'request-details']);
+    await expect(popup.locator('header .test-app-badge')).toBeVisible();
     await check(popup, 'with-label', browserName);
     await finish(page, popup, 'pay', 'approve');
 

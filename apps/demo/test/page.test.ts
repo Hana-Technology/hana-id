@@ -225,7 +225,7 @@ describe('demo page', () => {
     fake.emit('unconfirmedAddresses', { attempt: 'a'.repeat(32), addresses: u });
     const list = $('unconfirmed');
     expect(list.hidden).toBe(false);
-    expect(list.textContent).toBe(`EVM ${full.slice(0, 6)}…${full.slice(-4)} (still loading)`);
+    expect(list.textContent).toBe(`Ethereum-style ${full.slice(0, 6)}…${full.slice(-4)} (still loading)`);
     expect(list.outerHTML).not.toContain(full);
     expect(list.querySelectorAll('button, a')).toHaveLength(0);
     // Never in the signed-in surfaces.

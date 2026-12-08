@@ -547,6 +547,10 @@ interface EmailChain {
   policy: EmailSignerPolicy | null;
 }
 
+/** Instant sign-in: how many times an early notice's write is tried, and how far apart (FollowChannel.noticeIfRoom). */
+export const EARLY_NOTICE_TRIES = 3;
+export const EARLY_NOTICE_RETRY_MS = 700;
+
 /**
  * The follow-up channel of one login (core links.ts `followSlot`): the vault writes its notices in slots 2, 4, 6, …
  * and reads the popup's answer to a notice in the next slot; slot 1 carries Google's access token (the popup's second
@@ -575,8 +579,37 @@ export class FollowChannel {
    */
   noticeIfRoom(n: FollowNotice, reserve: number): boolean {
     if (this.closed || this.next + 2 * (Math.max(1, reserve) - 1) > FOLLOW_SLOTS) return false;
-    void this.notice(n);
+    void this.noticeRetried(n);
     return true;
+  }
+
+  /**
+   * Writes `n` at the next notice slot, tried up to EARLY_NOTICE_TRIES times (EARLY_NOTICE_RETRY_MS apart) while the
+   * write fails on the network, a rate limit or a 5xx: a slot left empty would hold the window's wait. A slot already
+   * written (409: an earlier try that did land) or any other refusal ends it; so does the channel closing.
+   */
+  private async noticeRetried(n: FollowNotice): Promise<void> {
+    const slot = this.next;
+    this.next += 2;
+    if (this.closed) return;
+    const { id } = followSlot(this.followKey, slot);
+    let value;
+    try {
+      value = await encryptRelayValue(this.relayKey, id, n);
+    } catch {
+      return;
+    }
+    for (let tried = 1; ; tried++) {
+      try {
+        await this.api.relayWrite(id, value);
+        return;
+      } catch (e) {
+        const again = !(e instanceof ApiError) || e.status === 0 || e.status === 429 || e.status >= 500;
+        if (!again || tried >= EARLY_NOTICE_TRIES || this.closed) return;
+      }
+      await sleep(this.timers, EARLY_NOTICE_RETRY_MS);
+      if (this.closed) return;
+    }
   }
 
   /** Writes `n` at the next notice slot; returns that slot number. Best effort unless `strict`. */
@@ -966,7 +999,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   ) {
     super(ctx, mode, popupBlocked);
     this.milestones = ctx.earlySource ? earlyMilestones() : null;
-    this.early = ctx.earlySource && this.milestones ? new EarlyDisplay(ctx.earlySource(this.milestones), ctx.earlyPage ?? null, ctx.timers) : null;
+    this.early = ctx.earlySource && this.milestones ? new EarlyDisplay(ctx.earlySource(this.milestones), this.milestones, ctx.earlyPage ?? null, ctx.timers) : null;
     this.start();
   }
 
@@ -1181,7 +1214,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       ctx.progress('chain');
       // Instant sign-in: the early check's result may be shown from here on (the one rule: this path, no link).
       this.milestones?.reachChain({ path, linked: link !== null });
-      this.early?.atChain(this.follow);
+      this.early?.atChain(this.follow, { linked: link !== null });
       const prepStarted = ctx.perfNow();
       const appKey = newAppKey();
       const { pk1, pk2 } = appKey.publicKey.AppPublicKeyPV;

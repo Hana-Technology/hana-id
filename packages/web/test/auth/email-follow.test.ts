@@ -1774,7 +1774,67 @@ describe('instant sign-in: the wait with the wallet’s shortened addresses', ()
     await s.vaultSays(4, { t: 'stop', code: 'wallet_check_failed' });
     await vi.waitFor(() => expect(pageText()).toContain('Sign-in stopped'));
     expect(list()).toBeNull();
-    expect(pageText()).toContain('The sign-in stopped to keep your wallet safe. Nothing was moved. Please sign in again from the app.');
+    expect(pageText()).toContain('The sign-in stopped to keep your wallet safe. No money was moved. Please sign in again from the app.');
+  });
+
+  describe('an early notice the vault couldn’t write (an empty slot)', () => {
+    const reads = (s: Setup) => (s.api.readRelay as unknown as { mock: { calls: unknown[][] } }).mock.calls;
+
+    it('in the early wait, an empty verdict slot: the last word in the next slot is shown (no wait for the window’s limit)', async () => {
+      const s = setup({ next: 2 });
+      await s.vaultSays(2, { t: 'early_found', lines: lines() });
+      await vi.waitFor(() => expect(list()).not.toBeNull());
+      // Slot 4 (the verdict) never comes; slot 6 holds the last word.
+      await s.vaultSays(6, { t: 'done', banners: [] });
+      await vi.waitFor(() => expect(s.win.closed).toBe(true));
+      expect(pageText()).toContain('Signed in');
+    });
+
+    it('an empty early_found slot: the early wait’s end in the next slot is shown, then the last word', async () => {
+      const s = setup({ next: 2 });
+      await s.vaultSays(4, { t: 'early_confirmed', lines: lines() });
+      await vi.waitFor(() => expect(list()?.getAttribute('aria-busy')).toBe('false'));
+      await s.vaultSays(6, { t: 'done', banners: [] });
+      await vi.waitFor(() => expect(s.win.closed).toBe(true));
+    });
+
+    it('an empty early_found slot, then early_discard: the plain wait, then the last word', async () => {
+      const s = setup({ next: 2 });
+      await s.vaultSays(4, { t: 'early_discard' });
+      await s.vaultSays(6, { t: 'stop', code: 'wallet_check_failed' });
+      await vi.waitFor(() => expect(pageText()).toContain('Sign-in stopped'));
+    });
+
+    it('outside the early wait, every other notice keeps its strict order: a later slot read ahead is kept for its turn', async () => {
+      const s = setup({ next: 2 });
+      await s.vaultSays(4, { t: 'done', banners: [] });
+      // The page reads ahead into slot 4 while slot 2 is empty, but shows nothing of it.
+      await vi.waitFor(() => expect(reads(s).some((c) => c[0] === followSlot(s.followKey, 4).id)).toBe(true));
+      await flush();
+      expect(s.win.closed).toBe(false);
+      expect(pageText()).toContain('Finishing sign-in…');
+      // Slot 2's own notice comes: then slot 4's (kept, not read again).
+      await s.vaultSays(2, { t: 'early_found', lines: lines() });
+      await vi.waitFor(() => expect(s.win.closed).toBe(true));
+    });
+
+    it('in the early wait, only the last word passes an empty slot: a screen that needs an answer waits for its turn', async () => {
+      const s = setup({ next: 2 });
+      await s.vaultSays(2, { t: 'early_confirmed', lines: lines() });
+      await vi.waitFor(() => expect(list()).not.toBeNull());
+      await s.vaultSays(6, { t: 'use_email', reason: 'unavailable' });
+      await vi.waitFor(() => expect(reads(s).some((c) => c[0] === followSlot(s.followKey, 6).id)).toBe(true));
+      await flush();
+      expect(list()).not.toBeNull();
+      expect(s.page.stage).toBe('following');
+    });
+
+    it('in the early wait, reads are short (5 s) so an empty slot is passed soon; the plain wait keeps 25 s', async () => {
+      const s = setup({ next: 2 });
+      await vi.waitFor(() => expect(reads(s).some((c) => c[0] === followSlot(s.followKey, 2).id && c[2] === 25)).toBe(true));
+      await s.vaultSays(2, { t: 'early_found', lines: lines() });
+      await vi.waitFor(() => expect(reads(s).some((c) => c[0] === followSlot(s.followKey, 4).id && c[2] === 5)).toBe(true));
+    });
   });
 
   it('earlyLineSpoken: the chain’s plain name and the two ends only', () => {

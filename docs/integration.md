@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-08 (early addresses and test-app words: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
+Last verified against code: 2026-12-09 (early addresses and test-app words: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -319,8 +319,9 @@ at the top). A new environment means a new release.
 
 ### Release notes
 
-**0.6.0** (after 0.5.3, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
-environments: `sandbox-dev`). Code written for 0.5.3 builds and runs as it is: nothing you use changed, and nothing new
+**0.6.0** (after 0.5.3, **a draft, not yet published**: nothing of 0.6.0 is sent out until all of instant
+sign-in's SDK changes are in it, so these notes may still grow; until Journear sends you its tarballs, stay on 0.4.1;
+same environments: `sandbox-dev`). Code written for 0.5.3 builds and runs as it is: nothing you use changed, and nothing new
 happens unless you ask for it. Replace all the tarballs you use together (they depend on each other at `^0.6.0`).
 Coming from 0.5.2 or earlier, follow those steps first, then these.
 
@@ -978,7 +979,7 @@ them yet. Almost always it does; if it doesn't, you are told to drop them.
 **Three switches, all off by default.** Nothing is sent unless all three are on:
 
 1. Journear's environment switch (Journear's staff);
-2. your app's setting, which Journear's staff switch on after you accept the rules below (the partner portal shows it);
+2. your app's setting: ask Journear staff to switch it on for your app, after you accept the rules below;
 3. your code asks for them: `createHana({ …, unconfirmedAddresses: 'read-only' })`.
 
 **The rules you accept** (until `unconfirmedAddressesEnd` says `confirmed`):
@@ -991,10 +992,13 @@ them yet. Almost always it does; if it doesn't, you are told to drop them.
 - At `confirmed`, switch to the addresses `login()` and `accountsChanged` give (they are the same, now confirmed). At
   `discard`, drop everything you loaded for them and show your plain "signing in" state.
 
-The SDK's types and objects help you keep these rules: each address is an `UnconfirmedAddress` object, not a string,
-so passing one where an address is expected is a type error; `String(a)`, a template, `JSON.stringify` and logs give
-only the shortened form; the full address is only in `a.readOnlyAddress`. Unconfirmed addresses never appear in
-`login()`'s result, `accountsChanged`, `hana.addresses`, `eth_accounts` or any wallet adapter.
+The SDK's types and objects help you keep these rules, but they can't keep them for you: each address is an
+`UnconfirmedAddress` object, not a string. Where a parameter is typed as a string, TypeScript refuses it; anywhere
+else (plain JavaScript, `any`, a wallet library), a call that wants an address string is refused when it runs, because
+the object isn't one. Its text forms (`String(a)`, a template, `JSON.stringify`, a console or log line) give only the
+shortened `display`; the full address is only in `a.readOnlyAddress`, and nothing stops your code from copying that
+somewhere. Unconfirmed addresses never appear in `login()`'s result, `accountsChanged`, `hana.addresses`,
+`eth_accounts` or any wallet adapter.
 
 ```ts
 import { type UnconfirmedAddress, createHana } from '@hana-id/web';
@@ -1012,12 +1016,14 @@ early.on('unconfirmedAddresses', ({ attempt, addresses }) => {
 
 early.on('unconfirmedAddressesEnd', ({ attempt, outcome }) => {
   if (outcome === 'discard') dropPrefetched(attempt);
-  // 'confirmed': login() resolves next, with the same addresses as plain strings: use those from now on.
+  // 'confirmed': early.addresses already holds the same addresses as plain strings: use those from now on.
 });
 ```
 
 - Every `unconfirmedAddresses` is followed by exactly one `unconfirmedAddressesEnd` with the same `attempt`, before
   `login()` settles. `hana.unconfirmedAddresses` holds the open one, or null.
+- `confirmed` comes only once `hana.addresses` already holds the signed-in addresses (right after their
+  `accountsChanged`), so your page always has one or the other while the sign-in finishes, never neither.
 - `discard` has no reason: `login()`'s own result or error says what happened. The SDK also sends `discard` itself
   when the connection to Journear Passport is lost, when you call `destroy()`, and when a new `login()` starts.
 - Only some chains may be there (one, two or all three): use what you get.

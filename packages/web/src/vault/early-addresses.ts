@@ -11,10 +11,12 @@
 // - The page gets `unconfirmedAddresses` only when every page layer is on (`EarlyPage.allowed`: the SDK asked on this
 //   port, the SDK is new enough, and GET /v1/app said `earlyAddresses: true` within the last 10 s), and then exactly
 //   one `unconfirmedAddressesEnd` for it: `confirmed` only at the sign-in's success, just before `loginProgress:
-//   done`; `discard` for anything else, at once.
+//   done`, and only when every address sent is exactly the session's own; `discard` for anything else, at once.
+// - Nothing new goes to the window or the page once the key has arrived or the verdict has settled.
 //
-// Nothing here stores an address (memory only, for one sign-in), and nothing here decides whether an address is right:
-// that is the source's job, and the key's.
+// Nothing here stores an address (memory only, for one sign-in). Whether a record may be shown is the source's job;
+// whether what was shown was right is the key's: the display compares the key's own addresses itself and never takes
+// the source's `confirmed` on its word.
 import { EARLY_CHAINS, type EarlyChain, type FollowNotice, type UnconfirmedPortAddresses, earlyLines, isCanonicalAddress, toHex } from '@hana-id/core';
 import type { Timers } from './runtime.ts';
 
@@ -124,54 +126,93 @@ function checkedResult(r: unknown): EarlyResult | null {
   return { kind: 'found', addresses: out };
 }
 
-/** The key's addresses for exactly `chains`, checked; null when one is missing or malformed. */
-function keyAddresses(v: { addresses?: unknown }, chains: readonly EarlyChain[]): EarlyChainAddress[] | null {
-  const r = checkedResult({ kind: 'found', addresses: v.addresses });
-  if (!r || r.kind !== 'found' || r.addresses.length !== chains.length || !r.addresses.every((a, i) => a.chain === chains[i])) return null;
-  return [...r.addresses];
+/** The key's own addresses (the vault's derivation), checked: canonical for every chain; null for anything else. */
+function checkedKey(k: unknown): Readonly<Record<EarlyChain, string>> | null {
+  const v = (k as { addresses?: unknown } | null)?.addresses as Record<string, unknown> | null | undefined;
+  if (typeof v !== 'object' || v === null) return null;
+  const out = {} as Record<EarlyChain, string>;
+  for (const chain of EARLY_CHAINS) {
+    const a = v[chain];
+    if (!isCanonicalAddress(chain, a)) return null;
+    out[chain] = a;
+  }
+  return out;
 }
+
+/** Whether every address in `shown` is exactly the key's own address for its chain. */
+const allMatch = (shown: readonly EarlyChainAddress[], key: Readonly<Partial<Record<EarlyChain, string>>>): boolean => shown.every((a) => key[a.chain] === a.address);
 
 /**
  * One sign-in's display of its early result. The vault calls `atChain` when the sign-in reaches its chain step,
- * `beforeLastWord` before the window's last word, and `close` when the sign-in is over (success just before
- * `loginProgress: done`; failure before its error is answered).
+ * `beforeLastWord` before the window's last word, and `close` when the sign-in is over (success, with the session's
+ * own addresses, just before `loginProgress: done`; failure before its error is answered).
+ *
+ * The display never takes the source's word for a match: it holds the key's own addresses (the sign-in's `key`
+ * milestone) and compares them itself, both when the verdict comes and again at `close('success', addresses)`. Nothing
+ * new is shown once the key has arrived or the verdict has settled.
  */
 export class EarlyDisplay {
-  /** The source's result, checked (undefined until it settles). */
+  /** The source's result, checked (undefined until it settles; null when there is nothing to show). */
   private result: EarlyResult | null | undefined;
   private window: EarlyWindow | null = null;
   private chainReached = false;
   private showing = false;
   private closed = false;
-  /** The page's attempt and chains, once `unconfirmedAddresses` went out; null if nothing was sent. */
-  private sent: { attempt: string; chains: EarlyChain[] } | null = null;
+  /** The key's own addresses, from the sign-in's milestone (null until it arrives, or when malformed). */
+  private key: Readonly<Record<EarlyChain, string>> | null = null;
+  private keySeen = false;
+  private verdictSeen = false;
+  /** The page's attempt and the addresses it was sent, once `unconfirmedAddresses` went out; null if nothing was sent. */
+  private sent: { attempt: string; addresses: readonly EarlyChainAddress[] } | null = null;
   private pageEnded = false;
   private windowShown = false;
   private windowEnded = false;
-  /** `confirmed` that waits for the sign-in's success to tell the page. */
+  /** `confirmed` that waits for the sign-in's success to tell the page (checked again there). */
   private confirmedForPage = false;
-  private verdictSeen = false;
   private resolveHandled: () => void = () => undefined;
   /** Settles when the verdict has been handled (its window notice written, its page End sent if due). */
   private readonly handled = new Promise<void>((resolve) => {
     this.resolveHandled = resolve;
   });
+  private resolveTooLate: (v: false) => void = () => undefined;
+  /** Settles (false) once nothing more may be sent: the key arrived, the verdict settled, or the display closed. */
+  private readonly tooLate = new Promise<false>((resolve) => {
+    this.resolveTooLate = resolve;
+  });
 
   constructor(
     private readonly source: EarlyAddressSource,
+    milestones: EarlySigninMilestones,
     private readonly page: EarlyPage | null,
     private readonly timers: Timers,
   ) {
+    // The key first: a verdict that settles in the same turn finds it already held.
+    milestones.key.then(
+      (k) => this.onKey(k),
+      () => this.onKey(null),
+    );
     source.result.then(
       (r) => this.onResult(r),
       () => this.onResult(null),
     );
+    source.verdict.then(
+      (v) => this.onVerdict(v),
+      () => this.onVerdict({ outcome: 'discard' }),
+    );
   }
 
-  /** The sign-in reached its chain step; `window` is its follow-up channel (null: the window has closed or never had one). */
-  atChain(window: EarlyWindow | null): void {
+  /**
+   * The sign-in reached its chain step; `window` is its follow-up channel (null: the window has closed or never had
+   * one). With a link attached nothing is ever shown: the display closes.
+   */
+  atChain(window: EarlyWindow | null, at: { linked: boolean }): void {
     if (this.chainReached || this.closed) return;
     this.chainReached = true;
+    if (at.linked) {
+      this.closed = true;
+      this.resolveTooLate(false);
+      return;
+    }
     this.window = window;
     if (this.result !== undefined) void this.show();
   }
@@ -190,38 +231,55 @@ export class EarlyDisplay {
   }
 
   /**
-   * The sign-in is over. The page hears `confirmed` only here and only on success after a `confirmed` verdict;
-   * otherwise `discard` if it had the addresses. Exactly one End per send; idempotent.
+   * The sign-in is over. The page hears `confirmed` only here, only on success after a `confirmed` verdict, and only
+   * when every address it was sent is exactly the session's own (`addresses`); otherwise `discard` if it had any.
+   * Exactly one End per send; idempotent.
    */
-  close(how: 'success' | 'failure'): void {
+  close(how: 'success' | 'failure', addresses?: { readonly stellar: string; readonly evm: string; readonly near?: string }): void {
     if (this.closed) return;
     this.closed = true;
-    this.endPage(how === 'success' && this.confirmedForPage ? 'confirmed' : 'discard');
+    this.resolveTooLate(false);
+    const ok = how === 'success' && this.confirmedForPage && this.sent !== null && addresses !== undefined && allMatch(this.sent.addresses, addresses);
+    this.endPage(ok ? 'confirmed' : 'discard');
+  }
+
+  private onKey(k: unknown): void {
+    if (this.keySeen) return;
+    this.keySeen = true;
+    this.key = checkedKey(k);
+    this.resolveTooLate(false);
   }
 
   private onResult(r: EarlyResult | null): void {
     if (this.result !== undefined) return;
-    this.result = checkedResult(r);
+    // A result after the key (or the verdict, or the end) is too late to show: it is dropped.
+    this.result = this.keySeen || this.verdictSeen || this.closed ? null : checkedResult(r);
     if (this.chainReached) void this.show();
+  }
+
+  /** Whether anything new may still be shown. */
+  private open(): boolean {
+    return !this.closed && !this.keySeen && !this.verdictSeen;
   }
 
   private async show(): Promise<void> {
     const r = this.result;
-    if (this.showing || this.closed || !r) return;
+    if (this.showing || !r || !this.open()) return;
     this.showing = true;
     const lines = r.kind === 'found' ? earlyLines(r.addresses) : null;
     // The window: shortened lines only.
     if (this.window) this.windowShown = this.window.noticeIfRoom(r.kind === 'found' ? { t: 'early_found', lines: lines ?? [] } : { t: 'early_new' }, FOUND_RESERVE);
-    // The page: only addresses, only with every page layer on, only while this sign-in is still open.
+    // The page: only addresses, only with every page layer on, only while nothing has made them late. A slow read of
+    // the app's setting loses to the key, the verdict and the end: it never holds the page's End or the window back.
     let sentToPage = false;
     if (r.kind === 'found' && r.addresses.length > 0 && this.page) {
-      const allowed = await this.page.allowed().catch(() => false);
-      if (allowed && !this.closed && !this.verdictSeen) {
+      const allowed = await Promise.race([this.page.allowed().catch(() => false), this.tooLate]);
+      if (allowed === true && this.open()) {
         const addresses: UnconfirmedPortAddresses = {};
         for (const a of r.addresses) addresses[a.chain] = a.address;
         const attempt = newAttempt();
+        this.sent = { attempt, addresses: r.addresses };
         this.page.send(attempt, addresses);
-        this.sent = { attempt, chains: r.addresses.map((a) => a.chain) };
         sentToPage = true;
       }
     }
@@ -230,30 +288,39 @@ export class EarlyDisplay {
     } catch {
       // The source's own problem: the display goes on.
     }
-    this.source.verdict.then(
-      (v) => this.onVerdict(v),
-      () => this.onVerdict({ outcome: 'discard' }),
-    );
   }
 
   private onVerdict(v: EarlyVerdict): void {
     if (this.verdictSeen) return;
     this.verdictSeen = true;
+    this.resolveTooLate(false);
     const r = this.result;
-    const chains = r?.kind === 'found' ? r.addresses.map((a) => a.chain) : [];
-    const key = v && (v.outcome === 'confirmed' || v.outcome === 'mismatch') && r?.kind === 'found' ? keyAddresses(v, chains) : null;
-    if (r?.kind === 'new' && v?.outcome === 'confirmed') {
+    const outcome = v?.outcome;
+    const key = this.key;
+    if (!r) {
+      // Nothing was shown: nothing to end.
+    } else if (r.kind === 'new') {
       // A first sign-in whose key arrived: "Creating your wallet" stays until the last word.
-      this.windowEnded = true;
-    } else if ((v?.outcome === 'confirmed' || (v?.outcome === 'mismatch' && this.sent === null)) && key) {
-      // The key's own addresses, shortened: the "still loading" mark goes (a "Loading your wallet" with no lines has
-      // nothing to change). After a mismatch nothing reached the page: the sign-in goes on, and the window shows the
-      // key's own addresses instead of the record's. The page hears `confirmed` only at the sign-in's success.
-      if (key.length > 0) this.endWindow({ t: 'early_confirmed', lines: earlyLines(key) });
-      else this.windowEnded = true;
-      this.confirmedForPage = v.outcome === 'confirmed' && this.sent !== null;
+      if (outcome === 'confirmed' && key) this.windowEnded = true;
+      else this.endWindow({ t: 'early_discard' });
+    } else if ((outcome === 'confirmed' || outcome === 'mismatch') && key) {
+      // The display's own comparison, with the key's own addresses: the source's label alone never confirms.
+      const pageOk = outcome === 'confirmed' && this.sent !== null && allMatch(this.sent.addresses, key);
+      if (pageOk || this.sent === null) {
+        // The key's own addresses, shortened: the "still loading" mark goes (a "Loading your wallet" with no lines has
+        // nothing to change). When nothing reached the page the sign-in goes on whatever the record said, and the
+        // window shows the key's own addresses. The page hears `confirmed` only at the sign-in's success.
+        const own = r.addresses.map((a) => ({ chain: a.chain, address: key[a.chain] }));
+        if (own.length > 0) this.endWindow({ t: 'early_confirmed', lines: earlyLines(own) });
+        else this.windowEnded = true;
+        this.confirmedForPage = pageOk;
+      } else {
+        // The page had addresses the key didn't give (whatever the label said): void at once.
+        this.endPage('discard');
+        this.endWindow({ t: 'early_discard' });
+      }
     } else {
-      // A mismatch after the page had them, a discard, or a verdict that doesn't fit the result: void at once.
+      // A discard, a verdict without the key, or one that doesn't fit the result: void at once.
       this.endPage('discard');
       this.endWindow({ t: 'early_discard' });
     }

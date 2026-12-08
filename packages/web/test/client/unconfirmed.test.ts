@@ -189,14 +189,108 @@ describe('the events', { retry: 0 }, () => {
     expect(s.client.lastLogin).toBeNull();
     s.vault.emit('unconfirmedAddressesEnd', { attempt: A1, outcome: 'confirmed' });
     await flush();
-    expect(s.client.unconfirmedAddresses).toBeNull();
+    // Held until the signed-in addresses are in place: the unconfirmed ones stay meanwhile (never neither).
+    expect(log).toHaveLength(1);
+    expect(s.client.unconfirmedAddresses).toBe(ev.addresses);
     s.vault.emit('loginProgress', { stage: 'done' });
     s.vault.reply(s.vault.last('hana_login').id, RESULT);
     await expect(p).resolves.toEqual({ stellar: STELLAR, evm: EVM });
+    expect(s.client.unconfirmedAddresses).toBeNull();
     expect(log.map(([k, e]) => [k, e.attempt, 'outcome' in e ? e.outcome : null])).toEqual([
       ['start', A1, null],
       ['end', A1, 'confirmed'],
     ]);
+  });
+
+  it('confirmed fires only once hana.addresses holds the signed-in addresses (right after their accountsChanged)', async () => {
+    s = await optedIn();
+    const order: string[] = [];
+    const seenAtEnd: unknown[] = [];
+    s.client.on('accountsChanged', (a) => order.push(`accounts:${a === null ? 'null' : 'set'}`));
+    s.client.on('unconfirmedAddressesEnd', (e) => {
+      order.push(`end:${e.outcome}`);
+      seenAtEnd.push({ addresses: s.client.addresses, unconfirmed: s.client.unconfirmedAddresses });
+    });
+    const { p } = await startLogin(s);
+    s.vault.emit('unconfirmedAddresses', { attempt: A1, addresses: { stellar: STELLAR, evm: EVM } });
+    s.vault.emit('unconfirmedAddressesEnd', { attempt: A1, outcome: 'confirmed' });
+    s.vault.emit('loginProgress', { stage: 'done' });
+    await flush();
+    expect(order).toEqual([]);
+    // The vault's accountsChanged comes just after done, before the answer.
+    s.vault.emit('accountsChanged', { addresses: { stellar: STELLAR, evm: EVM } });
+    await flush();
+    expect(order).toEqual(['accounts:set', 'end:confirmed']);
+    expect(seenAtEnd).toEqual([{ addresses: { stellar: STELLAR, evm: EVM }, unconfirmed: null }]);
+    s.vault.reply(s.vault.last('hana_login').id, RESULT);
+    await p;
+    expect(order).toEqual(['accounts:set', 'end:confirmed']);
+  });
+
+  it('a held confirmed whose addresses aren’t the signed-in ones ends as discard', async () => {
+    s = await optedIn();
+    const log = record(s.client);
+    const { p } = await startLogin(s);
+    s.vault.emit('unconfirmedAddresses', { attempt: A1, addresses: { stellar: STELLAR_2, evm: EVM_2 } });
+    s.vault.emit('unconfirmedAddressesEnd', { attempt: A1, outcome: 'confirmed' });
+    await flush();
+    s.vault.reply(s.vault.last('hana_login').id, RESULT);
+    await p;
+    expect(log.filter(([k]) => k === 'end').map(([, e]) => (e as UnconfirmedAddressesEndEvent).outcome)).toEqual(['discard']);
+  });
+
+  it('a held confirmed, then the sign-in fails: discard, before the rejection', async () => {
+    s = await optedIn();
+    const order: string[] = [];
+    s.client.on('unconfirmedAddressesEnd', (e) => order.push(`end:${e.outcome}`));
+    const { p } = await startLogin(s);
+    p.catch(() => order.push('rejected'));
+    s.vault.emit('unconfirmedAddresses', { attempt: A1, addresses: { evm: EVM } });
+    s.vault.emit('unconfirmedAddressesEnd', { attempt: A1, outcome: 'confirmed' });
+    await flush();
+    s.vault.replyError(s.vault.last('hana_login').id, 4001, 'login_timeout', { code: 'login_timeout' });
+    await flush();
+    expect(order).toEqual(['end:discard', 'rejected']);
+  });
+
+  it('a second confirmed for the same attempt, or a discard after it, changes nothing: one end', async () => {
+    s = await optedIn();
+    const log = record(s.client);
+    const { p } = await startLogin(s);
+    s.vault.emit('unconfirmedAddresses', { attempt: A1, addresses: { evm: EVM } });
+    s.vault.emit('unconfirmedAddressesEnd', { attempt: A1, outcome: 'confirmed' });
+    s.vault.emit('unconfirmedAddressesEnd', { attempt: A1, outcome: 'confirmed' });
+    s.vault.emit('unconfirmedAddressesEnd', { attempt: A1, outcome: 'discard' });
+    await flush();
+    s.vault.reply(s.vault.last('hana_login').id, RESULT);
+    await p;
+    expect(log.filter(([k]) => k === 'end').map(([, e]) => (e as UnconfirmedAddressesEndEvent).outcome)).toEqual(['confirmed']);
+  });
+
+  it('while unconfirmed, no chain surface gives them: eth_accounts and eth_requestAccounts, Stellar getAddress(), near.accountId', async () => {
+    s = await optedIn();
+    s.vault.handle('eth_accounts', () => ({ result: [] }));
+    await startLogin(s);
+    s.vault.emit('unconfirmedAddresses', { attempt: A1, addresses: { stellar: STELLAR, evm: EVM, near: NEAR } });
+    await flush();
+    expect(s.client.unconfirmedAddresses).not.toBeNull();
+    // eth_accounts: the vault's own answer (it has no session yet), never the unconfirmed one.
+    await expect(s.client.ethereum.request({ method: 'eth_accounts' })).resolves.toEqual([]);
+    expect(s.client.near.accountId).toBeNull();
+    expect(s.client.near.publicKey).toBeNull();
+    // eth_requestAccounts and getAddress() don't answer from them: they wait for a sign-in (none resolves here).
+    let answered = false;
+    void s.client.ethereum.request({ method: 'eth_requestAccounts' }).then(
+      () => (answered = true),
+      () => undefined,
+    );
+    void s.client.stellar.getAddress().then(
+      () => (answered = true),
+      () => undefined,
+    );
+    await flush();
+    expect(answered).toBe(false);
+    expect(s.client.addresses).toBeNull();
   });
 
   it('an end for another attempt is ignored; a second start ends the first with discard', async () => {

@@ -133,6 +133,32 @@ describe('getWalletAddress', () => {
   });
 });
 
+describe('while a sign-in’s addresses are still unconfirmed', () => {
+  it('getWalletAddress waits for the sign-in and gives its own address, never the unconfirmed one (the adapter can’t see them)', async () => {
+    const { hana, base } = setup();
+    hana.session.addresses = null;
+    let finish!: () => void;
+    hana.session.login.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => {
+            hana.session.addresses = { stellar: 'G', evm: EVM };
+            resolve({ ...hana.session.addresses });
+          };
+        }) as never,
+    );
+    // What a page's client holds meanwhile: not part of what the adapter takes.
+    Object.assign(hana, { unconfirmedAddresses: { evm: { chain: 'evm', status: 'unconfirmed', display: '0xbBbB…bBbB', readOnlyAddress: OTHER_EVM } } });
+    let got: unknown = null;
+    const p = base.getWalletAddress().then((a) => (got = a));
+    await Promise.resolve();
+    expect(got).toBeNull();
+    finish();
+    await p;
+    expect(got).toBe(EVM);
+  });
+});
+
 describe('sendTransaction', () => {
   it("the SDK's one-argument call pins the bound chain, fills from its RPC, signs with approval and broadcasts", async () => {
     const { hana, base } = setup();

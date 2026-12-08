@@ -643,6 +643,8 @@ export const SHARE_WAIT_MS = 8_000;
  * one read, so GET /v1/app stays far below its per-IP limit.
  */
 export const POLICY_FRESH_MS = 10_000;
+/** Instant sign-in: the least time between two re-reads of the app's `earlyAddresses` (a failed read is off until then). */
+export const EARLY_REREAD_MS = 2_000;
 /** While the mainnet demo is on: how often GET /v1/app is re-read so the page sees live prices as they change. */
 export const DEMO_PRICE_REFRESH_MS = 5 * 60_000;
 /** The same while only the fixed table could be had: a live price may be available shortly. */
@@ -744,11 +746,14 @@ export class Vault {
   /** Instant sign-in: the page asked for unconfirmed addresses on this port (`hana_unconfirmedAddresses`, read-only). */
   private unconfirmedAsked = false;
   /**
-   * Instant sign-in: the app's `earlyAddresses` as the last GET /v1/app said it (only `true` counts), and when that read
-   * was sent (server-corrected). Off until a read says otherwise; the page render doesn't count.
+   * Instant sign-in: the app's `earlyAddresses` as the newest-sent GET /v1/app said it (`on`: only `true` counts), with
+   * when that read was sent on both clocks (`at` server-corrected, `sent` perfNow). Answers apply in the order their
+   * reads were sent, so an older `true` never overwrites a newer `false`. Off until a read says otherwise; the page
+   * render doesn't count.
    */
-  private earlyAddresses = false;
-  private earlyAddressesCheckedAt = Number.NEGATIVE_INFINITY;
+  private earlyRead: { on: boolean; at: number; sent: number } | null = null;
+  /** When the last re-read for it was started (perfNow): a page that keeps asking can't make reads back to back. */
+  private earlyReadTried = Number.NEGATIVE_INFINITY;
   /** The EVM chains this build sponsors (HanaEnv.evmSponsor, checked: evm-sponsor.ts sponsorChains). */
   private readonly sponsorChains: readonly SponsorChain[];
   /** One sponsored action in flight per account (D855). */
@@ -1134,9 +1139,8 @@ export class Vault {
         if (asked && shareId) this.applyServedShare(app, asked, shareId, at, sent);
         this.mainnetDemo = app.mainnetDemo === true;
         this.mainnetDemoCheckedAt = Math.max(this.mainnetDemoCheckedAt, at);
-        // Instant sign-in: only `true` counts; an answer that says anything else switches it off at once.
-        this.earlyAddresses = app.earlyAddresses === true;
-        this.earlyAddressesCheckedAt = this.earlyAddresses ? Math.max(this.earlyAddressesCheckedAt, at) : Number.NEGATIVE_INFINITY;
+        // Instant sign-in: only `true` counts; a newer answer that says anything else switches it off at once.
+        if (this.earlyRead === null || sent >= this.earlyRead.sent) this.earlyRead = { on: app.earlyAddresses === true, at, sent };
         // The vault's own check, whatever the API sent: anything it refuses (or a missing value) means the fixed table.
         this.mainnetDemoPrices = parseMainnetDemoPrices(app.mainnetDemoPrices, this.clock.now()) ?? fixedMainnetDemoPrices();
         this.announceMainnetDemo();
@@ -1542,12 +1546,23 @@ export class Vault {
   }
 
   /**
-   * Instant sign-in: whether this app's pages may receive unconfirmed addresses now: GET /v1/app said `earlyAddresses:
-   * true` within POLICY_FRESH_MS (re-read first when older). Fails closed: a failed or late read is off. Never rejects.
+   * Instant sign-in: whether this app's pages may receive unconfirmed addresses now: the newest-sent GET /v1/app said
+   * `earlyAddresses: true` within POLICY_FRESH_MS, on the larger of two clocks (as `consentConfirmed`). An answer older
+   * than that is read again first, at most once per EARLY_REREAD_MS; a fresh `false` is kept (no read) for its 10 s.
+   * Fails closed: a failed or late read is off. Never rejects.
    */
   private async freshEarlyAddresses(): Promise<boolean> {
-    if (this.clock.now() - this.earlyAddressesCheckedAt >= POLICY_FRESH_MS) await this.refreshPolicy().catch(() => undefined);
-    return this.earlyAddresses && this.clock.now() - this.earlyAddressesCheckedAt < POLICY_FRESH_MS;
+    if (!this.earlyAnswerFresh() && this.perfNow() - this.earlyReadTried >= EARLY_REREAD_MS) {
+      this.earlyReadTried = this.perfNow();
+      await this.refreshPolicy().catch(() => undefined);
+    }
+    return this.earlyAnswerFresh() && this.earlyRead?.on === true;
+  }
+
+  /** The `earlyAddresses` answer was read within POLICY_FRESH_MS, on the larger of two clocks. */
+  private earlyAnswerFresh(): boolean {
+    const r = this.earlyRead;
+    return r !== null && Math.max(this.clock.now() - r.at, this.perfNow() - r.sent) < POLICY_FRESH_MS;
   }
 
   /**
@@ -1943,8 +1958,9 @@ export class Vault {
         return this.requestEmailSharing(r.params?.popupBlocked === true);
       case 'hana_unconfirmedAddresses': {
         // Instant sign-in: the page's own layer. Kept for the port's life; whether anything is ever sent is decided at
-        // each sign-in (earlyPage). An SDK too old to read the events is never recorded as asking.
-        if (!this.sdkTakesUnconfirmed) return { enabled: false } satisfies PortResultMap['hana_unconfirmedAddresses'];
+        // each sign-in (earlyPage). A vault with no early check, or an SDK too old to read the events, says no at once
+        // and never records the page as asking.
+        if (!this.o.earlySource || !this.sdkTakesUnconfirmed) return { enabled: false } satisfies PortResultMap['hana_unconfirmedAddresses'];
         this.unconfirmedAsked = true;
         return { enabled: await this.freshEarlyAddresses() } satisfies PortResultMap['hana_unconfirmedAddresses'];
       }
@@ -2308,7 +2324,7 @@ export class Vault {
     if (success.emailShare) await this.loginEmailShare(s, success);
     if (this.session !== s) throw new VaultError('login_cancelled', 'The sign-in ended');
     // Instant sign-in: `confirmed` (or `discard`) for a page that had unconfirmed addresses, just before `done`.
-    pending.early?.close('success');
+    pending.early?.close('success', s.addresses);
     if (this.pending === pending) this.emit('loginProgress', { stage: 'done' });
     this.emit('accountsChanged', { addresses: this.portAddresses(s.addresses) });
     // The link this login made (spec "Notices"); the first read of the wallet's methods then reports pending ones.

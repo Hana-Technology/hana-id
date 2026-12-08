@@ -69,7 +69,8 @@ export interface DemoDeps {
 export const STAGES = ['app', 'popup', 'signIn', 'verify', 'chain', 'decrypt'] as const;
 /** An email login's own stages (timings.ts): the user's and the issuer's part, summed in the sign-in column. */
 export const EMAIL_SIGN_IN_STAGES = ['emailEntry', 'emailStart', 'emailCode', 'emailVerify'] as const;
-const UNCONFIRMED_CHAIN = { stellar: 'Stellar', evm: 'EVM', near: 'NEAR' } as const;
+/** The chains' names in the unconfirmed list: the sign-in window's own (one name for each chain in what users see). */
+const UNCONFIRMED_CHAIN = { stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR' } as const;
 const EMAIL_LABELS: Record<(typeof EMAIL_SIGN_IN_STAGES)[number], string> = { emailEntry: 'address', emailStart: 'code request', emailCode: 'code wait', emailVerify: 'verify' };
 
 /** Which method a login's stages came from: an email login has the email step's stages, a Google one `google`. */

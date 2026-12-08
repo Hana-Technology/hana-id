@@ -87,6 +87,7 @@
 import {
   ApiError,
   type EarlyChain,
+  FOLLOW_SLOTS,
   type EarlyLine,
   type FollowNotice,
   type FollowProve,
@@ -220,7 +221,7 @@ const STOP_TEXT: Record<string, string> = {
   api_unavailable: `${BRAND.company} couldn’t finish the sign-in. Close this window and try again from the app.`,
   token_invalid: 'The sign-in couldn’t be checked. Start again from the app.',
   derive_failed: 'The sign-in couldn’t finish. Start again from the app.',
-  wallet_check_failed: 'The sign-in stopped to keep your wallet safe. Nothing was moved. Please sign in again from the app.',
+  wallet_check_failed: 'The sign-in stopped to keep your wallet safe. No money was moved. Please sign in again from the app.',
 };
 
 /**
@@ -241,6 +242,8 @@ export const EARLY_TEXT = Object.freeze({
   list: 'Your wallet addresses',
 });
 
+/** Instant sign-in: the long-poll of each read in the early wait, in seconds (the plain wait's is 25). */
+const EARLY_READ_WAIT_S = 5;
 const EARLY_CHAIN_NAMES: Readonly<Record<EarlyChain, string>> = Object.freeze({ stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR' });
 
 /** What a screen reader says for one line: "Ethereum-style address starting 0x3623, ending fE72, still loading". */
@@ -508,6 +511,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
    * place of the plain wait; null for the plain wait. `announced`: the polite live region has spoken once.
    */
   let early: { kind: 'found'; lines: EarlyLine[]; confirmed: boolean } | { kind: 'new' } | null = null;
+  /** Instant sign-in: a notice read one slot ahead past an empty slot (pastEmptySlot), kept for its turn. */
+  const readAhead = new Map<number, NonNullable<Awaited<ReturnType<AuthApi['readRelay']>>>>();
   let earlyAnnounced = false;
   /**
    * D341: the login's keys after a cancel on Google's screen, taken from the entry the callback parked (in memory
@@ -1280,8 +1285,11 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         return;
       }
       let value;
+      const ahead = readAhead.get(slot);
+      readAhead.delete(slot);
       try {
-        value = await api.readRelay(id, key, 25);
+        // In the early wait the vault's next word is seconds away: shorter reads, so a slot left empty is passed soon.
+        value = ahead ?? (await api.readRelay(id, key, early ? EARLY_READ_WAIT_S : 25));
       } catch (err) {
         if (err instanceof ApiError && (err.status === 403 || err.status === 410)) {
           const change = actionAt(slot);
@@ -1294,7 +1302,10 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         backoff = Math.min(backoff * 2, 5_000);
         continue;
       }
-      if (!value) continue;
+      if (!value) {
+        if (await pastEmptySlot(slot)) return;
+        continue;
+      }
       let n: FollowNotice;
       try {
         n = await decryptRelayValue(f.relayKey, id, value, isFollowNotice);
@@ -1308,6 +1319,45 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       show(n, slot, value.serverTimeMs);
       return;
     }
+  }
+
+  /**
+   * Instant sign-in: after an empty read of `slot`, a look at the next notice slot, for an early notice the vault
+   * couldn't write (its tries all failed). The next notice is shown now, past the empty slot, only when the empty one
+   * can only have been an early notice: the next one ends an early wait (`early_confirmed`, `early_discard`: they follow
+   * an `early_found` or `early_new` directly), or the window is in its early wait and the next one is the vault's last
+   * word (`done`, `stop`: they follow the early wait's end). Anything else read there is kept for its turn, so every
+   * other notice keeps its strict order.
+   */
+  async function pastEmptySlot(slot: number): Promise<boolean> {
+    const f = follow;
+    const next = slot + 2;
+    if (!f || next > FOLLOW_SLOTS) return false;
+    const { id, readKey } = followSlot(f.followKey, next);
+    const key = base64UrlEncode(readKey);
+    readKey.fill(0);
+    let value = readAhead.get(next) ?? null;
+    if (!value) {
+      try {
+        value = await api.readRelay(id, key, 1);
+      } catch {
+        return false;
+      }
+      if (!value) return false;
+      readAhead.set(next, value);
+    }
+    if (follow !== f) return false;
+    let n: FollowNotice;
+    try {
+      n = await decryptRelayValue(f.relayKey, id, value, isFollowNotice);
+    } catch {
+      return false; // read again at its turn, where it stops the sign-in as any unreadable notice does
+    }
+    const endsEarly = n.t === 'early_confirmed' || n.t === 'early_discard';
+    if (!endsEarly && !(early !== null && (n.t === 'done' || n.t === 'stop'))) return false;
+    readAhead.delete(next);
+    show(n, next, value.serverTimeMs);
+    return true;
   }
 
   /** `serverTimeMs`: the API's time on the read that brought `n` (an older link's line is judged on it, D875). */

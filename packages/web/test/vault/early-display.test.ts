@@ -84,11 +84,11 @@ function fakeSource(o: { result: (path: string) => EarlyResult | null; verdict?:
 
 const foundOwn = (chains?: readonly ('stellar' | 'evm' | 'near')[]) => (): EarlyResult => ({ kind: 'found', addresses: listOf(OWN, chains) });
 
-async function tab(o: { factory?: EarlySourceFactory; sdk?: string; early?: unknown; ask?: boolean } = {}): Promise<Tab> {
+async function tab(o: { factory?: EarlySourceFactory; sdk?: string; early?: unknown; ask?: boolean; fakePerf?: boolean } = {}): Promise<Tab> {
   const b = new Browser();
   enableEmail(b.backend, issuer);
   if (o.early !== undefined) b.backend.app = { ...b.backend.app, earlyAddresses: o.early };
-  const t = await readyTab(b, { googleJwk: g.jwk, env: EMAIL_ENV, sdk: o.sdk ?? SDK, ...(o.factory ? { options: { earlySource: o.factory } } : {}) });
+  const t = await readyTab(b, { googleJwk: g.jwk, env: EMAIL_ENV, sdk: o.sdk ?? SDK, ...(o.fakePerf ? { fakePerf: true } : {}), ...(o.factory ? { options: { earlySource: o.factory } } : {}) });
   tabs.push(t);
   if (o.ask) await t.request('hana_unconfirmedAddresses', { mode: 'read-only' });
   return t;
@@ -245,17 +245,29 @@ describe('any layer off: the page gets nothing, and every port message is as wit
     expect(src.made[0]!.shown).toEqual([{ sentToPage: false, shownInWindow: true }]);
   });
 
-  it('the opt-in answers enabled: false unless the SDK is new enough and the app’s setting is on', async () => {
+  it('the opt-in answers enabled: false unless the vault has an early check, the SDK is new enough and the app’s setting is on', async () => {
+    const factory = fakeSource({ result: foundOwn() }).factory;
     for (const [o, enabled] of [
-      [{ early: true }, true],
-      [{ early: false }, false],
-      [{}, false],
-      [{ early: true, sdk: '0.5.3' }, false],
+      [{ early: true, factory }, true],
+      [{ early: false, factory }, false],
+      [{ factory }, false],
+      [{ early: true, sdk: '0.5.3', factory }, false],
+      [{ early: true }, false],
     ] as const) {
       const t = await tab(o);
       const r = await t.request('hana_unconfirmedAddresses', { mode: 'read-only' });
       expect(r.result).toEqual({ enabled });
     }
+  });
+
+  it('no early check in the vault: the opt-in says no at once, without reading the app’s setting', async () => {
+    const t = await tab({ early: true });
+    await t.waitUntil(() => t.browser.backend.count('/v1/app') >= 1, 'the first read');
+    await sleepReal(20);
+    const before = t.browser.backend.count('/v1/app');
+    t.browser.timers.advance(10_001);
+    for (let i = 0; i < 3; i++) expect((await t.request('hana_unconfirmedAddresses', { mode: 'read-only' })).result).toEqual({ enabled: false });
+    expect(t.browser.backend.count('/v1/app')).toBe(before);
   });
 
   it('a malformed opt-in is dropped, and doesn’t count as asking', async () => {
@@ -280,6 +292,83 @@ describe('any layer off: the page gets nothing, and every port message is as wit
     await pending;
     expect(eventNames(t)).not.toContain('unconfirmedAddresses');
     expect(src.made[0]!.shown).toEqual([{ sentToPage: false, shownInWindow: true }]);
+    await persisted(t);
+  });
+
+  it('a page that keeps asking can’t make reads back to back: a fresh answer (yes or no) is kept for its 10 s', async () => {
+    const factory = fakeSource({ result: foundOwn() }).factory;
+    for (const early of [false, true]) {
+      const t = await tab({ factory, early, fakePerf: true });
+      await t.waitUntil(() => t.browser.backend.count('/v1/app') >= 1, 'the first read');
+      await sleepReal(20);
+      const first = await t.request('hana_unconfirmedAddresses', { mode: 'read-only' });
+      expect(first.result).toEqual({ enabled: early });
+      const reads = t.browser.backend.count('/v1/app');
+      for (let i = 0; i < 5; i++) expect((await t.request('hana_unconfirmedAddresses', { mode: 'read-only' })).result).toEqual({ enabled: early });
+      expect(t.browser.backend.count('/v1/app')).toBe(reads);
+      // Past the 10 s: one read again.
+      t.browser.timers.advance(10_001);
+      await t.request('hana_unconfirmedAddresses', { mode: 'read-only' });
+      expect(t.browser.backend.count('/v1/app')).toBe(reads + 1);
+    }
+  });
+
+  it('failed reads: one re-read per 2 s at most, however often the page asks', async () => {
+    const factory = fakeSource({ result: foundOwn() }).factory;
+    const t = await tab({ factory, early: true, fakePerf: true });
+    await t.waitUntil(() => t.browser.backend.count('/v1/app') >= 1, 'the first read');
+    await sleepReal(20);
+    t.browser.timers.advance(10_001);
+    t.browser.backend.overrides.set('/v1/app', () => new Response('{}', { status: 503 }));
+    const reads = t.browser.backend.count('/v1/app');
+    for (let i = 0; i < 5; i++) expect((await t.request('hana_unconfirmedAddresses', { mode: 'read-only' })).result).toEqual({ enabled: false });
+    expect(t.browser.backend.count('/v1/app')).toBe(reads + 1);
+    t.browser.timers.advance(2_001);
+    await t.request('hana_unconfirmedAddresses', { mode: 'read-only' });
+    expect(t.browser.backend.count('/v1/app')).toBe(reads + 2);
+  });
+
+  it('answers out of order: an older read’s yes never overwrites a newer read’s no', async () => {
+    const factory = fakeSource({ result: foundOwn() }).factory;
+    const b = new Browser();
+    enableEmail(b.backend, issuer);
+    b.backend.app = { ...b.backend.app, earlyAddresses: false };
+    // The first read (the vault's own, at ready) is held, and answers yes when it finally does.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let calls = 0;
+    b.backend.overrides.set('/v1/app', async () => {
+      calls += 1;
+      if (calls !== 1) return undefined;
+      await gate;
+      b.backend.app = { ...b.backend.app, earlyAddresses: true };
+      return undefined;
+    });
+    const t = await readyTab(b, { googleJwk: g.jwk, env: EMAIL_ENV, sdk: SDK, options: { earlySource: factory } });
+    tabs.push(t);
+    await t.waitUntil(() => calls >= 1, 'the first read');
+    // A newer read, sent after it, says no.
+    expect((await t.request('hana_unconfirmedAddresses', { mode: 'read-only' })).result).toEqual({ enabled: false });
+    release();
+    await t.waitUntil(() => b.backend.app.earlyAddresses === true, 'the older answer');
+    await sleepReal(20);
+    // Still no: the older yes was dropped (and the fresh no is kept, without another read).
+    expect((await t.request('hana_unconfirmedAddresses', { mode: 'read-only' })).result).toEqual({ enabled: false });
+    const { pending } = await startLogin(t);
+    await pending;
+    expect(eventNames(t)).not.toContain('unconfirmedAddresses');
+    await persisted(t);
+  });
+
+  it('the device clock set back: the monotonic clock still ages the answer (the two-clock rule), so it is read again before the send', async () => {
+    const src = fakeSource({ result: foundOwn() });
+    const t = await tab({ factory: src.factory, early: true, ask: true, fakePerf: true });
+    t.browser.backend.app = { ...t.browser.backend.app, earlyAddresses: false };
+    t.browser.timers.now -= 60_000;
+    t.browser.timers.perf += 10_001;
+    const { pending } = await startLogin(t);
+    await pending;
+    expect(eventNames(t)).not.toContain('unconfirmedAddresses');
     await persisted(t);
   });
 
@@ -347,19 +436,61 @@ describe('a mismatch, a discard, a failure', { retry: 0 }, () => {
   it('a sign-in that fails after the page had them: discard before the error, exactly once', async () => {
     const src = fakeSource({ result: foundOwn() });
     const t = await tab({ factory: src.factory, early: true, ask: true });
-    // The key fails its check: the sign-in stops after the chain step.
-    t.browser.backend.overrides.set('/v1/login', () => new Response(JSON.stringify({ error: 'derive_failed', code: 'derive_failed', requestId: 'rq' }), { status: 502, headers: { 'content-type': 'application/json' } }));
+    // The chain step answers only once the page has the addresses, and then fails: the sign-in stops after them.
+    t.browser.backend.overrides.set('/v1/login', async () => {
+      await t.waitUntil(() => t.events.some((e) => e.event === 'unconfirmedAddresses'), 'the page’s addresses');
+      return new Response(JSON.stringify({ error: 'derive_failed', code: 'derive_failed', requestId: 'rq' }), { status: 502, headers: { 'content-type': 'application/json' } });
+    });
     const { run, pending } = await startLogin(t);
     const reply = await pending;
     expect(reply.error).toBeDefined();
+    expect(t.events.filter((e) => e.event === 'unconfirmedAddresses')).toHaveLength(1);
     const ends = t.events.filter((e) => e.event === 'unconfirmedAddressesEnd');
-    if (t.events.some((e) => e.event === 'unconfirmedAddresses')) expect(ends.map((e) => (e.data as { outcome: string }).outcome)).toEqual(['discard']);
-    else expect(ends).toEqual([]);
+    expect(ends.map((e) => (e.data as { outcome: string }).outcome)).toEqual(['discard']);
     const replyAt = t.portMessages.findIndex((m) => (m as { id?: string }).id === reply.id);
     const endAt = t.portMessages.findIndex((m) => (m as { event?: string }).event === 'unconfirmedAddressesEnd');
-    if (endAt >= 0) expect(endAt).toBeLessThan(replyAt);
+    expect(endAt).toBeGreaterThanOrEqual(0);
+    expect(endAt).toBeLessThan(replyAt);
     const ns = await notices(t, run);
-    expect(ns.at(-1)?.t).toBe('stop');
+    // The stop itself ends the window's early wait.
+    expect(ns.map((n) => n.t)).toEqual(['early_found', 'stop']);
+  });
+
+  it('a source that says confirmed for addresses the key didn’t give: the page hears discard, never confirmed', async () => {
+    // The record shown is another wallet's; the source claims a match anyway.
+    const src = fakeSource({ result: () => ({ kind: 'found', addresses: listOf(OTHER) }), verdict: () => ({ outcome: 'confirmed', addresses: listOf(OTHER) }) });
+    const t = await tab({ factory: src.factory, early: true, ask: true });
+    const { run, pending } = await startLogin(t);
+    const reply = await pending;
+    expect((reply.result as { addresses: unknown }).addresses).toEqual(OWN);
+    expect(t.events.filter((e) => e.event === 'unconfirmedAddressesEnd').map((e) => (e.data as { outcome: string }).outcome)).toEqual(['discard']);
+    expect((await notices(t, run)).map((n) => n.t)).toEqual(['early_found', 'early_discard', 'done']);
+    await persisted(t);
+  });
+
+  it('a slow read of the app’s setting at the send: nothing reaches the page after the key, no 2 s wait, no discard after a confirmed verdict', async () => {
+    const src = fakeSource({ result: foundOwn() });
+    const t = await tab({ factory: src.factory, early: true, ask: true });
+    // The answer is older than 10 s: the send reads it again, and that read hangs until the sign-in is over.
+    t.browser.timers.advance(10_001);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    t.browser.backend.overrides.set('/v1/app', async () => {
+      await gate;
+      return undefined;
+    });
+    const { run, pending } = await startLogin(t);
+    const reply = await pending;
+    expect((reply.result as { addresses: unknown }).addresses).toEqual(OWN);
+    // The window: the key's own lines (the verdict handled at once), not a discard after the 2 s cap.
+    expect((await notices(t, run)).map((n) => n.t)).toEqual(['early_found', 'early_confirmed', 'done']);
+    release();
+    await sleepReal(50);
+    expect(eventNames(t)).not.toContain('unconfirmedAddresses');
+    expect(eventNames(t)).not.toContain('unconfirmedAddressesEnd');
+    expect(src.made[0]!.shown).toEqual([{ sentToPage: false, shownInWindow: true }]);
+    for (const a of traces(OWN)) expect(JSON.stringify(t.portMessages.filter((m) => (m as { event?: string }).event === 'unconfirmedAddresses'))).not.toContain(a);
+    await persisted(t);
   });
 
   it('a newer sign-in: the first one’s addresses are discarded before anything of the new one', async () => {

@@ -171,8 +171,9 @@ export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriv
     // @near-js/crypto imports secp256k1 (CJS/native, unused: relayer keys are ed25519).
     alias: { secp256k1: './src/shims/secp256k1.ts' },
     // Workers Logs keeps the Worker's own JSON log lines (src/log.ts: no tokens, keys, signatures or relay ids), but
-    // not the platform's per-request invocation records, which carry the request URL: the login relay's URL path is
-    // `/v1/login-relay/<relayId>`, a live capability for its 120 s slot (security sweep APIV-3, D100).
+    // not the platform's per-request invocation records, which carry the request URL: the login relay's older route is
+    // `/v1/login-relay/<relayId>`, a live capability for its 120 s slot (security sweep APIV-3, D100). Pages built since
+    // D984 send the relayId in a header to a fixed URL; the path route stays for older pages, so these stay off.
     observability: { enabled: true, logs: { invocation_logs: false } },
     // Run next to D1 and the Durable Objects rather than where the request lands: workers.dev routing from
     // Malaysia lands many requests in Europe (MRS), and each serial D1 query then crosses continents.

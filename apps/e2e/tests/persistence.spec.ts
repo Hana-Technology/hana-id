@@ -36,7 +36,7 @@ test('a reload restores the wallet with one unlock: no /v1/derive, no login, no 
   expect(requests.count(`${API_URL}/v1/vault/unlock`, since)).toBe(1);
   expect(requests.count(`${API_URL}/v1/derive`, since)).toBe(0);
   expect(requests.count(LOGIN_ENDPOINT, since)).toBe(0);
-  expect(requests.count(`${API_URL}/v1/login-relay/`, since)).toBe(0);
+  expect(requests.count(`${API_URL}/v1/login-relay`, since)).toBe(0);
   expect(requests.count(NEAR_RPC, since)).toBe(0);
   expect(google.requests.length).toBe(googleBefore);
   // The unlock used the share's next counter, and counts as opening the app, not as a person's press (D971): the

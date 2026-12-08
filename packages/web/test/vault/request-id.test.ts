@@ -4,7 +4,7 @@
 // vault, a cancel, a network failure) carries none, and an older SDK gets exactly the error shapes it knows.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { API_REQUEST_ID_SDK_MIN } from '@hana-id/core';
-import { Browser, type Google, type Tab, apiError, google, login, makeConfig, popupHello, readyTab } from './harness.ts';
+import { Browser, type Google, type Tab, apiError, google, login, makeConfig, popupHello, readyTab, relaySlotOf } from './harness.ts';
 
 const NEW_SDK = API_REQUEST_ID_SDK_MIN;
 /** As apps/api makes them: a cf-ray, or a random UUID. */
@@ -114,7 +114,7 @@ describe('an error from an API answer carries its request ID', () => {
     const t = await tab(browser);
     const pending = t.request('hana_login');
     const run = await popupHello(t);
-    browser.backend.overrides.set(`/v1/login-relay/${run.params.relayId as string}`, () => refusal(410, 'relay_gone', RAY));
+    browser.backend.overrides.set('/v1/login-relay', (call) => (call.method === 'GET' && relaySlotOf(call) === run.params.relayId ? refusal(410, 'relay_gone', RAY) : undefined));
     expect((await pending).error).toEqual({ code: 'token_invalid', message: 'The sign-in answer is gone', data: { requestId: RAY } });
   });
 });

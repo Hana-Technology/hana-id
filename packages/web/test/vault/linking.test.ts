@@ -53,6 +53,7 @@ import {
   emailIssuer,
   enableEmail,
   google,
+  isRelayCall,
   login,
   mpcAnswer,
   persisted,
@@ -901,7 +902,7 @@ describe('D864: the email that waits to join a wallet cancels the link itself', 
   it('“Keep the link” (no answer): the wait ends at AFTERWORD_MS, nothing relayed, no runaway read', async () => {
     const { b, t, run } = await waiting();
     const { id } = followSlot(run.params.followKey as Uint8Array, 3);
-    await t.waitUntil(() => b.backend.calls.some((c) => c.method === 'GET' && c.path === `/v1/login-relay/${id}`), 'the read of slot 3');
+    await t.waitUntil(() => b.backend.calls.some((c) => isRelayCall(c, id, 'GET')), 'the read of slot 3');
     t.browser.timers.advance(AFTERWORD_MS);
     await new Promise((r) => setTimeout(r, 100));
     expect(b.backend.abortedRelayReads).toBe(0);
@@ -1189,7 +1190,7 @@ describe('D865: an active member’s own notice, and its removal of itself', () 
     const m = await memberLogin();
     await toRemove(m);
     const { id } = followSlot(m.run.params.followKey as Uint8Array, 5);
-    await m.t.waitUntil(() => m.b.backend.calls.some((c) => c.method === 'GET' && c.path === `/v1/login-relay/${id}`), 'the read of slot 5');
+    await m.t.waitUntil(() => m.b.backend.calls.some((c) => isRelayCall(c, id, 'GET')), 'the read of slot 5');
     m.t.browser.timers.advance(AFTERWORD_MS);
     await new Promise((r) => setTimeout(r, 100));
     expect(m.b.backend.abortedRelayReads).toBe(0);
@@ -1284,7 +1285,7 @@ describe('D875: the wallet’s own sign-in is offered Remove for an added sign-i
   const E2 = { provider: 'email', sub: `e1.${'Z'.repeat(43)}` };
   const relayReads = (t: Tab, run: LoginRun, n: number): number => {
     const { id } = followSlot(run.params.followKey as Uint8Array, n);
-    return t.browser.backend.calls.filter((c) => c.method === 'GET' && c.path === `/v1/login-relay/${id}`).length;
+    return t.browser.backend.calls.filter((c) => isRelayCall(c, id, 'GET')).length;
   };
 
   /** A Google login of G, the root of an account that E has opened since `since`: the reply, then the slot-2 notice. */
@@ -1939,7 +1940,7 @@ describe('an abandoned popup on a follow-up screen ends the wait (no runaway rel
   /** Waits until the vault is long-polling follow-up slot `n`. */
   async function waitForRead(t: Tab, run: LoginRun, n: number): Promise<void> {
     const { id } = followSlot(run.params.followKey as Uint8Array, n);
-    await t.waitUntil(() => t.browser.backend.calls.some((c) => c.method === 'GET' && c.path === `/v1/login-relay/${id}`), `the read of slot ${n}`);
+    await t.waitUntil(() => t.browser.backend.calls.some((c) => isRelayCall(c, id, 'GET')), `the read of slot ${n}`);
   }
 
   it('the login’s 5-minute limit on the link code screen: login_timeout, the popup hears it, no aborted read', async () => {

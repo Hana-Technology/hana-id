@@ -35,7 +35,7 @@ import { checkOwnerPoolAllowance } from './owner-pool.ts';
 import { LOGIN_ENDPOINT, handleLogin } from './login.ts';
 // Evaluated for its effect at startup: the first ES256 check, where passkey sign-in is on (passkey/warm.ts).
 import './passkey/warm.ts';
-import { LOGIN_RELAY_PREFIX, handleLoginRelay, loggedEndpoint } from './login-relay.ts';
+import { handleLoginRelay, isLoginRelayPath, loggedEndpoint } from './login-relay.ts';
 import { LINK_ENDPOINTS, type LinkEndpoint, handleLinkEndpoint } from './links.ts';
 import { syncEmailUsage } from './usage/email-sync.ts';
 import { syncIdentityUsage } from './usage/identity-sync.ts';
@@ -153,7 +153,7 @@ export default {
         if (request.method === 'POST') return await handleLinkEndpoint(request, env, pathname as LinkEndpoint, requestId, ctx);
         return routeError(405, 'method_not_allowed', 'Method not allowed', requestId, { allow: 'POST, OPTIONS' });
       }
-      if (pathname.startsWith(LOGIN_RELAY_PREFIX)) return await handleLoginRelay(request, env, requestId);
+      if (isLoginRelayPath(pathname)) return await handleLoginRelay(request, env, requestId);
       if (isVaultEndpoint(pathname)) {
         if (request.method === 'OPTIONS') return vaultPreflight(request, env);
         if (request.method === 'POST') return await handleVaultEndpoint(request, env, pathname, requestId, ctx);

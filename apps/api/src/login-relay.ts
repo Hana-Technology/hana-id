@@ -9,9 +9,15 @@
 // writes its notices (google-match's screens, link banners) and the popup its answers, each slot write-once and
 // read-once like the first, each value under the same relayKey with the slot's own AAD.
 //
-//   POST /v1/login-relay/<relayId>            {iv, ct} (base64url)       authOrigin, vaultOrigin 204 | 409 relay_used
-//   GET  /v1/login-relay/<relayId>?wait=1..25  x-hana-relay-key: <b64url> vaultOrigin, authOrigin
+//   POST /v1/login-relay            x-hana-relay-id: <relayId>   {iv, ct} (base64url)   authOrigin, vaultOrigin
+//        204 | 409 relay_used
+//   GET  /v1/login-relay?wait=1..25 x-hana-relay-id: <relayId>, x-hana-relay-key: <b64url>   vaultOrigin, authOrigin
 //        200 {iv, ct, serverTimeMs, heldMs} (consumed) | 204 (still empty after `wait` s) | 410 relay_gone | 403 relay_forbidden
+//
+// The same two with the relayId in the path instead, `/v1/login-relay/<relayId>`, the route before D984: kept for
+// pages built before it (the API deploys before the pages; one handler, every check the same). The fixed route has one
+// URL for every login, so a browser's preflight for it is cached (D984) and the relayId (also the OAuth `state`) is in
+// no URL.
 //
 // Not app-gated (no x-hana-key): the callback page doesn't know the app. Rate-limited per IP. Bodies, keys and relay
 // ids are never logged.
@@ -21,11 +27,18 @@ import type { Env } from './env.ts';
 import { type Headers_, corsHeaders, json, readJson } from './http.ts';
 import { ipSubject } from './ip.ts';
 import { log } from './log.ts';
-import { type HanaPage, RELAY_KEY_HEADER, hanaPage } from './origins.ts';
+import { type HanaPage, RELAY_ID_HEADER, RELAY_KEY_HEADER, hanaPage } from './origins.ts';
 
+/** The route before D984: the relayId is the path's last segment. */
 export const LOGIN_RELAY_PREFIX = '/v1/login-relay/';
-/** The endpoint as every log line names it: never with the relayId, which is also the OAuth `state`. */
+/**
+ * The fixed route (D984; the relayId in RELAY_ID_HEADER), and the endpoint as every log line names either route: never
+ * with the relayId, which is also the OAuth `state`.
+ */
 export const LOGIN_RELAY_ENDPOINT = '/v1/login-relay';
+
+/** Whether a request path is the login relay's, on either route. */
+export const isLoginRelayPath = (pathname: string): boolean => pathname === LOGIN_RELAY_ENDPOINT || pathname.startsWith(LOGIN_RELAY_PREFIX);
 
 /** A request path as it may be logged: a login relay path loses its relayId. */
 export function loggedEndpoint(pathname: string): string {
@@ -144,7 +157,7 @@ export class LoginRelay extends DurableObject<Env> {
 
 // ---- Worker side ----
 
-const RELAY_ALLOW_HEADERS = `content-type, ${RELAY_KEY_HEADER}`;
+const RELAY_ALLOW_HEADERS = `content-type, ${RELAY_ID_HEADER}, ${RELAY_KEY_HEADER}`;
 const RELAY_METHODS = 'GET, POST, OPTIONS';
 /**
  * The callback page and the email step (authOrigin) write, and so does the vault, whose follow-up notices the popup
@@ -181,16 +194,23 @@ function waitSeconds(raw: string | null): number | null {
   return n >= 1 && n <= RELAY_MAX_WAIT_S ? n : null;
 }
 
-/** POST/GET/OPTIONS on /v1/login-relay/<relayId>. */
+/**
+ * POST/GET/OPTIONS on /v1/login-relay (the relayId in RELAY_ID_HEADER) or /v1/login-relay/<relayId> (in the path).
+ * Each route takes the relayId from its own place only (the fixed route ignores a path, the path route the header);
+ * everything after that is the same code.
+ */
 export async function handleLoginRelay(request: Request, env: Env, requestId: string): Promise<Response> {
   const started = Date.now();
   const method = request.method;
+  const pathname = new URL(request.url).pathname;
+  // `relayIdIn` says which route a request used (so the path route's last callers can be seen before it is removed).
+  const relayIdIn = pathname === LOGIN_RELAY_ENDPOINT ? 'header' : 'path';
   let cors: Headers_ = {};
   const reply = (status: number, body: Record<string, unknown> | null, extra: Headers_ = {}): Response => {
     const code = typeof body?.code === 'string' ? body.code : undefined;
     // Never the body, the key or the relay id.
     log(
-      { event: 'request', requestId, endpoint: LOGIN_RELAY_ENDPOINT, method, outcome: status < 400 ? 'ok' : status >= 500 ? 'error' : 'rejected', status, code, latencyMs: Date.now() - started },
+      { event: 'request', requestId, endpoint: LOGIN_RELAY_ENDPOINT, method, relayIdIn, outcome: status < 400 ? 'ok' : status >= 500 ? 'error' : 'rejected', status, code, latencyMs: Date.now() - started },
       status >= 500 ? 'error' : 'info',
     );
     const headers = { ...cors, 'x-request-id': requestId, ...extra };
@@ -207,7 +227,7 @@ export async function handleLoginRelay(request: Request, env: Env, requestId: st
   }
   if (method !== 'GET' && method !== 'POST') return fail(405, 'method_not_allowed', 'Method not allowed', { allow: RELAY_METHODS });
 
-  const relayId = new URL(request.url).pathname.slice(LOGIN_RELAY_PREFIX.length);
+  const relayId = relayIdIn === 'header' ? (request.headers.get(RELAY_ID_HEADER) ?? '') : pathname.slice(LOGIN_RELAY_PREFIX.length);
   const write = method === 'POST';
   if (!page || !origin || !(write ? WRITERS : READERS).includes(page)) return fail(403, 'origin_not_allowed', 'Origin not allowed');
   cors = corsHeaders(origin, RELAY_ALLOW_HEADERS, RELAY_METHODS);

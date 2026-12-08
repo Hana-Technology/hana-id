@@ -7,6 +7,14 @@ import { base64UrlDecode, base64UrlEncode, fromUtf8, toBytes, utf8 } from './byt
 import { relayAad } from './layouts.ts';
 import { isTimings } from './timings.ts';
 
+/**
+ * The relay's route (D984): one URL for every slot, so a browser keeps its CORS preflight across sign-ins, with the
+ * slot's id in RELAY_ID_HEADER, so the id (also the OAuth `state`) is in no URL. GET adds `?wait=1..25`. The API also
+ * still answers `/v1/login-relay/<relayId>`, the route before it, for pages built earlier.
+ */
+export const LOGIN_RELAY_PATH = '/v1/login-relay';
+export const RELAY_ID_HEADER = 'x-hana-relay-id';
+
 export const RELAY_IV_BYTES = 12;
 export const RELAY_KEY_BYTES = 32;
 /** The relay's body cap (12 KiB, enforced by the API too). */

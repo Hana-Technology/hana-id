@@ -431,28 +431,30 @@ describe('every exit after addresses reached the page ends the early part once',
   const settleDown = () => new Promise((r) => setTimeout(r, 40));
 
   for (const ignoresAbort of [false, true]) {
+    // The user's own actions (a cancel, a newer sign-in, a logout) raise no staff alert (the spec's "The event");
+    // the time limit does. The page is told (void) in every case.
     for (const [name, end, reason, code] of [
-      ['the user cancels', (s: Stuck) => void s.t.request('hana_cancelLogin'), 'other', 'login_cancelled'],
-      ['a newer sign-in replaces it', (s: Stuck) => void s.t.request('hana_login').catch(() => undefined), 'other', 'login_cancelled'],
-      ['a logout', (s: Stuck) => void s.t.request('hana_logout'), 'other', 'login_cancelled'],
+      ['the user cancels', (s: Stuck) => void s.t.request('hana_cancelLogin'), null, 'login_cancelled'],
+      ['a newer sign-in replaces it', (s: Stuck) => void s.t.request('hana_login').catch(() => undefined), null, 'login_cancelled'],
+      ['a logout', (s: Stuck) => void s.t.request('hana_logout'), null, 'login_cancelled'],
       ['the time limit', (s: Stuck) => s.b.timers.advance(LOGIN_PENDING_MS), 'timeout', 'login_timeout'],
     ] as const) {
-      it(`${name}${ignoresAbort ? ', the request ignoring the abort' : ''}: the page told once (void), the API one report (${reason})`, async () => {
+      it(`${name}${ignoresAbort ? ', the request ignoring the abort' : ''}: the page told once (void), ${reason ? `the API one report (${reason})` : 'no report to the API'}`, async () => {
         const s = await stuckAfterSend(ignoresAbort);
         expect(sendableAddresses(s.results[0]!).length).toBe(3);
         end(s);
         await until(s.t, () => s.outcomes.length > 0, 'the outcome');
         s.release();
         if (!ignoresAbort) expect((await s.pending).error?.code).toBe(code);
-        await until(s.t, () => s.discards().length > 0, 'the discard report');
+        if (reason) await until(s.t, () => s.discards().length > 0, 'the discard report');
         await settleDown();
         expect(s.outcomes.map((o) => o.kind)).toEqual(['void']);
-        expect(s.discards()).toEqual([reason]);
+        expect(s.discards()).toEqual(reason ? [reason] : []);
         // Nothing more after it, whatever else ends.
         s.t.pageHide();
         void s.t.request('hana_cancelLogin');
         await settleDown();
-        expect(s.discards()).toEqual([reason]);
+        expect(s.discards()).toEqual(reason ? [reason] : []);
         expect(s.outcomes).toHaveLength(1);
       });
     }

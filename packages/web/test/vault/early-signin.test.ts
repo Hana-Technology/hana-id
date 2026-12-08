@@ -369,21 +369,22 @@ describe('when the key arrives', { retry: 0 }, () => {
     expect(t.calls.map((c) => c.route)).toEqual(['lookup']);
   });
 
-  it('the sign-in failing after addresses reached the page: a discard report with the reason; none with nothing sent', async () => {
+  it('the sign-in failing after addresses reached the page: the page told (void); a discard report with the reason, none for the user’s own cancel or with nothing sent', async () => {
     for (const [err, reason] of [
       [{ code: 'pairing_failed' }, 'pairing_failed'],
       [{ code: 'api_unavailable', data: { reason: 'identity_unchecked' } }, 'identity_unchecked'],
       [{ code: 'login_timeout' }, 'timeout'],
       [new Error('x'), 'other'],
-      // A cancel (the user's, a newer sign-in's, a logout's): `other`, the closed list having no reason for it.
-      [{ code: 'login_cancelled' }, 'other'],
-      [{ code: 'popup_blocked' }, 'other'],
+      // The user's own action (a cancel, the window closed, a newer sign-in, a logout): no staff alert (the spec).
+      [{ code: 'login_cancelled' }, null],
+      [{ code: 'login_cancelled', data: { reason: 'popup_closed' } }, null],
+      [{ code: 'popup_blocked' }, null],
     ] as const) {
       expect(discardReasonOf(err)).toBe(reason);
       const t = await released({}, { page: ['evm'] });
       t.e.fail(err);
       expect(t.v.outcomes.map((o) => o.kind)).toEqual(['void']);
-      await soon(() => t.calls.some((c) => c.route === 'discarded'));
+      if (reason) await soon(() => t.calls.some((c) => c.route === 'discarded'));
       await tick();
       const d = t.calls.filter((c) => c.route === 'discarded');
       expect(d.map((c) => c.body.reason)).toEqual(reason ? [reason] : []);
@@ -559,7 +560,7 @@ describe('every exit ends the early part exactly once', { retry: 0 }, () => {
       t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
       await tick();
       if (how === 'unload') t.e.unload();
-      else t.e.fail({ code: 'login_cancelled' });
+      else t.e.fail({ code: 'login_timeout' });
       if (reports) await soon(() => t.calls.some((c) => c.route === 'discarded'));
       await tick();
       expect(t.calls.filter((c) => c.route === 'discarded')).toHaveLength(reports);

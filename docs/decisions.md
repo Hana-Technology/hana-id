@@ -30413,10 +30413,16 @@ From `next` @ `bd5c7796`; docs only, not merged.
   Also built on the coordinator's word of 2026-12-08 (D988 point 1): the check runs on the env's switch (a separate
   GET /v1/app field, `earlyCheck` until the API piece names it), for the sign-in window's lines; the partner's page may
   get addresses only when the app's own `earlyAddresses` is on too. And every exit after addresses reached the page
-  (a cancel, a newer sign-in, a logout, the time limit, the vault's page going away) ends the early part once, with a
-  discard report; a cancel is reported as `other`, since the API's closed list has no reason for it (the spec's line
-  "every exit other than `confirmed` or the user cancelling raises a staff alert" would send none: flagged for the
-  Tech Lead). Refusing the sign-in after a mismatch with addresses sent (`refuse`) is piece 4b's.
+  (a cancel, a newer sign-in, a logout, the time limit, the vault's page going away) ends the early part once and
+  tells the page to discard them. A discard report to the API follows the spec's line "every exit other than
+  `confirmed` or the user cancelling raises a staff alert" (the coordinator, 2026-12-08: the approved spec over a first
+  instruction to report a cancel as `other`): **no report** for the user's own action, which the vault reads as every
+  `login_cancelled` (a cancel, the sign-in window closed, a newer sign-in, a logout here or in another tab: each is
+  something the user did, and the spec names no exception) and `popup_blocked`; **a report** for the time limit
+  (`timeout`), the pairing check, an unchecked identity and any other error, and for the vault's page going away
+  (`other`: the vault can't tell a user closing the tab from a page removing its frame or navigating mid sign-in, and
+  the spec exempts only the user cancelling). Refusing the sign-in after a mismatch with addresses sent (`refuse`) is
+  piece 4b's.
 
 ### D985. `pnpm verify` gives a failing test one retry and names it loudly; a failed `--full` can be resumed; Playwright's workers follow the machine's load; six load-sensitive tests fixed at their cause; two working rules for merges
 - Date 2026-12-08 · Status: **the Tech Lead said yes to both changes, 2026-12-08** (the one retry, and resuming a

@@ -2412,10 +2412,12 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
   browser marks the wallet and chain (a hash of the path, never the path; a mark that can't be read in 1 s counts
   as set).
 - **Every exit settles once.** After addresses reached the page, any end other than the key's (an error, a cancel, a
-  newer sign-in, a logout, the time limit, the vault's page going away) gives the caller one `void` outcome and the API
-  one discard report, even when `/v1/login` is still outstanding and the sign-in's own catch never runs (the abort
-  hook). A cancel is reported as `other` (the API's list has no reason for it). On `pagehide` the report starts at once
-  with keepalive; it is still best effort, since the session key signs it first.
+  newer sign-in, a logout, the time limit, the vault's page going away) gives the caller one `void` outcome (the page
+  discards), even when `/v1/login` is still outstanding and the sign-in's own catch never runs (the abort hook). The
+  API gets one discard report for each of those except the user's own action (a cancel, the window closed, a newer
+  sign-in, a logout), which the spec exempts from staff alerts; the page going away is reported (`other`), since the
+  vault can't tell who caused it. On `pagehide` the report starts at once with keepalive; it is still best effort,
+  since the session key signs it first.
 - **Never slows or fails a sign-in.** Every early failure is swallowed; the check has 2.5 s and the lookup 1 s, both
   in real time, never retried; requests after the key run in the background (15 s limit), except the reports of a
   mismatch after addresses were sent, which the caller may await for at most 3 s.

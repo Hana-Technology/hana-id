@@ -224,14 +224,17 @@ const defaultMark = (name: string): void => {
 };
 
 /**
- * Why a sign-in that had sent addresses ended without `confirmed`, in core's closed list (EARLY_DISCARD_REASONS). The
- * list has no reason for a cancel (a user's, a newer sign-in's, a logout's), nor for the page unloading: those are
- * `other` (the Tech Lead's coordinator, 2026-12-08: a cancel after addresses reached the page is still reported).
+ * Why a sign-in that had sent addresses ended without `confirmed`, in core's closed list (EARLY_DISCARD_REASONS), or
+ * null for the user's own action, which raises no staff alert (the spec's "The event": "every exit other than
+ * `confirmed` or the user cancelling raises a staff alert"). The user's own action: `login_cancelled` (a cancel, the
+ * sign-in window closed, a newer sign-in, a logout here or in another tab, declining the email step) and
+ * `popup_blocked` (a cancel of a blocked window). The page is told to discard in every case (the `void` outcome).
  */
-export function discardReasonOf(e: unknown): string {
+export function discardReasonOf(e: unknown): string | null {
   const code = typeof e === 'object' && e !== null ? (e as { code?: unknown }).code : undefined;
   const data = typeof e === 'object' && e !== null ? (e as { data?: unknown }).data : undefined;
   const reason = typeof data === 'object' && data !== null ? (data as { reason?: unknown }).reason : undefined;
+  if (code === 'login_cancelled' || code === 'popup_blocked') return null;
   if (code === 'pairing_failed') return 'pairing_failed';
   if (reason === 'identity_unchecked') return 'identity_unchecked';
   if (code === 'login_timeout') return 'timeout';
@@ -422,17 +425,19 @@ export class EarlySignin {
 
   /**
    * The vault's page is going away (`pagehide`): as `fail`, reason `other`, the report started at once rather than
-   * deferred to a timer that may never run (keepalive; best effort: the signature comes first).
+   * deferred to a timer that may never run (keepalive; best effort: the signature comes first). Reported, unlike a
+   * cancel: the vault can't tell a user closing the tab from a page removing the frame or navigating away mid sign-in,
+   * and the spec exempts only the user cancelling.
    */
   unload(): void {
     this.end('other', true);
   }
 
-  private end(reason: string, now: boolean): void {
+  private end(reason: string | null, now: boolean): void {
     if (this.ended) return;
     this.ended = true;
     const released = this.gate.at === 'released';
-    if (this.sentChains.length > 0) {
+    if (reason !== null && this.sentChains.length > 0) {
       if (now) void this.bounded(this.discarded(reason), EARLY_BACKGROUND_TIMEOUT_MS);
       else this.background(() => this.discarded(reason));
     }

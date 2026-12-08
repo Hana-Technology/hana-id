@@ -2385,7 +2385,8 @@ full sign-in:
    harmlessly, through the sign-in's own catch; the vault's page going away (`pagehide`) ends it with the report started
    at once (keepalive, best effort; the sign-in itself goes on). Piece 4b gets one `void` outcome if a result was let
    through; if a page had addresses the API gets one discard report (`pairing_failed`, `identity_unchecked`, `timeout`,
-   or `other`, which covers a cancel and the page going away).
+   or `other`, which covers the page going away), except for the user's own action (a cancel, the sign-in window
+   closed, a newer sign-in, a logout: `login_cancelled`, `popup_blocked`), which raises no staff alert (the spec).
 
 The two providers' reads are shared with D980's early reads (one request per provider, method and arguments; each
 judges by its own rules). Performance marks `hana-early:start`, `:checked`, `:released`, `:settled` time each step

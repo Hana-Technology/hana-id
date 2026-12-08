@@ -87,18 +87,27 @@ const noDisputedSql = (scopeId: string): string =>
     : sql`NOT EXISTS (SELECT 1 FROM wallet_fingerprints f JOIN end_users u ON u.user_id = f.user_id WHERE f.state = 'disputed' AND u.scope_id = ${scopeId})`;
 
 /**
- * The statements that release one scope's held reports (or `*`, the env's, with the switch): the audit line, then the
- * delete, each only while the scope (or env) has no `disputed` record: the check is in the write, so a record disputed
- * after the command's own check keeps the hold (review of PR 246, item 11).
+ * The statements that release one scope's held reports, or with `*` every hold (the env's `*` and every scope's: a
+ * scope hold left in place would set `*` again at the next report while two are fresh, D986's A4 rule; final check of
+ * PR 246, item 3): the audit line, then the delete, each only while the scope (or env) has no `disputed` record: the
+ * check is in the write, so a record disputed after the command's own check keeps the hold (review of PR 246, item 11).
  */
 export function releaseHoldSql(scopeId: string, w: { now: number; actor: string; reason: string; requestId: string }): string {
-  const what = scopeId === '*' ? 'environment' : `scope ${scopeId}`;
+  const all = scopeId === '*';
+  const what = all ? 'environment and every scope' : `scope ${scopeId}`;
+  const holds = all ? 'fingerprint_holds' : sql`fingerprint_holds WHERE scope_id = ${scopeId}`;
   return [
-    sql`INSERT INTO env_setting_changes (at, name, value, actor, reason, request_id) SELECT ${w.now}, 'withdrawal_hold', 0, ${w.actor}, ${`${what}: ${w.reason}`.slice(0, 500)}, ${`${w.requestId}_release`} WHERE EXISTS (SELECT 1 FROM fingerprint_holds WHERE scope_id = ${scopeId}) AND ` +
+    sql`INSERT INTO env_setting_changes (at, name, value, actor, reason, request_id) SELECT ${w.now}, 'withdrawal_hold', 0, ${w.actor}, ${`${what}: ${w.reason}`.slice(0, 500)}, ${`${w.requestId}_release`} WHERE EXISTS (SELECT 1 FROM ` +
+      holds +
+      ') AND ' +
       noDisputedSql(scopeId),
-    sql`DELETE FROM fingerprint_holds WHERE scope_id = ${scopeId} AND ` + noDisputedSql(scopeId),
+    `DELETE FROM ${holds} ${all ? 'WHERE' : 'AND'} ` + noDisputedSql(scopeId),
   ].join(';\n');
 }
+
+/** The holds a release of `scopeId` covers (every one for `*`). */
+const heldFor = (deps: Pick<InstantSigninDeps, 'd1'>, scopeId: string): string[] =>
+  (deps.d1(HOLDS_SQL) as unknown as { scope_id: string }[]).map((h) => h.scope_id).filter((id) => scopeId === '*' || id === scopeId);
 
 /**
  * The statements that set one switch: the audit line, then the switch, then the value as now stored (one transaction).
@@ -200,7 +209,8 @@ export async function instantSigninSet(
   const now = deps.now();
   const requestId = deps.newRequestId();
   const w = { now, actor: deps.actor.id, reason: opts.reason, requestId };
-  // Turning the env's switch on also releases the env-wide withdrawal hold (the checks above found no disputed row).
+  // Turning the env's switch on also releases every hold, the env's and every scope's (the checks above found no
+  // disputed row; a scope hold left in place would set the env's again at the next report).
   const release = name === 'instant_signin' && on ? `${releaseHoldSql('*', w)};\n` : '';
   const rows = deps.d1(release + setSwitchSql(name, on, w));
   if (Number(rows[rows.length - 1]?.value ?? -1) !== (on ? 1 : 0)) {
@@ -212,19 +222,22 @@ export async function instantSigninSet(
   return true;
 }
 
-/** instant-signin:release <scope id>: a dry run, or the release (refused while the scope has a disputed row). Returns whether it wrote. */
+/**
+ * instant-signin:release <scope id | *>: a dry run, or the release (refused while the scope, or for `*` any scope, has a
+ * disputed row). `*` releases every hold, the env's and every scope's, in one transaction. Returns whether it wrote.
+ */
 export async function instantSigninRelease(m: Pick<Manifest, 'name'>, scopeId: string | undefined, opts: { reason: string; yes: boolean; where: string }, deps: InstantSigninDeps): Promise<boolean> {
   if (!scopeId || (scopeId !== '*' && !/^[a-z0-9]{1,64}$/u.test(scopeId))) throw new CliError("instant-signin:release takes a scope id, or '*' for every scope's held reports (D986)");
   const switches = readSwitches(deps);
   if (!switches) throw new Error(NO_MIGRATION);
-  const held = (deps.d1(HOLDS_SQL) as unknown as { scope_id: string }[]).some((h) => h.scope_id === scopeId);
-  if (!held) {
+  const held = heldFor(deps, scopeId);
+  if (held.length === 0) {
     deps.log(`${where(scopeId)} in ${m.name}: not held, nothing written`);
     return false;
   }
   const disputed = Number(deps.d1(scopeId === '*' ? DISPUTED_SQL : scopeDisputedSql(scopeId))[0]?.n ?? 0);
   if (disputed > 0) throw new CliError(`${disputed} record(s) of ${where(scopeId)} are disputed: resolve them first (playbook "Instant sign-in: reports held"), then release`);
-  const line = `held reports of ${where(scopeId)} in ${m.name} (${opts.where}): released, reason: ${opts.reason}`;
+  const line = `held reports of ${scopeId === '*' ? `every scope (holds: ${held.join(', ')})` : where(scopeId)} in ${m.name} (${opts.where}): released, reason: ${opts.reason}`;
   if (!opts.yes) {
     deps.log(`Dry run: ${line}`);
     deps.log('Run again with --yes to write it.');
@@ -232,7 +245,7 @@ export async function instantSigninRelease(m: Pick<Manifest, 'name'>, scopeId: s
   }
   const now = deps.now();
   deps.d1(releaseHoldSql(scopeId, { now, actor: deps.actor.id, reason: opts.reason, requestId: deps.newRequestId() }));
-  if ((deps.d1(HOLDS_SQL) as unknown as { scope_id: string }[]).some((h) => h.scope_id === scopeId)) {
+  if (heldFor(deps, scopeId).length > 0) {
     throw new CliError(`Nothing written: a record of ${where(scopeId)} became disputed after the check. Resolve it first (instant-signin:resolve-disputed ${scopeId}), then release`);
   }
   deps.log(`${at(now)} ${line}`);
@@ -301,10 +314,11 @@ export async function instantSigninResolveDisputed(
   m: Pick<Manifest, 'name'>,
   scope: string | undefined,
   as: string | undefined,
-  opts: { reason: string; yes: boolean; where: string; supportId?: string },
+  opts: { reason: string; yes: boolean; where: string; supportId?: string; release?: boolean },
   deps: InstantSigninDeps,
 ): Promise<boolean> {
   const scopeId = scopeArg('instant-signin:resolve-disputed', scope, opts.supportId === undefined);
+  if (opts.release && opts.supportId !== undefined) throw new CliError('--release resolves a whole scope (or every scope with *) and then releases its hold: not with --support-id');
   if (as !== 'withdrawn' && as !== 'restored') throw new CliError("--as must be 'withdrawn' (the reports were right) or 'restored' (they were wrong)");
   let target = inScope(scopeId);
   let label = where(scopeId);
@@ -318,9 +332,10 @@ export async function instantSigninResolveDisputed(
   const disputed = `state = 'disputed' AND ${target}`;
   const countSql = `SELECT COUNT(*) AS n FROM wallet_fingerprints WHERE ${disputed}`;
   const count = Number(deps.d1(countSql)[0]?.n ?? 0);
-  return staffChange(m, opts, deps, {
+  if (opts.release && count === 0) throw new CliError(`No disputed record in ${label}: release its hold with instant-signin:release ${scopeId}`);
+  const wrote = await staffChange(m, opts, deps, {
     count,
-    line: `disputed records of ${label} ${as}`,
+    line: `disputed records of ${label} ${as}${opts.release ? `, then the held reports of ${scopeId === '*' ? 'every scope' : label} released` : ''}`,
     statements: (w) => [
       auditSql('resolve_disputed', as === 'withdrawn' ? 1 : 0, { ...w, reason: opts.reason }, `${label}, `, disputed, ` record(s) ${as}`),
       ...(as === 'withdrawn'
@@ -332,9 +347,15 @@ export async function instantSigninResolveDisputed(
             `UPDATE wallet_fingerprints SET prior_state = 'on_chain', confirmed_at = NULL, confirmed_by_pk = NULL WHERE ${disputed} AND prior_state = 'confirmed'`,
             `UPDATE wallet_fingerprints SET state = prior_state, prior_state = NULL, disputed_at = NULL WHERE ${disputed}`,
           ]),
+      // --release: in the same transaction, once nothing there is disputed any more (its own audit line).
+      ...(opts.release ? [releaseHoldSql(scopeId, { ...w, reason: opts.reason })] : []),
     ],
     after: () => Number(deps.d1(countSql)[0]?.n ?? 0),
   });
+  if (wrote && opts.release && heldFor(deps, scopeId).length > 0) {
+    throw new CliError(`The records were resolved, but a record of ${where(scopeId)} became disputed meanwhile, so the hold stays: resolve it, then release`);
+  }
+  return wrote;
 }
 
 /**

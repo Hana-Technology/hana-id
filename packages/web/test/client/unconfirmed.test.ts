@@ -371,6 +371,46 @@ describe('a held confirmed always ends (a sign-in back into the same wallet, one
     expect(outcomes(log)).toEqual(['discard']);
   });
 
+  it('the backstop runs on the injected timers (deps.timers), and is cleared when the end comes first', async () => {
+    const calls: string[] = [];
+    const pending = new Map<number, () => void>();
+    let next = 0;
+    const timers = {
+      setTimeout: (fn: () => void, ms: number) => {
+        calls.push(`set:${ms}`);
+        pending.set(++next, fn);
+        return next;
+      },
+      clearTimeout: (h: unknown) => {
+        calls.push(`clear:${String(h)}`);
+        pending.delete(h as number);
+      },
+    };
+    s = setup({ config: { unconfirmedAddresses: 'read-only' }, timers });
+    s.vault.handle('hana_unconfirmedAddresses', () => ({ result: { enabled: true } }));
+    await s.vault.connect(LOGGED_IN);
+    await flush();
+    const log = record(s.client);
+    s.vault.emit('unconfirmedAddresses', { attempt: A1, addresses: { stellar: STELLAR, evm: EVM } });
+    s.vault.emit('unconfirmedAddressesEnd', { attempt: A1, outcome: 'confirmed' });
+    s.vault.emit('loginProgress', { stage: 'done' });
+    await flush();
+    expect(calls).toEqual([`set:${EARLY_CONFIRM_BACKSTOP_MS}`]);
+    // Global fake time passing does nothing: the injected timer is the one.
+    vi.advanceTimersByTime(EARLY_CONFIRM_BACKSTOP_MS * 2);
+    expect(outcomes(log)).toEqual([]);
+    [...pending.values()][0]!();
+    expect(outcomes(log)).toEqual(['confirmed']);
+    // A second held end, settled by accountsChanged first: its backstop is cleared.
+    s.vault.emit('unconfirmedAddresses', { attempt: A2, addresses: { stellar: STELLAR, evm: EVM } });
+    s.vault.emit('unconfirmedAddressesEnd', { attempt: A2, outcome: 'confirmed' });
+    s.vault.emit('loginProgress', { stage: 'done' });
+    s.vault.emit('accountsChanged', { addresses: { stellar: STELLAR, evm: EVM } });
+    await flush();
+    expect(calls).toEqual([`set:${EARLY_CONFIRM_BACKSTOP_MS}`, `set:${EARLY_CONFIRM_BACKSTOP_MS}`, 'clear:2']);
+    expect(outcomes(log)).toEqual(['confirmed', 'confirmed']);
+  });
+
   it('a held confirmed for other addresses than the page’s own wallet: discard at the unchanged accountsChanged', async () => {
     s = await signedInAsking();
     const log = record(s.client);

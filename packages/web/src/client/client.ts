@@ -247,7 +247,20 @@ export interface HanaClientDeps {
   fetch: FetchLike;
   /** Monotonic ms for pk_test_ timings; defaults to performance.now. */
   now?: () => number;
+  /** Timers for the held `confirmed`'s backstop (EARLY_CONFIRM_BACKSTOP_MS); default the global ones. */
+  timers?: ClientTimers;
 }
+
+/** The two timer calls the client makes, injectable for tests. */
+export interface ClientTimers {
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+const GLOBAL_TIMERS: ClientTimers = {
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+};
 
 /** The vault's own parts of the iframe's load (unlock timings), taken out of the frame load the partner sees. */
 const VAULT_LOAD_STAGES: readonly string[] = UNLOCK_TIMING_STAGES.filter((s) => s.startsWith('vault'));
@@ -313,11 +326,13 @@ export class HanaClient extends Emitter<HanaEvents> {
    */
   #confirmHeld = false;
   /** The backstop after `loginProgress: done` for a held `confirmed` (EARLY_CONFIRM_BACKSTOP_MS); null when none. */
-  #confirmBackstop: ReturnType<typeof setTimeout> | null = null;
+  #confirmBackstop: unknown = null;
+  readonly #timers: ClientTimers;
 
   constructor(config: HanaConfig, deps: HanaClientDeps) {
     super();
     this.#now = deps.now ?? (() => performance.now());
+    this.#timers = deps.timers ?? GLOBAL_TIMERS;
     this.#createdAt = this.#now();
     if (typeof config !== 'object' || config === null) throw new TypeError('createHana takes a config object');
     if (!isPublishableKey(config.publishableKey)) throw new TypeError('publishableKey must be a pk_test_… or pk_live_… key');
@@ -919,7 +934,7 @@ export class HanaClient extends Emitter<HanaEvents> {
         if (e.data.stage === 'popup_connected') this.#attempt?.connected();
         // The vault's `accountsChanged` follows `done` at once; should it never come, a held `confirmed` still ends.
         if (e.data.stage === 'done' && this.#confirmHeld && this.#confirmBackstop === null) {
-          this.#confirmBackstop = setTimeout(() => {
+          this.#confirmBackstop = this.#timers.setTimeout(() => {
             this.#confirmBackstop = null;
             this.#settleHeld();
           }, EARLY_CONFIRM_BACKSTOP_MS);
@@ -1072,7 +1087,7 @@ export class HanaClient extends Emitter<HanaEvents> {
   /** Ends the open sign-in's unconfirmed addresses (if any): cleared first, then `unconfirmedAddressesEnd`, once. */
   #endUnconfirmed(outcome: 'confirmed' | 'discard'): void {
     if (this.#confirmBackstop !== null) {
-      clearTimeout(this.#confirmBackstop);
+      this.#timers.clearTimeout(this.#confirmBackstop);
       this.#confirmBackstop = null;
     }
     const open = this.#unconfirmed;

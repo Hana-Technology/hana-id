@@ -385,7 +385,7 @@ describe('never retried (D985): the opt-in’s answer (`hana_unconfirmedAddresse
 });
 
 describe('never retried (D985): a mismatch, a failure, a newer sign-in', { retry: 0 }, () => {
-  it('records of another wallet the page was sent: the sign-in stops (`wallet_check_failed`); discard before the error; the window goes straight from the lines to the stop', async () => {
+  it('records of another wallet the page was sent: the sign-in stops (`wallet_check_failed`); discard before the error; the window drops the lines at once, then shows the stop', async () => {
     const { b, sent } = world({ app: BOTH, recorded: OTHER });
     const { t, outcomes } = await tab(b, { ask: true });
     const { run, pending } = await startLogin(t);
@@ -399,7 +399,7 @@ describe('never retried (D985): a mismatch, a failure, a newer sign-in', { retry
     expect(endAt).toBeGreaterThanOrEqual(0);
     expect(endAt).toBeLessThan(replyAt);
     const ns = await notices(t, run);
-    expect(ns.map((x) => x.t)).toEqual(['early_found', 'stop']);
+    expect(ns.map((x) => x.t)).toEqual(['early_found', 'early_discard', 'stop']);
     expect(ns.at(-1)).toMatchObject({ t: 'stop', code: 'wallet_check_failed' });
     expect(names(t)).not.toContain('progress:done');
     // The reports went first: the withdrawal (key's own address) and the discard.

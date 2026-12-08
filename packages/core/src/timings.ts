@@ -53,10 +53,15 @@ export const LOGIN_TIMING_STAGES = [
   // API: the time the token sat in the relay slot before the vault's read answered (about 0 while the vault
   // long-polls; more when its poll was between requests).
   'relayHeld',
-  // Vault: the token check (with Google's JWKS fetch when it isn't cached), the wait for the registry scope check,
-  // POST /v1/login with any recovery, CKD decryption and derivation, and switching to the new session. The share and
-  // record (POST /v1/vault/shares, IndexedDB) are made after the reply (D79), so no stage covers them: their server
-  // time is in the API's request log.
+  // Vault: `verify` the token check (with Google's JWKS fetch when it isn't cached) and, for a Google sign-in in an
+  // app with email login, google-match at the email issuer and any screen it leads to;
+  // `scopeWait` the wait for the registry scope check; `chain` everything from there to the CKD answer: the reads that
+  // choose the path (`get_identity`, and for a member, a changed pin or a link made now, the same path confirmed on
+  // both NEAR providers side by side, D263, so the slower provider sets the pace), a member's notice and its answer,
+  // the pin read, the app key and signature (`chainPrep`), then POST /v1/login with any recovery (`loginRtt` is that
+  // call alone, so `chain − loginRtt` is the part before it); `decrypt` CKD decryption and derivation; `finish`
+  // switching to the new session. The share and record (POST /v1/vault/shares, IndexedDB) are made after the reply
+  // (D79), so no stage covers them: their server time is in the API's request log.
   'verify',
   'scopeWait',
   'chain',

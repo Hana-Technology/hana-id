@@ -3,7 +3,7 @@
 Carried over from the design conversation in wend-widget-demo (Oct 2026). Plan doc, login journey
 diagrams and SDK security page: internal documents (not in this repository).
 
-Last verified: 2026-11-13 for the billing line and the internal documents' links, reworded before the repository went public (branch `chore/pre-public-wording`, not merged, not deployed: no behaviour change); 2026-11-12 for the product's name and the launcher's label (branch `feat/journear-design`, not merged, not deployed, D765); 2026-11-05 for "Next steps" 7 and "Before mainnet" (branch `feat/sandbox-dev-dashboard-blocks`: the admin Worker and the watchdog email through SendGrid too, D401); 2026-11-04 for "Google email scope spike" (branch `feat/token-first-on`: the user's spike results, the D270 gate met); 2026-11-04 for the claim allow-list notes (branch `fix/sessions-allow-list`: always on, `REJECT_PII_ON_SESSIONS` retired, D271); 2026-11-02 against `develop` @ 1c6a124 and `docs/operations.md` (branch `docs/consistency-pass`: "Next
+Last verified: 2026-12-08 for the section "Fresh sign-ins on the deployed demo, and the NEAR providers" (branch `fix/sandbox-dev-drpc-fallback`, from `next` @ `56e9aed2`, not merged: today's sign-in stages beside October's, D977); 2026-11-13 for the billing line and the internal documents' links, reworded before the repository went public (branch `chore/pre-public-wording`, not merged, not deployed: no behaviour change); 2026-11-12 for the product's name and the launcher's label (branch `feat/journear-design`, not merged, not deployed, D765); 2026-11-05 for "Next steps" 7 and "Before mainnet" (branch `feat/sandbox-dev-dashboard-blocks`: the admin Worker and the watchdog email through SendGrid too, D401); 2026-11-04 for "Google email scope spike" (branch `feat/token-first-on`: the user's spike results, the D270 gate met); 2026-11-04 for the claim allow-list notes (branch `fix/sessions-allow-list`: always on, `REJECT_PII_ON_SESSIONS` retired, D271); 2026-11-02 against `develop` @ 1c6a124 and `docs/operations.md` (branch `docs/consistency-pass`: "Next
 steps" and "Before mainnet", the user-mail provider, the batch B status note). The dated sections below are records
 of their day; "Next steps" is the current list.
 
@@ -328,6 +328,32 @@ Every run, one-transaction and two-transaction, gave the same Stellar and EVM ad
   and record (D79; the `persist` stage is gone, about 0.48 s), and the vault endpoints cache the app row for 30 s per
   isolate and ask the share limiter alongside the IP one (D78; a warm unlock skips the two D1 queries and one limiter
   round trip). Re-measure with Smoke B after the next deploy.
+
+## Fresh sign-ins on the deployed demo, and the NEAR providers (2026-12-08, Chrome, Mac under load, Malaysia; D977)
+
+Five real fresh Google sign-ins by the Tech Lead on sandbox-dev's demo (`develop` @ `11f0c820`), one account.
+Median **14.3 s** from the token arriving to the addresses, against about 7 s in October (the tables above).
+
+| Median (ms) | 2026-12-08 | October (one transaction, vault) |
+|---|---|---|
+| `verify` (token check; with email login on, google-match too) | 2232 | not split then |
+| `scopeCheck` (overlapped) | 477 | ≈ 550 |
+| `chain` | 12284 | 7420 |
+| … of which `loginRtt` (`POST /v1/login`) | 7564 | (server 7230) |
+| … before `POST /v1/login` (`chain − loginRtt`) | ≈ 4700 | small (no path reads before batch 7) |
+| `loginServerChecks` | 709 | |
+| `loginServerWait` (NEAR and the MPC) | 5935 | 5820 |
+
+Per sign-in (ms): verify 2751 3007 1878 1630 2232; scopeCheck 449 484 477 515 475; chain 12807 11390 12284 12651
+11909; loginRtt 7644 6970 7564 8298 7560; loginServerChecks 1106 698 709 471 939; loginServerWait 5180 5556 6033 6591
+5935; appServerChain 520. Decrypt under 0.1 s.
+
+- A contract view read, 15 rounds each from Malaysia: `test.rpc.fastnear.com` 226 ms, `near-testnet.drpc.org` 248 ms,
+  `rpc.testnet.near.org` **3.2 to 3.7 s** on every call (waiting on the server).
+- The 4.7 s before the call: for a sign-in that opens a linked wallet (a member), the path is confirmed on both
+  providers side by side (`confirmPath`, D263), which waits for the slower one; an own wallet's sign-in has no such
+  read (D977, Part 1). sandbox-dev's second provider is swapped to dRPC (D977); re-measure after that deploy (15 rounds
+  per provider, one gasless guestbook write, five fresh sign-ins).
 
 ## Testnet measurements (sandbox-dev, 2026-10-27, real MPC)
 

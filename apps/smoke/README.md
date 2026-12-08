@@ -153,9 +153,9 @@ Login stages, in order:
 | `callbackBoot` | `/login/callback` | parsing and loading the callback script (`responseEnd` → script start) |
 | `callbackPrep` | `/login/callback` | taking the relay key and encrypting, until the relay POST is sent |
 | `relayHeld` | API (relay object) | how long the token sat in the slot before the vault's read answered (≈ 0 while it long-polls) |
-| `verify` | vault | RS256 and claims (and Google's JWKS fetch on a cold vault) |
+| `verify` | vault | RS256 and claims (and Google's JWKS fetch on a cold vault); for a Google sign-in in an app with email login, also google-match at the email issuer and any screen it leads to |
 | `scopeWait` | vault | the wait for the registry scope check (0 when it finished while the user was at Google) |
-| `chain` | vault | the BLS key, the counter-1 signature and `POST /v1/login` with any recovery (the ship gate's number) |
+| `chain` | vault | the reads that choose the path first (`get_identity` on `rpc`; for a member, a changed or unreadable pin, or a link made at this sign-in, the path confirmed on both NEAR providers side by side, D263, so the slower one sets the pace), a member's notice and its answer, the pin read, then the BLS key, the counter-1 signature and `POST /v1/login` with any recovery. `chain − loginRtt` is the part before the call (D977). The ship gate's number (2026-10-29) predates the reads before the call |
 | `decrypt` | vault | CKD decryption, pairing check, derivation v1 |
 | `finish` | vault | switching to the new session, revoking the replaced share (not awaited), starting the share and record (not awaited), the events |
 | `port` | partner page | the `hana_login` round trip minus the vault's own time (postMessage both ways, queueing) |

@@ -56,6 +56,12 @@ describe('auth page policies', () => {
     expect(authPageMetaCsp(two, 'export')).toContain(
       'connect-src https://hana-id-api-sandbox-dev.tingtc.workers.dev https://test.rpc.fastnear.com https://rpc.testnet.near.org https://www.googleapis.com',
     );
+    // sandbox-dev's own pair (D977): fastnear and dRPC, in the export window's and Passport Home's policies.
+    for (const page of ['export', 'home'] as const) {
+      const csp = authPageCsp(sandbox, page);
+      expect(csp, page).toContain('https://test.rpc.fastnear.com https://near-testnet.drpc.org');
+      expect(csp, page).not.toContain('rpc.testnet.near.org');
+    }
     // The same origin twice is listed once.
     expect(authPageMetaCsp({ ...two, rpcFallback: 'https://test.rpc.fastnear.com/other' }, 'export')).toContain(
       'connect-src https://hana-id-api-sandbox-dev.tingtc.workers.dev https://test.rpc.fastnear.com https://www.googleapis.com',

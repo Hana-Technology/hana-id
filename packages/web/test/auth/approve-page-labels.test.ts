@@ -96,17 +96,22 @@ describe('the approval page with partner labels (D896)', () => {
     }
   });
 
-  it('item 1, through the real page: the out-of-policy line and the test-app note come before the partner’s box; only the details after it', () => {
+  it('item 1, through the real page: the out-of-policy line comes before the partner’s box; only the details after it', () => {
     send(request({ partnerLabels: [PAYMENT_TEXT], autoApprove: { label: 'Coffee runs', active: true, reason: 'value_too_high' } }));
     const kids = [...document.querySelector('div.request')!.children];
     const box = kids.findIndex((c) => c.matches('div.partner-label'));
     expect(box).toBeGreaterThan(-1);
-    // Each present (an index of -1 would also be "less than": checked first), then above the box.
-    for (const sel of ['.note.out-of-policy', '.note.test-app']) {
+    // Present (an index of -1 would also be "less than": checked first), then above the box.
+    for (const sel of ['.note.out-of-policy']) {
       const at = kids.findIndex((c) => c.matches(sel));
       expect(at, sel).toBeGreaterThanOrEqual(0);
       expect(at, sel).toBeLessThan(box);
     }
+    // The test-app badge (2026-12-08): the badge in Journear's header, above everything; the note about the
+    // app in the fold, never in or after the partner's box.
+    expect(document.querySelector('header .test-app-badge')).not.toBeNull();
+    expect(document.querySelector('.note.test-app')).toBeNull();
+    expect(document.querySelector('p.test-app-details')?.closest('details')).not.toBeNull();
     expect(kids.slice(box + 1).map((c) => c.tagName.toLowerCase())).toEqual(['details']);
     // No alert of any kind, anywhere in the page, after the box (the buttons, their hint and the auto-approve stop
     // line are not alerts).

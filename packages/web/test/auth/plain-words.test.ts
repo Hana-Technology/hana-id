@@ -49,7 +49,12 @@ const FILES = [
  * Deliberate, by exact string: another wallet app's setting is called "testnet", so moving a NEAR account out names it
  * (in quotes, after the plain words).
  */
-const ALLOWED: ReadonlySet<string> = new Set(['NEAR’s test network (“testnet”)']);
+const ALLOWED: ReadonlySet<string> = new Set([
+  'NEAR’s test network (“testnet”)',
+  // The Tech Lead's word for a test app, 2026-12-08 ("sandbox/testnet is mainly tested internally and not real users"):
+  // Passport Home's row badge says "Sandbox" like the approval window's, and screen readers hear this, starting with it.
+  'Sandbox: test app',
+]);
 
 describe('plain words on the sign-in pages and Passport Home (D853)', () => {
   it('no sentence holds a banned word', () => {

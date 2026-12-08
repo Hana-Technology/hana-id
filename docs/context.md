@@ -3,7 +3,7 @@
 Carried over from the design conversation in wend-widget-demo (Oct 2026). Plan doc, login journey
 diagrams and SDK security page: internal documents (not in this repository).
 
-Last verified: 2026-12-08 for the section "Fresh sign-ins on the deployed demo, and the NEAR providers", its D979 note (branch `perf/signin-speed-safe`, from `next` @ `934eb5a4`, not merged, not deployed); 2026-12-08 for that section (branch `fix/sandbox-dev-drpc-fallback`, from `next` @ `56e9aed2`, not merged: today's sign-in stages beside October's, D977); 2026-11-13 for the billing line and the internal documents' links, reworded before the repository went public (branch `chore/pre-public-wording`, not merged, not deployed: no behaviour change); 2026-11-12 for the product's name and the launcher's label (branch `feat/journear-design`, not merged, not deployed, D765); 2026-11-05 for "Next steps" 7 and "Before mainnet" (branch `feat/sandbox-dev-dashboard-blocks`: the admin Worker and the watchdog email through SendGrid too, D401); 2026-11-04 for "Google email scope spike" (branch `feat/token-first-on`: the user's spike results, the D270 gate met); 2026-11-04 for the claim allow-list notes (branch `fix/sessions-allow-list`: always on, `REJECT_PII_ON_SESSIONS` retired, D271); 2026-11-02 against `develop` @ 1c6a124 and `docs/operations.md` (branch `docs/consistency-pass`: "Next
+Last verified: 2026-12-08 for the section "Fresh sign-ins on the deployed demo, and the NEAR providers", its D979 and D980 notes (branch `perf/signin-speed-safe`, from `next` @ `934eb5a4`, not merged, not deployed); 2026-12-08 for that section (branch `fix/sandbox-dev-drpc-fallback`, from `next` @ `56e9aed2`, not merged: today's sign-in stages beside October's, D977); 2026-11-13 for the billing line and the internal documents' links, reworded before the repository went public (branch `chore/pre-public-wording`, not merged, not deployed: no behaviour change); 2026-11-12 for the product's name and the launcher's label (branch `feat/journear-design`, not merged, not deployed, D765); 2026-11-05 for "Next steps" 7 and "Before mainnet" (branch `feat/sandbox-dev-dashboard-blocks`: the admin Worker and the watchdog email through SendGrid too, D401); 2026-11-04 for "Google email scope spike" (branch `feat/token-first-on`: the user's spike results, the D270 gate met); 2026-11-04 for the claim allow-list notes (branch `fix/sessions-allow-list`: always on, `REJECT_PII_ON_SESSIONS` retired, D271); 2026-11-02 against `develop` @ 1c6a124 and `docs/operations.md` (branch `docs/consistency-pass`: "Next
 steps" and "Before mainnet", the user-mail provider, the batch B status note). The dated sections below are records
 of their day; "Next steps" is the current list.
 
@@ -361,6 +361,10 @@ Per sign-in (ms): verify 2751 3007 1878 1630 2232; scopeCheck 449 484 477 515 47
   beside the token check and `get_identity` beside `get_config` (in `loginServerChecks`); `/v1/app`'s `get_config`
   beside `get_scope` (`appServerChain`); modulepreload links on the auth pages. Estimated: 0.5 to 1.5 s off a cold
   sign-in; the vault's path reads (1.28 s) are untouched (D263, D962). Re-measure with the next deploy.
+- D980 (same branch, approved by the Tech Lead 2026-12-08): the vault's path reads start beside google-match in one
+  round (`get_identity`; for a member this device opened before, both providers' confirmation and `get_account` too),
+  used only when google-match keeps the identity, adds no link and shows no screen, within 5 s. Estimated: about
+  0.15 to 0.3 s off each such Google sign-in, 0.5 to 0.9 s for a returning member. Not measured.
 
 ## Testnet measurements (sandbox-dev, 2026-10-27, real MPC)
 

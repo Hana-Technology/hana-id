@@ -56,7 +56,9 @@ export const LOGIN_TIMING_STAGES = [
   // Vault: `verify` the token check (with Google's JWKS fetch when it isn't cached: since D979 that fetch starts while
   // the user is at Google, so only what is left of it when the token arrives falls here) and, for a Google sign-in in
   // an app with email login, google-match at the email issuer and any screen it leads to (slot 1's read of the access
-  // token runs beside the token check, inside this stage, D979);
+  // token runs beside the token check, inside this stage, D979; and the path reads below start beside google-match,
+  // D980: the part of them done by then is hidden in this stage, only what is left falls in `chain`; laps between
+  // marks, so nothing is counted twice or negative);
   // `scopeWait` the wait for the registry scope check; `chain` everything from there to the CKD answer: the reads that
   // choose the path (`get_identity`, and for a member, a changed pin or a link made now, the same path confirmed on
   // both NEAR providers side by side, D263, so the slower provider sets the pace), a member's notice and its answer,

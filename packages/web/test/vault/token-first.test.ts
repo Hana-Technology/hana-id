@@ -372,7 +372,7 @@ describe('a cancel on Google’s screen (D341): the vault keeps waiting; a close
       t.browser.timers.advance(5 * 60_000);
       expect((await pending).error).toMatchObject({ code: 'login_timeout', data: { stage: 'pending' } });
       // The abort-aware read (fix/abandoned-login-freeze) is over: no more relay polls after the end.
-      const reads = () => b.backend.calls.filter((c) => c.path.startsWith('/v1/login-relay/') && c.method !== 'POST').length;
+      const reads = () => b.backend.calls.filter((c) => c.path === '/v1/login-relay' && c.method !== 'POST').length;
       await new Promise((r) => setTimeout(r, 30));
       const after = reads();
       // The popup's close write after the login ended lands in a slot nobody reads.

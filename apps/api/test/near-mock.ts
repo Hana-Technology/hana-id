@@ -66,6 +66,8 @@ export class NearMock {
   defaultNonce = 100n;
   /** `block` answers this height and gas price (yocto per gas). */
   height = 1000;
+  /** The final block's own time (ms) in `block`'s `timestamp_nanosec`; null: the time of the read (a fresh block). */
+  finalBlockTimeMs: number | null = null;
   gasPrice = '100000000';
   /** Accounts that don't exist (implicit ones until an activation Transfer reaches them). */
   readonly missingAccounts = new Set<string>();
@@ -181,7 +183,16 @@ export class NearMock {
         return hold ? hold.then(() => reply) : Promise.resolve(reply);
       }
       case 'block':
-        return this.afterRead({ result: { header: { hash: params.finality === 'final' ? this.finalBlockHash : this.blockHash, height: this.height, gas_price: this.gasPrice } } });
+        return this.afterRead({
+          result: {
+            header: {
+              hash: params.finality === 'final' ? this.finalBlockHash : this.blockHash,
+              height: this.height,
+              gas_price: this.gasPrice,
+              timestamp_nanosec: String(BigInt(this.finalBlockTimeMs ?? Date.now()) * 1_000_000n),
+            },
+          },
+        });
       case 'send_tx':
         this.waitUntil.push({ method, waitUntil: params.wait_until });
         return this.sendTx(params);

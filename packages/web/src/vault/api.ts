@@ -7,6 +7,8 @@
 // Nothing here logs a body.
 import {
   ApiError,
+  LOGIN_RELAY_PATH,
+  RELAY_ID_HEADER,
   type AppConfig,
   type CkdResult,
   type CreateSessionBody,
@@ -179,13 +181,14 @@ export class VaultApi {
   }
 
   /**
-   * GET /v1/login-relay/<relayId>?wait=… with the read key. Not app-gated (no x-hana-key). 200 consumes the slot; 204 is
-   * "still empty"; 403 relay_forbidden and 410 relay_gone throw ApiError.
+   * GET /v1/login-relay?wait=… with the slot's id in `x-hana-relay-id` and the read key (D984: one URL for every slot,
+   * so the browser keeps its preflight; the id is in no URL). Not app-gated (no x-hana-key). 200 consumes the slot; 204
+   * is "still empty"; 403 relay_forbidden and 410 relay_gone throw ApiError.
    */
   async relayRead(relayId: string, relayReadKey: Uint8Array, waitS: number, signal?: AbortSignal): Promise<RelayRead> {
-    const res = await this.fetchFn(`${this.base}/v1/login-relay/${relayId}?wait=${waitS}`, {
+    const res = await this.fetchFn(`${this.base}${LOGIN_RELAY_PATH}?wait=${waitS}`, {
       method: 'GET',
-      headers: { 'x-hana-relay-key': base64UrlEncode(relayReadKey) },
+      headers: { [RELAY_ID_HEADER]: relayId, 'x-hana-relay-key': base64UrlEncode(relayReadKey) },
       credentials: 'omit',
       cache: 'no-store',
       referrerPolicy: 'no-referrer',
@@ -199,13 +202,14 @@ export class VaultApi {
   }
 
   /**
-   * POST /v1/login-relay/<relayId>: the vault's follow-up notice to its login popup (build plan batch 8b), ciphertext
-   * under the login's relayKey. Not app-gated. Throws ApiError (409 relay_used, …) or a network error.
+   * POST /v1/login-relay with the slot's id in `x-hana-relay-id` (D984): the vault's follow-up notice to its login popup
+   * (build plan batch 8b), ciphertext under the login's relayKey. Not app-gated. Throws ApiError (409 relay_used, …) or
+   * a network error.
    */
   async relayWrite(relayId: string, value: RelayCiphertext): Promise<void> {
-    const res = await this.fetchFn(`${this.base}/v1/login-relay/${relayId}`, {
+    const res = await this.fetchFn(`${this.base}${LOGIN_RELAY_PATH}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', [RELAY_ID_HEADER]: relayId },
       body: JSON.stringify({ iv: value.iv, ct: value.ct }),
       credentials: 'omit',
       cache: 'no-store',

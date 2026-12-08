@@ -11,6 +11,13 @@ export const error = (status: number, code: string, message: string, data?: Reco
   json(status, { error: message, code, ...(data ? { data } : {}) }, headers);
 
 /**
+ * How long a browser may keep a preflight's answer (D984; 600 before it): Chromium's cap, 2 h (Firefox caps at 24 h,
+ * Safari at 600 s). Only the two Journear origins are ever allowed (the auth pages, the vault), and every real request
+ * is still judged on its own: its Origin, and the app it names read through the API each time.
+ */
+export const CORS_MAX_AGE_S = 7200;
+
+/**
  * CORS for one checked origin (or `*` for the public key documents). No credentials: the issuer never sets cookies (D70).
  * `retry-after` is exposed: browsers hide a non-safelisted response header from a cross-origin page unless it is named
  * here, and the vault waits google-match's `retry-after` (D265), the auth page its `start`/`resend` ones.
@@ -21,7 +28,7 @@ export function corsHeaders(origin: string): Record<string, string> {
     'access-control-allow-methods': origin === '*' ? 'GET, OPTIONS' : 'POST, OPTIONS',
     'access-control-allow-headers': 'content-type',
     'access-control-expose-headers': 'retry-after',
-    'access-control-max-age': '600',
+    'access-control-max-age': String(CORS_MAX_AGE_S),
     ...(origin === '*' ? {} : { vary: 'Origin' }),
   };
 }

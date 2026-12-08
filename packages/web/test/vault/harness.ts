@@ -249,6 +249,15 @@ export interface ApiCall {
 
 type Handler = (call: ApiCall) => Response | Promise<Response | undefined> | undefined;
 
+/** The relay slot a call names on the fixed route (D984): its x-hana-relay-id, when well formed; else null. */
+export function relaySlotOf(call: Pick<ApiCall, 'path' | 'headers'>): string | null {
+  const id = call.headers['x-hana-relay-id'];
+  return call.path === '/v1/login-relay' && id !== undefined && /^[A-Za-z0-9_-]{43}$/u.test(id) ? id : null;
+}
+
+/** Whether a call is a relay read (GET) or write (POST) of slot `id`. */
+export const isRelayCall = (call: Pick<ApiCall, 'path' | 'headers' | 'method'>, id: string, method: 'GET' | 'POST'): boolean => call.method === method && relaySlotOf(call) === id;
+
 const json = (status: number, body: unknown): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 export const apiError = (status: number, code: string, extra: Record<string, unknown> = {}): Response => json(status, { error: code, code, requestId: 'rq', ...extra });
 
@@ -640,12 +649,16 @@ export class FakeBackend {
       }
       return apiError(422, 'contract_rejected', { reason: 'no_such_member' });
     }
-    if (call.path.startsWith('/v1/login-relay/') && call.method === 'POST') {
-      const relayId = call.path.slice('/v1/login-relay/'.length);
+    // The relay's fixed route only (D984): the slot's id in x-hana-relay-id, never in the path. The API still answers
+    // `/v1/login-relay/<id>` for pages built before it; this vault must not use it, so here that path is a 404.
+    if (call.path === '/v1/login-relay' && call.method === 'POST') {
+      const relayId = relaySlotOf(call);
+      if (relayId === null) return apiError(400, 'bad_relay_id');
       return this.writeRelayValue(relayId, b as { iv: string; ct: string }) ? new Response(null, { status: 204 }) : apiError(409, 'relay_used');
     }
-    if (call.path.startsWith('/v1/login-relay/')) {
-      const relayId = call.path.slice('/v1/login-relay/'.length);
+    if (call.path === '/v1/login-relay') {
+      const relayId = relaySlotOf(call);
+      if (relayId === null) return apiError(400, 'bad_relay_id');
       const key = call.headers['x-hana-relay-key'];
       if (signal?.aborted) {
         this.abortedRelayReads += 1;

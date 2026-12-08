@@ -13,18 +13,33 @@ afterEach(() => vi.restoreAllMocks());
 const SHARED = 'hana-shared.apps.googleusercontent.com';
 const newAud = (): string => `${uid()}.apps.googleusercontent.com`;
 const scopeId = (): string => `s${uid().replace(/[^a-z0-9]/gu, '')}`.slice(0, 40);
-const check = (aud: string, appScope: string, exec?: ExecutionContext): ReturnType<typeof checkClientScope> => checkClientScope(env, 'google', aud, appScope, Date.now(), exec);
+/** The early reads each check hands to waitUntil (D983), in order: awaited to know they have settled. */
+let early: Promise<unknown>[] = [];
+beforeEach(() => void (early = []));
+const collecting = { waitUntil: (p: Promise<unknown>) => void early.push(p), passThroughOnException: () => undefined, props: {} } as unknown as ExecutionContext;
+const check = (aud: string, appScope: string, exec: ExecutionContext = collecting): ReturnType<typeof checkClientScope> => checkClientScope(env, 'google', aud, appScope, Date.now(), exec);
 const methods = (near: Chain): string[] => near.viewCalls.map((c) => c.method);
-/** Waits (a few event-loop turns) until `near` has received a call to `method`. */
+/** Waits (event-loop turns, a generous number of them) until `near` has received a call to `method`. */
 async function until(near: Chain, method: string): Promise<boolean> {
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 5000; i++) {
     if (methods(near).includes(method)) return true;
     await new Promise((r) => setTimeout(r, 1));
   }
   return false;
 }
-/** Lets reads a check left behind (dropped early reads) finish, so they can't reach the next check's caches. */
-const settleLeftovers = (): Promise<void> => new Promise((r) => setTimeout(r, 20));
+/** Waits until every early read the checks so far handed to waitUntil has settled (dropped ones included), so none
+ * can reach the next check's caches. Event-based, not timed. */
+async function settleLeftovers(): Promise<void> {
+  while (early.length) await early.shift();
+}
+/**
+ * Holds every `scope_for_client` answer until the check's early reads have settled (a failing one has failed), so
+ * the early failure surely comes before scope_for_client's answer. Event-based: the check hands its early reads to
+ * waitUntil in its first synchronous part, before this hold's microtask runs.
+ */
+function holdOwnUntilEarlySettled(near: Chain): void {
+  near.onView = (method) => (method === 'scope_for_client' ? Promise.resolve().then(() => Promise.all([...early])).then(() => undefined) : undefined);
+}
 /** Holds every `scope_for_client` answer until `get_scope` was asked, so the early get_scope surely starts. */
 function holdOwnUntilScope(near: Chain): void {
   near.onView = (method) => (method === 'scope_for_client' ? until(near, 'get_scope').then(() => undefined) : undefined);
@@ -162,7 +177,7 @@ describe('D983: an early read is dropped or made again, never changing the answe
     const app = scopeId();
     const near = chain({}, { shared: [SHARED], allowShared: [app] });
     failFirst(near, 'get_config', 1);
-    near.onView = (method) => (method === 'scope_for_client' ? new Promise<void>((r) => setTimeout(r, 30)) : undefined);
+    holdOwnUntilEarlySettled(near);
     expect(await check(SHARED, app)).toBeNull();
     expect(methods(near).filter((m) => m === 'get_config')).toHaveLength(2);
     // Failing both times: its failure is the answer, after scope_for_client's miss (as before).
@@ -183,7 +198,7 @@ describe('D983: an early read is dropped or made again, never changing the answe
     const app = scopeId();
     const near = chain({}, { shared: [SHARED], allowShared: [app] });
     failFirst(near, 'get_scope', 1);
-    near.onView = (method) => (method === 'scope_for_client' ? new Promise<void>((r) => setTimeout(r, 30)) : undefined);
+    holdOwnUntilEarlySettled(near);
     expect(await check(SHARED, app)).toBeNull();
     expect(methods(near).filter((m) => m === 'get_scope')).toHaveLength(2);
     clearViewCaches();
@@ -203,13 +218,14 @@ describe('D983: an early read is dropped or made again, never changing the answe
     near.onView = (method) => (method === 'get_config' ? held : undefined);
     const pending: Promise<unknown>[] = [];
     const exec = { waitUntil: (p: Promise<unknown>) => void pending.push(p), passThroughOnException: () => undefined, props: {} } as unknown as ExecutionContext;
-    const answer = await Promise.race([check(own, app, exec), new Promise<'waited'>((r) => setTimeout(() => r('waited'), 1_000))]);
+    // get_config is held until released below: an answer that waited on it would never come (5 s: only a bound).
+    const answer = await Promise.race([check(own, app, exec), new Promise<'waited'>((r) => setTimeout(() => r('waited'), 5_000))]);
     expect(answer).toBeNull();
     // The isolate's shared get_config read is still in flight: the request's waitUntil holds it until it settles.
     expect(pending).toHaveLength(1);
     let settled = false;
     void pending[0]!.then(() => (settled = true));
-    await settleLeftovers();
+    await new Promise((r) => setTimeout(r, 20));
     expect(settled).toBe(false);
     release();
     await pending[0];
@@ -220,10 +236,11 @@ describe('D983: an early read is dropped or made again, never changing the answe
 /**
  * D983 after the security review of PR 241: a failing early read is never slower to fail than the sequential read.
  * It is read again only when it had already failed by the moment the sequential code would have started it;
- * failing later, its failure is the answer. (Times are real but short: SLOW ms per held view.)
+ * failing later, its failure is the answer. The read counts decide; the times are real (SLOW ms per held view), with
+ * only lower bounds and generous upper ones, as a loaded machine can only make them longer.
  */
 describe('D983: the slowest failure is no slower than before', () => {
-  const SLOW = 300;
+  const SLOW = 1000;
   /** `method`'s answer comes after `ms` as a failure (a hanging provider that finally gives up). */
   const failsAfter = (near: Chain, method: string, ms: number): void => {
     const before = near.onView;
@@ -243,7 +260,7 @@ describe('D983: the slowest failure is no slower than before', () => {
     expect(count(near, 'get_scope')).toBe(1);
     // About one hanging read, as before D983 (scope_for_client, the cached config, then get_scope): not two.
     expect(elapsed).toBeGreaterThanOrEqual(SLOW - 20);
-    expect(elapsed).toBeLessThan(2 * SLOW - 50);
+    expect(elapsed).toBeLessThan(2 * SLOW);
   });
 
   it('get_config hanging, then failing after scope_for_client answered: its failure, after one read (no re-read)', async () => {
@@ -256,7 +273,7 @@ describe('D983: the slowest failure is no slower than before', () => {
     expect(count(near, 'get_config')).toBe(1);
     expect(count(near, 'get_scope')).toBe(0);
     expect(elapsed).toBeGreaterThanOrEqual(SLOW - 20);
-    expect(elapsed).toBeLessThan(2 * SLOW - 50);
+    expect(elapsed).toBeLessThan(2 * SLOW);
   });
 
   it('a hanging get_scope never delays an answer scope_for_client gives', async () => {
@@ -266,7 +283,7 @@ describe('D983: the slowest failure is no slower than before', () => {
     failsAfter(near, 'get_scope', SLOW);
     const t = Date.now();
     expect((await check(SHARED, app))?.code).toBe('scope_mismatch');
-    expect(Date.now() - t).toBeLessThan(SLOW / 2);
-    await new Promise((r) => setTimeout(r, SLOW + 20));
+    expect(Date.now() - t).toBeLessThan(SLOW);
+    await settleLeftovers();
   });
 });

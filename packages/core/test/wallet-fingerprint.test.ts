@@ -556,7 +556,7 @@ describe('the module\'s place', () => {
     expect(readFileSync(join(core, 'tsconfig.build.json'), 'utf8')).toMatch(/"exclude": \[[^\]]*"src\/wallet-fingerprint"/u);
   });
 
-  it('nothing imports it but its tests and the API (piece 3); the vault takes it up in piece 4', () => {
+  it('nothing imports it but its tests, the API (piece 3) and the vault (piece 4a: vault code only, never the partner client)', () => {
     const users: string[] = [];
     const walk = (d: string) => {
       for (const f of readdirSync(d)) {
@@ -569,8 +569,12 @@ describe('the module\'s place', () => {
     for (const d of ['apps', 'packages', 'scripts']) walk(join(root, d));
     const outside = users.filter((u) => !u.startsWith('packages/core/src/wallet-fingerprint/'));
     expect(outside.filter((u) => u.startsWith('packages/core/')).sort()).toEqual(['packages/core/test/wallet-fingerprint-messages.test.ts', 'packages/core/test/wallet-fingerprint.test.ts']);
-    expect(outside.filter((u) => !u.startsWith('packages/core/') && !u.startsWith('apps/api/src/') && !u.startsWith('apps/api/test/'))).toEqual([]);
+    // The vault's early check (piece 4a) is in the pages build only: the published SDK (packages/web/tsconfig.build.json,
+    // the partner client) must not reach it, since this subpath is left out of the published core.
+    const allowed = ['apps/api/src/', 'apps/api/test/', 'packages/web/src/vault/early-', 'packages/web/test/vault/early-'];
+    expect(outside.filter((u) => !u.startsWith('packages/core/') && !allowed.some((a) => u.startsWith(a)))).toEqual([]);
     expect(outside.some((u) => u.startsWith('apps/api/src/'))).toBe(true);
+    expect(outside.some((u) => u.startsWith('packages/web/src/vault/'))).toBe(true);
     expect(files(join(core, 'src', 'wallet-fingerprint')).map((f) => relative(core, f)).sort()).toEqual(['src/wallet-fingerprint/fingerprint.ts', 'src/wallet-fingerprint/index.ts', 'src/wallet-fingerprint/messages.ts']);
   });
 });

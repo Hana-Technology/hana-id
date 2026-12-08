@@ -1,0 +1,364 @@
+// D982 piece 4a through the whole vault: instant sign-in's early check beside a real (fake-backed) sign-in. Off unless
+// GET /v1/app says `earlyAddresses: true`: then not one extra request. On: the lookup, the two providers' fingerprint
+// reads, and after the key the confirm or the withdrawal, all in the background; the sign-in itself never waits for any
+// of it, never fails because of it, and answers exactly what it answers today. Fail-closed checks: never retried.
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { base64Decode, ckdAppId, decryptCkd, deriveWalletAddresses, extractPrk, fromUtf8, identityKey, newAppKey } from '@hana-id/core';
+import type { RelayPayload } from '@hana-id/core';
+import { FINGERPRINT_CHAINS, type FingerprintChain, verifyWalletLookup, verifyWalletWithdraw, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
+import type { HanaEnv } from '../../src/hana-env.ts';
+import { EARLY_MARKS, type EarlyOutcome, type EarlyResult } from '../../src/vault/early-signin.ts';
+import {
+  APP_ID,
+  Browser,
+  EMAIL_ENV,
+  EMAIL_SUB,
+  ENV,
+  type EmailIssuer,
+  type Google,
+  RPC_FALLBACK,
+  SCOPE,
+  SUB,
+  type Tab,
+  apiError,
+  emailIssuer,
+  enableEmail,
+  google,
+  login,
+  mpcAnswer,
+  persisted,
+  popupHello,
+  readyTab,
+  tokenClaims,
+} from './harness.ts';
+
+let g: Google;
+let issuer: EmailIssuer;
+const tabs: Tab[] = [];
+beforeAll(async () => {
+  [g, issuer] = await Promise.all([google(), emailIssuer()]);
+});
+afterEach(() => {
+  for (const t of tabs.splice(0)) {
+    t.close();
+    t.browser.timers.dispose();
+  }
+});
+
+const ENV2: HanaEnv = Object.freeze({ ...ENV, rpcFallback: RPC_FALLBACK });
+const G = { provider: 'google', sub: SUB };
+const PATH = `${SCOPE}#google#${SUB}#0`;
+const hex = (r: { provider: string; sub: string }) => Buffer.from(identityKey(SCOPE, r.provider, r.sub)).toString('hex');
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const salt = (c: FingerprintChain) => new Uint8Array(32).fill(FINGERPRINT_CHAINS.indexOf(c) + 11);
+const saltHex = (c: FingerprintChain) => Buffer.from(salt(c)).toString('hex');
+const EARLY_ROUTES = ['/v1/wallets/lookup', '/v1/wallets/fingerprints/confirm', '/v1/wallets/fingerprints/withdraw', '/v1/wallets/early-addresses/discarded'];
+
+/** The addresses the key for `path` derives (the fake MPC's answer). */
+function walletOf(path: string) {
+  const key = newAppKey();
+  return deriveWalletAddresses(extractPrk(decryptCkd(mpcAnswer(key.publicKey.AppPublicKeyPV.pk1, path), key.a, ckdAppId(ENV.signer, path), ENV.ckdNetworkKey)));
+}
+const KEY = walletOf(PATH);
+const WRONG = walletOf(`${SCOPE}#google#someone-else#0`);
+
+const entries = (addresses: Record<FingerprintChain, string>) =>
+  FINGERPRINT_CHAINS.map((chain) => ({ chain, entry: Array.from(walletFingerprint({ signer: ENV.signer, path: PATH, generation: 1, derivationVersion: 1, chain, address: addresses[chain], salt: salt(chain) })) }));
+
+/**
+ * A returning user whose wallet has fingerprint records: on both providers (`chain`) and in the API (`lookup`), with
+ * `state`. Reports what the early routes were sent; `early` switches GET /v1/app's `earlyAddresses` on.
+ */
+function returning(o: { early?: unknown; state?: 'on_chain' | 'confirmed'; recorded?: Record<FingerprintChain, string>; lookupStatus?: number } = {}) {
+  const b = new Browser();
+  b.backend.opened.add(hex(G));
+  if (o.early !== undefined) b.backend.app = { ...b.backend.app, earlyAddresses: o.early };
+  const recorded = o.recorded ?? KEY;
+  const view = { generation: 1, entries: entries(recorded) };
+  for (const endpoint of [ENV.rpc, RPC_FALLBACK]) b.backend.viewLies.set(endpoint, (method) => (method === 'get_wallet_fingerprints' ? view : undefined));
+  const sent: { path: string; body: Record<string, unknown> }[] = [];
+  b.backend.overrides.set('/v1/wallets/lookup', (call) => {
+    sent.push({ path: call.path, body: call.body as Record<string, unknown> });
+    if (o.lookupStatus) return Promise.resolve(apiError(o.lookupStatus, 'unavailable'));
+    return Promise.resolve(json(200, { known: true, path: PATH, generation: 1, memberPinRule: false, entries: FINGERPRINT_CHAINS.map((chain) => ({ chain, address: recorded[chain], salt: saltHex(chain), state: o.state ?? 'confirmed' })), requestId: 'rq' }));
+  });
+  for (const route of EARLY_ROUTES.slice(1)) {
+    b.backend.overrides.set(route, (call) => {
+      sent.push({ path: call.path, body: call.body as Record<string, unknown> });
+      const body = call.body as Record<string, unknown>;
+      return Promise.resolve(json(200, route.endsWith('confirm') ? { confirmed: Object.keys(body.addresses as object) } : { reported: true }));
+    });
+  }
+  return { b, sent };
+}
+
+/**
+ * The fake sign-in is faster than any real one (no MPC, no chain): /v1/login is held until the early check has ended
+ * (its `checked` mark), as a real derivation's seconds would. Off, or with no second provider, nothing is held.
+ */
+async function tab(b: Browser, o: { results?: EarlyResult[]; outcomes?: EarlyOutcome[]; marks?: string[] } = {}): Promise<Tab> {
+  let checked!: () => void;
+  const done = new Promise<void>((r) => (checked = r));
+  let started = false;
+  b.backend.overrides.set('/v1/login', async () => {
+    if (started) await done;
+    await new Promise((r) => setTimeout(r, 5));
+    return undefined;
+  });
+  const t = await readyTab(b, {
+    googleJwk: g.jwk,
+    env: ENV2,
+    options: {
+      earlyObserver: { onResult: (r) => o.results?.push(r), onOutcome: (x) => o.outcomes?.push(x) },
+      earlyMark: (n) => {
+        o.marks?.push(n);
+        if (n === EARLY_MARKS.start) started = true;
+        if (n === EARLY_MARKS.checked) checked();
+      },
+    },
+  });
+  tabs.push(t);
+  return t;
+}
+
+const until = async (t: Tab, check: () => boolean, what: string) => t.waitUntil(check, what);
+const fingerprintReads = (b: Browser) => b.backend.rpcCalls.filter((c) => c.params.method_name === 'get_wallet_fingerprints');
+const earlyCalls = (b: Browser) => b.backend.calls.filter((c) => EARLY_ROUTES.includes(c.path));
+const addressesOf = (reply: { result?: unknown }) => (reply.result as { addresses: Record<string, string> }).addresses;
+
+describe('instant sign-in off (no `earlyAddresses: true`)', { retry: 0 }, () => {
+  it('not one extra request, no hook called, no mark; the sign-in answers as today', async () => {
+    const runs: { api: string[]; rpc: string[]; addresses: Record<string, string> }[] = [];
+    for (const early of [undefined, false, 'true', 1, null]) {
+      const { b } = returning({ early });
+      const results: EarlyResult[] = [];
+      const outcomes: EarlyOutcome[] = [];
+      const marks: string[] = [];
+      const t = await tab(b, { results, outcomes, marks });
+      const { reply } = await login(t, g);
+      expect(reply.error).toBeUndefined();
+      // The sign-in's own background requests, done.
+      await until(t, () => b.backend.count('/v1/wallets/record') === 1 && b.backend.count('/v1/vault/shares') === 1, 'the record and the share');
+      await new Promise((r) => setTimeout(r, 20));
+      expect(earlyCalls(b)).toEqual([]);
+      expect(fingerprintReads(b)).toEqual([]);
+      expect([results, outcomes, marks]).toEqual([[], [], []]);
+      // Sorted: background requests (the wallet record, the share) may finish in either order.
+      runs.push({ api: b.backend.calls.map((c) => `${c.method} ${c.path}`).sort(), rpc: b.backend.rpcCalls.map((c) => `${c.endpoint} ${(c.params.method_name as string | undefined) ?? c.method}`).sort(), addresses: addressesOf(reply) });
+    }
+    // Every off form makes exactly the same requests and gives the same wallet.
+    for (const r of runs.slice(1)) expect(r).toEqual(runs[0]);
+    expect(runs[0]!.addresses).toMatchObject({ stellar: KEY.stellar, evm: KEY.evm });
+  });
+
+  it('on, the switch adds only the early requests', async () => {
+    const settled = async (b: Browser) => {
+      const t = await tab(b);
+      await login(t, g);
+      await until(t, () => b.backend.count('/v1/wallets/record') === 1 && b.backend.count('/v1/vault/shares') === 1, 'the record and the share');
+      await new Promise((r) => setTimeout(r, 20));
+    };
+    const off = returning();
+    await settled(off.b);
+    const on = returning({ early: true });
+    await settled(on.b);
+    const extra = (x: string[], y: string[]) => {
+      const left = [...y];
+      for (const v of x) left.splice(left.indexOf(v), left.includes(v) ? 1 : 0);
+      return left.sort();
+    };
+    const api = (b: Browser) => b.backend.calls.map((c) => c.path);
+    const rpc = (b: Browser) => b.backend.rpcCalls.map((c) => `${c.endpoint} ${(c.params.method_name as string | undefined) ?? c.method}`);
+    expect(extra(api(off.b), api(on.b))).toEqual(['/v1/wallets/lookup']);
+    // The identity and the fingerprints on each provider alone (the identity read of today's sign-in stays).
+    expect(extra(rpc(off.b), rpc(on.b))).toEqual([`${ENV.rpc} get_identity`, `${ENV.rpc} get_wallet_fingerprints`, `${RPC_FALLBACK} get_identity`, `${RPC_FALLBACK} get_wallet_fingerprints`].sort());
+  });
+});
+
+describe('instant sign-in on', { retry: 0 }, () => {
+  it('a returning wallet: the lookup signed by this sign-in’s session key; the result handed over at `chain`; `confirmed` after the key; the sign-in unchanged', async () => {
+    const results: EarlyResult[] = [];
+    const outcomes: EarlyOutcome[] = [];
+    const marks: string[] = [];
+    const { b, sent } = returning({ early: true });
+    const t = await tab(b, { results, outcomes, marks });
+    const { reply, token } = await login(t, g);
+    expect(addressesOf(reply)).toMatchObject({ stellar: KEY.stellar, evm: KEY.evm });
+    await until(t, () => outcomes.length === 1, 'the outcome');
+    const lookup = sent.find((s) => s.path === '/v1/wallets/lookup')!.body;
+    const loginBody = b.backend.calls.find((c) => c.path === '/v1/login')!.body as Record<string, unknown>;
+    // The same session the sign-in opens: its key, expiry, salt and uses; the token exactly as sent to /v1/login.
+    for (const k of ['sessionPublicKey', 'expiresAtMs', 'salt', 'maxUses', 'keyIndex', 'jwt'] as const) expect(lookup[k]).toEqual(loginBody[k]);
+    expect(lookup.jwt).toBe(token);
+    const ctx = { env: ENV.name, signer: ENV.signer, appId: APP_ID, scopeId: SCOPE, sessionPublicKey: Uint8Array.from(lookup.sessionPublicKey as number[]), issuedAtMs: lookup.issuedAtMs as number };
+    expect(verifyWalletLookup(ctx, token, Uint8Array.from(lookup.signature as number[]))).toBe(true);
+    expect(results).toHaveLength(1);
+    const r = results[0]!;
+    expect(r.kind === 'found' && r.addresses.map((a) => [a.chain, a.unverifiedAddress, a.recordState, a.displayable])).toEqual(FINGERPRINT_CHAINS.map((c) => [c, KEY[c], 'confirmed', true]));
+    expect(outcomes[0]).toMatchObject({ kind: 'confirmed', chains: [...FINGERPRINT_CHAINS] });
+    expect(fingerprintReads(b).map((c) => c.endpoint).sort()).toEqual([ENV.rpc, RPC_FALLBACK].sort());
+    expect(marks).toEqual([EARLY_MARKS.start, EARLY_MARKS.checked, EARLY_MARKS.released, EARLY_MARKS.settled]);
+    // Records already confirmed: no confirm.
+    expect(sent.map((s) => s.path)).toEqual(['/v1/wallets/lookup']);
+  });
+
+  it('records only `on_chain`: the confirm follows the sign-in, in the background, signed', async () => {
+    const outcomes: EarlyOutcome[] = [];
+    const { b, sent } = returning({ early: true, state: 'on_chain' });
+    const t = await tab(b, { outcomes });
+    await login(t, g);
+    await until(t, () => sent.some((s) => s.path === '/v1/wallets/fingerprints/confirm'), 'the confirm');
+    const c = sent.find((s) => s.path === '/v1/wallets/fingerprints/confirm')!.body;
+    expect(c.addresses).toEqual({ stellar: KEY.stellar, evm: KEY.evm, near: KEY.near });
+    const loginBody = b.backend.calls.find((x) => x.path === '/v1/login')!.body as Record<string, unknown>;
+    expect(c.sessionPublicKey).toEqual(loginBody.sessionPublicKey);
+  });
+
+  it('a mismatch with nothing shown: the sign-in finishes with the key’s addresses; the withdrawal names the key’s address; the next sign-in on this page makes no lookup', async () => {
+    const outcomes: EarlyOutcome[] = [];
+    const { b, sent } = returning({ early: true, recorded: { ...KEY, evm: WRONG.evm } });
+    const t = await tab(b, { outcomes });
+    const { reply } = await login(t, g);
+    expect(addressesOf(reply)).toMatchObject({ stellar: KEY.stellar, evm: KEY.evm });
+    await until(t, () => sent.some((s) => s.path === '/v1/wallets/fingerprints/withdraw'), 'the withdrawal');
+    expect(outcomes).toMatchObject([{ kind: 'mismatch', chains: ['evm'], refuse: false }]);
+    const w = sent.find((s) => s.path === '/v1/wallets/fingerprints/withdraw')!.body;
+    expect(w).toMatchObject({ chain: 'evm', address: KEY.evm, sentToPage: false, shownInWindow: false });
+    const lookup = sent[0]!.body;
+    const ctx = { env: ENV.name, signer: ENV.signer, appId: APP_ID, scopeId: SCOPE, sessionPublicKey: Uint8Array.from(w.sessionPublicKey as number[]), issuedAtMs: w.issuedAtMs as number };
+    expect(verifyWalletWithdraw(ctx, { chain: 'evm', address: KEY.evm, sentToPage: false, shownInWindow: false }, Uint8Array.from(w.signature as number[]))).toBe(true);
+    expect(w.sessionPublicKey).toEqual(lookup.sessionPublicKey);
+    expect(sent.some((s) => s.path === '/v1/wallets/early-addresses/discarded')).toBe(false);
+    const before = earlyCalls(b).length;
+    const fpBefore = fingerprintReads(b).length;
+    await t.request('hana_logout');
+    await login(t, g);
+    expect(earlyCalls(b).length).toBe(before);
+    expect(fingerprintReads(b).length).toBe(fpBefore);
+  });
+
+  it('the providers disagree about an entry: nothing handed over; the sign-in as today', async () => {
+    const results: EarlyResult[] = [];
+    const { b } = returning({ early: true });
+    b.backend.viewLies.set(RPC_FALLBACK, (m) => (m === 'get_wallet_fingerprints' ? { generation: 1, entries: entries({ ...KEY, near: WRONG.near }) } : undefined));
+    const t = await tab(b, { results });
+    const { reply } = await login(t, g);
+    expect(addressesOf(reply)).toMatchObject({ evm: KEY.evm });
+    // Two chains still agree on both providers: only those are handed over.
+    expect(results.map((r) => r.kind === 'found' && r.addresses.map((a) => a.chain))).toEqual([['stellar', 'evm']]);
+  });
+
+  it('the second provider down: nothing handed over (never one provider alone); the sign-in as today', async () => {
+    const results: EarlyResult[] = [];
+    const outcomes: EarlyOutcome[] = [];
+    const { b } = returning({ early: true });
+    b.backend.rpcDown.add(RPC_FALLBACK);
+    const t = await tab(b, { results, outcomes });
+    const { reply } = await login(t, g);
+    expect(reply.error).toBeUndefined();
+    expect(addressesOf(reply)).toMatchObject({ evm: KEY.evm });
+    expect([results, outcomes]).toEqual([[], []]);
+  });
+
+  it('the lookup refused or failing: nothing handed over; the sign-in as today', async () => {
+    for (const status of [500, 503, 429, 400]) {
+      const results: EarlyResult[] = [];
+      const { b } = returning({ early: true, lookupStatus: status });
+      const t = await tab(b, { results });
+      const { reply } = await login(t, g);
+      expect(reply.error).toBeUndefined();
+      expect(results).toEqual([]);
+    }
+  });
+
+  it('a lookup that never answers: the sign-in doesn’t wait for it', async () => {
+    const results: EarlyResult[] = [];
+    const { b } = returning({ early: true });
+    b.backend.overrides.set('/v1/wallets/lookup', (call) => new Promise<Response>((_, reject) => call.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))));
+    const t = await tab(b, { results });
+    const { reply } = await login(t, g);
+    expect(reply.error).toBeUndefined();
+    expect(results).toEqual([]);
+  });
+
+  it('no second provider in the env: no early request at all', async () => {
+    const { b } = returning({ early: true });
+    const t = await readyTab(b, { googleJwk: g.jwk, env: ENV });
+    tabs.push(t);
+    await login(t, g);
+    expect(earlyCalls(b)).toEqual([]);
+    expect(fingerprintReads(b)).toEqual([]);
+  });
+});
+
+describe('instant sign-in on, a member (D980’s reads shared)', { retry: 0 }, () => {
+  const E = { provider: 'email', sub: EMAIL_SUB };
+  const ROOT_PATH = `${SCOPE}#email#${EMAIL_SUB}#0`;
+  const ROOT_KEY = walletOf(ROOT_PATH);
+  const reads = (b: Browser, method: string, who: { provider: string; sub: string }) =>
+    b.backend.rpcCalls.filter((c) => {
+      if (c.params.method_name !== method) return false;
+      const args = JSON.parse(fromUtf8(base64Decode(c.params.args_base64 as string))) as { provider: string; sub: string };
+      return args.provider === who.provider && args.sub === who.sub;
+    }).length;
+
+  async function memberSignIn(t: Tab): Promise<Record<string, string>> {
+    const pending = t.request('hana_login', { method: 'google' });
+    const run = await popupHello(t);
+    const token = await g.token(tokenClaims(run.params, {}, t.browser.timers.now));
+    await t.browser.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: token, accessToken: 'ya29.test' } as RelayPayload);
+    const reply = await pending;
+    await persisted(t);
+    return addressesOf(reply);
+  }
+
+  it('the root’s wallet, checked on both providers; no get_identity beyond D980’s; displayable with the pin naming the root', async () => {
+    const b = new Browser();
+    enableEmail(b.backend, issuer);
+    b.backend.opened.add(hex(E));
+    b.backend.link(E, G, { auto: true });
+    b.backend.googleMatch = () => ({ decision: 'linked', googleHosted: true, linkable: false });
+    b.backend.app = { ...b.backend.app, earlyAddresses: true };
+    const view = { generation: 1, entries: FINGERPRINT_CHAINS.map((chain) => ({ chain, entry: Array.from(walletFingerprint({ signer: ENV.signer, path: ROOT_PATH, generation: 1, derivationVersion: 1, chain, address: ROOT_KEY[chain], salt: salt(chain) })) })) };
+    for (const endpoint of [ENV.rpc, RPC_FALLBACK]) b.backend.viewLies.set(endpoint, (m, a) => (m === 'get_wallet_fingerprints' ? (a.path === ROOT_PATH ? view : { generation: 1, entries: [] }) : undefined));
+    b.backend.overrides.set('/v1/wallets/lookup', () =>
+      Promise.resolve(json(200, { known: true, path: ROOT_PATH, generation: 1, memberPinRule: true, entries: FINGERPRINT_CHAINS.map((chain) => ({ chain, address: ROOT_KEY[chain], salt: saltHex(chain), state: 'confirmed' })) })),
+    );
+    const results: EarlyResult[] = [];
+    const outcomes: EarlyOutcome[] = [];
+    const t = await readyTab(b, {
+      googleJwk: g.jwk,
+      env: Object.freeze({ ...EMAIL_ENV, rpcFallback: RPC_FALLBACK }),
+      options: { earlyObserver: { onResult: (r) => results.push(r), onOutcome: (x) => outcomes.push(x) } },
+    });
+    tabs.push(t);
+    // The first sign-in pins the root on this device; the second is the one with the pin.
+    expect(await memberSignIn(t)).toMatchObject({ evm: ROOT_KEY.evm });
+    await t.request('hana_logout');
+    const before = { g: reads(b, 'get_identity', G), e: reads(b, 'get_identity', E) };
+    results.length = 0;
+    outcomes.length = 0;
+    // Held as in the other tests, so the check ends before the key arrives.
+    let checked = false;
+    b.backend.overrides.set('/v1/login', async () => {
+      const deadline = Date.now() + 3000;
+      while (!checked && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+      return undefined;
+    });
+    const watch = setInterval(() => (checked = results.length > 0), 2);
+    try {
+      expect(await memberSignIn(t)).toMatchObject({ evm: ROOT_KEY.evm });
+    } finally {
+      clearInterval(watch);
+    }
+    // D980's reads with a pin: G on the vault's RPC and on each provider alone; E on each provider. The early check
+    // reads the same, shared: not one more.
+    expect(reads(b, 'get_identity', G) - before.g).toBe(3);
+    expect(reads(b, 'get_identity', E) - before.e).toBe(2);
+    expect(results).toHaveLength(1);
+    const r = results[0]!;
+    expect(r.kind === 'found' && r.addresses.map((a) => [a.chain, a.unverifiedAddress, a.displayable])).toEqual(FINGERPRINT_CHAINS.map((c) => [c, ROOT_KEY[c], true]));
+    await t.waitUntil(() => outcomes.length === 1, 'the outcome');
+    expect(outcomes[0]).toMatchObject({ kind: 'confirmed' });
+  });
+});

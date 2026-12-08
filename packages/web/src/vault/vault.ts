@@ -130,6 +130,7 @@ import { autoApproveStatus, consentActive, consentEnd, newConsent, withUsage } f
 import { type Persistence, type PolicyInForce, type RawSign, type VaultConfig, parentAllowed, policyInForce } from './config.ts';
 import { VaultError, apiErrorToVault, consentNotRecorded, disconnected, isConsentNotRecorded, notLoggedIn, toProtocolError, userRejected } from './errors.ts';
 import { Launcher, type LauncherHandle, type LauncherView } from './launcher.ts';
+import { EarlyPage, type EarlyObserver } from './early-signin.ts';
 import { type LoginContext, type LoginMode, type LoginRequest, type LoginStage, type LoginSuccess, PendingLink, PendingLogin, type PopupWatch, type RootPins, isOwnLoginPath, pathOwner, serverDetail } from './login.ts';
 import { type IssuerApi, issuerApi } from './issuer.ts';
 import type { GoogleEmailFlow } from '../auth/google.ts';
@@ -141,6 +142,8 @@ import {
   DERIVATION_VERSION,
   RECORD_VERSION,
   type RecordStore,
+  earlyMismatchKey,
+  isEarlyMismatchMark,
   type RecordV1,
   openConsent,
   NEAR_RECORD_CONFLICT_DEFER_MS,
@@ -295,6 +298,10 @@ export interface VaultOptions {
   deviceLabel?: string | null;
   /** D912: the vault origin's localStorage, where the last answer about the other apps is kept (other-apps.ts); none: not kept. */
   keptStore?: KeptStore | null;
+  /** D982 piece 4a: instant sign-in's display hooks (piece 4b), for a sign-in whose GET /v1/app says `earlyAddresses: true`. */
+  earlyObserver?: EarlyObserver;
+  /** D982 piece 4a: the early check's performance marks (default `performance.mark`; tests record them). */
+  earlyMark?: (name: string) => void;
 }
 
 interface Share {
@@ -771,6 +778,11 @@ export class Vault {
   private accountRead: { path: string; read: Promise<AccountResult>; keep: boolean } | null = null;
   /** Root pins (D263) of this frame's logins, in front of the stored ones (the only ones when nothing is stored). */
   private readonly memoryPins = new Map<string, string>();
+  /**
+   * D982 piece 4a: this page's instant sign-in state (no early check again after a mismatch, until a reload) and this
+   * browser's mismatch marks, in this app's record store (none: this page's memory only).
+   */
+  private readonly earlyPage: EarlyPage;
   private continueIntent: LauncherHandle | null = null;
   private exportJob: ExportJob | null = null;
   private appConfigPromise: Promise<AppConfig> | null = null;
@@ -820,6 +832,19 @@ export class Vault {
     this.config = o.config;
     this.host = o.host;
     this.timers = o.timers ?? realTimers;
+    this.earlyPage = new EarlyPage(
+      {
+        has: async (k) => {
+          const store = this.store;
+          return store ? isEarlyMismatchMark(await store.get(earlyMismatchKey(this.env.signer, this.config.appId, k))) : false;
+        },
+        add: async (k) => {
+          await this.store?.put(earlyMismatchKey(this.env.signer, this.config.appId, k), { v: 1, t: 'early-mismatch' });
+        },
+      },
+      // Real time, as readPin: what it races is real I/O.
+      realTimers,
+    );
     this.deviceNow = o.deviceNow ?? (() => Date.now());
     this.perfNow = o.perfNow ?? defaultPerfNow;
     this.clock = new Clock(o.config.serverTimeMs, this.deviceNow);
@@ -1958,6 +1983,7 @@ export class Vault {
       pins: this.rootPins(),
       ...(this.o.googleEmailFlow ? { googleEmailFlow: this.o.googleEmailFlow } : {}),
       ...(this.o.popupWatch ? { popupWatch: this.o.popupWatch } : {}),
+      early: { page: this.earlyPage, ...(this.o.earlyObserver ? { observer: this.o.earlyObserver } : {}), ...(this.o.earlyMark ? { mark: this.o.earlyMark } : {}) },
     };
   }
 

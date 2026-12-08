@@ -1,6 +1,7 @@
 # Instant sign-in spec (direction B: design approved by the Tech Lead on 2026-12-08; built piece by piece)
 
-Last verified: 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not
+Last verified: 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
+4 row: piece 4a, the vault's early check with no display, built); 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not
 merged: three design calls confirmed by the Tech Lead (D988: the window's shortened address for every app, kept
 shortened after the key confirms, early addresses only from records a later sign-in confirmed); the confirm route's
 rules 4 and 6 corrected after PR 246's review (a lookup within the last 10 minutes); the write's refusals checked
@@ -31,7 +32,9 @@ commit (for example the vault's `chain` step, `login.ts:1040` there, is `login.t
 **Status: APPROVED, building piece by piece.** Direction B was chosen by the Tech Lead on 2026-12-08 (D982), and the
 design, as revised after the security review and the re-review of PR 240, was **approved by the Tech Lead on the
 evening of 2026-12-08** ("yes approve decisions 0"), with their answers to every decision that blocked code. Each piece
-of the [build plan](#build-plan) is a PR reviewed on its own; piece 1 (`packages/core`) is under way (PR 242). What is
+of the [build plan](#build-plan) is a PR reviewed on its own; piece 1 (`packages/core`) is under way (PR 242); piece 4
+is split in two: 4a, the vault's early check with no display, is built on `feat/instant-signin-vault` (on top of
+the API's PR 246, off, not merged), and 4b, the display and the SDK, is built beside it. What is
 still open is in [Decisions for the Tech Lead](#decisions-for-the-tech-lead): nothing in it blocks the code.
 
 **What the Tech Lead's "yes" covered, and what it did not.** On 2026-12-08, after the measurements below, the main
@@ -2290,7 +2293,7 @@ replaced by this one.
 | 1 | `packages/core`: the fingerprint and payload builders, the shared vectors, the lookup, withdrawal and confirm messages, the two events and the opt-in request, `UNCONFIRMED_SDK_MIN`, `earlyAddresses` in `AppConfig`, the window's two notices (shortened strings only), `shortAddress`, the new `loginProgress` stages (decision 13: yes); the 0x00 terminator, well-formed strings and the `refused_signatures` vectors (PR 242's review) | nothing (all answered 2026-12-08); under way as PR 242 | 2–3 |
 | 2 | Contract, as an upgrade of its own: `fingerprints.rs`, the map under a new storage key, `migrate` v4 → v5, the method, the view, `get_session_opened` (re-review), the events, tests, gas and storage measured, the upgrade rehearsed in the sandbox with live sessions | 1 | 5–6 |
 | 3 | API: the migration, the write path, the lookup (with each chain's state), the withdrawal, the confirm route with its six rules, the record states, Home's report route, the `earlyAddresses` setting and its admin command, the environment's switch (off by default), the lookup's own budget (per app and per identity, with its alert), the `disputed` state and the withdrawal threshold, the member pin switch per environment (off by default) and `memberPinRule` in the lookup's answer, limits, alerts (`sentToPage`, `shownInWindow`) | 1 (decisions 17, 19, 3, 5, 6 answered) | 9–11 |
-| 4 | Vault, sign-in window and SDK 0.6.0: the early check and its shared reads with D980, the one rule, the window's shortened lines (no copy, "still loading", screen-reader names, replaced at `confirmed`), the element's fixed words, the opt-in, the SDK's `UnconfirmedAddress` objects and their type tests, the member pin switch, the event and its end in every exit, the comparison, the mismatch path, the write and the confirm after a sign-in, the hold on requests; the React bindings | 1 (beside 3) (decisions 15, 2, 13 answered) | 12–14 |
+| 4 | Vault, sign-in window and SDK 0.6.0: the early check and its shared reads with D980, the one rule, the window's shortened lines (no copy, "still loading", screen-reader names, replaced at `confirmed`), the element's fixed words, the opt-in, the SDK's `UnconfirmedAddress` objects and their type tests, the member pin switch, the event and its end in every exit, the comparison, the mismatch path, the write and the confirm after a sign-in, the hold on requests; the React bindings | 1 (beside 3) (decisions 15, 2, 13 answered); 4a (the early check, the comparison, the confirm, withdrawal and discard calls, no display) built on `feat/instant-signin-vault`; 4b (display, SDK) beside it | 12–14 |
 | 5 | Home: the report route's withdrawal, on top of the deployed Home fix | 3, 4 | 1–2 |
 | 6 | Watchdog alerts, the playbooks (a mismatch, with a partner told when `sentToPage`; a database restore), operations notes | 2, 3 | 1–2 |
 | 7 | End-to-end tests in three browsers, **an internal security review of the whole of B with its fixes** (the Tech Lead's condition), the reference docs, the partner docs ("until confirmed: shortened, no copy, never a deposit address") and release notes | 3, 4, 5 | 8–10 |

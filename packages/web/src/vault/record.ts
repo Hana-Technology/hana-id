@@ -161,10 +161,25 @@ export const NEAR_RECORD_DEFER_MS = 30 * 60_000;
 /** The same after the API said another user lists the account, or this user another one: only a new login changes it. */
 export const NEAR_RECORD_CONFLICT_DEFER_MS = 24 * 3_600_000;
 
+// ---- instant sign-in's mismatch mark (D982 piece 4a, docs/instant-signin-spec.md "A mismatch", step 3) ----
+//
+// After the key disagreed with an address the early check passed, this browser shows nothing early for that wallet and
+// chain again. The key names neither: a hash of the wallet's path and the chain (early-signin.ts `EarlyPage.keyOf`).
+
+export interface EarlyMismatchMark {
+  v: 1;
+  t: 'early-mismatch';
+}
+
+export const earlyMismatchKey = (signer: string, appId: string, markKey: string): string => `early|${signer}|${appId}|${markKey}`;
+
+/** Whether `v` is a stored mark (anything else: no mark). */
+export const isEarlyMismatchMark = (v: unknown): boolean => typeof v === 'object' && v !== null && (v as { v?: unknown }).v === 1 && (v as { t?: unknown }).t === 'early-mismatch';
+
 /** The object store, as the vault uses it. Every method may throw (storage blocked, quota, private mode). */
 export interface RecordStore {
   get(key: string): Promise<unknown>;
-  put(key: string, record: RecordV1 | RootPinRecord | NearRecordedMark): Promise<void>;
+  put(key: string, record: RecordV1 | RootPinRecord | NearRecordedMark | EarlyMismatchMark): Promise<void>;
   delete(key: string): Promise<void>;
   /**
    * Writes `record` over a stored record of the same session (`sessionPk` and `shareId`) in one transaction, and

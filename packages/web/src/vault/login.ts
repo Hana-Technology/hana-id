@@ -143,6 +143,9 @@ import { GOOGLE_CANCELLED_RELAY_ERROR, GOOGLE_EMAIL_FLOW, type GoogleEmailFlow }
 import { type NearView, ckdResultOf } from './near.ts';
 import { readServedOtherApps, windowOtherApps } from './other-apps.ts';
 import { type IndependentViews, PathCheckError, type ViewRead, confirmPath } from '../path-check.ts';
+import { sharedViews } from './early-check.ts';
+import { type EarlyObserver, type EarlyPage, type EarlySignin, startEarlySignin } from './early-signin.ts';
+import { earlyAddressesOn } from './early-wire.ts';
 import { type Clock, type Timers, type WindowMessageEvent, type WindowRef, realTimers, sleep } from './runtime.ts';
 
 /** The pending login ends after this long without finishing (`login_timeout`, stage 'pending'). */
@@ -336,6 +339,12 @@ export interface LoginContext {
   googleEmailFlow?: GoogleEmailFlow;
   /** D347's popup watch (POPUP_WATCH by default; tests shorten it). */
   popupWatch?: Partial<PopupWatch>;
+  /**
+   * Instant sign-in's early part (D982 piece 4a, early-signin.ts): this page's state and piece 4b's hooks. Used only by a
+   * full sign-in, and only when this sign-in's GET /v1/app answer says `earlyAddresses: true`; otherwise nothing of it
+   * runs and no request is made.
+   */
+  early?: { page: EarlyPage; observer?: EarlyObserver; mark?: (name: string) => void };
 }
 
 /** A link this login made: the method that joined, and when it opens the wallet (now, or after the delay). */
@@ -945,6 +954,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     return this.withStop(() => this.runLogin());
   }
 
+  /** D982 piece 4a: the two providers' reads, shared by the early check and D980's early path; null when it is off. */
+  private sharedViews: IndependentViews | null = null;
+
   private async runLogin(): Promise<LoginSuccess> {
     const { ctx } = this;
     const { env, config } = ctx;
@@ -1005,6 +1017,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const relayKey = randomBytes(32);
     const relayReadKey = randomBytes(32);
     const followKey = emailOn || recordOn ? randomBytes(32) : null;
+    /** D982 piece 4a: instant sign-in's early check and what follows it, or null (off, or this page stopped). */
+    let instant: EarlySignin | null = null;
     try {
       const relayId = relayIdFor(relayReadKey);
       const expiresAtMs = Math.floor(ctx.clock.now()) + Math.min(config.settings.sessionTtlMs, SESSION_TTL_CAP_MS);
@@ -1098,6 +1112,10 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         accessRead?.stop();
         throw e;
       }
+      // D982 piece 4a: the early check starts now, beside the rest of the sign-in, from the checked token's identity;
+      // nothing below waits for it. Off unless this sign-in's GET /v1/app said `earlyAddresses: true`.
+      const signedIn = who;
+      instant = this.startEarly(app, who, sessionKey, { expiresAtMs, maxUses, salt });
       let link: LinkPlan | null = null;
       // D438: an email login's own sealed address rides beside its token; a Google one comes from google-match below,
       // or from token_first's google-record after the login.
@@ -1150,6 +1168,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
 
       // Step 9: the chain.
       ctx.progress('chain');
+      // D982's one rule: the early result is let through only for this path, with no link and the token's own identity.
+      instant?.atChain({ path, linked: link !== null, sameIdentity: sameRef(who.ref, signedIn.ref) });
       const prepStarted = ctx.perfNow();
       const appKey = newAppKey();
       const { pk1, pk2 } = appKey.publicKey.AppPublicKeyPV;
@@ -1208,6 +1228,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       try {
         const addresses = deriveWalletAddresses(prk);
         mark('decrypt');
+        // D982 piece 4a: the key's addresses against the early check's, on the same path only; its requests run in the
+        // background. With nothing shown anywhere (piece 4a has no display) a mismatch never changes this sign-in.
+        instant?.settle({ path, pathMoved, addresses });
         const linked = linkedRef ? await this.madeLink(linkedRef, link as LinkPlan) : null;
         // In the background (memory at once, storage after): the login never waits on IndexedDB for it.
         void this.writePin(who.ref, pathOwner(path) as IdentityRef);
@@ -1238,8 +1261,48 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         prk.fill(0);
         throw e;
       }
+    } catch (e) {
+      instant?.fail(e);
+      throw e;
     } finally {
       zero(salt, relayKey, relayReadKey, followKey);
+    }
+  }
+
+  /**
+   * D982 piece 4a: starts instant sign-in's early check for this sign-in, or null: no `early` host, the app's GET
+   * /v1/app answer without `earlyAddresses: true`, this page stopped after a mismatch, or any failure here (swallowed:
+   * the sign-in never depends on it). Its two-provider reads are shared with D980's early path reads (startEarlyPath).
+   */
+  private startEarly(app: AppConfig, who: Who, sessionKey: SessionKey, session: { expiresAtMs: number; maxUses: number; salt: Bytes }): EarlySignin | null {
+    const { ctx } = this;
+    const host = ctx.early;
+    if (!host || !earlyAddressesOn(app)) return null;
+    try {
+      const base = ctx.near.independent(this.abortCtl.signal);
+      const views = base ? sharedViews(base) : null;
+      this.sharedViews = views;
+      const pins = ctx.pins;
+      const selfKey = identityKeyHex(ctx.config.scopeId, who.ref.provider, who.ref.sub);
+      return startEarlySignin(
+        {
+          envName: ctx.env.name,
+          signer: ctx.env.signer,
+          appId: ctx.config.appId,
+          scopeId: ctx.config.scopeId,
+          self: { provider: who.ref.provider, sub: who.ref.sub },
+          token: who.token,
+          session: { publicKey: sessionKey.publicKey, expiresAtMs: session.expiresAtMs, salt: session.salt, maxUses: session.maxUses },
+          sign: async (message) => new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, sessionKey.keyPair.privateKey, message)),
+          now: () => ctx.clock.now(),
+          views,
+          pinnedRoot: () => (pins ? readPin(pins, selfKey) : Promise.resolve(null)),
+          signal: this.abortCtl.signal,
+        },
+        { api: ctx.api, page: host.page, ...(host.observer ? { observer: host.observer } : {}), ...(host.mark ? { mark: host.mark } : {}), defer: (fn) => void ctx.timers.setTimeout(fn, 0) },
+      );
+    } catch {
+      return null;
     }
   }
 
@@ -1260,7 +1323,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const account = pinnedRoot.then((root) => (root ? settledOf(near.account(scopeId, self.provider, self.sub)) : null));
     const confirm = pinnedRoot
       .then(async (rootKey) => {
-        const views = rootKey ? near.independent(this.abortCtl.signal) : null;
+        // D982 piece 4a: the same requests as the early check's when it runs (shared, never judged together).
+        const views = rootKey ? (this.sharedViews ?? near.independent(this.abortCtl.signal)) : null;
         if (!rootKey || !views) return null;
         const read = (r: ViewRead, who: IdentityRef) => settledOf(r('get_identity', { scope_id: scopeId, provider: who.provider, sub: who.sub }));
         const viaP = read(views.primary, self);

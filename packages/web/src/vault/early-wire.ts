@@ -1,0 +1,167 @@
+// Instant sign-in's early check, vault side (D982 piece 4a): EVERY wire shape the vault depends on, in this one file, so
+// a change to the API's or the contract's answer is one edit here (docs/instant-signin-spec.md "The read", "The
+// withdrawal", "Only records a key has confirmed", "The event"; docs/api.md "Instant sign-in"; the contract's
+// `get_wallet_fingerprints`, contracts/hana-signer/src/fingerprints.rs on `feat/instant-signin-contract`).
+//
+// Built against the API of `feat/instant-signin-api` (PR 246) and the contract of `feat/instant-signin-contract`:
+//   GET  /v1/app                                    `earlyAddresses: true` only when the env's and the app's switches are on
+//   POST /v1/wallets/lookup                         {jwt, sessionPublicKey, expiresAtMs, salt, keyIndex: 0, maxUses, issuedAtMs, signature}
+//                                                   → {known: true, path, generation, entries: [{chain, address, salt, state}], memberPinRule} | {known: false}
+//   POST /v1/wallets/fingerprints/confirm           {sessionPublicKey, issuedAtMs, addresses: {stellar?, evm?, near?}, signature} → {confirmed: [chains]}
+//   POST /v1/wallets/fingerprints/withdraw          {sessionPublicKey, issuedAtMs, chain, address, sentToPage, shownInWindow, signature} → {reported: true}
+//   POST /v1/wallets/early-addresses/discarded      {sessionPublicKey, issuedAtMs, chains, reason, signature} → {reported: true}
+//   view get_wallet_fingerprints(path, derivation_version) → {generation, entries: [{chain, entry: [32 numbers]}]}
+// Bytes are JSON number arrays (the API's `bytesOf`, the contract's `[u8; 32]`); a lookup's `salt` is 64 lowercase hex.
+// The signed messages are core's (`@hana-id/core/wallet-fingerprint` messages.ts), not repeated here.
+//
+// Every parser is strict about what it reads and refuses the whole answer for one bad part (no partial trust); extra
+// fields the server may add (`requestId`, `timings`) are ignored. Nothing here logs anything.
+import { FINGERPRINT_CHAINS, FINGERPRINT_ENTRY_BYTES, FINGERPRINT_SALT_BYTES, type FingerprintChain, isCanonicalFingerprintAddress, isFingerprintChain } from '@hana-id/core/wallet-fingerprint';
+
+export const EARLY_LOOKUP_ENDPOINT = '/v1/wallets/lookup';
+export const EARLY_CONFIRM_ENDPOINT = '/v1/wallets/fingerprints/confirm';
+export const EARLY_WITHDRAW_ENDPOINT = '/v1/wallets/fingerprints/withdraw';
+export const EARLY_DISCARDED_ENDPOINT = '/v1/wallets/early-addresses/discarded';
+
+/** The contract view the vault reads on each of its two providers. */
+export const FINGERPRINTS_VIEW = 'get_wallet_fingerprints';
+/** The only derivation version the vault derives (DERIVATION_V1.version), so the only one it reads entries for. */
+export const EARLY_DERIVATION_VERSION = 1;
+
+/** A lookup record's state: `confirmed` (a later, different sign-in's key derived it) or only `on_chain`. */
+export type EarlyRecordState = 'on_chain' | 'confirmed';
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isU32 = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= 0xffffffff;
+const HEX64 = /^[0-9a-f]{64}$/u;
+/** A path's cap here (the API's and the contract's are about this); anything longer is not an answer. */
+const MAX_PATH_CHARS = 1024;
+
+/**
+ * GET /v1/app's switch: the vault does anything for instant sign-in only when the answer carries `earlyAddresses:
+ * true` (the API sends it only to the vault's origin, and only when the env's switch and the app's own are both on).
+ * Absent, false, any other value or no answer at all: off.
+ */
+export const earlyAddressesOn = (app: unknown): boolean => isObj(app) && app.earlyAddresses === true;
+
+// ---- POST /v1/wallets/lookup ----
+
+/** The lookup's body: the sign-in's own session parameters, as /v1/login takes them, and the session key's signature. */
+export interface EarlyLookupBody {
+  jwt: string;
+  sessionPublicKey: number[];
+  expiresAtMs: number;
+  salt: number[];
+  keyIndex: 0;
+  maxUses: number;
+  issuedAtMs: number;
+  signature: number[];
+}
+
+export interface EarlyLookupEntry {
+  chain: FingerprintChain;
+  /** Canonical form (checked here). */
+  address: string;
+  /** 32 bytes; the caller zeroes it once used. */
+  salt: Uint8Array;
+  state: EarlyRecordState;
+}
+
+export type EarlyLookupAnswer = { known: false } | { known: true; path: string; generation: number; entries: EarlyLookupEntry[]; memberPinRule: boolean };
+
+const saltOf = (hex: string): Uint8Array => {
+  const out = new Uint8Array(FINGERPRINT_SALT_BYTES);
+  for (let i = 0; i < out.length; i++) out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return out;
+};
+
+/** The lookup's answer, or null for anything that isn't exactly one of its two forms. */
+export function parseLookupAnswer(v: unknown): EarlyLookupAnswer | null {
+  if (!isObj(v)) return null;
+  if (v.known === false) return { known: false };
+  if (v.known !== true) return null;
+  const { path, generation, entries, memberPinRule } = v;
+  if (typeof path !== 'string' || path.length === 0 || path.length > MAX_PATH_CHARS) return null;
+  if (!isU32(generation) || generation < 1) return null;
+  if (typeof memberPinRule !== 'boolean') return null;
+  if (!Array.isArray(entries) || entries.length > FINGERPRINT_CHAINS.length) return null;
+  const out: EarlyLookupEntry[] = [];
+  let previous = -1;
+  for (const e of entries) {
+    if (!isObj(e) || !isFingerprintChain(e.chain)) return null;
+    // The API answers in the fixed chain order, each chain once.
+    const at = FINGERPRINT_CHAINS.indexOf(e.chain);
+    if (at <= previous) return null;
+    previous = at;
+    if (!isCanonicalFingerprintAddress(e.chain, e.address)) return null;
+    if (typeof e.salt !== 'string' || !HEX64.test(e.salt)) return null;
+    if (e.state !== 'on_chain' && e.state !== 'confirmed') return null;
+    out.push({ chain: e.chain, address: e.address, salt: saltOf(e.salt), state: e.state });
+  }
+  return { known: true, path, generation, entries: out, memberPinRule };
+}
+
+// ---- POST /v1/wallets/fingerprints/confirm ----
+
+export interface EarlyConfirmBody {
+  sessionPublicKey: number[];
+  issuedAtMs: number;
+  addresses: Partial<Record<FingerprintChain, string>>;
+  signature: number[];
+}
+
+/** The chains the API moved to `confirmed`, or null for another shape. */
+export function parseConfirmAnswer(v: unknown): FingerprintChain[] | null {
+  if (!isObj(v) || !Array.isArray(v.confirmed) || !v.confirmed.every(isFingerprintChain)) return null;
+  return [...v.confirmed];
+}
+
+// ---- POST /v1/wallets/fingerprints/withdraw and /v1/wallets/early-addresses/discarded ----
+
+export interface EarlyWithdrawBody {
+  sessionPublicKey: number[];
+  issuedAtMs: number;
+  chain: FingerprintChain;
+  /** The address this vault's key derived for the chain (never the record's). */
+  address: string;
+  sentToPage: boolean;
+  shownInWindow: boolean;
+  signature: number[];
+}
+
+export interface EarlyDiscardedBody {
+  sessionPublicKey: number[];
+  issuedAtMs: number;
+  chains: FingerprintChain[];
+  reason: string;
+  signature: number[];
+}
+
+/** `{reported: true}`: the two reports' only answer. */
+export const isReportedAnswer = (v: unknown): boolean => isObj(v) && v.reported === true;
+
+// ---- the contract's view ----
+
+export interface FingerprintsViewAnswer {
+  generation: number;
+  /** Known chains only, each once (an entry of a chain this vault doesn't know is skipped: it is never compared). */
+  entries: Map<FingerprintChain, Uint8Array>;
+}
+
+/** The view's arguments: the path as the session stores it, derivation version 1. */
+export const fingerprintsViewArgs = (path: string): { path: string; derivation_version: number } => ({ path, derivation_version: EARLY_DERIVATION_VERSION });
+
+/** `get_wallet_fingerprints`' answer, or null for another shape (an entry that isn't 32 numbers, a chain twice). */
+export function parseFingerprintsView(v: unknown): FingerprintsViewAnswer | null {
+  if (!isObj(v) || !isU32(v.generation) || v.generation < 1 || !Array.isArray(v.entries)) return null;
+  const entries = new Map<FingerprintChain, Uint8Array>();
+  const seen = new Set<string>();
+  for (const e of v.entries) {
+    if (!isObj(e) || typeof e.chain !== 'string' || seen.has(e.chain)) return null;
+    seen.add(e.chain);
+    const raw = e.entry;
+    if (!Array.isArray(raw) || raw.length !== FINGERPRINT_ENTRY_BYTES || !raw.every((b) => Number.isInteger(b) && b >= 0 && b <= 255)) return null;
+    if (isFingerprintChain(e.chain)) entries.set(e.chain, Uint8Array.from(raw as number[]));
+  }
+  return { generation: v.generation, entries };
+}

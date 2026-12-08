@@ -90,6 +90,9 @@ export const apiGen = 'corepack pnpm --filter @hana-id/api run gen <env>';
 export const apiDeploy = 'corepack pnpm --filter @hana-id/api run deploy';
 export const webBuild = 'corepack pnpm --filter @hana-id/web build';
 export const pagesDeploy = 'corepack pnpm --filter @hana-id/api run deploy:pages';
+/** Every Worker and site of a testnet env, then the checks (D958; docs/operations.md "One-command deploy"). */
+export const deployEnvPlan = 'corepack pnpm deploy:env <env> --dry-run';
+export const deployEnv = 'corepack pnpm deploy:env <env>';
 export const apiTailErrors = 'corepack pnpm --dir apps/api exec wrangler tail <cloudflare.workerName> --status error';
 export const apiTail = 'corepack pnpm --dir apps/api exec wrangler tail <cloudflare.workerName> --format pretty';
 /** The API's RPC failovers (D435): `near_rpc_failover` lines name the endpoint indexes and the reason, never a URL. */

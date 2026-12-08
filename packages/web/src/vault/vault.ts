@@ -3928,7 +3928,7 @@ export class Vault {
 
   /**
    * A test app's NEAR checks trust no single RPC (D729): outside a local env (nearLocalEnv) the env must have a second,
-   * independent provider (`rpcFallback`; sandbox-dev's is rpc.testnet.near.org beside fastnear), else the request fails
+   * independent provider (`rpcFallback`; sandbox-dev's is dRPC's near-testnet.drpc.org beside fastnear since D977), else the request fails
    * closed with `api_unavailable`, reason `near_rpc_single_provider`.
    */
   private requireIndependentNear(): void {

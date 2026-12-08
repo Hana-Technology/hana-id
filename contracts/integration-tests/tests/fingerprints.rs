@@ -238,9 +238,14 @@ async fn a_sign_in_then_the_write_written_once_gas_storage_and_every_refusal() -
     assert_eq!(expired, None);
     assert_eq!(fingerprints(&env.signer, &short_path).await?["entries"], json!([]));
 
-    // The session pool's keys can't call the method yet (the API piece adds it to the pool, an access-key change).
-    let text = expect_failure(write(&env.relayer_fc, &signer, fp_args(&failed, &signer, &failed_path, &three(6))).await, "");
-    assert!(text.contains("MethodNameMismatch"), "{text}");
+    // The session pool's keys may call the method (D982: the API relays the write with them, after the access-key
+    // change `deploy-contract <env> --yes` makes; SESSION_ALLOWLIST_STATES). A pool key's write is the contract's like
+    // any other: written once, then "same", and refused on an expired session.
+    let (pooled, pooled_path) = login(&env, "pool-user-7", 600_000).await?;
+    assert_eq!(write(&env.relayer_fc, &signer, fp_args(&pooled, &signer, &pooled_path, &three(7))).await?.into_result()?.json::<Vec<String>>()?, vec!["recorded"; 3]);
+    assert_eq!(write(&env.relayer_fc, &signer, fp_args(&pooled, &signer, &pooled_path, &three(7))).await?.into_result()?.json::<Vec<String>>()?, vec!["same"; 3]);
+    assert_eq!(fingerprints(&env.signer, &pooled_path).await?["entries"].as_array().map(Vec::len), Some(3));
+    expect_failure(write(&env.relayer_fc, &signer, fp_args(&short, &signer, &short_path, &three(1))).await, "Session expired");
     let _ = &mut failed;
     Ok(())
 }

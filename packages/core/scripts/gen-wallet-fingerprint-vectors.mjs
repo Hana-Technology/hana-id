@@ -264,6 +264,27 @@ const weakKeys = [
   ['a non-canonical key: y = p (the order-4 point y = 0)', ff(0xed, 0x7f)],
   ['a non-canonical key: y = p + 1 (the identity point)', ff(0xee, 0x7f)],
 ];
+// Re-review of PR 248, B3: the good signature moved to R' = R + T, T = (0, -1) of order 2, with S recomputed so the
+// cofactored equation still holds: (x, y) + (0, -1) = (-x, -y), so R' is R's encoding with y -> p - y and the sign
+// bit flipped; with r = S - k·a, S' = S + (k' - k)·a mod L (k, k' the challenges over R and R'; a the clamped scalar
+// of the seed). A cofactored verifier (@noble/curves) accepts it; NEAR's env::ed25519_verify (cofactorless) refuses it.
+const P25519 = (1n << 255n) - 19n;
+const torsionSig = (() => {
+  const R = goodSig.subarray(0, 32);
+  const y = leToBig(Buffer.concat([R.subarray(0, 31), Buffer.from([R[31] & 0x7f])]));
+  const sign = R[31] & 0x80;
+  const r2 = bigToLe32((P25519 - y) % P25519);
+  r2[31] = (r2[31] & 0x7f) | (sign ^ 0x80);
+  const h = createHash('sha512').update(seedKey(SESSION_SEED).export({ format: 'der', type: 'pkcs8' }).subarray(16)).digest();
+  const a32 = Buffer.from(h.subarray(0, 32));
+  a32[0] &= 248;
+  a32[31] &= 127;
+  a32[31] |= 64;
+  const a = leToBig(a32);
+  const challenge = (rBytes) => leToBig(createHash('sha512').update(rBytes).update(SESSION_PK).update(threeMessage).digest()) % L;
+  const s2 = (((leToBig(goodSig.subarray(32)) + (challenge(r2) - challenge(R)) * a) % L) + L) % L;
+  return Buffer.concat([r2, bigToLe32(s2)]);
+})();
 const refusedSignatures = [
   ['the same payload signed at counter 1 (what derive_key would take)', SESSION_PK, sign(null, sessionMsg(1, threePayload), seedKey(SESSION_SEED)), 'refused', 'refused'],
   [
@@ -275,6 +296,7 @@ const refusedSignatures = [
   ],
   ['the right message signed by another key (seed [10; 32])', SESSION_PK, sign(null, threeMessage, seedKey(Buffer.alloc(32, 10))), 'refused', 'refused'],
   ['the valid signature with S + L (a non-canonical S)', SESSION_PK, sPlusL, 'refused', 'refused'],
+  ["the valid key with R moved by a point of order 2 (R + T; S recomputed): the cofactored check accepts it, the contract's cofactorless one refuses it", SESSION_PK, torsionSig, 'refused', 'refused'],
   ['a small-order public key (the identity point) with the trivial signature R = identity, S = 0', identityPoint, Buffer.concat([identityPoint, Buffer.alloc(32)]), 'refused', 'refused'],
   ...weakKeys.map(([title, key]) => [`${title}, with the trivial signature`, key, Buffer.concat([identityPoint, Buffer.alloc(32)]), 'refused', 'refused']),
 ].map(([title, pk, signature, typescript, contract]) => ({

@@ -1446,9 +1446,9 @@ const fingerprintConflict: Playbook = {
   title: 'Instant sign-in: the chain already holds other bytes for a wallet',
   kind: 'incident',
   severity: 'critical',
-  status: 'planned',
+  status: 'live',
   summary:
-    "A `fingerprint_conflict` security event (written by the API's fingerprint write route, the next part of piece 3): the contract answered `different` for a wallet and chain, meaning an entry with other bytes was written first. The API keeps that chain's row out of service (`refused`), and nobody can change an entry on chain.",
+    "A `fingerprint_conflict` security event (written by the API's fingerprint write, `POST /v1/wallets/fingerprints`): the chain already held other bytes for a wallet and chain (seen in `get_wallet_fingerprints` before relaying, or the contract answered `different`), meaning an entry with other bytes was written first. The API keeps that chain's row out of service (`refused`), and nobody can change an entry on chain.",
   signals: [
     "A `fingerprint_conflict` row in the admin's security events: the app, the scope, the chain and the request id. Never an address or an entry.",
   ],

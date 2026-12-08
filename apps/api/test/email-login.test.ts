@@ -662,6 +662,31 @@ describe('batch 6 review: requests bound to fail, link limits, unknown fields', 
     expect(await sessionStanding(env, app.scope, 'google', G_SUB, 0)).toEqual({ pending: false, path: `${app.scope}#google#${G_SUB}#0`, confirmed: true });
   });
 
+  it('D979: get_identity is read beside get_config; each failure gives the standing it gave read one after the other', async () => {
+    const { app, near } = await setup();
+    near.identities.set(`google#${G_SUB}`, { status: 'member', opened: false, root: { provider: 'email', sub: 'e1.root' } });
+    const own = { pending: false, path: `${app.scope}#google#${G_SUB}#0` };
+    // Links open, get_identity can't be read: the fail-open guess (its own path, not confirmed).
+    const identityView = near.views.get_identity!;
+    delete near.views.get_identity;
+    clearViewCaches();
+    expect(await sessionStanding(env, app.scope, 'google', G_SUB, 0)).toEqual({ ...own, confirmed: false });
+    // Links closed: get_identity's failure (or answer) counts for nothing; the identity's own path, confirmed.
+    near.unrecordedWallets = true;
+    clearViewCaches();
+    expect(await sessionStanding(env, app.scope, 'google', G_SUB, 0)).toEqual({ ...own, confirmed: true });
+    near.views.get_identity = identityView;
+    clearViewCaches();
+    expect(await sessionStanding(env, app.scope, 'google', G_SUB, 0)).toEqual({ ...own, confirmed: true });
+    // get_config can't be read: the fail-open guess, whatever get_identity says.
+    const configView = near.views.get_config!;
+    delete near.views.get_config;
+    clearViewCaches();
+    expect(await sessionStanding(env, app.scope, 'google', G_SUB, 0)).toEqual({ ...own, confirmed: false });
+    near.views.get_config = configView;
+    near.unrecordedWallets = false;
+  });
+
   it('the same request after a link-state panic is answered from the isolate, not relayed again', async () => {
     const { app, aud, near } = await setup();
     let calls = 0;

@@ -230,6 +230,23 @@ export async function isIssuerKeyActive(env: Env, provider: string, kid: string,
   return (await readIssuerKids(env, provider)).has(kid);
 }
 
+/**
+ * D979: /v1/login's request-independent views, started before its token check so they run beside it: `get_config`
+ * and `get_issuer` of `provider`, each only when this isolate holds no unexpired answer (the caches and their 60 s are
+ * unchanged; the checks that use them later join the read in flight, or find its answer). Neither takes anything from
+ * the request. Only with an execution context: each read is handed to `waitUntil`, so a request that ends before it
+ * (a refused token) can't leave the shared in-flight read unsettled for the isolate's later requests. Never throws. A
+ * check that joins a read still in flight gets its answer, a failure included (as two requests sharing one read do);
+ * a failed read caches nothing, so a check that starts after it reads the view afresh. `provider` null: `get_config`
+ * alone (a token whose unverified `iss` isn't Google's).
+ */
+export function warmLoginViews(env: Env, exec: ExecutionContext | undefined, provider: string | null): void {
+  if (!exec) return;
+  const quiet = (p: () => Promise<unknown>): void => exec.waitUntil(Promise.resolve().then(p).then(() => undefined, () => undefined));
+  if (!configCache.get('config')) quiet(() => getConfig(env));
+  if (provider !== null && !issuerCache.get(provider)) quiet(() => readIssuerKids(env, provider));
+}
+
 /** Shared clients in force at `now`: the listed ones plus pending additions that matured since the (cached) read. */
 export function effectiveSharedClients(config: ConfigView, now: number = Date.now()): [string, string][] {
   const out = [...config.shared_clients];

@@ -446,3 +446,193 @@ describe('CORS on google-match', () => {
     expect(exposed).toContain('retry-after');
   });
 });
+
+/**
+ * D979: google-match's independent reads run side by side (tokeninfo with userinfo, `get_scope` with `get_config`, the
+ * email hint's D1 write with the chain's judgement). The answer when several fail is the one the sequential code gave:
+ * tokeninfo's outcome before userinfo's, `get_scope`'s before `get_config`'s, the hint write's before the judgement's.
+ */
+describe('D979: side-by-side reads keep the sequential answers', () => {
+  /** An env whose D1 refuses any batch that writes `email_hints` (the hint's write), everything else as usual. */
+  const hintWriteFails = () => {
+    const sqlOf = new WeakMap<object, string>();
+    const db = new Proxy(env.DB, {
+      get(target, prop) {
+        if (prop === 'prepare') {
+          return (sql: string) => {
+            const st = target.prepare(sql);
+            sqlOf.set(st, sql);
+            // `bind` answers a new statement: it keeps the SQL's mark.
+            const bind = st.bind.bind(st);
+            st.bind = (...values: unknown[]) => {
+              const bound = bind(...values);
+              sqlOf.set(bound, sql);
+              return bound;
+            };
+            return st;
+          };
+        }
+        if (prop === 'batch') {
+          return async (stmts: D1PreparedStatement[]) => {
+            if (stmts.some((s) => (sqlOf.get(s) ?? '').includes('email_hints'))) throw new Error('D1 down');
+            return target.batch(stmts);
+          };
+        }
+        const v = Reflect.get(target, prop) as unknown;
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+      },
+    });
+    return { ...env, ENV_NAME: `t-${uid()}`, DB: db };
+  };
+  const googleCalls = (h: Harness) => ({
+    tokeninfo: h.google.requests.filter((r) => r.url.includes('tokeninfo')).length,
+    userinfo: h.google.requests.filter((r) => r.url.includes('userinfo')).length,
+  });
+
+  it('tokeninfo unreachable wins over a userinfo of another account: 502 google_unavailable', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    h.google.tokeninfoStatus = 503;
+    try {
+      const { res, body } = await match(h, app, gAccount(`p${uid()}@gmail.com`, { userinfoSub: '1999' }));
+      expect([res.status, body.code]).toEqual([502, 'google_unavailable']);
+    } finally {
+      h.google.tokeninfoStatus = 200;
+    }
+  });
+
+  it('a refused tokeninfo wins over a userinfo of another account: 400 google_token_invalid, not the mismatch', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    h.google.tokeninfoStatus = 400;
+    try {
+      const { res, body } = await match(h, app, gAccount(`p${uid()}@gmail.com`, { userinfoSub: '1999' }));
+      expect([res.status, body.code]).toEqual([400, 'google_token_invalid']);
+    } finally {
+      h.google.tokeninfoStatus = 200;
+    }
+  });
+
+  it('tokeninfo of another account wins over userinfo unreachable: 400 google_account_mismatch', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    h.google.userinfoStatus = 503;
+    try {
+      const { res, body } = await match(h, app, gAccount(`p${uid()}@gmail.com`, { tokenSub: '1999' }));
+      expect([res.status, body.code]).toEqual([400, 'google_account_mismatch']);
+    } finally {
+      h.google.userinfoStatus = 200;
+    }
+  });
+
+  it('a tokeninfo for another client wins over userinfo unreachable: 400 google_token_invalid', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    h.google.userinfoStatus = 503;
+    try {
+      const { res, body } = await match(h, app, gAccount(`p${uid()}@gmail.com`), { tokenAud: 'other.apps.googleusercontent.com' });
+      expect([res.status, body.code]).toEqual([400, 'google_token_invalid']);
+    } finally {
+      h.google.userinfoStatus = 200;
+    }
+  });
+
+  it('tokeninfo passing, userinfo decides: unreachable 502, another account 400 google_account_mismatch', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    h.google.userinfoStatus = 503;
+    try {
+      const { res, body } = await match(h, app, gAccount(`p${uid()}@gmail.com`));
+      expect([res.status, body.code]).toEqual([502, 'google_unavailable']);
+    } finally {
+      h.google.userinfoStatus = 200;
+    }
+    const other = await match(h, app, gAccount(`p${uid()}@gmail.com`, { userinfoSub: '1999' }));
+    expect([other.res.status, other.body.code]).toEqual([400, 'google_account_mismatch']);
+  });
+
+  it('no tokeninfo or userinfo call before the ID token and its nonce pass', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    const before = googleCalls(h);
+    expect((await match(h, app, gAccount('x@gmail.com'), { aud: 'other.apps.googleusercontent.com' })).body.code).toBe('google_token_invalid');
+    expect((await match(h, app, gAccount('x@gmail.com'), { nonce: 'A'.repeat(43) })).body.code).toBe('nonce_mismatch');
+    expect(googleCalls(h)).toEqual(before);
+  });
+
+  it('get_scope unreadable is 502 near_unavailable whatever get_config does; get_config failing counts only when shared login needs it', async () => {
+    const h = await harness();
+    const own = await seedApp(h);
+    const shared = await seedApp(h, { scope: { google: [], allowShared: true } });
+    // The scope's own client: a get_config that can't be read changes nothing.
+    h.chain.failShared = true;
+    try {
+      expect((await match(h, own, gAccount(`o${uid()}@gmail.com`))).res.status).toBe(200);
+      // A shared client is needed: get_config's failure is the answer, as before.
+      const r = await match(h, shared, gAccount(`s${uid()}@gmail.com`), { aud: SHARED_CLIENT });
+      expect([r.res.status, r.body.code]).toEqual([502, 'near_unavailable']);
+    } finally {
+      h.chain.failShared = false;
+    }
+    // get_scope throwing: its error, never an unhandled get_config rejection.
+    const scope = h.chain.scope.bind(h.chain);
+    h.chain.scope = async () => {
+      throw new (await import('../src/chain.ts')).ChainUnavailable('down');
+    };
+    h.chain.failShared = true;
+    try {
+      const r = await match(h, own, gAccount(`o${uid()}@gmail.com`));
+      expect([r.res.status, r.body.code]).toEqual([502, 'near_unavailable']);
+    } finally {
+      h.chain.scope = scope;
+      h.chain.failShared = false;
+    }
+  });
+
+  it('a scope with no Google client is still 409 no_google_client, with no Google call', async () => {
+    const h = await harness();
+    const app = await seedApp(h, { scope: { google: [] } });
+    const before = googleCalls(h);
+    const { res, body } = await match(h, app, gAccount(`u${uid()}@gmail.com`));
+    expect([res.status, body.code]).toEqual([409, 'no_google_client']);
+    expect(googleCalls(h)).toEqual(before);
+  });
+
+  it('the hint is written and awaited even when the judgement can’t be read (502 near_unavailable)', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    const acc = gAccount(`j${uid()}@gmail.com`);
+    h.chain.failViews = true;
+    const { res, body } = await match(h, app, acc);
+    expect([res.status, body.code]).toEqual([502, 'near_unavailable']);
+    const row = await env.DB.prepare('SELECT google_sub FROM email_hints WHERE scope_id = ?1 AND email_sub = ?2').bind(app.scope, await sub(h, acc.email)).first<{ google_sub: string }>();
+    expect(row?.google_sub).toBe(acc.sub);
+  });
+
+  it('the reads D979 now makes that the sequential code skipped: read-only, and their answers unused', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    // userinfo after a refused tokeninfo (Google's read-only endpoint, the same token tokeninfo was given).
+    const before = googleCalls(h);
+    expect((await match(h, app, gAccount(`x${uid()}@gmail.com`, { tokenSub: '1999' }))).body.code).toBe('google_account_mismatch');
+    expect(googleCalls(h)).toEqual({ tokeninfo: before.tokeninfo + 1, userinfo: before.userinfo + 1 });
+    // get_config's shared clients in a scope without shared login (a cached view).
+    const reads = h.chain.sharedReads;
+    expect((await match(h, app, gAccount(`x${uid()}@gmail.com`))).res.status).toBe(200);
+    expect(h.chain.sharedReads).toBe(reads + 1);
+    // Nothing is recorded for a refused sign-in: no directory row, no hint.
+    const refused = gAccount(`x${uid()}@gmail.com`, { tokenSub: '1999' });
+    await match(h, app, refused);
+    expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM email_hints WHERE google_sub = ?1').bind(refused.sub).first('n')).toBe(0);
+  });
+
+  it('a hint write that fails is the answer (500 internal), before a judgement that fails too', async () => {
+    const h = await harness({ env: hintWriteFails() });
+    const app = await seedApp(h);
+    const r = await match(h, app, gAccount(`w${uid()}@gmail.com`));
+    expect([r.res.status, r.body.code]).toEqual([500, 'internal']);
+    h.chain.failViews = true;
+    const both = await match(h, app, gAccount(`w${uid()}@gmail.com`));
+    expect([both.res.status, both.body.code]).toEqual([500, 'internal']);
+  });
+});

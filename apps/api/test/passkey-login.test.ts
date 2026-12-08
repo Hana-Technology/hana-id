@@ -217,12 +217,14 @@ describe('POST /v1/login with a passkey proof: the session’s own times and wha
     expect(await ipLimiter(ip).reserve('passkey-mismatch-block', Date.now() + 3_600_000, Date.now())).toBe(true);
     const blocked = await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip });
     expect([blocked.status, (await json(blocked)).code]).toEqual([429, 'rate_limited']);
-    expect(near.viewCalls.filter((v) => v.method.includes('passkey'))).toEqual([]);
+    // D972 rule 16: nothing at all is read from the chain (no passkey view, and not D979's early get_config/get_issuer).
+    expect(near.viewCalls.map((v) => v.method)).toEqual([]);
     expect(near.sent).toEqual([]);
-    // With the switch off neither is even looked up: the answer is the switch's.
+    // With the switch off neither is even looked up: the answer is the switch's, and the chain isn't read either.
     await env.DB.prepare('INSERT INTO passkey_relay_stops (app_id, stopped_at, mismatches) VALUES (?1, 1, 5)').bind(app.id).run();
     const off = await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: {} });
     expect((await json(off)).code).toBe('login_method_disabled');
+    expect(near.viewCalls.map((v) => v.method)).toEqual([]);
   });
 });
 

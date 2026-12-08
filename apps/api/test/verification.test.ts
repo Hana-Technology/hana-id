@@ -289,9 +289,10 @@ describe('POST /v1/sessions: shared vs own client', () => {
     expect(near.sent).toHaveLength(1);
     expect(near.sent[0]!.args.scope_id).toBe(app.scope);
     // session_key_in_use and the governance reads (get_config, shared with the scope check, and get_issuer) run
-    // alongside the scope checks; get_config and get_scope follow scope_for_client's miss.
+    // alongside the scope checks; get_config and get_scope follow scope_for_client's miss. D979: the standing's
+    // get_identity is read beside get_config (dropped unused: links aren't open on this chain).
     const views = near.viewCalls.map((v) => v.method);
-    expect([...views].sort()).toEqual(['get_config', 'get_issuer', 'get_scope', 'scope_for_client', 'session_key_in_use']);
+    expect([...views].sort()).toEqual(['get_config', 'get_identity', 'get_issuer', 'get_scope', 'scope_for_client', 'session_key_in_use']);
     expect(views.indexOf('get_config')).toBeGreaterThan(views.indexOf('scope_for_client'));
     expect(views.indexOf('get_scope')).toBeGreaterThan(views.indexOf('get_config'));
     // Concurrent: the session-key read does not wait for the scope reads.

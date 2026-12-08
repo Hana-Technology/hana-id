@@ -106,17 +106,34 @@ export const isTime = (v: unknown): v is number => Number.isSafeInteger(v) && (v
 /** How long lookups and withdrawals are kept: the threshold reads one hour, the confirm and discard routes one day. */
 export const FINGERPRINT_LOG_RETENTION_MS = 2 * 24 * 3_600_000;
 
+/** Rows the prune deletes per table per statement, and the most statements a run sends (the rest wait an hour). */
+export const PRUNE_BATCH = 2_000;
+export const PRUNE_MAX_ROUNDS = 10;
+
 /**
- * The hourly prune (index.ts `scheduled`): lookups and withdrawals older than FINGERPRINT_LOG_RETENTION_MS. Nothing
- * before migration 0040 (the tables are missing: logged as `skipped`, never failing the run). The fingerprint rows
- * themselves are never pruned (a withdrawn row keeps its chain from being written again at this generation).
+ * The hourly prune (index.ts `scheduled`): lookups and withdrawals older than FINGERPRINT_LOG_RETENTION_MS, at most
+ * PRUNE_BATCH rows per table per statement and PRUNE_MAX_ROUNDS rounds a run, so no one statement holds D1 for long.
+ * `missing` before migration 0040 (the tables don't exist: nothing to do, no warning); null when a statement failed.
+ * The fingerprint rows themselves are never pruned (a withdrawn row keeps its chain from being written again at this
+ * generation).
  */
-export async function pruneFingerprintLogs(env: Pick<Env, 'DB'>, now: number = Date.now()): Promise<{ lookups: number; withdrawals: number } | null> {
+export async function pruneFingerprintLogs(env: Pick<Env, 'DB'>, now: number = Date.now()): Promise<{ lookups: number; withdrawals: number } | 'missing' | null> {
+  const cutoff = now - FINGERPRINT_LOG_RETENTION_MS;
+  const total = { lookups: 0, withdrawals: 0 };
   try {
-    const cutoff = now - FINGERPRINT_LOG_RETENTION_MS;
-    const [a, b] = await env.DB.batch([env.DB.prepare('DELETE FROM wallet_lookups WHERE at < ?1').bind(cutoff), env.DB.prepare('DELETE FROM fingerprint_withdrawals WHERE at < ?1').bind(cutoff)]);
-    return { lookups: a?.meta.changes ?? 0, withdrawals: b?.meta.changes ?? 0 };
-  } catch {
-    return null;
+    for (let round = 0; round < PRUNE_MAX_ROUNDS; round++) {
+      const [a, b] = await env.DB.batch([
+        env.DB.prepare('DELETE FROM wallet_lookups WHERE id IN (SELECT id FROM wallet_lookups WHERE at < ?1 LIMIT ?2)').bind(cutoff, PRUNE_BATCH),
+        env.DB.prepare('DELETE FROM fingerprint_withdrawals WHERE id IN (SELECT id FROM fingerprint_withdrawals WHERE at < ?1 LIMIT ?2)').bind(cutoff, PRUNE_BATCH),
+      ]);
+      const la = a?.meta.changes ?? 0;
+      const wb = b?.meta.changes ?? 0;
+      total.lookups += la;
+      total.withdrawals += wb;
+      if (la < PRUNE_BATCH && wb < PRUNE_BATCH) break;
+    }
+    return total;
+  } catch (e) {
+    return e instanceof Error && /no such (column|table)/iu.test(e.message) ? 'missing' : null;
   }
 }

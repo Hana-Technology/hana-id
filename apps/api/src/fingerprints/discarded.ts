@@ -5,24 +5,27 @@
 //
 // After a partner page was sent early addresses, every exit of the sign-in other than `confirmed` or the user's cancel
 // raises a staff alert (`early_addresses_discarded`: the app, the chains, `sentToPage: true`, the reason: `mismatch`,
-// `path_moved`, `pairing_failed`, `identity_unchecked`, `timeout` or another error code; never an address or a `sub`).
+// `path_moved`, `pairing_failed`, `identity_unchecked`, `timeout` or `other`, a closed list: core
+// `EARLY_DISCARD_REASONS`; never an address or a `sub`).
 // A moved path is not silent once a page had addresses: it is what two lying providers would cause.
 //
 // Who may report: the vault that made the lookup of this sign-in. The session may never have reached the chain (the
 // sign-in failed before it opened), so the proof is the session key's signature over core
 // `earlyAddressesDiscardedMessage` and the API's own record that this session key made a lookup for this app in the
-// last day (`wallet_lookups`), which also names the wallet. Checks: the vault gate and the per-IP limit (not the app's
+// last day (`wallet_lookups`), which also names the wallet, and whose answer had every reported chain `confirmed` (the
+// only chains a vault sends to a page: review of PR 246, item 6); otherwise the report is dropped quietly. Checks: the vault gate and the per-IP limit (not the app's
 // quota); the body; `issuedAtMs` within 5 minutes; the signature; DISCARD_PER_KEY a day per session key.
 //
-// Rated like the mismatch alert: once per wallet, reason and UTC day; and across the env at most
-// DISCARD_ALERTS_PER_HOUR a clock hour, after which one `burst` alert says more were dropped (counted, not written), so
-// one broken build can't email staff once per user. The answer is `{reported: true}` whether or not an alert was written.
+// Rated like the mismatch alert: once per wallet, reason and UTC day; and per app at most DISCARD_ALERTS_PER_HOUR a
+// clock hour, after which one `burst` alert for that app and hour says more were dropped (counted, not written), so one
+// broken build can't email staff once per user, and one app's reports can't bury another's (a per-env budget could). The answer is `{reported: true}` whether or not an alert was written.
 import {
   EARLY_DISCARD_REASON_RE,
   FINGERPRINT_CHAINS,
   type FingerprintChain,
   WALLET_FINGERPRINT_MAX_BODY,
   WALLET_FINGERPRINT_MESSAGE_WINDOW_MS,
+  isEarlyDiscardReason,
   isFingerprintChain,
   verifyEarlyAddressesDiscarded,
 } from '@hana-id/core/wallet-fingerprint';
@@ -37,7 +40,7 @@ import { perKeyLimit } from './withdraw.ts';
 export const EARLY_DISCARDED_ENDPOINT = '/v1/wallets/early-addresses/discarded';
 
 export const DISCARD_PER_KEY = 3;
-/** Individual alerts an env writes a clock hour; past it one `burst` alert for the hour. */
+/** Individual alerts an app's reports write a clock hour; past it one `burst` alert for the app and hour. */
 export const DISCARD_ALERTS_PER_HOUR = 20;
 const DAY = 24 * 3_600_000;
 const HOUR = 3_600_000;
@@ -56,7 +59,7 @@ export function toDiscardRequest(body: unknown): DiscardRequest | null {
   const sessionPk = bytesOf(body.sessionPublicKey, 32);
   const signature = bytesOf(body.signature, 64);
   const { issuedAtMs, chains, reason } = body;
-  if (!sessionPk || !signature || !isTime(issuedAtMs) || typeof reason !== 'string' || !EARLY_DISCARD_REASON_RE.test(reason)) return null;
+  if (!sessionPk || !signature || !isTime(issuedAtMs) || !isEarlyDiscardReason(reason) || !EARLY_DISCARD_REASON_RE.test(reason)) return null;
   if (!Array.isArray(chains) || chains.length < 1 || chains.length > FINGERPRINT_CHAINS.length || !chains.every(isFingerprintChain)) return null;
   const ordered = FINGERPRINT_CHAINS.filter((c) => chains.includes(c));
   if (ordered.length !== chains.length || ordered.some((c, i) => c !== chains[i])) return null;
@@ -68,7 +71,7 @@ export async function handleEarlyDiscarded(request: Request, env: Env, requestId
   const gate = await vaultApp(request, env, ctx);
   if (!gate.ok) return gate.response;
   const { app } = gate;
-  const ipLimited = await vaultIpLimit(request, env, ctx, app);
+  const ipLimited = await vaultIpLimit(request, env, ctx, app, 'fingerprints');
   if (ipLimited) return ipLimited;
 
   const parsed = await readJson(request, WALLET_FINGERPRINT_MAX_BODY);
@@ -83,11 +86,21 @@ export async function handleEarlyDiscarded(request: Request, env: Env, requestId
   if (keyLimited) return keyLimited;
   lap(ctx, 'checks');
 
-  let lookup: { user_id: string } | null;
+  // This session key's lookups for this app in the last day (at most LOOKUP_PER_SESSION_KEY rows): every reported
+  // chain must have been answered `confirmed` by one of them.
+  let lookup: { user_id: string } | null = null;
   try {
-    lookup = await env.DB.prepare('SELECT user_id FROM wallet_lookups WHERE session_pk = ?1 AND app_id = ?2 AND user_id IS NOT NULL AND at > ?3 ORDER BY at DESC LIMIT 1')
-      .bind(req.sessionPk, app.id, now - DAY)
-      .first<{ user_id: string }>();
+    const rows = (
+      await env.DB.prepare('SELECT user_id, confirmed FROM wallet_lookups WHERE session_pk = ?1 AND app_id = ?2 AND user_id IS NOT NULL AND at > ?3 ORDER BY at DESC')
+        .bind(req.sessionPk, app.id, now - DAY)
+        .all<{ user_id: string; confirmed: string }>()
+    ).results;
+    const shown = new Set(rows.flatMap((r) => (r.confirmed === '' ? [] : r.confirmed.split(','))));
+    if (rows.length && req.chains.every((c) => shown.has(c))) lookup = rows[0]!;
+    else if (rows.length) {
+      log({ event: 'early_addresses_discarded', requestId, endpoint: ctx.endpoint, appId: app.id, outcome: 'rejected', code: 'discard_not_shown' });
+      return done(ctx, 200, { reported: true });
+    }
   } catch {
     return reject(ctx, 503, 'fingerprints_unavailable', 'Could not record the report, try again');
   }
@@ -100,7 +113,7 @@ export async function handleEarlyDiscarded(request: Request, env: Env, requestId
   const hour = hourOf(now);
   let individual = true;
   try {
-    const hit = await limiter(env, 'instant-signin:alerts').hit([{ name: 'discarded:hour', windowMs: HOUR, max: DISCARD_ALERTS_PER_HOUR }]);
+    const hit = await limiter(env, `instant-signin:alerts:${app.id}`).hit([{ name: 'discarded:hour', windowMs: HOUR, max: DISCARD_ALERTS_PER_HOUR }]);
     individual = hit.ok;
   } catch {
     individual = true;
@@ -108,7 +121,7 @@ export async function handleEarlyDiscarded(request: Request, env: Env, requestId
   const where = { appId: app.id, orgId: app.org_id, scopeId: app.scope_id };
   const ok = individual
     ? await securityEvent(env, { kind: 'early_addresses_discarded', idParts: [lookup.user_id, req.reason, day], now, ...where, detail: { chains: req.chains, sentToPage: true, reason: req.reason, requestId } })
-    : await securityEvent(env, { kind: 'early_addresses_discarded', idParts: ['burst', String(hour)], now, ...where, detail: { burst: true, windowStart: hour, max: DISCARD_ALERTS_PER_HOUR, reason: req.reason, requestId } });
+    : await securityEvent(env, { kind: 'early_addresses_discarded', idParts: ['burst', app.id, String(hour)], now, ...where, detail: { burst: true, windowStart: hour, max: DISCARD_ALERTS_PER_HOUR, reason: req.reason, requestId } });
   if (!ok) log({ event: 'fingerprint_alert_failed', requestId, appId: app.id, code: 'early_addresses_discarded' }, 'error');
   log({ event: 'early_addresses_discarded', requestId, endpoint: ctx.endpoint, appId: app.id, outcome: 'ok', code: individual ? req.reason : 'burst' }, 'warn');
   return done(ctx, 200, { reported: true });

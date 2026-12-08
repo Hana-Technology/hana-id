@@ -3,7 +3,8 @@
 // fingerprint row with its salt for each chain the record proved, and answers with the wallet's rows as they now are.
 //
 // Only where all hold, else nothing here runs and the record's answer is exactly as before:
-//   - the env's switch is on (fingerprints/settings.ts);
+//   - the env's switch is on (fingerprints/settings.ts; read at most once every 10 s per API instance, so with it off
+//     a record costs no statement more than before);
 //   - the session's key index is 0 (the only one the API relays fingerprints for);
 //   - FINGERPRINT_SALT_KEY is set (fingerprints/salt.ts);
 //   - the env's contract has the fingerprint views (fingerprints/chain.ts: a v4 signer gets nothing).
@@ -24,7 +25,7 @@ import type { Env } from '../env.ts';
 import { log } from '../log.ts';
 import { fingerprintsSupported } from './chain.ts';
 import { fingerprintSalt, fingerprintSaltKey } from './salt.ts';
-import { readInstantSignin } from './settings.ts';
+import { readInstantSigninForRecord } from './settings.ts';
 import { FINGERPRINT_DERIVATION_VERSION, FINGERPRINT_KEY_INDEX, hexOf, walletRows } from './store.ts';
 
 export interface FingerprintAnswerRow {
@@ -46,7 +47,7 @@ export interface RecordedWallet {
 /** The rows after this record, for its answer; null when instant sign-in doesn't apply here (the answer is unchanged). */
 export async function fingerprintRowsAfterRecord(env: Env, w: RecordedWallet, log_: { requestId: string; endpoint: string; appId: string }): Promise<FingerprintAnswerRow[] | null> {
   if (w.keyIndex !== FINGERPRINT_KEY_INDEX) return null;
-  if (!(await readInstantSignin(env)).on) return null;
+  if (!(await readInstantSigninForRecord(env, w.now)).on) return null;
   const key = await fingerprintSaltKey(env);
   if (!key) return null;
   if (!(await fingerprintsSupported(env, w.now))) return null;

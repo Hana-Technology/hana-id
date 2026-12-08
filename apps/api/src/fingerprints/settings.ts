@@ -13,7 +13,12 @@
 // - `apps.early_addresses` (decision 12's first layer, per app): served by GET /v1/app as `earlyAddresses: true` only
 //   when it is 1 and the env's switch is on; otherwise the field is left out, so the answer is exactly as before.
 //
-// Every read fails closed: a missing table or column (migration 0040 not applied) or a failed read is off.
+// Every read fails closed: a missing table or column (migration 0040 not applied, or a D1 restored to before it) or a
+// failed read is off, and never fails the request around it. `readInstantSignin` and the wallet record's cached read
+// answer off; GET /v1/app's read falls back to its statement before 0040 (vault/settings.ts `getSettingsRow`, early
+// addresses off); `holdsFor` throws and each caller then does nothing (no lookup answer, no confirm, no withdrawal
+// taken, no relay). Off, the only reads of the new tables are the switch itself (folded into GET /v1/app's own
+// statement; for the wallet record at most once per RECORD_SWITCH_TTL_MS per API instance) and the hourly prune.
 import type { Env } from '../env.ts';
 
 export interface InstantSigninSettings {
@@ -36,6 +41,27 @@ export async function readInstantSignin(env: Pick<Env, 'DB'>): Promise<InstantSi
   }
 }
 
+/** How long the wallet record's read of the env's switch is kept per isolate (a change is seen within this). */
+export const RECORD_SWITCH_TTL_MS = 10_000;
+let recordSwitch: { value: InstantSigninSettings; until: number } | null = null;
+
+/**
+ * The env's switches for POST /v1/wallets/record (every sign-in sends one): `readInstantSignin`, kept RECORD_SWITCH_TTL_MS
+ * per isolate, so with the switch off a record costs no statement more than before (review of PR 246, item 10). A
+ * stale "on" for a few seconds after it goes off writes at most a `pending` row, which nothing shows.
+ */
+export async function readInstantSigninForRecord(env: Pick<Env, 'DB'>, now: number = Date.now()): Promise<InstantSigninSettings> {
+  if (recordSwitch && now < recordSwitch.until) return recordSwitch.value;
+  const value = await readInstantSignin(env);
+  recordSwitch = { value, until: now + RECORD_SWITCH_TTL_MS };
+  return value;
+}
+
+/** Tests, and this isolate after it switched the env off itself. */
+export function clearInstantSigninCache(): void {
+  recordSwitch = null;
+}
+
 /**
  * Sets the env's switch off on the API's own account (decision 19): the audit line first, written only while the switch
  * is on, then the switch, in one batch (one transaction). True when this call turned it off (the caller raises the alert
@@ -48,6 +74,7 @@ export async function holdInstantSignin(env: Pick<Env, 'DB'>, now: number, reque
     ).bind(now, `hold_${requestId}`),
     env.DB.prepare("UPDATE env_settings SET value = 0, changed_at = ?1, changed_by = 'api' WHERE name = 'instant_signin' AND value = 1").bind(now),
   ]);
+  clearInstantSigninCache();
   return (audit?.meta.changes ?? 0) === 1;
 }
 

@@ -1,30 +1,36 @@
 -- D982 piece 3 (docs/instant-signin-spec.md "The API and the database"): the hot-DB side of instant sign-in. Nothing
--- reads or writes the new tables while the env's `instant_signin` setting is off, and it is off until a person turns
--- it on (no row is off). Numbered 0040: 0039 is the passkey brakes' (`0039_passkey_limits.sql`, D972).
+-- writes the new tables while the env's `instant_signin` setting is off, and it is off until a person turns it on (no
+-- row is off); the only reads then are the switch itself and the hourly prune of old log rows. Numbered 0040: 0039 is
+-- the passkey brakes' (`0039_passkey_limits.sql`, D972).
 --
 -- 1. `wallet_fingerprints`: one row per wallet, key index, generation, derivation version and chain (the first one
 --    written on chain wins, as on chain). `user_id` is the directory's internal id (`hu_…`, worked out from the session
 --    path's account root with USER_ID_KEY, never read from a directory row). `salt` is the API's (HMAC of the path with
---    FINGERPRINT_SALT_KEY), never logged. The states and who moves them: the spec's "Record states". Two triggers hold
+--    FINGERPRINT_SALT_KEY), never logged. The states and who moves them: the spec's "Record states". The triggers hold
 --    them: a state moves only along the spec's table (into `disputed` only keeping the state it left in `prior_state`;
---    a `disputed` row back to its own `prior_state` or to
---    `withdrawn`, or its `prior_state` from `confirmed` to `on_chain` by the "stop sending addresses" playbook step;
---    `refused` and `withdrawn` never move), and the salt, the key columns and the creation time never
---    change; the address changes only while the row is `pending` (a later record proved another address).
--- 2. `wallet_lookups`: each lookup that passed its checks, for the confirm route (the same session key made a lookup
---    that returned this row), the per-session-key cap (3) and the hold rules' share of lookups (per scope and env);
---    `chains` lists the chains the answer carried. Kept two days (the API's hourly run deletes older rows). Holds no
---    address, no sub and no token.
+--    a `disputed` row back to its own `prior_state` or to `withdrawn`, or its `prior_state` from `confirmed` to
+--    `on_chain` by the "stop sending addresses" step; `refused` and `withdrawn` never move); the salt, the key columns
+--    and the creation time never change; the address changes only while the row is `pending`; `on_chain_at` never
+--    changes once set, and `confirmed_by_pk` only goes back to NULL when the row stops being confirmed; only a row that
+--    was never on chain and is `pending` (or `disputed` from `pending`) may be deleted (a withdrawn pending row is
+--    deleted, so the next proven record makes it again), and an `INSERT OR REPLACE` over any other row is skipped.
+-- 2. `wallet_lookups`: each lookup that passed its checks, for the confirm route (the same session key made a recent
+--    lookup that returned this row), the discard report (`confirmed`: the chains the answer had `confirmed`, the only
+--    ones a vault shows a page), the per-session-key cap (3) and the hold rules' share (distinct wallets looked up per
+--    scope); `chains` lists the chains the answer carried. Kept two days (the API's hourly run deletes older rows, in
+--    bounded batches). Holds no address, no sub and no token.
 -- 3. `fingerprint_withdrawals`: one row per withdrawal report that changed a row or was made on a `disputed` one, for
---    the hold rules over a sliding hour (decision 19 as refined: withdraw.ts). `counted` is 1 only when an
+--    the hold rules over a sliding hour (D986, refining decision 19: withdraw.ts). `counted` is 1 only when an
 --    established record (`on_chain` or `confirmed`) was withdrawn or held; the rules count distinct wallets
 --    (`user_id`, the directory's internal id) per scope. Kept two days. No address, no sub.
---    `fingerprint_holds`: the scopes whose withdrawals are held (and `*`, the whole env), set by the API when the
---    rules trip and removed only by staff (`instant-signin:release`, `instant-signin:on`).
+--    `fingerprint_holds`: the scopes whose reports are held (and `*`, the whole env): a held report makes only its own
+--    record `disputed`; set by the API when the rules trip and removed only by staff (`instant-signin:release`,
+--    `instant-signin:on`).
 -- 4. `env_settings` (the env's switches: `instant_signin`, decision 17's off switch, and `member_pin_rule`, decision
---    16, both off when absent) and `env_setting_changes`, their append-only audit lines (staff's command, and the API's
---    own when withdrawals cross the threshold); `withdrawal_hold` lines record each hold set (1) or released (0), the
---    scope (or `*`) in the reason.
+--    16, both off when absent) and `env_setting_changes`, their append-only audit lines (staff's commands, and the
+--    API's own when the env-wide rule switches it off); `withdrawal_hold` lines record each hold set (1) or released
+--    (0), the scope (or `*`) in the reason; `resolve_disputed`, `stop_sending` and `replay_withdrawal` lines record
+--    staff's changes to records (admin `instant-signin:*`), what and where in the reason.
 -- 5. `apps.early_addresses`: staff's per-app switch (decision 12's first layer), 0 by default.
 -- 6. `security_events` gains `fingerprint_mismatch`, `fingerprint_conflict`, `fingerprint_withdrawals_held`,
 --    `lookup_budget_exhausted` and `early_addresses_discarded`. Rebuilt as 0027, 0037 and 0039 did, every row and the
@@ -81,8 +87,35 @@ WHEN NEW.user_id IS NOT OLD.user_id OR NEW.key_index IS NOT OLD.key_index OR NEW
   OR NEW.created_at IS NOT OLD.created_at
   OR (OLD.state <> 'pending' AND NEW.address IS NOT OLD.address)
   OR (OLD.writer_session_pk IS NOT NULL AND NEW.writer_session_pk IS NOT OLD.writer_session_pk AND OLD.state <> 'pending')
+  OR (OLD.on_chain_at IS NOT NULL AND NEW.on_chain_at IS NOT OLD.on_chain_at)
+  OR (OLD.confirmed_by_pk IS NOT NULL AND NEW.confirmed_by_pk IS NOT OLD.confirmed_by_pk
+      AND NOT (NEW.confirmed_by_pk IS NULL AND NEW.state <> 'confirmed' AND NEW.prior_state IS NOT 'confirmed'))
 BEGIN
   SELECT RAISE(ABORT, 'wallet_fingerprints: fixed column changed');
+END;
+
+-- Only a row that never left `pending` (or a `disputed` one that was `pending`) may be deleted: nothing of it was ever
+-- on chain (a withdrawn pending row is deleted so the wallet's next proven record makes it again).
+CREATE TRIGGER wallet_fingerprints_no_delete
+BEFORE DELETE ON wallet_fingerprints
+WHEN OLD.on_chain_at IS NOT NULL OR NOT (OLD.state = 'pending' OR (OLD.state = 'disputed' AND OLD.prior_state = 'pending'))
+BEGIN
+  SELECT RAISE(ABORT, 'wallet_fingerprints: only a pending row may be deleted');
+END;
+
+-- `INSERT OR REPLACE` deletes the row it replaces without firing DELETE triggers (recursive triggers are off): an insert
+-- over a row that may not be deleted is skipped instead (so the record's `ON CONFLICT DO UPDATE ... WHERE pending` and
+-- `DO NOTHING` behave as before, and a REPLACE can't wipe a record).
+CREATE TRIGGER wallet_fingerprints_no_replace
+BEFORE INSERT ON wallet_fingerprints
+WHEN EXISTS (
+  SELECT 1 FROM wallet_fingerprints f
+  WHERE f.user_id = NEW.user_id AND f.key_index = NEW.key_index AND f.generation = NEW.generation
+    AND f.derivation_version = NEW.derivation_version AND f.chain = NEW.chain
+    AND (f.on_chain_at IS NOT NULL OR NOT (f.state = 'pending' OR (f.state = 'disputed' AND f.prior_state = 'pending')))
+)
+BEGIN
+  SELECT RAISE(IGNORE);
 END;
 
 CREATE INDEX wallet_fingerprints_withdrawn ON wallet_fingerprints (state, withdrawn_at);
@@ -95,6 +128,7 @@ CREATE TABLE wallet_lookups (
   session_pk BLOB    NOT NULL CHECK (typeof(session_pk) = 'blob' AND length(session_pk) = 32),
   user_id    TEXT    CHECK (user_id IS NULL OR length(user_id) BETWEEN 1 AND 64),
   chains     TEXT    NOT NULL DEFAULT '' CHECK (chains IN ('', 'stellar', 'evm', 'near', 'stellar,evm', 'stellar,near', 'evm,near', 'stellar,evm,near')),
+  confirmed  TEXT    NOT NULL DEFAULT '' CHECK (confirmed IN ('', 'stellar', 'evm', 'near', 'stellar,evm', 'stellar,near', 'evm,near', 'stellar,evm,near')),
   CHECK (chains = '' OR user_id IS NOT NULL)
 );
 CREATE INDEX wallet_lookups_session ON wallet_lookups (session_pk);
@@ -129,7 +163,7 @@ CREATE TABLE env_settings (
 CREATE TABLE env_setting_changes (
   seq        INTEGER PRIMARY KEY,
   at         INTEGER NOT NULL,
-  name       TEXT    NOT NULL CHECK (name IN ('instant_signin', 'member_pin_rule', 'withdrawal_hold')),
+  name       TEXT    NOT NULL CHECK (name IN ('instant_signin', 'member_pin_rule', 'withdrawal_hold', 'resolve_disputed', 'stop_sending', 'replay_withdrawal')),
   value      INTEGER NOT NULL CHECK (value IN (0, 1)),
   actor      TEXT    NOT NULL CHECK (length(actor) BETWEEN 1 AND 128),
   reason     TEXT    NOT NULL CHECK (length(reason) BETWEEN 1 AND 500),

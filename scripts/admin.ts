@@ -44,7 +44,19 @@ import {
 } from './lib/admin-apps.ts';
 import { LEAD_TIMES_SQL, type ObservationRow, leadTimesReport } from './lib/admin-lead-times.ts';
 import { appSettings, defaultAppSettingsDeps, settingsAppArg } from './lib/admin-settings.ts';
-import { type InstantSigninDeps, type RelayerKeyEntry, contractHasFingerprintViews, instantSigninRelease, instantSigninSet, instantSigninStatus, parseOnOff, parseReason } from './lib/admin-instant-signin.ts';
+import {
+  type InstantSigninDeps,
+  type RelayerKeyEntry,
+  contractHasFingerprintViews,
+  instantSigninRelease,
+  instantSigninReplay,
+  instantSigninResolveDisputed,
+  instantSigninSet,
+  instantSigninStatus,
+  instantSigninStopSending,
+  parseOnOff,
+  parseReason,
+} from './lib/admin-instant-signin.ts';
 import { CliError, parseCli, run } from './lib/cli.ts';
 import { scopeRegister } from './lib/admin-scope.ts';
 import { scopeAddEmailClient } from './lib/admin-email-client.ts';
@@ -105,8 +117,15 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
   instant-signin:on --reason "<why>" [--yes]   turns the env's switch on (refused with disputed records or a contract
                before v5); instant-signin:off --reason "<why>" [--yes] turns it off (always allowed). Dry run without --yes
   instant-signin:member-pin --set on|off --reason "<why>" [--yes]   decision 16's member pin rule. Dry run without --yes
-  instant-signin:release <scope id> --reason "<why>" [--yes]   releases a scope's withdrawal hold (refused while it has
-               disputed records; the whole env's hold is released by instant-signin:on). Dry run without --yes
+  instant-signin:release <scope id> --reason "<why>" [--yes]   ends a scope's held reports (D986: its later reports are
+               taken as final again; refused while it has disputed records; the whole env's by instant-signin:on)
+  instant-signin:resolve-disputed <scope id | *> --as withdrawn|restored --reason "<why>" [--yes]   the scope's disputed
+               records: withdrawn (the reports were right; a once-pending one is deleted) or back to what they were
+  instant-signin:stop-sending <scope id | *> --reason "<why>" [--yes]   confirmed records back to on_chain (no page gets
+               their addresses until a later sign-in confirms them again)
+  instant-signin:replay <scope id> --support-id <HANA-XXXX-XXXX> --chain stellar|evm|near --reason "<why>" [--yes]
+               applies again a withdrawal a database restore lost (from the fingerprint_withdrawal_trail log lines).
+               Each of these writes one audit line; dry run without --yes
   home:listing --scope <scope id> (--quiet | --normal) [--yes]
                a scope's quieter listing in Hana Home (D98): it then appears only for a search of its full app name, by
                its link, or for its own users; never removed. Dry run without --yes
@@ -214,6 +233,9 @@ const COMMANDS = [
   'instant-signin:off',
   'instant-signin:member-pin',
   'instant-signin:release',
+  'instant-signin:resolve-disputed',
+  'instant-signin:stop-sending',
+  'instant-signin:replay',
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -430,7 +452,10 @@ async function main(): Promise<void> {
     case 'instant-signin:on':
     case 'instant-signin:off':
     case 'instant-signin:member-pin':
-    case 'instant-signin:release': {
+    case 'instant-signin:release':
+    case 'instant-signin:resolve-disputed':
+    case 'instant-signin:stop-sending':
+    case 'instant-signin:replay': {
       const ids = appDeps(m, remote);
       const deps: InstantSigninDeps = {
         d1: (statement) => d1Execute(m, statement, { remote }),
@@ -443,7 +468,11 @@ async function main(): Promise<void> {
       };
       if (command === 'instant-signin:status') return void (await instantSigninStatus(m, where, deps));
       const reason = parseReason(args.str('reason'));
-      if (command === 'instant-signin:release') await instantSigninRelease(m, rest[0], { reason, yes: args.flag('yes'), where }, deps);
+      const o = { reason, yes: args.flag('yes'), where };
+      if (command === 'instant-signin:release') await instantSigninRelease(m, rest[0], o, deps);
+      else if (command === 'instant-signin:resolve-disputed') await instantSigninResolveDisputed(m, rest[0], args.str('as'), o, deps);
+      else if (command === 'instant-signin:stop-sending') await instantSigninStopSending(m, rest[0], o, deps);
+      else if (command === 'instant-signin:replay') await instantSigninReplay(m, rest[0], args.str('support-id'), args.str('chain'), o, deps);
       else if (command === 'instant-signin:member-pin') await instantSigninSet(m, 'member_pin_rule', parseOnOff(args.str('set'), '--set'), { reason, yes: args.flag('yes'), where }, deps);
       else await instantSigninSet(m, 'instant_signin', command === 'instant-signin:on', { reason, yes: args.flag('yes'), where }, deps);
       return;

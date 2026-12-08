@@ -9,11 +9,12 @@
 // contract's storage can't be spent on junk through the API (a direct caller of the contract pays its own).
 //
 // In order:
-//   1. the vault gate and the per-IP limit (not the app's quota); the body (exactly these fields; 1 to 3 entries in the
+//   1. the vault gate and the instant sign-in routes' own per-IP limit (not the vault's bucket, not the app's quota); the body (exactly these fields; 1 to 3 entries in the
 //      fixed chain order, no chain twice, 32 bytes each, none all zeros: the contract's own refusals, so a write it
 //      would refuse is never sent);
-//   2. the env's switch on, the contract's views there (v5), and neither the scope nor the env held; otherwise nothing
-//      happens (`{fingerprints: []}`), and nothing is read or sent on chain beyond the cached probe;
+//   2. the env's switch on and the contract's views there (v5); otherwise nothing happens (`{fingerprints: []}`), and
+//      nothing is read or sent on chain beyond the cached probe. Held reports (D986) don't stop a write: they hold only
+//      the reported records, and the env-wide spike rule turns the switch off, which does;
 //   3. the session, live on chain in the app's scope, at key index 0, used at least once (re-read fresh before refusing:
 //      the contract refuses an unused session, so its write is never sent);
 //   4. the signature, over the contract's exact message for the session's path as the chain stores it (core
@@ -61,7 +62,7 @@ import { vaultApp, vaultIpLimit } from '../vault/endpoints.ts';
 import { getSession } from '../views.ts';
 import { fingerprintsSupported, readWalletFingerprints } from './chain.ts';
 import { WRITE_METHOD, sessionPoolCanWrite } from './pool.ts';
-import { holdsFor, readInstantSignin } from './settings.ts';
+import { readInstantSignin } from './settings.ts';
 import { FINGERPRINT_DERIVATION_VERSION, FINGERPRINT_KEY_INDEX, type FingerprintRow, bytesOf, exactly, hexOf, isObj, pathWallet, sameBytes, securityEvent, walletRows } from './store.ts';
 import { perKeyLimit } from './withdraw.ts';
 
@@ -152,7 +153,7 @@ async function fingerprintWrite(request: Request, env: Env, ctx: Ctx, exec: Exec
   const gate = await vaultApp(request, env, ctx);
   if (!gate.ok) return gate.response;
   const { app } = gate;
-  const ipLimited = await vaultIpLimit(request, env, ctx, app);
+  const ipLimited = await vaultIpLimit(request, env, ctx, app, 'fingerprints');
   if (ipLimited) return ipLimited;
 
   // 1. The body.
@@ -165,12 +166,6 @@ async function fingerprintWrite(request: Request, env: Env, ctx: Ctx, exec: Exec
   // 2. The switches and the contract: off, nothing happens.
   if (!(await readInstantSignin(env)).on) return answer(ctx, [], 'write_off');
   if (!(await fingerprintsSupported(env, now))) return answer(ctx, [], 'write_unsupported');
-  try {
-    const holds = await holdsFor(env, app.scope_id);
-    if (holds.scope || holds.env) return answer(ctx, [], 'write_held');
-  } catch {
-    return reject(ctx, 503, 'fingerprints_unavailable', 'Try again');
-  }
 
   // 3. The session, from the chain: live, this scope, key index 0, used (re-read fresh before refusing an unused one).
   const chain = await checkChainSession(env, ctx, app, req.sessionPk, now);

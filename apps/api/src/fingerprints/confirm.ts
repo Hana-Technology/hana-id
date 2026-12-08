@@ -9,16 +9,19 @@
 //
 // Checks: the vault gate and the per-IP limit (not the app's quota); the body; `issuedAtMs` within 5 minutes; every
 // address in its chain's canonical form; the signature; its own limit after the signature (CONFIRM_PER_KEY a day per
-// session key); the env's switch on, the contract's views there, and neither the scope nor the env held (withdraw.ts's
-// hold rules) (else nothing is confirmed). Then the six rules,
+// session key); the env's switch on and the contract's views there (else nothing is confirmed; held reports, D986,
+// don't stop confirms: a held report makes only its own record `disputed`, which is never confirmed). Then the six rules,
 // all from the chain and the API's own records, each refusing the whole request:
 //   1. the session is live, in the app's scope, on a key-index-0 path, and has been used (`used >= 1`: it derived);
 //   2. the session key is not the row's `writer_session_pk`;
 //   3. the session was opened (the contract's `get_session_opened`) after the row went `on_chain`, plus
 //      OPENED_MARGIN_MS for clocks; a session with no stored time (opened by v1 code) is refused;
-//   4. the same session key made a lookup that returned this row (`wallet_lookups`: this wallet and chain);
+//   4. the same session key made a lookup that returned this row (`wallet_lookups`: this wallet and chain) within the
+//      last LOOKUP_FRESH_MS;
 //   5. each address equals the row's;
-//   6. never from an unlock: an unlock reuses a session that made no lookup in this sign-in, so rule 4 refuses it.
+//   6. never from an unlock (review of PR 246, item 8): an unlock reuses a session whose lookup, if any, was made at
+//      its own full sign-in; past LOOKUP_FRESH_MS after it, rule 4 refuses. An unlock within those minutes holds the
+//      key that same full sign-in derived, so it can confirm no more than the sign-in itself could.
 // Only `on_chain` rows of the chains named move to `confirmed` (with `confirmed_by_pk`, `confirmed_at`), under the
 // session's own path from the chain (a path in the body is not taken). A chain whose row is not `on_chain` (already
 // confirmed, withdrawn, disputed, …) is left as it is and not listed.
@@ -41,7 +44,7 @@ import { checkChainSession } from '../identity/token.ts';
 import { log } from '../log.ts';
 import { vaultApp, vaultIpLimit } from '../vault/endpoints.ts';
 import { fingerprintsSupported, readSessionOpened } from './chain.ts';
-import { holdsFor, readInstantSignin } from './settings.ts';
+import { readInstantSignin } from './settings.ts';
 import { FINGERPRINT_DERIVATION_VERSION, FINGERPRINT_KEY_INDEX, bytesOf, exactly, isObj, isTime, pathWallet, sameBytes, walletRows } from './store.ts';
 import { perKeyLimit } from './withdraw.ts';
 
@@ -51,6 +54,8 @@ export const FINGERPRINT_CONFIRM_ENDPOINT = '/v1/wallets/fingerprints/confirm';
 export const CONFIRM_PER_KEY = 3;
 /** Rule 3's margin for clocks: the session must be opened this long after the row went on chain. */
 export const OPENED_MARGIN_MS = 5_000;
+/** Rule 4: the lookup must be this recent (a full sign-in confirms within seconds of its lookup). */
+export const LOOKUP_FRESH_MS = 10 * 60_000;
 
 interface ConfirmRequest {
   sessionPk: Uint8Array;
@@ -88,7 +93,7 @@ export async function handleFingerprintConfirm(request: Request, env: Env, reque
   const gate = await vaultApp(request, env, ctx);
   if (!gate.ok) return gate.response;
   const { app } = gate;
-  const ipLimited = await vaultIpLimit(request, env, ctx, app);
+  const ipLimited = await vaultIpLimit(request, env, ctx, app, 'fingerprints');
   if (ipLimited) return ipLimited;
 
   const parsed = await readJson(request, WALLET_FINGERPRINT_MAX_BODY);
@@ -106,13 +111,6 @@ export async function handleFingerprintConfirm(request: Request, env: Env, reque
 
   if (!(await readInstantSignin(env)).on) return none(ctx, 'confirm_off');
   if (!(await fingerprintsSupported(env, now))) return none(ctx, 'confirm_unsupported');
-  // A held scope (or env) confirms nothing (withdraw.ts's hold rules); a failed read fails closed.
-  try {
-    const holds = await holdsFor(env, app.scope_id);
-    if (holds.scope || holds.env) return none(ctx, 'confirm_held');
-  } catch {
-    return reject(ctx, 503, 'fingerprints_unavailable', 'Try again');
-  }
 
   // Rule 1: live, this scope, key index 0, used.
   const chain = await checkChainSession(env, ctx, app, req.sessionPk, now);
@@ -135,7 +133,9 @@ export async function handleFingerprintConfirm(request: Request, env: Env, reque
   try {
     const rows = await walletRows(env.DB, wallet.userId);
     // Rule 4: this session key's lookups that returned this wallet, and their chains.
-    const lookups = (await env.DB.prepare('SELECT chains FROM wallet_lookups WHERE session_pk = ?1 AND user_id = ?2').bind(req.sessionPk, wallet.userId).all<{ chains: string }>()).results;
+    const lookups = (
+      await env.DB.prepare('SELECT chains FROM wallet_lookups WHERE session_pk = ?1 AND user_id = ?2 AND at > ?3').bind(req.sessionPk, wallet.userId, now - LOOKUP_FRESH_MS).all<{ chains: string }>()
+    ).results;
     const looked = new Set(lookups.flatMap((l) => (l.chains === '' ? [] : l.chains.split(','))));
     const targets: { chain: FingerprintChain; address: string }[] = [];
     for (const a of req.addresses) {

@@ -30420,8 +30420,10 @@ From `next` @ `bd5c7796`; docs only, not merged.
   security check), a step holding such tests failed without its failures all named, a stopped Playwright step left no
   result that can be read, a run didn't finish (Ctrl-C, a crash, a kill: each run marks the record unfinished until
   its end) or the checkout changed during a run, `--resume` carries nothing and runs every step as a plain `--full`,
-  and no assembled record is written. Such a failure stays in the commit's record through every later run until one
-  run passes every step by itself, which records the pass, lists it and clears it. A pass is carried only when all of these
+  and no assembled record is written. Such a failure stays in the tree's record (any commit of it: an amend keeps the
+  tree) through every later run until one run passes every step by itself, which records the pass, lists it and clears
+  it, unless that run skipped its step. The record is written atomically, and each write takes in such failures another
+  run put there. A pass is carried only when all of these
   hold, each tested in `scripts/test/verify-stamp.test.ts` and `scripts/test/verify.test.ts`:
   1. the same commit and its tree hash, and the same checkout folder (another commit with the same tree has another
      history, which the secrets scan reads);

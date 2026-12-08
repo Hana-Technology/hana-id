@@ -9102,7 +9102,8 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     failed tests as far as they can be named (Playwright's report and attempts file, the vitest records, cargo's own
     list; else the step's log), the log's path and the traces kept. While a run goes, the record says it hasn't
     finished: a run ended by Ctrl-C, a crash or a kill leaves that mark, which refuses the next resume (what failed in
-    it is not known). After a failure that wasn't the code's (a flaky test that failed
+    it is not known). After an interrupted run (Ctrl-C, a kill, a crash), `--resume` stays refused until one run passes
+    every step by itself. After a failure that wasn't the code's (a flaky test that failed
     twice, the machine, the network), `--full --resume` on the same commit runs only the steps without a pass that
     still counts (the failed and stopped ones, the ones never reached) and the lockfile, the secrets scan and the
     advisories, and prints a `carry` line for each step it takes over and a line for each earlier failure. When every
@@ -9116,10 +9117,12 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     resumed past: when a never-retried test failed (a race test, a timing-dependent security check), a step holding
     such tests failed without its failures all named, a stopped Playwright step left no result that can be read, an
     earlier run didn't finish, or the checkout changed during a run, `--resume` carries nothing, runs every step as a
-    plain `--full` does, and says why; the run that fails says so too. Such a failure stays in the commit's record,
-    whatever runs next (a plain `--full`, or a refused resume that fails on something else), until one run passes
-    every step by itself; that run's record lists it (`deploy:env` prints `failed in an earlier run, then one run
-    passed every step`), and clears it. A pass is carried over only when all of these hold, and
+    plain `--full` does, and says why; the run that fails says so too. Such a failure stays in the tree's record,
+    whatever runs next and on any commit of that tree (an amend keeps the tree), until one run passes every step by
+    itself; that run's record lists it (`deploy:env` prints `failed in an earlier run, then one run passed every
+    step`), and clears it, unless that run skipped the failure's step (anvil missing, say). The record is written
+    atomically (a temporary file renamed over it), and each write first takes in such failures another run put there
+    (two runs at once under `--no-lock`). A pass is carried over only when all of these hold, and
     otherwise the step runs again (`--resume` says which and why):
     - the same commit (HEAD) and its tree, and the same checkout folder (another worktree never counts; another commit
       with the same tree neither, since its history, which the secrets scan reads, differs);

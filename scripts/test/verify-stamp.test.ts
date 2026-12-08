@@ -4,7 +4,7 @@
 // `verify --full --resume` (D985): what is carried over, every rule that stops a pass from being carried, and what an
 // assembled pass records. In temporary git repositories only.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { repoRoot } from '@hana-id/env';
@@ -217,6 +217,20 @@ describe('verify-stamp: the steps\' passes kept for --resume (D985)', () => {
     const r = carry(record({ typecheck: part('f-typecheck'), gone: part('f-gone') }), { steps: steps.filter((x) => x.id !== 'typecheck') });
     expect(r.carried.size).toBe(0);
     expect(r.dropped).toEqual([]);
+  });
+
+  it('writes the record whole or not at all: a temporary file in the same folder renamed over it, none left behind', () => {
+    const dir = testTempDir('parts-');
+    const rec = record({ typecheck: part('f-typecheck') });
+    writeParts(dir, rec);
+    writeParts(dir, { ...rec, failures: [failure()] });
+    expect(readdirSync(dir)).toEqual([`parts-${tree}.json`]);
+    expect(readParts(dir, tree)!.failures).toEqual([failure()]);
+    // The rename fails (a folder where the record goes): the write throws, the temporary file is gone.
+    rmSync(partsFile(dir, tree));
+    mkdirSync(join(partsFile(dir, tree), 'x'), { recursive: true });
+    expect(() => writeParts(dir, rec)).toThrow();
+    expect(readdirSync(dir)).toEqual([`parts-${tree}.json`]);
   });
 
   it('reads back only a record of this format, for this tree; a malformed step is left out, a malformed failure refuses', () => {

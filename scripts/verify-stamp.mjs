@@ -20,7 +20,7 @@
 // earlier runs that the resumed run then passed: an assembled pass shows each step passed once on this tree, not that
 // the whole check passed in one go.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 
 /** The folder under git's common directory. */
@@ -162,7 +162,16 @@ export function newParts({ tree, commit, checkout, tools, settings, settingNames
 export function writeParts(dir, parts) {
   mkdirSync(dir, { recursive: true });
   const path = partsFile(dir, parts.tree);
-  writeFileSync(path, `${JSON.stringify(parts, null, 2)}\n`);
+  // Atomically: a temporary file in the same folder, renamed over the record, so a reader (another run, a resume)
+  // never sees half a record.
+  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    writeFileSync(tmp, `${JSON.stringify(parts, null, 2)}\n`);
+    renameSync(tmp, path);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
   return path;
 }
 

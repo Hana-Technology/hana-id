@@ -69,8 +69,9 @@ interface VerifyModule {
     runId: string;
     state?: () => State | null;
     save?: (parts: object) => void;
+    read?: () => { failures: FailureRecord[] } | null;
     log?: (line: string) => void;
-  }): { readonly parts: { steps: Record<string, CarriedPart>; failures: FailureRecord[] } | null; onPass(s: Step, part: { startedAt: string; finishedAt: string; flaky: string[] }): void; finish(records: FailureRecord[], o?: { passedAlone?: boolean }): void };
+  }): { readonly parts: { steps: Record<string, CarriedPart>; failures: FailureRecord[] } | null; onPass(s: Step, part: { startedAt: string; finishedAt: string; flaky: string[] }): void; finish(records: FailureRecord[], o?: { passedAlone?: boolean; skipped?: string[] }): void };
   playwrightLogResults(text: string | null): { flaky: string[]; failed: string[]; neverRetried: string[]; attachments: string[] } | null;
   stopTree(pid: number, o?: { grace?: number; kill?: (pid: number, signal: string) => void; list?: (pid: number) => number[] }): { finish(): void };
   STOP_GRACE_MS: number;
@@ -1788,12 +1789,28 @@ describe('--full --resume: what a run keeps and carries (D985)', () => {
     expect(p.fingerprints.size).toBe(steps.filter((s) => !s.skip).length);
   });
 
-  it('a plain --full keeps an earlier failure that refuses a resume, on the same commit only', () => {
+  it('a plain --full keeps an earlier failure that refuses a resume, for the whole tree (another commit of it too)', () => {
     const refusing = failureOf({ refuses: 'a never-retried test failed (approval.spec.ts:1 › y)' });
     const p = prep({ resume: false, read: () => recordOf(['typecheck'], { failures: [failureOf({ step: 'unit' }), refusing] }) });
     expect([p.carried.size, p.parts!.steps, p.parts!.failures]).toEqual([0, {}, [refusing]]);
     expect(p.notes).toEqual(['--full: kept in the record until one run passes every step by itself: Playwright (chromium): a never-retried test failed (approval.spec.ts:1 › y)']);
-    expect(prep({ resume: false, read: () => recordOf([], { commit: 'c'.repeat(40), failures: [refusing] }) }).parts!.failures).toEqual([]);
+    expect(prep({ resume: false, read: () => recordOf([], { commit: 'c'.repeat(40), failures: [refusing] }) }).parts!.failures).toEqual([refusing]);
+  });
+
+  it('an amend keeps the tree, and the failure: never-retried failure on A; amend to B; --full on B fails elsewhere; --resume on B is refused', () => {
+    let record: unknown = null;
+    const store = { read: () => (record ? (structuredClone(record) as { failures: FailureRecord[] }) : null), save: (p: object) => (record = structuredClone(p)) };
+    const onB: State = { ...clean, head: 'e'.repeat(40) };
+    const race = failureOf({ step: 'unit', title: 'unit tests', run: 'r1', refuses: 'a never-retried test failed (apps/api/test/r.test.ts > races)' });
+    record = { ...recordOf(['install', 'typecheck']), failures: [race] };
+    const second = prep({ resume: false, before: onB, read: store.read });
+    expect((second.parts as unknown as { commit: string }).commit).toBe(onB.head);
+    const k = V.passKeeper({ before: onB, parts: second.parts as never, fingerprints: second.fingerprints, runId: 'r2', state: () => onB, save: store.save, read: store.read, log: () => {} });
+    k.onPass(steps.find((x) => x.id === 'typecheck')!, { startedAt: new Date(now - 60_000).toISOString(), finishedAt: new Date(now).toISOString(), flaky: [] });
+    k.finish([failureOf({ run: 'r2' })]);
+    const third = prep({ before: onB, read: store.read });
+    expect(third.carried.size).toBe(0);
+    expect(third.notes[0]).toMatch(/^--resume: nothing carried over: an earlier run left a failure no resume may pass over: unit tests: a never-retried test failed/u);
   });
 
   it('--resume carries what still counts, starts the record with only that, and says what runs again and why', () => {
@@ -1917,13 +1934,50 @@ describe('--full --resume: what a run keeps and carries (D985)', () => {
     expect(none.parts).toBeNull();
   });
 
+  it('before each write the keeper takes in failures that refuse a resume which another run put on disk (two runs at once)', () => {
+    const other = failureOf({ step: 'e2e-webkit', run: 'rX', refuses: 'a never-retried test failed (stamps.spec.ts:277 › x [webkit])' });
+    let disk: { failures: FailureRecord[] } | null = null;
+    const saved: { failures: FailureRecord[] }[] = [];
+    const k = V.passKeeper({
+      before: clean,
+      parts: { steps: {}, failures: [] },
+      fingerprints: new Map([['a', 'fa']]),
+      runId: 'r',
+      state: () => clean,
+      read: () => disk,
+      save: (p) => saved.push(structuredClone(p) as (typeof saved)[number]),
+      log: () => {},
+    });
+    expect(saved[0]!.failures).toEqual([unfinished('r')]);
+    // The other run writes its blocking failure (and one that doesn't block, not taken in) beside ours.
+    disk = { failures: [unfinished('r'), other, failureOf({ run: 'rX' })] };
+    k.onPass({ id: 'a', title: 'step a', phase: 0, lane: 'a', run: [], skip: null }, { startedAt: '2026-12-08T11:00:00.000Z', finishedAt: '2026-12-08T11:05:00.000Z', flaky: [] });
+    expect(saved.at(-1)!.failures).toEqual([unfinished('r'), other]);
+    k.finish([]);
+    expect(saved.at(-1)!.failures).toEqual([other]);
+    // What this run cleared itself (a pass of one run) is not taken back in from disk; a new one is.
+    const fresh = failureOf({ step: 'unit', run: 'rY', refuses: 'a never-retried test failed (apps/api/test/r.test.ts > races)' });
+    const k2 = V.passKeeper({ before: clean, parts: { steps: {}, failures: [other] }, fingerprints: new Map(), runId: 'r2', state: () => clean, read: () => disk, save: (p) => saved.push(structuredClone(p) as (typeof saved)[number]), log: () => {} });
+    disk = { failures: [other, unfinished('r2'), fresh] };
+    k2.finish([], { passedAlone: true });
+    expect(saved.at(-1)!.failures).toEqual([fresh]);
+  });
+
+  it('a pass of one run keeps a failure that refuses a resume when that run skipped its step (anvil missing, say)', () => {
+    const anvil = failureOf({ step: 'anvil', title: 'EVM gas sponsorship on anvil', refuses: 'a never-retried test failed (apps/api/test-anvil/halts.test.ts > 9c)' });
+    const unit = failureOf({ step: 'unit', refuses: 'a never-retried test failed (apps/api/test/r.test.ts > races)' });
+    const k = V.passKeeper({ before: clean, parts: { steps: {}, failures: [anvil, unit, failureOf()] }, fingerprints: new Map(), runId: 'r', state: () => clean, read: () => null, save: () => {}, log: () => {} });
+    k.finish([], { passedAlone: true, skipped: ['anvil', 'anvil-preview'] });
+    expect(k.parts!.failures).toEqual([anvil]);
+  });
+
   it('a never-retried failure is never resumed past: a refused resume that fails elsewhere keeps it, and the third run is refused too', () => {
     const st = (id: string): Step => ({ id, title: `step ${id}`, phase: 0, lane: id, run: [], skip: null });
     let record: unknown = null;
-    const store = { read: () => (record ? structuredClone(record) : null), save: (p: object) => (record = structuredClone(p)) };
+    const store = { read: () => (record ? (structuredClone(record) as { failures: FailureRecord[] }) : null), save: (p: object) => (record = structuredClone(p)) };
     const run = (resume: boolean, runId: string, passes: string[], failures: FailureRecord[]) => {
       const p = prep({ resume, read: store.read });
-      const k = V.passKeeper({ before: clean, parts: p.parts as never, fingerprints: p.fingerprints, runId, state: () => clean, save: store.save, log: () => {} });
+      const k = V.passKeeper({ before: clean, parts: p.parts as never, fingerprints: p.fingerprints, runId, state: () => clean, save: store.save, read: store.read, log: () => {} });
       for (const id of passes) k.onPass(steps.find((s) => s.id === id) ?? st(id), { startedAt: new Date(now - 60_000).toISOString(), finishedAt: new Date(now).toISOString(), flaky: [] });
       k.finish(failures);
       return p;

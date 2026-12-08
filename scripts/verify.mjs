@@ -1485,8 +1485,8 @@ function hashFile(path) {
 
 /**
  * What a --full run keeps and carries (D985). Only a --full run on a clean tree keeps its passes. A plain --full starts
- * the tree's record afresh (an earlier run's passes no longer count, nor its failures but those that refuse a resume,
- * on the same commit: those stay until one run passes every step by itself); --resume carries what verify-stamp.mjs
+ * the tree's record afresh (an earlier run's passes no longer count, nor its failures but those that refuse a resume:
+ * those stay, for the tree, until one run passes every step by itself); --resume carries what verify-stamp.mjs
  * carryOver allows, with the earlier runs' failures, and starts the record with just those. A refused resume runs every
  * step and starts the record as a plain --full does.
  *
@@ -1512,10 +1512,11 @@ export function prepareParts({ mode, resume, before, checkout, tools, settings, 
   out.fingerprints = new Map(run.map((r) => [r.id, r.fingerprint]));
   out.parts = newParts({ tree: before.tree, commit: before.head, checkout, tools: t, settings: e.hash, settingNames: e.names });
   const earlier = read(before.dir, before.tree);
-  // A failure no resume may pass over stays in the record of its commit, whatever runs next, until one run passes every
-  // step by itself (execute clears it then): a plain --full or a refused resume that fails on something else keeps it.
+  // A failure no resume may pass over stays in the record of its tree, whatever runs next and on whichever commit of
+  // that tree (an amend keeps the tree, and a pass of the tree counts for every commit of it), until one run passes
+  // every step by itself (execute clears it then): a plain --full or a refused resume that fails elsewhere keeps it.
   const keepRefusing = () => {
-    if (earlier?.commit !== before.head) return;
+    if (!earlier) return;
     for (const f of earlier.failures.filter((x) => x.refuses)) {
       out.parts.failures.push(f);
       out.notes.push(`${resume ? '--resume' : '--full'}: kept in the record until one run passes every step by itself: ${f.title}: ${f.refuses}`);
@@ -1557,20 +1558,42 @@ export function partsOf(steps, results, carried, runId) {
  * Keeps a run's passes in the parts record as they come (D985), and its failures at the end. While the run goes, the
  * record holds a failure that refuses a resume ("did not finish"): a run stopped by Ctrl-C, a crash or a kill leaves it,
  * since what failed in it is not known; `finish` replaces it with what did fail (or, when this run passed every step by
- * itself, `passedAlone`, clears every failure). A pass is kept only while the checkout is still clean on the tree and
+ * itself, `passedAlone`, clears every failure but those of a step it skipped). Before each write it takes in the
+ * failures that refuse a resume which another run (two at once, under --no-lock) put in the record and this run hasn't
+ * seen. A pass is kept only while the checkout is still clean on the tree and
  * HEAD the run started on: once it isn't (seen after any step), the record is written without any pass and with a
  * failure that refuses a resume, so the next --resume carries nothing, and nothing more of the run is kept.
  *
  * @param {{ before: object, parts: object | null, fingerprints: Map<string, string>, runId: string,
- *   state?: () => object | null, save?: (parts: object) => void, log?: (line: string) => void }} o state: the checkout
- *   now (checkoutState); save: writes the record (writeParts); a save that throws stops the keeping
+ *   state?: () => object | null, save?: (parts: object) => void, read?: () => object | null, log?: (line: string) => void }} o
+ *   state: the checkout now (checkoutState); save: writes the record (writeParts); read: the record on disk now
+ *   (readParts); a save that throws stops the keeping
  */
-export function passKeeper({ before, parts, fingerprints, runId, state = () => checkoutState(gitIn(ROOT), ROOT), save = (p) => writeParts(before.dir, p), log = console.log }) {
+export function passKeeper({
+  before,
+  parts,
+  fingerprints,
+  runId,
+  state = () => checkoutState(gitIn(ROOT), ROOT),
+  save = (p) => writeParts(before.dir, p),
+  read = () => readParts(before.dir, before.tree),
+  log = console.log,
+}) {
   let kept = parts;
+  const keyOf = (f) => JSON.stringify([f.step, f.title, f.run, f.refuses]);
+  // Every failure this run has had in its record (cleared ones too): only others, new on disk, are taken in.
+  const seen = new Set((parts?.failures ?? []).map(keyOf));
   const ownFailure = (step, title, refuses) => ({ step, title, run: runId, tests: [], log: null, evidence: null, refuses });
   const unfinished = ownFailure('(run)', `the --full run of ${runId}`, 'it did not finish (Ctrl-C, a crash or a kill), so what failed in it is not known');
   const write = () => {
     try {
+      const onDisk = read();
+      for (const f of onDisk?.failures ?? []) {
+        if (!f.refuses || seen.has(keyOf(f))) continue;
+        seen.add(keyOf(f));
+        kept.failures.push(f);
+      }
+      for (const f of kept.failures) seen.add(keyOf(f));
       save(kept);
     } catch (e) {
       log(`verify: could not keep this run's passes for --resume: ${e.message}`);
@@ -1600,9 +1623,10 @@ export function passKeeper({ before, parts, fingerprints, runId, state = () => c
       kept.steps[s.id] = { fingerprint: fingerprints.get(s.id), startedAt: part.startedAt, finishedAt: part.finishedAt, run: runId, flaky: part.flaky };
       write();
     },
-    finish(records, { passedAlone = false } = {}) {
+    finish(records, { passedAlone = false, skipped = [] } = {}) {
       if (!kept || !unchanged('at the end')) return;
-      kept.failures = passedAlone ? [] : [...kept.failures.filter((f) => f !== unfinished), ...records];
+      // A pass of one run clears what refused a resume, but for a step it skipped (it never ran again).
+      kept.failures = passedAlone ? kept.failures.filter((f) => f.refuses && skipped.includes(f.step)) : [...kept.failures.filter((f) => f !== unfinished), ...records];
       write();
     },
   };
@@ -1648,7 +1672,10 @@ async function execute(p, before = null, o = { resume: false }) {
     runId,
   });
   if (recorded) console.log(recorded);
-  keeper.finish(records, { passedAlone: !failed && prep.carried.size === 0 && Boolean(recorded?.startsWith('verify: full pass recorded')) });
+  keeper.finish(records, {
+    passedAlone: !failed && prep.carried.size === 0 && Boolean(recorded?.startsWith('verify: full pass recorded')),
+    skipped: p.steps.filter((s) => s.skip).map((s) => s.id),
+  });
   if (failed && keeper.parts) {
     const refusal = failuresRefusal(keeper.parts.failures);
     console.log(

@@ -1004,9 +1004,9 @@ them yet. Almost always it does; if it doesn't, you are told to drop them.
 The SDK's types and objects help you keep these rules, but they can't keep them for you: each address is an
 `UnconfirmedAddress` object, not a string. Where a parameter is typed as a string, TypeScript refuses it; anywhere
 else (plain JavaScript, `any`, a wallet library), a call that wants an address string is refused when it runs, because
-the object isn't one. Its text forms (`String(a)`, a template, `JSON.stringify`, a console or log line) give only the
-shortened `display`; the full address is only in `a.readOnlyAddress`, and nothing stops your code from copying that
-somewhere. Unconfirmed addresses never appear in `login()`'s result, `accountsChanged`, `hana.addresses`,
+the object isn't one. Its text forms (`String(a)`, template strings, `JSON.stringify`) give only the shortened
+`display`; the full address is only in `a.readOnlyAddress`, and nothing stops your code from copying that somewhere. A
+debugger, or `console.log` of the object itself, may still show the full address: don't log these objects. Unconfirmed addresses never appear in `login()`'s result, `accountsChanged`, `hana.addresses`,
 `eth_accounts` or any wallet adapter.
 
 ```ts

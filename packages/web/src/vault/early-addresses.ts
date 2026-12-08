@@ -292,8 +292,9 @@ export class EarlyDisplay {
       return;
     }
     // A refusing mismatch, a `void` (a moved path, a check still running, a first sign-in, any exit), or anything else:
-    // the page discards now; the window goes back to the plain wait, except a first sign-in whose key arrived
-    // ("Creating your wallet" stays until the last word).
+    // the page discards now. The window goes back to the plain wait at once, except a first sign-in whose key arrived
+    // ("Creating your wallet" stays until the last word). A refusal too: its `stop` can be seconds away (the reports,
+    // the revocation), and lines from a record known to be wrong must not stay on screen until then.
     this.endPage('discard');
     if (r?.kind === 'new' && this.key && o?.kind === 'void') this.windowEnded = true;
     else this.endWindow({ t: 'early_discard' });

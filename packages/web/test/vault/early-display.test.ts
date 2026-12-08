@@ -9,7 +9,7 @@ import { FINGERPRINT_CHAINS, type FingerprintChain, walletFingerprint } from '@h
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { EARLY_MARKS, type EarlyOutcome, type EarlyResult } from '../../src/vault/early-signin.ts';
 import { LOGIN_PENDING_MS } from '../../src/vault/login.ts';
-import { Browser, EMAIL_ENV, type EmailIssuer, type Google, type LoginRun, RPC_FALLBACK, SCOPE, SUB, type Tab, emailIssuer, enableEmail, google, mpcAnswer, persisted, popupHello, readyTab, sleepReal, tokenClaims } from './harness.ts';
+import { Browser, EMAIL_ENV, apiError, type EmailIssuer, type Google, type LoginRun, RPC_FALLBACK, SCOPE, SUB, type Tab, emailIssuer, enableEmail, google, mpcAnswer, persisted, popupHello, readyTab, sleepReal, tokenClaims } from './harness.ts';
 
 let g: Google;
 let issuer: EmailIssuer;
@@ -385,7 +385,7 @@ describe('never retried (D985): the opt-in’s answer (`hana_unconfirmedAddresse
 });
 
 describe('never retried (D985): a mismatch, a failure, a newer sign-in', { retry: 0 }, () => {
-  it('records of another wallet the page was sent: the sign-in stops (`wallet_check_failed`); discard before the error; the window shows the stop', async () => {
+  it('records of another wallet the page was sent: the sign-in stops (`wallet_check_failed`); discard before the error; the window drops the lines at once, then shows the stop', async () => {
     const { b, sent } = world({ app: BOTH, recorded: OTHER });
     const { t, outcomes } = await tab(b, { ask: true });
     const { run, pending } = await startLogin(t);
@@ -458,6 +458,30 @@ describe('never retried (D985): a mismatch, a failure, a newer sign-in', { retry
     await second;
     expect(ends(t)).toEqual(['discard']);
   }, 20_000);
+
+  it('“Continue signing in” with the window blocked (offerContinue’s abort): no early request, nothing to the page, no end needed', async () => {
+    const { b, sent } = world({ app: BOTH });
+    const { t, results, outcomes } = await tab(b, { ask: true });
+    // The first sign-in's transaction was replayed first: session_consumed, and the vault offers "Continue signing in".
+    b.backend.overrides.set('/v1/login', (call) => {
+      b.backend.createSession(call.body as Record<string, unknown>, true);
+      return Promise.resolve(apiError(422, 'contract_rejected', { reason: 'session_key_in_use', nearTx: null }));
+    });
+    const { pending } = await startLogin(t);
+    expect((await pending).error?.code).toBe('session_consumed');
+    await t.waitUntil(() => t.launcher.label === 'Continue signing in', 'the launcher');
+    await sleepReal(50);
+    const before = { sent: sent.length, results: results.length, outcomes: outcomes.length, page: pageEvents(t).length, events: t.events.length, lookups: b.backend.count('/v1/wallets/lookup'), opened: t.opened.length };
+    t.blockPopups = true;
+    t.launcher.click();
+    await t.waitUntil(() => t.launcher.label === 'Continue signing in', 'offered again');
+    await sleepReal(50);
+    expect(t.opened.length).toBe(before.opened);
+    expect({ sent: sent.length, results: results.length, outcomes: outcomes.length, page: pageEvents(t).length, lookups: b.backend.count('/v1/wallets/lookup') }).toEqual({ sent: before.sent, results: before.results, outcomes: before.outcomes, page: before.page, lookups: before.lookups });
+    // An end is owed only for addresses that were sent: every one sent so far has had its one end.
+    const starts = t.events.filter((e) => e.event === 'unconfirmedAddresses').length;
+    expect(ends(t)).toHaveLength(starts);
+  });
 
   /** A sign-in past the point the page got addresses, its /v1/login held until `release`. */
   async function stuckAfterSend() {

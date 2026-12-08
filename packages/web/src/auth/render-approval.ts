@@ -1257,7 +1257,10 @@ class IdBook {
     this.seen.add(idKey(full));
   }
 
-  /** The rows of `refs` are now on the page: later sentences come after them. */
+  /**
+   * The rows of `refs` are now on the page: later sentences come after them. Only for rows built to go there (the
+   * headline's after the boxes, the card's): a sentence's own rows are placed by `rows(…, true)`.
+   */
   place(refs: readonly IdRef[]): void {
     for (const r of refs) this.placed.add(idKey(r.full));
   }
@@ -1267,14 +1270,21 @@ class IdBook {
     return this.numbers.get(idKey(full)) ?? null;
   }
 
-  /** The rows of the values `refs` names that no earlier sentence gave a row, or null when there are none. */
-  rows(d: Dom, refs: readonly IdRef[]): HTMLElement | null {
+  /**
+   * The rows of the values `refs` names that no earlier sentence gave a row, or null when there are none. `here`: they
+   * go right under the sentence, so they are on the page for every later sentence. A value the sentence names whose
+   * row is elsewhere (the headline's, which come after the boxes; the card's) isn't placed by it: a later sentence
+   * before that row doesn't say "(written out above)" (re-review of PR 234: a red box's lead and bullet both name the
+   * token the title names).
+   */
+  rows(d: Dom, refs: readonly IdRef[], here = false): HTMLElement | null {
     const fresh = refs.filter((r) => {
       const k = idKey(r.full);
       if (this.seen.has(k)) return false;
       this.seen.add(k);
       return true;
     });
+    if (here) this.place(fresh);
     if (fresh.length === 0) return null;
     return rows(
       d,
@@ -1360,8 +1370,7 @@ function sponsorText(t: SummaryText, appName: string): SummaryText {
 
 /** A sentence and, right under it, the rows of the long values it names first (D859). */
 function withRows(d: Dom, book: IdBook, el: HTMLElement, refs: readonly IdRef[]): HTMLElement[] {
-  const r = book.rows(d, refs);
-  book.place(refs);
+  const r = book.rows(d, refs, true);
   return r ? [el, r] : [el];
 }
 
@@ -1399,13 +1408,11 @@ function riskBox(d: Dom, tone: 'danger' | 'warning', items: readonly RiskItem[],
   // Each sentence, then the rows of the values it names first (D859), inside the box.
   const leadRefs: IdRef[] = [];
   const leadEl = d.h('p', { class: `risk-lead ${lead.cls}` }, ...boldFirstSentence(d, summaryNodes(d, lead.full, appName, book, leadRefs)));
-  const leadRows = book.rows(d, leadRefs);
-  book.place(leadRefs);
+  const leadRows = book.rows(d, leadRefs, true);
   const lis = bullets.map((b) => {
     const refs: IdRef[] = [];
     const text = [...summaryNodes(d, b.item.short, appName, book, refs), b.count > 1 ? ` (${b.count} times)` : ''];
-    const r = book.rows(d, refs);
-    book.place(refs);
+    const r = book.rows(d, refs, true);
     // A bullet with rows (D978 made it common: a grant under the red "can't check" lead) sets its sentence in its own
     // block, so the rows' rule sits between two blocks, the same space above and below it.
     return r ? d.h('li', { class: b.item.cls }, d.h('span', { class: 'risk-text' }, ...text), r) : d.h('li', { class: b.item.cls }, ...text);

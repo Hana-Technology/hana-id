@@ -37,7 +37,8 @@ const SETUP = 'One-time setup: this also turns on free network fees for your acc
 /** A long value as a sentence shows it (D859): its short form, then the words screen readers get at its first mention. */
 const short = (v: string) => `${shortId(v)} (written out below)`;
 /** The red line of a call Journear can't check (D978: also a known function on a contract it doesn't know). */
-const CANT_CHECK = 'Journear can’t check what this does. It could take your money or tokens. If you’re not sure, reject it.';
+// A recognised function on a program Journear doesn't know (D978; the Tech Lead's wording, 2026-12-08).
+const CANT_CHECK = 'Journear can’t check what this does. The title is only what the program says it does. It could take your money or tokens. If you’re not sure, reject it.';
 
 async function sponsorControl(body: Record<string, unknown>): Promise<void> {
   const res = await fetch(`${API_URL}/__e2e/evm-sponsor`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });

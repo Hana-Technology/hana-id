@@ -30,6 +30,14 @@ const render = (decoded: DecodedApproval, address: string): HTMLElement => {
 };
 const aboveFold = (el: HTMLElement): string => [...el.children].filter((c) => !c.matches('details')).map((c) => c.textContent ?? '').join('\n');
 const RED_LEAD = 'Journear can’t check what this does. It could take your money or tokens. If you’re not sure, reject it.';
+/** The red lead of a function Journear recognises on a program it doesn't know (the Tech Lead's wording, 2026-12-08). */
+const CLAIM_LEAD = 'Journear can’t check what this does. The title is only what the program says it does. It could take your money or tokens. If you’re not sure, reject it.';
+/** What a screen reader reads of an element: hidden parts left out, screen-reader-only parts in. */
+const spoken = (n: Element | null): string => {
+  const copy = n!.cloneNode(true) as Element;
+  for (const x of Array.from(copy.querySelectorAll('[aria-hidden="true"]'))) x.remove();
+  return copy.textContent ?? '';
+};
 
 beforeEach(() => document.body.replaceChildren());
 
@@ -39,12 +47,15 @@ describe('D978: the window for a recognised function on a contract Journear does
     expect(shownText(el.children[0]!)).toBe(`Move 1 unit of an unlisted token from your account to ${shortId(ATTACKER)}`);
     const red = el.children[1]!;
     expect(red.matches('.danger-box')).toBe(true);
-    expect(red.querySelector('.risk-lead.cannot-explain')?.textContent?.trim()).toBe(RED_LEAD);
+    expect(red.querySelector('.risk-lead.cannot-explain')?.textContent?.trim()).toBe(CLAIM_LEAD);
+    // Its first sentence in bold (D974), and read aloud as shown.
+    expect(red.querySelector('.risk-lead.cannot-explain strong')?.textContent).toBe('Journear can’t check what this does.');
+    expect(spoken(red.querySelector('.risk-lead.cannot-explain')).trim()).toBe(CLAIM_LEAD);
     expect(el.querySelector('section.moves')).toBeNull();
     expect(aboveFold(el)).toContain(`Journear doesn’t know this token (`);
     expect(el.dataset.explainable).toBe('false');
     expect(idProblems(el)).toEqual([]);
-    // The same contract through a function Journear doesn't know: the same red box.
+    // The same contract through a function Journear doesn't know: the same red box, with its own words.
     const raw = render(evm(UNKNOWN, '0xdeadbeef'), ME);
     expect(raw.children[1]?.className).toBe(red.className);
     expect(raw.querySelector('.danger-box .risk-lead.cannot-explain')?.textContent?.trim()).toBe(RED_LEAD);
@@ -60,7 +71,12 @@ describe('D978: the window for a recognised function on a contract Journear does
       expect(red.matches('.danger-box')).toBe(true);
       expect(red.querySelector('.risk-lead')?.classList.contains(cls)).toBe(true);
       expect(shownText(red.querySelector('.risk-lead'))).toContain(lead);
-      expect(shownText(red.querySelector('ul.risk-more li.cannot-explain'))).toBe('Journear can’t check what it does');
+      // Re-review of PR 234 (the Tech Lead's wording, 2026-12-08): the bullet in full, naming the program.
+      const bullet = red.querySelector('ul.risk-more li.cannot-explain');
+      expect(shownText(bullet)).toBe(`Journear doesn’t know the program ${shortId(UNKNOWN)}. It could take your money or tokens.`);
+      expect(bullet?.querySelector('code.short-id')?.getAttribute('aria-hidden')).toBe('true');
+      expect(spoken(bullet)).toMatch(/^Journear doesn’t know the program .*\. It could take your money or tokens\.$/u);
+      expect(spoken(bullet)).not.toContain(shortId(UNKNOWN));
       // One red box (D814); who gets the permission whole, in its own row, in view (D859).
       expect(el.querySelectorAll('.danger-box')).toHaveLength(1);
       expect(aboveFold(el)).toContain(`Who gets the permission${SPENDER}`);
@@ -88,7 +104,20 @@ describe('D978: the window for a recognised function on a contract Journear does
   it('a Soroban transfer on a contract Journear doesn’t know: the red box, no card', () => {
     const args = [addr(USER), addr(OTHER), i128(5n)];
     const el = render(decodeApprovalRequest({ kind: 'stellar_tx', chain: 'stellar', address: USER, context: { networkPassphrase: PASSPHRASE }, bytes: txBytes([invokeOp(SOROBAN_UNKNOWN, 'transfer', args, [sourceAuth(invocation(SOROBAN_UNKNOWN, 'transfer', args))])]) }), USER);
-    expect(el.querySelector('.danger-box .risk-lead.cannot-explain')?.textContent?.trim()).toBe(RED_LEAD);
+    expect(el.querySelector('.danger-box .risk-lead.cannot-explain')?.textContent?.trim()).toBe(CLAIM_LEAD);
     expect(el.querySelector('section.moves')).toBeNull();
+  });
+
+  it('re-review of PR 234: a grant that names a reassuring spender (a verified contract, the zero address) still has the bullet that says the program could take anything', () => {
+    const SODAX_AM = '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3';
+    const onBase = (data: string): DecodedApproval =>
+      decodeApprovalRequest({ kind: 'evm_tx', chain: 'evm', address: ME, context: { chainId: 8453 }, bytes: evmTxSigningPayload(parseEvmTxRequest({ chainId: '0x2105', nonce: '0x1', gas: '0x5208', maxFeePerGas: '0x2', maxPriorityFeePerGas: '0x1', to: UNKNOWN, value: '0x0', data })) });
+    for (const decoded of [onBase(call('approve(address,uint256)', SODAX_AM, 2n ** 256n - 1n)), evm(UNKNOWN, call('approve(address,uint256)', `0x${'0'.repeat(40)}`, 2n ** 256n - 1n))]) {
+      const el = render(decoded, ME);
+      const red = el.querySelector('.danger-box')!;
+      expect(shownText(red.querySelector('.risk-lead'))).toMatch(/^No limit\. /u);
+      expect(shownText(red.querySelector('ul.risk-more li.cannot-explain'))).toBe(`Journear doesn’t know the program ${shortId(UNKNOWN)}. It could take your money or tokens.`);
+      expect(idProblems(el)).toEqual([]);
+    }
   });
 });

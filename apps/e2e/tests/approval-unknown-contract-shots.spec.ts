@@ -25,6 +25,10 @@ const SPENDER = '0x3333333333333333333333333333333333333333';
 /** Circle's USDC on Base Sepolia (developers.circle.com, read 2026-11-18). */
 const BASE_SEPOLIA_USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
 const BASE_SEPOLIA = 84532;
+/** Sodax's asset manager on Base (8453): a verified contract (verified-contracts.ts), a reassuring spender's name. */
+const SODAX_ASSET_MANAGER_BASE = '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3';
+const BASE = 8453;
+const MAX = 2n ** 256n - 1n;
 const word = (v: bigint | string) => (typeof v === 'string' ? v.slice(2).toLowerCase().padStart(64, '0') : v.toString(16).padStart(64, '0'));
 const call = (sig: string, ...args: (bigint | string)[]) => `${parseFunctionSignature(sig).selector}${args.map(word).join('')}`;
 const evmTx = (over: { to?: string; value?: bigint; data?: string; chainId?: number } = {}) => ({
@@ -106,6 +110,12 @@ test.describe('D978 screens: a known function on an unknown contract', () => {
     await inject(popup, 'evm_tx', usdc.bytes, me, BASE_SEPOLIA);
     await expect(popup.locator('h2.summary-headline')).toContainText('5 USDC');
     await shot(popup, 'evm-listed-usdc-transfer-unchanged');
+    // Re-review of PR 234: no limit for a verified spender on the unknown contract (on Base): the grant leads with the
+    // spender's name, and the bullet still names the program and says it could take your money or tokens.
+    const verified = approvalContent({ v: 1, id: 'shot2', method: 'eth_signTransaction', params: { tx: evmTx({ chainId: BASE, data: call('approve(address,uint256)', SODAX_ASSET_MANAGER_BASE, MAX) }) as never } });
+    await inject(popup, 'evm_tx', verified.bytes, me, BASE);
+    await expect(popup.locator('.danger-box li.cannot-explain')).toContainText('Journear doesn’t know the program');
+    await shot(popup, 'evm-unknown-approve-unlimited-verified-spender');
     await popup.close();
     await okValue(page, 'send').catch(() => undefined);
 
@@ -128,6 +138,31 @@ test.describe('D978 screens: a known function on an unknown contract', () => {
     await popup.close();
     await okValue(page, 'send2').catch(() => undefined);
 
+    // An EIP-2612 permit with no limit, read by the unknown contract (its verifyingContract).
+    const permit = {
+      types: {
+        EIP712Domain: [
+          { name: 'name', type: 'string' },
+          { name: 'version', type: 'string' },
+          { name: 'chainId', type: 'uint256' },
+          { name: 'verifyingContract', type: 'address' },
+        ],
+        Permit: [
+          { name: 'owner', type: 'address' },
+          { name: 'spender', type: 'address' },
+          { name: 'value', type: 'uint256' },
+          { name: 'nonce', type: 'uint256' },
+          { name: 'deadline', type: 'uint256' },
+        ],
+      },
+      primaryType: 'Permit',
+      domain: { name: 'Example Token', version: '1', chainId: EVM_CHAIN_ID, verifyingContract: UNKNOWN },
+      message: { owner: me, spender: SPENDER, value: MAX.toString(), nonce: '0', deadline: '1900000000' },
+    };
+    popup = await popupFor(page, 'permit', 'ethSignTypedData', JSON.stringify(permit));
+    await shot(popup, 'evm-unknown-permit-unlimited');
+    await done(page, popup, 'permit');
+
     // NEAR: a token transfer on a contract not on Journear's list.
     await fetch(NEAR_RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'e2e_near_activate', params: { account_id: near } }) });
     const key = { type: 'ed25519' as const, bytes: nearImplicitPublicKey(near) };
@@ -147,5 +182,15 @@ test.describe('D978 screens: a known function on an unknown contract', () => {
     popup = await popupFor(page, 'soroban', 'stellarSignXdr', soroban);
     await shot(popup, 'soroban-unknown-transfer');
     await done(page, popup, 'soroban');
+
+    // Soroban: an approve with no limit (the largest i128) on the same contract.
+    const sorobanApprove = new TransactionBuilder(new Account(stellar, '101'), { fee: '100', networkPassphrase: Networks.TESTNET })
+      .addOperation(Operation.invokeContractFunction({ contract, function: 'approve', args: [nativeToScVal(stellar, { type: 'address' }), nativeToScVal(other, { type: 'address' }), nativeToScVal((1n << 127n) - 1n, { type: 'i128' }), nativeToScVal(5000, { type: 'u32' })] }))
+      .setTimeout(300)
+      .build()
+      .toXDR();
+    popup = await popupFor(page, 'soroban2', 'stellarSignXdr', sorobanApprove);
+    await shot(popup, 'soroban-unknown-approve-unlimited');
+    await done(page, popup, 'soroban2');
   });
 });

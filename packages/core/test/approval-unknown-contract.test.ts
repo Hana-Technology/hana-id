@@ -26,6 +26,8 @@ const VERIFIED_BASE = '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3';
 const MAX = 2n ** 256n - 1n;
 const ONE_ETH = 10n ** 18n;
 const UNKNOWN_LINE = 'Journear can’t check what this does. It could take your money or tokens. If you’re not sure, reject it.';
+/** The same line for a function Journear recognises on a program it doesn't know (the Tech Lead's wording, 2026-12-08). */
+const CLAIM_LINE = 'Journear can’t check what this does. The title is only what the program says it does. It could take your money or tokens. If you’re not sure, reject it.';
 
 const evm = (to: string, data: string, value = 0n, chainId = 84532): DecodedApproval =>
   decodeApprovalRequest({
@@ -104,7 +106,7 @@ describe('D978: every function Journear recognises, on a listed token, a verifie
   it('the reported case: transferFrom(you, attacker, 1) on an unknown contract reads as its claim, under the red line', () => {
     const s = sum(evm(UNKNOWN, CALLS['transferFrom(address,address,uint256)'] as string));
     expect(text(s.headline)).toBe(`App wants to move 1 unit of an unlisted token from your account to ${TO}`);
-    expect(s.warnings.map((w) => text(w.text))).toEqual([UNKNOWN_LINE]);
+    expect(s.warnings.map((w) => text(w.text))).toEqual([CLAIM_LINE]);
     // Its reason isn't a fact of the request: none is given (the line stands alone, as for typed data Journear can't read).
     expect(s.warnings[0]!.reason).toBeUndefined();
     expect(s.lines.map(text)).toEqual([`Journear doesn’t know this token (${UNKNOWN}), so it can’t tell what 1 unit is worth. If it’s a collectible, this moves item no. 1 instead. Check the amount in App first.`]);
@@ -189,7 +191,7 @@ describe('D978: a sponsored batch', () => {
   it('one call on a contract Journear doesn’t know: its reading, the red line first, no card', () => {
     const s = sponsored([sponsoredCall(UNKNOWN, calldata('transfer(address,uint256)', TO, 5n))]);
     expect(text(s.headline)).toBe(`App wants to send 5 units of an unlisted token to ${TO}`);
-    expect(s.warnings.map((w) => text(w.text))).toEqual([UNKNOWN_LINE]);
+    expect(s.warnings.map((w) => text(w.text))).toEqual([CLAIM_LINE]);
     expect(s.movements).toBeUndefined();
     expect(s.explainable).toBe(false);
   });
@@ -460,6 +462,81 @@ describe('review of PR 234: on a contract Journear doesn’t know, a red grant l
     expect(two.warnings.map((w) => w.code).slice(0, 2)).toEqual(['cannot_explain', 'unlimited_spend']);
     // The listed asset's own approve with no limit: the grant alone, as before.
     expect(codes(unlimitedApprove(TEST_USDC_SAC))).toEqual([['danger', 'unlimited_spend']]);
+  });
+});
+
+describe('re-review of PR 234, should-fix A (the Tech Lead’s wording, 2026-12-08): the can’t-check line names the program under a grant, and says the title is only its claim when it leads', () => {
+  const I128_MAX = (1n << 127n) - 1n;
+  const ZERO = `0x${'0'.repeat(40)}`;
+  const sponsored = (calls: ReturnType<typeof sponsoredCall>[]) => sum(decodeApprovalRequest(sponsoredApproval(sponsorSubject({ calls })), { sponsorChains: SPONSOR_CHAINS, nowMs: SPONSOR_NOW_MS }), SPONSOR_ME);
+  const sorobanApprove = (amount: bigint) => [addr(USER), addr(OTHER), i128(amount), xdr.ScVal.scvU32(5000)];
+  const bullet = (program: string) => `Journear doesn’t know the program ${program}. It could take your money or tokens.`;
+  const claimOf = (s: ApprovalSummary) => s.warnings.find((w) => w.code === 'cannot_explain');
+
+  it('under every grant that leads, the bullet is in full: it names the program and says it could take your money or tokens (a verified spender and the zero address too)', () => {
+    const cases: [string, ApprovalSummary, string][] = [
+      ['approve', sum(evm(UNKNOWN, fn('approve(address,uint256)', [SPENDER, MAX]))), UNKNOWN],
+      ['approve, a verified spender', sum(evm(UNKNOWN, fn('approve(address,uint256)', [VERIFIED_BASE, MAX]), 0n, 8453)), UNKNOWN],
+      ['approve, the zero address', sum(evm(UNKNOWN, fn('approve(address,uint256)', [ZERO, MAX]))), UNKNOWN],
+      ['increaseAllowance', sum(evm(UNKNOWN, fn('increaseAllowance(address,uint256)', [SPENDER, MAX]))), UNKNOWN],
+      ['setApprovalForAll', sum(evm(UNKNOWN, CALLS['setApprovalForAll(address,bool)'] as string)), UNKNOWN],
+      ['setApprovalForAll, a verified operator', sum(evm(UNKNOWN, fn('setApprovalForAll(address,bool)', [VERIFIED_BASE, true]), 0n, 8453)), UNKNOWN],
+      ['setApprovalForAll, the zero address', sum(evm(UNKNOWN, fn('setApprovalForAll(address,bool)', [ZERO, true]))), UNKNOWN],
+      ['EIP-2612', typed(permit(UNKNOWN, MAX.toString())), UNKNOWN],
+      ['DAI', typed(dai(UNKNOWN)), UNKNOWN],
+      ['Soroban approve', soroban(SOROBAN_UNKNOWN, 'approve', sorobanApprove(I128_MAX)), SOROBAN_UNKNOWN],
+      ['Soroban authorization', sum(decodeApprovalRequest({ kind: 'stellar_auth_entry', chain: 'stellar', address: USER, context: { networkPassphrase: PASSPHRASE }, bytes: authPreimageBytes(invocation(SOROBAN_UNKNOWN, 'approve', sorobanApprove(I128_MAX))) }), USER), SOROBAN_UNKNOWN],
+      ['one sponsored call', sponsored([sponsoredCall(UNKNOWN, fn('approve(address,uint256)', [SPENDER, MAX]) as `0x${string}`)]), UNKNOWN],
+    ];
+    for (const [what, s, program] of cases) {
+      expect(['unlimited_spend', 'collection_operator'], what).toContain(s.warnings[0]?.code);
+      expect(s.warnings[0]?.level, what).toBe('danger');
+      const line = s.warnings[1];
+      expect(line, what).toMatchObject({ level: 'danger', code: 'cannot_explain' });
+      expect(text(line!.short!), what).toBe(bullet(program));
+      // The program is a value with its role: the window shows it short, and whole in its row (D859).
+      expect(line!.short!.some((p) => typeof p !== 'string' && p.kind === 'code' && p.text === program && p.role === 'program'), what).toBe(true);
+      expect(s.explainable, what).toBe(false);
+    }
+  });
+
+  it('when it leads (no grant), the recognised call on an unknown program: the title is only what the program says', () => {
+    const cases: [string, ApprovalSummary][] = [
+      ...Object.keys(CALLS)
+        .filter((sig) => !sig.startsWith('multicall') && sig !== 'setApprovalForAll(address,bool)')
+        .map((sig): [string, ApprovalSummary] => [sig, sum(evm(UNKNOWN, CALLS[sig] as string))]),
+      ['a bounded EIP-2612 permit', typed(permit(UNKNOWN, '1000'))],
+      ['one sponsored transfer', sponsored([sponsoredCall(UNKNOWN, calldata('transfer(address,uint256)', TO, 5n))])],
+      ['Soroban transfer', soroban(SOROBAN_UNKNOWN, 'transfer', transferArgs())],
+      ['Soroban bounded approve', soroban(SOROBAN_UNKNOWN, 'approve', approveArgs())],
+    ];
+    for (const [what, s] of cases) {
+      expect(s.warnings[0]?.code, what).toBe('cannot_explain');
+      expect(text(s.warnings[0]!.text), what).toBe(CLAIM_LINE);
+      expect(s.warnings[0]!.reason, what).toBeUndefined();
+    }
+  });
+
+  it('nothing changes for a function Journear doesn’t recognise, typed data it can’t read, a batch, or a listed or verified contract', () => {
+    for (const s of [sum(evm(UNKNOWN, '0xdeadbeef')), sum(evm(UNKNOWN, unrecognised(CALLS['approve(address,uint256)'] as string))), typed(unknownTyped(UNKNOWN))]) {
+      const w = claimOf(s)!;
+      // Its lead (the reason, if any, is in the fold: D974) and its bullet, as before.
+      expect(text(w.lead ?? w.text)).toBe(UNKNOWN_LINE);
+      expect(text(w.short!)).toMatch(/^Journear can’t check what it does( \(.*\))?$/u);
+    }
+    // Soroban: an unknown function keeps its own line; an authorization entry for a call Journear reads keeps its reason
+    // (follow-up D in D978).
+    expect(text(claimOf(soroban(SOROBAN_UNKNOWN, 'drain', [addr(USER)]))!.text)).not.toContain('The title is only');
+    const entry = sum(decodeApprovalRequest({ kind: 'stellar_auth_entry', chain: 'stellar', address: USER, context: { networkPassphrase: PASSPHRASE }, bytes: authPreimageBytes(invocation(SOROBAN_UNKNOWN, 'transfer', transferArgs())) }), USER);
+    expect(text(entry.warnings[0]!.reason!)).toBe('it approves an action Journear can’t read');
+    // A batch of recognised calls on unknown programs: its one red line, as before (no title to speak of, no one program).
+    const batch = sponsored([sponsoredCall(UNKNOWN, calldata('transfer(address,uint256)', TO, 5n)), sponsoredCall(ANOTHER_PROGRAM, calldata('transfer(address,uint256)', TO, 5n))]);
+    expect(text(claimOf(batch)!.text)).toBe(UNKNOWN_LINE);
+    expect(text(claimOf(batch)!.short!)).toBe('Journear can’t check what it does');
+    // Listed and verified contracts: no can't-check line.
+    for (const s of [sum(evm(LISTED, fn('approve(address,uint256)', [SPENDER, MAX]))), sum(evm(VERIFIED_BASE, fn('approve(address,uint256)', [SPENDER, MAX]), 0n, 8453)), typed(permit(LISTED, MAX.toString())), soroban(TEST_USDC_SAC, 'approve', sorobanApprove(I128_MAX))]) {
+      expect(claimOf(s)).toBeUndefined();
+    }
   });
 });
 

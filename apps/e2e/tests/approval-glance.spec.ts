@@ -4,7 +4,7 @@
 // moved into it (a "can't check" line's reason) is hidden until it is opened. In all three browsers.
 import { type Page } from '@playwright/test';
 import { approvalContent } from '@hana-id/core';
-import { parseFunctionSignature } from '@hana-id/core/decode';
+import { parseFunctionSignature, shortId } from '@hana-id/core/decode';
 import { EVM_CHAIN_ID, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
 import { clickLauncher, expect, login, newApp, newLiveApp, openPartner, runAction, test } from './fixtures.ts';
 
@@ -106,7 +106,8 @@ test('the header names the app beside its tile; a collection permission on an un
   // (its "You allow" row: approval-glance.test.ts).
   const red = popup.locator('div.request > h2.summary-headline + .danger-box');
   await expect(red.locator('p.risk-lead.collection-operator strong.risk-title')).toHaveText('No limit.');
-  await expect(red.locator('li.summary-warning.cannot-explain')).toHaveText('Journear can’t check what it does');
+  // Its bullet in full, naming the program (the Tech Lead's wording, 2026-12-08).
+  await expect(red.locator('li.summary-warning.cannot-explain')).toHaveText(`Journear doesn’t know the program ${shortId(TOKEN)}. It could take your money or tokens.`);
   await expect(red.locator('dl.id-rows dt')).toHaveText('Who gets the permission');
   await expect(red.locator('dl.id-rows dd')).toHaveText(RECIPIENT);
   await expect(popup.locator('section.moves')).toHaveCount(0);

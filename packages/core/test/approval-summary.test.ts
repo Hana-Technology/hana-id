@@ -99,8 +99,8 @@ const text = (t: SummaryText): string => summaryString(t, APP);
 const headline = (s: ApprovalSummary) => text(s.headline);
 const warnings = (s: ApprovalSummary) => s.warnings.map((w) => [w.level, w.code, text(w.text)] as const);
 const codes = (s: ApprovalSummary) => s.warnings.map((w) => w.code);
-/** D978: the red line a call gets on a contract whose code Journear doesn't know, before its reading's own warnings. */
-const UNKNOWN_CODE = ['danger', 'cannot_explain', 'Journear can’t check what this does. It could take your money or tokens. If you’re not sure, reject it.'] as const;
+/** D978: the red line a call Journear recognises gets on a contract whose code it doesn't know (the title sentence: the Tech Lead's wording, 2026-12-08), before its reading's own warnings. */
+const UNKNOWN_CODE = ['danger', 'cannot_explain', 'Journear can’t check what this does. The title is only what the program says it does. It could take your money or tokens. If you’re not sure, reject it.'] as const;
 
 // ---- EVM ----
 

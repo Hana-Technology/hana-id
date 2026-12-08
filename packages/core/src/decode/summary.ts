@@ -274,6 +274,15 @@ export const cannotTell = (level: RiskLevel, reason?: string): SummaryWarning =>
 };
 
 /**
+ * D978: the "can't check" line of a call Journear reads by its name on a program whose code it doesn't know (the
+ * Tech Lead's wording, 2026-12-08, re-review of PR 234). As its box's lead it says the title is only what the program
+ * claims. As a bullet (a red grant with no limit leads then) it is in full and names the program: a grant line can
+ * name a reassuring spender ("… (checked by Journear)"), and the box must still say the program could take anything.
+ */
+const unknownProgramLine = (program: string): SummaryWarning =>
+  cannotCheck('danger', 'cannot_explain', undefined, 'The title is only what the program says it does. It could take your money or tokens.', ['Journear doesn’t know the program ', code(program, 'program'), '. It could take your money or tokens.']);
+
+/**
  * A message Journear can't read (not plain text): it can't say what signing it does. One amber box above the message
  * says it and where the raw form is (the Tech Lead's decision 2026-11-23, D886's note: it replaced this line's earlier
  * "Journear can’t check what this does (the message isn’t readable text). …" and the window's own line under it).
@@ -579,7 +588,7 @@ function evmCall(chainId: number, tx: EvmCallInput, me: string): Draft {
   const d = evmCallReading(chainId, tx, me);
   // A reading that is already not explainable already has its red line (multicall, a long batch).
   if (tx.call === null || tx.to === null || !d.explainable || knownContract({ kind: 'evm', chainId }, tx.to)) return d;
-  return { ...d, warnings: withClaimLine(d.warnings, cannotTell('danger')), explainable: false, unknownCode: true };
+  return { ...d, warnings: withClaimLine(d.warnings, unknownProgramLine(tx.to)), explainable: false, unknownCode: true };
 }
 
 /** The red grants that lead a box over a contract Journear doesn't know (review of PR 234). */
@@ -587,9 +596,10 @@ const RED_GRANTS: ReadonlySet<SummaryWarningCode> = new Set(['unlimited_spend', 
 
 /**
  * D978: a request's warnings with the "can't check" line of a contract whose code Journear doesn't know. After the
- * review of PR 234 (the main session's recommendation, pending the Tech Lead's wording ok): a red grant the request
- * makes ("No limit. … now or later.") comes first and leads the red box in full; the can't-check line follows (the
- * page ranks the two alike and keeps this order). Without a red grant the line comes first, as an unknown call's.
+ * review of PR 234 (the Tech Lead's decision, 2026-12-08): a red grant the request makes ("No limit. … now or later.")
+ * comes first and leads the red box in full; the can't-check line follows as its bullet, in full and naming the
+ * program (unknownProgramLine; the page ranks the two alike and keeps this order). Without a red grant the line comes
+ * first, as an unknown call's.
  */
 function withClaimLine(warnings: readonly SummaryWarning[], line: SummaryWarning): SummaryWarning[] {
   const grants = warnings.filter((w) => w.level === 'danger' && RED_GRANTS.has(w.code));
@@ -878,7 +888,8 @@ function sponsoredAction(decoded: Extract<DecodedApproval, { kind: 'evm_sponsore
   } else {
     headline = [APP, ` wants to do ${drafts.length} things at once`];
     // The calls Journear can't read: one red line for the batch (D810), the call's own when it is the only kind.
-    const tells = drafts.flatMap((d) => d.warnings.filter((w) => w.code === 'cannot_explain'));
+    // A recognised call on an unknown program counts as the plain line: a batch's title isn't any one call's claim.
+    const tells = drafts.flatMap((d) => d.warnings.filter((w) => w.code === 'cannot_explain').map((w) => (d.unknownCode === true ? cannotTell(w.level) : w)));
     const distinct = new Set(tells.map((w) => JSON.stringify(w.text)));
     if (tells.length > 0) warnings.push(distinct.size === 1 ? (tells[0] as SummaryWarning) : cannotTell(tells.reduce<RiskLevel | null>((l, w) => worse(l, w.level), null) as RiskLevel, 'Journear can’t read part of it'));
     warnings.push(...drafts.flatMap((d) => d.warnings.filter((w) => w.code !== 'cannot_explain')));
@@ -969,7 +980,7 @@ function typedData(decoded: Extract<DecodedApproval, { kind: 'eip712' }>, me: st
   // D978: a token's own permit is read by the contract it names (verifyingContract); one whose code Journear doesn't
   // know (or on no named network) can read the signature as it likes: an unknown signature's red line first.
   const permitOf = (s: ApprovalSummary): ApprovalSummary =>
-    chainId !== null && verifying !== null && knownContract({ kind: 'evm', chainId }, verifying) ? s : { ...s, warnings: withClaimLine(s.warnings, cannotTell('danger')), explainable: false };
+    chainId !== null && verifying !== null && knownContract({ kind: 'evm', chainId }, verifying) ? s : { ...s, warnings: withClaimLine(s.warnings, verifying === null ? cannotTell('danger') : unknownProgramLine(verifying)), explainable: false };
 
   // EIP-2612: the token's own Permit, signed for its contract (the domain's verifyingContract).
   const typeCount = Object.keys(td.types).length;
@@ -1206,8 +1217,8 @@ interface OpSummary {
   readonly explainable: boolean;
   /** When not explainable: how strong its risk line is (amber unless said). */
   readonly risk?: RiskLevel;
-  /** D978: not explainable only because its token call's contract is one whose code Journear doesn't know. */
-  readonly unknownCode?: true;
+  /** D978: not explainable only because its token call's contract (this one) is one whose code Journear doesn't know. */
+  readonly unknownCode?: string;
 }
 
 /**
@@ -1323,7 +1334,7 @@ function stellarOp(passphrase: string, op: StellarOperation, me: string, warning
         }
       }
       // A contract call Journear can't summarise, or one that authorizes more: it could move value with no visible bound.
-      return { text: token ?? ['use the program ', code(f.contract, 'program'), ' (', code(f.function), ')'], explainable, ...(explainable ? {} : { risk: 'danger' as const }), ...(token !== null && !knownCode && !moreAuth ? { unknownCode: true as const } : {}) };
+      return { text: token ?? ['use the program ', code(f.contract, 'program'), ' (', code(f.function), ')'], explainable, ...(explainable ? {} : { risk: 'danger' as const }), ...(token !== null && !knownCode && !moreAuth ? { unknownCode: f.contract } : {}) };
     }
   }
 }
@@ -1633,10 +1644,11 @@ function stellarTxWith(decoded: Extract<DecodedApproval, { kind: 'stellar_tx' }>
   if (tx.source !== me) lines.push(isMeStellar(tx.source, me) ? ['It is sent from ', ...stellarWho(tx.source, me, 'from'), '.'] : ['It is sent from the account ', code(tx.source, 'from'), '.']);
   if (env.envelope === 'fee_bump') lines.push(isMeStellar(env.feeSource, me) ? ['Your account pays the network fee for something sent from ', ...stellarWho(tx.source, me, 'from'), '.'] : ['The network fee is paid by ', code(env.feeSource, 'payer'), ', not your account.']);
   if (risk) {
-    const line = cannotTell(risk, ops.length > 1 ? 'Journear can’t read part of it' : undefined);
-    // D978: one token call whose only unknown is its contract: its own red grant (if any) leads, as on EVM.
-    if (ops.length === 1 && ops[0]?.unknownCode === true && !more.capped) warnings.splice(0, warnings.length, ...withClaimLine(warnings, line));
-    else warnings.unshift(line);
+    // D978: one token call whose only unknown is its contract: the line of a call on an unknown program, after its
+    // own red grant (if any), as on EVM.
+    const program = ops.length === 1 && !more.capped ? ops[0]?.unknownCode : undefined;
+    if (program !== undefined) warnings.splice(0, warnings.length, ...withClaimLine(warnings, unknownProgramLine(program)));
+    else warnings.unshift(cannotTell(risk, ops.length > 1 ? 'Journear can’t read part of it' : undefined));
   }
   if (hidden) warnings.push(stepsNotListed(ops.length, hidden.n, hidden.risk));
   const feeStroops = env.envelope === 'fee_bump' ? env.fee : tx.fee;
@@ -1673,9 +1685,13 @@ function stellarAuthWith(decoded: Extract<DecodedApproval, { kind: 'stellar_auth
   const what: SummaryText = root ?? (f.type === 'contractFn' ? ['approve using the program ', code(f.contract, 'program'), ' (', code(f.function), ')'] : ['approve creating a program']);
   if (!explainable) {
     const line = cannotTell('danger', 'it approves an action Journear can’t read');
-    // D978: one token call whose only unknown is its contract: its own red grant (if any) leads, as on EVM.
-    if (root !== null && inv.subInvocations.length === 0 && !knownCode && !more.capped) warnings.splice(0, warnings.length, ...withClaimLine(warnings, line));
-    else warnings.unshift(line);
+    // D978: one token call whose only unknown is its contract: its own red grant (if any) leads, as on EVM, with the
+    // bullet that names the program. Without a grant the line keeps its reason (D978's follow-up D: it is not quite
+    // right for a call Journear did read).
+    if (root !== null && f.type === 'contractFn' && inv.subInvocations.length === 0 && !knownCode && !more.capped) {
+      const grant = warnings.some((w) => w.level === 'danger' && RED_GRANTS.has(w.code));
+      warnings.splice(0, warnings.length, ...withClaimLine(warnings, grant ? unknownProgramLine(f.contract) : line));
+    } else warnings.unshift(line);
   }
   return { headline: [APP, ' wants to ', ...what], lines: more.lines, fee: null, network: stellarNetwork(decoded.networkPassphrase), warnings, explainable };
 }

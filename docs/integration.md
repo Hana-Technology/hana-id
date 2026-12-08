@@ -102,13 +102,30 @@ refused (when an app is created or renamed, by Journear staff or on **Branding**
   ("Passport | Acme"). Your brand first is fine ("Acme Passport", "Gitcoin
   Passport"), and so is "Passport" with words of your own ("Passport Photos Co", "Passport Travel", "Passport Labs");
 - the words Journear Passport marks test apps with (proposed after the security review of PR 232, awaiting Journear's
-  ok; not deployed): "Sandbox", "test app", "testnet", "test money" or "test network" as words of the name, also
-  "Sand Box", "TestApp" and their plurals, in any case or spelling (full-width letters, "Sandb0x", "T3st App",
-  "S a n d b o x"). The refusal reads "The name can't have "Sandbox": Journear Passport marks test apps with words like
-  "Sandbox", "test app" and "testnet", so an app's name can't use them. Choose another name." Words that only contain
-  them are fine ("Contest Hub", "Latest News", "Sandboxed Games"), and so are "Test" and "Testing" on their own
-  ("Acme Test", "Testing Ground"). A name saved before this rule keeps working, and users see "Unnamed app" beside
-  your website until you rename it, as for an address-like name;
+  ok; not deployed). The rule: a name can't use "Sandbox", "testnet", "test app" or "test money" (nor "test network"),
+  written as one word or two ("Sand Box", "TestApp", "Test Net"). They count however they're written: in any capitals,
+  full-width or styled letters (𝐒𝐚𝐧𝐝𝐛𝐨𝐱, Ⓢⓐⓝⓓⓑⓞⓧ, 🆂🅰🅽🅳🅱🅾🆇, 🇸🇦🇳🇩🇧🇴🇽), with digits or signs for letters ("Sandb0x",
+  "$andbox", "T3st App"), spaced out ("S a n d b o x"), with anything glued on before or after ("Sandbox™",
+  "Sandbox2.0", "Sandboxs", "MySandbox", "SandboxPay", "Contestapp"). The one exception is the ordinary words "Sandboxed",
+  "Sandboxing" and "Sandboxer". Two words count only when the first is exactly "Test" or "Sand", so "Contest App" is
+  fine. "Test", "Testing", "Demo", "Beta" or "Devnet" alone are fine too. The refusal reads "The name can't have
+  "Sandbox": Journear Passport marks test apps with words like "Sandbox", "test app" and "testnet", so an app's name
+  can't use them. Choose another name." A name saved before this rule keeps working, and users see "Unnamed app"
+  beside your website until you rename it, as for an address-like name.
+  - Refused: "Acme Sandbox", "Sandbox", "Acme Sandboxes", "Acme Sandboxs", "Sand Box Games", "S a n d b o x",
+    "ＳＡＮＤＢＯＸ", "Sandb0x Pay", "$andbox", "Sand8ox", "SaNdBoX", "Acme Sandbox™", "Acme Sandbox℠", "Acme Sandboxᵀᴹ",
+    "Acme Sandbox℡", "Acme Sandbox¹", "Acme Sandbox²", "Acme Sandbox2", "Acme Sandbox2.0", "Sandbox v2", "SANDBOXTM",
+    "Acme 🆂🅰🅽🅳🅱🅾🆇", "Acme 🅢🅐🅝🅓🅑🅞🅧", "Acme 🅂🄰🄽🄳🄱🄾🅇", "Acme 🇸🇦🇳🇩🇧🇴🇽", "Acme Ⓢⓐⓝⓓⓑⓞⓧ", "Acme 𝐒𝐚𝐧𝐝𝐛𝐨𝐱",
+    "MySandbox", "eSandbox Pay", "AcmeSandbox", "SandboxPay", "Sandboxpay", "SandboxEd", "Sandboxtmx", "mysandboxpay",
+    "Sandbox's Games", "Sandbox$", "Acme Test App", "Acme Test app™", "Test™ App", "TestApp", "Acme TestApp™",
+    "AcmeTestApp", "AcmeTest App", "T3st App", "Acme Test Apps", "Acme · test-app", "Contestapp", "Acme Testnet",
+    "Acme Testnet™", "Acme Testnets", "Acme Testne7", "Testnetting", "ProTestnet", "Latestnet", "Acme Test Net",
+    "Acme on the test network", "Acme Test Networks", "Acme Test Money", "Coffee Club (Test app: test money only)";
+  - allowed: "Sandboxed Games", "SandboxedGames", "Sandboxing Studio", "Sandboxer Tools", "Sands Box Office",
+    "Contest Hub", "Contest App", "Contests", "Latest News", "Latest App", "Protest App", "Testament Books",
+    "Attestation Pay", "Acme Test", "Acme Test™", "Acme Test 2", "Coffee Club TEST", "Testing Ground", "Testing Apps",
+    "Test Kitchen", "Test Apparel", "Test Netflix", "App Test Lab", "Money Test", "Net Test", "NetApp Test",
+    "Testflight Tools", "Acme Demo", "Acme Beta", "Devnet Tools", "Sepolia Faucet", "Acme Prueba", "Live app";
 - letters that only imitate others: small capitals, phonetic letters, Cherokee, Lisu or Coptic letters, or a word
   that mixes Latin with Greek, Cyrillic or another alphabet. A word written wholly in another alphabet or script is
   fine;

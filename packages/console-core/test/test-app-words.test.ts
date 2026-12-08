@@ -1,9 +1,12 @@
 // The test-app badge's words (proposed after the security review of PR 232, awaiting the Tech Lead): an app's name may
 // not hold "Sandbox", "test app", "testnet", "test money" or "test network", in any case, width, look-alike spelling or
-// with its letters split, so a live app can't put the badge or what it says beside its own name. Whole words only:
-// "Contest Hub" and "Latest News" pass, and "test" or "testing" alone pass.
+// with its letters split, so a live app can't put the badge or what it says beside its own name. After the re-review
+// (N1) also with a mark, a number or a plural glued on ("Sandbox™", "Sandbox2.0", "Sandboxs"), in squared or circled
+// letters, or glued after another word ("MySandbox", "AcmeSandbox"). A word that goes on with other letters is another
+// word: "Sandboxed Games", "Contest Hub" and "Latest News" pass, and "test" or "testing" alone pass.
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { appNameProblem, normalisePartnerAppName } from '../src/names.ts';
+import { appNameLookalikeKey, appNameProblem, brandNameIn, nameSkeleton, normalisePartnerAppName } from '../src/names.ts';
 import { TEST_APP_RESERVED_PAIRS, TEST_APP_RESERVED_WORDS, testAppWordIn, testAppWordProblem } from '../src/test-app-words.ts';
 
 /** Refused, with the word as the name wrote it. */
@@ -56,19 +59,100 @@ const ALLOWED: readonly string[] = [
   'Live app',
 ];
 
+/**
+ * The re-review of PR 232 (N1): a mark, a number or a plural glued to the word, letters in squares or circles, and
+ * (the author's own tries) a word glued in front, CamelCase, an apostrophe, a digit for a letter.
+ */
+const REFUSED_GLUED: readonly [string, string][] = [
+  ['Acme Sandbox™', 'SandboxTM'],
+  ['Acme Test app™', 'Test appTM'],
+  ['Acme Testnet™', 'TestnetTM'],
+  ['Acme TestApp™', 'TestAppTM'],
+  ['Acme Sandbox℠', 'SandboxSM'],
+  ['Acme Sandboxᵀᴹ', 'SandboxTM'],
+  ['Acme Sandbox℡', 'SandboxTEL'],
+  ['Acme Sandbox¹', 'Sandbox1'],
+  ['Acme Sandbox²', 'Sandbox2'],
+  ['Acme Sandbox2', 'Sandbox2'],
+  ['Acme Sandbox2.0', 'Sandbox2'],
+  ['Acme Sandboxs', 'Sandboxs'],
+  ['Acme Sandboxes', 'Sandboxes'],
+  ['Acme Testnets', 'Testnets'],
+  ['Acme Test Apps', 'Test Apps'],
+  ['Acme Test Networks', 'Test Networks'],
+  ['Acme 🆂🅰🅽🅳🅱🅾🆇', 'SANDBOX'],
+  ['Acme 🅢🅐🅝🅓🅑🅞🅧', 'SANDBOX'],
+  ['Acme 🅂🄰🄽🄳🄱🄾🅇', 'SANDBOX'],
+  ['Acme 🇸🇦🇳🇩🇧🇴🇽', 'SANDBOX'],
+  ['Acme Ⓢⓐⓝⓓⓑⓞⓧ', 'Sandbox'],
+  ['Acme 𝐒𝐚𝐧𝐝𝐛𝐨𝐱', 'Sandbox'],
+  ['MySandbox', 'MySandbox'],
+  ['eSandbox Pay', 'eSandbox'],
+  ['ProTestnet', 'ProTestnet'],
+  ['AcmeSandbox', 'AcmeSandbox'],
+  ['AcmeTestApp', 'AcmeTestApp'],
+  ['AcmeTest App', 'Test App'],
+  ['SandboxPay', 'SandboxPay'],
+  ['SandboxEd', 'Sandbox'],
+  ['Sandboxpay', 'Sandboxpay'],
+  ['Sandboxtmx', 'Sandboxtmx'],
+  ['mysandboxpay', 'mysandboxpay'],
+  ['SaNdBoX', 'SaNdBoX'],
+  ['Testnetting', 'Testnetting'],
+  ['Sandbox’s Games', 'Sandbox'],
+  ['Sand8ox', 'Sand8ox'],
+  ['Sandbox$', 'Sandbox$'],
+  ['Test™ App', 'TestTM App'],
+  ['Test2 App', 'Test2 App'],
+  ['SANDBOXTM', 'SANDBOXTM'],
+  ['Sandbox v2', 'Sandbox'],
+  ['Acme Testne7', 'Testne7'],
+  // Glued after another word, the badge's word still shows at the end: refused, though the words apart pass.
+  ['Contestapp', 'Contestapp'],
+  ['Latestnet', 'Latestnet'],
+];
+
+/**
+ * Still allowed: the ordinary words built on "Sandbox" ("Sandboxed", "Sandboxing", "Sandboxer"), words ending in
+ * "test" written apart from "App" or "Net", "Test" alone, and other test words (the residual the Tech Lead decides on).
+ */
+const ALLOWED_GLUED: readonly string[] = [
+  'Sandboxed Games',
+  'Sandboxing Studio',
+  'Contest App',
+  'Latest App',
+  'Protest App',
+  'Contests',
+  'Testing Apps',
+  'Acme Test 2',
+  'Acme Test™',
+  'NetApp Test',
+  'Testflight Tools',
+  'Acme Demo',
+  'Acme Beta',
+  'Devnet Tools',
+  'Sepolia Faucet',
+  'Acme Prueba',
+  'Acme Teste',
+  'Acme Staging',
+  // A symbol the fold doesn't read as a letter splits the word (the residual, docs/security.md).
+  'Sandb○x',
+  'Sandboxer Tools',
+  'SandboxedGames',
+  'Test Apparel',
+  'Test Netflix',
+];
+
 describe('the test-app badge’s words in app names (after the security review of PR 232, proposed)', () => {
   it('the list', () => {
-    expect(TEST_APP_RESERVED_WORDS).toEqual(['sandbox', 'sandboxes', 'testnet', 'testnets', 'testapp', 'testapps', 'testmoney']);
+    // The words, in folded form; a word holding one anywhere is refused, "Sandboxed", "Sandboxing", "Sandboxer" aside.
+    expect(TEST_APP_RESERVED_WORDS).toEqual(['sandbox', 'testnet', 'testapp', 'testmoney']);
     expect(TEST_APP_RESERVED_PAIRS).toEqual([
       ['sand', 'box'],
-      ['sand', 'boxes'],
       ['test', 'app'],
-      ['test', 'apps'],
       ['test', 'money'],
       ['test', 'net'],
-      ['test', 'nets'],
       ['test', 'network'],
-      ['test', 'networks'],
     ]);
   });
 
@@ -90,5 +174,47 @@ describe('the test-app badge’s words in app names (after the security review o
       expect(testAppWordIn(name), name).toBeNull();
       expect(appNameProblem(name), name).toBeNull();
     }
+  });
+
+  it('refuses the word with a mark, a number or a plural glued to it, in squared or circled letters, or glued after another word (the re-review of PR 232, N1)', () => {
+    for (const [name, word] of REFUSED_GLUED) {
+      expect(testAppWordIn(name), name).toBe(word);
+      expect(normalisePartnerAppName(name).ok, name).toBe(false);
+    }
+  });
+
+  it('still allows the word inside an ordinary word, and words the badge doesn’t use', () => {
+    for (const name of ALLOWED_GLUED) {
+      expect(testAppWordIn(name), name).toBeNull();
+      expect(appNameProblem(name), name).toBeNull();
+    }
+  });
+
+  it('folds squared, circled and regional-indicator letters only here: the shared look-alike fold is unchanged for them', () => {
+    // Negative squared and negative circled letters and regional indicators have no NFKC form: the shared fold leaves
+    // them as they are (so the look-alike and brand checks read them as before), and only this rule reads them.
+    for (const name of ['🅹🅾🆄🆁🅽🅴🅰🆁', '🅙🅞🅤🅡🅝🅔🅐🅡', '🇯🇴🇺🇷🇳🇪🇦🇷']) {
+      expect(nameSkeleton(name), name).toBe(name);
+      expect(brandNameIn(name), name).toBeNull();
+      expect(appNameLookalikeKey(name), name).toBe('');
+    }
+  });
+
+  it('the lists partners read in docs/integration.md "App names" are what the rule does', () => {
+    const doc = readFileSync(new URL('../../../docs/integration.md', import.meta.url), 'utf8');
+    const list = (label: string, end: string): string[] => {
+      const from = doc.indexOf(`  - ${label}: `);
+      expect(from, label).toBeGreaterThan(0);
+      const text = doc.slice(from, doc.indexOf(end, from)).replace(/\s+/gu, ' ');
+      return [...text.matchAll(/"([^"]+)"/gu)].map((m) => m[1]!);
+    };
+    const refused = list('Refused', ';\n  - allowed');
+    const allowed = list('allowed', ';\n- ');
+    expect(refused.length).toBeGreaterThan(50);
+    expect(allowed.length).toBeGreaterThan(30);
+    for (const name of refused) expect(normalisePartnerAppName(name).ok, name).toBe(false);
+    for (const name of refused) expect(testAppWordIn(name), name).not.toBeNull();
+    for (const name of allowed) expect(testAppWordIn(name), name).toBeNull();
+    for (const name of allowed) expect(appNameProblem(name), name).toBeNull();
   });
 });

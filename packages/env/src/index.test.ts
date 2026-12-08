@@ -287,26 +287,26 @@ describe('one host, one operator (D904, after PR 133\'s review)', () => {
   });
 
   it('the review\'s case: an API fallback named FastNear and the same host as a CKD source named Pagoda is refused, on every network', () => {
-    // sandbox-dev: apiRpcFallbacks[0] and the CKD source rpc.testnet.near.org are one host.
-    const m = { ...raw(), apiRpcFallbackOperators: ['FastNear', 'dRPC'], ...ckd('FastNear', 'Pagoda', 'dRPC') };
-    expect(messages(m)).toEqual(['ckdSourceOperators.rpc.testnet.near.org: rpc.testnet.near.org is run by FastNear in apiRpcFallbackOperators.0 but by Pagoda in ckdSourceOperators.rpc.testnet.near.org: one host has one operator (D904)']);
+    // sandbox-dev: apiRpcFallbacks[1] and the CKD source rpc.testnet.near.org are one host (dRPC first since D977).
+    const m = { ...raw(), apiRpcFallbackOperators: ['dRPC', 'FastNear'], ...ckd('FastNear', 'Pagoda', 'dRPC') };
+    expect(messages(m)).toEqual(['ckdSourceOperators.rpc.testnet.near.org: rpc.testnet.near.org is run by FastNear in apiRpcFallbackOperators.1 but by Pagoda in ckdSourceOperators.rpc.testnet.near.org: one host has one operator (D904)']);
     // Without the cross-check the count would pass with three "operators" where there are two.
     const { apiRpcFallbackOperators: _a, ...withoutApi } = m;
-    const parsed = { ...manifestSchema.parse(withoutApi), apiRpcFallbackOperators: ['FastNear', 'dRPC'], network: 'mainnet' };
+    const parsed = { ...manifestSchema.parse(withoutApi), apiRpcFallbackOperators: ['dRPC', 'FastNear'], network: 'mainnet' };
     expect(ckdSourceOperatorProblems(parsed)).toEqual([]);
     expect(operatorConflictProblems(parsed).map((p) => p.path.join('.'))).toEqual(['ckdSourceOperators.rpc.testnet.near.org']);
   });
 
   it('D903\'s own fields against each other, and rpc against a CKD source', () => {
-    // rpcFallback is apiRpcFallbacks[0] in sandbox-dev.
-    expect(messages({ ...raw(), rpcFallbackOperator: 'Lava', apiRpcFallbackOperators: ['FastNear', 'dRPC'] })).toEqual([
-      'apiRpcFallbackOperators.0: rpc.testnet.near.org is run by Lava in rpcFallbackOperator but by FastNear in apiRpcFallbackOperators.0: one host has one operator (D904)',
+    // rpcFallback is apiRpcFallbacks[0] in sandbox-dev (near-testnet.drpc.org since D977).
+    expect(messages({ ...raw(), rpcFallbackOperator: 'Lava', apiRpcFallbackOperators: ['dRPC', 'FastNear'] })).toEqual([
+      'apiRpcFallbackOperators.0: near-testnet.drpc.org is run by Lava in rpcFallbackOperator but by dRPC in apiRpcFallbackOperators.0: one host has one operator (D904)',
     ]);
     expect(messages({ ...raw(), rpcOperator: 'FastNear', ckdSourceOperators: { 'test.rpc.fastnear.com': 'Pagoda' } })).toEqual([
       'ckdSourceOperators.test.rpc.fastnear.com: test.rpc.fastnear.com is run by FastNear in rpcOperator but by Pagoda in ckdSourceOperators.test.rpc.fastnear.com: one host has one operator (D904)',
     ]);
     // The same operator however written (operatorKey), a host named in one field only, or nothing declared: fine.
-    expect(messages({ ...raw(), rpcOperator: 'FastNear', rpcFallbackOperator: 'fast near', apiRpcFallbackOperators: ['Fast-Near', 'dRPC'], ...ckd('FASTNEAR', 'FastNear', 'drpc') })).toEqual([]);
+    expect(messages({ ...raw(), rpcOperator: 'FastNear', rpcFallbackOperator: 'd rpc', apiRpcFallbackOperators: ['D-RPC', 'Fast-Near'], ...ckd('FASTNEAR', 'FastNear', 'drpc') })).toEqual([]);
     expect(messages({ ...raw(), rpcFallbackOperator: 'Lava' })).toEqual([]);
     expect(messages({ ...raw(), ...ckd('A', 'B', 'C') })).toEqual([]);
     // A count mismatch is D903's own refusal, not compared host by host.
@@ -381,10 +381,15 @@ describe('manifestSchema: apiRpcFallbacks (D435)', () => {
     expect(apiRpcFallbacksOf({})).toEqual([]);
   });
 
-  it('sandbox-dev: two testnet providers other than rpc, its rpcFallback first', () => {
+  it('sandbox-dev: two testnet providers other than rpc, its rpcFallback first (dRPC, then NEAR\'s public endpoint: D977)', () => {
     const m = loadEnv('sandbox-dev');
     expect(m.network).toBe('testnet');
-    expect(m.apiRpcFallbacks).toEqual(['https://rpc.testnet.near.org', 'https://near-testnet.drpc.org']);
+    expect(m.rpc).toBe('https://test.rpc.fastnear.com');
+    expect(m.rpcFallback).toBe('https://near-testnet.drpc.org');
+    expect(m.apiRpcFallbacks).toEqual(['https://near-testnet.drpc.org', 'https://rpc.testnet.near.org']);
+    // D977: the manifest names no operators (optional on testnet, D903): dRPC's independence from FastNear is assumed by
+    // the repo's notes, not verified, so nothing here states it.
+    expect([m.rpcOperator, m.rpcFallbackOperator, m.apiRpcFallbackOperators]).toEqual([undefined, undefined, undefined]);
     expect(m.apiRpcFallbacks?.[0]).toBe(m.rpcFallback);
     expect(m.apiRpcFallbacks).not.toContain(m.rpc);
   });

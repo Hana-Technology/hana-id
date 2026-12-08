@@ -771,20 +771,25 @@ describe('POST /v1/wallets/fingerprints/withdraw (the vault)', () => {
     expect((await env.DB.prepare('SELECT held, source FROM fingerprint_withdrawals').all()).results).toEqual([{ held: 0, source: 'vault' }]);
   });
 
-  it('an app that hasn’t opted in (D988): its window’s report (shownInWindow) is taken; a `sentToPage` report is impossible and refused quietly', async () => {
+  it('an app that hasn’t opted in (D988): its window’s report is taken; a report claiming `sentToPage` is still applied, with sentToPage read as false and the claim logged (never dropped)', async () => {
     const s = await setup();
     const a = addressesOf();
     await putRow(s.userId, 'evm', a.evm, 'confirmed');
     await putRow(s.userId, 'stellar', a.stellar, 'on_chain');
     const spk = spentSession(s.near, s.scope);
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, 'warn').mockImplementation((line: unknown) => void lines.push(String(line)));
+    // E.g. the app's setting was switched off between the page getting addresses and this report.
     const page = await withdraw(s, withdrawBody(s, spk, 'evm', addressesOf().evm, { sentToPage: true, shownInWindow: true }));
+    spy.mockRestore();
     expect(await json(page)).toEqual({ reported: true });
-    expect((await rows(s.userId)).map((r) => r.state)).toEqual(['on_chain', 'confirmed']);
-    expect(await events('fingerprint_mismatch', s.scope)).toEqual([]);
-    const shown = await withdraw(s, withdrawBody(s, spk, 'evm', addressesOf().evm, { sentToPage: false, shownInWindow: true }));
-    expect(await json(shown)).toEqual({ reported: true });
     expect((await rows(s.userId)).map((r) => r.state)).toEqual(['on_chain', 'withdrawn']);
     expect(JSON.parse((await events('fingerprint_mismatch', s.scope))[0]!.detail_json as string)).toMatchObject({ sentToPage: false, shownInWindow: true });
+    expect(lines.some((l) => l.includes('sent_to_page_not_opted_in'))).toBe(true);
+    // The window's own report (stellar) is taken as from any app.
+    const shown = await withdraw(s, withdrawBody(s, spk, 'stellar', addressesOf().stellar, { sentToPage: false, shownInWindow: true }));
+    expect(await json(shown)).toEqual({ reported: true });
+    expect((await rows(s.userId)).map((r) => r.state)).toEqual(['withdrawn', 'withdrawn']);
   });
 
   it('a `pending` row is deleted (the next proven record makes it again); the row’s own address, a missing, refused or withdrawn row change nothing (same answer)', async () => {

@@ -463,13 +463,16 @@ export async function handleFingerprintWithdraw(request: Request, env: Env, requ
   const wallet = await pathWallet(env, app.scope_id, chain.session.path);
   if (!wallet) return done(ctx, 200, { reported: true });
   try {
-    // D988: a partner page gets early addresses only from an app that opted in, so `sentToPage` from any other app is
-    // impossible: refused quietly (the same answer), nothing changed. Such an app's window may still have shown them.
-    if (req.sentToPage && !(await appSendsToPage(env, app.id))) {
-      log({ event: 'fingerprint_withdrawal', requestId, endpoint: ctx.endpoint, appId: app.id, outcome: 'rejected', code: 'sent_to_page_not_opted_in', what: req.chain }, 'warn');
-      return done(ctx, 200, { reported: true });
+    // D988: a partner page gets early addresses only from an app that opted in, so `sentToPage` from any other app
+    // can't be taken as said (the app's setting may also have been switched off since the page got them). The report
+    // itself is never dropped: "this isn't my address" is applied with `sentToPage` read as false, and the claim is
+    // logged (final check of PR 246, item 1).
+    let sentToPage = req.sentToPage;
+    if (sentToPage && !(await appSendsToPage(env, app.id))) {
+      log({ event: 'fingerprint_withdrawal', requestId, endpoint: ctx.endpoint, appId: app.id, outcome: 'ok', code: 'sent_to_page_not_opted_in', what: req.chain }, 'warn');
+      sentToPage = false;
     }
-    await applyWithdrawal(env, { userId: wallet.userId, scopeId: app.scope_id, chain: req.chain, address: req.address, source: 'vault', app, sentToPage: req.sentToPage, shownInWindow: req.shownInWindow, requestId, now });
+    await applyWithdrawal(env, { userId: wallet.userId, scopeId: app.scope_id, chain: req.chain, address: req.address, source: 'vault', app, sentToPage, shownInWindow: req.shownInWindow, requestId, now });
   } catch {
     return reject(ctx, 503, 'fingerprints_unavailable', 'Could not record the report, try again');
   }

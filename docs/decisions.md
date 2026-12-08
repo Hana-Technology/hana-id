@@ -30754,6 +30754,12 @@ From `next` @ `bd5c7796`; docs only, not merged.
   two scopes; an attacker tripping it disputes only their own records. Also from the re-review: `resolve-disputed
   --as restored` puts a formerly confirmed record back to `on_chain`, never straight to `confirmed` (A2), and has a
   per-wallet form (`--support-id`); the staff commands' audit lines count their records inside the write.
+- **2026-12-09, from PR 246's final check:** reports a wallet's owner made **on purpose** are resolved as `withdrawn`,
+  never `restored`: withdrawing costs only that person and uses up their wallets, while restoring would let the same
+  ~12 wallets hold every scope again each hour. `restored` is only for a faulty release that has been rolled back.
+  `instant-signin:resolve-disputed … --release` resolves and releases in one transaction (both audit lines), and
+  `instant-signin:release '*'` (like `instant-signin:on`) releases every hold, the env's and every scope's: releasing
+  only `*` would be undone at the next report while two scope holds are still fresh.
 - **2026-12-08, the API side of the Tech Lead's call recorded as D988 point 1** (the sign-in window shows early
   addresses for every app once the env's switch is on; a partner page gets them only from an app that opted in):
   GET /v1/app's vault read adds `instantSignin: true` (the env's switch alone) beside `earlyAddresses` (app and env),
@@ -30899,7 +30905,9 @@ From `next` @ `2833caf6`; docs only, not merged.
   confirmation), and the record from the second sign-in.
 - **2026-12-08, built on `feat/instant-signin-api` (PR 246):** GET /v1/app's vault read has `instantSignin: true`
   when the env's switch is on (every app's window), beside `earlyAddresses: true` (the app opted in too, so its page
-  gets them); a `sentToPage` withdrawal or a discard report from an app that hasn't opted in is refused quietly. From
+  gets them); a discard report from an app that hasn't opted in is refused quietly, and a `sentToPage` withdrawal from
+  one is applied with `sentToPage` read as false and the claim logged (final check: a real "this isn't my address" is
+  never dropped, e.g. when the app's setting was switched off after its page got the addresses). From
   the vault's review: the discard reason `page_closed` (a tab closed mid sign-in) is taken and counted in its own hourly
   bucket per app but never alerts alone; past 20 in an hour one `burst` alert says so, and it never uses up the budget
   that real failures (`other` and the rest) alert from.

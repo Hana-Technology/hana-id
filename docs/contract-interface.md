@@ -1,6 +1,6 @@
 # hana-signer contract interface (batch A, A.2, B, governance and email login)
 
-Last verified against code: 2026-12-04 (branch `fix/refuse-identity-app-key`, from `next` @ `afaff4a7`, not merged, not deployed: `derive_key`'s and `create_session_and_derive`'s new refusal `BLS key is the identity point`, the security note "The app key is never the identity", its gas in "Gas and size after the toolchain step", D969; no method, argument, layout, path or state changed); 2026-12-04 (branch `chore/contract-toolchain-upgrade`, from `next` @ `eeff1265`, not merged, not deployed: the intro's toolchain step (near-sdk 5.30.2 after PR 197's review, Rust 1.95.0, no layout or path change; near-sdk's `PublicKey` now also parses `ml-dsa-65:` keys), the wasm size and the gas figures re-measured on 5.30.2, with 5.31.0's beside them); 2026-11-10 (branch `docs/tidy-deployed-1110`: the intro and the v3 and v4 "Changed in" sections say what sandbox-dev runs: v4, code hash `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`; the "not merged, not deployed" notes in the older clauses are history); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6: state v4, the exit client, the audience-shape rule, event version 1.3.0, gas); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6, the exit client: state version 4, `exit_clients`, `pending_exit_clients`, `exit_window`, `set_exit_clients`, `exit_session_opened`, the audience-shape rule, the gas of an exit login, D468, D480–D494); 2026-11-09 (branch `fix/before-mainnet-sweep`: the API's gas list without the methods it no longer relays, D456; the contract is unchanged); 2026-11-04 (branch `fix/sessions-allow-list`: "No claim allow-list on chain", the API's allow-list on every relayed token, D271, D274); 2026-11-02 (branch `feat/email-login-6`: the API's gas values in the conventions and in "Gas
+Last verified against code: 2026-12-08 (branch `docs/deploy-record-20261208`, from `next` @ `1cd702c0`, docs only, not merged: sandbox-dev's code hash `2Vv9ihza…` since that day's governed upgrade (the toolchain step and D969), in the overview, "Gas and size after the toolchain step" and the v4 section; no method, layout or path changed); 2026-12-04 (branch `fix/refuse-identity-app-key`, from `next` @ `afaff4a7`, not merged, not deployed: `derive_key`'s and `create_session_and_derive`'s new refusal `BLS key is the identity point`, the security note "The app key is never the identity", its gas in "Gas and size after the toolchain step", D969; no method, argument, layout, path or state changed); 2026-12-04 (branch `chore/contract-toolchain-upgrade`, from `next` @ `eeff1265`, not merged, not deployed: the intro's toolchain step (near-sdk 5.30.2 after PR 197's review, Rust 1.95.0, no layout or path change; near-sdk's `PublicKey` now also parses `ml-dsa-65:` keys), the wasm size and the gas figures re-measured on 5.30.2, with 5.31.0's beside them); 2026-11-10 (branch `docs/tidy-deployed-1110`: the intro and the v3 and v4 "Changed in" sections say what sandbox-dev runs: v4, code hash `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`; the "not merged, not deployed" notes in the older clauses are history); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6: state v4, the exit client, the audience-shape rule, event version 1.3.0, gas); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6, the exit client: state version 4, `exit_clients`, `pending_exit_clients`, `exit_window`, `set_exit_clients`, `exit_session_opened`, the audience-shape rule, the gas of an exit login, D468, D480–D494); 2026-11-09 (branch `fix/before-mainnet-sweep`: the API's gas list without the methods it no longer relays, D456; the contract is unchanged); 2026-11-04 (branch `fix/sessions-allow-list`: "No claim allow-list on chain", the API's allow-list on every relayed token, D271, D274); 2026-11-02 (branch `feat/email-login-6`: the API's gas values in the conventions and in "Gas
 of the email login calls", D155); 2026-11-02 (branch `feat/batch-c-6`: the security note on unregistered clients names the
 console sink scope; the owner-action nonce is now also recomputed by the API's precheck, against the contract's
 `test_fixture.json`); 2026-11-02 (branch `docs/consistency-pass`: the conventions' gas note points at the
@@ -23,9 +23,11 @@ to layout v3 in place; no existing byte layout, path or derivation changed, and 
 exactly the path it opened before, so **no address changes** (see [Changed in the email login
 batch](#changed-in-the-email-login-batch-v3)). The exit client batch (H6, D468, D480–D494) adds Hana Home's permanent
 exit clients and migrates state to layout v4 in place, again with **no address changes** (see [Changed in the exit client
-batch](#changed-in-the-exit-client-batch-v4-h6)). sandbox-dev (testnet) runs v4 since 2026-11-09, code hash
-`3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`, with the Google and email exit clients in force; nothing is on mainnet.
-The toolchain step (2026-12-04, on branch `chore/contract-toolchain-upgrade`, not deployed) builds the same v4 source
+batch](#changed-in-the-exit-client-batch-v4-h6)). sandbox-dev (testnet) runs v4 since 2026-11-09, with the Google and
+email exit clients in force; nothing is on mainnet. Its code hash was `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`
+until 2026-12-08, and since then is `2Vv9ihzaKq1fWbP3isJgTtZJy8cJjUEg2PkVc7rUCKB3`: the toolchain step and the
+identity-key refusal (D969), one governed upgrade, `state_version` still 4 (`operations.md` "What sandbox-dev runs").
+The toolchain step (2026-12-04, PR 197; deployed to sandbox-dev 2026-12-08) builds the same v4 source
 with near-sdk 5.30.2 and Rust 1.95.0 (from 5.24.0 and 1.85.1): no method, event, state layout, byte layout, path or
 derivation changed, so **no address changes**; the sandbox test
 `v4_upgrade_across_the_toolchain_step_changes_no_state_byte_or_path` upgrades the old build to the new one in place and
@@ -36,7 +38,7 @@ the public key, expected 32 got N`). A `PublicKey` argument reaches the contract
 `add_updater_key`, `delete_updater_key` and `new`; the bytes of keys already stored are unchanged. Were an ml-dsa-65
 updater key ever stored, the old build could not read the state, so a rollback to it would fail and change nothing.
 Whether to accept ed25519 keys only is left to the passkey contract change (`passkey-spec.md` "To confirm").
-sandbox-dev keeps the code hash above until the next contract deploy.
+The way back on sandbox-dev is another governed upgrade, of the old build over the new one (the same sandbox test runs it).
 
 Conventions:
 
@@ -1528,6 +1530,8 @@ value keeps its margin. The wasm grows by 371 bytes: 588,600 bytes as `deploy-co
 588,229) and 600,368 with the ABI (was 599,989). Code hash of the `--no-abi` build, Rust 1.95.0 and cargo-near 0.22.0
 on macOS: `2Vv9ihzaKq1fWbP3isJgTtZJy8cJjUEg2PkVc7rUCKB3` (was `G3ywnF7wk5dcH2ky9n5Hnxwuvw38cS8FNuHdA344e9rA`; the
 same caveat on other machines). The ABI's body (69 functions and the schema) is byte-identical to the previous build's.
+This is the code sandbox-dev runs since the governed upgrade of 2026-12-08: the Tech Lead's build matched it, 588,600
+bytes, and `view_account.code_hash` reads it.
 
 ## Events (NEP-297)
 
@@ -1614,7 +1618,8 @@ proposals, with the findings to show (`docs/operations.md` "Governance status fo
 ## Changed in the exit client batch (v4, H6)
 
 Layout v4, migrated **in place** by `migrate` (`execute_upgrade`); on sandbox-dev since 2026-11-09 (code hash
-`3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`). **No existing byte layout, nonce, signed
+`3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`; since 2026-12-08 `2Vv9ihzaKq1fWbP3isJgTtZJy8cJjUEg2PkVc7rUCKB3`, the
+same layout, "Gas and size after the toolchain step"). **No existing byte layout, nonce, signed
 message, CKD request or path changed**: `aud` never enters a path, `ik`, `settle` or `path_identity`. Golden tests in
 `src/tests/email.rs` (`golden_paths_are_the_same_through_own_client_shared_client_and_exit`) open the same user through a
 scope's own client, a shared client and the exit client, for Google, email and a linked member, and get identical strings;

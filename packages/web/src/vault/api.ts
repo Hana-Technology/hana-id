@@ -50,6 +50,18 @@ import {
   parseApiResponse,
   supportIdFrom,
 } from '@hana-id/core';
+import {
+  EARLY_CONFIRM_ENDPOINT,
+  EARLY_DISCARDED_ENDPOINT,
+  EARLY_LOOKUP_ENDPOINT,
+  EARLY_WITHDRAW_ENDPOINT,
+  FINGERPRINT_WRITE_ENDPOINT,
+  type EarlyConfirmBody,
+  type EarlyDiscardedBody,
+  type EarlyLookupBody,
+  type EarlyWithdrawBody,
+  type FingerprintWriteBody,
+} from './early-wire.ts';
 
 type Fetch = typeof fetch;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -93,6 +105,11 @@ export interface ConsentRevokeBody extends ConsentProof {
 const isConsentRegistered = (v: unknown): v is { counter: number; grantedAtMs: number; expiresAtMs: number } =>
   isObj(v) && Number.isSafeInteger(v.counter) && Number.isSafeInteger(v.grantedAtMs) && Number.isSafeInteger(v.expiresAtMs);
 const isConsentRevoked = (v: unknown): v is { revoked: boolean } => isObj(v) && typeof v.revoked === 'boolean';
+
+/** Instant sign-in's four calls (early-signin.ts). */
+export type EarlyApi = Pick<VaultApi, 'earlyLookup' | 'earlyConfirm' | 'earlyWithdraw' | 'earlyDiscarded'>;
+/** The record write's calls (early-write.ts, D982 piece 4c). */
+export type EarlyWriteApi = Pick<VaultApi, 'earlyWrite' | 'earlyWithdraw'>;
 
 export class VaultApi {
   private readonly base: string;
@@ -274,6 +291,38 @@ export class VaultApi {
     const { res, body: answer } = await this.request('/v1/wallets/record', { method: 'POST', headers: this.headers(true), body: JSON.stringify(body), ...(signal ? { signal } : {}) });
     if (!isWalletRecordResponse(answer)) throw new ApiError(res.status, 'bad_response', 'Unexpected /v1/wallets/record response', null, str(answer.requestId));
     return answer as unknown as Record<string, unknown>;
+  }
+
+  // ---- instant sign-in (D982 piece 4a; early-signin.ts). Each answers the response body, unchecked (early-wire.ts
+  // parses it); a refusal throws ApiError and a network failure or `signal` throws as fetch does (the caller drops both).
+  // The bodies are early-wire.ts's; the lookup carries the ID token, so nothing here logs a body. ----
+
+  /** POST /v1/wallets/lookup: the wallet's checked-record candidates for this sign-in's session. */
+  async earlyLookup(body: EarlyLookupBody, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    return (await this.request(EARLY_LOOKUP_ENDPOINT, { method: 'POST', headers: this.headers(true), body: JSON.stringify(body), ...(signal ? { signal } : {}) })).body;
+  }
+
+  /** POST /v1/wallets/fingerprints/confirm: this full sign-in's key derived the records' addresses. */
+  async earlyConfirm(body: EarlyConfirmBody): Promise<Record<string, unknown>> {
+    return (await this.request(EARLY_CONFIRM_ENDPOINT, { method: 'POST', headers: this.headers(true), body: JSON.stringify(body) })).body;
+  }
+
+  /** POST /v1/wallets/fingerprints/withdraw (keepalive: a sign-in that ends right after may unload the frame). */
+  async earlyWithdraw(body: EarlyWithdrawBody): Promise<Record<string, unknown>> {
+    return (await this.request(EARLY_WITHDRAW_ENDPOINT, { method: 'POST', headers: this.headers(true), body: JSON.stringify(body), keepalive: true })).body;
+  }
+
+  /**
+   * POST /v1/wallets/fingerprints (D982 piece 4c, early-write.ts): this sign-in's entries for the wallet's `pending`
+   * rows, signed by the session key over the contract's write message. The body carries no address or salt.
+   */
+  async earlyWrite(body: FingerprintWriteBody, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    return (await this.request(FINGERPRINT_WRITE_ENDPOINT, { method: 'POST', headers: this.headers(true), body: JSON.stringify(body), ...(signal ? { signal } : {}) })).body;
+  }
+
+  /** POST /v1/wallets/early-addresses/discarded (keepalive, as the withdrawal). */
+  async earlyDiscarded(body: EarlyDiscardedBody): Promise<Record<string, unknown>> {
+    return (await this.request(EARLY_DISCARDED_ENDPOINT, { method: 'POST', headers: this.headers(true), body: JSON.stringify(body), keepalive: true })).body;
   }
 
   /**

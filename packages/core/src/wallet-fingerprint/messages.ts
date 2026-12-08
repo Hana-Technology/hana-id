@@ -45,7 +45,7 @@ export const EARLY_ADDRESSES_DISCARDED_DOMAIN = 'hana-id/early-addresses-discard
 export const WALLET_FINGERPRINT_MESSAGE_WINDOW_MS = 5 * 60_000;
 /** A request body's cap at the API (a lookup carries a token of up to ~2 KB). */
 export const WALLET_FINGERPRINT_MAX_BODY = 8192;
-/** A discard reason: a short code (`mismatch`, `path_moved`, `pairing_failed`, `identity_unchecked`, `timeout`, or another error code). */
+/** A discard reason: a short code (`mismatch`, `path_moved`, `pairing_failed`, `identity_unchecked`, `timeout`, `page_closed`: the vault's page really went away, `other`). */
 export const EARLY_DISCARD_REASON_RE = /^[a-z][a-z0-9_]{0,63}$/u;
 /**
  * The only reasons taken (the spec's, and `other` for any other error): a closed list, so a report can't put free text

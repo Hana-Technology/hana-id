@@ -1,5 +1,5 @@
 // The useSyncExternalStore source behind useHana and useWallet: snapshot identity, change detection, notifications.
-import type { HanaAddresses, HanaClient, HanaError, HanaStatus } from '@hana-id/web';
+import type { HanaAddresses, HanaClient, HanaError, HanaStatus, UnconfirmedAddresses } from '@hana-id/web';
 import { describe, expect, it, vi } from 'vitest';
 import { EMPTY_STORE, INITIAL_STATE, createStore } from '../src/store.ts';
 
@@ -16,6 +16,7 @@ function fakeClient() {
     persistence: null as 'session' | 'none' | null,
     error: null as HanaError | null,
     supportId: null as string | null,
+    unconfirmedAddresses: null as UnconfirmedAddresses | null,
   };
   const ready = new Promise<void>((res, rej) => {
     resolveReady = res;
@@ -39,14 +40,18 @@ function fakeClient() {
     get supportId() {
       return state.supportId;
     },
+    // As HanaClient does: the same frozen object until the next event.
+    get unconfirmedAddresses() {
+      return state.unconfirmedAddresses;
+    },
     ready,
     on(event: string, cb: () => void) {
       listeners.set(event, [...(listeners.get(event) ?? []), cb]);
       return client;
     },
   };
-  const emit = (event: string) => {
-    for (const cb of listeners.get(event) ?? []) cb();
+  const emit = (event: string, data?: unknown) => {
+    for (const cb of listeners.get(event) ?? []) (cb as (d: unknown) => void)(data);
   };
   return { client: client as unknown as HanaClient, state, emit, listeners, resolveReady, rejectReady };
 }
@@ -96,17 +101,63 @@ describe('createStore', () => {
     expect(Object.isFrozen(s.addresses)).toBe(true);
   });
 
-  it('notifies subscribers on statusChanged, accountsChanged, sessionExpired, disconnect, persistenceChanged and supportIdChanged, until they unsubscribe', () => {
+  it('notifies subscribers on statusChanged, accountsChanged, sessionExpired, disconnect, persistenceChanged, supportIdChanged and the two unconfirmed-address events, until they unsubscribe', () => {
     const f = fakeClient();
     const store = createStore(f.client);
-    expect([...f.listeners.keys()].sort()).toEqual(['accountsChanged', 'disconnect', 'persistenceChanged', 'sessionExpired', 'statusChanged', 'supportIdChanged']);
+    const events = ['accountsChanged', 'disconnect', 'loginProgress', 'persistenceChanged', 'sessionExpired', 'statusChanged', 'supportIdChanged', 'unconfirmedAddresses', 'unconfirmedAddressesEnd'];
+    expect([...f.listeners.keys()].sort()).toEqual(events);
     const cb = vi.fn();
     const unsubscribe = store.subscribe(cb);
-    for (const e of ['statusChanged', 'accountsChanged', 'sessionExpired', 'disconnect', 'persistenceChanged', 'supportIdChanged']) f.emit(e);
-    expect(cb).toHaveBeenCalledTimes(6);
+    for (const e of events) f.emit(e, e === 'loginProgress' ? { stage: 'chain' } : undefined);
+    expect(cb).toHaveBeenCalledTimes(events.length);
     unsubscribe();
     f.emit('statusChanged');
-    expect(cb).toHaveBeenCalledTimes(6);
+    expect(cb).toHaveBeenCalledTimes(events.length);
+  });
+
+  it('loginStage: the running sign-in’s last step (wallet_found, wallet_new); null outside a sign-in', () => {
+    const f = fakeClient();
+    const store = createStore(f.client);
+    expect(store.getSnapshot().loginStage).toBeNull();
+    f.state.status = 'logging_in';
+    f.emit('loginProgress', { stage: 'chain' });
+    expect(store.getSnapshot().loginStage).toBe('chain');
+    f.emit('loginProgress', { stage: 'wallet_found' });
+    const s = store.getSnapshot();
+    expect(s.loginStage).toBe('wallet_found');
+    expect(store.getSnapshot()).toBe(s);
+    f.emit('loginProgress', { stage: 'wallet_new' });
+    expect(store.getSnapshot().loginStage).toBe('wallet_new');
+    f.state.status = 'logged_in';
+    expect(store.getSnapshot().loginStage).toBeNull();
+    // A new sign-in starts with no step until its first.
+    f.state.status = 'logging_in';
+    expect(store.getSnapshot().loginStage).toBeNull();
+  });
+
+  it('unconfirmedAddresses: the client’s own object, beside and never inside addresses; null after the end', () => {
+    const f = fakeClient();
+    const store = createStore(f.client);
+    const s0 = store.getSnapshot();
+    expect(s0.unconfirmedAddresses).toBeNull();
+    const u = Object.freeze({ evm: Object.freeze({ chain: 'evm', status: 'unconfirmed', display: '0x3623…fE72', readOnlyAddress: '0x', toString: () => '0x3623…fE72', toJSON: () => ({}) }) }) as unknown as UnconfirmedAddresses;
+    f.state.unconfirmedAddresses = u;
+    const s1 = store.getSnapshot();
+    expect(s1).not.toBe(s0);
+    expect(s1.unconfirmedAddresses).toBe(u);
+    expect(s1.addresses).toBeNull();
+    expect(store.getSnapshot()).toBe(s1);
+    f.state.unconfirmedAddresses = null;
+    expect(store.getSnapshot().unconfirmedAddresses).toBeNull();
+  });
+
+  it('a client without the getter (an older one) reads as null and never loops', () => {
+    const f = fakeClient();
+    delete (f.client as unknown as Record<string, unknown>).unconfirmedAddresses;
+    const store = createStore({ ...(f.client as object), on: () => f.client } as unknown as HanaClient);
+    const s = store.getSnapshot();
+    expect(s.unconfirmedAddresses).toBeNull();
+    expect(store.getSnapshot()).toBe(s);
   });
 
   it('notifies when ready resolves', async () => {

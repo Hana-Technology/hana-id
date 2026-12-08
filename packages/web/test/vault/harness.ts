@@ -1067,6 +1067,8 @@ export interface Tab {
   parent: FakeWindow;
   launcher: FakeLauncherView;
   opened: FakeWindow[];
+  /** window.open returns null while true (a popup blocker); default false. */
+  blockPopups: boolean;
   port: MessagePort;
   events: { event: string; data: unknown }[];
   replies: Reply[];
@@ -1084,6 +1086,8 @@ export interface Tab {
   setVisibility(state: 'visible' | 'hidden'): void;
   /** A back/forward-cache restore: `pageshow` with `persisted` (no visibilitychange). */
   pageRestore(): void;
+  /** The vault's page going away (`pagehide`); `persisted`: into the back/forward cache. */
+  pageHide(persisted?: boolean): void;
   close(): void;
 }
 
@@ -1123,6 +1127,7 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
   let visibility: 'visible' | 'hidden' = o.hidden ? 'hidden' : 'visible';
   const visibilityListeners: (() => void)[] = [];
   const restoreListeners: (() => void)[] = [];
+  const pageHideListeners: ((e: { persisted: boolean }) => void)[] = [];
   const config = o.config ?? makeConfig();
   // The page a tab loads inlines what the API serves at that moment.
   browser.backend.autoApprovePolicy = config.settings.autoApprovePolicy;
@@ -1141,12 +1146,14 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
       },
       onMessage: (l) => listeners.push(l),
       open: (url, name, features) => {
+        if (tab.blockPopups) return null;
         const w = new FakeWindow(url, name, features, null);
         opened.push(w);
         return w;
       },
       navigationTiming: () => o.navigation ?? null,
       ...(o.noVisibility ? {} : { visibility: () => visibility, onVisibilityChange: (l: () => void) => visibilityListeners.push(l), onPageRestore: (l: () => void) => restoreListeners.push(l) }),
+      onPageHide: (l: (e: { persisted: boolean }) => void) => pageHideListeners.push(l),
     },
     openStore: browser.openStore,
     locks: browser.locks,
@@ -1200,6 +1207,7 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
     parent,
     launcher,
     opened,
+    blockPopups: false,
     port: port1,
     events,
     replies,
@@ -1228,6 +1236,9 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
     },
     pageRestore: () => {
       for (const l of restoreListeners) l();
+    },
+    pageHide: (persisted = false) => {
+      for (const l of pageHideListeners) l({ persisted });
     },
     close: () => {
       closed = true;

@@ -219,6 +219,12 @@ export const GUIDE_PARTS = [
     prelude: ['declare const signInButton: HTMLButtonElement;', 'declare function onSignedIn(addresses: unknown): void;', 'declare function showNote(text: string): void;'],
   },
   {
+    file: 'guide-early.ts',
+    start: '### Addresses before sign-in finishes (opt-in)',
+    end: "### When sign-in doesn't finish",
+    prelude: ['declare function showLoadingWallet(text: string): void;', 'declare function prefetchBalance(attempt: string, address: string): Promise<void>;', 'declare function dropPrefetched(attempt: string): void;'],
+  },
+  {
     file: 'guide-gas-free.ts',
     start: '### Gas sponsorship (not live)',
     end: '### NEAR',

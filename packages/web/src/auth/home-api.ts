@@ -359,6 +359,22 @@ export interface HomeApi extends HomeDevicesApi, HomeProfileApi {
    * on the page waits for or depends on its answer.
    */
   reportAddressMismatch(identity: HomeIdentity, report: HomeMismatchReport): Promise<void>;
+  /**
+   * `POST /v1/home/fingerprint-withdraw` (D982; the instant sign-in spec, "Passport Home" item 3), signed by `identity`:
+   * the wallet's own address on one chain, worked out in this page, where it differs from Journear's record. The API
+   * withdraws that chain's fingerprint row only if its address differs from this one (it compares with the fingerprint
+   * row, never a directory row), for the identity's path as the chain stores it. Its answer is the same whatever
+   * happened. Sent once per differing chain, never repeated; nothing on the page waits for or depends on it.
+   */
+  withdrawFingerprint(identity: HomeIdentity, report: HomeFingerprintWithdrawal): Promise<void>;
+}
+
+/** `POST /v1/home/fingerprint-withdraw`'s body: exactly these three fields, the address in its chain's canonical form. */
+export interface HomeFingerprintWithdrawal {
+  scopeId: string;
+  chain: HomeAddress['chain'];
+  /** The wallet's own address on `chain`, derived in this page (never the record's). */
+  address: string;
 }
 
 /** `POST /v1/home/address-mismatch`'s body (D967): which wallet, which chains differ, and how the page went on. */
@@ -753,6 +769,13 @@ export function homeApi(apiUrl: string, fetchFn: Fetch = (...args) => fetch(...a
       const url = new URL(`${base}/v1/home/address-mismatch`);
       // Exactly the five fields, in this order; the key signs these exact bytes.
       const bytes = new TextEncoder().encode(JSON.stringify({ scopeId: report.scopeId, chains: report.chains, outcome: report.outcome, path: report.path, source: report.source }));
+      const header = await identity.header('POST', url, bytes);
+      await parseApiResponse(await fetchFn(url.toString(), init({ method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json', [HOME_IDENTITY_HEADER]: header }, body: bytes })));
+    },
+    async withdrawFingerprint(identity, report) {
+      const url = new URL(`${base}/v1/home/fingerprint-withdraw`);
+      // Exactly the three fields, in this order; the key signs these exact bytes.
+      const bytes = new TextEncoder().encode(JSON.stringify({ scopeId: report.scopeId, chain: report.chain, address: report.address }));
       const header = await identity.header('POST', url, bytes);
       await parseApiResponse(await fetchFn(url.toString(), init({ method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json', [HOME_IDENTITY_HEADER]: header }, body: bytes })));
     },

@@ -86,6 +86,9 @@
 // key) are taken (single use) only to relay, held in memory for the follow-up mode, and zeroed at its end.
 import {
   ApiError,
+  type EarlyChain,
+  FOLLOW_SLOTS,
+  type EarlyLine,
   type FollowNotice,
   type FollowProve,
   type LinkBanner,
@@ -97,7 +100,9 @@ import {
   followSlot,
   isFollowNotice,
   isRecentLink,
+  isUnansweredNotice,
   sha256,
+  shortAddressEnds,
   toHex,
   utf8,
 } from '@hana-id/core';
@@ -107,7 +112,7 @@ import { appLogo } from './logo.ts';
 import type { AuthApi } from './api.ts';
 import { type Child, type Dom, SIGN_IN_WINDOW, appWords, askerBox, dom, errorView, supportCode } from './dom.ts';
 import { APP_IN_LINE, appTitle, shownAppName } from './app-name.ts';
-import { STORAGE_BLOCKED } from './errors.ts';
+import { STORAGE_BLOCKED, WALLET_CHECK_FAILED_TEXT } from './errors.ts';
 import type { EmailApi, LinkPurpose, SessionCommitment, Verified } from './email-api.ts';
 import { issuerDetail } from './email-api.ts';
 import { type BannerAction, EMAIL_STEP_LIMIT_MS, type EmailContext, deviceTicketFor, dropEmailContext, dropUnlockTokenFor, liveUnlockToken, readEmailContext, saveDeviceTicket, storeEmailContext } from './email-storage.ts';
@@ -216,7 +221,36 @@ const STOP_TEXT: Record<string, string> = {
   api_unavailable: `${BRAND.company} couldn’t finish the sign-in. Close this window and try again from the app.`,
   token_invalid: 'The sign-in couldn’t be checked. Start again from the app.',
   derive_failed: 'The sign-in couldn’t finish. Start again from the app.',
+  wallet_check_failed: WALLET_CHECK_FAILED_TEXT,
 };
+
+/**
+ * Instant sign-in: the words of the wait while the wallet's key is on its way. The window is only ever sent the
+ * shortened addresses (`0x3623…fE72`), and shows them with nothing to copy; a screen reader hears the two ends, never
+ * a whole address.
+ */
+export const EARLY_TEXT = Object.freeze({
+  /** A wallet the sign-in recognised (with or without shortened addresses). */
+  found: 'Loading your wallet',
+  /** A first sign-in. */
+  created: 'Creating your wallet',
+  /** Under the heading, as the plain wait says it. */
+  wait: 'Finishing sign-in…',
+  /** Beside a shortened address until the key confirms it. */
+  loading: 'Still loading',
+  /** The list's name, for screen readers. */
+  list: 'Your wallet addresses',
+});
+
+/** Instant sign-in: the long-poll of each read in the early wait, in seconds (the plain wait's is 25). */
+const EARLY_READ_WAIT_S = 5;
+const EARLY_CHAIN_NAMES: Readonly<Record<EarlyChain, string>> = Object.freeze({ stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR' });
+
+/** What a screen reader says for one line: "Ethereum-style address starting 0x3623, ending fE72, still loading". */
+export function earlyLineSpoken(line: EarlyLine, confirmed: boolean): string {
+  const { start, end } = shortAddressEnds(line.short);
+  return `${EARLY_CHAIN_NAMES[line.chain]} address starting ${start}, ending ${end}, ${confirmed ? 'confirmed' : 'still loading'}`;
+}
 
 /**
  * Case B's "Link and continue" (D853's wording): what the link does, and its waiting period when the mailbox isn't
@@ -472,6 +506,14 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   };
   /** Follow-up mode's keys, in memory only (taken from the login entry). */
   let follow: { relayKey: Uint8Array; followKey: Uint8Array } | null = null;
+  /**
+   * Instant sign-in: what the vault said of the wallet while its key is on its way (shortened lines only), shown in
+   * place of the plain wait; null for the plain wait. `announced`: the polite live region has spoken once.
+   */
+  let early: { kind: 'found'; lines: EarlyLine[]; confirmed: boolean } | { kind: 'new' } | null = null;
+  /** Instant sign-in: a notice read one slot ahead past an empty slot (pastEmptySlot), kept for its turn. */
+  const readAhead = new Map<number, NonNullable<Awaited<ReturnType<AuthApi['readRelay']>>>>();
+  let earlyAnnounced = false;
   /**
    * D341: the login's keys after a cancel on Google's screen, taken from the entry the callback parked (in memory
    * only), until the user picks a way on; `closeValue` is `{error: google_cancelled}` for the slot, encrypted in
@@ -1222,7 +1264,10 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   async function readNotice(slot: number): Promise<void> {
     const f = follow;
     if (!f) return;
-    if (!changeBusy(slot, 'following')) busy('Signing in', 'Finishing sign-in…', 'following');
+    if (!changeBusy(slot, 'following')) {
+      if (early) showEarly();
+      else busy('Signing in', 'Finishing sign-in…', 'following');
+    }
     settle('following');
     const { id, readKey } = followSlot(f.followKey, slot);
     const key = base64UrlEncode(readKey);
@@ -1240,8 +1285,11 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         return;
       }
       let value;
+      const ahead = readAhead.get(slot);
+      readAhead.delete(slot);
       try {
-        value = await api.readRelay(id, key, 25);
+        // In the early wait the vault's next word is seconds away: shorter reads, so a slot left empty is passed soon.
+        value = ahead ?? (await api.readRelay(id, key, early ? EARLY_READ_WAIT_S : 25));
       } catch (err) {
         if (err instanceof ApiError && (err.status === 403 || err.status === 410)) {
           const change = actionAt(slot);
@@ -1254,7 +1302,11 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         backoff = Math.min(backoff * 2, 5_000);
         continue;
       }
-      if (!value) continue;
+      if (!value) {
+        // Only in the early wait: outside it (instant sign-in off, or its wait over) the window reads exactly as before.
+        if (early !== null && (await pastEmptySlot(slot))) return;
+        continue;
+      }
       let n: FollowNotice;
       try {
         n = await decryptRelayValue(f.relayKey, id, value, isFollowNotice);
@@ -1270,9 +1322,63 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     }
   }
 
+  /**
+   * Instant sign-in: in the early wait only, after an empty read of `slot`, a look at the next notice slot, for the
+   * early wait's end the vault couldn't write (its tries all failed). The next notice is shown now, past the empty slot,
+   * only when it is the vault's last word (`done`, `stop`: they follow the early wait's end). Anything else read there
+   * is kept for its turn, so every other notice keeps its strict order. Outside the early wait nothing is read ahead:
+   * with instant sign-in off the window makes exactly the reads it made before it (a lost `early_found` or
+   * `early_new` leaves the window waiting to its limit, as any lost notice does).
+   */
+  async function pastEmptySlot(slot: number): Promise<boolean> {
+    const f = follow;
+    const next = slot + 2;
+    if (!f || next > FOLLOW_SLOTS) return false;
+    const { id, readKey } = followSlot(f.followKey, next);
+    const key = base64UrlEncode(readKey);
+    readKey.fill(0);
+    let value = readAhead.get(next) ?? null;
+    if (!value) {
+      try {
+        value = await api.readRelay(id, key, 1);
+      } catch {
+        return false;
+      }
+      if (!value) return false;
+      readAhead.set(next, value);
+    }
+    if (follow !== f) return false;
+    let n: FollowNotice;
+    try {
+      n = await decryptRelayValue(f.relayKey, id, value, isFollowNotice);
+    } catch {
+      return false; // read again at its turn, where it stops the sign-in as any unreadable notice does
+    }
+    if (early === null || (n.t !== 'done' && n.t !== 'stop')) return false;
+    readAhead.delete(next);
+    show(n, next, value.serverTimeMs);
+    return true;
+  }
+
   /** `serverTimeMs`: the API's time on the read that brought `n` (an older link's line is judged on it, D875). */
   function show(n: FollowNotice, slot: number, serverTimeMs: number): void {
+    // Instant sign-in: any other notice ends the early wait (its lines never come back after it).
+    if (!isUnansweredNotice(n)) early = null;
     switch (n.t) {
+      case 'early_found':
+        early = { kind: 'found', lines: n.lines, confirmed: false };
+        return void readNotice(slot + 2);
+      case 'early_new':
+        early = { kind: 'new' };
+        return void readNotice(slot + 2);
+      case 'early_confirmed':
+        // The key's own addresses, still shortened: the "still loading" mark goes.
+        early = { kind: 'found', lines: n.lines, confirmed: true };
+        return void readNotice(slot + 2);
+      case 'early_discard':
+        // Back to the plain wait, saying nothing more.
+        early = null;
+        return void readNotice(slot + 2);
       case 'link_code':
         return showLinkCode(n, slot);
       case 'use_email':
@@ -1295,6 +1401,47 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         return proveMemberRemove(n.prove, slot);
       case 'member_removed':
         return showMemberRemoved(n);
+    }
+  }
+
+  /**
+   * Instant sign-in: the wait with what the vault said of the wallet. Shortened addresses only (the window is never
+   * sent more), marked "Still loading" until the key confirms them; nothing to select, copy, drag or open a menu on;
+   * each line's spoken name gives the two ends only. The live region says the heading once per sign-in.
+   */
+  function showEarly(): void {
+    const e = early;
+    if (!e) return;
+    const title = e.kind === 'new' ? EARLY_TEXT.created : EARLY_TEXT.found;
+    const lines = e.kind === 'found' ? e.lines : [];
+    const confirmed = e.kind === 'found' && e.confirmed;
+    let list: HTMLElement | null = null;
+    if (lines.length > 0) {
+      list = d.h(
+        'ul',
+        { class: `early-lines${confirmed ? ' confirmed' : ''}`, attrs: { id: 'early-lines', 'aria-label': EARLY_TEXT.list, 'aria-busy': confirmed ? 'false' : 'true' } },
+        ...lines.map((l) =>
+          d.h(
+            'li',
+            { class: 'early-line', attrs: { 'data-chain': l.chain } },
+            d.h('span', { class: 'early-chain', attrs: { 'aria-hidden': 'true' } }, EARLY_CHAIN_NAMES[l.chain]),
+            d.h('span', { class: 'early-short mono', attrs: { 'aria-hidden': 'true' } }, l.short),
+            confirmed ? null : d.h('span', { class: 'early-mark', attrs: { 'aria-hidden': 'true' } }, d.h('span', { class: 'early-dot' }), EARLY_TEXT.loading),
+            d.h('span', { class: 'sr-only' }, earlyLineSpoken(l, confirmed)),
+          ),
+        ),
+      );
+      for (const type of ['copy', 'cut', 'contextmenu', 'selectstart', 'dragstart']) list.addEventListener(type, (ev) => ev.preventDefault());
+    }
+    const live = d.h('p', { class: 'sr-only', attrs: { role: 'status', 'aria-live': 'polite', id: 'early-status' } });
+    d.show(d.h('section', { class: 'panel early' }, d.h('h1', {}, title), ...signInHeader(), list, d.h('p', { class: 'muted' }, EARLY_TEXT.wait), live));
+    stage = 'following';
+    if (!earlyAnnounced) {
+      earlyAnnounced = true;
+      // Filled after it is in the page, so a screen reader hears the change.
+      setT(() => {
+        live.textContent = title;
+      }, 50);
     }
   }
 

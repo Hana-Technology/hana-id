@@ -102,6 +102,7 @@ import {
   decryptRelayPayload,
   encryptRelayValue,
   followSlot,
+  FOLLOW_SLOTS,
   fromHex,
   identityKey,
   identityKeyHex,
@@ -136,6 +137,7 @@ import {
 import { type WalletAddresses, deriveWalletAddresses, extractPrk } from '@hana-id/core/derivation';
 import type { HanaEnv } from '../hana-env.ts';
 import type { VaultApi } from './api.ts';
+import { EarlyDisplay, type EarlyPagePort } from './early-addresses.ts';
 import { type Persistence, SESSION_TTL_CAP_MS, type VaultConfig } from './config.ts';
 import { VaultError, apiErrorToVault, sessionKeyError } from './errors.ts';
 import { type GoogleMatch, type IssuerApi, MatchBusy, type MatchRequest } from './issuer.ts';
@@ -143,10 +145,16 @@ import { GOOGLE_CANCELLED_RELAY_ERROR, GOOGLE_EMAIL_FLOW, type GoogleEmailFlow }
 import { type NearView, ckdResultOf } from './near.ts';
 import { readServedOtherApps, windowOtherApps } from './other-apps.ts';
 import { type IndependentViews, PathCheckError, type ViewRead, confirmPath } from '../path-check.ts';
+import { sharedViews } from './early-check.ts';
+import { type EarlyObserver, type EarlyOutcome, type EarlyWritePlan, type EarlyPage, type EarlySignin, startEarlySignin } from './early-signin.ts';
+import { earlySwitches } from './early-wire.ts';
 import { type Clock, type Timers, type WindowMessageEvent, type WindowRef, realTimers, sleep } from './runtime.ts';
 
 /** The pending login ends after this long without finishing (`login_timeout`, stage 'pending'). */
 export const LOGIN_PENDING_MS = 5 * 60_000;
+
+/** D982 piece 4a: after a refused sign-in's revocation failed, it is tried once more this much later. */
+export const EARLY_REVOKE_RETRY_MS = 2_000;
 
 /** D347: how the vault watches the login popup's window for a close. */
 export interface PopupWatch {
@@ -252,10 +260,14 @@ export interface RootPins {
   /** The root's identity key (hex) last derived for this identity, or null. */
   get(identityKeyHex: string): Promise<string | null>;
   set(identityKeyHex: string, rootKeyHex: string): Promise<void>;
+  /** Forgets the identity's pin (D982, instant sign-in's "Clearing a pin"); best effort. */
+  delete(identityKeyHex: string): Promise<void>;
 }
 
 export type LoginMode = 'partner' | 'vault';
-export type LoginStage = 'popup_connected' | 'google' | 'email_code' | 'token' | 'linking' | 'chain' | 'key_pending' | 'done';
+export type LoginStage = 'popup_connected' | 'google' | 'email_code' | 'token' | 'linking' | 'chain' | 'wallet_found' | 'wallet_new' | 'key_pending' | 'done';
+/** Instant sign-in's two stages (D982): sent only to an SDK of 0.6.0 or later (vault.ts gates them). */
+export const EARLY_LOGIN_STAGES: readonly LoginStage[] = Object.freeze(['wallet_found', 'wallet_new']);
 
 /** What `hana_login` asked for: a method to open directly, an address to prefill. */
 export interface LoginRequest {
@@ -336,6 +348,17 @@ export interface LoginContext {
   googleEmailFlow?: GoogleEmailFlow;
   /** D347's popup watch (POPUP_WATCH by default; tests shorten it). */
   popupWatch?: Partial<PopupWatch>;
+  /**
+   * Instant sign-in's early part (D982 piece 4a, early-signin.ts): this page's state and piece 4b's hooks. Used only by a
+   * full sign-in, and only when this sign-in's GET /v1/app answer says `earlyAddresses: true`; otherwise nothing of it
+   * runs and no request is made.
+   */
+  early?: { page: EarlyPage; observer?: EarlyObserver; mark?: (name: string) => void; track?: (work: Promise<unknown>) => void };
+  /**
+   * Instant sign-in, the partner page's side of the display (early-addresses.ts `EarlyPagePort`): every page layer is
+   * checked there at the moment of sending. None: nothing is ever sent to the page.
+   */
+  earlyPort?: EarlyPagePort;
 }
 
 /** A link this login made: the method that joined, and when it opens the wallet (now, or after the delay). */
@@ -382,6 +405,11 @@ export interface LoginSuccess {
    */
   emailShare: boolean;
   popup: WindowRef | null;
+  /**
+   * D982 piece 4c: the record write this sign-in may make (early-signin.ts `writePlan`), or null: instant sign-in off,
+   * no second provider, a link attached or another identity at `chain`, a moved path, a mismatch.
+   */
+  earlyWrite: EarlyWritePlan | null;
 }
 
 /**
@@ -538,6 +566,10 @@ interface EmailChain {
   policy: EmailSignerPolicy | null;
 }
 
+/** Instant sign-in: how many times an early notice's write is tried, and how far apart (FollowChannel.noticeIfRoom). */
+export const EARLY_NOTICE_TRIES = 3;
+export const EARLY_NOTICE_RETRY_MS = 700;
+
 /**
  * The follow-up channel of one login (core links.ts `followSlot`): the vault writes its notices in slots 2, 4, 6, …
  * and reads the popup's answer to a notice in the next slot; slot 1 carries Google's access token (the popup's second
@@ -558,6 +590,46 @@ export class FollowChannel {
     private readonly relayKey: Uint8Array,
     private readonly followKey: Uint8Array,
   ) {}
+
+  /**
+   * Instant sign-in: writes `n` (a notice that needs no answer) at the next notice slot only when `reserve` notice slots, this one
+   * included, are still free, so the notices that must follow (the vault's last word, a banner's action) always fit.
+   * Best effort, in the background; true when a slot was taken.
+   */
+  noticeIfRoom(n: FollowNotice, reserve: number): boolean {
+    if (this.closed || this.next + 2 * (Math.max(1, reserve) - 1) > FOLLOW_SLOTS) return false;
+    void this.noticeRetried(n);
+    return true;
+  }
+
+  /**
+   * Writes `n` at the next notice slot, tried up to EARLY_NOTICE_TRIES times (EARLY_NOTICE_RETRY_MS apart) while the
+   * write fails on the network, a rate limit or a 5xx: a slot left empty would hold the window's wait. A slot already
+   * written (409: an earlier try that did land) or any other refusal ends it; so does the channel closing.
+   */
+  private async noticeRetried(n: FollowNotice): Promise<void> {
+    const slot = this.next;
+    this.next += 2;
+    if (this.closed) return;
+    const { id } = followSlot(this.followKey, slot);
+    let value;
+    try {
+      value = await encryptRelayValue(this.relayKey, id, n);
+    } catch {
+      return;
+    }
+    for (let tried = 1; ; tried++) {
+      try {
+        await this.api.relayWrite(id, value);
+        return;
+      } catch (e) {
+        const again = !(e instanceof ApiError) || e.status === 0 || e.status === 429 || e.status >= 500;
+        if (!again || tried >= EARLY_NOTICE_TRIES || this.closed) return;
+      }
+      await sleep(this.timers, EARLY_NOTICE_RETRY_MS);
+      if (this.closed) return;
+    }
+  }
 
   /** Writes `n` at the next notice slot; returns that slot number. Best effort unless `strict`. */
   async notice(n: FollowNotice, strict = false): Promise<number> {
@@ -930,6 +1002,13 @@ function stopNotice(err: VaultError | null): FollowNotice {
 }
 
 export class PendingLogin extends PopupTask<LoginSuccess> {
+  /**
+   * Instant sign-in (D982 piece 4b): what this sign-in shows of the wallet before its key arrives (the window's
+   * shortened lines, an opted-in page's unconfirmed addresses), driven by the early part's observer; null without an
+   * `early` host. Inert unless the early part releases a result. The vault closes it when the sign-in ends.
+   */
+  readonly display: EarlyDisplay | null;
+
   constructor(
     ctx: LoginContext,
     mode: LoginMode,
@@ -938,12 +1017,61 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     private readonly request: LoginRequest = {},
   ) {
     super(ctx, mode, popupBlocked);
+    this.display = ctx.early ? new EarlyDisplay(ctx.earlyPort ?? null, ctx.timers, (stage) => ctx.progress(stage)) : null;
     this.start();
   }
 
   protected run(): Promise<LoginSuccess> {
-    return this.withStop(() => this.runLogin());
+    return this.withStop(() => this.runLogin()).catch((e: unknown) => {
+      // D982 piece 4a: every failed exit ends the early part (once).
+      this.earlyFailed(e);
+      throw e;
+    });
   }
+
+  /**
+   * D982 piece 4a: a cancel, a newer sign-in, a logout or the time limit ends the early part at once, even while the
+   * sign-in itself still awaits a request that ignores the abort (its own catch would then come late, or never).
+   */
+  override abort(err: VaultError): void {
+    super.abort(err);
+    this.earlyFailed(err);
+  }
+
+  /** D982 piece 4a: the vault's page is really going away (`pagehide`, not persisted): the early part reports at once. */
+  pageHidden(): void {
+    try {
+      this.instant?.unload();
+    } catch {
+      // Never touches the sign-in.
+    }
+  }
+
+  /**
+   * D982 piece 4a: the sign-in is really done (vault.ts, just before `loginProgress: done`): the early part's held
+   * outcome (`confirmed`) is told now, never before, since the vault's last steps can still fail.
+   */
+  earlyDone(): void {
+    try {
+      this.instant?.done();
+    } catch {
+      // Never touches the sign-in.
+    }
+  }
+
+  /** D982 piece 4a: the vault's last steps failed after the key arrived: the early part ends as a failure. */
+  earlyFailed(e: unknown): void {
+    try {
+      this.instant?.fail(e);
+    } catch {
+      // Never touches the sign-in.
+    }
+  }
+
+  /** D982 piece 4a: the two providers' reads, shared by the early check and D980's early path; null when it is off. */
+  private sharedViews: IndependentViews | null = null;
+  /** D982 piece 4a: instant sign-in's early check and what follows it, or null (off, or this page stopped). */
+  private instant: EarlySignin | null = null;
 
   private async runLogin(): Promise<LoginSuccess> {
     const { ctx } = this;
@@ -1098,6 +1226,11 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         accessRead?.stop();
         throw e;
       }
+      // D982 piece 4a: the early check starts now, beside the rest of the sign-in, from the checked token's identity;
+      // nothing below waits for it. Off unless this sign-in's GET /v1/app said `earlyAddresses: true`.
+      const signedIn = who;
+      this.instant = this.startEarly(app, who, sessionKey, { expiresAtMs, maxUses, salt });
+      const instant = this.instant;
       let link: LinkPlan | null = null;
       // D438: an email login's own sealed address rides beside its token; a Google one comes from google-match below,
       // or from token_first's google-record after the login.
@@ -1150,6 +1283,15 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
 
       // Step 9: the chain.
       ctx.progress('chain');
+      // Instant sign-in: the window this sign-in may show early lines in (the display; a link closes it).
+      this.display?.atChain(this.follow, { linked: link !== null });
+      // D982's one rule: the early result is let through only for this path, with no link and the token's own identity.
+      // A throwing early part never fails the sign-in.
+      try {
+        instant?.atChain({ path, linked: link !== null, sameIdentity: sameRef(who.ref, signedIn.ref) });
+      } catch {
+        // Nothing is let through.
+      }
       const prepStarted = ctx.perfNow();
       const appKey = newAppKey();
       const { pk1, pk2 } = appKey.publicKey.AppPublicKeyPV;
@@ -1208,6 +1350,28 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       try {
         const addresses = deriveWalletAddresses(prk);
         mark('decrypt');
+        // D982 piece 4a: the key's addresses against the early check's, on the same path only; its requests run in the
+        // background. Only a mismatch on a chain the partner's page was sent stops the sign-in (decision 15): the
+        // reports first (bounded), then the session revoked, then `wallet_check_failed`.
+        // The display first holds the key's own addresses (it compares them itself and sends nothing new from here on),
+        // then the early part decides; a held outcome's window state follows at once.
+        this.display?.keyArrived({ stellar: addresses.stellar, evm: addresses.evm, near: addresses.near });
+        let earlyEnd: EarlyOutcome | null = null;
+        try {
+          earlyEnd = instant?.settle({ path, pathMoved, addresses }) ?? null;
+        } catch {
+          earlyEnd = null;
+        }
+        this.display?.settled(earlyEnd);
+        if (earlyEnd?.kind === 'mismatch' && earlyEnd.refuse) {
+          // The key is never used again: zeroed before the waits, not kept for them. The outcome holds no key material.
+          prk.fill(0);
+          await earlyEnd.reported;
+          // Revoked, best effort; a failed revocation is tried once more in the background (else the session simply
+          // expires, never derived on again). A cancel meanwhile changes nothing: none of these waits takes the abort.
+          if (!(await chain.revokeSession())) this.ctx.timers.setTimeout(() => void chain.revokeSession(), EARLY_REVOKE_RETRY_MS);
+          throw fail('wallet_check_failed', 'An address shown early differed from the wallet’s own; the sign-in was stopped');
+        }
         const linked = linkedRef ? await this.madeLink(linkedRef, link as LinkPlan) : null;
         // In the background (memory at once, storage after): the login never waits on IndexedDB for it.
         void this.writePin(who.ref, pathOwner(path) as IdentityRef);
@@ -1215,9 +1379,20 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         // Only once /v1/login has opened the session and the key passed its check, so a refused, failed or cancelled
         // login is never recorded as a login to this app; in the background, never awaited by the login.
         const sealedEmailLater = recordOn && followKey && who.ref.provider === 'google' && relayed.payload.access === 'follow' ? this.recordGoogle(who, commitment, relayKey, followKey) : null;
+        // Instant sign-in: the window's early lines end (confirmed, or back to the plain wait) before the last word.
+        await this.display?.beforeLastWord();
+        this.check();
         this.afterword(who, path, linked);
         const supportId = pathMoved ? null : chain.supportId;
+        // D982 piece 4c: the record write this sign-in may make once it is done (early-write.ts), or null.
+        let earlyWrite: EarlyWritePlan | null = null;
+        try {
+          earlyWrite = instant?.writePlan() ?? null;
+        } catch {
+          earlyWrite = null;
+        }
         return {
+          earlyWrite,
           prk,
           addresses,
           path,
@@ -1244,6 +1419,70 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   }
 
   /**
+   * D982: the early part's hooks: this sign-in's display first (piece 4b), then the host's own (tests). Each call is
+   * isolated: one that throws never stops the other, nor the early part.
+   */
+  private earlyObserver(extra: EarlyObserver | undefined): EarlyObserver {
+    const display = this.display?.observer();
+    const each = (fn: () => void) => {
+      try {
+        fn();
+      } catch {
+        // A display failure never touches the sign-in.
+      }
+    };
+    return {
+      onResult: (r, c) => {
+        each(() => display?.onResult?.(r, c));
+        each(() => extra?.onResult?.(r, c));
+      },
+      onOutcome: (o) => {
+        each(() => display?.onOutcome?.(o));
+        each(() => extra?.onOutcome?.(o));
+      },
+    };
+  }
+
+  /**
+   * D982 piece 4a: starts instant sign-in's early check for this sign-in, or null: no `early` host, the app's GET
+   * /v1/app answer without `earlyAddresses: true`, this page stopped after a mismatch, or any failure here (swallowed:
+   * the sign-in never depends on it). Its two-provider reads are shared with D980's early path reads (startEarlyPath).
+   */
+  private startEarly(app: AppConfig, who: Who, sessionKey: SessionKey, session: { expiresAtMs: number; maxUses: number; salt: Bytes }): EarlySignin | null {
+    const { ctx } = this;
+    const host = ctx.early;
+    const switches = earlySwitches(app);
+    if (!host || !switches.check || this.aborted) return null;
+    try {
+      const base = ctx.near.independent(this.abortCtl.signal);
+      const views = base ? sharedViews(base) : null;
+      this.sharedViews = views;
+      const pins = ctx.pins;
+      const selfKey = identityKeyHex(ctx.config.scopeId, who.ref.provider, who.ref.sub);
+      return startEarlySignin(
+        {
+          envName: ctx.env.name,
+          signer: ctx.env.signer,
+          appId: ctx.config.appId,
+          scopeId: ctx.config.scopeId,
+          self: { provider: who.ref.provider, sub: who.ref.sub },
+          token: who.token,
+          session: { publicKey: sessionKey.publicKey, expiresAtMs: session.expiresAtMs, salt: session.salt, maxUses: session.maxUses },
+          sign: async (message) => new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, sessionKey.keyPair.privateKey, message)),
+          now: () => ctx.clock.now(),
+          views,
+          pinnedRoot: () => (pins ? readPin(pins, selfKey) : Promise.resolve(null)),
+          signal: this.abortCtl.signal,
+          page: switches.page,
+        },
+        { api: ctx.api, page: host.page, observer: this.earlyObserver(host.observer), ...(host.mark ? { mark: host.mark } : {}), ...(host.track ? { track: host.track } : {}), defer: (fn) => void ctx.timers.setTimeout(fn, 0) },
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * D980: the path reads of `self` (the ID token's identity, its signature already checked here) started beside
    * google-match. Always `get_identity` on the vault's RPC. When the device's pin names a root other than `self` (a
    * member last time): confirmPath's reads of `self` on each provider alone, at once, and of the root once the view
@@ -1260,7 +1499,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const account = pinnedRoot.then((root) => (root ? settledOf(near.account(scopeId, self.provider, self.sub)) : null));
     const confirm = pinnedRoot
       .then(async (rootKey) => {
-        const views = rootKey ? near.independent(this.abortCtl.signal) : null;
+        // D982 piece 4a: the same requests as the early check's when it runs (shared, never judged together).
+        const views = rootKey ? (this.sharedViews ?? near.independent(this.abortCtl.signal)) : null;
         if (!rootKey || !views) return null;
         const read = (r: ViewRead, who: IdentityRef) => settledOf(r('get_identity', { scope_id: scopeId, provider: who.provider, sub: who.sub }));
         const viaP = read(views.primary, self);
@@ -2426,6 +2666,16 @@ class MemberRemove {
       const { ctx, who } = this;
       const scopeId = ctx.config.scopeId;
       const memberKey = identityKeyHex(scopeId, who.ref.provider, who.ref.sub);
+      // D982 ("Clearing a pin"): the user said "I didn't do this" (or chose the removal from the vault's own notice), so
+      // this identity's pinned root goes now, before anything else and whatever comes of the removal, and whatever
+      // decision 16's switch says. The memory copy goes synchronously inside `delete`; the store's delete is not waited
+      // for (a stuck IndexedDB must never hold up the removal). Best effort: storage that fails leaves the pin for the
+      // next sign-in to rewrite.
+      try {
+        void ctx.pins?.delete(memberKey).catch(() => {});
+      } catch {
+        // as above
+      }
       let view: IdentityView;
       try {
         view = await ctx.near.identity(scopeId, who.ref.provider, who.ref.sub);
@@ -2675,17 +2925,26 @@ export class LoginChain {
     throw fail('derive_failed', 'The linked sign-in could not finish; sign in again', { reason: 'link_restart' });
   }
 
-  /** revoke_session at the next counter, best effort (no live session: nothing to revoke). */
-  private async revoke(): Promise<void> {
+  /**
+   * revoke_session at the next counter (D982 decision 15's refusal): true when it was taken, or there was no live
+   * session to revoke; false when it failed (the caller may try once more). Never throws.
+   */
+  async revokeSession(): Promise<boolean> {
     try {
       const session = await this.ctx.near.getSession(this.i.sessionKey.publicKey);
-      if (!session) return;
+      if (!session) return true;
       const counter = session.used + 1;
       const signature = await signRevoke(this.i.sessionKey.keyPair.privateKey, counter);
       await this.ctx.api.revokeSession({ sessionPublicKey: Array.from(this.i.sessionKey.publicKey), counter, signature: Array.from(signature) });
+      return true;
     } catch {
-      // Unreachable now: the session expires on its own, and it is never derived on.
+      return false;
     }
+  }
+
+  private async revoke(): Promise<void> {
+    // A failure: unreachable now; the session expires on its own, and it is never derived on.
+    await this.revokeSession();
   }
 
   /**

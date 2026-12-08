@@ -443,6 +443,26 @@ again. `tests/link-notice-shots.spec.ts` saves the notice and its "I didn't do t
 member, the Google member and the possibly automatic Google member (google-match routed to fail for that sign-in), at
 390 × 760 and the sign-in window's 480 × 640, with `HANA_SHOTS_DIR=<dir>` (Chromium only, skipped otherwise; its
 selectors take D865's ids too, so it saves the screens before D961 as well).
+`tests/early-window-shots.spec.ts` (instant sign-in, D982 piece 4b) saves the sign-in window's early states the same
+way: the plain wait, "Loading your wallet" with shortened lines still loading, confirmed, back to the plain wait,
+"Creating your wallet", no line, one chain, and the stop after a wallet check, at 390 × 760, 480 × 640 and
+1280 × 800, light and dark. It writes the vault's notices to the stack's relay itself (from the vault's origin), so
+it needs no early check; it also checks the lines can't be selected (never retried, D985).
+`tests/instant-signin.spec.ts` (D982 pieces 4a, 4b and 4c, Chromium, never retried) runs instant sign-in end to
+end with records made by real sign-ins: the env's switch on (`POST /__e2e/instant-signin {on}`,
+`env_settings.instant_signin`; it also clears the Worker's cached read for the wallet record), the mocked chain as
+contract v5 (`get_wallet_fingerprints` on both providers, `get_session_opened`, `get_config`'s `sponsors` naming the
+stack's relayer, the relayer account's `view_access_key_list` with each stack API's session-pool key able to call
+`record_wallet_fingerprints`, and that call applied by the relay stand-in after the contract's own checks), and a
+throwaway `FINGERPRINT_SALT_KEY` per stack. The first sign-in ("Creating your wallet") writes the records (the
+Worker's POST /v1/wallets/record makes `pending` rows, the vault sends POST /v1/wallets/fingerprints, the Worker
+relays); after the confirm's margin (5 s), a second sign-in finds them only `on_chain` (no lines, nothing to the page)
+and confirms them, from a session other than the writer's (`GET /__e2e/fingerprint-rows?address=<evm>`: each chain's
+state, whether written and confirmed, never a salt or a key); the third shows the shortened lines before the key, the
+opted-in page gets `unconfirmedAddresses` (the partner page's `?unconfirmed=1`, `window.e2e.early`) then `confirmed`
+with the same attempt; an app without `earlyAddresses` (`newApp({earlyAddresses})`) gets nothing on its page while
+the window still shows the lines. /v1/login is held until the window has shown what comes before the key. The seed
+route (`POST /__e2e/fingerprints`) is gone: nothing needs records the stack's own sign-ins can't make.
 
 Google is never contacted. In the browser, each test's context routes `accounts.google.com/o/oauth2/v2/auth`,
 `www.googleapis.com/oauth2/v3/certs` and `oauth2.googleapis.com/tokeninfo` to an OIDC stub (`src/google-stub.ts`)

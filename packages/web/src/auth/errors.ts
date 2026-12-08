@@ -3,6 +3,12 @@
 import { BRAND } from '@hana-id/brand';
 import { ApiError, type HanaErrorCode, type SessionKeyFailure } from '@hana-id/core';
 
+/**
+ * Instant sign-in's refusal (D982 decision 15) as the sign-in window says it: one wording, approved by the Tech Lead
+ * 2026-12-09. The SDK's `userMessage` (client/user-messages.ts) is the same without " from the app".
+ */
+export const WALLET_CHECK_FAILED_TEXT = 'The sign-in stopped to keep your wallet safe. No money was moved. Please sign in again from the app.';
+
 export class PageError extends Error {
   constructor(
     readonly code: HanaErrorCode,
@@ -61,6 +67,7 @@ const MESSAGES: Partial<Record<HanaErrorCode, string>> = {
   derive_failed: WALLET_NOT_OPENED,
   pairing_failed: `Something didn’t look right while opening your wallet, so ${BRAND.company} stopped to keep it safe. Try again.`,
   address_mismatch: `${BRAND.company} opened a different wallet from the one it expected, so it stopped. Nothing was shown or changed.`,
+  wallet_check_failed: WALLET_CHECK_FAILED_TEXT,
   session_consumed: 'This sign-in was already used, perhaps in another window. If that wasn’t you, start again and tell the app’s support.',
   popup_blocked: 'Your browser blocked the sign-in window. Allow pop-ups and try again.',
 };

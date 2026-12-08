@@ -80,6 +80,8 @@ export interface ApiModules {
   /** apps/api/src/pages/host.ts: the vault and auth origins' Workers. */
   handleVaultHost(request: Request, env: { VAULT_ORIGIN: string; ASSETS: Fetcher; API: Fetcher }): Promise<Response>;
   handleAuthHost(request: Request, env: { AUTH_ORIGIN: string; API_URL: string; NEAR_RPC: string; EMAIL_ISSUER_URL?: string; ASSETS: Fetcher }): Promise<Response>;
+  /** apps/api/src/fingerprints/settings.ts: forgets the wallet record's cached read of the env's switch (D982). */
+  clearInstantSigninCache(): void;
 }
 
 const API_SRC = new URL('../../../api/src/', import.meta.url);
@@ -99,6 +101,7 @@ export async function loadApiModules(): Promise<ApiModules> {
     load<Pick<ApiModules, 'disallowedClaim'>>('claims.ts'),
     load<Pick<ApiModules, 'sessionSupportId'>>('directory/store.ts'),
   ]);
+  const settings = await load<Pick<ApiModules, 'clearInstantSigninCache'>>('fingerprints/settings.ts');
   return {
     worker: index.default,
     LoginRelay: index.LoginRelay,
@@ -113,5 +116,6 @@ export async function loadApiModules(): Promise<ApiModules> {
     handleVaultPage: page.handleVaultPage,
     handleVaultHost: host.handleVaultHost,
     handleAuthHost: host.handleAuthHost,
+    clearInstantSigninCache: settings.clearInstantSigninCache,
   };
 }

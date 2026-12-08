@@ -5,6 +5,7 @@
 // SECURITY: the plaintext holds a Google ID token. Never log it; drop it once verified.
 import { base64UrlDecode, base64UrlEncode, fromUtf8, toBytes, utf8 } from './bytes.ts';
 import { relayAad } from './layouts.ts';
+import { type EarlyLine, isEarlyLines } from './early-addresses.ts';
 import { isTimings } from './timings.ts';
 
 /**
@@ -204,6 +205,14 @@ export interface LinkBanner {
  *   "Don't ask again on this device") for this link (`linkId`, an opaque hash of the link).
  * - `member_remove`: the removal's proof (a fresh sign-in of this method over the `link_change` "unlink" nonce).
  * - `member_removed`: what became of that removal (`code`, for support, when it wasn't made or can't be told).
+ *
+ * Four notices need no answer (the popup reads the next notice slot at once) and say how far the wallet has got while
+ * its key is still on its way. They carry only shortened addresses (`EarlyLine`), never a whole one:
+ * - `early_found`: this sign-in opens a wallet the vault recognised; `lines` are the shortened addresses it may show,
+ *   still loading (0 to 3: none when no record may be shown yet);
+ * - `early_new`: a first sign-in, the wallet is being created;
+ * - `early_confirmed`: the key arrived; `lines` are the shortened forms of the key's own addresses (1 to 3);
+ * - `early_discard`: what `early_found` or `early_new` showed no longer holds: back to the plain wait.
  */
 export type FollowNotice =
   | { t: 'link_code'; challengeId: string; expiresAtMs: number; to: string }
@@ -216,7 +225,15 @@ export type FollowNotice =
   | { t: 'link_cancel'; outcome: LinkCancelOutcome; code?: string }
   | { t: 'member_link'; method: string; rootProvider: string; sinceMs: number; linkId: string; how: MemberLinkHow }
   | { t: 'member_remove'; prove: FollowProve }
-  | { t: 'member_removed'; outcome: MemberRemoveOutcome; code?: string };
+  | { t: 'member_removed'; outcome: MemberRemoveOutcome; code?: string }
+  | { t: 'early_found'; lines: EarlyLine[] }
+  | { t: 'early_new' }
+  | { t: 'early_confirmed'; lines: EarlyLine[] }
+  | { t: 'early_discard' };
+
+/** The follow-up notices that need no answer: the popup shows them and reads the next notice slot at once. */
+export const isUnansweredNotice = (n: FollowNotice): n is Extract<FollowNotice, { t: 'early_found' | 'early_new' | 'early_confirmed' | 'early_discard' }> =>
+  n.t === 'early_found' || n.t === 'early_new' || n.t === 'early_confirmed' || n.t === 'early_discard';
 
 /**
  * How the link was made, as far as the chain and the issuer say: by a choice the user made in a sign-in window
@@ -304,6 +321,13 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
       return keys.length === 2 && only('t', 'prove') && isFollowProve(v.prove);
     case 'member_removed':
       return only('t', 'outcome', 'code') && typeof v.outcome === 'string' && MEMBER_REMOVE_OUTCOMES.includes(v.outcome) && (v.code === undefined || (typeof v.code === 'string' && /^[a-z_]{1,64}$/u.test(v.code)));
+    case 'early_found':
+      return keys.length === 2 && only('t', 'lines') && isEarlyLines(v.lines);
+    case 'early_confirmed':
+      return keys.length === 2 && only('t', 'lines') && isEarlyLines(v.lines, 1);
+    case 'early_new':
+    case 'early_discard':
+      return keys.length === 1;
     default:
       return false;
   }

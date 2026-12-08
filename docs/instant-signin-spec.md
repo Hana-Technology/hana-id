@@ -1,6 +1,7 @@
 # Instant sign-in spec (direction B: design approved by the Tech Lead on 2026-12-08; built piece by piece)
 
-Last verified: 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not
+Last verified: 2026-12-09 (branch `feat/instant-signin-write`, not merged: the status line, piece 4c); 2026-12-09 (branch `feat/instant-signin-home`, not merged: the status line, Home's withdrawal and the pin clearing built); 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
+4 row: piece 4a, the vault's early check with no display, built); 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not
 merged: three design calls confirmed by the Tech Lead (D988: the window's shortened address for every app, kept
 shortened after the key confirms, early addresses only from records a later sign-in confirmed); the confirm route's
 rules 4 and 6 corrected after PR 246's review (a lookup within the last 10 minutes); the write's refusals checked
@@ -31,7 +32,13 @@ commit (for example the vault's `chain` step, `login.ts:1040` there, is `login.t
 **Status: APPROVED, building piece by piece.** Direction B was chosen by the Tech Lead on 2026-12-08 (D982), and the
 design, as revised after the security review and the re-review of PR 240, was **approved by the Tech Lead on the
 evening of 2026-12-08** ("yes approve decisions 0"), with their answers to every decision that blocked code. Each piece
-of the [build plan](#build-plan) is a PR reviewed on its own; piece 1 (`packages/core`) is under way (PR 242). What is
+of the [build plan](#build-plan) is a PR reviewed on its own; piece 1 (`packages/core`) is under way (PR 242); piece 4
+is split in two: 4a, the vault's early check with no display, is built on `feat/instant-signin-vault` (on top of
+the API's PR 246, off, not merged; it also refuses a sign-in whose sent addresses differ, `wallet_check_failed`, and
+reports the page going away as `page_closed`), and 4b, the display and the SDK, is built and joined to it on
+`feat/instant-signin-join` (2026-12-09, not merged, not deployed); 4c, the vault's record write after a full sign-in
+(never after an unlock: "After an unlock too, possibly" below is settled as no), is built on
+`feat/instant-signin-write` with the API's write route of PR 248 (2026-12-09, not merged, not deployed). What is
 still open is in [Decisions for the Tech Lead](#decisions-for-the-tech-lead): nothing in it blocks the code.
 
 **What the Tech Lead's "yes" covered, and what it did not.** On 2026-12-08, after the measurements below, the main
@@ -1025,7 +1032,9 @@ spent on junk through the API. A direct caller pays its own.
 **After an unlock too, possibly.** The wallet record is also sent once after an unlock for a session whose record
 was missed (`vault.ts:2750-2751`). A wallet from before the upgrade that is inside its stay-unlocked window could
 get its entries then, without waiting for its next full sign-in: an unlocked session is live on chain and has been
-used. Whether to do that is settled at build; the checks are the same [to confirm].
+used. Whether to do that is settled at build; the checks are the same [to confirm]. Settled at build (piece 4c,
+2026-12-09): no. An unlock has no early part (no fresh lookup, no comparison against the chain), so the vault writes
+only after a full sign-in; a wallet from before the upgrade gets its entries at its next full sign-in.
 
 ### The withdrawal
 
@@ -2290,7 +2299,7 @@ replaced by this one.
 | 1 | `packages/core`: the fingerprint and payload builders, the shared vectors, the lookup, withdrawal and confirm messages, the two events and the opt-in request, `UNCONFIRMED_SDK_MIN`, `earlyAddresses` in `AppConfig`, the window's two notices (shortened strings only), `shortAddress`, the new `loginProgress` stages (decision 13: yes); the 0x00 terminator, well-formed strings and the `refused_signatures` vectors (PR 242's review) | nothing (all answered 2026-12-08); under way as PR 242 | 2–3 |
 | 2 | Contract, as an upgrade of its own: `fingerprints.rs`, the map under a new storage key, `migrate` v4 → v5, the method, the view, `get_session_opened` (re-review), the events, tests, gas and storage measured, the upgrade rehearsed in the sandbox with live sessions | 1 | 5–6 |
 | 3 | API: the migration, the write path, the lookup (with each chain's state), the withdrawal, the confirm route with its six rules, the record states, Home's report route, the `earlyAddresses` setting and its admin command, the environment's switch (off by default), the lookup's own budget (per app and per identity, with its alert), the `disputed` state and the withdrawal threshold, the member pin switch per environment (off by default) and `memberPinRule` in the lookup's answer, limits, alerts (`sentToPage`, `shownInWindow`) | 1 (decisions 17, 19, 3, 5, 6 answered) | 9–11 |
-| 4 | Vault, sign-in window and SDK 0.6.0: the early check and its shared reads with D980, the one rule, the window's shortened lines (no copy, "still loading", screen-reader names, replaced at `confirmed`), the element's fixed words, the opt-in, the SDK's `UnconfirmedAddress` objects and their type tests, the member pin switch, the event and its end in every exit, the comparison, the mismatch path, the write and the confirm after a sign-in, the hold on requests; the React bindings | 1 (beside 3) (decisions 15, 2, 13 answered) | 12–14 |
+| 4 | Vault, sign-in window and SDK 0.6.0: the early check and its shared reads with D980, the one rule, the window's shortened lines (no copy, "still loading", screen-reader names, replaced at `confirmed`), the element's fixed words, the opt-in, the SDK's `UnconfirmedAddress` objects and their type tests, the member pin switch, the event and its end in every exit, the comparison, the mismatch path, the write and the confirm after a sign-in, the hold on requests; the React bindings | 1 (beside 3) (decisions 15, 2, 13 answered); 4a (the early check, the comparison, the confirm, withdrawal and discard calls, no display) built on `feat/instant-signin-vault`; 4b (display, SDK) beside it | 12–14 |
 | 5 | Home: the report route's withdrawal, on top of the deployed Home fix | 3, 4 | 1–2 |
 | 6 | Watchdog alerts, the playbooks (a mismatch, with a partner told when `sentToPage`; a database restore), operations notes | 2, 3 | 1–2 |
 | 7 | End-to-end tests in three browsers, **an internal security review of the whole of B with its fixes** (the Tech Lead's condition), the reference docs, the partner docs ("until confirmed: shortened, no copy, never a deposit address") and release notes | 3, 4, 5 | 8–10 |
@@ -2307,6 +2316,24 @@ about 3 to 4 days.)* *(2026-12-08, after the security review of PR 240: was 27 t
 weeks; the stricter confirm route, the record states, the off switches, the member pin rule, the mismatch split and
 the wider leak tests add about 4 to 6 days.)* The contract piece (2) can be proposed for its upgrade as soon as it is reviewed, before the
 rest is done; nothing calls it until the vault does.
+
+**Status 2026-12-08:** piece 4b (the display half of piece 4: the window's shortened lines and words, the page's
+opt-in, the two events and their ends, the SDK's `UnconfirmedAddress` objects and SDK 0.6.0, the React field, the
+demo's opt-in, the partner docs) is built on `feat/instant-signin-window` against a fake of the early check, not
+merged, not deployed; piece 4a (the early check itself) plugs in through `VaultOptions.earlySource`
+(`architecture.md` "Instant sign-in: what the window and the page are shown early").
+
+**Status 2026-12-09:** pieces 4a and 4b are joined on `feat/instant-signin-join` (stacked on `feat/instant-signin-vault`,
+not merged, not deployed, off): the display is driven by the early check's own observer (the pull seam
+`VaultOptions.earlySource` is gone), the window's lines show for every app with the env's switch, the page's addresses
+only with the app's setting too, a page send is reported before it is made, the refusal has one wording, and
+`loginProgress` gains `wallet_found` / `wallet_new` (SDK 0.6.0, React `useHana().loginStage`). Not built: "requests
+before the key is ready are held".
+
+**Status 2026-12-09 (later):** Passport Home's withdrawal ("Passport Home" item 3: one
+`POST /v1/home/fingerprint-withdraw` per differing chain, beside the D967 report) and the vault's pin clearing
+("Clearing a pin", at the start of `MemberRemove`) are built on `feat/instant-signin-home` (stacked on
+`feat/instant-signin-join`, not merged, not deployed). Home's screens and words are unchanged.
 
 Under route (i) the pieces are the same, but piece 2 moves into the passkey spec's piece 3 and piece 8 waits for v5
 ([Sequencing](#sequencing-wait-for-the-passkey-upgrade-or-an-upgrade-of-its-own)).

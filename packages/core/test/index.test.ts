@@ -69,6 +69,9 @@ describe('@hana-id/core', () => {
       // Workspace only (D976 phase 1): the EVM transaction preview's engine. Not in publishConfig.exports
       // (evm-preview/transport.test.ts).
       './evm-preview': './src/evm-preview/index.ts',
+      // Workspace only (D982 piece 1): instant sign-in's fingerprint builders. Not in publishConfig.exports
+      // (wallet-fingerprint.test.ts).
+      './wallet-fingerprint': './src/wallet-fingerprint/index.ts',
     });
     for (const path of Object.values(pkg.exports)) expect(existsSync(new URL(`../${path}`, import.meta.url))).toBe(true);
   });

@@ -30767,4 +30767,10 @@ From `next` @ `2833caf6`; docs only, not merged.
   bytes, as the core builders (PR 242), the contract (PR 244) and the shared vectors' `refused_writes` already have it.
 - Rejected: the two alternatives above (window only for opted-in apps; the full address in the window after
   confirmation), and the record from the second sign-in.
+- **2026-12-08, built on `feat/instant-signin-api` (PR 246):** GET /v1/app's vault read has `instantSignin: true`
+  when the env's switch is on (every app's window), beside `earlyAddresses: true` (the app opted in too, so its page
+  gets them); a `sentToPage` withdrawal or a discard report from an app that hasn't opted in is refused quietly. From
+  the vault's review: the discard reason `page_closed` (a tab closed mid sign-in) is taken and counted in its own hourly
+  bucket per app but never alerts alone; past 20 in an hour one `burst` alert says so, and it never uses up the budget
+  that real failures (`other` and the rest) alert from.
 - Address impact: **none.** Nothing here changes a path, a key, the derivation or a contract's code.

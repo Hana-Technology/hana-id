@@ -49,9 +49,10 @@ export const WALLET_FINGERPRINT_MAX_BODY = 8192;
 export const EARLY_DISCARD_REASON_RE = /^[a-z][a-z0-9_]{0,63}$/u;
 /**
  * The only reasons taken (the spec's, and `other` for any other error): a closed list, so a report can't put free text
- * in a staff alert (review of PR 246, item 6). The vault sends `other` for anything else.
+ * in a staff alert (review of PR 246, item 6). The vault sends `other` for anything else. `page_closed` (the vault
+ * review): the tab closed mid sign-in; the API counts it but never alerts staff for one alone.
  */
-export const EARLY_DISCARD_REASONS: readonly string[] = Object.freeze(['mismatch', 'path_moved', 'pairing_failed', 'identity_unchecked', 'timeout', 'other']);
+export const EARLY_DISCARD_REASONS: readonly string[] = Object.freeze(['mismatch', 'path_moved', 'pairing_failed', 'identity_unchecked', 'timeout', 'page_closed', 'other']);
 export const isEarlyDiscardReason = (v: unknown): v is string => typeof v === 'string' && EARLY_DISCARD_REASONS.includes(v);
 
 const MAX_FIELD_BYTES = 1024;

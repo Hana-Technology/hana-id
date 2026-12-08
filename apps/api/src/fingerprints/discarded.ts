@@ -5,8 +5,11 @@
 //
 // After a partner page was sent early addresses, every exit of the sign-in other than `confirmed` or the user's cancel
 // raises a staff alert (`early_addresses_discarded`: the app, the chains, `sentToPage: true`, the reason: `mismatch`,
-// `path_moved`, `pairing_failed`, `identity_unchecked`, `timeout` or `other`, a closed list: core
-// `EARLY_DISCARD_REASONS`; never an address or a `sub`).
+// `path_moved`, `pairing_failed`, `identity_unchecked`, `timeout`, `page_closed` or `other`, a closed list: core
+// `EARLY_DISCARD_REASONS`; never an address or a `sub`). `page_closed` (the tab closed mid sign-in, from the vault
+// review) never raises a per-wallet alert: it is counted in its own hourly bucket per app, and only past
+// DISCARD_ALERTS_PER_HOUR of them does one `burst` alert (reason `page_closed`) say so. Its own bucket, so closed tabs
+// never use up the budget that real failures (`other` and the rest) alert from.
 // A moved path is not silent once a page had addresses: it is what two lying providers would cause.
 //
 // Who may report: the vault that made the lookup of this sign-in. The session may never have reached the chain (the
@@ -43,6 +46,8 @@ export const EARLY_DISCARDED_ENDPOINT = '/v1/wallets/early-addresses/discarded';
 export const DISCARD_PER_KEY = 3;
 /** Individual alerts an app's reports write a clock hour; past it one `burst` alert for the app and hour. */
 export const DISCARD_ALERTS_PER_HOUR = 20;
+/** The reason never alerted alone (see the top of this file). */
+export const PAGE_CLOSED = 'page_closed';
 const DAY = 24 * 3_600_000;
 const HOUR = 3_600_000;
 
@@ -121,17 +126,23 @@ export async function handleEarlyDiscarded(request: Request, env: Env, requestId
 
   const day = new Date(now).toISOString().slice(0, 10);
   const hour = hourOf(now);
+  const closed = req.reason === PAGE_CLOSED;
   let individual = true;
   try {
-    const hit = await limiter(env, `instant-signin:alerts:${app.id}`).hit([{ name: 'discarded:hour', windowMs: HOUR, max: DISCARD_ALERTS_PER_HOUR }]);
+    const hit = await limiter(env, `instant-signin:alerts:${app.id}`).hit([{ name: closed ? 'discarded_page_closed:hour' : 'discarded:hour', windowMs: HOUR, max: DISCARD_ALERTS_PER_HOUR }]);
     individual = hit.ok;
   } catch {
     individual = true;
   }
+  if (closed && individual) {
+    // Counted, never alerted alone: a tab closing mid sign-in must not page staff.
+    log({ event: 'early_addresses_discarded', requestId, endpoint: ctx.endpoint, appId: app.id, outcome: 'ok', code: 'page_closed_counted' });
+    return done(ctx, 200, { reported: true });
+  }
   const where = { appId: app.id, orgId: app.org_id, scopeId: app.scope_id };
   const ok = individual
     ? await securityEvent(env, { kind: 'early_addresses_discarded', idParts: [lookup.user_id, req.reason, day], now, ...where, detail: { chains: req.chains, sentToPage: true, reason: req.reason, requestId } })
-    : await securityEvent(env, { kind: 'early_addresses_discarded', idParts: ['burst', app.id, String(hour)], now, ...where, detail: { burst: true, windowStart: hour, max: DISCARD_ALERTS_PER_HOUR, reason: req.reason, requestId } });
+    : await securityEvent(env, { kind: 'early_addresses_discarded', idParts: closed ? ['burst', PAGE_CLOSED, app.id, String(hour)] : ['burst', app.id, String(hour)], now, ...where, detail: { burst: true, windowStart: hour, max: DISCARD_ALERTS_PER_HOUR, reason: req.reason, requestId } });
   if (!ok) log({ event: 'fingerprint_alert_failed', requestId, appId: app.id, code: 'early_addresses_discarded' }, 'error');
   log({ event: 'early_addresses_discarded', requestId, endpoint: ctx.endpoint, appId: app.id, outcome: 'ok', code: individual ? req.reason : 'burst' }, 'warn');
   return done(ctx, 200, { reported: true });

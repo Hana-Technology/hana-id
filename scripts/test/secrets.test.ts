@@ -24,7 +24,7 @@ describe('secret files', () => {
     expect(readSecretJson(file)).toEqual({ a: 1 });
   });
 
-  it('tightens loose existing permissions and overwrites atomically', () => {
+  it('tightens loose existing permissions and overwrites atomically', { retry: 0 }, () => {
     const dir = join(root, '.secrets', 'e1');
     mkdirSync(dir, { recursive: true, mode: 0o755 });
     chmodSync(dir, 0o755);

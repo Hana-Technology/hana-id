@@ -142,7 +142,7 @@ describe('POST /test-page (the send)', () => {
     expect(n.sent).toHaveLength(3);
   });
 
-  it('sends once when two requests race', async () => {
+  it('sends once when two requests race', { retry: 0 }, async () => {
     const n = new RecordingNotifier();
     const statuses = (await Promise.all([call('POST', n), call('POST', n)])).map((r) => r.status).sort();
     expect(statuses).toEqual([200, 429]);

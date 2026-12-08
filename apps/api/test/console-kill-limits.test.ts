@@ -353,7 +353,7 @@ describe('the console breaker’s hard ceiling: the global 20 and the overflow�
 });
 
 describe('parallel calls at each edge (the real handlers)', () => {
-  it('suspensions: 18 of the hour’s 20 used, five at once, exactly two pass; a resume is never counted', async () => {
+  it('suspensions: 18 of the hour’s 20 used, five at once, exactly two pass; a resume is never counted', { retry: 0 }, async () => {
     ownClock({ freeze: true });
     const org = newOrg();
     const apps = await Promise.all([1, 2, 3, 4, 5].map(() => orgApp({ org })));
@@ -368,7 +368,7 @@ describe('parallel calls at each edge (the real handlers)', () => {
     expect(await stops(org).hit(CONSOLE_SUSPENSIONS, Date.now())).toMatchObject({ ok: false });
   });
 
-  it('the breaker’s floor: the global 20 full, an org with 2 of its 3, three removals at once, exactly one passes', async () => {
+  it('the breaker’s floor: the global 20 full, an org with 2 of its 3, three removals at once, exactly one passes', { retry: 0 }, async () => {
     ownClock({ freeze: true });
     const t = Date.now();
     for (const o of orgsOf(4, 'fill')) for (let i = 0; i < 5; i++) expect((await slot(consoleObject(), o, t)).ok).toBe(true);
@@ -380,7 +380,7 @@ describe('parallel calls at each edge (the real handlers)', () => {
     expect(out.filter((r) => !r.ok).map((r) => (r as { code: string }).code)).toEqual(['rate_limited', 'rate_limited']);
   });
 
-  it('the overflow’s edge: the global 20 full and 58 of the overflow’s 60 used, four orgs’ removals at once, exactly two pass', async () => {
+  it('the overflow’s edge: the global 20 full and 58 of the overflow’s 60 used, four orgs’ removals at once, exactly two pass', { retry: 0 }, async () => {
     ownClock({ freeze: true });
     const t = Date.now();
     for (const o of orgsOf(4, 'g')) for (let k = 0; k < 5; k++) expect((await slot(consoleObject(), o, t)).ok).toBe(true);
@@ -393,7 +393,7 @@ describe('parallel calls at each edge (the real handlers)', () => {
     for (const a of apps) expect(await consoleRpc().setSuspended({ ...member(), orgId: a.org, appId: a.id, suspended: true })).toMatchObject({ ok: true, suspendedBy: 4 });
   });
 
-  it('the org’s breaker edge: 4 of its 5 used, the global count low, three rotations at once, exactly one passes', async () => {
+  it('the org’s breaker edge: 4 of its 5 used, the global count low, three rotations at once, exactly one passes', { retry: 0 }, async () => {
     const clock = ownClock({ freeze: true });
     const org = newOrg();
     const apps = await Promise.all([1, 2, 3, 4, 5, 6, 7].map(() => orgApp({ org })));
@@ -405,7 +405,7 @@ describe('parallel calls at each edge (the real handlers)', () => {
     expect(out.filter((r) => !r.ok).map((r) => (r as { code: string }).code)).toEqual(['rate_limited', 'rate_limited']);
   });
 
-  it('the kill floor: the global kill bucket empty, an org with 3 of its 5 a minute, four suspensions at once, exactly two pass', async () => {
+  it('the kill floor: the global kill bucket empty, an org with 3 of its 5 a minute, four suspensions at once, exactly two pass', { retry: 0 }, async () => {
     ownClock({ freeze: true });
     const t = Date.now();
     const org = newOrg();
@@ -440,7 +440,7 @@ describe('no-ops are uncounted and drain nothing another organisation relies on'
     expect(await rpc.setSuspended({ ...member(), orgId: p.org, appId: (await orgApp({ org: p.org })).id, suspended: true })).toMatchObject({ ok: false, code: 'rate_limited' });
   });
 
-  it('forty orgs flooding stops that change nothing leave another org’s kill bucket, floor, quotas and breaker exactly as they were', async () => {
+  it('forty orgs flooding stops that change nothing leave another org’s kill bucket, floor, quotas and breaker exactly as they were', { retry: 0, timeout: 120_000 }, async () => {
     ownClock({ freeze: true });
     const rpc = consoleRpc();
     const victim = await orgApp({ origins: [ORIGIN, SECOND] });
@@ -462,7 +462,7 @@ describe('no-ops are uncounted and drain nothing another organisation relies on'
     expect(held(await runInDurableObject(consoleObject(), (_i, st) => st.storage.kv.get<{ tokens: number; at: number }>('console:kill') ?? null), L.kill.global, Date.now())).toBeLessThan(MAX_KILL_COST);
     expect(await rpc.removeOrigins({ ...member(), orgId: victim.org, appId: victim.id, remove: [SECOND], expectedVersion: 0 })).toMatchObject({ ok: true });
     expect(await rpc.turnOff({ ...member(), orgId: victim.org, appId: victim.id, what: 'policy', expectedVersion: 0 })).toMatchObject({ ok: true });
-  }, 120_000);
+  });
 });
 
 describe('fail closed, staff uncounted, resume ordinary', () => {

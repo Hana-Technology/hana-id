@@ -581,31 +581,35 @@ test('D865: a link that became active after its waiting period, long ago, is sti
   await expect(popup.locator('#member-not-me')).toHaveText('I didn’t do this');
 });
 
-test('an email wallet’s key export: the export window’s child popup takes an email code, and the key is that wallet’s', async ({ page }, info) => {
-  const to = outside(info, 'x');
-  await emailApp(page);
-  const wallet = await emailLogin(page, to, 'email');
+test.describe('never retried (D985)', () => {
+  // A timing-dependent security check: a pass on a second try is a regression, not flakiness.
+  test.describe.configure({ retries: 0 });
+  test('an email wallet’s key export: the export window’s child popup takes an email code, and the key is that wallet’s', async ({ page }, info) => {
+    const to = outside(info, 'x');
+    await emailApp(page);
+    const wallet = await emailLogin(page, to, 'email');
 
-  await runAction(page, 'export', 'exportKey', 'evm');
-  const exportWindow = await clickLauncher(page, 'Export key in Journear Passport');
-  expect(await okValue(page, 'export')).toBeNull();
-  const childP = exportWindow.waitForEvent('popup');
-  await exportWindow.getByRole('button', { name: 'Sign in again to continue' }).click();
-  const child = await childP;
-  await child.click('#continue-email');
-  await child.waitForURL(/\/login\/email#/u);
-  const closed = closeOf(child);
-  await emailCode(child, to);
-  await closed;
+    await runAction(page, 'export', 'exportKey', 'evm');
+    const exportWindow = await clickLauncher(page, 'Export key in Journear Passport');
+    expect(await okValue(page, 'export')).toBeNull();
+    const childP = exportWindow.waitForEvent('popup');
+    await exportWindow.getByRole('button', { name: 'Sign in again to continue' }).click();
+    const child = await childP;
+    await child.click('#continue-email');
+    await child.waitForURL(/\/login\/email#/u);
+    const closed = closeOf(child);
+    await emailCode(child, to);
+    await closed;
 
-  await exportWindow.getByRole('textbox').fill('EXPORT');
-  await guardedClick(exportWindow, 'Continue');
-  const secret = exportWindow.locator('code.secret');
-  await exportWindow.locator('.reveal-ack input').check();
-  await guardedClick(exportWindow, 'Show key');
-  await expect(secret).toHaveText(/^0x[0-9a-f]{64}$/u);
-  const shown = (await secret.textContent()) ?? '';
-  expect(addressOfExport('evm', shown)).toBe(wallet.evm);
+    await exportWindow.getByRole('textbox').fill('EXPORT');
+    await guardedClick(exportWindow, 'Continue');
+    const secret = exportWindow.locator('code.secret');
+    await exportWindow.locator('.reveal-ack input').check();
+    await guardedClick(exportWindow, 'Show key');
+    await expect(secret).toHaveText(/^0x[0-9a-f]{64}$/u);
+    const shown = (await secret.textContent()) ?? '';
+    expect(addressOfExport('evm', shown)).toBe(wallet.evm);
+  });
 });
 
 /** The NEAR view calls a page's requests got answers to, per provider: `{rpc, method, args}` (call_function only). */
@@ -621,55 +625,59 @@ function nearViews(p: Page): { rpc: string; method: string; args: Record<string,
   return seen;
 }
 
-test('a linked identity’s key export: Google, a member of an email wallet, exports that wallet’s key, confirmed on both NEAR providers', async ({ page, google }, info) => {
-  // Case A, Google-hosted: the email wallet first, then Google with that Gmail joins it as a member. Google's own path
-  // is then the email root's, so the export window must confirm it on `rpc` and on `rpcFallback` separately (D263);
-  // its CSP must let it reach both (a meta CSP without rpcFallback failed this with path_unconfirmed).
-  expect(new URL(NEAR_RPC_FALLBACK).origin).not.toBe(new URL(NEAR_RPC).origin);
-  const to = gmail(info, 'lx');
-  const sub = newSub();
-  google.accounts = [{ sub, label: 'LX', email: to, emailVerified: true }];
-  await emailApp(page);
-  const wallet = await emailLogin(page, to, 'email');
-  await logout(page, 'out');
-  const popup = await googleStart(page, 'google');
-  expect(await okValue(page, 'google')).toEqual(wallet);
-  await clickClosing(popup, '#banner-done');
-  expect(await runAccount(page, 'acct')).toEqual({
-    methods: [
-      { provider: 'email', status: 'active', effectiveAtMs: null, root: true },
-      { provider: 'google', status: 'active', effectiveAtMs: expect.any(Number), root: false },
-    ],
+test.describe('never retried (D985)', () => {
+  // A timing-dependent security check: a pass on a second try is a regression, not flakiness.
+  test.describe.configure({ retries: 0 });
+  test('a linked identity’s key export: Google, a member of an email wallet, exports that wallet’s key, confirmed on both NEAR providers', async ({ page, google }, info) => {
+    // Case A, Google-hosted: the email wallet first, then Google with that Gmail joins it as a member. Google's own path
+    // is then the email root's, so the export window must confirm it on `rpc` and on `rpcFallback` separately (D263);
+    // its CSP must let it reach both (a meta CSP without rpcFallback failed this with path_unconfirmed).
+    expect(new URL(NEAR_RPC_FALLBACK).origin).not.toBe(new URL(NEAR_RPC).origin);
+    const to = gmail(info, 'lx');
+    const sub = newSub();
+    google.accounts = [{ sub, label: 'LX', email: to, emailVerified: true }];
+    await emailApp(page);
+    const wallet = await emailLogin(page, to, 'email');
+    await logout(page, 'out');
+    const popup = await googleStart(page, 'google');
+    expect(await okValue(page, 'google')).toEqual(wallet);
+    await clickClosing(popup, '#banner-done');
+    expect(await runAccount(page, 'acct')).toEqual({
+      methods: [
+        { provider: 'email', status: 'active', effectiveAtMs: null, root: true },
+        { provider: 'google', status: 'active', effectiveAtMs: expect.any(Number), root: false },
+      ],
+    });
+    await waitPersisted(page, wallet.evm);
+
+    await runAction(page, 'export', 'exportKey', 'evm');
+    const exportWindow = await clickLauncher(page, 'Export key in Journear Passport');
+    const views = nearViews(exportWindow);
+    expect(await okValue(page, 'export')).toBeNull();
+    await expect(exportWindow.getByText(wallet.evm)).toBeVisible();
+    const childP = exportWindow.waitForEvent('popup');
+    await exportWindow.getByRole('button', { name: 'Sign in again to continue' }).click();
+    const child = await childP;
+    await child.click('#continue-google');
+    await chooseAccount(child);
+    expect(google.requests.at(-1)).toMatchObject({ ok: true, request: { kind: 'login', maxAge: '0' } });
+
+    await exportWindow.getByRole('textbox').fill('EXPORT');
+    await guardedClick(exportWindow, 'Continue');
+    const secret = exportWindow.locator('code.secret');
+    await exportWindow.locator('.reveal-ack input').check();
+    await guardedClick(exportWindow, 'Show key');
+    await expect(secret).toHaveText(/^0x[0-9a-f]{64}$/u);
+    // The key is the email wallet's: the root's path, not Google's own.
+    expect(addressOfExport('evm', (await secret.textContent()) ?? '')).toBe(wallet.evm);
+
+    // Both providers answered the member's `get_identity` and the root's (the root is an email identity).
+    for (const rpc of [NEAR_RPC, NEAR_RPC_FALLBACK]) {
+      const identities = views.filter((v) => v.rpc === rpc && v.method === 'get_identity').map((v) => ({ provider: v.args.provider, sub: v.args.sub }));
+      expect(identities, rpc).toContainEqual({ provider: 'google', sub });
+      expect(identities.filter((i) => i.provider === 'email'), rpc).toHaveLength(1);
+    }
   });
-  await waitPersisted(page, wallet.evm);
-
-  await runAction(page, 'export', 'exportKey', 'evm');
-  const exportWindow = await clickLauncher(page, 'Export key in Journear Passport');
-  const views = nearViews(exportWindow);
-  expect(await okValue(page, 'export')).toBeNull();
-  await expect(exportWindow.getByText(wallet.evm)).toBeVisible();
-  const childP = exportWindow.waitForEvent('popup');
-  await exportWindow.getByRole('button', { name: 'Sign in again to continue' }).click();
-  const child = await childP;
-  await child.click('#continue-google');
-  await chooseAccount(child);
-  expect(google.requests.at(-1)).toMatchObject({ ok: true, request: { kind: 'login', maxAge: '0' } });
-
-  await exportWindow.getByRole('textbox').fill('EXPORT');
-  await guardedClick(exportWindow, 'Continue');
-  const secret = exportWindow.locator('code.secret');
-  await exportWindow.locator('.reveal-ack input').check();
-  await guardedClick(exportWindow, 'Show key');
-  await expect(secret).toHaveText(/^0x[0-9a-f]{64}$/u);
-  // The key is the email wallet's: the root's path, not Google's own.
-  expect(addressOfExport('evm', (await secret.textContent()) ?? '')).toBe(wallet.evm);
-
-  // Both providers answered the member's `get_identity` and the root's (the root is an email identity).
-  for (const rpc of [NEAR_RPC, NEAR_RPC_FALLBACK]) {
-    const identities = views.filter((v) => v.rpc === rpc && v.method === 'get_identity').map((v) => ({ provider: v.args.provider, sub: v.args.sub }));
-    expect(identities, rpc).toContainEqual({ provider: 'google', sub });
-    expect(identities.filter((i) => i.provider === 'email'), rpc).toHaveLength(1);
-  }
 });
 
 test('a Google login on a Google-only app never runs google-match: token_first records the address with google-record only', async ({ page, google, requests }) => {

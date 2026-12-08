@@ -678,7 +678,7 @@ describe('POST /v1/home/login: the limits, all before the relay', () => {
     expect(await env.DB.prepare('SELECT derives, unrecorded FROM home_usage WHERE day = ?1').bind(today()).first()).toEqual({ derives: 3, unrecorded: 2 });
   });
 
-  it('parallel requests can’t pass the unrecorded share', async () => {
+  it('parallel requests can’t pass the unrecorded share', { retry: 0 }, async () => {
     const e = { HOME_DERIVES_PER_DAY: '10' };
     const people = Array.from({ length: 6 }, () => ({ sub: `burner-${uid()}`, scope: newScope() }));
     const bodies = await Promise.all(people.map((p) => body(p.scope, SHARED, { sub: p.sub })));
@@ -738,7 +738,7 @@ describe('POST /v1/home/login: the limits, all before the relay', () => {
     expect(await env.DB.prepare("SELECT derives FROM home_usage WHERE day = '2026-11-12'").first()).toBeNull();
   });
 
-  it('parallel requests can’t pass a wallet’s window', async () => {
+  it('parallel requests can’t pass a wallet’s window', { retry: 0 }, async () => {
     const bodies = await Promise.all(Array.from({ length: 8 }, () => body(scope, SHARED)));
     const before = relays().length;
     const statuses = (await Promise.all(bodies.map((b) => derive(b)))).map((r) => r.status).sort();
@@ -747,7 +747,7 @@ describe('POST /v1/home/login: the limits, all before the relay', () => {
     expect(await usage()).toBe(HOME_DERIVES_PER_PATH_HOUR);
   });
 
-  it('parallel requests can’t pass the daily ceiling, and the refused ones spend nothing', async () => {
+  it('parallel requests can’t pass the daily ceiling, and the refused ones spend nothing', { retry: 0 }, async () => {
     const max = 2;
     const scopes = Array.from({ length: 6 }, (_, i) => `p${i}${uid()}`.toLowerCase().replace(/[^a-z0-9]/gu, '').slice(0, 60));
     for (const s of scopes) near.allowShared.add(s);
@@ -762,7 +762,7 @@ describe('POST /v1/home/login: the limits, all before the relay', () => {
     expect(await usage()).toBe(max);
   });
 
-  it('the default ceiling, a bad override, and the atomic count', async () => {
+  it('the default ceiling, a bad override, and the atomic count', { retry: 0 }, async () => {
     expect(homeDerivesPerDay({})).toBe(HOME_DERIVES_PER_DAY_DEFAULT);
     expect(homeDerivesPerDay({ HOME_DERIVES_PER_DAY: 'lots' })).toBe(HOME_DERIVES_PER_DAY_DEFAULT);
     expect(homeDerivesPerDay({ HOME_DERIVES_PER_DAY: '42' })).toBe(42);

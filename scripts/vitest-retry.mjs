@@ -1,26 +1,33 @@
-// One retry for a failing vitest test under `pnpm verify` (D985), and a record of each test that passed only on it.
-// Every vitest config spreads `verifyRetry()` into its `test` block. Outside verify it adds nothing: a plain
-// `pnpm test` or `vitest run` keeps retry 0 and its own reporter. verify sets, for the steps whose tests may retry
-// (the unit tests, the API's sandbox tests, the anvil lanes; never the docs checks):
+// One retry for a failing vitest test under `pnpm verify` (D985), and a record of what each test did. Every vitest
+// config spreads `verifyRetry()` into its `test` block. Outside verify it adds nothing: a plain `pnpm test` or
+// `vitest run` keeps retry 0 and its own reporter. verify sets, for the steps whose tests may retry (the unit tests, the
+// API's sandbox tests, the anvil lanes; never the docs checks):
 //
-//   HANA_TEST_RETRY=1                    retry a failing test once (vitest's own `retry`: the test, not its file)
-//   HANA_VERIFY_FLAKY_LOG=<path>         where a test that passed only on its retry is written, one JSON line each
+//   HANA_TEST_RETRY=1                    retry a failing test once (vitest's own `retry`: the test, not its file); a
+//                                        test or describe with `{ retry: 0 }` (the race tests,
+//                                        scripts/test/no-retry-races.test.ts) is still never retried
+//   HANA_VERIFY_TEST_LOG=<path>          where each test that passed only on its retry, and each test that failed,
+//                                        is written, one JSON line each
 //
-// verify reads that file after the step and lists each such test, loudly, at the end of the run (scripts/verify.mjs).
-// A change to this file runs every package and job in verify (VERIFY_FILES). No dependencies beyond Node's standard
+// verify reads that file after the step: it lists each test that passed only on its retry, loudly, at the end of the
+// run, and keeps the failed ones for `--full --resume` (scripts/verify.mjs). Files are named from the repo root. A
+// change to this file runs every package and job in verify (VERIFY_FILES). No dependencies beyond Node's standard
 // library: a config loads it before anything is installed for the test.
 import { appendFileSync } from 'node:fs';
-import { relative } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /** The environment variable that turns the retry on (`1`; unset, empty or `0` is off). */
 export const RETRY_ENV = 'HANA_TEST_RETRY';
-/** The file a test that passed only on its retry is written to. */
-export const FLAKY_LOG_ENV = 'HANA_VERIFY_FLAKY_LOG';
+/** The file the tests' records are written to. */
+export const TEST_LOG_ENV = 'HANA_VERIFY_TEST_LOG';
+
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /**
  * The test options verify's retry needs: `{}` when HANA_TEST_RETRY is off; otherwise `retry: 1` and, beside vitest's
- * default reporter, one that records each test that passed only on its retry. Throws on any other value, so a typo
- * can't silently retry more.
+ * default reporter, one that records each test that passed only on its retry and each test that failed. Throws on any
+ * other value, so a typo can't silently retry more.
  *
  * @param {NodeJS.ProcessEnv} [env]
  */
@@ -28,24 +35,51 @@ export function verifyRetry(env = process.env) {
   const value = env[RETRY_ENV];
   if (value === undefined || value === '' || value === '0') return {};
   if (value !== '1') throw new Error(`${RETRY_ENV} must be 0 or 1 (one retry at most), not ${JSON.stringify(value)}`);
-  return { retry: 1, reporters: ['default', flakyReporter(env[FLAKY_LOG_ENV] || null)] };
+  return { retry: 1, reporters: ['default', retryReporter(env[TEST_LOG_ENV] || null)] };
 }
 
 /**
- * A vitest reporter: for each test that passed after a failed attempt, a line on the run's output and, with a path,
- * a JSON line `{ file, test, retries }` appended to it (`file` from the package's folder).
+ * A vitest reporter. For each test that passed after a failed attempt: a line on the run's output and a JSON line
+ * `{ kind: "flaky", file, test, retries }`. For each test that failed: `{ kind: "failed", file, test, retried }`
+ * (`retried` false for a test that was never retried: `{ retry: 0 }`); for a file that failed outside its tests (it
+ * didn't load, a hook failed): `{ kind: "failed", file, test: "(the file: <error>)", retried: null }`. `file` from the
+ * repo root (the package's folder included).
  *
  * @param {string | null} path
+ * @param {string} [root] the repo root
  */
-export function flakyReporter(path) {
+export function retryReporter(path, root = REPO) {
+  const write = (line) => {
+    if (path) appendFileSync(path, `${JSON.stringify(line)}\n`);
+  };
+  const fileOf = (moduleId) => relative(root, moduleId);
   return {
-    /** @param {{ fullName: string, module: { moduleId: string }, diagnostic(): { retryCount?: number, flaky?: boolean } | undefined }} testCase */
+    /** @param {{ fullName: string, module: { moduleId: string }, result(): { state: string }, diagnostic(): { retryCount?: number, flaky?: boolean } | undefined }} testCase */
     onTestCaseResult(testCase) {
       const d = testCase.diagnostic();
+      const file = fileOf(testCase.module.moduleId);
+      if (testCase.result().state === 'failed') {
+        write({ kind: 'failed', file, test: testCase.fullName, retried: (d?.retryCount ?? 0) > 0 });
+        return;
+      }
       if (!d?.flaky) return;
-      const line = { file: relative(process.cwd(), testCase.module.moduleId), test: testCase.fullName, retries: d.retryCount ?? 1 };
+      const line = { kind: 'flaky', file, test: testCase.fullName, retries: d.retryCount ?? 1 };
       console.log(`verify: PASSED ONLY ON A RETRY: ${line.file} > ${line.test}`);
-      if (path) appendFileSync(path, `${JSON.stringify(line)}\n`);
+      write(line);
+    },
+    /**
+     * Failures outside any test: a file that didn't load or whose hook failed, and errors vitest couldn't place.
+     *
+     * @param {ReadonlyArray<{ moduleId: string, errors(): { message?: string }[] }>} testModules
+     * @param {ReadonlyArray<{ message?: string }>} unhandled
+     */
+    onTestRunEnd(testModules, unhandled = []) {
+      const first = (e) => String(e?.message ?? 'an error').split('\n')[0].slice(0, 200);
+      for (const m of testModules ?? []) {
+        const errors = m.errors?.() ?? [];
+        if (errors.length) write({ kind: 'failed', file: fileOf(m.moduleId), test: `(the file: ${first(errors[0])})`, retried: null });
+      }
+      for (const e of unhandled) write({ kind: 'failed', file: '(outside any test)', test: first(e), retried: null });
     },
   };
 }

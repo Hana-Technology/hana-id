@@ -547,7 +547,7 @@ Tech Lead switches it on. Either way `pnpm verify` is the gate before a merge (`
 `pnpm verify --quick` while working; `pnpm verify` before every merge into `develop`; `pnpm verify --full` before a
 deploy. `pnpm verify:install-hook` (optional) makes a push to `develop` or `main` run `--quick` first. A failing test
 gets one retry, and one that passes only on it is named loudly at the end of the run; after a failed `--full`,
-`pnpm verify --full --resume` on the same commit runs only what hasn't passed (D985).
+`pnpm verify --full --resume` on the same commit runs only what hasn't passed and lists what failed before (D985).
 
 ## Commands
 

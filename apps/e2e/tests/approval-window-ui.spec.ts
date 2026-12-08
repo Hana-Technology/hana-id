@@ -8,6 +8,10 @@ import { type Page } from '@playwright/test';
 import { EVM_CHAIN_ID } from '../src/stack.ts';
 import { approve, clickLauncher, expect, login, newApp, openPartner, runAction, test } from './fixtures.ts';
 
+// Never retried (D985): timing-dependent security checks (the Approve guard and its line), where a pass on a second try
+// is a regression, not flakiness. `pnpm verify` gives every other spec one retry.
+test.describe.configure({ retries: 0 });
+
 const RECIPIENT = '0x000000000000000000000000000000000000dEaD';
 const PHONE = { width: 390, height: 844 } as const;
 const evmTx = () => ({ type: '0x2', chainId: `0x${EVM_CHAIN_ID.toString(16)}`, nonce: '0x0', gas: '0x186a0', maxFeePerGas: '0x3b9aca00', maxPriorityFeePerGas: '0x1', to: RECIPIENT, value: `0x${(10n ** 16n).toString(16)}`, data: '0x' });

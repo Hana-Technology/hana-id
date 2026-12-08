@@ -30358,10 +30358,12 @@ From `next` @ `bd5c7796`; docs only, not merged.
 ### D985. `pnpm verify` gives a failing test one retry and names it loudly; a failed `--full` can be resumed; Playwright's workers follow the machine's load; six load-sensitive tests fixed at their cause; two working rules for merges
 - Date 2026-12-08 · Status: **the Tech Lead said yes to both changes, 2026-12-08** (the one retry, and resuming a
   failed `--full`), and approved the two working rules below the same day · Built: branch `chore/verify-retry-resume`,
-  from `next` @ `10dc1494`, not merged, nothing deployed: `scripts/verify.mjs`, `scripts/verify-stamp.mjs`,
-  `scripts/vitest-retry.mjs` (new), every vitest config, `scripts/lib/deploy-env.ts`, five Playwright spec files, the
-  tests below · Docs: `operations.md` ("CI and git": the retry, the resume, the workers, the tier table; "The verify
-  record"), `apps/e2e/README.md`, `README.md`, `roadmap.md` ("Test stability").
+  from `next` @ `10dc1494`, not merged, nothing deployed (PR 245; changed after its independent review the same day,
+  the dated line at the end): `scripts/verify.mjs`, `scripts/verify-stamp.mjs`, `scripts/vitest-retry.mjs` (new),
+  every vitest config, `scripts/lib/deploy-env.ts`, the never-retried Playwright specs and vitest race tests, the tests
+  below · Docs: `operations.md` ("CI and git": the retry, the resume, the workers, the tier table; "The verify
+  record"), `apps/e2e/README.md`, `README.md`, `roadmap.md` ("Test stability", the known issue of the approval window
+  closing by itself).
 - **Why.** Several agents work on one machine. Under load (load averages of 17 to 53 on 16 cores on 2026-12-08), a
   handful of tests failed by chance, and each failure threw away a whole `--full` run (about 20 minutes) or a standard
   run. The old rule (D413, D942: no retries, rerun when idle) cost hours a day and still let the same flaky tests
@@ -30373,11 +30375,19 @@ From `next` @ `bd5c7796`; docs only, not merged.
   - vitest (the unit tests, including the vitest unit suites of every package; the API's `test:sandbox`; both anvil
     lanes): vitest's own `retry: 1`, switched on only by `HANA_TEST_RETRY=1`, which verify sets on those commands.
     Every vitest config spreads `verifyRetry()` (`scripts/vitest-retry.mjs`); outside verify it adds nothing, and any
-    other value than 0 or 1 is refused. Its reporter writes each flaky test to a file beside the step's log.
-  - Playwright: `--retries=1` and a JSON report; its `flaky` tests are the ones named. Never in the five spec files
-    holding the timing-dependent security checks (`approval`, `approval-summary`, `approve-in-click`, `home-shell`,
-    `mainnet-demo`: `test.describe.configure({ retries: 0 })`), where a pass on a second try is a regression;
-    `apps/e2e/test/no-retry.test.ts` keeps new such tests in those files. CI keeps `failOnFlakyTests`.
+    other value than 0 or 1 is refused. Its reporter writes each flaky test and each failed one, named from the repo
+    root, to a file beside the step's log. Never for a race test (a limit racing can't pass, a token relayed once, a
+    lock that lets one through): those set `{ retry: 0 }` on the test or its describe, and
+    `scripts/test/no-retry-races.test.ts` fails when a test that looks like one neither sets it nor is on its reviewed
+    list of the ones that aren't (each with why).
+  - Playwright: `--retries=1` and a JSON report; its `flaky` tests are the ones named, and its own counts must match
+    them or the step fails. The failed attempts' traces are copied beside the step's log before the next run empties
+    `test-results`, and the `!!!` block says where. Never for the timing-dependent security checks, where a pass on a
+    second try is a regression: eight spec files as a whole (`approval`, `approval-summary`, `approval-window-ui`,
+    `approve-in-click`, `export`, `home-export`, `home-shell`, `mainnet-demo`: `test.describe.configure({ retries: 0
+    })`) and single tests elsewhere in a `test.describe('never retried (D985)')` that sets it;
+    `apps/e2e/test/no-retry.test.ts` fails when a test that looks like one (by title or by what its body checks) is
+    outside such a scope. CI keeps `failOnFlakyTests`.
   - **Rust: verify reruns the failed tests once, for the sandbox lanes only.** They run with `--no-fail-fast`; verify
     reads each failed test and its target from cargo's own output and runs exactly those again with `--exact`, and
     the rerun must run that many tests and pass them all. No retry when the failures can't all be named for certain
@@ -30390,25 +30400,37 @@ From `next` @ `bd5c7796`; docs only, not merged.
     delegate, the advisories, the docs checks (the docs step runs without the retry; in `--full` the docs packages'
     suites also run in the unit step with it, and the docs step still fails on their first failure), the pack check.
 - **The resume.** `pnpm verify --full --resume` runs only the steps without a pass that still counts, and the
-  lockfile. Each `--full` run on a clean tree keeps its steps' passes, one at a time as each passes, in
-  `<git common dir>/hana-verify/parts-<tree>.json`; a plain `--full` starts that record afresh. The full pass is
-  recorded for `deploy:env` only when every step that runs has a pass, as one clean run is, saying `assembled from N
-  runs` and when its oldest part started; the 7 days count from that oldest part. It is as trustworthy as one clean
-  run: a pass is carried only when all of these hold, each tested in `scripts/test/verify-stamp.test.ts` and
-  `scripts/test/verify.test.ts`:
-  1. the same tree hash, and the same checkout folder;
-  2. the tree clean when this run starts; the pass itself kept only while the tree was clean on the HEAD its run
-     started on (a run whose tree changes stops keeping passes); the run's own rules for the record unchanged (clean
-     at the start and the end, HEAD unmoved);
-  3. the same tools and settings, as one hash: both Node versions, the platform, pnpm, git, gitleaks, cargo and rustc
-     (in the checkout and each crate), cargo-near, cargo-audit, forge, anvil, the bytes of the `NEAR_SANDBOX_BIN_PATH`
-     binary, and the values (hashed, never kept) of the `HANA_*`, `NEAR_*`, `CI`, `NODE_OPTIONS`, `NODE_ENV`, `RUST*`,
-     `CARGO_*`, `FOUNDRY_*`, `PLAYWRIGHT_*` and `VITEST*` settings, but where the stacks listen (`HANA_E2E_PORT_BASE`),
-     the workers, the lock's settings and the retry's own (a different port base is fine);
-  4. the same commands for the step (the port base and `--workers=` aside);
-  5. at most 6 hours old, at the start and again at the end (no record if a part grew older during the run); never
+  lockfile, the secrets scan and the advisories. Each `--full` run on a clean tree keeps its steps' passes, one at a
+  time as each passes, and at its end what failed (each failed step with its failed tests as far as they can be named,
+  else its log), in `<git common dir>/hana-verify/parts-<tree>.json`; a plain `--full` starts that record afresh. The
+  full pass is recorded for `deploy:env` only when every step that runs has a pass, saying `assembled from N runs`,
+  when its oldest part started (the 7 days count from it) and every failure of the earlier runs it went past, which
+  `deploy:env` prints as `failed in an earlier run, passed on resume`. **What an assembled pass shows**: each step
+  passed once on this exact commit with the same tools and environment within 6 hours, and every failure on the way
+  is listed. **What it doesn't**: that the whole check passed in one go. A test that failed in one run and passed in the
+  next is listed, not hidden, and is a flaky test to fix as one that passed on its retry is. A failure that could hide
+  a security regression is never resumed past: when a never-retried test failed (a race test, a timing-dependent
+  security check), or a step holding such tests failed without its failures all named, `--resume` carries nothing and
+  runs every step as a plain `--full`, and no assembled record is written. A pass is carried only when all of these
+  hold, each tested in `scripts/test/verify-stamp.test.ts` and `scripts/test/verify.test.ts`:
+  1. the same commit and its tree hash, and the same checkout folder (another commit with the same tree has another
+     history, which the secrets scan reads);
+  2. the tree clean when this run starts; the pass itself kept only while the tree was clean on the HEAD and tree its
+     run started on (a run that sees its checkout change, after any step, keeps nothing more, its failures included:
+     `passKeeper`); the run's own rules for the record unchanged (clean at the start and the end, HEAD unmoved);
+  3. the same tools, as one hash: both Node versions, the platform, pnpm, git, gitleaks, cargo and rustc (in the
+     checkout and each crate), cargo-near, cargo-audit, forge, anvil;
+  4. the same environment, as one hash: every variable by the hash of its value (never the value), and the contents of
+     the files `NEAR_SANDBOX_BIN_PATH`, `SPUTNIK_DAO_WASM` and `SECRET_SCAN_CONFIG` name; left out (a short list in
+     `scripts/verify.mjs`, `FINGERPRINT_ENV_IGNORED` and its prefixes): where the stacks listen, the workers, the lock's
+     and the retry's own settings, `PATH` (its tools are counted by version; fnm puts a per-shell folder in it), and the
+     shell's, terminal's and agents' per-session values (`PWD`, `SHLVL`, `TERM*`, `SSH_*`, `npm_*`, `WARP_*`,
+     `CLAUDE_*` and the like). The record keeps the variables' names, so a refusal says which were set or unset since;
+  5. the same commands for the step (the port base and `--workers=` aside);
+  6. at most 6 hours old, at the start and again at the end (no record if a part grew older during the run); never
      from the future;
-  6. a record of this format for this tree; never the lockfile step.
+  7. no earlier failure that refuses a resume (above); a record of this format for this tree; never the lockfile, the
+     secrets scan or the advisories.
 - **Playwright's workers** follow the 1-minute load average read when the run is planned: up to half the cores busy,
   as on an idle machine; from there to every core busy, fewer in step, to 2 per stack. `HANA_E2E_WORKERS=<n>` (1 to
   64) sets them outright.
@@ -30451,4 +30473,22 @@ From `next` @ `bd5c7796`; docs only, not merged.
   result given one standard `pnpm verify`; (2) a docs-only branch needs only `pnpm verify --quick`.
 - **Unchanged:** one `pnpm verify --full` before every deploy; a standard `pnpm verify` before anything touching
   sign-in, keys or the approval window reaches `next`.
+- **After PR 245's independent review (2026-12-08):** the review found the resume gate mostly failing safe and the six
+  fixes real, and asked for these before merging, all done on the branch: (1) the never-retried Playwright list
+  completed (three whole files, and single tests in twelve more after reading every spec for timing- or
+  ordering-dependent security checks) and its guard reading test bodies, not only titles; (2) the vitest race tests
+  set to `{ retry: 0 }`, with a guard test of their own; (3) earlier failures kept and shown, never hidden, and a
+  resume refused after a never-retried test failed; the claim that an assembled pass is "as trustworthy as one clean
+  run" withdrawn for the exact statement above; (4) the failed attempts' traces kept and Playwright's own counts
+  checked; (5) the resume tied to the commit, the secrets scan and the advisories never carried; (6) the whole
+  environment counted, but for a short documented list; (7) the rule that a run whose checkout changes keeps nothing
+  more tested directly (`passKeeper`); (8) the known issue below dated in the roadmap; (9) vitest's records named from
+  the repo root. Where this differs from the review's list: the two guard tests are backstops matching patterns, not a
+  definition; the key-export tests in `linking` and `home-email` are never retried, as asked, though their
+  `guardedClick` only waits the guard out and checks the key, not the guard holding; a cargo failure (the contract
+  crates' or a sandbox lane's) doesn't refuse a resume, since none of those tests is a never-retried race or timing
+  check, and the failed step runs again in full on resume.
+- **Known issue, dated 2026-12-08 in the roadmap**: the approval window `demo-gas-free.spec.ts:118` opens closed by
+  itself within about a second, before it showed anything; to a person, the window flashes and the action doesn't
+  happen. Not found; the next failure's kept trace is the lead.
 - Address impact: **none.** Nothing here changes a path, a key or a contract's code.

@@ -19,6 +19,8 @@ export interface Stamp {
   oldestPassAt: string;
   /** The tests that passed only on their one retry, as "<step>: <test>" (D985). */
   flaky: string[];
+  /** What failed in the earlier runs of an assembled pass, passed on resume, as "<step>: <test>" (D985). */
+  earlierFailures: string[];
 }
 /** A step's pass kept for --resume (D985). */
 export interface Part {
@@ -36,7 +38,22 @@ export interface Parts {
   commit: string;
   checkout: string;
   tools: string;
+  settings: string;
+  /** The environment variables counted (names only). */
+  settingNames: string[];
   steps: Record<string, Part>;
+  failures: Failure[];
+}
+/** A failed (or stopped) step of a --full run kept for --resume (D985). */
+export interface Failure {
+  step: string;
+  title: string;
+  run: string;
+  tests: string[];
+  log: string | null;
+  evidence: string | null;
+  /** Why it refuses a resume (a never-retried test failed, or failures not all named), or null. */
+  refuses: string | null;
 }
 export const STAMP_FOLDER: string;
 export const STAMP_MAX_AGE_MS: number;
@@ -44,21 +61,27 @@ export function gitIn(cwd: string): Git;
 export function checkoutState(git: Git, cwd: string): CheckoutState | null;
 export function stampFile(dir: string, tree: string): string;
 export function stampRefusal(o: { mode: string; ok: boolean; before: CheckoutState | null; after: CheckoutState | null }): string | null;
-export function writeStamp(dir: string, s: { commit: string; tree: string; finishedAt: string; ms: number; skipped?: string[]; runs?: number; oldestPassAt?: string | null; flaky?: string[] }): string;
+export function writeStamp(
+  dir: string,
+  s: { commit: string; tree: string; finishedAt: string; ms: number; skipped?: string[]; runs?: number; oldestPassAt?: string | null; flaky?: string[]; earlierFailures?: string[] },
+): string;
 export function readStamp(dir: string, tree: string): Stamp | null;
-/** A stamp as an older verify wrote it may lack runs, oldestPassAt and flaky (readStamp fills them in). */
-export function stampProblem(stamp: (Omit<Stamp, 'runs' | 'oldestPassAt' | 'flaky'> & Partial<Pick<Stamp, 'runs' | 'oldestPassAt' | 'flaky'>>) | null, o: { tree: string; now: number; maxAgeMs?: number }): string | null;
+/** A stamp as an older verify wrote it may lack runs, oldestPassAt, flaky and earlierFailures (readStamp fills them in). */
+type StampLike = Omit<Stamp, 'runs' | 'oldestPassAt' | 'flaky' | 'earlierFailures'> & Partial<Pick<Stamp, 'runs' | 'oldestPassAt' | 'flaky' | 'earlierFailures'>>;
+export function stampProblem(stamp: StampLike | null, o: { tree: string; now: number; maxAgeMs?: number }): string | null;
 export const PARTS_MAX_AGE_MS: number;
 export const NEVER_CARRIED: readonly string[];
 export const PARTS_VERSION: number;
 export function partsFile(dir: string, tree: string): string;
-export function newParts(o: { tree: string; commit: string; checkout: string; tools: string }): Parts;
+export function newParts(o: { tree: string; commit: string; checkout: string; tools: string; settings: string; settingNames?: string[] }): Parts;
 export function writeParts(dir: string, parts: Parts): string;
 export function readParts(dir: string, tree: string): Parts | null;
 export function carryOver(
   parts: Parts | null,
-  o: { tree: string; checkout: string; tools: string; steps: { id: string; fingerprint: string }[]; now: number; maxAgeMs?: number },
+  o: { tree: string; commit: string; checkout: string; tools: string; settings: string; settingNames?: string[]; steps: { id: string; fingerprint: string }[]; now: number; maxAgeMs?: number },
 ): { refused: string | null; carried: Map<string, Part>; dropped: { id: string; why: string }[] };
+export function failureLines(failures: Pick<Failure, 'title' | 'tests' | 'log'>[]): string[];
+export function failuresRefusal(failures: Pick<Failure, 'title' | 'refuses'>[]): string | null;
 export function assembled(
   parts: { run: string; startedAt: string; finishedAt: string; flaky?: string[] }[],
   o: { now: number; maxAgeMs?: number },

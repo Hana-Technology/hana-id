@@ -322,7 +322,7 @@ describe('an owner confirms web addresses the platform asked for', () => {
     }
   });
 
-  it('a cancel and a confirmation racing: whichever lands first wins, each order', async () => {
+  it('a cancel and a confirmation racing: whichever lands first wins, each order', { retry: 0 }, async () => {
     const net = await network();
     const app = await platformApp(net);
     // The cancel first (between the confirmation's plan read and its batch): the confirmation writes nothing.

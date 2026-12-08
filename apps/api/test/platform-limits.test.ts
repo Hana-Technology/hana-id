@@ -536,7 +536,7 @@ describe('after PR 161’s third review', () => {
     expect(await s2.reserveNonce('n', t + 120_000, [...PLATFORM_WINDOWS.nonce], t + 40_000, t + 60_000)).toBe('replayed');
   });
 
-  it('L1 through the handler: a request checked fresh but held up past its window before the nonce is refused as stale', async () => {
+  it('L1 through the handler: a request checked fresh but held up past its window before the nonce is refused as stale', { retry: 0, timeout: 30_000 }, async () => {
     const k = await seedKey();
     const signedAt = Date.now() - 50_000;
     const sent = await send(k, { now: signedAt, timestampMs: signedAt, nonce: b64url(crypto.getRandomValues(new Uint8Array(16))) });
@@ -570,7 +570,7 @@ describe('after PR 161’s third review', () => {
     await waitOnExecutionContext(ctx);
     const r = await read(res);
     expect([r.status, r.body.code]).toEqual([400, 'stale_request']);
-  }, 30_000);
+  });
 
   it('L2: an organisation switched off leaves the count of organisations using kill switches at once', async () => {
     const cpc = placedStub(env, env.RATE_LIMITER, 'console-rpc');

@@ -128,7 +128,7 @@ describe('hana_identityToken', () => {
     expect(internals(first).session).toBeNull();
   });
 
-  it('tabs of one session share the token over the channel, and the Web Lock lets only one of them mint', async () => {
+  it('tabs of one session share the token over the channel, and the Web Lock lets only one of them mint', { retry: 0 }, async () => {
     const { browser, first } = await loggedIn();
     const second = await tab(browser);
     const [a, b] = await Promise.all([tokenOf(first), tokenOf(second)]);

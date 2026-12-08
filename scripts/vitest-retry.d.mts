@@ -1,8 +1,14 @@
 // Types of vitest-retry.mjs (plain Node, so a vitest config loads it before anything is installed), for the configs.
-interface FlakyReporter {
-  onTestCaseResult(testCase: { fullName: string; module: { moduleId: string }; diagnostic(): { retryCount?: number; flaky?: boolean } | undefined }): void;
+interface RetryReporter {
+  onTestCaseResult(testCase: {
+    fullName: string;
+    module: { moduleId: string };
+    result(): { state: string };
+    diagnostic(): { retryCount?: number; flaky?: boolean } | undefined;
+  }): void;
+  onTestRunEnd(testModules: ReadonlyArray<{ moduleId: string; errors(): { message?: string }[] }>, unhandled?: ReadonlyArray<{ message?: string }>): void;
 }
 export const RETRY_ENV: string;
-export const FLAKY_LOG_ENV: string;
-export function verifyRetry(env?: Record<string, string | undefined>): { retry?: number; reporters?: ['default', FlakyReporter] };
-export function flakyReporter(path: string | null): FlakyReporter;
+export const TEST_LOG_ENV: string;
+export function verifyRetry(env?: Record<string, string | undefined>): { retry?: number; reporters?: ['default', RetryReporter] };
+export function retryReporter(path: string | null, root?: string): RetryReporter;

@@ -113,33 +113,37 @@ test('another app on the same site and scope sees no record', async ({ context }
   expect(await status(a)).toBe('logged_in');
 });
 
-test("logout wipes every tab of that app, and the record and share", async ({ context }) => {
-  const app = await newApp();
-  const a = await context.newPage();
-  await openPartner(a, app);
-  await login(a);
-  const b = await context.newPage();
-  await openPartner(b, app);
-  expect(await status(b)).toBe('logged_in');
+test.describe('never retried (D985)', () => {
+  // A timing-dependent security check: a pass on a second try is a regression, not flakiness.
+  test.describe.configure({ retries: 0 });
+  test("logout wipes every tab of that app, and the record and share", async ({ context }) => {
+    const app = await newApp();
+    const a = await context.newPage();
+    await openPartner(a, app);
+    await login(a);
+    const b = await context.newPage();
+    await openPartner(b, app);
+    expect(await status(b)).toBe('logged_in');
 
-  await runAction(a, 'logout', 'logout');
-  await okValue(a, 'logout');
-  await expect.poll(() => status(b)).toBe('logged_out');
-  expect(await b.evaluate(() => (window as any).e2e.events.some((e: { name: string }) => e.name === 'disconnect'))).toBe(true);
-  // Another tab's logout is no sign-out by Hana (D695): no reason.
-  expect(await b.evaluate(() => (window as any).e2e.events.filter((e: { name: string }) => e.name === 'disconnect').map((e: { data: unknown }) => e.data))).toEqual([{ code: 4900 }]);
-  expect(await vaultRecordKeys(a)).toEqual([]);
-  // The NEAR record mark goes with the record (D756).
-  expect(await vaultNearMarkKeys(a)).toEqual([]);
-  // The login's root pin stays (D263): keyed by the identity key, a hash, never the Google sub.
-  const pins = await vaultPinKeys(a);
-  expect(pins).toHaveLength(1);
-  expect(pins[0]).toMatch(/^pin\|[^|]+\|[^|]+\|[^|]+\|[0-9a-f]{64}$/u);
-  expect((await shares(app)).every((s) => s.revoked)).toBe(true);
+    await runAction(a, 'logout', 'logout');
+    await okValue(a, 'logout');
+    await expect.poll(() => status(b)).toBe('logged_out');
+    expect(await b.evaluate(() => (window as any).e2e.events.some((e: { name: string }) => e.name === 'disconnect'))).toBe(true);
+    // Another tab's logout is no sign-out by Hana (D695): no reason.
+    expect(await b.evaluate(() => (window as any).e2e.events.filter((e: { name: string }) => e.name === 'disconnect').map((e: { data: unknown }) => e.data))).toEqual([{ code: 4900 }]);
+    expect(await vaultRecordKeys(a)).toEqual([]);
+    // The NEAR record mark goes with the record (D756).
+    expect(await vaultNearMarkKeys(a)).toEqual([]);
+    // The login's root pin stays (D263): keyed by the identity key, a hash, never the Google sub.
+    const pins = await vaultPinKeys(a);
+    expect(pins).toHaveLength(1);
+    expect(pins[0]).toMatch(/^pin\|[^|]+\|[^|]+\|[^|]+\|[0-9a-f]{64}$/u);
+    expect((await shares(app)).every((s) => s.revoked)).toBe(true);
 
-  await b.reload();
-  await waitReady(b);
-  expect(await status(b)).toBe('logged_out');
+    await b.reload();
+    await waitReady(b);
+    expect(await status(b)).toBe('logged_out');
+  });
 });
 
 test('a 410 from unlock leads to a full login, never a derive', async ({ page, requests }) => {

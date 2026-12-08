@@ -99,7 +99,7 @@ function fakeGit(o: GitOpts = {}): GitRun {
   };
 }
 
-const stampOf = (o: Partial<Stamp> = {}): Stamp => ({ commit: HEAD, tree: TREE, finishedAt: new Date(T0 - 3_600_000).toISOString(), ms: 560_000, skipped: [], runs: 1, oldestPassAt: new Date(T0 - 3_600_000).toISOString(), flaky: [], ...o });
+const stampOf = (o: Partial<Stamp> = {}): Stamp => ({ commit: HEAD, tree: TREE, finishedAt: new Date(T0 - 3_600_000).toISOString(), ms: 560_000, skipped: [], runs: 1, oldestPassAt: new Date(T0 - 3_600_000).toISOString(), flaky: [], earlierFailures: [], ...o });
 
 /** What each command prints when all is well. */
 function normalOutput(c: Cmd): RunResult {
@@ -828,14 +828,18 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
     expect(h.out).toContain('verify:   that run skipped EVM delegate (forge fmt, test + artifacts check): Foundry not installed');
   });
 
-  it('says when the recorded pass was assembled from several runs (--resume, D985) and names each test that passed only on a retry', async () => {
+  it('says when the recorded pass was assembled from several runs (--resume, D985) and names each test that passed only on a retry, and each earlier failure', async () => {
     const oldest = new Date(T0 - 5 * 3_600_000).toISOString();
-    const h = await harness([ENV, '--dry-run'], { stamp: stampOf({ runs: 2, oldestPassAt: oldest, flaky: ['Playwright (webkit): approval-dividers.spec.ts:84 › x [webkit]'] }) });
+    const h = await harness([ENV, '--dry-run'], {
+      stamp: stampOf({ runs: 2, oldestPassAt: oldest, flaky: ['Playwright (webkit): approval-dividers.spec.ts:84 › x [webkit]'], earlierFailures: ['Playwright (chromium): demo-gas-free.spec.ts:118 › y [chromium]'] }),
+    });
     expect(h.out).toContain(`(this tree) at ${new Date(T0 - 3_600_000).toISOString()}, assembled from 2 runs (--resume), the oldest part from ${oldest}`);
     expect(h.out).toContain('verify:   passed only on a retry: Playwright (webkit): approval-dividers.spec.ts:84 › x [webkit]');
+    expect(h.out).toContain('verify:   failed in an earlier run, passed on resume: Playwright (chromium): demo-gas-free.spec.ts:118 › y [chromium]');
     const one = await harness([ENV, '--dry-run']);
     expect(one.out).not.toContain('assembled from');
     expect(one.out).not.toContain('passed only on a retry');
+    expect(one.out).not.toContain('failed in an earlier run');
   });
 
   it('deployTagRe: <env>-YYYY-MM-DD only', () => {

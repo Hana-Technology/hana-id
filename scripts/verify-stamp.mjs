@@ -11,10 +11,14 @@
 //
 // D985: a --full pass may be assembled from more than one run. Each --full run on a clean tree also keeps its steps'
 // passes in `<git common dir>/hana-verify/parts-<tree>.json` (one step at a time, as each passes, only while the
-// checkout is still clean on the HEAD it started on). `pnpm verify --full --resume` then runs only the steps without a
-// pass that still counts (carryOver below: same tree, same checkout, same tools and settings, the same commands, at most
-// PARTS_MAX_AGE_MS old; the lockfile step always runs again), and records the full pass only when every step has one.
-// The stamp then says how many runs it came from, its oldest part, and every test that passed only on its retry.
+// checkout is still clean on the HEAD it started on), and what failed in it. `pnpm verify --full --resume` then runs only
+// the steps without a pass that still counts (carryOver below: same commit and tree, same checkout, same tools and
+// settings, the same commands, at most PARTS_MAX_AGE_MS old; the lockfile, the secrets scan and the advisories always run
+// again), and records the full pass only when every step has one. It refuses (every step runs, as a plain --full) when
+// an earlier run's failure may have been a never-retried test (a race or a timing-dependent security check). The stamp
+// says how many runs it came from, its oldest part, every test that passed only on its retry, and every failure of the
+// earlier runs that the resumed run then passed: an assembled pass shows each step passed once on this tree, not that
+// the whole check passed in one go.
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -77,12 +81,13 @@ export function stampRefusal({ mode, ok, before, after }) {
 /**
  * Writes the stamp of a full pass; returns its path. `runs`: how many verify runs its steps' passes came from (1 for
  * one clean run; more after --resume, D985); `oldestPassAt`: when the oldest of those passes started (its age counts
- * for the 7 days); `flaky`: the tests that passed only on their retry ("<step>: <test>").
+ * for the 7 days); `flaky`: the tests that passed only on their retry ("<step>: <test>"); `earlierFailures`: what failed in
+ * the earlier runs of an assembled pass ("<step>: <test>", or the step and its log), passed on resume.
  */
-export function writeStamp(dir, { commit, tree, finishedAt, ms, skipped = [], runs = 1, oldestPassAt = null, flaky = [] }) {
+export function writeStamp(dir, { commit, tree, finishedAt, ms, skipped = [], runs = 1, oldestPassAt = null, flaky = [], earlierFailures = [] }) {
   mkdirSync(dir, { recursive: true });
   const path = stampFile(dir, tree);
-  writeFileSync(path, `${JSON.stringify({ kind: 'verify --full', commit, tree, finishedAt, ms, skipped, runs, ...(oldestPassAt ? { oldestPassAt } : {}), flaky }, null, 2)}\n`);
+  writeFileSync(path, `${JSON.stringify({ kind: 'verify --full', commit, tree, finishedAt, ms, skipped, runs, ...(oldestPassAt ? { oldestPassAt } : {}), flaky, earlierFailures }, null, 2)}\n`);
   return path;
 }
 
@@ -109,6 +114,7 @@ export function readStamp(dir, tree) {
     runs: v.runs ?? 1,
     oldestPassAt: v.oldestPassAt ?? v.finishedAt,
     flaky: strings(v.flaky, 500),
+    earlierFailures: strings(v.earlierFailures, 500),
   };
 }
 
@@ -128,10 +134,12 @@ export function stampProblem(stamp, { tree, now, maxAgeMs = STAMP_MAX_AGE_MS }) 
 
 /** How long a step's pass can be carried into a later run: outside conditions (advisories, the network) change. */
 export const PARTS_MAX_AGE_MS = 6 * 60 * 60 * 1000;
-/** Steps that always run again on --resume: the lockfile (about 2 s; every later step needs node_modules to match it). */
-export const NEVER_CARRIED = Object.freeze(['install']);
+/** Steps that always run again on --resume: the lockfile (about 2 s; every later step needs node_modules to match it), the
+ * secrets scan (it reads the history, which can change without the tree) and the dependency advisories (the network's
+ * advisory database changes without the tree). */
+export const NEVER_CARRIED = Object.freeze(['install', 'secrets', 'audit']);
 /** The parts file's format; another one is not read. */
-export const PARTS_VERSION = 1;
+export const PARTS_VERSION = 2;
 
 /** The parts file of a tree. */
 export function partsFile(dir, tree) {
@@ -142,11 +150,12 @@ export function partsFile(dir, tree) {
 /**
  * A new, empty parts record for a run on a clean tree: what every carried pass must match.
  *
- * @param {{ tree: string, commit: string, checkout: string, tools: string }} o tools: the hash of the tools and
- *   settings the steps ran with (verify.mjs toolFingerprint)
+ * @param {{ tree: string, commit: string, checkout: string, tools: string, settings: string, settingNames: string[] }} o
+ *   tools: the hash of the tools the steps ran with (verify.mjs toolFingerprint); settings: the hash of the environment
+ *   (verify.mjs settingsFingerprint), and the names in it (never the values: only to say which were added or removed)
  */
-export function newParts({ tree, commit, checkout, tools }) {
-  return { kind: 'verify --full parts', version: PARTS_VERSION, tree, commit, checkout, tools, steps: {} };
+export function newParts({ tree, commit, checkout, tools, settings, settingNames = [] }) {
+  return { kind: 'verify --full parts', version: PARTS_VERSION, tree, commit, checkout, tools, settings, settingNames, steps: {}, failures: [] };
 }
 
 /** Writes the parts record (atomically enough for one writer: the verify lock); returns its path. */
@@ -166,32 +175,64 @@ export function readParts(dir, tree) {
     return null;
   }
   if (v?.kind !== 'verify --full parts' || v.version !== PARTS_VERSION || v.tree !== tree) return null;
-  if (typeof v.commit !== 'string' || !HASH.test(v.commit) || typeof v.checkout !== 'string' || typeof v.tools !== 'string' || typeof v.steps !== 'object' || v.steps === null) return null;
+  if (typeof v.commit !== 'string' || !HASH.test(v.commit) || typeof v.checkout !== 'string' || typeof v.tools !== 'string' || typeof v.settings !== 'string') return null;
+  if (typeof v.steps !== 'object' || v.steps === null || !Array.isArray(v.failures)) return null;
   const steps = {};
   for (const [id, p] of Object.entries(v.steps)) {
     if (typeof p?.fingerprint !== 'string' || !isTime(p.startedAt) || !isTime(p.finishedAt) || typeof p.run !== 'string') continue;
     steps[id] = { fingerprint: p.fingerprint, startedAt: p.startedAt, finishedAt: p.finishedAt, run: p.run, flaky: strings(p.flaky, 500) };
   }
-  return { ...v, steps };
+  // A failure that can't be read is kept as one that refuses --resume: its reason unknown is no reason to carry on.
+  const failures = v.failures.map((f) =>
+    typeof f?.step === 'string' && typeof f.title === 'string' && typeof f.run === 'string'
+      ? { step: f.step, title: f.title, run: f.run, tests: strings(f.tests, 500), log: typeof f.log === 'string' ? f.log : null, evidence: typeof f.evidence === 'string' ? f.evidence : null, refuses: typeof f.refuses === 'string' ? f.refuses : null }
+      : { step: '?', title: '(an unreadable failure record)', run: '?', tests: [], log: null, evidence: null, refuses: 'an earlier failure could not be read' },
+  );
+  return { ...v, settingNames: strings(v.settingNames, 200), steps, failures };
+}
+
+/**
+ * What a failure of an earlier run says in a stamp: one line per named test, or the step and its log.
+ *
+ * @param {{ title: string, tests: string[], log: string | null }[]} failures
+ */
+export function failureLines(failures) {
+  return failures.flatMap((f) => (f.tests.length ? f.tests.map((t) => `${f.title}: ${t}`) : [`${f.title}: (no test named; log ${f.log ?? 'gone'})`]));
+}
+
+/** Why the earlier failures don't let --resume carry anything, or null: one that may have been a never-retried test. */
+export function failuresRefusal(failures) {
+  const f = failures.find((x) => x.refuses);
+  return f ? `${f.title} failed in an earlier run and ${f.refuses}: that needs one clean \`corepack pnpm verify --full\`, not a resume` : null;
 }
 
 /**
  * Which steps' passes a --resume run may carry over, and why each other one isn't (D985). Conservative: nothing is
- * carried unless the record is for this tree, this checkout and the same tools and settings; then a step's pass is
- * carried only when its commands are the same (its fingerprint) and it finished at most PARTS_MAX_AGE_MS ago (and not
- * in the future); the lockfile step never is.
+ * carried unless the record is for this commit and tree, this checkout, the same tools and the same settings, and no
+ * earlier failure refuses it (failuresRefusal); then a step's pass is carried only when its commands are the same (its
+ * fingerprint) and it finished at most PARTS_MAX_AGE_MS ago (and not in the future); NEVER_CARRIED steps never are.
  *
  * @param {object | null} parts readParts
- * @param {{ tree: string, checkout: string, tools: string, steps: { id: string, fingerprint: string }[], now: number,
- *   maxAgeMs?: number }} o steps: the steps this run would run (not skipped)
+ * @param {{ tree: string, commit: string, checkout: string, tools: string, settings: string, settingNames?: string[],
+ *   steps: { id: string, fingerprint: string }[], now: number, maxAgeMs?: number }} o steps: the steps this run would
+ *   run (not skipped)
  * @returns {{ refused: string | null, carried: Map<string, object>, dropped: { id: string, why: string }[] }}
  */
-export function carryOver(parts, { tree, checkout, tools, steps, now, maxAgeMs = PARTS_MAX_AGE_MS }) {
+export function carryOver(parts, { tree, commit, checkout, tools, settings, settingNames = [], steps, now, maxAgeMs = PARTS_MAX_AGE_MS }) {
   const none = (refused) => ({ refused, carried: new Map(), dropped: [] });
   if (!parts) return none('no earlier --full run on this tree left passes to carry over');
   if (parts.tree !== tree) return none(`the passes are for tree ${parts.tree.slice(0, 12)}, not this one`);
+  if (parts.commit !== commit) return none(`the passes are for commit ${parts.commit.slice(0, 12)}, not this one (${commit.slice(0, 12)})`);
   if (parts.checkout !== checkout) return none(`the passes were made in another checkout (${parts.checkout})`);
-  if (parts.tools !== tools) return none('the tools or settings changed since (Node, pnpm, Rust, cargo-near, Foundry, gitleaks, cargo-audit, the near-sandbox binary, or a HANA_* setting)');
+  if (parts.tools !== tools) return none('the tools changed since (Node, pnpm, git, gitleaks, Rust, cargo-near, cargo-audit, Foundry, or the platform)');
+  if (parts.settings !== settings) {
+    const added = settingNames.filter((n) => !parts.settingNames.includes(n));
+    const removed = parts.settingNames.filter((n) => !settingNames.includes(n));
+    const which = added.length || removed.length ? `${added.length ? `set now: ${added.join(', ')}` : ''}${added.length && removed.length ? '; ' : ''}${removed.length ? `unset now: ${removed.join(', ')}` : ''}` : 'a value changed (the names are the same; values are never kept, so which one is not known)';
+    return none(`the environment changed since (${which}), or a file one of them names (verify.mjs FINGERPRINT_FILES)`);
+  }
+  const refusal = failuresRefusal(parts.failures ?? []);
+  if (refusal) return none(refusal);
   const carried = new Map();
   const dropped = [];
   for (const s of steps) {

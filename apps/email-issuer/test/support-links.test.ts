@@ -228,7 +228,7 @@ describe('POST /v1/email/unlock (the unlock page’s button, D866)', () => {
     expect(STAFF_NOTES.unlockMailed).toContain('not to Passport Home yet');
   });
 
-  it('every press writes an audit row before the grant changes, until one was written: two presses at once, one failing (review 4)', async () => {
+  it('every press writes an audit row before the grant changes, until one was written: two presses at once, one failing (review 4)', { retry: 0 }, async () => {
     const { h, ask } = await staffHarness();
     const app = await seedApp(h);
     const a = fresh('ua');
@@ -377,7 +377,7 @@ describe('POST /v1/email/confirm (the confirm page’s button, D866)', () => {
     expect(await env.DB.prepare('SELECT 1 AS x FROM email_suppressions WHERE email_key = ?1').bind(await suppressionKey(await h.deps.keys(), a)).first('x')).toBe(1);
   });
 
-  it('two presses at once: one confirms, the other finds it used', async () => {
+  it('two presses at once: one confirms, the other finds it used', { retry: 0 }, async () => {
     const { h, ask } = await staffHarness();
     const a = fresh('c2');
     await suppress(h, a);

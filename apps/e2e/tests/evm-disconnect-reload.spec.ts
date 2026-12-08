@@ -56,59 +56,67 @@ async function nextConnectOpensSignIn(page: Page): Promise<void> {
   await okValue(page, 'again');
 }
 
-for (const held of [false, true]) {
-  test(`wagmi disconnect, then an immediate reload${held ? ', with the API revoke held back' : ''}: logged out, and the next connect opens the sign-in window`, async ({ page, browserName }) => {
+test.describe('never retried (D985)', () => {
+  // A timing-dependent security check: a pass on a second try is a regression, not flakiness.
+  test.describe.configure({ retries: 0 });
+  for (const held of [false, true]) {
+    test(`wagmi disconnect, then an immediate reload${held ? ', with the API revoke held back' : ''}: logged out, and the next connect opens the sign-in window`, async ({ page, browserName }) => {
+      const app = await newApp();
+      await openPartner(page, app);
+      await wagmiSignedIn(page);
+      const revokes = held ? await holdRevokes(page) : null;
+      await disconnectThenReload(page);
+      expect(await status(page)).toBe('logged_out');
+      expect(await vaultRecordKeys(page)).toEqual([]);
+      if (revokes) {
+        // The device signed out without waiting for the API, which still hasn't answered.
+        expect(revokes.hits).toBeLessThanOrEqual(1);
+        expect((await shares(app)).some((x) => !x.revoked)).toBe(true);
+        revokes.release();
+        // The revoke is sent with keepalive, so once sent it outlives the reload. (On a slow machine the reload can come
+        // before it is sent at all: then it is lost, as when the frame goes.) WebKit drops it (at least under Playwright's
+        // interception): there the share is left to its idle limit, which opens nothing without the stored session.
+        if (revokes.hits === 1 && browserName !== 'webkit') await expect.poll(async () => (await shares(app)).every((x) => x.revoked), { timeout: 10_000 }).toBe(true);
+      }
+      await nextConnectOpensSignIn(page);
+    });
+  }
+});
+
+test.describe('never retried (D985)', () => {
+  // A timing-dependent security check: a pass on a second try is a regression, not flakiness.
+  test.describe.configure({ retries: 0 });
+  test('wagmi disconnect while an approval window is open in another tab: the window closes before the API answers', async ({ context }) => {
     const app = await newApp();
-    await openPartner(page, app);
-    await wagmiSignedIn(page);
-    const revokes = held ? await holdRevokes(page) : null;
-    await disconnectThenReload(page);
-    expect(await status(page)).toBe('logged_out');
-    expect(await vaultRecordKeys(page)).toEqual([]);
-    if (revokes) {
-      // The device signed out without waiting for the API, which still hasn't answered.
-      expect(revokes.hits).toBeLessThanOrEqual(1);
-      expect((await shares(app)).some((x) => !x.revoked)).toBe(true);
-      revokes.release();
-      // The revoke is sent with keepalive, so once sent it outlives the reload. (On a slow machine the reload can come
-      // before it is sent at all: then it is lost, as when the frame goes.) WebKit drops it (at least under Playwright's
-      // interception): there the share is left to its idle limit, which opens nothing without the stored session.
-      if (revokes.hits === 1 && browserName !== 'webkit') await expect.poll(async () => (await shares(app)).every((x) => x.revoked), { timeout: 10_000 }).toBe(true);
-    }
-    await nextConnectOpensSignIn(page);
+    const a = await context.newPage();
+    await openPartner(a, app);
+    const { evm } = await login(a);
+    await expect
+      .poll(async () => {
+        await runAction(a, 'shown', 'wagmiAccount');
+        return okValue(a, 'shown');
+      })
+      .toEqual({ status: 'connected', address: evm });
+    const b = await context.newPage();
+    await openPartner(b, app);
+    expect(await status(b)).toBe('logged_in');
+    await runAction(b, 'msg', 'viemSignMessage', 'never signed');
+    const popup = await clickLauncher(b, 'Review in Journear Passport');
+    await expect(popup.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
+    const closed = closeOf(popup);
+
+    const revokes = await holdRevokes(context);
+    await runAction(a, 'off', 'wagmiDisconnect');
+    await okValue(a, 'off');
+    await closed;
+    expect(await errorCode(b, 'msg')).toBe(4900);
+    expect(await status(b)).toBe('logged_out');
+    // All of that while the API's revoke is still held back.
+    await expect.poll(() => revokes.hits).toBeGreaterThanOrEqual(1);
+    expect((await shares(app)).some((x) => !x.revoked)).toBe(true);
+    revokes.release();
+    await expect.poll(async () => (await shares(app)).every((x) => x.revoked)).toBe(true);
   });
-}
-
-test('wagmi disconnect while an approval window is open in another tab: the window closes before the API answers', async ({ context }) => {
-  const app = await newApp();
-  const a = await context.newPage();
-  await openPartner(a, app);
-  const { evm } = await login(a);
-  await expect
-    .poll(async () => {
-      await runAction(a, 'shown', 'wagmiAccount');
-      return okValue(a, 'shown');
-    })
-    .toEqual({ status: 'connected', address: evm });
-  const b = await context.newPage();
-  await openPartner(b, app);
-  expect(await status(b)).toBe('logged_in');
-  await runAction(b, 'msg', 'viemSignMessage', 'never signed');
-  const popup = await clickLauncher(b, 'Review in Journear Passport');
-  await expect(popup.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
-  const closed = closeOf(popup);
-
-  const revokes = await holdRevokes(context);
-  await runAction(a, 'off', 'wagmiDisconnect');
-  await okValue(a, 'off');
-  await closed;
-  expect(await errorCode(b, 'msg')).toBe(4900);
-  expect(await status(b)).toBe('logged_out');
-  // All of that while the API's revoke is still held back.
-  await expect.poll(() => revokes.hits).toBeGreaterThanOrEqual(1);
-  expect((await shares(app)).some((x) => !x.revoked)).toBe(true);
-  revokes.release();
-  await expect.poll(async () => (await shares(app)).every((x) => x.revoked)).toBe(true);
 });
 
 test('wagmi disconnect when the API revoke fails: the device is still signed out, and nothing sensitive is logged', async ({ page }) => {

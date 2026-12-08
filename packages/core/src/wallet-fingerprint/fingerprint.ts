@@ -248,10 +248,12 @@ const ED25519_P = 2n ** 255n - 19n;
 /**
  * True for a 32-byte Ed25519 public key the contract refuses (D987): one of SMALL_ORDER_ED25519_KEYS_HEX, or an
  * encoding whose y (the low 255 bits, little-endian) is not below p = 2^255 − 19. The same rule as the contract's
- * `ed25519_key_is_weak`, so the API and the contract refuse the same keys whatever the signature library does.
+ * `ed25519_key_is_weak`, so the API and the contract refuse the same keys whatever the signature library does. Input
+ * that isn't 32 bytes (or isn't a Uint8Array) is not a usable key either: true, so a caller that checks only this
+ * refuses it.
  */
 export function isWeakEd25519PublicKey(key: Uint8Array): boolean {
-  if (!(key instanceof Uint8Array) || key.length !== 32) return false;
+  if (!(key instanceof Uint8Array) || key.length !== 32) return true;
   let hex = '';
   let y = 0n;
   for (let i = 0; i < 32; i++) hex += key[i]!.toString(16).padStart(2, '0');

@@ -305,6 +305,11 @@ fn every_refused_signature_vector_is_refused_by_the_contract() {
         let host = env::ed25519_verify(&sig.clone().try_into().unwrap(), &message, &key.clone().try_into().unwrap());
         println!("REFUSED_SIGNATURE {title:?}: host function {}, weak key {weak_key}", if host { "accepts" } else { "refuses" });
         assert_eq!(s["contract"], "refused", "{title}");
+        // A vector whose title says its KEY is small-order or non-canonical must be judged weak by the contract's own
+        // function, and no other (so a bug in `ed25519_key_is_weak` can't hide behind the host refusing anyway). The
+        // S + L vector says "non-canonical S": its key is ordinary, hence the prefixes rather than the words.
+        let weak_by_title = title.starts_with("a small-order public key") || title.starts_with("a non-canonical key");
+        assert_eq!(weak_key, weak_by_title, "{title}: ed25519_key_is_weak disagrees with the vector's title");
         if !weak_key {
             assert!(!host, "{title}: env::ed25519_verify accepted it");
         }

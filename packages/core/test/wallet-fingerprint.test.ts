@@ -370,7 +370,9 @@ describe('the write', () => {
     expect(isWeakEd25519PublicKey(below)).toBe(false);
     expect(isWeakEd25519PublicKey(SESSION_PK)).toBe(false);
     for (let seed = 0; seed < 64; seed++) expect(isWeakEd25519PublicKey(ed25519.getPublicKey(new Uint8Array(32).fill(seed))), String(seed)).toBe(false);
-    expect(isWeakEd25519PublicKey(new Uint8Array(31))).toBe(false);
+    // Anything that isn't a 32-byte key is refused too, so a caller relying on this check alone refuses it.
+    for (const n of [0, 31, 33, 64]) expect(isWeakEd25519PublicKey(new Uint8Array(n)), String(n)).toBe(true);
+    expect(isWeakEd25519PublicKey(Array.from(SESSION_PK) as unknown as Uint8Array)).toBe(true);
   });
 
   it('refuses every vector write marked refused (0 or 4 entries, a chain twice, an unknown chain, wrong entry lengths)', () => {

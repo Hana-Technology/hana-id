@@ -273,8 +273,8 @@ partner's redirect registration (not addresses).
 (`next` @ `1cd702c0` into `develop`; the same files as that commit). Every Worker and site runs it, the API's D1 is
 through migration 0039, and the contract is the toolchain step's build with D969 (code hash
 `2Vv9ihzaKq1fWbP3isJgTtZJy8cJjUEg2PkVc7rUCKB3`). The Tech Lead deployed it in three parts, in this order: the
-database, the contract, then the Workers with `corepack pnpm deploy:env sandbox-dev`. No tag was made with this
-record: the convention's would be `sandbox-dev-2026-12-08` on this commit.
+database, the contract, then the Workers with `corepack pnpm deploy:env sandbox-dev`. Tagged
+`sandbox-dev-2026-12-08` on this commit (annotated, made the same day).
 
 - **What it adds** to the deploy of `1a4d31f1` below (PRs 192 to 228):
   - **Users notice:**

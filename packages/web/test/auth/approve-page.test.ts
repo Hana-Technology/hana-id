@@ -193,7 +193,7 @@ describe('/approve', () => {
     send(evmRequest({ autoApprove: { label: 'Swaps', active: true, reason: 'daily_count_reached' } }));
     const note = document.querySelector('p.note.jp-alert');
     expect(note?.classList.contains('jp-alert-warning')).toBe(true);
-    expect(note?.textContent).toBe('Partner App usually signs these without asking, but this one is outside what you allowed, so please check it yourself. Why: today’s limit of automatic approvals is reached.');
+    expect(note?.textContent).toBe('Auto-approve for Partner App didn’t cover this one, so check it yourself. Why: today’s limit of automatic approvals is reached.');
   });
 
   describe('D971: "Auto-approve is paused" (the vault’s flag `autoApprovePaused`; the Tech Lead’s wording of 2026-12-07)', () => {
@@ -300,7 +300,10 @@ describe('/approve', () => {
   it('decodes and shows an EVM transaction, with the queue position', () => {
     send(evmRequest({ position: 2, queued: 3 }));
     const text = pageText();
-    expect(text).toContain('Request 2 of 3 from Partner App');
+    // D974's second pass: "2 of 3" in a pill beside who is asking; screen readers hear "Request 2 of 3".
+    expect(document.querySelector('header.app p.queue-pill')?.textContent).toBe('Request 2 of 3');
+    expect(document.querySelector('header.app p.queue-pill .sr-only')?.textContent).toBe('Request ');
+    expect(document.querySelector('header.app p.app-name')?.textContent).toBe('From Partner App');
     expect(text).toContain(PARTNER);
     expect(text).toContain('11155111');
     expect(text).toContain(EVM);
@@ -333,6 +336,71 @@ describe('/approve', () => {
       expect(pageText()).toContain('From Partner App');
       expect(document.querySelector('img')).toBeNull();
     }
+  });
+
+  describe('D974’s second pass: who is asking, on every request window', () => {
+    const head = () => document.querySelector('section.panel.approve > header.app.app-head');
+    const named = (name: string) => {
+      const h = head();
+      expect(h, 'the header is there').not.toBeNull();
+      // First on the screen, inside the partner's neutral box: the tile, then the name and website, then the pill.
+      expect(h?.parentElement?.firstElementChild).toBe(h);
+      expect(h?.querySelector(':scope > .app-tile')?.getAttribute('aria-hidden')).toBe('true');
+      expect(h?.querySelector(':scope > .who > p.app-name')?.textContent).toBe(`From ${name}`);
+      expect(h?.querySelector(':scope > .who > p.app-name strong')?.textContent).toBe(name);
+      expect(h?.querySelector(':scope > .who')?.textContent).toContain(PARTNER);
+    };
+
+    it('a request, one that is queued, out of policy or paused, and one it can’t read: the app named, with its website', () => {
+      for (const r of [evmRequest(), evmRequest({ position: 2, queued: 3 }), evmRequest({ autoApprove: { label: 'Swaps', active: true, reason: 'daily_count_reached' } }), evmRequest({ autoApprovePaused: true }), evmRequest({ bytes: new Uint8Array([0x02, 0xc0]) })]) {
+        send(r);
+        named('Partner App');
+      }
+      // The pill only while more are waiting.
+      send(evmRequest());
+      expect(head()?.querySelector('.queue-pill')).toBeNull();
+      send(evmRequest({ position: 1, queued: 2 }));
+      expect(head()?.querySelector('.queue-pill')?.textContent).toBe('Request 1 of 2');
+    });
+
+    it('the tile: the name’s first letter or digit, capitalised; a plain mark for "Unnamed app" or a name that starts otherwise', () => {
+      const tile = () => head()?.querySelector('.app-tile');
+      send(evmRequest({ appName: 'coffee Club' }));
+      expect(tile()?.textContent).toBe('C');
+      expect(tile()?.classList.contains('no-letter')).toBe(false);
+      send(evmRequest({ appName: 'élan' }));
+      expect(tile()?.textContent).toBe('É');
+      send(evmRequest({ appName: '7 Seas' }));
+      expect(tile()?.textContent).toBe('7');
+      for (const appName of ['★ Stars', '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23']) {
+        send(evmRequest({ appName }));
+        expect(head()?.querySelector('p.app-name strong')?.textContent, appName).toBe(appName.startsWith('0x') ? 'Unnamed app' : appName);
+        expect(tile()?.textContent, appName).toBe('');
+        expect(tile()?.classList.contains('no-letter')).toBe(true);
+        expect(tile()?.querySelector('svg')).not.toBeNull();
+      }
+      named('Unnamed app');
+    });
+
+    it('a logo sits inside the tile, inside the box, at the page’s fixed size; one that fails to load leaves the letter', () => {
+      page.stop();
+      resetDom();
+      start({ ...ENV, filesOrigin: FILES });
+      send(evmRequest({ logoUrl: LOGO }));
+      const img = document.querySelector('img.app-logo')!;
+      expect(img.parentElement?.matches('header.app.app-head > .app-tile')).toBe(true);
+      expect([img.getAttribute('width'), img.getAttribute('height'), img.getAttribute('alt')]).toEqual(['32', '32', '']);
+      expect(img.parentElement?.textContent).toBe('P');
+      img.dispatchEvent(new Event('error'));
+      expect(document.querySelector('img.app-logo')).toBeNull();
+      expect(head()?.querySelector('.app-tile')?.textContent).toBe('P');
+    });
+
+    it('the consent window keeps its header (not in this pass)', () => {
+      send(consentRequest());
+      expect(document.querySelector('header.app.app-head')).toBeNull();
+      expect(document.querySelector('header.app > p')?.textContent).toBe('From Partner App');
+    });
   });
 
   it('batch C15: shows the session’s Support ID, as text, in the details right after the whole account (D808, D859); none without one', () => {
@@ -876,7 +944,7 @@ describe('/approve', () => {
         expect(pageText()).not.toContain(TEST_APP_NOTE);
       }
       expect(NO_NETWORK_TEST_APP_NOTE).toBe(
-        'This app is a test version, but your signature counts on every network, real-money ones included. Sign only if you agree with what the message says, and don’t keep real money in this account.',
+        'Test app, but your signature counts on every network, real-money ones included. Sign only if you agree with what the message says, and don’t keep real money in this account.',
       );
     });
 
@@ -938,7 +1006,7 @@ describe('/approve', () => {
         }
       }
       expect(UNREADABLE_NO_NETWORK_NOTE).toBe('Your signature counts on every network, real-money ones included. Sign only if you know why you’re signing it.');
-      expect(UNREADABLE_NO_NETWORK_TEST_APP_NOTE).toBe('This app is a test version, but your signature counts on every network, real-money ones included. Sign only if you know why you’re signing it, and don’t keep real money in this account.');
+      expect(UNREADABLE_NO_NETWORK_TEST_APP_NOTE).toBe('Test app, but your signature counts on every network, real-money ones included. Sign only if you know why you’re signing it, and don’t keep real money in this account.');
     });
 
     it('a readable message has no amber box and no raw form (unchanged)', () => {
@@ -1003,7 +1071,7 @@ describe('/approve', () => {
 
   it('shows why a request was not auto-approved, and "Stop auto-approving" while a consent is active', () => {
     send(evmRequest({ autoApprove: { label: 'Swaps on Example', active: true, reason: 'contract_not_listed' } }));
-    expect(pageText()).toContain('Partner App usually signs these without asking, but this one is outside what you allowed, so please check it yourself. Why: it uses a program you didn’t allow.');
+    expect(pageText()).toContain('Auto-approve for Partner App didn’t cover this one, so check it yourself. Why: it uses a program you didn’t allow.');
     const stop = document.querySelector('button.link');
     expect(stop?.textContent).toBe('Stop auto-approving');
     click(stop);
@@ -1476,7 +1544,7 @@ describe('/approve after an answer (D471)', () => {
     // D970 (2026-12-07): the header says "Unnamed app"; a sentence says "This app" or "this app", in plain words. D974:
     // the title doesn't name the app (the header does).
     expect(document.querySelector('h2.summary-headline')?.textContent).toBe('Send 1 ETH to your account');
-    expect(document.querySelector('p.note.out-of-policy')?.textContent).toMatch(/^This app usually signs these without asking/u);
+    expect(document.querySelector('p.note.out-of-policy')?.textContent).toMatch(/^Auto-approve for this app didn’t cover this one/u);
     expect(document.querySelector('p.note.out-of-policy strong')).toBeNull();
     expect(document.body.innerHTML).not.toContain('9f1e');
     // Only the name shown changed: Approve answers with the digest of the request itself.
@@ -2004,7 +2072,7 @@ describe('/approve opened by the partner page in the click (D99)', () => {
   it('shows and answers a request from the authenticated vault frame exactly as when the vault opened it', () => {
     const r = evmRequest({ position: 2, queued: 3 });
     send(r, ENV.vaultOrigin, vaultFrame);
-    expect(pageText()).toContain('Request 2 of 3 from Partner App');
+    expect(document.querySelector('header.app p.queue-pill')?.textContent).toBe('Request 2 of 3');
     arm();
     click(primary());
     const [result] = results();
@@ -2268,7 +2336,7 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
     });
     send(baseRequest());
     expect(pageText()).toContain(MAINNET_DEMO_BANNER);
-    expect(pageText()).toContain('This can move about $8.01, fees included. Journear’s limit is $9.99 each time.');
+    expect(pageText()).toContain('This can move about $8.01 with fees. Journear’s limit is $9.99 each time.');
     expect(pageText()).not.toContain(TEST_APP_NOTE);
     expect(document.querySelector('.mainnet-demo')?.getAttribute('role')).toBe('alert');
     await settle();
@@ -2336,7 +2404,7 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
       startDemo(balances);
       send(baseRequest({ demoPrices: LIVE_PRICES }));
       // 0.001 ETH at $2,251.7985, plus the 100,000 wei fee: $2.2517985…
-      expect(pageText()).toContain('This can move about $2.26, fees included. Journear’s limit is $9.99 each time.');
+      expect(pageText()).toContain('This can move about $2.26 with fees. Journear’s limit is $9.99 each time.');
       await settle();
       expect(pageText()).toContain('This account holds about $4.28.');
     });

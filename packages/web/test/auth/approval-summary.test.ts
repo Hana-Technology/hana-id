@@ -141,7 +141,7 @@ describe('warnings are never folded', () => {
     const el = render(evm({ to: TOKEN, value: '0x0', data: approveData(2n ** 256n - 1n) }));
     const w = el.querySelector('p.summary-warning.unlimited-spend');
     expect(w?.closest('.danger-box')?.classList.contains('jp-alert-danger')).toBe(true);
-    expect(shownText(w)).toContain(`This lets ${shortId(SPENDER)} (not checked by Journear) take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later, with no limit`);
+    expect(shownText(w)).toContain(`No limit. ${shortId(SPENDER)} (not checked by Journear) could take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later`);
     expect(folded(w)).toBe(false);
     expect(details(el)?.open).toBe(false);
   });
@@ -575,7 +575,7 @@ describe('D859: addresses and keys in sentences: short there, whole once in thei
 
 describe('the renderer’s own fixed texts claim no zero cost (review of PR 80)', () => {
   it('every fixed note, row and banner passes the zero-cost scan', () => {
-    const fixed = [NEAR_DELEGATE_NONE, NEAR_DELEGATE_NONE_TOKENS, UNREADABLE_NO_NETWORK_NOTE, NEAR_OWN_CONTRACT_TOTAL, NEAR_SENT_FOR_YOU, NEAR_DELEGATE_HEADING, summaryString(NEAR_DELEGATE_NOTES.relayer, 'Partner App'), NEAR_DELEGATE_NOTES.network('testnet'), NEAR_DELEGATE_NOTES.network('mainnet'), NO_NETWORK_NOTE, TYPED_DATA_NO_CHAIN, ACCOUNT_CONTROL_BANNER, NEAR_ACCOUNT_CONTROL_BANNER, TEST_APP_NOTE, TEST_APP_DEMO_NOTE, MAINNET_DEMO_BANNER, MAINNET_DEMO_WHY, OUT_OF_POLICY_TEXT, overflowNote(10)];
+    const fixed = [NEAR_DELEGATE_NONE, NEAR_DELEGATE_NONE_TOKENS, UNREADABLE_NO_NETWORK_NOTE, NEAR_OWN_CONTRACT_TOTAL, NEAR_SENT_FOR_YOU, NEAR_DELEGATE_HEADING, summaryString(NEAR_DELEGATE_NOTES.relayer, 'Partner App'), NEAR_DELEGATE_NOTES.network('testnet'), NEAR_DELEGATE_NOTES.network('mainnet'), NO_NETWORK_NOTE, TYPED_DATA_NO_CHAIN, ACCOUNT_CONTROL_BANNER, NEAR_ACCOUNT_CONTROL_BANNER, TEST_APP_NOTE, TEST_APP_DEMO_NOTE, MAINNET_DEMO_BANNER, MAINNET_DEMO_WHY, OUT_OF_POLICY_TEXT.join('Partner App'), overflowNote(10)];
     for (const t of fixed) expect(ZERO_COST.test(t), t).toBe(false);
     // The test-app note claims no more than holds: it doesn't promise nothing is approved on a real network.
     // D974: the shorter wording; it still says test money only and not to keep real money there.

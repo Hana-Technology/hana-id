@@ -115,7 +115,7 @@ test('warnings stay visible while the details are closed (an unlimited ERC-20 ap
   const popup = await popupFor(page, 'approve', 'ethSignTx', evmTx({ to: TOKEN, value: 0n, data: call('approve(address,uint256)', SPENDER, 2n ** 256n - 1n) }));
   await expect(details(popup)).not.toHaveAttribute('open', '');
   await expect(popup.locator('p.summary-warning.unlimited-spend')).toBeVisible();
-  await expect(popup.locator('p.summary-warning.unlimited-spend')).toContainText(`This lets ${short(SPENDER)} (not checked by Journear) take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later, with no limit`);
+  await expect(popup.locator('p.summary-warning.unlimited-spend')).toContainText(`No limit. ${short(SPENDER)} (not checked by Journear) could take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later`);
 });
 
 test('raw signing: folded like any other request, the red risk line in view (D810)', async ({ page, browserName }) => {
@@ -278,7 +278,7 @@ test('a sponsored action: the calls’ own summary and warnings, the fee line, t
 
   // An unlimited approve, first time: as alarming as unsponsored, plus the fee line and the setup note.
   await injectSponsored(popup, subject({ authNonce: 0n, calls: [{ to: TOKEN, value: 0n, data: call('approve(address,uint256)', SPENDER, 2n ** 256n - 1n) as `0x${string}` }] }));
-  await expect(popup.locator('.danger-box p.risk-lead.summary-warning.unlimited-spend')).toContainText(`This lets ${short(SPENDER)} (not checked by Journear) take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later, with no limit`);
+  await expect(popup.locator('.danger-box p.risk-lead.summary-warning.unlimited-spend')).toContainText(`No limit. ${short(SPENDER)} (not checked by Journear) could take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later`);
   await expect(popup.locator('.warning-box p.risk-lead.account-setup')).toHaveText(setup);
 
   // Another relayer than the build's: refused, no Approve.
@@ -360,7 +360,7 @@ test('D886: a message comes right after the headline, then one note about networ
       'Sign a message',
       'The message',
       'Sign in to Stamp Trail',
-      'This app is a test version, but your signature counts on every network, real-money ones included. Sign only if you agree with what the message says, and don’t keep real money in this account.',
+      'Test app, but your signature counts on every network, real-money ones included. Sign only if you agree with what the message says, and don’t keep real money in this account.',
     ]);
     await expect(popup.getByText('test money only', { exact: false })).toHaveCount(0);
     await done(page, popup, name);
@@ -375,7 +375,7 @@ test('D886: a message comes right after the headline, then one note about networ
       'Journear can’t read this message, so it’s shown below in its raw form. Approve only if you expected this from E2E Partner.',
       'The message',
       /^0x[0-9a-f]+$/u,
-      'This app is a test version, but your signature counts on every network, real-money ones included. Sign only if you know why you’re signing it, and don’t keep real money in this account.',
+      'Test app, but your signature counts on every network, real-money ones included. Sign only if you know why you’re signing it, and don’t keep real money in this account.',
     ]);
     await expect(popup.getByText('isn’t readable text', { exact: false })).toHaveCount(0);
     await done(page, popup, name);

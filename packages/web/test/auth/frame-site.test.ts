@@ -269,7 +269,11 @@ describe('the approval window (/approve)', () => {
   });
   afterEach(() => page.stop());
   const send = (m: unknown) => win.message(m, ENV.vaultOrigin, vault);
-  const box = () => [...document.querySelector('header.app')!.children].map(text);
+  // The request window's header (D974's second pass): the lines beside the app's tile; the consent window's, as before.
+  const box = () => {
+    const h = document.querySelector('header.app')!;
+    return [...(h.querySelector(':scope > .who')?.children ?? h.children)].map(text);
+  };
 
   it('the validators take the field on a request and the consent screen, and only of its shape', () => {
     for (const [m, t] of [[evmRequest, 'hana:approve-request'], [consentRequest, 'hana:consent-request']] as const) {

@@ -135,7 +135,7 @@ describe('a sponsored action’s window', () => {
   it('an unlimited approve inside a sponsored batch: the red warning leads, the setup note in the amber box', () => {
     const el = render(decodeSponsored({ authNonce: 0n, calls: [sponsoredCall(TOKEN, APPROVE_MAX)] }));
     expect(shownText(el.querySelector('.danger-box p.risk-lead.summary-warning.unlimited-spend'))).toBe(
-      `This lets ${shortId(SPENDER)} (not checked by Journear) take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later, with no limit. Approve only if you trust them completely.`,
+      `No limit. ${shortId(SPENDER)} (not checked by Journear) could take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later. Approve only if you trust them completely.`,
     );
     expect(el.querySelector('.warning-box p.risk-lead')?.textContent).toBe(SETUP);
     // The red box comes right under the headline, the amber one right under it (D974: both before the facts).

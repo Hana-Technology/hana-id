@@ -35,7 +35,7 @@ test('a demo app signs a small Stellar public-network payment behind the red ban
   await runAction(page, 'sig', 'stellarSignPubnet', '2');
   const popup = await clickLauncher(page, 'Review in Journear Passport');
   await expect(popup.getByText('Real money, test system: you could lose it.')).toBeVisible();
-  await expect(popup.getByText('This can move about $2.01, fees included. Journear’s limit is $9.99 each time.')).toBeVisible();
+  await expect(popup.getByText('This can move about $2.01 with fees. Journear’s limit is $9.99 each time.')).toBeVisible();
   await expect(popup.getByText('This account holds about $25.00. Keep less than $10.00 here and move the rest out.')).toBeVisible();
   await shot(popup, 'mainnet-1-approval-banner', browserName);
   await approve(popup);

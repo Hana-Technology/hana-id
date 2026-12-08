@@ -14,7 +14,8 @@ export const MAX_TGAS = 300;
  * burnt; docs/batch-b-spec.md, "Cost and latency"). The session and link values cover issuer keys of 4096 bits, the
  * largest the contract accepts (D155, measured in the sandbox: docs/contract-interface.md "Gas of the email login
  * calls"): create_session 100 (68.8 burnt at 4096 bits), create_session_and_derive 150 (≈ 89 needed), link_identity
- * 250, cancel_link and unlink_identity 150; a linked login is LINKED_LOGIN_TGAS. Values stay numeric literals, with no
+ * 250, cancel_link and unlink_identity 150; a linked login is LINKED_LOGIN_TGAS. record_wallet_fingerprints (contract v5,
+ * D982) 30: ≈ 3.4 Tgas used for 3 entries in the sandbox (docs/contract-interface.md "Wallet fingerprints"). Values stay numeric literals, with no
  * comments inside the table: contracts/integration-tests parses it.
  */
 export const DEFAULT_GAS_TGAS: Readonly<Record<RelayMethod, number>> = {
@@ -30,6 +31,7 @@ export const DEFAULT_GAS_TGAS: Readonly<Record<RelayMethod, number>> = {
   link_identity: 250,
   cancel_link: 150,
   unlink_identity: 150,
+  record_wallet_fingerprints: 30,
 };
 
 /**

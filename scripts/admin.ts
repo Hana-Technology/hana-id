@@ -44,7 +44,7 @@ import {
 } from './lib/admin-apps.ts';
 import { LEAD_TIMES_SQL, type ObservationRow, leadTimesReport } from './lib/admin-lead-times.ts';
 import { appSettings, defaultAppSettingsDeps, settingsAppArg } from './lib/admin-settings.ts';
-import { type InstantSigninDeps, contractHasFingerprintViews, instantSigninRelease, instantSigninSet, instantSigninStatus, parseOnOff, parseReason } from './lib/admin-instant-signin.ts';
+import { type InstantSigninDeps, type RelayerKeyEntry, contractHasFingerprintViews, instantSigninRelease, instantSigninSet, instantSigninStatus, parseOnOff, parseReason } from './lib/admin-instant-signin.ts';
 import { CliError, parseCli, run } from './lib/cli.ts';
 import { scopeRegister } from './lib/admin-scope.ts';
 import { scopeAddEmailClient } from './lib/admin-email-client.ts';
@@ -435,6 +435,7 @@ async function main(): Promise<void> {
       const deps: InstantSigninDeps = {
         d1: (statement) => d1Execute(m, statement, { remote }),
         contractHasViews: () => contractHasFingerprintViews(new NearRpc(m.rpc), m.signer),
+        relayerKeys: () => new NearRpc(m.rpc).accessKeys(m.relayer) as Promise<RelayerKeyEntry[]>,
         now: () => Date.now(),
         log: (line) => console.log(line),
         actor: ids.actor,

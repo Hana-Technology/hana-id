@@ -8,6 +8,7 @@ import { RateLimiter } from '../src/rate-limiter.ts';
 import worker from '../src/index.ts';
 import { ckdPayload, createProofPayload, revokePayload, sessionMessage, sessionNonce } from '../src/session-crypto.ts';
 import { NearMock, type RsaSigner, rsaSigner } from './near-mock.ts';
+import { FINGERPRINT_CHAINS, FINGERPRINT_DERIVATION_VERSIONS, FINGERPRINT_GENERATION, type FingerprintChain, verifyWalletFingerprintWrite } from '@hana-id/core/wallet-fingerprint';
 
 export const GOOGLE_ISS = 'https://accounts.google.com';
 export const ORIGIN = 'https://wallet.example.com';
@@ -260,6 +261,13 @@ export interface Chain extends NearMock {
    * the chain has the fingerprint methods; a test may set or delete one (a deleted one is a session opened by v1 code).
    */
   opened: Map<string, number>;
+  /**
+   * Contract v5's wallet fingerprints (D982, PR 244), by `path|derivation_version`: chain → the 32-byte entry. Written
+   * only by a successful `record_wallet_fingerprints`, never changed or deleted.
+   */
+  fingerprints: Map<string, Map<string, number[]>>;
+  /** The events a successful `record_wallet_fingerprints` logged, in order (none for a call that panicked). */
+  fingerprintEvents: { event: 'wallet_fingerprint_recorded' | 'wallet_fingerprint_refused'; data: Record<string, unknown> }[];
 }
 
 /**
@@ -286,6 +294,8 @@ export function chain(clients: Record<string, string> = {}, opts: { shared?: str
     activeKids: new Set([google.jwk.kid]),
     paused: false,
     opened: new Map<string, number>(),
+    fingerprints: new Map<string, Map<string, number[]>>(),
+    fingerprintEvents: [] as Chain['fingerprintEvents'],
   });
   near.jwks = { keys: [google.jwk] };
   near.views.get_issuer = (a) => (a.provider === 'google' ? { provider: 'google', iss_values: [GOOGLE_ISS, 'accounts.google.com'], kids: [...near.activeKids] } : null);
@@ -336,6 +346,70 @@ export function chain(clients: Record<string, string> = {}, opts: { shared?: str
       if (!s || s.revoked || Date.now() >= (s.expires_at_ms as number)) return null;
       return near.opened.get(k) ?? null;
     };
+    // get_wallet_fingerprints (PR 244, fingerprints.rs): `Invalid path` for anything but scope#provider#sub#key_index
+    // (key_index plain decimal below 2^31); generation 1; the entries in the fixed chain order, [] when there are none.
+    near.views.get_wallet_fingerprints = (a) => {
+      const path = a.path as string;
+      const parts = typeof path === 'string' ? path.split('#') : [];
+      if (parts.length !== 4 || !parts[0] || !/^[a-z][a-z0-9_-]{0,31}$/u.test(parts[1]!) || !parts[2] || !/^(?:0|[1-9]\d{0,9})$/u.test(parts[3]!) || Number(parts[3]) >= 2 ** 31) throw new Error('Invalid path');
+      const stored = near.fingerprints.get(`${path}|${a.derivation_version as number}`) ?? new Map<string, number[]>();
+      return { generation: FINGERPRINT_GENERATION, entries: FINGERPRINT_CHAINS.filter((c) => stored.has(c)).map((c) => ({ chain: c, entry: stored.get(c)! })) };
+    };
+    // record_wallet_fingerprints (PR 244): the contract's checks in its order, each a panic (so nothing is written and
+    // nothing logged); then each entry `recorded`, `same` or `different`, written once; the events only on success.
+    near.contract.record_wallet_fingerprints = (a) => {
+      if (near.paused) throw new Error('Paused');
+      const k = JSON.stringify(a.session_public_key);
+      const s = near.sessions.get(k);
+      if (!s || s.revoked) throw new Error('No such session');
+      if (Date.now() >= (s.expires_at_ms as number)) throw new Error('Session expired');
+      if ((s.used as number) < 1) throw new Error('Session has not been used');
+      const dv = a.derivation_version as number;
+      if (!(FINGERPRINT_DERIVATION_VERSIONS as readonly number[]).includes(dv)) throw new Error('Unknown derivation version');
+      const entries = a.entries as { chain: string; entry: number[] }[];
+      if (!Array.isArray(entries) || entries.length < 1 || entries.length > 3) throw new Error('A write carries 1 to 3 entries');
+      let last = -1;
+      const seen = new Set<string>();
+      for (const e of entries) {
+        const i = (FINGERPRINT_CHAINS as readonly string[]).indexOf(e.chain);
+        if (i < 0) throw new Error('Unknown chain');
+        if (seen.has(e.chain)) throw new Error('A chain appears twice');
+        if (i < last) throw new Error('Entries out of order (stellar, evm, near)');
+        if (!Array.isArray(e.entry) || e.entry.length !== 32) throw new Error('Failed to deserialize input from JSON');
+        if (e.entry.every((b) => b === 0)) throw new Error("An entry can't be all zeros");
+        seen.add(e.chain);
+        last = i;
+      }
+      if (!Array.isArray(a.signature) || (a.signature as number[]).length !== 64) throw new Error('Signature must be 64 bytes');
+      const path = s.path as string;
+      const write = { signer: env.SIGNER_ACCOUNT, path, generation: FINGERPRINT_GENERATION, derivationVersion: dv, entries: entries.map((e) => ({ chain: e.chain as FingerprintChain, entry: Uint8Array.from(e.entry) })) };
+      if (!verifyWalletFingerprintWrite(Uint8Array.from(a.session_public_key as number[]), write, Uint8Array.from(a.signature as number[]))) throw new Error('Invalid session signature');
+      const key = `${path}|${dv}`;
+      const stored = new Map(near.fingerprints.get(key) ?? []);
+      const keyIndex = Number(path.split('#')[3]);
+      const results: string[] = [];
+      const events: Chain['fingerprintEvents'] = [];
+      for (const e of entries) {
+        const have = stored.get(e.chain);
+        const data = { identity_key: '<hex>', key_index: keyIndex, generation: FINGERPRINT_GENERATION, derivation_version: dv, chain: e.chain };
+        if (!have) {
+          stored.set(e.chain, [...e.entry]);
+          results.push('recorded');
+          events.push({ event: 'wallet_fingerprint_recorded', data });
+        } else if (have.every((b, j) => b === e.entry[j])) results.push('same');
+        else {
+          results.push('different');
+          events.push({ event: 'wallet_fingerprint_refused', data });
+        }
+      }
+      // The last step: state and events together (a panic above leaves both untouched).
+      near.fingerprints.set(key, stored);
+      near.fingerprintEvents.push(...events);
+      return results;
+    };
+  } else {
+    // A v4 contract has no such method: the call fails in the signer's receipt.
+    near.contract.record_wallet_fingerprints = () => ({ Failure: { ActionError: { index: 0, kind: { FunctionCallError: { MethodResolveError: 'MethodNotFound' } } } } });
   }
   /** The contract's live_session: the stored session unless missing or revoked. */
   const live = (a: Record<string, unknown>): Record<string, unknown> => {

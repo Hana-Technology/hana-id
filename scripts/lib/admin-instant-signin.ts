@@ -12,7 +12,10 @@
 //
 // `on` checks first, refusing with the reason: migration 0040 applied; no `disputed` row (withdrawals were held:
 // resolve them with the playbook "Instant sign-in: withdrawals held" first); the env's contract has the fingerprint
-// views (a v5 contract); and it releases the env-wide withdrawal hold (`*`) in the same transaction. Off never checks
+// views (a v5 contract); every session-pool relayer key may call `record_wallet_fingerprints` (the access-key change:
+// `deploy-contract <env> --yes` swaps the keys; before it, a relay of the write would be refused by its key and cost a
+// nonce, so the API never sends one either, apps/api/src/fingerprints/pool.ts); and it releases the env-wide
+// withdrawal hold (`*`) in the same transaction. Off never checks
 // anything: it must always work. The API sets the switch off by itself when withdrawals cross the env-wide hold rule;
 // only this command sets it on. `release` refuses while the scope has a `disputed` row; it never touches the env's hold.
 import type { Manifest } from '@hana-id/env';
@@ -26,6 +29,8 @@ export interface InstantSigninDeps {
   d1: (statement: string) => Record<string, unknown>[];
   /** True when the env's signer has `get_session_opened` (v5), false when the method is missing; throws when unreadable. */
   contractHasViews: () => Promise<boolean>;
+  /** The relayer account's access keys (`view_access_key_list`); throws when unreadable. */
+  relayerKeys: () => Promise<RelayerKeyEntry[]>;
   now: () => number;
   log: (line: string) => void;
   actor: CliActor;
@@ -33,6 +38,30 @@ export interface InstantSigninDeps {
 }
 
 const REASON_MAX = 500;
+
+/** The fingerprint write the session pool relays (contract v5, D982). */
+export const WRITE_METHOD = 'record_wallet_fingerprints';
+
+/** One entry of `view_access_key_list`. */
+export interface RelayerKeyEntry {
+  public_key: string;
+  access_key: { permission: 'FullAccess' | { FunctionCall: { receiver_id: string; method_names: string[] } } };
+}
+
+/**
+ * The session-pool keys (function-call keys for the signer that may call `derive_key`, as the watchdog classifies them)
+ * that can't call `record_wallet_fingerprints` yet, or null when there is at least one key and every one can. From the
+ * public key list only: no secret is read.
+ */
+export function sessionKeysMissingWrite(keys: readonly RelayerKeyEntry[], signer: string): string[] | null {
+  const session = keys.flatMap((k) => {
+    const p = k.access_key.permission;
+    return p !== 'FullAccess' && p.FunctionCall.receiver_id === signer && p.FunctionCall.method_names.includes('derive_key') ? [{ key: k.public_key, methods: p.FunctionCall.method_names }] : [];
+  });
+  if (session.length === 0) return ['(no session-pool key on the relayer account)'];
+  const missing = session.filter((s) => !s.methods.includes(WRITE_METHOD)).map((s) => s.key);
+  return missing.length ? missing : null;
+}
 
 /**
  * Whether the env's signer has the fingerprint views: `get_session_opened` for an all-zero key answers null on v5 and
@@ -128,6 +157,14 @@ export async function instantSigninStatus(m: Pick<Manifest, 'name' | 'signer'>, 
     views = 'unknown (the RPC did not answer)';
   }
   deps.log(`  contract has the fingerprint views: ${views}`);
+  let keys: string;
+  try {
+    const missing = sessionKeysMissingWrite(await deps.relayerKeys(), m.signer);
+    keys = missing ? `no (${missing.join(', ')}: run deploy-contract ${m.name} --yes, docs/operations.md "Instant sign-in")` : 'yes';
+  } catch {
+    keys = 'unknown (the RPC did not answer)';
+  }
+  deps.log(`  session-pool keys can relay the write: ${keys}`);
   const audit = deps.d1(AUDIT_SQL) as unknown as { at: number; name: string; value: number; actor: string; reason: string }[];
   if (audit.length) deps.log('  latest changes:');
   for (const a of audit) deps.log(`    ${at(Number(a.at))} ${a.name} → ${Number(a.value) === 1 ? 'on' : 'off'} by ${a.actor}: ${a.reason}`);
@@ -138,7 +175,7 @@ export async function instantSigninStatus(m: Pick<Manifest, 'name' | 'signer'>, 
  * Returns whether it wrote.
  */
 export async function instantSigninSet(
-  m: Pick<Manifest, 'name'>,
+  m: Pick<Manifest, 'name' | 'signer'>,
   name: EnvSwitch,
   on: boolean,
   opts: { reason: string; yes: boolean; where: string },
@@ -158,6 +195,17 @@ export async function instantSigninSet(
       throw new CliError("Could not read the env's contract: try again (instant sign-in is turned on only once the contract is known to have the fingerprint views)");
     }
     if (!views) throw new CliError(`The env's contract has no fingerprint views (it is before v5): upgrade the contract first (docs/operations.md "Instant sign-in")`);
+    let missing: string[] | null;
+    try {
+      missing = sessionKeysMissingWrite(await deps.relayerKeys(), m.signer);
+    } catch {
+      throw new CliError("Could not read the relayer account's keys: try again (instant sign-in is turned on only once every session-pool key can relay the write)");
+    }
+    if (missing) {
+      throw new CliError(
+        `The session-pool relayer keys can't relay ${WRITE_METHOD} yet (${missing.join(', ')}): run deploy-contract ${m.name}, check its plan swaps them, then deploy-contract ${m.name} --yes (docs/operations.md "Instant sign-in")`,
+      );
+    }
   }
   if (current === on) {
     deps.log(`${label} in ${m.name}: already ${on ? 'on' : 'off'}, nothing written`);

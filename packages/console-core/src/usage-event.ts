@@ -9,8 +9,10 @@ import { requestId } from './types.ts';
  * `home_login`: a Hana Home derive that reached the relay (migrations-usage 0008). It names a scope and no app.
  * `home_link_cancel`: Passport Home's cancel of a waiting link that reached the relay (D902, migrations-usage 0011),
  * relayed from the session pool and written for Journear's own org. It names a scope and no app.
+ * `wallet_fingerprints`: instant sign-in's fingerprint write that reached the relay (D982, migrations-usage 0012), relayed
+ * from the session pool for the app whose vault sent it: it names the app.
  */
-export const USAGE_ENDPOINTS = ['login', 'session', 'derive', 'revoke', 'unlock', 'owner_action', 'link', 'link_cancel', 'link_unlink', 'home_login', 'home_link_cancel'] as const;
+export const USAGE_ENDPOINTS = ['login', 'session', 'derive', 'revoke', 'unlock', 'owner_action', 'link', 'link_cancel', 'link_unlink', 'home_login', 'home_link_cancel', 'wallet_fingerprints'] as const;
 /** Endpoints whose events name a scope and no app (`app_id` null): an owner action, a Hana Home derive and a Home link cancel. */
 export const APPLESS_ENDPOINTS = ['owner_action', 'home_login', 'home_link_cancel'] as const;
 export const USAGE_OUTCOMES = ['ok', 'rejected', 'error'] as const;

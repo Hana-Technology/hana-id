@@ -5,6 +5,7 @@
 // A contract before v5 has neither: a view answers `MethodNotFound`, and a call to a missing change method still costs
 // its gas. So the API asks first (`fingerprintsSupported`, cached) and does nothing on chain for instant sign-in until
 // the contract has the views: no fingerprint row, no relay, no confirm (a v4 signer behaves exactly as today).
+import { FINGERPRINT_CHAINS, FINGERPRINT_ENTRY_BYTES, type FingerprintChain, isFingerprintChain } from '@hana-id/core/wallet-fingerprint';
 import type { Env } from '../env.ts';
 import { nearRpc } from '../near/rpc.ts';
 
@@ -51,4 +52,23 @@ export async function readSessionOpened(env: Env, sessionPublicKey: Uint8Array):
   if (raw === null) return null;
   if (!Number.isSafeInteger(raw) || (raw as number) < 0) throw new FingerprintViewError('get_session_opened');
   return raw as number;
+}
+
+/**
+ * The entries on chain for `path` at `derivationVersion` (the contract's current generation): chain → 32 bytes. Throws
+ * on a failed read or a malformed answer (the caller then relays nothing for this request).
+ */
+export async function readWalletFingerprints(env: Env, path: string, derivationVersion: number): Promise<{ generation: number; entries: Map<FingerprintChain, Uint8Array> }> {
+  const raw = await nearRpc(env).view<unknown>(env.SIGNER_ACCOUNT, 'get_wallet_fingerprints', { path, derivation_version: derivationVersion });
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new FingerprintViewError('get_wallet_fingerprints');
+  const o = raw as { generation?: unknown; entries?: unknown };
+  if (!Number.isSafeInteger(o.generation) || (o.generation as number) < 1 || !Array.isArray(o.entries) || o.entries.length > FINGERPRINT_CHAINS.length) throw new FingerprintViewError('get_wallet_fingerprints');
+  const entries = new Map<FingerprintChain, Uint8Array>();
+  for (const e of o.entries as unknown[]) {
+    const x = e as { chain?: unknown; entry?: unknown };
+    if (typeof e !== 'object' || e === null || !isFingerprintChain(x.chain) || entries.has(x.chain)) throw new FingerprintViewError('get_wallet_fingerprints entry');
+    if (!Array.isArray(x.entry) || x.entry.length !== FINGERPRINT_ENTRY_BYTES || !x.entry.every((b) => Number.isInteger(b) && b >= 0 && b <= 255)) throw new FingerprintViewError('get_wallet_fingerprints entry');
+    entries.set(x.chain, Uint8Array.from(x.entry as number[]));
+  }
+  return { generation: o.generation as number, entries };
 }

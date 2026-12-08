@@ -1968,15 +1968,12 @@ export const isRealTokenLine = (line: SummaryText, id: string): boolean =>
   line.length === 3 && typeof line[0] === 'string' && line[0].startsWith('This is the real ') && typeof line[1] !== 'string' && line[1]?.kind === 'code' && line[1].role === 'token' && line[1].text === id && line[2] === ').';
 
 /**
- * D974 (phase 0): what a request moves or allows, read exactly from the decoded bytes. The rule: the rows are the
- * complete set of what the request moves or allows, or their incompleteness is stated ("and maybe more") under the red or
- * amber line that says Journear can't check the call; otherwise there are none and the window reads as before. So:
- * an EVM send of the network's coin; an ERC-20 `transfer` (a listed token by its symbol, any other as units); an ERC-20
- * `approve` of a listed token; NEAR transfers; one standard `ft_transfer`; a Stellar payment from the user's account, or a
- * path payment from and to it; and coin (more than NEAR's one-yoctoNEAR security deposit) sent with a call Journear can't read ("and
- * maybe more", only with its `cannot_explain` line). A call Journear reads that moves tokens, collectibles or permissions
- * it doesn't model here (`transferFrom`, `setApprovalForAll`, `ft_transfer_call`, `nft_transfer`, …) gets none. The
- * summary's text is unchanged: the movements are beside it.
+ * D974 (phase 0 and its second pass): what a request moves or allows, read exactly from the decoded bytes. The rule:
+ * the rows are the complete set of what the request moves or allows, or their incompleteness is stated ("and maybe
+ * more") under the red or amber line that says Journear can't check the call; otherwise there are none and the window
+ * reads as before. What is modelled is in `exactMovement` and its helpers (`evmCallMovements`, `typedDataMovements`,
+ * `stellarOpMovements`, `nearMovements`): each returns null for anything it doesn't model exactly, and one null step
+ * drops the whole card. The summary's text is unchanged: the movements are beside it.
  */
 function withMovements(s: ApprovalSummary, decoded: DecodedApproval, ctx: SummaryContext): ApprovalSummary {
   const movements = exactMovement(decoded, ctx.address);

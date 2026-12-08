@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-07 (approval window layout; address-like names, frozen org; mismatch warnings; auto-approve paused line; account() after removal; not deployed), SDK 0.5.3.
+Last verified against code: 2026-12-08 (approval window header and card rows; address-like names, frozen org; mismatch warnings; auto-approve paused line; not deployed), SDK 0.5.3.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -300,8 +300,11 @@ fields, below), and nothing the SDK does changed. One sentence for your users ch
   nothing was signed or sent, and the user is still signed in.
 - Added, types only: in `@hana-id/core/decode`, the approval summary (`ApprovalSummary`) has an optional `movements`
   list (what the approval window's "What changes" card shows), a warning (`SummaryWarning`) has optional `reason` and
-  `lead`, and there are new exports `SummaryMovement`, `summaryTitle` and `isRealTokenLine`. These describe Journear
-  Passport's own window; you don't need them, and nothing that existed changed.
+  `lead`, and there are new exports `SummaryMovement`, `summaryTitle` and `isRealTokenLine`. A `SummaryMovement`'s
+  `direction` is `'out'`, `'in'`, `'allow'` or `'arrive'` (what reaches someone else in another asset); its `token`
+  may be a collectible (`kind: 'collectible'`, with `id` and `item`), whose `amount` may be null and `unit` "item" or
+  "items"; an optional `further` marks an allowance added to an existing one. These describe Journear Passport's own
+  window; you don't need them, and nothing that existed changed.
 
 **Upgrading from 0.5.2 to 0.5.3:**
 
@@ -1028,10 +1031,14 @@ Every signing request goes through the user. The Journear Passport popup decodes
 misdescribe them. Under your app's name, logo and website it starts with one short title built only from those bytes ("Send 0.1 NEAR to
 bob.testnet", "Use stamps.testnet (collect)", "Sign a message"; your app is named in the header above, not in the
 title), any red or amber line right under it, then a "What changes" card when Journear Passport can read exactly what
-moves: "You send", "You get" or "You allow" rows (an EVM coin or ERC-20 send, an allowance of a token on Journear's
-reviewed list, NEAR transfers and `ft_transfer`, NEAR attached to a call, Stellar payments and path payments) with the
-recipient, spender or program written out whole; then the user's account, the network and the most the network fee
-can be as rows (since 2026-12-07). An address or key in a
+moves: "You send", "They get", "You get" or "You allow" rows (an EVM coin or ERC-20 send, a listed token's
+`transferFrom` from the user, an allowance of a token on Journear's reviewed list (`approve`, `increaseAllowance`,
+EIP-2612, DAI and Permit2 signatures), collectible transfers and `setApprovalForAll`, NEAR transfers, `ft_transfer`,
+`ft_transfer_call`, `nft_transfer` and `nft_approve`, NEAR attached to a call, Stellar payments, account creation,
+path payments, Soroban token transfers and approvals, several steps when each is one of these, and sponsored calls)
+with the recipient, spender or program written out whole; then the user's account, the network and the most the
+network fee can be as rows (since 2026-12-07). The window's header shows your app's logo (or its first letter in a
+tile), its name and website, and "2 of 3" when more requests are waiting. An address or key in a
 sentence is shortened (`0x3333…3333`) and written out whole once, in its own labelled row right under it (two that
 look alike are numbered "account 1", "account 2"). Every warning is
 always in view, the red ones right under that sentence: changes to who controls the account, raw signing, and any request that lets someone spend the
@@ -1085,7 +1092,7 @@ signButton.addEventListener('click', () => {
   });
   ```
 - **Sequential signatures reuse the window.** A second request while the popup is open (an approve then a swap, a
-  re-sign) goes to the same window, with its position ("Request 2 of 2"); no new popup opens.
+  re-sign) goes to the same window, with its position ("2 of 2" beside your app's name); no new popup opens.
 - **Auto-approved requests.** Under a policy the user accepted, the popup opens in the click and closes at once
   without showing anything, then the signature returns.
 - **Without a click** (a call from a timer, or after the browser dropped the gesture), nothing opens: the vault shows

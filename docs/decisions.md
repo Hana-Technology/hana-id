@@ -8011,6 +8011,10 @@ free numbers on `origin/develop` (D427 the highest: D426 the Hana brand, D427 th
   reason), so the exposure is bounded per transaction, said loudly, and confined to dev envs and staff.
 - Rejected: a per-user daily cap kept in the vault (the user, 2026-11-06: repeated tests); allowing every mainnet;
   letting partners set it; trusting the partner's RPC for the balance.
+- Amended 2026-12-08 by D974's second pass: the demo window's lines are shorter, every fact kept: "This test app uses
+  real money with Journear's test keys, which can be reset or broken. Use small amounts only." (was "…with keys from
+  Journear's test system…") and "This can move about $X with fees. Journear's limit is $9.99 each time." (was "…, fees
+  included.").
 
 ### D429. The mainnet demo's mechanics: the price table, what can be valued, the freshness and the reads
 - Date 2026-11-06 · Status: **confirmed by the user 2026-11-09, after reading the review's note** (implementation choices while building D428) · Built: as D428
@@ -9184,6 +9188,8 @@ tests). Not built. None changes a path, a key or derivation: `aud` never enters 
 - A factory upgrade that changes the derivation now refuses every Sodax deposit, not only bridges, until the formula is reviewed and rebuilt (fail closed; nothing is signed). The upgrade risk is D476's.
 
 - Note, 2026-11-09: only the vault applies the deadline's one-hour limit. The popup uses the device's clock, which could disagree and hide a swap's recipient and minimum, so it applies only the non-zero check.
+- Amended 2026-12-08 by D974's second pass: the demo window's lines quoted here are shorter (see D428's amendment);
+  the checks are unchanged.
 
 ### D493. The watchdog pins the exit list and pages on the hourly counter; an unpinned client in force pauses
 - Date 2026-11-09 · Status: decided while building, confirmed by the user 2026-11-09 · Built: `apps/watchdog/src/run.ts` `exitClients`,
@@ -12332,6 +12338,8 @@ e2e approval tests build is checked never to be that fallback, so the catch can'
 - Amended 2026-12-07 by D974: the visible line drops its bracketed reason ("Journear can't check what this does. It
   could take your money or tokens. If you're not sure, reject it."), its first sentence in bold; the reason is in the
   fold as "Why Journear can't check it: {reason}". The colours, the risk and the ending are unchanged.
+- 2026-12-08 (D974's second pass): its lines are unchanged; a request it covers still gets a card only with "and
+  maybe more" under its line. The spend lines it sits beside are shorter (D811's amendment).
 
 ### D811. Plain warnings for requests that let someone spend the user's tokens
 - Date 2026-11-17 · Status: **decided by the user 2026-11-17**; the detection rules, thresholds and wording
@@ -12374,6 +12382,12 @@ e2e approval tests build is checked never to be that fallback, so the catch can'
 - NEP-413 (amended after the security review): the headline is neutral, "{App} wants you to sign a message for
   {recipient}", with the message and the recipient lines in view.
 - Address impact: none.
+
+- Amended 2026-12-08 by D974's second pass (the Tech Lead's "go"): the same warnings in shorter sentences, every fact
+  kept, same colour and trigger: "No limit. {spender} could take all your {token}, now or later. Approve only if you
+  trust them completely." ("No real limit." for no practical limit), and "{spender} can take up to {amount}, until
+  they've used it all or you cancel it elsewhere."; the collection and NEAR `nft_approve` lines likewise. The short
+  bullets are unchanged.
 
 ### D812. The summary comes from the popup's own decode only, in core; partner text never reaches it
 - Date 2026-11-17 · Status: decided while building, **confirmed by the user 2026-11-17** · Built:
@@ -13609,6 +13623,9 @@ Current state of the delegate: `contracts/evm-delegate/README.md`, `docs/securit
   and the relayed NEAR note's "sponsored by {App}" use "sponsored", which the word list bans; both are only in the
   folded details, where the list doesn't apply. Above the fold "sponsor" and "sponsored" stay banned (the tests still
   check every main view).
+- Amended 2026-12-08 by D974's second pass: the out-of-policy note is now "Auto-approve for {App} didn't cover this
+  one, so check it yourself." (the paused line's word, D971); "with no real limit" is now "No real limit." at the start
+  of the line, the two still told apart.
 
 ### D854. Journear's demo check-in is on the verified list, and its one function reads in plain words
 - Date 2026-11-18 · Status: putting the demo `CheckIn` contract on the wallet's verified list so the demo's sponsored
@@ -16445,6 +16462,8 @@ From `next` @ 032711e8; not merged, not deployed.
     not to rely on Journear here. A known limit, unchanged and said by neither the old text nor the new: a
     `personal_sign` of a 32-byte hash can authorise something elsewhere (a hash signed as a message); amber stays
     D810's decision for every message Journear can't read.
+- Amended 2026-12-08 by D974's second pass: the test-app forms start "Test app, but …" / "Test app, so …" (was "This
+  app is a test version, but/so …"); the rest of each note is word for word.
 
 ## Journear's reviewed NEAR calls (branch `feat/near-reviewed-calls`), 2026-11-19
 
@@ -28840,3 +28859,61 @@ From `next` @ `9abc0486`; not merged, not deployed.
   published (the precedent of D881's item 8: no bump while a release isn't with partners); its release notes in
   `docs/integration.md` say it ("Added, types only").
 - Address impact: none. No path, key or derivation changes.
+- 2026-12-07: the Tech Lead's "ok as built" for phase 0 (PR 224, merged into `next` at `5f43547f`). 2026-12-08: the
+  Tech Lead's "go" on the second pass, built on `feat/approval-windows-pass2`; its sentence table and screenshots go to
+  the Tech Lead for an ok before merge. Built: `packages/core/src/decode/summary.ts` (`exactMovement` and its helpers
+  `evmCallMovements`, `typedDataMovements`, `stellarOpMovements`, `nearMovements`; `withMovements`; the spend and
+  collection lines), `packages/web/src/auth/approve-page.ts` (`requestHeader`, `OUT_OF_POLICY_TEXT`, the demo and
+  test-app notes), `auth/logo.ts` (`appTile`), `auth/render-approval.ts` (`movementsCard`, `movementRow`,
+  `MOVE_TEXT`, the message notes), `auth/css/approval.css`; tests in `approval-movements.test.ts`,
+  `approval-glance.test.ts`, `approve-page.test.ts`, `approval-glance.spec.ts`.
+  - **The header as designed** (request windows only; the consent window keeps its "From {App}" box, not in this
+    pass): a 40 px tile, then the app's name ("From " for screen readers, D970's `appTitle` and "Unnamed app"
+    unchanged) and website (and the frame line), then a "2 of 3" pill (read "Request 2 of 3") when more are waiting.
+    On every request window: queued, out of policy, paused, unreadable (the error screen too). The tile holds the
+    name's first letter or digit, capitalised, or a plain wallet mark when the name starts otherwise or is "Unnamed
+    app". A logo, when the app has one, covers the letter inside the tile: the same 256 x 256 PNG from the build's
+    files origin only (the only other origin in the page's `img-src`; `style-src 'self'`, so a partner can't style
+    it), shown at 32 px with `object-fit: contain` inside the tile's fixed 40 px border, `alt=""`, removed on error
+    (the letter shows). Its size, shape and place are fixed by the page, inside the partner's neutral box, never in
+    the warning area or Journear's own header: a logo can't take the size or place of Journear's marks or warnings.
+  - **Shorter sentences** (same trigger, colour, order and short bullets; every fact kept): a spend permission with
+    no limit: "No limit. {spender} could take all your {token}, now or later. Approve only if you trust them
+    completely." (was "This lets {spender} take all your {token}, now or later, with no limit. …"; "No real limit."
+    where it was "with no real limit"); a limited one: "{spender} can take up to {amount}, until they've used it all or
+    you cancel it elsewhere." (was "This lets {spender} take up to {amount}. The permission lasts until …"); a
+    collection: "No limit. {operator} could take all your collectibles from {collection}, now or later. …"; NEAR's
+    `nft_approve`: "{spender} can take your collectible {id} from {collection}, until they've used it or you cancel
+    it elsewhere."; the out-of-policy line: "Auto-approve for {App} didn't cover this one, so check it yourself." (was
+    "{App} usually signs these without asking, but this one is outside what you allowed, so please check it
+    yourself.": "Auto-approve" is the paused line's word, D971); the mainnet demo: "This test app uses real money with
+    Journear's test keys, which can be reset or broken. Use small amounts only." and "This can move about $X with
+    fees." (was "…keys from Journear's test system…" and "…, fees included."); the test-app notes start "Test app, but
+    …" / "Test app, so …" (was "This app is a test version, but/so …"), the rest word for word. The spender is kept in
+    the sentence (not left to the card: most windows have no card). The card's spender label is "Who can spend it"
+    (a collectible's: "Who can take it" / "Who can take them"); outside the card, a row naming a spender keeps "Who
+    gets the permission" (it may be a collectible's operator). One unit of an unlisted Stellar asset reads "1 unit".
+    Not changed: the unlisted-token line (not a warning), the "(checked by Journear)" facts, the demo's own note.
+  - **Card rows gained**, each complete under the rule above or no card: EVM `transferFrom` of a listed token from
+    the user's own account to someone else; `increaseAllowance` of a listed token ("a further"); `setApprovalForAll
+    (true)` ("All your collectibles", no limit); ERC-721 and ERC-1155 `safeTransferFrom` and `safeBatchTransferFrom`
+    (at most five items) from the user's own account; EIP-2612, DAI and Permit2 (`PermitSingle`, `PermitBatch`,
+    `PermitTransferFrom`, `PermitBatchTransferFrom`) signatures for listed tokens, owner the user, on the network the
+    signature names; sponsored EVM batches whose every call is modelled and send no coin, without the one-time setup;
+    NEAR `ft_transfer_call`, `nft_transfer`(`_call`), `nft_approve`, and several actions when each is modelled
+    (transfers summed); Stellar account creation, path payments to someone else ("You send" at most, "They get" at
+    least: the `arrive` group, no sign), Soroban SEP-41 `transfer` and `approve` whose authorization is exactly that
+    call, and several operations when each is modelled. Every card group names its counterparty in its own row and
+    words, also when an earlier group named the same address (the review of this pass: a grantee is never left to a
+    "To" row elsewhere): the first row has it whole, a later one its short form, read "(written out above)" (D859's
+    whole-once rule; `idProblems` checks it). A path payment's "They get" has no second row for the "You send"
+    recipient. **Left out** (no card, the window as before): Stellar offers (a standing order, not a movement now);
+    relayed NEAR (`near_delegate`: it acts as the user); permissions for unlisted tokens and `transferFrom` of an
+    unlisted one (ERC-20 and ERC-721 share the selectors); Permit2 witness forms (data Journear can't read); typed
+    data without a network; sponsored batches with the setup, or a call that sends coin; liquidity pools and
+    claimable balances. The completeness test covers each new kind and also compares the summary's tokens,
+    collections, spenders, recipients and amounts with the rows.
+  - SDK: `@hana-id/core` is packed, so partners' types gain, additively: `SummaryMovement.direction` `'arrive'`, a
+    token kind `'collectible'` (`id`, `item`), an optional `further`, and units "item"/"items"; `amount` may be null
+    for a collectible. No version bump (0.5.3 is still unpublished); its release notes say it.
+  - Address impact: none.

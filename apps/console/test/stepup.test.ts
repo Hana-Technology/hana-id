@@ -341,7 +341,7 @@ describe('console-only kinds: consume, change and audit in one batch', () => {
     expect(await db.prepare("SELECT step_up_id FROM audit_log WHERE org_id = ? AND action = 'owner_grant.created'").bind(m.org).first('step_up_id')).toBe(a.id);
   });
 
-  it('a lost race (the action used meanwhile) writes nothing', async () => {
+  it('a lost race (the action used meanwhile) writes nothing', { retry: 0 }, async () => {
     const m = await member('owner');
     const v = await member('viewer', { org: m.org });
     const a = await createAction(m, 'member.remove', { userId: v.userId });

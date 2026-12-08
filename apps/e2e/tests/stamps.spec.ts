@@ -274,65 +274,69 @@ test('reduced motion (D906): a working stamp’s spinners pulse slowly instead o
   expect(moving.sil).toBe('pp-march');
 });
 
-test('the Signature stamp’s second step after its window was closed in between: Continue in the slot opens it, the message is not signed again (D807)', async ({ page }, info) => {
-  test.setTimeout(120_000);
-  await newApp(STAMPS_APP);
-  const relayer = await routeNearRelayer(page, ['stamps']);
-  // The vault's own read of the key before it queues a delegate action (checkNearDelegate), held 4 s when armed: time
-  // for the user to close the window after the first approval, before the second request reaches it.
-  let hold = false;
-  const rpcOrigins = new Set([new URL(NEAR_RPC).origin, new URL(NEAR_RPC_FALLBACK).origin]);
-  await page.context().route(
-    (url) => rpcOrigins.has(url.origin),
-    async (route) => {
-      const req = route.request();
-      if (hold && req.method() === 'POST' && req.headers()['origin'] === VAULT_ORIGIN && (req.postData() ?? '').includes('view_access_key')) await new Promise((r) => setTimeout(r, 4_000));
-      await route.fallback();
-    },
-  );
-  await page.goto(`${STAMPS_ORIGIN}/`);
-  const account = await signIn(page, info);
-  const first = await collectWith(page, 'arrival', null);
-  await expect(stampEl(page, 'arrival')).toHaveAttribute('data-status', 'collected', { timeout: 30_000 });
-  await first.close();
-
-  // Step 1 in a window of its own; approved, then closed by the user before step 2 arrives.
-  hold = true;
-  const sigP = page.waitForEvent('popup', { timeout: 8_000 });
-  await stampEl(page, 'signature').locator('[data-action="collect"]').click();
-  const sigWindow = await sigP;
-  await expect(sigWindow.getByText(`Stamp my passport: ${account}`).first()).toBeVisible();
-  await expectReviewedSignatureMessage(sigWindow);
-  // Past the click's transient activation (5 s in Chromium and Firefox, less in WebKit): from here the page can't open
-  // a window by itself, as after any await in a real session.
-  await page.waitForTimeout(6_000);
-  await approve(sigWindow);
-  await sigWindow.close();
-  // The browser won't open a window outside a click: the slot says what is next, with its own button. (Should a
-  // browser still let the SDK open one by itself, that is the step-2 request on show; closing it too is a decline,
-  // which ends in the same slot state.)
-  await expect
-    .poll(
-      async () => {
-        for (const p of page.context().pages()) if (p !== page && !p.isClosed()) await p.close();
-        return stampEl(page, 'signature').getAttribute('data-status');
+test.describe('never retried (D985)', () => {
+  // A timing-dependent security check: a pass on a second try is a regression, not flakiness.
+  test.describe.configure({ retries: 0 });
+  test('the Signature stamp’s second step after its window was closed in between: Continue in the slot opens it, the message is not signed again (D807)', async ({ page }, info) => {
+    test.setTimeout(120_000);
+    await newApp(STAMPS_APP);
+    const relayer = await routeNearRelayer(page, ['stamps']);
+    // The vault's own read of the key before it queues a delegate action (checkNearDelegate), held 4 s when armed: time
+    // for the user to close the window after the first approval, before the second request reaches it.
+    let hold = false;
+    const rpcOrigins = new Set([new URL(NEAR_RPC).origin, new URL(NEAR_RPC_FALLBACK).origin]);
+    await page.context().route(
+      (url) => rpcOrigins.has(url.origin),
+      async (route) => {
+        const req = route.request();
+        if (hold && req.method() === 'POST' && req.headers()['origin'] === VAULT_ORIGIN && (req.postData() ?? '').includes('view_access_key')) await new Promise((r) => setTimeout(r, 4_000));
+        await route.fallback();
       },
-      { timeout: 20_000 },
-    )
-    .toBe('continue');
-  await expect(stampEl(page, 'signature')).toContainText('Step 2 of 2: send your signed message to the stamps program.');
-  hold = false;
-  const nextP = page.waitForEvent('popup', { timeout: 8_000 });
-  await stampEl(page, 'signature').locator('[data-action="collect"]', { hasText: 'Continue' }).click();
-  const next = await nextP;
-  // The waiting request, the relayed collect (its args carry the signed proof): not the message to sign again.
-  await expectReviewedStamp(next, 'signature');
-  await expect(stampEl(page, 'signature')).toContainText('Approval 2 of 2: send it to the stamps program');
-  await approve(next);
-  await expect(stampEl(page, 'signature')).toHaveAttribute('data-status', 'collected', { timeout: 30_000 });
-  expect(relayer.stamps.map((a) => a.stamp)).toEqual(['arrival', 'signature']);
-  expect(relayer.problems).toEqual([]);
+    );
+    await page.goto(`${STAMPS_ORIGIN}/`);
+    const account = await signIn(page, info);
+    const first = await collectWith(page, 'arrival', null);
+    await expect(stampEl(page, 'arrival')).toHaveAttribute('data-status', 'collected', { timeout: 30_000 });
+    await first.close();
 
+    // Step 1 in a window of its own; approved, then closed by the user before step 2 arrives.
+    hold = true;
+    const sigP = page.waitForEvent('popup', { timeout: 8_000 });
+    await stampEl(page, 'signature').locator('[data-action="collect"]').click();
+    const sigWindow = await sigP;
+    await expect(sigWindow.getByText(`Stamp my passport: ${account}`).first()).toBeVisible();
+    await expectReviewedSignatureMessage(sigWindow);
+    // Past the click's transient activation (5 s in Chromium and Firefox, less in WebKit): from here the page can't open
+    // a window by itself, as after any await in a real session.
+    await page.waitForTimeout(6_000);
+    await approve(sigWindow);
+    await sigWindow.close();
+    // The browser won't open a window outside a click: the slot says what is next, with its own button. (Should a
+    // browser still let the SDK open one by itself, that is the step-2 request on show; closing it too is a decline,
+    // which ends in the same slot state.)
+    await expect
+      .poll(
+        async () => {
+          for (const p of page.context().pages()) if (p !== page && !p.isClosed()) await p.close();
+          return stampEl(page, 'signature').getAttribute('data-status');
+        },
+        { timeout: 20_000 },
+      )
+      .toBe('continue');
+    await expect(stampEl(page, 'signature')).toContainText('Step 2 of 2: send your signed message to the stamps program.');
+    hold = false;
+    const nextP = page.waitForEvent('popup', { timeout: 8_000 });
+    await stampEl(page, 'signature').locator('[data-action="collect"]', { hasText: 'Continue' }).click();
+    const next = await nextP;
+    // The waiting request, the relayed collect (its args carry the signed proof): not the message to sign again.
+    await expectReviewedStamp(next, 'signature');
+    await expect(stampEl(page, 'signature')).toContainText('Approval 2 of 2: send it to the stamps program');
+    await approve(next);
+    await expect(stampEl(page, 'signature')).toHaveAttribute('data-status', 'collected', { timeout: 30_000 });
+    expect(relayer.stamps.map((a) => a.stamp)).toEqual(['arrival', 'signature']);
+    expect(relayer.problems).toEqual([]);
+
+  });
 });
 
 // ---- D941: a brand-new account's first stamp takes one click ----
@@ -392,42 +396,46 @@ test('D941: a brand-new account’s first stamp takes one click while NEAR catch
   expect(relayer.problems).toEqual([]);
 });
 
-test('D941: a new account NEAR shows only after the click’s window closed itself (8 s): Continue in the slot, one stamp, one activation', async ({ page }, info) => {
-  test.setTimeout(120_000);
-  await newApp(STAMPS_APP);
-  const events: NearRelayEvent[] = [];
-  const relayer = await routeNearRelayer(page, ['stamps'], { onEvent: (e) => events.push(e) });
-  await page.goto(`${STAMPS_ORIGIN}/`);
-  const account = await signIn(page, info);
-  // Past the 8 s a window opened in the click waits for a request, inside the vault's 10 s wait.
-  // 9 s: the vault's read at about 8 s misses it and the one before its deadline (about 9.5 s) sees it, so the
-  // request arrives after the window closed whichever way a loaded machine shifts the reads.
-  await finalLag(account, 0, 9_000);
-  const popup = page.waitForEvent('popup', { timeout: 8_000 });
-  await stampEl(page, 'arrival').locator('[data-action="collect"]').click();
-  const first = await popup;
-  await expect(stampEl(page, 'arrival')).toContainText('Setting up your account… this takes a few seconds the first time.');
-  // The window closes itself at 8 s; the request then waits behind the vault's launcher, and the slot offers Continue.
-  await expect
-    .poll(
-      async () => {
-        for (const p of page.context().pages()) if (p !== page && p !== first && !p.isClosed()) await p.close();
-        return stampEl(page, 'arrival').getAttribute('data-status');
-      },
-      { timeout: 25_000 },
-    )
-    .toBe('continue');
-  expect(first.isClosed()).toBe(true);
-  const nextP = page.waitForEvent('popup', { timeout: 8_000 });
-  await stampEl(page, 'arrival').locator('[data-action="collect"]', { hasText: 'Continue' }).click();
-  const next = await nextP;
-  await expectReviewedStamp(next, 'arrival');
-  await approve(next);
-  await expect(stampEl(page, 'arrival')).toHaveAttribute('data-status', 'collected', { timeout: 30_000 });
-  // One more click, no error: one activation, one relayed stamp.
-  expect(events.filter((e) => e.kind === 'activated')).toHaveLength(1);
-  expect(relayer.stamps.map((a) => a.stamp)).toEqual(['arrival']);
-  expect(relayer.problems).toEqual([]);
+test.describe('never retried (D985)', () => {
+  // A timing-dependent security check: a pass on a second try is a regression, not flakiness.
+  test.describe.configure({ retries: 0 });
+  test('D941: a new account NEAR shows only after the click’s window closed itself (8 s): Continue in the slot, one stamp, one activation', async ({ page }, info) => {
+    test.setTimeout(120_000);
+    await newApp(STAMPS_APP);
+    const events: NearRelayEvent[] = [];
+    const relayer = await routeNearRelayer(page, ['stamps'], { onEvent: (e) => events.push(e) });
+    await page.goto(`${STAMPS_ORIGIN}/`);
+    const account = await signIn(page, info);
+    // Past the 8 s a window opened in the click waits for a request, inside the vault's 10 s wait.
+    // 9 s: the vault's read at about 8 s misses it and the one before its deadline (about 9.5 s) sees it, so the
+    // request arrives after the window closed whichever way a loaded machine shifts the reads.
+    await finalLag(account, 0, 9_000);
+    const popup = page.waitForEvent('popup', { timeout: 8_000 });
+    await stampEl(page, 'arrival').locator('[data-action="collect"]').click();
+    const first = await popup;
+    await expect(stampEl(page, 'arrival')).toContainText('Setting up your account… this takes a few seconds the first time.');
+    // The window closes itself at 8 s; the request then waits behind the vault's launcher, and the slot offers Continue.
+    await expect
+      .poll(
+        async () => {
+          for (const p of page.context().pages()) if (p !== page && p !== first && !p.isClosed()) await p.close();
+          return stampEl(page, 'arrival').getAttribute('data-status');
+        },
+        { timeout: 25_000 },
+      )
+      .toBe('continue');
+    expect(first.isClosed()).toBe(true);
+    const nextP = page.waitForEvent('popup', { timeout: 8_000 });
+    await stampEl(page, 'arrival').locator('[data-action="collect"]', { hasText: 'Continue' }).click();
+    const next = await nextP;
+    await expectReviewedStamp(next, 'arrival');
+    await approve(next);
+    await expect(stampEl(page, 'arrival')).toHaveAttribute('data-status', 'collected', { timeout: 30_000 });
+    // One more click, no error: one activation, one relayed stamp.
+    expect(events.filter((e) => e.kind === 'activated')).toHaveLength(1);
+    expect(relayer.stamps.map((a) => a.stamp)).toEqual(['arrival']);
+    expect(relayer.problems).toEqual([]);
+  });
 });
 
 test('D941: a new account NEAR still doesn’t show after the bounded wait: the plain message, and the next click works', async ({ page, browserName }, info) => {

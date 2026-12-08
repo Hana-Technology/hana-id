@@ -492,7 +492,7 @@ describe('POST /v1/near/relay', () => {
     expect((await relay(s.app, plainRelay(delegate(knownUser(s.app.scope))))).status).toBe(200);
   });
 
-  it('12 public stale delegates of a victim posted at once (Hana’s floor at 0) can’t keep the victim out: their honest delegate goes through', async () => {
+  it('12 public stale delegates of a victim posted at once (Hana’s floor at 0) can’t keep the victim out: their honest delegate goes through', { retry: 0 }, async () => {
     const victim = knownUser(s.app.scope);
     s.near.akNonce.set(victim.keyPair.getPublicKey().toString(), 50_000n);
     // Stale on chain, above Hana's floor (0): what a third party can collect from the chain for a key used outside Hana.
@@ -772,7 +772,7 @@ describe('in flight, balance and budget settlement (the review of 2026-11-11)', 
     expect(n).toBe(55);
   });
 
-  it('concurrent copies of one activation: both answer 200, one created, one created: false (L6)', async () => {
+  it('concurrent copies of one activation: both answer 200, one created, one created: false (L6)', { retry: 0 }, async () => {
     const s = await setup();
     s.near.missingAccounts.add(s.user.accountId);
     let release!: () => void;

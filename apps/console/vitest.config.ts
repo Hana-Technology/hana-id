@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
 import { COMPATIBILITY_DATE, TEST_MANIFEST, testWranglerConfig } from './scripts/gen-wrangler.ts';
+import { verifyRetry } from '../../scripts/vitest-retry.mjs';
 
 // The console Worker under test runs from its generated config (bindings, assets, rate limit, cron) with CONSOLE_DB
 // migrated. Its `API` service binding reaches the real API Worker (apps/api, bundled here with wrangler's dry run) as an
@@ -91,6 +92,8 @@ export default defineConfig(async () => {
       }),
     ],
     test: {
+      // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
+      ...verifyRetry(),
       include: ['test/**/*.test.ts'],
       setupFiles: ['./test/apply-migrations.ts'],
       testTimeout: 30_000,

@@ -389,7 +389,7 @@ describe('send: new records', () => {
 });
 
 describe('idempotency and the queue', () => {
-  it('N concurrent sends get N consecutive nonces, each broadcast once, in nonce order', async () => {
+  it('N concurrent sends get N consecutive nonces, each broadcast once, in nonce order', { retry: 0 }, async () => {
     chain.setMined(RELAYER, 40);
     chain.onSend = () => new Promise((r) => setTimeout(() => r(undefined), Math.random() * 20));
     const stub = await fresh();
@@ -398,7 +398,7 @@ describe('idempotency and the queue', () => {
     expect(chain.broadcasts.map((b) => b.tx.nonce)).toEqual([40, 41, 42, 43, 44, 45, 46, 47]);
   });
 
-  it('concurrent identical requests make one transaction; after it is mined the digest still answers (replay, lookup mined)', async () => {
+  it('concurrent identical requests make one transaction; after it is mined the digest still answers (replay, lookup mined)', { retry: 0 }, async () => {
     const stub = await fresh();
     const req = request();
     const results = await Promise.all(Array.from({ length: 10 }, () => stub.send(req)));
@@ -412,7 +412,7 @@ describe('idempotency and the queue', () => {
     expect(chain.broadcasts).toHaveLength(1);
   });
 
-  it('the alarm waits for a send in flight (no interleave across its RPC awaits)', async () => {
+  it('the alarm waits for a send in flight (no interleave across its RPC awaits)', { retry: 0 }, async () => {
     const stub = await fresh();
     await stub.send(request());
     let gate = true;
@@ -1614,7 +1614,7 @@ describe('review M2/M3: a nonce is never freed', () => {
     expect(await halted(stub)).toBeNull();
   });
 
-  it('D843 review M1: what the staffer saw is checked inside the queue: two simultaneous Cancels on the same view, one runs, one is version_conflict', async () => {
+  it('D843 review M1: what the staffer saw is checked inside the queue: two simultaneous Cancels on the same view, one runs, one is version_conflict', { retry: 0 }, async () => {
     const stub = await fresh();
     chain.onSend = () => 'network';
     await stub.send(request({ execute: { deadline: nowS() + 300n } }));

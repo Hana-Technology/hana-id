@@ -353,7 +353,7 @@ describe('POST /v1/derive and /v1/sessions/revoke: counter and use-limit pre-che
     expect(heldCounters()).toBe(0);
   });
 
-  it('holds a second request for the same counter until the first is done, then judges it on the outcome', async () => {
+  it('holds a second request for the same counter until the first is done, then judges it on the outcome', { retry: 0 }, async () => {
     const { near, derive } = await setup();
     let open!: () => void;
     const gate = new Promise<void>((resolve) => (open = resolve));

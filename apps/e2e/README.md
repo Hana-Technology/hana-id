@@ -521,7 +521,18 @@ to run one stack per browser side by side, on the base, base + 60 and base + 120
 `browserLanes`, D942; the default tier runs Chromium alone on the base): such a run needs base … base + 170 free, and
 verify checks every one of those ports before it starts. In
 CI a test that fails and then passes on its retry fails the run (`failOnFlakyTests`): the Approve-guard and
-origin cases are timing-dependent security checks.
+origin cases are timing-dependent security checks. `pnpm verify` runs Playwright with `--retries=1` and lets such a
+test pass, naming it loudly at the end of the run (D985, `docs/operations.md` "CI and git"), but never for those checks:
+eight spec files are never retried as a whole (`approval`, `approval-summary`, `approval-window-ui`,
+`approve-in-click`, `export`, `home-export`, `home-shell` and `mainnet-demo` set `test.describe.configure({ retries:
+0 })` at the top), and single tests elsewhere sit in a `test.describe('never retried (D985)')` that sets it (the busy
+refusal, the window closing before the API answers, sign-outs reaching other tabs, auto-approve stopping, a label not
+served early, a message not signed twice, a double click as one request, the guarded key reveal, and the like).
+`test/no-retry.test.ts` fails when a test that looks like such a check (by its title, or a body checking the Approve
+guard's line, Approve or Show key disabled, the guarded key reveal, a double click or a busy refusal) is outside such a
+scope. The traces of each failed attempt are copied beside verify's log of the step before the next run empties
+`test-results`, and `scripts/playwright-tests.mjs` (a reporter verify adds) writes each attempt as it ends, so a run
+verify stops still says what failed. Its workers per browser follow the machine's load (`HANA_E2E_WORKERS` sets them).
 
 ## The staff admin portal (D873)
 

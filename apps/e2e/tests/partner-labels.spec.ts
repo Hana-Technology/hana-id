@@ -127,34 +127,38 @@ test('a proposed change is in the staff feed with what users would see; Block wi
   await expect(itemState(decided.locator(`.label-item[data-change="${id}"]`))).toHaveText('Blocked by staff');
 });
 
-test('not served a millisecond before its time, served at it (the text’s sha256 the delivered one), and Live on its page', async ({ page, lane }) => {
-  await labels(lane, { action: 'reset' });
-  await clock(lane, { freeze: true });
-  try {
-    const p = await labels<{ proposed: { changeId: string; sha256: string } }>(lane, { action: 'propose' });
-    const a = await labels<{ announced: { activeFrom: number }[] }>(lane, { action: 'announce' });
-    const at = a.announced[0]!.activeFrom;
-    expect(at).toBe(a.state.nowMs + DAY);
-    await clock(lane, { advanceMs: DAY - 1 });
-    expect(await served(lane)).toEqual([]);
-    const before = await labels(lane, { action: 'state' });
-    expect(before.state.nowMs).toBe(at - 1);
-    await laneTime(page, before.state);
-    await signIn(page, lane, 'staff', `/labels/${p.proposed.changeId}`);
-    await expect(nowPanel(page).locator('.jp-badge').first()).toHaveText(/^Goes live /u);
+test.describe('never retried (D985)', () => {
+  // A timing-dependent security check: a pass on a second try is a regression, not flakiness.
+  test.describe.configure({ retries: 0 });
+  test('not served a millisecond before its time, served at it (the text’s sha256 the delivered one), and Live on its page', async ({ page, lane }) => {
+    await labels(lane, { action: 'reset' });
+    await clock(lane, { freeze: true });
+    try {
+      const p = await labels<{ proposed: { changeId: string; sha256: string } }>(lane, { action: 'propose' });
+      const a = await labels<{ announced: { activeFrom: number }[] }>(lane, { action: 'announce' });
+      const at = a.announced[0]!.activeFrom;
+      expect(at).toBe(a.state.nowMs + DAY);
+      await clock(lane, { advanceMs: DAY - 1 });
+      expect(await served(lane)).toEqual([]);
+      const before = await labels(lane, { action: 'state' });
+      expect(before.state.nowMs).toBe(at - 1);
+      await laneTime(page, before.state);
+      await signIn(page, lane, 'staff', `/labels/${p.proposed.changeId}`);
+      await expect(nowPanel(page).locator('.jp-badge').first()).toHaveText(/^Goes live /u);
 
-    await clock(lane, { advanceMs: 1 });
-    const s = await served(lane);
-    expect(s).toEqual([expect.objectContaining({ changeId: p.proposed.changeId, sha256: p.proposed.sha256, effectiveSince: at })]);
-    expect(createHash('sha256').update(s![0]!.text, 'utf8').digest('hex')).toBe(p.proposed.sha256);
-    const now = await labels(lane, { action: 'state' });
-    await laneTime(page, now.state);
-    await page.getByRole('button', { name: 'Check again', exact: true }).click();
-    await expect(nowPanel(page).locator('.jp-badge').first()).toHaveText('Live');
-    await expect(nowPanel(page)).toContainText('Shown to users nowYes');
-  } finally {
-    await clock(lane, { freeze: false });
-  }
+      await clock(lane, { advanceMs: 1 });
+      const s = await served(lane);
+      expect(s).toEqual([expect.objectContaining({ changeId: p.proposed.changeId, sha256: p.proposed.sha256, effectiveSince: at })]);
+      expect(createHash('sha256').update(s![0]!.text, 'utf8').digest('hex')).toBe(p.proposed.sha256);
+      const now = await labels(lane, { action: 'state' });
+      await laneTime(page, now.state);
+      await page.getByRole('button', { name: 'Check again', exact: true }).click();
+      await expect(nowPanel(page).locator('.jp-badge').first()).toHaveText('Live');
+      await expect(nowPanel(page)).toContainText('Shown to users nowYes');
+    } finally {
+      await clock(lane, { freeze: false });
+    }
+  });
 });
 
 /**

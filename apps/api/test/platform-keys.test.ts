@@ -571,7 +571,7 @@ describe('an owner’s confirmation', () => {
     expect(await no(confirmBy(r4, k4.id, second()))).toMatchObject({ code: 'forbidden' });
   });
 
-  it('a confirmation racing a revocation: whichever commits first wins (each order)', async () => {
+  it('a confirmation racing a revocation: whichever commits first wins (each order)', { retry: 0 }, async () => {
     const r = await setup();
     const { key } = await ok(memberRegister(r));
     await announce(key.id);
@@ -588,7 +588,7 @@ describe('an owner’s confirmation', () => {
     expect((await ok(consoleOn().revokePlatformKey({ ...member(), orgId: r.app.org, keyId: k2.id }))).key.state).toBe('revoked');
   });
 
-  it('a confirmation racing a cancel loses to it, and a cancel after the confirmation finds nothing to cancel', async () => {
+  it('a confirmation racing a cancel loses to it, and a cancel after the confirmation finds nothing to cancel', { retry: 0 }, async () => {
     const r = await setup();
     const { key } = await ok(memberRegister(r));
     const a = await announce(key.id);
@@ -1021,7 +1021,7 @@ describe('after PR 149’s review', () => {
     expect(await no(adminOn().notePlatformKeyNoticeFailure({ ...hana(), keyId: a.id }))).toMatchObject({ code: 'forbidden' });
   });
 
-  it('a confirmation racing a switch-off or a freeze loses (nothing confirmed, the key cancelled)', async () => {
+  it('a confirmation racing a switch-off or a freeze loses (nothing confirmed, the key cancelled)', { retry: 0 }, async () => {
     for (const race of ['off', 'freeze'] as const) {
       const r = await setup();
       const { key } = await ok(memberRegister(r));
@@ -1049,7 +1049,7 @@ describe('after PR 149’s review', () => {
     expect((await ok(adminOn().setPlatformOrgFrozen({ ...system(), orgId: r.app.org, frozen: false, expectedVersion: v + 1 }))).changed).toBe(true);
   });
 
-  it('the mirror’s unfreeze rule: refused inside the grace after the latest freeze (whoever asks), which every freeze restarts; a freeze racing it wins (second review)', async () => {
+  it('the mirror’s unfreeze rule: refused inside the grace after the latest freeze (whoever asks), which every freeze restarts; a freeze racing it wins (second review)', { retry: 0 }, async () => {
     const r = await setup();
     const row = () => env.DB.prepare('SELECT frozen, frozen_at, version FROM platform_orgs WHERE org_id = ?1').bind(r.app.org).first<{ frozen: number; frozen_at: number; version: number }>();
     expect((await ok(adminOn().setPlatformOrgFrozen({ ...hana(), orgId: r.app.org, frozen: false }))).changed).toBe(false); // nothing frozen

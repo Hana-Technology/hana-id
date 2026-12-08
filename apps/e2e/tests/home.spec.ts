@@ -340,40 +340,44 @@ test('Back and Forward move between Home’s views at one address; Back from the
   await expect(page).toHaveURL(`${EVIL_ORIGIN}/`);
 });
 
-test('after the sign-in ends Back and Forward show what is on screen and read nothing; after Sign out they show nothing of the account (D893)', async ({ page, context }) => {
-  const requests: string[] = [];
-  await routeApps(context, (url) => {
-    requests.push(url.search);
-    return { status: 200, body: LIST };
-  });
-  await context.clock.install();
-  await page.goto(`${AUTH_ORIGIN}/home`);
-  await signIn(page);
-  await page.locator('.home-row[data-scope="s1"]').click();
-  await expect(page.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden');
-  await context.clock.fastForward(15 * 60_000 + 1000);
-  await expect(page.locator('#home-ended')).toBeVisible();
-  const sent = requests.length;
-  await page.goBack();
-  await expect(page.getByRole('heading', { level: 1, name: 'Your wallets' })).toBeVisible();
-  await page.goForward();
-  await expect(page.getByRole('heading', { level: 1, name: 'Wallet details' })).toBeVisible();
-  await expect(page.locator('#home-ended')).toBeVisible();
-  expect(requests.length).toBe(sent);
+test.describe('never retried (D985)', () => {
+  // A timing-dependent security check: a pass on a second try is a regression, not flakiness.
+  test.describe.configure({ retries: 0 });
+  test('after the sign-in ends Back and Forward show what is on screen and read nothing; after Sign out they show nothing of the account (D893)', async ({ page, context }) => {
+    const requests: string[] = [];
+    await routeApps(context, (url) => {
+      requests.push(url.search);
+      return { status: 200, body: LIST };
+    });
+    await context.clock.install();
+    await page.goto(`${AUTH_ORIGIN}/home`);
+    await signIn(page);
+    await page.locator('.home-row[data-scope="s1"]').click();
+    await expect(page.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden');
+    await context.clock.fastForward(15 * 60_000 + 1000);
+    await expect(page.locator('#home-ended')).toBeVisible();
+    const sent = requests.length;
+    await page.goBack();
+    await expect(page.getByRole('heading', { level: 1, name: 'Your wallets' })).toBeVisible();
+    await page.goForward();
+    await expect(page.getByRole('heading', { level: 1, name: 'Wallet details' })).toBeVisible();
+    await expect(page.locator('#home-ended')).toBeVisible();
+    expect(requests.length).toBe(sent);
 
-  // Sign out: the page goes back to its first entry; Forward and Back then show the signed-out page only.
-  await page.getByRole('button', { name: 'Sign out of Passport Home' }).click();
-  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
-  await expect.poll(() => page.evaluate(() => history.state as unknown)).toBeNull();
-  await page.goForward();
-  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
-  await expect(page.locator('.home-row')).toHaveCount(0);
-  await expect(page.locator('#home-address-hidden-stellar')).toHaveCount(0);
-  expect(await page.content()).not.toContain(G);
-  await page.goBack();
-  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
-  expect(await page.content()).not.toContain(G);
-  expect(requests.length).toBe(sent);
+    // Sign out: the page goes back to its first entry; Forward and Back then show the signed-out page only.
+    await page.getByRole('button', { name: 'Sign out of Passport Home' }).click();
+    await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => history.state as unknown)).toBeNull();
+    await page.goForward();
+    await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+    await expect(page.locator('.home-row')).toHaveCount(0);
+    await expect(page.locator('#home-address-hidden-stellar')).toHaveCount(0);
+    expect(await page.content()).not.toContain(G);
+    await page.goBack();
+    await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+    expect(await page.content()).not.toContain(G);
+    expect(requests.length).toBe(sent);
+  });
 });
 
 // ---- PR 116's review (D893) ----

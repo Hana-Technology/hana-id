@@ -198,7 +198,7 @@ describe('the launcher stays the fallback', () => {
 });
 
 describe('reuse: one approval window at a time', () => {
-  it('a second request while the window it opened is open opens nothing, focuses it and is not flagged', async () => {
+  it('a second request while the window it opened is open opens nothing, focuses it and is not flagged', { retry: 0 }, async () => {
     await signedIn();
     setActivation(true);
     await s.client.stellar.signMessage('one');

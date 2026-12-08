@@ -105,7 +105,7 @@ describe('replaced logos', () => {
   });
 });
 
-describe('replaced logos: races with an upload (batch C11)', () => {
+describe('replaced logos: races with an upload (batch C11)', { retry: 0 }, () => {
   const now = Date.now();
   const key = (n: string) => `logos/app_race${n}/${'0'.repeat(63)}${n}.png`;
   const rowOf = (k: string) => db.prepare('SELECT replaced_at FROM logo_objects WHERE key = ?').bind(k).first<{ replaced_at: number | null }>();

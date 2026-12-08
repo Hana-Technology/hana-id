@@ -563,7 +563,7 @@ describe('tabs', () => {
     expect(browser.backend.calls.filter((c) => c.path === '/v1/vault/unlock').map((c) => (c.body as { counter: number }).counter)).toEqual([1, 2]);
   });
 
-  it('concurrent unlocks are serialised by the lock (no counter collision)', async () => {
+  it('concurrent unlocks are serialised by the lock (no counter collision)', { retry: 0 }, async () => {
     const { browser } = await loggedIn();
     const a = openTab(browser, { googleJwk: g.jwk });
     const b = openTab(browser, { googleJwk: g.jwk });
@@ -816,7 +816,7 @@ describe('logout is local first: the device is signed out before the API answers
     }
   });
 
-  it('two logouts at once, in two tabs and twice in one tab: all answer, nothing stays stored or live', async () => {
+  it('two logouts at once, in two tabs and twice in one tab: all answer, nothing stays stored or live', { retry: 0 }, async () => {
     const { browser, first } = await loggedIn();
     const second = await tab(browser);
     const held = holdRevokes(browser);

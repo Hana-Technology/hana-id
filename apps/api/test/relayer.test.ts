@@ -85,7 +85,7 @@ function expectConsecutive(nonces: bigint[], from: bigint): void {
 }
 
 describe('RelayerKey Durable Object', () => {
-  it('N parallel relays on one key get N distinct consecutive nonces, dispatched in order', async () => {
+  it('N parallel relays on one key get N distinct consecutive nonces, dispatched in order', { retry: 0 }, async () => {
     const near = new NearMock();
     near.defaultNonce = 500n;
     // Slow, jittery broadcasts: outcomes resolve out of order, nonces must not.
@@ -141,7 +141,7 @@ describe('RelayerKey Durable Object', () => {
     expect(near.sent.at(-1)!.nonce).toBe(202n);
   });
 
-  it('InvalidNonce recovery under concurrency keeps nonces unique', async () => {
+  it('InvalidNonce recovery under concurrency keeps nonces unique', { retry: 0 }, async () => {
     const near = new NearMock();
     near.defaultNonce = 10n;
     near.install();
@@ -263,7 +263,7 @@ describe('RelayerKey Durable Object', () => {
     expect(near.rpcMethods.slice(mark).filter((m) => m === 'query' || m === 'block')).toEqual(['block']);
   });
 
-  it('reserves nonces in blocks: one confirmed write per NONCE_RESERVATION relays, none in between', async () => {
+  it('reserves nonces in blocks: one confirmed write per NONCE_RESERVATION relays, none in between', { retry: 0 }, async () => {
     const near = new NearMock();
     near.defaultNonce = 500n;
     near.install();
@@ -288,7 +288,7 @@ describe('RelayerKey Durable Object', () => {
     expectConsecutive(near.sent.map((t) => t.nonce), 501n);
   });
 
-  it('never reuses a nonce after a crash, while its txs are still unconfirmed in the pool', async () => {
+  it('never reuses a nonce after a crash, while its txs are still unconfirmed in the pool', { retry: 0 }, async () => {
     const near = new NearMock();
     near.defaultNonce = 100n;
     const signed: bigint[] = [];
@@ -1084,7 +1084,7 @@ describe('relayer pool', () => {
     expect(relayerKeyName('owner', 1)).toBe('owner-relayer-key-1');
   });
 
-  it('N parallel HTTP requests: every key’s nonces are distinct and consecutive', async () => {
+  it('N parallel HTTP requests: every key’s nonces are distinct and consecutive', { retry: 0 }, async () => {
     clearViewCaches();
     const plan = `p${uid()}`;
     await seedPlan(plan, 1000, 1000, 1000);

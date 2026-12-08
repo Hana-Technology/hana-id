@@ -20,7 +20,8 @@ export default defineConfig({
   forbidOnly: CI,
   // A retry keeps the failing attempt's trace, but a test that only passed on retry still fails the run: several cases
   // are timing-dependent security checks (the Approve guard, the double-click, the reused popup), where an intermittent
-  // pass is a regression, not flakiness.
+  // pass is a regression, not flakiness. `pnpm verify` passes --retries=1 and names each test that passed only on it
+  // (D985); those checks set their own retries to 0, by file or by describe (test/no-retry.test.ts keeps it so).
   retries: CI ? 1 : 0,
   failOnFlakyTests: CI,
   workers: CI ? 2 : undefined,

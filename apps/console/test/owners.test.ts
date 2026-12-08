@@ -275,7 +275,7 @@ describe('acceptance (one batch; the data path of C9)', () => {
     expect(await accept(f.pair.hash, { email: 'f@partner.example', sub: 'g-frozen' })).toEqual({ ok: false, code: 'invite_invalid' });
   });
 
-  it('two concurrent acceptances give exactly one member', async () => {
+  it('two concurrent acceptances give exactly one member', { retry: 0 }, async () => {
     const org = await seedOrg();
     const p = person();
     const { pair } = await announcedInvite(org, p.email);

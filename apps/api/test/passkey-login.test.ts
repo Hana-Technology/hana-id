@@ -695,7 +695,7 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
 });
 
 describe('open relays: requests sent side by side cannot outrun the mismatch counts', () => {
-  it('six at once from one address, all refused by the contract’s passkey check: at most three are relayed, the rest are answered 429 without a relay, and the address is then blocked', async () => {
+  it('six at once from one address, all refused by the contract’s passkey check: at most three are relayed, the rest are answered 429 without a relay, and the address is then blocked', { retry: 0 }, async () => {
     await startOfMinuteClock();
     const known = es256Passkey();
     const { app, near } = await setup([known]);
@@ -842,7 +842,7 @@ describe('an open-relay slot is a lease, settled on every path (the review of PR
     expect(await open(app.id, ip)).toEqual({ ip: 0, app: 0 });
   });
 
-  it('requests that never settle (cancelled, or their Worker evicted): one address holds at most its own three slots, another address and the app go on, and the slots free themselves after the lease', async () => {
+  it('requests that never settle (cancelled, or their Worker evicted): one address holds at most its own three slots, another address and the app go on, and the slots free themselves after the lease', { retry: 0 }, async () => {
     await startOfMinuteClock();
     const known = es256Passkey();
     const { app, near } = await setup([known]);
@@ -869,7 +869,7 @@ describe('an open-relay slot is a lease, settled on every path (the review of PR
     expect(PASSKEY_OPEN_LEASE_MS).toBe(180_000);
   });
 
-  it('the reviewer’s case: three slots taken and never settled, 91 s later the same address is still refused, up to the lease’s end; the lease is longer than the relay can be waited for', async () => {
+  it('the reviewer’s case: three slots taken and never settled, 91 s later the same address is still refused, up to the lease’s end; the lease is longer than the relay can be waited for', { retry: 0 }, async () => {
     await startOfMinuteClock();
     const known = es256Passkey();
     const { app, near } = await setup([known]);

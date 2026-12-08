@@ -296,7 +296,7 @@ describe('after PR 149’s review (admin)', () => {
   });
 });
 
-describe('the freeze mirror against the real API and console: a staff freeze racing the check (the exhaustive proof: freeze-mirror-interleavings.test.ts)', () => {
+describe('the freeze mirror against the real API and console: a staff freeze racing the check (the exhaustive proof: freeze-mirror-interleavings.test.ts)', { retry: 0 }, () => {
   type Point = 0 | 1 | 2 | 3;
   const staffCtx = () => ({ actor: { kind: 'hana' as const, id: 'staff-sub-1', email: 'staff@hana.example' }, requestId: `req_${uid()}`, clientIp: '198.51.100.9' });
   const mirror = (org: string) => hot().prepare('SELECT frozen FROM platform_orgs WHERE org_id = ?1').bind(org).first<{ frozen: number }>();

@@ -991,7 +991,7 @@ describe('the key and the org, checked again inside each write’s commit', () =
     }
   });
 
-  it('two keys of one org racing for the last app: one is created, the other writes nothing', async () => {
+  it('two keys of one org racing for the last app: one is created, the other writes nothing', { retry: 0 }, async () => {
     const net = await network();
     const k2 = await seedKey({ org: net.site, scopes: [net.s1, net.s2] });
     for (let i = 0; i < 9; i++) await bareApp(net.org, net.s2);
@@ -1145,7 +1145,7 @@ describe('the platform’s breaker and reserve for its kill switches', () => {
     expect((await post(net.k, `/v1/platform/apps/${a.id}/keys/${keys[1]!}/revoke`, {}, { now: nextHour })).status).toBe(200);
   });
 
-  it('D935: parallel stops at the edge of the hour: exactly the room left goes through (suspensions and key revocations)', async () => {
+  it('D935: parallel stops at the edge of the hour: exactly the room left goes through (suspensions and key revocations)', { retry: 0 }, async () => {
     const net = await network();
     const now = freshNow();
     const apps: string[] = [];

@@ -260,7 +260,7 @@ describe('wrong codes: per requester, with a mailbox-wide backstop', () => {
     for (const m of mails) for (const target of targets) expect(`${m.subject}${m.text}${m.html}`).not.toContain(target);
   });
 
-  it('many requesters: the backstop stops everyone at 18 failed checks but owner-slot requesters, and nothing passes 25', async () => {
+  it('many requesters: the backstop stops everyone at 18 failed checks but owner-slot requesters, and nothing passes 25', { retry: 0 }, async () => {
     const h = await harness();
     h.clock.now = morning;
     const app = await seedApp(h);
@@ -451,7 +451,7 @@ describe('wrong codes: per requester, with a mailbox-wide backstop', () => {
     });
   });
 
-  it('concurrent wrong guesses: one challenge compares at most 5 codes; one requester checks at most 10', async () => {
+  it('concurrent wrong guesses: one challenge compares at most 5 codes; one requester checks at most 10', { retry: 0 }, async () => {
     const h = await harness();
     const app = await seedApp(h);
     const a = addr('c');

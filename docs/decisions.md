@@ -29505,7 +29505,12 @@ From `next` @ `56e9aed2`; not merged, not deployed.
   ("Sodax Asset Manager (checked by Journear)") or the zero address, and "It could take your money or tokens" had left
   the screen. **The Tech Lead's wording (2026-12-08):** the bullet is shown in full and names the program: "Journear
   doesn't know the program {0x1111…1111}. It could take your money or tokens." (the program in the window's short
-  form, whole in its row as in any bullet; on Soroban the contract id; for a permit the `verifyingContract`). The
+  form, whole in its row as in any bullet; on Soroban the contract id; for a permit the `verifyingContract`). A screen
+  reader hears it as a whole sentence, "Journear doesn't know this program. It could take your money or tokens.": the
+  page hides the short form from screen readers (D859) and a mention before the value's row gets no spoken pointer, so
+  the shown sentence would be heard with a gap ("the program . It could …"). The warning carries that spoken form
+  (`SummaryWarning.spoken`, new and optional); the bullet shows its sentence hidden from screen readers and the spoken
+  one for them only. D859's rule is unchanged elsewhere. The
   ranking
   change: the page's `RED_RANK` puts `unlimited_spend` and `collection_operator` level with `cannot_explain` (1;
   they were 2), so the summary's order decides; the summary puts the grant first only in these cases
@@ -29536,7 +29541,8 @@ From `next` @ `56e9aed2`; not merged, not deployed.
     unlimited approve) said "(written out above)" to a screen reader at the bullet, though its row is below the box.
     Fixed here: a sentence now places only the rows it puts under itself (`IdBook.rows(…, here)`), so the bullet says
     nothing, as any later mention before its row does.
-- Not changed: what is decoded, what the vault checks and signs, the approval digest, the Approve guard, auto-approve,
-  the summary's types (`@hana-id/core`'s packed API: no export, no type change). Noted, not fixed (fail-safe): a
+- Not changed: what is decoded, what the vault checks and signs, the approval digest, the Approve guard, auto-approve.
+  The summary's types gain one optional field, `SummaryWarning.spoken` (the bullet's spoken form, above); no new
+  export. Noted, not fixed (fail-safe): a
   sponsored `increaseAllowance(spender, 0)` is "can't read" (the window refuses it).
 - Address impact: **none.** No path, key or derivation changes.

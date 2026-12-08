@@ -106,8 +106,9 @@ test('the header names the app beside its tile; a collection permission on an un
   // (its "You allow" row: approval-glance.test.ts).
   const red = popup.locator('div.request > h2.summary-headline + .danger-box');
   await expect(red.locator('p.risk-lead.collection-operator strong.risk-title')).toHaveText('No limit.');
-  // Its bullet in full, naming the program (the Tech Lead's wording, 2026-12-08).
-  await expect(red.locator('li.summary-warning.cannot-explain')).toHaveText(`Journear doesn’t know the program ${shortId(TOKEN)}. It could take your money or tokens.`);
+  // Its bullet in full, naming the program (the Tech Lead's wording, 2026-12-08); read aloud as a whole sentence.
+  await expect(red.locator('li.summary-warning.cannot-explain > span[aria-hidden="true"]')).toHaveText(`Journear doesn’t know the program ${shortId(TOKEN)}. It could take your money or tokens.`);
+  await expect(red.locator('li.summary-warning.cannot-explain > span.sr-only')).toHaveText('Journear doesn’t know this program. It could take your money or tokens.');
   await expect(red.locator('dl.id-rows dt')).toHaveText('Who gets the permission');
   await expect(red.locator('dl.id-rows dd')).toHaveText(RECIPIENT);
   await expect(popup.locator('section.moves')).toHaveCount(0);

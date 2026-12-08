@@ -9,6 +9,7 @@ import { dom } from '../../src/auth/dom.ts';
 import { renderApproval } from '../../src/auth/render-approval.ts';
 import { NEAR_USER, functionCall, nearTxBytes } from '../../../core/test/near-fixtures.ts';
 import { OTHER, PASSPHRASE, TOKEN as SOROBAN_UNKNOWN, USER, addr, i128, invocation, invokeOp, sourceAuth, txBytes } from '../../../core/test/stellar-fixtures.ts';
+import { xdr } from '@stellar/stellar-base';
 import { idProblems, jargonWatch, shownText } from './plain-words.ts';
 import { PARTNER } from './helpers.ts';
 
@@ -29,6 +30,8 @@ const render = (decoded: DecodedApproval, address: string): HTMLElement => {
   return el;
 };
 const aboveFold = (el: HTMLElement): string => [...el.children].filter((c) => !c.matches('details')).map((c) => c.textContent ?? '').join('\n');
+/** What a screen reader hears for the bullet naming the program (its short address is hidden from it). */
+const SPOKEN_BULLET = 'Journear doesn’t know this program. It could take your money or tokens.';
 const RED_LEAD = 'Journear can’t check what this does. It could take your money or tokens. If you’re not sure, reject it.';
 /** The red lead of a function Journear recognises on a program it doesn't know (the Tech Lead's wording, 2026-12-08). */
 const CLAIM_LEAD = 'Journear can’t check what this does. The title is only what the program says it does. It could take your money or tokens. If you’re not sure, reject it.';
@@ -75,8 +78,8 @@ describe('D978: the window for a recognised function on a contract Journear does
       const bullet = red.querySelector('ul.risk-more li.cannot-explain');
       expect(shownText(bullet)).toBe(`Journear doesn’t know the program ${shortId(UNKNOWN)}. It could take your money or tokens.`);
       expect(bullet?.querySelector('code.short-id')?.getAttribute('aria-hidden')).toBe('true');
-      expect(spoken(bullet)).toMatch(/^Journear doesn’t know the program .*\. It could take your money or tokens\.$/u);
-      expect(spoken(bullet)).not.toContain(shortId(UNKNOWN));
+      // Read aloud as a whole sentence (the short address is hidden from screen readers; its row is read in full).
+      expect(spoken(bullet)).toBe(SPOKEN_BULLET);
       // One red box (D814); who gets the permission whole, in its own row, in view (D859).
       expect(el.querySelectorAll('.danger-box')).toHaveLength(1);
       expect(aboveFold(el)).toContain(`Who gets the permission${SPENDER}`);
@@ -86,6 +89,36 @@ describe('D978: the window for a recognised function on a contract Journear does
     const bounded = render(evm(UNKNOWN, call('approve(address,uint256)', SPENDER, 5n)), ME);
     expect(bounded.querySelector('.danger-box .risk-lead')?.classList.contains('cannot-explain')).toBe(true);
     expect(bounded.querySelector('.warning-box .risk-lead')?.classList.contains('spend-permission')).toBe(true);
+  });
+
+  it('the bullet naming the program is spoken as a whole sentence: no gap where the hidden address is (EVM, permit, Soroban)', () => {
+    const DOMAIN = [
+      { name: 'name', type: 'string' },
+      { name: 'version', type: 'string' },
+      { name: 'chainId', type: 'uint256' },
+      { name: 'verifyingContract', type: 'address' },
+    ];
+    const permit = {
+      types: { EIP712Domain: DOMAIN, Permit: [{ name: 'owner', type: 'address' }, { name: 'spender', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] },
+      primaryType: 'Permit',
+      domain: { name: 'Token', version: '1', chainId: 84532, verifyingContract: UNKNOWN },
+      message: { owner: ME, spender: SPENDER, value: (2n ** 256n - 1n).toString(), nonce: '0', deadline: '1900000000' },
+    };
+    const approveArgs = [addr(USER), addr(OTHER), i128((1n << 127n) - 1n), xdr.ScVal.scvU32(5000)];
+    const cases: [string, DecodedApproval, string, string][] = [
+      ['EVM approve', evm(UNKNOWN, call('approve(address,uint256)', SPENDER, 2n ** 256n - 1n)), ME, shortId(UNKNOWN)],
+      ['EIP-2612 permit', decodeApprovalRequest({ kind: 'eip712', chain: 'evm', address: ME, context: {}, bytes: new TextEncoder().encode(JSON.stringify(permit)) }), ME, shortId(UNKNOWN)],
+      ['Soroban approve', decodeApprovalRequest({ kind: 'stellar_tx', chain: 'stellar', address: USER, context: { networkPassphrase: PASSPHRASE }, bytes: txBytes([invokeOp(SOROBAN_UNKNOWN, 'approve', approveArgs, [sourceAuth(invocation(SOROBAN_UNKNOWN, 'approve', approveArgs))])]) }), USER, shortId(SOROBAN_UNKNOWN)],
+    ];
+    for (const [what, decoded, me, short] of cases) {
+      const el = render(decoded, me);
+      const bullet = el.querySelector('.danger-box ul.risk-more li.cannot-explain');
+      // Shown: the program by its short form; heard: a whole sentence, no doubled space, no " ." gap.
+      expect(shownText(bullet), what).toBe(`Journear doesn’t know the program ${short}. It could take your money or tokens.`);
+      expect(spoken(bullet), what).toBe(SPOKEN_BULLET);
+      expect(spoken(bullet), what).not.toMatch(/ {2}| \./u);
+      expect(idProblems(el), what).toEqual([]);
+    }
   });
 
   it('the listed token is unchanged: no red box, its card', () => {

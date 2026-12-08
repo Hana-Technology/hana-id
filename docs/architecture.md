@@ -1055,7 +1055,8 @@ a token on its reviewed list for that exact network, D860, or a contract verifie
 for it, and a Soroban token call or authorization, keep their sentence but carry the red "Journear can't check what
 this does. The title is only what the program says it does. …" line (`unknownProgramLine`), leading the red box unless
 the call makes a red grant ("No limit. …", which then leads, the line its bullet in full, naming the program: "Journear
-doesn't know the program {0x1111…1111}. It could take your money or tokens.": `withClaimLine`, the page's `RED_RANK`
+doesn't know the program {0x1111…1111}. It could take your money or tokens.", read aloud as "Journear doesn't know
+this program. …" from the warning's `spoken`: `withClaimLine`, the page's `RED_RANK`
 ranking the two alike; a batch of several calls keeps its one plain line), and get no card rows (coin sent with the call stays "and maybe more"); a NEAR standard method on a
 contract not on the list carries the amber "may move tokens" line (D810's) and gets no card. Where there is none, the amount headline of the design
 system's confirm and sign (D765, `amountHeadline`) where it applies. Then the title's whole values in their rows

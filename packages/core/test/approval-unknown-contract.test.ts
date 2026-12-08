@@ -494,6 +494,8 @@ describe('re-review of PR 234, should-fix A (the Tech Lead’s wording, 2026-12-
       const line = s.warnings[1];
       expect(line, what).toMatchObject({ level: 'danger', code: 'cannot_explain' });
       expect(text(line!.short!), what).toBe(bullet(program));
+      // What a screen reader hears for it (the page hides the short address): a whole sentence.
+      expect(text(line!.spoken!), what).toBe('Journear doesn’t know this program. It could take your money or tokens.');
       // The program is a value with its role: the window shows it short, and whole in its row (D859).
       expect(line!.short!.some((p) => typeof p !== 'string' && p.kind === 'code' && p.text === program && p.role === 'program'), what).toBe(true);
       expect(s.explainable, what).toBe(false);

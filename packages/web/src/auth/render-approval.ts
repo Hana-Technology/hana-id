@@ -1146,6 +1146,8 @@ interface RiskItem {
   readonly step?: number;
   /** D974: what two items are compared by when merged into one bullet, when not `full` (a line whose reason is folded). */
   readonly mergeKey?: SummaryText;
+  /** What a screen reader reads for the bullet instead of `short` (the summary's `spoken`: no gap where a hidden short form is). */
+  readonly spoken?: SummaryText;
 }
 
 const risk = (rank: number, cls: string, full: SummaryText, short: SummaryText): RiskItem => ({ rank, cls, full, short: short.length > 0 ? short : full });
@@ -1386,7 +1388,7 @@ function summaryItem(w: SummaryWarning): RiskItem {
   const cls = `summary-warning ${w.code.replace(/_/gu, '-')} ${w.level === 'danger' ? 'danger takeover' : 'warn'}`;
   const rank = (w.level === 'danger' ? RED_RANK : AMBER_RANK)[w.code] ?? 5;
   // D974: a line with a reason shows its lead (no bracket); the reason is in the fold.
-  return { ...risk(rank, cls, w.lead ?? w.text, w.short ?? []), ...(w.lead ? { mergeKey: w.text } : {}) };
+  return { ...risk(rank, cls, w.lead ?? w.text, w.short ?? []), ...(w.lead ? { mergeKey: w.text } : {}), ...(w.spoken ? { spoken: w.spoken } : {}) };
 }
 
 /**
@@ -1411,7 +1413,11 @@ function riskBox(d: Dom, tone: 'danger' | 'warning', items: readonly RiskItem[],
   const leadRows = book.rows(d, leadRefs, true);
   const lis = bullets.map((b) => {
     const refs: IdRef[] = [];
-    const text = [...summaryNodes(d, b.item.short, appName, book, refs), b.count > 1 ? ` (${b.count} times)` : ''];
+    const times = b.count > 1 ? ` (${b.count} times)` : '';
+    const shown = [...summaryNodes(d, b.item.short, appName, book, refs), times];
+    // D978: a bullet with a spoken form is shown to the eye and read as that whole sentence (its hidden short form left
+    // no gap); its values are still read in full in their rows.
+    const text = b.item.spoken ? [d.h('span', { attrs: { 'aria-hidden': 'true' } }, ...shown), d.h('span', { class: 'sr-only' }, ...summaryNodes(d, b.item.spoken, appName), times)] : shown;
     const r = book.rows(d, refs, true);
     // A bullet with rows (D978 made it common: a grant under the red "can't check" lead) sets its sentence in its own
     // block, so the rows' rule sits between two blocks, the same space above and below it.

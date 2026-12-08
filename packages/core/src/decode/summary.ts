@@ -107,6 +107,12 @@ export interface SummaryWarning {
   readonly reason?: SummaryText;
   /** With `reason`: `text` without the bracketed reason, the line the page shows. */
   readonly lead?: SummaryText;
+  /**
+   * What a screen reader reads for the bullet (`short`) instead, when the bullet names a value the page shows by a
+   * short form it hides from screen readers (D859): a whole sentence without the value, which is read in its row
+   * (D978: "Journear doesn't know this program. …").
+   */
+  readonly spoken?: SummaryText;
 }
 
 /**
@@ -279,8 +285,12 @@ export const cannotTell = (level: RiskLevel, reason?: string): SummaryWarning =>
  * claims. As a bullet (a red grant with no limit leads then) it is in full and names the program: a grant line can
  * name a reassuring spender ("… (checked by Journear)"), and the box must still say the program could take anything.
  */
-const unknownProgramLine = (program: string): SummaryWarning =>
-  cannotCheck('danger', 'cannot_explain', undefined, 'The title is only what the program says it does. It could take your money or tokens.', ['Journear doesn’t know the program ', code(program, 'program'), '. It could take your money or tokens.']);
+const unknownProgramLine = (program: string): SummaryWarning => ({
+  ...cannotCheck('danger', 'cannot_explain', undefined, 'The title is only what the program says it does. It could take your money or tokens.', ['Journear doesn’t know the program ', code(program, 'program'), '. It could take your money or tokens.']),
+  // The bullet read aloud: the page hides the program's short form from screen readers (its row reads it in full), so
+  // the sentence would have a gap ("the program . It could …").
+  spoken: ['Journear doesn’t know this program. It could take your money or tokens.'],
+});
 
 /**
  * A message Journear can't read (not plain text): it can't say what signing it does. One amber box above the message

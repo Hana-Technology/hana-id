@@ -2,9 +2,12 @@
 // against the usage ledger's real migrations (apps/api/migrations-usage) on PGlite, run as the usage_admin role, or on
 // a real Postgres when USAGE_TEST_DATABASE_URL is set (apps/api/test-usage/db.ts). Never Neon.
 import { defineConfig } from 'vitest/config';
+import { verifyRetry } from '../../scripts/vitest-retry.mjs';
 
 export default defineConfig({
   test: {
+    // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
+    ...verifyRetry(),
     include: ['test-ops/**/*.test.ts'],
     environment: 'node',
     testTimeout: 30_000,

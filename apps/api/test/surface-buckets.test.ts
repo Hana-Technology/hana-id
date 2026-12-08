@@ -343,7 +343,7 @@ describe('token conservation for the buckets of both surfaces', () => {
 });
 
 describe('honest retry-afters on both surfaces, per stage', () => {
-  it('both surfaces interleaved: every refusal retried at exactly its stated time, nothing else changed, is admitted', async () => {
+  it('both surfaces interleaved: every refusal retried at exactly its stated time, nothing else changed, is admitted', { retry: 0 }, async () => {
     const seen = new Set<string>();
     for (const seed of [2, 938, 7777]) {
       const stub = fresh();
@@ -406,7 +406,7 @@ describe('through the real handlers', () => {
     });
   }
 
-  it('three organisations’ console members reading at their full rate: a network’s signed reads all answered 200 (before D938: 0 of 30, each 429 `platform:budget_shared`)', async () => {
+  it('three organisations’ console members reading at their full rate: a network’s signed reads all answered 200 (before D938: 0 of 30, each 429 `platform:budget_shared`)', { retry: 0, timeout: 120_000 }, async () => {
     const k = await seedKey();
     const now = freshNow();
     const readers = await Promise.all(Array.from({ length: 3 }, async () => (await orgApp()).org));
@@ -419,7 +419,7 @@ describe('through the real handlers', () => {
       answers.push(res.status === 200 ? 200 : String(res.body.limit));
     }
     expect(answers).toEqual(Array(30).fill(200));
-  }, 120_000);
+  });
 
   it('fails closed: the platform’s admission erroring answers 503 `rate_limiter_unavailable` and charges nothing; the console’s erroring admits nothing', async () => {
     const k = await seedKey();

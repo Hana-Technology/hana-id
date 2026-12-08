@@ -118,13 +118,23 @@ describe.skipIf(!bin || !wasm)('the stamps site against the real contract on nea
     }) as NearHost['request'];
   }
 
-  /** Fast-forwards the node until its final block time reaches `targetMs`. */
+  /**
+   * Fast-forwards the node until its final block time reaches `targetMs`. A fast-forward moves the head at once, but
+   * the final block reaches the jump only a block or two later: each round waits for that before it reads the time
+   * again. Without the wait (failing under load, 2026-12-08) the next round still saw the old final time and forwarded
+   * again, so the jumps stacked (5 rounds and 600 blocks for 120 even on a quiet machine), the head ended more than the
+   * transaction validity period (100 blocks) ahead of the final block every transaction here is built on ("Expired"),
+   * and under load a stacked forward outlasted its 60 s.
+   */
   async function advanceTo(targetMs: number): Promise<void> {
+    const height = async (finality: 'final' | 'optimistic') => (await sb.rpc.call<{ header: { height: number } }>('block', { finality }, 8_000)).header.height;
     for (let i = 0; i < 100; i++) {
       const b = await sb.rpc.call<{ header: { timestamp_nanosec: string } }>('block', { finality: 'final' }, 8_000);
       const now = Number(BigInt(b.header.timestamp_nanosec) / 1_000_000n);
       if (now >= targetMs) return;
       await sb.rpc.call('sandbox_fast_forward', { delta_height: Math.min(500, Math.max(5, Math.ceil((targetMs - now) / 1000))) }, 60_000);
+      const head = await height('optimistic');
+      await expect.poll(() => height('final'), { timeout: 60_000, interval: 250 }).toBeGreaterThanOrEqual(head);
     }
     throw new Error('the sandbox clock did not advance');
   }

@@ -769,7 +769,7 @@ describe('the platform’s destructive-call breaker is its own (M3)', () => {
   const consoleRpcObj = () => placedStub(env, env.RATE_LIMITER, 'console-rpc');
   const platformAdmit = (org: string, now: number) => consoleRpcObj().platformAdmit({ org, cost: 1, breaker: true, killSwitch: true, limits: PLATFORM_LIMITS }, now);
 
-  it('a platform flood fills only the platform’s counters: the console’s breaker and its kill switches are untouched, and the reverse', async () => {
+  it('a platform flood fills only the platform’s counters: the console’s breaker and its kill switches are untouched, and the reverse', { retry: 0 }, async () => {
     const now = freshNow();
     const orgs = await Promise.all(Array.from({ length: 4 }, async () => (await orgApp()).org));
     // 10 per org, then refused for that org; 30 across orgs, then refused for all.
@@ -972,7 +972,7 @@ describe('F1: the self-revoke skips the limits only when it can stop the key', (
     expect((await read(await deliver(stop.request(), now))).status).toBe(401);
   });
 
-  it('a valid self-revoke that loses a race is charged to the key’s windows; concurrent ones: one stops it, each recorded', async () => {
+  it('a valid self-revoke that loses a race is charged to the key’s windows; concurrent ones: one stops it, each recorded', { retry: 0 }, async () => {
     const k = await seedKey();
     const now = freshNow();
     const rs = await Promise.all(Array.from({ length: 6 }, () => send(k, { now, method: 'POST', path: '/v1/platform/credential/revoke' })));
@@ -987,7 +987,7 @@ describe('F1: the self-revoke skips the limits only when it can stop the key', (
 });
 
 describe('F3: the platform’s own global bucket, never the console’s (D938)', () => {
-  it('a platform flood from several orgs leaves an ordinary console call of another org admitted', async () => {
+  it('a platform flood from several orgs leaves an ordinary console call of another org admitted', { retry: 0 }, async () => {
     const now = freshNow();
     const obj = placedStub(env, env.RATE_LIMITER, 'console-rpc');
     const orgs = await Promise.all(Array.from({ length: 6 }, async () => (await orgApp()).org));
@@ -1004,7 +1004,7 @@ describe('F3: the platform’s own global bucket, never the console’s (D938)',
     expect(await admitMemberCall(env, { org: third, cost: 5, killSwitch: true }, now)).toMatchObject({ at: expect.any(Number) });
   });
 
-  it('N2: a sustained console flood never holds back a platform kill switch', async () => {
+  it('N2: a sustained console flood never holds back a platform kill switch', { retry: 0 }, async () => {
     const now = freshNow();
     const obj = placedStub(env, env.RATE_LIMITER, 'console-rpc');
     const consoleOrgs = await Promise.all(Array.from({ length: 4 }, async () => (await orgApp()).org));
@@ -1027,7 +1027,7 @@ describe('F3: the platform’s own global bucket, never the console’s (D938)',
     expect(refused).toBeGreaterThan(0); // a flood: the console's buckets refused part of it
   });
 
-  it('the platform’s own rate holds across orgs: 10 statements a second over time', async () => {
+  it('the platform’s own rate holds across orgs: 10 statements a second over time', { retry: 0 }, async () => {
     const now = freshNow();
     const obj = placedStub(env, env.RATE_LIMITER, 'console-rpc');
     const orgs = await Promise.all(Array.from({ length: 4 }, async () => (await orgApp()).org));
@@ -1308,7 +1308,7 @@ describe('the review of the second round', () => {
     expect(importKey).not.toHaveBeenCalled();
   });
 
-  it('a burst of platform kill switches at their maximum leaves the console’s kill switches untouched (D937: their own buckets)', async () => {
+  it('a burst of platform kill switches at their maximum leaves the console’s kill switches untouched (D937: their own buckets)', { retry: 0 }, async () => {
     const now = freshNow();
     const obj = placedStub(env, env.RATE_LIMITER, 'console-rpc');
     const consoleOrg = (await orgApp()).org;

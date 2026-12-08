@@ -112,7 +112,7 @@ describe('confirmPath reads both providers in parallel (a slow second provider: 
     expect(elapsed).toBeLessThan(150 + 60 + 80);
   });
 
-  it('still fail closed: a fast answer doesn’t decide before the slow provider’s, and a slow failure still refuses', async () => {
+  it('still fail closed: a fast answer doesn’t decide before the slow provider’s, and a slow failure still refuses', { retry: 0 }, async () => {
     const log: Log = [];
     const lying = { [`google#${G.sub}`]: view(G, { status: 'member', root: A }) };
     expect(await reason(confirmPath({ scopeId: S, via: G, viaView: member, path: E, views: { primary: timed('primary', 10, log), second: timed('second', 80, log, lying) } }))).toBe('path_disputed');

@@ -69,7 +69,7 @@ describe('compare-and-swap writes', () => {
     expect((await appRow(app.id)).origins_version).toBe(1);
   });
 
-  it('a replay racing the original write is refused by the unique request id: one ledger row, one bump', async () => {
+  it('a replay racing the original write is refused by the unique request id: one ledger row, one bump', { retry: 0 }, async () => {
     const app = await orgApp();
     const c = { ...hana(), orgId: app.org, appId: app.id, add: ['https://race.example.com'], expectedVersion: 0 };
     const [a, b] = await Promise.all([adminRpc().addOrigins(c), adminRpc().addOrigins(c)]);
@@ -133,7 +133,7 @@ describe('the destructive-call breaker', () => {
     clk = ownClock();
   });
 
-  it('the sixth rotation or removal for one org within an hour is refused with a breaker event; a suspension and a publishable key’s revocation are neither counted nor refused (D935, D937)', async () => {
+  it('the sixth rotation or removal for one org within an hour is refused with a breaker event; a suspension and a publishable key’s revocation are neither counted nor refused (D935, D937)', { retry: 0 }, async () => {
     const org = newOrg();
     const apps = await Promise.all([1, 2, 3, 4].map(() => orgApp({ org, origins: [ORIGIN, SECOND] })));
     const keyOf = async (appId: string) => (await rows<{ id: string }>('SELECT id FROM app_keys WHERE app_id = ?1 AND revoked_at IS NULL', appId))[0]!.id;
@@ -234,7 +234,7 @@ describe('D935: a member’s publishable key revocations, outside the breaker', 
     expect(await rpc.revokeKey({ ...member(), orgId: app.org, appId: app.id, keyId: last! })).toMatchObject({ ok: true, warning: 'last_key' });
   });
 
-  it('parallel revocations at the edge of the window: exactly the room left goes through', async () => {
+  it('parallel revocations at the edge of the window: exactly the room left goes through', { retry: 0 }, async () => {
     const app = await orgApp();
     const rpc = consoleRpc(clk);
     for (let i = 0; i < 4; i++) expect(await rpc.createKey({ ...member(), orgId: app.org, appId: app.id })).toMatchObject({ ok: true });
@@ -624,7 +624,7 @@ describe('the breaker’s refunds and its event', () => {
     clk = ownClock();
   });
 
-  it('a destructive call that changed nothing gets its slot back (not_found, conflict, version_conflict)', async () => {
+  it('a destructive call that changed nothing gets its slot back (not_found, conflict, version_conflict)', { retry: 0 }, async () => {
     const app = await orgApp({ origins: [ORIGIN, SECOND] });
     const rpc = consoleRpc(clk);
     for (let k = 0; k < 3; k++) expect(await rpc.removeOrigins({ ...member(), orgId: app.org, appId: 'app_none', remove: [SECOND], expectedVersion: 0 })).toMatchObject({ code: 'not_found' });
@@ -654,7 +654,7 @@ describe('the breaker’s refunds and its event', () => {
     expect(await rpc.updateSettings({ ...member(), orgId: app.org, appId: app.id, expectedVersion: v, persistence: 'none' })).toMatchObject({ ok: true });
   });
 
-  it('the breaker event is written once an hour: later refusals cost no write', async () => {
+  it('the breaker event is written once an hour: later refusals cost no write', { retry: 0 }, async () => {
     const org = newOrg();
     const apps = await Promise.all([1, 2, 3, 4, 5, 6, 7].map(() => orgApp({ org })));
     const liveKey = async (appId: string) => (await rows<{ id: string }>('SELECT id FROM app_keys WHERE app_id = ?1 AND revoked_at IS NULL', appId))[0]!.id;

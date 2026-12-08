@@ -88,73 +88,77 @@ async function patchConfig(context: BrowserContext, patch: Record<string, unknow
   });
 }
 
-test('an email user signs in to Hana Home with a code and sees their app and addresses, from the real issuer and API', async ({ page, context, browserName }, info) => {
-  test.setTimeout(150_000);
-  const scopeId = newScope(browserName);
-  const name = 'Email Home App';
-  const app = await newApp({ name, scopeId, loginMethods: 'google,email' });
-  await openPartner(page, app);
-  const to = address(info, 'list');
-  const wallet = await partnerEmailLogin(page, to);
-  await expect.poll(async () => (await walletDirectory(wallet.stellar)).length, { timeout: 15_000 }).toBe(1);
+test.describe('never retried (D985)', () => {
+  // A timing-dependent security check: a pass on a second try is a regression, not flakiness.
+  test.describe.configure({ retries: 0 });
+  test('an email user signs in to Hana Home with a code and sees their app and addresses, from the real issuer and API', async ({ page, context, browserName }, info) => {
+    test.setTimeout(150_000);
+    const scopeId = newScope(browserName);
+    const name = 'Email Home App';
+    const app = await newApp({ name, scopeId, loginMethods: 'google,email' });
+    await openPartner(page, app);
+    const to = address(info, 'list');
+    const wallet = await partnerEmailLogin(page, to);
+    await expect.poll(async () => (await walletDirectory(wallet.stellar)).length, { timeout: 15_000 }).toBe(1);
 
-  const home = await context.newPage();
-  const response = await home.goto(`${AUTH_ORIGIN}/home`);
-  // What the auth origin's storage holds already (the partner login's email step keeps a device ticket there).
-  const storage = () => home.evaluate(() => ({ session: Object.keys(sessionStorage).sort(), local: Object.keys(localStorage).sort(), url: location.href }));
-  const stored = await storage();
-  // The issuer joins Hana Home's policy (its email sign-in); nothing else changes.
-  expect(response?.headers()['content-security-policy'] ?? '').toContain(new URL(ISSUER_URL).origin);
-  await expect(home.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
-  await expect(home.getByRole('button', { name: 'Continue with email' })).toBeVisible();
-  await shots(home, 'h10-01-method-choice', browserName);
-  let popups = 0;
-  home.on('popup', () => {
-    popups += 1;
+    const home = await context.newPage();
+    const response = await home.goto(`${AUTH_ORIGIN}/home`);
+    // What the auth origin's storage holds already (the partner login's email step keeps a device ticket there).
+    const storage = () => home.evaluate(() => ({ session: Object.keys(sessionStorage).sort(), local: Object.keys(localStorage).sort(), url: location.href }));
+    const stored = await storage();
+    // The issuer joins Hana Home's policy (its email sign-in); nothing else changes.
+    expect(response?.headers()['content-security-policy'] ?? '').toContain(new URL(ISSUER_URL).origin);
+    await expect(home.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+    await expect(home.getByRole('button', { name: 'Continue with email' })).toBeVisible();
+    await shots(home, 'h10-01-method-choice', browserName);
+    let popups = 0;
+    home.on('popup', () => {
+      popups += 1;
+    });
+    await homeEmailSignIn(home, to, browserName, 'h10-02');
+    // No window: the code screens are on the page.
+    expect(popups).toBe(0);
+    const card = home.locator(`.home-row[data-scope="${scopeId}"]`);
+    await expect(card).toContainText(name);
+    await expect(card.locator('> .badge')).toHaveText('Safe if the app closes');
+    await shots(home, 'h10-04-signed-in-list', browserName);
+    await card.click();
+    await expect(home.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden');
+    await expect(home.locator('#home-address-hidden-evm')).toHaveText('Ethereum-style (Ethereum and similar networks): hidden');
+    // Memory only: Hana Home added nothing to storage (no device ticket either) and nothing to its address.
+    expect(await storage()).toEqual({ ...stored, url: `${AUTH_ORIGIN}/home` });
+
+    // Moving the wallet out: a new code to the same address, then the wallet the partner login opened.
+    await homeTab(home, 'Move wallet');
+    await home.locator('#home-export-open').click();
+    await expect(home.locator('#home-export-start')).toHaveText('Continue with a code');
+    await shots(home, 'h10-05-move-intro-email', browserName);
+    await home.locator('#home-export-start').click();
+    await expect(home.locator('#home-export-email-to')).toHaveText(to);
+    await shots(home, 'h10-06-move-send-code', browserName);
+    const before = (await mails(to)).length;
+    await home.locator('#home-export-email-send').click();
+    await expect(home.locator('#home-export-email-code')).toBeVisible();
+    const { code, subject } = await codeFor(to, before);
+    expect(subject).toBe('Your code to open a wallet in Passport Home');
+    await shots(home, 'h10-07-move-code-entry', browserName);
+    await home.fill('#home-export-email-code', code);
+    await home.locator('#home-export-email-verify').click();
+    await expect(home.locator('#home-export-title')).toHaveText('Your wallet is open', { timeout: 20_000 });
+    await expect(home.locator('#home-export-address-stellar')).toHaveText(wallet.stellar);
+    await expect(home.locator('#home-export-address-evm')).toHaveText(wallet.evm);
+    await shots(home, 'h10-08-move-open-email', browserName);
+    // The key is the address's own (read off the page, never printed).
+    await home.locator('#home-export-stellar').click();
+    await home.locator('#home-export-confirm').fill('EXPORT');
+    await guardedClick(home, 'Continue');
+    await home.locator('#home-export .reveal-ack input').check();
+    await guardedClick(home, 'Show key');
+    await expect(home.locator('#home-export .secret')).toHaveText(STELLAR_SEED);
+    expect(addressOfExport('stellar', (await home.locator('#home-export .secret').textContent()) ?? '')).toBe(wallet.stellar);
+    await home.locator('#home-export-lock').click();
+    expect(popups).toBe(0);
   });
-  await homeEmailSignIn(home, to, browserName, 'h10-02');
-  // No window: the code screens are on the page.
-  expect(popups).toBe(0);
-  const card = home.locator(`.home-row[data-scope="${scopeId}"]`);
-  await expect(card).toContainText(name);
-  await expect(card.locator('> .badge')).toHaveText('Safe if the app closes');
-  await shots(home, 'h10-04-signed-in-list', browserName);
-  await card.click();
-  await expect(home.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden');
-  await expect(home.locator('#home-address-hidden-evm')).toHaveText('Ethereum-style (Ethereum and similar networks): hidden');
-  // Memory only: Hana Home added nothing to storage (no device ticket either) and nothing to its address.
-  expect(await storage()).toEqual({ ...stored, url: `${AUTH_ORIGIN}/home` });
-
-  // Moving the wallet out: a new code to the same address, then the wallet the partner login opened.
-  await homeTab(home, 'Move wallet');
-  await home.locator('#home-export-open').click();
-  await expect(home.locator('#home-export-start')).toHaveText('Continue with a code');
-  await shots(home, 'h10-05-move-intro-email', browserName);
-  await home.locator('#home-export-start').click();
-  await expect(home.locator('#home-export-email-to')).toHaveText(to);
-  await shots(home, 'h10-06-move-send-code', browserName);
-  const before = (await mails(to)).length;
-  await home.locator('#home-export-email-send').click();
-  await expect(home.locator('#home-export-email-code')).toBeVisible();
-  const { code, subject } = await codeFor(to, before);
-  expect(subject).toBe('Your code to open a wallet in Passport Home');
-  await shots(home, 'h10-07-move-code-entry', browserName);
-  await home.fill('#home-export-email-code', code);
-  await home.locator('#home-export-email-verify').click();
-  await expect(home.locator('#home-export-title')).toHaveText('Your wallet is open', { timeout: 20_000 });
-  await expect(home.locator('#home-export-address-stellar')).toHaveText(wallet.stellar);
-  await expect(home.locator('#home-export-address-evm')).toHaveText(wallet.evm);
-  await shots(home, 'h10-08-move-open-email', browserName);
-  // The key is the address's own (read off the page, never printed).
-  await home.locator('#home-export-stellar').click();
-  await home.locator('#home-export-confirm').fill('EXPORT');
-  await guardedClick(home, 'Continue');
-  await home.locator('#home-export .reveal-ack input').check();
-  await guardedClick(home, 'Show key');
-  await expect(home.locator('#home-export .secret')).toHaveText(STELLAR_SEED);
-  expect(addressOfExport('stellar', (await home.locator('#home-export .secret').textContent()) ?? '')).toBe(wallet.stellar);
-  await home.locator('#home-export-lock').click();
-  expect(popups).toBe(0);
 });
 
 test('the email screens’ refusals: a wrong code, a limit, the issuer unreachable, email sign-in off', async ({ context, browserName }, info) => {

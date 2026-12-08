@@ -27,6 +27,10 @@ import { approve, clickLauncher, closeAnswered, expect, fontsLoaded, login, newA
 import { expectEvenDividers } from './divider-checks.ts';
 import { expectPlainWindow } from './plain-checks.ts';
 
+// Never retried (D985): timing-dependent security checks (the Approve guard, the double-click, the reused popup), where
+// a pass on a second try is a regression, not flakiness. `pnpm verify` gives every other spec one retry.
+test.describe.configure({ retries: 0 });
+
 const SHOTS = process.env.HANA_SHOTS_DIR;
 /** The approval popup's window (`popup,width=420,height=680`, D99). */
 const POPUP = { width: 420, height: 680 } as const;

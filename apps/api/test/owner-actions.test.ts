@@ -455,7 +455,7 @@ describe('owner-action checks before relaying (each relayed tx costs relayer all
     expect([r.status, (await json(r)).code]).toEqual([401, 'token_expired']);
   });
 
-  it('relays concurrent copies of one owner token only once (atomic reservation)', async () => {
+  it('relays concurrent copies of one owner token only once (atomic reservation)', { retry: 0 }, async () => {
     const n = near();
     // Relays take a while (the outcome is awaited): every copy arrives while the first is in flight.
     n.onSendTx = () => new Promise((r) => setTimeout(() => r(undefined), 30));
@@ -546,7 +546,7 @@ describe('owner-action checks before relaying (each relayed tx costs relayer all
     expect(n.sent.filter((t) => t.method === 'execute_change')).toHaveLength(EXECUTES_PER_SCOPE_MINUTE + 1);
   });
 
-  it(`caps owner actions per scope (${OWNER_ACTIONS_PER_SCOPE_MINUTE} per minute), across owners`, async () => {
+  it(`caps owner actions per scope (${OWNER_ACTIONS_PER_SCOPE_MINUTE} per minute), across owners`, { retry: 0 }, async () => {
     // Fixed per-minute windows: the whole run in one minute (helpers.ts minuteHeadroom; no clock shift: the changes'
     // delays are on the real clock).
     await minuteHeadroom(15_000);
@@ -673,7 +673,7 @@ describe('owner-action checks before relaying (each relayed tx costs relayer all
     expect(SAFETY_GLOBAL_DAY).toBeGreaterThanOrEqual(100 * CONTRACT_MAX_PENDING);
   });
 
-  it(`a scope's cancel window (${SAFETY_PER_SCOPE_MINUTE}/min) is filled only by that scope's owners, and never by fewer than all of them`, async () => {
+  it(`a scope's cancel window (${SAFETY_PER_SCOPE_MINUTE}/min) is filled only by that scope's owners, and never by fewer than all of them`, { retry: 0 }, async () => {
     // Fixed per-minute windows: the whole run in one minute (helpers.ts minuteHeadroom; no clock shift: the changes'
     // delays are on the real clock).
     await minuteHeadroom(15_000);

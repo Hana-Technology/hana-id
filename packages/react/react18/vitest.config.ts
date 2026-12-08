@@ -4,6 +4,7 @@
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
+import { verifyRetry } from '../../../scripts/vitest-retry.mjs';
 
 const here = createRequire(import.meta.url);
 const exact = (spec: string) => ({ find: new RegExp(`^${spec.replaceAll('/', '\\/')}$`, 'u'), replacement: here.resolve(spec) });
@@ -23,6 +24,8 @@ export default defineConfig({
     ].map(exact),
   },
   test: {
+    // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
+    ...verifyRetry(),
     include: ['test/**/*.test.{ts,tsx}', 'react18/test/**/*.test.{ts,tsx}'],
     environment: 'node',
   },

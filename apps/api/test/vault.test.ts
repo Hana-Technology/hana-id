@@ -180,7 +180,7 @@ describe('POST /v1/vault/shares', () => {
     expect(await res.json()).toMatchObject({ code: 'near_unavailable' });
   });
 
-  it('409 share_exists: one share per session key', async () => {
+  it('409 share_exists: one share per session key', { retry: 0 }, async () => {
     const { app, near } = await vaultSetup();
     const spk = spentSession(near, app.scope);
     const body = await createShareBody(spk, app.id);
@@ -504,7 +504,7 @@ describe('POST /v1/vault/unlock', () => {
     expect((await act(app, share, 'unlock', 2)).status).toBe(200);
   });
 
-  it('concurrent unlocks with one counter: exactly one wins', async () => {
+  it('concurrent unlocks with one counter: exactly one wins', { retry: 0 }, async () => {
     const { app, near } = await vaultSetup();
     const share = await createShare(app, near);
     const body = await actionBody(share, app.id, 'unlock', 1);

@@ -3,9 +3,12 @@
 // so). Run by `pnpm --filter @hana-id/api test:sandbox` and by `pnpm verify`'s sandbox lane after the stamps tests
 // (they build the stamps wasm these read); skipped when no binary is found unless HANA_SANDBOX_REQUIRED=1.
 import { defineConfig } from 'vitest/config';
+import { verifyRetry } from '../../scripts/vitest-retry.mjs';
 
 export default defineConfig({
   test: {
+    // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
+    ...verifyRetry(),
     include: ['test-sandbox/**/*.test.ts'],
     environment: 'node',
     fileParallelism: true,

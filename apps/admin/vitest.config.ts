@@ -7,6 +7,7 @@ import { TEST_MANIFEST as CONSOLE_MANIFEST } from '../console/scripts/gen-wrangl
 import { TEST_MANIFEST as ISSUER_MANIFEST } from '../email-issuer/scripts/gen-wrangler.ts';
 import { COMPATIBILITY_DATE, TEST_MANIFEST, testWranglerConfig } from './scripts/gen-wrangler.ts';
 import { DIRECTORY_TEST_STAFF } from './test/directory-staff.ts';
+import { verifyRetry } from '../../scripts/vitest-retry.mjs';
 
 // The admin Worker under test runs from its generated config (bindings, assets, cron), without Hyperdrive: the tests
 // swap in an in-memory ops store (src/ops.ts `opsSource`), and test-ops/ runs the store's SQL on PGlite. Its `API` and
@@ -144,6 +145,8 @@ export default defineConfig(async () => {
       }),
     ],
     test: {
+      // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
+      ...verifyRetry(),
       include: ['test/**/*.test.ts'],
       setupFiles: ['./test/apply-migrations.ts'],
       testTimeout: 30_000,

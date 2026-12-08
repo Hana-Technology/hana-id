@@ -7,6 +7,10 @@ import { type BrowserContext, type Page } from '@playwright/test';
 import { AUTH_ORIGIN, EVM_CHAIN_ID } from '../src/stack.ts';
 import { approve, clickAction, clickLauncher, closeOf, errorCode, expect, login, newApp, okValue, openPartner, test } from './fixtures.ts';
 
+// Never retried (D985): timing-dependent security checks (the Approve guard, the double-click, the reused popup), where
+// a pass on a second try is a regression, not flakiness. `pnpm verify` gives every other spec one retry.
+test.describe.configure({ retries: 0 });
+
 /** Partner-page events of `name` recorded since `since` (the e2e app's event log). */
 async function eventsSince(page: Page, name: string, since: number): Promise<unknown[]> {
   return page.evaluate(([n, s]) => ((window as any).e2e.events as { name: string; data: unknown }[]).slice(s as number).filter((e) => e.name === n).map((e) => e.data), [name, since] as const);

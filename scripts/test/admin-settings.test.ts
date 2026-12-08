@@ -302,7 +302,7 @@ describe('app:settings --identity-email (D411)', () => {
     }
   });
 
-  it('is in the write guard: a concurrent change to it makes a stale plan commit nothing', async () => {
+  it('is in the write guard: a concurrent change to it makes a stale plan commit nothing', { retry: 0 }, async () => {
     const before = row(h.db);
     h.db.exec(`UPDATE apps SET identity_email = 'at_login' WHERE id = '${APP}'`);
     const plan = planSettings(before, { persistence: 'none' }, { now: NOW, requestId: 'stale' });
@@ -372,7 +372,7 @@ describe('app:settings --mainnet-demo (D428)', () => {
     expect(ledger(h.db)).toEqual([]);
   });
 
-  it('writes only over the row it read: a concurrent change makes it write nothing', () => {
+  it('writes only over the row it read: a concurrent change makes it write nothing', { retry: 0 }, () => {
     const r = row(h.db);
     const plan = planMainnetDemo(sandbox, r, false, true, { now: NOW, requestId: 'cli_race' });
     set({ settings_version: r.settings_version + 1 });

@@ -15,7 +15,16 @@ use crate::{WalletFingerprint, WalletFingerprintsView, FINGERPRINT_CHAINS, FINGE
 // The shared vectors (packages/core/test/vectors/wallet-fingerprint-v1.json, generated in TypeScript by piece 1)
 // ===================================================================================================================
 
-const VECTORS: &str = include_str!("../../../../../packages/core/test/vectors/wallet-fingerprint-v1.json");
+/// The vectors file's text, read at run time through the repo root: a Rust input outside contracts/, so it is listed in
+/// `RUST_EXTERNAL_INPUTS` (scripts/ci-changes.mjs) and a change to it runs the Rust checks (the guard in
+/// scripts/test/ci-changes.test.ts finds this path by its `expect("repo root")`).
+fn vectors_text() -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|contracts| contracts.parent())
+        .expect("repo root").join("packages").join("core").join("test").join("vectors").join("wallet-fingerprint-v1.json");
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
 /// The vectors file this code was checked against (D982 piece 1 after PR 242's review, 8422f596). A changed file must be
 /// read again here, not just re-pinned.
 const VECTORS_SHA256: &str = "4c9eb11114eea244eca1ee6fc9c45d5e83ef71016d310e95ff3b8cd53fbf297d";
@@ -25,7 +34,7 @@ const VECTORS_SHA256: &str = "4c9eb11114eea244eca1ee6fc9c45d5e83ef71016d310e95ff
 const ENTRY_DOMAIN: &[u8] = b"hana-id/wallet-fingerprint/v1\0";
 
 fn vectors() -> Value {
-    serde_json::from_str(VECTORS).unwrap()
+    serde_json::from_str(&vectors_text()).unwrap()
 }
 
 fn borsh_s(s: &str) -> Vec<u8> {
@@ -149,7 +158,7 @@ const VSEED: u8 = 9;
 
 #[test]
 fn the_vectors_file_is_the_one_checked() {
-    assert_eq!(hexs(&env::sha256(VECTORS.as_bytes())), VECTORS_SHA256);
+    assert_eq!(hexs(&env::sha256(vectors_text().as_bytes())), VECTORS_SHA256);
     let v = vectors();
     // The constants piece 1 states are the contract's.
     assert_eq!(v["write_prefix"].as_str().unwrap().as_bytes(), WRITE_PREFIX);

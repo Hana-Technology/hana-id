@@ -99,7 +99,7 @@ function fakeGit(o: GitOpts = {}): GitRun {
   };
 }
 
-const stampOf = (o: Partial<Stamp> = {}): Stamp => ({ commit: HEAD, tree: TREE, finishedAt: new Date(T0 - 3_600_000).toISOString(), ms: 560_000, skipped: [], ...o });
+const stampOf = (o: Partial<Stamp> = {}): Stamp => ({ commit: HEAD, tree: TREE, finishedAt: new Date(T0 - 3_600_000).toISOString(), ms: 560_000, skipped: [], runs: 1, oldestPassAt: new Date(T0 - 3_600_000).toISOString(), flaky: [], ...o });
 
 /** What each command prints when all is well. */
 function normalOutput(c: Cmd): RunResult {
@@ -550,6 +550,10 @@ describe('deploy:env: refusals before anything runs', () => {
     await refused(harness([ENV, '--yes'], { stamp: stampOf({ tree: OTHER }) }), /is for tree 0db0232781b3, not this one/u);
   });
 
+  it('an assembled pass is as old as its oldest part (D985)', async () => {
+    await refused(harness([ENV, '--yes'], { stamp: stampOf({ runs: 2, oldestPassAt: new Date(T0 - 8 * 86_400_000).toISOString() }) }), /is older than 7 days/u);
+  });
+
   it('CLOUDFLARE_ENV or WRANGLER_CI_OVERRIDE_NAME set', async () => {
     await refused(harness([ENV, '--yes'], { env: { CLOUDFLARE_ENV: 'production' } }), /REFUSED: CLOUDFLARE_ENV is set/u);
     await refused(harness([ENV, '--yes'], { env: { WRANGLER_CI_OVERRIDE_NAME: 'x' } }), /REFUSED: WRANGLER_CI_OVERRIDE_NAME is set/u);
@@ -822,6 +826,16 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
   it('shows the steps the recorded verify run skipped', async () => {
     const h = await harness([ENV, '--dry-run'], { stamp: stampOf({ skipped: ['EVM delegate (forge fmt, test + artifacts check): Foundry not installed'] }) });
     expect(h.out).toContain('verify:   that run skipped EVM delegate (forge fmt, test + artifacts check): Foundry not installed');
+  });
+
+  it('says when the recorded pass was assembled from several runs (--resume, D985) and names each test that passed only on a retry', async () => {
+    const oldest = new Date(T0 - 5 * 3_600_000).toISOString();
+    const h = await harness([ENV, '--dry-run'], { stamp: stampOf({ runs: 2, oldestPassAt: oldest, flaky: ['Playwright (webkit): approval-dividers.spec.ts:84 › x [webkit]'] }) });
+    expect(h.out).toContain(`(this tree) at ${new Date(T0 - 3_600_000).toISOString()}, assembled from 2 runs (--resume), the oldest part from ${oldest}`);
+    expect(h.out).toContain('verify:   passed only on a retry: Playwright (webkit): approval-dividers.spec.ts:84 › x [webkit]');
+    const one = await harness([ENV, '--dry-run']);
+    expect(one.out).not.toContain('assembled from');
+    expect(one.out).not.toContain('passed only on a retry');
   });
 
   it('deployTagRe: <env>-YYYY-MM-DD only', () => {

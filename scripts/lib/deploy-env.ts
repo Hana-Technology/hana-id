@@ -731,8 +731,10 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
   log(`  env:      ${env} (${pre.manifest ? 'testnet' : 'manifest refused'})`);
   log(`  commit:   ${pre.head ?? '?'}${pre.why ? ` (${pre.why})` : ''}`);
   if (pre.stamp) {
-    log(`  verify:   \`verify --full\` passed on ${pre.stamp.commit.slice(0, 12)} (this tree) at ${pre.stamp.finishedAt}`);
+    const runs = pre.stamp.runs > 1 ? `, assembled from ${pre.stamp.runs} runs (--resume), the oldest part from ${pre.stamp.oldestPassAt}` : '';
+    log(`  verify:   \`verify --full\` passed on ${pre.stamp.commit.slice(0, 12)} (this tree) at ${pre.stamp.finishedAt}${runs}`);
     for (const k of pre.stamp.skipped) log(`  verify:   that run skipped ${k}`);
+    for (const t of pre.stamp.flaky) log(`  verify:   passed only on a retry: ${t}`);
   }
   const key = pre.manifest?.near?.demoStampsPublishableKey;
   if (key) log(`  stamps:   app key ${key.slice(0, 12)}… from envs/${env}.json near.demoStampsPublishableKey (a public pk_test_ key)`);

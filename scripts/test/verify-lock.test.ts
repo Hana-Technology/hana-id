@@ -388,7 +388,7 @@ describe('verify-lock: in real processes', () => {
     // past the lock stops at the missing pnpm-workspace.yaml, with another exit code.
     const root = gitRepo();
     mkdirSync(join(root, 'scripts'));
-    for (const f of ['verify.mjs', 'verify-lock.mjs', 'verify-stamp.mjs', 'ci-changes.mjs']) copyFileSync(join(repoRoot, 'scripts', f), join(root, 'scripts', f));
+    for (const f of ['verify.mjs', 'verify-lock.mjs', 'verify-stamp.mjs', 'ci-changes.mjs', 'vitest-retry.mjs']) copyFileSync(join(repoRoot, 'scripts', f), join(root, 'scripts', f));
     const holder = held(await acquireLock({ dir: lockDir(root)!, cwd: '/w/holder', label: 'verify --full', pid: process.pid }));
     const env = { ...process.env };
     for (const k of ['HANA_VERIFY_NO_LOCK', 'HANA_VERIFY_LOCK_WAIT_MIN', 'HANA_VERIFY_LOCK_STALE_MIN']) delete env[k];

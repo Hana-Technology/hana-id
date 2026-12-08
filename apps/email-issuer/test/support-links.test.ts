@@ -135,7 +135,13 @@ describe('POST /v1/email/unlock (the unlock page’s button, D866)', () => {
     const stub = env.EMAIL_CHALLENGE.get(env.EMAIL_CHALLENGE.idFromName(supportLinkName('unlock', token)));
     const saved = await runInDurableObject(stub, (_o, state) => state.storage.kv.get<Record<string, unknown>>('support'));
     expect(JSON.stringify(saved)).not.toContain(a);
-    await runInDurableObject(stub, (_o, state) => state.storage.kv.put('support', { ...saved, emailEnc: `${(saved!.emailEnc as string).slice(0, -2)}AA` }));
+    // One character of the ciphertext, always a different one (setting the last two to "AA" changed nothing when the
+    // random seal already ended in "AA", 2026-12-08); not the last character, whose low bits base64 doesn't use.
+    const enc = saved!.emailEnc as string;
+    const at = enc.length - 2;
+    const tampered = `${enc.slice(0, at)}${enc[at] === 'A' ? 'B' : 'A'}${enc.slice(at + 1)}`;
+    expect(tampered).not.toBe(enc);
+    await runInDurableObject(stub, (_o, state) => state.storage.kv.put('support', { ...saved, emailEnc: tampered }));
     expect(await press({ token })).toEqual([400, 'link_invalid']);
     await runInDurableObject(stub, (_o, state) => state.storage.kv.put('support', saved));
     // Past 24 h: expired (the press and the grant), and the start gets nothing from it.

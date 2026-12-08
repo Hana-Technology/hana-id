@@ -14,12 +14,14 @@ import { testTempDir } from './temp.ts';
 type Pkg = { name: string; dir: string; deps: string[] };
 type Reads = Map<string, { code: Set<string>; test: Set<string> }>;
 type Selection = { all: true; reason: string } | { all: false; names: string[]; reason: string };
-type Cmd = { cmd: string; args: string[]; cwd: string; env: Record<string, string> };
+type Cmd = { cmd: string; args: string[]; cwd: string; env: Record<string, string>; retry?: 'vitest' | 'playwright' | 'cargo' };
 type Stack = { browser: string; base: number; ports: number[] };
 type Step = { id: string; title: string; phase: number; lane: string; run: Cmd[]; skip: string | null; stack?: Stack; after?: string[] };
-type Result = { result: string; ms: number; start: number };
-type Run = { done: Promise<{ ok: boolean; ms: number; failed?: string; cwd?: string }>; stop: () => void };
-type Plan = { mode: string; selection: Selection; jobs: { rust: boolean; web: boolean; evm: boolean }; steps: Step[] };
+type Result = { result: string; ms: number; start: number; flaky?: string[]; carried?: boolean; startedAt?: string; finishedAt?: string };
+type Run = { done: Promise<{ ok: boolean; ms: number; failed?: string; cwd?: string; flaky?: string[] }>; stop: () => void };
+type Plan = { mode: string; selection: Selection; jobs: { rust: boolean; web: boolean; evm: boolean }; steps: Step[]; workers: number | null };
+type CarriedPart = { fingerprint: string; startedAt: string; finishedAt: string; run: string; flaky: string[] };
+type State = { head: string; tree: string; clean: boolean; dir: string };
 type Mode = 'quick' | 'default' | 'full';
 interface VerifyModule {
   VERIFY_FILES: string[];
@@ -36,15 +38,45 @@ interface VerifyModule {
   hasForge(): boolean;
   hasAnvil(): boolean;
   hasEvmDeps(root?: string): boolean;
-  plan(o: { mode: Mode; files: string[] | null; pkgs: Pkg[]; reads: Reads; dirty?: boolean; cpus?: number; forge?: boolean; evmDeps?: boolean; anvil?: boolean; portBase?: number | (() => number); sandboxTests?: string[] }): Plan;
-  parseArgs(argv: string[]): { mode: Mode; all: boolean; base: string; plan: boolean; json: boolean; files: string[] | null };
+  plan(o: { mode: Mode; files: string[] | null; pkgs: Pkg[]; reads: Reads; dirty?: boolean; cpus?: number; forge?: boolean; evmDeps?: boolean; anvil?: boolean; portBase?: number | (() => number); sandboxTests?: string[]; load?: number; workers?: number | null }): Plan;
+  parseArgs(argv: string[]): { mode: Mode; all: boolean; base: string; plan: boolean; json: boolean; files: string[] | null; resume: boolean };
   summaryTable(rows: string[][]): string;
   summaryRows(steps: Step[], results: Map<string, Result>, failed: object | null, wallMs: number): string[][];
   lanes(steps: Step[], phase: number): [string, Step[]][];
   schedule(
     p: { steps: Step[] },
-    deps?: { run?: (s: Step, logPath: string) => Run; log?: (line: string) => void; logDir?: string },
+    deps?: {
+      run?: (s: Step, logPath: string) => Run;
+      log?: (line: string) => void;
+      logDir?: string;
+      carried?: Map<string, { finishedAt: string; flaky?: string[] }>;
+      onPass?: (s: Step, part: { startedAt: string; finishedAt: string; flaky: string[] }) => void;
+    },
   ): Promise<{ results: Map<string, Result>; failed: { s: Step } | null; ms: number }>;
+  runStep(s: Step, logPath: string): Run;
+  retryEnv(c: Cmd, logPath: string, k: number): Record<string, string>;
+  vitestFlaky(text: string): string[];
+  playwrightFlaky(report: unknown): string[];
+  cargoFailures(output: string): { target: string[]; names: string[] }[] | null;
+  cargoRerun(c: Cmd, failure: { target: string[]; names: string[] }): Cmd;
+  cargoRerunPassed(output: string, n: number): boolean;
+  passResult(flaky: string[]): string;
+  flakyReport(steps: Step[], results: Map<string, Result>): string | null;
+  stepFingerprint(s: Step): string;
+  toolFingerprint(o?: { env?: Record<string, string | undefined>; root?: string; version?: (cmd: string, args: string[], cwd: string) => string; fileHash?: (path: string) => string }): string;
+  FINGERPRINT_ENV_IGNORED: readonly string[];
+  TOOL_VERSIONS: readonly { cmd: string; args: string[]; crates?: boolean }[];
+  prepareParts(o: {
+    mode: string;
+    resume: boolean;
+    before: State | null;
+    checkout: string;
+    tools: () => string;
+    steps: Step[];
+    now: number;
+    read?: (dir: string, tree: string) => unknown;
+  }): { parts: { steps: Record<string, CarriedPart>; tools: string; checkout: string; tree: string } | null; carried: Map<string, CarriedPart>; fingerprints: Map<string, string>; notes: string[] };
+  partsOf(steps: Step[], results: Map<string, Result>, carried: Map<string, CarriedPart>, runId: string): { run: string; startedAt: string; finishedAt: string; flaky: string[] }[];
   fmt(ms: number): string;
   failureHint(stepId: string, log: string): string | null;
   SANDBOX_TEST_THREADS: number;
@@ -52,7 +84,11 @@ interface VerifyModule {
   UNIT_CONCURRENCY: number;
   UNIT_LEAD: string;
   E2E_WORKERS_PER_CORE: number;
-  e2eWorkers(cpus: number, stacks: number): number | null;
+  e2eWorkers(cpus: number, stacks: number, load?: number, override?: number | null): number | null;
+  loadShare(cpus: number, load: number): number;
+  parseWorkers(value: string | undefined): number | null;
+  E2E_MIN_WORKERS: number;
+  WORKERS_ENV: string;
   sandboxBinaries(root?: string): string[];
   STACK_PORT_OFFSETS: readonly number[];
   STACK_SPAN: number;
@@ -94,6 +130,13 @@ describe('arguments', () => {
     expect(() => V.parseArgs(['--base'])).toThrow(/needs a ref/u);
     expect(() => V.parseArgs(['--base', '--quick'])).toThrow(/needs a ref/u);
     expect(() => V.parseArgs(['--fast'])).toThrow(/unknown option/u);
+  });
+
+  it('--resume only with --full (D985)', () => {
+    expect(V.parseArgs(['--full', '--resume'])).toMatchObject({ mode: 'full', resume: true });
+    expect(V.parseArgs(['--full'])).toMatchObject({ resume: false });
+    expect(() => V.parseArgs(['--resume'])).toThrow(/--resume is only for --full/u);
+    expect(() => V.parseArgs(['--quick', '--resume'])).toThrow(/--resume is only for --full/u);
   });
 });
 
@@ -259,7 +302,7 @@ describe('the plan', () => {
   it('default: what CI runs on a PR, by CI’s rules (scripts/ci-changes.mjs)', () => {
     const web = plan('default', ['packages/web/src/index.ts']);
     expect(ran(web)).toEqual(['install', 'secrets', 'typecheck', 'unit-api', 'unit', 'docs', 'pack', 'e2e']);
-    expect(step(web, 'e2e').run.map(line)).toEqual(['pnpm --filter @hana-id/e2e run e2e --forbid-only --project chromium']);
+    expect(step(web, 'e2e').run.map(line)).toEqual(['pnpm --filter @hana-id/e2e run e2e --forbid-only --project chromium --retries=1 --reporter=list,json']);
     // On the run's own base (HANA_E2E_PORT_BASE, else the checkout's), one stack.
     // Never a stack it didn't start (HANA_E2E_NO_REUSE: playwright.config.ts then doesn't reuse a listening server).
     expect(step(web, 'e2e').run[0]!.env).toEqual({ HANA_E2E_PORT_BASE: '4830', HANA_E2E_NO_REUSE: '1' });
@@ -314,7 +357,7 @@ describe('the plan', () => {
     for (const f of ['packages/core/src/evm-preview/source.ts', 'packages/core/test-anvil/evm-preview/engine.test.ts', 'packages/core/test-anvil/evm-preview/fixtures/src/Fixtures.sol', 'packages/core/vitest.anvil.config.ts', 'packages/core/src/known-tokens.ts', 'scripts/test/anvil.ts']) {
       const p = plan('default', [f], false, { forge: true, evmDeps: true, anvil: true });
       expect(ran(p), f).toContain('anvil-preview');
-      expect(step(p, 'anvil-preview').run.map((c) => [line(c), c.env])).toEqual([['pnpm --filter @hana-id/core run test:anvil', { HANA_ANVIL_REQUIRED: '1' }]]);
+      expect(step(p, 'anvil-preview').run.map((c) => [line(c), c.env])).toEqual([['pnpm --filter @hana-id/core run test:anvil', { HANA_ANVIL_REQUIRED: '1', HANA_TEST_RETRY: '1' }]]);
     }
     expect(step(plan('default', ['packages/core/src/passkey/key.ts']), 'anvil-preview').skip).toBe('no EVM preview change');
     expect(step(plan('default', ['apps/api/src/evm/sponsor.ts']), 'anvil-preview').skip).toBe('no EVM preview change');
@@ -327,7 +370,7 @@ describe('the plan', () => {
     for (const f of ['apps/api/src/evm/sponsor.ts', 'apps/api/src/evm-relayer.ts', 'packages/core/src/evm-sponsor/tx.ts', 'contracts/evm-delegate/artifacts/HanaDelegateExecutor.json', 'apps/api/test-anvil/lane.ts', 'apps/api/migrations/0022_evm_sponsor.sql', 'scripts/test/anvil.ts']) {
       const p = plan('default', [f]);
       expect(ran(p), f).toContain('anvil');
-      expect(step(p, 'anvil').run.map((c) => [line(c), c.env])).toEqual([['pnpm --filter @hana-id/api run test:anvil', { HANA_ANVIL_REQUIRED: '1' }]]);
+      expect(step(p, 'anvil').run.map((c) => [line(c), c.env])).toEqual([['pnpm --filter @hana-id/api run test:anvil', { HANA_ANVIL_REQUIRED: '1', HANA_TEST_RETRY: '1' }]]);
     }
     expect(step(plan('default', ['apps/api/src/gas.ts']), 'anvil').skip).toBe('no EVM sponsorship change');
     expect(step(plan('default', ['docs/operations.md']), 'anvil').skip).toBe('no EVM sponsorship change');
@@ -355,9 +398,9 @@ describe('the plan', () => {
     expect(step(p, 'typecheck').run.map(line)).toEqual(['pnpm -r --workspace-concurrency=4 --reporter=append-only typecheck']);
     // A stack per browser (D942): every browser still runs, each on its own ports, LANE_STRIDE apart.
     expect(['e2e', 'e2e-firefox', 'e2e-webkit'].map((id) => [step(p, id).title, ...step(p, id).run.map((c) => `${c.env.HANA_E2E_PORT_BASE} ${line(c)}`)])).toEqual([
-      ['Playwright (chromium)', '4830 pnpm --filter @hana-id/e2e run e2e --forbid-only --project chromium --workers=2'],
-      ['Playwright (firefox)', '4890 pnpm --filter @hana-id/e2e run e2e --forbid-only --project firefox --workers=2'],
-      ['Playwright (webkit)', '4950 pnpm --filter @hana-id/e2e run e2e --forbid-only --project webkit --workers=2'],
+      ['Playwright (chromium)', '4830 pnpm --filter @hana-id/e2e run e2e --forbid-only --project chromium --retries=1 --reporter=list,json --workers=2'],
+      ['Playwright (firefox)', '4890 pnpm --filter @hana-id/e2e run e2e --forbid-only --project firefox --retries=1 --reporter=list,json --workers=2'],
+      ['Playwright (webkit)', '4950 pnpm --filter @hana-id/e2e run e2e --forbid-only --project webkit --retries=1 --reporter=list,json --workers=2'],
     ]);
     expect(p.steps.filter((s) => s.stack).map((s) => s.stack!.browser)).toEqual(V.BROWSERS);
     // Workers: the default tier's one stack keeps Playwright's own default; the three stacks share the cores.
@@ -402,12 +445,13 @@ describe('the plan', () => {
     const p = plan('full', null);
     const T = `-- --test-threads=${V.SANDBOX_TEST_THREADS}`;
     expect(step(p, 'sandbox-build').run.map(line)).toEqual(['cargo test --locked --no-run']);
-    expect(step(p, 'sandbox-e2e').run.map(line)).toEqual([`cargo test --locked --test e2e ${T}`]);
-    expect(step(p, 'sandbox-governance').run.map(line)).toEqual([`cargo test --locked --test governance ${T}`]);
+    // --no-fail-fast (D985): every target runs to its end, so each failed test is known for its one retry.
+    expect(step(p, 'sandbox-e2e').run.map(line)).toEqual([`cargo test --locked --no-fail-fast --test e2e ${T}`]);
+    expect(step(p, 'sandbox-governance').run.map(line)).toEqual([`cargo test --locked --no-fail-fast --test governance ${T}`]);
     // The API's tests read the stamps wasm the stamps tests build: one after the other in a lane.
-    expect(step(p, 'sandbox').run.map(line)).toEqual([`cargo test --locked --test stamps ${T}`, 'pnpm --filter @hana-id/api run test:sandbox']);
-    expect(step(p, 'sandbox').run[1]!.env).toEqual({ HANA_SANDBOX_REQUIRED: '1' });
-    expect(step(p, 'sandbox-rest').run.map(line)).toEqual([`cargo test --locked --lib --bins --test email --test guestbook --test layouts ${T}`, 'cargo test --locked --doc']);
+    expect(step(p, 'sandbox').run.map(line)).toEqual([`cargo test --locked --no-fail-fast --test stamps ${T}`, 'pnpm --filter @hana-id/api run test:sandbox']);
+    expect(step(p, 'sandbox').run[1]!.env).toEqual({ HANA_SANDBOX_REQUIRED: '1', HANA_TEST_RETRY: '1' });
+    expect(step(p, 'sandbox-rest').run.map(line)).toEqual([`cargo test --locked --no-fail-fast --lib --bins --test email --test guestbook --test layouts ${T}`, 'cargo test --locked --doc']);
     for (const id of ['sandbox-build', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest']) expect(step(p, id).run[0]!.cwd).toBe('contracts/integration-tests');
   });
 
@@ -462,7 +506,7 @@ describe('the plan', () => {
     const p = plan('quick', ['docs/operations.md']);
     const unit = step(p, 'unit').run;
     expect(unit).toHaveLength(1);
-    expect(unit[0]!.env).toEqual({ CI: 'true' });
+    expect(unit[0]!.env).toEqual({ CI: 'true', HANA_TEST_RETRY: '1' });
     expect(unit[0]!.args).toContain('--workspace-concurrency=4');
     expect(p.steps.some((s) => s.id === 'unit-api')).toBe(false);
     expect(unit[0]!.args).toContain('@hana-id/scripts');
@@ -476,7 +520,7 @@ describe('the plan', () => {
 
   it(`unit tests: the API's suite first, in a lane of its own; the rest ${V.UNIT_CONCURRENCY - 1} at a time beside it (${V.UNIT_CONCURRENCY} packages in all, D140, D942)`, () => {
     const all = plan('full', null);
-    expect(step(all, 'unit-api').run.map((c) => [line(c), c.env])).toEqual([[`pnpm --filter ${V.UNIT_LEAD} --reporter=append-only test`, { CI: 'true' }]]);
+    expect(step(all, 'unit-api').run.map((c) => [line(c), c.env])).toEqual([[`pnpm --filter ${V.UNIT_LEAD} --reporter=append-only test`, { CI: 'true', HANA_TEST_RETRY: '1' }]]);
     expect(step(all, 'unit').run.map(line)).toEqual([`pnpm -r --filter !${V.UNIT_LEAD} --workspace-concurrency=${V.UNIT_CONCURRENCY - 1} --reporter=append-only test`]);
     expect(step(all, 'unit').title).toBe(`unit tests (all packages but ${V.UNIT_LEAD})`);
     // A selection with the API in it: the API alone, the rest by name without it, every one of them once.
@@ -1023,5 +1067,474 @@ describe('changed files', () => {
     writeFileSync(join(dir, 'new.ts'), '1\n');
     expect(V.changedFiles('develop', dir).files).toEqual(['a.md', 'b.ts', 'new.ts']);
     expect(V.changedFiles('origin/nope', dir)).toMatchObject({ files: null, reason: expect.stringMatching(/everything runs/u) });
+  });
+});
+
+describe('Playwright workers: load-aware, or set by HANA_E2E_WORKERS (D985)', () => {
+  const pkgs = V.workspacePackages();
+  const reads = V.scanReads(pkgs);
+  const workersOf = (p: Plan) => p.steps.filter((s) => s.stack && !s.skip).map((s) => s.run[0]!.args.find((a) => a.startsWith('--workers=')) ?? null);
+
+  it('up to half the cores busy: as on an idle machine (one stack: Playwright\'s default; three: the cores shared)', () => {
+    for (const load of [0, 4, 8]) {
+      expect(V.e2eWorkers(16, 1, load)).toBeNull();
+      expect(V.e2eWorkers(16, 3, load)).toBe(5);
+    }
+    expect(V.loadShare(16, 8)).toBe(1);
+  });
+
+  it('from there to every core busy, fewer workers in step, never under 2 per stack', () => {
+    expect(V.loadShare(16, 12)).toBe(0.5);
+    expect(V.loadShare(16, 16)).toBe(0);
+    expect(V.loadShare(16, 40)).toBe(0);
+    expect(V.e2eWorkers(16, 1, 12)).toBe(4);
+    expect(V.e2eWorkers(16, 3, 12)).toBe(V.E2E_MIN_WORKERS);
+    expect(V.e2eWorkers(32, 3, 20)).toBe(7);
+    expect(V.e2eWorkers(16, 1, 40)).toBe(V.E2E_MIN_WORKERS);
+    expect(V.e2eWorkers(16, 3, 40)).toBe(V.E2E_MIN_WORKERS);
+    expect(V.E2E_MIN_WORKERS).toBe(2);
+  });
+
+  it('HANA_E2E_WORKERS sets the number per stack outright; anything but 1 … 64 is refused', () => {
+    expect(V.WORKERS_ENV).toBe('HANA_E2E_WORKERS');
+    expect(V.parseWorkers(undefined)).toBeNull();
+    expect(V.parseWorkers('')).toBeNull();
+    expect(V.parseWorkers('3')).toBe(3);
+    expect(V.parseWorkers('64')).toBe(64);
+    for (const bad of ['0', '-1', '2.5', 'two', ' 3', '65', '03']) expect(() => V.parseWorkers(bad), bad).toThrow(/HANA_E2E_WORKERS must be a whole number/u);
+    expect(V.e2eWorkers(16, 3, 40, 6)).toBe(6);
+    expect(V.e2eWorkers(16, 1, 0, 1)).toBe(1);
+  });
+
+  it('the plan passes them to each stack\'s Playwright', () => {
+    const at = (o: { load?: number; workers?: number | null; mode?: Mode }) => V.plan({ mode: o.mode ?? 'full', files: null, pkgs, reads, cpus: 16, portBase: 4830, load: o.load, workers: o.workers });
+    expect(workersOf(at({}))).toEqual(['--workers=5', '--workers=5', '--workers=5']);
+    expect(workersOf(at({ load: 30 }))).toEqual(['--workers=2', '--workers=2', '--workers=2']);
+    expect(workersOf(at({ workers: 4 }))).toEqual(['--workers=4', '--workers=4', '--workers=4']);
+    expect(workersOf(at({ mode: 'default' }))).toEqual([null]);
+    expect(workersOf(at({ mode: 'default', load: 14 }))).toEqual(['--workers=2']);
+    expect(at({ load: 30 }).workers).toBe(2);
+  });
+});
+
+describe('one retry for a failing test (D985)', () => {
+  const pkgs = V.workspacePackages();
+  const reads = V.scanReads(pkgs);
+  const full = V.plan({ mode: 'full', files: null, pkgs, reads, cpus: 8, forge: true, evmDeps: true, anvil: true, portBase: 4830 });
+  const retries = (id: string) => full.steps.find((s) => s.id === id)!.run.map((c) => c.retry ?? null);
+
+  it('which commands retry, and how: vitest suites, Playwright, the sandbox suite; never the checks that must not', () => {
+    expect(Object.fromEntries(full.steps.map((s) => [s.id, s.run.map((c) => c.retry ?? null)]))).toEqual({
+      install: [null],
+      secrets: [null, null],
+      typecheck: [null],
+      contract: [null, null, null, null, null, null],
+      'reviewed-near': [null],
+      'sandbox-build': [null],
+      evm: [null, null, null],
+      audit: [null],
+      'unit-api': ['vitest'],
+      unit: ['vitest'],
+      docs: [null, null],
+      'sandbox-e2e': ['cargo'],
+      'sandbox-governance': ['cargo'],
+      sandbox: ['cargo', 'vitest'],
+      'sandbox-rest': ['cargo', null],
+      anvil: ['vitest'],
+      'anvil-preview': ['vitest'],
+      pack: [null],
+      e2e: ['playwright'],
+      'e2e-firefox': ['playwright'],
+      'e2e-webkit': ['playwright'],
+    });
+    // vitest's retry is switched on by the env scripts/vitest-retry.mjs reads, on those commands only.
+    for (const s of full.steps) for (const c of s.run) expect(c.env.HANA_TEST_RETRY === '1', `${s.id} ${c.cmd}`).toBe(c.retry === 'vitest');
+    for (const id of ['e2e', 'e2e-firefox', 'e2e-webkit']) expect(full.steps.find((s) => s.id === id)!.run[0]!.args).toEqual(expect.arrayContaining(['--retries=1', '--reporter=list,json']));
+    // No Playwright retry anywhere else, and the docs checks run without the retry env.
+    for (const s of full.steps.filter((x) => !x.id.startsWith('e2e'))) for (const c of s.run) expect(c.args.some((a) => a.startsWith('--retries')), s.id).toBe(false);
+    expect(retries('docs')).toEqual([null, null]);
+  });
+
+  it('the runner records go beside the step\'s log, one per command', () => {
+    expect(V.retryEnv({ cmd: 'pnpm', args: [], cwd: '.', env: {}, retry: 'vitest' }, '/l/unit.log', 0)).toEqual({ HANA_VERIFY_FLAKY_LOG: '/l/unit.log.0.flaky.jsonl' });
+    expect(V.retryEnv({ cmd: 'pnpm', args: [], cwd: '.', env: {}, retry: 'playwright' }, '/l/e2e.log', 0)).toEqual({ PLAYWRIGHT_JSON_OUTPUT_FILE: '/l/e2e.log.0.playwright.json' });
+    expect(V.retryEnv({ cmd: 'cargo', args: [], cwd: '.', env: {}, retry: 'cargo' }, '/l/s.log', 1)).toEqual({});
+    expect(V.retryEnv({ cmd: 'pnpm', args: [], cwd: '.', env: {} }, '/l/s.log', 1)).toEqual({});
+  });
+
+  it('vitest: the records scripts/vitest-retry.mjs writes', () => {
+    expect(V.vitestFlaky('{"file":"test/a.test.ts","test":"a > b","retries":1}\n\n{"file":"test/c.test.ts","test":"c","retries":1}\n')).toEqual(['test/a.test.ts > a > b', 'test/c.test.ts > c']);
+    expect(V.vitestFlaky('')).toEqual([]);
+    // A line it can't read is still named: a test that passed on its retry never goes unmentioned.
+    expect(V.vitestFlaky('{oops')).toEqual(['(unreadable record: {oops)']);
+  });
+
+  it('Playwright: the "flaky" tests of its JSON report, with their describe titles and browser', () => {
+    const report = {
+      suites: [
+        {
+          title: 'approval-dividers.spec.ts',
+          file: 'approval-dividers.spec.ts',
+          specs: [
+            { title: 'even dividers', file: 'approval-dividers.spec.ts', line: 84, tests: [{ projectName: 'webkit', status: 'flaky' }] },
+            { title: 'steady', file: 'approval-dividers.spec.ts', line: 90, tests: [{ projectName: 'webkit', status: 'expected' }] },
+          ],
+          suites: [{ title: 'at 390 x 844', specs: [{ title: 'inner', file: 'approval-dividers.spec.ts', line: 120, tests: [{ projectName: 'webkit', status: 'flaky' }, { projectName: 'webkit', status: 'unexpected' }] }] }],
+        },
+      ],
+    };
+    expect(V.playwrightFlaky(report)).toEqual(['approval-dividers.spec.ts:84 › even dividers [webkit]', 'approval-dividers.spec.ts:120 › at 390 x 844 › inner [webkit]']);
+    expect(V.playwrightFlaky({})).toEqual([]);
+  });
+
+  // `cargo test --no-fail-fast --lib --test a --test b` with a failing lib test and two failing tests in tests/a.rs
+  // (cargo 1.94); the panic message of the lib test prints a fake `failures:` list of its own.
+  const cargoOutput = [
+    '     Running unittests src/lib.rs (target/debug/deps/vrc-d723bc7c2da7d00a)',
+    '',
+    'running 2 tests',
+    'test t::ok1 ... ok',
+    'test t::bad_lib ... FAILED',
+    '',
+    'failures:',
+    '',
+    '---- t::bad_lib stdout ----',
+    '',
+    "thread 't::bad_lib' (142883519) panicked at src/lib.rs:1:63:",
+    'x',
+    'failures:',
+    '    fake',
+    'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace',
+    '',
+    '',
+    'failures:',
+    '    t::bad_lib',
+    '',
+    'test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s',
+    '',
+    'error: test failed, to rerun pass `--lib`',
+    '     Running tests/a.rs (target/debug/deps/a-5cc10021c5a8b472)',
+    '',
+    'running 3 tests',
+    'test good ... ok',
+    'test bad_a ... FAILED',
+    'test inner::bad_b ... FAILED',
+    '',
+    'failures:',
+    '',
+    '---- bad_a stdout ----',
+    '',
+    "thread 'bad_a' (142883522) panicked at tests/a.rs:2:21:",
+    'assertion failed: std::env::var("PASS").is_ok()',
+    '',
+    '---- inner::bad_b stdout ----',
+    '',
+    "thread 'inner::bad_b' (142883524) panicked at tests/a.rs:3:33:",
+    'assertion failed: std::env::var("PASS").is_ok()',
+    '',
+    '',
+    'failures:',
+    '    bad_a',
+    '    inner::bad_b',
+    '',
+    'test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s',
+    '',
+    'error: test failed, to rerun pass `--test a`',
+    '     Running tests/b.rs (target/debug/deps/b-5fc34065f00a30b0)',
+    '',
+    'running 1 test',
+    'test fine ... ok',
+    '',
+    'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s',
+    '',
+    'error: 2 targets failed:',
+    '    `--lib`',
+    '    `--test a`',
+  ].join('\n');
+
+  it('cargo: each failed test by target, from cargo\'s own output', () => {
+    expect(V.cargoFailures(cargoOutput)).toEqual([
+      { target: ['--lib'], names: ['t::bad_lib'] },
+      { target: ['--test', 'a'], names: ['bad_a', 'inner::bad_b'] },
+    ]);
+  });
+
+  it('cargo: no retry when the failures can\'t all be named for certain', () => {
+    // A build error: no test ran.
+    expect(V.cargoFailures('error[E0425]: cannot find value `x` in this scope\nerror: could not compile `integration-tests`')).toBeNull();
+    // A test binary that crashed (no test result line before cargo's hint).
+    expect(V.cargoFailures("running 3 tests\ntest a ... ok\nerror: test failed, to rerun pass `--test e2e`\n\nCaused by:\n  process didn't exit successfully: (signal: 9, SIGKILL)")).toBeNull();
+    // A count that doesn't add up (2 failed, 1 named).
+    expect(V.cargoFailures('failures:\n    a\n\ntest result: FAILED. 1 passed; 2 failed; 0 ignored;\n\nerror: test failed, to rerun pass `--test e2e`')).toBeNull();
+    // One target named, the next crashed.
+    expect(V.cargoFailures(`${cargoOutput.split('     Running tests/b.rs')[0]}     Running tests/b.rs\nerror: test failed, to rerun pass \`--test b\``)).toBeNull();
+    // Doc tests are never rerun this way; nor is an odd target.
+    expect(V.cargoFailures('failures:\n    src/lib.rs - x (line 3)\n\ntest result: FAILED. 0 passed; 1 failed;\n\nerror: test failed, to rerun pass `--doc`')).toBeNull();
+    expect(V.cargoFailures('failures:\n    a\n\ntest result: FAILED. 0 passed; 1 failed;\n\nerror: test failed, to rerun pass `--test $(x)`')).toBeNull();
+    expect(V.cargoFailures('')).toBeNull();
+  });
+
+  it('cargo: the rerun names each failed test exactly, keeps the thread count, and must run exactly those', () => {
+    const c: Cmd = { cmd: 'cargo', args: ['test', '--locked', '--no-fail-fast', '--lib', '--test', 'a', '--', '--test-threads=8'], cwd: 'contracts/integration-tests', env: {}, retry: 'cargo' };
+    const again = V.cargoRerun(c, { target: ['--test', 'a'], names: ['bad_a', 'inner::bad_b'] });
+    expect([again.cmd, ...again.args].join(' ')).toBe('cargo test --locked --test a -- --exact bad_a inner::bad_b --test-threads=8');
+    expect(again.cwd).toBe(c.cwd);
+    expect(again.retry).toBeUndefined();
+    expect(V.cargoRerunPassed('test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out', 2)).toBe(true);
+    // A name that matched nothing: fewer ran than failed.
+    expect(V.cargoRerunPassed('test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out', 2)).toBe(false);
+    expect(V.cargoRerunPassed('test result: ok. 0 passed; 0 failed;', 0 + 1)).toBe(false);
+    expect(V.cargoRerunPassed('test result: FAILED. 1 passed; 1 failed;', 2)).toBe(false);
+    expect(V.cargoRerunPassed('', 1)).toBe(false);
+  });
+
+  // The real runStep, on stand-in commands: a fake `cargo` on PATH, node scripts as vitest and Playwright.
+  describe('runStep', () => {
+    const bin = testTempDir('hana-verify-fake-bin-');
+    // First run: one test fails (or, as FAKE_CARGO says, the binary crashes); a rerun with --exact passes the tests it
+    // names, unless FAKE_CARGO=twice (fails again) or nomatch (runs none of them).
+    writeFileSync(
+      join(bin, 'cargo'),
+      `#!/usr/bin/env node
+const a = process.argv.slice(2);
+const mode = process.env.FAKE_CARGO;
+if (a.includes('--exact')) {
+  const names = a.slice(a.indexOf('--exact') + 1).filter((x) => !x.startsWith('--'));
+  if (mode === 'twice') { console.log('failures:\\n    ' + names[0] + '\\n\\ntest result: FAILED. 0 passed; 1 failed;'); process.exit(101); }
+  console.log('test result: ok. ' + (mode === 'nomatch' ? 0 : names.length) + ' passed; 0 failed; 0 ignored;');
+  process.exit(0);
+}
+if (mode === 'pass') { console.log('test result: ok. 3 passed; 0 failed;'); process.exit(0); }
+if (mode === 'crash') { console.log('running 3 tests\\nerror: test failed, to rerun pass \`--test e2e\`'); process.exit(101); }
+console.log('running 3 tests\\nfailures:\\n    slow_one\\n\\ntest result: FAILED. 2 passed; 1 failed; 0 ignored;\\n\\nerror: test failed, to rerun pass \`--test e2e\`');
+process.exit(101);
+`,
+    );
+    chmodSync(join(bin, 'cargo'), 0o755);
+    const env = (mode: string) => ({ PATH: `${bin}:${process.env.PATH}`, FAKE_CARGO: mode });
+    const cargo = (mode: string): Cmd => ({ cmd: 'cargo', args: ['test', '--locked', '--no-fail-fast', '--test', 'e2e', '--', '--test-threads=8'], cwd: '.', env: env(mode), retry: 'cargo' });
+    const stepOf = (run: Cmd[]): Step => ({ id: 's', title: 'step s', phase: 0, lane: 's', run, skip: null });
+    const go = async (run: Cmd[]) => {
+      const log = join(testTempDir('hana-verify-runstep-'), 's.log');
+      const out = await V.runStep(stepOf(run), log).done;
+      return { ...out, log: readFileSync(log, 'utf8') };
+    };
+
+    it('cargo: a test that fails then passes on its one rerun passes the step, named as flaky', async () => {
+      const out = await go([cargo('flaky')]);
+      expect(out.ok).toBe(true);
+      expect(out.flaky).toEqual(['. --test e2e: slow_one']);
+      expect(out.log).toContain('verify: retrying once (D985): --test e2e: slow_one');
+      expect(out.log).toContain('$ cargo test --locked --test e2e -- --exact slow_one --test-threads=8');
+      expect(out.log).toContain('verify: retry passed: --test e2e');
+    });
+
+    it('cargo: a test that fails twice, a rerun that runs nothing, a crash: the step fails', async () => {
+      for (const mode of ['twice', 'nomatch', 'crash']) {
+        const out = await go([cargo(mode)]);
+        expect(out.ok, mode).toBe(false);
+        expect(out.failed, mode).toBe('cargo test --locked --no-fail-fast --test e2e -- --test-threads=8');
+        expect(out.flaky, mode).toEqual([]);
+      }
+      expect((await go([cargo('crash')])).log).toContain('verify: no retry: the failed tests could not all be named');
+      expect((await go([cargo('twice')])).log).toContain('verify: retry FAILED: --test e2e');
+    });
+
+    it('cargo: a command without `retry` is never rerun', async () => {
+      const out = await go([{ ...cargo('flaky'), retry: undefined }]);
+      expect(out.ok).toBe(false);
+      expect(out.log).not.toContain('retrying once');
+    });
+
+    it('vitest and Playwright: what they record is the step\'s flaky list; a Playwright run without its report fails', async () => {
+      const vitest: Cmd = { cmd: 'node', args: ['-e', 'require("fs").appendFileSync(process.env.HANA_VERIFY_FLAKY_LOG, JSON.stringify({ file: "test/a.test.ts", test: "a > b", retries: 1 }) + "\\n")'], cwd: '.', env: {}, retry: 'vitest' };
+      const pw: Cmd = { cmd: 'node', args: ['-e', 'require("fs").writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE, JSON.stringify({ suites: [{ title: "x.spec.ts", specs: [{ title: "t", file: "x.spec.ts", line: 3, tests: [{ projectName: "webkit", status: "flaky" }] }] }] }))'], cwd: '.', env: {}, retry: 'playwright' };
+      const out = await go([vitest, pw]);
+      expect(out.ok).toBe(true);
+      expect(out.flaky).toEqual(['test/a.test.ts > a > b', 'x.spec.ts:3 › t [webkit]']);
+      const none = await go([{ ...pw, args: ['-e', ''] }]);
+      expect(none.ok).toBe(false);
+      expect(none.log).toContain('Playwright wrote no JSON report');
+      const bad = await go([{ ...pw, args: ['-e', 'require("fs").writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE, "{")'] }]);
+      expect(bad.ok).toBe(false);
+      expect(bad.log).toContain("could not read Playwright's JSON report");
+      // A command without `retry` gets neither file.
+      const plain = await go([{ cmd: 'node', args: ['-e', 'process.exit(process.env.HANA_VERIFY_FLAKY_LOG || process.env.PLAYWRIGHT_JSON_OUTPUT_FILE ? 1 : 0)'], cwd: '.', env: {} }]);
+      expect(plain.ok).toBe(true);
+      expect(plain.flaky).toEqual([]);
+    });
+  });
+
+  it('the summary: a step\'s count of flaky tests, and the loud block at the end naming each', () => {
+    expect(V.passResult([])).toBe('pass');
+    expect(V.passResult(['a', 'b'])).toBe('pass (2 passed only on a retry)');
+    const st = (id: string): Step => ({ id, title: `step ${id}`, phase: 0, lane: id, run: [], skip: null });
+    const results = new Map<string, Result>([
+      ['a', { result: 'pass', ms: 1, start: 0, flaky: [] }],
+      ['b', { result: 'pass (1 passed only on a retry)', ms: 1, start: 0, flaky: ['x.spec.ts:3 › t [webkit]'] }],
+      ['c', { result: 'pass (1 passed only on a retry), carried over (2026-12-08T10:00:00.000Z)', ms: 0, start: 0, flaky: ['test/a.test.ts > a'], carried: true }],
+    ]);
+    const report = V.flakyReport([st('a'), st('b'), st('c')], results)!;
+    expect(report).toContain('!!! PASSED ONLY ON A RETRY: 2 tests failed once, then passed on the one retry.');
+    expect(report).toContain('!!!   step b: x.spec.ts:3 › t [webkit]');
+    expect(report).toContain('!!!   step c (an earlier run): test/a.test.ts > a');
+    expect(V.flakyReport([st('a')], results)).toBeNull();
+    // A carried step takes no time in the table.
+    expect(V.summaryRows([st('c')], results, null, 5).slice(0, 1)).toEqual([['step c', 'pass (1 passed only on a retry), carried over (2026-12-08T10:00:00.000Z)', '', '']]);
+    expect(V.summaryRows([st('c')], results, null, 5).at(-1)).toEqual(['steps added up', '', '', '0.0s']);
+  });
+});
+
+type RetryModule = { verifyRetry(env?: Record<string, string | undefined>): { retry?: number; reporters?: unknown[] }; flakyReporter(path: string | null): { onTestCaseResult(t: unknown): void } };
+const R = await load<RetryModule>('vitest-retry.mjs');
+
+describe('every vitest suite takes verify\'s one retry, and only under verify (D985)', () => {
+
+  it('each vitest command of each package runs a config that spreads verifyRetry() into its test options', () => {
+    const missing: string[] = [];
+    let checked = 0;
+    for (const p of V.workspacePackages()) {
+      const scripts = (JSON.parse(readFileSync(join(repoRoot, p.dir, 'package.json'), 'utf8')) as { scripts?: Record<string, string> }).scripts ?? {};
+      for (const [name, script] of Object.entries(scripts)) {
+        for (const m of script.matchAll(/vitest run(?: -c (\S+))?/gu)) {
+          const config = m[1] ?? ['vitest.config.ts', 'vitest.config.mts', 'vite.config.ts'].find((f) => existsSync(join(repoRoot, p.dir, f)));
+          checked++;
+          if (!config || !readFileSync(join(repoRoot, p.dir, config), 'utf8').includes('...verifyRetry()')) missing.push(`${p.dir} ${name}: ${config ?? 'no config'}`);
+        }
+      }
+    }
+    expect(missing).toEqual([]);
+    expect(checked).toBeGreaterThan(30);
+  });
+
+  it('off unless HANA_TEST_RETRY=1: no retry and the package\'s own reporters', () => {
+    expect(R.verifyRetry({})).toEqual({});
+    expect(R.verifyRetry({ HANA_TEST_RETRY: '' })).toEqual({});
+    expect(R.verifyRetry({ HANA_TEST_RETRY: '0' })).toEqual({});
+    const on = R.verifyRetry({ HANA_TEST_RETRY: '1' });
+    expect(on.retry).toBe(1);
+    expect(on.reporters?.[0]).toBe('default');
+    for (const bad of ['2', 'true', 'yes']) expect(() => R.verifyRetry({ HANA_TEST_RETRY: bad }), bad).toThrow(/one retry at most/u);
+  });
+
+  it('its reporter writes a test that passed only on its retry, and nothing for any other', () => {
+    const path = join(testTempDir('hana-verify-flaky-'), 'f.jsonl');
+    const rep = R.flakyReporter(path);
+    const tc = (flaky: boolean) => ({ fullName: 'a > b', module: { moduleId: join(process.cwd(), 'test', 'a.test.ts') }, diagnostic: () => ({ flaky, retryCount: flaky ? 1 : 0 }) });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    rep.onTestCaseResult(tc(false));
+    expect(existsSync(path)).toBe(false);
+    rep.onTestCaseResult(tc(true));
+    expect(log).toHaveBeenCalledWith('verify: PASSED ONLY ON A RETRY: test/a.test.ts > a > b');
+    log.mockRestore();
+    expect(V.vitestFlaky(readFileSync(path, 'utf8'))).toEqual(['test/a.test.ts > a > b']);
+  });
+});
+
+describe('--full --resume: what a run keeps and carries (D985)', () => {
+  const pkgs = V.workspacePackages();
+  const reads = V.scanReads(pkgs);
+  const planAt = (o: { portBase?: number; workers?: number | null; cpus?: number } = {}) =>
+    V.plan({ mode: 'full', files: null, pkgs, reads, cpus: o.cpus ?? 8, forge: true, evmDeps: true, anvil: true, portBase: o.portBase ?? 4830, workers: o.workers });
+  const fingerprints = (p: Plan) => Object.fromEntries(p.steps.map((s) => [s.id, V.stepFingerprint(s)]));
+  const clean: State = { head: 'a'.repeat(40), tree: 'b'.repeat(40), clean: true, dir: '/git/hana-verify' };
+  const now = Date.parse('2026-12-08T12:00:00Z');
+
+  it("a step's fingerprint: the same at another port base or worker count; another when a command, its env or its retry changes", () => {
+    expect(fingerprints(planAt({ portBase: 7430, workers: 3 }))).toEqual(fingerprints(planAt()));
+    const s = planAt().steps.find((x) => x.id === 'e2e')!;
+    const fp = V.stepFingerprint(s);
+    const changed = (run: Cmd[]) => V.stepFingerprint({ ...s, run });
+    expect(changed([{ ...s.run[0]!, args: [...s.run[0]!.args, '--grep', 'x'] }])).not.toBe(fp);
+    expect(changed([{ ...s.run[0]!, env: { ...s.run[0]!.env, HANA_E2E_NO_REUSE: '0' } }])).not.toBe(fp);
+    expect(changed([{ ...s.run[0]!, retry: undefined }])).not.toBe(fp);
+    expect(changed([{ ...s.run[0]!, cwd: 'apps' }])).not.toBe(fp);
+    expect(V.stepFingerprint({ ...s, title: 'other' })).not.toBe(fp);
+  });
+
+  it('the tools fingerprint: every tool version, the near-sandbox binary, the settings; not where stacks listen or the lock', () => {
+    const versions = new Map<string, string>();
+    const version = (cmd: string, args: string[], cwd: string) => versions.get(`${cmd} ${args.join(' ')}`) ?? `${cmd} 1.0 in ${cwd.slice(repoRoot.length)}`;
+    const fp = (env: Record<string, string> = {}, hash = 'h1') => V.toolFingerprint({ env, version, fileHash: () => hash });
+    const base = fp();
+    expect(fp()).toBe(base);
+    for (const t of V.TOOL_VERSIONS) {
+      versions.set(`${t.cmd} ${t.args.join(' ')}`, 'other');
+      expect(fp(), `${t.cmd} ${t.args.join(' ')}`).not.toBe(base);
+      versions.clear();
+    }
+    expect(fp({ NEAR_SANDBOX_BIN_PATH: '/bin/sandbox' })).not.toBe(base);
+    expect(fp({ NEAR_SANDBOX_BIN_PATH: '/bin/sandbox' }, 'h2')).not.toBe(fp({ NEAR_SANDBOX_BIN_PATH: '/bin/sandbox' }));
+    for (const k of ['HANA_SANDBOX_REQUIRED', 'CI', 'NODE_OPTIONS', 'RUSTFLAGS', 'CARGO_TARGET_DIR', 'PLAYWRIGHT_BROWSERS_PATH', 'HANA_E2E_STRICT']) expect(fp({ [k]: '1' }), k).not.toBe(base);
+    for (const k of V.FINGERPRINT_ENV_IGNORED) expect(fp({ [k]: '7' }), k).toBe(base);
+    expect(V.FINGERPRINT_ENV_IGNORED).toEqual(expect.arrayContaining(['HANA_E2E_PORT_BASE', 'HANA_E2E_WORKERS', 'HANA_VERIFY_NO_LOCK', 'HANA_TEST_RETRY', 'HANA_VERIFY_FLAKY_LOG']));
+    expect(fp({ HOME: '/elsewhere', PATH: '/x' })).toBe(base);
+  });
+
+  const steps = planAt().steps;
+  const prep = (o: Partial<Parameters<VerifyModule['prepareParts']>[0]> = {}) =>
+    V.prepareParts({ mode: 'full', resume: true, before: clean, checkout: '/repo', tools: () => 'tools-1', steps, now, read: () => null, ...o });
+  const recordOf = (ids: string[], o: { tools?: string; checkout?: string; hoursAgo?: number } = {}) => ({
+    kind: 'verify --full parts',
+    version: 1,
+    tree: clean.tree,
+    commit: clean.head,
+    checkout: o.checkout ?? '/repo',
+    tools: o.tools ?? 'tools-1',
+    steps: Object.fromEntries(
+      ids.map((id) => [id, { fingerprint: V.stepFingerprint(steps.find((s) => s.id === id)!), startedAt: new Date(now - (o.hoursAgo ?? 1) * 3_600_000 - 60_000).toISOString(), finishedAt: new Date(now - (o.hoursAgo ?? 1) * 3_600_000).toISOString(), run: 'r1', flaky: [] }]),
+    ),
+  });
+
+  it('keeps nothing outside --full, outside git, or on a tree with changes (and asks for no tool versions then)', () => {
+    const tools = vi.fn(() => 'tools-1');
+    expect(prep({ mode: 'default', tools }).parts).toBeNull();
+    expect(prep({ before: null, tools })).toMatchObject({ parts: null, notes: ['not a git checkout: this run\'s passes are not kept and none is carried over'] });
+    const dirty = prep({ before: { ...clean, clean: false }, tools });
+    expect(dirty.parts).toBeNull();
+    expect(dirty.carried.size).toBe(0);
+    expect(dirty.notes[0]).toMatch(/uncommitted or untracked changes: this run's passes are not kept and none is carried over \(--resume needs a clean tree\)/u);
+    expect(tools).not.toHaveBeenCalled();
+  });
+
+  it('a plain --full starts the record afresh: nothing carried, whatever an earlier run left', () => {
+    const read = vi.fn(() => recordOf(['typecheck', 'unit']));
+    const p = prep({ resume: false, read });
+    expect(p.parts).toMatchObject({ tree: clean.tree, checkout: '/repo', tools: 'tools-1', steps: {} });
+    expect(p.carried.size).toBe(0);
+    expect(read).not.toHaveBeenCalled();
+    expect(p.fingerprints.size).toBe(steps.filter((s) => !s.skip).length);
+  });
+
+  it('--resume carries what still counts, starts the record with only that, and says what runs again and why', () => {
+    const p = prep({ read: () => recordOf(['install', 'typecheck', 'unit', 'e2e-webkit']) });
+    expect([...p.carried.keys()]).toEqual(['typecheck', 'unit', 'e2e-webkit']);
+    expect(Object.keys(p.parts!.steps)).toEqual(['typecheck', 'unit', 'e2e-webkit']);
+    expect(p.notes).toEqual(['--resume: install runs again: always runs again', `--resume: 3 of ${steps.filter((s) => !s.skip).length} steps carried over from earlier runs; ${steps.filter((s) => !s.skip).length - 3} run now`]);
+  });
+
+  it('--resume carries nothing for other tools, another checkout or stale passes', () => {
+    expect(prep({ read: () => recordOf(['typecheck'], { tools: 'tools-0' }) }).notes[0]).toMatch(/^--resume: nothing carried over: the tools or settings changed/u);
+    expect(prep({ read: () => recordOf(['typecheck'], { checkout: '/other' }) }).carried.size).toBe(0);
+    const stale = prep({ read: () => recordOf(['typecheck'], { hoursAgo: 7 }) });
+    expect(stale.carried.size).toBe(0);
+    expect(stale.notes[0]).toMatch(/^--resume: typecheck runs again: its pass .* is older than 6 hours/u);
+    // Another port base and worker count: still carried.
+    const other = V.prepareParts({ mode: 'full', resume: true, before: clean, checkout: '/repo', tools: () => 'tools-1', steps: planAt({ portBase: 4630, workers: 2 }).steps, now, read: () => recordOf(['e2e']) });
+    expect([...other.carried.keys()]).toEqual(['e2e']);
+  });
+
+  it('the full pass is assembled from every step that runs: carried parts and this run\'s, each flaky test named by step', () => {
+    const st = (id: string, skip: string | null = null): Step => ({ id, title: `step ${id}`, phase: 0, lane: id, run: [], skip });
+    const carried = new Map([['a', { fingerprint: 'f', startedAt: '2026-12-08T08:00:00.000Z', finishedAt: '2026-12-08T08:10:00.000Z', run: 'r1', flaky: ['t1'] }]]);
+    const results = new Map<string, Result>([
+      ['a', { result: 'pass, carried over', ms: 0, start: 0, flaky: ['t1'], carried: true }],
+      ['b', { result: 'pass', ms: 1, start: 0, flaky: ['t2'], startedAt: '2026-12-08T11:00:00.000Z', finishedAt: '2026-12-08T11:05:00.000Z' }],
+      ['c', { result: 'FAIL', ms: 1, start: 0 }],
+    ]);
+    expect(V.partsOf([st('a'), st('b'), st('c'), st('d', 'not here')], results, carried, 'r2')).toEqual([
+      { run: 'r1', startedAt: '2026-12-08T08:00:00.000Z', finishedAt: '2026-12-08T08:10:00.000Z', flaky: ['step a: t1'] },
+      { run: 'r2', startedAt: '2026-12-08T11:00:00.000Z', finishedAt: '2026-12-08T11:05:00.000Z', flaky: ['step b: t2'] },
+    ]);
   });
 });

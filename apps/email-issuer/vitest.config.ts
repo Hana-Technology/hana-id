@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
 import { COMPATIBILITY_DATE, TEST_MANIFEST, testWranglerConfig } from './scripts/gen-wrangler.ts';
+import { verifyRetry } from '../../scripts/vitest-retry.mjs';
 
 // Throwaway keys per run: the signing key (primary) and a standby that stays off the Worker, the three HMAC keys and the
 // seal key.
@@ -89,6 +90,8 @@ export default defineConfig(async () => {
       }),
     ],
     test: {
+      // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
+      ...verifyRetry(),
       include: ['test/**/*.test.ts'],
       // Some tests make 100+ requests (domain caps, drains): 5 s isn't enough under a loaded `pnpm -r test`.
       testTimeout: 30_000,

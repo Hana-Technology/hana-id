@@ -521,7 +521,12 @@ to run one stack per browser side by side, on the base, base + 60 and base + 120
 `browserLanes`, D942; the default tier runs Chromium alone on the base): such a run needs base … base + 170 free, and
 verify checks every one of those ports before it starts. In
 CI a test that fails and then passes on its retry fails the run (`failOnFlakyTests`): the Approve-guard and
-origin cases are timing-dependent security checks.
+origin cases are timing-dependent security checks. `pnpm verify` runs Playwright with `--retries=1` and lets such a
+test pass, naming it loudly at the end of the run (D985, `docs/operations.md` "CI and git"), but never in the five spec
+files that hold those checks: `approval`, `approval-summary`, `approve-in-click`, `home-shell` and `mainnet-demo` set
+`test.describe.configure({ retries: 0 })`, and `test/no-retry.test.ts` fails when a test titled as such a check
+(the guard, a double-click, an opacity-0 launcher, the reused window, fake requests) is in any other file. Its
+workers per browser follow the machine's load (`HANA_E2E_WORKERS` sets them).
 
 ## The staff admin portal (D873)
 

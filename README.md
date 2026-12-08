@@ -545,7 +545,9 @@ cd contracts/hana-signer && cargo test
 CI was turned off on 2026-11-05 (D387) and is ready to switch on at no cost while the repository is public (D857); the
 Tech Lead switches it on. Either way `pnpm verify` is the gate before a merge (`docs/operations.md` "CI and git", D413).
 `pnpm verify --quick` while working; `pnpm verify` before every merge into `develop`; `pnpm verify --full` before a
-deploy. `pnpm verify:install-hook` (optional) makes a push to `develop` or `main` run `--quick` first.
+deploy. `pnpm verify:install-hook` (optional) makes a push to `develop` or `main` run `--quick` first. A failing test
+gets one retry, and one that passes only on it is named loudly at the end of the run; after a failed `--full`,
+`pnpm verify --full --resume` on the same commit runs only what hasn't passed (D985).
 
 ## Commands
 
@@ -553,7 +555,7 @@ deploy. `pnpm verify:install-hook` (optional) makes a push to `develop` or `main
 |---|---|
 | Contract tests / wasm | `cd contracts/hana-signer && cargo test` · `cargo near build non-reproducible-wasm` |
 | TS tests / types | `pnpm -r test` · `pnpm -r typecheck` |
-| Local gate (CI's checks for the change, D413) | `pnpm verify [--quick \| --full] [--all] [--base <ref>] [--plan]` · pre-push hook: `pnpm verify:install-hook [--status \| --uninstall]` |
+| Local gate (CI's checks for the change, D413) | `pnpm verify [--quick \| --full [--resume]] [--all] [--base <ref>] [--plan]` · pre-push hook: `pnpm verify:install-hook [--status \| --uninstall]` |
 | API dev server | `pnpm --filter @hana-id/api dev` |
 | Deploy the contract | `pnpm --filter @hana-id/scripts run deploy-contract <env> [--yes]` |
 | Migrate / upgrade it (propose, then execute) | `pnpm --filter @hana-id/scripts run deploy-contract <env> --upgrade [--yes]` |

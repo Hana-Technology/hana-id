@@ -559,7 +559,9 @@ describe('empty states and the app overview', () => {
     expect(screen.queryByText('Web addresses waiting to take effect')).toBeNull();
     // The Tech Lead's label (D930): the tab and the page's heading say "Web addresses (origins)"; the rest says web address.
     expect(screen.getByRole('heading', { name: 'Web addresses (origins)' })).toBeTruthy();
-    expect(screen.getByLabelText(/^Web addresses to add/u)).toBeTruthy();
+    // The add form shows only once the on-chain owner read answers (Origins.tsx useChainOwner, its own request after
+    // the page's): wait for it. A synchronous getBy here failed whenever that read came back after the rows (D985).
+    expect(await screen.findByLabelText(/^Web addresses to add/u)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
   });
 

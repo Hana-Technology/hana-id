@@ -963,6 +963,18 @@ export function cargoRerunPassed(output, n) {
   return passed === n;
 }
 
+/** The retry's own settings, which a command gets only from verify, for that command (retryEnv, the `vitest` steps). */
+export const RETRY_OWN_ENV = Object.freeze([RETRY_ENV, TEST_LOG_ENV, 'PLAYWRIGHT_JSON_OUTPUT_FILE']);
+
+/**
+ * The environment a step's command starts from: verify's own, without the retry's settings. Set in the shell, or by an
+ * outer verify (verify's tests run inside one), they would retry the steps that must never retry (the docs checks) and
+ * point a command's records at another run's file.
+ */
+export function inheritedEnv(env = process.env) {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !RETRY_OWN_ENV.includes(k)));
+}
+
 /** Reads a file from a byte offset (a command's own part of the step's log). */
 function readFrom(path, offset) {
   try {
@@ -1001,7 +1013,7 @@ export function runStep(s, logPath, { grace = STOP_GRACE_MS } = {}) {
   const exec = (c, env) =>
     new Promise((res) => {
       appendFileSync(fd, `$ ${c.cwd === '.' ? '' : `(cd ${c.cwd}) `}${c.cmd} ${c.args.join(' ')}\n`);
-      child = spawn(c.cmd, c.args, { cwd: join(ROOT, c.cwd), env: { ...process.env, ...c.env, ...env }, stdio: ['ignore', fd, fd], detached: true });
+      child = spawn(c.cmd, c.args, { cwd: join(ROOT, c.cwd), env: { ...inheritedEnv(), ...c.env, ...env }, stdio: ['ignore', fd, fd], detached: true });
       child.on('error', (e) => {
         appendFileSync(fd, `verify: could not start ${c.cmd}: ${e.message}\n`);
         res(127);

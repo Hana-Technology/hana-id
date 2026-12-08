@@ -72,6 +72,7 @@ interface VerifyModule {
     read?: () => { failures: FailureRecord[] } | null;
     log?: (line: string) => void;
   }): { readonly parts: { steps: Record<string, CarriedPart>; failures: FailureRecord[] } | null; onPass(s: Step, part: { startedAt: string; finishedAt: string; flaky: string[] }): void; finish(records: FailureRecord[], o?: { passedAlone?: boolean; skipped?: string[] }): void };
+  inheritedEnv(env?: Record<string, string | undefined>): Record<string, string | undefined>;
   playwrightLogResults(text: string | null): { flaky: string[]; failed: string[]; neverRetried: string[]; attachments: string[] } | null;
   stopTree(pid: number, o?: { grace?: number; kill?: (pid: number, signal: string) => void; list?: (pid: number) => number[] }): { finish(): void };
   STOP_GRACE_MS: number;
@@ -1535,10 +1536,20 @@ process.exit(101);
       const off = await go([{ ...pw, args: ['-e', writeJson({ ...report([{ status: 'flaky' }]), stats: { flaky: 2, unexpected: 0 } })] }]);
       expect([off.ok, off.named]).toEqual([false, false]);
       expect(off.log).toContain("Playwright's JSON report: its counts (2 flaky, 0 failed) don't match the tests in it (1 flaky, 0 failed)");
-      // A command without `retry` gets neither file.
-      const plain = await go([{ cmd: 'node', args: ['-e', 'process.exit(process.env.HANA_VERIFY_TEST_LOG || process.env.PLAYWRIGHT_JSON_OUTPUT_FILE ? 1 : 0)'], cwd: '.', env: {} }]);
-      expect(plain.ok).toBe(true);
-      expect(plain.flaky).toEqual([]);
+      // A command without `retry` gets neither file, nor the retry's switch, even when they are set around verify (in the
+      // shell, or by the verify these tests run inside).
+      const probe = 'process.exit(process.env.HANA_VERIFY_TEST_LOG || process.env.PLAYWRIGHT_JSON_OUTPUT_FILE || process.env.HANA_TEST_RETRY ? 1 : 0)';
+      vi.stubEnv('HANA_VERIFY_TEST_LOG', '/outer/tests.jsonl');
+      vi.stubEnv('PLAYWRIGHT_JSON_OUTPUT_FILE', '/outer/report.json');
+      vi.stubEnv('HANA_TEST_RETRY', '1');
+      try {
+        const plain = await go([{ cmd: 'node', args: ['-e', probe], cwd: '.', env: {} }]);
+        expect(plain.ok).toBe(true);
+        expect(plain.flaky).toEqual([]);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+      expect(V.inheritedEnv({ HOME: '/h', HANA_TEST_RETRY: '1', HANA_VERIFY_TEST_LOG: '/x', PLAYWRIGHT_JSON_OUTPUT_FILE: '/y' })).toEqual({ HOME: '/h' });
     });
 
     // A stand-in Playwright: writes the attempts file as scripts/playwright-tests.mjs does, then waits to be stopped.

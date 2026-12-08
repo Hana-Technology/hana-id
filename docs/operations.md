@@ -9095,7 +9095,9 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     - **Never retried**: the lockfile, gitleaks, the typecheck, the contract crates' tests and wasm, the reviewed NEAR
       rebuild, the EVM delegate, the advisories, the docs checks (run without `HANA_TEST_RETRY`), the pack check. In
       `--full` the docs packages' suites also run in the unit step, with the retry; the docs step runs them again
-      without it, so a docs check that fails once still fails the run.
+      without it, so a docs check that fails once still fails the run. A step's commands never inherit `HANA_TEST_RETRY`,
+      `HANA_VERIFY_TEST_LOG` or `PLAYWRIGHT_JSON_OUTPUT_FILE` from the shell (or from an outer verify, as verify's own
+      tests run inside one): verify gives them to the commands that retry, for that command only.
   - **Resuming a failed `--full` (D985): `corepack pnpm verify --full --resume`.** A `--full` run on a clean tree keeps
     each step's pass, as it passes, in `<git common dir>/hana-verify/parts-<tree>.json` (beside the full-pass record),
     and at its end what failed: each failed step (and each stopped one that had a failed test of its own) with its

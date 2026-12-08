@@ -57,9 +57,23 @@ const SETTINGS_SELECT = `${SETTINGS_COLUMNS.split(', ').map((c) => `a.${c}`).joi
  * the same statement (the app's column and the env's row, migration 0040), so the read costs no statement more.
  */
 export async function getSettingsRow(db: D1Database, appId: string, opts: { earlyAddresses?: boolean } = {}): Promise<SettingsRow | null> {
-  const early = opts.earlyAddresses ? ", a.early_addresses, (SELECT e.value FROM env_settings e WHERE e.name = 'instant_signin') AS instant_signin" : '';
-  return db.prepare(`SELECT ${SETTINGS_SELECT}${early} FROM apps a LEFT JOIN scopes s ON s.scope_id = a.scope_id WHERE a.id = ?1`).bind(appId).first<SettingsRow>();
+  const plain = () => db.prepare(`SELECT ${SETTINGS_SELECT} FROM apps a LEFT JOIN scopes s ON s.scope_id = a.scope_id WHERE a.id = ?1`).bind(appId).first<SettingsRow>();
+  if (!opts.earlyAddresses) return plain();
+  try {
+    return await db
+      .prepare(`SELECT ${SETTINGS_SELECT}, a.early_addresses, (SELECT e.value FROM env_settings e WHERE e.name = 'instant_signin') AS instant_signin FROM apps a LEFT JOIN scopes s ON s.scope_id = a.scope_id WHERE a.id = ?1`)
+      .bind(appId)
+      .first<SettingsRow>();
+  } catch (e) {
+    // Without migration 0040 (not applied yet, or a D1 restored to before it while this API runs): the read as before
+    // 0040, early addresses off, so the vault still loads (review of PR 246, item 4). Any other failure stays a failure.
+    if (isMissingSchema(e)) return plain();
+    throw e;
+  }
 }
+
+/** A D1 error that says a table or column doesn't exist (a migration not applied). */
+export const isMissingSchema = (e: unknown): boolean => e instanceof Error && /no such (column|table)/iu.test(e.message);
 
 /** D915: the app shares a wallet, so no policy may apply. Fails closed: a missing scope row or an unknown creator counts. */
 export const sharesWallet = (row: Pick<SettingsRow, 'created_by_kind' | 'app_user_ids'>): boolean => row.app_user_ids !== 0 || row.created_by_kind !== 'hana';

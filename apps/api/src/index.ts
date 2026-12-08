@@ -332,7 +332,11 @@ export default {
     // D982: instant sign-in's lookups and withdrawals past their retention (hourly); never fails the run, nothing before
     // migration 0040.
     const fingerprintLogs = isHourlyRun(controller.scheduledTime)
-      ? pruneFingerprintLogs(env).then((r) => log({ event: 'fingerprint_logs_pruned', outcome: r ? 'ok' : 'error', code: r ? undefined : 'skipped', pruned: r ? r.lookups + r.withdrawals : 0 }, r ? 'info' : 'warn'))
+      ? pruneFingerprintLogs(env).then((r) => {
+          // Before migration 0040 there is nothing to prune: no line at all (review of PR 246, item 10).
+          if (r === 'missing') return;
+          log({ event: 'fingerprint_logs_pruned', outcome: r ? 'ok' : 'error', code: r ? undefined : 'internal', pruned: r ? r.lookups + r.withdrawals : 0 }, r ? 'info' : 'warn');
+        })
       : undefined;
     const [issuerKeys, vault, identity, guarded, drift, labels, labelDrift] = await Promise.allSettled(jobs);
     await fingerprintLogs;

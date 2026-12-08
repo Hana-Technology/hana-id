@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { stellarAddress } from '../src/addresses.ts';
 import { SESSION_MESSAGE_DOMAIN } from '../src/layouts.ts';
-import {
+import { EARLY_DISCARD_REASONS,
   EARLY_ADDRESSES_DISCARDED_DOMAIN,
   type FingerprintMessageContext,
   WALLET_FINGERPRINT_CONFIRM_DOMAIN,
@@ -197,6 +197,10 @@ describe('refusals', () => {
     expect(() => walletWithdrawMessage(C, { chain: 'evm', address: EVM, sentToPage: 1 as never, shownInWindow: false })).toThrow();
     expect(() => earlyAddressesDiscardedMessage(C, { chains: ['evm'], reason: 'Mismatch' })).toThrow();
     expect(() => earlyAddressesDiscardedMessage(C, { chains: ['evm'], reason: 'a'.repeat(65) })).toThrow();
+    // A closed list (review of PR 246, item 6): a code of the right shape that isn't named is refused; `other` is taken.
+    expect(() => earlyAddressesDiscardedMessage(C, { chains: ['evm'], reason: 'please_call_me' })).toThrow(/one of mismatch, path_moved/u);
+    expect(() => earlyAddressesDiscardedMessage(C, { chains: ['evm'], reason: 'other' })).not.toThrow();
+    expect(EARLY_DISCARD_REASONS).toEqual(['mismatch', 'path_moved', 'pairing_failed', 'identity_unchecked', 'timeout', 'other']);
   });
 });
 

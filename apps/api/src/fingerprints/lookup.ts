@@ -27,10 +27,9 @@
 //   7. the path from the chain (`get_identity`: the identity's own, or its account root's for an active member; a
 //      pending member, an unread view or links not open on a v2 contract: as session-standing.ts), never from the
 //      directory's identity rows;
-//   7b. the scope (or the env) is not held (withdraw.ts's hold rules);
 //   8. the rows of that path's wallet (key index 0, the current generation, derivation version 1) in `on_chain` or
 //      `confirmed`; none is `{known: false}`. The API records the lookup (`wallet_lookups`: the session key, the
-//      wallet and the chains answered), which the confirm route needs; a lookup past the per-session-key cap at that
+//      wallet, the chains answered and which of them were `confirmed`), which the confirm and discard routes need; a lookup past the per-session-key cap at that
 //      write answers `{known: false}`.
 //
 // SECURITY: nothing here logs the body, a token, a sub, a path, an address or a salt; the request log has the app,
@@ -52,7 +51,7 @@ import { sessionStanding } from '../session-standing.ts';
 import { settle } from '../settle.ts';
 import { MAX_USES, isToken } from '../validate.ts';
 import { vaultApp, vaultIpLimit } from '../vault/endpoints.ts';
-import { holdsFor, readInstantSignin } from './settings.ts';
+import { readInstantSignin } from './settings.ts';
 import { bytesOf, exactly, hexOf, hourOf, isObj, isTime, pathWallet, securityEvent, walletRows } from './store.ts';
 
 export const WALLET_LOOKUP_ENDPOINT = '/v1/wallets/lookup';
@@ -125,7 +124,7 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   const gate = await vaultApp(request, env, ctx);
   if (!gate.ok) return gate.response;
   const { app } = gate;
-  const ipLimited = await vaultIpLimit(request, env, ctx, app);
+  const ipLimited = await vaultIpLimit(request, env, ctx, app, 'fingerprints');
   if (ipLimited) return ipLimited;
   // 2.
   const parsed = await readJson(request, WALLET_FINGERPRINT_MAX_BODY);
@@ -175,19 +174,18 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   if (!wallet) return no(ctx, 'lookup_no_directory');
   lap(ctx, 'path');
 
-  // 8. The rows, then the record of this lookup (guarded by the per-session-key cap). A scope (or env) whose
-  // withdrawals are held answers no (decision 19 as refined, withdraw.ts): its records are in doubt until staff decide.
+  // 8. The rows, then the record of this lookup (guarded by the per-session-key cap). Held reports (D986) don't stop
+  // lookups: a held report makes only its own record `disputed`, which no lookup answers.
   let entries: { chain: string; address: string; salt: string; state: 'on_chain' | 'confirmed' }[];
   try {
-    const holds = await holdsFor(env, app.scope_id);
-    if (holds.scope || holds.env) return no(ctx, 'lookup_held');
     const rows = (await walletRows(env.DB, wallet.userId)).filter((r) => r.state === 'on_chain' || r.state === 'confirmed');
     entries = rows.map((r) => ({ chain: r.chain, address: r.address, salt: hexOf(r.salt), state: r.state as 'on_chain' | 'confirmed' }));
     const chains = entries.map((e) => e.chain).join(',');
+    const confirmed = entries.filter((e) => e.state === 'confirmed').map((e) => e.chain).join(',');
     const recorded = await env.DB.prepare(
-      'INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, user_id, chains) SELECT ?1, ?2, ?7, ?3, ?4, ?5 WHERE (SELECT COUNT(*) FROM wallet_lookups WHERE session_pk = ?3) < ?6',
+      'INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, user_id, chains, confirmed) SELECT ?1, ?2, ?7, ?3, ?4, ?5, ?8 WHERE (SELECT COUNT(*) FROM wallet_lookups WHERE session_pk = ?3) < ?6',
     )
-      .bind(now, app.id, req.sessionPk, wallet.userId, chains, LOOKUP_PER_SESSION_KEY, app.scope_id)
+      .bind(now, app.id, req.sessionPk, wallet.userId, chains, LOOKUP_PER_SESSION_KEY, app.scope_id, confirmed)
       .run();
     if ((recorded.meta.changes ?? 0) !== 1) return await budgetExhausted(env, ctx, app, 'session_key', now);
   } catch {

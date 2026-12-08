@@ -24,6 +24,8 @@ const NEW_OBJECTS = [
   'fingerprint_withdrawals_scope',
   'wallet_fingerprints',
   'wallet_fingerprints_fixed',
+  'wallet_fingerprints_no_delete',
+  'wallet_fingerprints_no_replace',
   'wallet_fingerprints_states',
   'wallet_fingerprints_withdrawn',
   'wallet_lookups',
@@ -129,28 +131,33 @@ describe('migration 0040_instant_signin', () => {
     expect(await put({ user_id: 'hu_b', state: 'on_chain' })).toBe(false);
     expect(await put({ user_id: 'hu_b', state: 'on_chain', on_chain_at: 5, writer_session_pk: PK })).toBe(true);
     expect(await put({ user_id: 'hu_c', state: 'disputed' })).toBe(false);
-    await db.prepare('DELETE FROM wallet_fingerprints').run();
+    // Rows that were on chain can't be deleted (the next test's own trigger checks); the pending ones can.
+    await db.prepare("DELETE FROM wallet_fingerprints WHERE state = 'pending'").run();
   });
 
   it('the states move only as the spec\'s table says; salt, key and time never change; the address only while pending', async () => {
-    const reset = async (state: string, extra = '') => {
-      await db.prepare('DELETE FROM wallet_fingerprints').run();
+    // Each reset makes a fresh wallet's row (rows that were on chain can't be deleted), and moves act on it alone.
+    let cur = '';
+    let n = 0;
+    const reset = async (state: string) => {
+      cur = `hu_s${++n}`;
       await db
-        .prepare(`INSERT INTO wallet_fingerprints (user_id, key_index, generation, derivation_version, chain, address, salt, state, created_at, writer_session_pk, on_chain_at, confirmed_at, confirmed_by_pk, withdrawn_at, prior_state, disputed_at) VALUES ('hu_a', 0, 1, 1, 'evm', '0xA', ?1, 'pending', 1, NULL, NULL, NULL, NULL, NULL, NULL, NULL)`)
-        .bind(SALT)
+        .prepare(`INSERT INTO wallet_fingerprints (user_id, key_index, generation, derivation_version, chain, address, salt, state, created_at) VALUES (?2, 0, 1, 1, 'evm', '0xA', ?1, ?3, 1)`)
+        .bind(SALT, cur, state === 'refused' ? 'refused' : 'pending')
         .run();
-      if (state === 'pending') return;
-      await db.prepare("UPDATE wallet_fingerprints SET state = 'on_chain', on_chain_at = 2, writer_session_pk = ?1").bind(PK).run();
-      if (state === 'confirmed') await db.prepare("UPDATE wallet_fingerprints SET state = 'confirmed', confirmed_at = 3, confirmed_by_pk = ?1").bind(PK).run();
-      if (state === 'refused') {
-        await db.prepare('DELETE FROM wallet_fingerprints').run();
-        await db.prepare("INSERT INTO wallet_fingerprints (user_id, key_index, generation, derivation_version, chain, address, salt, state, created_at) VALUES ('hu_a', 0, 1, 1, 'evm', '0xA', ?1, 'refused', 1)").bind(SALT).run();
-      }
-      if (state === 'withdrawn') await db.prepare("UPDATE wallet_fingerprints SET state = 'withdrawn', withdrawn_at = 4").run();
-      if (state.startsWith('disputed')) await db.prepare("UPDATE wallet_fingerprints SET state = 'disputed', prior_state = 'on_chain', disputed_at = 4").run();
-      void extra;
+      if (state === 'pending' || state === 'refused') return;
+      await db.prepare("UPDATE wallet_fingerprints SET state = 'on_chain', on_chain_at = 2, writer_session_pk = ?1 WHERE user_id = ?2").bind(PK, cur).run();
+      if (state === 'confirmed') await db.prepare("UPDATE wallet_fingerprints SET state = 'confirmed', confirmed_at = 3, confirmed_by_pk = ?1 WHERE user_id = ?2").bind(PK, cur).run();
+      if (state === 'withdrawn') await db.prepare("UPDATE wallet_fingerprints SET state = 'withdrawn', withdrawn_at = 4 WHERE user_id = ?1").bind(cur).run();
+      if (state.startsWith('disputed')) await db.prepare("UPDATE wallet_fingerprints SET state = 'disputed', prior_state = 'on_chain', disputed_at = 4 WHERE user_id = ?1").bind(cur).run();
     };
-    const move = (set: string, ...binds: unknown[]) => accepted(`UPDATE wallet_fingerprints SET ${set}`, ...binds);
+    const move = async (set: string, ...binds: unknown[]) => {
+      const before = await db.prepare('SELECT * FROM wallet_fingerprints WHERE user_id = ?1').bind(cur).first();
+      const ok = await accepted(`UPDATE wallet_fingerprints SET ${set} WHERE user_id = '${cur}'`, ...binds);
+      // An accepted update that changed nothing would hide a refusal: every accepted move here changes the row.
+      if (ok) expect(await db.prepare('SELECT * FROM wallet_fingerprints WHERE user_id = ?1').bind(cur).first()).not.toEqual(before);
+      return ok;
+    };
 
     await reset('pending');
     expect(await move("address = '0xB'")).toBe(true);
@@ -190,7 +197,49 @@ describe('migration 0040_instant_signin', () => {
       for (const s of ['pending', 'on_chain', 'confirmed']) expect(await move(`state = '${s}', on_chain_at = 2, writer_session_pk = ?1, confirmed_at = 3, confirmed_by_pk = ?1, withdrawn_at = 4`, PK), `${final} → ${s}`).toBe(false);
       expect(await move("state = 'disputed', prior_state = 'on_chain', disputed_at = 5")).toBe(false);
     }
-    await db.prepare('DELETE FROM wallet_fingerprints').run();
+  });
+
+  it('only a row never on chain may be deleted, a REPLACE can’t wipe one, and on_chain_at / confirmed_by_pk are fixed once set', async () => {
+    const ins = (user: string, state: string, extra = '', ...binds: unknown[]) =>
+      accepted(
+        `INSERT INTO wallet_fingerprints (user_id, key_index, generation, derivation_version, chain, address, salt, state, created_at${extra ? ', writer_session_pk, on_chain_at' : ''}) VALUES (?1, 0, 1, 1, 'evm', '0xA', ?2, ?3, 1${extra})`,
+        user,
+        SALT,
+        state,
+        ...binds,
+      );
+    const del = (user: string) => accepted('DELETE FROM wallet_fingerprints WHERE user_id = ?1', user);
+    const count = async (user: string) => (await db.prepare('SELECT COUNT(*) AS n FROM wallet_fingerprints WHERE user_id = ?1').bind(user).first<{ n: number }>())!.n;
+    // pending: deletable.
+    expect(await ins('hu_d1', 'pending')).toBe(true);
+    expect(await del('hu_d1')).toBe(true);
+    expect(await count('hu_d1')).toBe(0);
+    // disputed from pending: deletable.
+    expect(await ins('hu_d2', 'pending')).toBe(true);
+    await db.prepare("UPDATE wallet_fingerprints SET state = 'disputed', prior_state = 'pending', disputed_at = 2 WHERE user_id = 'hu_d2'").run();
+    expect(await del('hu_d2')).toBe(true);
+    // on chain (and every state after it), refused: never.
+    expect(await ins('hu_d3', 'on_chain', ', ?4, 2', PK)).toBe(true);
+    expect(await del('hu_d3')).toBe(false);
+    await db.prepare("UPDATE wallet_fingerprints SET state = 'withdrawn', withdrawn_at = 3 WHERE user_id = 'hu_d3'").run();
+    expect(await del('hu_d3')).toBe(false);
+    expect(await ins('hu_d4', 'refused')).toBe(true);
+    expect(await del('hu_d4')).toBe(false);
+    // INSERT OR REPLACE over a row that may not be deleted is skipped (the row stays as it was).
+    expect(await accepted("INSERT OR REPLACE INTO wallet_fingerprints (user_id, key_index, generation, derivation_version, chain, address, salt, state, created_at) VALUES ('hu_d3', 0, 1, 1, 'evm', '0xB', ?1, 'pending', 9)", SALT)).toBe(true);
+    expect(await db.prepare("SELECT state, address FROM wallet_fingerprints WHERE user_id = 'hu_d3'").first()).toEqual({ state: 'withdrawn', address: '0xA' });
+    // ... but a pending row may be replaced, and the record's upsert still works on it.
+    expect(await ins('hu_d5', 'pending')).toBe(true);
+    expect(await accepted("INSERT OR REPLACE INTO wallet_fingerprints (user_id, key_index, generation, derivation_version, chain, address, salt, state, created_at) VALUES ('hu_d5', 0, 1, 1, 'evm', '0xB', ?1, 'pending', 1)", SALT)).toBe(true);
+    expect(await db.prepare("SELECT address FROM wallet_fingerprints WHERE user_id = 'hu_d5'").first()).toEqual({ address: '0xB' });
+    // on_chain_at never changes once set; confirmed_by_pk only back to NULL as the row stops being confirmed.
+    expect(await ins('hu_d6', 'on_chain', ', ?4, 2', PK)).toBe(true);
+    expect(await accepted("UPDATE wallet_fingerprints SET on_chain_at = 3 WHERE user_id = 'hu_d6'")).toBe(false);
+    expect(await accepted("UPDATE wallet_fingerprints SET state = 'confirmed', confirmed_at = 4, confirmed_by_pk = ?1 WHERE user_id = 'hu_d6'", PK)).toBe(true);
+    expect(await accepted("UPDATE wallet_fingerprints SET confirmed_by_pk = ?1 WHERE user_id = 'hu_d6'", new Uint8Array(32).fill(7))).toBe(false);
+    expect(await accepted("UPDATE wallet_fingerprints SET confirmed_by_pk = NULL WHERE user_id = 'hu_d6'")).toBe(false);
+    expect(await accepted("UPDATE wallet_fingerprints SET state = 'on_chain', confirmed_at = NULL, confirmed_by_pk = NULL WHERE user_id = 'hu_d6'")).toBe(true);
+    expect(await accepted("UPDATE wallet_fingerprints SET state = 'confirmed', confirmed_at = 5, confirmed_by_pk = ?1 WHERE user_id = 'hu_d6'", new Uint8Array(32).fill(7))).toBe(true);
   });
 
   it('wallet_lookups, fingerprint_withdrawals and the env settings keep to their shapes; the settings’ audit is append-only', async () => {
@@ -198,6 +247,13 @@ describe('migration 0040_instant_signin', () => {
     expect(await accepted("INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk) VALUES (1, 'app_a', 's_a', ?1)", PK)).toBe(true);
     expect(await accepted("INSERT INTO wallet_lookups (at, app_id, session_pk) VALUES (1, 'app_a', ?1)", PK)).toBe(false);
     expect(await accepted("INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, user_id, chains) VALUES (1, 'app_a', 's_a', ?1, 'hu_a', 'evm,stellar')", PK)).toBe(false);
+    // `confirmed`: the chains the answer had confirmed, in the same fixed order.
+    expect(await accepted("INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, user_id, chains, confirmed) VALUES (1, 'app_a', 's_a', ?1, 'hu_a', 'stellar,evm', 'evm')", PK)).toBe(true);
+    expect(await accepted("INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, user_id, chains, confirmed) VALUES (1, 'app_a', 's_a', ?1, 'hu_a', 'stellar,evm', 'evm,stellar')", PK)).toBe(false);
+    for (const name of ['resolve_disputed', 'stop_sending', 'replay_withdrawal']) {
+      expect(await accepted("INSERT INTO env_setting_changes (at, name, value, actor, reason, request_id) VALUES (1, ?1, 1, 'cli:x', 'why', ?2)", name, `req_${name}`), name).toBe(true);
+    }
+    expect(await accepted("INSERT INTO env_setting_changes (at, name, value, actor, reason, request_id) VALUES (1, 'other', 1, 'cli:x', 'why', 'req_other')")).toBe(false);
     expect(await accepted("INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, chains) VALUES (1, 'app_a', 's_a', ?1, 'evm')", PK)).toBe(false);
     expect(await accepted("INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk) VALUES (1, 'app_a', 's_a', ?1)", new Uint8Array(31))).toBe(false);
     expect(await accepted("INSERT INTO fingerprint_withdrawals (at, held, source, scope_id, user_id, counted) VALUES (1, 0, 'vault', 's_a', 'hu_a', 1)")).toBe(true);

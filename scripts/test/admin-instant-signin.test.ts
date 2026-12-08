@@ -3,7 +3,19 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { CliError } from '../lib/cli.ts';
-import { type InstantSigninDeps, contractHasFingerprintViews, instantSigninRelease, instantSigninSet, instantSigninStatus, parseOnOff, parseReason, setSwitchSql } from '../lib/admin-instant-signin.ts';
+import {
+  type InstantSigninDeps,
+  contractHasFingerprintViews,
+  instantSigninRelease,
+  instantSigninReplay,
+  instantSigninResolveDisputed,
+  instantSigninSet,
+  instantSigninStatus,
+  instantSigninStopSending,
+  parseOnOff,
+  parseReason,
+  setSwitchSql,
+} from '../lib/admin-instant-signin.ts';
 import { assertCommandPositionals } from '../lib/admin-args.ts';
 import { newHotDb } from './hot-db.ts';
 
@@ -61,7 +73,7 @@ describe('instant-signin:on|off', () => {
   it('on is refused while a record is disputed, on a contract without the views, or when the contract can’t be read; off always works', async () => {
     db.exec("INSERT INTO wallet_fingerprints (user_id, key_index, generation, derivation_version, chain, address, salt, state, writer_session_pk, prior_state, created_at, on_chain_at, disputed_at) VALUES ('hu_a', 0, 1, 1, 'evm', '0xA', zeroblob(32), 'disputed', zeroblob(32), 'on_chain', 1, 2, 3)");
     await expect(instantSigninSet(M, 'instant_signin', true, { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/1 record\(s\) are disputed/u);
-    db.exec('DELETE FROM wallet_fingerprints');
+    db.exec("UPDATE wallet_fingerprints SET state = 'withdrawn', prior_state = NULL, withdrawn_at = 4");
     views = false;
     await expect(instantSigninSet(M, 'instant_signin', true, { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/no fingerprint views/u);
     views = new Error('rpc down');
@@ -133,7 +145,127 @@ describe('withdrawal holds (decision 19 as refined)', () => {
   it('status lists the holds', async () => {
     db.exec("INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES ('*', 1, 'r1'), ('sa', 2, 'r2')");
     await instantSigninStatus(M, 'x', deps());
-    expect(out.join('\n')).toContain('withdrawal holds: the whole env (since 1970-01-01T00:00:00.001Z), scope sa (since 1970-01-01T00:00:00.002Z)');
+    expect(out.join('\n')).toContain('reports held (each later report disputes only its own record): the whole env (since 1970-01-01T00:00:00.001Z), scope sa (since 1970-01-01T00:00:00.002Z)');
+  });
+});
+
+describe('the checks are in the writes (review of PR 246, item 11)', () => {
+  const disputedRow = (user: string) =>
+    db.exec(`INSERT INTO wallet_fingerprints (user_id, key_index, generation, derivation_version, chain, address, salt, state, writer_session_pk, prior_state, created_at, on_chain_at, disputed_at) VALUES ('${user}', 0, 1, 1, 'evm', '0xA', zeroblob(32), 'disputed', zeroblob(32), 'on_chain', 1, 2, 3)`);
+  /** deps() whose d1 makes a record disputed just before the first statement that matches `before` runs. */
+  const racing = (before: RegExp, user: string, scope?: string): InstantSigninDeps => {
+    let done = false;
+    return {
+      ...deps(),
+      d1: (statement) => {
+        if (!done && before.test(statement)) {
+          done = true;
+          if (scope) db.exec(`INSERT INTO end_users (user_id, token_sub, support_code, scope_id, created_at, last_seen_at) VALUES ('${user}', 'u1_${'r'.repeat(22)}', 'ABCDEFGH', '${scope}', 1, 1)`);
+          disputedRow(user);
+        }
+        return d1(statement);
+      },
+    };
+  };
+
+  it('on: a record disputed between the check and the write: nothing written, no audit line, the env’s hold kept', async () => {
+    db.exec("INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES ('*', 1, 'r1')");
+    await expect(instantSigninSet(M, 'instant_signin', true, { reason: 'go', yes: true, where: 'x' }, racing(/INSERT INTO env_setting_changes/u, `hu_${'q'.repeat(26)}`))).rejects.toThrow(/Nothing written: a record became disputed/u);
+    expect(value()).toBeUndefined();
+    expect(audit()).toEqual([]);
+    expect(db.prepare('SELECT scope_id FROM fingerprint_holds').all()).toEqual([{ scope_id: '*' }]);
+  });
+
+  it('release: a record of the scope disputed between the check and the write keeps the hold, with no audit line', async () => {
+    db.exec("INSERT INTO fingerprint_holds (scope_id, held_at, request_id) VALUES ('sr', 1, 'r1')");
+    await expect(instantSigninRelease(M, 'sr', { reason: 'r', yes: true, where: 'x' }, racing(/DELETE FROM fingerprint_holds/u, `hu_${'r'.repeat(26)}`, 'sr'))).rejects.toThrow(/Nothing written/u);
+    expect(db.prepare('SELECT scope_id FROM fingerprint_holds').all()).toEqual([{ scope_id: 'sr' }]);
+    expect(audit()).toEqual([]);
+  });
+});
+
+describe('staff changes to records, each with one audit line', () => {
+  const user = (scope: string, tag: string) => {
+    const id = `hu_${tag.padEnd(26, 'x')}`;
+    db.exec(`INSERT INTO end_users (user_id, token_sub, support_code, scope_id, created_at, last_seen_at) VALUES ('${id}', 'u1_${tag.padEnd(22, 'x')}', '${tag.toUpperCase().padEnd(8, '2').slice(0, 8)}', '${scope}', 1, 1)`);
+    return id;
+  };
+  const row = (id: string, chain: string, state: string, prior: string | null = null) => {
+    const onChain = state === 'pending' || prior === 'pending' || state === 'refused' ? 'NULL' : '2';
+    const writer = onChain === 'NULL' ? 'NULL' : 'zeroblob(32)';
+    const confirmed = state === 'confirmed' || prior === 'confirmed';
+    db.exec(
+      `INSERT INTO wallet_fingerprints (user_id, key_index, generation, derivation_version, chain, address, salt, state, writer_session_pk, confirmed_by_pk, prior_state, created_at, on_chain_at, confirmed_at, disputed_at) VALUES ('${id}', 0, 1, 1, '${chain}', '0xA', zeroblob(32), '${state}', ${writer}, ${confirmed ? 'zeroblob(32)' : 'NULL'}, ${prior === null ? 'NULL' : `'${prior}'`}, 1, ${onChain}, ${confirmed ? '3' : 'NULL'}, ${state === 'disputed' ? '4' : 'NULL'})`,
+    );
+  };
+  const states = (id: string) => db.prepare('SELECT chain, state, prior_state FROM wallet_fingerprints WHERE user_id = ? ORDER BY chain').all(id);
+
+  it('resolve-disputed --as withdrawn: established ones withdrawn, a once-pending one deleted; another scope untouched; dry run first', async () => {
+    const a = user('sa', 'aaaa');
+    const b = user('sb', 'bbbb');
+    row(a, 'evm', 'disputed', 'confirmed');
+    row(a, 'near', 'disputed', 'pending');
+    row(a, 'stellar', 'on_chain');
+    row(b, 'evm', 'disputed', 'on_chain');
+    expect(await instantSigninResolveDisputed(M, 'sa', 'withdrawn', { reason: 'reports right', yes: false, where: 'x' }, deps())).toBe(false);
+    expect(out.join('\n')).toContain('Dry run: disputed records of scope sa withdrawn in sandbox-test (x): 2 record(s)');
+    expect(await instantSigninResolveDisputed(M, 'sa', 'withdrawn', { reason: 'reports right', yes: true, where: 'x' }, deps())).toBe(true);
+    expect(states(a)).toEqual([
+      { chain: 'evm', state: 'withdrawn', prior_state: null },
+      { chain: 'stellar', state: 'on_chain', prior_state: null },
+    ]);
+    expect(states(b)).toEqual([{ chain: 'evm', state: 'disputed', prior_state: 'on_chain' }]);
+    expect(audit()).toEqual([{ name: 'resolve_disputed', value: 1, actor: 'cli:tester', reason: 'scope sa, 2 record(s) withdrawn: reports right' }]);
+    // Nothing left: nothing written.
+    expect(await instantSigninResolveDisputed(M, 'sa', 'withdrawn', { reason: 'r', yes: true, where: 'x' }, deps())).toBe(false);
+  });
+
+  it('resolve-disputed --as restored, for the whole env: each back to the state it had', async () => {
+    const a = user('sa', 'cccc');
+    const b = user('sb', 'dddd');
+    row(a, 'evm', 'disputed', 'confirmed');
+    row(b, 'near', 'disputed', 'pending');
+    expect(await instantSigninResolveDisputed(M, '*', 'restored', { reason: 'faulty release, rolled back', yes: true, where: 'x' }, deps())).toBe(true);
+    expect(states(a)).toEqual([{ chain: 'evm', state: 'confirmed', prior_state: null }]);
+    expect(states(b)).toEqual([{ chain: 'near', state: 'pending', prior_state: null }]);
+    expect(audit()[0]).toMatchObject({ name: 'resolve_disputed', value: 0 });
+    await expect(instantSigninResolveDisputed(M, 'sa', 'maybe', { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/--as must be/u);
+    await expect(instantSigninResolveDisputed(M, undefined, 'restored', { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/takes a scope id/u);
+  });
+
+  it('stop-sending: confirmed → on_chain (and a disputed one’s prior state), in one scope or the env', async () => {
+    const a = user('sa', 'eeee');
+    const b = user('sb', 'ffff');
+    row(a, 'evm', 'confirmed');
+    row(a, 'near', 'disputed', 'confirmed');
+    row(b, 'evm', 'confirmed');
+    expect(await instantSigninStopSending(M, 'sa', { reason: 'restore', yes: true, where: 'x' }, deps())).toBe(true);
+    expect(states(a)).toEqual([
+      { chain: 'evm', state: 'on_chain', prior_state: null },
+      { chain: 'near', state: 'disputed', prior_state: 'on_chain' },
+    ]);
+    expect(states(b)).toEqual([{ chain: 'evm', state: 'confirmed', prior_state: null }]);
+    expect(db.prepare('SELECT confirmed_by_pk, confirmed_at FROM wallet_fingerprints WHERE user_id = ? AND chain = ?').get(a, 'evm')).toEqual({ confirmed_by_pk: null, confirmed_at: null });
+    expect(await instantSigninStopSending(M, '*', { reason: 'restore', yes: true, where: 'x' }, deps())).toBe(true);
+    expect(states(b)).toEqual([{ chain: 'evm', state: 'on_chain', prior_state: null }]);
+    expect(audit().map((x) => (x as { name: string }).name)).toEqual(['stop_sending', 'stop_sending']);
+  });
+
+  it('replay: by scope, Support ID and chain, the record withdrawn again (a pending one deleted); a wrong Support ID or chain refused', async () => {
+    const a = user('sa', 'gggg');
+    row(a, 'evm', 'on_chain');
+    row(a, 'near', 'pending');
+    const supportId = `HANA-${'GGGG'}-${'2222'}`;
+    expect(await instantSigninReplay(M, 'sa', supportId, 'evm', { reason: 'restore replay', yes: true, where: 'x' }, deps())).toBe(true);
+    expect(await instantSigninReplay(M, 'sa', supportId, 'near', { reason: 'restore replay', yes: true, where: 'x' }, deps())).toBe(true);
+    expect(states(a)).toEqual([{ chain: 'evm', state: 'withdrawn', prior_state: null }]);
+    expect(audit().map((x) => (x as { reason: string }).reason)).toEqual([`scope sa, ${supportId}, evm: restore replay`, `scope sa, ${supportId}, near: restore replay`]);
+    // Another scope's Support ID finds nothing.
+    expect(await instantSigninReplay(M, 'sb', supportId, 'evm', { reason: 'r', yes: true, where: 'x' }, deps())).toBe(false);
+    await expect(instantSigninReplay(M, 'sa', 'nope', 'evm', { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/--support-id/u);
+    await expect(instantSigninReplay(M, 'sa', supportId, 'sol', { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/--chain/u);
+    await expect(instantSigninReplay(M, '*', supportId, 'evm', { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/takes a scope id/u);
+    for (const c of ['instant-signin:resolve-disputed', 'instant-signin:stop-sending', 'instant-signin:replay']) expect(() => assertCommandPositionals(c, [])).toThrow();
   });
 });
 

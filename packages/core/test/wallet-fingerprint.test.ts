@@ -1,0 +1,482 @@
+// src/wallet-fingerprint against the independent Node implementation (test/vectors/wallet-fingerprint-v1.json,
+// scripts/gen-wallet-fingerprint-vectors.mjs), plus the canonical-address rules, the refusals and the domain
+// separation from every other signed or hashed text in the repository (docs/instant-signin-spec.md "The fingerprint",
+// "What authorises a write"; D982 piece 1).
+import { ed25519 } from '@noble/curves/ed25519';
+import { secp256k1 } from '@noble/curves/secp256k1';
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { evmAddress, nearImplicitAccountId, stellarAddress } from '../src/addresses.ts';
+import { fromHex, sha256, toHex, utf8 } from '../src/bytes.ts';
+import { DERIVATION_V1 } from '../src/derivation.ts';
+import { IDENTITY_MESSAGE_DOMAIN, canonicalWalletAddress } from '../src/identity.ts';
+import {
+  CKD_PAYLOAD_PREFIX,
+  CREATE_PROOF_PREFIX,
+  REVOKE_PAYLOAD,
+  SESSION_MESSAGE_DOMAIN,
+  VAULT_MESSAGE_DOMAIN,
+  ckdPayload,
+  createProofPayload,
+  revokePayload,
+  sessionMessage,
+} from '../src/layouts.ts';
+import { CKD_LINK_PREFIX, linkedCkdPayload } from '../src/links.ts';
+import { CKD_PASSKEY_PREFIX, CREATE_PASSKEY_PREFIX } from '../src/passkey/challenge.ts';
+import { WALLET_RECORD_CHAINS_V2, WALLET_RECORD_DOMAIN, WALLET_RECORD_SESSION_DOMAIN } from '../src/wallet-record.ts';
+import {
+  FINGERPRINT_CHAINS,
+  FINGERPRINT_DERIVATION_VERSIONS,
+  FINGERPRINT_ENTRY_BYTES,
+  FINGERPRINT_GENERATION,
+  FINGERPRINT_MAX_ENTRIES,
+  FINGERPRINT_SALT_BYTES,
+  type FingerprintChain,
+  WALLET_FINGERPRINT_DOMAIN,
+  WALLET_FINGERPRINT_WRITE_COUNTER,
+  WALLET_FINGERPRINT_WRITE_PREFIX,
+  type WalletFingerprintInput,
+  type WalletFingerprintWriteInput,
+  isCanonicalFingerprintAddress,
+  isFingerprintChain,
+  verifyWalletFingerprintWrite,
+  walletFingerprint,
+  walletFingerprintPreimage,
+  walletFingerprintWriteMessage,
+  walletFingerprintWritePayload,
+} from '../src/wallet-fingerprint/index.ts';
+
+const VECTORS_FILE = new URL('vectors/wallet-fingerprint-v1.json', import.meta.url);
+/**
+ * The vector file's SHA-256. A change here is a change of the layout the contract, the API and the vault share: it
+ * needs a new text version ("…/v2"), not an edit of v1, once anything has been written on chain.
+ */
+const VECTORS_SHA256 = '5ea5623467a6f52f7407eea5da0a7ef428119d23590746b62e31df93ec407253';
+
+interface EntryVectorInput {
+  signer: string;
+  path: string;
+  generation: number;
+  derivation_version: number;
+  chain: string;
+  address: string;
+  salt_hex: string;
+}
+interface EntryVector {
+  title: string;
+  input: EntryVectorInput;
+  parts: [string, string][];
+  preimage_hex: string;
+  entry_hex: string;
+}
+interface WriteVectorInput {
+  signer: string;
+  path: string;
+  generation: number;
+  derivation_version: number;
+  entries: { chain: string; entry_hex: string }[];
+}
+interface WriteVector {
+  title: string;
+  input: WriteVectorInput;
+  payload_parts: [string, string][];
+  payload_hex: string;
+  message_parts: [string, string][];
+  message_hex: string;
+  signature_hex: string;
+}
+interface Vectors {
+  domain: string;
+  write_prefix: string;
+  session_domain: string;
+  write_counter: number;
+  chains: string[];
+  generation: number;
+  derivation_versions: number[];
+  session_seed_hex: string;
+  session_pk_hex: string;
+  addresses: Record<FingerprintChain, string>;
+  entries: Record<FingerprintChain, EntryVector>;
+  must_differ: EntryVector[];
+  refused_entries: { title: string; input: EntryVectorInput }[];
+  writes: Record<'three' | 'one' | 'reordered', WriteVector>;
+  refused_writes: { title: string; input: WriteVectorInput }[];
+}
+
+const RAW = readFileSync(VECTORS_FILE);
+const V = JSON.parse(RAW.toString('utf8')) as Vectors;
+
+const entryInput = (i: EntryVectorInput): WalletFingerprintInput => ({
+  signer: i.signer,
+  path: i.path,
+  generation: i.generation,
+  derivationVersion: i.derivation_version,
+  chain: i.chain as FingerprintChain,
+  address: i.address,
+  salt: fromHex(i.salt_hex),
+});
+const writeInput = (i: WriteVectorInput): WalletFingerprintWriteInput => ({
+  signer: i.signer,
+  path: i.path,
+  generation: i.generation,
+  derivationVersion: i.derivation_version,
+  entries: i.entries.map((e) => ({ chain: e.chain as FingerprintChain, entry: fromHex(e.entry_hex) })),
+});
+const joined = (parts: [string, string][]): string => parts.map(([, h]) => h).join('');
+const SESSION_PK = fromHex(V.session_pk_hex);
+
+describe('wallet-fingerprint-v1.json', () => {
+  it('is the pinned file (a changed layout is a new version, not an edit)', () => {
+    expect(createHash('sha256').update(RAW).digest('hex')).toBe(VECTORS_SHA256);
+  });
+
+  it('agrees with the module\'s constants', () => {
+    expect(V.domain).toBe(WALLET_FINGERPRINT_DOMAIN);
+    expect(utf8(WALLET_FINGERPRINT_DOMAIN)).toHaveLength(29);
+    expect(V.write_prefix).toBe(WALLET_FINGERPRINT_WRITE_PREFIX);
+    expect(V.session_domain).toBe(SESSION_MESSAGE_DOMAIN);
+    expect(V.write_counter).toBe(WALLET_FINGERPRINT_WRITE_COUNTER);
+    expect(V.write_counter).toBe(0);
+    expect(V.chains).toEqual([...FINGERPRINT_CHAINS]);
+    expect(V.generation).toBe(FINGERPRINT_GENERATION);
+    expect(V.derivation_versions).toEqual([...FINGERPRINT_DERIVATION_VERSIONS]);
+    expect(toHex(ed25519.getPublicKey(fromHex(V.session_seed_hex)))).toBe(V.session_pk_hex);
+  });
+});
+
+describe('the entry', () => {
+  it('reproduces each chain\'s preimage and entry, part by part', () => {
+    for (const chain of FINGERPRINT_CHAINS) {
+      const v = V.entries[chain];
+      expect(joined(v.parts), v.title).toBe(v.preimage_hex);
+      expect(toHex(walletFingerprintPreimage(entryInput(v.input))), v.title).toBe(v.preimage_hex);
+      expect(toHex(walletFingerprint(entryInput(v.input))), v.title).toBe(v.entry_hex);
+      expect(walletFingerprint(entryInput(v.input))).toHaveLength(FINGERPRINT_ENTRY_BYTES);
+    }
+  });
+
+  it('the vector addresses are what the repository\'s own encoders make (G… StrKey, EIP-55, implicit id)', () => {
+    expect(stellarAddress(ed25519.getPublicKey(new Uint8Array(32).fill(1)))).toBe(V.addresses.stellar);
+    expect(nearImplicitAccountId(ed25519.getPublicKey(new Uint8Array(32).fill(3)))).toBe(V.addresses.near);
+    for (const chain of FINGERPRINT_CHAINS) expect(canonicalWalletAddress(chain, V.addresses[chain])).toBe(V.addresses[chain]);
+  });
+
+  it('gives another entry for each input changed, the field boundary included', () => {
+    const seen = new Set(FINGERPRINT_CHAINS.map((c) => V.entries[c].entry_hex));
+    expect(V.must_differ.length).toBeGreaterThanOrEqual(9);
+    for (const v of V.must_differ) {
+      expect(toHex(walletFingerprintPreimage(entryInput(v.input))), v.title).toBe(v.preimage_hex);
+      const e = toHex(walletFingerprint(entryInput(v.input)));
+      expect(e, v.title).toBe(v.entry_hex);
+      expect(seen.has(e), v.title).toBe(false);
+      seen.add(e);
+    }
+  });
+
+  it('refuses every vector input marked refused: non-canonical addresses, unknown chains, wrong lengths, malformed fields', () => {
+    expect(V.refused_entries.length).toBeGreaterThanOrEqual(30);
+    for (const v of V.refused_entries) {
+      expect(() => walletFingerprintPreimage(entryInput(v.input)), v.title).toThrow();
+      expect(() => walletFingerprint(entryInput(v.input)), v.title).toThrow();
+    }
+  });
+
+  it('refuses a lowercase EVM address rather than hashing it (it would read as a mismatch later)', () => {
+    const lower = V.addresses.evm.toLowerCase();
+    expect(lower).not.toBe(V.addresses.evm);
+    // The wallet record's reader accepts and normalises it; the fingerprint never does.
+    expect(canonicalWalletAddress('evm', lower)).toBe(V.addresses.evm);
+    expect(isCanonicalFingerprintAddress('evm', lower)).toBe(false);
+    expect(() => walletFingerprint({ ...entryInput(V.entries.evm.input), address: lower })).toThrow(/canonical/u);
+  });
+
+  it('refuses inputs a JSON body could carry in the wrong type', () => {
+    const base = entryInput(V.entries.evm.input);
+    const bad: unknown[] = [
+      { ...base, salt: Array.from(base.salt) },
+      { ...base, generation: '1' },
+      { ...base, derivationVersion: 1n },
+      { ...base, generation: Number.NaN },
+      { ...base, address: null },
+      { ...base, chain: undefined },
+      { ...base, path: 7 },
+      { ...base, signer: null },
+    ];
+    for (const b of bad) expect(() => walletFingerprintPreimage(b as WalletFingerprintInput)).toThrow();
+  });
+
+  it('builds for any u32 generation and derivation version (which ones the contract accepts is its own rule)', () => {
+    const base = entryInput(V.entries.evm.input);
+    expect(walletFingerprint({ ...base, generation: 0xffffffff })).toHaveLength(32);
+    expect(walletFingerprint({ ...base, derivationVersion: 0 })).toHaveLength(32);
+  });
+});
+
+describe('canonical addresses', () => {
+  const seeds = Array.from({ length: 24 }, (_, i) => new Uint8Array(32).fill(i + 1));
+
+  it('accepts what the derivation\'s encoders produce, on every chain', () => {
+    for (const seed of seeds) {
+      expect(isCanonicalFingerprintAddress('stellar', stellarAddress(ed25519.getPublicKey(seed)))).toBe(true);
+      expect(isCanonicalFingerprintAddress('near', nearImplicitAccountId(ed25519.getPublicKey(seed)))).toBe(true);
+      expect(isCanonicalFingerprintAddress('evm', evmAddress(secp256k1.getPublicKey(seed, false)))).toBe(true);
+    }
+  });
+
+  it('is exactly "the wallet record\'s canonical form, unchanged" on every chain', () => {
+    const samples: [FingerprintChain, string][] = [];
+    for (const chain of FINGERPRINT_CHAINS) {
+      const a = V.addresses[chain];
+      samples.push([chain, a], [chain, a.toLowerCase()], [chain, a.toUpperCase()], [chain, ` ${a}`], [chain, `${a} `], [chain, '']);
+      for (const other of FINGERPRINT_CHAINS) samples.push([chain, V.addresses[other]]);
+    }
+    for (const v of V.refused_entries) if (isFingerprintChain(v.input.chain)) samples.push([v.input.chain, v.input.address]);
+    for (const [chain, a] of samples) expect(isCanonicalFingerprintAddress(chain, a), `${chain} ${a}`).toBe(canonicalWalletAddress(chain, a) === a);
+  });
+
+  it('refuses non-strings and unknown chains', () => {
+    for (const x of [null, undefined, 1, {}, [V.addresses.evm], utf8(V.addresses.evm)]) expect(isCanonicalFingerprintAddress('evm', x)).toBe(false);
+    expect(isCanonicalFingerprintAddress('solana' as FingerprintChain, V.addresses.near)).toBe(false);
+  });
+
+  it('the chain names are the wallet record\'s, in its order, and nothing else', () => {
+    expect([...FINGERPRINT_CHAINS]).toEqual([...WALLET_RECORD_CHAINS_V2]);
+    expect(FINGERPRINT_MAX_ENTRIES).toBe(3);
+    for (const c of ['Stellar', 'EVM', 'eth', 'eip155', 'solana', '', 'near ', 'evm\u0000', 'constructor', '__proto__']) expect(isFingerprintChain(c), c).toBe(false);
+    for (const c of FINGERPRINT_CHAINS) expect(isFingerprintChain(c)).toBe(true);
+    expect(FINGERPRINT_DERIVATION_VERSIONS).toContain(DERIVATION_V1.version);
+    expect(FINGERPRINT_SALT_BYTES).toBe(32);
+  });
+});
+
+describe('the write', () => {
+  it('reproduces each payload and counter-0 message, and the vector signature verifies', () => {
+    for (const v of Object.values(V.writes)) {
+      const input = writeInput(v.input);
+      expect(joined(v.payload_parts), v.title).toBe(v.payload_hex);
+      expect(toHex(walletFingerprintWritePayload(input)), v.title).toBe(v.payload_hex);
+      expect(joined(v.message_parts), v.title).toBe(v.message_hex);
+      expect(toHex(walletFingerprintWriteMessage(input)), v.title).toBe(v.message_hex);
+      expect(toHex(sessionMessage(0, fromHex(v.payload_hex)))).toBe(v.message_hex);
+      expect(fromHex(v.message_hex)).toHaveLength(59);
+      // Ed25519 is deterministic: the same seed signs the same bytes.
+      expect(toHex(ed25519.sign(fromHex(v.message_hex), fromHex(V.session_seed_hex))), v.title).toBe(v.signature_hex);
+      expect(verifyWalletFingerprintWrite(SESSION_PK, input, fromHex(v.signature_hex)), v.title).toBe(true);
+    }
+  });
+
+  it('the entries in a write are the vector entries', () => {
+    for (const e of V.writes.three.input.entries) expect(e.entry_hex).toBe(V.entries[e.chain as FingerprintChain].entry_hex);
+  });
+
+  it('signs the entries\' order: the same set in another order is another payload', () => {
+    expect(V.writes.reordered.payload_hex).not.toBe(V.writes.three.payload_hex);
+    expect(verifyWalletFingerprintWrite(SESSION_PK, writeInput(V.writes.reordered.input), fromHex(V.writes.three.signature_hex))).toBe(false);
+  });
+
+  it('refuses every vector write marked refused (0 or 4 entries, a chain twice, an unknown chain, wrong entry lengths)', () => {
+    for (const v of V.refused_writes) {
+      expect(() => walletFingerprintWritePayload(writeInput(v.input)), v.title).toThrow();
+      expect(() => walletFingerprintWriteMessage(writeInput(v.input)), v.title).toThrow();
+      expect(verifyWalletFingerprintWrite(SESSION_PK, writeInput(v.input), fromHex(V.writes.three.signature_hex)), v.title).toBe(false);
+    }
+  });
+
+  it('a signature is good for one signer, one path, one generation, one derivation version and the exact entries only', () => {
+    const v = V.writes.three;
+    const input = writeInput(v.input);
+    const sig = fromHex(v.signature_hex);
+    const flipped = Uint8Array.from(input.entries[1]!.entry);
+    flipped[0]! ^= 1;
+    const changed: WalletFingerprintWriteInput[] = [
+      { ...input, signer: 'hana-signer-other.testnet' },
+      // Review S2: a session key registered again on another path can't carry an old write signature to it.
+      { ...input, path: 'scope_demo#google#109876543210987654322#0' },
+      { ...input, path: 'scope_demo#google#109876543210987654321#1' },
+      { ...input, generation: 2 },
+      { ...input, derivationVersion: 2 },
+      { ...input, entries: input.entries.slice(0, 2) },
+      { ...input, entries: [input.entries[0]!, { chain: 'evm', entry: flipped }, input.entries[2]!] },
+    ];
+    for (const c of changed) expect(verifyWalletFingerprintWrite(SESSION_PK, c, sig)).toBe(false);
+    expect(verifyWalletFingerprintWrite(SESSION_PK, input, sig)).toBe(true);
+  });
+
+  it('refuses another key, a counter other than 0, and malformed keys or signatures', () => {
+    const v = V.writes.three;
+    const input = writeInput(v.input);
+    const sig = fromHex(v.signature_hex);
+    const otherSeed = new Uint8Array(32).fill(10);
+    expect(verifyWalletFingerprintWrite(ed25519.getPublicKey(otherSeed), input, sig)).toBe(false);
+    // The same payload signed at counter 1 (what derive_key would take) is not a write signature.
+    const atOne = ed25519.sign(sessionMessage(1, walletFingerprintWritePayload(input)), fromHex(V.session_seed_hex));
+    expect(verifyWalletFingerprintWrite(SESSION_PK, input, atOne)).toBe(false);
+    expect(verifyWalletFingerprintWrite(SESSION_PK.subarray(0, 31), input, sig)).toBe(false);
+    expect(verifyWalletFingerprintWrite(SESSION_PK, input, sig.subarray(0, 63))).toBe(false);
+    expect(verifyWalletFingerprintWrite(SESSION_PK, input, new Uint8Array(64))).toBe(false);
+    const tampered = Uint8Array.from(sig);
+    tampered[63]! ^= 0x80;
+    expect(verifyWalletFingerprintWrite(SESSION_PK, input, tampered)).toBe(false);
+  });
+});
+
+// ---- domain separation ----
+
+const root = fileURLToPath(new URL('../../..', import.meta.url));
+const SKIP_DIRS = new Set(['node_modules', 'dist', 'target', 'test', 'tests', 'test-anvil', 'legacy', 'coverage']);
+
+/** Every quoted text in the repository's sources that starts "hana-id-" or "hana-id/" and carries a version ("v1"). */
+function versionedTextsInRepo(): Map<string, string[]> {
+  const found = new Map<string, string[]>();
+  const walk = (dir: string) => {
+    for (const f of readdirSync(dir)) {
+      if (f.startsWith('.') || SKIP_DIRS.has(f)) continue;
+      const p = join(dir, f);
+      if (statSync(p).isDirectory()) walk(p);
+      else if (/\.(?:[cm]?[jt]sx?|rs)$/u.test(f) && !/\.test\.[cm]?[jt]sx?$/u.test(f)) {
+        for (const m of readFileSync(p, 'utf8').matchAll(/["'`](hana-id[-/][^"'`\s$]*)/gu)) {
+          const text = m[1]!;
+          if (/v\d+/u.test(text)) found.set(text, [...(found.get(text) ?? []), relative(root, p)]);
+        }
+      }
+    }
+  };
+  for (const d of ['packages', 'apps', 'contracts', 'scripts']) walk(join(root, d));
+  return found;
+}
+
+/** The index of the first byte where a and b differ, or -1 when one is a prefix of the other. */
+function firstDifference(a: string, b: string): number {
+  const x = utf8(a);
+  const y = utf8(b);
+  for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return i;
+  return -1;
+}
+
+describe('domain separation', () => {
+  const texts = versionedTextsInRepo();
+
+  it('the scan sees the repository\'s signing and hashing texts (it is not vacuous)', () => {
+    for (const t of [
+      SESSION_MESSAGE_DOMAIN,
+      'hana-id/session/v1',
+      CKD_PAYLOAD_PREFIX,
+      CKD_LINK_PREFIX,
+      CKD_PASSKEY_PREFIX,
+      CREATE_PROOF_PREFIX,
+      CREATE_PASSKEY_PREFIX,
+      VAULT_MESSAGE_DOMAIN,
+      IDENTITY_MESSAGE_DOMAIN,
+      WALLET_RECORD_DOMAIN,
+      WALLET_RECORD_SESSION_DOMAIN,
+      'hana-id/identity/v1',
+      'hana-id/link-new/v1',
+      'hana-id/home/v1',
+      'hana-id-home-v1:',
+      'hana-id/approve/v1',
+      'hana-id/chain-keys/v1/extract',
+      'hana-id/passkey/v1',
+      WALLET_FINGERPRINT_DOMAIN,
+      WALLET_FINGERPRINT_WRITE_PREFIX,
+    ]) {
+      expect(texts.has(t), t).toBe(true);
+    }
+    expect(texts.size).toBeGreaterThan(80);
+  });
+
+  it('the entry\'s text and the write\'s prefix are prefix-free against every other versioned text (and the spec\'s lookup text)', () => {
+    // The spec's lookup message (not built yet) is checked too.
+    const others = new Map(texts);
+    others.set('hana-id/wallet-lookup/v1', ['docs/instant-signin-spec.md']);
+    for (const ours of [WALLET_FINGERPRINT_DOMAIN, WALLET_FINGERPRINT_WRITE_PREFIX]) {
+      expect(texts.get(ours)?.some((f) => f.startsWith('packages/core/src/wallet-fingerprint/')), ours).toBe(true);
+      for (const [other, where] of others) {
+        if (other === ours) continue;
+        expect(firstDifference(ours, other), `${ours} against ${other} (${where.join(', ')})`).toBeGreaterThanOrEqual(0);
+      }
+    }
+  });
+
+  it('the write payload differs within its first 9 bytes from every other payload a session key signs on chain', () => {
+    const prefixes = [CKD_PAYLOAD_PREFIX, CKD_LINK_PREFIX, CKD_PASSKEY_PREFIX, CREATE_PROOF_PREFIX, CREATE_PASSKEY_PREFIX, REVOKE_PAYLOAD];
+    for (const p of prefixes) {
+      const i = firstDifference(WALLET_FINGERPRINT_WRITE_PREFIX, p);
+      expect(i, p).toBeGreaterThanOrEqual(0);
+      expect(i, p).toBeLessThan(9);
+    }
+    // And on real payloads: the bytes themselves differ there.
+    const payload = walletFingerprintWritePayload(writeInput(V.writes.three.input));
+    const session = {
+      signer: 'hana-signer.testnet',
+      scopeId: 'scope_demo',
+      sessionPublicKey: SESSION_PK,
+      expiresAtMs: 1_800_000_000_000,
+      keyIndex: 0,
+      maxUses: 1,
+      salt: new Uint8Array(32).fill(5),
+    };
+    for (const other of [createProofPayload(session), ckdPayload('a', 'b'), linkedCkdPayload('a', 'b', 'x.y.z', true), revokePayload()]) {
+      let i = 0;
+      while (i < Math.min(payload.length, other.length) && payload[i] === other[i]) i++;
+      expect(i).toBeLessThan(9);
+      expect(toHex(sha256(payload))).not.toBe(toHex(sha256(other)));
+    }
+  });
+
+  it('the write message is a session message at counter 0 whose only difference from a create proof is the hash', () => {
+    const message = walletFingerprintWriteMessage(writeInput(V.writes.three.input));
+    const session = {
+      signer: 'hana-signer.testnet',
+      scopeId: 'scope_demo',
+      sessionPublicKey: SESSION_PK,
+      expiresAtMs: 1_800_000_000_000,
+      keyIndex: 0,
+      maxUses: 1,
+      salt: new Uint8Array(32).fill(5),
+    };
+    const create = sessionMessage(0, createProofPayload(session));
+    expect(message).toHaveLength(create.length);
+    expect(toHex(message.subarray(0, 27))).toBe(toHex(create.subarray(0, 27)));
+    expect(toHex(message.subarray(0, 19))).toBe(toHex(utf8(SESSION_MESSAGE_DOMAIN)));
+    expect(toHex(message.subarray(19, 27))).toBe('0000000000000000');
+    expect(toHex(message.subarray(27))).not.toBe(toHex(create.subarray(27)));
+    const sig = ed25519.sign(create, fromHex(V.session_seed_hex));
+    expect(verifyWalletFingerprintWrite(SESSION_PK, writeInput(V.writes.three.input), sig)).toBe(false);
+  });
+});
+
+// ---- the module stays unused and unpublished (D982 piece 1) ----
+
+/** An import or re-export of the module (by relative path or by the subpath), static or dynamic. */
+const IMPORTS_IT = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"][^'"]*wallet-fingerprint(?:\/[^'"]*)?['"]/u;
+
+describe('the module\'s place', () => {
+  const core = fileURLToPath(new URL('..', import.meta.url));
+  const pkg = JSON.parse(readFileSync(join(core, 'package.json'), 'utf8')) as { exports: Record<string, string>; publishConfig: { exports: Record<string, unknown> } };
+  const files = (dir: string): string[] => readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? files(join(dir, f)) : [join(dir, f)]));
+
+  it('is a workspace subpath, not published, not in the root entry, and left out of the published build', () => {
+    expect(pkg.exports['./wallet-fingerprint']).toBe('./src/wallet-fingerprint/index.ts');
+    expect(pkg.publishConfig.exports).not.toHaveProperty('./wallet-fingerprint');
+    expect(readFileSync(join(core, 'src', 'index.ts'), 'utf8')).not.toMatch(/wallet-fingerprint/u);
+    expect(readFileSync(join(core, 'tsconfig.build.json'), 'utf8')).toMatch(/"exclude": \[[^\]]*"src\/wallet-fingerprint"/u);
+  });
+
+  it('nothing outside it and its tests imports it', () => {
+    const users: string[] = [];
+    const walk = (d: string) => {
+      for (const f of readdirSync(d)) {
+        if (f === 'node_modules' || f === 'dist' || f === 'target' || f.startsWith('.')) continue;
+        const p = join(d, f);
+        if (statSync(p).isDirectory()) walk(p);
+        else if (/\.(?:[cm]?[jt]sx?|svelte|vue|html)$/u.test(f) && IMPORTS_IT.test(readFileSync(p, 'utf8'))) users.push(relative(root, p));
+      }
+    };
+    for (const d of ['apps', 'packages', 'scripts']) walk(join(root, d));
+    expect(users.filter((u) => !u.startsWith('packages/core/src/wallet-fingerprint/')).sort()).toEqual(['packages/core/test/wallet-fingerprint.test.ts']);
+    expect(files(join(core, 'src', 'wallet-fingerprint')).map((f) => relative(core, f)).sort()).toEqual(['src/wallet-fingerprint/fingerprint.ts', 'src/wallet-fingerprint/index.ts']);
+  });
+});

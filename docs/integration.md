@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-08 (approval window header and card rows; address-like names, frozen org; mismatch warnings; auto-approve paused line; not deployed), SDK 0.5.3.
+Last verified against code: 2026-12-08 (sign-in length, auto-approve pause, approval windows, address-like names, mismatch warnings: live on sandbox-dev since 2026-12-08), SDK 0.5.3.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -346,7 +346,7 @@ depend on each other at `^0.5.2`). Coming from 0.5.0 or earlier, follow those st
 3. Nothing else: everything else behaves as in 0.5.1.
 
 **2026-12-04: users stay signed in longer** (a change on Journear's side, not an SDK release: nothing to install,
-and no code of yours changes. **Not yet live on `sandbox-dev`**; Journear will tell you when it is.)
+and no code of yours changes. **Live on `sandbox-dev` since 2026-12-08.**)
 
 - Users now stay signed in for about a day (23 hours 50 minutes), where before it was 12 hours, or 2 hours without use.
 - Every existing app moves to the new limits. To set shorter ones, use **Login & sessions**.

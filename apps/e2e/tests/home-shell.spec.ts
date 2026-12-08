@@ -20,6 +20,10 @@ import { API_URL, AUTH_ORIGIN, GOOGLE_CLIENT_ID, ISSUER_URL } from '../src/stack
 import { chooseAccount, clickAction, clickClosing, clickUntilTaken, expect, fontsLoaded, login, newApp, okValue, openPartner, test, waitPersisted } from './fixtures.ts';
 import { HOME_CORS, homeTab, routeApps, signIn } from './home-steps.ts';
 
+// Never retried (D985): timing-dependent security checks (the Approve guard, the double-click, the reused popup), where
+// a pass on a second try is a regression, not flakiness. `pnpm verify` gives every other spec one retry.
+test.describe.configure({ retries: 0 });
+
 const MIN = 60_000;
 const rand = (): string => crypto.randomUUID().replace(/-/gu, '').slice(0, 10);
 /** A fresh Google `sub` (21 digits, as Google's): the test's user is its own, whatever ran on the stack before. */

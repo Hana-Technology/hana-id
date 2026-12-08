@@ -393,7 +393,7 @@ describe('POST /v1/evm/sponsor/send: a delegated account', () => {
     expect([await appSpent(s.app), await envSpent()]).toEqual([0n, 0n]);
   });
 
-  it('D956: a send timed before a UTC midnight whose failure slot or budget it reaches over 5 s after it: 503 rate_limiter_unavailable, retry in 1 s, nothing counted in either day; the retry counts today', async () => {
+  it('D956: a send timed before a UTC midnight whose failure slot or budget it reaches over 5 s after it: 503 rate_limiter_unavailable, retry in 1 s, nothing counted in either day; the retry counts today', { retry: 0 }, async () => {
     for (const name of ['evm-sponsor:failures', WEI]) {
       vi.restoreAllMocks();
       for (const shared of [`evm-sponsor:global:${LOCAL_CHAIN}`, `evm-sponsor:budget:${LOCAL_CHAIN}`]) await runInDurableObject(env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(shared)), async (_i, state) => state.storage.deleteAll());
@@ -770,7 +770,7 @@ describe('POST /v1/evm/sponsor/send: simulation, receipts and settlement', () =>
   });
 });
 
-describe('budgets: the worst case reserved atomically before sending', () => {
+describe('budgets: the worst case reserved atomically before sending', { retry: 0 }, () => {
   it('the app’s day budget: 429 app_budget_exhausted with retryAfterS, nothing sent; another app still has the env’s', async () => {
     // 0.0003 ETH a day for the app: one worst case at a 1 gwei fee (about 190 000 gas) fits, a second doesn't.
     const s = await setup({ appDailyBudgetEth: 0.0003, dailyBudgetEth: 0.02 });
@@ -786,7 +786,7 @@ describe('budgets: the worst case reserved atomically before sending', () => {
     expect(s.relayer.sends.length).toBe(1);
   });
 
-  it('concurrent sends against one budget: exactly as many as fit are sent, the rest refused, never more than the budget', async () => {
+  it('concurrent sends against one budget: exactly as many as fit are sent, the rest refused, never more than the budget', { retry: 0 }, async () => {
     const s = await setup({ appDailyBudgetEth: 0.0003, dailyBudgetEth: 0.02 });
     s.chain.baseFeeWei = 600_000_000n;
     // The relayer holds every send until all requests have reserved (or been refused).
@@ -820,7 +820,7 @@ describe('budgets: the worst case reserved atomically before sending', () => {
     expect(await appSpent(s.app)).toBeLessThanOrEqual(3n * 10n ** 14n);
   });
 
-  it('concurrent copies of one batch: one send, the others in_progress', async () => {
+  it('concurrent copies of one batch: one send, the others in_progress', { retry: 0 }, async () => {
     const s = await setup();
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
@@ -1081,7 +1081,7 @@ const hits = async (subject: string, name: string, windowMs = 86_400_000): Promi
 const failuresSpent = async (subject: string) => BigInt(await env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(subject)).spent('evm-sponsor:failures', 86_400_000));
 
 describe('M1: shared windows are counted only once the chain checks passed', () => {
-  it('refusals after the chain reads (no delegation, a future nonce, too much gas, an RPC failure) never use up the app’s or the env’s minute', async () => {
+  it('refusals after the chain reads (no delegation, a future nonce, too much gas, an RPC failure) never use up the app’s or the env’s minute', { retry: 0 }, async () => {
     const s = await setup({ sendsPerMinute: 1 });
     const others = await Promise.all(
       Array.from({ length: 4 }, async () => {
@@ -1884,7 +1884,7 @@ describe('a batch no node took (broadcast: rejected)', () => {
     });
   }
 
-  it('D869: two settlements of one row at once: one moves it, the counts and the money come back exactly once', async () => {
+  it('D869: two settlements of one row at once: one moves it, the counts and the money come back exactly once', { retry: 0 }, async () => {
     const s = await setup();
     receiptKind = 'none';
     expect((await send(s, signedSend(s.user).body)).status).toBe(504);
@@ -2025,7 +2025,7 @@ describe('the relayer’s balance covers the worst case (×3) before anything is
     expect(reads(s.chain).filter((m) => m === 'balance').length).toBe(2);
   });
 
-  it('covers every send already committed: of 4 at once with funds for about 2½, exactly 2 reach the relayer, the rest are paused, one alert', async () => {
+  it('covers every send already committed: of 4 at once with funds for about 2½, exactly 2 reach the relayer, the rest are paused, one alert', { retry: 0 }, async () => {
     const s = await setup({ lowBalanceEth: 0.000001 });
     const { forgetRelayerBalances } = await import('../src/evm/sponsor.ts');
     forgetRelayerBalances();
@@ -2143,7 +2143,7 @@ describe('M1: nothing taken can leak', () => {
     expect(at[0]).toBe(0);
   });
 
-  it('the app’s share is counted from its open rows, atomically at the insert: of 6 at once with room for 4, exactly 4 reach the relayer', async () => {
+  it('the app’s share is counted from its open rows, atomically at the insert: of 6 at once with room for 4, exactly 4 reach the relayer', { retry: 0 }, async () => {
     const s = await setup();
     receiptKind = 'none';
     const users = [s.user, ...Array.from({ length: 5 }, () => testUser())];
@@ -2445,7 +2445,7 @@ describe('D869 after its review: every path to “not charged”, each returning
     });
   }
 
-  it('L1: settled executed at head, reorged out, its slot closed as used elsewhere: corrected to not charged once (a fix record at 0), everything back once', async () => {
+  it('L1: settled executed at head, reorged out, its slot closed as used elsewhere: corrected to not charged once (a fix record at 0), everything back once', { retry: 0 }, async () => {
     const s = await setup();
     expect((await send(s, signedSend(s.user).body)).status).toBe(200);
     const req = s.relayer.sends[0]!;

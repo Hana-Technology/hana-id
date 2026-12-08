@@ -476,6 +476,26 @@ describe('the Hana API: apps/api’s Worker, /v1/login and /v1/derive mocked', (
     expect((await call(api, `/v1/login-relay/${relayId}`, { method: 'OPTIONS', origin: PARTNER_ORIGIN })).status).toBe(403);
   });
 
+  it('the fixed relay route (D984): the slot named in x-hana-relay-id, the same slot as the path route’s', async () => {
+    const { api } = setup();
+    const readKey = randomBytes(32);
+    const relayKey = randomBytes(32);
+    const relayId = relayIdFor(readKey);
+    const value = await encryptRelayPayload(relayKey, relayId, { idToken: 'a.b.c' });
+    const idHeader = { 'x-hana-relay-id': relayId };
+    // An old callback page writes on the path route; a new vault reads on the fixed one.
+    expect((await call(api, `/v1/login-relay/${relayId}`, { method: 'POST', origin: AUTH_ORIGIN, body: value })).status).toBe(204);
+    expect((await call(api, '/v1/login-relay', { method: 'POST', origin: AUTH_ORIGIN, headers: idHeader, body: value })).status).toBe(409);
+    const got = await call(api, '/v1/login-relay?wait=1', { origin: VAULT_ORIGIN, headers: { ...idHeader, 'x-hana-relay-key': base64UrlEncode(readKey) } });
+    expect(got.status).toBe(200);
+    expect(await decryptRelayPayload(relayKey, relayId, (await got.json()) as never)).toEqual({ idToken: 'a.b.c' });
+    expect((await call(api, '/v1/login-relay', { origin: VAULT_ORIGIN, headers: { 'x-hana-relay-key': base64UrlEncode(readKey) } })).status).toBe(400);
+    const pre = await call(api, '/v1/login-relay', { method: 'OPTIONS', origin: VAULT_ORIGIN });
+    expect(pre.status).toBe(204);
+    expect(pre.headers.get('access-control-allow-headers')).toContain('x-hana-relay-id');
+    expect((await call(api, '/v1/login-relay', { method: 'OPTIONS', origin: PARTNER_ORIGIN })).status).toBe(403);
+  });
+
   it('refuses a malformed or out-of-range relay `wait` with 400, as the Worker does', async () => {
     const { api } = setup();
     const readKey = randomBytes(32);

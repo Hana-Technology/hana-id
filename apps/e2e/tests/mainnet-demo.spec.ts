@@ -9,6 +9,10 @@ import { addressOfExport } from '@hana-id/core';
 import type { BrowserContext, Locator, Page } from '@playwright/test';
 import { approve, chooseAccount, clickLauncher, errorOf, expect, guardedClick, launcher, login, newApp, okValue, openPartner, runAction, test } from './fixtures.ts';
 
+// Never retried (D985): timing-dependent security checks (the Approve guard, the double-click, the reused popup), where
+// a pass on a second try is a regression, not flakiness. `pnpm verify` gives every other spec one retry.
+test.describe.configure({ retries: 0 });
+
 const SHOTS = process.env.HANA_SHOTS_DIR;
 
 async function shot(page: Page, name: string, browserName: string, mask: Locator[] = []): Promise<void> {

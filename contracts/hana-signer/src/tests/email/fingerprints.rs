@@ -18,7 +18,7 @@ use crate::{WalletFingerprint, WalletFingerprintsView, FINGERPRINT_CHAINS, FINGE
 const VECTORS: &str = include_str!("../../../../../packages/core/test/vectors/wallet-fingerprint-v1.json");
 /// The vectors file this code was checked against (D982 piece 1 after PR 242's review, 8422f596). A changed file must be
 /// read again here, not just re-pinned.
-const VECTORS_SHA256: &str = "5d38adbbebc3986dcdb0b39e1d41ce2744cb21e67f720937ea8264c5ec49fb29";
+const VECTORS_SHA256: &str = "ed33f8417ee8e708c3d49d617d33d5f137bcf6806c15f1c339d497c0f2d26830";
 
 /// The entry's leading text and its 0x00 terminator (spec "The fingerprint", as revised for PR 242). Test-only: the
 /// contract never computes an entry, it only stores what a session signed.
@@ -256,7 +256,7 @@ fn every_write_vector_reproduces_byte_for_byte_and_the_contract_records_it() {
 fn every_refused_write_vector_is_refused_by_the_contract() {
     let v = vectors();
     let refused = v["refused_writes"].as_array().unwrap();
-    assert!(refused.len() >= 9);
+    assert!(refused.len() >= 11);
     for w in refused {
         let title = w["title"].as_str().unwrap();
         let input = &w["input"];
@@ -265,6 +265,7 @@ fn every_refused_write_vector_is_refused_by_the_contract() {
             // 31 or 33 bytes: the JSON decoding refuses the argument before the method runs.
             let arg = json!(input["entries"].as_array().unwrap().iter().map(|e| json!({"chain": e["chain"], "entry": unhex(e["entry_hex"].as_str().unwrap())})).collect::<Vec<_>>());
             assert!(serde_json::from_value::<Vec<WalletFingerprint>>(arg).is_err(), "{title}: decoded");
+            println!("REFUSED_WRITE {title:?} -> JSON decoding");
             continue;
         };
         let mut c = email_setup();
@@ -276,9 +277,13 @@ fn every_refused_write_vector_is_refused_by_the_contract() {
             .expect_err(title);
         let msg = panic_msg(err);
         assert!(
-            ["A write carries 1 to 3 entries", "A chain appears twice", "Entries out of order", "Unknown chain"].iter().any(|m| msg.contains(m)),
+            ["A write carries 1 to 3 entries", "A chain appears twice", "Entries out of order", "Unknown chain", "An entry can't be all zeros"].iter().any(|m| msg.contains(m)),
             "{title}: {msg}"
         );
+        if title.contains("all-zero") {
+            assert!(msg.contains("An entry can't be all zeros"), "{title}: {msg}");
+        }
+        println!("REFUSED_WRITE {title:?} -> {msg}");
     }
 }
 

@@ -48,6 +48,7 @@ import {
   rpc,
   rpcRaw,
   send,
+  sendMined,
   setBalance,
   SKIPPED,
   spent,
@@ -161,7 +162,9 @@ describe.skipIf(SKIPPED !== null)('refused before any spend (anvil)', () => {
     const other = testKey(`anvil other sender ${uid()}`);
     await setBalance(addressOf(other), ETH);
     const auth = rawAuthorization(w.user.key, { chainId: CHAIN, address: CHECK_IN as `0x${string}`, nonce: 0n });
-    await rpc('eth_sendRawTransaction', [rawType4(other, { nonce: 0, to: w.user.address, maxFeePerGas: 100_000_000n, maxPriorityFeePerGas: 1_000_000n, authorizations: [auth] })]);
+    // Mined before the code is read (lane.ts sendMined, D924): under load anvil answered the send before the block with
+    // it was the latest, and the read saw no code (2026-12-08, D985).
+    await sendMined(rawType4(other, { nonce: 0, to: w.user.address, maxFeePerGas: 100_000_000n, maxPriorityFeePerGas: 1_000_000n, authorizations: [auth] }));
     expect((await code(w.user.address)).toLowerCase()).toBe(designator(CHECK_IN));
     const p = await prepare(w, [checkInCall]);
     expect(p.body).toMatchObject({ delegation: 'other', allowed: false, reason: 'delegated_elsewhere', executeNonce: null });

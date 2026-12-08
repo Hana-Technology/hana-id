@@ -3,6 +3,8 @@ import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { base64UrlEncode, sha256 } from '../src/bytes.ts';
 import { ipSubject } from '../src/ip.ts';
+import { log } from '../src/log.ts';
+import { CORS_MAX_AGE_S } from '../src/http.ts';
 import { RELAY_MAX_BODY, RELAY_READS_PER_IP_MINUTE, RELAY_TOMBSTONE_MS, RELAY_TTL_MS, RELAY_WRITES_PER_IP_MINUTE } from '../src/login-relay.ts';
 import worker from '../src/index.ts';
 import { ORIGIN, call, startOfMinuteClock } from './helpers.ts';
@@ -21,22 +23,32 @@ async function newRelay(): Promise<{ id: string; readKey: string }> {
 
 const value = (ctBytes = 64): { iv: string; ct: string } => ({ iv: base64UrlEncode(random(12)), ct: base64UrlEncode(random(ctBytes)) });
 
-const write = (id: string, payload: unknown, origin: string | null = AUTH, ip?: string): Promise<Response> =>
-  call(`/v1/login-relay/${id}`, { method: 'POST', headers: { ...(origin ? { origin } : {}), ...(ip ? { 'cf-connecting-ip': ip } : {}) }, body: payload });
+type Route = 'path' | 'header';
 
-const read = (id: string, readKey: string | null, opts: { origin?: string | null; wait?: string; ip?: string } = {}): Promise<Response> => {
+/** The request URL and relay headers of each route: the relayId in the path (before D984), or in x-hana-relay-id (D984). */
+const relayUrl = (route: Route, id: string, query = ''): string => (route === 'path' ? `/v1/login-relay/${id}${query}` : `/v1/login-relay${query}`);
+const idHeader = (route: Route, id: string): Record<string, string> => (route === 'header' ? { 'x-hana-relay-id': id } : {});
+
+const writeOn = (route: Route, id: string, payload: unknown, origin: string | null = AUTH, ip?: string): Promise<Response> =>
+  call(relayUrl(route, id), { method: 'POST', headers: { ...idHeader(route, id), ...(origin ? { origin } : {}), ...(ip ? { 'cf-connecting-ip': ip } : {}) }, body: payload });
+
+const readOn = (route: Route, id: string, readKey: string | null, opts: { origin?: string | null; wait?: string; ip?: string } = {}): Promise<Response> => {
   const origin = opts.origin === undefined ? VAULT : opts.origin;
   const query = opts.wait === undefined ? '' : `?wait=${opts.wait}`;
-  return call(`/v1/login-relay/${id}${query}`, {
+  return call(relayUrl(route, id, query), {
     method: 'GET',
-    headers: { ...(origin ? { origin } : {}), ...(readKey ? { 'x-hana-relay-key': readKey } : {}), ...(opts.ip ? { 'cf-connecting-ip': opts.ip } : {}) },
+    headers: { ...idHeader(route, id), ...(origin ? { origin } : {}), ...(readKey ? { 'x-hana-relay-key': readKey } : {}), ...(opts.ip ? { 'cf-connecting-ip': opts.ip } : {}) },
   });
 };
 
 const slotOf = (id: string) => env.LOGIN_RELAY.get(env.LOGIN_RELAY.idFromName(id));
 const stored = (id: string): Promise<unknown> => runInDurableObject(slotOf(id), (_o, state) => state.storage.kv.get('slot'));
 
-describe('login relay', () => {
+// Every behaviour on both routes: one handler, the relayId from the path or from the header (D984).
+describe.each(['path', 'header'] as const)('login relay (relayId in the %s)', (route) => {
+  const write = (id: string, payload: unknown, origin: string | null = AUTH, ip?: string): Promise<Response> => writeOn(route, id, payload, origin, ip);
+  const read = (id: string, readKey: string | null, opts: { origin?: string | null; wait?: string; ip?: string } = {}): Promise<Response> => readOn(route, id, readKey, opts);
+
   it('writes once and reads once with the read key (410 after, from the tombstone)', async () => {
     const r = await newRelay();
     const v = value();
@@ -220,16 +232,18 @@ describe('login relay', () => {
     expect((await write((await newRelay()).id, value(), AUTH, '198.51.100.251')).status).toBe(204);
   });
 
-  it('routing: preflight for the Hana origins only, 405 for other methods', async () => {
+  it('routing: preflight for the Hana origins only (kept 2 h, D984), 405 for other methods', async () => {
     const r = await newRelay();
     for (const origin of [VAULT, AUTH]) {
-      const pre = await call(`/v1/login-relay/${r.id}`, { method: 'OPTIONS', headers: { origin, 'access-control-request-method': 'GET', 'access-control-request-headers': 'x-hana-relay-key' } });
+      const pre = await call(relayUrl(route, r.id), { method: 'OPTIONS', headers: { origin, 'access-control-request-method': 'GET', 'access-control-request-headers': 'x-hana-relay-id, x-hana-relay-key' } });
       expect(pre.status).toBe(204);
       expect(pre.headers.get('access-control-allow-origin')).toBe(origin);
-      expect(pre.headers.get('access-control-allow-headers')).toContain('x-hana-relay-key');
+      expect(pre.headers.get('access-control-allow-headers')).toBe('content-type, x-hana-relay-id, x-hana-relay-key');
+      expect(pre.headers.get('access-control-allow-methods')).toBe('GET, POST, OPTIONS');
+      expect(pre.headers.get('access-control-max-age')).toBe(String(CORS_MAX_AGE_S));
     }
-    expect((await call(`/v1/login-relay/${r.id}`, { method: 'OPTIONS', headers: { origin: ORIGIN } })).status).toBe(403);
-    expect((await call(`/v1/login-relay/${r.id}`, { method: 'PUT', headers: { origin: AUTH }, rawBody: '{}' })).status).toBe(405);
+    expect((await call(relayUrl(route, r.id), { method: 'OPTIONS', headers: { origin: ORIGIN } })).status).toBe(403);
+    expect((await call(relayUrl(route, r.id), { method: 'PUT', headers: { ...idHeader(route, r.id), origin: AUTH }, rawBody: '{}' })).status).toBe(405);
   });
 
   it('never logs the body, the read key or the relay id', async () => {
@@ -244,6 +258,7 @@ describe('login relay', () => {
     await read(r.id, r.readKey);
     const all = lines.join('\n');
     expect(lines.filter((l) => l.includes('"endpoint":"/v1/login-relay"'))).toHaveLength(5);
+    expect(lines.filter((l) => l.includes(`"relayIdIn":"${route}"`))).toHaveLength(5);
     for (const secret of [v.iv, v.ct, r.readKey, r.id]) expect(all).not.toContain(secret);
   });
 
@@ -256,7 +271,7 @@ describe('login relay', () => {
         controller.error(new Error(`client went away ${r.id}`));
       },
     });
-    const request = new Request(`https://api.test/v1/login-relay/${r.id}`, { method: 'POST', headers: { origin: AUTH, 'content-type': 'application/json', 'cf-connecting-ip': '10.9.9.9' }, body: failing });
+    const request = new Request(`https://api.test${relayUrl(route, r.id)}`, { method: 'POST', headers: { ...idHeader(route, r.id), origin: AUTH, 'content-type': 'application/json', 'cf-connecting-ip': '10.9.9.9' }, body: failing });
     const ctx = createExecutionContext();
     const res = await worker.fetch(request as Request<unknown, IncomingRequestCfProperties>, env, ctx);
     await waitOnExecutionContext(ctx);
@@ -282,11 +297,63 @@ describe('login relay', () => {
         },
       }),
     } as unknown as typeof env.LOGIN_RELAY;
-    const w = await call(`/v1/login-relay/${r.id}`, { method: 'POST', headers: { origin: AUTH }, body: value(), env: { LOGIN_RELAY: broken } });
+    const w = await call(relayUrl(route, r.id), { method: 'POST', headers: { ...idHeader(route, r.id), origin: AUTH }, body: value(), env: { LOGIN_RELAY: broken } });
     expect([w.status, (await body(w)).code]).toEqual([503, 'relay_unavailable']);
-    const g = await call(`/v1/login-relay/${r.id}`, { method: 'GET', headers: { origin: VAULT, 'x-hana-relay-key': r.readKey }, env: { LOGIN_RELAY: broken } });
+    const g = await call(relayUrl(route, r.id), { method: 'GET', headers: { ...idHeader(route, r.id), origin: VAULT, 'x-hana-relay-key': r.readKey }, env: { LOGIN_RELAY: broken } });
     expect([g.status, (await body(g)).code]).toEqual([503, 'relay_unavailable']);
     // Nothing was written to the real slot.
     expect(await stored(r.id)).toBeUndefined();
+  });
+});
+
+describe('login relay: the two routes during the switch (D984)', () => {
+  it('log() drops a relay id or read key that reaches it by any field name the relay uses', () => {
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    log({ event: 'x', ...({ relayId: 'R1', 'x-hana-relay-id': 'R2', 'x-hana-relay-key': 'K1', nested: { relayId: 'R3' } } as object) } as Parameters<typeof log>[0]);
+    const line = spy.mock.calls[0]![0] as string;
+    for (const secret of ['R1', 'R2', 'R3', 'K1']) expect(line).not.toContain(secret);
+    expect(JSON.parse(line)).toMatchObject({ event: 'x', nested: {} });
+  });
+
+  it('one slot whichever route wrote or reads it: a page built before D984 and one built after meet in the same slot', async () => {
+    for (const [writer, reader] of [['path', 'header'], ['header', 'path']] as const) {
+      const r = await newRelay();
+      const v = value();
+      expect((await writeOn(writer, r.id, v)).status).toBe(204);
+      expect((await writeOn(reader, r.id, value())).status).toBe(409);
+      const got = await readOn(reader, r.id, r.readKey);
+      expect([got.status, await body(got)]).toEqual([200, expect.objectContaining({ iv: v.iv, ct: v.ct })]);
+      // Read once, on either route.
+      expect((await readOn(writer, r.id, r.readKey)).status).toBe(410);
+    }
+  });
+
+  it('each route takes the relayId from its own place only', async () => {
+    const r = await newRelay();
+    const other = await newRelay();
+    await writeOn('path', r.id, value());
+    await writeOn('path', other.id, value());
+    // The fixed route without the header, with an empty or malformed one: 400 bad_relay_id, nothing read.
+    for (const headers of [{}, { 'x-hana-relay-id': '' }, { 'x-hana-relay-id': `${r.id}A` }, { 'x-hana-relay-id': `${r.id.slice(1)}/` }] as Record<string, string>[]) {
+      const res = await call('/v1/login-relay', { method: 'GET', headers: { origin: VAULT, 'x-hana-relay-key': r.readKey, ...headers } });
+      expect([res.status, (await body(res)).code], JSON.stringify(headers)).toEqual([400, 'bad_relay_id']);
+      const w = await call('/v1/login-relay', { method: 'POST', headers: { origin: AUTH, ...headers }, body: value() });
+      expect([w.status, (await body(w)).code], JSON.stringify(headers)).toEqual([400, 'bad_relay_id']);
+    }
+    // The path route ignores the header: the path's slot is the one read (and its read key the one checked).
+    const res = await call(`/v1/login-relay/${r.id}`, { method: 'GET', headers: { origin: VAULT, 'x-hana-relay-key': r.readKey, 'x-hana-relay-id': other.id } });
+    expect(res.status).toBe(200);
+    expect(await stored(other.id)).toMatchObject({ state: 'full' });
+    // A trailing slash is the path route with an empty relayId.
+    const slash = await call('/v1/login-relay/', { method: 'GET', headers: { origin: VAULT, 'x-hana-relay-key': other.readKey, 'x-hana-relay-id': other.id } });
+    expect([slash.status, (await body(slash)).code]).toEqual([400, 'bad_relay_id']);
+    expect(await stored(other.id)).toMatchObject({ state: 'full' });
+  });
+
+  it('the fixed route’s URL is the same for every slot, so every answer says no-store (no cache may keep one user’s slot under it)', async () => {
+    const r = await newRelay();
+    const answers = [await readOn('header', r.id, r.readKey), await writeOn('header', r.id, value()), await readOn('header', r.id, 'A'.repeat(43)), await readOn('header', r.id, r.readKey), await readOn('header', r.id, r.readKey), await readOn('header', `${r.id}A`, r.readKey)];
+    expect(answers.map((a) => a.status)).toEqual([204, 204, 403, 200, 410, 400]);
+    for (const a of answers) expect(a.headers.get('cache-control')).toBe('no-store');
   });
 });

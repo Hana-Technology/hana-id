@@ -972,7 +972,8 @@ async fn a_failing_migrate_rolls_the_upgrade_back() -> Result<()> {
     assert!(!text.contains("Code doesn't match"), "{text}");
     assert_eq!(events_named(&events, "upgrade_executed").len(), 1, "the execute receipt itself committed");
     assert_eq!(account_code_hash(&env.worker, signer).await?, code_hash(&v4), "the old code stays");
-    assert_eq!(env.get_config().await?, before);
+    let after = env.get_config().await?;
+    assert_eq!(after, rolled_to_hour_of(&before, &after));
     // The pending upgrade was consumed: a fixed build must be proposed again (and wait again).
     assert_eq!(env.get_governance().await?["pending_upgrade"], Value::Null);
 
@@ -983,12 +984,47 @@ async fn a_failing_migrate_rolls_the_upgrade_back() -> Result<()> {
     env.advance_to(due).await?;
     expect_failure(execute_upgrade(&env.bob, signer, &v3).await, "Unexpected state version");
     assert_eq!(account_code_hash(&env.worker, signer).await?, code_hash(&v4));
-    assert_eq!(env.get_config().await?, before);
+    let after = env.get_config().await?;
+    assert_eq!(after, rolled_to_hour_of(&before, &after));
 
     // The contract still works.
     let (session, jwt) = env.new_session(APP_A, USER_SUB, &env.scope_a, 0, 600_000).await?;
     env.create_session(&env.relayer_fc, &session, &jwt).await?.into_result()?;
     Ok(())
+}
+
+/// `before` (a `get_config` answer) as the same state reads in the UTC hour of `after`'s exit window. `get_config`
+/// shows the exit window rolled to the block's hour (`ExitWindow::at`), so unchanged state read across a fast-forward
+/// that crosses an hour boundary reads differently: this rolls the earlier answer the contract's way (the hour just
+/// after keeps its count as `previous`, a later one starts empty) and leaves every other field as it was. An `after`
+/// whose window is not later leaves `before` as it is, so any other difference still fails the comparison.
+fn rolled_to_hour_of(before: &Value, after: &Value) -> Value {
+    const HOUR_MS: u64 = 3_600_000;
+    let mut out = before.clone();
+    let (Some(from), Some(to)) = (before["exit_window"]["window_start_ms"].as_u64(), after["exit_window"]["window_start_ms"].as_u64()) else {
+        return out;
+    };
+    if to > from {
+        let previous = if to == from + HOUR_MS { before["exit_window"]["current"].clone() } else { json!(0) };
+        out["exit_window"] = json!({"window_start_ms": to, "current": 0, "previous": previous});
+    }
+    out
+}
+
+#[test]
+fn rolled_to_hour_of_rolls_only_the_exit_window_as_the_contract_does() {
+    let at = |start: u64, current: u32, previous: u32| json!({"paused": false, "exit_window": {"window_start_ms": start, "current": current, "previous": previous}});
+    let h = 1_796_709_600_000_u64;
+    // The same hour: nothing changes.
+    assert_eq!(rolled_to_hour_of(&at(h, 2, 1), &at(h, 0, 0)), at(h, 2, 1));
+    // The next hour: the count moves to `previous`; two hours on: both empty.
+    assert_eq!(rolled_to_hour_of(&at(h, 2, 1), &at(h + 3_600_000, 0, 0)), at(h + 3_600_000, 0, 2));
+    assert_eq!(rolled_to_hour_of(&at(h, 2, 1), &at(h + 7_200_000, 0, 0)), at(h + 7_200_000, 0, 0));
+    // An earlier window rolls nothing back; another field that changed still differs.
+    assert_eq!(rolled_to_hour_of(&at(h, 2, 1), &at(h - 3_600_000, 0, 0)), at(h, 2, 1));
+    let mut paused = at(h + 3_600_000, 0, 2);
+    paused["paused"] = json!(true);
+    assert_ne!(rolled_to_hour_of(&at(h, 2, 1), &paused), paused);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

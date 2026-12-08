@@ -191,22 +191,26 @@ test('an account set up by another app: the plain refusal, no approval screen (D
   expect(popup.isClosed()).toBe(true);
 });
 
-test('a second action while the first is still going through: busy, before anything is prepared; the first still runs', async ({ page }) => {
-  const { appId } = await freshSession(page);
-  await sponsorControl({ appId, hold: true });
-  try {
-    const popup = await sponsoredWindow(page, 'one', [CHECK_IN_CALL]);
-    await approve(popup);
-    await expect.poll(async () => (await sponsorLog(appId)).sends, { timeout: 10_000 }).toBeGreaterThan(0);
-    const prepares = (await sponsorLog(appId)).prepares;
-    await clickAction(page, 'two', 'sendSponsored', [CHECK_IN_CALL]);
-    const two = await settled(page, 'two');
-    expect(two).toMatchObject({ state: 'error', code: 'busy', reason: 'sponsor_in_flight', message: 'Your last action is still going through. Wait for it to finish, then try again.' });
-    expect((await sponsorLog(appId)).prepares).toBe(prepares);
-  } finally {
-    await sponsorControl({ appId, hold: false });
-  }
-  expect(await okValue(page, 'one')).toMatchObject({ status: 'executed' });
+test.describe('never retried (D985)', () => {
+  // A timing-dependent security check: a pass on a second try is a regression, not flakiness.
+  test.describe.configure({ retries: 0 });
+  test('a second action while the first is still going through: busy, before anything is prepared; the first still runs', async ({ page }) => {
+    const { appId } = await freshSession(page);
+    await sponsorControl({ appId, hold: true });
+    try {
+      const popup = await sponsoredWindow(page, 'one', [CHECK_IN_CALL]);
+      await approve(popup);
+      await expect.poll(async () => (await sponsorLog(appId)).sends, { timeout: 10_000 }).toBeGreaterThan(0);
+      const prepares = (await sponsorLog(appId)).prepares;
+      await clickAction(page, 'two', 'sendSponsored', [CHECK_IN_CALL]);
+      const two = await settled(page, 'two');
+      expect(two).toMatchObject({ state: 'error', code: 'busy', reason: 'sponsor_in_flight', message: 'Your last action is still going through. Wait for it to finish, then try again.' });
+      expect((await sponsorLog(appId)).prepares).toBe(prepares);
+    } finally {
+      await sponsorControl({ appId, hold: false });
+    }
+    expect(await okValue(page, 'one')).toMatchObject({ status: 'executed' });
+  });
 });
 
 test('EIP-5792: viem’s sendCalls runs as one gas-free action; capabilities say atomic (D838)', async ({ page }) => {

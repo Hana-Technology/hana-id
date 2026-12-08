@@ -196,7 +196,7 @@ describe('the passkey gate (D242: no second partner org before passkeys; D698: l
     });
   }
 
-  it('off testnet, the check is in the insert\'s own batch: of concurrent first-partner invites exactly one is issued', async () => {
+  it('off testnet, the check is in the insert\'s own batch: of concurrent first-partner invites exactly one is issued', { retry: 0 }, async () => {
     await clearPartnerOrgs();
     const results = await Promise.all(Array.from({ length: 4 }, (_, n) => issueOn('mainnet', { newOrgName: `Race ${n}` })));
     expect(results.filter((r) => r.ok)).toHaveLength(1);
@@ -227,7 +227,7 @@ describe('the passkey gate (D242: no second partner org before passkeys; D698: l
     expect(await issueOn('mainnet', { newOrgName: 'Fifth Partner' })).toMatchObject({ ok: false, code: 'passkeys_required' });
   });
 
-  it('off testnet, acceptance re-checks the gate in its batch: invites collected on testnet add no second partner org', async () => {
+  it('off testnet, acceptance re-checks the gate in its batch: invites collected on testnet add no second partner org', { retry: 0 }, async () => {
     await clearPartnerOrgs();
     const acceptOn = async (network: string | undefined, r: { invite: { id: string; email: string } }, hash: Uint8Array) =>
       acceptInvite(db, { tokenHash: hash, email: r.invite.email, provider: 'google', sub: `sub-${r.invite.id}-${network}`, hd: null, requestId: `req_${Math.random().toString(36).slice(2)}`, now: Date.now(), ipPrefix: null, country: null, network }, () => 60_000);

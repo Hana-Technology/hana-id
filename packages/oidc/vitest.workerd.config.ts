@@ -2,10 +2,13 @@
 // @cloudflare/vitest-plugin the API and the watchdog use. No bindings, no network: every fetch is stubbed.
 import { cloudflareTest } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
+import { verifyRetry } from '../../scripts/vitest-retry.mjs';
 
 export default defineConfig({
   plugins: [cloudflareTest({ miniflare: { compatibilityDate: '2026-10-01' } })],
   test: {
+    // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
+    ...verifyRetry(),
     include: ['test/**/*.test.ts', 'test-workerd/**/*.test.ts'],
   },
 });

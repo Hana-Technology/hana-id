@@ -29,6 +29,10 @@ import {
   test,
 } from './fixtures.ts';
 
+// Never retried (D985): timing-dependent security checks (the Approve guard, the double-click, the reused popup), where
+// a pass on a second try is a regression, not flakiness. `pnpm verify` gives every other spec one retry.
+test.describe.configure({ retries: 0 });
+
 async function loggedIn(page: Page, app?: App): Promise<{ stellar: string; evm: string }> {
   await openPartner(page, app ?? (await newApp()));
   return login(page);

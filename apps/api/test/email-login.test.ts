@@ -724,7 +724,7 @@ describe('batch 6 review: requests bound to fail, link limits, unknown fields', 
     return { accountJwt, newJwt, epoch: 0, salt };
   }
 
-  it('a duplicate of a link request relays once (link_in_flight), across retries', async () => {
+  it('a duplicate of a link request relays once (link_in_flight), across retries', { retry: 0 }, async () => {
     const s = await setup();
     s.near.identities.set(`google#${G_SUB}`, { status: 'own', opened: true });
     s.near.contract.link_identity = () => Date.now() + 60_000;

@@ -221,6 +221,9 @@ const refusedWrites = [
   ['a chain name outside the list', [['solana', anEntry]]],
   ['an entry of 31 bytes', [['evm', anEntry.slice(0, 62)]]],
   ['an entry of 33 bytes', [['evm', `${anEntry}00`]]],
+  // The contract refuses these with "An entry can't be all zeros" (PR 244).
+  ['an all-zero entry', [['evm', '00'.repeat(32)]]],
+  ['a valid stellar entry and an all-zero evm entry', [ent('stellar'), ['evm', '00'.repeat(32)]]],
 ].map(([title, list]) => ({
   title,
   input: { signer: SIGNER, path: PATH, generation: GENERATION, derivation_version: DERIVATION_VERSION, entries: list.map(([chain, entry_hex]) => ({ chain, entry_hex })) },

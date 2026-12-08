@@ -7,6 +7,10 @@ import type { Page } from '@playwright/test';
 import { AUTH_ORIGIN } from '../src/stack.ts';
 import { LOGIN_ENDPOINT, chooseAccount, clickLauncher, expect, guardedClick, login, newApp, okValue, openPartner, runAction, test } from './fixtures.ts';
 
+// Never retried (D985): timing-dependent security checks (the guarded key reveal), where a pass on a second try is a
+// regression, not flakiness. `pnpm verify` gives every other spec one retry.
+test.describe.configure({ retries: 0 });
+
 for (const chain of ['stellar', 'evm'] as const) {
   test(`export completes for ${chain} through the export-mode child popup`, async ({ page, google, requests, browserName }) => {
     const app = await newApp();

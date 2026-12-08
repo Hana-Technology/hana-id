@@ -127,7 +127,7 @@ describe.each(BOUNDARIES)('the amount budget at %s boundary', (_what, W, B) => {
     expect([await total(stub, B - W), await total(stub, B)]).toEqual(['4', '0']);
   });
 
-  it('concurrent spends timed either side of it, reaching the object after it: each window takes exactly its max', async () => {
+  it('concurrent spends timed either side of it, reaching the object after it: each window takes exactly its max', { retry: 0 }, async () => {
     const stub = fresh();
     objectClock(B + 1000);
     const results = await Promise.all(Array.from({ length: 40 }, (_, i) => stub.spend(NAME, W, '100', '10', i % 2 === 0 ? B - 1 : B + 1)));

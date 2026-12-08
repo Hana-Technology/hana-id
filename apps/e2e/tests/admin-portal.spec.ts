@@ -253,30 +253,34 @@ test.describe('gas sponsorship (the relayer on chain 31337)', () => {
     await expect(page.getByText(/The next fresh reading can be taken in \d+ s\./u)).toBeVisible();
   });
 
-  test('a waiting transaction is listed with its app; Cancel only once its time limit has passed; Cancel sends one', async ({ page, lane }, info) => {
-    await scenario(lane, 'waiting');
-    await signIn(page, lane, 'staff', DETAIL);
-    const row = slotRow(page, 0);
-    await expect(row).toContainText('Check-in demo');
-    await expect(row).toContainText('Sent, waiting to go through');
-    await expect(row).toContainText('Cancel shows once its time limit has passed.');
-    await expect(row.getByRole('button', { name: 'Cancel…' })).toHaveCount(0);
-    await expect(nowPanel(page)).toContainText('Working');
-    await shot(page, info, 'detail-waiting');
+  test.describe('never retried (D985)', () => {
+    // A timing-dependent security check: a pass on a second try is a regression, not flakiness.
+    test.describe.configure({ retries: 0 });
+    test('a waiting transaction is listed with its app; Cancel only once its time limit has passed; Cancel sends one', async ({ page, lane }, info) => {
+      await scenario(lane, 'waiting');
+      await signIn(page, lane, 'staff', DETAIL);
+      const row = slotRow(page, 0);
+      await expect(row).toContainText('Check-in demo');
+      await expect(row).toContainText('Sent, waiting to go through');
+      await expect(row).toContainText('Cancel shows once its time limit has passed.');
+      await expect(row.getByRole('button', { name: 'Cancel…' })).toHaveCount(0);
+      await expect(nowPanel(page)).toContainText('Working');
+      await shot(page, info, 'detail-waiting');
 
-    // The lane's clock moves past the 4-minute time limit: now Cancel is offered.
-    await scenario(lane, 'past-deadline');
-    await page.reload();
-    await expect(row.getByRole('button', { name: 'Cancel…' })).toBeVisible();
-    await row.getByRole('button', { name: 'Cancel…' }).click();
-    const note = n('The user’s time limit passed and it holds up the slots after it');
-    await useTool(row, { button: 'Cancel slot 0', note, confirm: 'Cancel slot 0? The user’s action in this slot won’t happen, and that can’t be undone.' });
-    await expectAnswer(page, 'Cancel this slot: done', 'A cancel for slot 0 was sent. The user’s action in that slot won’t happen.');
-    await expect(slotRow(page, 0)).toContainText('Being cancelled: the user’s action won’t happen');
-    const s = await laneState(lane);
-    expect(s.records.find((r) => r.slot === 0)?.copies.at(-1)).toBe('cancel');
-    await expectStaffLog(lane, [['cancel', true, null]]);
-    await expectAudited(page, lane, { tool: 'cancel', note, result: 'done' });
+      // The lane's clock moves past the 4-minute time limit: now Cancel is offered.
+      await scenario(lane, 'past-deadline');
+      await page.reload();
+      await expect(row.getByRole('button', { name: 'Cancel…' })).toBeVisible();
+      await row.getByRole('button', { name: 'Cancel…' }).click();
+      const note = n('The user’s time limit passed and it holds up the slots after it');
+      await useTool(row, { button: 'Cancel slot 0', note, confirm: 'Cancel slot 0? The user’s action in this slot won’t happen, and that can’t be undone.' });
+      await expectAnswer(page, 'Cancel this slot: done', 'A cancel for slot 0 was sent. The user’s action in that slot won’t happen.');
+      await expect(slotRow(page, 0)).toContainText('Being cancelled: the user’s action won’t happen');
+      const s = await laneState(lane);
+      expect(s.records.find((r) => r.slot === 0)?.copies.at(-1)).toBe('cancel');
+      await expectStaffLog(lane, [['cancel', true, null]]);
+      await expectAudited(page, lane, { tool: 'cancel', note, result: 'done' });
+    });
   });
 
   test('out of money: the steps; refilled, it restarts by itself (D890); out again at once, refilled, Resume is needed and works', async ({ page, lane }, info) => {
@@ -466,22 +470,26 @@ test.describe('gas sponsorship (the relayer on chain 31337)', () => {
     await expectAudited(page, lane, { tool: 'fill', note, result: 'done' });
   });
 
-  test('a stale page or a second tab: the relayer changed, so nothing is done and the page reads it again', async ({ page, context, lane, watch }) => {
-    watch.allow(/Failed to load resource: the server responded with a status of 409/u);
-    // Refilled, before the relayer's own run restarts it (D890): Resume still works then, from either tab.
-    await scenario(lane, 'out-of-money');
-    await scenario(lane, 'money-arrives');
-    await signIn(page, lane, 'staff', DETAIL);
-    const other = await context.newPage();
-    await other.goto(`${lane}${DETAIL}`);
-    await useTool(tool(other, 'Resume'), { button: 'Resume', note: n('Resumed from the second tab after the refill'), confirm: 'Resume gas sponsorship?' });
-    await expectAnswer(other, 'Resume: done', 'Gas sponsorship is running again.');
-    // The first tab still shows the pause it read: its Resume reaches the relayer, which refuses it unseen.
-    await useTool(tool(page, 'Resume'), { button: 'Resume', note: n('Resumed from the first tab, which is out of date'), confirm: 'Resume gas sponsorship?' });
-    await expectAnswer(page, 'Resume: Someone changed this first', 'Reload the page to see the latest version, then try again. The page has been read again.');
-    await expect(nowPanel(page)).toContainText('Working');
-    await expectStaffLog(lane, [['resume', true, null]]);
-    await expectAudited(page, lane, { tool: 'resume', note: n('Resumed from the first tab, which is out of date'), result: 'stale_page' });
+  test.describe('never retried (D985)', () => {
+    // A timing-dependent security check: a pass on a second try is a regression, not flakiness.
+    test.describe.configure({ retries: 0 });
+    test('a stale page or a second tab: the relayer changed, so nothing is done and the page reads it again', async ({ page, context, lane, watch }) => {
+      watch.allow(/Failed to load resource: the server responded with a status of 409/u);
+      // Refilled, before the relayer's own run restarts it (D890): Resume still works then, from either tab.
+      await scenario(lane, 'out-of-money');
+      await scenario(lane, 'money-arrives');
+      await signIn(page, lane, 'staff', DETAIL);
+      const other = await context.newPage();
+      await other.goto(`${lane}${DETAIL}`);
+      await useTool(tool(other, 'Resume'), { button: 'Resume', note: n('Resumed from the second tab after the refill'), confirm: 'Resume gas sponsorship?' });
+      await expectAnswer(other, 'Resume: done', 'Gas sponsorship is running again.');
+      // The first tab still shows the pause it read: its Resume reaches the relayer, which refuses it unseen.
+      await useTool(tool(page, 'Resume'), { button: 'Resume', note: n('Resumed from the first tab, which is out of date'), confirm: 'Resume gas sponsorship?' });
+      await expectAnswer(page, 'Resume: Someone changed this first', 'Reload the page to see the latest version, then try again. The page has been read again.');
+      await expect(nowPanel(page)).toContainText('Working');
+      await expectStaffLog(lane, [['resume', true, null]]);
+      await expectAudited(page, lane, { tool: 'resume', note: n('Resumed from the first tab, which is out of date'), result: 'stale_page' });
+    });
   });
 
   test('Feed and notices and Security & monitoring: the sponsorship’s security events in words, each with its playbook', async ({ page, lane, watch }, info) => {

@@ -250,7 +250,7 @@ describe('first_session_at', () => {
 });
 
 describe('the hourly guarded-change job', () => {
-  it('records an announced origin once its clock has passed, once (two runs, even at the same time)', async () => {
+  it('records an announced origin once its clock has passed, once (two runs, even at the same time)', { retry: 0 }, async () => {
     const app = await seedApp();
     const now = Date.now();
     const id = await propose(app, { kind: 'origin_add', origin: `https://${uid()}.example.com`, activeFrom: now - 1 });

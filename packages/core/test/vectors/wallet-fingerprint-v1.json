@@ -1734,6 +1734,40 @@
           }
         ]
       }
+    },
+    {
+      "title": "an all-zero entry",
+      "input": {
+        "signer": "hana-signer.testnet",
+        "path": "scope_demo#google#109876543210987654321#0",
+        "generation": 1,
+        "derivation_version": 1,
+        "entries": [
+          {
+            "chain": "evm",
+            "entry_hex": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ]
+      }
+    },
+    {
+      "title": "a valid stellar entry and an all-zero evm entry",
+      "input": {
+        "signer": "hana-signer.testnet",
+        "path": "scope_demo#google#109876543210987654321#0",
+        "generation": 1,
+        "derivation_version": 1,
+        "entries": [
+          {
+            "chain": "stellar",
+            "entry_hex": "96083fbfd01ffd975e495349937911b6c4fb662b1efe60d448d84cfedb282cc3"
+          },
+          {
+            "chain": "evm",
+            "entry_hex": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ]
+      }
     }
   ],
   "refused_signatures": [

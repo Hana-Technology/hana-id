@@ -53,6 +53,8 @@ describe('no Set-Cookie', () => {
       ['vault revoke-all (bad body)', await call('/v1/vault/revoke-all', { headers: hanaHeaders(app), body: {} })],
       ['relay write', await call(`/v1/login-relay/${'A'.repeat(43)}`, { headers: { origin: AUTH }, body: { iv: 'x', ct: 'y' } })],
       ['relay read', await call(`/v1/login-relay/${'A'.repeat(43)}?wait=0`, { method: 'GET', headers: { origin: VAULT, 'x-hana-relay-key': 'A'.repeat(43) } })],
+      ['relay write (fixed route)', await call('/v1/login-relay', { headers: { origin: AUTH, 'x-hana-relay-id': 'B'.repeat(43) }, body: { iv: 'x', ct: 'y' } })],
+      ['relay read (fixed route)', await call('/v1/login-relay?wait=0', { method: 'GET', headers: { origin: VAULT, 'x-hana-relay-id': 'B'.repeat(43), 'x-hana-relay-key': 'A'.repeat(43) } })],
       ['owner actions (bad body)', await call('/v1/owner-actions', { body: {} })],
       ['identity token (bad body)', await call('/v1/identity/token', { headers: hanaHeaders(app), body: {} })],
       ['identity token (not the vault)', await call('/v1/identity/token', { headers: appHeaders(app), body: {} })],

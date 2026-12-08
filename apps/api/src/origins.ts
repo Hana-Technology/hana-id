@@ -16,6 +16,8 @@ const LOOPBACK_RE = /^https?:\/\/(([a-z0-9-]+\.)*localhost|127\.\d{1,3}\.\d{1,3}
 
 export const PARENT_ORIGIN_HEADER = 'x-hana-parent-origin';
 export const RELAY_KEY_HEADER = 'x-hana-relay-key';
+/** The login relay's slot id on the fixed route (`/v1/login-relay`, D984): kept out of URLs. */
+export const RELAY_ID_HEADER = 'x-hana-relay-id';
 
 /** Whether the app is on a test scope (the loopback and dev-env partner-call rules). */
 export const isTestApp = (app: Pick<App, 'environment'>): boolean => app.environment === 'test';

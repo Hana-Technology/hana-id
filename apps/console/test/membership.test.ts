@@ -175,7 +175,7 @@ describe('invite acceptance through sign-in', () => {
     expect((await signIn(google, account({ email: acct.email }), { invite: token })).start.status).toBe(403);
   });
 
-  it('two concurrent acceptances of one invite: exactly one member', async () => {
+  it('two concurrent acceptances of one invite: exactly one member', { retry: 0 }, async () => {
     const org = await seedOrg();
     const email = `race-${b64url(randomBytes(4)).toLowerCase()}@partner.example`;
     const { token } = await notifiedInvite({ email, orgId: org });

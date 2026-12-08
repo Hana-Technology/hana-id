@@ -70,7 +70,7 @@ export function clearInstantSigninCache(): void {
 export async function holdInstantSignin(env: Pick<Env, 'DB'>, now: number, requestId: string): Promise<boolean> {
   const [audit] = await env.DB.batch([
     env.DB.prepare(
-      "INSERT INTO env_setting_changes (at, name, value, actor, reason, request_id) SELECT ?1, 'instant_signin', 0, 'api', 'Withdrawals crossed the environment-wide hold rule (decision 19): held until staff clear it', ?2 WHERE EXISTS (SELECT 1 FROM env_settings WHERE name = 'instant_signin' AND value = 1)",
+      "INSERT INTO env_setting_changes (at, name, value, actor, reason, request_id) SELECT ?1, 'instant_signin', 0, 'api', 'Reports crossed the spike rule (D986): switched off until staff turn it on', ?2 WHERE EXISTS (SELECT 1 FROM env_settings WHERE name = 'instant_signin' AND value = 1)",
     ).bind(now, `hold_${requestId}`),
     env.DB.prepare("UPDATE env_settings SET value = 0, changed_at = ?1, changed_by = 'api' WHERE name = 'instant_signin' AND value = 1").bind(now),
   ]);
@@ -111,4 +111,22 @@ export async function setHold(env: Pick<Env, 'DB'>, scopeId: string, now: number
  */
 export function earlyAddressesOn(row: { early_addresses?: number; instant_signin?: number | null } | null): true | undefined {
   return row?.early_addresses === 1 && row.instant_signin === 1 ? true : undefined;
+}
+
+/**
+ * GET /v1/app's `instantSignin` for the vault's read (D988 point 1): true when the env's switch is on, whatever the app's
+ * own setting, so Journear's own sign-in window may show the early addresses for every app; the partner's page gets them
+ * only with `earlyAddresses` too. Undefined (left out: off) on anything else, a read without the switches included.
+ */
+export function instantSigninOn(row: { instant_signin?: number | null } | null): true | undefined {
+  return row?.instant_signin === 1 ? true : undefined;
+}
+
+/**
+ * Whether the app has opted in to early addresses for its own page (`apps.early_addresses` = 1). A report that says a
+ * partner page was sent addresses is impossible for an app that hasn't (D988): the withdrawal and discard routes refuse
+ * such a report quietly. Throws on a failed read.
+ */
+export async function appSendsToPage(env: Pick<Env, 'DB'>, appId: string): Promise<boolean> {
+  return (await env.DB.prepare('SELECT early_addresses FROM apps WHERE id = ?1').bind(appId).first<{ early_addresses: number }>())?.early_addresses === 1;
 }

@@ -1,5 +1,5 @@
 // Request handlers: app endpoints (publishable key + origin), owner actions (OIDC proof in args), health.
-import { earlyAddressesOn } from './fingerprints/settings.ts';
+import { earlyAddressesOn, instantSigninOn } from './fingerprints/settings.ts';
 import { type DeliveredLabel, deliveredLabels } from './labels/deliver.ts';
 import { type OtherApps, readOtherApps } from './other-apps.ts';
 import { type Settled, earlyRead, settle, useEarly } from './settle.ts';
@@ -366,11 +366,13 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
   const vaultRead = !!env.VAULT_ORIGIN && request.headers.get('origin') === env.VAULT_ORIGIN;
   // D982: on the vault's read the settings statement also reads instant sign-in's two switches (no statement more).
   let earlyAddresses: true | undefined;
+  let instantSignin: true | undefined;
   const settingsRead = timed(
     'settings',
     Promise.all([
       getSettingsRow(env.DB, app.id, { earlyAddresses: vaultRead }).then((row) => {
         earlyAddresses = earlyAddressesOn(row);
+        instantSignin = instantSigninOn(row);
         return row ? effectiveSettings(row, app.id, Date.now()) : null;
       }),
       appLoginMethods(env.DB, app.id),
@@ -502,6 +504,9 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
       // D982: instant sign-in's early addresses, only on the vault's read with the app's and the env's switches on
       // (fingerprints/settings.ts); otherwise left out, which the vault takes as off.
       ...(earlyAddresses ? { earlyAddresses } : {}),
+      // D988 point 1: the env's switch alone, so the sign-in window checks and shows early addresses for every app;
+      // `earlyAddresses` above says whether the partner's page gets them too.
+      ...(instantSignin ? { instantSignin } : {}),
     });
   } catch {
     return reject(ctx, 502, 'near_unavailable', 'Could not read the app registry');

@@ -253,7 +253,7 @@ export const SECURITY_EVENT_TITLES: Readonly<Record<(typeof SECURITY_EVENT_KINDS
   // D982: instant sign-in's records and lookups (migration 0040).
   fingerprint_mismatch: 'Instant sign-in: a sign-in found a wallet record that its key disagrees with',
   fingerprint_conflict: 'Instant sign-in: the chain holds a different record than Journear’s',
-  fingerprint_withdrawals_held: 'Instant sign-in: many records reported wrong; later reports held (a scope) or the feature switched off (the environment)',
+  fingerprint_withdrawals_held: 'Instant sign-in: many records reported wrong; later reports held (in a scope, or in every scope) or the feature switched off (the environment)',
   lookup_budget_exhausted: 'Instant sign-in: the early check’s budget ran out',
   early_addresses_discarded: 'Instant sign-in: a partner page was told to discard early addresses',
 };

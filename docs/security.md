@@ -2826,8 +2826,14 @@ handshake removes the frame and closes its port, as `destroy()` does.
   requests, Stellar account creation, path payments to others ("They get", at least), Soroban `transfer`/`approve`
   whose authorization is exactly that call, and multi-operation requests. Still no card: offers, relayed NEAR,
   unlisted-token permissions and `transferFrom`, Permit2 witness forms, typed data without a network, batches with
-  the setup or sending coin. Every card group names its own counterparties ("To", "Who can spend it", "Program"),
-  also an address an earlier group named (by its short form, "(written out above)", the whole value once: D859). Two
+  the setup or sending coin, an expired Permit2 signature or allowance. Every card group names its own counterparties
+  ("To", "Who can spend it", "Program"), also an address an earlier group named (by its short form, "(written out
+  above)", the whole value once: D859). After PR 225's review (M1), amounts are paired with recipients: inside a
+  group, each counterparty's rows come in the order of the bytes, followed right away by its own labelled row, and
+  each row's accessible name ends with that counterparty ("You send 1,000 USDC, to GCI2FC…UNWJ"); a "They get" row
+  is unlabelled only when there is exactly one "You send" and one "They get" recipient, the same; coin attached to a
+  call and `ft_transfer_call`/`nft_transfer_call` receivers are "Program". A property over every fixture checks each
+  row against the who-row rendered with it (`approval-glance.test.ts`). Two
   facts moved into the fold: a "can't check" line's bracketed reason (D810: the visible line still states the risk in
   its colour; the reason is Journear's own wording, not a fact of the request; every `cannotTell` line, the amber
   `contract_creation` one included; a bullet keeps its bracket), and, only when the card names a listed token, that token's contract and its "This is the

@@ -86,7 +86,7 @@ describe('the amount first (amountHeadline)', () => {
     expect(el.children[1]?.className).toBe('moves');
     expect(el.querySelector('section.moves .move [class~="amt-main"]')?.textContent).toBe('−1');
     expect(el.querySelector('section.moves .move .name')?.textContent).toBe('ETH');
-    expect(el.querySelector('section.moves .move')?.getAttribute('aria-label')).toBe('You send 1 ETH');
+    expect(el.querySelector('section.moves .move')?.getAttribute('aria-label')).toMatch(/^You send 1 ETH, to 0x/u);
     expect(el.querySelectorAll('dl.id-rows').length).toBe(1);
     expect(el.querySelector('section.moves dl.id-rows dt')?.textContent).toBe('To');
     expect(el.querySelector('.headline')).toBeNull();
@@ -105,7 +105,7 @@ describe('the folded details count a raw native amount in the chain’s own unit
 
   it('Hedera: the value, the fee and the gas prices in weibars, at 18 decimals, the same figure as the headline’s HBAR', () => {
     const el = renderApproval(dom(document), evm(fees, 295), 'Partner App');
-    expect(el.querySelector('section.moves .move')?.getAttribute('aria-label')).toBe('You send 1 HBAR');
+    expect(el.querySelector('section.moves .move')?.getAttribute('aria-label')).toMatch(/^You send 1 HBAR, to 0x/u);
     const r = detailRows(el);
     expect(r['Value']).toBe('1 (1000000000000000000 weibars)');
     expect(r['Maximum network fee']).toBe('0.01491 (14910000000000000 weibars)');

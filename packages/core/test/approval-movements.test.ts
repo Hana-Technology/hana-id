@@ -5,8 +5,9 @@ import { Asset, Operation, xdr } from '@stellar/stellar-base';
 import { describe, expect, it } from 'vitest';
 import { CIRCLE_STELLAR_ISSUERS, evmTxSigningPayload, parseEvmTxRequest } from '../src/index.ts';
 import { type ApprovalSummary, type DecodedApproval, type SummaryText, decodeApprovalRequest, isRealTokenLine, parseFunctionSignature, summarizeApproval, summaryString, summaryTitle, UNEXPLAINED_SUMMARY } from '../src/decode/index.ts';
-import { NEAR_USER, functionCall, nearTxBytes, transfer } from './near-fixtures.ts';
-import { OTHER, PASSPHRASE, TOKEN as SOROBAN_UNLISTED, USER, addSignerOp, addr, i128, invocation, invokeOp, sourceAuth, txBytes } from './stellar-fixtures.ts';
+import { KeyPair } from '@near-js/crypto';
+import { NEAR_USER, addKey, fullAccessKey, functionCall, nearTxBytes, transfer } from './near-fixtures.ts';
+import { ATTACKER, OTHER, PASSPHRASE, TOKEN as SOROBAN_UNLISTED, USER, addSignerOp, addr, i128, invocation, invokeOp, sourceAuth, txBytes } from './stellar-fixtures.ts';
 import { CHECK_IN, CHECK_IN_DATA, SPONSOR_CHAINS, SPONSOR_ME, SPONSOR_NOW_MS, TOKEN as SPONSOR_TOKEN, calldata, sponsorSubject, sponsoredApproval, sponsoredCall } from './evm-sponsored-fixture.ts';
 
 const APP = { kind: 'app' } as const;
@@ -59,7 +60,7 @@ describe('movements (D974): exact rows for the phase-0 kinds', () => {
   });
 
   it('a program call that sends coin: that coin out, "and maybe more"; one that sends none: no row', () => {
-    expect(sum(evm({ value: '0x2386f26fc10000', data: '0xdeadbeef' }), ME).movements).toEqual([{ direction: 'out', chain: 'evm', token: { kind: 'native', symbol: 'ETH' }, amount: '0.01', unit: 'ETH', counterparty: TO, basis: 'exact', maybeMore: true }]);
+    expect(sum(evm({ value: '0x2386f26fc10000', data: '0xdeadbeef' }), ME).movements).toEqual([{ direction: 'out', chain: 'evm', token: { kind: 'native', symbol: 'ETH' }, amount: '0.01', unit: 'ETH', counterparty: TO, basis: 'exact', maybeMore: true, program: true }]);
     expect(sum(evm({ data: '0xdeadbeef' }), ME).movements).toBeUndefined();
   });
 
@@ -122,7 +123,7 @@ describe('movements (D974): exact rows for the phase-0 kinds', () => {
   it('the review’s four cases (M1), as the second pass reads them: a card only where it is complete', () => {
     // NEAR ft_transfer_call of 1,000 wNEAR to carol with the standard 1 yoctoNEAR: the wNEAR, and no row for the yocto.
     const ftCall = sum(near([functionCall('ft_transfer_call', { receiver_id: 'carol.testnet', amount: (1000n * 10n ** 24n).toString(), msg: '' }, 30_000_000_000_000n, 1n)], 'wrap.testnet'), NEAR_USER);
-    expect(ftCall.movements).toEqual([{ direction: 'out', chain: 'near', token: { kind: 'listed', symbol: 'wNEAR', id: 'wrap.testnet' }, amount: '1,000', unit: 'wNEAR', counterparty: 'carol.testnet', basis: 'exact' }]);
+    expect(ftCall.movements).toEqual([{ direction: 'out', chain: 'near', token: { kind: 'listed', symbol: 'wNEAR', id: 'wrap.testnet' }, amount: '1,000', unit: 'wNEAR', counterparty: 'carol.testnet', basis: 'exact', program: true }]);
     // NEAR nft_transfer with 1 yoctoNEAR: the collectible.
     const nft = sum(near([functionCall('nft_transfer', { receiver_id: 'carol.testnet', token_id: '7' }, 30_000_000_000_000n, 1n)], 'nft.testnet'), NEAR_USER);
     expect(nft.movements).toEqual([{ direction: 'out', chain: 'near', token: { kind: 'collectible', id: 'nft.testnet', item: '7' }, amount: '1', unit: 'item', counterparty: 'carol.testnet', basis: 'exact' }]);
@@ -179,7 +180,10 @@ describe('a "can’t check" line’s reason (D974, amends D810)', () => {
 // ---- D974's second pass: the kinds that gain rows, each only where its rows are the whole of what it moves or allows ----
 
 const utf8 = (t: string) => new TextEncoder().encode(t);
-const typed = (json: unknown): ApprovalSummary => sum(decodeApprovalRequest({ kind: 'eip712', chain: 'evm', address: ME, context: {}, bytes: utf8(JSON.stringify(json)) }), ME);
+// The page's clock: before the fixtures' deadlines (1,900,000,000 s). Permit2 rows need it (an expired one has none).
+const NOW_MS = 1_800_000_000_000;
+const typedDecoded = (json: unknown): DecodedApproval => decodeApprovalRequest({ kind: 'eip712', chain: 'evm', address: ME, context: {}, bytes: utf8(JSON.stringify(json)) });
+const typed = (json: unknown, nowMs: number | null = NOW_MS): ApprovalSummary => summarizeApproval(typedDecoded(json), { address: ME, ...(nowMs === null ? {} : { nowMs }) });
 const DOMAIN = [
   { name: 'name', type: 'string' },
   { name: 'version', type: 'string' },
@@ -289,7 +293,7 @@ describe('movements, the second pass (D974): more kinds, each complete or none',
     const approve = sum(near([functionCall('nft_approve', { token_id: '7', account_id: 'market.testnet' }, 30_000_000_000_000n, 10n ** 22n)], 'nft.testnet'), NEAR_USER);
     expect(approve.movements).toEqual([
       { direction: 'allow', chain: 'near', token: { kind: 'collectible', id: 'nft.testnet', item: '7' }, amount: '1', unit: 'item', counterparty: 'market.testnet', basis: 'exact' },
-      { direction: 'out', chain: 'near', token: { kind: 'native', symbol: 'NEAR' }, amount: '0.01', unit: 'NEAR', counterparty: 'nft.testnet', basis: 'exact' },
+      { direction: 'out', chain: 'near', token: { kind: 'native', symbol: 'NEAR' }, amount: '0.01', unit: 'NEAR', counterparty: 'nft.testnet', basis: 'exact', program: true },
     ]);
     const two = sum(near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '5' }, 30_000_000_000_000n, 1n), functionCall('ft_transfer', { receiver_id: 'dave.testnet', amount: '6' }, 30_000_000_000_000n, 1n)], 'usdc.testnet'), NEAR_USER);
     expect(two.movements?.map((m) => [m.amount, m.counterparty])).toEqual([
@@ -315,5 +319,152 @@ describe('movements, the second pass (D974): more kinds, each complete or none',
     const odd = new Asset('ODD', OTHER);
     expect(sum(stellar([Operation.payment({ destination: OTHER, asset: odd, amount: '1' })]), USER).movements?.[0]?.unit).toBe('unit');
     expect(sum(stellar([Operation.payment({ destination: OTHER, asset: odd, amount: '2' })]), USER).movements?.[0]?.unit).toBe('units');
+  });
+});
+
+const permit2Transfer = (amount: string, over: { token?: string; deadline?: string } = {}) => ({
+  types: {
+    EIP712Domain: permit2Single('1').types.EIP712Domain,
+    PermitTransferFrom: [
+      { name: 'permitted', type: 'TokenPermissions' },
+      { name: 'spender', type: 'address' },
+      { name: 'nonce', type: 'uint256' },
+      { name: 'deadline', type: 'uint256' },
+    ],
+    TokenPermissions: [
+      { name: 'token', type: 'address' },
+      { name: 'amount', type: 'uint256' },
+    ],
+  },
+  primaryType: 'PermitTransferFrom',
+  domain: { name: 'Permit2', chainId: 84532, verifyingContract: PERMIT2 },
+  message: { permitted: { token: over.token ?? BASE_SEPOLIA_USDC, amount }, spender: SPENDER, nonce: '0', deadline: over.deadline ?? '1900000000' },
+});
+const permit2Batch = (tokens: readonly string[]) => {
+  const one = permit2Single('1');
+  return {
+    ...one,
+    types: { EIP712Domain: one.types.EIP712Domain, PermitDetails: one.types.PermitDetails, PermitBatch: [{ name: 'details', type: 'PermitDetails[]' }, ...one.types.PermitSingle.slice(1)] },
+    primaryType: 'PermitBatch',
+    message: { details: tokens.map((token) => ({ token, amount: '2500000', expiration: '1900000000', nonce: '0' })), spender: SPENDER, sigDeadline: '1900000000' },
+  };
+};
+const DAI_BASE_SEPOLIA = BASE_SEPOLIA_USDC;
+const daiPermit = (allowed: boolean) => ({
+  types: {
+    EIP712Domain: DOMAIN,
+    Permit: [
+      { name: 'holder', type: 'address' },
+      { name: 'spender', type: 'address' },
+      { name: 'nonce', type: 'uint256' },
+      { name: 'expiry', type: 'uint256' },
+      { name: 'allowed', type: 'bool' },
+    ],
+  },
+  primaryType: 'Permit',
+  domain: { name: 'Dai', version: '1', chainId: 84532, verifyingContract: DAI_BASE_SEPOLIA },
+  message: { holder: ME, spender: SPENDER, nonce: '0', expiry: '1900000000', allowed },
+});
+
+describe('movements, the review of PR 225: who each row goes to, programs, one-time and expired permits, the edges', () => {
+  it('Permit2: a one-time transfer is "once"; an expired signature or allowance, or no clock, gives no rows', () => {
+    expect(typed(permit2Transfer('2500000')).movements).toEqual([{ direction: 'allow', chain: 'evm', token: USDC_ROW, amount: '2.5', unit: 'USDC', counterparty: SPENDER, basis: 'exact', once: true }]);
+    expect(typed(permit2Transfer((2n ** 256n - 1n).toString())).movements).toEqual([{ direction: 'allow', chain: 'evm', token: USDC_ROW, amount: null, unit: 'USDC', counterparty: SPENDER, basis: 'exact', noLimit: true, once: true }]);
+    expect(typed(permit2Transfer('2500000', { deadline: '1700000000' })).movements).toBeUndefined();
+    const expired = permit2Single('2500000');
+    expect(typed({ ...expired, message: { ...expired.message, details: { ...expired.message.details, expiration: '1700000000' } } }).movements).toBeUndefined();
+    expect(typed({ ...expired, message: { ...expired.message, sigDeadline: '1700000000' } }).movements).toBeUndefined();
+    // Permit2's expiration 0 is "this block": not yet expired.
+    expect(typed({ ...expired, message: { ...expired.message, details: { ...expired.message.details, expiration: '0' } } }).movements).toHaveLength(1);
+    expect(typed(permit2Single('2500000'), null).movements).toBeUndefined();
+  });
+
+  it('Permit2 batch: every entry listed, or none (never a partial card)', () => {
+    expect(typed(permit2Batch([BASE_SEPOLIA_USDC, BASE_SEPOLIA_USDC])).movements).toHaveLength(2);
+    expect(typed(permit2Batch([BASE_SEPOLIA_USDC, UNLISTED])).movements).toBeUndefined();
+  });
+
+  it('DAI permit: allowed=true is no limit; allowed=false (a cancel) has no "No limit" row', () => {
+    // (The DAI shape on a listed contract's address: what is checked is the shape and the address, not the name.)
+    expect(typed(daiPermit(true)).movements).toEqual([expect.objectContaining({ direction: 'allow', noLimit: true, amount: null })]);
+    expect(typed(daiPermit(false)).movements).toBeUndefined();
+  });
+
+  it('typed data: one type too many or too few, and the shape isn’t recognised: none', () => {
+    const extra = permit('2500000');
+    expect(typed({ ...extra, types: { ...extra.types, Extra: [{ name: 'x', type: 'uint256' }] } }).movements).toBeUndefined();
+    const p2 = permit2Single('2500000');
+    expect(typed({ ...p2, types: { ...p2.types, Extra: [{ name: 'x', type: 'uint256' }] } }).movements).toBeUndefined();
+  });
+
+  it('a program gets it: NEAR attached to a call, ft_transfer_call and nft_transfer_call; plain transfers go to an account', () => {
+    const ftWithNear = sum(near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '5' }, 30_000_000_000_000n, 5n * 10n ** 24n)], 'usdc.testnet'), NEAR_USER).movements;
+    expect(ftWithNear?.map((m) => [m.amount, m.unit, m.counterparty, m.program ?? false])).toEqual([
+      ['5', 'units', 'carol.testnet', false],
+      ['5', 'NEAR', 'usdc.testnet', true],
+    ]);
+    const call = sum(near([functionCall('ft_transfer_call', { receiver_id: 'pool.testnet', amount: '5', msg: '' }, 30_000_000_000_000n, 1n)], 'usdc.testnet'), NEAR_USER).movements;
+    expect(call?.map((m) => [m.counterparty, m.program])).toEqual([['pool.testnet', true]]);
+    const nft = sum(near([functionCall('nft_transfer_call', { receiver_id: 'market.testnet', token_id: '7', msg: '' }, 30_000_000_000_000n, 1n)], 'nft.testnet'), NEAR_USER).movements;
+    expect(nft?.map((m) => [m.counterparty, m.program])).toEqual([['market.testnet', true]]);
+    expect(sum(near([transfer(10n ** 24n)]), NEAR_USER).movements?.[0]?.program).toBeUndefined();
+  });
+
+  it('NEAR: a non-call action (a new key) drops the card; nft_transfer to yourself: none; "and maybe more" only for a single action', () => {
+    expect(sum(near([transfer(10n ** 24n), addKey(KeyPair.fromRandom('ed25519').getPublicKey(), fullAccessKey())]), NEAR_USER).movements).toBeUndefined();
+    expect(sum(near([functionCall('nft_transfer', { receiver_id: NEAR_USER, token_id: '7' }, 30_000_000_000_000n, 1n)], 'nft.testnet'), NEAR_USER).movements).toBeUndefined();
+    // A call Journear can't check (a non-standard ft_transfer) with 1 NEAR: that NEAR "and maybe more", alone; with
+    // another action beside it, no card.
+    const odd = functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '5', extra: 1 }, 30_000_000_000_000n, 10n ** 24n);
+    expect(sum(near([odd], 'usdc.testnet'), NEAR_USER).movements?.[0]).toMatchObject({ maybeMore: true, program: true });
+    expect(sum(near([odd, transfer(1n)], 'usdc.testnet'), NEAR_USER).movements).toBeUndefined();
+    expect(sum(near([transfer(1n), odd], 'usdc.testnet'), NEAR_USER).movements).toBeUndefined();
+  });
+
+  it('EVM collectible batch: more than five items, or a zero count: none', () => {
+    const six = call('safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)', ME, TO, 160n, 384n, 608n, 6n, 1n, 2n, 3n, 4n, 5n, 6n, 6n, 1n, 1n, 1n, 1n, 1n, 1n, 0n);
+    expect(sum(evm({ to: UNLISTED, data: six }), ME).movements).toBeUndefined();
+    const five = call('safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)', ME, TO, 160n, 352n, 544n, 5n, 1n, 2n, 3n, 4n, 5n, 5n, 1n, 1n, 1n, 1n, 1n, 0n);
+    expect(sum(evm({ to: UNLISTED, data: five }), ME).movements).toHaveLength(5);
+    const zero = call('safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)', ME, TO, 160n, 256n, 352n, 2n, 7n, 8n, 2n, 1n, 0n, 0n);
+    expect(sum(evm({ to: UNLISTED, data: zero }), ME).movements).toBeUndefined();
+  });
+
+  it('Stellar: an operation from another account isn’t "You send"; Soroban from someone else’s account, or authorized for another call: none', () => {
+    expect(sum(stellar([Operation.payment({ destination: OTHER, asset: Asset.native(), amount: '1', source: OTHER })]), USER).movements).toBeUndefined();
+    expect(sum(stellar([invokeOp(TEST_USDC_SAC, 'transfer', [addr(OTHER), addr(USER), i128(5n)])]), USER).movements).toBeUndefined();
+    expect(sum(stellar([invokeOp(TEST_USDC_SAC, 'transfer', [addr(OTHER), addr(ATTACKER), i128(5n)])]), USER).movements).toBeUndefined();
+    expect(sum(stellar([invokeOp(TEST_USDC_SAC, 'approve', [addr(OTHER), addr(USER), i128(5n), xdr.ScVal.scvU32(5000)])]), USER).movements).toBeUndefined();
+    const args = [addr(USER), addr(OTHER), i128(5n)];
+    // Authorized for another contract, or for other arguments: refused.
+    expect(sum(stellar([invokeOp(TEST_USDC_SAC, 'transfer', args, [sourceAuth(invocation(SOROBAN_UNLISTED, 'transfer', args))])]), USER).movements).toBeUndefined();
+    expect(sum(stellar([invokeOp(TEST_USDC_SAC, 'transfer', args, [sourceAuth(invocation(TEST_USDC_SAC, 'transfer', [addr(USER), addr(OTHER), i128(6n)]))])]), USER).movements).toBeUndefined();
+    expect(sum(stellar([invokeOp(TEST_USDC_SAC, 'transfer', args, [sourceAuth(invocation(TEST_USDC_SAC, 'transfer', args))])]), USER).movements).toHaveLength(1);
+  });
+
+  it('several recipients: each row keeps its own (two payments, two path payments, two transfers in a sponsored batch)', () => {
+    const two = sum(stellar([Operation.payment({ destination: OTHER, asset: Asset.native(), amount: '1' }), Operation.payment({ destination: ATTACKER, asset: TEST_USDC, amount: '1000' })]), USER).movements;
+    expect(two?.map((m) => [m.amount, m.unit, m.counterparty])).toEqual([
+      ['1', 'XLM', OTHER],
+      ['1,000', 'USDC', ATTACKER],
+    ]);
+    const paths = sum(
+      stellar([
+        Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: '12', destination: OTHER, destAsset: TEST_USDC, destAmount: '5', path: [] }),
+        Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: '30', destination: ATTACKER, destAsset: TEST_USDC, destAmount: '10', path: [] }),
+      ]),
+      USER,
+    ).movements;
+    expect(paths?.map((m) => [m.direction, m.amount, m.counterparty])).toEqual([
+      ['out', '12', OTHER],
+      ['arrive', '5', OTHER],
+      ['out', '30', ATTACKER],
+      ['arrive', '10', ATTACKER],
+    ]);
+    const batch = sponsored([sponsoredCall(SPONSOR_TOKEN, calldata('transfer(address,uint256)', TO, 5n)), sponsoredCall(SPONSOR_TOKEN, calldata('transfer(address,uint256)', SPENDER, 1000n))]).movements;
+    expect(batch?.map((m) => [m.amount, m.counterparty])).toEqual([
+      ['5', TO],
+      ['1,000', SPENDER],
+    ]);
   });
 });

@@ -28913,7 +28913,19 @@ From `next` @ `9abc0486`; not merged, not deployed.
     data without a network; sponsored batches with the setup, or a call that sends coin; liquidity pools and
     claimable balances. The completeness test covers each new kind and also compares the summary's tokens,
     collections, spenders, recipients and amounts with the rows.
+  - **After the security review of PR 225** (M1; the Tech Lead's "ok" on the wording table, the header and the bold
+    lead as built): inside each group, rows are paired with their counterparty: each counterparty's rows, in the
+    order of the bytes, followed right away by its own labelled row, so an amount is never read beside another
+    address (two payments, two path payments, two transfers in a batch, a token transfer with NEAR attached). Each
+    row's name for screen readers says it too ("You send 1,000 USDC, to GCI2FC…UNWJ": a long value by its short
+    form, D859). A "They get" row names no one only when the card has exactly one "You send" and one "They get"
+    recipient, the same. Coin sent with a call, and tokens or a collectible sent with instructions
+    (`ft_transfer_call`, `nft_transfer_call`), go to a "Program" row. A one-time Permit2 transfer with no limit has
+    no "all of it, now or later" (no new words: the small text is left out). A Permit2 signature or allowance that
+    has already expired, or one read without the page's clock, has no card. Not changed (accepted): collectible calls
+    sent to a listed ERC-20 contract; very long ERC-1155 rows.
   - SDK: `@hana-id/core` is packed, so partners' types gain, additively: `SummaryMovement.direction` `'arrive'`, a
-    token kind `'collectible'` (`id`, `item`), an optional `further`, and units "item"/"items"; `amount` may be null
-    for a collectible. No version bump (0.5.3 is still unpublished); its release notes say it.
+    token kind `'collectible'` (`id`, `item`), optional `further`, `program` and `once`, units "item"/"items" (`amount`
+    may be null for a collectible), and `SummaryContext.nowMs` (optional). No version bump (0.5.3 is still
+    unpublished); its release notes say it.
   - Address impact: none.

@@ -303,8 +303,9 @@ fields, below), and nothing the SDK does changed. One sentence for your users ch
   `lead`, and there are new exports `SummaryMovement`, `summaryTitle` and `isRealTokenLine`. A `SummaryMovement`'s
   `direction` is `'out'`, `'in'`, `'allow'` or `'arrive'` (what reaches someone else in another asset); its `token`
   may be a collectible (`kind: 'collectible'`, with `id` and `item`), whose `amount` may be null and `unit` "item" or
-  "items"; an optional `further` marks an allowance added to an existing one. These describe Journear Passport's own
-  window; you don't need them, and nothing that existed changed.
+  "items"; optional `further` (an allowance added to an existing one), `program` (it goes to a program the request
+  calls) and `once` (a one-time permission). The summary's context (`SummaryContext`) has an optional `nowMs`. These
+  describe Journear Passport's own window; you don't need them, and nothing that existed changed.
 
 **Upgrading from 0.5.2 to 0.5.3:**
 

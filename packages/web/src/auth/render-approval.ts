@@ -1479,8 +1479,11 @@ export function movementName(m: SummaryMovement): string {
 /** The letter on a token's disc: its symbol's first letter, "?" for an unlisted token (never a name the token gives itself), "#" for a collectible. */
 const discLetter = (m: SummaryMovement): string => (m.token.kind === 'unlisted' ? '?' : m.token.kind === 'collectible' ? '#' : m.token.symbol.charAt(0).toUpperCase());
 
-/** One movement's row: the disc, the token, the amount ("−25", "+4.9", "Up to 100", "No limit"). */
-function movementRow(d: Dom, m: SummaryMovement): HTMLElement {
+/**
+ * One movement's row: the disc, the token, the amount ("−25", "+4.9", "Up to 100", "No limit"). `named` is its name
+ * for screen readers, which says who it goes to or who may take it (`movementWho`).
+ */
+function movementRow(d: Dom, m: SummaryMovement, named: string): HTMLElement {
   const t = m.token;
   const name = t.kind === 'unlisted' ? MOVE_TEXT.unlisted : t.kind === 'collectible' ? (t.item === null ? MOVE_TEXT.allCollectibles : MOVE_TEXT.collectible) : t.symbol;
   const sub: Child[] = t.kind === 'listed' ? [icon(d, 'check', 'checked-mark'), MOVE_TEXT.checked(t.symbol)] : t.kind === 'unlisted' ? [MOVE_TEXT.unlistedSub] : t.kind === 'collectible' && t.item !== null ? [`${MOVE_TEXT.item} `, mono(d, t.item)] : [];
@@ -1491,7 +1494,8 @@ function movementRow(d: Dom, m: SummaryMovement): HTMLElement {
   const bound = m.bound === 'at_most' ? MOVE_TEXT.atMost : m.bound === 'at_least' ? MOVE_TEXT.atLeast : m.further ? MOVE_TEXT.further : m.direction === 'allow' && m.amount !== null && t.kind !== 'collectible' ? 'up to' : null;
   const amount =
     m.amount === null
-      ? d.h('span', { class: 'amt allow no-limit' }, d.h('span', { class: 'amt-main' }, MOVE_TEXT.noLimit), d.h('small', {}, t.kind === 'collectible' ? MOVE_TEXT.noLimitItemsSub : MOVE_TEXT.noLimitSub))
+      ? // A one-time permission (m.once) has no "now or later": no small text there.
+        d.h('span', { class: 'amt allow no-limit' }, d.h('span', { class: 'amt-main' }, MOVE_TEXT.noLimit), m.once ? null : d.h('small', {}, t.kind === 'collectible' ? MOVE_TEXT.noLimitItemsSub : MOVE_TEXT.noLimitSub))
       : d.h(
           'span',
           { class: `amt ${m.direction}` },
@@ -1501,7 +1505,7 @@ function movementRow(d: Dom, m: SummaryMovement): HTMLElement {
         );
   return d.h(
     'div',
-    { class: `move ${m.direction}${(m.amount ?? '').length > 14 ? ' stack' : ''}`, attrs: { role: 'group', 'aria-label': movementName(m) } },
+    { class: `move ${m.direction}${(m.amount ?? '').length > 14 ? ' stack' : ''}`, attrs: { role: 'group', 'aria-label': named } },
     d.h('span', { class: `tok ${t.kind}`, attrs: { 'aria-hidden': 'true' } }, discLetter(m)),
     d.h('span', { class: 'what' }, d.h('span', { class: 'name' }, name), sub.length > 0 ? d.h('span', { class: 'move-sub' }, ...sub) : null),
     amount,
@@ -1509,47 +1513,70 @@ function movementRow(d: Dom, m: SummaryMovement): HTMLElement {
 }
 
 /**
- * D974: the "What changes" card. One group per direction ("You send", "You get", "You allow"), each movement a row, then
- * who it goes to or who may take it, whole (the user's own account in words). Read only from the signed bytes
- * (summary.movements): it repeats the sentences' facts in one place, never replaces a warning or a row.
+ * The who-row's label for `m` in its group: "To", "Program" (coin sent with a call, or tokens sent with instructions to
+ * a program), "Who can spend it", "Who can take it" / "Who can take them" (a collectible permission).
+ */
+function whoLabel(m: SummaryMovement, sameWho: readonly SummaryMovement[]): string {
+  if (m.direction === 'allow') {
+    if (m.token.kind !== 'collectible') return MOVE_TEXT.spender;
+    return sameWho.some((x) => x.token.kind === 'collectible' && x.token.item === null) || sameWho.length > 1 ? MOVE_TEXT.takesThem : MOVE_TEXT.takesIt;
+  }
+  return m.program || m.maybeMore ? MOVE_TEXT.program : MOVE_TEXT.to;
+}
+
+/**
+ * A row's name for screen readers: what moves, then who it goes to or who may take it, by the who-row's label ("You
+ * send 1,000 USDC, to GCI2FC…UNWJ"). A long value by its short form (D859: it is whole once, in the who-row), with its
+ * number when two share one; the user's own account as "your account".
+ */
+export function movementWho(m: SummaryMovement, label: string, me: string, number: string | null): string {
+  const who = m.direction === 'in' || idKey(m.counterparty) === idKey(me) ? MOVE_TEXT.yourAccount.toLowerCase() : isLongId(m.counterparty) ? `${shortId(m.counterparty)}${number ? ` (${number})` : ''}` : m.counterparty;
+  return `${movementName(m)}, ${label.toLowerCase()} ${who}`;
+}
+
+/**
+ * D974: the "What changes" card. One group per direction ("You send", "They get", "You get", "You allow"); inside it,
+ * in the order of the signed bytes, each counterparty's rows followed right away by its own labelled row (who they go
+ * to, or who may take them), so an amount is never read beside someone else's address. Each row's name for screen
+ * readers says it too. Read only from the signed bytes (summary.movements): it repeats the sentences' facts in one
+ * place, never replaces a warning or a row.
  */
 function movementsCard(d: Dom, moves: readonly SummaryMovement[], book: IdBook, me: string): HTMLElement {
-  // Every group names who its rows go to or who may take them, in its own words ("To", "Who can spend it",
-  // "Program"), even when that is an address an earlier group named: a second role is a second fact. The one fact
-  // never repeated is a path payment's "They get" recipient, the same "To" as its "You send" right above. D859: a long
-  // value is whole once, in the first row naming it; a later row names it by its short form, "(written out above)" for
-  // screen readers, as a sentence does.
-  const sentTo = new Set(moves.filter((m) => m.direction === 'out').map((m) => idKey(m.counterparty)));
+  // A path payment's "They get" names no one only when the card has exactly one "You send" recipient and exactly one
+  // "They get" one, the same: then it plainly reaches the "To" right above. Otherwise each recipient is named. D859: a
+  // long value is whole once, in the first row naming it; a later row names it by its short form, "(written out above)"
+  // for screen readers, as a sentence does.
+  const whosOf = (dir: SummaryMovement['direction']) => [...new Set(moves.filter((m) => m.direction === dir).map((m) => idKey(m.counterparty)))];
+  const sent = whosOf('out');
+  const arrived = whosOf('arrive');
+  const arriveSilent = sent.length === 1 && arrived.length === 1 && sent[0] === arrived[0];
   const whole = new Set<string>();
+  const whoRow = (who: string, dir: SummaryMovement['direction'], label: string): HTMLElement => {
+    const n = book.number(who);
+    if (dir === 'in' || idKey(who) === idKey(me)) return rows(d, [row(d, label, MOVE_TEXT.yourAccount)], 'jp-kv move-who');
+    if (!isLongId(who)) return rows(d, [row(d, label, mono(d, who))], 'jp-kv move-who');
+    const named = n ? `${label} (${n})` : label;
+    if (whole.has(idKey(who))) return rows(d, [row(d, named, d.h('code', { class: 'mono short-id', attrs: { 'aria-hidden': 'true' } }, shortId(who)), d.h('span', { class: 'sr-only' }, ' (written out above)'))], 'jp-kv move-who');
+    whole.add(idKey(who));
+    return rows(d, [row(d, named, fullId(d, who, COUNTERPARTY_GROUPS))], 'jp-kv id-rows move-who');
+  };
   const groups = (['out', 'arrive', 'in', 'allow'] as const).flatMap((dir) => {
     const ms = moves.filter((m) => m.direction === dir);
     if (ms.length === 0) return [];
-    const whos = [...new Set(ms.map((m) => m.counterparty))].filter((w) => !(dir === 'arrive' && sentTo.has(idKey(w))));
-    // Coin sent with a call goes to the program it calls: its row says "Program".
-    const program = new Set(ms.filter((m) => m.maybeMore).map((m) => m.counterparty));
-    // A long value whole in its own row (D859's id rows: the sentences show its short form); a readable name (bob.testnet)
-    // or the user's own account as it is, in an ordinary row.
-    const whoRows = whos.map((who) => {
-      const n = book.number(who);
-      const theirs = ms.filter((m) => m.counterparty === who);
-      const label =
-        dir === 'allow'
-          ? theirs.every((m) => m.token.kind === 'collectible')
-            ? theirs.some((m) => m.token.kind === 'collectible' && m.token.item === null) || theirs.length > 1
-              ? MOVE_TEXT.takesThem
-              : MOVE_TEXT.takesIt
-            : MOVE_TEXT.spender
-          : program.has(who)
-            ? MOVE_TEXT.program
-            : MOVE_TEXT.to;
-      if (dir === 'in' || who === me) return rows(d, [row(d, label, MOVE_TEXT.yourAccount)], 'jp-kv move-who');
-      if (!isLongId(who)) return rows(d, [row(d, label, mono(d, who))], 'jp-kv move-who');
-      const named = n ? `${label} (${n})` : label;
-      if (whole.has(idKey(who))) return rows(d, [row(d, named, d.h('code', { class: 'mono short-id', attrs: { 'aria-hidden': 'true' } }, shortId(who)), d.h('span', { class: 'sr-only' }, ' (written out above)'))], 'jp-kv move-who');
-      whole.add(idKey(who));
-      return rows(d, [row(d, named, fullId(d, who, COUNTERPARTY_GROUPS))], 'jp-kv id-rows move-who');
-    });
-    return [d.h('div', { class: `group ${dir}` }, d.h('h3', { class: 'group-title' }, MOVE_TEXT[dir]), ...ms.map((m) => movementRow(d, m)), ...whoRows)];
+    // Runs by counterparty and label, in the order they first appear in the bytes.
+    const runs: { who: string; label: string; ms: SummaryMovement[] }[] = [];
+    for (const m of ms) {
+      const sameWho = ms.filter((x) => idKey(x.counterparty) === idKey(m.counterparty));
+      const label = whoLabel(m, sameWho);
+      const run = runs.find((r) => idKey(r.who) === idKey(m.counterparty) && r.label === label);
+      if (run) run.ms.push(m);
+      else runs.push({ who: m.counterparty, label, ms: [m] });
+    }
+    const body = runs.flatMap((r) => [
+      ...r.ms.map((m) => movementRow(d, m, movementWho(m, r.label, me, book.number(r.who)))),
+      dir === 'arrive' && arriveSilent ? null : whoRow(r.who, dir, r.label),
+    ]);
+    return [d.h('div', { class: `group ${dir}` }, d.h('h3', { class: 'group-title' }, MOVE_TEXT[dir]), ...body)];
   });
   book.place(moves.map((m) => ({ role: 'to', full: m.counterparty })));
   return d.h('section', { class: 'moves', attrs: { 'aria-label': MOVE_TEXT.card } }, ...groups);
@@ -1721,7 +1748,7 @@ export const TYPED_DATA_NO_CHAIN = 'This signature names no network, so it may w
 
 /** The body of the approval screen for a decoded request. */
 export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string, ctx: ApprovalRenderContext = { envNetwork: 'testnet', testApp: false }): HTMLElement {
-  const summary: ApprovalSummary = summarizeApproval(decoded, { address: ctx.address ?? '', ...(ctx.parentOrigin ? { parentOrigin: ctx.parentOrigin } : {}), ...(ctx.reviewedNear ? { reviewedNear: ctx.reviewedNear } : {}) });
+  const summary: ApprovalSummary = summarizeApproval(decoded, { address: ctx.address ?? '', ...(ctx.parentOrigin ? { parentOrigin: ctx.parentOrigin } : {}), ...(ctx.reviewedNear ? { reviewedNear: ctx.reviewedNear } : {}), ...(ctx.nowMs !== undefined ? { nowMs: ctx.nowMs } : {}) });
   const k = kindParts(d, decoded, appName, ctx, summary, ctx.nowMs);
   // D896: the app's labels. A match adds the partner's box after every warning box; a request that doesn't meet its
   // description adds one line in Journear's voice to the box of its colour, last (the box's lead never changes);

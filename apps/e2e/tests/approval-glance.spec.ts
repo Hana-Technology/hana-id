@@ -42,7 +42,7 @@ test('a coin send: the card, the recipient whole, the account, network and fee r
   const popup = await popupFor(page, 'send', 'ethSignTx', evmTx());
   await closedFold(popup);
   await expect(popup.locator('h2.summary-headline')).toBeVisible();
-  const row = popup.getByRole('group', { name: /^You send 0\.01 [A-Z]+$/u });
+  const row = popup.getByRole('group', { name: /^You send 0\.01 [A-Z]+, to 0x0000…dEaD$/u });
   await expect(row).toBeVisible();
   await expect(popup.locator('section.moves h3')).toHaveText('You send');
   await expect(popup.locator('section.moves dl.id-rows dd')).toHaveText(RECIPIENT);
@@ -78,7 +78,7 @@ test('an unlisted token transfer: units, the "?" disc, the recipient whole in th
   await login(page);
   const popup = await popupFor(page, 'token', 'ethSignTx', evmTx({ to: TOKEN, value: 0n, data: call('transfer(address,uint256)', RECIPIENT, 5n) }));
   await closedFold(popup);
-  await expect(popup.getByRole('group', { name: 'You send 5 units of an unlisted token' })).toBeVisible();
+  await expect(popup.getByRole('group', { name: 'You send 5 units of an unlisted token, to 0x0000…dEaD' })).toBeVisible();
   await expect(popup.locator('section.moves .tok')).toHaveText('?');
   await expect(popup.locator('section.moves dl.id-rows dd')).toHaveText(RECIPIENT);
   await expect(popup.getByText('Journear doesn’t know this token', { exact: false })).toBeVisible();
@@ -98,7 +98,7 @@ test('the header names the app beside its tile; a collection permission: the red
   expect([Math.round(box?.width ?? 0), Math.round(box?.height ?? 0)]).toEqual([40, 40]);
   await closedFold(popup);
   await expect(popup.locator('div.request > h2.summary-headline + .danger-box p.risk-lead strong.risk-title')).toHaveText('No limit.');
-  await expect(popup.getByRole('group', { name: 'You allow all your collectibles' })).toBeVisible();
+  await expect(popup.getByRole('group', { name: 'You allow all your collectibles, who can take them 0x0000…dEaD' })).toBeVisible();
   await expect(popup.locator('section.moves dl.id-rows dt')).toHaveText('Who can take them');
   await expect(popup.locator('section.moves dl.id-rows dd')).toHaveText(RECIPIENT);
 });

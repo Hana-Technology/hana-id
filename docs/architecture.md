@@ -1035,8 +1035,12 @@ transfers from the user (a "#" disc, "Item {id}"), EIP-2612/DAI/Permit2 signatur
 network, sponsored batches of modelled calls without the setup, NEAR `ft_transfer_call`, `nft_transfer`,
 `nft_approve` and several modelled actions, Stellar account creation, path payments to others (a "They get" group,
 `arrive`, at least), Soroban `transfer`/`approve` whose authorization is exactly the call, and several modelled
-operations. Each group names its own counterparties ("To", "Who can spend it", "Who can take it/them", "Program"),
-an address an earlier group named by its short form, "(written out above)". The rows are the complete set of what
+operations. Inside each group, each counterparty's rows (in the order of the bytes) are followed right away by its
+own labelled row ("To", "Who can spend it", "Who can take it/them", "Program" for coin attached to a call or a
+`*_transfer_call` receiver), an address an earlier group named by its short form, "(written out above)"; a row's
+accessible name ends with its counterparty (`movementWho`); "They get" is unlabelled only for one path payment's one
+recipient. A one-time Permit2 transfer has no "now or later"; an expired Permit2 signature has no card (the page's
+clock, `SummaryContext.nowMs`). The rows are the complete set of what
 the request moves or allows, or there is no card (offers, relayed NEAR, unlisted-token permissions, Permit2 witness
 forms and anything else unmodelled get none: `withMovements`); where there is none, the amount headline of the design
 system's confirm and sign (D765, `amountHeadline`) where it applies. Then the title's whole values in their rows

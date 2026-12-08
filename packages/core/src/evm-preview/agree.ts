@@ -8,8 +8,9 @@
 //                                            another can't be compared)
 //   - both fail                              would fail (the reason kept only when both give the same)
 //   - both too many                          too many
-//   - both succeed                           the run, only if gas, fee and every balance before and after are
-//                                            exactly equal for exactly the same assets; otherwise disagree
+//   - both succeed (both complete, or both   the run, only if gas, fee and every balance before and after are
+//     partial)                               exactly equal for exactly the same assets; otherwise disagree. One
+//                                            complete and one partial: disagree (their logs differ)
 import type { AssetDelta, PreviewRun } from './types.ts';
 
 const assetKey = (d: AssetDelta): string => (d.asset.kind === 'native' ? 'native' : `erc20:${d.asset.token.toLowerCase()}`);
@@ -41,7 +42,7 @@ export function agreeRuns(a: PreviewRun, b: PreviewRun): PreviewRun {
     return { kind: 'reverted', baseBlock: a.baseBlock, why, ...(reason === undefined ? {} : { reason }) };
   }
   if (a.kind === 'too_many') return a;
-  if (a.kind === 'ok' && b.kind === 'ok') {
+  if ((a.kind === 'ok' && b.kind === 'ok') || (a.kind === 'partial' && b.kind === 'partial')) {
     return a.gasUsed === b.gasUsed && a.feePaidWei === b.feePaidWei && sameDeltas(a.deltas, b.deltas) ? a : { kind: 'disagree' };
   }
   return { kind: 'disagree' };

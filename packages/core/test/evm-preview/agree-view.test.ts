@@ -43,16 +43,19 @@ function randomRun(r: Rng): PreviewRun {
     default: {
       const deltas: AssetDelta[] = [{ asset: { kind: 'native' }, before: r.big(), after: r.big() }];
       for (const t of new Set(Array.from({ length: r.int(4) }, () => r.pick(TOKENS.slice(0, 2).concat(TOKENS.slice(3)))))) deltas.push({ asset: { kind: 'erc20', token: t }, before: r.big(), after: r.int(3) ? r.big() : deltas.length ? r.big() : 0n });
-      return { kind: 'ok', baseBlock: BigInt(r.int(3)), gasUsed: BigInt(r.int(3)), feePaidWei: BigInt(r.int(3)) * 1000n, deltas };
+      return { kind: r.int(4) === 0 ? 'partial' : 'ok', baseBlock: BigInt(r.int(3)), gasUsed: BigInt(r.int(3)), feePaidWei: BigInt(r.int(3)) * 1000n, deltas };
     }
   }
 }
 
 /** A copy of `run` with one thing changed (never the same run). */
 function perturb(run: PreviewRun, r: Rng): PreviewRun {
-  if (run.kind === 'ok') {
+  if (run.kind === 'ok' || run.kind === 'partial') {
     const i = r.int(run.deltas.length);
-    switch (r.int(5)) {
+    switch (r.int(6)) {
+      case 5:
+        // The same balances, but one provider's logs showed a change the engine doesn't measure and the other's didn't.
+        return { ...run, kind: run.kind === 'ok' ? 'partial' : 'ok' };
       case 0:
         return { ...run, gasUsed: run.gasUsed + 1n };
       case 1:
@@ -75,7 +78,7 @@ describe('agreeRuns', () => {
     for (let i = 0; i < 500; i++) {
       const a = randomRun(r);
       if (a.kind === 'unavailable' || a.kind === 'disagree') continue;
-      const b = a.kind === 'ok' ? { ...a, deltas: [...a.deltas].reverse() } : { ...a };
+      const b = a.kind === 'ok' || a.kind === 'partial' ? { ...a, deltas: [...a.deltas].reverse() } : { ...a };
       expect(agreeRuns(a, b)).toEqual(a);
     }
   });
@@ -87,7 +90,7 @@ describe('agreeRuns', () => {
       const b = perturb(a, r);
       for (const [x, y] of [[a, b], [b, a]] as const) {
         const out = agreeRuns(x, y);
-        expect(out.kind === 'ok' || out.kind === 'reverted' || out.kind === 'too_many', JSON.stringify([x.kind, y.kind])).toBe(false);
+        expect(out.kind === 'ok' || out.kind === 'partial' || out.kind === 'reverted' || out.kind === 'too_many', JSON.stringify([x.kind, y.kind])).toBe(false);
         if (x.kind === 'unavailable' || y.kind === 'unavailable') expect(out.kind).toBe('unavailable');
       }
     }
@@ -101,8 +104,9 @@ describe('agreeRuns', () => {
       const ab = agreeRuns(a, b);
       const ba = agreeRuns(b, a);
       expect(ab.kind).toBe(ba.kind);
-      if (ab.kind === 'ok') {
-        expect(a.kind === 'ok' && b.kind === 'ok' && a.gasUsed === b.gasUsed && a.feePaidWei === b.feePaidWei && sameDeltas(a.deltas, b.deltas)).toBe(true);
+      if (ab.kind === 'ok' || ab.kind === 'partial') {
+        expect((a.kind === 'ok' || a.kind === 'partial') && a.kind === b.kind && a.gasUsed === b.gasUsed && a.feePaidWei === b.feePaidWei && sameDeltas(a.deltas, b.deltas)).toBe(true);
+        expect(ab.kind).toBe(a.kind);
       }
     }
   });
@@ -200,8 +204,13 @@ describe('previewView', () => {
       const codes = view.lines.map((l) => l.code);
       // Every row is an estimate, and rows only from a successful run.
       for (const row of view.rows) expect(row.basis).toBe('estimate');
-      if (run.kind !== 'ok') expect(view.rows).toEqual([]);
-      // "Nothing found" only for a successful run with no change; never beside a warning or a row.
+      if (run.kind !== 'ok' && run.kind !== 'partial') expect(view.rows).toEqual([]);
+      // A partial run always says not every change was measured, and is never "nothing found".
+      if (run.kind === 'partial') {
+        expect(codes).toContain('not_measured');
+        expect(codes).not.toContain('nothing_found');
+      } else expect(codes).not.toContain('not_measured');
+      // "Nothing found" only for a complete successful run with no change; never beside a warning or a row.
       if (codes.includes('nothing_found')) {
         expect(run.kind).toBe('ok');
         expect(view.rows).toEqual([]);
@@ -212,7 +221,7 @@ describe('previewView', () => {
       if (run.kind in expected) expect(codes).toEqual([expected[run.kind as keyof typeof expected]]);
       if (run.kind === 'reverted') expect(codes).toEqual([run.why === 'insufficient_funds' ? 'would_fail_funds' : 'would_fail']);
       // Completeness: every changed balance (the coin apart from the fee) is exactly one row, the right size and way.
-      if (run.kind === 'ok') {
+      if (run.kind === 'ok' || run.kind === 'partial') {
         const changed = run.deltas
           .map((x) => ({ x, change: x.after - x.before + (x.asset.kind === 'native' ? run.feePaidWei : 0n) }))
           .filter((c) => c.change !== 0n);
@@ -223,7 +232,7 @@ describe('previewView', () => {
           expect(row?.units).toBe(change < 0n ? -change : change);
           expect(row?.direction).toBe(change < 0n ? 'out' : 'in');
         }
-        expect(codes.includes('nothing_found')).toBe(changed.length === 0);
+        expect(codes.includes('nothing_found')).toBe(run.kind === 'ok' && changed.length === 0);
       }
       // Lines in order: danger, warning, quiet.
       const order = view.lines.map((l) => ({ danger: 0, warning: 1, muted: 2 })[l.level]);

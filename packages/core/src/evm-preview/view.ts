@@ -1,11 +1,15 @@
 // What a run lets the window show, as data: estimated rows and line CODES. No wording here: the sentences are written
 // in phase 2 with the window, and go to the Tech Lead before they ship. The rules (each one a test):
 //
-//   - Rows only from a successful run that two providers agreed on, and every balance it changed (apart from the
-//     network fee) is a row: never a silent drop.
+//   - Rows only from a successful run that two providers agreed on, and every coin and ERC-20 balance it read and
+//     changed (apart from the network fee) is a row: never a silent drop. The engine reads only those balances, so:
+//   - No preview at all beside a call whose effect isn't a balance (an allowance, an operator, a permit, Permit2, a
+//     transfer of a collectible or of a token Journear can't tell from one): "nothing found" there would be false.
+//   - A run whose logs show a change the engine doesn't measure (`partial`): its rows, and a warning that not every
+//     change was measured; never "nothing found".
 //   - Every row is an estimate (`basis: 'estimate'`), a type of its own that can't be put among the exact rows
 //     (`SummaryMovement`, `basis: 'exact'`), and the summary is never changed (it is only read).
-//   - A failure is never "nothing found": "nothing found" only for a successful run with no change.
+//   - A failure is never "nothing found": "nothing found" only for a complete successful run with no change.
 //   - Would fail: a warning and no rows. Disagree: a warning and no rows. Too many: a warning and no rows.
 //     Unavailable: a quiet line and no rows.
 //   - More leaving than the exact card says (a "maybe more" card: coin sent with a call Journear can't read): a
@@ -45,6 +49,7 @@ export type PreviewLineCode =
   | 'would_fail_funds'
   | 'disagree'
   | 'too_many'
+  | 'not_measured'
   | 'more_leaving';
 
 export interface PreviewLine {
@@ -65,6 +70,33 @@ export const NO_PREVIEW: PreviewView = Object.freeze({ basis: 'estimate', rows: 
 
 const LEVEL_ORDER = { danger: 0, warning: 1, muted: 2 } as const;
 
+/**
+ * Selectors of calls whose effect isn't (only) a coin or ERC-20 balance the engine reads: ERC-20 and ERC-721
+ * `approve`, `increaseAllowance`, `decreaseAllowance`, `setApprovalForAll`, ERC-2612 and DAI-style `permit`, Permit2's
+ * `approve` and both `permit`s, `transferFrom` (ERC-20 or ERC-721: the calldata can't tell), ERC-721's two
+ * `safeTransferFrom`s and ERC-1155's `safeTransferFrom` and `safeBatchTransferFrom`. keccak256 of the signatures
+ * (test/evm-preview/review-230.test.ts encodes each call).
+ */
+const NOT_A_BALANCE = new Set([
+  '0x095ea7b3', // approve(address,uint256)
+  '0x39509351', // increaseAllowance(address,uint256)
+  '0xa457c2d7', // decreaseAllowance(address,uint256)
+  '0xa22cb465', // setApprovalForAll(address,bool)
+  '0xd505accf', // permit(address,address,uint256,uint256,uint8,bytes32,bytes32)
+  '0x8fcbaf0c', // permit(address,address,uint256,uint256,bool,uint8,bytes32,bytes32)
+  '0x87517c45', // approve(address,address,uint160,uint48) (Permit2)
+  '0x2b67b570', // permit(address,((address,uint160,uint48,uint48),address,uint256),bytes) (Permit2)
+  '0x2a2d80d1', // permit(address,((address,uint160,uint48,uint48)[],address,uint256),bytes) (Permit2)
+  '0x23b872dd', // transferFrom(address,address,uint256)
+  '0x42842e0e', // safeTransferFrom(address,address,uint256)
+  '0xb88d4fde', // safeTransferFrom(address,address,uint256,bytes)
+  '0xf242432a', // safeTransferFrom(address,address,uint256,uint256,bytes)
+  '0x2eb2c2d6', // safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)
+]);
+
+/** The call's selector, lowercase, from its data (the decoder's own field may be null for short data). */
+const selectorOf = (data: string): string | null => (/^0x[0-9a-fA-F]{8}/u.test(data) ? data.slice(0, 10).toLowerCase() : null);
+
 /** The exact card's shape the preview runs beside in phase 1: absent, or one coin row marked "and maybe more". */
 function phaseOneCard(summary: ApprovalSummary): 'none' | 'maybe_more' | null {
   const m = summary.movements;
@@ -79,9 +111,16 @@ function phaseOneCard(summary: ApprovalSummary): 'none' | 'maybe_more' | null {
  * "and maybe more".
  */
 export function previewWanted(summary: ApprovalSummary, decoded: DecodedApproval, chains: readonly number[]): boolean {
-  if (decoded.kind !== 'evm_tx' || decoded.tx.to === null) return false;
-  if (!isPreviewChain(decoded.chainId) || !chains.includes(decoded.chainId)) return false;
+  if (!applies(decoded)) return false;
+  if (!chains.includes(decoded.chainId)) return false;
   return phaseOneCard(summary) !== null;
+}
+
+/** An ordinary EVM transaction to an existing address on a chain the engine covers, whose effect can be a balance. */
+function applies(decoded: DecodedApproval): decoded is Extract<DecodedApproval, { kind: 'evm_tx' }> {
+  if (decoded.kind !== 'evm_tx' || decoded.tx.to === null || !isPreviewChain(decoded.chainId)) return false;
+  const selector = selectorOf(decoded.tx.data);
+  return selector === null || !NOT_A_BALANCE.has(selector);
 }
 
 const one = (level: PreviewLine['level'], code: PreviewLineCode): PreviewView => ({ basis: 'estimate', rows: [], lines: [{ level, code }] });
@@ -93,7 +132,7 @@ const failCode = (why: PreviewFailWhy): PreviewLineCode => (why === 'insufficien
  * preview doesn't apply to (previewWanted's rule, chains aside) gives NO_PREVIEW.
  */
 export function previewView(summary: ApprovalSummary, decoded: DecodedApproval, run: PreviewRun | 'loading', list: KnownTokenList = KNOWN_TOKENS): PreviewView {
-  if (decoded.kind !== 'evm_tx' || decoded.tx.to === null || !isPreviewChain(decoded.chainId)) return NO_PREVIEW;
+  if (!applies(decoded)) return NO_PREVIEW;
   const card = phaseOneCard(summary);
   if (card === null) return NO_PREVIEW;
   if (run === 'loading') return one('muted', 'loading');
@@ -107,6 +146,7 @@ export function previewView(summary: ApprovalSummary, decoded: DecodedApproval, 
     case 'reverted':
       return { ...one('warning', failCode(run.why)), ...(run.reason === undefined ? {} : { reason: run.reason }) };
     case 'ok':
+    case 'partial':
       break;
     default:
       return one('muted', 'unavailable');
@@ -139,7 +179,8 @@ export function previewView(summary: ApprovalSummary, decoded: DecodedApproval, 
     const more = rows.some((r) => r.direction === 'out' && (r.token.kind !== 'native' || r.units > value));
     if (more) lines.push({ level: 'danger', code: 'more_leaving' });
   }
-  if (rows.length === 0) lines.push({ level: 'muted', code: 'nothing_found' });
+  if (run.kind === 'partial') lines.push({ level: 'warning', code: 'not_measured' });
+  else if (rows.length === 0) lines.push({ level: 'muted', code: 'nothing_found' });
   lines.sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level]);
   return { basis: 'estimate', rows, lines };
 }

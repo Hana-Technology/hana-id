@@ -2,7 +2,7 @@
 // checked twice: in the block the provider returns, and from inside the EVM by the reader (before and after the
 // user's call). A provider that didn't apply an override, simulated another chain or another base block is refused.
 import { checksumAddress, parseHex0x } from '../decode/hex.ts';
-import { nominateTokens, revertReason } from './discover.ts';
+import { nominateTokens, revertReason, unmeasuredChange } from './discover.ts';
 import { Malformed, type RpcError, type SimBlock } from './parse.ts';
 import { type Reading, parseReading } from './reader.ts';
 import { effectiveGasPrice, type RoundPlan, simulatedBlock } from './request.ts';
@@ -16,6 +16,8 @@ export type RoundOutcome =
       readonly feePaidWei: bigint;
       /** Tokens (lowercase) the user's call's logs nominate, in first-seen order. */
       readonly nominated: readonly string[];
+      /** The logs show a change the engine doesn't measure (discover.ts `unmeasuredChange`): the run is partial. */
+      readonly unmeasured: boolean;
       /** The coin, then each token asked, in the order asked. */
       readonly deltas: readonly AssetDelta[];
     }
@@ -35,6 +37,9 @@ function checkReading(r: Reading, plan: RoundPlan): 'chain' | null {
   if (r.baseFee !== b.baseFee) malformed('reader: base fee');
   if (r.coinbase !== b.feeRecipient) malformed('reader: fee recipient');
   if (r.prevRandao !== b.prevRandao) malformed('reader: prevRandao');
+  // BLOBBASEFEE isn't overridden (anvil's eth_simulateV1 takes no override for it): at least it can't read zero, the
+  // value a simulator that leaves it unset would give (and that a "red pill" could test for).
+  if (r.blobBaseFee === 0n) malformed('reader: blob base fee');
   return null;
 }
 
@@ -55,6 +60,7 @@ export function readRound(sim: SimBlock, plan: RoundPlan, tokens: readonly strin
   const after = parseReading(last.returnData, tokens.length);
   if (!before || !after) return malformed('reader output');
   if (checkReading(before, plan) === 'chain' || checkReading(after, plan) === 'chain') return { kind: 'unavailable', why: 'chain' };
+  if (before.blobBaseFee !== after.blobBaseFee) malformed('reader: blob base fee changed');
 
   if (!user.ok) {
     const outOfGas = /out of gas/iu.test(user.errorMessage ?? '') || (user.gasUsed === plan.tx.gasLimit && user.returnData === '0x');
@@ -72,18 +78,28 @@ export function readRound(sim: SimBlock, plan: RoundPlan, tokens: readonly strin
     gasUsed: user.gasUsed,
     feePaidWei: user.gasUsed * effectiveGasPrice(plan.tx, b.baseFee),
     nominated: nominateTokens(user.logs, plan.user),
+    unmeasured: unmeasuredChange(user.logs, plan.user),
     deltas,
   };
 }
 
 /**
- * A JSON-RPC error to a round. Validation errors that can only be the user's transaction's (the reads are funded and
- * have ample gas) mean it would fail; everything else means nothing can be said.
+ * A JSON-RPC error to a round, for `user` (lowercase). "Short of funds" only when the provider's message names the
+ * user's address (geth does: "... address 0x… have … want …"): the error doesn't say which call failed, and a read
+ * could be short too if a provider charged something the engine doesn't model (an L1 data fee). Intrinsic gas can only
+ * be the user's call (the reads' gas is ample). Everything else means nothing can be said.
  */
-export function classifyError(e: RpcError): RoundOutcome {
+export function classifyError(e: RpcError, user: string): RoundOutcome {
   const m = e.message;
-  if (e.code === -38014 || ((e.code === -32000 || e.code === -32003) && /insufficient funds/iu.test(m))) return { kind: 'failed', why: 'insufficient_funds' };
+  const isFunds = e.code === -38014 || ((e.code === -32000 || e.code === -32003) && /insufficient funds/iu.test(m));
+  if (isFunds) return namesAddress(m, user) ? { kind: 'failed', why: 'insufficient_funds' } : { kind: 'unavailable', why: 'refused' };
   if (e.code === -38013 || ((e.code === -32000 || e.code === -32003) && /intrinsic gas/iu.test(m))) return { kind: 'failed', why: 'out_of_gas' };
   if (e.code === -32601 || e.code === -32602) return { kind: 'unavailable', why: 'unsupported' };
   return { kind: 'unavailable', why: 'refused' };
+}
+
+/** Whether `message` names `address` as a whole `0x` + 40 hex token, case aside. */
+function namesAddress(message: string, address: string): boolean {
+  const want = address.toLowerCase();
+  return (message.match(/0x[0-9a-fA-F]+/gu) ?? []).some((h) => h.length === 42 && h.toLowerCase() === want);
 }

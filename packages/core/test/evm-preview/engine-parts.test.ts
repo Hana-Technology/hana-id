@@ -2,7 +2,7 @@
 // checks on one provider's round.
 import { describe, expect, it } from 'vitest';
 import { NATIVE_LOG_ADDRESS, TRANSFER_TOPIC, nominateTokens, revertReason } from '../../src/evm-preview/discover.ts';
-import { readerGas } from '../../src/evm-preview/limits.ts';
+import { READER_FUNDING_HEADROOM, readerGas } from '../../src/evm-preview/limits.ts';
 import { classifyError, readRound } from '../../src/evm-preview/measure.ts';
 import { Malformed, type SimBlock } from '../../src/evm-preview/parse.ts';
 import { READER_CODE, READER_HEADER_WORDS, assemble, parseReading, readerInput } from '../../src/evm-preview/reader.ts';
@@ -16,11 +16,12 @@ const w = (n: bigint) => n.toString(16).padStart(64, '0');
 
 describe('the reader', () => {
   it('is the reviewed code (a change to it must be deliberate: the anvil lane runs it)', () => {
-    // `cast disassemble` of it is the listing in reader.ts, byte for byte (checked 2026-12-08).
+    // `cast disassemble` of it is the listing in reader.ts, byte for byte (checked 2026-12-08, after the review of
+    // PR 230 added BLOBBASEFEE as word 8).
     expect(READER_CODE).toBe(
-      '0x466040526001430340606052436080524260a0524860c0524160e0524461010052456101205260003531610140526370a0823160e01b' +
-        '60005260003560045260205b8036111560725760208160011b61014001602460008435620186a0fa3d602014168160011b61012001' +
-        '526020016041565b3660011b60e0016040f3',
+      '0x466040526001430340606052436080524260a0524860c0524160e052446101005245610120524a6101405260003531610160526370' +
+        'a0823160e01b60005260003560045260205b8036111560775760208160011b61016001602460008435620186a0fa3d602014168160' +
+        '011b61014001526020016046565b3660011b610100016040f3',
     );
   });
   it('jumps only to JUMPDESTs (the assembler checks labels)', () => {
@@ -39,15 +40,15 @@ describe('the reader', () => {
   it('takes the user then each token as one word each', () => {
     expect(readerInput(USER, [LISTED_USDC])).toBe(`0x${w(BigInt(USER))}${w(BigInt(LISTED_USDC))}`);
   });
-  it('output: exactly 9 + 2n words, flags 0 or 1, a clean fee recipient word', () => {
-    const words = [84532n, 0xabn, 2n, 3n, 4n, BigInt(TO), 6n, 7n, 8n, 1n, 9n, 0n, 0n];
+  it('output: exactly 10 + 2n words, flags 0 or 1, a clean fee recipient word', () => {
+    const words = [84532n, 0xabn, 2n, 3n, 4n, BigInt(TO), 6n, 7n, 5n, 8n, 1n, 9n, 0n, 0n];
     const hex = `0x${words.map(w).join('')}`;
-    expect(parseReading(hex, 2)).toEqual({ chainId: 84532n, parentHash: `0x${w(0xabn)}`, number: 2n, timestamp: 3n, baseFee: 4n, coinbase: TO, prevRandao: `0x${w(6n)}`, gasLimit: 7n, native: 8n, tokens: [9n, null] });
+    expect(parseReading(hex, 2)).toEqual({ chainId: 84532n, parentHash: `0x${w(0xabn)}`, number: 2n, timestamp: 3n, baseFee: 4n, coinbase: TO, prevRandao: `0x${w(6n)}`, gasLimit: 7n, blobBaseFee: 5n, native: 8n, tokens: [9n, null] });
     expect(parseReading(hex, 1)).toBeNull(); // another length
     expect(parseReading(`${hex}00`, 2)).toBeNull();
-    expect(parseReading(`0x${[...words.slice(0, 9), 2n, 9n, 0n, 0n].map(w).join('')}`, 2)).toBeNull(); // flag 2
+    expect(parseReading(`0x${[...words.slice(0, 10), 2n, 9n, 0n, 0n].map(w).join('')}`, 2)).toBeNull(); // flag 2
     expect(parseReading(`0x${[...words.slice(0, 5), (1n << 200n) | BigInt(TO), ...words.slice(6)].map(w).join('')}`, 2)).toBeNull();
-    expect(READER_HEADER_WORDS).toBe(9);
+    expect(READER_HEADER_WORDS).toBe(10);
   });
 });
 
@@ -58,17 +59,19 @@ const plan = (over: Partial<RoundPlan> = {}): RoundPlan => ({
   base: header(1000n),
   blockSeconds: 2,
   prevRandao: `0x${'5e'.repeat(32)}`,
-  reader: `0x${'a1'.repeat(20)}`,
+  readers: [`0x${'a1'.repeat(20)}`, `0x${'c3'.repeat(20)}`],
   helper: `0x${'b2'.repeat(20)}`,
   ...over,
 });
 
 describe('the requests', () => {
-  it('a round, exactly: one block on N, the overrides from N, the user\'s nonce only, the reader funded for its base fee', () => {
+  it('a round, exactly: one block on N, the overrides from N, the user\'s nonce only, each read from its own sender funded alike', () => {
     const p = plan();
     const body = JSON.parse(roundBody(5, p, [LISTED_USDC]));
     const gas = readerGas(1);
-    const read = (nonce: string) => ({ from: p.reader, to: p.helper, gas: `0x${gas.toString(16)}`, maxFeePerGas: '0xf4240', maxPriorityFeePerGas: '0x0', nonce, value: '0x0', input: readerInput(USER, [LISTED_USDC]) });
+    const read = (from: string) => ({ from, to: p.helper, gas: `0x${gas.toString(16)}`, maxFeePerGas: '0xf4240', maxPriorityFeePerGas: '0x0', nonce: '0x0', value: '0x0', input: readerInput(USER, [LISTED_USDC]) });
+    // Each sender: its own call's gas at the base fee plus the same headroom, so BALANCE(ORIGIN) reads the same in both.
+    const funding = `0x${(gas * 1_000_000n + READER_FUNDING_HEADROOM).toString(16)}`;
     expect(body).toEqual({
       jsonrpc: '2.0',
       id: 5,
@@ -78,11 +81,11 @@ describe('the requests', () => {
           blockStateCalls: [
             {
               blockOverrides: { number: '0x3e9', time: `0x${(1_700_000_000n + 2000n + 2n).toString(16)}`, gasLimit: '0x3938700', feeRecipient: '0x4200000000000000000000000000000000000011', prevRandao: p.prevRandao, baseFeePerGas: '0xf4240' },
-              stateOverrides: { [USER]: { nonce: '0x7' }, [p.reader]: { balance: `0x${(2n * gas * 1_000_000n).toString(16)}` }, [p.helper]: { code: READER_CODE } },
+              stateOverrides: { [USER]: { nonce: '0x7' }, [p.readers[0]]: { balance: funding }, [p.readers[1]]: { balance: funding }, [p.helper]: { code: READER_CODE } },
               calls: [
-                read('0x0'),
+                read(p.readers[0]),
                 { from: USER, to: TO, value: '0x0', input: '0xdeadbeef', gas: '0x30d40', nonce: '0x7', chainId: '0x14a34', maxFeePerGas: '0x2dc6c0', maxPriorityFeePerGas: '0x186a0', accessList: [] },
-                read('0x1'),
+                read(p.readers[1]),
               ],
             },
           ],
@@ -153,7 +156,7 @@ describe('one provider\'s round', () => {
   const p = plan();
   const b = simulatedBlock(p);
   const reading = (native: bigint, tokens: (bigint | null)[], over: Partial<Record<number, bigint>> = {}) => {
-    const words = [84532n, BigInt(p.base.hash), b.number, b.timestamp, b.baseFee, BigInt(b.feeRecipient), BigInt(b.prevRandao), b.gasLimit, native, ...tokens.flatMap((t) => (t === null ? [0n, 0n] : [1n, t]))];
+    const words = [84532n, BigInt(p.base.hash), b.number, b.timestamp, b.baseFee, BigInt(b.feeRecipient), BigInt(b.prevRandao), b.gasLimit, 1n, native, ...tokens.flatMap((t) => (t === null ? [0n, 0n] : [1n, t]))];
     for (const [i, v] of Object.entries(over)) words[Number(i)] = v as bigint;
     return `0x${words.map(w).join('')}`;
   };
@@ -170,6 +173,7 @@ describe('one provider\'s round', () => {
       gasUsed: 21_000n,
       feePaidWei: fee,
       nominated: [],
+      unmeasured: false,
       deltas: [
         { asset: { kind: 'native' }, before: E, after: E - 3n - fee },
         { asset: { kind: 'erc20', token: USDC_CHECKSUMMED }, before: 7n, after: 2n },
@@ -182,12 +186,16 @@ describe('one provider\'s round', () => {
     const good = [read(ok), user(), read(ok)];
     for (const k of ['number', 'timestamp', 'gasLimit', 'baseFee'] as const) expect(() => readRound(sim(good, { [k]: b[k === 'baseFee' ? 'baseFee' : k] + 1n }), p, []), k).toThrow(Malformed);
     expect(() => readRound(sim(good, { miner: TO }), p, [])).toThrow(Malformed);
-    for (const i of [1, 2, 3, 4, 5, 6, 7]) {
+    // Words 1 to 7 against the overrides; word 8 (BLOBBASEFEE): another value in one read than in the other.
+    for (const i of [1, 2, 3, 4, 5, 6, 7, 8]) {
       const bad = reading(1n, [], { [i]: 12345n });
       expect(() => readRound(sim([read(bad), user(), read(ok)]), p, []), `word ${i} before`).toThrow(Malformed);
       expect(() => readRound(sim([read(ok), user(), read(bad)]), p, []), `word ${i} after`).toThrow(Malformed);
     }
     expect(readRound(sim([read(reading(1n, [], { 0: 1n })), user(), read(ok)]), p, [])).toEqual({ kind: 'unavailable', why: 'chain' });
+    // BLOBBASEFEE zero in both reads (a simulator that leaves it unset).
+    const zeroBlob = reading(1n, [], { 8: 0n });
+    expect(() => readRound(sim([read(zeroBlob), user(), read(zeroBlob)]), p, [])).toThrow(Malformed);
     expect(() => readRound(sim([{ ...read(ok), ok: false }, user(), read(ok)]), p, [])).toThrow(Malformed);
     expect(() => readRound(sim([read(ok), user(), { ...read(ok), logs: [transferLog(LISTED_USDC, USER, TO, 1n)] }]), p, [])).toThrow(Malformed);
     expect(() => readRound(sim([read(ok), user(), read(`${ok}00`)]), p, [])).toThrow(Malformed);
@@ -201,15 +209,19 @@ describe('one provider\'s round', () => {
   });
 
   it('classifies top-level errors: only the user\'s own validation failures mean "would fail"', () => {
-    expect(classifyError({ code: -38014, message: '' })).toEqual({ kind: 'failed', why: 'insufficient_funds' });
-    expect(classifyError({ code: -32003, message: 'Insufficient funds for gas * price + value' })).toEqual({ kind: 'failed', why: 'insufficient_funds' });
-    expect(classifyError({ code: -32000, message: 'insufficient funds for gas * price + value' })).toEqual({ kind: 'failed', why: 'insufficient_funds' });
-    expect(classifyError({ code: -38013, message: '' })).toEqual({ kind: 'failed', why: 'out_of_gas' });
-    expect(classifyError({ code: -32000, message: 'intrinsic gas too low' })).toEqual({ kind: 'failed', why: 'out_of_gas' });
-    expect(classifyError({ code: -32601, message: '' })).toEqual({ kind: 'unavailable', why: 'unsupported' });
-    expect(classifyError({ code: -32602, message: '' })).toEqual({ kind: 'unavailable', why: 'unsupported' });
+    const named = `insufficient funds for gas * price + value: address ${USER} have 0 want 1`;
+    expect(classifyError({ code: -38014, message: named }, USER)).toEqual({ kind: 'failed', why: 'insufficient_funds' });
+    expect(classifyError({ code: -32003, message: named }, USER)).toEqual({ kind: 'failed', why: 'insufficient_funds' });
+    expect(classifyError({ code: -32000, message: named }, USER)).toEqual({ kind: 'failed', why: 'insufficient_funds' });
+    // Short of funds without naming the user (the spec's and anvil's texts): which call failed is unknown.
+    expect(classifyError({ code: -38014, message: '' }, USER)).toEqual({ kind: 'unavailable', why: 'refused' });
+    expect(classifyError({ code: -32003, message: 'Insufficient funds for gas * price + value' }, USER)).toEqual({ kind: 'unavailable', why: 'refused' });
+    expect(classifyError({ code: -38013, message: '' }, USER)).toEqual({ kind: 'failed', why: 'out_of_gas' });
+    expect(classifyError({ code: -32000, message: 'intrinsic gas too low' }, USER)).toEqual({ kind: 'failed', why: 'out_of_gas' });
+    expect(classifyError({ code: -32601, message: '' }, USER)).toEqual({ kind: 'unavailable', why: 'unsupported' });
+    expect(classifyError({ code: -32602, message: '' }, USER)).toEqual({ kind: 'unavailable', why: 'unsupported' });
     // Not attributable to the user's transaction, or not a failure of it: nothing can be said.
-    for (const code of [-38010, -38011, -38012, -38015, -38026, -32005, -32000, -32603, 3]) expect(classifyError({ code, message: 'x' }).kind, String(code)).toBe('unavailable');
-    expect(classifyError({ code: -32005, message: 'insufficient funds' }).kind).toBe('unavailable');
+    for (const code of [-38010, -38011, -38012, -38015, -38026, -32005, -32000, -32603, 3]) expect(classifyError({ code, message: 'x' }, USER).kind, String(code)).toBe('unavailable');
+    expect(classifyError({ code: -32005, message: named }, USER).kind).toBe('unavailable');
   });
 });

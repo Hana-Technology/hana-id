@@ -2,16 +2,22 @@
 // preview's simulation the way the engine needs (D976: decisions 1 and 6; a free-tier account only if this shows a
 // gap). A person runs it; nothing schedules it.
 //
-// What it sends, and nothing else: `eth_chainId`, `eth_getBlockByNumber`, and the engine's own `eth_simulateV1` rounds
-// for ONE harmless transaction: a zero-value, zero-fee call from the burn address 0x…dEaD to itself, with no data. No
-// key, no project data, no user address, no app or session. `eth_simulateV1` sends nothing to the network: it runs
-// on a copy. The answers are public chain data.
+// What it sends, and nothing else: `eth_chainId`, `eth_getBlockByNumber`, `eth_getBalance` of the burn address, and
+// the engine's own `eth_simulateV1` rounds for TWO harmless transactions from the burn address 0x…dEaD to itself, with
+// no value and no data: one with no fee, and one paying exactly the latest block's base fee (no tip). No key, no
+// project data, no user address, no app or session. `eth_simulateV1` sends nothing to the network: it runs on a copy.
+// The answers are public chain data.
 //
-// It runs the engine three times: each endpoint paired with itself (does this provider answer at all, and as the
-// engine's strict reader expects?), then the two together (do they agree?). For the zero-value, zero-fee call every
-// balance must come back unchanged: a change means the provider charges something the engine doesn't count (an OP
-// Stack chain's L1 data fee, say), which phase 2 must know before showing rows. `--record <dir>` writes each request
-// and raw answer there (for the parser's recorded fixtures); they hold only the burn address and public block data.
+// For each transaction it runs the engine three times: each endpoint paired with itself (does this provider answer at
+// all, and as the engine's strict reader expects?), then the two together (do they agree?).
+//   - no fee: every balance must come back unchanged. A change means the provider charges something the engine
+//     doesn't count (an OP Stack chain's L1 data fee, say), which phase 2 must know before showing rows.
+//   - the base fee: the coin must fall by exactly the fee the engine counts (gas used × the base fee), a non-zero
+//     `baseFeePerGas` override must be applied, and the reads (funded by the engine with headroom) must not fail.
+//     Tried only when the burn address holds enough coin on the chain for the fee (the engine never overrides the
+//     sender's balance); otherwise the probe says it wasn't tried.
+// `--record <dir>` writes each request and raw answer there (for the parser's recorded fixtures); they hold only the
+// burn address and public block data.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DecodedEip1559Tx } from '@hana-id/core/decode';
@@ -26,21 +32,27 @@ export const EVM_PREVIEW_PROBE_USAGE = `Usage: evm-preview-probe.ts --chain <id>
 /** The burn address: no one holds its key, and nothing is sent from it (a simulation only). */
 export const BURN_ADDRESS = '0x000000000000000000000000000000000000dEaD';
 
-/** The probe's one transaction: to itself, no value, no data, no fee, the intrinsic gas plus room. */
-export function probeTx(chainId: number): DecodedEip1559Tx {
+/** The probe transactions' gas limit: the intrinsic 21,000 plus room. */
+const PROBE_GAS = 30_000n;
+
+/**
+ * A probe transaction: to itself, no value, no data, the intrinsic gas plus room, paying at most `maxFeePerGas` a gas
+ * and no tip (0: no fee at all).
+ */
+export function probeTx(chainId: number, maxFeePerGas = 0n): DecodedEip1559Tx {
   return {
     type: 'eip1559',
     chainId: BigInt(chainId),
     nonce: 0n,
-    gasLimit: 30_000n,
+    gasLimit: PROBE_GAS,
     to: BURN_ADDRESS,
     value: 0n,
     data: '0x',
     selector: null,
     call: null,
-    maxFeeWei: 0n,
+    maxFeeWei: PROBE_GAS * maxFeePerGas,
     maxPriorityFeePerGas: 0n,
-    maxFeePerGas: 0n,
+    maxFeePerGas,
     accessList: [],
   };
 }
@@ -54,9 +66,10 @@ export interface ProbeOptions {
   fetchImpl?: typeof fetch;
 }
 
-/** One line for a run: its kind, and what it means for phase 2. */
+const json = (v: unknown) => JSON.stringify(v, (_, x) => (typeof x === 'bigint' ? x.toString() : x));
+
+/** One line for a run of the no-fee transaction: its kind, and what it means for phase 2. */
 export function describeRun(run: PreviewRun): { ok: boolean; line: string } {
-  const json = (v: unknown) => JSON.stringify(v, (_, x) => (typeof x === 'bigint' ? x.toString() : x));
   if (run.kind === 'ok') {
     const moved = run.deltas.filter((d) => d.after !== d.before);
     if (moved.length > 0) return { ok: false, line: `ok, but balances changed for a zero-value, zero-fee call (a charge the engine doesn't count): ${json(moved)}` };
@@ -66,6 +79,18 @@ export function describeRun(run: PreviewRun): { ok: boolean; line: string } {
     return { ok: false, line: 'would fail, short of funds: the provider charges the burn address something (e.g. an L1 data fee) for a zero-fee call' };
   }
   return { ok: false, line: `${run.kind}${'why' in run ? ` (${run.why})` : ''}` };
+}
+
+/** One line for a run of the base-fee transaction: the coin must fall by exactly the fee counted, nothing else move. */
+export function describeFeeRun(run: PreviewRun): { ok: boolean; line: string } {
+  if (run.kind !== 'ok') return describeRun(run);
+  const coin = run.deltas.find((d) => d.asset.kind === 'native');
+  const others = run.deltas.filter((d) => d.asset.kind !== 'native' && d.after !== d.before);
+  if (!coin || others.length > 0) return { ok: false, line: `ok, but tokens changed for a call that moves nothing: ${json(others)}` };
+  if (run.feePaidWei === 0n) return { ok: false, line: 'ok, but no fee was counted: the base fee override was not applied' };
+  const moved = coin.before - coin.after;
+  if (moved !== run.feePaidWei) return { ok: false, line: `ok, but the coin fell by ${moved} wei where the engine counts a fee of ${run.feePaidWei} (a charge it doesn't count, e.g. an L1 data fee)` };
+  return { ok: true, line: `ok: block ${run.baseBlock}, gas ${run.gasUsed}, fee ${run.feePaidWei} wei, exactly what left the account` };
 }
 
 /** Runs the probe; returns the exit code. */
@@ -92,36 +117,64 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
   };
   const signal = () => AbortSignal.timeout(timeoutMs);
   let failures = 0;
+  const plain = (url: string) => fetchTransport(url, o.fetchImpl);
+  const ask = async <T>(url: string, method: string, params: unknown[]): Promise<T> => {
+    const answer = JSON.parse(await plain(url).send(JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal())) as { result?: T };
+    if (answer.result === undefined) throw new Error(`${method}: no result`);
+    return answer.result;
+  };
 
   for (const url of o.rpcs) {
     const origin = new URL(url).origin;
     // The chain id, plainly, first.
     try {
-      const t = fetchTransport(url, o.fetchImpl);
-      const answer = JSON.parse(await t.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }), signal())) as { result?: string };
-      if (answer.result === undefined || BigInt(answer.result) !== BigInt(o.chainId)) {
-        o.log(`${origin}: chain id ${JSON.stringify(answer.result ?? null)}, expected ${o.chainId}`);
+      const id = await ask<string>(url, 'eth_chainId', []);
+      if (BigInt(id) !== BigInt(o.chainId)) {
+        o.log(`${origin}: chain id ${JSON.stringify(id)}, expected ${o.chainId}`);
         failures++;
-        continue;
       }
     } catch (e) {
       o.log(`${origin}: eth_chainId failed (${(e as Error).message})`);
       failures++;
-      continue;
     }
-    const started = Date.now();
-    const run = await previewSource({ chainId: o.chainId, endpoints: [recorded(url, 'a'), recorded(url, 'b')] }).run({ chainId: o.chainId, from: BURN_ADDRESS, tx: probeTx(o.chainId) }, signal());
-    const r = describeRun(run);
-    o.log(`${origin} alone: ${r.line} (${Date.now() - started} ms)`);
-    if (!r.ok) failures++;
+  }
+  if (failures > 0) {
+    o.log(`result: ${failures} check(s) failed: see above`);
+    return 1;
   }
 
-  const started = Date.now();
-  const pair = await previewSource({ chainId: o.chainId, endpoints: [recorded(o.rpcs[0], 'pair'), recorded(o.rpcs[1], 'pair')] }).run({ chainId: o.chainId, from: BURN_ADDRESS, tx: probeTx(o.chainId) }, signal());
-  const r = describeRun(pair);
-  o.log(`both together: ${r.line} (${Date.now() - started} ms)`);
-  if (!r.ok) failures++;
-  o.log(failures === 0 ? 'result: both endpoints support the preview on this chain' : `result: ${failures} check(s) failed: see above`);
+  // The fee transaction pays exactly the latest block's base fee, if the burn address can.
+  let feeCap: bigint | null = null;
+  let notTried = '';
+  try {
+    const block = await ask<{ baseFeePerGas?: string }>(o.rpcs[0], 'eth_getBlockByNumber', ['latest', false]);
+    const balance = BigInt(await ask<string>(o.rpcs[0], 'eth_getBalance', [BURN_ADDRESS, 'latest']));
+    const base = block.baseFeePerGas === undefined ? 0n : BigInt(block.baseFeePerGas);
+    if (base === 0n) notTried = 'the latest block has no base fee';
+    else if (balance < PROBE_GAS * base * 2n) notTried = 'the burn address holds too little coin on this chain to pay it';
+    else feeCap = base;
+  } catch (e) {
+    o.log(`${new URL(o.rpcs[0]).origin}: reading the base fee failed (${(e as Error).message})`);
+    return 1;
+  }
+
+  const checks: [string, DecodedEip1559Tx, (r: PreviewRun) => { ok: boolean; line: string }][] = [['no fee', probeTx(o.chainId), describeRun]];
+  if (feeCap !== null) checks.push([`base fee ${feeCap} wei`, probeTx(o.chainId, feeCap), describeFeeRun]);
+  for (const [what, tx, describe] of checks) {
+    const runs: [string, [PreviewTransport, PreviewTransport]][] = [
+      ...o.rpcs.map((url, i): [string, [PreviewTransport, PreviewTransport]] => [`${new URL(url).origin} alone`, [recorded(url, `${i}a`), recorded(url, `${i}b`)]]),
+      ['both together', [recorded(o.rpcs[0], 'pair'), recorded(o.rpcs[1], 'pair')]],
+    ];
+    for (const [label, endpoints] of runs) {
+      const started = Date.now();
+      const run = await previewSource({ chainId: o.chainId, endpoints }).run({ chainId: o.chainId, from: BURN_ADDRESS, tx }, signal());
+      const r = describe(run);
+      o.log(`${what}, ${label}: ${r.line} (${Date.now() - started} ms)`);
+      if (!r.ok) failures++;
+    }
+  }
+  if (feeCap === null) o.log(`base fee: not tried (${notTried})`);
+  o.log(failures === 0 ? `result: both endpoints support the preview on this chain${feeCap === null ? ' (the fee check was not tried: see above)' : ''}` : `result: ${failures} check(s) failed: see above`);
   return failures === 0 ? 0 : 1;
 }
 

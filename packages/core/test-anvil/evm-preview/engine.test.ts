@@ -5,10 +5,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { summarizeApproval } from '../../src/decode/summary.ts';
 import type { DecodedEvmTx } from '../../src/decode/evm.ts';
+import { KNOWN_TOKENS, type KnownTokenList } from '../../src/known-tokens.ts';
+import { READER_HEADER_WORDS } from '../../src/evm-preview/reader.ts';
 import { previewSource } from '../../src/evm-preview/source.ts';
 import type { PreviewRun, PreviewTransport } from '../../src/evm-preview/types.ts';
-import { previewView } from '../../src/evm-preview/view.ts';
-import { LISTED_EURC, LISTED_USDC, OTHER, SEPOLIA, SKIP, USER, at, type Chain, data, startChain } from './lane.ts';
+import { NO_PREVIEW, previewView, previewWanted } from '../../src/evm-preview/view.ts';
+import { COINBASE, LISTED_EURC, LISTED_USDC, OTHER, SEPOLIA, SKIP, USER, at, type Chain, data, decodedByTheDecoder, startChain } from './lane.ts';
 
 const ROUTER = at('router');
 const TOKEN_B = at('token-b');
@@ -20,6 +22,9 @@ const CLAIMS_USDC = at('claims-usdc');
 const RED_PILL = at('red-pill');
 const TIME_BOMB = at('time-bomb');
 const REVERTER = at('reverter');
+const COLLECTIBLE = at('collectible');
+const MULTI = at('multi-token');
+const ORIGIN_TOKEN = at('origin-token');
 const MAX = (1n << 256n) - 1n;
 const ETH = 10n ** 18n;
 
@@ -32,8 +37,8 @@ function counted(ts: [PreviewTransport, PreviewTransport]): { ts: [PreviewTransp
   return { ts: [wrap(ts[0], 0), wrap(ts[1], 1)], calls };
 }
 
-async function preview(tx: DecodedEvmTx, from = USER, transports?: [PreviewTransport, PreviewTransport]): Promise<PreviewRun> {
-  const source = previewSource({ chainId: SEPOLIA, endpoints: transports ?? chain.transports() });
+async function preview(tx: DecodedEvmTx, from = USER, transports?: [PreviewTransport, PreviewTransport], tokens?: KnownTokenList): Promise<PreviewRun> {
+  const source = previewSource({ chainId: SEPOLIA, endpoints: transports ?? chain.transports(), ...(tokens ? { tokens } : {}) });
   return source.run({ chainId: SEPOLIA, from, tx }, new AbortController().signal);
 }
 
@@ -65,6 +70,11 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
     await chain.place('RedPill', RED_PILL);
     await chain.place('TimeBomb', TIME_BOMB);
     await chain.place('Reverter', REVERTER);
+    await chain.place('Collectible', COLLECTIBLE);
+    await chain.place('MultiToken', MULTI);
+    await chain.place('OriginToken', ORIGIN_TOKEN);
+    await chain.call('Collectible', COLLECTIBLE, 'mint', [USER, 1n]);
+    await chain.call('MultiToken', MULTI, 'mint', [USER, 7n, 3n]);
     await chain.call('PlainToken', LISTED_USDC, 'mint', [USER, 1_000_000_000n]);
     await chain.call('PlainToken', TOKEN_B, 'mint', [ROUTER, 10n ** 24n]);
     await chain.call('FeeToken', FEE, 'mint', [USER, 1000n]);
@@ -175,10 +185,12 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
     expect(run).not.toHaveProperty('reason');
   });
 
-  it('not enough coin for the value and the fee: would fail, short of funds', async () => {
+  it('not enough coin for the value and the fee: anvil\'s error doesn\'t name the account, so nothing is said (unavailable)', async () => {
+    // anvil 1.5.1: -32003 "Insufficient funds for gas * price + value", no address: which call failed is unknown
+    // (security review of PR 230). geth names the sender: "would fail, short of funds" there (unit tests).
     const poor = at('poor-user');
     const run = await preview(await chain.tx(OTHER, '0x', ETH, { gas: 21_000n, from: poor }), poor);
-    expect(run).toMatchObject({ kind: 'reverted', why: 'insufficient_funds' });
+    expect(run).toEqual({ kind: 'unavailable', why: 'refused' });
   });
 
   it('an unknown call with coin that refunds part: the net coin out, no "more leaving"', async () => {
@@ -240,10 +252,10 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
       send: async (body, s) => {
         const text = await b.send(body, s);
         if (!body.includes('eth_simulateV1')) return text;
-        // The after-read's coin balance (word 8 of the last call's return data) is one wei higher.
+        // The after-read's coin balance (word 9 of the last call's return data) is one wei higher.
         const json = JSON.parse(text) as { result: { calls: { returnData: string }[] }[] };
         const last = json.result[0]?.calls[2] as { returnData: string };
-        const at = 2 + 64 * 8;
+        const at = 2 + 64 * (READER_HEADER_WORDS - 1);
         const word = BigInt(`0x${last.returnData.slice(at, at + 64)}`) + 1n;
         last.returnData = last.returnData.slice(0, at) + word.toString(16).padStart(64, '0') + last.returnData.slice(at + 64);
         return JSON.stringify(json);
@@ -267,15 +279,71 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
     expect(run).toEqual({ kind: 'unavailable', why: 'malformed' });
   });
 
-  it('a provider on another chain (another anvil, its own blocks): disagree on the base block, or the chain refused', async () => {
+  it('a provider on another chain (another anvil, its own blocks): unavailable (another base block is "stale")', async () => {
     const other = await startChain();
     try {
       const [a] = chain.transports();
       const [, b] = other.transports();
       const run = await preview(await chain.tx(OTHER, '0x', 1n, { gas: 21_000n }), USER, [a, b]);
-      expect(['disagree', 'unavailable']).toContain(run.kind);
+      expect(run.kind).toBe('unavailable');
     } finally {
       await other.stop();
     }
+  });
+
+  describe('after the security review of PR 230', () => {
+    const view = (tx: Awaited<ReturnType<Chain['tx']>>, run: PreviewRun) => {
+      const d = decodedByTheDecoder(tx);
+      return { wanted: previewWanted(summarizeApproval(d, { address: USER }), d, [SEPOLIA]), view: previewView(summarizeApproval(d, { address: USER }), d, run) };
+    };
+
+    it('an unlimited approve of an unlisted token: no preview (the decoder\'s card is the place); the run itself is partial', async () => {
+      const tx = await chain.tx(TOKEN_B, data('PlainToken', 'approve', [OTHER, MAX]));
+      const run = await preview(tx);
+      expect(run.kind).toBe('partial');
+      expect(view(tx, run)).toEqual({ wanted: false, view: NO_PREVIEW });
+    });
+
+    it('a collectible leaving with transferFrom: no preview; the run is partial, never "nothing found"', async () => {
+      const tx = await chain.tx(COLLECTIBLE, data('Collectible', 'transferFrom', [USER, OTHER, 1n]));
+      const run = await preview(tx);
+      expect(run.kind).toBe('partial');
+      expect(view(tx, run)).toEqual({ wanted: false, view: NO_PREVIEW });
+    });
+
+    it('an operator granted under an unknown name: the preview runs, and says not every change was measured', async () => {
+      const tx = await chain.tx(COLLECTIBLE, data('Collectible', 'grant', [OTHER]));
+      const run = await preview(tx);
+      expect(run.kind).toBe('partial');
+      const v = view(tx, run);
+      expect(v.wanted).toBe(true);
+      expect(v.view.lines).toEqual([{ level: 'warning', code: 'not_measured' }]);
+    });
+
+    it('a multi-token moving under an unknown name: partial', async () => {
+      const tx = await chain.tx(MULTI, data('MultiToken', 'give', [OTHER, 7n, 1n]));
+      const run = await preview(tx);
+      expect(run.kind).toBe('partial');
+      expect(view(tx, run).view.lines.map((l) => l.code)).toEqual(['not_measured']);
+    });
+
+    it('a listed token that reads its reader\'s origin coin shows no row on a plain coin send (the two reads have two senders)', async () => {
+      const list: KnownTokenList = { ...KNOWN_TOKENS, evm: { ...KNOWN_TOKENS.evm, [SEPOLIA]: { ...KNOWN_TOKENS.evm[SEPOLIA], [ORIGIN_TOKEN]: { symbol: 'ORG', name: 'Origin', decimals: 18, kind: 'token', sources: ['test'], read: '2026-12-08' } } } } as KnownTokenList;
+      const run = await preview(await chain.tx(OTHER, '0x', ETH / 1000n, { gas: 21_000n }), USER, undefined, list);
+      expect(changes(run)).toEqual({ native: -(ETH / 1000n) });
+      if (run.kind === 'ok') expect(run.deltas.find((d) => d.asset.kind === 'erc20' && lc(d.asset.token) === lc(ORIGIN_TOKEN))?.before).toBeGreaterThan(0n);
+    });
+
+    it('the user as the base block\'s fee recipient: unavailable (the fee would come back as a false coin row)', async () => {
+      await chain.anvil.rpc('anvil_setCoinbase', [USER]);
+      await chain.anvil.rpc('evm_mine', []);
+      try {
+        const run = await preview(await chain.tx(REVERTER, data('Reverter', 'fail', [])));
+        expect(run).toEqual({ kind: 'unavailable', why: 'unsupported' });
+      } finally {
+        await chain.anvil.rpc('anvil_setCoinbase', [COINBASE]);
+        await chain.anvil.rpc('evm_mine', []);
+      }
+    });
   });
 });

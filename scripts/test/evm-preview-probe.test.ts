@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { BURN_ADDRESS, describeRun, evmPreviewProbe, evmPreviewProbeCli, probeTx } from '../lib/evm-preview-probe.ts';
+import { BURN_ADDRESS, describeFeeRun, describeRun, evmPreviewProbe, evmPreviewProbeCli, probeTx } from '../lib/evm-preview-probe.ts';
 import { CliError } from '../lib/cli.ts';
 import { type Anvil, FOUNDRY_MISSING, startAnvil } from './anvil.ts';
 
@@ -23,14 +23,20 @@ describe('evm-preview-probe: arguments', () => {
     await expect(evmPreviewProbeCli(['--chain', 'x', '--rpc', 'https://a.example', '--rpc', 'https://b.example'], log)).rejects.toThrow(CliError);
   });
 
-  it('its one transaction: zero value, zero fee, no data, the burn address to itself', () => {
+  it('its transactions: zero value, no data, the burn address to itself; no fee, or the base fee and no tip', () => {
     expect(probeTx(BASE_SEPOLIA)).toMatchObject({ to: BURN_ADDRESS, value: 0n, data: '0x', maxFeePerGas: 0n, maxPriorityFeePerGas: 0n, chainId: 84532n });
+    expect(probeTx(BASE_SEPOLIA, 7n)).toMatchObject({ to: BURN_ADDRESS, value: 0n, data: '0x', maxFeePerGas: 7n, maxPriorityFeePerGas: 0n, maxFeeWei: 7n * 30_000n });
   });
 
   it('describes a changed balance or a charge as a gap', () => {
     expect(describeRun({ kind: 'ok', baseBlock: 1n, gasUsed: 21000n, feePaidWei: 0n, deltas: [{ asset: { kind: 'native' }, before: 5n, after: 4n }] }).ok).toBe(false);
     expect(describeRun({ kind: 'reverted', baseBlock: 1n, why: 'insufficient_funds' }).ok).toBe(false);
     expect(describeRun({ kind: 'unavailable', why: 'unsupported' })).toEqual({ ok: false, line: 'unavailable (unsupported)' });
+    // The fee run: the coin must fall by exactly the fee counted, and a fee must be counted.
+    const coin = (before: bigint, after: bigint, fee: bigint) => ({ kind: 'ok' as const, baseBlock: 1n, gasUsed: 21000n, feePaidWei: fee, deltas: [{ asset: { kind: 'native' as const }, before, after }] });
+    expect(describeFeeRun(coin(100n, 90n, 10n)).ok).toBe(true);
+    expect(describeFeeRun(coin(100n, 89n, 10n)).ok).toBe(false); // an L1 fee the engine doesn't count
+    expect(describeFeeRun(coin(100n, 100n, 0n)).ok).toBe(false); // the base fee override not applied
   });
 });
 
@@ -58,20 +64,34 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       return fetch(url, init);
     };
     // Both on the loopback: different ports are different origins.
+    // Unfunded, the burn address can't pay the base fee: that check is said not to be tried.
+    const unfunded: string[] = [];
+    expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], log: (l) => unfunded.push(l) })).toBe(0);
+    expect(unfunded.join('\n')).toContain('base fee: not tried (the burn address holds too little coin on this chain to pay it)');
+    // Funded (on these local nodes only), both checks run.
+    for (const node of [a, b]) await node.rpc('anvil_setBalance', [BURN_ADDRESS, `0x${(10n ** 18n).toString(16)}`]);
     const code = await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], record: dir, log: (l) => lines.push(l), fetchImpl });
-    expect(lines.join('\n')).toContain('both together: ok');
+    expect(lines.join('\n')).toContain('no fee, both together: ok');
+    expect(lines.join('\n')).toMatch(/base fee [1-9][0-9]* wei, both together: ok: block [0-9]+, gas 21000, fee [1-9][0-9]* wei, exactly what left the account/u);
     expect(lines.at(-1)).toBe('result: both endpoints support the preview on this chain');
     expect(code).toBe(0);
     // What went out: only these methods, and no address but the burn address, the listed tokens and the engine's own.
-    expect(new Set(sent.map((s) => (JSON.parse(s) as { method: string }).method))).toEqual(new Set(['eth_chainId', 'eth_getBlockByNumber', 'eth_simulateV1']));
+    expect(new Set(sent.map((s) => (JSON.parse(s) as { method: string }).method))).toEqual(new Set(['eth_chainId', 'eth_getBlockByNumber', 'eth_getBalance', 'eth_simulateV1']));
+    const fees = new Set<string>();
     for (const s of sent) {
-      const sim = JSON.parse(s) as { method: string; params: [{ blockStateCalls: { calls: { from: string; to: string; value: string }[] }[] }] };
+      const sim = JSON.parse(s) as { method: string; params: [{ blockStateCalls: { blockOverrides: { baseFeePerGas: string }; calls: { from: string; to: string; value: string; maxFeePerGas: string }[] }[] }] };
       if (sim.method !== 'eth_simulateV1') continue;
-      const user = sim.params[0].blockStateCalls[0]?.calls[1];
-      expect(user).toMatchObject({ from: BURN_ADDRESS.toLowerCase(), to: BURN_ADDRESS.toLowerCase(), value: '0x0', input: '0x', maxFeePerGas: '0x0' });
+      const block = sim.params[0].blockStateCalls[0];
+      const user = block?.calls[1];
+      expect(user).toMatchObject({ from: BURN_ADDRESS.toLowerCase(), to: BURN_ADDRESS.toLowerCase(), value: '0x0', input: '0x', maxPriorityFeePerGas: '0x0' });
+      fees.add(`${user?.maxFeePerGas} ${block?.blockOverrides.baseFeePerGas}`);
     }
+    // The no-fee run (base fee override 0) and the base-fee run (a non-zero override, equal to the transaction's cap
+    // or N's own base fee below it).
+    expect([...fees].some((f) => f === '0x0 0x0')).toBe(true);
+    expect([...fees].some((f) => !f.startsWith('0x0 ') && !f.endsWith(' 0x0'))).toBe(true);
     const files = readdirSync(dir);
-    expect(files.length).toBeGreaterThanOrEqual(6);
+    expect(files.length).toBeGreaterThanOrEqual(12);
     for (const f of files) {
       const rec = JSON.parse(readFileSync(join(dir, f), 'utf8')) as { request: { method: string }; answer: string };
       expect(['eth_getBlockByNumber', 'eth_simulateV1']).toContain(rec.request.method);

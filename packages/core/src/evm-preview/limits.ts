@@ -25,5 +25,12 @@ export const MAX_BLOCK_GAP = 8n;
 export const READ_GAS = 100_000;
 /** The reader call's gas: its own work plus one read per token. */
 export const readerGas = (tokens: number): bigint => BigInt(100_000 + tokens * (READ_GAS + 10_000));
+/**
+ * Each reader call's sender is funded (a state override) with its own call's gas at the base fee plus this much, in
+ * wei: room for a charge the engine doesn't model (an OP Stack chain's L1 data fee, if a provider charges it in a
+ * simulation: not verified against op-geth until the probe is run). Both senders get the same, so a token that reads
+ * BALANCE(ORIGIN) sees the same number in both reads.
+ */
+export const READER_FUNDING_HEADROOM = 10n ** 17n;
 /** A contract's revert reason is cut to this many characters. */
 export const MAX_REASON_CHARS = 120;

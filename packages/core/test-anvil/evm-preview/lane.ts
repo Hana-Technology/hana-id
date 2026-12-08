@@ -4,9 +4,10 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type Abi, encodeFunctionData, getAddress, keccak256, toHex } from 'viem';
+import { type Abi, encodeFunctionData, getAddress, hexToBytes, keccak256, serializeTransaction, toHex } from 'viem';
 import { type Anvil, FOUNDRY_MISSING, startAnvil } from '../../../../scripts/test/anvil.ts';
-import type { DecodedEip1559Tx } from '../../src/decode/evm.ts';
+import { type DecodedEip1559Tx, decodeEvmTransaction } from '../../src/decode/evm.ts';
+import type { DecodedApproval } from '../../src/decode/request.ts';
 import { fetchTransport } from '../../src/evm-preview/transport.ts';
 import type { PreviewTransport } from '../../src/evm-preview/types.ts';
 
@@ -30,7 +31,20 @@ const ARTIFACTS = JSON.parse(readFileSync(join(HERE, 'fixtures', 'artifacts.json
   contracts: Record<string, { abi: Abi; runtime: string }>;
 };
 
-export type Fixture = 'PlainToken' | 'FeeToken' | 'LyingToken' | 'RebasingToken' | 'UnreadableToken' | 'ClaimsUsdc' | 'Router' | 'RedPill' | 'TimeBomb' | 'Reverter';
+export type Fixture =
+  | 'PlainToken'
+  | 'FeeToken'
+  | 'LyingToken'
+  | 'RebasingToken'
+  | 'UnreadableToken'
+  | 'ClaimsUsdc'
+  | 'Router'
+  | 'RedPill'
+  | 'TimeBomb'
+  | 'Reverter'
+  | 'Collectible'
+  | 'MultiToken'
+  | 'OriginToken';
 
 export const abi = (name: Fixture): Abi => (ARTIFACTS.contracts[name] as { abi: Abi }).abi;
 
@@ -58,6 +72,22 @@ export const data = (name: Fixture, fn: string, args: readonly unknown[]): strin
   encodeFunctionData({ abi: abi(name), functionName: fn, args } as Parameters<typeof encodeFunctionData>[0]);
 
 const q = (n: bigint) => `0x${n.toString(16)}`;
+
+/** The transaction's signed-bytes form decoded by the real decoder, as the window has it. */
+export function decodedByTheDecoder(tx: DecodedEip1559Tx): DecodedApproval {
+  const bytes = serializeTransaction({
+    type: 'eip1559',
+    chainId: Number(tx.chainId),
+    nonce: Number(tx.nonce),
+    gas: tx.gasLimit,
+    to: tx.to as `0x${string}`,
+    value: tx.value,
+    data: tx.data as `0x${string}`,
+    maxFeePerGas: tx.maxFeePerGas,
+    maxPriorityFeePerGas: tx.maxPriorityFeePerGas,
+  });
+  return { kind: 'evm_tx', chainId: Number(tx.chainId), tx: decodeEvmTransaction(hexToBytes(bytes)) };
+}
 
 /** A local chain with Sepolia's id, a non-zero fee recipient and one block mined. */
 export async function startChain(chainId = SEPOLIA): Promise<Chain> {

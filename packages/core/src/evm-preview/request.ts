@@ -13,7 +13,7 @@
 // that could be sent now isn't refused for a base fee it can't know) and a fresh random `prevRandao`. The user's
 // balance is never overridden: only their nonce is set to the transaction's (the SDK fills the pending nonce).
 import type { DecodedEvmTx } from '../decode/evm.ts';
-import { readerGas } from './limits.ts';
+import { READER_FUNDING_HEADROOM, readerGas } from './limits.ts';
 import { READER_CODE, readerInput } from './reader.ts';
 import type { BlockHeader } from './parse.ts';
 
@@ -30,8 +30,12 @@ export interface RoundPlan {
   readonly blockSeconds: number;
   /** `0x` + 64 hex, chosen at random once per run and sent to both providers. */
   readonly prevRandao: string;
-  /** Fresh random addresses (lowercase), once per run: the reader call's sender and the reader's code. */
-  readonly reader: string;
+  /**
+   * Fresh random addresses (lowercase), once per run: the before read's sender, the after read's sender (two, so a
+   * token reading its caller's origin sees two strangers in the same state, never a nonce or a balance that tells the
+   * reads apart), and the reader's code.
+   */
+  readonly readers: readonly [string, string];
   readonly helper: string;
 }
 
@@ -96,18 +100,21 @@ export function userCall(plan: RoundPlan): Record<string, unknown> {
 export function roundBody(id: number, plan: RoundPlan, tokens: readonly string[]): string {
   const block = simulatedBlock(plan);
   const gas = readerGas(tokens.length);
-  const read = (nonce: number) => ({
-    from: plan.reader,
+  const read = (from: string) => ({
+    from,
     to: plan.helper,
     gas: q(gas),
-    // The reader pays exactly the base fee (no tip): its balance below covers both reads and nothing goes to the
-    // fee recipient from it.
+    // Each read pays exactly the base fee (no tip): nothing goes to the fee recipient from it.
     maxFeePerGas: q(block.baseFee),
     maxPriorityFeePerGas: '0x0',
-    nonce: q(nonce),
+    nonce: '0x0',
     value: '0x0',
     input: readerInput(plan.user, tokens),
   });
+  // Each sender: its own call's gas at the base fee, plus the same headroom. While a token runs, BALANCE(ORIGIN) is
+  // the headroom in both reads (the gas is paid before execution).
+  const funding = q(gas * block.baseFee + READER_FUNDING_HEADROOM);
+  const [before, after] = plan.readers;
   const payload = {
     blockStateCalls: [
       {
@@ -121,10 +128,11 @@ export function roundBody(id: number, plan: RoundPlan, tokens: readonly string[]
         },
         stateOverrides: {
           [plan.user]: { nonce: q(plan.tx.nonce) },
-          [plan.reader]: { balance: q(2n * gas * block.baseFee) },
+          [before]: { balance: funding },
+          [after]: { balance: funding },
           [plan.helper]: { code: READER_CODE },
         },
-        calls: [read(0), userCall(plan), read(1)],
+        calls: [read(before), userCall(plan), read(after)],
       },
     ],
     traceTransfers: true,

@@ -66,6 +66,25 @@ describe('the module in the package', () => {
     for (const f of outside.filter((x) => x.endsWith('.ts'))) expect(readFileSync(f, 'utf8'), f).not.toMatch(/evm-preview/u);
   });
 
+  // A static or dynamic import, a re-export or a require of the module, with any quote (review of PR 230: the first
+  // scan saw only single-quoted static imports).
+  const PREVIEW_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)(['"`])[^'"`]*(?:@hana-id\/core\/evm-preview|\/evm-preview\/)[^'"`]*\1/u;
+
+  it('the scan sees every way to import it, and not a mere mention', () => {
+    for (const yes of [
+      "import { previewSource } from '@hana-id/core/evm-preview';",
+      'import { previewSource } from "@hana-id/core/evm-preview";',
+      'import type { PreviewRun } from "../src/evm-preview/types.ts";',
+      "export * from '@hana-id/core/evm-preview';",
+      "const m = await import('@hana-id/core/evm-preview');",
+      'const m = await import( "@hana-id/core/evm-preview" );',
+      'const m = await import(`@hana-id/core/evm-preview`);',
+      "import '../../src/evm-preview/index.ts';",
+      "const m = require('@hana-id/core/evm-preview');",
+    ]) expect(PREVIEW_IMPORT.test(yes), yes).toBe(true);
+    for (const no of ["'packages/core/src/evm-preview/',", '// see @hana-id/core/evm-preview', "import { x } from '@hana-id/core/decode';"]) expect(PREVIEW_IMPORT.test(no), no).toBe(false);
+  });
+
   it('nothing else in the repository imports it but its tests and the probe script', () => {
     const repo = join(root, '..', '..');
     const users: string[] = [];
@@ -75,7 +94,7 @@ describe('the module in the package', () => {
           if (f === 'node_modules' || f === 'dist' || f.startsWith('.')) continue;
           const p = join(d, f);
           if (statSync(p).isDirectory()) walk(p);
-          else if (/\.(ts|tsx|mjs|js)$/u.test(f) && /from '[^']*(?:@hana-id\/core\/evm-preview|src\/evm-preview\/)[^']*'/u.test(readFileSync(p, 'utf8'))) users.push(relative(repo, p));
+          else if (/\.(?:[cm]?[jt]sx?|svelte|vue|html)$/u.test(f) && PREVIEW_IMPORT.test(readFileSync(p, 'utf8'))) users.push(relative(repo, p));
         }
       };
       walk(join(repo, dir));

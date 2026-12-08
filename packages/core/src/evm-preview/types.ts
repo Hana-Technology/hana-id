@@ -40,11 +40,17 @@ export type PreviewUnavailableWhy =
   | 'unsupported'
   /** A provider refused the call (rate limit, its own limits, any other JSON-RPC error). */
   | 'refused'
-  /** A provider's answer broke the rules (shape, ids, sizes, overrides not applied, inconsistent rounds). */
+  /**
+   * A provider's answer broke the rules (shape, ids, sizes, overrides not applied, inconsistent rounds; nominations
+   * past the token cap that only one provider makes).
+   */
   | 'malformed'
   /** The chain isn't covered, or a provider simulated another chain. */
   | 'chain'
-  /** The two providers' latest blocks were too far apart to compare. */
+  /**
+   * The two providers' latest blocks were too far apart to compare, or they report different blocks at the same
+   * height (a reorganisation, or one lagging): one provider alone can always cause this, so it is quiet, not "disagree".
+   */
   | 'stale';
 
 /** Why the transaction would fail. */
@@ -63,12 +69,24 @@ export type PreviewRun =
       readonly feePaidWei: bigint;
       readonly deltas: readonly AssetDelta[];
     }
+  /**
+   * The run succeeded, but its logs show a change the engine doesn't measure (an allowance or operator granted by the
+   * user, a collectible or multi-token moving from or to the user, or such a log it can't attribute): the balances are
+   * read as for `ok`, and they are NOT the whole story. Never "nothing found".
+   */
+  | {
+      readonly kind: 'partial';
+      readonly baseBlock: bigint;
+      readonly gasUsed: bigint;
+      readonly feePaidWei: bigint;
+      readonly deltas: readonly AssetDelta[];
+    }
   /** The run touched more tokens than the preview reads: nothing is listed. */
   | { readonly kind: 'too_many'; readonly baseBlock: bigint }
   /** The transaction would fail if sent now. `reason`: the contract's own words, when they decode as plain text. */
   | { readonly kind: 'reverted'; readonly baseBlock: bigint; readonly why: PreviewFailWhy; readonly reason?: string }
   | { readonly kind: 'unavailable'; readonly why: PreviewUnavailableWhy }
-  /** The two providers' answers differed. */
+  /** The two providers' answers for the same base block differed. */
   | { readonly kind: 'disagree' };
 
 /** The one swap point: today two public providers (`previewSource`); later a server or a vendor. */

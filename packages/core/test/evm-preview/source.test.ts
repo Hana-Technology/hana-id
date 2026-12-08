@@ -68,9 +68,9 @@ describe('previewSource', () => {
     expect(await run(pair({}, { latest: 1009n, headers }))).toEqual({ kind: 'unavailable', why: 'stale' });
   });
 
-  it('a different block N (another chain view): disagree', async () => {
+  it('a different block N (a reorganisation, a lagging provider, another chain view): stale, not disagree', async () => {
     const other = new Map([...world().headers].map(([n, h]) => [n, { ...h, hash: header(n, 'c').hash }]));
-    expect(await run(pair({}, { headers: other }))).toEqual({ kind: 'disagree' });
+    expect(await run(pair({}, { headers: other }))).toEqual({ kind: 'unavailable', why: 'stale' });
   });
 
   it('one provider moves one wei more: disagree', async () => {
@@ -90,9 +90,11 @@ describe('previewSource', () => {
     expect(await run(pair({ user: { ...oog, message: 'execution failed' }, dialect: 'anvil' }))).toMatchObject({ kind: 'reverted', why: 'out_of_gas' });
   });
 
-  it('insufficient funds (the spec\'s -38014, geth\'s -32000, anvil\'s -32003): would fail, short of funds', async () => {
-    for (const [code, message] of [[-38014, 'insufficient funds for gas * price + value'], [-32000, 'insufficient funds for gas * price + value'], [-32003, 'Insufficient funds for gas * price + value']] as const) {
-      expect(await run(pair({ user: { kind: 'error', code, message } }))).toEqual({ kind: 'reverted', baseBlock: 1000n, why: 'insufficient_funds' });
+  it('insufficient funds (the spec\'s -38014, geth\'s -32000, anvil\'s -32003): would fail, short of funds, only when the message names the user', async () => {
+    for (const code of [-38014, -32000, -32003]) {
+      const named = `insufficient funds for gas * price + value: address ${USER} have 0 want 1`;
+      expect(await run(pair({ user: { kind: 'error', code, message: named } }))).toEqual({ kind: 'reverted', baseBlock: 1000n, why: 'insufficient_funds' });
+      expect(await run(pair({ user: { kind: 'error', code, message: 'Insufficient funds for gas * price + value' } }))).toEqual({ kind: 'unavailable', why: 'refused' });
     }
   });
 

@@ -2,10 +2,13 @@
 // MAX_CALLS_PER_ENDPOINT calls:
 //
 //   1. its latest block. The lower of the two numbers is the base block N (more than MAX_BLOCK_GAP apart: nothing)
-//   2. block N, only from the provider that was ahead. Both must report exactly the same block N (else they disagree)
+//   2. block N, only from the provider that was ahead. Both must report exactly the same block N, else "stale": a
+//      reorganisation or a lagging provider is ordinary, and one provider can always cause it, so it is quiet
 //   3. round 1: in one simulated block on N, the reader (the coin and Journear's listed tokens for the chain), the
 //      user's transaction, the reader again (request.ts). Its logs nominate further tokens (discover.ts)
-//   4. round 2, only when either provider's logs nominated a token not yet read: the same with those tokens too
+//   4. round 2, only when either provider's logs nominated a token not yet read: the same with those tokens too.
+//      More than MAX_TOKENS: "too many" only when EACH provider's own nominations are over it; when only their union
+//      is (one provider nominating tokens the other doesn't), nothing: one provider can't force the amber line
 //
 // The two providers' runs are then combined by agree.ts. `run` never rejects: every failure is an `unavailable` run.
 import type { DecodedEvmTx } from '../decode/evm.ts';
@@ -49,7 +52,8 @@ export class Endpoint {
     const id = ++this.calls;
     let text: string;
     try {
-      text = await this.t.send(method(id), signal);
+      // Raced against the signal: a transport that ignores it can't hold the run past the window's time limit.
+      text = await untilAborted(this.t.send(method(id), signal), signal);
     } catch {
       throw new Stop(signal.aborted ? 'timeout' : 'network');
     }
@@ -67,9 +71,28 @@ export class Endpoint {
 
   async round(plan: RoundPlan, tokens: readonly string[], signal: AbortSignal): Promise<RoundOutcome> {
     const answer = await this.call((id) => roundBody(id, plan, tokens), signal);
-    if ('error' in answer) return classifyError(answer.error);
+    if ('error' in answer) return classifyError(answer.error, plan.user);
     return readRound(parseSimulation(answer.result, roundGasLimits(plan, tokens)), plan, tokens);
   }
+}
+
+/** `p`, or a rejection as soon as `signal` aborts (whichever comes first). */
+function untilAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new Error('aborted'));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error('aborted'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    p.then(
+      (v) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(v);
+      },
+      (e: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(e);
+      },
+    );
+  });
 }
 
 /** Both providers' step, side by side; the first failure stops the run. */
@@ -87,7 +110,7 @@ const sameHeader = (a: BlockHeader, b: BlockHeader): boolean =>
 function asRun(o: RoundOutcome, baseBlock: bigint): PreviewRun {
   if (o.kind === 'unavailable') return o;
   if (o.kind === 'failed') return { kind: 'reverted', baseBlock, why: o.why, ...(o.reason === undefined ? {} : { reason: o.reason }) };
-  return { kind: 'ok', baseBlock, gasUsed: o.gasUsed, feePaidWei: o.feePaidWei, deltas: o.deltas };
+  return { kind: o.unmeasured ? 'partial' : 'ok', baseBlock, gasUsed: o.gasUsed, feePaidWei: o.feePaidWei, deltas: o.deltas };
 }
 
 /** Journear's listed tokens on the chain (tokens, not collectibles), lowercase, sorted. */
@@ -135,39 +158,49 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
       const own = latest[eps.indexOf(e)] as BlockHeader;
       return own.number === n ? Promise.resolve(own) : e.header(n, signal);
     });
-    if (!sameHeader(ha, hb)) return { kind: 'disagree' };
+    if (!sameHeader(ha, hb)) return { kind: 'unavailable', why: 'stale' };
 
     const tx = req.tx as DecodedEvmTx & { readonly to: string };
     if (tx.gasLimit + 2n * readerGas(MAX_TOKENS) > ha.gasLimit) return { kind: 'unavailable', why: 'unsupported' };
     const user = req.from.toLowerCase();
+    // The user as the block's fee recipient would get their own call's tip back: a false coin "in" row.
+    if (ha.miner === user) return { kind: 'unavailable', why: 'unsupported' };
     const fresh = (n: number): string => {
       const b = random(n);
       if (!(b instanceof Uint8Array) || b.length !== n) throw new Stop('unsupported');
       return toHex0x(b);
     };
-    const reader = fresh(20);
+    const readers = [fresh(20), fresh(20)] as const;
     const helper = fresh(20);
     const prevRandao = fresh(32);
-    // The reader's two random addresses can't be the user, the callee or each other (a 2^-160 chance, refused anyway).
-    const taken = new Set([user, tx.to.toLowerCase()]);
-    if (taken.has(reader) || taken.has(helper) || reader === helper) return { kind: 'unavailable', why: 'unsupported' };
-    const plan: RoundPlan = { chainId: req.chainId, user, tx, base: ha, blockSeconds, prevRandao, reader, helper };
+    // The three random addresses can't be the user, the callee, the fee recipient or each other (a 2^-160 chance,
+    // refused anyway).
+    const ours = [...readers, helper];
+    const taken = new Set([user, tx.to.toLowerCase(), ha.miner]);
+    if (ours.some((a) => taken.has(a)) || new Set(ours).size !== ours.length) return { kind: 'unavailable', why: 'unsupported' };
+    const plan: RoundPlan = { chainId: req.chainId, user, tx, base: ha, blockSeconds, prevRandao, readers, helper };
 
     // 3. Round 1: the coin and the listed tokens.
     if (listed.length > MAX_TOKENS) return { kind: 'too_many', baseBlock: n };
     const [ra, rb] = await both(eps, (e) => e.round(plan, listed, signal));
     if (ra.kind !== 'ok' || rb.kind !== 'ok') return agreeRuns(asRun(ra, n), asRun(rb, n));
-    const extra = [...new Set([...ra.nominated, ...rb.nominated])].filter((t) => !listed.includes(t));
+    const ownExtra = (o: { readonly nominated: readonly string[] }) => o.nominated.filter((t) => !listed.includes(t));
+    const extra = [...new Set([...ownExtra(ra), ...ownExtra(rb)])];
     if (extra.length === 0) return agreeRuns(asRun(ra, n), asRun(rb, n));
 
     // 4. Round 2: the nominated tokens too.
     const tokens = [...listed, ...extra];
-    if (tokens.length > MAX_TOKENS) return { kind: 'too_many', baseBlock: n };
+    if (tokens.length > MAX_TOKENS) {
+      // Too many only when each provider is over the cap on its own; otherwise one of them nominated tokens the other
+      // didn't (their logs differ), which alone can't be allowed to turn into the amber line.
+      const over = (o: { readonly nominated: readonly string[] }) => listed.length + new Set(ownExtra(o)).size > MAX_TOKENS;
+      return over(ra) && over(rb) ? { kind: 'too_many', baseBlock: n } : { kind: 'unavailable', why: 'malformed' };
+    }
     const [sa, sb] = await both(eps, (e) => e.round(plan, tokens, signal));
-    for (const s of [sa, sb]) {
+    for (const [s, r] of [[sa, ra], [sb, rb]] as const) {
       if (s.kind === 'unavailable') return s;
-      // The same call on the same state: it can't fail now or nominate a token it didn't before.
-      if (s.kind !== 'ok' || s.nominated.some((t) => !tokens.includes(t))) throw new Malformed('round 2 differs from round 1');
+      // The same call on the same state: it can't fail now, nominate a token it didn't before or change its logs.
+      if (s.kind !== 'ok' || s.unmeasured !== r.unmeasured || s.nominated.some((t) => !tokens.includes(t))) throw new Malformed('round 2 differs from round 1');
     }
     return agreeRuns(asRun(sa, n), asRun(sb, n));
   }

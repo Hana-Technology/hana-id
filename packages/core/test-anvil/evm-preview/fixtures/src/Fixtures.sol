@@ -183,3 +183,60 @@ contract Reverter {
         while (gasleft() > 0) n++;
     }
 }
+
+/// A minimal collectible with ERC-721's events (security review of PR 230): `transferFrom` moves item `id` (a
+/// 4-topic Transfer), `setApprovalForAll` names an operator, and `grant` does the same under a name no decoder knows.
+/// The engine reads no collectible's balance: a run that logs these is partial, never "nothing found".
+contract Collectible {
+    mapping(uint256 => address) public ownerOf;
+    mapping(address => mapping(address => bool)) public isApprovedForAll;
+
+    event Transfer(address indexed from, address indexed to, uint256 indexed id);
+    event ApprovalForAll(address indexed owner, address indexed operator, bool approved);
+
+    function mint(address to, uint256 id) external {
+        ownerOf[id] = to;
+        emit Transfer(address(0), to, id);
+    }
+
+    function transferFrom(address from, address to, uint256 id) external {
+        require(ownerOf[id] == from && (msg.sender == from || isApprovedForAll[from][msg.sender]), "not yours");
+        ownerOf[id] = to;
+        emit Transfer(from, to, id);
+    }
+
+    function setApprovalForAll(address operator, bool approved) external {
+        isApprovedForAll[msg.sender][operator] = approved;
+        emit ApprovalForAll(msg.sender, operator, approved);
+    }
+
+    function grant(address operator) external {
+        isApprovedForAll[msg.sender][operator] = true;
+        emit ApprovalForAll(msg.sender, operator, true);
+    }
+}
+
+/// ERC-1155's TransferSingle, from a call no decoder knows (`give`).
+contract MultiToken {
+    mapping(uint256 => mapping(address => uint256)) public held;
+
+    event TransferSingle(address indexed operator, address indexed from, address indexed to, uint256 id, uint256 value);
+
+    function mint(address to, uint256 id, uint256 value) external {
+        held[id][to] += value;
+    }
+
+    function give(address to, uint256 id, uint256 value) external {
+        held[id][msg.sender] -= value;
+        held[id][to] += value;
+        emit TransferSingle(msg.sender, msg.sender, to, id, value);
+    }
+}
+
+/// A token whose "balance" is its reader's origin's coin (security review of PR 230): read twice by one sender, the
+/// first read's fee would make the two reads differ, a change the user's call never made.
+contract OriginToken {
+    function balanceOf(address) external view returns (uint256) {
+        return tx.origin.balance;
+    }
+}

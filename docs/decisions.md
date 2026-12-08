@@ -29102,7 +29102,10 @@ From `next` @ `9abc0486`; not merged, not deployed.
   3. Two providers from different companies must agree before an estimate is shown. If they disagree: an amber line
      and no estimate. If only one answers: nothing beyond "Couldn't try this out first".
   4. When the test run finds nothing changing, the window says so as a quiet line in the Estimate card, always below
-     any red line.
+     any red line. (What holds after the security review of PR 230: only when the run is complete. The engine reads
+     coin and ERC-20 balances only, so there is no preview at all beside a call whose effect isn't a balance, and a
+     run whose logs show an allowance, an operator or a collectible change gets "not every change was measured",
+     never "nothing found".)
   5. Pressing Approve re-checks first, waiting at most 3 seconds, and stops to ask again if the result got worse; if
      the re-check can't run, the approval goes through as pressed.
   6. A free-tier account at a node provider only if a probe shows a gap on Sepolia or Base Sepolia; free tier only;
@@ -29122,7 +29125,7 @@ From `next` @ `9abc0486`; not merged, not deployed.
      fee recipient, `prevRandao` and gas limit, before and after the user's call. A provider that ignores an override
      (a zero `prevRandao`, say) is refused; one on another chain is "chain". Not in the design; added.
   3. **The common base block costs one more call**: the provider that is ahead reads block N, and both must report the
-     same block N (else "disagree"); more than 8 blocks apart is "stale". So at most 4 JSON-RPC calls per provider per
+     same block N (else "disagree"; "stale" since the review, below); more than 8 blocks apart is "stale". So at most 4 JSON-RPC calls per provider per
      run (8 when the window opens, where the design said 6; up to 16 with the re-check of decision 5). Usually 2 or 3.
   4. **Base fee**: N's own base fee, capped at what the transaction may pay (the design: the next block's base fee).
      The next base fee's formula differs by chain (the OP Stack's parameters); N's is within 12.5% of it on L1.
@@ -29147,3 +29150,55 @@ From `next` @ `9abc0486`; not merged, not deployed.
   manifest, the API. `@hana-id/core`'s published types don't change (the module isn't in the build): no release note.
   No new runtime dependency (viem stays a test-only devDependency; no code copied from viem or The Interceptor).
 - Address impact: none. No path, key or derivation changes.
+- 2026-12-08, **after the security review of PR 230** (an independent review: no blockers, two items to fix before
+  merge, smaller ones; each finding reproduced as a failing test first, `packages/core/test/evm-preview/review-230.test.ts`
+  and the anvil lane's "after the security review of PR 230"; fixed on the same branch):
+  1. **"Nothing found" beside approvals and collectibles** (before merge). The gate opened whenever the exact card was
+     absent, which includes `approve` of an unlisted token, a collectible's `transferFrom` and Permit2: the engine
+     reads only coin and ERC-20 balances, so the view said "nothing found" while an unlimited allowance was granted
+     or a collectible left. Fixed both ways: (a) no preview beside calls whose effect isn't a balance (`approve`,
+     `increaseAllowance`, `decreaseAllowance`, `setApprovalForAll`, both `permit`s, Permit2's `approve` and
+     `permit`s, `transferFrom` (ERC-20 or ERC-721: the calldata can't tell), the ERC-721 and ERC-1155 transfers), by
+     selector; (b) a new run kind `partial` and line `not_measured` (amber) when the user's call logs an `Approval` or
+     `ApprovalForAll` by the user, a 4-topic `Transfer`, a `TransferSingle` or `TransferBatch` from or to the user,
+     Permit2's `Approval` or `Permit` by the user, or any of those events in a shape it can't attribute: the rows it
+     measured stay (with the red "more leaving" line if it applies), "nothing found" never shows. Both providers must
+     still agree (complete against partial is "disagree"; round 2 must log the same, else malformed). A hostile
+     contract can still hide an allowance under an unknown name with no standard log: the window's own red line for
+     an unknown call stays.
+  2. **One provider alone could force "too many"** (before merge): the union of both providers' nominations was
+     capped. Now "too many" only when each provider's own nominations are over the cap; when only the union is, the
+     run is unavailable (`malformed`): neither amber line.
+  3. **"Short of funds" blamed on the user without knowing which call failed**: now only when the provider's message
+     names the user's address (geth's does; the spec's and anvil's texts don't, so those are `refused`, the quiet
+     line). Each read's sender is funded with headroom (0.1 of the coin, an override only) so an L1 data fee charged
+     in a simulation can't fail it: unverified against real op-geth until the probe is run.
+  4. **A token could tell the before read from the after read** through `BALANCE(ORIGIN)` (the first read's fee
+     lowered the one sender's balance). Now two fresh senders, each funded for exactly its own call plus the same
+     headroom, so both reads see the same origin balance (an `OriginToken` fixture on anvil shows no row on a coin
+     send).
+  5. **`BLOBBASEFEE`**: anvil's `eth_simulateV1` takes no override for it (it refuses a `blobBaseFee` key), so it is
+     not overridden: the reader now reads it (word 8) and the engine checks it is not zero and the same in both reads.
+     Not checked: that it equals what the real next block would have (the node computes it for the simulated block).
+  6. **The user as the base block's fee recipient** would see their own tip come back as a false coin "in" row:
+     unavailable.
+  7. **A transport that ignores the abort signal** could hold the run: each call is now raced against the signal.
+  8. **Base blocks that differ** between the providers (another hash at the same height: a reorganisation, a lagging
+     provider) are now unavailable (`stale`, quiet), not the amber "disagree": one provider can always cause it.
+     This doesn't let a provider turn a real disagreement into a quiet line in any way it couldn't before: it could
+     already make any run unavailable (time out, answer malformed), and in every case no estimate rows are shown and
+     the window's own warnings stay; "disagree" stays for the same block with different results.
+  9. **The probe** now also tries a second burn-address transaction paying exactly the latest block's base fee (no
+     tip): the coin must fall by exactly the fee the engine counts, with a non-zero `baseFeePerGas` override, and the
+     reads must not fail. Tried only when the burn address holds enough coin for the fee (the engine never overrides
+     the sender's balance; it says so otherwise). Still nothing of a user's; still not run against a public endpoint
+     here.
+  10. **Test gaps** the review's mutations found: a token only provider B nominates; the out-of-gas rule's "no return
+      data" clause; the block-N number check; a one-row "maybe more" card of a token or of coin arriving; the import
+      scan now also sees double-quoted, dynamic and side-effect imports and `require`. The review's mutation "the fee
+      at N's base fee, not capped" is equivalent (the cap is applied before both prices).
+  11. Docs: `security.md` now says http is allowed to the loopback only, besides https.
+  - Residual risks the review named, unchanged: two colluding providers can still show a false estimate; real-node
+    behaviour is unverified until a person runs the probe: `gasUsed` after refunds, an L1 data fee in a simulation,
+    `BLOCKHASH` and `BLOBBASEFEE` inside a simulated block on op-geth and geth.
+  - Address impact: none.

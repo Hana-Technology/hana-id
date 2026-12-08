@@ -56,6 +56,8 @@ export interface World {
     | { kind: 'revert'; gasUsed: bigint; returnData: string; message: string }
     | { kind: 'error'; code: number; message: string };
   dialect: 'geth' | 'anvil';
+  /** BLOBBASEFEE inside the simulated block (the node's own; not overridden). */
+  blobBaseFee: bigint;
 }
 
 export function world(over: Partial<World> = {}): World {
@@ -70,6 +72,7 @@ export function world(over: Partial<World> = {}): World {
     unreadable: new Set(),
     user: { kind: 'ok', gasUsed: 50_000n, logs: [] },
     dialect: 'geth',
+    blobBaseFee: 1n,
     ...over,
   };
 }
@@ -134,6 +137,7 @@ export function answer(world: World, body: string): Json {
       word(o.feeRecipient as string).slice(2),
       (o.prevRandao as string).slice(2),
       w(BigInt(o.gasLimit as string)),
+      w(world.blobBaseFee),
       w(bal('native', after)),
       ...tokens.flatMap((t) => (world.unreadable.has(t) ? [w(0n), w(0n)] : [w(1n), w(bal(t, after))])),
     ].join('');

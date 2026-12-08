@@ -33,6 +33,46 @@ export function nominateTokens(logs: readonly SimLog[], user: string): string[] 
   return out;
 }
 
+/**
+ * Events of changes the engine doesn't measure (it reads only coin and ERC-20 balances), each with the topic count of
+ * its standard shape and the topics (by index) that name an account of the user's: a log of one of these events that
+ * names the user there, or that doesn't have the standard shape (it can't be attributed), means the run is partial.
+ * The topics are keccak256 of the signatures (test/evm-preview/review-230.test.ts checks them).
+ */
+const UNMEASURED_EVENTS: readonly { readonly topic: string; readonly topics: readonly number[]; readonly user: readonly number[] }[] = [
+  // ERC-20 Approval(owner, spender, value) has 3 topics, ERC-721 Approval(owner, approved, tokenId) 4: the owner.
+  { topic: '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925', topics: [3, 4], user: [1] },
+  // ApprovalForAll(owner, operator, approved) (ERC-721, ERC-1155): the owner.
+  { topic: '0x17307eab39ab6107e8899845ad3d59bd9653f200f220920489ca2b5937696c31', topics: [3], user: [1] },
+  // ERC-721 Transfer(from, to, tokenId): 4 topics (3 is ERC-20's, measured; any other count can't be attributed).
+  { topic: TRANSFER_TOPIC, topics: [3, 4], user: [1, 2] },
+  // ERC-1155 TransferSingle(operator, from, to, id, value) and TransferBatch(operator, from, to, ids, values).
+  { topic: '0xc3d58168c5ae7397731d063d5bbf3d657854427343f4c083240f7aacaa2d0f62', topics: [4], user: [2, 3] },
+  { topic: '0x4a39dc06d4c0dbc64b70af90fd698a233a518aa5d07e595d983b8c0526c8f7fb', topics: [4], user: [2, 3] },
+  // Permit2's Approval(owner, token, spender, amount, expiration) and Permit(owner, token, spender, amount,
+  // expiration, nonce): the owner.
+  { topic: '0xda9fa7c1b00402c17d0161b249b1ab8bbec047c5a52207b9c112deffd817036b', topics: [4], user: [1] },
+  { topic: '0xc6a377bfc4eb120024a8ac08eef205be16b817020812c73223e81d1bdb9708ec', topics: [4], user: [1] },
+];
+
+/**
+ * Whether the user's call logged a change the engine doesn't measure: an allowance or operator granted by the user, a
+ * collectible or multi-token moving from or to the user, or a log of one of those events it can't attribute (another
+ * number of topics). The coin's synthetic logs are left out; a 3-topic Transfer is ERC-20's (nominateTokens).
+ */
+export function unmeasuredChange(logs: readonly SimLog[], user: string): boolean {
+  const me = word(user);
+  for (const log of logs) {
+    if (log.address === NATIVE_LOG_ADDRESS) continue;
+    const event = UNMEASURED_EVENTS.find((e) => e.topic === log.topics[0]);
+    if (!event) continue;
+    if (!event.topics.includes(log.topics.length)) return true;
+    if (event.topic === TRANSFER_TOPIC && log.topics.length === 3) continue;
+    if (event.user.some((i) => log.topics[i] === me)) return true;
+  }
+  return false;
+}
+
 /** Error(string)'s selector. */
 const ERROR_SELECTOR = '08c379a0';
 

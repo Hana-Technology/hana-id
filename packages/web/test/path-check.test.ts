@@ -74,7 +74,7 @@ describe('confirmPath', () => {
   });
 });
 
-describe('confirmPath reads both providers in parallel (the second provider is slow: rpc.testnet.near.org, ~3.3 s)', () => {
+describe('confirmPath reads both providers in parallel (a slow second provider: rpc.testnet.near.org took ~3.3 s; sandbox-dev used it until D977)', () => {
   type Log = { name: string; at: 'start' | 'end' }[];
   /** A provider whose reads take `ms` each and log when they start and end. */
   const timed = (name: string, ms: number, log: Log, views: Record<string, unknown> = honest): ViewRead => {

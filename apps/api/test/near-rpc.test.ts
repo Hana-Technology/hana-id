@@ -13,6 +13,7 @@ import {
   invalidNonce,
   isDefiniteRejection,
   isExpired,
+  isTimeout,
   isTransient,
   nearRpc,
   rpcEndpoints,
@@ -126,6 +127,30 @@ describe('failover: a JSON-RPC answer is final, an error answer included', () =>
     const { calls } = stubRpc({ [A]: [jsonrpc({ result: failure })], [B]: [jsonrpc({ result: { status: { SuccessValue: '' } } })] });
     expect(await rpcOf([A, B]).txStatus('h', 'relayer.test')).toEqual(failure);
     expect(urlsOf(calls)).toEqual([A]);
+  });
+});
+
+describe('dRPC\'s free-plan timeout (sandbox-dev\'s first API fallback since D977)', () => {
+  // Measured 2026-12-08: near-testnet.drpc.org ends any request still open after about 2 s (an unknown transaction's
+  // EXPERIMENTAL_tx_status at EXECUTED_OPTIMISTIC: 408 after 2.07 s) with this body, not NEAR's TIMEOUT_ERROR shape.
+  const drpcTimeout = () => Response.json({ id: 'hana-id-api', jsonrpc: '2.0', error: { message: 'Request timeout on the free plan, please upgrade to paid plan', code: 30 } }, { status: 408 });
+
+  it('is a JSON-RPC answer: final, no failover (as a node\'s TIMEOUT_ERROR at 408)', async () => {
+    const { calls } = stubRpc({ [A]: [drpcTimeout()], [B]: [jsonrpc({ result: { status: { SuccessValue: '' } } })] });
+    const err = await rpcOf([A, B]).txStatus('h', 'relayer.test').catch((e: unknown) => e);
+    expect(urlsOf(calls)).toEqual([A]);
+    expect(err).toBeInstanceOf(RpcError);
+    expect((err as RpcError).httpStatus).toBe(408);
+  });
+
+  it('is a "not yet" to every caller: transient and a timeout (polled by hash), never a definite rejection', async () => {
+    stubRpc({ [A]: [drpcTimeout()] });
+    const err = await rpcOf([A]).sendTx(new Uint8Array([1, 2, 3]), 'EXECUTED_OPTIMISTIC').catch((e: unknown) => e);
+    expect(isTransient(err)).toBe(true);
+    expect(isTimeout(err)).toBe(true);
+    expect(isDefiniteRejection(err)).toBe(false);
+    expect(invalidNonce(err)).toBeNull();
+    expect(isExpired(err)).toBe(false);
   });
 });
 

@@ -34,6 +34,16 @@ before the passkey contract work reaches its piece 3, with the same three inputs
 design below still applies if B is chosen. The [Words only](#words-only-with-no-fingerprint) note was not part of
 this decision.
 
+**2026-12-08, later: the timings measured again (D977).** Five fresh Google sign-ins by the Tech Lead on the deployed
+demo took a median **14.3 s** from the token to the addresses, not the 7 s this spec assumed: `verify` 2.2 s, then
+`chain` 12.3 s, of which 7.5 s is `POST /v1/login` and about 4.7 s comes before it. For a sign-in that opens a linked
+wallet (a member), that 4.7 s is mostly one read of both NEAR providers side by side (`confirmPath`), which waited for
+sandbox-dev's slow second provider, `rpc.testnet.near.org` (3.2 to 3.7 s a read). The second provider is being
+swapped to dRPC (about 0.25 s). So **B's early result is not "about 1 second" after the token**: with a fast second
+provider it would come roughly 6.6 s after the token on today's flow, and an estimated 3 to 4 s once the slow read is
+gone, against about 14 s for today's whole sign-in (the main session's estimates from those stages, not measured).
+B or nothing stays undecided.
+
 If it is taken up, this file becomes the source of truth for the build once approved. Reference docs
 (`architecture.md`, `security.md`, `contract-interface.md`, `api.md`, `integration.md`, `operations.md`,
 `playbooks.md`) are updated in the same branches as the code, not now.
@@ -288,7 +298,9 @@ Verified against the code [code], `origin/next` @ `39678870`:
   separately, waits for every answer, and refuses unless both agree (`packages/web/src/path-check.ts:73-101`;
   `packages/web/src/near-call.ts:68-70` `independentEndpoints`, `:85-89` `nearCallAt`).
 - **The two providers on sandbox-dev are `https://test.rpc.fastnear.com` and `https://rpc.testnet.near.org`**
-  (`envs/sandbox-dev.json:30-31`). The repo's own notes say one operator runs both: the manifest schema's comment says
+  (`envs/sandbox-dev.json:30-31`). *(2026-12-08, D977: the second becomes dRPC's `https://near-testnet.drpc.org`,
+  about 0.25 s a read against 3.2 to 3.7 s; dRPC routes each request to one of several node providers, and whether
+  any of them is FastNear's is not verified. The rest of this bullet describes the code as read.)* The repo's own notes say one operator runs both: the manifest schema's comment says
   "a different domain is no proof (rpc.testnet.near.org is run by FastNear)" (`packages/env/src/schema.ts:352-362`),
   and D900 records "sandbox-dev's are one operator today". The Tech Lead accepted one operator on testnet for the
   existing two-provider checks (D903); off testnet the schema requires two different named operators
@@ -892,7 +904,10 @@ variant: see [Words only, with no fingerprint](#words-only-with-no-fingerprint).
 ## What each surface shows, and when
 
 Times are from the moment the vault has verified the token ("the sign-in is recognised"). Today that moment is
-followed by about 1.4 s of checks, then about 5.8 s of NEAR and the MPC.
+followed by about 1.4 s of checks, then about 5.8 s of NEAR and the MPC. [Measured again 2026-12-08 (D977), five
+sign-ins of one account on sandbox-dev's demo: about 4.7 s of reads before `POST /v1/login` (for a linked wallet,
+mostly waiting for the slow second NEAR provider, now being replaced), then 7.5 s for the call itself, of which the
+server waited 5.9 s for NEAR and the MPC.]
 
 In an environment with an email issuer (sandbox-dev, and any environment that offers email sign-in), which is the
 normal case:
@@ -900,7 +915,7 @@ normal case:
 | When | The sign-in window (Journear's own page) | The partner's page (SDK) |
 |---|---|---|
 | 0 s | "Finishing sign-in…", as today | `loginProgress: token`, as today |
-| The real sign-in reaches `chain`, and the check has a result for the same path (≈ 0.5–1.5 s) [estimate; to measure] | **A returning wallet:** "Loading your wallet" and the short addresses. **A first sign-in:** "Creating your wallet". No result, or another path: "Finishing sign-in…" stays | `loginProgress: chain`, as today. SDK 0.6.0 and later: then `wallet_found` or `wallet_new`. **No address, and no part of one.** Older SDKs: nothing new |
+| The real sign-in reaches `chain`, and the check has a result for the same path (≈ 0.5–1.5 s) [estimate; to measure. 2026-12-08 (D977): the stages measured that day put this roughly 6.6 s after the token with a fast second provider, an estimated 3 to 4 s once the slow read is gone] | **A returning wallet:** "Loading your wallet" and the short addresses. **A first sign-in:** "Creating your wallet". No result, or another path: "Finishing sign-in…" stays | `loginProgress: chain`, as today. SDK 0.6.0 and later: then `wallet_found` or `wallet_new`. **No address, and no part of one.** Older SDKs: nothing new |
 | until the key arrives (≈ 7 s) | the same | status `logging_in`; no address anywhere |
 | the key confirms | the vault's last word; the window closes, as today | `loginProgress: done`, `accountsChanged`, `login()` resolves with the addresses: today's |
 | the key disagrees | the failure message | `login()` rejects, `wallet_check_failed` |

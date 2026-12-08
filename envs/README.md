@@ -167,9 +167,15 @@ owner proposal on chain and a watchdog pin change.
 provider. The vault and the export window read from it (session re-syncs, the login's registry check, transaction
 polling) only when `rpc` errors or doesn't answer within 8 s; each read's answer comes from one endpoint. It is built
 into the pages and joins `rpc` in their CSP (`NEAR_RPC_FALLBACK` in the generated Worker configs), so a change needs
-`gen`, a page build and a redeploy of the API and both page Workers (`docs/decisions.md` D65). sandbox-dev uses
-`https://rpc.testnet.near.org` (primary `test.rpc.fastnear.com`; the fallback answered in ~3.5 s when probed, slow but
-fine for a fallback). Both are run by one operator, FastNear: a different domain is no proof of a different operator.
+`gen`, a page build and a redeploy of the API and both page Workers, and it reaches the email issuer, the admin, the
+watchdog and the demo and stamps sites too: run `pnpm deploy:env` (`docs/decisions.md` D65). It is also the second
+provider of every "both providers agree" check, which waits for the slower of the two, so pick a fast one that answers
+browsers (CORS). sandbox-dev uses `https://near-testnet.drpc.org`, dRPC's free endpoint, since D977 (2026-12-08):
+about 0.25 s a read from Malaysia, against 3.2 to 3.7 s for `https://rpc.testnet.near.org`, its value before (primary
+`test.rpc.fastnear.com`, about 0.23 s). dRPC's free plan ends a request after about 2 s (HTTP 408) and allows 25
+requests a second by its own page. `rpc.testnet.near.org` is run by FastNear, as `rpc` is: a different domain is no
+proof of a different operator. That dRPC is another operator than FastNear is assumed, not verified: dRPC routes each
+request to one of several node providers.
 
 `rpcOperator`, `rpcFallbackOperator` (optional on testnet, required on a production network; D903): who runs `rpc` and
 `rpcFallback`, the company or project operating each endpoint as its own terms name it ("FastNear"), not the domain;
@@ -193,8 +199,9 @@ synced block), never for an answer, a JSON-RPC error included. Unset, the API fa
 the API reads it (`NEAR_RPC_FALLBACKS` in its generated config): a change needs the API's `gen` and a redeploy, no page
 build. Every provider listed is trusted like `rpc` for the API's views whenever the ones before it fail, so list only
 providers you would accept as `rpc`; keep provider API keys out of these URLs (the manifest is committed). sandbox-dev:
-`https://rpc.testnet.near.org`, then `https://near-testnet.drpc.org` (both answered `status` with `chain_id` testnet and
-the signer's `view_account` when added, 2026-11-06).
+`https://near-testnet.drpc.org`, then `https://rpc.testnet.near.org` last (D977, 2026-12-08; the other way round before:
+both answered `status` with `chain_id` testnet and the signer's `view_account` when added, 2026-11-06). The API's
+first two endpoints are also the passkey pair, read side by side (D972): fastnear and dRPC.
 
 `apiRpcFallbackOperators` (optional on testnet; on a production network required with `apiRpcFallbacks`; D903): who runs
 each `apiRpcFallbacks` URL, one name per URL in the same order. They may share an operator with `rpc` (the API only

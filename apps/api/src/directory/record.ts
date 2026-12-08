@@ -24,7 +24,9 @@
 //   8. one D1 batch: the user (the path's account root, D312), both wallets, the root's identity row, and on a scope
 //      marked as shared the person's row for this app (`end_user_apps`, migration 0030, D919); then the NEAR
 //      wallet, its own statement (D756): before migration 0019 its CHECK refuses 'near', and that must not cost the
-//      Stellar and EVM rows. The answer says whether it landed (`near: true | false`, only when the body had one).
+//      Stellar and EVM rows. The answer says whether it landed (`near: true | false`, only when the body had one);
+//   9. instant sign-in (D982, fingerprints/rows.ts), only with the env's switch on, key index 0, the salt key set and
+//      a v5 contract: a `pending` fingerprint row per chain written, and the answer's `fingerprints` (else unchanged).
 //
 // No single-use marker: a replay of a whole request within the window rewrites the same rows with the same times, so
 // it changes nothing, and outside it is `stale_record`. The vault sends it in the background, never awaited by the
@@ -48,6 +50,7 @@ import { readJson } from '../http.ts';
 import { checkChainSession } from '../identity/token.ts';
 import { vaultApp, vaultLimits } from '../vault/endpoints.ts';
 import { log } from '../log.ts';
+import { fingerprintRowsAfterRecord } from '../fingerprints/rows.ts';
 import { directoryUser, identityKeyHex, noteDirectoryUnavailable, upsertIdentity, upsertUser, upsertUserApp, upsertWallet, userAppIds, writeDirectory } from './store.ts';
 
 export const WALLET_RECORD_ENDPOINT = '/v1/wallets/record';
@@ -177,8 +180,20 @@ export async function handleWalletRecord(request: Request, env: Env, requestId: 
   );
   if (!written) return reject(ctx, 503, 'directory_write_failed', 'Could not record the wallets, try again later');
   lap(ctx, 'insert');
-  if (!req.wallets.near) return done(ctx, 200, { recorded: true });
-  if (nearCode) return done(ctx, 200, { recorded: true, near: false, nearCode });
+  // Instant sign-in's step 2 (D982, fingerprints/rows.ts): the `pending` fingerprint rows of the chains this record
+  // proved and wrote, and the wallet's rows in the answer. Off (the env's switch, key index, salt key or a v4 contract)
+  // it adds nothing and the answer is exactly as before.
+  const answer = async (body: Record<string, unknown>, nearLanded: boolean): Promise<Response> => {
+    const fingerprints = await fingerprintRowsAfterRecord(
+      env,
+      { userId: user.internalId, path: req.path, keyIndex, addresses: { stellar: addresses.stellar, evm: addresses.evm, ...(nearLanded ? { near: addresses.near } : {}) }, now },
+      { requestId, endpoint: ctx.endpoint, appId: app.id },
+    );
+    if (fingerprints) lap(ctx, 'fingerprints');
+    return done(ctx, 200, fingerprints ? { ...body, fingerprints } : body);
+  };
+  if (!req.wallets.near) return answer({ recorded: true }, false);
+  if (nearCode) return answer({ recorded: true, near: false, nearCode }, false);
   // NEAR on its own (D756): refused by the CHECK until migration 0019 is applied, without undoing the rows above; a
   // concurrent second account for this user and key index meets 0019's unique index (D762).
   try {
@@ -188,10 +203,10 @@ export async function handleWalletRecord(request: Request, env: Env, requestId: 
     const code: NearRefusal = /CHECK constraint/u.test(text) ? 'no_migration_0019' : /UNIQUE constraint/u.test(text) ? 'near_account_mismatch' : 'internal';
     log({ event: code === 'near_account_mismatch' ? 'directory_near_conflict' : 'directory_near_unrecorded', requestId, endpoint: ctx.endpoint, appId: app.id, code }, code === 'near_account_mismatch' ? 'error' : 'warn');
     lap(ctx, 'near');
-    return done(ctx, 200, { recorded: true, near: false, nearCode: code });
+    return answer({ recorded: true, near: false, nearCode: code }, false);
   }
   lap(ctx, 'near');
-  return done(ctx, 200, { recorded: true, near: true });
+  return answer({ recorded: true, near: true }, true);
 }
 
 /** Why a NEAR record wasn't written (the answer's `nearCode`, D756, D762). */

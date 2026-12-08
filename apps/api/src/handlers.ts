@@ -1,4 +1,5 @@
 // Request handlers: app endpoints (publishable key + origin), owner actions (OIDC proof in args), health.
+import { earlyAddressesOn, instantSigninOn } from './fingerprints/settings.ts';
 import { type DeliveredLabel, deliveredLabels } from './labels/deliver.ts';
 import { type OtherApps, readOtherApps } from './other-apps.ts';
 import { type Settled, earlyRead, settle, useEarly } from './settle.ts';
@@ -362,9 +363,22 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
       if (ctx.phases) ctx.phases[phase] = Math.max(ctx.phases[phase] ?? 0, Date.now() - from);
       return r;
     });
+  const vaultRead = !!env.VAULT_ORIGIN && request.headers.get('origin') === env.VAULT_ORIGIN;
+  // D982: on the vault's read the settings statement also reads instant sign-in's two switches (no statement more).
+  let earlyAddresses: true | undefined;
+  let instantSignin: true | undefined;
   const settingsRead = timed(
     'settings',
-    Promise.all([getSettingsRow(env.DB, app.id).then((row) => (row ? effectiveSettings(row, app.id, Date.now()) : null)), appLoginMethods(env.DB, app.id), appIdentityEmail(env.DB, app.id), mainnetDemoOn(env, app)]),
+    Promise.all([
+      getSettingsRow(env.DB, app.id, { earlyAddresses: vaultRead }).then((row) => {
+        earlyAddresses = earlyAddressesOn(row);
+        instantSignin = instantSigninOn(row);
+        return row ? effectiveSettings(row, app.id, Date.now()) : null;
+      }),
+      appLoginMethods(env.DB, app.id),
+      appIdentityEmail(env.DB, app.id),
+      mainnetDemoOn(env, app),
+    ]),
   );
   const web = app.google_web_client_id;
   const scopeRead = settle(getScope(env, app.scope_id));
@@ -420,7 +434,6 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
         });
   // D894: partner labels in force for this app, only on the vault's own read and only with the manifest switch on; read
   // from D1 on every request (a staff switch or block is in the next read). A failed read leaves the field out.
-  const vaultRead = !!env.VAULT_ORIGIN && request.headers.get('origin') === env.VAULT_ORIGIN;
   const labelsRead: Promise<DeliveredLabel[] | undefined> = vaultRead ? timed('labels', deliveredLabels(env, app.id, Date.now())).then((r) => (r.ok ? r.value : undefined)) : Promise.resolve(undefined);
   // D912: the other apps that use this app's wallet, only on the vault's own read (never a partner page's, which must not
   // learn them), from D1 on every request. A failed read leaves the field out, which the vault takes as no answer (it
@@ -488,6 +501,12 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
       ...(partnerLabels ? { partnerLabels } : {}),
       // D912: only on the vault's read; `count` 0 when the app is alone on its scope.
       ...(otherApps ? { otherApps } : {}),
+      // D982: instant sign-in's early addresses, only on the vault's read with the app's and the env's switches on
+      // (fingerprints/settings.ts); otherwise left out, which the vault takes as off.
+      ...(earlyAddresses ? { earlyAddresses } : {}),
+      // D988 point 1: the env's switch alone, so the sign-in window checks and shows early addresses for every app;
+      // `earlyAddresses` above says whether the partner's page gets them too.
+      ...(instantSignin ? { instantSignin } : {}),
     });
   } catch {
     return reject(ctx, 502, 'near_unavailable', 'Could not read the app registry');

@@ -47,6 +47,9 @@ export const APP_CHANGE_KINDS = [
   'suspension.org_cleared',
   'mainnet_demo.on',
   'mainnet_demo.off',
+  // D982: instant sign-in's per-app switch (decision 12's first layer).
+  'early_addresses.on',
+  'early_addresses.off',
   // D894: partner labels (their announcement and cancels are `change.announced` / `change.cancelled`, kind `label_set`).
   'labels.proposed',
   'labels.removed',
@@ -97,6 +100,8 @@ export const ACTION_TITLES: Readonly<Record<string, string>> = {
   'suspension.org_cleared': 'Suspension of all apps lifted',
   'mainnet_demo.on': 'Mainnet demo turned on',
   'mainnet_demo.off': 'Mainnet demo turned off',
+  'early_addresses.on': 'Early addresses turned on',
+  'early_addresses.off': 'Early addresses turned off',
   // Guarded changes.
   'change.proposed': 'Change proposed',
   'change.announced': 'Change announced by email',
@@ -245,6 +250,12 @@ export const SECURITY_EVENT_TITLES: Readonly<Record<(typeof SECURITY_EVENT_KINDS
   // D972: the passkey brakes at POST /v1/login (migration 0039).
   passkey_first_time_high: 'Passkeys: many new passkey sign-ups for one app',
   passkey_verifier_mismatch: 'Passkeys: the contract refused a sign-in the API had accepted',
+  // D982: instant sign-in's records and lookups (migration 0040).
+  fingerprint_mismatch: 'Instant sign-in: a sign-in found a wallet record that its key disagrees with',
+  fingerprint_conflict: 'Instant sign-in: the chain holds a different record than Journear’s',
+  fingerprint_withdrawals_held: 'Instant sign-in: many records reported wrong; later reports held (in a scope, or in every scope) or the feature switched off (the environment)',
+  lookup_budget_exhausted: 'Instant sign-in: the early check’s budget ran out',
+  early_addresses_discarded: 'Instant sign-in: a partner page was told to discard early addresses',
 };
 
 /** A security event's kind in words; an unknown kind reads as its own words. */

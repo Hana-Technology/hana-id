@@ -566,6 +566,52 @@ export function planMainnetDemo(
   return { write, lines: [`mainnet demo: ${current ? 'on' : 'off'} → ${on ? 'on' : 'off'} (immediate; open vaults follow within 10 s)`], warnings };
 }
 
+// ---- instant sign-in's early addresses (D982, decision 12's first layer): `--early-addresses on|off`, alone ----
+
+/** The flag's value, or undefined when it isn't given. */
+export function parseEarlyAddressesArg(args: Args): boolean | undefined {
+  const v = args.str('early-addresses');
+  if (v === undefined) return undefined;
+  if (v !== 'on' && v !== 'off') throw new CliError("--early-addresses must be 'on' or 'off'");
+  return v === 'on';
+}
+
+/** The app's switch (migration 0040), or a failure when the column isn't there yet. */
+export function earlyAddressesSql(appId: string): string {
+  return sql`SELECT early_addresses FROM apps WHERE id = ${appId}`;
+}
+
+export const EARLY_ADDRESSES_NOTE =
+  "Early addresses reach this app's page only while the env's instant sign-in switch is on too (admin <env> instant-signin:status).";
+
+/**
+ * Plans `--early-addresses on|off` (D982): one guarded write (the version and the switch as read) with its
+ * `app_changes` row, like the mainnet demo's. Any env and app kind: the switch only lets the vault send addresses a
+ * later sign-in already confirmed (the env's switch decides whether there are any). Null write when already so.
+ */
+export function planEarlyAddresses(row: SettingsRow, current: boolean, on: boolean, ctx: { now: number; actor?: CliActor; requestId?: string }): SettingsPlan {
+  const warnings = on ? [EARLY_ADDRESSES_NOTE] : [];
+  if (current === on) return { write: null, lines: [`early addresses: already ${on ? 'on' : 'off'}`], warnings };
+  const actor = ctx.actor ?? { id: 'cli' };
+  const requestId = ctx.requestId ?? `cli_${ctx.now}`;
+  const guard = {
+    where: `${sql`id = ${row.id}`} AND ${sql`settings_version = ${row.settings_version}`} AND ${sql`early_addresses = ${current ? 1 : 0}`} AND deleted_at IS NULL`,
+    set: [sql`settings_version = ${row.settings_version + 1}`, sql`early_addresses = ${on ? 1 : 0}`],
+  };
+  const write = settingsWrite(row, guard, { kind: on ? 'early_addresses.on' : 'early_addresses.off', detail: { earlyAddresses: on } }, [], { now: ctx.now, actor, requestId });
+  return { write, lines: [`early addresses: ${current ? 'on' : 'off'} → ${on ? 'on' : 'off'} (immediate; open vaults follow at their next read of the app)`], warnings };
+}
+
+/** The app's early addresses switch, or null when the column isn't there (migration 0040 not applied). */
+function readEarlyAddresses(deps: Pick<AppSettingsDeps, 'd1'>, appId: string): boolean | null {
+  try {
+    const rows = deps.d1(earlyAddressesSql(appId));
+    return Number(rows[0]?.early_addresses ?? 0) === 1;
+  } catch {
+    return null;
+  }
+}
+
 /** The settings as stored and in force, for `app:settings <app>` with no setting flags. */
 export function describeSettings(row: SettingsRow, now: number, openChanges: readonly ChangeRow[] = []): string[] {
   const out = [
@@ -664,7 +710,23 @@ export async function appSettings(m: Manifest, idOrKey: string, args: Args, wher
   const now = deps.now();
   const header = `${row.id} "${row.name}" (scope ${row.scope_id}, ${where})`;
   const openChanges = deps.d1(openChangesSql(row.id)) as unknown as ChangeRow[];
+  const earlyAddresses = parseEarlyAddressesArg(args);
   const mainnetDemo = parseMainnetDemoArg(args);
+  if (earlyAddresses !== undefined) {
+    if (Object.keys(change).length || mainnetDemo !== undefined) throw new CliError('--early-addresses goes alone: set the other settings in another call');
+    if (row.deleted_at !== null) throw new Error(`App ${row.id} is deleted`);
+    const current = readEarlyAddresses(deps, row.id);
+    if (current === null) throw new Error('This env’s D1 has no early_addresses column yet: apply migration 0040 first (docs/operations.md)');
+    const plan = planEarlyAddresses(row, current, earlyAddresses, { now, actor: deps.actor, requestId: deps.newRequestId?.() });
+    for (const w of plan.warnings) deps.log(w);
+    if (plan.write) {
+      const result = deps.d1(writeCommand(plan.write));
+      if (Number(result[result.length - 1]?.committed ?? 0) !== 1) throw new Error(SETTINGS_CHANGED);
+    }
+    deps.log(`${at(now)} app:settings ${header}${plan.write ? '' : ': no change'}`);
+    for (const line of plan.lines) deps.log(`  ${line}`);
+    return;
+  }
   if (mainnetDemo !== undefined) {
     if (Object.keys(change).length) throw new CliError('--mainnet-demo goes alone: set the other settings in another call');
     if (row.deleted_at !== null) throw new Error(`App ${row.id} is deleted`);
@@ -685,6 +747,8 @@ export async function appSettings(m: Manifest, idOrKey: string, args: Args, wher
     for (const line of describeSettings(row, now, openChanges)) deps.log(`  ${line}`);
     const demo = readMainnetDemo(deps, row.id);
     deps.log(`  mainnet demo: ${demo === null ? 'unknown (migration 0013 not applied)' : demo ? 'on (Base and Stellar, up to $9.99 per transaction)' : 'off'}`);
+    const early = readEarlyAddresses(deps, row.id);
+    deps.log(`  early addresses (instant sign-in): ${early === null ? 'unknown (migration 0040 not applied)' : early ? 'on' : 'off'}`);
     return;
   }
   if (row.deleted_at !== null) throw new Error(`App ${row.id} is deleted`);

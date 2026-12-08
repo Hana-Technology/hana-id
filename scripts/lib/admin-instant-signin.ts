@@ -1,0 +1,447 @@
+// admin <env> instant-signin:* (D982; docs/instant-signin-spec.md "Off switches"): the env's instant sign-in switches,
+// in the API's hot D1 (migration 0040), each change one transaction with its append-only audit line
+// (`env_setting_changes`: when, which switch, the new value, who, why).
+//
+//   instant-signin:status                                  the switches, the latest audit lines, the disputed rows
+//   instant-signin:on  --reason "<why>" [--yes]            decision 17's switch on (dry run without --yes)
+//   instant-signin:off --reason "<why>" [--yes]            and off: the API then serves no lookup, writes no row,
+//                                                           relays and confirms nothing (withdrawals still taken)
+//   instant-signin:member-pin --set on|off --reason "<why>" [--yes]   decision 16's member pin rule
+//   instant-signin:release <scope id | *> --reason "<why>" [--yes]   ends a scope's held reports (D986); `*`: every hold
+//   instant-signin:resolve-disputed <scope id | *> --as withdrawn|restored [--support-id <id> | --release]
+//                                                           the scope's disputed records; `--release` then releases its
+//                                                           hold (every hold for `*`) in the same transaction
+//   instant-signin:stop-sending <scope id | *>             confirmed records back to on_chain
+//   instant-signin:replay <scope id> --support-id <id> --chain <chain>   a withdrawal a D1 restore lost, again
+//
+// Held reports (D986, refining decision 19): past a scope's threshold the API holds its reports (`fingerprint_holds`),
+// so each later report makes only its own record `disputed` instead of final (`withdrawn`); every other record keeps
+// working. Past the env-wide spike rule it also holds the env's (`*`) and switches the env off. "Release" ends a
+// scope's held reports: its later reports are final again; `release '*'` ends every hold at once, the env's and every
+// scope's (a scope hold left would set `*` again at the next report while two are fresh). It is refused while the scope
+// (for `*`, any scope) has a `disputed` record (resolve them first), and the check is in the write itself, as is `on`'s.
+// Each release's audit line names the holds it removes, built inside the same write.
+//
+// `on` checks first, refusing with the reason: migration 0040 applied; no `disputed` row (resolve them first, the
+// playbook "Instant sign-in: reports held"); the env's contract has the fingerprint views (a v5 contract); and it
+// releases every hold (the env's `*` and every scope's) in the same transaction, listing them in its dry run and its
+// result. Off never checks anything: it must always work. The
+// API sets the switch off by itself only on the env-wide spike rule; only this command sets it on. Every command that
+// changes records (resolve-disputed, stop-sending, replay) writes one append-only audit line in the same transaction.
+import { formatSupportId, parseSupportId } from '@hana-id/console-core';
+import type { Manifest } from '@hana-id/env';
+import { CliError } from './cli.ts';
+import type { CliActor } from './admin-sql.ts';
+import { sql } from './sql.ts';
+
+export type EnvSwitch = 'instant_signin' | 'member_pin_rule';
+
+export interface InstantSigninDeps {
+  d1: (statement: string) => Record<string, unknown>[];
+  /** True when the env's signer has `get_session_opened` (v5), false when the method is missing; throws when unreadable. */
+  contractHasViews: () => Promise<boolean>;
+  now: () => number;
+  log: (line: string) => void;
+  actor: CliActor;
+  newRequestId: () => string;
+}
+
+const REASON_MAX = 500;
+
+/**
+ * Whether the env's signer has the fingerprint views: `get_session_opened` for an all-zero key answers null on v5 and
+ * `MethodNotFound` before it. Throws on anything else (the caller says it could not read the contract).
+ */
+export async function contractHasFingerprintViews(rpc: { view<T>(account: string, method: string, args: unknown): Promise<T> }, signer: string): Promise<boolean> {
+  try {
+    await rpc.view<unknown>(signer, 'get_session_opened', { session_public_key: Array.from(new Uint8Array(32)) });
+    return true;
+  } catch (e) {
+    if (/MethodNotFound|MethodResolveError/u.test((e as Error).message)) return false;
+    throw e;
+  }
+}
+
+/** `--reason`: 1 to 500 characters, one line. */
+export function parseReason(reason: string | undefined): string {
+  const r = reason?.trim();
+  if (!r) throw new CliError('--reason "<why>" is required: it goes in the audit line');
+  if (r.length > REASON_MAX || /[\r\n]/u.test(r)) throw new CliError(`--reason must be one line of at most ${REASON_MAX} characters`);
+  return r;
+}
+
+/** `--set on|off`. */
+export function parseOnOff(v: string | undefined, flag: string): boolean {
+  if (v !== 'on' && v !== 'off') throw new CliError(`${flag} must be 'on' or 'off'`);
+  return v === 'on';
+}
+
+export const STATUS_SQL = "SELECT name, value, changed_at, changed_by FROM env_settings WHERE name IN ('instant_signin', 'member_pin_rule')";
+export const AUDIT_SQL = 'SELECT at, name, value, actor, reason FROM env_setting_changes ORDER BY seq DESC LIMIT 5';
+export const DISPUTED_SQL = "SELECT COUNT(*) AS n FROM wallet_fingerprints WHERE state = 'disputed'";
+export const STATES_SQL = 'SELECT state, COUNT(*) AS n FROM wallet_fingerprints GROUP BY state ORDER BY state';
+export const HOLDS_SQL = 'SELECT scope_id, held_at FROM fingerprint_holds ORDER BY held_at';
+/** A scope's disputed rows (its wallets are its directory users'). */
+export const scopeDisputedSql = (scopeId: string): string =>
+  sql`SELECT COUNT(*) AS n FROM wallet_fingerprints f JOIN end_users u ON u.user_id = f.user_id WHERE f.state = 'disputed' AND u.scope_id = ${scopeId}`;
+
+/** No `disputed` record in the scope (or, for `*`, anywhere): the condition every release and `on` writes under. */
+const noDisputedSql = (scopeId: string): string =>
+  scopeId === '*'
+    ? "NOT EXISTS (SELECT 1 FROM wallet_fingerprints WHERE state = 'disputed')"
+    : sql`NOT EXISTS (SELECT 1 FROM wallet_fingerprints f JOIN end_users u ON u.user_id = f.user_id WHERE f.state = 'disputed' AND u.scope_id = ${scopeId})`;
+
+/**
+ * The statements that release one scope's held reports, or with `*` every hold (the env's `*` and every scope's: a
+ * scope hold left in place would set `*` again at the next report while two are fresh, D986's A4 rule; final check of
+ * PR 246, item 3): the audit line, then the delete, each only while the scope (or env) has no `disputed` record: the
+ * check is in the write, so a record disputed after the command's own check keeps the hold (review of PR 246, item 11).
+ */
+export function releaseHoldSql(scopeId: string, w: { now: number; actor: string; reason: string; requestId: string }): string {
+  const all = scopeId === '*';
+  // For `*` the line names every hold it removes, read inside this INSERT (which runs before the DELETE below).
+  const reason = all
+    ? sql`substr('environment and every scope (holds: ' || (SELECT group_concat(scope_id, ', ') FROM (SELECT scope_id FROM fingerprint_holds ORDER BY scope_id)) || '): ' || ${w.reason}, 1, 500)`
+    : sql`${`scope ${scopeId}: ${w.reason}`.slice(0, 500)}`;
+  const holds = all ? 'fingerprint_holds' : sql`fingerprint_holds WHERE scope_id = ${scopeId}`;
+  return [
+    sql`INSERT INTO env_setting_changes (at, name, value, actor, reason, request_id) SELECT ${w.now}, 'withdrawal_hold', 0, ${w.actor}, ` +
+      reason +
+      sql`, ${`${w.requestId}_release`} WHERE EXISTS (SELECT 1 FROM ` +
+      holds +
+      ') AND ' +
+      noDisputedSql(scopeId),
+    `DELETE FROM ${holds} ${all ? 'WHERE' : 'AND'} ` + noDisputedSql(scopeId),
+  ].join(';\n');
+}
+
+/** The holds a release of `scopeId` covers (every one for `*`). */
+const heldFor = (deps: Pick<InstantSigninDeps, 'd1'>, scopeId: string): string[] =>
+  (deps.d1(HOLDS_SQL) as unknown as { scope_id: string }[]).map((h) => h.scope_id).filter((id) => scopeId === '*' || id === scopeId);
+
+/**
+ * The statements that set one switch: the audit line, then the switch, then the value as now stored (one transaction).
+ * Turning the env's switch on writes only while no record is `disputed` (the condition is in the write).
+ */
+export function setSwitchSql(name: EnvSwitch, on: boolean, w: { now: number; actor: string; reason: string; requestId: string }): string {
+  const value = on ? 1 : 0;
+  const guard = name === 'instant_signin' && on ? ` WHERE ${noDisputedSql('*')}` : ' WHERE 1';
+  return [
+    sql`INSERT INTO env_setting_changes (at, name, value, actor, reason, request_id) SELECT ${w.now}, ${name}, ${value}, ${w.actor}, ${w.reason}, ${w.requestId}` + guard,
+    sql`INSERT INTO env_settings (name, value, changed_at, changed_by) SELECT ${name}, ${value}, ${w.now}, ${w.actor}` +
+      guard +
+      ' ON CONFLICT (name) DO UPDATE SET value = excluded.value, changed_at = excluded.changed_at, changed_by = excluded.changed_by',
+    sql`SELECT value FROM env_settings WHERE name = ${name}`,
+  ].join(';\n');
+}
+
+/** The switch as stored (absent = off), or null when migration 0040 isn't applied (no table). */
+function readSwitches(deps: Pick<InstantSigninDeps, 'd1'>): Map<string, { value: number; changed_at: number; changed_by: string }> | null {
+  try {
+    const rows = deps.d1(STATUS_SQL) as unknown as { name: string; value: number; changed_at: number; changed_by: string }[];
+    return new Map(rows.map((r) => [r.name, r]));
+  } catch {
+    return null;
+  }
+}
+
+const NO_MIGRATION = "This env's D1 has no env_settings table: apply migration 0040 first (docs/operations.md \"Instant sign-in\")";
+
+const at = (ms: number): string => new Date(ms).toISOString();
+
+export async function instantSigninStatus(m: Pick<Manifest, 'name' | 'signer'>, where: string, deps: InstantSigninDeps): Promise<void> {
+  const switches = readSwitches(deps);
+  if (!switches) throw new Error(NO_MIGRATION);
+  deps.log(`instant sign-in in ${m.name} (${where}, signer ${m.signer})`);
+  for (const [name, label] of [
+    ['instant_signin', 'switch (decision 17)'],
+    ['member_pin_rule', 'member pin rule (decision 16)'],
+  ] as const) {
+    const s = switches.get(name);
+    deps.log(`  ${label}: ${s?.value === 1 ? 'on' : 'off'}${s ? ` (since ${at(Number(s.changed_at))}, by ${s.changed_by})` : ' (never set)'}`);
+  }
+  const states = deps.d1(STATES_SQL) as unknown as { state: string; n: number }[];
+  deps.log(`  records: ${states.length ? states.map((s) => `${s.state} ${s.n}`).join(', ') : 'none'}`);
+  const disputed = Number(states.find((s) => s.state === 'disputed')?.n ?? 0);
+  if (disputed > 0) deps.log(`  ${disputed} disputed record(s): reports were held. Resolve them (instant-signin:resolve-disputed, the playbook "Instant sign-in: reports held") before turning it on or releasing.`);
+  const holds = deps.d1(HOLDS_SQL) as unknown as { scope_id: string; held_at: number }[];
+  deps.log(
+    `  reports held (each later report disputes only its own record): ${holds.length ? holds.map((h) => `${h.scope_id === '*' ? 'the whole env' : `scope ${h.scope_id}`} (since ${at(Number(h.held_at))})`).join(', ') : 'none'}`,
+  );
+  let views: string;
+  try {
+    views = (await deps.contractHasViews()) ? 'yes (v5)' : 'no (before v5: the API does nothing on chain for instant sign-in)';
+  } catch {
+    views = 'unknown (the RPC did not answer)';
+  }
+  deps.log(`  contract has the fingerprint views: ${views}`);
+  const audit = deps.d1(AUDIT_SQL) as unknown as { at: number; name: string; value: number; actor: string; reason: string }[];
+  if (audit.length) deps.log('  latest changes:');
+  for (const a of audit) deps.log(`    ${at(Number(a.at))} ${a.name} → ${Number(a.value) === 1 ? 'on' : 'off'} by ${a.actor}: ${a.reason}`);
+}
+
+/**
+ * instant-signin:on|off and member-pin: the checks (for turning the env's switch on), then a dry run or the write.
+ * Returns whether it wrote.
+ */
+export async function instantSigninSet(
+  m: Pick<Manifest, 'name'>,
+  name: EnvSwitch,
+  on: boolean,
+  opts: { reason: string; yes: boolean; where: string },
+  deps: InstantSigninDeps,
+): Promise<boolean> {
+  const switches = readSwitches(deps);
+  if (!switches) throw new Error(NO_MIGRATION);
+  const current = switches.get(name)?.value === 1;
+  const label = name === 'instant_signin' ? 'instant sign-in' : 'member pin rule';
+  if (name === 'instant_signin' && on) {
+    const disputed = Number(deps.d1(DISPUTED_SQL)[0]?.n ?? 0);
+    if (disputed > 0) throw new CliError(`${disputed} record(s) are disputed (reports were held): resolve them first (playbook "Instant sign-in: reports held"), then turn it on`);
+    let views: boolean;
+    try {
+      views = await deps.contractHasViews();
+    } catch {
+      throw new CliError("Could not read the env's contract: try again (instant sign-in is turned on only once the contract is known to have the fingerprint views)");
+    }
+    if (!views) throw new CliError(`The env's contract has no fingerprint views (it is before v5): upgrade the contract first (docs/operations.md "Instant sign-in")`);
+  }
+  if (current === on) {
+    deps.log(`${label} in ${m.name}: already ${on ? 'on' : 'off'}, nothing written`);
+    return false;
+  }
+  // Turning the env on releases every hold: say which (the env's `*` and every scope's).
+  const held = name === 'instant_signin' && on ? heldFor(deps, '*') : [];
+  const releases = held.length ? `; held reports released (holds: ${held.join(', ')})` : '';
+  const line = `${label} in ${m.name} (${opts.where}): ${current ? 'on' : 'off'} → ${on ? 'on' : 'off'}${releases}, reason: ${opts.reason}`;
+  if (!opts.yes) {
+    deps.log(`Dry run: ${line}`);
+    deps.log('Run again with --yes to write it.');
+    return false;
+  }
+  const now = deps.now();
+  const requestId = deps.newRequestId();
+  const w = { now, actor: deps.actor.id, reason: opts.reason, requestId };
+  // Turning the env's switch on also releases every hold, the env's and every scope's (the checks above found no
+  // disputed row; a scope hold left in place would set the env's again at the next report).
+  const release = name === 'instant_signin' && on ? `${releaseHoldSql('*', w)};\n` : '';
+  const rows = deps.d1(release + setSwitchSql(name, on, w));
+  if (Number(rows[rows.length - 1]?.value ?? -1) !== (on ? 1 : 0)) {
+    if (name === 'instant_signin' && on) throw new CliError('Nothing written: a record became disputed after the check (reports were held). Resolve it first (instant-signin:resolve-disputed), then turn it on');
+    throw new Error(`The switch did not read back as ${on ? 'on' : 'off'}: check with instant-signin:status`);
+  }
+  deps.log(`${at(now)} ${line}`);
+  if (name === 'instant_signin' && on) deps.log('In force now (the wallet record sees it within 10 seconds). Early addresses also need each app’s own switch (app:settings <app> --early-addresses on).');
+  return true;
+}
+
+/**
+ * instant-signin:release <scope id | *>: a dry run, or the release (refused while the scope, or for `*` any scope, has a
+ * disputed row). `*` releases every hold, the env's and every scope's, in one transaction. Returns whether it wrote.
+ */
+export async function instantSigninRelease(m: Pick<Manifest, 'name'>, scopeId: string | undefined, opts: { reason: string; yes: boolean; where: string }, deps: InstantSigninDeps): Promise<boolean> {
+  if (!scopeId || (scopeId !== '*' && !/^[a-z0-9]{1,64}$/u.test(scopeId))) throw new CliError("instant-signin:release takes a scope id, or '*' for every scope's held reports (D986)");
+  const switches = readSwitches(deps);
+  if (!switches) throw new Error(NO_MIGRATION);
+  const held = heldFor(deps, scopeId);
+  if (held.length === 0) {
+    deps.log(`${where(scopeId)} in ${m.name}: not held, nothing written`);
+    return false;
+  }
+  const disputed = Number(deps.d1(scopeId === '*' ? DISPUTED_SQL : scopeDisputedSql(scopeId))[0]?.n ?? 0);
+  if (disputed > 0) throw new CliError(`${disputed} record(s) of ${where(scopeId)} are disputed: resolve them first (playbook "Instant sign-in: reports held"), then release`);
+  const line = `held reports of ${scopeId === '*' ? `every scope (holds: ${held.join(', ')})` : where(scopeId)} in ${m.name} (${opts.where}): released, reason: ${opts.reason}`;
+  if (!opts.yes) {
+    deps.log(`Dry run: ${line}`);
+    deps.log('Run again with --yes to write it.');
+    return false;
+  }
+  const now = deps.now();
+  deps.d1(releaseHoldSql(scopeId, { now, actor: deps.actor.id, reason: opts.reason, requestId: deps.newRequestId() }));
+  if (heldFor(deps, scopeId).length > 0) {
+    throw new CliError(`Nothing written: a record of ${where(scopeId)} became disputed after the check. Resolve it first (instant-signin:resolve-disputed ${scopeId}), then release`);
+  }
+  deps.log(`${at(now)} ${line}`);
+  return true;
+}
+
+const SCOPE_RE = /^[a-z0-9]{1,64}$/u;
+const scopeArg = (command: string, v: string | undefined, allowEnv: boolean): string => {
+  if (v === '*' && allowEnv) return v;
+  if (!v || !SCOPE_RE.test(v)) throw new CliError(`${command} takes a scope id${allowEnv ? " or '*' (the whole env)" : ''}`);
+  return v;
+};
+/** The records of a scope (its wallets are its directory users'), or every record for `*`. */
+const inScope = (scopeId: string): string => (scopeId === '*' ? '1' : sql`user_id IN (SELECT user_id FROM end_users WHERE scope_id = ${scopeId})`);
+const where = (scopeId: string): string => (scopeId === '*' ? 'the whole env' : `scope ${scopeId}`);
+/**
+ * The audit line, written first in the same transaction as the change, with the number of records it is about to
+ * change counted inside the statement (`countWhere`: the records the change will touch), so the line can't disagree
+ * with the change (re-review of PR 246, finding 11).
+ */
+const auditSql = (
+  name: 'resolve_disputed' | 'stop_sending' | 'replay_withdrawal',
+  value: 0 | 1,
+  w: { now: number; actor: string; reason: string; requestId: string },
+  before: string,
+  countWhere: string,
+  after: string,
+): string =>
+  sql`INSERT INTO env_setting_changes (at, name, value, actor, reason, request_id) SELECT ${w.now}, ${name}, ${value}, ${w.actor}, substr(${before} || (SELECT COUNT(*) FROM wallet_fingerprints WHERE ` +
+  countWhere +
+  sql`) || ${`${after}: ${w.reason}`}, 1, 500), ${w.requestId}`;
+
+async function staffChange(
+  m: Pick<Manifest, 'name'>,
+  opts: { yes: boolean; where: string },
+  deps: InstantSigninDeps,
+  plan: { count: number; line: string; statements: (w: { now: number; actor: string; requestId: string }) => string[]; after: () => number },
+): Promise<boolean> {
+  if (plan.count === 0) {
+    deps.log(`${plan.line} in ${m.name} (${opts.where}): nothing to change`);
+    return false;
+  }
+  if (!opts.yes) {
+    deps.log(`Dry run: ${plan.line} in ${m.name} (${opts.where}): ${plan.count} record(s)`);
+    deps.log('Run again with --yes to write it.');
+    return false;
+  }
+  const now = deps.now();
+  deps.d1(plan.statements({ now, actor: deps.actor.id, requestId: deps.newRequestId() }).join(';\n'));
+  const left = plan.after();
+  if (left !== 0) throw new Error(`${left} record(s) were not changed (a concurrent change?): check with instant-signin:status and run it again`);
+  deps.log(`${at(now)} ${plan.line} in ${m.name} (${opts.where}): ${plan.count} record(s), one audit line`);
+  return true;
+}
+
+/**
+ * instant-signin:resolve-disputed <scope id | *> --as withdrawn|restored [--support-id <HANA-XXXX-XXXX>] (the playbook
+ * "Instant sign-in: reports held"): the scope's `disputed` records (or one wallet's, by its Support ID, in that scope),
+ * with one audit line (`resolve_disputed`, 1 withdrawn, 0 restored). `withdrawn` (the reports were right): each
+ * established record → `withdrawn`; one that was `pending` is deleted (nothing of it was ever on chain; the wallet's
+ * next proven record makes it again). `restored` (the reports were wrong, e.g. a faulty release, rolled back first):
+ * each back in service, but never straight to `confirmed`: one that was `confirmed` goes back to `on_chain`, so a later
+ * sign-in must confirm it again before any page gets it (re-review of PR 246, A2); a `pending` one stays `pending`.
+ */
+export async function instantSigninResolveDisputed(
+  m: Pick<Manifest, 'name'>,
+  scope: string | undefined,
+  as: string | undefined,
+  opts: { reason: string; yes: boolean; where: string; supportId?: string; release?: boolean },
+  deps: InstantSigninDeps,
+): Promise<boolean> {
+  const scopeId = scopeArg('instant-signin:resolve-disputed', scope, opts.supportId === undefined);
+  if (opts.release && opts.supportId !== undefined) throw new CliError('--release resolves a whole scope (or every scope with *) and then releases its hold: not with --support-id');
+  if (as !== 'withdrawn' && as !== 'restored') throw new CliError("--as must be 'withdrawn' (the reports were right) or 'restored' (they were wrong)");
+  let target = inScope(scopeId);
+  let label = where(scopeId);
+  if (opts.supportId !== undefined) {
+    const code = parseSupportId(opts.supportId);
+    if (!code) throw new CliError('--support-id must be a Support ID (HANA-XXXX-XXXX)');
+    target = sql`user_id = (SELECT user_id FROM end_users WHERE scope_id = ${scopeId} AND support_code = ${code})`;
+    label = `${formatSupportId(code)} in scope ${scopeId}`;
+  }
+  if (!readSwitches(deps)) throw new Error(NO_MIGRATION);
+  // --release needs a hold to release: a scope's own (records disputed only under the env's `*` hold have none), or for
+  // `*` any. Decided here and enforced in the write (every statement below needs the hold to still be there).
+  let holdGuard = '';
+  if (opts.release) {
+    const held = heldFor(deps, scopeId);
+    if (held.length === 0) {
+      const envHeld = scopeId !== '*' && heldFor(deps, '*').includes('*');
+      throw new CliError(
+        scopeId === '*'
+          ? 'Nothing is held: run it without --release'
+          : `Scope ${scopeId} has no hold of its own${envHeld ? ", and the env's (*) is still held: resolve and release with instant-signin:resolve-disputed '*' --as … --release" : ': run it without --release'}`,
+      );
+    }
+    holdGuard = scopeId === '*' ? ' AND EXISTS (SELECT 1 FROM fingerprint_holds)' : sql` AND EXISTS (SELECT 1 FROM fingerprint_holds WHERE scope_id = ${scopeId})`;
+  }
+  const disputed = `state = 'disputed' AND ${target}`;
+  const write = disputed + holdGuard;
+  const countSql = `SELECT COUNT(*) AS n FROM wallet_fingerprints WHERE ${disputed}`;
+  const count = Number(deps.d1(countSql)[0]?.n ?? 0);
+  if (opts.release && count === 0) throw new CliError(`No disputed record in ${label}: release its hold with instant-signin:release ${scopeId}`);
+  const wrote = await staffChange(m, opts, deps, {
+    count,
+    line: `disputed records of ${label} ${as}${opts.release ? `, then the held reports of ${scopeId === '*' ? 'every scope' : label} released` : ''}`,
+    statements: (w) => [
+      auditSql('resolve_disputed', as === 'withdrawn' ? 1 : 0, { ...w, reason: opts.reason }, `${label}, `, write, ` record(s) ${as}`) + (holdGuard ? ` WHERE 1${holdGuard}` : ''),
+      ...(as === 'withdrawn'
+        ? [
+            `DELETE FROM wallet_fingerprints WHERE ${write} AND prior_state = 'pending' AND on_chain_at IS NULL`,
+            sql`UPDATE wallet_fingerprints SET state = 'withdrawn', prior_state = NULL, withdrawn_at = ${w.now} WHERE ` + write,
+          ]
+        : [
+            `UPDATE wallet_fingerprints SET prior_state = 'on_chain', confirmed_at = NULL, confirmed_by_pk = NULL WHERE ${write} AND prior_state = 'confirmed'`,
+            `UPDATE wallet_fingerprints SET state = prior_state, prior_state = NULL, disputed_at = NULL WHERE ${write}`,
+          ]),
+      // --release: in the same transaction, once nothing there is disputed any more (its own audit line).
+      ...(opts.release ? [releaseHoldSql(scopeId, { ...w, reason: opts.reason })] : []),
+    ],
+    after: () => Number(deps.d1(countSql)[0]?.n ?? 0),
+  });
+  if (wrote && opts.release && heldFor(deps, scopeId).length > 0) {
+    throw new CliError(`The records were resolved, but a record of ${where(scopeId)} became disputed meanwhile, so the hold stays: resolve it, then release`);
+  }
+  return wrote;
+}
+
+/**
+ * instant-signin:stop-sending <scope id | *> (the playbook "Instant sign-in: stop sending addresses"): no record of the
+ * scope counts as confirmed any more, so no vault sends its addresses to a page until a later sign-in confirms it
+ * again: `confirmed` → `on_chain`, and a `disputed` record that was `confirmed` will go back to `on_chain`. One audit
+ * line (`stop_sending`).
+ */
+export async function instantSigninStopSending(m: Pick<Manifest, 'name'>, scope: string | undefined, opts: { reason: string; yes: boolean; where: string }, deps: InstantSigninDeps): Promise<boolean> {
+  const scopeId = scopeArg('instant-signin:stop-sending', scope, true);
+  if (!readSwitches(deps)) throw new Error(NO_MIGRATION);
+  const countSql = `SELECT COUNT(*) AS n FROM wallet_fingerprints WHERE (state = 'confirmed' OR (state = 'disputed' AND prior_state = 'confirmed')) AND ${inScope(scopeId)}`;
+  const count = Number(deps.d1(countSql)[0]?.n ?? 0);
+  return staffChange(m, opts, deps, {
+    count,
+    line: `confirmed records of ${where(scopeId)} back to on_chain (stop sending)`,
+    statements: (w) => [
+      auditSql('stop_sending', 1, { ...w, reason: opts.reason }, `${where(scopeId)}, `, `(state = 'confirmed' OR (state = 'disputed' AND prior_state = 'confirmed')) AND ${inScope(scopeId)}`, ' record(s)'),
+      `UPDATE wallet_fingerprints SET state = 'on_chain', confirmed_at = NULL, confirmed_by_pk = NULL WHERE state = 'confirmed' AND ${inScope(scopeId)}`,
+      `UPDATE wallet_fingerprints SET prior_state = 'on_chain', confirmed_at = NULL, confirmed_by_pk = NULL WHERE state = 'disputed' AND prior_state = 'confirmed' AND ${inScope(scopeId)}`,
+    ],
+    after: () => Number(deps.d1(countSql)[0]?.n ?? 0),
+  });
+}
+
+/**
+ * instant-signin:replay <scope id> --support-id <HANA-XXXX-XXXX> --chain stellar|evm|near (the playbook "Instant
+ * sign-in: after a database restore"): applies again a withdrawal the restore lost, found in the
+ * `fingerprint_withdrawal_trail` log lines (scope, Support ID, chain; never an address). The wallet's record for the
+ * chain is withdrawn: an established or disputed one → `withdrawn`; a `pending` one (or one disputed from `pending`) is
+ * deleted. One audit line (`replay_withdrawal`).
+ */
+export async function instantSigninReplay(
+  m: Pick<Manifest, 'name'>,
+  scope: string | undefined,
+  supportId: string | undefined,
+  chain: string | undefined,
+  opts: { reason: string; yes: boolean; where: string },
+  deps: InstantSigninDeps,
+): Promise<boolean> {
+  const scopeId = scopeArg('instant-signin:replay', scope, false);
+  const code = supportId === undefined ? null : parseSupportId(supportId);
+  if (!code) throw new CliError('--support-id must be a Support ID (HANA-XXXX-XXXX)');
+  if (chain !== 'stellar' && chain !== 'evm' && chain !== 'near') throw new CliError('--chain must be stellar, evm or near');
+  if (!readSwitches(deps)) throw new Error(NO_MIGRATION);
+  const wallet = sql`user_id = (SELECT user_id FROM end_users WHERE scope_id = ${scopeId} AND support_code = ${code}) AND chain = ${chain}`;
+  const live = `${wallet} AND state IN ('pending', 'on_chain', 'confirmed', 'disputed')`;
+  const countSql = `SELECT COUNT(*) AS n FROM wallet_fingerprints WHERE ${live}`;
+  const count = Number(deps.d1(countSql)[0]?.n ?? 0);
+  return staffChange(m, opts, deps, {
+    count,
+    line: `the ${chain} record of ${formatSupportId(code)} in scope ${scopeId} withdrawn (replay)`,
+    statements: (w) => [
+      sql`INSERT INTO env_setting_changes (at, name, value, actor, reason, request_id) VALUES (${w.now}, 'replay_withdrawal', 1, ${w.actor}, ${`scope ${scopeId}, ${formatSupportId(code)}, ${chain}: ${opts.reason}`.slice(0, 500)}, ${w.requestId})`,
+      `DELETE FROM wallet_fingerprints WHERE ${wallet} AND on_chain_at IS NULL AND (state = 'pending' OR (state = 'disputed' AND prior_state = 'pending'))`,
+      sql`UPDATE wallet_fingerprints SET state = 'withdrawn', prior_state = NULL, withdrawn_at = ${w.now} WHERE state IN ('on_chain', 'confirmed', 'disputed') AND ` + wallet,
+    ],
+    after: () => Number(deps.d1(countSql)[0]?.n ?? 0),
+  });
+}

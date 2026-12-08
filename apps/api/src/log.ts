@@ -54,6 +54,18 @@ export interface LogFields {
   ipPrefix?: string;
   lapsed?: number;
   what?: string;
+  /**
+   * Instant sign-in's withdrawal trail (D982; review of PR 246, item 7: fingerprints/withdraw.ts `trail`): the scope, the
+   * wallet's Support ID (never an address or a `sub`), the chain, what happened, who reported and when; and the hour a
+   * trail cap or a summary covers.
+   */
+  scopeId?: string;
+  supportId?: string | null;
+  chain?: string;
+  trail?: 'withdrawn' | 'disputed' | 'pending_deleted' | 'pending_disputed' | 'report_on_disputed';
+  source?: string;
+  at?: number;
+  windowStart?: number;
   activated?: number;
   superseded?: number;
   expired?: number;

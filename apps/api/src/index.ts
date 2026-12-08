@@ -23,6 +23,12 @@ import { handleHomeRevoke, isHomeRevokeEndpoint } from './home/revoke.ts';
 import { HOME_LOGIN_ENDPOINT, handleHomeLogin } from './home/login.ts';
 import { HOME_LINK_CANCEL_ENDPOINT, handleHomeLinkCancel } from './home/link-cancel.ts';
 import { HOME_MISMATCH_ENDPOINT, handleHomeMismatch } from './home/mismatch.ts';
+import { HOME_FINGERPRINT_WITHDRAW_ENDPOINT, handleHomeFingerprintWithdraw } from './home/fingerprint-withdraw.ts';
+import { FINGERPRINT_CONFIRM_ENDPOINT, handleFingerprintConfirm } from './fingerprints/confirm.ts';
+import { EARLY_DISCARDED_ENDPOINT, handleEarlyDiscarded } from './fingerprints/discarded.ts';
+import { WALLET_LOOKUP_ENDPOINT, handleWalletLookup } from './fingerprints/lookup.ts';
+import { pruneFingerprintLogs } from './fingerprints/store.ts';
+import { FINGERPRINT_WITHDRAW_ENDPOINT, handleFingerprintWithdraw } from './fingerprints/withdraw.ts';
 import { HOME_NAME_SHARING_ENDPOINT, HOME_PROFILE_ENDPOINT, handleHomeNameSharing, handleHomeProfileGet, handleHomeProfileSet } from './home/profile.ts';
 import { homePreflight } from './home/identity.ts';
 import { syncIssuerKeys } from './issuer-keys.ts';
@@ -189,6 +195,18 @@ export default {
         if (request.method === 'POST') return await handleWalletRecord(request, env, requestId);
         return routeError(405, 'method_not_allowed', 'Method not allowed', requestId, { allow: 'POST, OPTIONS' });
       }
+      if (pathname === WALLET_LOOKUP_ENDPOINT || pathname === FINGERPRINT_CONFIRM_ENDPOINT || pathname === FINGERPRINT_WITHDRAW_ENDPOINT || pathname === EARLY_DISCARDED_ENDPOINT) {
+        // Vault only, like the wallet record (instant sign-in, D982): the lookup, the confirm, the withdrawal and the
+        // "early addresses discarded" report.
+        if (request.method === 'OPTIONS') return vaultPreflight(request, env);
+        if (request.method === 'POST') {
+          if (pathname === WALLET_LOOKUP_ENDPOINT) return await handleWalletLookup(request, env, requestId, ctx);
+          if (pathname === FINGERPRINT_CONFIRM_ENDPOINT) return await handleFingerprintConfirm(request, env, requestId);
+          if (pathname === FINGERPRINT_WITHDRAW_ENDPOINT) return await handleFingerprintWithdraw(request, env, requestId);
+          return await handleEarlyDiscarded(request, env, requestId);
+        }
+        return routeError(405, 'method_not_allowed', 'Method not allowed', requestId, { allow: 'POST, OPTIONS' });
+      }
       if (pathname === MAINNET_DEMO_EVENTS_ENDPOINT) {
         // Vault only (D428): one mainnet demo signature, reported after it is made.
         if (request.method === 'OPTIONS') return vaultPreflight(request, env);
@@ -256,6 +274,12 @@ export default {
         if (request.method === 'POST') return await handleHomeLogin(request, env, requestId, ctx);
         return routeError(405, 'method_not_allowed', 'Method not allowed', requestId, { allow: 'POST, OPTIONS' });
       }
+      if (pathname === HOME_FINGERPRINT_WITHDRAW_ENDPOINT) {
+        // Passport Home's withdrawal of a wallet fingerprint whose address differs from the one it derived (D982).
+        if (request.method === 'OPTIONS') return homePreflight(request, env);
+        if (request.method === 'POST') return await handleHomeFingerprintWithdraw(request, env, requestId);
+        return routeError(405, 'method_not_allowed', 'Method not allowed', requestId, { allow: 'POST, OPTIONS' });
+      }
       if (pathname === HOME_MISMATCH_ENDPOINT) {
         // Passport Home's report of a wallet whose own address differs from the record (D967): a staff alert, no chain call.
         if (request.method === 'OPTIONS') return homePreflight(request, env);
@@ -305,7 +329,17 @@ export default {
     // D918: platform keys' activation, expiry and lapse (hourly). Outside `jobs` too; it logs its own failures and does
     // nothing before migration 0028.
     const platformKeys = isHourlyRun(controller.scheduledTime) ? platformKeysMaintenance(env).catch(() => log({ event: 'platform_keys_cron', outcome: 'error', code: 'internal' }, 'error')) : undefined;
+    // D982: instant sign-in's lookups and withdrawals past their retention (hourly); never fails the run, nothing before
+    // migration 0040.
+    const fingerprintLogs = isHourlyRun(controller.scheduledTime)
+      ? pruneFingerprintLogs(env).then((r) => {
+          // Before migration 0040 there is nothing to prune: no line at all (review of PR 246, item 10).
+          if (r === 'missing') return;
+          log({ event: 'fingerprint_logs_pruned', outcome: r ? 'ok' : 'error', code: r ? undefined : 'internal', pruned: r ? r.lookups + r.withdrawals : 0 }, r ? 'info' : 'warn');
+        })
+      : undefined;
     const [issuerKeys, vault, identity, guarded, drift, labels, labelDrift] = await Promise.allSettled(jobs);
+    await fingerprintLogs;
     await evmRelayCheck;
     await nearBilling;
     await platformKeys;

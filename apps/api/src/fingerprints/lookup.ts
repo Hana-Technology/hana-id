@@ -1,0 +1,198 @@
+// The read (D982; docs/instant-signin-spec.md "The read: POST /v1/wallets/lookup"):
+//
+//   POST /v1/wallets/lookup  {jwt, sessionPublicKey, expiresAtMs, salt, keyIndex: 0, maxUses, issuedAtMs, signature}
+//     → 200 {known: true, path, generation, entries: [{chain, address, salt, state}], memberPinRule} | {known: false}
+//
+// Called by the vault once per sign-in, the moment it has verified the token, beside the sign-in itself. The answer
+// goes only to the vault's origin (the vault gate's CORS), is never sent to a partner page and never logged. `salt` is
+// 64 lowercase hex characters; `state` is `on_chain` or `confirmed` (the vault sends a chain to a partner page only if
+// it is `confirmed`; the sign-in window's words take both, its shortened lines only `confirmed`).
+//
+// In order, cheapest first:
+//   1. the vault gate (the app's key, the app active, Origin the vault's, the parent page allowed) and the per-IP limit;
+//      NOT the app's vault quota, nor any limit /v1/login uses;
+//   2. the body's shape, key index 0, `issuedAtMs` within 5 minutes; with the env's switch off every lookup answers
+//      `{known: false}` here, at once (decision 17);
+//   3. the token (`verifyLoginToken`, as /v1/login: signature, issuer, expiry, the claim allow-list);
+//   4. its nonce equals the session nonce of these session parameters (the token is bound to this session key);
+//   5. the session key's signature over core `walletLookupMessage` (only the vault that made this session key can sign);
+//   then every "no" is the same `{known: false}`, with no reason:
+//   5b. the token's audience is a client of the app's scope (`checkClientScope`, a cached chain read) and the chain
+//       isn't paused and has the token's key (`chainGate`): read here, after the signature, so a forged request costs
+//       no chain read;
+//   6. the lookup's own budgets, counted only now (review S7, finding 9): per identity (LOOKUP_IDENTITY_PER_HOUR, the
+//      token's identity in the scope), per app (LOOKUP_APP_FACTOR × the app's sign-ins a minute), and at most LOOKUP_PER_SESSION_KEY lookups per
+//      session key; past a budget `{known: false}` at once, never 429, and one `lookup_budget_exhausted` alert per
+//      app, budget and clock hour;
+//   7. the path from the chain (`get_identity`: the identity's own, or its account root's for an active member; a
+//      pending member, an unread view or links not open on a v2 contract: as session-standing.ts), never from the
+//      directory's identity rows;
+//   8. the rows of that path's wallet (key index 0, the current generation, derivation version 1) in `on_chain` or
+//      `confirmed`; none is `{known: false}`. The API records the lookup (`wallet_lookups`: the session key, the
+//      wallet, the chains answered and which of them were `confirmed`), which the confirm and discard routes need; a lookup past the per-session-key cap at that
+//      write answers `{known: false}`.
+//
+// SECURITY: nothing here logs the body, a token, a sub, a path, an address or a salt; the request log has the app,
+// the outcome and a code (`lookup_*` for each "no" after step 5, for the operator only).
+import {
+  FINGERPRINT_GENERATION,
+  WALLET_FINGERPRINT_MAX_BODY,
+  WALLET_FINGERPRINT_MESSAGE_WINDOW_MS,
+  verifyWalletLookup,
+} from '@hana-id/core/wallet-fingerprint';
+import type { App } from '../apps.ts';
+import type { Env } from '../env.ts';
+import { type Ctx, chainGate, checkClientScope, done, lap, limiter, loginTokenRefusal, newCtx, reject } from '../handlers.ts';
+import { readJson } from '../http.ts';
+import { verifyLoginToken } from '../login-token.ts';
+import { log } from '../log.ts';
+import { identityKey, sessionNonce } from '../session-crypto.ts';
+import { sessionStanding } from '../session-standing.ts';
+import { settle } from '../settle.ts';
+import { MAX_USES, isToken } from '../validate.ts';
+import { vaultApp, vaultIpLimit } from '../vault/endpoints.ts';
+import { readInstantSignin } from './settings.ts';
+import { bytesOf, exactly, hexOf, hourOf, isObj, isTime, pathWallet, securityEvent, walletRows } from './store.ts';
+
+export const WALLET_LOOKUP_ENDPOINT = '/v1/wallets/lookup';
+
+/** Lookups an identity may make an hour (the re-review's starting point, to tune). */
+export const LOOKUP_IDENTITY_PER_HOUR = 30;
+/** An app's lookups a minute: this many times its per-minute sign-in limit (a lookup per sign-in, with room for retries). */
+export const LOOKUP_APP_FACTOR = 2;
+/** Lookups one session key may make (a sign-in makes one; the rest is room for a retry). */
+export const LOOKUP_PER_SESSION_KEY = 3;
+const MINUTE = 60_000;
+const HOUR = 3_600_000;
+
+const NO = { known: false } as const;
+
+interface LookupRequest {
+  jwt: string;
+  sessionPk: Uint8Array;
+  expiresAtMs: number;
+  salt: Uint8Array;
+  maxUses: number;
+  issuedAtMs: number;
+  signature: Uint8Array;
+}
+
+const FIELDS = ['jwt', 'sessionPublicKey', 'expiresAtMs', 'salt', 'keyIndex', 'maxUses', 'issuedAtMs', 'signature'] as const;
+
+/** Exactly the documented body, key index 0, each field well formed; null otherwise. */
+export function toLookupRequest(body: unknown): LookupRequest | null {
+  if (!isObj(body) || !exactly(body, FIELDS)) return null;
+  const sessionPk = bytesOf(body.sessionPublicKey, 32);
+  const signature = bytesOf(body.signature, 64);
+  const salt = Array.isArray(body.salt) && body.salt.length >= 16 && body.salt.length <= 64 ? bytesOf(body.salt, body.salt.length) : null;
+  const { jwt, expiresAtMs, keyIndex, maxUses, issuedAtMs } = body;
+  if (!sessionPk || !signature || !salt || !isToken(jwt) || !isTime(expiresAtMs) || !isTime(issuedAtMs)) return null;
+  if (keyIndex !== 0) return null;
+  if (!Number.isSafeInteger(maxUses) || (maxUses as number) < 1 || (maxUses as number) > MAX_USES) return null;
+  return { jwt, sessionPk, expiresAtMs, salt, maxUses: maxUses as number, issuedAtMs, signature };
+}
+
+/** Alerts already written in this isolate (`app|budget|hour`), so a flood past a budget writes one row, not one per request. */
+const alerted = new Set<string>();
+
+async function budgetExhausted(env: Env, ctx: Ctx, app: App, budget: 'app' | 'identity' | 'session_key', now: number): Promise<Response> {
+  const hour = hourOf(now);
+  const memo = `${app.id}|${budget}|${hour}`;
+  if (!alerted.has(memo)) {
+    if (alerted.size > 1000) alerted.clear();
+    const ok = await securityEvent(env, { kind: 'lookup_budget_exhausted', idParts: [app.id, budget, String(hour)], now, appId: app.id, orgId: app.org_id, scopeId: app.scope_id, detail: { budget, windowStart: hour } });
+    if (ok) alerted.add(memo);
+    else log({ event: 'fingerprint_alert_failed', requestId: ctx.requestId, appId: app.id, code: 'lookup_budget_exhausted' }, 'error');
+  }
+  return no(ctx, `lookup_budget_${budget}`);
+}
+
+/** The one "no" after step 5: the same body whatever the reason; the reason goes to the request log only. */
+function no(ctx: Ctx, why: string): Response {
+  log({ event: 'wallet_lookup', requestId: ctx.requestId, endpoint: ctx.endpoint, outcome: 'ok', code: why });
+  return done(ctx, 200, NO);
+}
+
+/** Tests only. */
+export function clearLookupAlerts(): void {
+  alerted.clear();
+}
+
+export async function handleWalletLookup(request: Request, env: Env, requestId: string, exec?: ExecutionContext): Promise<Response> {
+  const ctx = newCtx(env, requestId, WALLET_LOOKUP_ENDPOINT, request);
+  // 1.
+  const gate = await vaultApp(request, env, ctx);
+  if (!gate.ok) return gate.response;
+  const { app } = gate;
+  const ipLimited = await vaultIpLimit(request, env, ctx, app, 'fingerprints');
+  if (ipLimited) return ipLimited;
+  // 2.
+  const parsed = await readJson(request, WALLET_FINGERPRINT_MAX_BODY);
+  if (!parsed.ok) return reject(ctx, parsed.status, 'bad_request', parsed.error);
+  const req = toLookupRequest(parsed.body);
+  if (!req) return reject(ctx, 400, 'bad_request', 'Body must be {jwt, sessionPublicKey: 32 bytes, expiresAtMs, salt: 16 to 64 bytes, keyIndex: 0, maxUses, issuedAtMs, signature: 64 bytes}');
+  const now = Date.now();
+  if (Math.abs(now - req.issuedAtMs) > WALLET_FINGERPRINT_MESSAGE_WINDOW_MS) return done(ctx, 400, { error: 'The lookup is too old or too new', code: 'stale_lookup', serverTimeMs: now });
+  const settings = await readInstantSignin(env);
+  if (!settings.on) return no(ctx, 'lookup_off');
+  // 3.
+  const verified = await verifyLoginToken(env, req.jwt, now, { appId: app.id, exec });
+  if (!verified.ok) return loginTokenRefusal(ctx, verified);
+  const token = verified.token;
+  // 4.
+  const session = { signer: env.SIGNER_ACCOUNT, scopeId: app.scope_id, sessionPublicKey: [...req.sessionPk], expiresAtMs: req.expiresAtMs, keyIndex: 0, maxUses: req.maxUses, salt: [...req.salt] };
+  if (token.nonce === null || token.nonce !== (await sessionNonce(session))) return reject(ctx, 400, 'nonce_mismatch', 'The ID token nonce does not commit to this session');
+  // 5.
+  const message = { env: env.ENV_NAME, signer: env.SIGNER_ACCOUNT, appId: app.id, scopeId: app.scope_id, sessionPublicKey: req.sessionPk, issuedAtMs: req.issuedAtMs };
+  if (!verifyWalletLookup(message, req.jwt, req.signature)) return reject(ctx, 401, 'invalid_signature', 'Invalid session signature');
+  lap(ctx, 'checks');
+
+  // 5b. Chain reads, after the signature.
+  const [scope, gov] = await Promise.all([settle(checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec)), chainGate(env, token.kid === null ? null : { provider: token.provider, kid: token.kid }, requestId)]);
+  if (!scope.ok || scope.value) return no(ctx, 'lookup_audience');
+  if (gov) return no(ctx, 'lookup_chain_gate');
+
+  // 6. Budgets, only now. Each refusal (or a limiter that can't answer) is a "no", never a 429 or a 503.
+  try {
+    const ik = hexOf(await identityKey(app.scope_id, token.provider, token.sub));
+    const perIdentity = await limiter(env, `lookup-id:${ik}`).hit([{ name: 'lookup:hour', windowMs: HOUR, max: LOOKUP_IDENTITY_PER_HOUR }]);
+    if (!perIdentity.ok) return await budgetExhausted(env, ctx, app, 'identity', now);
+    const perApp = await limiter(env, `app:${app.id}`).hit([{ name: 'lookup:minute', windowMs: MINUTE, max: LOOKUP_APP_FACTOR * app.per_minute }]);
+    if (!perApp.ok) return await budgetExhausted(env, ctx, app, 'app', now);
+    const used = await env.DB.prepare('SELECT COUNT(*) AS n FROM wallet_lookups WHERE session_pk = ?1').bind(req.sessionPk).first<{ n: number }>();
+    if ((used?.n ?? 0) >= LOOKUP_PER_SESSION_KEY) return await budgetExhausted(env, ctx, app, 'session_key', now);
+  } catch {
+    return no(ctx, 'lookup_limiter_unavailable');
+  }
+  lap(ctx, 'budgets');
+
+  // 7. The path, from the chain.
+  const standing = await sessionStanding(env, app.scope_id, token.provider, token.sub, 0);
+  if (!standing.confirmed) return no(ctx, 'lookup_path_unread');
+  if (standing.pending) return no(ctx, 'lookup_pending_member');
+  const wallet = await pathWallet(env, app.scope_id, standing.path);
+  if (!wallet) return no(ctx, 'lookup_no_directory');
+  lap(ctx, 'path');
+
+  // 8. The rows, then the record of this lookup (guarded by the per-session-key cap). Held reports (D986) don't stop
+  // lookups: a held report makes only its own record `disputed`, which no lookup answers.
+  let entries: { chain: string; address: string; salt: string; state: 'on_chain' | 'confirmed' }[];
+  try {
+    const rows = (await walletRows(env.DB, wallet.userId)).filter((r) => r.state === 'on_chain' || r.state === 'confirmed');
+    entries = rows.map((r) => ({ chain: r.chain, address: r.address, salt: hexOf(r.salt), state: r.state as 'on_chain' | 'confirmed' }));
+    const chains = entries.map((e) => e.chain).join(',');
+    const confirmed = entries.filter((e) => e.state === 'confirmed').map((e) => e.chain).join(',');
+    const recorded = await env.DB.prepare(
+      'INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, user_id, chains, confirmed) SELECT ?1, ?2, ?7, ?3, ?4, ?5, ?8 WHERE (SELECT COUNT(*) FROM wallet_lookups WHERE session_pk = ?3) < ?6',
+    )
+      .bind(now, app.id, req.sessionPk, wallet.userId, chains, LOOKUP_PER_SESSION_KEY, app.scope_id, confirmed)
+      .run();
+    if ((recorded.meta.changes ?? 0) !== 1) return await budgetExhausted(env, ctx, app, 'session_key', now);
+  } catch {
+    return no(ctx, 'lookup_store_unavailable');
+  }
+  lap(ctx, 'rows');
+  if (entries.length === 0) return no(ctx, 'lookup_no_record');
+  log({ event: 'wallet_lookup', requestId, endpoint: ctx.endpoint, appId: app.id, outcome: 'ok', code: 'lookup_known' });
+  return done(ctx, 200, { known: true, path: standing.path, generation: FINGERPRINT_GENERATION, entries, memberPinRule: settings.memberPinRule });
+}

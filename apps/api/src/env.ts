@@ -183,6 +183,12 @@ export interface Env {
    */
   USER_ID_KEY?: string;
   /**
+   * Secret (instant sign-in, D982; `.secrets/<env>/fingerprint-salt-key`, uploaded with `env-secrets <env> --secret
+   * FINGERPRINT_SALT_KEY --yes`): base64 of 32 bytes, the key every fingerprint salt is worked out from
+   * (fingerprints/salt.ts). Without it no fingerprint row is written. Never logged, never replaced.
+   */
+  FINGERPRINT_SALT_KEY?: string;
+  /**
    * Email login (manifest `emailIssuer`, scripts/gen-wrangler.ts): the email tokens' `iss` and the issuer's public keys
    * (a JSON array of public RSA JWKs, the JWKS the issuer serves, D196). Without them every email token is refused
    * (`unsupported_issuer`); Google logins are unaffected.

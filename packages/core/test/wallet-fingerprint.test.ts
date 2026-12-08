@@ -35,8 +35,12 @@ import {
   FINGERPRINT_MAX_ENTRIES,
   FINGERPRINT_SALT_BYTES,
   type FingerprintChain,
+  EARLY_ADDRESSES_DISCARDED_DOMAIN,
+  WALLET_FINGERPRINT_CONFIRM_DOMAIN,
   WALLET_FINGERPRINT_DOMAIN,
+  WALLET_FINGERPRINT_WITHDRAW_DOMAIN,
   WALLET_FINGERPRINT_WRITE_COUNTER,
+  WALLET_LOOKUP_DOMAIN,
   WALLET_FINGERPRINT_WRITE_PREFIX,
   type WalletFingerprintEntry,
   type WalletFingerprintInput,
@@ -508,7 +512,8 @@ describe('domain separation', () => {
     // The spec's lookup message (not built yet) is checked too.
     const others = new Map(texts);
     others.set('hana-id/wallet-lookup/v1', ['docs/instant-signin-spec.md']);
-    for (const ours of [WALLET_FINGERPRINT_DOMAIN, WALLET_FINGERPRINT_WRITE_PREFIX]) {
+    // Piece 3's message texts too (src/wallet-fingerprint/messages.ts).
+    for (const ours of [WALLET_FINGERPRINT_DOMAIN, WALLET_FINGERPRINT_WRITE_PREFIX, WALLET_LOOKUP_DOMAIN, WALLET_FINGERPRINT_WITHDRAW_DOMAIN, WALLET_FINGERPRINT_CONFIRM_DOMAIN, EARLY_ADDRESSES_DISCARDED_DOMAIN]) {
       expect(texts.get(ours)?.some((f) => f.startsWith('packages/core/src/wallet-fingerprint/')), ours).toBe(true);
       for (const [other, where] of others) {
         if (other === ours) continue;
@@ -582,7 +587,7 @@ describe('the module\'s place', () => {
     expect(readFileSync(join(core, 'tsconfig.build.json'), 'utf8')).toMatch(/"exclude": \[[^\]]*"src\/wallet-fingerprint"/u);
   });
 
-  it('nothing outside it and its tests imports it', () => {
+  it('nothing imports it but its tests and the API (piece 3); the vault takes it up in piece 4', () => {
     const users: string[] = [];
     const walk = (d: string) => {
       for (const f of readdirSync(d)) {
@@ -593,7 +598,10 @@ describe('the module\'s place', () => {
       }
     };
     for (const d of ['apps', 'packages', 'scripts']) walk(join(root, d));
-    expect(users.filter((u) => !u.startsWith('packages/core/src/wallet-fingerprint/')).sort()).toEqual(['packages/core/test/wallet-fingerprint.test.ts']);
-    expect(files(join(core, 'src', 'wallet-fingerprint')).map((f) => relative(core, f)).sort()).toEqual(['src/wallet-fingerprint/fingerprint.ts', 'src/wallet-fingerprint/index.ts']);
+    const outside = users.filter((u) => !u.startsWith('packages/core/src/wallet-fingerprint/'));
+    expect(outside.filter((u) => u.startsWith('packages/core/')).sort()).toEqual(['packages/core/test/wallet-fingerprint-messages.test.ts', 'packages/core/test/wallet-fingerprint.test.ts']);
+    expect(outside.filter((u) => !u.startsWith('packages/core/') && !u.startsWith('apps/api/src/') && !u.startsWith('apps/api/test/'))).toEqual([]);
+    expect(outside.some((u) => u.startsWith('apps/api/src/'))).toBe(true);
+    expect(files(join(core, 'src', 'wallet-fingerprint')).map((f) => relative(core, f)).sort()).toEqual(['src/wallet-fingerprint/fingerprint.ts', 'src/wallet-fingerprint/index.ts', 'src/wallet-fingerprint/messages.ts']);
   });
 });

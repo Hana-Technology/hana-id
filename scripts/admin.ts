@@ -44,6 +44,18 @@ import {
 } from './lib/admin-apps.ts';
 import { LEAD_TIMES_SQL, type ObservationRow, leadTimesReport } from './lib/admin-lead-times.ts';
 import { appSettings, defaultAppSettingsDeps, settingsAppArg } from './lib/admin-settings.ts';
+import {
+  type InstantSigninDeps,
+  contractHasFingerprintViews,
+  instantSigninRelease,
+  instantSigninReplay,
+  instantSigninResolveDisputed,
+  instantSigninSet,
+  instantSigninStatus,
+  instantSigninStopSending,
+  parseOnOff,
+  parseReason,
+} from './lib/admin-instant-signin.ts';
 import { CliError, parseCli, run } from './lib/cli.ts';
 import { scopeRegister } from './lib/admin-scope.ts';
 import { scopeAddEmailClient } from './lib/admin-email-client.ts';
@@ -86,6 +98,7 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
                [--auto-approve <policy.json>|off] [--identity-email off|on_request|at_login]
                (no setting flags: show the settings)
                [--mainnet-demo on|off]   (alone; a test app in a dev env on testnet only: D428)
+               [--early-addresses on|off]   (alone; instant sign-in's per-app switch, D982; needs migration 0040)
   scope:register [--client <google client id> …] [--allow-shared] (--owner-near <account> | --owner-google <sub>) […]
                  [--member <council member>] [--approve-with <council member>] [--yes]
   scope:add-email-client --scope <scope id> [--yes]
@@ -98,6 +111,20 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
   home:client:add --scope <scope id> --client <google client id> [--yes]
                records that Hana holds this Google client for the scope (Enterprise onboarding), which Hana Home's
                coverage reads; the chain must list the client in the scope. Dry run without --yes
+  instant-signin:status   the env's instant sign-in switches (D982), its records by state, the latest switch changes,
+               and whether the contract has the fingerprint views
+  instant-signin:on --reason "<why>" [--yes]   turns the env's switch on (refused with disputed records or a contract
+               before v5); instant-signin:off --reason "<why>" [--yes] turns it off (always allowed). Dry run without --yes
+  instant-signin:member-pin --set on|off --reason "<why>" [--yes]   decision 16's member pin rule. Dry run without --yes
+  instant-signin:release <scope id | *> --reason "<why>" [--yes]   ends a scope's held reports (D986: its later reports are
+               taken as final again; refused while it has disputed records; '*' or instant-signin:on: every hold)
+  instant-signin:resolve-disputed <scope id | *> --as withdrawn|restored [--support-id <HANA-XXXX-XXXX> | --release] --reason "<why>" [--yes]   the scope's disputed
+               records (or one wallet's): withdrawn (the reports were right; a once-pending one is deleted) or restored (a confirmed one to on_chain)
+  instant-signin:stop-sending <scope id | *> --reason "<why>" [--yes]   confirmed records back to on_chain (no page gets
+               their addresses until a later sign-in confirms them again)
+  instant-signin:replay <scope id> --support-id <HANA-XXXX-XXXX> --chain stellar|evm|near --reason "<why>" [--yes]
+               applies again a withdrawal a database restore lost (from the fingerprint_withdrawal_trail log lines).
+               Each of these writes one audit line; dry run without --yes
   home:listing --scope <scope id> (--quiet | --normal) [--yes]
                a scope's quieter listing in Hana Home (D98): it then appears only for a search of its full app name, by
                its link, or for its own users; never removed. Dry run without --yes
@@ -200,6 +227,14 @@ const COMMANDS = [
   'home:client:add',
   'home:listing',
   'labels:check',
+  'instant-signin:status',
+  'instant-signin:on',
+  'instant-signin:off',
+  'instant-signin:member-pin',
+  'instant-signin:release',
+  'instant-signin:resolve-disputed',
+  'instant-signin:stop-sending',
+  'instant-signin:replay',
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -266,9 +301,9 @@ async function scopeExists(m: Manifest, scopeId: string): Promise<boolean> {
 
 async function main(): Promise<void> {
   const args = parseCli(process.argv.slice(2), {
-    strings: ['name', 'scope', 'plan', 'app', 'org', 'environment', 'persistence', 'session-ttl', 'idle-ttl', 'raw-sign', 'google-web-client', 'auto-approve', 'identity-email', 'mainnet-demo', 'args', 'gas', 'member', 'approve-with', 'limit', 'remove', 'add', 'd1-name', 'provider', 'search', 'email', 'sub', 'address', 'user', 'days', 'baseline', 'out'],
+    strings: ['name', 'scope', 'plan', 'app', 'org', 'environment', 'persistence', 'session-ttl', 'idle-ttl', 'raw-sign', 'google-web-client', 'auto-approve', 'identity-email', 'mainnet-demo', 'early-addresses', 'reason', 'set', 'args', 'gas', 'member', 'approve-with', 'limit', 'remove', 'add', 'd1-name', 'provider', 'search', 'email', 'sub', 'address', 'user', 'days', 'baseline', 'out'],
     multiple: ['origin', 'client', 'owner-near', 'owner-google', 'request-id'],
-    booleans: ['remote', 'yes', 'allow-shared', 'shared-wallet', 'json', 'reject', 'help', 'quiet', 'normal', 'save', 'same-build'],
+    booleans: ['remote', 'yes', 'allow-shared', 'shared-wallet', 'json', 'reject', 'help', 'quiet', 'normal', 'save', 'same-build', 'release'],
   });
   if (args.flag('help')) return void console.log(USAGE);
   const [envName, command, ...rest] = args.positionals;
@@ -412,6 +447,34 @@ async function main(): Promise<void> {
         },
       );
       return;
+    case 'instant-signin:status':
+    case 'instant-signin:on':
+    case 'instant-signin:off':
+    case 'instant-signin:member-pin':
+    case 'instant-signin:release':
+    case 'instant-signin:resolve-disputed':
+    case 'instant-signin:stop-sending':
+    case 'instant-signin:replay': {
+      const ids = appDeps(m, remote);
+      const deps: InstantSigninDeps = {
+        d1: (statement) => d1Execute(m, statement, { remote }),
+        contractHasViews: () => contractHasFingerprintViews(new NearRpc(m.rpc), m.signer),
+        now: () => Date.now(),
+        log: (line) => console.log(line),
+        actor: ids.actor,
+        newRequestId: ids.ids.request,
+      };
+      if (command === 'instant-signin:status') return void (await instantSigninStatus(m, where, deps));
+      const reason = parseReason(args.str('reason'));
+      const o = { reason, yes: args.flag('yes'), where };
+      if (command === 'instant-signin:release') await instantSigninRelease(m, rest[0], o, deps);
+      else if (command === 'instant-signin:resolve-disputed') await instantSigninResolveDisputed(m, rest[0], args.str('as'), { ...o, supportId: args.str('support-id'), release: args.flag('release') }, deps);
+      else if (command === 'instant-signin:stop-sending') await instantSigninStopSending(m, rest[0], o, deps);
+      else if (command === 'instant-signin:replay') await instantSigninReplay(m, rest[0], args.str('support-id'), args.str('chain'), o, deps);
+      else if (command === 'instant-signin:member-pin') await instantSigninSet(m, 'member_pin_rule', parseOnOff(args.str('set'), '--set'), { reason, yes: args.flag('yes'), where }, deps);
+      else await instantSigninSet(m, 'instant_signin', command === 'instant-signin:on', { reason, yes: args.flag('yes'), where }, deps);
+      return;
+    }
     case 'user:list':
     case 'user:find':
     case 'retention:issuer':

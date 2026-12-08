@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { emailSub, normalizeEmail } from '@hana-id/email';
 import { sha256 } from '../src/bytes.ts';
 import { autoLinkPreimage, identityKey, nonceOf, sessionPreimage } from '../src/layouts.ts';
+import { earlyScopeFor, plantEarlyScope } from '../src/handlers.ts';
 import { IP_MATCH_LIMITS } from '../src/limits.ts';
 import {
   GOOGLE_CLIENT,
@@ -634,5 +635,180 @@ describe('D979: side-by-side reads keep the sequential answers', () => {
     h.chain.failViews = true;
     const both = await match(h, app, gAccount(`w${uid()}@gmail.com`));
     expect([both.res.status, both.body.code]).toEqual([500, 'internal']);
+  });
+});
+
+/**
+ * D983: google-match's gate starts the scope read beside the app lookup, for the scope id remembered for the key from
+ * the last gate that passed in this isolate. The lookup is not cached and decides every answer; an early answer for
+ * another scope id is dropped; nothing early before the per-IP limit or for a key not remembered; an early read that
+ * fails is made again.
+ */
+describe('D983: the scope read starts beside the app lookup', () => {
+  /** An `API` binding whose app lookups can be held (to see what starts meanwhile) or made to fail. */
+  const heldApi = () => {
+    const api = env.API!;
+    const state = { lookups: 0, held: null as Promise<void> | null, fail: false };
+    const binding = {
+      appByKey: async (input: { pk: string }) => {
+        state.lookups += 1;
+        if (state.held) await state.held;
+        if (state.fail) throw new Error('API down');
+        return api.appByKey(input);
+      },
+      appById: (input: { appId: string }) => api.appById(input),
+      scopeHasEmailApp: (input: { scopeId: string }) => api.scopeHasEmailApp(input),
+    };
+    return { binding, state };
+  };
+  /** A harness with that binding, and every `get_scope` read recorded with its scope id (and a time mark). */
+  const setup = async () => {
+    const { binding, state } = heldApi();
+    const h = await harness({ env: { ...env, ENV_NAME: `t-${uid()}`, API: binding } });
+    const reads: { scopeId: string; lookups: number }[] = [];
+    const scope = h.chain.scope.bind(h.chain);
+    const failing = { left: 0, always: false };
+    h.chain.scope = async (scopeId: string) => {
+      reads.push({ scopeId, lookups: state.lookups });
+      if (failing.always || failing.left > 0) {
+        failing.left = Math.max(0, failing.left - 1);
+        throw new (await import('../src/chain.ts')).ChainUnavailable('down');
+      }
+      return scope(scopeId);
+    };
+    return { h, state, reads, failing };
+  };
+  /** Holds the next lookups until the returned function releases them. */
+  const hold = (state: { held: Promise<void> | null }) => {
+    let release!: () => void;
+    state.held = new Promise<void>((r) => (release = r));
+    return () => {
+      state.held = null;
+      release();
+    };
+  };
+  const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
+
+  it('a key seen before: get_scope is asked while the lookup is still held, and the answer is the same', async () => {
+    const { h, state, reads } = await setup();
+    const app = await seedApp(h);
+    const first = await match(h, app, gAccount(`e${uid()}@gmail.com`));
+    expect(first.res.status).toBe(200);
+    // The first time: nothing remembered, so the scope is read after the lookup answered (the gate, then the check).
+    expect(reads[0]).toEqual({ scopeId: app.scope, lookups: 1 });
+    expect(earlyScopeFor(app.pk)).toBe(app.scope);
+    reads.length = 0;
+    const release = hold(state);
+    const second = match(h, app, gAccount(`e${uid()}@gmail.com`));
+    for (let i = 0; i < 100 && reads.length === 0; i++) await tick();
+    expect(reads).toEqual([{ scopeId: app.scope, lookups: 2 }]);
+    release();
+    const r = await second;
+    expect(r.res.status).toBe(200);
+    expect({ decision: r.body.decision, googleHosted: r.body.googleHosted, linkable: r.body.linkable }).toEqual({ decision: first.body.decision, googleHosted: first.body.googleHosted, linkable: first.body.linkable });
+    // The early answer served the gate: the check's own read follows (a 60 s cache hit on a real chain).
+    expect(reads.map((x) => x.scopeId)).toEqual([app.scope, app.scope]);
+  });
+
+  it('a remembered scope id that is not the lookup’s: the early answer is dropped and the lookup’s scope read', async () => {
+    const { h, reads } = await setup();
+    const app = await seedApp(h);
+    // Another scope, with no email client: had its answer been used, the gate would say 409 no_email_client.
+    const other = `s${uid().replace(/[^a-z0-9]/gu, '')}`.slice(0, 40);
+    h.chain.addScope(other, { email: false });
+    plantEarlyScope(app.pk, other);
+    const r = await match(h, app, gAccount(`m${uid()}@gmail.com`));
+    expect(r.res.status).toBe(200);
+    expect(reads.map((x) => x.scopeId)).toEqual([other, app.scope, app.scope]);
+    expect(reads[0]!.lookups).toBe(1);
+    // The memory now follows the lookup.
+    expect(earlyScopeFor(app.pk)).toBe(app.scope);
+  });
+
+  it('the same answers when the early read fails: read again; failing again, 502 near_unavailable as before', async () => {
+    const { h, reads, failing } = await setup();
+    const app = await seedApp(h);
+    plantEarlyScope(app.pk, app.scope);
+    failing.left = 1;
+    const ok = await match(h, app, gAccount(`f${uid()}@gmail.com`));
+    expect(ok.res.status).toBe(200);
+    expect(reads.slice(0, 2).map((x) => x.scopeId)).toEqual([app.scope, app.scope]);
+    failing.always = true;
+    const down = await match(h, app, gAccount(`f${uid()}@gmail.com`));
+    expect([down.res.status, down.body.code]).toEqual([502, 'near_unavailable']);
+    // A gate that didn't pass forgets the key.
+    expect(earlyScopeFor(app.pk)).toBeUndefined();
+  });
+
+  it('refusals by the lookup keep their answers, and each forgets the key: one early read at most, then none', async () => {
+    const { h, state, reads } = await setup();
+    const cases: [string, (app: TestApp) => Promise<unknown>, number, string][] = [
+      ['suspended', (a) => env.API_TEST_DB.prepare('UPDATE apps SET suspended_by = 4 WHERE id = ?1').bind(a.id).run(), 403, 'app_suspended'],
+      ['email off', (a) => env.API_TEST_DB.prepare("UPDATE apps SET login_methods = 'google' WHERE id = ?1").bind(a.id).run(), 403, 'email_not_enabled'],
+      ['key revoked', (a) => env.API_TEST_DB.prepare('UPDATE app_keys SET revoked_at = ?2 WHERE key = ?1').bind(a.pk, Date.now() - 1).run(), 401, 'invalid_key'],
+      ['lookup failing', async () => void (state.fail = true), 503, 'api_unavailable'],
+    ];
+    for (const [label, change, status, code] of cases) {
+      const app = await seedApp(h);
+      expect((await match(h, app, gAccount(`g${uid()}@gmail.com`))).res.status, label).toBe(200);
+      await change(app);
+      reads.length = 0;
+      const refused = await match(h, app, gAccount(`g${uid()}@gmail.com`));
+      expect([refused.res.status, refused.body.code], label).toEqual([status, code]);
+      // The one early read (dropped, settled), started beside the lookup that refused.
+      expect(reads, label).toEqual([{ scopeId: app.scope, lookups: state.lookups }]);
+      expect(earlyScopeFor(app.pk), label).toBeUndefined();
+      reads.length = 0;
+      const again = await match(h, app, gAccount(`g${uid()}@gmail.com`));
+      expect([again.res.status, again.body.code], label).toEqual([status, code]);
+      expect(reads, label).toEqual([]);
+      state.fail = false;
+    }
+  });
+
+  it('nothing early before the per-IP limit or the key’s shape, or for a key not remembered', async () => {
+    const { h, state, reads } = await setup();
+    const app = await seedApp(h);
+    plantEarlyScope(app.pk, app.scope);
+    const ip = `192.0.2.${Math.floor(Math.random() * 200) + 20}`;
+    const commitment = sessionCommitment(app.scope, h.clock.now).json;
+    // Fill the IP's window with requests refused at the key's shape (after the limit counted them): no lookup, no read.
+    for (let i = 0; i < IP_MATCH_LIMITS[0]!.max; i++) {
+      const r = await h.call('/v1/email/google-match', { pk: 'pk_test_short', accessToken: 'ya29.x', googleIdToken: 'h.p.s', commitment, link: true }, { ip });
+      expect(r.status).toBe(401);
+    }
+    expect([state.lookups, reads.length]).toEqual([0, 0]);
+    // The remembered key from that IP: 429 before any lookup or read.
+    const limited = await h.call('/v1/email/google-match', { pk: app.pk, accessToken: 'ya29.x', googleIdToken: 'h.p.s', commitment, link: true }, { ip });
+    expect(limited.status).toBe(429);
+    expect([state.lookups, reads.length]).toEqual([0, 0]);
+    // A malformed body: refused before the limit, nothing read.
+    const bad = await h.call('/v1/email/google-match', { pk: app.pk, accessToken: 'ya29.x', commitment, link: true });
+    expect(bad.status).toBe(400);
+    expect([state.lookups, reads.length]).toEqual([0, 0]);
+    // A key never seen here: its scope is read only after the lookup answered.
+    const fresh = await seedApp(h);
+    const release = hold(state);
+    const pending = match(h, fresh, gAccount(`n${uid()}@gmail.com`));
+    for (let i = 0; i < 100 && state.lookups === 0; i++) await tick();
+    await tick();
+    expect(reads).toEqual([]);
+    release();
+    expect((await pending).res.status).toBe(200);
+    expect(reads[0]).toEqual({ scopeId: fresh.scope, lookups: 1 });
+  });
+
+  it('only google-match reads early: start’s gate, for a remembered key, reads the scope after its lookup', async () => {
+    const { h, state, reads } = await setup();
+    const app = await seedApp(h);
+    plantEarlyScope(app.pk, app.scope);
+    const release = hold(state);
+    const pending = h.call('/v1/email/start', { pk: app.pk, email: `s${uid()}@gmail.com`, purpose: 'session', commitment: sessionCommitment(app.scope, h.clock.now).json });
+    for (let i = 0; i < 100 && state.lookups === 0; i++) await tick();
+    await tick();
+    expect(reads).toEqual([]);
+    release();
+    expect((await pending).status).toBe(202);
+    expect(reads[0]).toEqual({ scopeId: app.scope, lookups: 1 });
   });
 });

@@ -176,20 +176,75 @@ const tryLater = (ctx: Ctx, why: string): Response => {
 };
 
 /**
+ * D979: a promise that never rejects, so reads started side by side are all settled (never an unhandled rejection)
+ * however the request ends; `valueOf` then gives the value or throws the error, in the order the caller judges them.
+ */
+type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
+const settled = <T>(p: Promise<T>): Promise<Settled<T>> =>
+  p.then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
+const valueOf = <T>(r: Settled<T>): T => {
+  if (!r.ok) throw r.error;
+  return r.value;
+};
+
+/**
  * The app behind `pk` (an unrevoked or in-grace key of an undeleted app, apps.ts), with email on: active (no
  * suspension bit), `login_methods` lists email, and its scope holds the email client
- * `("email", "email:" + scope_id)` on chain (cached 60 s).
+ * `("email", "email:" + scope_id)` on chain (cached 60 s). `earlyScope` (google-match only, D983): the scope read may
+ * start beside the lookup, from `earlyScopes`; the checks, their order and their answers are the same.
  */
-async function emailApp(ctx: Ctx, pk: unknown): Promise<{ ok: true; app: IssuerApp } | { ok: false; response: Response }> {
+async function emailApp(ctx: Ctx, pk: unknown, opts: { earlyScope?: boolean } = {}): Promise<{ ok: true; app: IssuerApp } | { ok: false; response: Response }> {
   if (!isPublishableKey(pk)) return { ok: false, response: fail(ctx, 401, 'invalid_key', 'Unknown publishable key') };
-  const app = await appByKey(ctx.deps.env.API, pk);
-  if (!app) return { ok: false, response: fail(ctx, 401, 'invalid_key', 'Unknown publishable key') };
-  if (!app.active) return { ok: false, response: fail(ctx, 403, 'app_suspended', 'The app is suspended') };
-  if (!app.emailOn) return { ok: false, response: fail(ctx, 403, 'email_not_enabled', 'Email login is not enabled for this app') };
-  const scope = await ctx.deps.chain.scope(app.scopeId);
-  if (!scope?.clients.some(([p, a]) => p === EMAIL_PROVIDER && a === `email:${app.scopeId}`)) return { ok: false, response: fail(ctx, 409, 'no_email_client', 'The app’s scope has no email client on chain') };
-  return { ok: true, app };
+  // D983 (google-match only): the scope this key's app had when its gate last passed here starts reading beside the
+  // lookup. The lookup still decides everything; the early answer is used only for the very scope id the lookup names.
+  const remembered = opts.earlyScope ? earlyScopes.get(pk) : undefined;
+  const early = remembered === undefined ? null : { scopeId: remembered, read: settled(Promise.resolve().then(() => ctx.deps.chain.scope(remembered))) };
+  let passed: string | null = null;
+  try {
+    const app = await appByKey(ctx.deps.env.API, pk);
+    if (!app) return { ok: false, response: fail(ctx, 401, 'invalid_key', 'Unknown publishable key') };
+    if (!app.active) return { ok: false, response: fail(ctx, 403, 'app_suspended', 'The app is suspended') };
+    if (!app.emailOn) return { ok: false, response: fail(ctx, 403, 'email_not_enabled', 'Email login is not enabled for this app') };
+    // The early answer counts only for the scope the lookup names, and only if it was read: else the read as before.
+    const earlyAnswer = early && early.scopeId === app.scopeId ? await early.read : null;
+    const scope = earlyAnswer?.ok ? earlyAnswer.value : await ctx.deps.chain.scope(app.scopeId);
+    if (!scope?.clients.some(([p, a]) => p === EMAIL_PROVIDER && a === `email:${app.scopeId}`)) return { ok: false, response: fail(ctx, 409, 'no_email_client', 'The app’s scope has no email client on chain') };
+    passed = app.scopeId;
+    return { ok: true, app };
+  } finally {
+    // Remembered only after a gate that passed; any refusal or failure forgets the key, so a key whose app was
+    // suspended, deleted or turned off starts at most one early read here before it is forgotten.
+    if (opts.earlyScope) {
+      if (passed === null) earlyScopes.delete(pk);
+      else rememberEarlyScope(pk, passed);
+    }
+  }
 }
+
+/**
+ * D983: publishable key → the scope id its app had the last time google-match's gate passed for it in this isolate.
+ * Never decides anything (the app lookup is not cached, and decides every answer as before): it only lets the scope's
+ * `get_scope` start beside the lookup, and an early answer for another scope than the lookup's is dropped. No code
+ * changes an app's `scope_id` (apps/api: no UPDATE writes it; a key belongs to one app), so a mismatch means a
+ * hand-edited row; it costs one read, then the entry follows the lookup. Bounded: the oldest entry goes first.
+ */
+const EARLY_SCOPES_MAX = 1000;
+const earlyScopes = new Map<string, string>();
+function rememberEarlyScope(pk: string, scopeId: string): void {
+  earlyScopes.delete(pk);
+  if (earlyScopes.size >= EARLY_SCOPES_MAX) {
+    const oldest = earlyScopes.keys().next();
+    if (!oldest.done) earlyScopes.delete(oldest.value);
+  }
+  earlyScopes.set(pk, scopeId);
+}
+
+/** Tests only: what D983 remembers for `pk` (undefined: nothing), and a way to plant an entry. */
+export const earlyScopeFor = (pk: string): string | undefined => earlyScopes.get(pk);
+export const plantEarlyScope = (pk: string, scopeId: string): void => rememberEarlyScope(pk, scopeId);
 
 /**
  * A token's audience, of one of exactly two forms: a scope's email client `email:{scope_id}`, or Hana Home's
@@ -957,21 +1012,6 @@ async function homeVerified(ctx: Ctx, cid: ChallengeId, rec: ChallengeRecord, pu
 
 // ---- google-match ----
 
-/**
- * D979: a promise that never rejects, so reads started side by side are all settled (never an unhandled rejection)
- * however the request ends; `valueOf` then gives the value or throws the error, in the order the caller judges them.
- */
-type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
-const settled = <T>(p: Promise<T>): Promise<Settled<T>> =>
-  p.then(
-    (value) => ({ ok: true as const, value }),
-    (error: unknown) => ({ ok: false as const, error }),
-  );
-const valueOf = <T>(r: Settled<T>): T => {
-  if (!r.ok) throw r.error;
-  return r.value;
-};
-
 /** "a…@domain": what the popup shows of the address a case-A code goes to. */
 export const maskEmail = (normalized: string): string => {
   const at = normalized.lastIndexOf('@');
@@ -1085,7 +1125,8 @@ export async function handleGoogleMatch(request: Request, ctx: Ctx): Promise<Res
   if (!accessToken || typeof b.googleIdToken !== 'string' || typeof b.link !== 'boolean' || (b.linkTicket !== undefined && !isId(b.linkTicket))) {
     return fail(ctx, 400, 'bad_request', 'Malformed google-match request');
   }
-  const checked = await checkGoogleSignIn(ctx, request, b, accessToken, IP_MATCH_LIMITS, emailApp);
+  // D983: the gate's scope read may start beside the app lookup (after the per-IP limit, as the lookup does).
+  const checked = await checkGoogleSignIn(ctx, request, b, accessToken, IP_MATCH_LIMITS, (c, pk) => emailApp(c, pk, { earlyScope: true }));
   if (!checked.ok) return checked.response;
   const { app, commitment: sc, googleSub, info, now } = checked.value;
   recordGoogleSignIn(ctx, checked.value);

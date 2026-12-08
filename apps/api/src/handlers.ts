@@ -766,12 +766,35 @@ export function loginTokenRefusal(ctx: Ctx, r: Extract<LoginTokenResult, { ok: f
 /**
  * Check 7: the client (provider, aud) may log in to `appScope`, or why not. A registered client must be the app's own;
  * otherwise it must be a shared client in force (config, cached 60 s) and the app's scope must allow shared login.
+ *
+ * D983: the three reads no longer wait on each other. `scope_for_client` and `get_config` start together (every caller
+ * reads `get_config` anyway, beside this check or before it, so this joins that read or finds its cached answer), and
+ * `get_scope(appScope)` starts as soon as `get_config` names (provider, aud) a shared client in force, without waiting
+ * for `scope_for_client`. `appScope` is the caller's (the app's D1 row, or Home's scope already checked), never the
+ * token's. The answers are judged exactly as before, in the same order: `scope_for_client` first (its failure, or a
+ * scope it names, is the answer and the other reads are dropped), then `get_config`, then `get_scope`. An early read
+ * that failed is not the answer: the read is made again where the sequential code made it, so its failure counts only
+ * as it did then. Every early read is settled (never an unhandled rejection). `get_scope` starts early only for a
+ * shared client, which the contract never also registers to a scope, so it is dropped only when `scope_for_client`
+ * fails or (across this isolate's caches) names a scope; no other request reads it.
  */
 export async function checkClientScope(env: Env, provider: string, aud: string, appScope: string, now: number): Promise<ScopeRejection | null> {
-  const scope = await scopeForClient(env, provider, aud);
+  const ownRead = settle(scopeForClient(env, provider, aud));
+  const early = settle(getConfig(env)).then((config) => ({
+    config,
+    scope: config.ok && isSharedClient(config.value, provider, aud, now) ? settle(getScope(env, appScope)) : null,
+  }));
+  // Never an unhandled rejection when scope_for_client alone gives the answer (otherwise it is awaited below).
+  early.catch(() => undefined);
+  const own = await ownRead;
+  if (!own.ok) throw own.error;
+  const scope = own.value;
   if (scope !== null) return scope === appScope ? null : { status: 403, code: 'scope_mismatch', error: 'Token is for a different app' };
-  if (!isSharedClient(await getConfig(env), provider, aud, now)) return { status: 403, code: 'unregistered_client', error: 'Token is for an unregistered app' };
-  const scopeView = await getScope(env, appScope);
+  const { config: earlyConfig, scope: earlyScope } = await early;
+  const config = earlyConfig.ok ? earlyConfig.value : await getConfig(env);
+  if (!isSharedClient(config, provider, aud, now)) return { status: 403, code: 'unregistered_client', error: 'Token is for an unregistered app' };
+  const earlyView = earlyScope ? await earlyScope : null;
+  const scopeView = earlyView?.ok ? earlyView.value : await getScope(env, appScope);
   if (!scopeView) return { status: 403, code: 'unknown_scope', error: 'The app’s scope is not registered' };
   if (!scopeView.allow_shared) return { status: 403, code: 'shared_login_disabled', error: 'This app does not allow shared login' };
   return null;

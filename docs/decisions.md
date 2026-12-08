@@ -29212,9 +29212,9 @@ From `next` @ `9abc0486`; not merged, not deployed.
     as `normaliseAppName` allowed every space character. Now an app's name (and an organisation's, which uses the same
     rule) may hold only U+0020 as a space: every other space separator (Zs), U+2800 and the Hangul fillers (U+115F,
     U+1160, U+3164, U+FFA0, already refused as invisible) are refused at save time, by `normaliseAppName` and by
-    `appNameProblem` (the paths that check a stored name with it alone: the operator CLI, the email issuer), with "The
-    name can only use ordinary spaces between words (not a no-break, thin, wide or other special space). Retype the
-    spaces and save again."; a stored one reads "Unnamed app" (`shownAppName`); `testAppWordIn` also drops them before
+    `appNameProblem` (the paths that check a stored name with it alone: the operator CLI, the email issuer), with "Use
+    ordinary spaces in the name. Retype the spaces and save again." (the Tech Lead chose this plainer wording on
+    2026-12-08 over the longer first draft); a stored one reads "Unnamed app" (`shownAppName`); `testAppWordIn` also drops them before
     splitting. The home is console-core `name-fold.ts` (`hasUnusualSpace`), not the shared display-safe rule, which
     also judges messages and memos where a no-break space is ordinary. This also closes F3 (a name padded with no-break
     spaces to push a word towards the badge's edge). Checked: "Jour near" is still refused as "Journear"; ordinary

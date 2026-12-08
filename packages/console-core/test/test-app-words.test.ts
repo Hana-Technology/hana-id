@@ -259,7 +259,7 @@ describe('the test-app badge’s words in app names (after the security review o
     expect(normaliseAppName('Acme Pay')).toEqual({ ok: false, problem: APP_NAME_SPACE_PROBLEM });
     expect(normaliseAppName('Acme⠀Pay')).toEqual({ ok: false, problem: APP_NAME_SPACE_PROBLEM });
     expect(appNameProblem('Acme Pay')).toBe(APP_NAME_SPACE_PROBLEM);
-    expect(APP_NAME_SPACE_PROBLEM).toBe('The name can only use ordinary spaces between words (not a no-break, thin, wide or other special space). Retype the spaces and save again.');
+    expect(APP_NAME_SPACE_PROBLEM).toBe('Use ordinary spaces in the name. Retype the spaces and save again.');
     // Leading and trailing ones are trimmed away as before.
     expect(normaliseAppName(' Acme Pay　')).toEqual({ ok: true, name: 'Acme Pay' });
   });

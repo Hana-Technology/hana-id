@@ -21,7 +21,7 @@ export const APP_NAME_MAX = 64;
  * separate words (`name-fold.ts` `hasUnusualSpace`).
  */
 export const APP_NAME_SPACE_PROBLEM =
-  'The name can only use ordinary spaces between words (not a no-break, thin, wide or other special space). Retype the spaces and save again.';
+  'Use ordinary spaces in the name. Retype the spaces and save again.';
 
 /** The stored form of an app name (NFC, trimmed), or why it is refused. */
 export function normaliseAppName(input: string): { ok: true; name: string } | { ok: false; problem: string } {

@@ -1,6 +1,12 @@
 # Instant sign-in spec (direction B: design approved by the Tech Lead on 2026-12-08; built piece by piece)
 
-Last verified: 2026-12-08 (branch `docs/instant-signin-b-design`, fourth version, docs only, not merged: the Tech
+Last verified: 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not
+merged: three design calls confirmed by the Tech Lead (D988: the window's shortened address for every app, kept
+shortened after the key confirms, early addresses only from records a later sign-in confirmed); the confirm route's
+rules 4 and 6 corrected after PR 246's review (a lookup within the last 10 minutes); the write's refusals checked
+against the vectors' `refused_writes` (an all-zero entry, an entry not 32 bytes); dated pointers to D986 and D987;
+the environment's switch (decision 17) corrected everywhere to an on switch, off by default, as D988's fourth point);
+2026-12-08 (branch `docs/instant-signin-b-design`, fourth version, docs only, not merged: the Tech
 Lead's answers of the evening recorded (design approved; 15, 13, 17, 19, 5, 6 and 3 as recommended; 16 built as a
 staff switch per environment, off by default; 2 reversed: the sign-in window shows shortened addresses; Home unchanged
 and a window-only mismatch counted as "nothing sent", both confirmed by them); the partner-facing "not yet verified"
@@ -147,7 +153,7 @@ the evening of 2026-12-08 with the Tech Lead's approval and answers: **nothing o
 | 2 | What Journear's own sign-in window shows during the wait | **Reversed from the recommendation: shortened addresses** (`0x3623…fe72`), not selectable, no copy, marked as still loading, replaced when the key confirms. The Tech Lead's reason: a user who can't obtain the full address can't send money to a poisoned one. The counter-argument (a look-alike matching both ends) is known and accepted for a wait of about 6 seconds. [What the sign-in window shows meanwhile](#what-the-sign-in-window-shows-meanwhile-decision-2) |
 | 15 | When the key disagrees with the early record | **As recommended**: sent to a page, `discard` and end the sign-in; nothing sent, finish at once and withdraw in the background. **Confirmed by the Tech Lead:** a mismatch where only Journear's own window showed shortened addresses counts as nothing sent |
 | 13 | Two wait messages for every partner on the new SDK | **As recommended** |
-| 17 | One switch for a whole environment | **As recommended** |
+| 17 | One switch for a whole environment | **As recommended.** Its default is **off** (made plain later on 2026-12-08, D988): B does nothing in an environment until staff switch it on; staff can switch it off again at any time, the API may switch it off by itself (decision 19, D986), and the API never switches it on |
 | 19 | Withdrawals held as "disputed" when too many arrive | **As recommended** |
 | 5 | Salts rebuildable from a secret the API holds | **As recommended** |
 | 6 | Salts for partners with their own Google client | **As recommended: allow** |
@@ -155,6 +161,17 @@ the evening of 2026-12-08 with the Tech Lead's approval and answers: **nothing o
 | — | Passport Home: shortened addresses there too? | **No: confirmed by the Tech Lead.** Home stays as it is (D967 item 6, deployed: no shortened form of an address the key hasn't confirmed). The sign-in window and Home follow different rules on purpose |
 | — | The display rule in a partner's own app, and the consoles | **Confirmed by the Tech Lead:** in a partner's own app, where its users are, an unconfirmed address is shown as unconfirmed, shortened, with no copy and never as a deposit address until confirmed ([What "not yet confirmed" obliges](#what-not-yet-confirmed-obliges-a-partner-to-do)). The partner console and the admin console are not changed by B |
 | — | A partner's app must be told that an early address is not yet verified (a new requirement of the Tech Lead's) | Designed in [The event](#the-event): each address carries `status: 'unconfirmed'` and a ready-made shortened form, and its type is not a string |
+
+**Confirmed by the Tech Lead later on 2026-12-08 (D988)**: three calls this design had made without asking them.
+None changes the design. They rest on the evening's answers: for a partner, early addresses are off by default at
+every layer, and a partner's app receives nothing early unless the environment's switch (staff), the app's own
+setting (staff, `earlyAddresses`) and the partner's own code all ask for it.
+
+| The call | Confirmed | The alternative, not chosen |
+|---|---|---|
+| The sign-in window shows the shortened, uncopyable address during the wait **for every app** in an environment where B is switched on, whether or not the partner opted in; the partner's app still gets nothing early without all three layers ([What the window shows](#what-each-surface-shows-and-when)) | **Yes** ("ok go with your recommendation") | The window's lines only for apps that opted in |
+| The window **keeps the address shortened after the key confirms it**; the window closes a moment later, and the full address is in the partner's app and Passport Home | **Yes** ("OK on 2 and 3") | Swap to the full, copyable address once confirmed |
+| Early addresses (the window's lines and a partner's page alike) come **only from records a different, later sign-in has confirmed**: the first sign-in writes, the second confirms, the third is the first that feels instant ([Only records a key has confirmed](#only-records-a-key-has-confirmed-decision-11)) | **Yes** ("OK on 2 and 3") | Use the record from the second sign-in (advised against: one stolen session could write a wrong first record and have it shown at once) |
 
 **Answered earlier on 2026-12-08** ("yes agreed with recommendations"):
 
@@ -179,9 +196,11 @@ from a new contract view, `get_session_opened`, added in B's own upgrade, rather
 ([Contract changes](#contract-changes-contractshana-signer)); the fingerprint view is read at optimistic finality,
 like the vault's other views; the vault deletes a member's pin after "I didn't do this" or a link removal in its
 notice. After the Tech Lead's answers of the evening: the window is sent only the already-shortened forms, never a
-full unconfirmed address; it shows them only from records a key has confirmed (decision 11's rule), for every app,
-whether or not the partner's page opted in; and the vault's element in the partner's page keeps fixed words only,
-because its words reach the partner's page ([What the sign-in window shows](#what-the-sign-in-window-shows-meanwhile-decision-2)).
+full unconfirmed address; and the vault's element in the partner's page keeps fixed words only, because its words
+reach the partner's page ([What the sign-in window shows](#what-the-sign-in-window-shows-meanwhile-decision-2)). Three
+more calls made here then (the window's lines only from records a key has confirmed, for every app whether or not the
+partner's page opted in, and kept shortened after the key confirms) were **confirmed by the Tech Lead later on
+2026-12-08 (D988)**, in the table above, and are no longer the author's calls.
 The coordinator's change after PR 242's review: the entry's text gains a 0x00 terminator ([The fingerprint](#the-fingerprint)).
 
 No longer asked: 4 (replaced by 15); 7 (bring the passkey contract to sandbox-dev early: it mattered only for route
@@ -319,7 +338,7 @@ as written; safe with findings 1 to 4 changed; fix 5 to 7 before build". Each fi
 
 | # | What was wrong or missing | Checked | Where it is now |
 |---|---|---|---|
-| 1 (high) | Decision 11 could be beaten with one session: the confirm route needed only a live session on the path, so the session that wrote a poisoned record could confirm it | Holds: the record route checks a live session on exactly the path and not that it was used (`apps/api/src/directory/record.ts`, `checkChainSession`, `session_mismatch`) | The row keeps its writing session's key; a confirm only from a different, used session opened after the row went on chain, which looked the row up in this sign-in, never from an unlock: [Only records a key has confirmed](#only-records-a-key-has-confirmed-decision-11); tests |
+| 1 (high) | Decision 11 could be beaten with one session: the confirm route needed only a live session on the path, so the session that wrote a poisoned record could confirm it | Holds: the record route checks a live session on exactly the path and not that it was used (`apps/api/src/directory/record.ts`, `checkChainSession`, `session_mismatch`) | The row keeps its writing session's key; a confirm only from a different, used session opened after the row went on chain, which looked the row up in this sign-in (since PR 246's review: within the last 10 minutes), never from an unlock: [Only records a key has confirmed](#only-records-a-key-has-confirmed-decision-11); tests |
 | 2 (high) | `confirmed` was not carried through: the withdrawal, the lookup, Home's list and the write named only `on_chain` | Holds (this spec's own text) | One table of states and of what each route reads: [Record states](#record-states); the withdrawal covers `confirmed`; a restore replays withdrawals over `confirmed` rows |
 | 3 (high/medium) | Two cooperating RPC providers alone could deliver a real attacker wallet's addresses to a page, through a faked member link | Holds: the notice returns at once without a follow-up channel (`login.ts` `memberNotice`), the "silent" case reads the same providers, the API's lookup reads the path through the same first provider (`envs/sandbox-dev.json` `rpc`), and a later pairing failure moves back or refuses (`login.ts` `movedPath`) after the page had the addresses | A member's sign-in sends addresses only where this device's pin already names that root (decision 16); every exit after sending other than `confirmed` or a cancel raises an alert with the reason; threat rows B2 and 5 and the residual risk corrected |
 | 4 (medium) | A mismatch refused the sign-in even when nothing had been sent | Holds | Decision 15 (replacing 4): refuse only if something was sent; otherwise finish with the derived addresses, withdraw, alert: [A mismatch under B](#a-mismatch-under-b) |
@@ -341,7 +360,7 @@ and 9 closed. Each point was checked against the code on `next` @ `bd5c7796`; ea
 | # | What was wrong or missing | Checked | Where it is now |
 |---|---|---|---|
 | 1 (medium) | The confirm route's rule 3 needs when a session was opened, which no view gives | Holds: stored as `created_at_ms` (`sessions.rs:94`, set at `:468`), left out of `get_session`'s answer (`Session`, `:71-79`); the API reads sessions only through that view (`apps/api/src/views.ts`) | A new view `get_session_opened` in B's own upgrade (not a changed `get_session`); the alternative described: [Contract changes](#contract-changes-contractshana-signer); tests, gas and size |
-| 2 (medium/low) | With decision 15, a faulty release could quietly withdraw every true record | Holds | A `disputed` state over a withdrawal threshold, the environment switch set, a playbook for both outcomes (decision 19); the no-send withdrawal runs in the background: [Withdrawals held](#withdrawals-held-when-too-many-arrive) |
+| 2 (medium/low) | With decision 15, a faulty release could quietly withdraw every true record | Holds | A `disputed` state over a withdrawal threshold, the environment switched off, a playbook for both outcomes (decision 19); the no-send withdrawal runs in the background: [Withdrawals held](#withdrawals-held-when-too-many-arrive) |
 | 3 (low) | The lookup's budget was per app only | Holds | Per identity too, with an alert when a budget runs out: [the read](#the-read-post-v1walletslookup) step 6 |
 | 4 (low) | The pin is per browser and per partner site, not per device; private windows and Safari's short-lived frame storage have none | Holds (the vault frame's storage is partitioned by top-level site) | Condition 6's wording, decision 16's cost, threat B2, the residual risk |
 | 5 (low) | Signing out keeps pins, and a pin naming a root the identity left stays | Holds (`vault.ts` `dropRecordAt`) | The pin is deleted after "I didn't do this" or a removal from the vault's notice: [Clearing a pin](#the-event); the residual risk names what is left |
@@ -383,8 +402,10 @@ gains a **0x00 terminator**; every string must be well formed (lone surrogates r
   from `confirmed` records keeps the review's finding 1 protection in force for the window too; with decision 16 off,
   B2 (c) reaches the window as well as an opted-in page.
 - The window's lines appear for every app, opted in or not (a design choice: the window is Journear's own page and
-  nothing in it reaches the partner). So B's display reaches every user of the environment from its first deploy,
-  not only opted-in apps; the environment's switch turns it off everywhere at once.
+  nothing in it reaches the partner; confirmed by the Tech Lead later on 2026-12-08, D988). So once staff switch an
+  environment on, B's display reaches every user of that environment, not only opted-in apps; switching the
+  environment off stops it everywhere at once. *(Corrected 2026-12-08, D988: this said "from its first deploy"; the
+  environment's switch is off by default, so a deploy alone shows nothing.)*
 
 The build grew by about 3 to 4 working days ([Build plan](#build-plan)).
 
@@ -673,7 +694,9 @@ about a signature the vectors don't cover.
 test): the entry for each chain with fixed inputs; the signed payload and message of
 [the write](#what-authorises-a-write); and the inputs that must give different entries (one byte of the salt, the
 signer, the path, each number, the chain, the address; an EVM address in lowercase, which is not canonical and must
-be refused, not hashed; a string with a lone surrogate, refused); and a **`refused_signatures` block** for the
+be refused, not hashed; a string with a lone surrogate, refused); a **`refused_writes` block**, the writes check 4 of
+[What authorises a write](#what-authorises-a-write) refuses (entries out of order, none, four, a chain twice, a name
+outside the list, an entry of 31 or 33 bytes, an all-zero entry alone or beside a valid one); and a **`refused_signatures` block** for the
 contract (written by piece 1, PR 242): the same payload signed at counter 1 (what `derive_key` would take), a
 create proof's signature at counter 0, the right message signed by another key, a non-canonical `S` (`S + L`), and a
 small-order public key with the trivial signature. The first three are refused by both sides; the last two are
@@ -703,7 +726,10 @@ The contract accepts `record_wallet_fingerprints(session_public_key, signature, 
    the contract's fixed list (`stellar`, `evm`, `near`); no chain twice; **and the entries are in the fixed order
    `stellar`, `evm`, `near`** (a subset keeps that order: `[evm, near]` is accepted, `[near, evm]` is refused).
    The order is part of the signed payload, so it is fixed here rather than left to each caller (settled on 2026-12-08
-   for the builders, PR 242);
+   for the builders, PR 242); **each entry is exactly 32 bytes and not all zeros** ("An entry can't be all zeros": 32
+   zero bytes are an unset buffer, never a SHA-256 anyone computed; refused by the builders in `packages/core` and by
+   the contract alike, added 2026-12-08). One refused entry refuses the whole write, valid entries beside it included;
+   the shared vectors' `refused_writes` list every case;
 5. the signature verifies under the session key, over the payload built with this contract's account and this
    session's path.
 
@@ -773,6 +799,8 @@ not look inside an entry: it can't.
 *(Rewritten 2026-12-08 after the security review of PR 240.)* **The Tech Lead chose route (ii) on 2026-12-08
 (decision 10): these changes go in a governed upgrade of their own, before the passkey change.** That upgrade's layout
 is v5 and its `migrate` v4 → v5 adds only the empty map; the passkey change becomes v6 (D967 item 2 amended, D982).
+*(2026-12-08, later: the v5 upgrade also carries the small-order key refusal, **D987**, approved by the
+Tech Lead on 2026-12-08; D987 has the detail.)*
 Three things are fixed by that choice and stated here so nobody has to rediscover them:
 
 - **The new storage key's position is fixed for good.** It is appended to `StorageKey` after every v4 key. The
@@ -936,17 +964,21 @@ only a rate alert. So:
 - The API counts withdrawals per environment over a sliding hour. **Past a threshold** (to tune at build; a starting
   point: more than 10 in an hour, or more than 1 % of the hour's lookups, whichever is larger), each new withdrawal
   turns its row into `disputed` instead of `withdrawn`, keeping the state it had in `prior_state`.
-- At the moment the threshold is crossed the API **sets the environment's off switch** ([Off switches](#off-switches))
+- At the moment the threshold is crossed the API **switches the environment off** ([Off switches](#off-switches))
   and raises a critical alert (`fingerprint_withdrawals_held`), so no page receives anything while staff look, and no
   more records are lost.
 - **A playbook step resolves disputed rows, both ways**: if the reports were right (a real attack, real poisoning),
   `disputed` → `withdrawn` for the rows named; if the reports came from a faulty release, after that release is
-  rolled back, `disputed` → its `prior_state`. Then staff clear the off switch. The rows stay `disputed`, served to
+  rolled back, `disputed` → its `prior_state`. Then staff switch the environment on again. The rows stay `disputed`, served to
   nobody, until a person decides.
 
 On the path where nothing was sent to a page (decision 15), the vault sends the withdrawal **in the background** and
 finishes the sign-in at once, instead of holding it for up to 3 seconds; only when a page had the addresses does the
 sign-in wait for the report (as in [A mismatch](#a-mismatch), step 4).
+
+*(2026-12-08, later: the mechanism above is refined by **D986**, approved by the Tech Lead on 2026-12-08 and being
+built in the API piece: holding withdrawals is separate from switching the environment off, and the automatic
+environment switch-off needs a signal scaled to traffic across at least three busy scopes. D986 has the detail.)*
 
 ### The write path
 
@@ -1063,13 +1095,15 @@ The API, in order, cheapest first:
    lookups an hour, to tune), so one account signed in again and again can't use up the app's budget for everyone
    else; and the API raises an alert (`lookup_budget_exhausted`, the app and which budget, no `sub`) when a budget runs
    out, once per hour per budget.)*
-   The API records that this session key made a lookup, and for which rows (the confirm route needs it).
+   The API records that this session key made a lookup, for which rows, and when (the confirm route needs it: its
+   rule 4 takes only a lookup within the last 10 minutes).
 7. The path: `get_identity` for the token's identity in the app's scope, read from the chain (the identity's own
    path, or its account root's when it is an active member; a pending member gets no record). **Never from the
    directory's identity rows.**
 8. The rows for that path's user, `key_index` 0, the current generation and derivation version 1 whose state is
    `on_chain` or `confirmed`, each answered with its state ([Record states](#record-states)). In an environment whose
-   off switch is set, every lookup answers `{known: false}` ([Off switches](#off-switches)).
+   switch is off (the default until staff switch it on), every lookup answers `{known: false}` ([Off
+   switches](#off-switches)).
 
 Answer: `{known: true, path, generation, entries: [{chain, address, salt, state}], memberPinRule}` or
 `{known: false}`. `memberPinRule` is the environment's decision-16 switch (a boolean, off by default), read by the
@@ -1331,7 +1365,8 @@ notice that needs no answer sits among the numbered slots is to confirm at build
 - **Marked as still loading**: a spinner and "still loading" beside each line, until the key confirms. Then the mark
   goes, the lines show the key's own addresses (shortened the same way), and the window gives its last word and
   closes as today. The window never shows a full address, before or after: the partner's app and Passport Home are
-  where a user reads one.
+  where a user reads one. *(Keeping the lines shortened after the key confirms was confirmed by the Tech Lead later on
+  2026-12-08, D988; the alternative, swapping to the full, copyable address, was not chosen.)*
 - **No copy**: not a link, no copy button, `user-select: none`, `-webkit-touch-callout: none`, and a `copy` and
   `contextmenu` handler that cancels on those lines. Even a forced selection holds only the shortened text.
 - **For a screen reader**: the list has `aria-busy="true"` until confirmed, and a polite live region says "Loading
@@ -1340,10 +1375,12 @@ notice that needs no answer sits among the numbered slots is to confirm at build
 - **Where it comes from**: only from a record a key has already confirmed (the state `confirmed`, decision 11's rule,
   so the review's finding 1 protects the window too), only under [the one rule](#one-rule-for-showing-anything) (the
   `chain` step, no link, the same path, the linked-wallet notice first), with no mismatch mark in this browser, the
-  member pin rule when its switch is on (decision 16), and the environment's off switch not set. A chain with a record
+  member pin rule when its switch is on (decision 16), and the environment switched on (decision 17; off by default).
+  A chain with a record
   only `on_chain` gets "Loading your wallet" with no line. It does **not** depend on the partner's opt-in, the app's
   `earlyAddresses` setting or the SDK's version: the window is Journear's own page, and nothing in it reaches the
-  partner's page. *(A design choice made here; the environment's switch stops it for every app at once.)*
+  partner's page. *(A design choice made here, **confirmed by the Tech Lead later on 2026-12-08, D988**, as is taking
+  the lines only from `confirmed` records; the environment's switch stops it for every app at once.)*
 - **Why the Tech Lead chose it**, and what was accepted: a user who can't obtain the full address can't send money to
   a poisoned one. The earlier counter-argument, that a look-alike address matching the first and last characters is
   cheap to make, so a shortened form can seem to confirm a wrong address, is **known and accepted** for a wait of
@@ -1514,7 +1551,8 @@ check's result through, and only if all of these hold:
    third-party frame storage after a while (Safari), doesn't keep. Without such a pin a member's sign-in gets the
    window's words only and no addresses; it gets them from its next sign-in in the same browser, on the same site,
    outside a private window (corrected after the re-review: the first version said "on this device");
-7. the environment's off switch is not set, and the app's setting, read again within 10 seconds, is still on
+7. the environment is switched on (decision 17; off by default), and the app's setting, read again within 10 seconds,
+   is still on
    ([Off switches](#off-switches)).
 
 So **the linked-wallet notice always comes first**: a sign-in that opens another identity's wallet reaches `chain`
@@ -1607,11 +1645,18 @@ and not that it was used). The API now accepts a confirm only when, all checked 
 3. the session was **opened after the row went `on_chain`**: its opening time as the chain stores it, read with the
    new view `get_session_opened` ([Contract changes](#contract-changes-contractshana-signer)), is later than
    `on_chain_at` plus a few seconds' margin for clocks; a session with no stored time (opened by v1 code) is refused;
-4. the same session key **made a lookup that returned this row** (the API's own record of the lookup, step 6 of
-   [the read](#the-read-post-v1walletslookup));
+4. the same session key **made a lookup that returned this row within the last 10 minutes** before this confirm (the
+   API's own record of the lookup and when it was made, step 6 of [the read](#the-read-post-v1walletslookup));
 5. each address in the body equals the row's;
-6. the call comes from a full sign-in, **never from an unlock** (an unlock reuses its session, which made no lookup in
-   this sign-in; condition 4 refuses it, and the vault never sends a confirm after an unlock).
+6. the call comes from a full sign-in, **never from an unlock**. What enforces it: rule 4's recency check (an unlock
+   reuses the session of an earlier sign-in and makes no lookup of its own, so its last lookup is that sign-in's,
+   normally more than 10 minutes old), and the vault, which never sends a confirm after an unlock.
+
+*(Corrected on 2026-12-08 after the review of PR 246: this list first said rule 4 was "looked the record up in this
+sign-in" and that it alone refused an unlock. It didn't: an unlocked session that had made a lookup during its
+original sign-in would have passed. The 10-minute recency check is being built in the API piece. Within 10 minutes of
+its own sign-in an unlock can still pass rule 4; the vault's rule covers that case, and the session is the same one
+whose sign-in already derived the key and could have confirmed then (D988).)*
 
 Only `on_chain` rows of the chains named move to `confirmed`; `confirmed_by_pk` and `confirmed_at` are kept. The
 lookup returns each chain's state; the vault sends a chain to a partner page only if it is `confirmed`. Sign-in
@@ -1628,7 +1673,8 @@ What it buys and costs:
   check's own rules are unchanged: a `confirmed` mark is the API's word and adds nothing to the proof; it only
   narrows what may be sent.
 - A wallet gets B from its third full sign-in after the upgrade, not its second (the first writes, the second
-  confirms). Within the stay-unlocked window a return needs no sign-in at all, so the full sign-ins that count are the
+  confirms; **confirmed by the Tech Lead later on 2026-12-08, D988**, for the window's lines and a partner's page
+  alike; using the second sign-in's record unconfirmed was advised against and not chosen). Within the stay-unlocked window a return needs no sign-in at all, so the full sign-ins that count are the
   first of the day, another site, another device.
 - The confirming sign-in itself shows the words in the window and sends `wallet_found`, as A would, and no addresses.
 
@@ -1727,10 +1773,15 @@ Added after the security review of PR 240 (finding 6). Three levers, from narrow
 
 1. **One app**: staff switch the app's `earlyAddresses` off. Open pages stop receiving addresses within about 10
    seconds (the vault's re-read, condition 7).
-2. **The whole environment** (decision 17): one setting the API reads on every lookup; when it is set, every lookup
-   answers `{known: false}` at once, so no vault in that environment shows or sends anything early, for any app. A
-   staff command sets and clears it, with an audit line. Sign-ins carry on as today. The API also sets it by itself
-   when withdrawals cross their threshold (decision 19); only staff clear it.
+2. **The whole environment** (decision 17): one on-or-off setting the API reads on every lookup, **off by default**.
+   While it is off, every lookup answers `{known: false}` at once, so no vault in that environment shows or sends
+   anything early, for any app. A staff command switches it on and off, with an audit line. Sign-ins carry on as
+   today either way. The API may switch it off by itself (decision 19, as refined by D986); **the API never switches
+   it on**: only staff do. *(Made plain on 2026-12-08, D988: this item first described a switch that stops B when
+   set, so that B would run in an environment from its first deploy. The switch is an on switch, off by default: B
+   does nothing in an environment until staff switch it on, as the API piece builds it and as the Tech Lead was told
+   when confirming D988's first call. Its purpose is unchanged: one setting that stops B for the whole environment.
+   It is not decision 16's member pin switch, which is a separate per-environment setting, also off by default.)*
 3. **Records**: a playbook step (`playbooks.md`, "Instant sign-in: stop sending addresses") that turns every
    `confirmed` row back to `on_chain` in one statement, so no record is sent to a page again until a later sign-in
    confirms it afresh (for example after a bug in the confirm route). The window then shows words with no shortened
@@ -1837,7 +1888,9 @@ In addition to [Tests](#tests):
   promise settles when both drop it.
 - **The confirm route** (API), one test per rule (finding 1): refused for the row's writing session; for a session
   opened before the row went `on_chain`; for a session with `used = 0`; for a session that made no lookup returning
-  that row; for an address that differs; for a call after an unlock; accepted only with all of them. It changes only
+  that row; for a session whose lookup of that row was more than 10 minutes before the confirm (an unlocked session
+  whose only lookup was in its original sign-in); for an address that differs; for a call after an unlock; accepted
+  only with all of them. It changes only
   `on_chain` rows, of the chains named, under the session's own path; a path in the body is ignored; one signature
   can't be replayed for another chain.
 - **The states** (finding 2): each route reads and moves only the states [Record states](#record-states) gives it; a
@@ -1860,7 +1913,9 @@ In addition to [Tests](#tests):
   are frozen; a type test (`tsd` or `expect-type`) fails to compile when an `UnconfirmedAddress` is passed where an
   address string is expected (a send's `from`, `hana.addresses`' type) and compiles with `.readOnlyAddress`.
 - **Off switches** (finding 6): an app switched off stops sending within the re-read time; a failed re-read counts as
-  off; the environment switch makes every lookup `{known: false}`; the playbook statement leaves no `confirmed` row.
+  off; the environment's switch is off in a fresh environment, and while it is off every lookup is `{known: false}`;
+  staff's command switches it on and off with an audit line; the API can switch it off and never on; the playbook
+  statement leaves no `confirmed` row.
 - **The lookup's budget** (finding 9): lookups past their budget answer `{known: false}` at once and never touch the
   app's vault quota; a sign-in with a slow or refused lookup is as fast as one without. After the re-review: the
   per-identity budget runs out for one account without touching others; each budget's exhaustion raises one alert
@@ -1869,7 +1924,7 @@ In addition to [Tests](#tests):
   live session, `null` for none, revoked, expired and a v1-codec session; `get_session`'s answer is byte for byte
   unchanged; the confirm route refuses a session with `null`, and one opened before `on_chain_at` plus the margin.
 - **Withdrawals held** (decision 19): past the threshold a withdrawal makes the row `disputed` with its
-  `prior_state`, sets the environment's off switch and raises the critical alert once; a `disputed` row is served to
+  `prior_state`, switches the environment off and raises the critical alert once; a `disputed` row is served to
   nobody and blocks a new write; a report on it changes nothing; the playbook's two resolutions give `withdrawn` or
   the prior state; below the threshold nothing is held. On the path where nothing was sent the sign-in finishes
   without waiting for the withdrawal.
@@ -1905,7 +1960,7 @@ In addition to [What changes where](#what-changes-where):
 | Where | What |
 |---|---|
 | `packages/core` | `shortAddress(chain, address)`, shared by the window and the SDK; the window's two notices (shortened strings only); the two events and their validators; `hana_unconfirmedAddresses` and its answer; `UNCONFIRMED_SDK_MIN`; `earlyAddresses` in `AppConfig`; the confirm message's bytes |
-| API | The `earlyAddresses` app setting (a migration, the admin command, `GET /v1/app`); the environment's off switch and its command; the `confirmed` state, `writer_session_pk` and `POST /v1/wallets/fingerprints/confirm` with its six rules; the lookup's own budget (per app and per identity, with its alert), its record of what each session looked up; the `disputed` state, `prior_state` and the withdrawal threshold (decision 19); the member pin switch per environment (decision 16), its command and `memberPinRule` in the lookup's answer; and each chain's state in its answer; the withdrawal's derived address; `sentToPage` in the mismatch alert and the `early_addresses_discarded` alert |
+| API | The `earlyAddresses` app setting (a migration, the admin command, `GET /v1/app`); the environment's switch (off by default) and its commands; the `confirmed` state, `writer_session_pk` and `POST /v1/wallets/fingerprints/confirm` with its six rules; the lookup's own budget (per app and per identity, with its alert), its record of what each session looked up; the `disputed` state, `prior_state` and the withdrawal threshold (decision 19); the member pin switch per environment (decision 16), its command and `memberPinRule` in the lookup's answer; and each chain's state in its answer; the withdrawal's derived address; `sentToPage` in the mismatch alert and the `early_addresses_discarded` alert |
 | Contract | `get_session_opened` beside the fingerprint map, method and view (the re-review) |
 | Vault | The opt-in per port; the gates, with the 10-second re-read and the member pin rule; deleting the pin after "I didn't do this" or a removal from the notice; the no-send withdrawal in the background; the event and its end in every exit, with the alert after sending; the shared reads with D980; the confirm call after a matching sign-in; the mismatch split |
 | Sign-in window | The shortened lines, marked "still loading", no copy, the screen-reader names, replaced at `confirmed`; sent only the shortened strings |
@@ -2145,7 +2200,8 @@ transaction, derivation.
   `derive_key` and `revoke_session`; **a signature made under a session key's earlier session on another path,
   refused under its new session**; a wrong generation; an unknown derivation version, and derivation version 0; 0
   and 4 entries; a repeated chain; a chain name outside the list; **entries out of the fixed order** (`[near, evm]`,
-  `[evm, stellar]`) refused and every in-order subset accepted; byte arguments in any form but number arrays refused
+  `[evm, stellar]`) refused and every in-order subset accepted; an all-zero entry refused, alone and beside valid
+  ones; byte arguments in any form but number arrays refused
   by the JSON decoding; the shared vectors' payloads verified byte for byte. The rules: written once; the same bytes again change nothing; other bytes
   change nothing and emit the event; a used-up `max_uses = 1` session can write and its `used` doesn't move; a
   session with `used = 1` whose MPC call failed can write (finding 4, pinned so it is known); a linked sign-in's
@@ -2233,12 +2289,12 @@ replaced by this one.
 | 0 | **Measure and check, building nothing.** Mostly done on 2026-12-08: today's stages in Chrome ([the measurements](#the-measurements-behind-the-choice-2026-12-08)) and who runs the two providers ([Decision 8, checked](#decision-8-checked-who-runs-the-two-providers)). Left: dRPC's written answer (the Tech Lead or the main session sends the question); the early check's own cost, measured with the build (piece 8); Safari on a Mac and an iPhone (the Tech Lead's devices, with the build) | nothing | 0.5, plus the wait for dRPC's answer |
 | 1 | `packages/core`: the fingerprint and payload builders, the shared vectors, the lookup, withdrawal and confirm messages, the two events and the opt-in request, `UNCONFIRMED_SDK_MIN`, `earlyAddresses` in `AppConfig`, the window's two notices (shortened strings only), `shortAddress`, the new `loginProgress` stages (decision 13: yes); the 0x00 terminator, well-formed strings and the `refused_signatures` vectors (PR 242's review) | nothing (all answered 2026-12-08); under way as PR 242 | 2–3 |
 | 2 | Contract, as an upgrade of its own: `fingerprints.rs`, the map under a new storage key, `migrate` v4 → v5, the method, the view, `get_session_opened` (re-review), the events, tests, gas and storage measured, the upgrade rehearsed in the sandbox with live sessions | 1 | 5–6 |
-| 3 | API: the migration, the write path, the lookup (with each chain's state), the withdrawal, the confirm route with its six rules, the record states, Home's report route, the `earlyAddresses` setting and its admin command, the environment's off switch, the lookup's own budget (per app and per identity, with its alert), the `disputed` state and the withdrawal threshold, the member pin switch per environment (off by default) and `memberPinRule` in the lookup's answer, limits, alerts (`sentToPage`, `shownInWindow`) | 1 (decisions 17, 19, 3, 5, 6 answered) | 9–11 |
+| 3 | API: the migration, the write path, the lookup (with each chain's state), the withdrawal, the confirm route with its six rules, the record states, Home's report route, the `earlyAddresses` setting and its admin command, the environment's switch (off by default), the lookup's own budget (per app and per identity, with its alert), the `disputed` state and the withdrawal threshold, the member pin switch per environment (off by default) and `memberPinRule` in the lookup's answer, limits, alerts (`sentToPage`, `shownInWindow`) | 1 (decisions 17, 19, 3, 5, 6 answered) | 9–11 |
 | 4 | Vault, sign-in window and SDK 0.6.0: the early check and its shared reads with D980, the one rule, the window's shortened lines (no copy, "still loading", screen-reader names, replaced at `confirmed`), the element's fixed words, the opt-in, the SDK's `UnconfirmedAddress` objects and their type tests, the member pin switch, the event and its end in every exit, the comparison, the mismatch path, the write and the confirm after a sign-in, the hold on requests; the React bindings | 1 (beside 3) (decisions 15, 2, 13 answered) | 12–14 |
 | 5 | Home: the report route's withdrawal, on top of the deployed Home fix | 3, 4 | 1–2 |
 | 6 | Watchdog alerts, the playbooks (a mismatch, with a partner told when `sentToPage`; a database restore), operations notes | 2, 3 | 1–2 |
 | 7 | End-to-end tests in three browsers, **an internal security review of the whole of B with its fixes** (the Tech Lead's condition), the reference docs, the partner docs ("until confirmed: shortened, no copy, never a deposit address") and release notes | 3, 4, 5 | 8–10 |
-| 8 | sandbox-dev: the Tech Lead's governed upgrade (v4 → v5) and `deploy:env`; measure again (Chrome, Firefox, Safari); switch one Journear test app on; the sample repository on 0.6.0 | 7; the upgrade | 2–3, plus the upgrade's wait |
+| 8 | sandbox-dev: the Tech Lead's governed upgrade (v4 → v5) and `deploy:env`; measure again (Chrome, Firefox, Safari); staff switch the environment on (off by default, D988) and one Journear test app; the sample repository on 0.6.0 | 7; the upgrade | 2–3, plus the upgrade's wait |
 
 Pieces 1 to 7 are about **38 to 48 working days, about 8 to 10 weeks** for one builder; pieces 3 and 4 can run side
 by side. With piece 8 and the year-end break, **B runs on sandbox-dev about 10 to 12 weeks after the approval of
@@ -2286,7 +2342,9 @@ The numbers match [the table](#decisions-for-the-tech-lead). Items 0 to 9 are ke
 a dated line of 2026-12-08 for B where its answer changes. Items 10 to 14 are new with B; 15 to 18 came from the
 security review of PR 240; 19 from the re-review. **Answered by the Tech Lead on 2026-12-08, as recommended: 1, 8, 10,
 11, 12; in the evening: 0 (approved), 15, 13, 17, 19, 5, 6 and 3 as recommended, 16 built as a staff switch per
-environment, off by default, and 2 reversed (shortened addresses in the sign-in window).** Still open: 18, 14, 9.
+environment, off by default, and 2 reversed (shortened addresses in the sign-in window).** Later the same day the
+Tech Lead also confirmed three calls the design had made without asking (D988; [the table](#decisions-for-the-tech-lead)).
+Still open: 18, 14, 9.
 
 0. **A, B or C.** Chosen on 2026-12-04: **C for now**, for the reasons in the status block. The author's view when
    it comes back: the three inputs decide it. If the stay-unlocked change turns most sign-ins into one-second
@@ -2418,6 +2476,8 @@ environment, off by default, and 2 reversed (shortened addresses in the sign-in 
     under B it would be a full wrong address in a partner's page, and writing a first record needs only one session on
     the path (finding 4), not two lying providers. Waiting for one confirming sign-in raises that to "a session and the
     API". The cost is one more full sign-in before a wallet gets B. Cost to change later: API and vault only.
+    **2026-12-08, later: confirmed by the Tech Lead (D988)** that this rule also gives the sign-in window's lines, and
+    that the third full sign-in is the first that feels instant; using the second sign-in's record was not chosen.
 12. **The opt-in in two layers** (new). [Details](#the-opt-in-in-two-layers-decision-12). Recommended: both layers.
     The staff switch ties sending to a partner that accepted the terms; the page's own setting ties it to code that
     expects "not yet confirmed" addresses. One layer alone would let either a config change or an SDK default send
@@ -2449,6 +2509,10 @@ environment, off by default, and 2 reversed (shortened addresses in the sign-in 
 17. **An environment-wide off switch** (new; review finding 6). Recommended: yes, with the per-app switch re-read
     within 10 seconds and the playbook step that un-confirms every record. A single setting the API reads on each
     lookup stops every early display at once, without a deploy.
+    **2026-12-08, later (D988): its default is off.** It is an on switch: B does nothing in an environment until
+    staff switch it on; staff can switch it off again at any time, the API may switch it off by itself (decision 19,
+    D986), and the API never switches it on. Its purpose is unchanged. Not to be confused with decision 16's member
+    pin switch, a separate per-environment setting, also off by default.
 18. **Production privacy for the second provider** (new; review finding 8). The early check sends the second
     provider the scope and the Google `sub` at every sign-in, from the user's IP address, where today it gets them
     only for a member. Recommended: decide it when production's two providers are chosen, with their privacy terms
@@ -2457,9 +2521,10 @@ environment, off by default, and 2 reversed (shortened addresses in the sign-in 
 19. **Withdrawals held when too many arrive** (new; the re-review). With decision 15 a sign-in finishes when nothing
     was sent, and the record is withdrawn for good. A vault release with a bug in working out addresses would then
     withdraw every true record it met, with only a rate alert. Recommended: yes: over a threshold the API holds new
-    withdrawals as `disputed` (not final), sets the environment's off switch and raises a critical alert; staff
+    withdrawals as `disputed` (not final), switches the environment off and raises a critical alert; staff
     resolve the disputed rows either way by the playbook ([Withdrawals held](#withdrawals-held-when-too-many-arrive)).
     The cost: some honest withdrawals wait for a person during an incident, with nothing shown meanwhile.
+    **2026-12-08, later:** the mechanism is refined by D986 ([Withdrawals held](#withdrawals-held-when-too-many-arrive)).
 
 ## A later option: a proof signed by the MPC
 

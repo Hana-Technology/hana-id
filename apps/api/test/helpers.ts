@@ -357,7 +357,18 @@ export function chain(clients: Record<string, string> = {}, opts: { shared?: str
     };
     // record_wallet_fingerprints (PR 244): the contract's checks in its order, each a panic (so nothing is written and
     // nothing logged); then each entry `recorded`, `same` or `different`, written once; the events only on success.
+    // The arguments are deserialized before any of its code runs (an entry not 32 bytes, a chain not a string).
     near.contract.record_wallet_fingerprints = (a) => {
+      const isBytes = (v: unknown, n?: number) => Array.isArray(v) && (n === undefined || v.length === n) && v.every((b) => Number.isInteger(b) && b >= 0 && b <= 255);
+      const shaped =
+        isBytes(a.session_public_key) &&
+        isBytes(a.signature) &&
+        Number.isInteger(a.derivation_version) &&
+        (a.derivation_version as number) >= 0 &&
+        (a.derivation_version as number) < 2 ** 32 &&
+        Array.isArray(a.entries) &&
+        (a.entries as unknown[]).every((e) => typeof e === 'object' && e !== null && typeof (e as { chain?: unknown }).chain === 'string' && isBytes((e as { entry?: unknown }).entry, 32));
+      if (!shaped) throw new Error('Failed to deserialize input from JSON');
       if (near.paused) throw new Error('Paused');
       const k = JSON.stringify(a.session_public_key);
       const s = near.sessions.get(k);
@@ -368,16 +379,14 @@ export function chain(clients: Record<string, string> = {}, opts: { shared?: str
       if (!(FINGERPRINT_DERIVATION_VERSIONS as readonly number[]).includes(dv)) throw new Error('Unknown derivation version');
       const entries = a.entries as { chain: string; entry: number[] }[];
       if (!Array.isArray(entries) || entries.length < 1 || entries.length > 3) throw new Error('A write carries 1 to 3 entries');
+      // assert_entries: per entry in order, its rank against the one before it only (as fingerprints.rs does).
       let last = -1;
-      const seen = new Set<string>();
       for (const e of entries) {
         const i = (FINGERPRINT_CHAINS as readonly string[]).indexOf(e.chain);
         if (i < 0) throw new Error('Unknown chain');
-        if (seen.has(e.chain)) throw new Error('A chain appears twice');
+        if (i === last) throw new Error('A chain appears twice');
         if (i < last) throw new Error('Entries out of order (stellar, evm, near)');
-        if (!Array.isArray(e.entry) || e.entry.length !== 32) throw new Error('Failed to deserialize input from JSON');
         if (e.entry.every((b) => b === 0)) throw new Error("An entry can't be all zeros");
-        seen.add(e.chain);
         last = i;
       }
       if (!Array.isArray(a.signature) || (a.signature as number[]).length !== 64) throw new Error('Signature must be 64 bytes');

@@ -46,13 +46,15 @@ export async function sessionPoolCanWrite(env: Env, now: number = Date.now()): P
   } catch {
     return false;
   }
-  let keys: AccessKeyListEntry[];
+  let ready: boolean;
   try {
-    keys = (await nearRpc(env).viewAccessKeyList(env.RELAYER_ACCOUNT)).keys;
+    const keys: AccessKeyListEntry[] = (await nearRpc(env).viewAccessKeyList(env.RELAYER_ACCOUNT)).keys;
+    if (!Array.isArray(keys)) return false;
+    ready = poolWriteGap(keys, publicKeys, env.SIGNER_ACCOUNT) === null;
   } catch {
+    // An unreadable or malformed answer: "not ready", not kept.
     return false;
   }
-  const ready = poolWriteGap(keys, publicKeys, env.SIGNER_ACCOUNT) === null;
   cached = { ready, until: now + (ready ? READY_TTL_MS : NOT_READY_TTL_MS), from };
   return ready;
 }

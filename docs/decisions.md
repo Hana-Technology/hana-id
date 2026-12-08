@@ -30397,6 +30397,19 @@ From `next` @ `bd5c7796`; docs only, not merged.
   tripped the env; 4 accounts in 3 scopes (4 + 4 + 4 = 12 > 10) tripped it with no scope held first; and the
   "3 scopes held" rule cost 6 accounts in each of 3 scopes. A held scope also took everyone's early display away there,
   not only the reporter's. The Tech Lead decided the replacement on 2026-12-08: D986.
+- **2026-12-08: piece 3's second part built (the fingerprint write; branch `feat/instant-signin-relay`, off, not
+  deployed).** `POST /v1/wallets/fingerprints` relays `record_wallet_fingerprints` only for entries the API works out
+  again from its own rows, reads the view first, relays at most 3 times per session key, sets a row's writer once, and
+  raises `fingerprint_conflict`; the session pool's method list and gas (30 Tgas, the contract measured under 6) gain
+  the method; usage migration 0012 adds the `wallet_fingerprints` endpoint. **The ordering constraint:** the
+  session-pool keys can't call the method until a person re-adds them (`deploy-contract <env> --yes`), so the API
+  checks the relayer account's keys before every relay and sends nothing until all of them can (no lost request, no
+  nonce spent), and `instant-signin:on` refuses until then too. Readings taken (the safer one each time): a write is
+  not stopped by held reports (D986 holds only reported records; the env-wide spike switches the env off, which
+  stops writes); the pre-flight requires **every** key in `RELAYER_KEYS`, not most, since the failover may pick any;
+  a malformed key list counts as "not ready" and is not cached; usage migration 0012 is not enforced by the deploy
+  (no mechanism exists for usage migrations; the runbook orders it first, and the only effect of forgetting it is a
+  refused usage event and a `nonce_unexplained` alert once writes are relayed). Address impact: **none**.
 
 ### D985. `pnpm verify` gives a failing test one retry and names it loudly; a failed `--full` can be resumed; Playwright's workers follow the machine's load; six load-sensitive tests fixed at their cause; two working rules for merges
 - Date 2026-12-08 · Status: **the Tech Lead said yes to both changes, 2026-12-08** (the one retry, and resuming a

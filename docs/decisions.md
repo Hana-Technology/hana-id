@@ -29465,7 +29465,8 @@ From `next` @ `56e9aed2`; not merged, not deployed.
   counted after every check (D100). **New calls:** those two cached views for a request whose token is then refused
   (bounded by the gate's per-IP limit and the 60 s caches; a malformed body still reads nothing). The standing's
   `get_identity` (the verified token's `sub`) runs beside `get_config`; it counts only once links are open, as before.
-  **New call:** `get_identity` on a chain whose links aren't open (no real env today; the answer is dropped). Saves
+  **New call:** `get_identity` on a chain whose links aren't open (no real env today; the answer is dropped); the
+  standing is shared, so `POST /v1/sessions` reads it beside `get_config` too, with the same rule. Saves
   about one RPC round trip (~0.2 to 0.4 s) on a cold isolate. **Not built: Google's JWKS fetched early in the API.**
   The shared JWKS cache (`packages/oidc` `JwksCache`) shares no fetch in flight and blocks a refetch for 10 s after a
   failure, so an early fetch that failed would refuse the token check the old code would have attempted itself;

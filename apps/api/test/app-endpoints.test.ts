@@ -55,6 +55,9 @@ describe('POST /v1/sessions', () => {
       // Governance, alongside: not paused, and the token's kid is active on chain.
       { method: 'get_config', args: {} },
       { method: 'get_issuer', args: { provider: 'google' } },
+      // D979: the identity's standing, read beside get_config (the verified token's sub); links aren't open on this
+      // chain, so its answer is dropped unused, as when it wasn't read.
+      { method: 'get_identity', args: { scope_id: app.scope, provider: 'google', sub: '1234567890' } },
     ]);
     expect(usage(app.id)).toEqual(['session ok']);
   });

@@ -60,7 +60,7 @@ function writer(o: { plan?: { path: string; skip: readonly FingerprintChain[] };
 
 const writeInput = (entries: { chain: FingerprintChain; entry: number[] }[]) => ({ signer: SIGNER, path: PATH, generation: 1, derivationVersion: 1, entries: entries.map((e) => ({ chain: e.chain, entry: Uint8Array.from(e.entry) })) });
 
-describe('the record answer’s `fingerprints` (early-wire.ts)', () => {
+describe('the record answer’s `fingerprints` (early-wire.ts)', { retry: 0 }, () => {
   it('reads every row in the fixed order, the salt only on `pending` rows', () => {
     const rows = parseRecordFingerprints(answerOf([pendingRow('stellar'), { chain: 'evm', address: ADDR.evm, state: 'on_chain' }, pendingRow('near')]))!;
     expect(rows.map((r) => [r.chain, r.state, r.salt !== null])).toEqual([
@@ -90,7 +90,7 @@ describe('the record answer’s `fingerprints` (early-wire.ts)', () => {
   });
 });
 
-describe('what a write covers (planEntries)', () => {
+describe('what a write covers (planEntries)', { retry: 0 }, () => {
   it('only `pending` rows whose address is exactly the key’s; entries in the fixed order; the salts zeroed', () => {
     const rows = parseRecordFingerprints(answerOf([pendingRow('stellar'), pendingRow('evm', OTHER.evm), pendingRow('near')]))!;
     const salts = rows.map((r) => r.salt!);
@@ -118,6 +118,34 @@ describe('what a write covers (planEntries)', () => {
     expect(work.withdraw).toEqual(['evm', 'near']);
   });
 
+  it('a hostile answer: a `pending` row whose address differs from the key’s only in letter case is never written or reported', () => {
+    const flip = (a: string) => [...a].map((c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase())).join('');
+    const near = ADDR.near.replace(/[a-z]/u, (c) => c.toUpperCase());
+    const rows = parseRecordFingerprints(answerOf([pendingRow('stellar', ADDR.stellar.toLowerCase()), pendingRow('evm', ADDR.evm.toLowerCase()), pendingRow('near', near)]))!;
+    expect(planEntries(rows, { path: PATH, skip: [] }, session())).toEqual({ entries: [], withdraw: [] });
+    // The 0x prefix and the checksum letters flipped, likewise.
+    const evm = `0x${flip(ADDR.evm.slice(2))}`;
+    expect(evm.toLowerCase()).toBe(ADDR.evm.toLowerCase());
+    expect(planEntries(parseRecordFingerprints(answerOf([pendingRow('evm', evm)]))!, { path: PATH, skip: [] }, session())).toEqual({ entries: [], withdraw: [] });
+    // An established row differing only in case: reported (the API compares the key's address with its row).
+    expect(planEntries(parseRecordFingerprints(answerOf([{ chain: 'evm', address: ADDR.evm.toLowerCase(), state: 'on_chain' }]))!, { path: PATH, skip: [] }, session()).withdraw).toEqual(['evm']);
+  });
+
+  it('each chain’s entry is made with its own row’s salt, whatever the salts are (another chain’s, all zeros, all ones); the key’s address always', () => {
+    const odd: Record<FingerprintChain, Uint8Array> = { stellar: saltOf('near'), evm: new Uint8Array(32), near: new Uint8Array(32).fill(0xff) };
+    const rows = parseRecordFingerprints(answerOf(FINGERPRINT_CHAINS.map((c) => ({ ...pendingRow(c), salt: hexOf(odd[c]) }))))!;
+    const work = planEntries(rows, { path: PATH, skip: [] }, session());
+    expect(work.entries.map((e) => e.chain)).toEqual(['stellar', 'evm', 'near']);
+    for (const e of work.entries) {
+      expect(Array.from(e.entry)).toEqual(Array.from(walletFingerprint({ signer: SIGNER, path: PATH, generation: 1, derivationVersion: 1, chain: e.chain, address: ADDR[e.chain], salt: odd[e.chain] })));
+      expect(e.entry.some((b) => b !== 0)).toBe(true);
+    }
+    // A salt that isn't exactly 64 lowercase hex anywhere in the answer: nothing at all (the parser refuses the answer).
+    for (const salt of ['ab'.repeat(33), `${'ab'.repeat(31)}a`, `${'ab'.repeat(31)}zz`, ' '.repeat(64), '']) {
+      expect(parseRecordFingerprints(answerOf([pendingRow('stellar'), { ...pendingRow('evm'), salt }, pendingRow('near')]))).toBeNull();
+    }
+  });
+
   it('rows already on chain (or refused, withdrawn, disputed) with the key’s address: nothing', () => {
     const work = planEntries(
       parseRecordFingerprints(answerOf([{ chain: 'stellar', address: ADDR.stellar, state: 'on_chain' }, { chain: 'evm', address: ADDR.evm, state: 'refused' }, { chain: 'near', address: OTHER.near, state: 'withdrawn' }]))!,
@@ -128,7 +156,19 @@ describe('what a write covers (planEntries)', () => {
   });
 });
 
-describe('one sign-in’s write (EarlyWriter)', () => {
+describe('one sign-in’s write (EarlyWriter)', { retry: 0 }, () => {
+  it('a hostile answer (one odd salt, or only case-different addresses): no request at all', async () => {
+    for (const answer of [answerOf([pendingRow('stellar'), { ...pendingRow('evm'), salt: 'ab'.repeat(33) }, pendingRow('near')]), answerOf(FINGERPRINT_CHAINS.map((c) => pendingRow(c, c === 'near' ? ADDR.near.toUpperCase() : ADDR[c].toLowerCase())))]) {
+      const t = writer();
+      t.w.recordAnswered(answer);
+      t.w.signedIn();
+      await t.idle();
+      expect(t.calls).toEqual([]);
+    }
+    expect(ADDR.near.toUpperCase()).not.toBe(ADDR.near);
+    expect(ADDR.stellar.toLowerCase()).not.toBe(ADDR.stellar);
+  });
+
   it('starts only once the record answered and the sign-in is done, in either order; one request, signed as the contract checks it', async () => {
     for (const order of ['record first', 'done first'] as const) {
       const t = writer();

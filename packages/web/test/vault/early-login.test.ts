@@ -57,7 +57,7 @@ const hex = (r: { provider: string; sub: string }) => Buffer.from(identityKey(SC
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const salt = (c: FingerprintChain) => new Uint8Array(32).fill(FINGERPRINT_CHAINS.indexOf(c) + 11);
 const saltHex = (c: FingerprintChain) => Buffer.from(salt(c)).toString('hex');
-const EARLY_ROUTES = ['/v1/wallets/lookup', '/v1/wallets/fingerprints/confirm', '/v1/wallets/fingerprints/withdraw', '/v1/wallets/early-addresses/discarded'];
+const EARLY_ROUTES = ['/v1/wallets/lookup', '/v1/wallets/fingerprints/confirm', '/v1/wallets/fingerprints/withdraw', '/v1/wallets/early-addresses/discarded', '/v1/wallets/fingerprints'];
 
 /** The addresses the key for `path` derives (the fake MPC's answer). */
 function walletOf(path: string) {
@@ -380,12 +380,18 @@ describe('instant sign-in on', { retry: 0 }, () => {
     expect({ api: earlyCalls(b).length, rpc: fingerprintReads(b).length, marks: marks.length }).toEqual(before);
   });
 
-  it('no second provider in the env: no early request at all', async () => {
+  it('no second provider in the env: no early request at all, and no record write even with `pending` rows', async () => {
     const { b } = returning({ early: true });
-    const t = await readyTab(b, { googleJwk: g.jwk, env: ENV });
+    b.backend.walletRecord = () => ({ recorded: true, fingerprints: FINGERPRINT_CHAINS.map((chain) => ({ chain, address: KEY[chain], state: 'pending', salt: saltHex(chain) })) });
+    const works: Promise<unknown>[] = [];
+    const t = await readyTab(b, { googleJwk: g.jwk, env: ENV, options: { earlyTrack: (w) => void works.push(w) } });
     tabs.push(t);
     await login(t, g);
+    await until(t, () => b.backend.count('/v1/wallets/record') === 1, 'the record');
+    await idle(works);
+    await new Promise((r) => setTimeout(r, 50));
     expect(earlyCalls(b)).toEqual([]);
+    expect(b.backend.count('/v1/wallets/fingerprints')).toBe(0);
     expect(fingerprintReads(b)).toEqual([]);
   });
 });
@@ -410,6 +416,36 @@ describe('instant sign-in on, a member (D980’s reads shared)', { retry: 0 }, (
     await persisted(t);
     return addressesOf(reply);
   }
+
+  it('a member signing in with no link attached at this sign-in writes the root’s records under the root’s path', async () => {
+    const b = new Browser();
+    enableEmail(b.backend, issuer);
+    b.backend.opened.add(hex(E));
+    b.backend.link(E, G, { auto: true });
+    b.backend.googleMatch = () => ({ decision: 'linked', googleHosted: true, linkable: false });
+    b.backend.app = { ...b.backend.app, ...BOTH };
+    for (const endpoint of [ENV.rpc, RPC_FALLBACK]) b.backend.viewLies.set(endpoint, (m) => (m === 'get_wallet_fingerprints' ? { generation: 1, entries: [] } : undefined));
+    b.backend.overrides.set('/v1/wallets/lookup', () => Promise.resolve(json(200, { known: false, requestId: 'rq' })));
+    b.backend.walletRecord = () => ({ recorded: true, fingerprints: FINGERPRINT_CHAINS.map((chain) => ({ chain, address: ROOT_KEY[chain], state: 'pending', salt: saltHex(chain) })) });
+    const writes: Record<string, unknown>[] = [];
+    b.backend.overrides.set('/v1/wallets/fingerprints', (call) => {
+      writes.push(call.body as Record<string, unknown>);
+      return Promise.resolve(json(200, { fingerprints: [], requestId: 'rq' }));
+    });
+    const works: Promise<unknown>[] = [];
+    const t = await readyTab(b, { googleJwk: g.jwk, env: Object.freeze({ ...EMAIL_ENV, rpcFallback: RPC_FALLBACK }), options: { earlyTrack: (w) => void works.push(w) } });
+    tabs.push(t);
+    expect(await memberSignIn(t)).toMatchObject({ evm: ROOT_KEY.evm });
+    await t.waitUntil(() => writes.length === 1, 'the write');
+    await idle(works);
+    expect(writes).toHaveLength(1);
+    const entries = (writes[0]!.entries as { chain: FingerprintChain; entry: number[] }[]).map((e) => ({ chain: e.chain, entry: Uint8Array.from(e.entry) }));
+    expect(entries.map((e) => e.chain)).toEqual([...FINGERPRINT_CHAINS]);
+    for (const e of entries) expect(Array.from(e.entry)).toEqual(Array.from(walletFingerprint({ signer: ENV.signer, path: ROOT_PATH, generation: 1, derivationVersion: 1, chain: e.chain, address: ROOT_KEY[e.chain], salt: salt(e.chain) })));
+    const pk = Uint8Array.from(writes[0]!.sessionPublicKey as number[]);
+    expect(verifyWalletFingerprintWrite(pk, { signer: ENV.signer, path: ROOT_PATH, generation: 1, derivationVersion: 1, entries }, Uint8Array.from(writes[0]!.signature as number[]))).toBe(true);
+    expect(verifyWalletFingerprintWrite(pk, { signer: ENV.signer, path: `${SCOPE}#google#${SUB}#0`, generation: 1, derivationVersion: 1, entries }, Uint8Array.from(writes[0]!.signature as number[]))).toBe(false);
+  });
 
   it('the root’s wallet, checked on both providers; no get_identity beyond D980’s; displayable with the pin naming the root', async () => {
     const b = new Browser();

@@ -1146,6 +1146,8 @@ interface RiskItem {
   readonly step?: number;
   /** D974: what two items are compared by when merged into one bullet, when not `full` (a line whose reason is folded). */
   readonly mergeKey?: SummaryText;
+  /** What a screen reader reads for the bullet instead of `short` (the summary's `spoken`: no gap where a hidden short form is). */
+  readonly spoken?: SummaryText;
 }
 
 const risk = (rank: number, cls: string, full: SummaryText, short: SummaryText): RiskItem => ({ rank, cls, full, short: short.length > 0 ? short : full });
@@ -1257,7 +1259,10 @@ class IdBook {
     this.seen.add(idKey(full));
   }
 
-  /** The rows of `refs` are now on the page: later sentences come after them. */
+  /**
+   * The rows of `refs` are now on the page: later sentences come after them. Only for rows built to go there (the
+   * headline's after the boxes, the card's): a sentence's own rows are placed by `rows(…, true)`.
+   */
   place(refs: readonly IdRef[]): void {
     for (const r of refs) this.placed.add(idKey(r.full));
   }
@@ -1267,14 +1272,21 @@ class IdBook {
     return this.numbers.get(idKey(full)) ?? null;
   }
 
-  /** The rows of the values `refs` names that no earlier sentence gave a row, or null when there are none. */
-  rows(d: Dom, refs: readonly IdRef[]): HTMLElement | null {
+  /**
+   * The rows of the values `refs` names that no earlier sentence gave a row, or null when there are none. `here`: they
+   * go right under the sentence, so they are on the page for every later sentence. A value the sentence names whose
+   * row is elsewhere (the headline's, which come after the boxes; the card's) isn't placed by it: a later sentence
+   * before that row doesn't say "(written out above)" (re-review of PR 234: a red box's lead and bullet both name the
+   * token the title names).
+   */
+  rows(d: Dom, refs: readonly IdRef[], here = false): HTMLElement | null {
     const fresh = refs.filter((r) => {
       const k = idKey(r.full);
       if (this.seen.has(k)) return false;
       this.seen.add(k);
       return true;
     });
+    if (here) this.place(fresh);
     if (fresh.length === 0) return null;
     return rows(
       d,
@@ -1360,13 +1372,15 @@ function sponsorText(t: SummaryText, appName: string): SummaryText {
 
 /** A sentence and, right under it, the rows of the long values it names first (D859). */
 function withRows(d: Dom, book: IdBook, el: HTMLElement, refs: readonly IdRef[]): HTMLElement[] {
-  const r = book.rows(d, refs);
-  book.place(refs);
+  const r = book.rows(d, refs, true);
   return r ? [el, r] : [el];
 }
 
 /** Ranks in the boxes (D814): control, unreadable, unlimited spend, own-contract or burn, left-out steps, the rest. */
-const RED_RANK: Partial<Record<SummaryWarning['code'], number>> = { raw_signing: 1, cannot_explain: 1, summary_failed: 1, unlimited_spend: 2, collection_operator: 2, permit_lookalike: 2, steps_not_listed: 4 };
+// Review of PR 234 (D978): a red grant ranks with the "can't check" line, so the summary's order decides between them:
+// the summary puts the grant first only on a contract Journear doesn't know (decode/summary.ts withClaimLine);
+// everywhere else it puts its "can't check" line first, which keeps leading.
+const RED_RANK: Partial<Record<SummaryWarning['code'], number>> = { raw_signing: 1, cannot_explain: 1, summary_failed: 1, unlimited_spend: 1, collection_operator: 1, permit_lookalike: 2, steps_not_listed: 4 };
 const AMBER_RANK: Partial<Record<SummaryWarning['code'], number>> = { cannot_explain: 1, contract_creation: 1, steps_not_listed: 2, spend_permission: 3, may_move_tokens: 3, acts_as_you: 3, sign_in_mismatch: 4, account_setup: 4 };
 
 /** A warning of the summary as a box item, classes keyed on its code. */
@@ -1374,7 +1388,7 @@ function summaryItem(w: SummaryWarning): RiskItem {
   const cls = `summary-warning ${w.code.replace(/_/gu, '-')} ${w.level === 'danger' ? 'danger takeover' : 'warn'}`;
   const rank = (w.level === 'danger' ? RED_RANK : AMBER_RANK)[w.code] ?? 5;
   // D974: a line with a reason shows its lead (no bracket); the reason is in the fold.
-  return { ...risk(rank, cls, w.lead ?? w.text, w.short ?? []), ...(w.lead ? { mergeKey: w.text } : {}) };
+  return { ...risk(rank, cls, w.lead ?? w.text, w.short ?? []), ...(w.lead ? { mergeKey: w.text } : {}), ...(w.spoken ? { spoken: w.spoken } : {}) };
 }
 
 /**
@@ -1396,15 +1410,18 @@ function riskBox(d: Dom, tone: 'danger' | 'warning', items: readonly RiskItem[],
   // Each sentence, then the rows of the values it names first (D859), inside the box.
   const leadRefs: IdRef[] = [];
   const leadEl = d.h('p', { class: `risk-lead ${lead.cls}` }, ...boldFirstSentence(d, summaryNodes(d, lead.full, appName, book, leadRefs)));
-  const leadRows = book.rows(d, leadRefs);
-  book.place(leadRefs);
+  const leadRows = book.rows(d, leadRefs, true);
   const lis = bullets.map((b) => {
     const refs: IdRef[] = [];
-    const li = d.h('li', { class: b.item.cls }, ...summaryNodes(d, b.item.short, appName, book, refs), b.count > 1 ? ` (${b.count} times)` : '');
-    const r = book.rows(d, refs);
-    book.place(refs);
-    if (r) li.append(r);
-    return li;
+    const times = b.count > 1 ? ` (${b.count} times)` : '';
+    const shown = [...summaryNodes(d, b.item.short, appName, book, refs), times];
+    // D978: a bullet with a spoken form is shown to the eye and read as that whole sentence (its hidden short form left
+    // no gap); its values are still read in full in their rows.
+    const text = b.item.spoken ? [d.h('span', { attrs: { 'aria-hidden': 'true' } }, ...shown), d.h('span', { class: 'sr-only' }, ...summaryNodes(d, b.item.spoken, appName), times)] : shown;
+    const r = book.rows(d, refs, true);
+    // A bullet with rows (D978 made it common: a grant under the red "can't check" lead) sets its sentence in its own
+    // block, so the rows' rule sits between two blocks, the same space above and below it.
+    return r ? d.h('li', { class: b.item.cls }, d.h('span', { class: 'risk-text' }, ...text), r) : d.h('li', { class: b.item.cls }, ...text);
   });
   return alert(
     d,

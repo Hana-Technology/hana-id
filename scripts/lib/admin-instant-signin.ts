@@ -215,7 +215,7 @@ export async function instantSigninSet(
   const label = name === 'instant_signin' ? 'instant sign-in' : 'member pin rule';
   if (name === 'instant_signin' && on) {
     const disputed = Number(deps.d1(DISPUTED_SQL)[0]?.n ?? 0);
-    if (disputed > 0) throw new CliError(`${disputed} record(s) are disputed (withdrawals were held): resolve them first (playbook "Instant sign-in: reports held"), then turn it on`);
+    if (disputed > 0) throw new CliError(`${disputed} record(s) are disputed (reports were held): resolve them first (playbook "Instant sign-in: reports held"), then turn it on`);
     let views: boolean;
     try {
       views = await deps.contractHasViews();
@@ -252,11 +252,11 @@ export async function instantSigninSet(
   const release = name === 'instant_signin' && on ? `${releaseHoldSql('*', w)};\n` : '';
   const rows = deps.d1(release + setSwitchSql(name, on, w));
   if (Number(rows[rows.length - 1]?.value ?? -1) !== (on ? 1 : 0)) {
-    if (name === 'instant_signin' && on) throw new CliError('Nothing written: a record became disputed after the check (withdrawals were held). Resolve it first (instant-signin:resolve-disputed), then turn it on');
+    if (name === 'instant_signin' && on) throw new CliError('Nothing written: a record became disputed after the check (reports were held). Resolve it first (instant-signin:resolve-disputed), then turn it on');
     throw new Error(`The switch did not read back as ${on ? 'on' : 'off'}: check with instant-signin:status`);
   }
   deps.log(`${at(now)} ${line}`);
-  if (name === 'instant_signin' && on) deps.log('The API reads the switch on every request: in force now. Early addresses also need each app’s own switch (app:settings <app> --early-addresses on).');
+  if (name === 'instant_signin' && on) deps.log('In force now (the wallet record sees it within 10 seconds). Early addresses also need each app’s own switch (app:settings <app> --early-addresses on).');
   return true;
 }
 

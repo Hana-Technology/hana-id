@@ -30656,6 +30656,13 @@ From `next` @ `bd5c7796`; docs only, not merged.
   trying, and a 409 it gets after the rewrite began no longer counts as landed, so `shownInWindow` can't be reported
   for lines the window never showed. The sweep's device E proves its recorder with a canary after the discard, and
   every sweep waits for its pending header reads before it reads the records. Address impact: **none.**
+- **2026-12-09: the secret-scan self-test's chance failure, fixed at its cause** (same branch, scripts only). The self-test
+  failed once by chance. The cause: `gitleaks dir` skips a file whose first bytes look like an executable or an
+  archive (`MZ`, `BZh`, `%PDF`, `Cr24`), and a random base64 key file starts with `MZ` about 1 time in 4096. Load
+  played no part. The pre-commit hook (`gitleaks git --staged`) and CI's history scan read the text and catch such a
+  file (checked by hand on `MZ` and `BZh` files), so the hook never passed one; only the self-test's directory scan
+  could miss it. The self-test now scans staged in a throwaway git repository, as the hook does, checks the number of
+  files staged, has two cases that start `MZ` and `BZh`, and is never retried.
 
 ### D985. `pnpm verify` gives a failing test one retry and names it loudly; a failed `--full` can be resumed; Playwright's workers follow the machine's load; six load-sensitive tests fixed at their cause; two working rules for merges
 - Date 2026-12-08 · Status: **the Tech Lead said yes to both changes, 2026-12-08** (the one retry, and resuming a

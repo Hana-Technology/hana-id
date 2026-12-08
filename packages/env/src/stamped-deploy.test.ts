@@ -65,7 +65,8 @@ describe('the shared deploy wrapper', () => {
     }
     // D931 (after PR 159's review, L2): the API and the console check their database has the migrations first.
     expect(scriptsOf('console').deploy).toBe(`vite build && ${RUN} --require-migrations CONSOLE_DB:0007_origin_confirm_step_up.sql`);
-    expect(scriptsOf('api').deploy).toBe(`${RUN} --require-migrations DB:0039_passkey_limits.sql`);
+    // The latest migration (each one that the API of its build needs moves this: D972's 0039, D982's 0040).
+    expect(scriptsOf('api').deploy).toBe(`${RUN} --require-migrations DB:0040_instant_signin.sql`);
     expect(scriptsOf('api')['deploy:pages']).toBe(`pnpm --filter @hana-id/web build && ${RUN} -c wrangler.vault.jsonc && ${RUN} -c wrangler.auth.jsonc`);
   });
 });

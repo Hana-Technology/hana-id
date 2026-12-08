@@ -43,7 +43,7 @@ async function soon(check: () => boolean): Promise<void> {
 
 type Call = { route: 'lookup' | 'confirm' | 'withdraw' | 'discarded'; body: Record<string, unknown> };
 
-async function world(o: { world?: World; markThrows?: boolean; deferNever?: boolean; pageAllowed?: boolean; fresh?: boolean; answer?: EarlyLookupAnswer; state?: 'on_chain' | 'confirmed'; observer?: EarlyObserver; page?: EarlyPage; member?: boolean; pin?: string | null; memberPinRule?: boolean; api?: Partial<EarlyApi>; timers?: Timers } = {}) {
+async function world(o: { world?: World; markThrows?: boolean; deferNever?: boolean; pageAllowed?: boolean; fresh?: boolean; answer?: EarlyLookupAnswer; state?: 'on_chain' | 'confirmed'; observer?: EarlyObserver; page?: EarlyPage; member?: boolean; pin?: string | null; memberPinRule?: boolean; api?: Partial<EarlyApi>; timers?: Timers; noViews?: boolean } = {}) {
   const keyPair = (await crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify'])) as CryptoKeyPair;
   const publicKey = new Uint8Array(await crypto.subtle.exportKey('raw', keyPair.publicKey));
   const w = o.world ?? new World();
@@ -88,7 +88,7 @@ async function world(o: { world?: World; markThrows?: boolean; deferNever?: bool
     session: { publicKey, expiresAtMs: NOW + 3_600_000, salt, maxUses: 2 },
     sign: async (m) => new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, keyPair.privateKey, m)),
     now: () => NOW,
-    views: { primary: p.read, second: s.read },
+    views: o.noViews ? null : { primary: p.read, second: s.read },
     pinnedRoot: async () => (o.pin === undefined ? null : o.pin),
     signal: ctl.signal,
     page: o.pageAllowed ?? true,
@@ -748,6 +748,19 @@ describe('the record write’s plan (piece 4c, `writePlan`)', { retry: 0 }, () =
     failed.e.settle({ path: failed.path, pathMoved: false, addresses: derived(ADDR) });
     failed.e.fail({ code: 'api_unavailable' });
     expect(failed.e.writePlan()).toBeNull();
+  });
+
+  it('no second provider in the env (`views` null): no plan, whatever else held', async () => {
+    const t = await chained({ noViews: true, fresh: true });
+    t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
+    expect(t.e.writePlan()).toBeNull();
+  });
+
+  it('a member signing in with no link attached at this sign-in: the plan is the root’s path (the session’s own)', async () => {
+    const t = await chained({ member: true, fresh: true });
+    expect(t.path).toBe(pathOf(ROOT));
+    t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
+    expect(t.e.writePlan()).toEqual({ path: pathOf(ROOT), skip: [] });
   });
 
   it('the writing sign-in confirms only records it found on chain before it (never one it writes)', async () => {

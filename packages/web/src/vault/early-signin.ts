@@ -444,9 +444,10 @@ export class EarlySignin {
   }
 
   /**
-   * The record write this sign-in may make (piece 4c, early-write.ts), or null. Set by `settle` only when the one rule
-   * held at `chain` (no link, the token's own identity), the key's path is that path (no move) and the comparison found
-   * no mismatch; cleared by any failure. `skip`: chains the check found on chain, on both providers, equal to the key's
+   * The record write this sign-in may make (piece 4c, early-write.ts), or null. Set by `settle` only when the env has
+   * its second provider (a record nobody can check early is never written), the one rule held at `chain` (no link, the
+   * token's own identity), the key's path is that path (no move) and the comparison found no mismatch; cleared by any
+   * failure. `skip`: chains the check found on chain, on both providers, equal to the key's
    * address (nothing to write). Holds no address: the writer takes the key's from the session.
    */
   writePlan(): EarlyWritePlan | null {
@@ -454,7 +455,7 @@ export class EarlySignin {
   }
 
   private planWrite(o: { path: string; pathMoved: boolean; addresses: Readonly<Record<FingerprintChain, string>> }, outcome: EarlyOutcome): EarlyWritePlan | null {
-    if (this.writePath === null || o.pathMoved || o.path !== this.writePath || outcome.kind === 'mismatch') return null;
+    if (this.i.views === null || this.writePath === null || o.pathMoved || o.path !== this.writePath || outcome.kind === 'mismatch') return null;
     const gate = this.gate;
     const skip = gate.at === 'released' && gate.check.kind === 'found' && gate.path === o.path ? gate.check.chains.filter((c) => o.addresses[c.chain] === c.address).map((c) => c.chain) : [];
     return Object.freeze({ path: o.path, skip: Object.freeze(skip) });

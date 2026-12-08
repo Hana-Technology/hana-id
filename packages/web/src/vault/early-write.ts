@@ -3,8 +3,8 @@
 // confirms, the third shows).
 //
 // After a full sign-in (never an unlock) whose early part allowed it (early-signin.ts `writePlan`: the env's switch on
-// in this sign-in's GET /v1/app answer, the one rule held at `chain`, the key's path the same, no mismatch), the wallet
-// record's answer (POST /v1/wallets/record, `fingerprints`) says which chains have a `pending` row and its salt. For
+// in this sign-in's GET /v1/app answer, the env's second NEAR provider, the one rule held at `chain`, the key's path
+// the same, no mismatch), the wallet record's answer (POST /v1/wallets/record, `fingerprints`) says which chains have a `pending` row and its salt. For
 // each, in the fixed order, only where the row's address is exactly the address THIS sign-in's key derived (and in its
 // canonical form), the vault computes the entry with core's builder, signs the contract's write message with the
 // session key and sends one POST /v1/wallets/fingerprints. A row in another state with another address means other

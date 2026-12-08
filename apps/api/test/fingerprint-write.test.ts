@@ -5,13 +5,14 @@
 // `fingerprint_conflict` alert, one usage event per relay; and nothing at all while the switch is off or on a v4
 // contract. The chain is test/helpers.ts chain(): its `record_wallet_fingerprints` and `get_wallet_fingerprints`
 // answer as PR 244's contract does (the same refusals in the same order, the same events, state only on success).
-import { type FingerprintChain, type WalletFingerprintEntry, walletFingerprint, walletFingerprintWriteMessage } from '@hana-id/core/wallet-fingerprint';
+import { type FingerprintChain, type WalletFingerprintEntry, walletConfirmMessage, walletFingerprint, walletFingerprintWriteMessage } from '@hana-id/core/wallet-fingerprint';
 import { deriveWalletAddresses } from '@hana-id/core/derivation';
 import { KeyPair, type KeyPairString } from '@near-js/crypto';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearFingerprintChainCache } from '../src/fingerprints/chain.ts';
-import { NOT_READY_TTL_MS, READY_TTL_MS, WRITE_METHOD, clearPoolWriteCache, poolWriteGap, sessionPoolCanWrite } from '../src/fingerprints/pool.ts';
+import { NOT_READY_TTL_MS, READY_TTL_MS, WRITE_METHOD, clearPoolWriteCache, poolWriteGap, sessionPoolCanWrite, sponsorGap } from '../src/fingerprints/pool.ts';
+import { OPENED_MARGIN_MS } from '../src/fingerprints/confirm.ts';
 import { clearInstantSigninCache } from '../src/fingerprints/settings.ts';
 import { pathWallet } from '../src/fingerprints/store.ts';
 import { RELAYS_PER_KEY, WRITE_PER_KEY } from '../src/fingerprints/write.ts';
@@ -424,6 +425,208 @@ describe('behind the same switches: nothing changes while off or on a v4 contrac
   });
 });
 
+/** Date.now from here on runs `skew` ms ahead (set by the returned function). */
+function clock(): (ms: number) => void {
+  const realNow = Date.now.bind(Date);
+  let skew = 0;
+  vi.spyOn(Date, 'now').mockImplementation(() => realNow() + skew);
+  return (ms) => {
+    skew = ms;
+  };
+}
+const onChainAt = async (userId: string) =>
+  (await env.DB.prepare("SELECT on_chain_at FROM wallet_fingerprints WHERE user_id = ?1 ORDER BY CASE chain WHEN 'stellar' THEN 0 ELSE 1 END").bind(userId).all<{ on_chain_at: number | null }>()).results.map((r) => r.on_chain_at);
+
+describe('on_chain_at is when the chain was seen to hold the entry (re-review B4)', () => {
+  it('settled by the relay: the time after the transaction’s outcome, not the request’s start', async () => {
+    const s = await setup();
+    const spk = spentSession(s.near, s.scope);
+    const set = clock();
+    const t0 = Date.now();
+    s.near.onSendTx = () => {
+      set(60_000); // the relay took a minute
+      return undefined;
+    };
+    expect((await json(await write(s, writeBody(s, spk, both(s))))).fingerprints).toEqual([
+      { chain: 'stellar', state: 'on_chain' },
+      { chain: 'evm', state: 'on_chain' },
+    ]);
+    for (const t of await onChainAt(s.userId)) expect(t!).toBeGreaterThanOrEqual(t0 + 60_000);
+  });
+
+  it('settled by the view: the time after the view answered', async () => {
+    const s = await setup();
+    s.near.fingerprints.set(`${s.path}|1`, new Map([['stellar', [...entryOf(s, 'stellar')]], ['evm', [...entryOf(s, 'evm')]]]));
+    const spk = spentSession(s.near, s.scope);
+    const set = clock();
+    const t0 = Date.now();
+    s.near.onView = (method) => {
+      if (method === 'get_wallet_fingerprints') set(30_000);
+    };
+    await write(s, writeBody(s, spk, both(s)));
+    for (const t of await onChainAt(s.userId)) expect(t!).toBeGreaterThanOrEqual(t0 + 30_000);
+  });
+});
+
+describe('outcomes that leave the rows pending, and races (re-review B6)', () => {
+  it('an unknown outcome (timeout): 504, the rows stay pending, one usage event; the next request settles by the view without relaying', { retry: 0 }, async () => {
+    const s = await setup();
+    const spk = spentSession(s.near, s.scope);
+    s.near.sendTxTimesOut = true;
+    s.near.txPollFailures = 1000;
+    const realNow = Date.now.bind(Date);
+    let skew = 0;
+    let step = 10_000;
+    // The clock runs fast so the relay gives up on its outcome deadline quickly; it never runs back afterwards.
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + (skew += step));
+    const res = await write(s, writeBody(s, spk, both(s)));
+    step = 0;
+    skew += 10 * 60_000; // past any RPC back-off the failed polls started
+    expect([res.status, (await json(res)).code]).toEqual([504, 'timeout']);
+    expect(await statesOf(s.userId)).toEqual([
+      ['stellar', 'pending'],
+      ['evm', 'pending'],
+    ]);
+    expect(usageOf(s.scope)).toHaveLength(1);
+    expect(usageOf(s.scope)[0]).toMatchObject({ outcome: 'error', relayed: true });
+    // The transaction did execute: the next request sees the entries in the view and relays nothing.
+    s.near.sendTxTimesOut = false;
+    s.near.txPollFailures = 0;
+    const next = await json(await write(s, writeBody(s, spk, both(s))));
+    expect(next.fingerprints).toEqual([
+      { chain: 'stellar', state: 'on_chain' },
+      { chain: 'evm', state: 'on_chain' },
+    ]);
+    expect(writes(s.near)).toHaveLength(1);
+    expect(usageOf(s.scope)).toHaveLength(1);
+  });
+
+  it('a contract refusal: not 200, the rows stay pending, one usage event; once the entries are on chain the next request settles by the view', { retry: 0 }, async () => {
+    const s = await setup();
+    const spk = spentSession(s.near, s.scope);
+    const real = s.near.contract.record_wallet_fingerprints!;
+    s.near.contract.record_wallet_fingerprints = () => {
+      throw new Error('Paused');
+    };
+    const res = await write(s, writeBody(s, spk, both(s)));
+    expect(res.status).not.toBe(200);
+    expect(await statesOf(s.userId)).toEqual([
+      ['stellar', 'pending'],
+      ['evm', 'pending'],
+    ]);
+    expect(usageOf(s.scope)).toHaveLength(1);
+    expect(usageOf(s.scope)[0]).toMatchObject({ relayed: true });
+    // Another session's write lands meanwhile; this session's next request only reads it.
+    s.near.contract.record_wallet_fingerprints = real;
+    const other = spentSession(s.near, s.scope);
+    const b = writeBody(s, other, both(s));
+    real({ session_public_key: other, signature: b.signature, derivation_version: 1, entries: b.entries }, {} as never);
+    const sent = writes(s.near).length;
+    expect((await json(await write(s, writeBody(s, spk, both(s))))).fingerprints).toEqual([
+      { chain: 'stellar', state: 'on_chain' },
+      { chain: 'evm', state: 'on_chain' },
+    ]);
+    expect(writes(s.near)).toHaveLength(sent);
+    expect(usageOf(s.scope)).toHaveLength(1);
+  });
+
+  it('a write under a session revoked after the API cached it: the contract refuses (No such session), the rows stay pending, the relay is a usage event', { retry: 0 }, async () => {
+    const s = await setup();
+    const spk = spentSession(s.near, s.scope);
+    const real = s.near.contract.record_wallet_fingerprints!;
+    // The first request reads (and caches) the live session; its relay fails for a passing reason.
+    s.near.contract.record_wallet_fingerprints = () => {
+      throw new Error('Exceeded the prepaid gas.');
+    };
+    expect((await write(s, writeBody(s, spk, both(s)))).status).not.toBe(200);
+    s.near.contract.record_wallet_fingerprints = real;
+    // Revoked on chain; the API's session cache still says live.
+    s.near.sessions.set(JSON.stringify(spk), { ...s.near.sessions.get(JSON.stringify(spk))!, revoked: true });
+    const res = await write(s, writeBody(s, spk, both(s)));
+    expect(res.status).not.toBe(200);
+    expect(writes(s.near)).toHaveLength(2);
+    expect(s.near.fingerprints.size).toBe(0);
+    expect(await statesOf(s.userId)).toEqual([
+      ['stellar', 'pending'],
+      ['evm', 'pending'],
+    ]);
+    expect(usageOf(s.scope)).toHaveLength(2);
+  });
+
+  it('two writes at once from one session: the rows on_chain once, the writer that session, no conflict', { retry: 0 }, async () => {
+    const s = await setup();
+    const spk = spentSession(s.near, s.scope);
+    const res = await Promise.all([write(s, writeBody(s, spk, both(s))), write(s, writeBody(s, spk, both(s)))]);
+    for (const r of res) expect(r.status).toBe(200);
+    expect(await statesOf(s.userId)).toEqual([
+      ['stellar', 'on_chain'],
+      ['evm', 'on_chain'],
+    ]);
+    for (const x of await rows(s.userId)) expect([...new Uint8Array(x.writer_session_pk!)]).toEqual(spk);
+    expect(writes(s.near).length).toBeLessThanOrEqual(2);
+    expect(s.near.fingerprintEvents.filter((e) => e.event === 'wallet_fingerprint_refused')).toEqual([]);
+    expect(await conflicts(s.scope)).toEqual([]);
+  });
+
+  it('the row’s address changing between the recompute and the settle (a new pending record): the new row stays pending', { retry: 0 }, async () => {
+    const s = await setup();
+    const spk = spentSession(s.near, s.scope);
+    const moved = deriveWalletAddresses(crypto.getRandomValues(new Uint8Array(32))).evm;
+    s.near.onSendTx = async () => {
+      await env.DB.prepare("DELETE FROM wallet_fingerprints WHERE user_id = ?1 AND chain = 'evm' AND state = 'pending'").bind(s.userId).run();
+      await putRow(s.userId, 'evm', moved, 'pending', rnd());
+      return undefined;
+    };
+    await write(s, writeBody(s, spk, both(s)));
+    expect(await statesOf(s.userId)).toEqual([
+      ['stellar', 'on_chain'],
+      ['evm', 'pending'],
+    ]);
+    const evm = await env.DB.prepare("SELECT address, writer_session_pk FROM wallet_fingerprints WHERE user_id = ?1 AND chain = 'evm'").bind(s.userId).first<{ address: string; writer_session_pk: ArrayBuffer | null }>();
+    expect(evm).toEqual({ address: moved, writer_session_pk: null });
+  });
+});
+
+describe('end to end with the confirm route (both PRs): the writing session can’t confirm, a later session can', () => {
+  it('the writer’s confirm is refused (rule 2); a later session’s, opened after on_chain_at plus the margin, confirms', async () => {
+    const s = await setup();
+    const writer = spentSession(s.near, s.scope);
+    await write(s, writeBody(s, writer, both(s)));
+    expect(await statesOf(s.userId)).toEqual([
+      ['stellar', 'on_chain'],
+      ['evm', 'on_chain'],
+    ]);
+    const set = clock();
+    set(OPENED_MARGIN_MS + 5_000);
+    const later = spentSession(s.near, s.scope);
+    // Both opened after the write (so only rule 2 can refuse the writer), both looked the rows up just now.
+    for (const spk of [writer, later]) {
+      s.near.opened.set(JSON.stringify(spk), Date.now());
+      await env.DB.prepare("INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, user_id, chains) VALUES (?1, ?2, ?3, ?4, ?5, 'stellar,evm')").bind(Date.now(), s.app.id, s.scope, Uint8Array.from(spk), s.userId).run();
+    }
+    const confirmBody = (spk: number[]) => {
+      const issuedAtMs = Date.now();
+      const ctx = { env: env.ENV_NAME, signer: env.SIGNER_ACCOUNT, appId: s.app.id, scopeId: s.scope, sessionPublicKey: Uint8Array.from(spk), issuedAtMs };
+      const msg = walletConfirmMessage(ctx, [
+        { chain: 'stellar', address: s.addresses.stellar },
+        { chain: 'evm', address: s.addresses.evm },
+      ]);
+      return { sessionPublicKey: spk, issuedAtMs, addresses: { stellar: s.addresses.stellar, evm: s.addresses.evm }, signature: [...sessionKeyPair(spk).sign(msg).signature] };
+    };
+    const confirm = (spk: number[]) => call('/v1/wallets/fingerprints/confirm', { headers: vaultHeaders(s.app), body: confirmBody(spk) });
+    expect(await json(await confirm(writer))).toEqual({ confirmed: [] });
+    expect(await statesOf(s.userId)).toEqual([
+      ['stellar', 'on_chain'],
+      ['evm', 'on_chain'],
+    ]);
+    expect(await json(await confirm(later))).toEqual({ confirmed: ['stellar', 'evm'] });
+    expect(await statesOf(s.userId)).toEqual([
+      ['stellar', 'confirmed'],
+      ['evm', 'confirmed'],
+    ]);
+  });
+});
+
 describe('the access-key pre-flight: before the keys can call the method, nothing is sent and no nonce is spent', () => {
   it('before the access-key change: the rows stay pending (relay_not_ready), no transaction, no nonce, no usage event; after it, the next request relays', async () => {
     const s = await setup({ swapped: false });
@@ -489,6 +692,34 @@ describe('the access-key pre-flight: before the keys can call the method, nothin
     expect(await sessionPoolCanWrite(env, t0)).toBe(false);
     s.near.accessKeyList = poolKeys(true);
     expect(await sessionPoolCanWrite(env, t0)).toBe(true);
+  });
+
+  it('the relayer must be a contract sponsor (re-review B5): otherwise nothing is sent (relay_not_ready), and the next request after set_sponsors relays', async () => {
+    const s = await setup();
+    s.near.sponsors = ['someone-else.testnet'];
+    const spk = spentSession(s.near, s.scope);
+    expect((await json(await write(s, writeBody(s, spk, both(s))))).fingerprints).toEqual([
+      { chain: 'stellar', state: 'pending' },
+      { chain: 'evm', state: 'pending' },
+    ]);
+    expect(s.near.sent).toEqual([]);
+    expect(usageOf(s.scope)).toEqual([]);
+    s.near.sponsors = null; // an answer without the field: not ready either
+    clearPoolWriteCache();
+    expect(await sessionPoolCanWrite(env)).toBe(false);
+    s.near.sponsors = [env.RELAYER_ACCOUNT];
+    clearPoolWriteCache();
+    expect((await json(await write(s, writeBody(s, spk, both(s))))).fingerprints).toEqual([
+      { chain: 'stellar', state: 'on_chain' },
+      { chain: 'evm', state: 'on_chain' },
+    ]);
+  });
+
+  it('sponsorGap names what is missing', () => {
+    expect(sponsorGap({ sponsors: ['r.testnet'] }, 'r.testnet')).toBeNull();
+    expect(sponsorGap({ sponsors: [] }, 'r.testnet')).toBe('the relayer r.testnet is not a contract sponsor');
+    expect(sponsorGap({}, 'r.testnet')).toBe('the contract’s get_config has no sponsors list');
+    expect(sponsorGap(null, 'r.testnet')).toBe('the contract’s get_config has no sponsors list');
   });
 
   it('the session pool lists the method and its gas; the owner and Home pools don’t', () => {

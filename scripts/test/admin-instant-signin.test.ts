@@ -21,13 +21,14 @@ import {
 import { assertCommandPositionals } from '../lib/admin-args.ts';
 import { newHotDb } from './hot-db.ts';
 
-const M = { name: 'sandbox-test', signer: 'signer.example' };
+const M = { name: 'sandbox-test', signer: 'signer.example', relayer: 'relayer.example' };
 const NOW = Date.UTC(2026, 11, 8, 12);
 
 let db: DatabaseSync;
 let out: string[];
 let views: boolean | Error;
 let relayerKeys: RelayerKeyEntry[] | Error;
+let sponsors: string[] | null | Error;
 const SESSION_BEFORE = ['create_session', 'create_session_and_derive', 'derive_key', 'revoke_session', 'link_identity', 'cancel_link', 'unlink_identity'];
 const SESSION_AFTER = [...SESSION_BEFORE, 'record_wallet_fingerprints'];
 const fc = (pk: string, receiver: string, methods: string[]): RelayerKeyEntry => ({ public_key: pk, access_key: { permission: { FunctionCall: { receiver_id: receiver, method_names: methods } } } });
@@ -50,6 +51,10 @@ const deps = (): InstantSigninDeps => ({
     if (relayerKeys instanceof Error) throw relayerKeys;
     return relayerKeys;
   },
+  contractSponsors: async () => {
+    if (sponsors instanceof Error) throw sponsors;
+    return sponsors;
+  },
   now: () => NOW,
   log: (line) => out.push(line),
   actor: { id: 'cli:tester' },
@@ -64,6 +69,7 @@ beforeEach(() => {
   views = true;
   relayerKeys = [fc('ed25519:s1', M.signer, SESSION_AFTER), fc('ed25519:s2', M.signer, SESSION_AFTER), fc('ed25519:o1', M.signer, ['propose_change', 'cancel_change'])];
   ids = 0;
+  sponsors = ['other.example', M.relayer];
 });
 
 describe('instant-signin:on|off', () => {
@@ -94,6 +100,18 @@ describe('instant-signin:on|off', () => {
     db.exec("INSERT INTO env_settings (name, value, changed_at, changed_by) VALUES ('instant_signin', 1, 1, 'api')");
     expect(await instantSigninSet(M, 'instant_signin', false, { reason: 'stop', yes: true, where: 'x' }, deps())).toBe(true);
     expect(value()).toBe(0);
+  });
+
+  it('on is refused unless the relayer is a contract sponsor (re-review B5: a function-call key can’t attach the storage deposit), or when the sponsors can’t be read', async () => {
+    sponsors = ['other.example'];
+    await expect(instantSigninSet(M, 'instant_signin', true, { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/relayer\.example is not a contract sponsor/u);
+    sponsors = null; // an answer without the field
+    await expect(instantSigninSet(M, 'instant_signin', true, { reason: 'r', yes: true, where: 'x' }, deps())).rejects.toThrow(/not a contract sponsor/u);
+    sponsors = new Error('rpc down');
+    await expect(instantSigninSet(M, 'instant_signin', true, { reason: 'r', yes: false, where: 'x' }, deps())).rejects.toThrow(/Could not read the contract's sponsors/u);
+    expect(value()).toBeUndefined();
+    sponsors = [M.relayer];
+    expect(await instantSigninSet(M, 'instant_signin', true, { reason: 'r', yes: true, where: 'x' }, deps())).toBe(true);
   });
 
   it('on is refused until every session-pool key can relay record_wallet_fingerprints (the access-key change), or when the keys can’t be read', async () => {
@@ -369,9 +387,20 @@ describe('instant-signin:status', () => {
     expect(text).toContain('1 disputed record(s)');
     expect(text).toContain('contract has the fingerprint views: yes (v5)');
     expect(text).toContain('session-pool keys can relay the write: yes');
+    expect(text).toContain('the relayer is a contract sponsor: yes');
     expect(text).toContain('instant_signin → on by cli:tester: go');
     // No address or salt is ever shown.
     expect(text).not.toContain('0xA');
+  });
+
+  it('says when the relayer is not a contract sponsor, or that the sponsors could not be read (B5)', async () => {
+    sponsors = ['other.example'];
+    await instantSigninStatus(M, 'x', deps());
+    expect(out.join('\n')).toContain('the relayer is a contract sponsor: no (set_sponsors must list relayer.example');
+    out = [];
+    sponsors = new Error('down');
+    await instantSigninStatus(M, 'x', deps());
+    expect(out.join('\n')).toContain('the relayer is a contract sponsor: unknown (the RPC did not answer)');
   });
 
   it('shows which session-pool keys still need the access-key change, or that the keys could not be read', async () => {

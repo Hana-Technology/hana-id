@@ -40,6 +40,8 @@ export interface InstantSigninDeps {
   contractHasViews: () => Promise<boolean>;
   /** The relayer account's access keys (`view_access_key_list`); throws when unreadable. */
   relayerKeys: () => Promise<RelayerKeyEntry[]>;
+  /** The contract's `get_config().sponsors` (null: the field is missing); throws when unreadable. */
+  contractSponsors: () => Promise<string[] | null>;
   now: () => number;
   log: (line: string) => void;
   actor: CliActor;
@@ -159,7 +161,7 @@ const NO_MIGRATION = "This env's D1 has no env_settings table: apply migration 0
 
 const at = (ms: number): string => new Date(ms).toISOString();
 
-export async function instantSigninStatus(m: Pick<Manifest, 'name' | 'signer'>, where: string, deps: InstantSigninDeps): Promise<void> {
+export async function instantSigninStatus(m: Pick<Manifest, 'name' | 'signer' | 'relayer'>, where: string, deps: InstantSigninDeps): Promise<void> {
   const switches = readSwitches(deps);
   if (!switches) throw new Error(NO_MIGRATION);
   deps.log(`instant sign-in in ${m.name} (${where}, signer ${m.signer})`);
@@ -193,6 +195,13 @@ export async function instantSigninStatus(m: Pick<Manifest, 'name' | 'signer'>, 
     keys = 'unknown (the RPC did not answer)';
   }
   deps.log(`  session-pool keys can relay the write: ${keys}`);
+  let sponsor: string;
+  try {
+    sponsor = (await relayerIsSponsor(m, deps)) ? 'yes' : `no (set_sponsors must list ${m.relayer}: the write's storage can't be paid by a function-call key)`;
+  } catch {
+    sponsor = 'unknown (the RPC did not answer)';
+  }
+  deps.log(`  the relayer is a contract sponsor: ${sponsor}`);
   const audit = deps.d1(AUDIT_SQL) as unknown as { at: number; name: string; value: number; actor: string; reason: string }[];
   if (audit.length) deps.log('  latest changes:');
   for (const a of audit) deps.log(`    ${at(Number(a.at))} ${a.name} → ${Number(a.value) === 1 ? 'on' : 'off'} by ${a.actor}: ${a.reason}`);
@@ -202,8 +211,13 @@ export async function instantSigninStatus(m: Pick<Manifest, 'name' | 'signer'>, 
  * instant-signin:on|off and member-pin: the checks (for turning the env's switch on), then a dry run or the write.
  * Returns whether it wrote.
  */
+/** Whether the relayer account is one of the contract's sponsors (the write's storage is then the contract's, re-review B5). */
+async function relayerIsSponsor(m: Pick<Manifest, 'relayer'>, deps: InstantSigninDeps): Promise<boolean> {
+  return ((await deps.contractSponsors()) ?? []).includes(m.relayer);
+}
+
 export async function instantSigninSet(
-  m: Pick<Manifest, 'name' | 'signer'>,
+  m: Pick<Manifest, 'name' | 'signer' | 'relayer'>,
   name: EnvSwitch,
   on: boolean,
   opts: { reason: string; yes: boolean; where: string },
@@ -233,6 +247,15 @@ export async function instantSigninSet(
       throw new CliError(
         `The session-pool relayer keys can't relay ${WRITE_METHOD} yet (${missing.join(', ')}): run deploy-contract ${m.name}, check its plan swaps them, then deploy-contract ${m.name} --yes (docs/operations.md "Instant sign-in")`,
       );
+    }
+    let sponsor: boolean;
+    try {
+      sponsor = await relayerIsSponsor(m, deps);
+    } catch {
+      throw new CliError("Could not read the contract's sponsors: try again (instant sign-in is turned on only once the relayer is a sponsor)");
+    }
+    if (!sponsor) {
+      throw new CliError(`The relayer ${m.relayer} is not a contract sponsor: every write would fail on chain (its storage needs a deposit a function-call key can't attach). The owner adds it with set_sponsors first`);
     }
   }
   if (current === on) {

@@ -228,6 +228,9 @@ async function fingerprintWrite(request: Request, env: Env, ctx: Ctx, exec: Exec
     return reject(ctx, 502, 'near_unavailable', 'Could not read the wallet’s entries');
   }
   lap(ctx, 'view');
+  // `on_chain_at` is when the chain was seen to hold the entry (after the view answered), not the request's start:
+  // confirm's rule 3 measures its margin from it (re-review B4).
+  const viewedAt = Date.now();
   const missing: FingerprintChain[] = [];
   try {
     for (const e of req.entries) {
@@ -238,8 +241,8 @@ async function fingerprintWrite(request: Request, env: Env, ctx: Ctx, exec: Exec
         continue;
       }
       if (row.state !== 'pending') continue;
-      if (sameBytes(there, e.entry)) await settleRow(env, wallet.userId, row, 'on_chain', req.sessionPk, now);
-      else if (await settleRow(env, wallet.userId, row, 'refused', req.sessionPk, now)) await conflictAlert(env, app, wallet.userId, e.chain, requestId, now);
+      if (sameBytes(there, e.entry)) await settleRow(env, wallet.userId, row, 'on_chain', req.sessionPk, viewedAt);
+      else if (await settleRow(env, wallet.userId, row, 'refused', req.sessionPk, viewedAt)) await conflictAlert(env, app, wallet.userId, e.chain, requestId, viewedAt);
     }
   } catch {
     return reject(ctx, 503, 'fingerprints_unavailable', 'Try again');
@@ -271,6 +274,7 @@ async function fingerprintWrite(request: Request, env: Env, ctx: Ctx, exec: Exec
   };
   const result = await relay(env, 'session', call, requestId);
   lapRelay(ctx, result);
+  const relayedAt = Date.now(); // after the transaction's outcome (B4)
   if (!result.ok) return relayFailure(ctx, env, result);
   const outcomes = result.result;
   if (!Array.isArray(outcomes) || outcomes.length !== req.entries.length || !outcomes.every((o) => o === 'recorded' || o === 'same' || o === 'different')) {
@@ -282,8 +286,8 @@ async function fingerprintWrite(request: Request, env: Env, ctx: Ctx, exec: Exec
       const row = byChain.get(e.chain)!;
       if (row.state !== 'pending' || !missing.includes(e.chain)) continue;
       if (outcomes[i] === 'different') {
-        if (await settleRow(env, wallet.userId, row, 'refused', req.sessionPk, now)) await conflictAlert(env, app, wallet.userId, e.chain, requestId, now);
-      } else await settleRow(env, wallet.userId, row, 'on_chain', req.sessionPk, now);
+        if (await settleRow(env, wallet.userId, row, 'refused', req.sessionPk, relayedAt)) await conflictAlert(env, app, wallet.userId, e.chain, requestId, relayedAt);
+      } else await settleRow(env, wallet.userId, row, 'on_chain', req.sessionPk, relayedAt);
     }
     return done(ctx, 200, { fingerprints: await states(), nearTx: result.nearTx });
   } catch {

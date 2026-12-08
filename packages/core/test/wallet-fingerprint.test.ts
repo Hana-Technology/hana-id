@@ -348,6 +348,28 @@ describe('the write', () => {
     expect(ed25519.verify(fromHex(small.signature_hex), fromHex(small.message_hex), fromHex(small.public_key_hex), { zip215: false })).toBe(false);
   });
 
+  it('refuses a signature whose R carries a small-order part: noble (cofactored) accepts it, the contract’s env::ed25519_verify (cofactorless) refuses it (re-review B3)', () => {
+    const P = ed25519.ExtendedPoint;
+    const L = ed25519.CURVE.n;
+    const le = (b: Uint8Array) => b.reduceRight((n, x) => (n << 8n) | BigInt(x), 0n);
+    const bytes = (n: bigint) => Uint8Array.from({ length: 32 }, (_, j) => Number((n >> BigInt(8 * j)) & 255n));
+    const seed = new Uint8Array(32).fill(7);
+    const { scalar: a, pointBytes: pk } = ed25519.utils.getExtendedPublicKey(seed);
+    const input = writeInput(V.writes.three.input);
+    const message = walletFingerprintWriteMessage(input);
+    // The point of order 2, (0, −1): R' = rB + T.
+    const T = P.fromHex('ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f');
+    expect(T.isSmallOrder()).toBe(true);
+    const r = 123456789n;
+    const rTorsion = P.BASE.multiply(r).add(T).toRawBytes();
+    const k = le(createHash('sha512').update(rTorsion).update(pk).update(message).digest()) % L;
+    const sig = new Uint8Array([...rTorsion, ...bytes((r + k * a) % L)]);
+    expect(ed25519.verify(sig, message, pk, { zip215: false })).toBe(true);
+    expect(verifyWalletFingerprintWrite(pk, input, sig)).toBe(false);
+    // The same key's ordinary signature still passes both checks.
+    expect(verifyWalletFingerprintWrite(pk, input, ed25519.sign(message, seed))).toBe(true);
+  });
+
   it('refuses every vector write marked refused (0 or 4 entries, a chain twice, an unknown chain, wrong entry lengths)', () => {
     for (const v of V.refused_writes) {
       expect(() => walletFingerprintWritePayload(writeInput(v.input)), v.title).toThrow();

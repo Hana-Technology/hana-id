@@ -461,6 +461,10 @@ async function main(): Promise<void> {
         d1: (statement) => d1Execute(m, statement, { remote }),
         contractHasViews: () => contractHasFingerprintViews(new NearRpc(m.rpc), m.signer),
         relayerKeys: () => new NearRpc(m.rpc).accessKeys(m.relayer) as Promise<RelayerKeyEntry[]>,
+        contractSponsors: async () => {
+          const s = (await new NearRpc(m.rpc).view<{ sponsors?: unknown } | null>(m.signer, 'get_config', {}))?.sponsors;
+          return Array.isArray(s) ? s.filter((x): x is string => typeof x === 'string') : null;
+        },
         now: () => Date.now(),
         log: (line) => console.log(line),
         actor: ids.actor,

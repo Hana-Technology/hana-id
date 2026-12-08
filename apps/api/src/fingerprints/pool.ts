@@ -8,6 +8,10 @@
 // whose method list names `record_wallet_fingerprints` (or is empty, which NEAR reads as "any method"). Otherwise it
 // sends nothing: the rows stay `pending` and the vault's next full sign-in tries again.
 //
+// It also reads the contract's `get_config` and relays only when the relayer account is one of its `sponsors`: the
+// write adds storage, which the contract charges to a caller that isn't a sponsor as an attached deposit, and a
+// function-call key can't attach one, so every write would fail on chain (re-review B5).
+//
 // Cached per isolate: "ready" for READY_TTL_MS (keys only ever gain the method by the planned swap), "not ready" for
 // NOT_READY_TTL_MS (the swap is seen within a minute). A failed read answers "not ready" without caching.
 import { KeyPair } from '@near-js/crypto';
@@ -36,7 +40,14 @@ export function poolWriteGap(keys: readonly AccessKeyListEntry[], poolPublicKeys
   return null;
 }
 
-/** Whether every session-pool key can relay `record_wallet_fingerprints` now (see the top of this file). */
+/** Why the relayer account can't pay for the write's storage (not a contract sponsor), or null (pure; the admin CLI too). */
+export function sponsorGap(config: unknown, relayer: string): string | null {
+  const sponsors = (config as { sponsors?: unknown } | null)?.sponsors;
+  if (!Array.isArray(sponsors)) return 'the contract’s get_config has no sponsors list';
+  return sponsors.includes(relayer) ? null : `the relayer ${relayer} is not a contract sponsor`;
+}
+
+/** Whether every session-pool key can relay `record_wallet_fingerprints` now and the relayer is a sponsor (see the top of this file). */
 export async function sessionPoolCanWrite(env: Env, now: number = Date.now()): Promise<boolean> {
   const from = `${env.RELAYER_ACCOUNT}|${env.SIGNER_ACCOUNT}|${env.RELAYER_KEYS ?? ''}`;
   if (cached && cached.from === from && now < cached.until) return cached.ready;
@@ -48,9 +59,11 @@ export async function sessionPoolCanWrite(env: Env, now: number = Date.now()): P
   }
   let ready: boolean;
   try {
-    const keys: AccessKeyListEntry[] = (await nearRpc(env).viewAccessKeyList(env.RELAYER_ACCOUNT)).keys;
+    const rpc = nearRpc(env);
+    const [list, config] = await Promise.all([rpc.viewAccessKeyList(env.RELAYER_ACCOUNT), rpc.view<unknown>(env.SIGNER_ACCOUNT, 'get_config', {})]);
+    const keys: AccessKeyListEntry[] = list.keys;
     if (!Array.isArray(keys)) return false;
-    ready = poolWriteGap(keys, publicKeys, env.SIGNER_ACCOUNT) === null;
+    ready = poolWriteGap(keys, publicKeys, env.SIGNER_ACCOUNT) === null && sponsorGap(config, env.RELAYER_ACCOUNT) === null;
   } catch {
     // An unreadable or malformed answer: "not ready", not kept.
     return false;

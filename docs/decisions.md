@@ -30407,9 +30407,17 @@ From `next` @ `bd5c7796`; docs only, not merged.
   nonce spent), and `instant-signin:on` refuses until then too. Readings taken (the safer one each time): a write is
   not stopped by held reports (D986 holds only reported records; the env-wide spike switches the env off, which
   stops writes); the pre-flight requires **every** key in `RELAYER_KEYS`, not most, since the failover may pick any;
-  a malformed key list counts as "not ready" and is not cached; usage migration 0012 is not enforced by the deploy
-  (no mechanism exists for usage migrations; the runbook orders it first, and the only effect of forgetting it is a
-  refused usage event and a `nonce_unexplained` alert once writes are relayed). Address impact: **none**.
+  a malformed key list counts as "not ready" and is not cached; usage migration 0012 is checked by the deploy
+  (`deploy:env`'s `migrations-ledger` pre-flight stops while a usage migration is pending; corrected 2026-12-08 after
+  the re-review, B1: the first text said it wasn't; the runbook still orders it first). Address impact: **none**.
+- **2026-12-08, PR 248's re-review:** (B3) the contract's `env::ed25519_verify` is cofactorless (ed25519-dalek's
+  `verify`; checked by running a signature whose R carries a small-order part through near-sdk 5.30.2's unit-test
+  host, which runs the node's host function: refused, while `@noble/curves` with zip215 off accepts it), so
+  `verifyWalletFingerprintWrite` now also checks the cofactorless equation; the API never relays a signature the
+  contract would refuse. (B4) `on_chain_at` is the time after the view or the relay answered, not the request's start,
+  since confirm's rule 3 has only a 5 s margin. (B5) the pre-flight and `instant-signin:on`/`status` also require the
+  relayer account to be in `get_config().sponsors`: a function-call key can't attach the storage deposit a
+  non-sponsor pays, so every write would fail on chain. Address impact: **none**.
 
 ### D985. `pnpm verify` gives a failing test one retry and names it loudly; a failed `--full` can be resumed; Playwright's workers follow the machine's load; six load-sensitive tests fixed at their cause; two working rules for merges
 - Date 2026-12-08 · Status: **the Tech Lead said yes to both changes, 2026-12-08** (the one retry, and resuming a

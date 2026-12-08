@@ -268,6 +268,8 @@ export interface Chain extends NearMock {
   fingerprints: Map<string, Map<string, number[]>>;
   /** The events a successful `record_wallet_fingerprints` logged, in order (none for a call that panicked). */
   fingerprintEvents: { event: 'wallet_fingerprint_recorded' | 'wallet_fingerprint_refused'; data: Record<string, unknown> }[];
+  /** get_config().sponsors (the relayer account by default); null leaves the field out (an older contract's answer). */
+  sponsors: string[] | null;
 }
 
 /**
@@ -296,6 +298,7 @@ export function chain(clients: Record<string, string> = {}, opts: { shared?: str
     opened: new Map<string, number>(),
     fingerprints: new Map<string, Map<string, number[]>>(),
     fingerprintEvents: [] as Chain['fingerprintEvents'],
+    sponsors: [env.RELAYER_ACCOUNT] as string[] | null,
   });
   near.jwks = { keys: [google.jwk] };
   near.views.get_issuer = (a) => (a.provider === 'google' ? { provider: 'google', iss_values: [GOOGLE_ISS, 'accounts.google.com'], kids: [...near.activeKids] } : null);
@@ -317,6 +320,7 @@ export function chain(clients: Record<string, string> = {}, opts: { shared?: str
     change_delay_ms: 0,
     public_registration: false,
     paused: near.paused,
+    ...(near.sponsors ? { sponsors: near.sponsors } : {}),
   });
   near.views.get_scope = (a) => {
     const id = a.scope_id as string;

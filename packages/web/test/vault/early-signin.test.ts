@@ -25,6 +25,7 @@ import {
   discardReasonOf,
   sendableAddresses,
   startEarlySignin,
+  windowAddresses,
 } from '../../src/vault/early-signin.ts';
 import type { EarlyLookupAnswer } from '../../src/vault/early-wire.ts';
 import type { Timers } from '../../src/vault/runtime.ts';
@@ -43,7 +44,7 @@ async function soon(check: () => boolean): Promise<void> {
 
 type Call = { route: 'lookup' | 'confirm' | 'withdraw' | 'discarded'; body: Record<string, unknown> };
 
-async function world(o: { fresh?: boolean; answer?: EarlyLookupAnswer; state?: 'on_chain' | 'confirmed'; observer?: EarlyObserver; page?: EarlyPage; member?: boolean; pin?: string | null; memberPinRule?: boolean; api?: Partial<EarlyApi>; timers?: Timers } = {}) {
+async function world(o: { deferNever?: boolean; pageAllowed?: boolean; fresh?: boolean; answer?: EarlyLookupAnswer; state?: 'on_chain' | 'confirmed'; observer?: EarlyObserver; page?: EarlyPage; member?: boolean; pin?: string | null; memberPinRule?: boolean; api?: Partial<EarlyApi>; timers?: Timers } = {}) {
   const keyPair = (await crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify'])) as CryptoKeyPair;
   const publicKey = new Uint8Array(await crypto.subtle.exportKey('raw', keyPair.publicKey));
   const w = new World();
@@ -91,8 +92,9 @@ async function world(o: { fresh?: boolean; answer?: EarlyLookupAnswer; state?: '
     views: { primary: p.read, second: s.read },
     pinnedRoot: async () => (o.pin === undefined ? null : o.pin),
     signal: ctl.signal,
+    page: o.pageAllowed ?? true,
   };
-  const e = startEarlySignin(input, { api, page, ...(o.observer ? { observer: o.observer } : {}), defer: (fn) => void setTimeout(fn, 0), mark: (n) => marks.push(n), ...(o.timers ? { timers: o.timers } : {}) })!;
+  const e = startEarlySignin(input, { api, page, ...(o.observer ? { observer: o.observer } : {}), defer: o.deferNever ? () => undefined : (fn) => void setTimeout(fn, 0), mark: (n) => marks.push(n), ...(o.timers ? { timers: o.timers } : {}) })!;
   const ctx = (issuedAtMs: unknown): FingerprintMessageContext => ({ env: ENV_NAME, signer: SIGNER, appId: APP_ID, scopeId: SCOPE, sessionPublicKey: publicKey, issuedAtMs: issuedAtMs as number });
   return { e, calls, marks, page, path, publicKey, salt, ctl, ctx, p, s };
 }
@@ -215,7 +217,7 @@ describe('one sign-in’s early part', { retry: 0 }, () => {
     await t.e.check;
     t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
     await tick();
-    expect(v.results).toEqual([{ kind: 'new', attempt: expect.stringMatching(/^[0-9a-f]{32}$/u) }]);
+    expect(v.results).toEqual([{ kind: 'new', attempt: expect.stringMatching(/^[0-9a-f]{32}$/u), page: true }]);
     expect(sendableAddresses(v.results[0]!)).toEqual([]);
     expect(t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) }).kind).toBe('void');
     await tick();
@@ -367,13 +369,15 @@ describe('when the key arrives', { retry: 0 }, () => {
     expect(t.calls.map((c) => c.route)).toEqual(['lookup']);
   });
 
-  it('the sign-in failing after addresses reached the page: a discard report with the reason; none for a cancel or with nothing sent', async () => {
+  it('the sign-in failing after addresses reached the page: a discard report with the reason; none with nothing sent', async () => {
     for (const [err, reason] of [
       [{ code: 'pairing_failed' }, 'pairing_failed'],
       [{ code: 'api_unavailable', data: { reason: 'identity_unchecked' } }, 'identity_unchecked'],
       [{ code: 'login_timeout' }, 'timeout'],
       [new Error('x'), 'other'],
-      [{ code: 'login_cancelled' }, null],
+      // A cancel (the user's, a newer sign-in's, a logout's): `other`, the closed list having no reason for it.
+      [{ code: 'login_cancelled' }, 'other'],
+      [{ code: 'popup_blocked' }, 'other'],
     ] as const) {
       expect(discardReasonOf(err)).toBe(reason);
       const t = await released({}, { page: ['evm'] });
@@ -481,5 +485,118 @@ describe('what may be shown', { retry: 0 }, () => {
       const r = await shown({ member: true, memberPinRule: rule, pin });
       expect(r.kind === 'found' && r.addresses.every((a) => a.displayable === ok)).toBe(true);
     }
+  });
+});
+
+describe('the env switch alone: window lines only (D988 point 1)', { retry: 0 }, () => {
+  it('a result with `page: false`: nothing sendable, the window’s lines still there; a page send is ignored, the window counted', async () => {
+    const v = watcher({ page: ['stellar', 'evm', 'near'], window: true });
+    const t = await world({ pageAllowed: false, observer: v.observer });
+    await t.e.check;
+    t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
+    await tick();
+    const r = v.results[0]!;
+    expect(r.page).toBe(false);
+    expect(sendableAddresses(r)).toEqual([]);
+    expect(windowAddresses(r).map((a) => a.chain)).toEqual([...FINGERPRINT_CHAINS]);
+    // A mismatch: nothing counts as sent to the page, so no refusal and no discard report; the window was shown.
+    const out = t.e.settle({ path: t.path, pathMoved: false, addresses: derived({ ...ADDR, evm: OTHER.evm }) });
+    expect(out).toMatchObject({ kind: 'mismatch', refuse: false });
+    await soon(() => t.calls.some((c) => c.route === 'withdraw'));
+    await tick();
+    expect(t.calls.find((c) => c.route === 'withdraw')!.body).toMatchObject({ sentToPage: false, shownInWindow: true });
+    expect(t.calls.some((c) => c.route === 'discarded')).toBe(false);
+  });
+
+  it('`on_chain` records: no window lines either (D988 call 3)', async () => {
+    const v = watcher({ window: true });
+    const t = await world({ state: 'on_chain', observer: v.observer });
+    await t.e.check;
+    t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
+    await tick();
+    expect(windowAddresses(v.results[0]!)).toEqual([]);
+    const out = t.e.settle({ path: t.path, pathMoved: false, addresses: derived({ ...ADDR, evm: OTHER.evm }) });
+    expect(out.kind).toBe('mismatch');
+    await soon(() => t.calls.some((c) => c.route === 'withdraw'));
+    expect(t.calls.find((c) => c.route === 'withdraw')!.body).toMatchObject({ shownInWindow: false });
+  });
+});
+
+describe('every exit ends the early part exactly once', { retry: 0 }, () => {
+  async function sentAll(o: Parameters<typeof world>[0] = {}) {
+    const v = watcher({ page: ['stellar', 'evm', 'near'], window: true });
+    const t = await world({ ...o, observer: v.observer });
+    await t.e.check;
+    t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
+    await tick();
+    return { ...t, v };
+  }
+
+  it('the page going away: the discard report starts at once (no timer), reason `other`; nothing after it', async () => {
+    const t = await sentAll();
+    t.e.unload();
+    expect(t.v.outcomes.map((o) => o.kind)).toEqual(['void']);
+    await soon(() => t.calls.some((c) => c.route === 'discarded'));
+    const d = t.calls.find((c) => c.route === 'discarded')!.body;
+    expect(d).toMatchObject({ reason: 'other', chains: ['stellar', 'evm', 'near'] });
+    expect(verifyEarlyAddressesDiscarded(t.ctx(d.issuedAtMs), { chains: ['stellar', 'evm', 'near'], reason: 'other' }, sig(d))).toBe(true);
+    t.e.fail({ code: 'login_cancelled' });
+    t.e.unload();
+    expect(t.e.settle({ path: t.path, pathMoved: false, addresses: derived({ ...ADDR, evm: OTHER.evm }) }).kind).toBe('void');
+    await tick();
+    expect(t.v.outcomes).toHaveLength(1);
+    expect(t.calls.map((c) => c.route)).toEqual(['lookup', 'discarded']);
+  });
+
+  it('unload does not wait for a timer: with timers that never run, unload still reports; fail would not', async () => {
+    for (const [how, reports] of [
+      ['unload', 1],
+      ['fail', 0],
+    ] as const) {
+      const v = watcher({ page: ['evm'] });
+      const t = await world({ observer: v.observer, deferNever: true });
+      await t.e.check;
+      t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
+      await tick();
+      if (how === 'unload') t.e.unload();
+      else t.e.fail({ code: 'login_cancelled' });
+      if (reports) await soon(() => t.calls.some((c) => c.route === 'discarded'));
+      await tick();
+      expect(t.calls.filter((c) => c.route === 'discarded')).toHaveLength(reports);
+    }
+  });
+
+  it('a failure first, then the key or another failure: one outcome, one report', async () => {
+    const t = await sentAll();
+    t.e.fail({ code: 'login_timeout' });
+    t.e.fail({ code: 'pairing_failed' });
+    t.e.unload();
+    t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
+    await soon(() => t.calls.some((c) => c.route === 'discarded'));
+    await tick();
+    expect(t.v.outcomes.map((o) => o.kind)).toEqual(['void']);
+    expect(t.calls.filter((c) => c.route === 'discarded').map((c) => c.body.reason)).toEqual(['timeout']);
+  });
+
+  it('only the window shown (nothing sent to the page): a failure tells 4b (void) but reports nothing to the API', async () => {
+    const v = watcher({ window: true });
+    const t = await world({ pageAllowed: false, observer: v.observer });
+    await t.e.check;
+    t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
+    await tick();
+    t.e.unload();
+    await tick();
+    expect(v.outcomes.map((o) => o.kind)).toEqual(['void']);
+    expect(t.calls.map((c) => c.route)).toEqual(['lookup']);
+  });
+
+  it('ended before anything was let through: no outcome, no report', async () => {
+    const v = watcher();
+    const t = await world({ observer: v.observer });
+    t.e.fail({ code: 'login_cancelled' });
+    await t.e.check;
+    t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
+    await tick();
+    expect([v.results, v.outcomes]).toEqual([[], []]);
   });
 });

@@ -256,6 +256,8 @@ export interface VaultHost {
   onVisibilityChange?(listener: () => void): void;
   /** Subscribes to the vault window's `pageshow` events of a page restored from the back/forward cache (`persisted`). */
   onPageRestore?(listener: () => void): void;
+  /** Subscribes to the vault window's `pagehide` events (D982 piece 4a: a sign-in's early part reports before unload). */
+  onPageHide?(listener: () => void): void;
 }
 
 /** What the vault reads from its own PerformanceNavigationTiming: all on the vault document's clock. */
@@ -879,6 +881,8 @@ export class Vault {
     o.host.onVisibilityChange?.(() => this.onVisibilityChange());
     // A back/forward-cache restore: its timers were frozen, so it is checked as a tab shown again (D681).
     o.host.onPageRestore?.(() => this.onVisibilityChange());
+    // D982 piece 4a: the page going away ends a sign-in's early part (its discard report, keepalive), never the sign-in.
+    o.host.onPageHide?.(() => this.pending?.pageHidden());
     // D912: the last answer naming other apps this vault origin kept (never a count of 0; any read replaces it: `sent` -∞).
     const kept = readKeptOtherApps(o.keptStore, o.config.appId, this.clock.now());
     if (kept) this.otherApps = { apps: kept.apps, sent: Number.NEGATIVE_INFINITY };

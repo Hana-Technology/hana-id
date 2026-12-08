@@ -7,7 +7,8 @@ import { base64Decode, ckdAppId, decryptCkd, deriveWalletAddresses, extractPrk, 
 import type { RelayPayload } from '@hana-id/core';
 import { FINGERPRINT_CHAINS, type FingerprintChain, verifyWalletLookup, verifyWalletWithdraw, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
 import type { HanaEnv } from '../../src/hana-env.ts';
-import { EARLY_MARKS, type EarlyOutcome, type EarlyResult } from '../../src/vault/early-signin.ts';
+import { EARLY_MARKS, type EarlyOutcome, type EarlyResult, sendableAddresses, windowAddresses } from '../../src/vault/early-signin.ts';
+import { LOGIN_PENDING_MS } from '../../src/vault/login.ts';
 import {
   APP_ID,
   Browser,
@@ -21,6 +22,7 @@ import {
   SUB,
   type Tab,
   apiError,
+  deliverToken,
   emailIssuer,
   enableEmail,
   google,
@@ -69,10 +71,11 @@ const entries = (addresses: Record<FingerprintChain, string>) =>
  * A returning user whose wallet has fingerprint records: on both providers (`chain`) and in the API (`lookup`), with
  * `state`. Reports what the early routes were sent; `early` switches GET /v1/app's `earlyAddresses` on.
  */
-function returning(o: { early?: unknown; state?: 'on_chain' | 'confirmed'; recorded?: Record<FingerprintChain, string>; lookupStatus?: number } = {}) {
+function returning(o: { app?: Record<string, unknown>; early?: unknown; state?: 'on_chain' | 'confirmed'; recorded?: Record<FingerprintChain, string>; lookupStatus?: number } = {}) {
   const b = new Browser();
   b.backend.opened.add(hex(G));
   if (o.early !== undefined) b.backend.app = { ...b.backend.app, earlyAddresses: o.early };
+  if (o.app) b.backend.app = { ...b.backend.app, ...o.app };
   const recorded = o.recorded ?? KEY;
   const view = { generation: 1, entries: entries(recorded) };
   for (const endpoint of [ENV.rpc, RPC_FALLBACK]) b.backend.viewLies.set(endpoint, (method) => (method === 'get_wallet_fingerprints' ? view : undefined));
@@ -96,7 +99,7 @@ function returning(o: { early?: unknown; state?: 'on_chain' | 'confirmed'; recor
  * The fake sign-in is faster than any real one (no MPC, no chain): /v1/login is held until the early check has ended
  * (its `checked` mark), as a real derivation's seconds would. Off, or with no second provider, nothing is held.
  */
-async function tab(b: Browser, o: { results?: EarlyResult[]; outcomes?: EarlyOutcome[]; marks?: string[] } = {}): Promise<Tab> {
+async function tab(b: Browser, o: { results?: EarlyResult[]; outcomes?: EarlyOutcome[]; marks?: string[]; send?: boolean } = {}): Promise<Tab> {
   let checked!: () => void;
   const done = new Promise<void>((r) => (checked = r));
   let started = false;
@@ -109,7 +112,17 @@ async function tab(b: Browser, o: { results?: EarlyResult[]; outcomes?: EarlyOut
     googleJwk: g.jwk,
     env: ENV2,
     options: {
-      earlyObserver: { onResult: (r) => o.results?.push(r), onOutcome: (x) => o.outcomes?.push(x) },
+      earlyObserver: {
+        onResult: (r, c) => {
+          o.results?.push(r);
+          // As piece 4b would: send what may go to the page, and show the window's lines.
+          if (o.send) {
+            c.sentToPage(sendableAddresses(r).map((a) => a.chain));
+            if (windowAddresses(r).length) c.shownInWindow();
+          }
+        },
+        onOutcome: (x) => o.outcomes?.push(x),
+      },
       earlyMark: (n) => {
         o.marks?.push(n);
         if (n === EARLY_MARKS.start) started = true;
@@ -129,8 +142,8 @@ const addressesOf = (reply: { result?: unknown }) => (reply.result as { addresse
 describe('instant sign-in off (no `earlyAddresses: true`)', { retry: 0 }, () => {
   it('not one extra request, no hook called, no mark; the sign-in answers as today', async () => {
     const runs: { api: string[]; rpc: string[]; addresses: Record<string, string> }[] = [];
-    for (const early of [undefined, false, 'true', 1, null]) {
-      const { b } = returning({ early });
+    for (const app of [{}, { earlyAddresses: false }, { earlyAddresses: 'true' }, { earlyAddresses: 1 }, { earlyAddresses: null }, { earlyCheck: false, earlyAddresses: true }, { earlyCheck: 'true' }]) {
+      const { b } = returning({ app });
       const results: EarlyResult[] = [];
       const outcomes: EarlyOutcome[] = [];
       const marks: string[] = [];
@@ -360,5 +373,119 @@ describe('instant sign-in on, a member (D980’s reads shared)', { retry: 0 }, (
     expect(r.kind === 'found' && r.addresses.map((a) => [a.chain, a.unverifiedAddress, a.displayable])).toEqual(FINGERPRINT_CHAINS.map((c) => [c, ROOT_KEY[c], true]));
     await t.waitUntil(() => outcomes.length === 1, 'the outcome');
     expect(outcomes[0]).toMatchObject({ kind: 'confirmed' });
+  });
+});
+
+describe('the env switch and the app setting (D988 point 1)', { retry: 0 }, () => {
+  for (const [name, app, page] of [
+    ['the env switch only: the check runs, for the window only', { earlyCheck: true }, false],
+    ['the env switch and the app setting: the page may get addresses', { earlyCheck: true, earlyAddresses: true }, true],
+    ['the app setting from an API before the env field: both', { earlyAddresses: true }, true],
+  ] as const) {
+    it(`${name}`, async () => {
+      const results: EarlyResult[] = [];
+      const outcomes: EarlyOutcome[] = [];
+      const { b, sent } = returning({ app, recorded: { ...KEY, evm: WRONG.evm } });
+      const t = await tab(b, { results, outcomes, send: true });
+      const { reply } = await login(t, g);
+      expect(reply.error).toBeUndefined();
+      expect(results.map((r) => r.page)).toEqual([page]);
+      expect(sendableAddresses(results[0]!).length).toBe(page ? 3 : 0);
+      expect(windowAddresses(results[0]!).length).toBe(3);
+      await until(t, () => sent.some((s) => s.path === '/v1/wallets/fingerprints/withdraw'), 'the withdrawal');
+      // A mismatch refuses only when the page had addresses (4b acts on `refuse`).
+      expect(outcomes).toMatchObject([{ kind: 'mismatch', chains: ['evm'], refuse: page }]);
+      expect(sent.find((s) => s.path === '/v1/wallets/fingerprints/withdraw')!.body).toMatchObject({ sentToPage: page, shownInWindow: true });
+      if (page) await until(t, () => sent.some((s) => s.path === '/v1/wallets/early-addresses/discarded'), 'the discard report');
+      await new Promise((r) => setTimeout(r, 20));
+      expect(sent.filter((s) => s.path === '/v1/wallets/early-addresses/discarded').map((s) => s.body.reason)).toEqual(page ? ['mismatch'] : []);
+    });
+  }
+});
+
+describe('every exit after addresses reached the page ends the early part once', { retry: 0 }, () => {
+  /**
+   * A sign-in past the point the page got addresses, its /v1/login held (the vault's request doesn't take the sign-in's
+   * abort). `ignoresAbort`: never answered, so the sign-in's own code never reaches its catch and the reply never comes:
+   * only the abort hook can end the early part. Otherwise `release()` lets it answer, and the sign-in then fails on its
+   * abort through its own catch, a second, later path to the same end.
+   */
+  async function stuckAfterSend(ignoresAbort: boolean, app: Record<string, unknown> = { earlyAddresses: true }) {
+    const results: EarlyResult[] = [];
+    const outcomes: EarlyOutcome[] = [];
+    const { b, sent } = returning({ app });
+    const t = await tab(b, { results, outcomes, send: true });
+    const pending = t.request('hana_login');
+    // The tab closes at the test's end with the reply still owed when the request ignores the abort.
+    pending.catch(() => undefined);
+    const run = await popupHello(t);
+    let release!: () => void;
+    const held = new Promise<undefined>((r) => (release = () => r(undefined)));
+    b.backend.overrides.set('/v1/login', () => (ignoresAbort ? new Promise<Response>(() => undefined) : held));
+    await deliverToken(t, g, run);
+    await until(t, () => results.length === 1 && b.backend.count('/v1/login') === 1, 'the result, the login held');
+    const discards = () => sent.filter((s) => s.path === '/v1/wallets/early-addresses/discarded').map((s) => s.body.reason);
+    return { b, t, pending, results, outcomes, sent, discards, release };
+  }
+  type Stuck = Awaited<ReturnType<typeof stuckAfterSend>>;
+  const settleDown = () => new Promise((r) => setTimeout(r, 40));
+
+  for (const ignoresAbort of [false, true]) {
+    for (const [name, end, reason, code] of [
+      ['the user cancels', (s: Stuck) => void s.t.request('hana_cancelLogin'), 'other', 'login_cancelled'],
+      ['a newer sign-in replaces it', (s: Stuck) => void s.t.request('hana_login').catch(() => undefined), 'other', 'login_cancelled'],
+      ['a logout', (s: Stuck) => void s.t.request('hana_logout'), 'other', 'login_cancelled'],
+      ['the time limit', (s: Stuck) => s.b.timers.advance(LOGIN_PENDING_MS), 'timeout', 'login_timeout'],
+    ] as const) {
+      it(`${name}${ignoresAbort ? ', the request ignoring the abort' : ''}: the page told once (void), the API one report (${reason})`, async () => {
+        const s = await stuckAfterSend(ignoresAbort);
+        expect(sendableAddresses(s.results[0]!).length).toBe(3);
+        end(s);
+        await until(s.t, () => s.outcomes.length > 0, 'the outcome');
+        s.release();
+        if (!ignoresAbort) expect((await s.pending).error?.code).toBe(code);
+        await until(s.t, () => s.discards().length > 0, 'the discard report');
+        await settleDown();
+        expect(s.outcomes.map((o) => o.kind)).toEqual(['void']);
+        expect(s.discards()).toEqual([reason]);
+        // Nothing more after it, whatever else ends.
+        s.t.pageHide();
+        void s.t.request('hana_cancelLogin');
+        await settleDown();
+        expect(s.discards()).toEqual([reason]);
+        expect(s.outcomes).toHaveLength(1);
+      });
+    }
+  }
+
+  it('the vault’s page going away: one report (`other`, keepalive), the page told (void); the sign-in is not ended by it', async () => {
+    const s = await stuckAfterSend(false);
+    s.t.pageHide();
+    await until(s.t, () => s.discards().length > 0, 'the discard report');
+    const call = s.b.backend.calls.find((c) => c.path === '/v1/wallets/early-addresses/discarded')!;
+    expect(call.keepalive).toBe(true);
+    expect(s.outcomes.map((o) => o.kind)).toEqual(['void']);
+    let replied = false;
+    void s.pending.then(() => (replied = true));
+    await settleDown();
+    expect(replied).toBe(false);
+    s.t.pageHide();
+    await s.t.request('hana_cancelLogin');
+    s.release();
+    expect((await s.pending).error?.code).toBe('login_cancelled');
+    await settleDown();
+    expect(s.discards()).toEqual(['other']);
+    expect(s.outcomes).toHaveLength(1);
+  });
+
+  it('a cancel with only the window’s lines shown (the env switch alone): the page told nothing new, the API nothing', async () => {
+    const s = await stuckAfterSend(false, { earlyCheck: true });
+    expect(s.results[0]!.page).toBe(false);
+    await s.t.request('hana_cancelLogin');
+    s.release();
+    expect((await s.pending).error?.code).toBe('login_cancelled');
+    await settleDown();
+    expect(s.outcomes.map((o) => o.kind)).toEqual(['void']);
+    expect(s.sent.map((x) => x.path)).toEqual(['/v1/wallets/lookup']);
   });
 });

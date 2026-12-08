@@ -145,7 +145,7 @@ import { readServedOtherApps, windowOtherApps } from './other-apps.ts';
 import { type IndependentViews, PathCheckError, type ViewRead, confirmPath } from '../path-check.ts';
 import { sharedViews } from './early-check.ts';
 import { type EarlyObserver, type EarlyPage, type EarlySignin, startEarlySignin } from './early-signin.ts';
-import { earlyAddressesOn } from './early-wire.ts';
+import { earlySwitches } from './early-wire.ts';
 import { type Clock, type Timers, type WindowMessageEvent, type WindowRef, realTimers, sleep } from './runtime.ts';
 
 /** The pending login ends after this long without finishing (`login_timeout`, stage 'pending'). */
@@ -951,11 +951,31 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   }
 
   protected run(): Promise<LoginSuccess> {
-    return this.withStop(() => this.runLogin());
+    return this.withStop(() => this.runLogin()).catch((e: unknown) => {
+      // D982 piece 4a: every failed exit ends the early part (once; a no-op after the key arrived).
+      this.instant?.fail(e);
+      throw e;
+    });
+  }
+
+  /**
+   * D982 piece 4a: a cancel, a newer sign-in, a logout or the time limit ends the early part at once, even while the
+   * sign-in itself still awaits a request that ignores the abort (its own catch would then come late, or never).
+   */
+  override abort(err: VaultError): void {
+    super.abort(err);
+    this.instant?.fail(err);
+  }
+
+  /** D982 piece 4a: the vault's page is going away (`pagehide`): the early part reports at once (keepalive). */
+  pageHidden(): void {
+    this.instant?.unload();
   }
 
   /** D982 piece 4a: the two providers' reads, shared by the early check and D980's early path; null when it is off. */
   private sharedViews: IndependentViews | null = null;
+  /** D982 piece 4a: instant sign-in's early check and what follows it, or null (off, or this page stopped). */
+  private instant: EarlySignin | null = null;
 
   private async runLogin(): Promise<LoginSuccess> {
     const { ctx } = this;
@@ -1017,8 +1037,6 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const relayKey = randomBytes(32);
     const relayReadKey = randomBytes(32);
     const followKey = emailOn || recordOn ? randomBytes(32) : null;
-    /** D982 piece 4a: instant sign-in's early check and what follows it, or null (off, or this page stopped). */
-    let instant: EarlySignin | null = null;
     try {
       const relayId = relayIdFor(relayReadKey);
       const expiresAtMs = Math.floor(ctx.clock.now()) + Math.min(config.settings.sessionTtlMs, SESSION_TTL_CAP_MS);
@@ -1115,7 +1133,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       // D982 piece 4a: the early check starts now, beside the rest of the sign-in, from the checked token's identity;
       // nothing below waits for it. Off unless this sign-in's GET /v1/app said `earlyAddresses: true`.
       const signedIn = who;
-      instant = this.startEarly(app, who, sessionKey, { expiresAtMs, maxUses, salt });
+      this.instant = this.startEarly(app, who, sessionKey, { expiresAtMs, maxUses, salt });
+      const instant = this.instant;
       let link: LinkPlan | null = null;
       // D438: an email login's own sealed address rides beside its token; a Google one comes from google-match below,
       // or from token_first's google-record after the login.
@@ -1261,9 +1280,6 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         prk.fill(0);
         throw e;
       }
-    } catch (e) {
-      instant?.fail(e);
-      throw e;
     } finally {
       zero(salt, relayKey, relayReadKey, followKey);
     }
@@ -1277,7 +1293,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   private startEarly(app: AppConfig, who: Who, sessionKey: SessionKey, session: { expiresAtMs: number; maxUses: number; salt: Bytes }): EarlySignin | null {
     const { ctx } = this;
     const host = ctx.early;
-    if (!host || !earlyAddressesOn(app)) return null;
+    const switches = earlySwitches(app);
+    if (!host || !switches.check || this.aborted) return null;
     try {
       const base = ctx.near.independent(this.abortCtl.signal);
       const views = base ? sharedViews(base) : null;
@@ -1298,6 +1315,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           views,
           pinnedRoot: () => (pins ? readPin(pins, selfKey) : Promise.resolve(null)),
           signal: this.abortCtl.signal,
+          page: switches.page,
         },
         { api: ctx.api, page: host.page, ...(host.observer ? { observer: host.observer } : {}), ...(host.mark ? { mark: host.mark } : {}), defer: (fn) => void ctx.timers.setTimeout(fn, 0) },
       );

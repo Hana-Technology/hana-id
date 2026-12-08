@@ -38,11 +38,33 @@ const HEX64 = /^[0-9a-f]{64}$/u;
 const MAX_PATH_CHARS = 1024;
 
 /**
- * GET /v1/app's switch: the vault does anything for instant sign-in only when the answer carries `earlyAddresses:
- * true` (the API sends it only to the vault's origin, and only when the env's switch and the app's own are both on).
- * Absent, false, any other value or no answer at all: off.
+ * GET /v1/app's field for the ENV's switch (D988 point 1): with it `true` the vault runs the early check for every app,
+ * for the sign-in window's shortened lines. The API names it (expected `earlyCheck`; one place to change here).
  */
-export const earlyAddressesOn = (app: unknown): boolean => isObj(app) && app.earlyAddresses === true;
+export const EARLY_CHECK_FIELD = 'earlyCheck';
+
+/** What this sign-in may do early: run the check (and show the window's lines), and send addresses to the page. */
+export interface EarlySwitches {
+  /** The env's switch: the check runs (its only extra requests). */
+  check: boolean;
+  /** Also the app's own setting (`earlyAddresses`): confirmed addresses may go to the partner's page. */
+  page: boolean;
+}
+
+/**
+ * GET /v1/app's switches, `true` only (anything else is off; no answer is off):
+ * - `[EARLY_CHECK_FIELD]: true` → the check runs; the page gets addresses only with `earlyAddresses: true` as well.
+ * - `earlyAddresses: true` with no env field at all → both (the API before the env field sends `earlyAddresses` only
+ *   when the env's switch and the app's are both on).
+ * - `earlyAddresses: true` with the env field present and not `true` → off (an answer that contradicts itself).
+ */
+export function earlySwitches(app: unknown): EarlySwitches {
+  if (!isObj(app)) return { check: false, page: false };
+  const env = app[EARLY_CHECK_FIELD];
+  const appOn = app.earlyAddresses === true;
+  const check = env === true || (appOn && env === undefined);
+  return { check, page: check && appOn };
+}
 
 // ---- POST /v1/wallets/lookup ----
 

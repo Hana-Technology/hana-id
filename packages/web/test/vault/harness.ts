@@ -1084,6 +1084,8 @@ export interface Tab {
   setVisibility(state: 'visible' | 'hidden'): void;
   /** A back/forward-cache restore: `pageshow` with `persisted` (no visibilitychange). */
   pageRestore(): void;
+  /** The vault's page going away (`pagehide`). */
+  pageHide(): void;
   close(): void;
 }
 
@@ -1123,6 +1125,7 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
   let visibility: 'visible' | 'hidden' = o.hidden ? 'hidden' : 'visible';
   const visibilityListeners: (() => void)[] = [];
   const restoreListeners: (() => void)[] = [];
+  const pageHideListeners: (() => void)[] = [];
   const config = o.config ?? makeConfig();
   // The page a tab loads inlines what the API serves at that moment.
   browser.backend.autoApprovePolicy = config.settings.autoApprovePolicy;
@@ -1147,6 +1150,7 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
       },
       navigationTiming: () => o.navigation ?? null,
       ...(o.noVisibility ? {} : { visibility: () => visibility, onVisibilityChange: (l: () => void) => visibilityListeners.push(l), onPageRestore: (l: () => void) => restoreListeners.push(l) }),
+      onPageHide: (l: () => void) => pageHideListeners.push(l),
     },
     openStore: browser.openStore,
     locks: browser.locks,
@@ -1228,6 +1232,9 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
     },
     pageRestore: () => {
       for (const l of restoreListeners) l();
+    },
+    pageHide: () => {
+      for (const l of pageHideListeners) l();
     },
     close: () => {
       closed = true;

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { FINGERPRINT_CHAINS } from '@hana-id/core/wallet-fingerprint';
 import type { ViewRead } from '../../src/path-check.ts';
 import { EARLY_CHECK_TIMEOUT_MS, EARLY_LOOKUP_TIMEOUT_MS, type EarlyCheckInput, runEarlyCheck, sharedViews } from '../../src/vault/early-check.ts';
-import { type EarlyLookupAnswer, earlyAddressesOn, fingerprintsViewArgs, parseConfirmAnswer, parseFingerprintsView, parseLookupAnswer } from '../../src/vault/early-wire.ts';
+import { EARLY_CHECK_FIELD, type EarlyLookupAnswer, earlySwitches, fingerprintsViewArgs, parseConfirmAnswer, parseFingerprintsView, parseLookupAnswer } from '../../src/vault/early-wire.ts';
 import { loginPath } from '../../src/vault/login.ts';
 import type { Timers } from '../../src/vault/runtime.ts';
 import { ADDR, ME, OTHER, ROOT, SCOPE, SIGNER, World, hexOf, keyOf, lookupAnswer, pathOf, provider, saltOf } from './early-fixtures.ts';
@@ -293,9 +293,18 @@ describe('sharedViews', { retry: 0 }, () => {
 });
 
 describe('the wire shapes', () => {
-  it('earlyAddresses: only `true` switches it on', () => {
-    expect(earlyAddressesOn({ earlyAddresses: true })).toBe(true);
-    for (const v of [{}, { earlyAddresses: 'true' }, { earlyAddresses: 1 }, { earlyAddresses: false }, null, undefined, []]) expect(earlyAddressesOn(v)).toBe(false);
+  it('the switches: the env field runs the check; the page needs `earlyAddresses` too; only `true` counts', () => {
+    expect(EARLY_CHECK_FIELD).toBe('earlyCheck');
+    const on = (v: unknown) => earlySwitches(v);
+    expect(on({ earlyCheck: true })).toEqual({ check: true, page: false });
+    expect(on({ earlyCheck: true, earlyAddresses: true })).toEqual({ check: true, page: true });
+    // The API before the env field: `earlyAddresses` is sent only when both switches are on.
+    expect(on({ earlyAddresses: true })).toEqual({ check: true, page: true });
+    // An answer that contradicts itself: off.
+    for (const env of [false, 'true', 1, null]) expect(on({ earlyCheck: env, earlyAddresses: true })).toEqual({ check: false, page: false });
+    for (const v of [{}, { earlyAddresses: 'true' }, { earlyAddresses: 1 }, { earlyAddresses: false }, { earlyCheck: 'true' }, { earlyCheck: 1 }, null, undefined, []]) {
+      expect(on(v)).toEqual({ check: false, page: false });
+    }
   });
 
   it('the lookup answer: both forms; anything else refused whole', () => {

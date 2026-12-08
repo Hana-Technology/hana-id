@@ -79,15 +79,17 @@ export interface EarlyAddress {
 
 export type EarlyResult =
   /** A first-ever sign-in to this scope ("Creating your wallet"). */
-  | { readonly kind: 'new'; readonly attempt: string }
+  | { readonly kind: 'new'; readonly attempt: string; readonly page: boolean }
   /** A returning wallet ("Loading your wallet"), with every chain that passed, in the fixed order. */
-  | { readonly kind: 'found'; readonly attempt: string; readonly addresses: readonly EarlyAddress[] };
+  | { readonly kind: 'found'; readonly attempt: string; readonly page: boolean; readonly addresses: readonly EarlyAddress[] };
+// `page`: the app's own setting is on too (`earlyAddresses`), so confirmed addresses may go to the partner's page.
+// Without it (the env's switch only, D988 point 1) the result is for the sign-in window's lines only.
 
 /** What 4b reports it did with a result (both only before the key arrives; later calls are ignored). */
 export interface EarlySentControl {
-  /** These chains' addresses were sent to the partner's page (`unconfirmedAddresses`). */
+  /** These chains' addresses were sent to the partner's page (`unconfirmedAddresses`); only `sendableAddresses` count. */
   sentToPage(chains: readonly FingerprintChain[]): void;
-  /** Journear's sign-in window showed shortened lines. */
+  /** Journear's sign-in window showed shortened lines (only `windowAddresses` count). */
   shownInWindow(): void;
 }
 
@@ -111,8 +113,11 @@ export interface EarlyObserver {
   onOutcome?(outcome: EarlyOutcome): void;
 }
 
-/** Only these may reach a partner page or the window's shortened lines (decision 11, D988 call 3, decision 16). */
-export const sendableAddresses = (r: EarlyResult): readonly EarlyAddress[] => (r.kind === 'found' ? r.addresses.filter((a) => a.displayable && a.recordState === 'confirmed') : []);
+/** Only these may be shown in the sign-in window's shortened lines (decision 11, D988 calls 1 and 3, decision 16). */
+export const windowAddresses = (r: EarlyResult): readonly EarlyAddress[] => (r.kind === 'found' ? r.addresses.filter((a) => a.displayable && a.recordState === 'confirmed') : []);
+
+/** Only these may reach the partner's page: the window's, and only when the app's own setting is on (D988 point 1). */
+export const sendableAddresses = (r: EarlyResult): readonly EarlyAddress[] => (r.page ? windowAddresses(r) : []);
 
 // ---- this page's state ----
 
@@ -191,6 +196,8 @@ export interface EarlyStartInput {
   pinnedRoot(): Promise<string | null | 'unknown'>;
   /** The sign-in's signal: its end stops the check. */
   signal: AbortSignal;
+  /** The app's own setting is on (`earlyAddresses`): addresses may go to the partner's page. Off: window lines only. */
+  page: boolean;
 }
 
 export interface EarlyDeps {
@@ -216,12 +223,15 @@ const defaultMark = (name: string): void => {
   }
 };
 
-/** Why a sign-in that had sent addresses ended without `confirmed` (core EARLY_DISCARD_REASONS), or null for a cancel. */
-export function discardReasonOf(e: unknown): string | null {
+/**
+ * Why a sign-in that had sent addresses ended without `confirmed`, in core's closed list (EARLY_DISCARD_REASONS). The
+ * list has no reason for a cancel (a user's, a newer sign-in's, a logout's), nor for the page unloading: those are
+ * `other` (the Tech Lead's coordinator, 2026-12-08: a cancel after addresses reached the page is still reported).
+ */
+export function discardReasonOf(e: unknown): string {
   const code = typeof e === 'object' && e !== null ? (e as { code?: unknown }).code : undefined;
   const data = typeof e === 'object' && e !== null ? (e as { data?: unknown }).data : undefined;
   const reason = typeof data === 'object' && data !== null ? (data as { reason?: unknown }).reason : undefined;
-  if (code === 'login_cancelled') return null;
   if (code === 'pairing_failed') return 'pairing_failed';
   if (reason === 'identity_unchecked') return 'identity_unchecked';
   if (code === 'login_timeout') return 'timeout';
@@ -319,14 +329,15 @@ export class EarlySignin {
       return;
     }
     let result: EarlyResult;
+    const page = this.i.page;
     if (r.kind === 'new') {
-      result = Object.freeze({ kind: 'new' as const, attempt: this.attempt });
+      result = Object.freeze({ kind: 'new' as const, attempt: this.attempt, page });
     } else {
       const pinWithholds = r.memberPinRule && r.member && !r.pinNamesRoot;
       const marked = await Promise.all(r.chains.map((c) => this.deps.page.marked(r.path, c.chain)));
       if (this.ended || this.gate.at !== 'open') return;
       const addresses = Object.freeze(r.chains.map((c, k) => frozenAddress(c, !pinWithholds && !marked[k])));
-      result = Object.freeze({ kind: 'found' as const, attempt: this.attempt, addresses });
+      result = Object.freeze({ kind: 'found' as const, attempt: this.attempt, page, addresses });
     }
     this.gate = { at: 'released', path, result, check: r };
     this.mark(EARLY_MARKS.released);
@@ -338,7 +349,7 @@ export class EarlySignin {
         this.sentChains.sort((a, b) => FINGERPRINT_CHAINS.indexOf(a) - FINGERPRINT_CHAINS.indexOf(b));
       },
       shownInWindow: () => {
-        if (!this.ended && sendableAddresses(result).length > 0) this.windowShown = true;
+        if (!this.ended && windowAddresses(result).length > 0) this.windowShown = true;
       },
     };
     try {
@@ -399,14 +410,31 @@ export class EarlySignin {
     return { kind: 'mismatch', attempt: this.attempt, chains, refuse: true, reported };
   }
 
-  /** The sign-in ended without a key (any error, a cancel, a newer sign-in). */
+  /**
+   * The sign-in ended without a key, by any path: an error, a cancel, a newer sign-in, a logout, its time limit (each
+   * through PendingLogin's `abort`, even while the sign-in itself still awaits something), or the vault's page going
+   * away (`unload`). Exactly once with `settle`: whichever comes first ends this object. A page that had addresses gets
+   * its `void` outcome (4b: `discard`), and the API a discard report with the reason.
+   */
   fail(e: unknown): void {
+    this.end(discardReasonOf(e), false);
+  }
+
+  /**
+   * The vault's page is going away (`pagehide`): as `fail`, reason `other`, the report started at once rather than
+   * deferred to a timer that may never run (keepalive; best effort: the signature comes first).
+   */
+  unload(): void {
+    this.end('other', true);
+  }
+
+  private end(reason: string, now: boolean): void {
     if (this.ended) return;
     this.ended = true;
     const released = this.gate.at === 'released';
     if (this.sentChains.length > 0) {
-      const reason = discardReasonOf(e);
-      if (reason !== null) this.background(() => this.discarded(reason));
+      if (now) void this.bounded(this.discarded(reason), EARLY_BACKGROUND_TIMEOUT_MS);
+      else this.background(() => this.discarded(reason));
     }
     if (released) this.tell({ kind: 'void', attempt: this.attempt });
   }

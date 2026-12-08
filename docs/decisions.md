@@ -29039,3 +29039,68 @@ From `next` @ `9abc0486`; not merged, not deployed.
   - An exception to the release age for 1.0.157. It weakens a supply-chain rule for a bug that doesn't reach us.
   - Changing the demo contracts' lockfiles (above).
 - Address impact: **none.** Nothing here changes a path, a key or a contract's code.
+
+### D976. The EVM transaction preview: Journear's own `eth_simulateV1` engine, two public test-network providers that must agree; phase 1 builds the engine only, nothing calls it
+- Date 2026-12-08 · Status: **decided by the Tech Lead 2026-12-08**: "go" on building our own EVM preview, and "yes to
+  all" on the design's six open decisions, as recommended · Picks up the parked "Transaction simulation" row (D808's
+  dated line of 2026-12-07; D974's "estimates from simulation (parked …)") · The design (2026-12-08, written against
+  `next` @ `93ec6fc8`; a working document, not in the repository) is the plan for all six phases; phase 1 is built on
+  `feat/evm-preview-engine`.
+- Research conclusion (two read-only passes over public sources, 2026-12-07 and 2026-12-08; no vendor contacted, no
+  account created): no self-serve, publicly priced hosted preview beat an own build. Portals' Foresight runs on the
+  same `eth_simulateV1` call and has no test networks; GoPlus's previews cover three mainnets; Blockaid and Tenderly
+  sell through sales only. Scam-address intelligence (lists of known bad addresses and contracts) is a separate layer,
+  later.
+- The decisions:
+  1. The approval window may send the user's address and the unsigned transaction to two public test-network
+     providers chosen by Journear, named in the manifest, for test networks only (the user's internet address and the
+     auth page's origin go with it, as with any browser request). Decided again before any mainnet.
+  2. The check runs in the window for the testnet phase; it moves to the server (or a vendor) before mainnet.
+  3. Two providers from different companies must agree before an estimate is shown. If they disagree: an amber line
+     and no estimate. If only one answers: nothing beyond "Couldn't try this out first".
+  4. When the test run finds nothing changing, the window says so as a quiet line in the Estimate card, always below
+     any red line.
+  5. Pressing Approve re-checks first, waiting at most 3 seconds, and stops to ask again if the result got worse; if
+     the re-check can't run, the approval goes through as pressed.
+  6. A free-tier account at a node provider only if a probe shows a gap on Sepolia or Base Sepolia; free tier only;
+     the Tech Lead creates the account; nothing paid without asking again.
+- Phase 1 (the engine only; built): `packages/core/src/evm-preview/`, the workspace subpath `@hana-id/core/evm-preview`
+  (not in the root entry, not in `publishConfig.exports`, excluded from the published build like `src/passkey`). No
+  window change, no CSP change, no manifest change, no user-visible string; nothing imports it but its tests and the
+  probe script (a test checks it). The anvil lane `packages/core/test-anvil/evm-preview/` (verify's `anvil-preview`
+  step, `EVM_PREVIEW_INPUTS`) and the probe `scripts/evm-preview-probe.ts` (`operations.md`), which a person runs.
+  Where the build departs from the design, the safer reading was taken:
+  1. **One simulated block, not three**: each round is one `eth_simulateV1` request with one block on top of the base
+     block N holding the reader (balances before), the user's call, the reader again (after). The user's call is
+     then at N + 1 in every round (the design's measure put it at N + 2). The reads are STATICCALLs from a reader
+     placed by a state override at a fresh random address, so a token can't write, log or remember that it was read.
+     The reader is funded by an override to pay the real base fee (validation is on for the whole request).
+  2. **The reader checks the block from inside the EVM**: chain id, the base block's hash, number, timestamp, base fee,
+     fee recipient, `prevRandao` and gas limit, before and after the user's call. A provider that ignores an override
+     (a zero `prevRandao`, say) is refused; one on another chain is "chain". Not in the design; added.
+  3. **The common base block costs one more call**: the provider that is ahead reads block N, and both must report the
+     same block N (else "disagree"); more than 8 blocks apart is "stale". So at most 4 JSON-RPC calls per provider per
+     run (8 when the window opens, where the design said 6; up to 16 with the re-check of decision 5). Usually 2 or 3.
+  4. **Base fee**: N's own base fee, capped at what the transaction may pay (the design: the next block's base fee).
+     The next base fee's formula differs by chain (the OP Stack's parameters); N's is within 12.5% of it on L1.
+  5. **"Too many" is a run of its own kind** (`too_many`), not a flag on a successful run, so it can't be read as an
+     empty result; more than 20 tokens (Journear's listed tokens included) gives it, with no rows.
+  6. **Journear's listed tokens are read by the engine itself** (from `known-tokens.ts`), not passed in by the caller
+     (the design's `watch`): a caller can't forget them.
+  7. **A token whose balance can't be read** (`balanceOf` fails or answers other than 32 bytes) makes the run
+     unavailable: never a partial list.
+  8. **No wording**: `previewView` returns estimated rows (`EstimatedMovement`, `basis: 'estimate'`, smallest units, a
+     type that can't be put among `SummaryMovement`'s) and line codes; the sentences come with phase 2 and go to the
+     Tech Lead first. It applies only where the exact card is absent or is exactly one coin row with "and maybe more";
+     anything else gets no preview in phase 1.
+  9. **The probe** sends a zero-value, zero-fee call from the burn address `0x…dEaD` to itself (the design: a 1-wei
+     self-transfer from anvil's public address), so it needs no funds and moves nothing; it reports any balance change
+     (a charge the engine doesn't count, such as an OP Stack L1 data fee). The coin's synthetic transfer logs
+     (`traceTransfers`) aren't exercised by it. Its answers can be recorded (`--record`) for the parser's fixtures; the
+     fixtures committed now are synthetic, shaped per the execution-apis spec and anvil 1.5.1's observed answers,
+     until a person runs the probe.
+  10. Two further reasons a run is unavailable: `refused` (any other JSON-RPC error, rate limits included) and `stale`.
+- Not changed: the window, the vault, the approval digest, the Approve guard, auto-approve, the auth pages' CSP, the
+  manifest, the API. `@hana-id/core`'s published types don't change (the module isn't in the build): no release note.
+  No new runtime dependency (viem stays a test-only devDependency; no code copied from viem or The Interceptor).
+- Address impact: none. No path, key or derivation changes.

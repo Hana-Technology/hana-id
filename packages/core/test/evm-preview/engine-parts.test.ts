@@ -1,0 +1,215 @@
+// The engine's parts: the reader's code and output, the exact requests, discovery from logs, revert reasons, and the
+// checks on one provider's round.
+import { describe, expect, it } from 'vitest';
+import { NATIVE_LOG_ADDRESS, TRANSFER_TOPIC, nominateTokens, revertReason } from '../../src/evm-preview/discover.ts';
+import { readerGas } from '../../src/evm-preview/limits.ts';
+import { classifyError, readRound } from '../../src/evm-preview/measure.ts';
+import { Malformed, type SimBlock } from '../../src/evm-preview/parse.ts';
+import { READER_CODE, READER_HEADER_WORDS, assemble, parseReading, readerInput } from '../../src/evm-preview/reader.ts';
+import { blockBody, effectiveGasPrice, type RoundPlan, roundBody, simulatedBaseFee, simulatedBlock } from '../../src/evm-preview/request.ts';
+import { LISTED_USDC, TO, UNLISTED, USER, header, legacyTxOf, transferLog, txOf, word } from './fake-node.ts';
+
+/** Base Sepolia's listed USDC, EIP-55 checksummed, as the engine reports token addresses. */
+const USDC_CHECKSUMMED = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
+
+const w = (n: bigint) => n.toString(16).padStart(64, '0');
+
+describe('the reader', () => {
+  it('is the reviewed code (a change to it must be deliberate: the anvil lane runs it)', () => {
+    // `cast disassemble` of it is the listing in reader.ts, byte for byte (checked 2026-12-08).
+    expect(READER_CODE).toBe(
+      '0x466040526001430340606052436080524260a0524860c0524160e0524461010052456101205260003531610140526370a0823160e01b' +
+        '60005260003560045260205b8036111560725760208160011b61014001602460008435620186a0fa3d602014168160011b61012001' +
+        '526020016041565b3660011b60e0016040f3',
+    );
+  });
+  it('jumps only to JUMPDESTs (the assembler checks labels)', () => {
+    const code = READER_CODE.slice(2);
+    const bytes = code.match(/../gu)?.map((h) => Number.parseInt(h, 16)) ?? [];
+    // Every PUSH1 followed by JUMP or JUMPI targets a JUMPDEST.
+    for (let i = 0; i < bytes.length; i++) {
+      const op = bytes[i] as number;
+      if (op === 0x60 && (bytes[i + 2] === 0x56 || bytes[i + 2] === 0x57)) expect(bytes[bytes[i + 1] as number]).toBe(0x5b);
+      if (op >= 0x60 && op <= 0x7f) i += op - 0x5f;
+    }
+    expect(() => assemble([{ to: 'nowhere' }])).toThrow();
+    expect(() => assemble(['NOPE'])).toThrow();
+    expect(() => assemble([{ label: 'x' }, 'STOP' as never])).toThrow();
+  });
+  it('takes the user then each token as one word each', () => {
+    expect(readerInput(USER, [LISTED_USDC])).toBe(`0x${w(BigInt(USER))}${w(BigInt(LISTED_USDC))}`);
+  });
+  it('output: exactly 9 + 2n words, flags 0 or 1, a clean fee recipient word', () => {
+    const words = [84532n, 0xabn, 2n, 3n, 4n, BigInt(TO), 6n, 7n, 8n, 1n, 9n, 0n, 0n];
+    const hex = `0x${words.map(w).join('')}`;
+    expect(parseReading(hex, 2)).toEqual({ chainId: 84532n, parentHash: `0x${w(0xabn)}`, number: 2n, timestamp: 3n, baseFee: 4n, coinbase: TO, prevRandao: `0x${w(6n)}`, gasLimit: 7n, native: 8n, tokens: [9n, null] });
+    expect(parseReading(hex, 1)).toBeNull(); // another length
+    expect(parseReading(`${hex}00`, 2)).toBeNull();
+    expect(parseReading(`0x${[...words.slice(0, 9), 2n, 9n, 0n, 0n].map(w).join('')}`, 2)).toBeNull(); // flag 2
+    expect(parseReading(`0x${[...words.slice(0, 5), (1n << 200n) | BigInt(TO), ...words.slice(6)].map(w).join('')}`, 2)).toBeNull();
+    expect(READER_HEADER_WORDS).toBe(9);
+  });
+});
+
+const plan = (over: Partial<RoundPlan> = {}): RoundPlan => ({
+  chainId: 84532,
+  user: USER,
+  tx: { ...txOf(), to: TO },
+  base: header(1000n),
+  blockSeconds: 2,
+  prevRandao: `0x${'5e'.repeat(32)}`,
+  reader: `0x${'a1'.repeat(20)}`,
+  helper: `0x${'b2'.repeat(20)}`,
+  ...over,
+});
+
+describe('the requests', () => {
+  it('a round, exactly: one block on N, the overrides from N, the user\'s nonce only, the reader funded for its base fee', () => {
+    const p = plan();
+    const body = JSON.parse(roundBody(5, p, [LISTED_USDC]));
+    const gas = readerGas(1);
+    const read = (nonce: string) => ({ from: p.reader, to: p.helper, gas: `0x${gas.toString(16)}`, maxFeePerGas: '0xf4240', maxPriorityFeePerGas: '0x0', nonce, value: '0x0', input: readerInput(USER, [LISTED_USDC]) });
+    expect(body).toEqual({
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'eth_simulateV1',
+      params: [
+        {
+          blockStateCalls: [
+            {
+              blockOverrides: { number: '0x3e9', time: `0x${(1_700_000_000n + 2000n + 2n).toString(16)}`, gasLimit: '0x3938700', feeRecipient: '0x4200000000000000000000000000000000000011', prevRandao: p.prevRandao, baseFeePerGas: '0xf4240' },
+              stateOverrides: { [USER]: { nonce: '0x7' }, [p.reader]: { balance: `0x${(2n * gas * 1_000_000n).toString(16)}` }, [p.helper]: { code: READER_CODE } },
+              calls: [
+                read('0x0'),
+                { from: USER, to: TO, value: '0x0', input: '0xdeadbeef', gas: '0x30d40', nonce: '0x7', chainId: '0x14a34', maxFeePerGas: '0x2dc6c0', maxPriorityFeePerGas: '0x186a0', accessList: [] },
+                read('0x1'),
+              ],
+            },
+          ],
+          traceTransfers: true,
+          validation: true,
+          returnFullTransactions: false,
+        },
+        '0x3e8',
+      ],
+    });
+  });
+  it('block reads', () => {
+    expect(JSON.parse(blockBody(1, 'latest'))).toEqual({ jsonrpc: '2.0', id: 1, method: 'eth_getBlockByNumber', params: ['latest', false] });
+    expect(JSON.parse(blockBody(2, 255n)).params).toEqual(['0xff', false]);
+  });
+  it('the base fee is N\'s, capped at what the transaction may pay; the price paid follows it', () => {
+    const h = header(1n);
+    expect(simulatedBaseFee(txOf({ maxFeePerGas: 5_000_000n }), h)).toBe(1_000_000n);
+    expect(simulatedBaseFee(txOf({ maxFeePerGas: 400_000n }), h)).toBe(400_000n);
+    expect(simulatedBaseFee(legacyTxOf({ gasPrice: 7n }), h)).toBe(7n);
+    expect(effectiveGasPrice(txOf({ maxFeePerGas: 5_000_000n, maxPriorityFeePerGas: 100n }), 1_000n)).toBe(1_100n);
+    expect(effectiveGasPrice(txOf({ maxFeePerGas: 1_050n, maxPriorityFeePerGas: 100n }), 1_000n)).toBe(1_050n);
+    expect(effectiveGasPrice(legacyTxOf({ gasPrice: 9n }), 1n)).toBe(9n);
+  });
+  it('a legacy transaction is sent with its gas price, no EIP-1559 fields', () => {
+    const body = JSON.parse(roundBody(1, plan({ tx: { ...legacyTxOf(), to: TO } }), []));
+    const user = body.params[0].blockStateCalls[0].calls[1];
+    expect(user.gasPrice).toBe('0x1e8480');
+    expect(user).not.toHaveProperty('maxFeePerGas');
+    expect(user).not.toHaveProperty('accessList');
+  });
+});
+
+describe('discovery', () => {
+  it('nominates ERC-20 tokens whose Transfer names the user, once each, in order; not the coin\'s synthetic logs, not ERC-721, not others\' transfers', () => {
+    const other = '0x4444444444444444444444444444444444444444';
+    const logs = [
+      transferLog(LISTED_USDC, USER, other, 5n),
+      transferLog(UNLISTED, other, USER, 5n),
+      transferLog(LISTED_USDC, other, USER, 1n),
+      transferLog(NATIVE_LOG_ADDRESS, USER, other, 5n),
+      { address: other, topics: [TRANSFER_TOPIC, word(USER), word(other), `0x${w(1n)}`], data: '0x' }, // ERC-721
+      transferLog('0x5555555555555555555555555555555555555555', other, other, 5n),
+      { address: '0x6666666666666666666666666666666666666666', topics: [`0x${'12'.repeat(32)}`, word(USER), word(other)], data: '0x' },
+    ];
+    expect(nominateTokens(logs, USER)).toEqual([LISTED_USDC, UNLISTED]);
+  });
+  it('a revert reason: only an exact Error(string) of plain text, cut to 120 characters', () => {
+    const enc = (s: string, extra = '') => {
+      const hex = Buffer.from(s, 'utf8').toString('hex');
+      return `0x08c379a0${w(32n)}${w(BigInt(Buffer.byteLength(s)))}${hex.padEnd(Math.ceil(hex.length / 64) * 64, '0')}${extra}`;
+    };
+    expect(revertReason(enc('nope'))).toBe('nope');
+    expect(revertReason(enc('x'.repeat(200)))).toBe(`${'x'.repeat(120)}…`);
+    expect(revertReason(enc(''))).toBeUndefined();
+    expect(revertReason(enc('a‮b'))).toBeUndefined(); // bidi override
+    expect(revertReason(enc('a\nb'))).toBeUndefined();
+    expect(revertReason(enc('nope', w(0n)))).toBeUndefined(); // trailing word
+    expect(revertReason(enc('nope').replace(w(32n), w(64n)))).toBeUndefined(); // offset
+    expect(revertReason(`0x08c379a0${w(32n)}${w(2n)}${'ff'.repeat(2).padEnd(64, '0')}`)).toBeUndefined(); // bad UTF-8
+    expect(revertReason(`${enc('nope').slice(0, -2)}01`)).toBeUndefined(); // dirty padding
+    expect(revertReason('0x')).toBeUndefined();
+    expect(revertReason(`0x4e487b71${w(0x11n)}`)).toBeUndefined(); // Panic(uint256)
+  });
+});
+
+describe('one provider\'s round', () => {
+  const p = plan();
+  const b = simulatedBlock(p);
+  const reading = (native: bigint, tokens: (bigint | null)[], over: Partial<Record<number, bigint>> = {}) => {
+    const words = [84532n, BigInt(p.base.hash), b.number, b.timestamp, b.baseFee, BigInt(b.feeRecipient), BigInt(b.prevRandao), b.gasLimit, native, ...tokens.flatMap((t) => (t === null ? [0n, 0n] : [1n, t]))];
+    for (const [i, v] of Object.entries(over)) words[Number(i)] = v as bigint;
+    return `0x${words.map(w).join('')}`;
+  };
+  const sim = (calls: SimBlock['calls'], over: Partial<SimBlock> = {}): SimBlock => ({ number: b.number, timestamp: b.timestamp, gasLimit: b.gasLimit, baseFee: b.baseFee, miner: b.feeRecipient, calls, ...over });
+  const read = (r: string) => ({ ok: true, returnData: r, gasUsed: 1n, logs: [], errorMessage: null });
+  const user = (over: Partial<SimBlock['calls'][number]> = {}) => ({ ok: true, returnData: '0x', gasUsed: 21_000n, logs: [], errorMessage: null, ...over });
+
+  it('an exact difference: before and after from the same block; the fee at the price paid', () => {
+    const fee = 21_000n * effectiveGasPrice(p.tx, b.baseFee);
+    const E = 10n ** 18n;
+    const out = readRound(sim([read(reading(E, [7n])), user(), read(reading(E - 3n - fee, [2n]))]), p, [LISTED_USDC]);
+    expect(out).toEqual({
+      kind: 'ok',
+      gasUsed: 21_000n,
+      feePaidWei: fee,
+      nominated: [],
+      deltas: [
+        { asset: { kind: 'native' }, before: E, after: E - 3n - fee },
+        { asset: { kind: 'erc20', token: USDC_CHECKSUMMED }, before: 7n, after: 2n },
+      ],
+    });
+  });
+
+  it('refuses a block or a reading that isn\'t exactly what was asked for; another chain is "chain"', () => {
+    const ok = reading(1n, []);
+    const good = [read(ok), user(), read(ok)];
+    for (const k of ['number', 'timestamp', 'gasLimit', 'baseFee'] as const) expect(() => readRound(sim(good, { [k]: b[k === 'baseFee' ? 'baseFee' : k] + 1n }), p, []), k).toThrow(Malformed);
+    expect(() => readRound(sim(good, { miner: TO }), p, [])).toThrow(Malformed);
+    for (const i of [1, 2, 3, 4, 5, 6, 7]) {
+      const bad = reading(1n, [], { [i]: 12345n });
+      expect(() => readRound(sim([read(bad), user(), read(ok)]), p, []), `word ${i} before`).toThrow(Malformed);
+      expect(() => readRound(sim([read(ok), user(), read(bad)]), p, []), `word ${i} after`).toThrow(Malformed);
+    }
+    expect(readRound(sim([read(reading(1n, [], { 0: 1n })), user(), read(ok)]), p, [])).toEqual({ kind: 'unavailable', why: 'chain' });
+    expect(() => readRound(sim([{ ...read(ok), ok: false }, user(), read(ok)]), p, [])).toThrow(Malformed);
+    expect(() => readRound(sim([read(ok), user(), { ...read(ok), logs: [transferLog(LISTED_USDC, USER, TO, 1n)] }]), p, [])).toThrow(Malformed);
+    expect(() => readRound(sim([read(ok), user(), read(`${ok}00`)]), p, [])).toThrow(Malformed);
+  });
+
+  it('a token that couldn\'t be read: unavailable; a failed user call: would fail, whatever the tokens', () => {
+    expect(readRound(sim([read(reading(1n, [null])), user(), read(reading(1n, [5n]))]), p, [LISTED_USDC])).toEqual({ kind: 'unavailable', why: 'unsupported' });
+    expect(readRound(sim([read(reading(1n, [null])), user({ ok: false, errorMessage: 'execution reverted' }), read(reading(1n, [null]))]), p, [LISTED_USDC])).toEqual({ kind: 'failed', why: 'revert' });
+    expect(readRound(sim([read(reading(1n, [])), user({ ok: false, errorMessage: 'out of gas' }), read(reading(1n, []))]), p, [])).toEqual({ kind: 'failed', why: 'out_of_gas' });
+    expect(readRound(sim([read(reading(1n, [])), user({ ok: false, gasUsed: p.tx.gasLimit, errorMessage: 'execution failed' }), read(reading(1n, []))]), p, [])).toEqual({ kind: 'failed', why: 'out_of_gas' });
+  });
+
+  it('classifies top-level errors: only the user\'s own validation failures mean "would fail"', () => {
+    expect(classifyError({ code: -38014, message: '' })).toEqual({ kind: 'failed', why: 'insufficient_funds' });
+    expect(classifyError({ code: -32003, message: 'Insufficient funds for gas * price + value' })).toEqual({ kind: 'failed', why: 'insufficient_funds' });
+    expect(classifyError({ code: -32000, message: 'insufficient funds for gas * price + value' })).toEqual({ kind: 'failed', why: 'insufficient_funds' });
+    expect(classifyError({ code: -38013, message: '' })).toEqual({ kind: 'failed', why: 'out_of_gas' });
+    expect(classifyError({ code: -32000, message: 'intrinsic gas too low' })).toEqual({ kind: 'failed', why: 'out_of_gas' });
+    expect(classifyError({ code: -32601, message: '' })).toEqual({ kind: 'unavailable', why: 'unsupported' });
+    expect(classifyError({ code: -32602, message: '' })).toEqual({ kind: 'unavailable', why: 'unsupported' });
+    // Not attributable to the user's transaction, or not a failure of it: nothing can be said.
+    for (const code of [-38010, -38011, -38012, -38015, -38026, -32005, -32000, -32603, 3]) expect(classifyError({ code, message: 'x' }).kind, String(code)).toBe('unavailable');
+    expect(classifyError({ code: -32005, message: 'insufficient funds' }).kind).toBe('unavailable');
+  });
+});

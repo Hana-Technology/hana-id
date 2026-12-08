@@ -7,7 +7,8 @@
 //   pnpm verify           + what CI runs on a PR: contract (cargo test + wasm) and sandbox e2e if Rust changed; SDK
 //                           pack check and Playwright on Chromium if web code changed; the EVM delegate (forge fmt,
 //                           test + artifacts check) if it changed and Foundry is installed; the anvil lane (EVM gas
-//                           sponsorship on a real node, D868) if sponsorship code changed and anvil is installed (CI's
+//                           sponsorship on a real node, D868) if sponsorship code changed and anvil is installed; the
+//                           EVM preview's anvil lane (D976) if the preview engine changed and anvil is installed (CI's
 //                           pushes after a merge add Playwright on Firefox and WebKit, as --full does)
 //   pnpm verify --full    everything whatever changed: all packages, the Rust jobs, the pack check, Playwright on
 //                           Chromium, Firefox and WebKit, and the reviewed NEAR rebuild (D885: each reviewed contract
@@ -34,7 +35,8 @@
 //      suite's compile | EVM delegate (forge) | dependency advisories (--full)          (every heavy build is here)
 //   2  unit tests: @hana-id/api's suite | the rest, 3 at a time | docs checks           (alone: see below)
 //   3  sandbox e2e: tests/e2e.rs | tests/governance.rs | tests/stamps.rs, then the API's test:sandbox | the rest
-//      | anvil lane | SDK pack check | Playwright, a stack per browser, each after the pack check
+//      | anvil lane | EVM preview anvil lane | SDK pack check | Playwright, a stack per browser, each after the pack
+//      check
 //
 // Playwright's stacks (D942): Chromium on the run's base (HANA_E2E_PORT_BASE, else the checkout's default); in --full
 // Firefox on base + 60 and WebKit on base + 120, each built into apps/e2e/.build/base-<base>/. A run uses base … base
@@ -328,6 +330,28 @@ export const EVM_SPONSOR_INPUTS = [
 /** Whether a change needs the anvil lane. */
 export const evmSponsorChanged = (files) => files.some((f) => CI_FILES.includes(f) || EVM_SPONSOR_INPUTS.some((p) => (p.endsWith('/') ? f.startsWith(p) : f === p)));
 
+/**
+ * What the EVM preview's anvil lane (packages/core/test-anvil, D976: the preview engine and its fixture contracts on a
+ * local node) reads: a change to any of these runs it. Prefixes end in `/`.
+ */
+export const EVM_PREVIEW_INPUTS = [
+  'packages/core/src/evm-preview/',
+  'packages/core/test-anvil/',
+  'packages/core/vitest.anvil.config.ts',
+  'packages/core/package.json',
+  'packages/core/src/decode/evm.ts',
+  'packages/core/src/decode/hex.ts',
+  'packages/core/src/decode/json.ts',
+  'packages/core/src/decode/summary.ts',
+  'packages/core/src/display-safe.ts',
+  'packages/core/src/known-tokens.ts',
+  'packages/core/src/networks.ts',
+  'scripts/test/anvil.ts',
+  'pnpm-lock.yaml',
+];
+/** Whether a change needs the EVM preview's anvil lane. */
+export const evmPreviewChanged = (files) => files.some((f) => CI_FILES.includes(f) || EVM_PREVIEW_INPUTS.some((p) => (p.endsWith('/') ? f.startsWith(p) : f === p)));
+
 /** Whether the EVM delegate's Solidity dependencies are installed (by `pnpm install`: they are workspace packages). */
 export function hasEvmDeps(root = ROOT) {
   return ['@openzeppelin/contracts/package.json', 'forge-std/src/Test.sol'].every((f) => existsSync(join(root, EVM_DIR, 'node_modules', f)));
@@ -555,6 +579,7 @@ export function plan({
   const sel = selectPackages(scope, pkgs, reads);
   const jobs = scope === null || scope.some((f) => VERIFY_FILES.includes(f)) ? { rust: true, web: true, evm: true } : { ...classify(scope), evm: evmChanged(scope) };
   const sponsor = scope === null || scope.some((f) => VERIFY_FILES.includes(f)) || evmSponsorChanged(scope);
+  const preview = scope === null || scope.some((f) => VERIFY_FILES.includes(f)) || evmPreviewChanged(scope);
   const unit = sel.all ? sel : { ...sel, names: sel.names.filter((n) => !DOCS_PACKAGES.includes(n)) };
   const notQuick = mode === 'quick' ? 'not in --quick' : null;
   const browsers = mode === 'full' ? BROWSERS : ['chromium'];
@@ -642,6 +667,10 @@ export function plan({
     // real bytecode, on its own free loopback port. Required once it runs (anvil is there): a missing node fails it.
     step('anvil', 'anvil lane (EVM sponsorship on a local node)', 3, [cmd('pnpm', ['--filter', '@hana-id/api', 'run', 'test:anvil'], '.', { HANA_ANVIL_REQUIRED: '1' })],
       notQuick ?? (!sponsor ? 'no EVM sponsorship change' : !anvil ? 'anvil not installed (no `anvil`/`cast` on PATH; contracts/evm-delegate/README.md)' : null)),
+    // The EVM preview's engine on a local anvil (D976): honest and dishonest fixture tokens, each on its own free
+    // loopback port. Required once it runs (anvil is there).
+    step('anvil-preview', 'anvil lane (EVM preview engine on a local node)', 3, [cmd('pnpm', ['--filter', '@hana-id/core', 'run', 'test:anvil'], '.', { HANA_ANVIL_REQUIRED: '1' })],
+      notQuick ?? (!preview ? 'no EVM preview change' : !anvil ? 'anvil not installed (no `anvil`/`cast` on PATH; contracts/evm-delegate/README.md)' : null)),
     // Before the browsers: pack's `build:lib` rewrites packages/web/src/envs.generated.ts and the SDK's dist/ while a
     // stack's build bundles @hana-id/web's pages.
     step('pack', 'SDK pack check', 3, [cmd('pnpm', ['run', 'pack:check'])], webSkip),

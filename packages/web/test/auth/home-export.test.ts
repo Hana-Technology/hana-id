@@ -145,6 +145,8 @@ interface Opts {
   email?: EmailIssuer;
   /** D967: the API's answer to an address mismatch report (200 by default). */
   report?: () => Response | Promise<Response>;
+  /** D982: the API's answer to a fingerprint withdrawal (200 by default). */
+  withdraw?: () => Response | Promise<Response>;
 }
 
 /** A fake issuer Home route (home-email.ts's API): it records the starts and answers tokens of its `sub` for their nonces. */
@@ -203,6 +205,8 @@ interface H {
   nextChild(): RemoteWindow;
   /** D967: the address mismatch reports sent, their bodies parsed. */
   reports(): Record<string, unknown>[];
+  /** D982: the fingerprint withdrawals sent, their bodies parsed. */
+  withdrawals(): Record<string, unknown>[];
   fetches: { url: URL; method: string; header: string | null; body: Uint8Array | null }[];
   logins(): H['fetches'];
   nearCalls: { method: string; args: unknown; on: 'any' | 'primary' | 'second' }[];
@@ -284,6 +288,7 @@ function start(o: Opts = {}): H {
       return json(200, { result: response, session: { scope_id: SCOPE, expires_at_ms: sent.expiresAtMs, max_uses: 1, used: 1 }, nearTx: 'tx', requestId: 'req_1' });
     }
     if (url.pathname === '/v1/home/address-mismatch') return o.report ? o.report() : json(200, { reported: true, requestId: 'req_r' });
+    if (url.pathname === '/v1/home/fingerprint-withdraw') return o.withdraw ? o.withdraw() : json(200, { reported: true, requestId: 'req_w' });
     throw new Error(`Unexpected fetch ${url.pathname}`);
   });
   const views = (identity: IdentityFn | undefined, on: 'any' | 'primary' | 'second') => async (method: string, args: unknown): Promise<unknown> => {
@@ -348,6 +353,7 @@ function start(o: Opts = {}): H {
     children,
     nextChild,
     reports: () => fetches.filter((f) => f.url.pathname === '/v1/home/address-mismatch').map((f) => JSON.parse(new TextDecoder().decode(f.body as Uint8Array)) as Record<string, unknown>),
+    withdrawals: () => fetches.filter((f) => f.url.pathname === '/v1/home/fingerprint-withdraw').map((f) => JSON.parse(new TextDecoder().decode(f.body as Uint8Array)) as Record<string, unknown>),
     fetches,
     logins: () => fetches.filter((f) => f.url.pathname === '/v1/home/login'),
     nearCalls,
@@ -850,6 +856,111 @@ describe('D967: an address is hidden until the wallet is opened here; “Show my
     await h.page.idle();
     expect(h.clipboardWrites).toEqual([w.stellar]);
     expect(zeroed.has(vector(OWN).prkHex)).toBe(true);
+  });
+
+  describe('D982: the same difference withdraws the chain’s fingerprint (instant sign-in spec, “Passport Home” item 3)', () => {
+    it('one withdrawal per differing chain, naming the wallet’s own address there; signed; nothing for a chain that matches', async () => {
+      const w = want();
+      const planted = vector(ROOT).accounts[0]!.stellar.address;
+      const plantedNear = 'ab'.repeat(32);
+      const h = start({ scopes: [mineScope({ addresses: [{ chain: 'stellar', address: planted }, { chain: 'evm', address: w.evm }, { chain: 'near', address: plantedNear }] })] });
+      await h.toApp();
+      await openForAddresses(h);
+      await until(() => h.withdrawals().length === 2, 'the withdrawals');
+      await h.page.idle();
+      expect(h.withdrawals()).toEqual([
+        { scopeId: SCOPE, chain: 'stellar', address: w.stellar },
+        { scopeId: SCOPE, chain: 'near', address: w.near },
+      ]);
+      // Exactly the three fields, in this order (the key signs these bytes), and never the record's address.
+      const bodies = h.fetches.filter((f) => f.url.pathname === '/v1/home/fingerprint-withdraw');
+      expect(new TextDecoder().decode(bodies[0]!.body!)).toBe(JSON.stringify({ scopeId: SCOPE, chain: 'stellar', address: w.stellar }));
+      for (const b of bodies) {
+        expect(b.method).toBe('POST');
+        expect(b.header).not.toBeNull();
+        const text = new TextDecoder().decode(b.body!);
+        for (const a of [planted, plantedNear, vector(OWN).prkHex]) expect(text).not.toContain(a);
+      }
+      expect(h.reports()).toHaveLength(1);
+    });
+
+    it('no difference: no withdrawal (an EVM address in another letter case is the same address)', async () => {
+      const w = want();
+      const h = start({ scopes: [mineScope({ addresses: [{ chain: 'stellar', address: w.stellar }, { chain: 'evm', address: w.evm.toLowerCase() }] })] });
+      await h.toApp();
+      await openForAddresses(h);
+      await h.page.idle();
+      await flush();
+      expect(h.withdrawals()).toEqual([]);
+    });
+
+    it('a difference that stops (a linked member’s path): no withdrawal (the derived address may be the wrong one); the report still goes', async () => {
+      const h = start({ identity: member, chainPath: ROOT });
+      await h.toApp();
+      await openForAddresses(h);
+      expect(h.page.moving.errorCode).toBe('address_mismatch');
+      await until(() => h.reports().length > 0, 'the report');
+      await h.page.idle();
+      await flush();
+      expect(h.reports()).toEqual([{ scopeId: SCOPE, chains: ['stellar', 'evm'], outcome: 'stopped', path: 'root', source: 'api' }]);
+      expect(h.withdrawals()).toEqual([]);
+      expect(document.getElementById('home-address-stellar')).toBeNull();
+    });
+
+    it('a difference that stops (an answer looked up on NEAR, own path): no withdrawal; the report still goes', async () => {
+      // An answer the API never delivered, read back from NEAR by its transaction (as "an outcome recovered from NEAR").
+      let pk1 = '';
+      const h = start({
+        scopes: [mineScope({ addresses: [{ chain: 'stellar', address: vector(ROOT).accounts[0]!.stellar.address }] })],
+        login: (body) => {
+          pk1 = body.pk1 as string;
+          return json(504, { error: 'internal words', code: 'timeout', nearTx: '4'.repeat(44), requestId: 'req_9' }, 'req_9');
+        },
+        tx: () => ({ status: 'success', result: simulateMpc(pk1, ckdAppId(HOME_ENV.signer, OWN), NET).response }),
+      });
+      await h.toApp();
+      await h.open();
+      expect(h.page.moving.errorCode).toBe('address_mismatch');
+      await until(() => h.reports().length > 0, 'the report');
+      await h.page.idle();
+      await flush();
+      expect(h.reports()).toEqual([{ scopeId: SCOPE, chains: ['stellar'], outcome: 'stopped', path: 'own', source: 'near' }]);
+      expect(h.withdrawals()).toEqual([]);
+    });
+
+    it('the move flow: withdrawn once with its report; the same record again in the same flow sends nothing more', async () => {
+      const planted = vector(ROOT).accounts[0]!.stellar.address;
+      const h = start({ scopes: [mineScope({ addresses: [{ chain: 'stellar', address: planted }] })] });
+      await h.unlock();
+      await until(() => h.withdrawals().length > 0, 'the withdrawal');
+      expect(h.withdrawals()).toEqual([{ scopeId: SCOPE, chain: 'stellar', address: want().stellar }]);
+      advance(1000);
+      await h.page.idle();
+      expect(h.withdrawals()).toHaveLength(1);
+    });
+
+    it('a withdrawal failing, refused or never answering changes nothing on the page: the same screen, words and addresses', async () => {
+      const w = want();
+      const planted = vector(ROOT).accounts[0]!.stellar.address;
+      const seen: string[] = [];
+      for (const withdraw of [undefined, () => json(503, { error: 'x', code: 'home_directory_unavailable' }), () => json(429, { error: 'x', code: 'rate_limited' }), () => Promise.reject(new Error('offline')), () => new Promise<Response>(() => {})]) {
+        resetDom();
+        const h = start({ scopes: [mineScope({ addresses: [{ chain: 'stellar', address: planted }, { chain: 'evm', address: w.evm }] })], ...(withdraw ? { withdraw } : {}) });
+        await h.toApp();
+        showFromAddresses(h);
+        expect(await h.begin()).toBe(true);
+        await until(() => document.getElementById('home-address-stellar') !== null, 'the addresses');
+        await until(() => h.withdrawals().length === 1, 'the withdrawal');
+        await h.page.idle();
+        expect(h.withdrawals()).toHaveLength(1);
+        expect(h.page.moving.state).toBe('closed');
+        expect(document.getElementById('home-address-stellar')?.textContent).toBe(w.stellar);
+        seen.push(document.body.textContent ?? '');
+      }
+      // Passport Home looks the same whatever the withdrawal's answer (and as before it existed: no word of it anywhere).
+      expect(new Set(seen).size).toBe(1);
+      expect(seen[0]).not.toMatch(/fingerprint|withdraw/iu);
+    });
   });
 
   it('the report failing or never answering changes nothing on the page', async () => {

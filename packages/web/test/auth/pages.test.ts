@@ -218,11 +218,30 @@ describe('per-env build', () => {
       // No URL to another origin, except inside the CSP itself.
       expect(html.replace(/content="[^"]*"/gu, '')).not.toMatch(/https?:\/\//u);
       const links = [...html.matchAll(/<link\b[^>]*href="([^"]+)"/gu)].map((m) => m[1]);
-      expect(links).toEqual([built.pages[page.name].stylesheet]);
+      // D979: the stylesheet, then the module's own chunks as modulepreload hints (same origin, under script-src 'self').
+      expect(links).toEqual([built.pages[page.name].stylesheet, ...built.pages[page.name].preload]);
+      for (const chunk of built.pages[page.name].preload) {
+        expect(chunk).toMatch(/^\/assets\/chunks\/chunk-[A-Z0-9]+\.js$/u);
+        expect(html).toContain(`<link rel="modulepreload" href="${chunk}">`);
+        expect(existsSync(join(built.dir, chunk.slice(1)))).toBe(true);
+      }
       expect(built.pages[page.name].stylesheet).toMatch(/^\/assets\/auth-[A-Z0-9]+\.css$/u);
       expect(existsSync(join(built.dir, built.pages[page.name].script.slice(1)))).toBe(true);
       expect(existsSync(join(built.dir, built.pages[page.name].stylesheet.slice(1)))).toBe(true);
     }
+  });
+
+  it('D979: each page preloads exactly the chunks its module imports statically, and the sign-in pages have some', () => {
+    const importsOf = (url: string): string[] =>
+      [...readFileSync(join(built.dir, url.slice(1)), 'utf8').matchAll(/(?:\}\s*from|\bimport)\s*"(\.\.?\/[^"]+)"/gu)].map((m) => new URL(m[1] as string, `https://auth.test${url}`).pathname);
+    for (const page of AUTH_PAGES) {
+      const { script, preload } = built.pages[page.name];
+      const want = new Set<string>();
+      const queue = [script];
+      while (queue.length > 0) for (const i of importsOf(queue.shift() as string)) if (!want.has(i)) (want.add(i), queue.push(i));
+      expect(new Set(preload), page.name).toEqual(want);
+    }
+    for (const name of ['login', 'callback'] as const) expect(built.pages[name].preload.length, name).toBeGreaterThan(0);
   });
 
   /** The faces src/auth/fonts.css declares (D765, D789): Plex Sans for text, Plex Mono for codes (Home's lockup is outlined). */

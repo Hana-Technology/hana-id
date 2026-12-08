@@ -67,13 +67,16 @@ describe('POST /v1/login', () => {
       pk1: req.pk1,
       pk2: req.pk2,
     });
-    // get_config first: the session standing (session-standing.ts) reads it (cached) to know whether links can exist;
-    // on a chain without them nothing else is read for it.
+    // D979: the request-independent views first, started beside the token check (get_config, which the session standing
+    // and the chain gate read, and Google's keys active on chain); then, once the token passed, the reads that take
+    // its input: the identity's standing (read beside get_config, unused on a chain whose links aren't open), the
+    // client's scope and the session key.
     expect(near.viewCalls).toEqual([
       { method: 'get_config', args: {} },
+      { method: 'get_issuer', args: { provider: 'google' } },
+      { method: 'get_identity', args: { scope_id: app.scope, provider: 'google', sub: expect.any(String) } },
       { method: 'scope_for_client', args: { provider: 'google', aud } },
       { method: 'session_key_in_use', args: { session_public_key: req.sessionPublicKey } },
-      { method: 'get_issuer', args: { provider: 'google' } },
     ]);
     expect(usage(app.id)).toEqual(['login ok relayed']);
     // The session is committed with its use spent.
@@ -273,13 +276,56 @@ describe('POST /v1/login', () => {
     }
   });
 
-  it('503 issuer_keys_unavailable when Google’s JWKS can’t be fetched; nothing is read or sent', async () => {
+  it('503 issuer_keys_unavailable when Google’s JWKS can’t be fetched; nothing that takes the request’s input is read, nothing sent', async () => {
     const { app, aud, near } = await setup();
     near.jwksStatus = 500;
     const res = await login(app, await loginBody(app.scope, aud));
     expect([res.status, (await body(res)).code]).toEqual([503, 'issuer_keys_unavailable']);
     expect(near.jwksFetches).toBe(1);
+    // D979: only the request-independent views started beside the token check (cached, no request input).
+    expect(near.viewCalls).toEqual([
+      { method: 'get_config', args: {} },
+      { method: 'get_issuer', args: { provider: 'google' } },
+    ]);
+    expect(near.sent).toHaveLength(0);
+  });
+
+  it('D979: a refused token reads only the request-independent views, and a warm isolate reads them not at all', async () => {
+    const { app, aud, near } = await setup();
+    const req = await loginBody(app.scope, aud);
+    const [h, p] = (req.jwt as string).split('.');
+    const forged = { ...req, jwt: `${h}.${p}.${btoa('nope').replace(/=+$/u, '')}` };
+    clearViewCaches();
+    expect([(await login(app, forged)).status]).toEqual([401]);
+    expect(near.viewCalls.map((c) => c.method)).toEqual(['get_config', 'get_issuer']);
+    // Cached now (60 s, unchanged): the next refused token reads nothing.
+    near.viewCalls.length = 0;
+    expect([(await login(app, forged)).status]).toEqual([401]);
     expect(near.viewCalls).toEqual([]);
+    expect(near.sent).toHaveLength(0);
+    expect(usage(app.id)).toEqual(['login rejected invalid_token -', 'login rejected invalid_token -']);
+  });
+
+  it('D979: a jwt without a JWT header naming a key reads nothing early; a non-Google issuer warms only get_config', async () => {
+    const { app, aud, near } = await setup();
+    const req = await loginBody(app.scope, aud);
+    const [h, p, sig] = (req.jwt as string).split('.') as [string, string, string];
+    const b64 = (v: unknown) => btoa(JSON.stringify(v)).replace(/=+$/u, '').replace(/\+/gu, '-').replace(/\//gu, '_');
+    const header = JSON.parse(atob(h.replace(/-/gu, '+').replace(/_/gu, '/'))) as Record<string, unknown>;
+    const claims = JSON.parse(atob(p.replace(/-/gu, '+').replace(/_/gu, '/'))) as Record<string, unknown>;
+    const { kid: _kid, ...noKid } = header;
+    for (const jwt of ['x.y.z', `${b64(noKid)}.${p}.${sig}`, `${b64({ ...header, kid: '' })}.${p}.${sig}`, `!!.${p}.${sig}`]) {
+      clearViewCaches();
+      near.viewCalls.length = 0;
+      const res = await login(app, { ...req, jwt });
+      expect(res.status, jwt.slice(0, 12)).toBeGreaterThanOrEqual(400);
+      expect(near.viewCalls, jwt.slice(0, 12)).toEqual([]);
+    }
+    // A key named, but not Google's issuer (unverified, only to pick which fixed view to warm): get_config alone.
+    clearViewCaches();
+    near.viewCalls.length = 0;
+    expect((await login(app, { ...req, jwt: `${h}.${b64({ ...claims, iss: 'https://issuer.example' })}.${sig}` })).status).toBeGreaterThanOrEqual(400);
+    expect(near.viewCalls.map((c) => c.method)).toEqual(['get_config']);
     expect(near.sent).toHaveLength(0);
   });
 

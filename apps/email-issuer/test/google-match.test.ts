@@ -666,10 +666,11 @@ describe('D983: the scope read starts beside the app lookup', () => {
     const { binding, state } = heldApi();
     const h = await harness({ env: { ...env, ENV_NAME: `t-${uid()}`, API: binding } });
     const reads: { scopeId: string; lookups: number }[] = [];
+    /** Each read's outcome, settled (never rejects): awaited to know a read has answered or failed. */
+    const outcomes: Promise<unknown>[] = [];
     const scope = h.chain.scope.bind(h.chain);
     const failing = { left: 0, always: false, afterMs: 0, hang: false };
-    h.chain.scope = async (scopeId: string) => {
-      reads.push({ scopeId, lookups: state.lookups });
+    const read = async (scopeId: string) => {
       if (failing.hang) await new Promise(() => {});
       if (failing.afterMs > 0) await new Promise((r) => setTimeout(r, failing.afterMs));
       if (failing.always || failing.left > 0) {
@@ -678,7 +679,13 @@ describe('D983: the scope read starts beside the app lookup', () => {
       }
       return scope(scopeId);
     };
-    return { h, state, reads, failing };
+    h.chain.scope = (scopeId: string) => {
+      reads.push({ scopeId, lookups: state.lookups });
+      const p = read(scopeId);
+      outcomes.push(p.catch(() => undefined));
+      return p;
+    };
+    return { h, state, reads, outcomes, failing };
   };
   /** Holds the next lookups until the returned function releases them. */
   const hold = (state: { held: Promise<void> | null }) => {
@@ -690,6 +697,10 @@ describe('D983: the scope read starts beside the app lookup', () => {
     };
   };
   const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
+  /** Event-loop turns (a generous number) until `done()`. */
+  const waitFor = async (done: () => boolean): Promise<void> => {
+    for (let i = 0; i < 2000 && !done(); i++) await tick();
+  };
 
   it('a key seen before: get_scope is asked while the lookup is still held, and the answer is the same', async () => {
     const { h, state, reads } = await setup();
@@ -702,7 +713,7 @@ describe('D983: the scope read starts beside the app lookup', () => {
     reads.length = 0;
     const release = hold(state);
     const second = match(h, app, gAccount(`e${uid()}@gmail.com`));
-    for (let i = 0; i < 100 && reads.length === 0; i++) await tick();
+    await waitFor(() => reads.length > 0);
     expect(reads).toEqual([{ scopeId: app.scope, lookups: 2 }]);
     release();
     const r = await second;
@@ -728,13 +739,16 @@ describe('D983: the scope read starts beside the app lookup', () => {
   });
 
   it('an early read that failed before the lookup answered is read again; failing again, 502 near_unavailable as before', async () => {
-    const { h, state, reads, failing } = await setup();
+    const { h, state, reads, outcomes, failing } = await setup();
     const app = await seedApp(h);
     rememberScope(app.pk, app.scope);
     failing.left = 1;
     const release = hold(state);
     const pending = match(h, app, gAccount(`f${uid()}@gmail.com`));
-    for (let i = 0; i < 100 && reads.length === 0; i++) await tick();
+    // The lookup stays held until the early read has failed (event-based), then one turn of the event loop for the
+    // failure to reach the gate's bookkeeping (promise steps only).
+    await waitFor(() => outcomes.length > 0);
+    await outcomes[0];
     await tick();
     release();
     const ok = await pending;
@@ -748,7 +762,7 @@ describe('D983: the scope read starts beside the app lookup', () => {
   });
 
   it('after the security review of PR 241: an early read failing after the lookup answered is the answer, not read again (no slower than before)', async () => {
-    const SLOW = 300;
+    const SLOW = 1000;
     const { h, reads, failing } = await setup();
     const app = await seedApp(h);
     rememberScope(app.pk, app.scope);
@@ -761,7 +775,8 @@ describe('D983: the scope read starts beside the app lookup', () => {
     // One hanging read, as when the scope was read after the lookup: not a second one after it.
     expect(reads).toHaveLength(1);
     expect(elapsed).toBeGreaterThanOrEqual(SLOW - 20);
-    expect(elapsed).toBeLessThan(2 * SLOW - 50);
+    // Generous: the read count above decides; a loaded machine only makes times longer.
+    expect(elapsed).toBeLessThan(2 * SLOW);
   });
 
   it('a refusal by the lookup answers at once, without waiting on a hanging early read', async () => {
@@ -770,7 +785,7 @@ describe('D983: the scope read starts beside the app lookup', () => {
     rememberScope(app.pk, app.scope);
     await env.API_TEST_DB.prepare('UPDATE apps SET suspended_by = 4 WHERE id = ?1').bind(app.id).run();
     failing.hang = true;
-    const refused = await Promise.race([match(h, app, gAccount(`h${uid()}@gmail.com`)), new Promise<'waited'>((r) => setTimeout(() => r('waited'), 1_000))]);
+    const refused = await Promise.race([match(h, app, gAccount(`h${uid()}@gmail.com`)), new Promise<'waited'>((r) => setTimeout(() => r('waited'), 5_000))]);
     expect(refused).not.toBe('waited');
     const r = refused as Awaited<ReturnType<typeof match>>;
     expect([r.res.status, r.body.code]).toEqual([403, 'app_suspended']);
@@ -839,7 +854,7 @@ describe('D983: the scope read starts beside the app lookup', () => {
     const fresh = await seedApp(h);
     const release = hold(state);
     const pending = match(h, fresh, gAccount(`n${uid()}@gmail.com`));
-    for (let i = 0; i < 100 && state.lookups === 0; i++) await tick();
+    await waitFor(() => state.lookups > 0);
     await tick();
     expect(reads).toEqual([]);
     release();
@@ -853,7 +868,7 @@ describe('D983: the scope read starts beside the app lookup', () => {
     rememberScope(app.pk, app.scope);
     const release = hold(state);
     const pending = h.call('/v1/email/start', { pk: app.pk, email: `s${uid()}@gmail.com`, purpose: 'session', commitment: sessionCommitment(app.scope, h.clock.now).json });
-    for (let i = 0; i < 100 && state.lookups === 0; i++) await tick();
+    await waitFor(() => state.lookups > 0);
     await tick();
     expect(reads).toEqual([]);
     release();

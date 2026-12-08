@@ -10,6 +10,8 @@
 //   POST /v1/wallets/fingerprints/confirm           {sessionPublicKey, issuedAtMs, addresses: {stellar?, evm?, near?}, signature} → {confirmed: [chains]}
 //   POST /v1/wallets/fingerprints/withdraw          {sessionPublicKey, issuedAtMs, chain, address, sentToPage, shownInWindow, signature} → {reported: true}
 //   POST /v1/wallets/early-addresses/discarded      {sessionPublicKey, issuedAtMs, chains, reason, signature} → {reported: true}
+//   POST /v1/wallets/fingerprints/unverified        {sessionPublicKey, issuedAtMs, chains, signature} → {reported: true}
+//                                                   (the alerts piece: served records both providers contradict)
 // and, for the record write (D982 piece 4c; early-write.ts), the API of `feat/instant-signin-relay` (PR 248):
 //   POST /v1/wallets/record (its answer only)       … `fingerprints: [{chain, address, state, salt?}]` (every row of the
 //                                                   wallet in the fixed order; `salt`, 64 hex, only on `pending` rows;
@@ -29,6 +31,7 @@ export const EARLY_LOOKUP_ENDPOINT = '/v1/wallets/lookup';
 export const EARLY_CONFIRM_ENDPOINT = '/v1/wallets/fingerprints/confirm';
 export const EARLY_WITHDRAW_ENDPOINT = '/v1/wallets/fingerprints/withdraw';
 export const EARLY_DISCARDED_ENDPOINT = '/v1/wallets/early-addresses/discarded';
+export const EARLY_UNVERIFIED_ENDPOINT = '/v1/wallets/fingerprints/unverified';
 
 /** The contract view the vault reads on each of its two providers. */
 export const FINGERPRINTS_VIEW = 'get_wallet_fingerprints';
@@ -162,6 +165,14 @@ export interface EarlyDiscardedBody {
   issuedAtMs: number;
   chains: FingerprintChain[];
   reason: string;
+  signature: number[];
+}
+
+/** The "unverified record" report: chains only, never an address or a salt. */
+export interface EarlyUnverifiedBody {
+  sessionPublicKey: number[];
+  issuedAtMs: number;
+  chains: FingerprintChain[];
   signature: number[];
 }
 

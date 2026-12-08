@@ -36,6 +36,7 @@ import {
   FINGERPRINT_SALT_BYTES,
   type FingerprintChain,
   EARLY_ADDRESSES_DISCARDED_DOMAIN,
+  WALLET_FINGERPRINT_UNVERIFIED_DOMAIN,
   WALLET_FINGERPRINT_CONFIRM_DOMAIN,
   WALLET_FINGERPRINT_DOMAIN,
   WALLET_FINGERPRINT_WITHDRAW_DOMAIN,
@@ -539,7 +540,7 @@ describe('domain separation', () => {
     const others = new Map(texts);
     others.set('hana-id/wallet-lookup/v1', ['docs/instant-signin-spec.md']);
     // Piece 3's message texts too (src/wallet-fingerprint/messages.ts).
-    for (const ours of [WALLET_FINGERPRINT_DOMAIN, WALLET_FINGERPRINT_WRITE_PREFIX, WALLET_LOOKUP_DOMAIN, WALLET_FINGERPRINT_WITHDRAW_DOMAIN, WALLET_FINGERPRINT_CONFIRM_DOMAIN, EARLY_ADDRESSES_DISCARDED_DOMAIN]) {
+    for (const ours of [WALLET_FINGERPRINT_DOMAIN, WALLET_FINGERPRINT_WRITE_PREFIX, WALLET_LOOKUP_DOMAIN, WALLET_FINGERPRINT_WITHDRAW_DOMAIN, WALLET_FINGERPRINT_CONFIRM_DOMAIN, EARLY_ADDRESSES_DISCARDED_DOMAIN, WALLET_FINGERPRINT_UNVERIFIED_DOMAIN]) {
       expect(texts.get(ours)?.some((f) => f.startsWith('packages/core/src/wallet-fingerprint/')), ours).toBe(true);
       for (const [other, where] of others) {
         if (other === ours) continue;

@@ -1,15 +1,17 @@
 // Instant sign-in, piece 3's API (D982; docs/instant-signin-spec.md): the switches (off by default, and then nothing
 // changes), the record's `pending` rows and salts, POST /v1/wallets/lookup with its budgets, the confirm route's six
 // rules, the vault's and Passport Home's withdrawals with the threshold and the `disputed` state, the "early addresses
-// discarded" report, GET /v1/app's `earlyAddresses`, the hourly prune, and what the logs never carry. Migration 0040's
-// tables; the chain is test/helpers.ts chain(), a v5 contract with `fingerprints: true` and a v4 one without.
+// discarded" report, GET /v1/app's `earlyAddresses`, the hourly prune, and what the logs never carry; the alerts piece's
+// "unverified record" report and hourly count of records written (migration 0041). Migration 0040's tables; the chain is test/helpers.ts chain(), a v5 contract with `fingerprints: true` and a v4 one without.
 import { formatSupportId } from '@hana-id/console-core';
 import { deriveWalletAddresses, withChainKey } from '@hana-id/core/derivation';
 import { HOME_EMAIL_AUDIENCE, encodeHomeIdentity, homeMessage, homeNonce } from '@hana-id/core/home';
-import { type FingerprintChain, earlyAddressesDiscardedMessage, walletConfirmMessage, walletLookupMessage, walletWithdrawMessage } from '@hana-id/core/wallet-fingerprint';
+import { type FingerprintChain, earlyAddressesDiscardedMessage, walletConfirmMessage, walletLookupMessage, walletUnverifiedMessage, walletWithdrawMessage } from '@hana-id/core/wallet-fingerprint';
 import { type WalletRecordChain, signWalletRecord, walletRecordSessionMessage, walletRecordStatement } from '@hana-id/core/wallet-record';
 import { KeyPair } from '@near-js/crypto';
+import { createExecutionContext, createScheduledController, waitOnExecutionContext } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
+import worker from '../src/index.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearFingerprintChainCache } from '../src/fingerprints/chain.ts';
 import { LOOKUP_APP_FACTOR, LOOKUP_IDENTITY_PER_HOUR, LOOKUP_PER_SESSION_KEY, clearLookupAlerts } from '../src/fingerprints/lookup.ts';
@@ -18,6 +20,8 @@ import { ENV_HOLD, clearInstantSigninCache, holdInstantSignin, holdsFor, readIns
 import { FINGERPRINT_LOG_RETENTION_MS, PRUNE_BATCH, PRUNE_MAX_ROUNDS, hexOf, pathWallet, pruneFingerprintLogs } from '../src/fingerprints/store.ts';
 import { CONFIRM_PER_KEY, LOOKUP_FRESH_MS, OPENED_MARGIN_MS } from '../src/fingerprints/confirm.ts';
 import { DISCARD_ALERTS_PER_HOUR } from '../src/fingerprints/discarded.ts';
+import { UNVERIFIED_ALERTS_PER_HOUR, UNVERIFIED_PER_KEY } from '../src/fingerprints/unverified.ts';
+import { RECORD_SPIKE_FACTOR, RECORD_SPIKE_MIN, checkRecordVolume, recordSpikeThreshold } from '../src/fingerprints/volume.ts';
 import {
   HOLD_ALL_SCOPES,
   HOLD_SCOPE_MIN,
@@ -1441,5 +1445,218 @@ describe('routes, the API’s hold, the prune and the logs', () => {
     const text = lines.join('\n');
     expect(lines.length).toBeGreaterThan(0);
     for (const secret of [a.evm, mine, deriveWalletAddresses(prk).stellar, hexOf(salt), pathFor(s.scope), G_SUB, lb.jwt as string]) expect(text).not.toContain(secret);
+  });
+});
+
+// ---- the alerts piece (migration 0041): the "unverified record" report and the hourly count of records written ----
+
+function unverifiedBody(s: Pick<Setup, 'app'>, spk: number[], chains: FingerprintChain[], o: { issuedAtMs?: number; mutate?: (b: Record<string, unknown>) => void } = {}) {
+  const issuedAtMs = o.issuedAtMs ?? Date.now();
+  const b: Record<string, unknown> = { sessionPublicKey: spk, issuedAtMs, chains, signature: trySign(spk, () => walletUnverifiedMessage(msgCtx(s.app, spk, issuedAtMs), chains)) };
+  o.mutate?.(b);
+  return b;
+}
+const unverified = (s: Pick<Setup, 'app'>, body: Record<string, unknown>, headers = vaultHeaders(s.app)) => call('/v1/wallets/fingerprints/unverified', { headers, body });
+
+describe('POST /v1/wallets/fingerprints/unverified (the alerts piece)', () => {
+  /** A lookup by a new session key (for `user`, default the setup's wallet) whose answer served `chains`. */
+  async function served(s: Setup, chains = 'stellar,evm', user = s.userId, at = Date.now()): Promise<number[]> {
+    const spk = (await import('./helpers.ts')).newSessionKey();
+    await env.DB.prepare('INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, user_id, chains, confirmed) VALUES (?1, ?2, ?5, ?3, ?4, ?6, ?7)')
+      .bind(at, s.app.id, Uint8Array.from(spk), user, s.scope, chains, '')
+      .run();
+    return spk;
+  }
+
+  it('from the session key of a lookup that served the chains: one alert per wallet and chain, ever, with the app, the scope and the chain (no address, no sub, no salt); no row changes', async () => {
+    const s = await setup();
+    const a = addressesOf();
+    await putRow(s.userId, 'evm', a.evm, 'on_chain');
+    const res = await unverified(s, unverifiedBody(s, await served(s), ['stellar', 'evm']));
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ reported: true });
+    // Another sign-in of the same wallet (a new session key) reports the same chain again: nothing new.
+    await unverified(s, unverifiedBody(s, await served(s), ['evm']));
+    const alerts = await events('fingerprint_record_unverified', s.scope);
+    expect(alerts.map((e) => JSON.parse(e.detail_json as string).chain).sort()).toEqual(['evm', 'stellar']);
+    for (const e of alerts) {
+      expect(e).toMatchObject({ app_id: s.app.id, scope_id: s.scope });
+      expect(Object.keys(JSON.parse(e.detail_json as string)).sort()).toEqual(['chain', 'requestId']);
+    }
+    expect(alerts.map((e) => e.detail_json).join()).not.toContain(G_SUB);
+    expect((await rows(s.userId)).map((r) => [r.state, r.address])).toEqual([['on_chain', a.evm]]);
+    // Another wallet's report of the same chain is its own alert.
+    const other = await walletOf(s.scope, '99887766');
+    await unverified(s, unverifiedBody(s, await served(s, 'evm', other), ['evm']));
+    expect(await events('fingerprint_record_unverified', s.scope)).toHaveLength(3);
+  });
+
+  it('inert while the env’s switch is off: same answer, no alert, nothing read but the switch', async () => {
+    const s = await setup();
+    const spk = await served(s);
+    await setSwitch('instant_signin', false);
+    const { db, sql } = countingDb();
+    const res = await call('/v1/wallets/fingerprints/unverified', { headers: vaultHeaders(s.app), body: unverifiedBody(s, spk, ['evm']), env: { DB: db } });
+    expect(await json(res)).toEqual({ reported: true });
+    expect(await events('fingerprint_record_unverified', s.scope)).toEqual([]);
+    expect(sql.some((q) => q.includes('wallet_lookups') || q.includes('security_events'))).toBe(false);
+  });
+
+  it('only chains a lookup by that session key, for that app, in the last day served: otherwise dropped quietly with the same answer', async () => {
+    const s = await setup();
+    const nobody = (await import('./helpers.ts')).newSessionKey();
+    expect(await json(await unverified(s, unverifiedBody(s, nobody, ['evm'])))).toEqual({ reported: true });
+    // A chain the lookup didn't serve, a lookup that served nothing, a lookup older than a day.
+    expect(await json(await unverified(s, unverifiedBody(s, await served(s, 'evm'), ['stellar', 'evm'])))).toEqual({ reported: true });
+    expect(await json(await unverified(s, unverifiedBody(s, await served(s, ''), ['evm'])))).toEqual({ reported: true });
+    expect(await json(await unverified(s, unverifiedBody(s, await served(s, 'evm', s.userId, Date.now() - 25 * HOUR), ['evm'])))).toEqual({ reported: true });
+    // Another app's lookup, reported through this app.
+    const t = await setup();
+    expect(await json(await unverified(s, unverifiedBody(s, await served(t, 'evm'), ['evm'])))).toEqual({ reported: true });
+    expect(await events('fingerprint_record_unverified', s.scope)).toEqual([]);
+    expect(await events('fingerprint_record_unverified', t.scope)).toEqual([]);
+  });
+
+  it('refuses a malformed, stale or mis-signed report, one signed for another message, one without the vault’s gate, and more than its daily count per key', async () => {
+    const s = await setup();
+    const spk = await served(s, 'stellar,evm,near');
+    const cases: [string, Record<string, unknown>, number, string][] = [
+      ['an extra field', unverifiedBody(s, spk, ['evm'], { mutate: (b) => (b.address = 'x') }), 400, 'bad_request'],
+      ['an unknown chain', unverifiedBody(s, spk, ['evm'], { mutate: (b) => (b.chains = ['sol']) }), 400, 'bad_request'],
+      ['no chain', unverifiedBody(s, spk, ['evm'], { mutate: (b) => (b.chains = []) }), 400, 'bad_request'],
+      ['out of order', unverifiedBody(s, spk, ['evm'], { mutate: (b) => (b.chains = ['evm', 'stellar']) }), 400, 'bad_request'],
+      ['twice', unverifiedBody(s, spk, ['evm'], { mutate: (b) => (b.chains = ['evm', 'evm']) }), 400, 'bad_request'],
+      ['stale', unverifiedBody(s, spk, ['evm'], { issuedAtMs: Date.now() - 6 * 60_000 }), 400, 'stale_report'],
+      ['chains changed after signing', unverifiedBody(s, spk, ['evm'], { mutate: (b) => (b.chains = ['stellar', 'evm']) }), 401, 'invalid_signature'],
+      [
+        'a discard report’s signature',
+        unverifiedBody(s, spk, ['evm'], { mutate: (b) => (b.signature = sign(spk, earlyAddressesDiscardedMessage(msgCtx(s.app, spk, b.issuedAtMs as number), { chains: ['evm'], reason: 'timeout' }))) }),
+        401,
+        'invalid_signature',
+      ],
+      ['another app’s message', unverifiedBody(s, spk, ['evm'], { mutate: (b) => (b.signature = sign(spk, walletUnverifiedMessage(msgCtx(s.app, spk, b.issuedAtMs as number, { appId: 'other' }), ['evm']))) }), 401, 'invalid_signature'],
+    ];
+    for (const [what, body, status, code] of cases) {
+      const res = await unverified(s, body);
+      expect({ what, status: res.status, code: (await json(res)).code }).toEqual({ what, status, code });
+    }
+    expect((await unverified(s, unverifiedBody(s, spk, ['evm']), vaultHeaders(s.app, 'https://wallet.example.com', 'https://wallet.example.com'))).status).toBe(403);
+    expect(await events('fingerprint_record_unverified', s.scope)).toEqual([]);
+    for (let i = 0; i < UNVERIFIED_PER_KEY; i++) expect((await unverified(s, unverifiedBody(s, spk, ['near']))).status).toBe(200);
+    expect((await unverified(s, unverifiedBody(s, spk, ['evm']))).status).toBe(429);
+    expect((await events('fingerprint_record_unverified', s.scope)).map((e) => JSON.parse(e.detail_json as string).chain)).toEqual(['near']);
+  });
+
+  it(`past ${UNVERIFIED_ALERTS_PER_HOUR} reports an hour for one app, one burst alert for that app and hour (no wallet in it); another app’s reports still alert`, async () => {
+    const s = await setup();
+    for (let i = 0; i < UNVERIFIED_ALERTS_PER_HOUR; i++) await limiter(env, `instant-signin:alerts:${s.app.id}`).hit([{ name: 'unverified:hour', windowMs: HOUR, max: UNVERIFIED_ALERTS_PER_HOUR }]);
+    await unverified(s, unverifiedBody(s, await served(s), ['evm']));
+    await unverified(s, unverifiedBody(s, await served(s, 'stellar', await walletOf(s.scope, '55443322')), ['stellar']));
+    const alerts = await events('fingerprint_record_unverified', s.scope);
+    expect(alerts).toHaveLength(1);
+    expect(JSON.parse(alerts[0]!.detail_json as string)).toEqual({ burst: true, windowStart: expect.any(Number), max: UNVERIFIED_ALERTS_PER_HOUR, requestId: expect.any(String) });
+    const t = await setup();
+    await unverified(t, unverifiedBody(t, await served(t), ['evm']));
+    expect((await events('fingerprint_record_unverified', t.scope)).map((e) => JSON.parse(e.detail_json as string).chain)).toEqual(['evm']);
+  });
+
+  it('a failed alert write is logged at error level and still answers `{reported: true}`', async () => {
+    const s = await setup();
+    const spk = await served(s);
+    const errors: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => void errors.push(a.map(String).join(' ')));
+    const { db } = countingDb({ match: 'INSERT INTO security_events', error: 'D1_ERROR: boom' });
+    const res = await call('/v1/wallets/fingerprints/unverified', { headers: vaultHeaders(s.app), body: unverifiedBody(s, spk, ['evm']), env: { DB: db } });
+    expect(await json(res)).toEqual({ reported: true });
+    expect(errors.join('\n')).toContain('fingerprint_alert_failed');
+  });
+});
+
+describe('the hourly count of records written (the alerts piece)', () => {
+  // Each test its own day, long ago (rows on chain can't be deleted, and the file shares one D1): at 12:20 the hour checked
+  // is 11:00 to 12:00 and the day before it 11:00 to 11:00.
+  let day = 0;
+  let T = 0;
+  let H11 = 0;
+  beforeEach(() => {
+    day += 3;
+    T = Date.UTC(2025, 0, day, 12, 20);
+    H11 = Date.UTC(2025, 0, day, 11);
+  });
+  const volumeEvents = async () => (await events('fingerprint_write_volume')).filter((e) => JSON.parse(e.detail_json as string).windowStart === H11);
+
+  /** `n` records that went on chain at `at` (each its own wallet row; the state now doesn't matter). */
+  async function wrote(n: number, at: number, state: 'on_chain' | 'confirmed' = 'on_chain'): Promise<void> {
+    const pk = new Uint8Array(32).fill(9);
+    const stmts = Array.from({ length: n }, () =>
+      env.DB.prepare(
+        `INSERT INTO wallet_fingerprints (user_id, key_index, generation, derivation_version, chain, address, salt, state, writer_session_pk, confirmed_by_pk, created_at, on_chain_at, confirmed_at)
+         VALUES (?1, 0, 1, 1, 'evm', '0xA', ?2, ?3, ?4, ?5, ?6, ?6, ?7)`,
+      ).bind(`hu_${uid()}`, new Uint8Array(32), state, pk, state === 'confirmed' ? pk : null, at, state === 'confirmed' ? at + 1 : null),
+    );
+    for (let i = 0; i < stmts.length; i += 500) await env.DB.batch(stmts.slice(i, i + 500));
+  }
+
+  it(`the threshold is max(${RECORD_SPIKE_MIN}, ${RECORD_SPIKE_FACTOR} × the previous 24 hours’ hourly average)`, () => {
+    expect(recordSpikeThreshold(0)).toBe(RECORD_SPIKE_MIN);
+    expect(recordSpikeThreshold(RECORD_SPIKE_MIN / RECORD_SPIKE_FACTOR)).toBe(RECORD_SPIKE_MIN);
+    expect(recordSpikeThreshold(100)).toBe(100 * RECORD_SPIKE_FACTOR);
+    expect(recordSpikeThreshold(40.1)).toBe(201);
+  });
+
+  it('inert while the env’s switch is off: nothing read but the switch, no alert', async () => {
+    await wrote(RECORD_SPIKE_MIN + 3, H11 + 60_000);
+    const { db, sql } = countingDb();
+    expect(await checkRecordVolume({ DB: db }, T)).toBe('off');
+    expect(sql.length).toBeGreaterThan(0);
+    expect(sql.every((q) => q.includes('env_settings'))).toBe(true);
+    // An unreadable switch (before migration 0040) is off too.
+    expect(await checkRecordVolume({ DB: countingDb({ match: 'env_settings', error: 'D1_ERROR: no such table: env_settings' }).db }, T)).toBe('off');
+    expect(await volumeEvents()).toEqual([]);
+  });
+
+  it('a quiet hour under the threshold: no alert; past it, one alert for that hour (counts only), never twice', async () => {
+    await setSwitch('instant_signin', true);
+    await wrote(RECORD_SPIKE_MIN, H11 + 60_000);
+    expect(await checkRecordVolume(env, T)).toEqual({ records: RECORD_SPIKE_MIN, baselinePerHour: 0, threshold: RECORD_SPIKE_MIN, alerted: false, windowStart: H11 });
+    expect(await volumeEvents()).toEqual([]);
+    // One more, already confirmed since (the state now doesn't matter); one at the hour's end belongs to the next hour.
+    await wrote(1, H11 + 3_599_999, 'confirmed');
+    await wrote(1, H11 + 3_600_000);
+    expect(await checkRecordVolume(env, T)).toMatchObject({ records: RECORD_SPIKE_MIN + 1, alerted: true });
+    expect(await checkRecordVolume(env, T + 60_000)).toMatchObject({ alerted: true });
+    const alerts = await volumeEvents();
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toMatchObject({ app_id: null, scope_id: null, org_id: null });
+    expect(JSON.parse(alerts[0]!.detail_json as string)).toEqual({ windowStart: H11, records: RECORD_SPIKE_MIN + 1, baselinePerHour: 0, threshold: RECORD_SPIKE_MIN });
+  });
+
+  it('a busy day raises the bar: the same hour is no spike after 24 hours averaging more than a fifth of it', async () => {
+    await setSwitch('instant_signin', true);
+    await wrote(RECORD_SPIKE_MIN + 1, H11 + 60_000);
+    // 24 × 50 records in the 24 hours before: an average of 50 an hour, a threshold of 250.
+    await wrote(24 * 50, H11 - 12 * HOUR);
+    expect(await checkRecordVolume(env, T)).toEqual({ records: RECORD_SPIKE_MIN + 1, baselinePerHour: 50, threshold: 50 * RECORD_SPIKE_FACTOR, alerted: false, windowStart: H11 });
+    // Records older than the 24 hours don't count.
+    await wrote(24 * 50, H11 - 25 * HOUR);
+    expect(await checkRecordVolume(env, T)).toMatchObject({ baselinePerHour: 50 });
+    expect(await volumeEvents()).toEqual([]);
+  });
+
+  it('the API’s hourly run makes the check for the hour before it (wired in `scheduled`)', async () => {
+    await setup();
+    const at = Date.UTC(2025, 0, day, 13, 5); // An hourly run at 13:05 checks 12:00 to 13:00.
+    await wrote(RECORD_SPIKE_MIN + 1, Date.UTC(2025, 0, day, 12, 30));
+    const ctx = createExecutionContext();
+    await worker.scheduled(createScheduledController({ cron: '0 * * * *', scheduledTime: at }), env, ctx);
+    await waitOnExecutionContext(ctx);
+    const alerts = (await events('fingerprint_write_volume')).filter((e) => JSON.parse(e.detail_json as string).windowStart === Date.UTC(2025, 0, day, 12));
+    expect(alerts.map((e) => JSON.parse(e.detail_json as string).records)).toEqual([RECORD_SPIKE_MIN + 1]);
+  });
+
+  it('a failed read answers null and alerts nothing (the run goes on)', async () => {
+    await setSwitch('instant_signin', true);
+    expect(await checkRecordVolume({ DB: countingDb({ match: 'FROM wallet_fingerprints', error: 'D1_ERROR: boom' }).db }, T)).toBeNull();
+    expect(await volumeEvents()).toEqual([]);
   });
 });

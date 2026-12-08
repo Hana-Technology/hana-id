@@ -424,7 +424,7 @@ export function toWithdrawRequest(body: unknown): WithdrawRequest | null {
 }
 
 /** A per-session-key count, after the signature: one RateLimiter object per key (`fingerprint-key:<hex>`). */
-export async function perKeyLimit(env: Env, ctx: Ctx, sessionPk: Uint8Array, name: 'withdraw' | 'confirm' | 'discard' | 'write', max: number): Promise<Response | null> {
+export async function perKeyLimit(env: Env, ctx: Ctx, sessionPk: Uint8Array, name: 'withdraw' | 'confirm' | 'discard' | 'write' | 'unverified', max: number): Promise<Response | null> {
   try {
     const hit = await limiter(env, `fingerprint-key:${hexOf(sessionPk)}`).hit([{ name, windowMs: DAY, max }]);
     if (!hit.ok) return reject(ctx, 429, 'rate_limited', `Rate limit exceeded (${name} per session key)`, { 'retry-after': String(hit.retryAfterS) });

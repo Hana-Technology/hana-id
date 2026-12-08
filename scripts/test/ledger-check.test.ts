@@ -644,6 +644,35 @@ describe('ledger-check: a snapshot taken at any level from 0021 to 0026 (D924)',
     expect(bad.lines.join('\n')).toMatch(/MISSING index security_events_unnotified/u);
   });
 
+  it('D982 (alerts): 0041 (security_events rebuilt with two instant sign-in kinds, an index on wallet_fingerprints) leaves every ledger row as it was: a snapshot taken just before 0041 compared after it is identical, the kinds at 0040 before and 0041 after; a kind left out is a rollback', async () => {
+    const db = populated('0027');
+    applyRange(db, '0027', '0041');
+    const toBefore = FILES.filter((f) => f < '0041');
+    const atBefore = { ...(await snap(db)), applied: toBefore };
+    applyRange(db, '0041', '0042');
+    const toAfter = FILES.filter((f) => f < '0042');
+    const atAfter = { ...(await snap(db)), applied: toAfter };
+    expect(levelOf(toAfter, FILES)).toBe(file('0041'));
+    const ref = (applied: readonly string[]) => referenceSchema(MIGRATIONS_DIR, levelOf(applied, FILES));
+    const c = compareSnapshots(atBefore, atAfter, ref(toAfter), ref(toBefore));
+    expect(c.verdict, c.lines.join('\n')).toBe('identical');
+    expect(c.lines.join('\n')).toContain("security_events' kinds: at migration 0040 before, 0041 after");
+    expect(c.lines.join('\n')).not.toMatch(/MISSING|UNEXPECTED|CHANGED|UNKNOWN LEVEL/u);
+    for (const t of LEDGER_TABLES) expect(atAfter.tables[t.name]!.sha256, t.name).toBe(atBefore.tables[t.name]!.sha256);
+    expect(securityEventsLevel(atAfter.schema.security_events!.sql!)).toBe('0041');
+    // A rebuild that left a kind out can't copy that kind's rows; one that left the index out is a rollback.
+    const broken = populated('0027');
+    applyRange(broken, '0027', '0041');
+    const bBefore = { ...(await snap(broken)), applied: toBefore };
+    const sql41 = readFileSync(join(MIGRATIONS_DIR, file('0041')), 'utf8');
+    expect(() => broken.exec(`BEGIN; ${sql41.replace("'label_live', ", '')}`)).toThrow(/CHECK constraint failed/u);
+    broken.exec('ROLLBACK');
+    broken.exec(sql41.replace('CREATE INDEX security_events_unnotified ON security_events (notified_at);', ''));
+    const bad = compareSnapshots(bBefore, { ...(await snap(broken)), applied: toAfter }, ref(toAfter), ref(toBefore));
+    expect(bad.verdict).toBe('roll_back');
+    expect(bad.lines.join('\n')).toMatch(/MISSING index security_events_unnotified/u);
+  });
+
   it('from 0021: every damaged copy of 0027 is still a rollback', async () => {
     for (const [what, mutate, finding] of BROKEN) {
       const db = populated('0022');

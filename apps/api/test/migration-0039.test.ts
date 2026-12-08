@@ -15,7 +15,7 @@ const FILE = '0039_passkey_limits.sql';
 const NEW_KINDS: readonly string[] = ['passkey_first_time_high', 'passkey_verifier_mismatch'];
 const NEW_TABLES = ['passkey_relay_stops', 'passkey_seen'];
 // Kinds later migrations add (0040, D982): not in 0039's CHECK.
-const LATER_KINDS: readonly string[] = ['fingerprint_mismatch', 'fingerprint_conflict', 'fingerprint_withdrawals_held', 'lookup_budget_exhausted', 'early_addresses_discarded'];
+const LATER_KINDS: readonly string[] = ['fingerprint_mismatch', 'fingerprint_conflict', 'fingerprint_withdrawals_held', 'lookup_budget_exhausted', 'early_addresses_discarded', 'fingerprint_record_unverified', 'fingerprint_write_volume'];
 const KINDS_AT_0039 = SECURITY_EVENT_KINDS.filter((k) => !LATER_KINDS.includes(k));
 const OLD_KINDS = KINDS_AT_0039.filter((k) => !NEW_KINDS.includes(k));
 type Obj = { type: string; name: string; tbl_name: string; sql: string | null };
@@ -40,8 +40,8 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // 0040 (D982) follows it; the API's deploy requires the last one's name (package.json `deploy`).
-  expect(at).toBe(migrations.length - 2);
+  // 0040 (D982) and 0041 (its alerts piece) follow it; the API's deploy requires the last one's name (package.json `deploy`).
+  expect(at).toBe(migrations.length - 3);
   await applyD1Migrations(db, migrations.slice(0, at));
   const now = Date.now();
   await db.batch(

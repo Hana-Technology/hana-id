@@ -70,7 +70,7 @@ export async function pathWallet(env: Pick<Env, 'USER_ID_KEY' | 'IDENTITY_SUB_KE
   return { userId: user.internalId, root };
 }
 
-export type InstantSigninEventKind = 'fingerprint_mismatch' | 'fingerprint_conflict' | 'fingerprint_withdrawals_held' | 'lookup_budget_exhausted' | 'early_addresses_discarded';
+export type InstantSigninEventKind = 'fingerprint_mismatch' | 'fingerprint_conflict' | 'fingerprint_withdrawals_held' | 'lookup_budget_exhausted' | 'early_addresses_discarded' | 'fingerprint_record_unverified' | 'fingerprint_write_volume';
 
 /**
  * One security event (the admin's Security & monitoring view and its feed email them). `idParts` make its id, so a

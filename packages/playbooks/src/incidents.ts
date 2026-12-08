@@ -1553,6 +1553,60 @@ const earlyAddressesDiscarded: Playbook = {
   related: ['fingerprint-mismatch', 'instant-signin-stop-sending'],
 };
 
+const fingerprintRecordUnverified: Playbook = {
+  id: 'fingerprint-record-unverified',
+  title: 'Instant sign-in: a wallet record Journear served doesn’t match the one on chain',
+  kind: 'incident',
+  severity: 'warning',
+  status: 'live',
+  summary:
+    "A `fingerprint_record_unverified` security event: in a sign-in's early check, both NEAR providers agreed on a wallet's record for a chain, and the record the API served for it (its address and salt) didn't match. The API's copy is not the one on chain: a bug, a bad restore of the API's database, or someone writing to it. Nothing wrong was shown: that chain simply got no early display, and the sign-in itself is unchanged.",
+  signals: [
+    "A `fingerprint_record_unverified` row in the admin's security events: the app, the scope and the chain. At most one per wallet and chain, ever; past 20 reports an hour for one app, one `burst` row for that app and hour instead (many wallets at once: a restore or a release). Only chains the vault's lookup actually served are taken; nothing is written while the environment's switch is off.",
+  ],
+  impact: [
+    'One row: that wallet and chain get no early display until the record is put right or the generation is raised. Nothing else.',
+    'Several, or a `burst`: the API’s records may have been changed. If someone can write to the API’s database, other things in it are at risk too.',
+    'How urgent: today for one row; now for several or a burst.',
+  ],
+  steps: [
+    { title: 'Many at once: stop first', who: 'the Tech Lead', detail: 'Switch the environment off, then look for a restore, a migration or a release around the first row’s time.', commands: ["corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:off --reason \"<why>\" --remote --yes"] },
+    { title: 'After a restore', who: 'the Tech Lead', detail: 'Follow `instant-signin-after-restore`: records restored to an older state are the usual cause.' },
+    { title: 'No restore, no release', who: 'the Tech Lead', detail: 'Treat it as a possible write to the API’s database: follow `api-or-cloudflare-compromised` and compare the record rows with the chain (`get_wallet_fingerprints` for the wallet’s path).' },
+  ],
+  verify: ['No new rows after the cause is fixed; sign-ins of those wallets show early again after their records are made right (or after a generation raise).'],
+  followUps: ['Note the cause in the decision log.'],
+  refs: ['docs/operations.md#instant-sign-in-hot-db-migration-0040-d982', 'docs/security.md', 'docs/instant-signin-spec.md', 'D982'],
+  related: ['instant-signin-after-restore', 'api-or-cloudflare-compromised', 'instant-signin-stop-sending'],
+};
+
+const fingerprintWriteVolume: Playbook = {
+  id: 'fingerprint-write-volume',
+  title: 'Instant sign-in: many more wallet records written in an hour than usual',
+  kind: 'incident',
+  severity: 'warning',
+  status: 'live',
+  summary:
+    "A `fingerprint_write_volume` security event: in one clock hour more wallet records went on chain through the API than both 200 and five times the hourly average of the 24 hours before. Usually a partner's launch (many first sign-ins); it can also be a script making sign-ins to write records.",
+  signals: [
+    "A `fingerprint_write_volume` row in the admin's security events: the hour (`windowStart`), `records`, `baselinePerHour` and `threshold`. One per hour at most, written by the API's hourly run, and only while the environment's switch is on. Records written to the contract directly (not through the API) are not counted.",
+  ],
+  impact: [
+    'A launch: none. Writes cost the relayer a little gas each; check its balance.',
+    'A script: each record needs a real sign-in, so it is real accounts signing in; the records themselves can only be right (the contract and the API check them).',
+    'How urgent: today.',
+  ],
+  steps: [
+    { title: 'Which apps', who: 'the Tech Lead', detail: 'Compare with the apps’ sign-ins in the console for the same hour, and the Workers logs `fingerprint_write` lines for the hour.' },
+    { title: 'A launch', who: 'the Tech Lead', detail: 'Nothing to do; check the relayer’s balance (`near-relay-balance-low`).' },
+    { title: 'Not a launch', who: 'the Tech Lead', detail: 'Turn the app’s early addresses off, or the environment’s switch, while you look.', commands: ["corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:off --reason \"<why>\" --remote --yes"] },
+  ],
+  verify: ['The next hours are back to the usual count.'],
+  followUps: ['If launches trip it often, change `RECORD_SPIKE_MIN` or `RECORD_SPIKE_FACTOR` (apps/api/src/fingerprints/volume.ts) and note it in the decision log.'],
+  refs: ['docs/operations.md#instant-sign-in-hot-db-migration-0040-d982', 'docs/instant-signin-spec.md', 'D982'],
+  related: ['instant-signin-stop-sending', 'near-relay-balance-low'],
+};
+
 const instantSigninStopSending: Playbook = {
   id: 'instant-signin-stop-sending',
   title: 'Instant sign-in: stop sending addresses',
@@ -1660,6 +1714,8 @@ export const INCIDENT_PLAYBOOKS: readonly Playbook[] = [
   fingerprintWithdrawalsHeld,
   lookupBudgetExhausted,
   earlyAddressesDiscarded,
+  fingerprintRecordUnverified,
+  fingerprintWriteVolume,
   instantSigninStopSending,
   instantSigninAfterRestore,
   fingerprintSaltKeyLeaked,

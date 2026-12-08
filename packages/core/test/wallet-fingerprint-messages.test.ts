@@ -11,15 +11,18 @@ import { EARLY_DISCARD_REASONS,
   EARLY_ADDRESSES_DISCARDED_DOMAIN,
   type FingerprintMessageContext,
   WALLET_FINGERPRINT_CONFIRM_DOMAIN,
+  WALLET_FINGERPRINT_UNVERIFIED_DOMAIN,
   WALLET_FINGERPRINT_WITHDRAW_DOMAIN,
   WALLET_LOOKUP_DOMAIN,
   earlyAddressesDiscardedMessage,
   verifyEarlyAddressesDiscarded,
   verifyWalletConfirm,
   verifyWalletLookup,
+  verifyWalletUnverified,
   verifyWalletWithdraw,
   walletConfirmMessage,
   walletLookupMessage,
+  walletUnverifiedMessage,
   walletWithdrawMessage,
 } from '../src/wallet-fingerprint/index.ts';
 
@@ -92,6 +95,16 @@ describe('the four layouts, byte by byte', () => {
     expect(hex(earlyAddressesDiscardedMessage(C, { chains: ['stellar', 'near'], reason: 'path_moved' }))).toBe(want.toString('hex'));
   });
 
+  it('unverified: a count, then the chains; nothing else (no address, no salt)', () => {
+    expect(WALLET_FINGERPRINT_UNVERIFIED_DOMAIN).toBe('hana-id/wallet-fingerprint-unverified/v1');
+    const want = Buffer.concat([head(WALLET_FINGERPRINT_UNVERIFIED_DOMAIN), u32(2), borsh('evm'), borsh('near')]);
+    expect(hex(walletUnverifiedMessage(C, ['evm', 'near']))).toBe(want.toString('hex'));
+    expect(() => walletUnverifiedMessage(C, ['near', 'evm'])).toThrow(/order/u);
+    expect(() => walletUnverifiedMessage(C, [])).toThrow();
+    expect(() => walletUnverifiedMessage(C, ['evm', 'evm'])).toThrow(/twice/u);
+    expect(() => walletUnverifiedMessage(C, ['bitcoin' as never])).toThrow();
+  });
+
   it('every part of the common head is signed: changing any one changes the message', () => {
     const base = hex(walletLookupMessage(C, TOKEN));
     const variants: FingerprintMessageContext[] = [
@@ -133,6 +146,18 @@ describe('signatures', () => {
     expect(verifyWalletWithdraw(C, { ...w, shownInWindow: false }, withdrawSig)).toBe(false);
     expect(verifyWalletLookup(C, `${TOKEN}x`, lookupSig)).toBe(false);
     expect(verifyEarlyAddressesDiscarded(C, { ...d, reason: 'timeout' }, discardSig)).toBe(false);
+  });
+
+  it('unverified: verifies for its own chains only, and never as a discarded report of the same chains', () => {
+    const sig = sign(walletUnverifiedMessage(C, ['evm']));
+    expect(verifyWalletUnverified(C, ['evm'], sig)).toBe(true);
+    expect(verifyWalletUnverified(C, ['near'], sig)).toBe(false);
+    expect(verifyWalletUnverified(C, ['evm', 'near'], sig)).toBe(false);
+    expect(verifyWalletUnverified({ ...C, appId: 'app_other' }, ['evm'], sig)).toBe(false);
+    expect(verifyEarlyAddressesDiscarded(C, { chains: ['evm'], reason: 'other' }, sig)).toBe(false);
+    expect(verifyWalletUnverified(C, ['evm'], sign(earlyAddressesDiscardedMessage(C, { chains: ['evm'], reason: 'other' })))).toBe(false);
+    expect(verifyWalletUnverified(C, ['near', 'evm'], sig)).toBe(false);
+    expect(verifyWalletUnverified(C, ['evm'], new Uint8Array(63))).toBe(false);
   });
 
   it('a malformed key, signature or input is false, never a throw', () => {
@@ -206,7 +231,7 @@ describe('refusals', () => {
 
 describe('separation', () => {
   it('each text differs from the contract\'s session message at byte 7, and from each other', () => {
-    const texts = [WALLET_LOOKUP_DOMAIN, WALLET_FINGERPRINT_WITHDRAW_DOMAIN, WALLET_FINGERPRINT_CONFIRM_DOMAIN, EARLY_ADDRESSES_DISCARDED_DOMAIN];
+    const texts = [WALLET_LOOKUP_DOMAIN, WALLET_FINGERPRINT_WITHDRAW_DOMAIN, WALLET_FINGERPRINT_CONFIRM_DOMAIN, EARLY_ADDRESSES_DISCARDED_DOMAIN, WALLET_FINGERPRINT_UNVERIFIED_DOMAIN];
     expect(SESSION_MESSAGE_DOMAIN.startsWith('hana-id-')).toBe(true);
     for (const t of texts) {
       expect(t.slice(0, 8)).toBe('hana-id/');

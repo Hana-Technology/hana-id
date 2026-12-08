@@ -1,7 +1,7 @@
 # Recovery playbooks
 
 Generated from `packages/playbooks` (D126) by `corepack pnpm --filter @hana-id/playbooks gen-docs`: edit the package,
-not this file (a test fails when it is stale). Last verified against code: 2026-12-09 (branch `feat/instant-signin-api`, PR 246's final check: `fingerprint-withdrawals-held` resolves on-purpose reports as withdrawn, restores only after a rolled-back faulty release, resolves and releases in one step with `--release`, and `release '*'` releases every hold); 2026-12-08 (branch `feat/instant-signin-api`, after PR 246's re-review: level `all_scopes`, release of every scope, restored records back to `on_chain`, `--support-id`, the trail reaches as far as the Workers Logs retention); 2026-12-08 (branch `feat/instant-signin-relay`, stacked on `feat/instant-signin-api`, not merged, not deployed: `fingerprint-conflict` live, written by the fingerprint write); 2026-12-08 (branch `feat/instant-signin-api`, after PR 246's review: the instant sign-in playbooks use the staff commands, held reports per D986, the restore replay from the trail); 2026-12-08 (branch `feat/instant-signin-api`, from `next` @ `d8460357`, not merged, not deployed: eight instant sign-in playbooks, D982 piece 3); 2026-12-08 (branch `fix/sandbox-dev-drpc-fallback`, from `next` @ `56e9aed2`, not merged, not deployed: `near-rpc-outage`'s change step names everything that reads `rpc` and `rpcFallback` and runs `deploy:env`, and that a new provider must answer browsers and within its request limit, D977); 2026-12-08 (branch `feat/instant-signin-api`: `early-addresses-discarded` says a closed tab (`page_closed`) only shows as a burst); 2026-12-07 (branch `feat/passkey-server`, from `next` @ `9abc0486`, merged with `next` @ `de1c1e87`, not merged, not deployed: `passkey-first-time-high` and `passkey-verifier-mismatch` added, D972; the mismatch is an alert, not a stop, until the contract piece; 30 new passkeys an hour per address); 2026-12-07 (branch `docs/actor-tech-lead`, from `next` @ `5701a4cb`, not merged: the actor "a founder" is now "the Tech Lead", D126); 2026-12-04 (branch `fix/app-name-windows-and-support`, from `next` @ `199046e0`, not merged, not deployed: `home-address-mismatch` signals say a report may also arrive from a partner, whose users are told to contact the app's support team with their Support ID); 2026-12-04 (branch `fix/home-address-copy`, from `next` @ `91aa4536`, not merged, not deployed: `home-address-mismatch` added (D967): its signals say a report is not proof (any signed-in person can send one for their own wallets), at most one a person, wallet, day and outcome); 2026-11-26 (branch `fix/kill-switch-limits`, after PR 161's second full review: `platform-quota` names `platform:budget_kill` and `platform:kill_orgs`, D935); 2026-11-26 (branch `fix/kill-switch-limits`: `platform-quota` names the suspensions and key revocations limits, the breaker and each key's kill-switch reserve, D935 and PR 161's review); 2026-11-25 (branch `fix/deploy-readiness`: `near-relay-budget-high` and `near-relay-balance-low` give sandbox-dev's NEAR relay values after judging, 5 and 2 NEAR, D793, D924); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, after its review: `evm-relay-balance-low` is “Gas sponsorship: the relayer wallet is running low”, `near-billing-late` is “NEAR relay: a billing record is late”, D879); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, from `next`, not merged, not deployed: the seven EVM relayer playbooks name the feature “Gas sponsorship” for staff, D879); 2026-11-18 (branch `feat/admin-evm-sponsor` after its re-check: `evm-relay-paused` checks the wallet for a thief before a refill); 2026-11-18 (branch `feat/admin-evm-sponsor`, after its independent review: `evm-relay-paused` sends a possibly leaked key to an engineer first, no refill, Resume only on the engineer’s word, D843); 2026-11-18 (branch `feat/admin-evm-sponsor`, not merged, not deployed: the six free-network-fee playbooks `evm-relay-paused`, `evm-relay-balance-low`, `evm-relay-budget-high`, `evm-relay-receipt-odd`, `evm-billing-late` and `evm-relay-slot-taken` for the sponsorship’s events as merged (the stuck alert at 2 minutes, `quarantined`), and `near-billing-late` (its five counts), D843); 2026-11-18 (branch `fix/evm-sponsor-consumed-elsewhere-not-charged`, not merged, not deployed: the new `evm-relay-closed-slot-mined`, D869); 2026-11-13 (branch `chore/judging-week-limits`, not merged, not deployed: `near-relay-budget-high` and `near-relay-balance-low` quote sandbox-dev's 6 NEAR and 9 NEAR, D793); 2026-11-09 (branch `feat/hana-home-h6-2`, not merged, not deployed: `exit-client-unpinned`: the combined alarm, unreadable pins, the alarm's limits and the threshold, D493); 2026-11-09 (branch `feat/test-page-command`: `watchdog-first-run` with the test page, `watchdog-compromised` with what the status token can do, D449, D450); 2026-11-06 (branch `feat/api-near-rpc-fallback`: `near-rpc-outage` with the API-side RPC failover, `apiRpcFallbacks`, D435); 2026-11-06 (branch `fix/watchdog-new-key-grace`: `unseen-key-change`, and `forged-key-change` with the new-kid grace, D432); 2026-11-06 (branch `fix/google-key-hysteresis`: `retired-key-change`, `key-sync-stalled` and `updater-key-stolen` with the rollout hysteresis, D422); 2026-11-05 (branch `feat/deploy-check-all-workers`: the watchdog deploys through `run deploy`, stamped with the build id, D406); 2026-11-05 (branch `chore/ci-cost`: CI and the outside identity-JWKS probe turned off on testnet, D387); 2026-11-05 (branch `feat/coop-canary`: the `google-enforces-coop` incident, D386); 2026-11-05 (branch `chore/ci-cost`: the outside identity-JWKS probe runs every 3 hours, D383); 2026-11-05 (branch `chore/identity-probe-hourly`: the outside identity-JWKS probe runs hourly, D382); 2026-11-03 (branch `feat/email-login-8b`: `near-rpc-outage` impact, member paths confirmed on both RPCs, D263; before it branch `docs/consistency-pass`).
+not this file (a test fails when it is stale). Last verified against code: 2026-12-09 (branch `feat/instant-signin-alerts`, not merged, not deployed: `fingerprint-record-unverified` and `fingerprint-write-volume` added, D982's alerts piece, migration 0041); 2026-12-09 (branch `feat/instant-signin-api`, PR 246's final check: `fingerprint-withdrawals-held` resolves on-purpose reports as withdrawn, restores only after a rolled-back faulty release, resolves and releases in one step with `--release`, and `release '*'` releases every hold); 2026-12-08 (branch `feat/instant-signin-api`, after PR 246's re-review: level `all_scopes`, release of every scope, restored records back to `on_chain`, `--support-id`, the trail reaches as far as the Workers Logs retention); 2026-12-08 (branch `feat/instant-signin-relay`, stacked on `feat/instant-signin-api`, not merged, not deployed: `fingerprint-conflict` live, written by the fingerprint write); 2026-12-08 (branch `feat/instant-signin-api`, after PR 246's review: the instant sign-in playbooks use the staff commands, held reports per D986, the restore replay from the trail); 2026-12-08 (branch `feat/instant-signin-api`, from `next` @ `d8460357`, not merged, not deployed: eight instant sign-in playbooks, D982 piece 3); 2026-12-08 (branch `fix/sandbox-dev-drpc-fallback`, from `next` @ `56e9aed2`, not merged, not deployed: `near-rpc-outage`'s change step names everything that reads `rpc` and `rpcFallback` and runs `deploy:env`, and that a new provider must answer browsers and within its request limit, D977); 2026-12-08 (branch `feat/instant-signin-api`: `early-addresses-discarded` says a closed tab (`page_closed`) only shows as a burst); 2026-12-07 (branch `feat/passkey-server`, from `next` @ `9abc0486`, merged with `next` @ `de1c1e87`, not merged, not deployed: `passkey-first-time-high` and `passkey-verifier-mismatch` added, D972; the mismatch is an alert, not a stop, until the contract piece; 30 new passkeys an hour per address); 2026-12-07 (branch `docs/actor-tech-lead`, from `next` @ `5701a4cb`, not merged: the actor "a founder" is now "the Tech Lead", D126); 2026-12-04 (branch `fix/app-name-windows-and-support`, from `next` @ `199046e0`, not merged, not deployed: `home-address-mismatch` signals say a report may also arrive from a partner, whose users are told to contact the app's support team with their Support ID); 2026-12-04 (branch `fix/home-address-copy`, from `next` @ `91aa4536`, not merged, not deployed: `home-address-mismatch` added (D967): its signals say a report is not proof (any signed-in person can send one for their own wallets), at most one a person, wallet, day and outcome); 2026-11-26 (branch `fix/kill-switch-limits`, after PR 161's second full review: `platform-quota` names `platform:budget_kill` and `platform:kill_orgs`, D935); 2026-11-26 (branch `fix/kill-switch-limits`: `platform-quota` names the suspensions and key revocations limits, the breaker and each key's kill-switch reserve, D935 and PR 161's review); 2026-11-25 (branch `fix/deploy-readiness`: `near-relay-budget-high` and `near-relay-balance-low` give sandbox-dev's NEAR relay values after judging, 5 and 2 NEAR, D793, D924); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, after its review: `evm-relay-balance-low` is “Gas sponsorship: the relayer wallet is running low”, `near-billing-late` is “NEAR relay: a billing record is late”, D879); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, from `next`, not merged, not deployed: the seven EVM relayer playbooks name the feature “Gas sponsorship” for staff, D879); 2026-11-18 (branch `feat/admin-evm-sponsor` after its re-check: `evm-relay-paused` checks the wallet for a thief before a refill); 2026-11-18 (branch `feat/admin-evm-sponsor`, after its independent review: `evm-relay-paused` sends a possibly leaked key to an engineer first, no refill, Resume only on the engineer’s word, D843); 2026-11-18 (branch `feat/admin-evm-sponsor`, not merged, not deployed: the six free-network-fee playbooks `evm-relay-paused`, `evm-relay-balance-low`, `evm-relay-budget-high`, `evm-relay-receipt-odd`, `evm-billing-late` and `evm-relay-slot-taken` for the sponsorship’s events as merged (the stuck alert at 2 minutes, `quarantined`), and `near-billing-late` (its five counts), D843); 2026-11-18 (branch `fix/evm-sponsor-consumed-elsewhere-not-charged`, not merged, not deployed: the new `evm-relay-closed-slot-mined`, D869); 2026-11-13 (branch `chore/judging-week-limits`, not merged, not deployed: `near-relay-budget-high` and `near-relay-balance-low` quote sandbox-dev's 6 NEAR and 9 NEAR, D793); 2026-11-09 (branch `feat/hana-home-h6-2`, not merged, not deployed: `exit-client-unpinned`: the combined alarm, unreadable pins, the alarm's limits and the threshold, D493); 2026-11-09 (branch `feat/test-page-command`: `watchdog-first-run` with the test page, `watchdog-compromised` with what the status token can do, D449, D450); 2026-11-06 (branch `feat/api-near-rpc-fallback`: `near-rpc-outage` with the API-side RPC failover, `apiRpcFallbacks`, D435); 2026-11-06 (branch `fix/watchdog-new-key-grace`: `unseen-key-change`, and `forged-key-change` with the new-kid grace, D432); 2026-11-06 (branch `fix/google-key-hysteresis`: `retired-key-change`, `key-sync-stalled` and `updater-key-stolen` with the rollout hysteresis, D422); 2026-11-05 (branch `feat/deploy-check-all-workers`: the watchdog deploys through `run deploy`, stamped with the build id, D406); 2026-11-05 (branch `chore/ci-cost`: CI and the outside identity-JWKS probe turned off on testnet, D387); 2026-11-05 (branch `feat/coop-canary`: the `google-enforces-coop` incident, D386); 2026-11-05 (branch `chore/ci-cost`: the outside identity-JWKS probe runs every 3 hours, D383); 2026-11-05 (branch `chore/identity-probe-hourly`: the outside identity-JWKS probe runs hourly, D382); 2026-11-03 (branch `feat/email-login-8b`: `near-rpc-outage` impact, member paths confirmed on both RPCs, D263; before it branch `docs/consistency-pass`).
 
 One step-by-step guide for every watchdog alert kind and for every incident the watchdog does not raise. The admin
 portal's "Security & monitoring" view renders the same playbooks (`docs/batch-c-spec.md`), and every watchdog
@@ -74,6 +74,8 @@ alert kind means: `docs/operations.md` "Watchdog alerts (runbook)".
 | [Instant sign-in: reports held](#fingerprint-withdrawals-held) | critical | — |
 | [Instant sign-in: an app or a person used up the lookup budget](#lookup-budget-exhausted) | warning | — |
 | [Instant sign-in: a partner page was told to discard early addresses](#early-addresses-discarded) | warning | — |
+| [Instant sign-in: a wallet record Journear served doesn’t match the one on chain](#fingerprint-record-unverified) | warning | — |
+| [Instant sign-in: many more wallet records written in an hour than usual](#fingerprint-write-volume) | warning | — |
 | [Instant sign-in: stop sending addresses](#instant-signin-stop-sending) | critical | — |
 | [Instant sign-in: after a restore of the API’s database](#instant-signin-after-restore) | critical | — |
 | [Instant sign-in: the salt key leaked](#fingerprint-salt-key-leaked) | critical | — |
@@ -2418,6 +2420,86 @@ An `early_addresses_discarded` security event: a partner page was sent a wallet'
 - Note repeated causes in the decision log.
 
 **Refs:** [`docs/operations.md#instant-sign-in-hot-db-migration-0040-d982`](operations.md#instant-sign-in-hot-db-migration-0040-d982), [`docs/instant-signin-spec.md`](instant-signin-spec.md), D982 (`docs/decisions.md`) · **See also:** [fingerprint-mismatch](#fingerprint-mismatch), [instant-signin-stop-sending](#instant-signin-stop-sending)
+
+<a id="fingerprint-record-unverified"></a>
+
+### Instant sign-in: a wallet record Journear served doesn’t match the one on chain
+
+`fingerprint-record-unverified` · warning
+
+A `fingerprint_record_unverified` security event: in a sign-in's early check, both NEAR providers agreed on a wallet's record for a chain, and the record the API served for it (its address and salt) didn't match. The API's copy is not the one on chain: a bug, a bad restore of the API's database, or someone writing to it. Nothing wrong was shown: that chain simply got no early display, and the sign-in itself is unchanged.
+
+**Signals**
+
+- A `fingerprint_record_unverified` row in the admin's security events: the app, the scope and the chain. At most one per wallet and chain, ever; past 20 reports an hour for one app, one `burst` row for that app and hour instead (many wallets at once: a restore or a release). Only chains the vault's lookup actually served are taken; nothing is written while the environment's switch is off.
+
+**Impact**
+
+- One row: that wallet and chain get no early display until the record is put right or the generation is raised. Nothing else.
+- Several, or a `burst`: the API’s records may have been changed. If someone can write to the API’s database, other things in it are at risk too.
+- How urgent: today for one row; now for several or a burst.
+
+**Steps**
+
+1. **Many at once: stop first** (who: the Tech Lead). Switch the environment off, then look for a restore, a migration or a release around the first row’s time.
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:off --reason "<why>" --remote --yes
+   ```
+
+2. **After a restore** (who: the Tech Lead). Follow `instant-signin-after-restore`: records restored to an older state are the usual cause.
+
+3. **No restore, no release** (who: the Tech Lead). Treat it as a possible write to the API’s database: follow `api-or-cloudflare-compromised` and compare the record rows with the chain (`get_wallet_fingerprints` for the wallet’s path).
+
+**Verify**
+
+- No new rows after the cause is fixed; sign-ins of those wallets show early again after their records are made right (or after a generation raise).
+
+**Follow-ups**
+
+- Note the cause in the decision log.
+
+**Refs:** [`docs/operations.md#instant-sign-in-hot-db-migration-0040-d982`](operations.md#instant-sign-in-hot-db-migration-0040-d982), [`docs/security.md`](security.md), [`docs/instant-signin-spec.md`](instant-signin-spec.md), D982 (`docs/decisions.md`) · **See also:** [instant-signin-after-restore](#instant-signin-after-restore), [api-or-cloudflare-compromised](#api-or-cloudflare-compromised), [instant-signin-stop-sending](#instant-signin-stop-sending)
+
+<a id="fingerprint-write-volume"></a>
+
+### Instant sign-in: many more wallet records written in an hour than usual
+
+`fingerprint-write-volume` · warning
+
+A `fingerprint_write_volume` security event: in one clock hour more wallet records went on chain through the API than both 200 and five times the hourly average of the 24 hours before. Usually a partner's launch (many first sign-ins); it can also be a script making sign-ins to write records.
+
+**Signals**
+
+- A `fingerprint_write_volume` row in the admin's security events: the hour (`windowStart`), `records`, `baselinePerHour` and `threshold`. One per hour at most, written by the API's hourly run, and only while the environment's switch is on. Records written to the contract directly (not through the API) are not counted.
+
+**Impact**
+
+- A launch: none. Writes cost the relayer a little gas each; check its balance.
+- A script: each record needs a real sign-in, so it is real accounts signing in; the records themselves can only be right (the contract and the API check them).
+- How urgent: today.
+
+**Steps**
+
+1. **Which apps** (who: the Tech Lead). Compare with the apps’ sign-ins in the console for the same hour, and the Workers logs `fingerprint_write` lines for the hour.
+
+2. **A launch** (who: the Tech Lead). Nothing to do; check the relayer’s balance (`near-relay-balance-low`).
+
+3. **Not a launch** (who: the Tech Lead). Turn the app’s early addresses off, or the environment’s switch, while you look.
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:off --reason "<why>" --remote --yes
+   ```
+
+**Verify**
+
+- The next hours are back to the usual count.
+
+**Follow-ups**
+
+- If launches trip it often, change `RECORD_SPIKE_MIN` or `RECORD_SPIKE_FACTOR` (apps/api/src/fingerprints/volume.ts) and note it in the decision log.
+
+**Refs:** [`docs/operations.md#instant-sign-in-hot-db-migration-0040-d982`](operations.md#instant-sign-in-hot-db-migration-0040-d982), [`docs/instant-signin-spec.md`](instant-signin-spec.md), D982 (`docs/decisions.md`) · **See also:** [instant-signin-stop-sending](#instant-signin-stop-sending), [near-relay-balance-low](#near-relay-balance-low)
 
 <a id="instant-signin-stop-sending"></a>
 

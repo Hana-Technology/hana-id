@@ -27,6 +27,8 @@ import { HOME_FINGERPRINT_WITHDRAW_ENDPOINT, handleHomeFingerprintWithdraw } fro
 import { FINGERPRINT_CONFIRM_ENDPOINT, handleFingerprintConfirm } from './fingerprints/confirm.ts';
 import { FINGERPRINT_WRITE_ENDPOINT, handleFingerprintWrite } from './fingerprints/write.ts';
 import { EARLY_DISCARDED_ENDPOINT, handleEarlyDiscarded } from './fingerprints/discarded.ts';
+import { FINGERPRINT_UNVERIFIED_ENDPOINT, handleFingerprintUnverified } from './fingerprints/unverified.ts';
+import { checkRecordVolume } from './fingerprints/volume.ts';
 import { WALLET_LOOKUP_ENDPOINT, handleWalletLookup } from './fingerprints/lookup.ts';
 import { pruneFingerprintLogs } from './fingerprints/store.ts';
 import { FINGERPRINT_WITHDRAW_ENDPOINT, handleFingerprintWithdraw } from './fingerprints/withdraw.ts';
@@ -196,15 +198,16 @@ export default {
         if (request.method === 'POST') return await handleWalletRecord(request, env, requestId);
         return routeError(405, 'method_not_allowed', 'Method not allowed', requestId, { allow: 'POST, OPTIONS' });
       }
-      if (pathname === WALLET_LOOKUP_ENDPOINT || pathname === FINGERPRINT_WRITE_ENDPOINT || pathname === FINGERPRINT_CONFIRM_ENDPOINT || pathname === FINGERPRINT_WITHDRAW_ENDPOINT || pathname === EARLY_DISCARDED_ENDPOINT) {
+      if (pathname === WALLET_LOOKUP_ENDPOINT || pathname === FINGERPRINT_WRITE_ENDPOINT || pathname === FINGERPRINT_CONFIRM_ENDPOINT || pathname === FINGERPRINT_WITHDRAW_ENDPOINT || pathname === EARLY_DISCARDED_ENDPOINT || pathname === FINGERPRINT_UNVERIFIED_ENDPOINT) {
         // Vault only, like the wallet record (instant sign-in, D982): the lookup, the write, the confirm, the withdrawal
-        // and the "early addresses discarded" report.
+        // and the "early addresses discarded" and "unverified record" reports.
         if (request.method === 'OPTIONS') return vaultPreflight(request, env);
         if (request.method === 'POST') {
           if (pathname === WALLET_LOOKUP_ENDPOINT) return await handleWalletLookup(request, env, requestId, ctx);
           if (pathname === FINGERPRINT_WRITE_ENDPOINT) return await handleFingerprintWrite(request, env, requestId, ctx);
           if (pathname === FINGERPRINT_CONFIRM_ENDPOINT) return await handleFingerprintConfirm(request, env, requestId);
           if (pathname === FINGERPRINT_WITHDRAW_ENDPOINT) return await handleFingerprintWithdraw(request, env, requestId);
+          if (pathname === FINGERPRINT_UNVERIFIED_ENDPOINT) return await handleFingerprintUnverified(request, env, requestId);
           return await handleEarlyDiscarded(request, env, requestId);
         }
         return routeError(405, 'method_not_allowed', 'Method not allowed', requestId, { allow: 'POST, OPTIONS' });
@@ -340,8 +343,19 @@ export default {
           log({ event: 'fingerprint_logs_pruned', outcome: r ? 'ok' : 'error', code: r ? undefined : 'internal', pruned: r ? r.lookups + r.withdrawals : 0 }, r ? 'info' : 'warn');
         })
       : undefined;
+    // D982, the alerts piece: the hourly count of records written, a spike alerted once per hour; nothing while the
+    // env's switch is off. Never fails the run.
+    const recordVolume = isHourlyRun(controller.scheduledTime)
+      ? checkRecordVolume(env, controller.scheduledTime)
+          .then((r) => {
+            if (r === 'off') return;
+            log({ event: 'fingerprint_record_volume', outcome: r ? 'ok' : 'error', code: r ? (r.alerted ? 'spike' : undefined) : 'internal', records: r ? r.records : 0 }, r?.alerted ? 'warn' : r ? 'info' : 'warn');
+          })
+          .catch(() => log({ event: 'fingerprint_record_volume', outcome: 'error', code: 'internal' }, 'warn'))
+      : undefined;
     const [issuerKeys, vault, identity, guarded, drift, labels, labelDrift] = await Promise.allSettled(jobs);
     await fingerprintLogs;
+    await recordVolume;
     await evmRelayCheck;
     await nearBilling;
     await platformKeys;

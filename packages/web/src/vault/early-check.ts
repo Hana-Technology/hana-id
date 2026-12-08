@@ -14,13 +14,19 @@
 //     caller can keep `confirmed` ones for anything shown (decision 11, D988 call 3).
 // A first-ever sign-in (an own path both providers say was never opened) is "new". Everything else is "none".
 //
+// The one thing said aloud (D982, the alerts piece): a record the lookup served whose recomputed entry differs from the
+// entry BOTH providers agree on (or that can't be recomputed at all) means the API's copy of that record is not the one
+// on chain. Those chains go to `unverified` (once per check, chains only), for the vault's report to staff; the chain
+// still just counts as not passed. Never when the providers disagree or one has no entry (that is not the API's fault),
+// and never once the check is over (its salts are zeroed then).
+//
 // The time box: the whole check has EARLY_CHECK_TIMEOUT_MS (real time) and the lookup EARLY_LOOKUP_TIMEOUT_MS inside it
 // (the spec's "1 s, to tune", never retried); past either, no result. Reads are never retried here.
 //
 // SECURITY: nothing here logs anything. Salts are zeroed once hashed. The result's addresses are not verified by the
 // key: early-signin.ts wraps them so nothing in the vault can sign from, deposit to or record them.
 import { type IdentityRef, type IdentityView, bytesEqual, identityKeyHex, parseIdentityView } from '@hana-id/core';
-import { type FingerprintChain, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
+import { FINGERPRINT_CHAINS, type FingerprintChain, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
 import { type IndependentViews, type ViewRead, confirmPath } from '../path-check.ts';
 import { EARLY_DERIVATION_VERSION, type EarlyLookupAnswer, type EarlyRecordState, FINGERPRINTS_VIEW, type FingerprintsViewAnswer, fingerprintsViewArgs, parseFingerprintsView } from './early-wire.ts';
 import { type Timers, realTimers } from './runtime.ts';
@@ -85,6 +91,8 @@ export interface EarlyCheckInput {
   timers?: Timers;
   /** Ends the check early (the sign-in ended). */
   signal?: AbortSignal;
+  /** Chains whose served record both providers contradict (see the header): called at most once, never empty. */
+  unverified?(chains: FingerprintChain[]): void;
 }
 
 const pathOf = (scopeId: string, who: IdentityRef): string => `${scopeId}#${who.provider}#${who.sub}#0`;
@@ -227,6 +235,9 @@ async function check(i: EarlyCheckInput, views: IndependentViews, signal: AbortS
   if (vp.generation !== answer.generation || vs.generation !== answer.generation) return none('generation_differs');
 
   const chains: VerifiedChain[] = [];
+  const unverified: FingerprintChain[] = [];
+  // Over (timed out or aborted): the salts may be zeroed already, so nothing recomputed now could be told as unverified.
+  const live = !signal.aborted;
   for (const e of answer.entries) {
     const onP = vp.entries.get(e.chain);
     const onS = vs.entries.get(e.chain);
@@ -241,6 +252,14 @@ async function check(i: EarlyCheckInput, views: IndependentViews, signal: AbortS
     // Both providers' entries, each equal to the one recomputed here (constant time; the length is not secret).
     const pass = mine !== null && onP !== undefined && onS !== undefined && bytesEqual(mine, onP) && bytesEqual(mine, onS);
     if (pass) chains.push({ chain: e.chain, address: e.address, state: e.state });
+    else if (onP !== undefined && onS !== undefined && bytesEqual(onP, onS) && (mine === null || !bytesEqual(mine, onP))) unverified.push(e.chain);
+  }
+  if (live && unverified.length > 0) {
+    try {
+      i.unverified?.(FINGERPRINT_CHAINS.filter((c) => unverified.includes(c)));
+    } catch {
+      // A report never touches the check.
+    }
   }
   if (chains.length === 0) return none('no_chain_passed');
 

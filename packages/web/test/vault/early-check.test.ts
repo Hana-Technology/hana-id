@@ -273,6 +273,75 @@ describe('the early check’s time limits', { retry: 0 }, () => {
   });
 });
 
+describe('the "unverified record" report (the alerts piece)', { retry: 0 }, () => {
+  /** The check with a recorder for `unverified`. */
+  function reporting(o: Parameters<typeof setup>[0] = {}) {
+    const t = setup(o);
+    const told: string[][] = [];
+    t.input.unverified = (chains) => void told.push([...chains]);
+    return { ...t, told };
+  }
+
+  it('a served record (another address or another salt) both providers contradict, alike: those chains, in the fixed order, told once; the others still pass', async () => {
+    const answer = lookupAnswer(pathOf(ME), { addresses: { ...ADDR, near: OTHER.near } });
+    answer.entries[0]!.salt = new Uint8Array(32).fill(0xee);
+    const t = reporting({ answer });
+    t.world.record(pathOf(ME));
+    const r = await runEarlyCheck(t.input);
+    expect(r.kind === 'found' && r.chains.map((c) => c.chain)).toEqual(['evm']);
+    expect(t.told).toEqual([['stellar', 'near']]);
+  });
+
+  it('told even when no chain is left (the check has no result)', async () => {
+    const t = reporting({ answer: lookupAnswer(pathOf(ME), { addresses: OTHER }) });
+    t.world.record(pathOf(ME));
+    expect(await runEarlyCheck(t.input)).toEqual({ kind: 'none', why: 'no_chain_passed' });
+    expect(t.told).toEqual([[...FINGERPRINT_CHAINS]]);
+  });
+
+  it('never when every record passes, when the providers disagree, or when one has no entry for the chain (not the API’s copy at fault)', async () => {
+    const ok = reporting();
+    ok.world.record(pathOf(ME));
+    await runEarlyCheck(ok.input);
+    expect(ok.told).toEqual([]);
+    // The second provider has another entry for EVM, and none for NEAR; the served EVM and NEAR records are wrong too.
+    const t = reporting({ answer: lookupAnswer(pathOf(ME), { addresses: { ...ADDR, evm: OTHER.evm, near: OTHER.near } }) });
+    t.world.record(pathOf(ME));
+    const honest = t.world.prints.get(pathOf(ME))!;
+    t.s.lie = (m) => (m === 'get_wallet_fingerprints' ? { generation: 1, entries: honest.entries.filter((e) => e.chain !== 'near').map((e) => (e.chain === 'evm' ? { chain: 'evm', entry: new Array(32).fill(1) } : e)) } : undefined);
+    const r = await runEarlyCheck(t.input);
+    expect(r.kind === 'found' && r.chains.map((c) => c.chain)).toEqual(['stellar']);
+    expect(t.told).toEqual([]);
+  });
+
+  it('never for a check that stopped before its answers came (its salts are zeroed then): a late provider answer tells nothing', async () => {
+    const h = handTimers();
+    const t = reporting();
+    t.world.record(pathOf(ME));
+    let release!: (v: unknown) => void;
+    const held = new Promise((r) => (release = r));
+    const honest = () => t.world.prints.get(pathOf(ME))!;
+    t.s.lie = (m) => (m === 'get_wallet_fingerprints' ? held : undefined);
+    const run = runEarlyCheck({ ...t.input, timers: h.timers });
+    await new Promise((r) => setTimeout(r, 5));
+    h.fire(EARLY_CHECK_TIMEOUT_MS);
+    expect(await run).toEqual({ kind: 'none', why: 'timeout' });
+    release(honest());
+    await new Promise((r) => setTimeout(r, 5));
+    expect(t.told).toEqual([]);
+  });
+
+  it('a report that throws never touches the check', async () => {
+    const t = setup({ answer: lookupAnswer(pathOf(ME), { addresses: { ...ADDR, evm: OTHER.evm } }) });
+    t.world.record(pathOf(ME));
+    t.input.unverified = () => {
+      throw new Error('boom');
+    };
+    const r = await runEarlyCheck(t.input);
+    expect(r.kind === 'found' && r.chains.map((c) => c.chain)).toEqual(['stellar', 'near']);
+  });
+});
+
 describe('sharedViews', { retry: 0 }, () => {
   it('one request per provider, method and arguments; a failure is shared, never unhandled', async () => {
     let n = 0;

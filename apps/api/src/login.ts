@@ -13,6 +13,7 @@ import { type Ctx, appGate, appQuota, chainGate, chainGateResponse, checkClientS
 import { readJson } from './http.ts';
 import { type LinkRefusal, autoLinkRoot, checkKey, precheckAutoLink } from './link-precheck.ts';
 import { sessionSupportId } from './directory/store.ts';
+import { GOOGLE_PROVIDER } from './issuer-keys.ts';
 import { inBackground, syncAfterLogin } from './directory/sync.ts';
 import { recordKeyExport } from './mainnet-demo.ts';
 import { getAccount, getIdentity } from './link-views.ts';
@@ -32,7 +33,7 @@ import { ckdPayload, linkedCkdPayload, sessionNonce, sessionNoncePreimage, verif
 import { claimCounter } from './session-use.ts';
 import { beginUsage, finishUsageOnThrow, notePath } from './usage/event.ts';
 import { type Checked, type CreateSessionRequest, MAX_BODY, isError, isToken, toCreateSession, toDeriveKey } from './validate.ts';
-import { forgetSession, getConfig, sessionKeyInUse } from './views.ts';
+import { forgetSession, getConfig, sessionKeyInUse, warmLoginViews } from './views.ts';
 
 export const LOGIN_ENDPOINT = '/v1/login';
 /**
@@ -155,6 +156,11 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
   const call = toLogin(parsed.body, app.scope_id, now);
   if (isError(call)) return reject(ctx, 400, 'bad_request', call.error);
   const req = call.request;
+  // D979: the views the checks below read that take nothing from the request (`get_config`; Google's keys active on
+  // chain, `get_issuer`), started now so they run beside the token check (views.ts warmLoginViews). Every read that
+  // takes request input (the client's scope, the session key, the identity's standing) still starts only once the
+  // token and its nonce passed, and nothing is relayed or counted against the app's quota before every check (D100).
+  warmLoginViews(env, exec, GOOGLE_PROVIDER);
 
   // 4. A genuine, unexpired token, carrying only allow-listed claims, whose nonce commits to this session in this app's
   //    scope on this signer: a Google ID token, or an email token for an app with email on (login-token.ts). A link

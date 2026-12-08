@@ -69,19 +69,43 @@ describe('GET /v1/app (batch B)', () => {
     expect(await body(res)).not.toHaveProperty('timings');
   });
 
-  it('reads get_config only when the scope needs a shared client, after get_scope', async () => {
+  it('D979: reads get_config beside get_scope; it counts only when the scope needs a shared client', async () => {
     clearViewCaches();
     const app = await seedApp();
     const own = newAud();
     const near = chain({ [own]: app.scope });
     near.views.get_scope = (a) => ({ id: a.scope_id, owners: [], clients: [['google', own]], pending: [], action_nonce: 0, allow_shared: true });
     expect(await body(await get(appHeaders(app)))).toMatchObject({ google: { clientId: own, mode: 'own' } });
-    expect(near.viewCalls.map((c) => c.method)).toEqual(['get_scope']);
+    expect(near.viewCalls.map((c) => c.method)).toEqual(['get_scope', 'get_config']);
+    // The app's own client: a get_config that can't be read changes nothing.
+    clearViewCaches();
+    near.viewCalls.length = 0;
+    near.views.get_config = () => {
+      throw new Error('config view down');
+    };
+    const res = await get(appHeaders(app));
+    expect(res.status).toBe(200);
+    expect(await body(res)).toMatchObject({ google: { clientId: own, mode: 'own' } });
     clearViewCaches();
     const shared = newAud();
     const other = chain({}, { shared: [shared], allowShared: [app.scope] });
     expect(await body(await get(appHeaders(app)))).toMatchObject({ google: { clientId: shared, mode: 'shared' } });
     expect(other.viewCalls.map((c) => c.method)).toEqual(['get_scope', 'get_config']);
+  });
+
+  it('D979: get_scope failing is 502 near_unavailable whatever get_config does, and both are settled first', async () => {
+    clearViewCaches();
+    const app = await seedApp();
+    const near = chain({}, { allowShared: [app.scope] });
+    near.views.get_scope = () => {
+      throw new Error('scope view down');
+    };
+    near.views.get_config = () => {
+      throw new Error('config view down');
+    };
+    const res = await get(appHeaders(app));
+    expect([res.status, (await body(res)).code]).toEqual([502, 'near_unavailable']);
+    expect(near.viewCalls.map((c) => c.method).sort()).toEqual(['get_config', 'get_scope']);
   });
 
   it('a get_config that fails is 502 when the shared client is needed; an email-only app never uses it', async () => {

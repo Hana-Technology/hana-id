@@ -1,11 +1,13 @@
 // Where a session's identity stands before a session-opening relay (/v1/sessions, /v1/login; batch 6 review M1, L5):
 // a pending member's session can only panic on chain (`Sign-in method link is pending`), so it is refused here, and the
 // derivation path a member's session opens is its account root's, not its own (exports and the usage uid key on it).
-// Read only once links can exist (`get_config().links_open`, cached): on a contract before v3, or before the owner
-// accepted the pre-v3 wallets, no identity is a member and nothing extra is read. Fails open (the identity's own path,
+// Used only once links can exist (`get_config().links_open`, cached): on a contract before v3, or before the owner
+// accepted the pre-v3 wallets, no identity is a member (its `get_identity`, read beside `get_config` since D979, is
+// then dropped unused). Fails open (the identity's own path,
 // not pending) when the view can't be read: this only saves gas, the contract decides.
 import type { Env } from './env.ts';
 import { getIdentity } from './link-views.ts';
+import { settle } from './settle.ts';
 import { getConfig } from './views.ts';
 
 export interface SessionStanding {
@@ -29,9 +31,14 @@ export interface SessionStanding {
 
 export async function sessionStanding(env: Env, scopeId: string, provider: string, sub: string, keyIndex: number): Promise<SessionStanding> {
   const own: SessionStanding = { pending: false, path: `${scopeId}#${provider}#${sub}#${keyIndex}`, confirmed: true };
+  // D979: `get_identity` is read beside `get_config` (it takes only the verified token's `sub`, which the caller passes);
+  // its answer, or its failure, counts only once `get_config` says links are open, as when it was read after.
+  const viewRead = settle(getIdentity(env, scopeId, provider, sub));
   try {
     if (!(await getConfig(env)).links_open) return own;
-    const view = await getIdentity(env, scopeId, provider, sub);
+    const read = await viewRead;
+    if (!read.ok) throw read.error;
+    const view = read.value;
     if (view.status === 'pending') return { ...own, pending: true };
     if (view.status === 'member' && view.root) {
       return { pending: false, path: `${scopeId}#${view.root.provider}#${view.root.sub}#${keyIndex}`, confirmed: true, member: { root: view.root, effectiveAtMs: view.effectiveAtMs } };

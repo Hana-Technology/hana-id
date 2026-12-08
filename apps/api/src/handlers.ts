@@ -1,6 +1,7 @@
 // Request handlers: app endpoints (publishable key + origin), owner actions (OIDC proof in args), health.
 import { type DeliveredLabel, deliveredLabels } from './labels/deliver.ts';
 import { type OtherApps, readOtherApps } from './other-apps.ts';
+import { type Settled, settle } from './settle.ts';
 import { identityRoot } from '@hana-id/core/identity';
 import { appIdentityEmail } from './identity/email.ts';
 import { JwksUnavailableError } from '@hana-id/oidc';
@@ -174,13 +175,7 @@ export function lapRelay(ctx: Ctx, result: RelayResult): void {
   }
 }
 
-type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
-/** Never rejects, so a check started early and then not needed can't become an unhandled rejection. */
-export const settle = <T>(p: Promise<T>): Promise<Settled<T>> =>
-  p.then(
-    (value) => ({ ok: true as const, value }),
-    (error: unknown) => ({ ok: false as const, error }),
-  );
+export { settle };
 
 /**
  * The request's own timings, as a pk_test_ app's response carries them (docs/api.md "Timings"): `totalMs` since the
@@ -354,10 +349,12 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
   const { app } = gate;
   ctx.exposeTimings = isTestApp(app);
   // The D1 rows and the registry views don't depend on each other, so they run side by side (phases `settings` and
-  // `chain`, each from the gate's end to its own answer). `get_config` is read only when the scope says a shared
-  // client is needed (no web client of the app's own, no Google client in the scope, shared login allowed), right
-  // after `get_scope`. Both reads are awaited before any answer, on every path: an unawaited read could be cancelled
-  // with the request and leave getConfig's shared in-flight promise unsettled for the isolate's later requests.
+  // `chain`, each from the gate's end to its own answer). D979: `get_config` is read beside `get_scope` (no input from
+  // the request, cached 60 s); its answer, or its failure, counts only when the scope says a shared client is needed
+  // (no web client of the app's own, no Google client in the scope, shared login allowed), and `get_scope`'s failure
+  // is the answer first, as when `get_config` was read after it. Both reads are awaited before any answer, on every
+  // path: an unawaited read could be cancelled with the request and leave getConfig's shared in-flight promise
+  // unsettled for the isolate's later requests.
   const from = Date.now();
   const timed = <T>(phase: string, p: Promise<T>): Promise<Settled<T>> =>
     settle(p).then((r) => {
@@ -371,10 +368,12 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
   const web = app.google_web_client_id;
   const chainRead = timed(
     'chain',
-    getScope(env, app.scope_id).then(async (scope) => {
+    Promise.all([settle(getScope(env, app.scope_id)), settle(getConfig(env))]).then(([read, config]) => {
+      if (!read.ok) throw read.error;
+      const scope = read.value;
       const needsShared = scope !== null && web === null && scope.allow_shared && !scope.clients.some(([p]) => p === 'google');
-      // Settled here: its failure counts only where the shared client is used (an email-only app never uses it).
-      return { scope, config: needsShared ? await settle(getConfig(env)) : null };
+      // Settled: its failure counts only where the shared client is used (an email-only app never uses it).
+      return { scope, config: needsShared ? config : null };
     }),
   );
   // The mainnet demo's prices (D436), beside the chain read, only once the app is known to have the demo on: a CoinGecko

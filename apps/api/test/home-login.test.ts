@@ -805,12 +805,12 @@ describe('Home shape and pool rules', () => {
     near.clients[OWN] = 'other';
     fresh();
     const e = env;
-    expect(await checkHomeClientScope(e, 'google', EXIT, scope, Date.now())).toBeNull();
+    expect(await checkHomeClientScope(e, 'google', EXIT, scope, Date.now(), undefined)).toBeNull();
     near.missingScopes.add(scope);
     fresh();
-    expect(await checkHomeClientScope(e, 'google', EXIT, scope, Date.now())).toMatchObject({ code: 'unknown_scope' });
+    expect(await checkHomeClientScope(e, 'google', EXIT, scope, Date.now(), undefined)).toMatchObject({ code: 'unknown_scope' });
     // A partner-held client is not an exit client: it stays bound to its scope.
-    expect(await checkHomeClientScope(e, 'google', OWN, 'mine', Date.now())).toMatchObject({ code: 'scope_mismatch' });
+    expect(await checkHomeClientScope(e, 'google', OWN, 'mine', Date.now(), undefined)).toMatchObject({ code: 'scope_mismatch' });
   });
 
   it('the Home pool relays exactly create_session_and_derive, keyed by its own object name', () => {
@@ -1178,7 +1178,7 @@ describe('POST /v1/home/login: email (H10, D463, D485)', () => {
     fresh();
     const closed = named('cls');
     near.clients[OWN] = closed;
-    expect(await checkHomeClientScope(env, 'email', HOME_EMAIL_AUDIENCE, closed, Date.now())).toBeNull();
-    expect(await checkClientScope(env, 'email', HOME_EMAIL_AUDIENCE, closed, Date.now())).not.toBeNull();
+    expect(await checkHomeClientScope(env, 'email', HOME_EMAIL_AUDIENCE, closed, Date.now(), undefined)).toBeNull();
+    expect(await checkClientScope(env, 'email', HOME_EMAIL_AUDIENCE, closed, Date.now(), undefined)).not.toBeNull();
   });
 });

@@ -72,8 +72,9 @@ describe('POST /v1/sessions', () => {
     const exec = { waitUntil: (p: Promise<unknown>) => void pending.push(p), passThroughOnException: () => undefined, props: {} } as unknown as ExecutionContext;
     const res = await call('/v1/sessions', { headers: appHeaders(app), body: await sessionBody(app.scope, aud), exec });
     expect(res.status).toBe(200);
-    // The JWKS fetch and the token's kid (key lead time, key-observations.ts), then usage: all after the response.
-    expect(pending).toHaveLength(3);
+    // The JWKS fetch and the token's kid (key lead time, key-observations.ts), the scope check's early reads (D983:
+    // settled under waitUntil), then usage: all after the response.
+    expect(pending).toHaveLength(4);
     expect(usage(app.id)).toEqual([]);
     await Promise.all(pending);
     expect(usage(app.id)).toEqual(['session ok']);

@@ -4,7 +4,7 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkClientScope } from '../src/handlers.ts';
-import { clearViewCaches } from '../src/views.ts';
+import { clearViewCaches, getConfig } from '../src/views.ts';
 import { type Chain, call, appHeaders, chain, seedApp, sessionBody, uid } from './helpers.ts';
 
 beforeEach(() => clearViewCaches());
@@ -13,7 +13,7 @@ afterEach(() => vi.restoreAllMocks());
 const SHARED = 'hana-shared.apps.googleusercontent.com';
 const newAud = (): string => `${uid()}.apps.googleusercontent.com`;
 const scopeId = (): string => `s${uid().replace(/[^a-z0-9]/gu, '')}`.slice(0, 40);
-const check = (aud: string, appScope: string): ReturnType<typeof checkClientScope> => checkClientScope(env, 'google', aud, appScope, Date.now());
+const check = (aud: string, appScope: string, exec?: ExecutionContext): ReturnType<typeof checkClientScope> => checkClientScope(env, 'google', aud, appScope, Date.now(), exec);
 const methods = (near: Chain): string[] => near.viewCalls.map((c) => c.method);
 /** Waits (a few event-loop turns) until `near` has received a call to `method`. */
 async function until(near: Chain, method: string): Promise<boolean> {
@@ -158,12 +158,13 @@ describe('D983: an early read is dropped or made again, never changing the answe
     await settleLeftovers();
   });
 
-  it('get_config failing early is read again where the sequential check read it', async () => {
+  it('get_config failing before scope_for_client answered is read again where the sequential check read it', async () => {
     const app = scopeId();
     const near = chain({}, { shared: [SHARED], allowShared: [app] });
     failFirst(near, 'get_config', 1);
+    near.onView = (method) => (method === 'scope_for_client' ? new Promise<void>((r) => setTimeout(r, 30)) : undefined);
     expect(await check(SHARED, app)).toBeNull();
-    expect(methods(near).filter((m) => m === 'get_config').length).toBeGreaterThanOrEqual(2);
+    expect(methods(near).filter((m) => m === 'get_config')).toHaveLength(2);
     // Failing both times: its failure is the answer, after scope_for_client's miss (as before).
     clearViewCaches();
     near.viewCalls.length = 0;
@@ -175,40 +176,97 @@ describe('D983: an early read is dropped or made again, never changing the answe
     const own = newAud();
     near.clients[own] = app;
     expect(await check(own, app)).toBeNull();
+    await settleLeftovers();
   });
 
-  it('get_scope failing early is read again; failing again, its failure is the answer', async () => {
+  it('get_scope failing before scope_for_client answered is read again; failing again, its failure is the answer', async () => {
     const app = scopeId();
     const near = chain({}, { shared: [SHARED], allowShared: [app] });
     failFirst(near, 'get_scope', 1);
+    near.onView = (method) => (method === 'scope_for_client' ? new Promise<void>((r) => setTimeout(r, 30)) : undefined);
     expect(await check(SHARED, app)).toBeNull();
-    expect(methods(near).filter((m) => m === 'get_scope').length).toBeGreaterThanOrEqual(2);
+    expect(methods(near).filter((m) => m === 'get_scope')).toHaveLength(2);
     clearViewCaches();
     near.views.get_scope = () => {
       throw new Error('scope down');
     };
     await expect(check(SHARED, app)).rejects.toThrow();
+    await settleLeftovers();
   });
 
-  it('a request ending on scope_for_client’s answer leaves the dropped get_scope settled (no unhandled rejection)', async () => {
+  it('a request ending on scope_for_client’s answer does not wait on get_config, and hands it to waitUntil', async () => {
     const app = scopeId();
-    const near = chain({ [SHARED]: 'sother' }, { shared: [SHARED], allowShared: [app] });
+    const own = newAud();
+    const near = chain({ [own]: app }, { shared: [SHARED], allowShared: [app] });
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
-    near.onView = (method) => (method === 'get_scope' ? held : undefined);
-    near.views.get_scope = () => {
-      throw new Error('scope down');
-    };
-    const unhandled: unknown[] = [];
-    const onUnhandled = (e: unknown): void => void unhandled.push(e);
-    globalThis.addEventListener?.('unhandledrejection', onUnhandled);
-    try {
-      expect((await check(SHARED, app))?.code).toBe('scope_mismatch');
-      release();
-      await new Promise((r) => setTimeout(r, 20));
-      expect(unhandled).toEqual([]);
-    } finally {
-      globalThis.removeEventListener?.('unhandledrejection', onUnhandled);
-    }
+    near.onView = (method) => (method === 'get_config' ? held : undefined);
+    const pending: Promise<unknown>[] = [];
+    const exec = { waitUntil: (p: Promise<unknown>) => void pending.push(p), passThroughOnException: () => undefined, props: {} } as unknown as ExecutionContext;
+    const answer = await Promise.race([check(own, app, exec), new Promise<'waited'>((r) => setTimeout(() => r('waited'), 1_000))]);
+    expect(answer).toBeNull();
+    // The isolate's shared get_config read is still in flight: the request's waitUntil holds it until it settles.
+    expect(pending).toHaveLength(1);
+    let settled = false;
+    void pending[0]!.then(() => (settled = true));
+    await settleLeftovers();
+    expect(settled).toBe(false);
+    release();
+    await pending[0];
+    expect(settled).toBe(true);
+  });
+});
+
+/**
+ * D983 after the security review of PR 241: a failing early read is never slower to fail than the sequential read.
+ * It is read again only when it had already failed by the moment the sequential code would have started it;
+ * failing later, its failure is the answer. (Times are real but short: SLOW ms per held view.)
+ */
+describe('D983: the slowest failure is no slower than before', () => {
+  const SLOW = 300;
+  /** `method`'s answer comes after `ms` as a failure (a hanging provider that finally gives up). */
+  const failsAfter = (near: Chain, method: string, ms: number): void => {
+    const before = near.onView;
+    near.onView = (m, a) => (m === method ? new Promise<void>((_, reject) => setTimeout(() => reject(new Error(`${method} timed out`)), ms)) : before?.(m, a));
+  };
+  const count = (near: Chain, method: string): number => methods(near).filter((m) => m === method).length;
+
+  it('get_scope hanging, then failing after scope_for_client answered: its failure, after one read (no re-read)', async () => {
+    const app = scopeId();
+    const near = chain({}, { shared: [SHARED], allowShared: [app] });
+    await getConfig(env); // cached: get_scope starts with scope_for_client, as on a warm isolate
+    near.viewCalls.length = 0;
+    failsAfter(near, 'get_scope', SLOW);
+    const t = Date.now();
+    await expect(check(SHARED, app)).rejects.toThrow();
+    const elapsed = Date.now() - t;
+    expect(count(near, 'get_scope')).toBe(1);
+    // About one hanging read, as before D983 (scope_for_client, the cached config, then get_scope): not two.
+    expect(elapsed).toBeGreaterThanOrEqual(SLOW - 20);
+    expect(elapsed).toBeLessThan(2 * SLOW - 50);
+  });
+
+  it('get_config hanging, then failing after scope_for_client answered: its failure, after one read (no re-read)', async () => {
+    const app = scopeId();
+    const near = chain({}, { shared: [SHARED], allowShared: [app] });
+    failsAfter(near, 'get_config', SLOW);
+    const t = Date.now();
+    await expect(check(SHARED, app)).rejects.toThrow();
+    const elapsed = Date.now() - t;
+    expect(count(near, 'get_config')).toBe(1);
+    expect(count(near, 'get_scope')).toBe(0);
+    expect(elapsed).toBeGreaterThanOrEqual(SLOW - 20);
+    expect(elapsed).toBeLessThan(2 * SLOW - 50);
+  });
+
+  it('a hanging get_scope never delays an answer scope_for_client gives', async () => {
+    const app = scopeId();
+    const near = chain({ [SHARED]: 'sother' }, { shared: [SHARED], allowShared: [app] });
+    await getConfig(env);
+    failsAfter(near, 'get_scope', SLOW);
+    const t = Date.now();
+    expect((await check(SHARED, app))?.code).toBe('scope_mismatch');
+    expect(Date.now() - t).toBeLessThan(SLOW / 2);
+    await new Promise((r) => setTimeout(r, SLOW + 20));
   });
 });

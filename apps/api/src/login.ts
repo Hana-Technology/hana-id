@@ -256,10 +256,10 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     // 5. Scope, session key, and governance (not paused; the token's kid active on chain, not still in its
     //    issuer-key delay), side by side (all read the chain).
     const [scope, inUse, gov, linkScope, standing] = await Promise.all([
-      settle(checkClientScope(env, token.provider, token.aud, app.scope_id, now)),
+      settle(checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec)),
       settle(sessionKeyInUse(env, req.sessionPublicKey, now)),
       chainGate(env, token.kid === null ? null : { provider: token.provider, kid: token.kid }, requestId),
-      link ? settle(checkClientScope(env, link.provider, link.aud, app.scope_id, now)) : Promise.resolve(null),
+      link ? settle(checkClientScope(env, link.provider, link.aud, app.scope_id, now, exec)) : Promise.resolve(null),
       standingRead,
     ]);
     notePath(ctx, standing.path);

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { emailSub, normalizeEmail } from '@hana-id/email';
 import { sha256 } from '../src/bytes.ts';
 import { autoLinkPreimage, identityKey, nonceOf, sessionPreimage } from '../src/layouts.ts';
-import { earlyScopeFor, plantEarlyScope } from '../src/handlers.ts';
+import { rememberScope, rememberedScope } from '../src/early-scope.ts';
 import { IP_MATCH_LIMITS } from '../src/limits.ts';
 import {
   GOOGLE_CLIENT,
@@ -667,9 +667,11 @@ describe('D983: the scope read starts beside the app lookup', () => {
     const h = await harness({ env: { ...env, ENV_NAME: `t-${uid()}`, API: binding } });
     const reads: { scopeId: string; lookups: number }[] = [];
     const scope = h.chain.scope.bind(h.chain);
-    const failing = { left: 0, always: false };
+    const failing = { left: 0, always: false, afterMs: 0, hang: false };
     h.chain.scope = async (scopeId: string) => {
       reads.push({ scopeId, lookups: state.lookups });
+      if (failing.hang) await new Promise(() => {});
+      if (failing.afterMs > 0) await new Promise((r) => setTimeout(r, failing.afterMs));
       if (failing.always || failing.left > 0) {
         failing.left = Math.max(0, failing.left - 1);
         throw new (await import('../src/chain.ts')).ChainUnavailable('down');
@@ -696,7 +698,7 @@ describe('D983: the scope read starts beside the app lookup', () => {
     expect(first.res.status).toBe(200);
     // The first time: nothing remembered, so the scope is read after the lookup answered (the gate, then the check).
     expect(reads[0]).toEqual({ scopeId: app.scope, lookups: 1 });
-    expect(earlyScopeFor(app.pk)).toBe(app.scope);
+    expect(rememberedScope(app.pk)).toBe(app.scope);
     reads.length = 0;
     const release = hold(state);
     const second = match(h, app, gAccount(`e${uid()}@gmail.com`));
@@ -716,28 +718,75 @@ describe('D983: the scope read starts beside the app lookup', () => {
     // Another scope, with no email client: had its answer been used, the gate would say 409 no_email_client.
     const other = `s${uid().replace(/[^a-z0-9]/gu, '')}`.slice(0, 40);
     h.chain.addScope(other, { email: false });
-    plantEarlyScope(app.pk, other);
+    rememberScope(app.pk, other);
     const r = await match(h, app, gAccount(`m${uid()}@gmail.com`));
     expect(r.res.status).toBe(200);
     expect(reads.map((x) => x.scopeId)).toEqual([other, app.scope, app.scope]);
     expect(reads[0]!.lookups).toBe(1);
     // The memory now follows the lookup.
-    expect(earlyScopeFor(app.pk)).toBe(app.scope);
+    expect(rememberedScope(app.pk)).toBe(app.scope);
   });
 
-  it('the same answers when the early read fails: read again; failing again, 502 near_unavailable as before', async () => {
-    const { h, reads, failing } = await setup();
+  it('an early read that failed before the lookup answered is read again; failing again, 502 near_unavailable as before', async () => {
+    const { h, state, reads, failing } = await setup();
     const app = await seedApp(h);
-    plantEarlyScope(app.pk, app.scope);
+    rememberScope(app.pk, app.scope);
     failing.left = 1;
-    const ok = await match(h, app, gAccount(`f${uid()}@gmail.com`));
+    const release = hold(state);
+    const pending = match(h, app, gAccount(`f${uid()}@gmail.com`));
+    for (let i = 0; i < 100 && reads.length === 0; i++) await tick();
+    await tick();
+    release();
+    const ok = await pending;
     expect(ok.res.status).toBe(200);
     expect(reads.slice(0, 2).map((x) => x.scopeId)).toEqual([app.scope, app.scope]);
     failing.always = true;
     const down = await match(h, app, gAccount(`f${uid()}@gmail.com`));
     expect([down.res.status, down.body.code]).toEqual([502, 'near_unavailable']);
     // A gate that didn't pass forgets the key.
-    expect(earlyScopeFor(app.pk)).toBeUndefined();
+    expect(rememberedScope(app.pk)).toBeUndefined();
+  });
+
+  it('after the security review of PR 241: an early read failing after the lookup answered is the answer, not read again (no slower than before)', async () => {
+    const SLOW = 300;
+    const { h, reads, failing } = await setup();
+    const app = await seedApp(h);
+    rememberScope(app.pk, app.scope);
+    failing.afterMs = SLOW;
+    failing.always = true;
+    const t = Date.now();
+    const down = await match(h, app, gAccount(`s${uid()}@gmail.com`));
+    const elapsed = Date.now() - t;
+    expect([down.res.status, down.body.code]).toEqual([502, 'near_unavailable']);
+    // One hanging read, as when the scope was read after the lookup: not a second one after it.
+    expect(reads).toHaveLength(1);
+    expect(elapsed).toBeGreaterThanOrEqual(SLOW - 20);
+    expect(elapsed).toBeLessThan(2 * SLOW - 50);
+  });
+
+  it('a refusal by the lookup answers at once, without waiting on a hanging early read', async () => {
+    const { h, reads, failing } = await setup();
+    const app = await seedApp(h);
+    rememberScope(app.pk, app.scope);
+    await env.API_TEST_DB.prepare('UPDATE apps SET suspended_by = 4 WHERE id = ?1').bind(app.id).run();
+    failing.hang = true;
+    const refused = await Promise.race([match(h, app, gAccount(`h${uid()}@gmail.com`)), new Promise<'waited'>((r) => setTimeout(() => r('waited'), 1_000))]);
+    expect(refused).not.toBe('waited');
+    const r = refused as Awaited<ReturnType<typeof match>>;
+    expect([r.res.status, r.body.code]).toEqual([403, 'app_suspended']);
+    expect(reads).toHaveLength(1);
+    expect(rememberedScope(app.pk)).toBeUndefined();
+  });
+
+  it('409 no_email_client keeps its answer and forgets the key', async () => {
+    const { h, reads } = await setup();
+    const app = await seedApp(h);
+    rememberScope(app.pk, app.scope);
+    h.chain.addScope(app.scope, { email: false });
+    const r = await match(h, app, gAccount(`c${uid()}@gmail.com`));
+    expect([r.res.status, r.body.code]).toEqual([409, 'no_email_client']);
+    expect(reads).toEqual([{ scopeId: app.scope, lookups: 1 }]);
+    expect(rememberedScope(app.pk)).toBeUndefined();
   });
 
   it('refusals by the lookup keep their answers, and each forgets the key: one early read at most, then none', async () => {
@@ -757,7 +806,7 @@ describe('D983: the scope read starts beside the app lookup', () => {
       expect([refused.res.status, refused.body.code], label).toEqual([status, code]);
       // The one early read (dropped, settled), started beside the lookup that refused.
       expect(reads, label).toEqual([{ scopeId: app.scope, lookups: state.lookups }]);
-      expect(earlyScopeFor(app.pk), label).toBeUndefined();
+      expect(rememberedScope(app.pk), label).toBeUndefined();
       reads.length = 0;
       const again = await match(h, app, gAccount(`g${uid()}@gmail.com`));
       expect([again.res.status, again.body.code], label).toEqual([status, code]);
@@ -769,7 +818,7 @@ describe('D983: the scope read starts beside the app lookup', () => {
   it('nothing early before the per-IP limit or the key’s shape, or for a key not remembered', async () => {
     const { h, state, reads } = await setup();
     const app = await seedApp(h);
-    plantEarlyScope(app.pk, app.scope);
+    rememberScope(app.pk, app.scope);
     const ip = `192.0.2.${Math.floor(Math.random() * 200) + 20}`;
     const commitment = sessionCommitment(app.scope, h.clock.now).json;
     // Fill the IP's window with requests refused at the key's shape (after the limit counted them): no lookup, no read.
@@ -801,7 +850,7 @@ describe('D983: the scope read starts beside the app lookup', () => {
   it('only google-match reads early: start’s gate, for a remembered key, reads the scope after its lookup', async () => {
     const { h, state, reads } = await setup();
     const app = await seedApp(h);
-    plantEarlyScope(app.pk, app.scope);
+    rememberScope(app.pk, app.scope);
     const release = hold(state);
     const pending = h.call('/v1/email/start', { pk: app.pk, email: `s${uid()}@gmail.com`, purpose: 'session', commitment: sessionCommitment(app.scope, h.clock.now).json });
     for (let i = 0; i < 100 && state.lookups === 0; i++) await tick();

@@ -12,6 +12,7 @@ import { emailSub, isDisposableDomain, isGoogleHosted, normalizeEmail, sealEmail
 import type { PartnerClientProof } from '@hana-id/console-core';
 import { HOME_EMAIL_AUDIENCE } from '@hana-id/core/home';
 import { ApiUnavailable, type IssuerApp, appById, appByKey, isPublishableKey, scopeHasEmailApp } from './apps.ts';
+import { forgetScope, rememberScope, rememberedScope, startEarly, useEarly } from './early-scope.ts';
 import type { ChallengeRecord, TicketRecord } from './challenge.ts';
 import { type ChallengeId, decryptEmail, encryptEmail, newChallengeId, parseChallengeId } from './challenge-id.ts';
 import { ChainUnavailable } from './chain.ts';
@@ -194,23 +195,28 @@ const valueOf = <T>(r: Settled<T>): T => {
  * The app behind `pk` (an unrevoked or in-grace key of an undeleted app, apps.ts), with email on: active (no
  * suspension bit), `login_methods` lists email, and its scope holds the email client
  * `("email", "email:" + scope_id)` on chain (cached 60 s). `earlyScope` (google-match only, D983): the scope read may
- * start beside the lookup, from `earlyScopes`; the checks, their order and their answers are the same.
+ * start beside the lookup, for the scope id remembered for `pk` (early-scope.ts); the checks, their order and their
+ * answers are the same, and a failing early read is never slower to fail than the read made after the lookup.
  */
 async function emailApp(ctx: Ctx, pk: unknown, opts: { earlyScope?: boolean } = {}): Promise<{ ok: true; app: IssuerApp } | { ok: false; response: Response }> {
   if (!isPublishableKey(pk)) return { ok: false, response: fail(ctx, 401, 'invalid_key', 'Unknown publishable key') };
   // D983 (google-match only): the scope this key's app had when its gate last passed here starts reading beside the
   // lookup. The lookup still decides everything; the early answer is used only for the very scope id the lookup names.
-  const remembered = opts.earlyScope ? earlyScopes.get(pk) : undefined;
-  const early = remembered === undefined ? null : { scopeId: remembered, read: settled(Promise.resolve().then(() => ctx.deps.chain.scope(remembered))) };
+  // A refusal answers without waiting for it (the read is left to finish on its own: `chain.scope` shares no read in
+  // flight with other requests, so nothing else waits on it).
+  const remembered = opts.earlyScope ? rememberedScope(pk) : undefined;
+  const early = remembered === undefined ? null : { scopeId: remembered, read: startEarly(() => ctx.deps.chain.scope(remembered)) };
   let passed: string | null = null;
   try {
     const app = await appByKey(ctx.deps.env.API, pk);
+    // The moment the sequential code started the scope read: an early read that had already failed is read again;
+    // one that fails later is the answer (it comes no later than that read's failure would have).
+    const failedBefore = early?.read.failedYet() ?? false;
     if (!app) return { ok: false, response: fail(ctx, 401, 'invalid_key', 'Unknown publishable key') };
     if (!app.active) return { ok: false, response: fail(ctx, 403, 'app_suspended', 'The app is suspended') };
     if (!app.emailOn) return { ok: false, response: fail(ctx, 403, 'email_not_enabled', 'Email login is not enabled for this app') };
-    // The early answer counts only for the scope the lookup names, and only if it was read: else the read as before.
-    const earlyAnswer = early && early.scopeId === app.scopeId ? await early.read : null;
-    const scope = earlyAnswer?.ok ? earlyAnswer.value : await ctx.deps.chain.scope(app.scopeId);
+    const scope =
+      early && early.scopeId === app.scopeId ? await useEarly(early.read, failedBefore, () => ctx.deps.chain.scope(app.scopeId)) : await ctx.deps.chain.scope(app.scopeId);
     if (!scope?.clients.some(([p, a]) => p === EMAIL_PROVIDER && a === `email:${app.scopeId}`)) return { ok: false, response: fail(ctx, 409, 'no_email_client', 'The app’s scope has no email client on chain') };
     passed = app.scopeId;
     return { ok: true, app };
@@ -218,33 +224,11 @@ async function emailApp(ctx: Ctx, pk: unknown, opts: { earlyScope?: boolean } = 
     // Remembered only after a gate that passed; any refusal or failure forgets the key, so a key whose app was
     // suspended, deleted or turned off starts at most one early read here before it is forgotten.
     if (opts.earlyScope) {
-      if (passed === null) earlyScopes.delete(pk);
-      else rememberEarlyScope(pk, passed);
+      if (passed === null) forgetScope(pk);
+      else rememberScope(pk, passed);
     }
   }
 }
-
-/**
- * D983: publishable key → the scope id its app had the last time google-match's gate passed for it in this isolate.
- * Never decides anything (the app lookup is not cached, and decides every answer as before): it only lets the scope's
- * `get_scope` start beside the lookup, and an early answer for another scope than the lookup's is dropped. No code
- * changes an app's `scope_id` (apps/api: no UPDATE writes it; a key belongs to one app), so a mismatch means a
- * hand-edited row; it costs one read, then the entry follows the lookup. Bounded: the oldest entry goes first.
- */
-const EARLY_SCOPES_MAX = 1000;
-const earlyScopes = new Map<string, string>();
-function rememberEarlyScope(pk: string, scopeId: string): void {
-  earlyScopes.delete(pk);
-  if (earlyScopes.size >= EARLY_SCOPES_MAX) {
-    const oldest = earlyScopes.keys().next();
-    if (!oldest.done) earlyScopes.delete(oldest.value);
-  }
-  earlyScopes.set(pk, scopeId);
-}
-
-/** Tests only: what D983 remembers for `pk` (undefined: nothing), and a way to plant an entry. */
-export const earlyScopeFor = (pk: string): string | undefined => earlyScopes.get(pk);
-export const plantEarlyScope = (pk: string, scopeId: string): void => rememberEarlyScope(pk, scopeId);
 
 /**
  * A token's audience, of one of exactly two forms: a scope's email client `email:{scope_id}`, or Hana Home's

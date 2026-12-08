@@ -247,7 +247,7 @@ export interface HanaClientDeps {
   fetch: FetchLike;
   /** Monotonic ms for pk_test_ timings; defaults to performance.now. */
   now?: () => number;
-  /** Timers for the held `confirmed`'s backstop (EARLY_CONFIRM_BACKSTOP_MS); default the global ones. */
+  /** Timers for the held `confirmed`'s backstop (2 s after the sign-in is done); default the global ones. */
   timers?: ClientTimers;
 }
 

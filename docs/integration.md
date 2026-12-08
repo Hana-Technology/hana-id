@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-08 (test-app badge and words: not deployed; sign-in length, auto-approve pause, approval windows, address-like names: live on sandbox-dev), SDK 0.5.3.
+Last verified against code: 2026-12-08 (early addresses and test-app words: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -290,13 +290,13 @@ release with their SHA-256 checksums: check them (`shasum -a 256 *.tgz`), then i
 or yarn. Install every package you use, `@hana-id/core` included, from its tarball, never from a registry:
 
 ```sh
-npm install ./hana-id-core-0.5.3.tgz ./hana-id-web-0.5.3.tgz              # always
-npm install ./hana-id-react-0.5.3.tgz                                      # React apps
-npm install ./hana-id-sodax-0.5.3.tgz @sodax/types@2.2.0                   # Sodax adapters
+npm install ./hana-id-core-0.6.0.tgz ./hana-id-web-0.6.0.tgz              # always
+npm install ./hana-id-react-0.6.0.tgz                                      # React apps
+npm install ./hana-id-sodax-0.6.0.tgz @sodax/types@2.2.0                   # Sodax adapters
 ```
 
 Commit the tarballs to your repository (or a private artifact store) and depend on them by path
-(`"@hana-id/web": "file:vendor/hana-id-web-0.5.3.tgz"`), so every install gets the same bytes.
+(`"@hana-id/web": "file:vendor/hana-id-web-0.6.0.tgz"`), so every install gets the same bytes.
 
 | Package | What | Peer dependencies (tested) |
 |---|---|---|
@@ -318,6 +318,31 @@ pilot ships `sandbox-dev`, whose Journear Passport side runs on NEAR testnet (yo
 at the top). A new environment means a new release.
 
 ### Release notes
+
+**0.6.0** (after 0.5.3, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
+environments: `sandbox-dev`). Code written for 0.5.3 builds and runs as it is: nothing you use changed, and nothing new
+happens unless you ask for it. Replace all the tarballs you use together (they depend on each other at `^0.6.0`).
+Coming from 0.5.2 or earlier, follow those steps first, then these.
+
+- Added, opt-in: **addresses before sign-in finishes** ([section 4](#addresses-before-sign-in-finishes-opt-in)).
+  `createHana({ …, unconfirmedAddresses: 'read-only' })` asks for a returning wallet's addresses while its sign-in is
+  still finishing, as `UnconfirmedAddress` objects (`status: 'unconfirmed'`, a shortened `display`, `readOnlyAddress`),
+  in the new `unconfirmedAddresses` and `unconfirmedAddressesEnd` events and `hana.unconfirmedAddresses`; React:
+  `useHana().unconfirmedAddresses`. They come only once Journear has switched your app on for it, after you accept
+  the rules in that section. Without the option, nothing changes.
+- Added, types only: `UnconfirmedAddress`, `UnconfirmedAddresses`, `UnconfirmedAddressJson`,
+  `UnconfirmedAddressesEvent` and `UnconfirmedAddressesEndEvent` in `@hana-id/web` (the first two also from
+  `@hana-id/react`); `HanaConfig.unconfirmedAddresses`; two entries in `HanaEvents`.
+- Journear Passport's sign-in window may now show a returning wallet's shortened addresses while it finishes
+  ("Loading your wallet", "Still loading"), and "Creating your wallet" for a first sign-in. Your page needs nothing
+  for that, and gets nothing from it.
+
+**Upgrading from 0.5.3 to 0.6.0:**
+
+1. Replace the four tarballs (or the ones you use) together, check them against the new `SHA256SUMS`, reinstall, and
+   clear your bundler's cache (Vite: delete `node_modules/.vite`), or it keeps serving the old SDK.
+2. Nothing else, unless you want the early addresses: then read
+   [Addresses before sign-in finishes](#addresses-before-sign-in-finishes-opt-in) and ask Journear to switch your app on.
 
 **0.5.3** (after 0.5.2, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
 environments: `sandbox-dev`). Code written for 0.5.2 builds as it is: no type you use changed (one type gained optional
@@ -942,6 +967,64 @@ button.addEventListener('click', async () => {
   their screen. Journear Passport records each export (user, app, chain, time; never the key) for its support staff.
   Offer an "Export private key" entry in your account screen that calls `exportKey`: export is how users keep their
   funds if Journear Passport's key service ever can't derive their key, so don't hide it. No SDK method returns a key.
+
+### Addresses before sign-in finishes (opt-in)
+
+A returning user's sign-in can take a few seconds after they pick their account. With SDK 0.6.0, your page can get
+their wallet's addresses during that wait, so it can start loading balances. **These addresses are not yet
+confirmed**: they come from an earlier sign-in's records, checked on NEAR, but this sign-in's key has not confirmed
+them yet. Almost always it does; if it doesn't, you are told to drop them.
+
+**Three switches, all off by default.** Nothing is sent unless all three are on:
+
+1. Journear's environment switch (Journear's staff);
+2. your app's setting, which Journear's staff switch on after you accept the rules below (the partner portal shows it);
+3. your code asks for them: `createHana({ …, unconfirmedAddresses: 'read-only' })`.
+
+**The rules you accept** (until `unconfirmedAddressesEnd` says `confirmed`):
+
+- **Do not show an unconfirmed address as a deposit address**, and never ask anyone to send funds to it.
+- **Do not let users copy it**: no copy button, no selectable text, no QR code, no link to a block explorer.
+- Show only its shortened `display` (`0x3623…fE72`), with a "still loading" mark.
+- Use the full address (`readOnlyAddress`) only to read: balances, token lists, history.
+- Never sign with it, put it in a transaction, or keep it after the sign-in ends.
+- At `confirmed`, switch to the addresses `login()` and `accountsChanged` give (they are the same, now confirmed). At
+  `discard`, drop everything you loaded for them and show your plain "signing in" state.
+
+The SDK's types and objects help you keep these rules: each address is an `UnconfirmedAddress` object, not a string,
+so passing one where an address is expected is a type error; `String(a)`, a template, `JSON.stringify` and logs give
+only the shortened form; the full address is only in `a.readOnlyAddress`. Unconfirmed addresses never appear in
+`login()`'s result, `accountsChanged`, `hana.addresses`, `eth_accounts` or any wallet adapter.
+
+```ts
+import { type UnconfirmedAddress, createHana } from '@hana-id/web';
+
+const early = createHana({ publishableKey: 'pk_test_example', environment: 'sandbox-dev', unconfirmedAddresses: 'read-only' });
+
+early.on('unconfirmedAddresses', ({ attempt, addresses }) => {
+  const evm: UnconfirmedAddress | undefined = addresses.evm;
+  if (!evm) return;
+  // Show `display` only, marked as still loading, with nothing to copy.
+  showLoadingWallet(`${evm.display} (still loading)`);
+  // The full address, for reading a balance only.
+  void prefetchBalance(attempt, evm.readOnlyAddress);
+});
+
+early.on('unconfirmedAddressesEnd', ({ attempt, outcome }) => {
+  if (outcome === 'discard') dropPrefetched(attempt);
+  // 'confirmed': login() resolves next, with the same addresses as plain strings: use those from now on.
+});
+```
+
+- Every `unconfirmedAddresses` is followed by exactly one `unconfirmedAddressesEnd` with the same `attempt`, before
+  `login()` settles. `hana.unconfirmedAddresses` holds the open one, or null.
+- `discard` has no reason: `login()`'s own result or error says what happened. The SDK also sends `discard` itself
+  when the connection to Journear Passport is lost, when you call `destroy()`, and when a new `login()` starts.
+- Only some chains may be there (one, two or all three): use what you get.
+- Your page may be signed in already (another wallet): `hana.addresses` stays that wallet's until the new sign-in
+  finishes. The unconfirmed ones are only in the event and `hana.unconfirmedAddresses`.
+- An older Journear Passport, an app Journear hasn't switched on, or a first sign-in: no event. Your page works as
+  without the option.
 
 ### When sign-in doesn't finish
 
@@ -2247,6 +2330,11 @@ const { identityToken, refresh, error } = useIdentityToken(); // for your backen
 - Server rendering (Next.js): the modules are `'use client'`, and the client is created in an effect, so a server
   render shows the initial state (`status: 'unlocking'`, no addresses, `signer` / `provider` null) and never touches
   `window`.
+- `useHana().unconfirmedAddresses` (SDK 0.6.0) is `hana.unconfirmedAddresses`: the open sign-in's addresses before
+  its key confirms them, beside and never inside `addresses`, or null. Only with `unconfirmedAddresses: 'read-only'`
+  in the config and your app switched on ([section 4](#addresses-before-sign-in-finishes-opt-in)); `@hana-id/react`
+  has no component that shows addresses, so the same rules apply to yours: `display` only, marked as still loading,
+  nothing to copy, never a deposit address until confirmed.
 - React 18 and 19 are both supported (peer dependency `^18 || ^19`); the test suite runs on both, and the source
   typechecks against `@types/react` 18 and 19.
 

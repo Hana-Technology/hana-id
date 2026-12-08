@@ -443,6 +443,11 @@ again. `tests/link-notice-shots.spec.ts` saves the notice and its "I didn't do t
 member, the Google member and the possibly automatic Google member (google-match routed to fail for that sign-in), at
 390 × 760 and the sign-in window's 480 × 640, with `HANA_SHOTS_DIR=<dir>` (Chromium only, skipped otherwise; its
 selectors take D865's ids too, so it saves the screens before D961 as well).
+`tests/early-window-shots.spec.ts` (instant sign-in, D982 piece 4b) saves the sign-in window's early states the same
+way: the plain wait, "Loading your wallet" with shortened lines still loading, confirmed, back to the plain wait,
+"Creating your wallet", no line, one chain, and the stop after a wallet check, at 390 × 760, 480 × 640 and
+1280 × 800, light and dark. It writes the vault's notices to the stack's relay itself (from the vault's origin), so
+it needs no early check; it also checks the lines can't be selected (never retried, D985).
 
 Google is never contacted. In the browser, each test's context routes `accounts.google.com/o/oauth2/v2/auth`,
 `www.googleapis.com/oauth2/v3/certs` and `oauth2.googleapis.com/tokeninfo` to an OIDC stub (`src/google-stub.ts`)

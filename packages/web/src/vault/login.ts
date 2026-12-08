@@ -102,6 +102,7 @@ import {
   decryptRelayPayload,
   encryptRelayValue,
   followSlot,
+  FOLLOW_SLOTS,
   fromHex,
   identityKey,
   identityKeyHex,
@@ -136,6 +137,7 @@ import {
 import { type WalletAddresses, deriveWalletAddresses, extractPrk } from '@hana-id/core/derivation';
 import type { HanaEnv } from '../hana-env.ts';
 import type { VaultApi } from './api.ts';
+import { EarlyDisplay, type EarlyPage, type EarlySourceFactory, earlyMilestones } from './early-addresses.ts';
 import { type Persistence, SESSION_TTL_CAP_MS, type VaultConfig } from './config.ts';
 import { VaultError, apiErrorToVault, sessionKeyError } from './errors.ts';
 import { type GoogleMatch, type IssuerApi, MatchBusy, type MatchRequest } from './issuer.ts';
@@ -336,6 +338,13 @@ export interface LoginContext {
   googleEmailFlow?: GoogleEmailFlow;
   /** D347's popup watch (POPUP_WATCH by default; tests shorten it). */
   popupWatch?: Partial<PopupWatch>;
+  /**
+   * Instant sign-in: the early check of each sign-in (early-addresses.ts, the seam). None: nothing is shown
+   * early, and the sign-in is exactly as without it.
+   */
+  earlySource?: EarlySourceFactory;
+  /** The page's side of what the early check yields (`unconfirmedAddresses`, every page layer checked there). */
+  earlyPage?: EarlyPage;
 }
 
 /** A link this login made: the method that joined, and when it opens the wallet (now, or after the delay). */
@@ -558,6 +567,17 @@ export class FollowChannel {
     private readonly relayKey: Uint8Array,
     private readonly followKey: Uint8Array,
   ) {}
+
+  /**
+   * Instant sign-in: writes `n` (a notice that needs no answer) at the next notice slot only when `reserve` notice slots, this one
+   * included, are still free, so the notices that must follow (the vault's last word, a banner's action) always fit.
+   * Best effort, in the background; true when a slot was taken.
+   */
+  noticeIfRoom(n: FollowNotice, reserve: number): boolean {
+    if (this.closed || this.next + 2 * (Math.max(1, reserve) - 1) > FOLLOW_SLOTS) return false;
+    void this.notice(n);
+    return true;
+  }
 
   /** Writes `n` at the next notice slot; returns that slot number. Best effort unless `strict`. */
   async notice(n: FollowNotice, strict = false): Promise<number> {
@@ -930,6 +950,13 @@ function stopNotice(err: VaultError | null): FollowNotice {
 }
 
 export class PendingLogin extends PopupTask<LoginSuccess> {
+  /**
+   * Instant sign-in: what this sign-in shows of the wallet before its key arrives (the window's shortened lines, an
+   * opted-in page's unconfirmed addresses), or null without an early source. The vault closes it when the sign-in ends.
+   */
+  readonly early: EarlyDisplay | null;
+  private readonly milestones: ReturnType<typeof earlyMilestones> | null;
+
   constructor(
     ctx: LoginContext,
     mode: LoginMode,
@@ -938,6 +965,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     private readonly request: LoginRequest = {},
   ) {
     super(ctx, mode, popupBlocked);
+    this.milestones = ctx.earlySource ? earlyMilestones() : null;
+    this.early = ctx.earlySource && this.milestones ? new EarlyDisplay(ctx.earlySource(this.milestones), ctx.earlyPage ?? null, ctx.timers) : null;
     this.start();
   }
 
@@ -1150,6 +1179,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
 
       // Step 9: the chain.
       ctx.progress('chain');
+      // Instant sign-in: the early check's result may be shown from here on (the one rule: this path, no link).
+      this.milestones?.reachChain({ path, linked: link !== null });
+      this.early?.atChain(this.follow);
       const prepStarted = ctx.perfNow();
       const appKey = newAppKey();
       const { pk1, pk2 } = appKey.publicKey.AppPublicKeyPV;
@@ -1208,6 +1240,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       try {
         const addresses = deriveWalletAddresses(prk);
         mark('decrypt');
+        // Instant sign-in: the key's own addresses, for the early check to compare with what it showed.
+        this.milestones?.keyArrived({ path, addresses: { stellar: addresses.stellar, evm: addresses.evm, near: addresses.near } });
         const linked = linkedRef ? await this.madeLink(linkedRef, link as LinkPlan) : null;
         // In the background (memory at once, storage after): the login never waits on IndexedDB for it.
         void this.writePin(who.ref, pathOwner(path) as IdentityRef);
@@ -1215,6 +1249,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         // Only once /v1/login has opened the session and the key passed its check, so a refused, failed or cancelled
         // login is never recorded as a login to this app; in the background, never awaited by the login.
         const sealedEmailLater = recordOn && followKey && who.ref.provider === 'google' && relayed.payload.access === 'follow' ? this.recordGoogle(who, commitment, relayKey, followKey) : null;
+        // Instant sign-in: the window's early lines end (confirmed, or back to the plain wait) before the last word.
+        await this.early?.beforeLastWord();
+        this.check();
         this.afterword(who, path, linked);
         const supportId = pathMoved ? null : chain.supportId;
         return {

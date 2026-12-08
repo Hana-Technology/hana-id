@@ -27,6 +27,7 @@ export type DemoClient = Pick<
   | 'persistence'
   | 'warning'
   | 'lastLogin'
+  | 'unconfirmedAddresses'
   | 'vaultOrigin'
   | 'login'
   | 'cancelLogin'
@@ -68,6 +69,7 @@ export interface DemoDeps {
 export const STAGES = ['app', 'popup', 'signIn', 'verify', 'chain', 'decrypt'] as const;
 /** An email login's own stages (timings.ts): the user's and the issuer's part, summed in the sign-in column. */
 export const EMAIL_SIGN_IN_STAGES = ['emailEntry', 'emailStart', 'emailCode', 'emailVerify'] as const;
+const UNCONFIRMED_CHAIN = { stellar: 'Stellar', evm: 'EVM', near: 'NEAR' } as const;
 const EMAIL_LABELS: Record<(typeof EMAIL_SIGN_IN_STAGES)[number], string> = { emailEntry: 'address', emailStart: 'code request', emailCode: 'code wait', emailVerify: 'verify' };
 
 /** Which method a login's stages came from: an email login has the email step's stages, a Google one `google`. */
@@ -394,6 +396,9 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
       environment: config.environment,
       evm: { chains: [{ id: config.evm.id, rpcUrl: config.evm.rpcUrl }], defaultChainId: config.evm.id },
       stellar: { networkPassphrase: config.stellar.networkPassphrase },
+      // The demo asks for a returning wallet's addresses while its sign-in finishes; Journear sends them only when the
+      // app is switched on for it. Shown shortened and marked, never copied or used until confirmed.
+      unconfirmedAddresses: 'read-only',
     });
   } catch (e) {
     showError('load', e);
@@ -411,6 +416,16 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     render();
   });
   c.on('accountsChanged', () => render());
+  // Not yet confirmed: only the shortened form (`String(a)` is `display`), never the full address, no copy.
+  const renderUnconfirmed = (): void => {
+    const list = el('unconfirmed');
+    const u = c.unconfirmedAddresses ?? null;
+    const lines = u ? (['stellar', 'evm', 'near'] as const).flatMap((chain) => (u[chain] ? [u[chain]] : [])) : [];
+    list.replaceChildren(...lines.map((a) => h('li', {}, `${UNCONFIRMED_CHAIN[a.chain]} `, h('span', { class: 'mono' }, String(a)), ' ', h('span', { class: 'mark' }, '(still loading)'))));
+    list.hidden = lines.length === 0;
+  };
+  c.on('unconfirmedAddresses', renderUnconfirmed);
+  c.on('unconfirmedAddressesEnd', renderUnconfirmed);
   c.on('loginProgress', ({ stage }) => {
     progress = PROGRESS[stage] ?? '';
     render();

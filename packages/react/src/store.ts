@@ -3,7 +3,7 @@
 // never loops (the client's `addresses` getter returns a fresh object each time). Change notifications come from the
 // client's events and from `ready` settling; reading the getters directly also catches a field that changed without
 // an event of its own (`error` and `persistence` are set just before the `statusChanged` that announces them).
-import type { HanaAddresses, HanaClient, HanaError, HanaStatus } from '@hana-id/web';
+import type { HanaAddresses, HanaClient, HanaError, HanaStatus, UnconfirmedAddresses } from '@hana-id/web';
 
 export type HanaPersistence = NonNullable<HanaClient['persistence']>;
 
@@ -18,10 +18,17 @@ export interface HanaState {
   readonly error: HanaError | null;
   /** The logged-in user's Support ID (`HANA-XXXX-XXXX`), or null (HanaClient.supportId). */
   readonly supportId: string | null;
+  /**
+   * A sign-in's addresses NOT YET CONFIRMED by its key (`hana.unconfirmedAddresses`): only with
+   * `unconfirmedAddresses: 'read-only'` in the config and the app switched on by Journear, between the client's
+   * `unconfirmedAddresses` and `unconfirmedAddressesEnd` events; else null. Never inside `addresses`. Show each one's
+   * `display` with a "still loading" mark and nothing to copy; `readOnlyAddress` is for read-only use only.
+   */
+  readonly unconfirmedAddresses: UnconfirmedAddresses | null;
 }
 
 /** The state before a client exists (first render, server render): the client's own initial values. */
-export const INITIAL_STATE: HanaState = Object.freeze({ status: 'unlocking', addresses: null, persistence: null, error: null, supportId: null });
+export const INITIAL_STATE: HanaState = Object.freeze({ status: 'unlocking', addresses: null, persistence: null, error: null, supportId: null, unconfirmedAddresses: null });
 
 export interface HanaStore {
   subscribe(onChange: () => void): () => void;
@@ -35,7 +42,7 @@ export const EMPTY_STORE: HanaStore = Object.freeze({
 });
 
 /** The client events after which a getter may read differently. */
-const EVENTS = ['statusChanged', 'accountsChanged', 'sessionExpired', 'disconnect', 'persistenceChanged', 'supportIdChanged'] as const;
+const EVENTS = ['statusChanged', 'accountsChanged', 'sessionExpired', 'disconnect', 'persistenceChanged', 'supportIdChanged', 'unconfirmedAddresses', 'unconfirmedAddressesEnd'] as const;
 
 export function createStore(client: HanaClient): HanaStore {
   const subscribers = new Set<() => void>();
@@ -60,14 +67,17 @@ export function createStore(client: HanaClient): HanaStore {
       const persistence = client.persistence;
       const error = client.error;
       const supportId = client.supportId;
+      // The client's own frozen object: the same until the next event replaces or clears it.
+      const unconfirmedAddresses = client.unconfirmedAddresses ?? null;
       if (
         snapshot.status !== status ||
         !sameAddresses(snapshot.addresses, addresses) ||
         snapshot.persistence !== persistence ||
         snapshot.error !== error ||
-        snapshot.supportId !== supportId
+        snapshot.supportId !== supportId ||
+        snapshot.unconfirmedAddresses !== unconfirmedAddresses
       ) {
-        snapshot = Object.freeze({ status, addresses: addresses && Object.freeze(addresses), persistence, error, supportId });
+        snapshot = Object.freeze({ status, addresses: addresses && Object.freeze(addresses), persistence, error, supportId, unconfirmedAddresses });
       }
       return snapshot;
     },

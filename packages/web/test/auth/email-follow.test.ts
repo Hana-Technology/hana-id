@@ -6,7 +6,7 @@ import { ApiError, type FollowNotice, type LinkBanner, RECENT_LINK_MS, type Rela
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthApi } from '../../src/auth/api.ts';
 import type { EmailApi } from '../../src/auth/email-api.ts';
-import { BANNER_ACTION_TEXT, CHANGE_TEXT, type EmailPage, FOLLOW_LIMIT_MS, FRESH_TEXT, HOME_SIGN_INS_SECTION, KEEP_WRITE_MS, OLDER_LINK_NOTE, changeFailure, kindName, olderLinkText, startEmailPage } from '../../src/auth/email-page.ts';
+import { BANNER_ACTION_TEXT, CHANGE_TEXT, EARLY_TEXT, type EmailPage, FOLLOW_LIMIT_MS, FRESH_TEXT, HOME_SIGN_INS_SECTION, KEEP_WRITE_MS, OLDER_LINK_NOTE, changeFailure, kindName, earlyLineSpoken, olderLinkText, startEmailPage } from '../../src/auth/email-page.ts';
 import { HOME_SIGN_INS_TITLE, SIGN_IN_TEXT } from '../../src/auth/home-sign-ins.ts';
 import { EMAIL_ENTRY_PREFIX, readEmailContext } from '../../src/auth/email-storage.ts';
 import type { GoogleEmailFlow } from '../../src/auth/google.ts';
@@ -1639,5 +1639,146 @@ describe('D887: a banner’s Remove or Cancel is findable: “Don’t recognise 
       expect(t).not.toMatch(/(choose|press) (?!“)/u);
       expect(t).not.toMatch(/Didn’t add it\?/u);
     }
+  });
+});
+
+describe('instant sign-in: the wait with the wallet’s shortened addresses', () => {
+  const LINES = [
+    { chain: 'stellar', short: 'GA7QY…VSGZ' },
+    { chain: 'evm', short: '0x3623…fE72' },
+    { chain: 'near', short: '3f2a…9c01' },
+  ] as const;
+  const lines = () => LINES.map((l) => ({ ...l }));
+  /** A whole address of any chain, anywhere in the document (text, attributes, title). */
+  const WHOLE = [/0x[0-9a-fA-F]{40}/u, /G[A-Z2-7]{55}/u, /[0-9a-f]{64}/u];
+  const html = () => `${document.title}\n${document.documentElement.outerHTML}`;
+  const list = () => document.getElementById('early-lines');
+
+  it('found: “Loading your wallet”, each chain’s shortened address marked “Still loading”; spoken by its two ends', async () => {
+    const s = setup({ next: 2 });
+    await s.vaultSays(2, { t: 'early_found', lines: lines() });
+    await vi.waitFor(() => expect(list()).not.toBeNull());
+    expect(document.querySelector('h1')?.textContent).toBe(EARLY_TEXT.found);
+    expect(document.title).toBe(EARLY_TEXT.found);
+    expect(pageText()).toContain(EARLY_TEXT.wait);
+    const items = [...list()!.querySelectorAll('li')];
+    expect(items.map((li) => seen(li))).toEqual(['StellarGA7QY…VSGZStill loading', 'Ethereum-style0x3623…fE72Still loading', 'NEAR3f2a…9c01Still loading']);
+    expect(items.map((li) => li.querySelector('.sr-only')?.textContent)).toEqual([
+      'Stellar address starting GA7QY, ending VSGZ, still loading',
+      'Ethereum-style address starting 0x3623, ending fE72, still loading',
+      'NEAR address starting 3f2a, ending 9c01, still loading',
+    ]);
+    // What a screen reader reaches: the list (busy until confirmed) and each line's sentence; the shown parts are hidden.
+    expect(list()!.getAttribute('aria-busy')).toBe('true');
+    expect(list()!.getAttribute('aria-label')).toBe(EARLY_TEXT.list);
+    for (const el of list()!.querySelectorAll('.early-chain, .early-short, .early-mark')) expect(el.getAttribute('aria-hidden')).toBe('true');
+    // Said once by the polite live region.
+    await vi.waitFor(() => expect(document.getElementById('early-status')?.textContent).toBe(EARLY_TEXT.found));
+    expect(document.getElementById('early-status')?.getAttribute('aria-live')).toBe('polite');
+    // EVM's own letter case, never "EVM".
+    expect(pageText()).toContain('0x3623…fE72');
+    expect(pageText()).not.toMatch(/\bEVM\b/u);
+    expect(s.page.stage).toBe('following');
+  });
+
+  it('nothing to copy: no button or link to copy, and copy, cut, the context menu, selecting and dragging are refused', async () => {
+    const s = setup({ next: 2 });
+    await s.vaultSays(2, { t: 'early_found', lines: lines() });
+    await vi.waitFor(() => expect(list()).not.toBeNull());
+    expect(pageText()).not.toMatch(/copy/iu);
+    expect(list()!.querySelectorAll('button, a, input, textarea, [contenteditable]')).toHaveLength(0);
+    for (const type of ['copy', 'cut', 'contextmenu', 'selectstart', 'dragstart']) {
+      const e = new Event(type, { bubbles: true, cancelable: true });
+      list()!.querySelector('.early-short')!.dispatchEvent(e);
+      expect(e.defaultPrevented, type).toBe(true);
+    }
+  });
+
+  it('confirmed: the same shortened lines, the “Still loading” mark gone, no longer busy; spoken “confirmed”; not announced again', async () => {
+    const s = setup({ next: 2 });
+    await s.vaultSays(2, { t: 'early_found', lines: lines() });
+    await vi.waitFor(() => expect(document.getElementById('early-status')?.textContent).toBe(EARLY_TEXT.found));
+    await s.vaultSays(4, { t: 'early_confirmed', lines: lines() });
+    await vi.waitFor(() => expect(list()?.getAttribute('aria-busy')).toBe('false'));
+    expect(pageText()).not.toContain(EARLY_TEXT.loading);
+    expect([...list()!.querySelectorAll('li')].map((li) => seen(li))).toEqual(['StellarGA7QY…VSGZ', 'Ethereum-style0x3623…fE72', 'NEAR3f2a…9c01']);
+    expect(list()!.querySelector('.sr-only')?.textContent).toBe('Stellar address starting GA7QY, ending VSGZ, confirmed');
+    await flush();
+    expect(document.getElementById('early-status')?.textContent).toBe('');
+    await s.vaultSays(6, { t: 'done', banners: [] });
+    await vi.waitFor(() => expect(s.win.closed).toBe(true));
+    expect(pageText()).toContain('Signed in');
+  });
+
+  it('discard: back to the plain wait, saying nothing more', async () => {
+    const s = setup({ next: 2 });
+    await s.vaultSays(2, { t: 'early_found', lines: lines() });
+    await vi.waitFor(() => expect(list()).not.toBeNull());
+    await s.vaultSays(4, { t: 'early_discard' });
+    await vi.waitFor(() => expect(list()).toBeNull());
+    expect(document.querySelector('h1')?.textContent).toBe('Signing in');
+    expect(pageText()).toContain('Finishing sign-in…');
+    expect(pageText()).not.toMatch(/wrong|error|mismatch|failed|problem|couldn’t|warning|0x3623|fE72/iu);
+    expect(s.page.stage).toBe('following');
+    await s.vaultSays(6, { t: 'done', banners: [] });
+    await vi.waitFor(() => expect(s.win.closed).toBe(true));
+  });
+
+  it('a first sign-in: “Creating your wallet”, no lines', async () => {
+    const s = setup({ next: 2 });
+    await s.vaultSays(2, { t: 'early_new' });
+    await vi.waitFor(() => expect(document.querySelector('h1')?.textContent).toBe(EARLY_TEXT.created));
+    expect(list()).toBeNull();
+    expect(pageText()).toContain(EARLY_TEXT.wait);
+    await vi.waitFor(() => expect(document.getElementById('early-status')?.textContent).toBe(EARLY_TEXT.created));
+  });
+
+  it('a found wallet with no line to show: “Loading your wallet” alone', async () => {
+    const s = setup({ next: 2 });
+    await s.vaultSays(2, { t: 'early_found', lines: [] });
+    await vi.waitFor(() => expect(document.querySelector('h1')?.textContent).toBe(EARLY_TEXT.found));
+    expect(list()).toBeNull();
+  });
+
+  it('never a whole address in the document, its attributes, its title or what is spoken, in any state', async () => {
+    const s = setup({ next: 2 });
+    const check = () => {
+      for (const re of WHOLE) expect(html()).not.toMatch(re);
+    };
+    await s.vaultSays(2, { t: 'early_found', lines: lines() });
+    await vi.waitFor(() => expect(list()).not.toBeNull());
+    check();
+    await s.vaultSays(4, { t: 'early_confirmed', lines: lines() });
+    await vi.waitFor(() => expect(list()?.getAttribute('aria-busy')).toBe('false'));
+    check();
+    await s.vaultSays(6, { t: 'stop', code: 'wallet_check_failed' });
+    await vi.waitFor(() => expect(s.page.stage).toBe('stopped'));
+    check();
+  });
+
+  it('a notice carrying a whole address is refused as unreadable: the window shows nothing of it', async () => {
+    const s = setup({ next: 2 });
+    const whole = `0x3623${'ab'.repeat(16)}fE72`;
+    // Written past the validator, as a vault that broke the rule would.
+    const { id } = followSlot(s.followKey, 2);
+    await (s.api.writeRelay as unknown as (id: string, v: RelayCiphertext) => Promise<void>)(id, await encryptRelayValue(s.relayKey, id, { t: 'early_found', lines: [{ chain: 'evm', short: whole }] } as never));
+    await vi.waitFor(() => expect(s.page.stage).toBe('error'));
+    expect(html()).not.toContain(whole);
+    expect(pageText()).toContain('This sign-in couldn’t be read.');
+  });
+
+  it('then any other notice ends the early wait: a stop shows the plain stop, with plain words for a wallet check', async () => {
+    const s = setup({ next: 2 });
+    await s.vaultSays(2, { t: 'early_found', lines: lines() });
+    await vi.waitFor(() => expect(list()).not.toBeNull());
+    await s.vaultSays(4, { t: 'stop', code: 'wallet_check_failed' });
+    await vi.waitFor(() => expect(pageText()).toContain('Sign-in stopped'));
+    expect(list()).toBeNull();
+    expect(pageText()).toContain('The sign-in stopped to keep your wallet safe. Nothing was moved. Please sign in again from the app.');
+  });
+
+  it('earlyLineSpoken: the chain’s plain name and the two ends only', () => {
+    expect(earlyLineSpoken({ chain: 'evm', short: '0x3623…fE72' }, false)).toBe('Ethereum-style address starting 0x3623, ending fE72, still loading');
+    expect(earlyLineSpoken({ chain: 'near', short: '3f2a…9c01' }, true)).toBe('NEAR address starting 3f2a, ending 9c01, confirmed');
   });
 });

@@ -63,6 +63,7 @@ const VALID_PARAMS: Record<(typeof PORT_METHODS)[number], unknown> = {
   hana_account: undefined,
   hana_linkAccount: { method: 'email' },
   hana_requestEmailSharing: { popupBlocked: true },
+  hana_unconfirmedAddresses: { mode: 'read-only' },
   ...NEAR_PARAMS,
   evm_sendSponsored: { chainId: 84532, calls: [{ to: EVM, value: '0x0', data: '0x183ff085' }] },
 };

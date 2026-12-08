@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type LoginResult, decodeNearDelegateAction, decodeNearTransaction, utf8 } from '@hana-id/core';
 import { base58 } from '@scure/base';
-import type { HanaAddresses, HanaConfig, HanaStatus } from '@hana-id/web';
+import type { HanaAddresses, HanaConfig, HanaStatus, UnconfirmedAddresses } from '@hana-id/web';
 import { loadEnv } from '@hana-id/env';
 import { demoConfigFromVars } from '../src/config.ts';
 import { type DemoClient, startDemo, statusText, untilText } from '../src/page.ts';
@@ -33,6 +33,7 @@ class FakeClient {
   persistence: 'session' | 'none' | null = null;
   warning: 'storage_unavailable' | null = null;
   lastLogin: LoginResult | null = null;
+  unconfirmedAddresses: UnconfirmedAddresses | null = null;
   vaultOrigin = CONFIG.vaultOrigin;
   readonly ready: Promise<void>;
   resolveReady!: () => void;
@@ -203,6 +204,7 @@ describe('demo page', () => {
       environment: 'sandbox-dev',
       evm: { chains: [{ id: 84532, rpcUrl: 'https://sepolia.base.org' }], defaultChainId: 84532 },
       stellar: { networkPassphrase: 'Test SDF Network ; September 2015' },
+      unconfirmedAddresses: 'read-only',
     });
     expect($('testnet-banner').textContent).toBe('This demo uses test networks only (Stellar, EVM and NEAR), so nothing here holds real money.');
     expect(document.querySelector('.lead')!.textContent).toMatch(/^\s*Sign in with email \(we send a code to your inbox; Google sign-in works for listed testers\) to get\s+a Stellar, an EVM and a NEAR wallet/u);
@@ -213,6 +215,25 @@ describe('demo page', () => {
     expect($('env-badge').textContent).toBe('sandbox-dev · test network');
     expect($('status').textContent).toBe('Connecting to the Journear vault…');
     expect(($('login') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('shows unconfirmed addresses shortened, marked “still loading”, with nothing to copy; gone at their end', async () => {
+    boot();
+    const full = ADDRESSES.evm;
+    const u = { evm: Object.freeze({ chain: 'evm', status: 'unconfirmed', display: `${full.slice(0, 6)}…${full.slice(-4)}`, readOnlyAddress: full, toString: () => `${full.slice(0, 6)}…${full.slice(-4)}`, toJSON: () => ({}) }) } as unknown as UnconfirmedAddresses;
+    fake.unconfirmedAddresses = u;
+    fake.emit('unconfirmedAddresses', { attempt: 'a'.repeat(32), addresses: u });
+    const list = $('unconfirmed');
+    expect(list.hidden).toBe(false);
+    expect(list.textContent).toBe(`EVM ${full.slice(0, 6)}…${full.slice(-4)} (still loading)`);
+    expect(list.outerHTML).not.toContain(full);
+    expect(list.querySelectorAll('button, a')).toHaveLength(0);
+    // Never in the signed-in surfaces.
+    expect($('evm-address').textContent).toBe('');
+    fake.unconfirmedAddresses = null;
+    fake.emit('unconfirmedAddressesEnd', { attempt: 'a'.repeat(32), outcome: 'confirmed' });
+    expect(list.hidden).toBe(true);
+    expect(list.textContent).toBe('');
   });
 
   it('logs in from the click, then shows addresses, explorer links, status and timings', async () => {

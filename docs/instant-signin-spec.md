@@ -1,6 +1,6 @@
 # Instant sign-in spec (direction B: design approved by the Tech Lead on 2026-12-08; built piece by piece)
 
-Last verified: 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not
+Last verified: 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not
 merged: three design calls confirmed by the Tech Lead (D988: the window's shortened address for every app, kept
 shortened after the key confirms, early addresses only from records a later sign-in confirmed); the confirm route's
 rules 4 and 6 corrected after PR 246's review (a lookup within the last 10 minutes); the write's refusals checked
@@ -2307,6 +2307,12 @@ about 3 to 4 days.)* *(2026-12-08, after the security review of PR 240: was 27 t
 weeks; the stricter confirm route, the record states, the off switches, the member pin rule, the mismatch split and
 the wider leak tests add about 4 to 6 days.)* The contract piece (2) can be proposed for its upgrade as soon as it is reviewed, before the
 rest is done; nothing calls it until the vault does.
+
+**Status 2026-12-08:** piece 4b (the display half of piece 4: the window's shortened lines and words, the page's
+opt-in, the two events and their ends, the SDK's `UnconfirmedAddress` objects and SDK 0.6.0, the React field, the
+demo's opt-in, the partner docs) is built on `feat/instant-signin-window` against a fake of the early check, not
+merged, not deployed; piece 4a (the early check itself) plugs in through `VaultOptions.earlySource`
+(`architecture.md` "Instant sign-in: what the window and the page are shown early").
 
 Under route (i) the pieces are the same, but piece 2 moves into the passkey spec's piece 3 and piece 8 waits for v5
 ([Sequencing](#sequencing-wait-for-the-passkey-upgrade-or-an-upgrade-of-its-own)).

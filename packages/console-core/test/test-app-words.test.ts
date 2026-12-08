@@ -93,7 +93,7 @@ const REFUSED_GLUED: readonly [string, string][] = [
   ['AcmeTestApp', 'AcmeTestApp'],
   ['AcmeTest App', 'Test App'],
   ['SandboxPay', 'SandboxPay'],
-  ['SandboxEd', 'Sandbox'],
+  ['SandboxEd', 'SandboxEd'],
   ['Sandboxpay', 'Sandboxpay'],
   ['Sandboxtmx', 'Sandboxtmx'],
   ['mysandboxpay', 'mysandboxpay'],
@@ -110,6 +110,21 @@ const REFUSED_GLUED: readonly [string, string][] = [
   // Glued after another word, the badge's word still shows at the end: refused, though the words apart pass.
   ['Contestapp', 'Contestapp'],
   ['Latestnet', 'Latestnet'],
+  // An ordinary ending only as plain letters written right after the word (the automated review of 0ea13fc7): what
+  // folds to "ed", "ing" or "er" but isn't written so reads as the bare word with something after it.
+  ['Sandboxᵉᵈ', 'Sandboxed'],
+  ['Sandboxₑᵣ', 'Sandboxer'],
+  ['Sandb0xed', 'Sandb0xed'],
+  ['Sandboxed!x', 'Sandboxed!x'],
+  ['SandboxedSandbox', 'SandboxedSandbox'],
+  ['Sandbox3d', 'Sandbox3d'],
+  ['Sandbox1ng', 'Sandbox1ng'],
+  ['Sandbox€r', 'Sandbox€r'],
+  ['SandboxED', 'SandboxED'],
+  ['Sandbox-ed', 'Sandbox'],
+  ['Sandboxed™', 'SandboxedTM'],
+  ['Sandboxed2', 'Sandboxed2'],
+  ['Sandboxǝd', 'Sandboxǝd'],
 ];
 
 /**
@@ -138,6 +153,12 @@ const ALLOWED_GLUED: readonly string[] = [
   // A symbol the fold doesn't read as a letter splits the word (the residual, docs/security.md).
   'Sandb○x',
   'Sandboxer Tools',
+  'Sandboxers',
+  'Sandboxedx Studio',
+  'SANDBOXED GAMES',
+  'Sandboxed! Games',
+  'Sandboxed!',
+  'MySandboxed',
   'SandboxedGames',
   'Test Apparel',
   'Test Netflix',

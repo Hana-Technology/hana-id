@@ -2906,7 +2906,9 @@ handshake removes the frame and closes its port, as `destroy()` does.
   letters read as the letters they show (🅢, 🆂, 🇸: NFKC has no form for them; the shared fold, and so the look-alike
   and brand checks, are unchanged). The API, the console, the platform API and the operator CLI refuse it at save time
   (`appNameProblem`), and a stored one reads "Unnamed app" in Journear's windows and Passport Home (`shownAppName`) and
-  "an app" in mails. Allowed: "Sandboxed", "Sandboxing" and "Sandboxer" (ordinary words, the only exception), "Test" or
+  "an app" in mails. Allowed: "Sandboxed", "Sandboxing" and "Sandboxer" (ordinary words, the only exception, and only
+  in plain ASCII letters followed by a letter or the word's end: what only folds to them, "Sandboxᵉᵈ", "Sandbox3d",
+  "Sandbox€r", or has a mark after, "Sandboxed™", is refused), "Test" or
   "Testing" alone, and words ending in "test" written apart ("Contest App", "Latest App"); docs/integration.md "App
   names" lists both sides, checked by a unit test. What holds: the listed words and their look-alikes can't appear in a
   live app's name, and a live app can't name Journear (the brand rule). What doesn't (the re-review's N3, the

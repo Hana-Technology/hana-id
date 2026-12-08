@@ -15,7 +15,8 @@ is weeks away, so nothing is lost by waiting.
 **What is to be decided later, before the passkey contract work reaches that part** (piece 3 of
 `passkey-spec.md`'s build plan):
 
-- **A.** Build it as designed here, with the early wallet shown in the sign-in window.
+- **A.** Build it as designed here, with the early wallet shown in the sign-in window. **Closed by the Tech Lead on
+  2026-12-08** (below).
 - **B.** A, and also give the partner's page the addresses marked "not yet confirmed", for reading only (balances, a
   greeting), through a separate opt-in event; copying, deposits and signing still wait for the key. This would
   reverse D967 item 5's display-only rule. Sketched under [Option B](#option-b-not-designed); not designed.
@@ -25,6 +26,13 @@ is weeks away, so nothing is lost by waiting.
 sandbox-dev, Safari included; NEAR's answers to the three questions in
 [Appendix A](#appendix-a-three-questions-for-nears-mpc-team); and how much the stay-unlocked change solved in
 practice.
+
+**2026-12-08: A is closed** (the Tech Lead, "let's close A"; D967's dated line). A brings no speed: it turns a
+roughly 7-second blank wait into a 7-second wait with "Loading your wallet" and the addresses on screen, while adding
+contract code, a database carrier and a new way to fail. **What is left is B or nothing (C).** It is still decided
+before the passkey contract work reaches its piece 3, with the same three inputs. B builds everything A would, so the
+design below still applies if B is chosen. The [Words only](#words-only-with-no-fingerprint) note was not part of
+this decision.
 
 If it is taken up, this file becomes the source of truth for the build once approved. Reference docs
 (`architecture.md`, `security.md`, `contract-interface.md`, `api.md`, `integration.md`, `operations.md`,
@@ -39,7 +47,7 @@ number in [The decisions and their reasons](#the-decisions-and-their-reasons).
 
 | # | The question | The author recommends | The reviewer recommends | State |
 |---|---|---|---|---|
-| 0 | **A, B or C** (above) | C until the three inputs are in; then A, unless the measurements show the message is not worth a contract change | A as corrected, or C; B only as a reversal of D967 item 5, the Tech Lead's to make | **Chosen: C for now (parked), the Tech Lead 2026-12-04.** Decided again before passkey piece 3 |
+| 0 | **A, B or C** (above) | C until the three inputs are in; then A, unless the measurements show the message is not worth a contract change | A as corrected, or C; B only as a reversal of D967 item 5, the Tech Lead's to make | **Chosen: C for now (parked), the Tech Lead 2026-12-04. A closed, the Tech Lead 2026-12-08: B or nothing (C) is left.** Decided again before passkey piece 3 |
 | 1 | One fingerprint per chain (Stellar, EVM, NEAR), each written once and never changed; or one for the whole list, which a later sign-in may replace? | One per chain, written once. It refines D967 item 1 | The same, with two limits said plainly: the protection holds per chain only, and the contract accepts only a fixed list of chain names | For when this is taken up again |
 | 2 | Under A, where does the early wallet show, and does it show any address characters? | First draft: Journear's small panel in the partner's page. **That was wrong about what is on screen.** Now: the sign-in window, which is still open. **And, after the Tech Lead's decision for Passport Home (no short forms there; the reason given with the recommendation: 6 and 4 characters protect nothing): words only, no address characters, which needs no fingerprint at all** ([Words only](#words-only-with-no-fingerprint)) | The sign-in window, through the existing encrypted follow-up channel, with short forms. The panel in the partner's page only where the window has already closed, with fixed words and no address. (The review came before the Home decision) | For when this is taken up again. The two agree on where; whether short forms show is open |
 | 3 | After a mismatch on a chain (the key says another address than the one shown), how does that wallet get its fast display back? | First draft: staff restore it after looking. Now: no staff restore | No staff restore command: staff can't tell which address is true. Only the chain that disagreed is withdrawn; a raised generation (a contract upgrade) is the reset | For when this is taken up again. The two now agree |
@@ -173,7 +181,7 @@ Decided by the Tech Lead on 2026-12-04 (D967):
 
 | D967 | In this file |
 |---|---|
-| The direction: **C for now, parked**; A, B or C to be decided before passkey piece 3 | The status block, decision 0 |
+| The direction: **C for now, parked**; A, B or C to be decided before passkey piece 3 (A closed on 2026-12-08: B or C is left) | The status block, decision 0 |
 | 1. If built: an on-chain fingerprint with the database as the carrier; written once, authorised by the live session; a salted hash; the browser recomputes it and reads the chain through two independent RPC providers; anything missing or different falls back to today's wait | [The fingerprint](#the-fingerprint), [What authorises a write](#what-authorises-a-write), [Flows](#flows). One refinement is proposed: one fingerprint per chain (decision 1) |
 | 2. If built: in `hana-signer`, in the same upgrade and migration as the passkey contract change (v5) | [Contract changes](#contract-changes-contractshana-signer), [Audit scope and timing](#audit-scope-and-timing) |
 | 3. The stay-unlocked window is lengthened, inside the on-chain session: 23 h 50 min absolute and idle (from 12 h and 2 h), for existing apps too; with it a fixed 2-hour limit on the key in memory (the build's own addition, told to the Tech Lead), and a stored last-use time per signed-in browser (D610 reopened) | [The stay-unlocked limits](#the-stay-unlocked-limits). Described only; built on its own branches |
@@ -1001,7 +1009,8 @@ lying provider could make the sentence wrong and nothing else. [code: `links.rs:
 
 So when this is taken up, the choice is between four things, not three: nothing (C); words only (small, soon, no
 new trust); A with short forms (the fingerprint, for ten characters on screen); and B (the fingerprint, for
-something a partner can use, at the price of D967 item 5).
+something a partner can use, at the price of D967 item 5). (Since 2026-12-08 A is closed, so the options put to the
+Tech Lead are B or nothing; words only was not part of that decision.)
 
 ## The stay-unlocked limits
 
@@ -1039,7 +1048,7 @@ independent review. This spec only describes them.**
   the app's own setting still end it at once, and every request still goes through its approval. For a shared or
   lost device the window is longer; that is what was chosen, for "sign in about once a day".
 - **How it meets this spec:** inside the window, the same site needs no fingerprint. How much of the wait it
-  removes in practice is one of the three inputs for choosing A, B or C.
+  removes in practice is one of the three inputs for choosing B or C (A was closed on 2026-12-08).
 
 ## Threat model
 
@@ -1179,13 +1188,13 @@ What that implies:
 ## Build plan
 
 **Nothing here starts while the direction is parked.** Piece 0 is the exception: its measurements are among the
-suggested inputs for choosing, and it builds nothing. If A is chosen, each later piece is a reviewable PR (or
-a few), in dependency order. Days are working days of build and review [estimate].
+suggested inputs for choosing, and it builds nothing. If B is chosen (A was closed on 2026-12-08), each later
+piece is a reviewable PR (or a few), in dependency order. Days are working days of build and review [estimate].
 
 | # | Piece | Needs | Days |
 |---|---|---|---|
 | 0 | **Measure and check first, building nothing.** (a) Today's stages again on sandbox-dev (our checks, NEAR, the MPC), and what the early check would cost: `get_identity` on both providers side by side, and one API round trip of the lookup's shape; in Chrome, Firefox, **Safari on a Mac and on an iPhone**; from Malaysia. (b) **Who runs each of the two RPC providers**, from a primary source, for sandbox-dev (`test.rpc.fastnear.com` and `rpc.testnet.near.org`) and for whatever production would use. **A named condition for building at all** (decision 8): if an environment can't name two separately run providers, the check there is worth one operator's word, and this is not built for it. (c) After the stay-unlocked change has been live for a while: how many sign-ins are still full sign-ins | nothing | 1–2, plus the wait for (c) |
-| 1 | `packages/core`: the builders, the vectors, the types, the new notice | A chosen; this spec approved | 1–2 |
+| 1 | `packages/core`: the builders, the vectors, the types, the new notice | B chosen (and designed); this spec approved | 1–2 |
 | 2 | Contract: `fingerprints.rs`, the map in v5, tests, gas and storage measured | 1; the passkey v5 state struct | 3–4 |
 | 3 | API: the migration, the write path, the lookup, the two report routes, Home's list, limits, alerts | 1 | 4–5 |
 | 4 | Vault, sign-in window and SDK: the early check, the rule for showing, the window's notice, the element's fixed words, the comparison, the mismatch path, the write, the hold; SDK 0.6.0 and the React bindings | 1 (beside 3) | 6–8 |
@@ -1204,8 +1213,9 @@ by the Tech Lead from screenshots, as for the link notice (D961).
 2. Before choosing again, gets the three suggested inputs: the measurements (piece 0), NEAR's answers (sending
    [Appendix A](#appendix-a-three-questions-for-nears-mpc-team) is theirs to do), and how the stay-unlocked change
    did.
-3. Chooses A, B or C before the passkey contract work reaches its piece 3, and, if A or B, answers decisions 1 to 8.
-4. If A or B: tells the audit firm, with the passkey note, that the passkey change also carries this; approves the
+3. Chooses B or C (A was closed on 2026-12-08) before the passkey contract work reaches its piece 3, and, if B,
+   answers decisions 1 to 8.
+4. If B: tells the audit firm, with the passkey note, that the passkey change also carries this; approves the
    wording from screenshots; runs the Safari checks on their own devices with the build.
 
 ## The decisions and their reasons
@@ -1220,6 +1230,9 @@ by the Tech Lead from screenshots, as for the link notice (D961).
    loses nothing while the passkey contract work is weeks away. Since the Tech Lead's decision for Passport Home
    there is a fourth, smaller thing to weigh: the two sentences with no address, which need no fingerprint
    ([Words only](#words-only-with-no-fingerprint), decision 2).
+   **2026-12-08: the Tech Lead closed A** ("let's close A"): it brings no speed, only a 7-second wait with words and
+   addresses on screen in place of a blank one, for contract code, a database carrier and a new way to fail. B or
+   nothing (C) is left, decided at the same point with the same three inputs.
 1. **One fingerprint per chain, written once; or one for the whole list, replaceable.** D967 item 1 says "a salted
    hash of (domain tag, salt, path, derivation version, chain list, addresses)", one hash. Recommended by both:
    the same contents, as one hash per chain. Reasons: an entry then never has to change, so a session stolen later

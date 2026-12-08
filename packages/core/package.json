@@ -32,7 +32,8 @@
     "./sponsor-session": "./src/sponsor-session.ts",
     "./partner-labels": "./src/partner-labels/index.ts",
     "./display-safe": "./src/display-safe.ts",
-    "./passkey": "./src/passkey/index.ts"
+    "./passkey": "./src/passkey/index.ts",
+    "./evm-preview": "./src/evm-preview/index.ts"
   },
   "files": [
     "dist",
@@ -117,6 +118,7 @@
     "build:lib": "tsx ../../scripts/sdk-build.ts",
     "prepack": "pnpm run build:lib",
     "test": "vitest run",
+    "test:anvil": "vitest run -c vitest.anvil.config.ts",
     "gen-vectors": "node scripts/gen-layout-vectors.mjs && node scripts/gen-derivation-vectors.mjs && node scripts/gen-derivation-near-vectors.mjs && node scripts/gen-identity-vectors.mjs && node scripts/gen-home-vectors.mjs && node scripts/gen-evm-sponsor-vectors.mjs && node scripts/gen-passkey-vectors.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json"
   },

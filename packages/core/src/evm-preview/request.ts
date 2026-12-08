@@ -1,0 +1,143 @@
+// The JSON-RPC requests the engine sends. They carry only the user's address, the transaction's own fields, the
+// reader's code and calldata (the user's address and token addresses), block numbers and the simulated block's
+// values. Nothing else: no app, session, user id or Support ID.
+//
+// One simulation round is ONE `eth_simulateV1` request with ONE simulated block on top of the base block N, holding
+// three calls: the reader (balances before), the user's transaction, the reader again (balances after). Before and
+// after are read in one consistent state, so each difference is exact; the two reads write nothing (STATICCALL).
+//
+// Realistic values, so a contract that behaves well only under a simulator ("red pill") shows its real behaviour as
+// far as the engine can tell: validation on (nonce, fees, balance and gas are checked as for a real transaction);
+// the transaction's own gas limit, fees and nonce; the simulated block is N + 1 with N's fee recipient and gas limit,
+// N's timestamp plus the chain's block time, N's base fee (capped at what the transaction may pay, so a transaction
+// that could be sent now isn't refused for a base fee it can't know) and a fresh random `prevRandao`. The user's
+// balance is never overridden: only their nonce is set to the transaction's (the SDK fills the pending nonce).
+import type { DecodedEvmTx } from '../decode/evm.ts';
+import { READER_FUNDING_HEADROOM, readerGas } from './limits.ts';
+import { READER_CODE, readerInput } from './reader.ts';
+import type { BlockHeader } from './parse.ts';
+
+const q = (n: bigint | number): string => `0x${BigInt(n).toString(16)}`;
+
+/** Everything one round's request is built from. */
+export interface RoundPlan {
+  readonly chainId: number;
+  /** The user, lowercase. */
+  readonly user: string;
+  readonly tx: DecodedEvmTx & { readonly to: string };
+  /** The base block N, as both providers reported it. */
+  readonly base: BlockHeader;
+  readonly blockSeconds: number;
+  /** `0x` + 64 hex, chosen at random once per run and sent to both providers. */
+  readonly prevRandao: string;
+  /**
+   * Fresh random addresses (lowercase), once per run: the before read's sender, the after read's sender (two, so a
+   * token reading its caller's origin sees two strangers in the same state, never a nonce or a balance that tells the
+   * reads apart), and the reader's code.
+   */
+  readonly readers: readonly [string, string];
+  readonly helper: string;
+}
+
+/** The most the transaction pays per gas: its max fee (EIP-1559) or its gas price (legacy). */
+export const feeCap = (tx: DecodedEvmTx): bigint => (tx.type === 'eip1559' ? tx.maxFeePerGas : tx.gasPrice);
+
+/** The simulated block's base fee: N's, capped at the transaction's fee cap. */
+export const simulatedBaseFee = (tx: DecodedEvmTx, base: BlockHeader): bigint => (base.baseFee < feeCap(tx) ? base.baseFee : feeCap(tx));
+
+/** What the transaction pays per gas in a block with `baseFee` (at most its cap). */
+export function effectiveGasPrice(tx: DecodedEvmTx, baseFee: bigint): bigint {
+  if (tx.type === 'legacy') return tx.gasPrice;
+  const tip = baseFee + tx.maxPriorityFeePerGas;
+  return tip < tx.maxFeePerGas ? tip : tx.maxFeePerGas;
+}
+
+/** The values the simulated block must show (the reader checks each from inside the EVM). */
+export interface SimulatedBlock {
+  readonly number: bigint;
+  readonly timestamp: bigint;
+  readonly gasLimit: bigint;
+  readonly feeRecipient: string;
+  readonly baseFee: bigint;
+  readonly prevRandao: string;
+}
+
+export function simulatedBlock(plan: RoundPlan): SimulatedBlock {
+  return {
+    number: plan.base.number + 1n,
+    timestamp: plan.base.timestamp + BigInt(plan.blockSeconds),
+    gasLimit: plan.base.gasLimit,
+    feeRecipient: plan.base.miner,
+    baseFee: simulatedBaseFee(plan.tx, plan.base),
+    prevRandao: plan.prevRandao,
+  };
+}
+
+/** A JSON-RPC request body. */
+export const rpcBody = (id: number, method: string, params: readonly unknown[]): string => JSON.stringify({ jsonrpc: '2.0', id, method, params });
+
+/** `eth_getBlockByNumber` for `latest` or a number, without transactions. */
+export const blockBody = (id: number, which: 'latest' | bigint): string => rpcBody(id, 'eth_getBlockByNumber', [which === 'latest' ? 'latest' : q(which), false]);
+
+/** The gas limit of each call in a round, in order: reader, user, reader. */
+export const roundGasLimits = (plan: RoundPlan, tokens: readonly string[]): readonly bigint[] => [readerGas(tokens.length), plan.tx.gasLimit, readerGas(tokens.length)];
+
+/** The user's transaction as a simulated call: its own fields, nothing added. */
+export function userCall(plan: RoundPlan): Record<string, unknown> {
+  const tx = plan.tx;
+  const common = { from: plan.user, to: tx.to.toLowerCase(), value: q(tx.value), input: tx.data.toLowerCase(), gas: q(tx.gasLimit), nonce: q(tx.nonce), chainId: q(tx.chainId) };
+  return tx.type === 'eip1559'
+    ? {
+        ...common,
+        maxFeePerGas: q(tx.maxFeePerGas),
+        maxPriorityFeePerGas: q(tx.maxPriorityFeePerGas),
+        accessList: tx.accessList.map((e) => ({ address: e.address.toLowerCase(), storageKeys: e.storageKeys.map((k) => k.toLowerCase()) })),
+      }
+    : { ...common, gasPrice: q(tx.gasPrice) };
+}
+
+/** One round: the reader for `tokens`, the user's call, the reader again; in one simulated block on N. */
+export function roundBody(id: number, plan: RoundPlan, tokens: readonly string[]): string {
+  const block = simulatedBlock(plan);
+  const gas = readerGas(tokens.length);
+  const read = (from: string) => ({
+    from,
+    to: plan.helper,
+    gas: q(gas),
+    // Each read pays exactly the base fee (no tip): nothing goes to the fee recipient from it.
+    maxFeePerGas: q(block.baseFee),
+    maxPriorityFeePerGas: '0x0',
+    nonce: '0x0',
+    value: '0x0',
+    input: readerInput(plan.user, tokens),
+  });
+  // Each sender: its own call's gas at the base fee, plus the same headroom. While a token runs, BALANCE(ORIGIN) is
+  // the headroom in both reads (the gas is paid before execution).
+  const funding = q(gas * block.baseFee + READER_FUNDING_HEADROOM);
+  const [before, after] = plan.readers;
+  const payload = {
+    blockStateCalls: [
+      {
+        blockOverrides: {
+          number: q(block.number),
+          time: q(block.timestamp),
+          gasLimit: q(block.gasLimit),
+          feeRecipient: block.feeRecipient,
+          prevRandao: block.prevRandao,
+          baseFeePerGas: q(block.baseFee),
+        },
+        stateOverrides: {
+          [plan.user]: { nonce: q(plan.tx.nonce) },
+          [before]: { balance: funding },
+          [after]: { balance: funding },
+          [plan.helper]: { code: READER_CODE },
+        },
+        calls: [read(before), userCall(plan), read(after)],
+      },
+    ],
+    traceTransfers: true,
+    validation: true,
+    returnFullTransactions: false,
+  };
+  return rpcBody(id, 'eth_simulateV1', [payload, q(plan.base.number)]);
+}

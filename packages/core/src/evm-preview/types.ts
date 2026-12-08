@@ -1,0 +1,105 @@
+// The EVM transaction preview's types: what a source is asked and what it answers. A source tries the user's
+// unsigned transaction out on a copy of the network (`eth_simulateV1`, nothing is sent) and reports how the user's
+// coin and token balances would change. Its answer is an ESTIMATE: it never enters the exact "What changes" rows
+// (`SummaryMovement`, read from the signed bytes), and the window's own warnings never depend on it.
+//
+// Workspace only (decision D976, phase 1): nothing calls this module yet, it is not in the root entry and not in the
+// published build (`tsconfig.build.json` excludes it).
+import type { DecodedEvmTx } from '../decode/evm.ts';
+
+/** What a source is asked to try out. */
+export interface PreviewRequest {
+  /** The chain the request is for (the decoded request's chain). */
+  readonly chainId: number;
+  /** The user's address (the account that will sign), `0x` + 40 hex. */
+  readonly from: string;
+  /** Exactly what will be signed: to, value, data, gas limit, nonce and fees. */
+  readonly tx: DecodedEvmTx;
+}
+
+/** An asset whose balance the run read before and after the user's call. */
+export type PreviewAsset = { readonly kind: 'native' } | { readonly kind: 'erc20'; readonly token: string };
+
+/**
+ * One balance, read twice in one simulated block: just before the user's call and just after it. Exact numbers in
+ * smallest units; for the native coin `before` and `after` include the network fee the run charged.
+ */
+export interface AssetDelta {
+  readonly asset: PreviewAsset;
+  readonly before: bigint;
+  readonly after: bigint;
+}
+
+/** Why a run gave nothing to show. Each one shows the same quiet "unavailable" line. */
+export type PreviewUnavailableWhy =
+  /** The caller's signal was aborted (the window's time limit). */
+  | 'timeout'
+  /** A provider couldn't be reached, answered with an HTTP error, or its answer was too large. */
+  | 'network'
+  /** A provider doesn't support the call or its parameters, or the request isn't one the preview covers. */
+  | 'unsupported'
+  /** A provider refused the call (rate limit, its own limits, any other JSON-RPC error). */
+  | 'refused'
+  /**
+   * A provider's answer broke the rules (shape, ids, sizes, overrides not applied, inconsistent rounds; nominations
+   * past the token cap that only one provider makes).
+   */
+  | 'malformed'
+  /** The chain isn't covered, or a provider simulated another chain. */
+  | 'chain'
+  /**
+   * The two providers' latest blocks were too far apart to compare, or they report different blocks at the same
+   * height (a reorganisation, or one lagging): one provider alone can always cause this, so it is quiet, not "disagree".
+   */
+  | 'stale';
+
+/** Why the transaction would fail. */
+export type PreviewFailWhy = 'revert' | 'out_of_gas' | 'insufficient_funds';
+
+/** What a source answers. */
+export type PreviewRun =
+  /**
+   * The run succeeded: every balance read (the coin, every token on Journear's list for the chain, every token the
+   * run's logs nominated), its gas and the fee it charged.
+   */
+  | {
+      readonly kind: 'ok';
+      readonly baseBlock: bigint;
+      readonly gasUsed: bigint;
+      readonly feePaidWei: bigint;
+      readonly deltas: readonly AssetDelta[];
+    }
+  /**
+   * The run succeeded, but its logs show a change the engine doesn't measure (an allowance or operator granted by the
+   * user, a collectible or multi-token moving from or to the user, or such a log it can't attribute): the balances are
+   * read as for `ok`, and they are NOT the whole story. Never "nothing found".
+   */
+  | {
+      readonly kind: 'partial';
+      readonly baseBlock: bigint;
+      readonly gasUsed: bigint;
+      readonly feePaidWei: bigint;
+      readonly deltas: readonly AssetDelta[];
+    }
+  /** The run touched more tokens than the preview reads: nothing is listed. */
+  | { readonly kind: 'too_many'; readonly baseBlock: bigint }
+  /** The transaction would fail if sent now. `reason`: the contract's own words, when they decode as plain text. */
+  | { readonly kind: 'reverted'; readonly baseBlock: bigint; readonly why: PreviewFailWhy; readonly reason?: string }
+  | { readonly kind: 'unavailable'; readonly why: PreviewUnavailableWhy }
+  /** The two providers' answers for the same base block differed. */
+  | { readonly kind: 'disagree' };
+
+/** The one swap point: today two public providers (`previewSource`); later a server or a vendor. */
+export interface PreviewSource {
+  /** For tests and diagnostics only, never shown. */
+  readonly name: string;
+  /** Never rejects: every failure is a `PreviewRun` of kind `unavailable`. */
+  run(req: PreviewRequest, signal: AbortSignal): Promise<PreviewRun>;
+}
+
+/** One JSON-RPC endpoint. `send` posts one request body and resolves to the answer's text, or rejects. */
+export interface PreviewTransport {
+  /** The endpoint's origin, for diagnostics and to tell two endpoints apart. */
+  readonly name: string;
+  send(body: string, signal: AbortSignal): Promise<string>;
+}

@@ -66,6 +66,9 @@ describe('@hana-id/core', () => {
       './display-safe': './src/display-safe.ts',
       // Workspace only (D972): the API's passkey check. Not in publishConfig.exports (passkey-identity.test.ts).
       './passkey': './src/passkey/index.ts',
+      // Workspace only (D976 phase 1): the EVM transaction preview's engine. Not in publishConfig.exports
+      // (evm-preview/transport.test.ts).
+      './evm-preview': './src/evm-preview/index.ts',
     });
     for (const path of Object.values(pkg.exports)) expect(existsSync(new URL(`../${path}`, import.meta.url))).toBe(true);
   });

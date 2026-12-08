@@ -253,7 +253,7 @@ describe('the plan', () => {
   it('--quick: lockfile, gitleaks, typecheck, unit tests and docs checks, never the Rust, pack or browser jobs', () => {
     const p = plan('quick', ['packages/web/src/index.ts', 'contracts/hana-signer/src/lib.rs']);
     expect(ran(p)).toEqual(['install', 'secrets', 'typecheck', 'unit-api', 'unit', 'docs']);
-    for (const id of ['contract', 'sandbox-build', 'evm', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest', 'anvil', 'pack', 'e2e']) expect(step(p, id).skip, id).toBe('not in --quick');
+    for (const id of ['contract', 'sandbox-build', 'evm', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest', 'anvil', 'anvil-preview', 'pack', 'e2e']) expect(step(p, id).skip, id).toBe('not in --quick');
   });
 
   it('default: what CI runs on a PR, by CI’s rules (scripts/ci-changes.mjs)', () => {
@@ -310,6 +310,19 @@ describe('the plan', () => {
     expect(V.hasEvmDeps('/nonexistent')).toBe(false);
   });
 
+  it('the EVM preview anvil lane (D976): a change to the engine or its fixtures runs it (anvil on PATH), required; anything else skips it, saying why', () => {
+    for (const f of ['packages/core/src/evm-preview/source.ts', 'packages/core/test-anvil/evm-preview/engine.test.ts', 'packages/core/test-anvil/evm-preview/fixtures/src/Fixtures.sol', 'packages/core/vitest.anvil.config.ts', 'packages/core/src/known-tokens.ts', 'scripts/test/anvil.ts']) {
+      const p = plan('default', [f], false, { forge: true, evmDeps: true, anvil: true });
+      expect(ran(p), f).toContain('anvil-preview');
+      expect(step(p, 'anvil-preview').run.map((c) => [line(c), c.env])).toEqual([['pnpm --filter @hana-id/core run test:anvil', { HANA_ANVIL_REQUIRED: '1' }]]);
+    }
+    expect(step(plan('default', ['packages/core/src/passkey/key.ts']), 'anvil-preview').skip).toBe('no EVM preview change');
+    expect(step(plan('default', ['apps/api/src/evm/sponsor.ts']), 'anvil-preview').skip).toBe('no EVM preview change');
+    expect(step(plan('default', ['docs/operations.md']), 'anvil-preview').skip).toBe('no EVM preview change');
+    expect(step(plan('default', ['packages/core/src/evm-preview/view.ts'], false, { forge: true, evmDeps: true, anvil: false }), 'anvil-preview').skip).toMatch(/^anvil not installed/u);
+    expect(step(plan('full', ['docs/operations.md'], false, { forge: true, evmDeps: true, anvil: true }), 'anvil-preview').skip).toBeNull();
+  });
+
   it('the anvil lane (D868): a change to EVM sponsorship code runs it (anvil on PATH), required; anything else skips it, saying why', () => {
     for (const f of ['apps/api/src/evm/sponsor.ts', 'apps/api/src/evm-relayer.ts', 'packages/core/src/evm-sponsor/tx.ts', 'contracts/evm-delegate/artifacts/HanaDelegateExecutor.json', 'apps/api/test-anvil/lane.ts', 'apps/api/migrations/0022_evm_sponsor.sql', 'scripts/test/anvil.ts']) {
       const p = plan('default', [f]);
@@ -334,7 +347,7 @@ describe('the plan', () => {
 
   it('--full: every package and job whatever changed, Playwright on all three browsers', () => {
     const p = plan('full', ['docs/operations.md']);
-    expect(ran(p)).toEqual(['install', 'secrets', 'typecheck', 'contract', 'reviewed-near', 'sandbox-build', 'evm', 'audit', 'unit-api', 'unit', 'docs', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest', 'anvil', 'pack', 'e2e', 'e2e-firefox', 'e2e-webkit']);
+    expect(ran(p)).toEqual(['install', 'secrets', 'typecheck', 'contract', 'reviewed-near', 'sandbox-build', 'evm', 'audit', 'unit-api', 'unit', 'docs', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest', 'anvil', 'anvil-preview', 'pack', 'e2e', 'e2e-firefox', 'e2e-webkit']);
     expect(p.selection.all).toBe(true);
     // D885: the reviewed NEAR rebuild, in the contract lane after its builds, only in --full.
     expect(step(p, 'reviewed-near').run.map(line)).toEqual(['pnpm --filter @hana-id/scripts run reviewed-near-rebuild']);
@@ -357,7 +370,7 @@ describe('the plan', () => {
     const p = plan('full', null);
     expect(Object.fromEntries(p.steps.map((s) => [s.id, s.phase]))).toEqual({
       install: 0, secrets: 1, typecheck: 1, contract: 1, 'reviewed-near': 1, 'sandbox-build': 1, evm: 1, audit: 1, 'unit-api': 2, unit: 2, docs: 2,
-      'sandbox-e2e': 3, 'sandbox-governance': 3, sandbox: 3, 'sandbox-rest': 3, anvil: 3, pack: 3, e2e: 3, 'e2e-firefox': 3, 'e2e-webkit': 3,
+      'sandbox-e2e': 3, 'sandbox-governance': 3, sandbox: 3, 'sandbox-rest': 3, anvil: 3, 'anvil-preview': 3, pack: 3, e2e: 3, 'e2e-firefox': 3, 'e2e-webkit': 3,
     });
     const laneIds = (ph: number) => V.lanes(p.steps, ph).map(([lane, steps]) => [lane, steps.map((s) => s.id)]);
     expect(laneIds(1)).toEqual([['secrets', ['secrets']], ['typecheck', ['typecheck']], ['contract', ['contract', 'reviewed-near']], ['sandbox-build', ['sandbox-build']], ['evm', ['evm']], ['audit', ['audit']]]);
@@ -365,7 +378,7 @@ describe('the plan', () => {
     // after the pack check (it rewrites @hana-id/web's generated envs and dist/ while a stack's build bundles them).
     expect(laneIds(3)).toEqual([
       ['sandbox-e2e', ['sandbox-e2e']], ['sandbox-governance', ['sandbox-governance']], ['sandbox', ['sandbox']], ['sandbox-rest', ['sandbox-rest']],
-      ['anvil', ['anvil']], ['pack', ['pack']], ['e2e', ['e2e']], ['e2e-firefox', ['e2e-firefox']], ['e2e-webkit', ['e2e-webkit']],
+      ['anvil', ['anvil']], ['anvil-preview', ['anvil-preview']], ['pack', ['pack']], ['e2e', ['e2e']], ['e2e-firefox', ['e2e-firefox']], ['e2e-webkit', ['e2e-webkit']],
     ]);
     for (const id of ['e2e', 'e2e-firefox', 'e2e-webkit']) expect(step(p, id).after, id).toEqual(['pack']);
     expect(laneIds(4)).toEqual([]);
@@ -504,7 +517,7 @@ describe('.github/workflows/ci.yml: every job has its step, with the same comman
   const cmds = (...ids: string[]) => p.steps.filter((s) => ids.includes(s.id)).flatMap((s) => s.run.map((c) => [c.cmd, ...c.args].join(' ')));
 
   it('knows every CI job (a new job needs a verify step, or a reason here)', () => {
-    const covered: Record<string, string[]> = { audit: ['audit'], changes: [], secrets: ['secrets'], contract: ['contract'], evm: ['evm'], typescript: ['install', 'typecheck', 'unit', 'anvil'], packages: ['pack'], playwright: ['e2e', 'e2e-firefox', 'e2e-webkit'], e2e: ['sandbox-build', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest'] };
+    const covered: Record<string, string[]> = { audit: ['audit'], changes: [], secrets: ['secrets'], contract: ['contract'], evm: ['evm'], typescript: ['install', 'typecheck', 'unit', 'anvil', 'anvil-preview'], packages: ['pack'], playwright: ['e2e', 'e2e-firefox', 'e2e-webkit'], e2e: ['sandbox-build', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest'] };
     expect(jobs.sort()).toEqual(Object.keys(covered).sort());
   });
 
@@ -526,6 +539,9 @@ describe('.github/workflows/ci.yml: every job has its step, with the same comman
     expect(cmds('anvil')).toEqual(['pnpm --filter @hana-id/api run test:anvil']);
     expect(yml).toContain('run: pnpm --filter @hana-id/api run test:anvil');
     expect(yml).toContain("HANA_ANVIL_REQUIRED: '1'");
+    // The EVM preview's anvil lane (D976), in the same job, required as well.
+    expect(cmds('anvil-preview')).toEqual(['pnpm --filter @hana-id/core run test:anvil']);
+    expect(yml).toContain('run: pnpm --filter @hana-id/core run test:anvil');
     // The EVM delegate job (D841, D857): the same three commands, in its directory.
     expect(cmds('evm')).toEqual(['forge fmt --check', 'forge test', 'node scripts/generate.mjs --check']);
     for (const c of cmds('evm')) expect(yml, c).toContain(`run: ${c}`);

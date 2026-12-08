@@ -840,6 +840,9 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
     expect(one.out).not.toContain('assembled from');
     expect(one.out).not.toContain('passed only on a retry');
     expect(one.out).not.toContain('failed in an earlier run');
+    // A pass of one run that came after a failure no resume could pass over (a never-retried test): said as such.
+    const alone = await harness([ENV, '--dry-run'], { stamp: stampOf({ earlierFailures: ['unit tests: apps/api/test/r.test.ts > races'] }) });
+    expect(alone.out).toContain('verify:   failed in an earlier run, then one run passed every step: unit tests: apps/api/test/r.test.ts > races');
   });
 
   it('deployTagRe: <env>-YYYY-MM-DD only', () => {

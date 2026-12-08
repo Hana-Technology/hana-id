@@ -30386,7 +30386,9 @@ From `next` @ `bd5c7796`; docs only, not merged.
     `scripts/test/no-retry-races.test.ts` fails when a test that looks like one neither sets it nor is on its reviewed
     list of the ones that aren't (each with why).
   - Playwright: `--retries=1` and a JSON report; its `flaky` tests are the ones named, and its own counts must match
-    them or the step fails. The failed attempts' traces are copied beside the step's log before the next run empties
+    them or the step fails. `scripts/playwright-tests.mjs` (a reporter verify adds) writes each attempt as it ends, so
+    a stopped or killed run still names what had failed; verify stops a step with SIGINT (Playwright then writes its
+    report), SIGTERM 15 s later. The failed attempts' traces are copied beside the step's log before the next run empties
     `test-results`, and the `!!!` block says where. Never for the timing-dependent security checks, where a pass on a
     second try is a regression: eight spec files as a whole (`approval`, `approval-summary`, `approval-window-ui`,
     `approve-in-click`, `export`, `home-export`, `home-shell`, `mainnet-demo`: `test.describe.configure({ retries: 0
@@ -30415,22 +30417,29 @@ From `next` @ `bd5c7796`; docs only, not merged.
   is listed. **What it doesn't**: that the whole check passed in one go. A test that failed in one run and passed in the
   next is listed, not hidden, and is a flaky test to fix as one that passed on its retry is. A failure that could hide
   a security regression is never resumed past: when a never-retried test failed (a race test, a timing-dependent
-  security check), or a step holding such tests failed without its failures all named, `--resume` carries nothing and
-  runs every step as a plain `--full`, and no assembled record is written. A pass is carried only when all of these
+  security check), a step holding such tests failed without its failures all named, a stopped Playwright step left no
+  result that can be read, a run didn't finish (Ctrl-C, a crash, a kill: each run marks the record unfinished until
+  its end) or the checkout changed during a run, `--resume` carries nothing and runs every step as a plain `--full`,
+  and no assembled record is written. Such a failure stays in the commit's record through every later run until one
+  run passes every step by itself, which records the pass, lists it and clears it. A pass is carried only when all of these
   hold, each tested in `scripts/test/verify-stamp.test.ts` and `scripts/test/verify.test.ts`:
   1. the same commit and its tree hash, and the same checkout folder (another commit with the same tree has another
      history, which the secrets scan reads);
   2. the tree clean when this run starts; the pass itself kept only while the tree was clean on the HEAD and tree its
-     run started on (a run that sees its checkout change, after any step, keeps nothing more, its failures included:
-     `passKeeper`); the run's own rules for the record unchanged (clean at the start and the end, HEAD unmoved);
+     run started on (a run that sees its checkout change, after any step, rewrites the record with no pass and a
+     failure that refuses a resume, and keeps nothing more: `passKeeper`); the run's own rules for the record
+     unchanged (clean at the start and the end, HEAD unmoved);
   3. the same tools, as one hash: both Node versions, the platform, pnpm, git, gitleaks, cargo and rustc (in the
-     checkout and each crate), cargo-near, cargo-audit, forge, anvil;
+     checkout and each crate), cargo-near, cargo-audit, forge, anvil, cast;
   4. the same environment, as one hash: every variable by the hash of its value (never the value), and the contents of
      the files `NEAR_SANDBOX_BIN_PATH`, `SPUTNIK_DAO_WASM` and `SECRET_SCAN_CONFIG` name; left out (a short list in
      `scripts/verify.mjs`, `FINGERPRINT_ENV_IGNORED` and its prefixes): where the stacks listen, the workers, the lock's
      and the retry's own settings, `PATH` (its tools are counted by version; fnm puts a per-shell folder in it), and the
      shell's, terminal's and agents' per-session values (`PWD`, `SHLVL`, `TERM*`, `SSH_*`, `npm_*`, `WARP_*`,
-     `CLAUDE_*` and the like). The record keeps the variables' names, so a refusal says which were set or unset since;
+     `CLAUDE_*` and the like), and `NoDefaultCurrentDirectoryInExePath` (read only on Windows; none of the tools here
+     has it). `COREPACK_ENABLE_AUTO_PIN` still counts: corepack, which runs pnpm here, writes a `packageManager` field
+     with it into a folder's package.json that lacks one. The record keeps the variables' names, so a refusal says
+     which were set or unset since;
   5. the same commands for the step (the port base and `--workers=` aside);
   6. at most 6 hours old, at the start and again at the end (no record if a part grew older during the run); never
      from the future;
@@ -30493,6 +30502,18 @@ From `next` @ `bd5c7796`; docs only, not merged.
   `guardedClick` only waits the guard out and checks the key, not the guard holding; a cargo failure (the contract
   crates' or a sandbox lane's) doesn't refuse a resume, since none of those tests is a never-retried race or timing
   check, and the failed step runs again in full on resume.
+- **After PR 245's re-review (2026-12-08):** seven of nine points closed and the differences above accepted; the
+  principle set then: a never-retried failure must never be resumable past, by the code, not the wording. Fixed: (1)
+  a stopped Playwright step no longer loses its failures: the attempts file above, the SIGINT-first stop, and a stopped
+  step with no readable result refuses a resume; (2) a failure that refuses a resume survives a plain `--full` or a
+  refused resume that fails elsewhere, until one run passes every step by itself (tested over three runs); (3) a
+  checkout change mid-run rewrites the record without passes and with a refusing failure; (4) the vitest race guard
+  also flags `Promise.all`/`allSettled`/`race` over promises a test started first, matches its list by whole titles,
+  and reads a title on the line after `it(`; it found `session-use` "holds a second request for the same counter",
+  `approval-window` "a second request while the window it opened is open" and `ethereum` "two at once: one
+  sign-out", now `{ retry: 0 }`; (5) cast in the tools, `NoDefaultCurrentDirectoryInExePath` left out of the
+  environment, where kept traces go. Added beyond the list, by the same principle: the unfinished-run mark (a run cut
+  short by Ctrl-C, a crash or a kill refuses the next resume, since what failed in it is not known).
 - **Known issue, dated 2026-12-08 in the roadmap**: the approval window `demo-gas-free.spec.ts:118` opens closed by
   itself within about a second, before it showed anything; to a person, the window flashes and the action doesn't
   happen. Not found; the next failure's kept trace is the lead.

@@ -735,7 +735,9 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
     log(`  verify:   \`verify --full\` passed on ${pre.stamp.commit.slice(0, 12)} (this tree) at ${pre.stamp.finishedAt}${runs}`);
     for (const k of pre.stamp.skipped) log(`  verify:   that run skipped ${k}`);
     for (const t of pre.stamp.flaky) log(`  verify:   passed only on a retry: ${t}`);
-    for (const t of pre.stamp.earlierFailures) log(`  verify:   failed in an earlier run, passed on resume: ${t}`);
+    // An assembled pass went past them (--resume); a pass of one run came after them (D985).
+    const after = pre.stamp.runs > 1 ? 'passed on resume' : 'then one run passed every step';
+    for (const t of pre.stamp.earlierFailures) log(`  verify:   failed in an earlier run, ${after}: ${t}`);
   }
   const key = pre.manifest?.near?.demoStampsPublishableKey;
   if (key) log(`  stamps:   app key ${key.slice(0, 12)}… from envs/${env}.json near.demoStampsPublishableKey (a public pk_test_ key)`);

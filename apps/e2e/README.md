@@ -531,7 +531,8 @@ served early, a message not signed twice, a double click as one request, the gua
 `test/no-retry.test.ts` fails when a test that looks like such a check (by its title, or a body checking the Approve
 guard's line, Approve or Show key disabled, the guarded key reveal, a double click or a busy refusal) is outside such a
 scope. The traces of each failed attempt are copied beside verify's log of the step before the next run empties
-`test-results`. Its workers per browser follow the machine's load (`HANA_E2E_WORKERS` sets them).
+`test-results`, and `scripts/playwright-tests.mjs` (a reporter verify adds) writes each attempt as it ends, so a run
+verify stops still says what failed. Its workers per browser follow the machine's load (`HANA_E2E_WORKERS` sets them).
 
 ## The staff admin portal (D873)
 

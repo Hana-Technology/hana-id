@@ -17,9 +17,9 @@ type Selection = { all: true; reason: string } | { all: false; names: string[]; 
 type Cmd = { cmd: string; args: string[]; cwd: string; env: Record<string, string>; retry?: 'vitest' | 'playwright' | 'cargo' };
 type Stack = { browser: string; base: number; ports: number[] };
 type Step = { id: string; title: string; phase: number; lane: string; run: Cmd[]; skip: string | null; stack?: Stack; after?: string[] };
-type StepOut = { ok: boolean; ms: number; failed?: string; cwd?: string; flaky?: string[]; failures?: string[]; neverRetried?: string[]; named?: boolean; evidence?: string | null };
+type StepOut = { ok: boolean; ms: number; failed?: string; cwd?: string; flaky?: string[]; failures?: string[]; neverRetried?: string[]; named?: boolean; unread?: boolean; evidence?: string | null };
 type Result = { result: string; ms: number; start: number; flaky?: string[]; carried?: boolean; startedAt?: string; finishedAt?: string; evidence?: string | null; out?: StepOut };
-type Run = { done: Promise<StepOut>; stop: () => void };
+type Run = { done: Promise<StepOut>; stop: (o?: { now?: boolean }) => void };
 type FailureRecord = { step: string; title: string; run: string; tests: string[]; log: string | null; evidence: string | null; refuses: string | null };
 type Plan = { mode: string; selection: Selection; jobs: { rust: boolean; web: boolean; evm: boolean }; steps: Step[]; workers: number | null };
 type CarriedPart = { fingerprint: string; startedAt: string; finishedAt: string; run: string; flaky: string[] };
@@ -55,7 +55,7 @@ interface VerifyModule {
       onPass?: (s: Step, part: { startedAt: string; finishedAt: string; flaky: string[] }) => void;
     },
   ): Promise<{ results: Map<string, Result>; failed: { s: Step } | null; ms: number }>;
-  runStep(s: Step, logPath: string): Run;
+  runStep(s: Step, logPath: string, o?: { grace?: number }): Run;
   retryEnv(c: Cmd, logPath: string, k: number): Record<string, string>;
   vitestResults(text: string): { flaky: string[]; failed: string[]; neverRetried: string[] };
   playwrightFlaky(report: unknown): string[];
@@ -70,7 +70,11 @@ interface VerifyModule {
     state?: () => State | null;
     save?: (parts: object) => void;
     log?: (line: string) => void;
-  }): { readonly parts: { steps: Record<string, CarriedPart>; failures: FailureRecord[] } | null; onPass(s: Step, part: { startedAt: string; finishedAt: string; flaky: string[] }): void; onFailures(records: FailureRecord[]): void };
+  }): { readonly parts: { steps: Record<string, CarriedPart>; failures: FailureRecord[] } | null; onPass(s: Step, part: { startedAt: string; finishedAt: string; flaky: string[] }): void; finish(records: FailureRecord[], o?: { passedAlone?: boolean }): void };
+  playwrightLogResults(text: string | null): { flaky: string[]; failed: string[]; neverRetried: string[]; attachments: string[] } | null;
+  stopTree(pid: number, o?: { grace?: number; kill?: (pid: number, signal: string) => void; list?: (pid: number) => number[] }): { finish(): void };
+  STOP_GRACE_MS: number;
+  PLAYWRIGHT_REPORTERS: string;
   cargoFailures(output: string): { target: string[]; names: string[] }[] | null;
   cargoRerun(c: Cmd, failure: { target: string[]; names: string[] }): Cmd;
   cargoRerunPassed(output: string, n: number): boolean;
@@ -320,7 +324,7 @@ describe('the plan', () => {
   it('default: what CI runs on a PR, by CI’s rules (scripts/ci-changes.mjs)', () => {
     const web = plan('default', ['packages/web/src/index.ts']);
     expect(ran(web)).toEqual(['install', 'secrets', 'typecheck', 'unit-api', 'unit', 'docs', 'pack', 'e2e']);
-    expect(step(web, 'e2e').run.map(line)).toEqual(['pnpm --filter @hana-id/e2e run e2e --forbid-only --project chromium --retries=1 --reporter=list,json']);
+    expect(step(web, 'e2e').run.map(line)).toEqual(['pnpm --filter @hana-id/e2e run e2e --forbid-only --project chromium --retries=1 --reporter=list,json,../../scripts/playwright-tests.mjs']);
     // On the run's own base (HANA_E2E_PORT_BASE, else the checkout's), one stack.
     // Never a stack it didn't start (HANA_E2E_NO_REUSE: playwright.config.ts then doesn't reuse a listening server).
     expect(step(web, 'e2e').run[0]!.env).toEqual({ HANA_E2E_PORT_BASE: '4830', HANA_E2E_NO_REUSE: '1' });
@@ -416,9 +420,9 @@ describe('the plan', () => {
     expect(step(p, 'typecheck').run.map(line)).toEqual(['pnpm -r --workspace-concurrency=4 --reporter=append-only typecheck']);
     // A stack per browser (D942): every browser still runs, each on its own ports, LANE_STRIDE apart.
     expect(['e2e', 'e2e-firefox', 'e2e-webkit'].map((id) => [step(p, id).title, ...step(p, id).run.map((c) => `${c.env.HANA_E2E_PORT_BASE} ${line(c)}`)])).toEqual([
-      ['Playwright (chromium)', '4830 pnpm --filter @hana-id/e2e run e2e --forbid-only --project chromium --retries=1 --reporter=list,json --workers=2'],
-      ['Playwright (firefox)', '4890 pnpm --filter @hana-id/e2e run e2e --forbid-only --project firefox --retries=1 --reporter=list,json --workers=2'],
-      ['Playwright (webkit)', '4950 pnpm --filter @hana-id/e2e run e2e --forbid-only --project webkit --retries=1 --reporter=list,json --workers=2'],
+      ['Playwright (chromium)', '4830 pnpm --filter @hana-id/e2e run e2e --forbid-only --project chromium --retries=1 --reporter=list,json,../../scripts/playwright-tests.mjs --workers=2'],
+      ['Playwright (firefox)', '4890 pnpm --filter @hana-id/e2e run e2e --forbid-only --project firefox --retries=1 --reporter=list,json,../../scripts/playwright-tests.mjs --workers=2'],
+      ['Playwright (webkit)', '4950 pnpm --filter @hana-id/e2e run e2e --forbid-only --project webkit --retries=1 --reporter=list,json,../../scripts/playwright-tests.mjs --workers=2'],
     ]);
     expect(p.steps.filter((s) => s.stack).map((s) => s.stack!.browser)).toEqual(V.BROWSERS);
     // Workers: the default tier's one stack keeps Playwright's own default; the three stacks share the cores.
@@ -1167,7 +1171,7 @@ describe('one retry for a failing test (D985)', () => {
     });
     // vitest's retry is switched on by the env scripts/vitest-retry.mjs reads, on those commands only.
     for (const s of full.steps) for (const c of s.run) expect(c.env.HANA_TEST_RETRY === '1', `${s.id} ${c.cmd}`).toBe(c.retry === 'vitest');
-    for (const id of ['e2e', 'e2e-firefox', 'e2e-webkit']) expect(full.steps.find((s) => s.id === id)!.run[0]!.args).toEqual(expect.arrayContaining(['--retries=1', '--reporter=list,json']));
+    for (const id of ['e2e', 'e2e-firefox', 'e2e-webkit']) expect(full.steps.find((s) => s.id === id)!.run[0]!.args).toEqual(expect.arrayContaining(['--retries=1', '--reporter=list,json,../../scripts/playwright-tests.mjs']));
     // No Playwright retry anywhere else, and the docs checks run without the retry env.
     for (const s of full.steps.filter((x) => !x.id.startsWith('e2e'))) for (const c of s.run) expect(c.args.some((a) => a.startsWith('--retries')), s.id).toBe(false);
     expect(retries('docs')).toEqual([null, null]);
@@ -1175,7 +1179,7 @@ describe('one retry for a failing test (D985)', () => {
 
   it('the runner records go beside the step\'s log, one per command', () => {
     expect(V.retryEnv({ cmd: 'pnpm', args: [], cwd: '.', env: {}, retry: 'vitest' }, '/l/unit.log', 0)).toEqual({ HANA_VERIFY_TEST_LOG: '/l/unit.log.0.tests.jsonl' });
-    expect(V.retryEnv({ cmd: 'pnpm', args: [], cwd: '.', env: {}, retry: 'playwright' }, '/l/e2e.log', 0)).toEqual({ PLAYWRIGHT_JSON_OUTPUT_FILE: '/l/e2e.log.0.playwright.json' });
+    expect(V.retryEnv({ cmd: 'pnpm', args: [], cwd: '.', env: {}, retry: 'playwright' }, '/l/e2e.log', 0)).toEqual({ PLAYWRIGHT_JSON_OUTPUT_FILE: '/l/e2e.log.0.playwright.json', HANA_VERIFY_TEST_LOG: '/l/e2e.log.0.tests.jsonl' });
     expect(V.retryEnv({ cmd: 'cargo', args: [], cwd: '.', env: {}, retry: 'cargo' }, '/l/s.log', 1)).toEqual({});
     expect(V.retryEnv({ cmd: 'pnpm', args: [], cwd: '.', env: {} }, '/l/s.log', 1)).toEqual({});
   });
@@ -1244,6 +1248,91 @@ describe('one retry for a failing test (D985)', () => {
     expect(V.playwrightResults({ ...report, stats: { ...report.stats, flaky: 0 } }).problem).toBe("its counts (0 flaky, 2 failed) don't match the tests in it (1 flaky, 2 failed)");
     expect(V.playwrightResults({ ...report, stats: { ...report.stats, unexpected: 3 } }).problem).toMatch(/3 failed\) don't match/u);
     expect(V.playwrightResults({ suites: [] }).problem).toMatch(/^its counts \(none\)/u);
+  });
+
+  it('Playwright: the attempts file scripts/playwright-tests.mjs writes as each attempt ends', () => {
+    const a = (test: string, status: string, retries: number, retry = 0, o: object = {}) => JSON.stringify({ kind: 'attempt', test, status, expected: 'passed', retry, retries, attachments: [`/r/${retry}.zip`], ...o });
+    const text = [
+      '{"kind":"start"}',
+      a('a.spec.ts:1 › flaky [webkit]', 'failed', 1),
+      a('a.spec.ts:1 › flaky [webkit]', 'passed', 1, 1),
+      a('a.spec.ts:2 › twice [webkit]', 'timedOut', 1),
+      a('a.spec.ts:2 › twice [webkit]', 'failed', 1, 1),
+      a('a.spec.ts:3 › guard [webkit]', 'failed', 0),
+      a('a.spec.ts:4 › fine [webkit]', 'passed', 1),
+      a('a.spec.ts:5 › expected to fail [webkit]', 'failed', 0, 0, { expected: 'failed' }),
+      // Failed once, then stopped during its retry: a failure, not a never-retried one.
+      a('a.spec.ts:6 › cut short [webkit]', 'failed', 1),
+      a('a.spec.ts:6 › cut short [webkit]', 'interrupted', 1, 1),
+      a('a.spec.ts:7 › only interrupted [webkit]', 'interrupted', 0),
+      '{"kind":"end","status":"interrupted"}',
+    ].join('\n');
+    expect(V.playwrightLogResults(text)).toEqual({
+      flaky: ['a.spec.ts:1 › flaky [webkit]'],
+      failed: ['a.spec.ts:2 › twice [webkit]', 'a.spec.ts:3 › guard [webkit]', 'a.spec.ts:6 › cut short [webkit]'],
+      neverRetried: ['a.spec.ts:3 › guard [webkit]'],
+      attachments: ['/r/0.zip', '/r/1.zip', '/r/0.zip', '/r/1.zip', '/r/0.zip', '/r/0.zip'],
+    });
+    // Can't be read: no file, no start line (the reporter never loaded), a line that isn't a record.
+    expect(V.playwrightLogResults(null)).toBeNull();
+    expect(V.playwrightLogResults('')).toBeNull();
+    expect(V.playwrightLogResults(a('a.spec.ts:3 › guard [webkit]', 'failed', 0))).toBeNull();
+    expect(V.playwrightLogResults('{"kind":"start"}\n{"kind":"att')).toBeNull();
+    expect(V.playwrightLogResults('{"kind":"start"}\n{"kind":"other"}')).toBeNull();
+    expect(V.playwrightLogResults('{"kind":"start"}\n')).toEqual({ flaky: [], failed: [], neverRetried: [], attachments: [] });
+  });
+
+  it('the attempts reporter names a test as the JSON report does, and writes nothing without its file', async () => {
+    const R = (await import(pathToFileURL(join(repoRoot, 'scripts', 'playwright-tests.mjs')).href)) as {
+      attemptRecord(test: unknown, result: unknown, rootDir: string): Record<string, unknown>;
+      default: new () => { onBegin(c: { rootDir: string }): void; onTestEnd(t: unknown, r: unknown): void; onEnd(r: { status: string }): void };
+    };
+    const test = { titlePath: () => ['', 'webkit', 'a.spec.ts', 'never retried (D985)', 'guard'], location: { file: '/e2e/tests/a.spec.ts', line: 9 }, expectedStatus: 'passed', retries: 0 };
+    const result = { status: 'failed', retry: 0, attachments: [{ name: 'trace', path: '/r/trace.zip' }, { name: 'stdout', body: 'x' }] };
+    expect(R.attemptRecord(test, result, '/e2e/tests')).toEqual({ kind: 'attempt', test: 'a.spec.ts:9 › never retried (D985) › guard [webkit]', status: 'failed', expected: 'passed', retry: 0, retries: 0, attachments: ['/r/trace.zip'] });
+    const path = join(testTempDir('hana-verify-pw-log-'), 't.jsonl');
+    vi.stubEnv('HANA_VERIFY_TEST_LOG', path);
+    const rep = new R.default();
+    rep.onBegin({ rootDir: '/e2e/tests' });
+    rep.onTestEnd(test, result);
+    rep.onEnd({ status: 'failed' });
+    vi.unstubAllEnvs();
+    expect(V.playwrightLogResults(readFileSync(path, 'utf8'))).toEqual({ flaky: [], failed: ['a.spec.ts:9 › never retried (D985) › guard [webkit]'], neverRetried: ['a.spec.ts:9 › never retried (D985) › guard [webkit]'], attachments: ['/r/trace.zip'] });
+    vi.stubEnv('HANA_VERIFY_TEST_LOG', '');
+    new R.default().onTestEnd(test, result);
+    vi.unstubAllEnvs();
+  });
+
+  it('stopTree: SIGINT to the group and every descendant, SIGTERM after the grace or as soon as the command ends; at once on SIGTERM when there is no grace', () => {
+    vi.useFakeTimers();
+    try {
+      const sent: string[] = [];
+      let kids = [11, 12];
+      const kill = (pid: number, sig: string) => {
+        if (pid === 12 && sig === 'SIGTERM') throw new Error('ESRCH');
+        sent.push(`${pid} ${sig}`);
+      };
+      V.stopTree(10, { grace: 1_000, kill, list: () => kids });
+      expect(sent).toEqual(['-10 SIGINT', '11 SIGINT', '12 SIGINT']);
+      kids = [13];
+      vi.advanceTimersByTime(999);
+      expect(sent).toHaveLength(3);
+      vi.advanceTimersByTime(1);
+      // The descendants seen at the stop and those seen now (12, gone already, is passed over).
+      expect(sent.slice(3)).toEqual(['-10 SIGTERM', '11 SIGTERM', '13 SIGTERM']);
+      sent.length = 0;
+      kids = [11];
+      const h = V.stopTree(10, { grace: 1_000, kill, list: () => kids });
+      h.finish();
+      vi.advanceTimersByTime(5_000);
+      expect(sent).toEqual(['-10 SIGINT', '11 SIGINT', '-10 SIGTERM', '11 SIGTERM']);
+      sent.length = 0;
+      V.stopTree(10, { grace: 0, kill, list: () => kids });
+      expect(sent).toEqual(['-10 SIGTERM', '11 SIGTERM']);
+      expect(V.STOP_GRACE_MS).toBe(15_000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('Playwright: the failed attempts\' files are copied beside the log before the next run empties test-results', () => {
@@ -1451,6 +1540,55 @@ process.exit(101);
       expect(plain.flaky).toEqual([]);
     });
 
+    // A stand-in Playwright: writes the attempts file as scripts/playwright-tests.mjs does, then waits to be stopped.
+    // On SIGINT it writes its JSON report when `report` is set (as Playwright does), and ignores it when `deaf` is set.
+    const standIn = (o: { lines?: unknown[]; report?: unknown; deaf?: boolean }): Cmd => ({
+      cmd: 'node',
+      args: [
+        '-e',
+        [
+          'const fs = require("fs");',
+          `for (const l of ${JSON.stringify(o.lines ?? [])}) fs.appendFileSync(process.env.HANA_VERIFY_TEST_LOG, JSON.stringify(l) + "\\n");`,
+          `process.on("SIGINT", () => { ${o.deaf ? '' : `${o.report ? writeJson(o.report) : ''}; process.exit(130);`} });`,
+          'fs.writeFileSync(process.env.HANA_VERIFY_TEST_LOG + ".ready", "");',
+          'setInterval(() => {}, 1000);',
+        ].join('\n'),
+      ],
+      cwd: '.',
+      env: {},
+      retry: 'playwright',
+    });
+    const stopWhenReady = async (c: Cmd, grace = 15_000) => {
+      const log = join(testTempDir('hana-verify-runstep-'), 's.log');
+      const r = V.runStep(stepOf([c]), log, { grace });
+      await vi.waitFor(() => expect(existsSync(`${log}.0.tests.jsonl.ready`)).toBe(true), { timeout: 10_000 });
+      const at = Date.now();
+      r.stop();
+      const out = await r.done;
+      return { ...out, waited: Date.now() - at };
+    };
+    const attempt = (test: string, status: string, retries: number, retry = 0) => ({ kind: 'attempt', test, status, expected: 'passed', retry, retries, attachments: [] });
+
+    it('stopped: a never-retried test that had failed is named from the attempts file, though Playwright wrote no report', async () => {
+      const out = await stopWhenReady(standIn({ lines: [{ kind: 'start' }, attempt('a.spec.ts:9 › guard [chromium]', 'failed', 0), attempt('a.spec.ts:3 › t [chromium]', 'passed', 1)] }));
+      expect([out.ok, out.failures, out.neverRetried, out.named, out.unread]).toEqual([false, ['a.spec.ts:9 › guard [chromium]'], ['a.spec.ts:9 › guard [chromium]'], true, false]);
+    });
+
+    it('stopped before any result could be read (no attempts file, no report): unread, which refuses a resume', async () => {
+      const out = await stopWhenReady({ ...standIn({}), args: ['-e', 'require("fs").writeFileSync(process.env.HANA_VERIFY_TEST_LOG + ".ready", ""); process.on("SIGINT", () => process.exit(130)); setInterval(() => {}, 1000);'] });
+      expect([out.ok, out.failures, out.named, out.unread]).toEqual([false, [], false, true]);
+    });
+
+    it('stop: SIGINT first (Playwright writes its report on it), SIGTERM after the grace to one that ignores it', async () => {
+      const report = { stats: { flaky: 0, unexpected: 0 }, suites: [] };
+      const polite = await stopWhenReady(standIn({ lines: [{ kind: 'start' }], report }));
+      expect([polite.named, polite.unread]).toEqual([false, false]);
+      expect(polite.waited).toBeLessThan(5_000);
+      const deaf = await stopWhenReady(standIn({ lines: [{ kind: 'start' }], deaf: true }), 1_500);
+      expect(deaf.ok).toBe(false);
+      expect(deaf.waited).toBeGreaterThanOrEqual(1_400);
+    });
+
     it('a failed step names its failed tests and the never-retried ones, and keeps the failed attempts\' traces', async () => {
       const results = testTempDir('hana-verify-pw-results-');
       writeFileSync(join(results, 'trace.zip'), 'trace');
@@ -1615,6 +1753,7 @@ describe('--full --resume: what a run keeps and carries (D985)', () => {
   const steps = planAt().steps;
   const prep = (o: Partial<Parameters<VerifyModule['prepareParts']>[0]> = {}) =>
     V.prepareParts({ mode: 'full', resume: true, before: clean, checkout: '/repo', tools: () => 'tools-1', settings: () => ({ hash: 'settings-1', names: ['HOME'] }), steps, now, read: () => null, ...o });
+  const failureOf = (o: Partial<FailureRecord> = {}): FailureRecord => ({ step: 'e2e', title: 'Playwright (chromium)', run: 'r1', tests: ['demo-gas-free.spec.ts:118 › x [chromium]'], log: '/t/e2e.log', evidence: null, refuses: null, ...o });
   const recordOf = (ids: string[], o: { tools?: string; checkout?: string; commit?: string; hoursAgo?: number; failures?: FailureRecord[] } = {}) => ({
     kind: 'verify --full parts',
     version: 2,
@@ -1642,12 +1781,19 @@ describe('--full --resume: what a run keeps and carries (D985)', () => {
   });
 
   it('a plain --full starts the record afresh: nothing carried, whatever an earlier run left', () => {
-    const read = vi.fn(() => recordOf(['typecheck', 'unit']));
-    const p = prep({ resume: false, read });
+    const p = prep({ resume: false, read: () => recordOf(['typecheck', 'unit'], { failures: [failureOf()] }) });
     expect(p.parts).toMatchObject({ tree: clean.tree, commit: clean.head, checkout: '/repo', tools: 'tools-1', settings: 'settings-1', settingNames: ['HOME'], steps: {}, failures: [] });
     expect(p.carried.size).toBe(0);
-    expect(read).not.toHaveBeenCalled();
+    expect(p.notes).toEqual([]);
     expect(p.fingerprints.size).toBe(steps.filter((s) => !s.skip).length);
+  });
+
+  it('a plain --full keeps an earlier failure that refuses a resume, on the same commit only', () => {
+    const refusing = failureOf({ refuses: 'a never-retried test failed (approval.spec.ts:1 › y)' });
+    const p = prep({ resume: false, read: () => recordOf(['typecheck'], { failures: [failureOf({ step: 'unit' }), refusing] }) });
+    expect([p.carried.size, p.parts!.steps, p.parts!.failures]).toEqual([0, {}, [refusing]]);
+    expect(p.notes).toEqual(['--full: kept in the record until one run passes every step by itself: Playwright (chromium): a never-retried test failed (approval.spec.ts:1 › y)']);
+    expect(prep({ resume: false, read: () => recordOf([], { commit: 'c'.repeat(40), failures: [refusing] }) }).parts!.failures).toEqual([]);
   });
 
   it('--resume carries what still counts, starts the record with only that, and says what runs again and why', () => {
@@ -1657,8 +1803,6 @@ describe('--full --resume: what a run keeps and carries (D985)', () => {
     expect(p.notes).toEqual(['--resume: install runs again: always runs again', `--resume: 3 of ${steps.filter((s) => !s.skip).length} steps carried over from earlier runs; ${steps.filter((s) => !s.skip).length - 3} run now`]);
   });
 
-  const failureOf = (o: Partial<FailureRecord> = {}): FailureRecord => ({ step: 'e2e', title: 'Playwright (chromium)', run: 'r1', tests: ['demo-gas-free.spec.ts:118 › x [chromium]'], log: '/t/e2e.log', evidence: null, refuses: null, ...o });
-
   it('--resume keeps the earlier runs\' failures in the record and says them; one that refuses a resume makes it a plain --full', () => {
     const p = prep({ read: () => recordOf(['typecheck'], { failures: [failureOf()] }) });
     expect([...p.carried.keys()]).toEqual(['typecheck']);
@@ -1666,9 +1810,11 @@ describe('--full --resume: what a run keeps and carries (D985)', () => {
     expect(p.notes.at(-1)).toBe('--resume: failed in an earlier run (kept in the record if this run passes): Playwright (chromium): demo-gas-free.spec.ts:118 › x [chromium]');
     const refused = prep({ read: () => recordOf(['typecheck'], { failures: [failureOf({ refuses: 'a never-retried test failed (approval.spec.ts:1 › y)' })] }) });
     expect(refused.carried.size).toBe(0);
-    expect(refused.parts!.failures).toEqual([]);
+    // The failure that refused it stays in the new record.
+    expect(refused.parts!.failures).toEqual([failureOf({ refuses: 'a never-retried test failed (approval.spec.ts:1 › y)' })]);
     expect(refused.notes).toEqual([
-      '--resume: nothing carried over: Playwright (chromium) failed in an earlier run and a never-retried test failed (approval.spec.ts:1 › y): that needs one clean `corepack pnpm verify --full`, not a resume; every step runs, as a plain --full',
+      '--resume: nothing carried over: an earlier run left a failure no resume may pass over: Playwright (chromium): a never-retried test failed (approval.spec.ts:1 › y); that needs one run of `corepack pnpm verify --full` that passes every step by itself; every step runs, as a plain --full',
+      '--resume: kept in the record until one run passes every step by itself: Playwright (chromium): a never-retried test failed (approval.spec.ts:1 › y)',
     ]);
   });
 
@@ -1703,34 +1849,47 @@ describe('--full --resume: what a run keeps and carries (D985)', () => {
       { run: 'r2', startedAt: '2026-12-08T11:00:00.000Z', finishedAt: '2026-12-08T11:05:00.000Z', flaky: ['step b: t2'] },
     ]);
   });
+  const unfinished = (runId: string): FailureRecord => ({ step: '(run)', title: `the --full run of ${runId}`, run: runId, tests: [], log: null, evidence: null, refuses: 'it did not finish (Ctrl-C, a crash or a kill), so what failed in it is not known' });
+
   it('a pass is kept only while the checkout is still clean on the HEAD and tree the run started on (the run\'s keeper)', () => {
     const st = (id: string): Step => ({ id, title: `step ${id}`, phase: 0, lane: id, run: [], skip: null });
-    const saved: unknown[] = [];
+    const saved: { steps: Record<string, unknown>; failures: FailureRecord[] }[] = [];
     const lines: string[] = [];
     let now: State | null = clean;
+    const carried = { fingerprint: 'fz', startedAt: '2026-12-08T09:00:00.000Z', finishedAt: '2026-12-08T09:05:00.000Z', run: 'r1', flaky: [] };
     const keeper = V.passKeeper({
       before: clean,
-      parts: { steps: {}, failures: [] },
+      parts: { steps: { z: carried }, failures: [] },
       fingerprints: new Map([['a', 'fa'], ['b', 'fb'], ['c', 'fc']]),
       runId: 'r2',
       state: () => now,
-      save: (p) => saved.push(structuredClone(p)),
+      save: (p) => saved.push(structuredClone(p) as (typeof saved)[number]),
       log: (l) => lines.push(l),
     });
-    expect(saved).toHaveLength(1); // the record starts as prepareParts left it
+    // The record starts as prepareParts left it, with this run marked unfinished until its end.
+    expect(saved).toEqual([{ steps: { z: carried }, failures: [unfinished('r2')] }]);
     const part = { startedAt: '2026-12-08T11:00:00.000Z', finishedAt: '2026-12-08T11:05:00.000Z', flaky: [] };
     keeper.onPass(st('a'), part);
     expect(keeper.parts!.steps.a).toEqual({ fingerprint: 'fa', ...part, run: 'r2' });
     expect(saved).toHaveLength(2);
-    // A file changed in the checkout: that step's pass and everything after it are not kept, and the record is left as it was.
+    // A file changed in the checkout: the record is written once more, with no pass at all (this run's or carried) and
+    // a failure that refuses a resume; then nothing more of the run is kept.
     now = { ...clean, clean: false };
     keeper.onPass(st('b'), part);
     expect(keeper.parts).toBeNull();
-    expect(lines).toEqual(['verify: the checkout changed during the run (seen after step b): its passes and failures are no longer kept for --resume']);
+    expect(lines).toEqual(['verify: the checkout changed during the run (seen after step b): the record keeps no pass, and --resume will run every step']);
+    expect(saved.at(-1)).toEqual({
+      steps: {},
+      failures: [{ step: '(checkout)', title: 'the checkout', run: 'r2', tests: [], log: null, evidence: null, refuses: "it changed during the run of r2 (seen after step b), so what that run passed can't be relied on" }],
+    });
     now = clean;
     keeper.onPass(st('c'), part);
-    keeper.onFailures([failureOf()]);
-    expect(saved).toHaveLength(2);
+    keeper.finish([failureOf()]);
+    expect(saved).toHaveLength(3);
+    // And the next --resume carries nothing.
+    const next = V.prepareParts({ mode: 'full', resume: true, before: clean, checkout: '/repo', tools: () => 'tools-1', settings: () => ({ hash: 'settings-1', names: ['HOME'] }), steps, now: Date.now(), read: () => ({ ...recordOf([]), ...saved.at(-1) }) });
+    expect(next.carried.size).toBe(0);
+    expect(next.notes[0]).toMatch(/^--resume: nothing carried over: an earlier run left a failure no resume may pass over: the checkout: it changed during the run of r2/u);
     // HEAD moved, or another tree (a checkout of another commit), each stops it too.
     for (const moved of [{ ...clean, head: 'c'.repeat(40) }, { ...clean, tree: 'd'.repeat(40) }, null]) {
       const k = V.passKeeper({ before: clean, parts: { steps: {}, failures: [] }, fingerprints: new Map([['a', 'fa']]), runId: 'r', state: () => moved, save: () => {}, log: () => {} });
@@ -1739,23 +1898,57 @@ describe('--full --resume: what a run keeps and carries (D985)', () => {
     }
   });
 
-  it('the keeper keeps the run\'s failures at the end; a record it can\'t write stops the keeping, said once', () => {
-    const k = V.passKeeper({ before: clean, parts: { steps: {}, failures: [] }, fingerprints: new Map(), runId: 'r', state: () => clean, save: () => {}, log: () => {} });
-    k.onFailures([failureOf()]);
-    expect(k.parts!.failures).toEqual([failureOf()]);
+  it('the keeper replaces its unfinished mark with the run\'s failures at the end, or clears them all after a pass of one run; a record it can\'t write stops the keeping', () => {
+    const earlier = failureOf({ run: 'r0', refuses: 'a never-retried test failed (approval.spec.ts:1 › y)' });
+    const k = V.passKeeper({ before: clean, parts: { steps: {}, failures: [earlier] }, fingerprints: new Map(), runId: 'r', state: () => clean, save: () => {}, log: () => {} });
+    expect(k.parts!.failures).toEqual([earlier, unfinished('r')]);
+    k.finish([failureOf()]);
+    expect(k.parts!.failures).toEqual([earlier, failureOf()]);
+    const alone = V.passKeeper({ before: clean, parts: { steps: {}, failures: [earlier] }, fingerprints: new Map(), runId: 'r', state: () => clean, save: () => {}, log: () => {} });
+    alone.finish([], { passedAlone: true });
+    expect(alone.parts!.failures).toEqual([]);
     const lines: string[] = [];
     const broken = V.passKeeper({ before: clean, parts: { steps: {}, failures: [] }, fingerprints: new Map(), runId: 'r', state: () => clean, save: () => { throw new Error('read-only'); }, log: (l) => lines.push(l) });
     expect(broken.parts).toBeNull();
     expect(lines).toEqual(["verify: could not keep this run's passes for --resume: read-only"]);
     // Nothing kept at all (not --full, or a tree with changes): it does nothing.
     const none = V.passKeeper({ before: clean, parts: null, fingerprints: new Map(), runId: 'r', state: () => { throw new Error('not asked'); }, save: () => { throw new Error('not asked'); } });
-    none.onFailures([failureOf()]);
+    none.finish([failureOf()]);
     expect(none.parts).toBeNull();
+  });
+
+  it('a never-retried failure is never resumed past: a refused resume that fails elsewhere keeps it, and the third run is refused too', () => {
+    const st = (id: string): Step => ({ id, title: `step ${id}`, phase: 0, lane: id, run: [], skip: null });
+    let record: unknown = null;
+    const store = { read: () => (record ? structuredClone(record) : null), save: (p: object) => (record = structuredClone(p)) };
+    const run = (resume: boolean, runId: string, passes: string[], failures: FailureRecord[]) => {
+      const p = prep({ resume, read: store.read });
+      const k = V.passKeeper({ before: clean, parts: p.parts as never, fingerprints: p.fingerprints, runId, state: () => clean, save: store.save, log: () => {} });
+      for (const id of passes) k.onPass(steps.find((s) => s.id === id) ?? st(id), { startedAt: new Date(now - 60_000).toISOString(), finishedAt: new Date(now).toISOString(), flaky: [] });
+      k.finish(failures);
+      return p;
+    };
+    const race = failureOf({ step: 'unit', title: 'unit tests', run: 'r1', refuses: 'a never-retried test failed (apps/api/test/r.test.ts > races)' });
+    // 1. A plain --full: a race test fails.
+    run(false, 'r1', ['install', 'typecheck'], [race]);
+    // 2. --resume is refused, runs every step, and fails on something else.
+    const second = run(true, 'r2', ['install', 'typecheck', 'unit'], [failureOf({ run: 'r2' })]);
+    expect(second.carried.size).toBe(0);
+    expect((record as { failures: FailureRecord[] }).failures).toEqual([race, failureOf({ run: 'r2' })]);
+    // 3. --resume is still refused: the race failure is still in the record.
+    const third = run(true, 'r3', [], []);
+    expect(third.carried.size).toBe(0);
+    expect(third.notes[0]).toMatch(/^--resume: nothing carried over: an earlier run left a failure no resume may pass over: unit tests: a never-retried test failed/u);
+    // A run killed part way leaves its unfinished mark, which refuses the next resume as well.
+    record = null;
+    const p = prep({ resume: false, read: store.read });
+    V.passKeeper({ before: clean, parts: p.parts as never, fingerprints: p.fingerprints, runId: 'r9', state: () => clean, save: store.save, log: () => {} }).onPass(st('typecheck'), { startedAt: new Date(now - 60_000).toISOString(), finishedAt: new Date(now).toISOString(), flaky: [] });
+    expect(prep({ read: store.read }).notes[0]).toMatch(/^--resume: nothing carried over: an earlier run left a failure no resume may pass over: the --full run of r9: it did not finish/u);
   });
 
   it('what a failed run leaves: each failed step, a stopped one with failed tests of its own, and which refuse a resume', () => {
     const st = (id: string, retry?: Cmd['retry']): Step => ({ id, title: `step ${id}`, phase: 0, lane: id, run: [{ cmd: 'x', args: [], cwd: '.', env: {}, ...(retry ? { retry } : {}) }], skip: null });
-    const steps = [st('secrets'), st('unit', 'vitest'), st('e2e', 'playwright'), st('e2e-webkit', 'playwright'), st('ok', 'vitest'), st('sandbox', 'cargo')];
+    const steps = [st('secrets'), st('unit', 'vitest'), st('e2e', 'playwright'), st('e2e-webkit', 'playwright'), st('ok', 'vitest'), st('sandbox', 'cargo'), st('e2e-firefox', 'playwright'), st('e2e-chromium2', 'playwright')];
     const results = new Map<string, Result>([
       ['secrets', { result: 'FAIL', ms: 1, start: 0, out: { ok: false, ms: 1, failures: [], neverRetried: [], named: false, evidence: null } }],
       ['unit', { result: 'FAIL', ms: 1, start: 0, out: { ok: false, ms: 1, failures: ['apps/api/test/r.test.ts > races'], neverRetried: ['apps/api/test/r.test.ts > races'], named: true, evidence: null } }],
@@ -1763,6 +1956,8 @@ describe('--full --resume: what a run keeps and carries (D985)', () => {
       ['e2e-webkit', { result: 'stopped', ms: 1, start: 0, out: { ok: false, ms: 1, failures: ['x.spec.ts:2 › t [webkit]'], neverRetried: [], named: true, evidence: null } }],
       ['ok', { result: 'pass', ms: 1, start: 0, flaky: [] }],
       ['sandbox', { result: 'stopped', ms: 1, start: 0, out: { ok: false, ms: 1, failures: [], neverRetried: [], named: false, evidence: null } }],
+      ['e2e-firefox', { result: 'stopped', ms: 1, start: 0, out: { ok: false, ms: 1, failures: [], neverRetried: [], named: false, unread: true, evidence: null } }],
+      ['e2e-chromium2', { result: 'stopped', ms: 1, start: 0, out: { ok: false, ms: 1, failures: ['x.spec.ts:9 › guard [chromium]'], neverRetried: ['x.spec.ts:9 › guard [chromium]'], named: true, evidence: null } }],
     ]);
     expect(V.failureRecords(steps, results, { run: 'r1', logDir: '/t' })).toEqual([
       // gitleaks names no test and holds no never-retried one: kept with its log, no refusal.
@@ -1771,6 +1966,10 @@ describe('--full --resume: what a run keeps and carries (D985)', () => {
       { step: 'e2e', title: 'step e2e', run: 'r1', tests: [], log: '/t/e2e.log', evidence: '/t/e2e.log.evidence', refuses: 'its failed tests could not all be named, so a never-retried one may be among them' },
       // Stopped, but a test of its own had failed: kept, so a resume that passes it still says so.
       { step: 'e2e-webkit', title: 'step e2e-webkit', run: 'r1', tests: ['x.spec.ts:2 › t [webkit]'], log: '/t/e2e-webkit.log', evidence: null, refuses: null },
+      // Stopped before any of its results could be read: a never-retried test may have failed in it.
+      { step: 'e2e-firefox', title: 'step e2e-firefox', run: 'r1', tests: [], log: '/t/e2e-firefox.log', evidence: null, refuses: 'it was stopped before its test results could be read, so a never-retried test may have failed in it' },
+      // Stopped, with a never-retried test that had failed by then (read from the attempts' file).
+      { step: 'e2e-chromium2', title: 'step e2e-chromium2', run: 'r1', tests: ['x.spec.ts:9 › guard [chromium]'], log: '/t/e2e-chromium2.log', evidence: null, refuses: 'a never-retried test failed (x.spec.ts:9 › guard [chromium])' },
     ]);
   });
 });

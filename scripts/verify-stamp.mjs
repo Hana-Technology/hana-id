@@ -200,10 +200,11 @@ export function failureLines(failures) {
   return failures.flatMap((f) => (f.tests.length ? f.tests.map((t) => `${f.title}: ${t}`) : [`${f.title}: (no test named; log ${f.log ?? 'gone'})`]));
 }
 
-/** Why the earlier failures don't let --resume carry anything, or null: one that may have been a never-retried test. */
+/** Why the earlier failures don't let --resume carry anything, or null: one that was, or may have been, a never-retried
+ * test, an earlier run that never finished, or a checkout that changed during a run (verify.mjs passKeeper). */
 export function failuresRefusal(failures) {
   const f = failures.find((x) => x.refuses);
-  return f ? `${f.title} failed in an earlier run and ${f.refuses}: that needs one clean \`corepack pnpm verify --full\`, not a resume` : null;
+  return f ? `an earlier run left a failure no resume may pass over: ${f.title}: ${f.refuses}; that needs one run of \`corepack pnpm verify --full\` that passes every step by itself` : null;
 }
 
 /**

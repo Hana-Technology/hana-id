@@ -192,7 +192,7 @@ describe('verify-stamp: the steps\' passes kept for --resume (D985)', () => {
     expect([ok.refused, [...ok.carried.keys()]]).toEqual([null, ['typecheck']]);
     for (const refuses of ['a never-retried test failed (apps/api/test/a.test.ts > races)', 'its failed tests could not all be named, so a never-retried one may be among them']) {
       const r = carry(record(passed, { failures: [failure(), failure({ step: 'e2e', title: 'Playwright (chromium)', refuses })] }));
-      expect(r.refused).toBe(`Playwright (chromium) failed in an earlier run and ${refuses}: that needs one clean \`corepack pnpm verify --full\`, not a resume`);
+      expect(r.refused).toBe(`an earlier run left a failure no resume may pass over: Playwright (chromium): ${refuses}; that needs one run of \`corepack pnpm verify --full\` that passes every step by itself`);
       expect(r.carried.size).toBe(0);
     }
     expect(failuresRefusal([failure()])).toBeNull();
@@ -263,6 +263,7 @@ describe('verify.mjs records a --full pass', () => {
       parts?: { run: string; startedAt: string; finishedAt: string; flaky?: string[] }[];
       expectedParts?: number | null;
       earlierFailures?: Failure[];
+      runId?: string | null;
       now?: Date;
       write?: (dir: string, s: object) => string;
     }): string | null;
@@ -329,9 +330,15 @@ describe('verify.mjs records a --full pass', () => {
     expect(line).toMatch(/assembled from 2 runs, the oldest part from 2026-12-08T08:00:00.000Z; 1 failure\(s\) of the earlier runs, passed on resume, listed in the record\): /u);
     expect(readStamp(s.dir, s.tree)?.earlierFailures).toEqual(['Playwright (chromium): demo-gas-free.spec.ts:118 › x [chromium]']);
     const refusing = { ...earlier, refuses: 'a never-retried test failed (approval.spec.ts:1 › y)' };
-    expect(recordFullPass({ mode: 'full', ok: true, before: s, after: s, ms: 1, parts, expectedParts: 2, earlierFailures: [refusing], now })).toBe(
-      'verify: no full pass recorded for deploy:env: Playwright (chromium) failed in an earlier run and a never-retried test failed (approval.spec.ts:1 › y); run `corepack pnpm verify --full` again',
+    expect(recordFullPass({ mode: 'full', ok: true, before: s, after: s, ms: 1, parts, expectedParts: 2, earlierFailures: [refusing], runId: 'r2', now })).toBe(
+      'verify: no full pass recorded for deploy:env: an earlier run left a failure no resume may pass over: Playwright (chromium): a never-retried test failed (approval.spec.ts:1 › y); that needs one run of `corepack pnpm verify --full` that passes every step by itself',
     );
+    // One run that passed every step by itself is what that failure asks for: recorded, the failure listed.
+    const alone = parts.map((p) => ({ ...p, run: 'r3' }));
+    expect(recordFullPass({ mode: 'full', ok: true, before: s, after: s, ms: 1, parts: alone, expectedParts: 2, earlierFailures: [refusing], runId: 'r3', now })).toMatch(
+      /^verify: full pass recorded for deploy:env \(tree \w{12}, commit \w{12}; 1 failure\(s\) of the earlier runs, then this run passed every step, listed in the record\): /u,
+    );
+    expect(readStamp(s.dir, s.tree)).toMatchObject({ runs: 1, earlierFailures: ['Playwright (chromium): demo-gas-free.spec.ts:118 › x [chromium]'] });
   });
 
   it('no record when a step has no pass, or a carried part grew past 6 hours by the end (D985)', async () => {

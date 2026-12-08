@@ -266,6 +266,11 @@ export interface Chain extends NearMock {
    * only by a successful `record_wallet_fingerprints`, never changed or deleted.
    */
   fingerprints: Map<string, Map<string, number[]>>;
+  /**
+   * Entries written but not final yet (`path|derivation_version|chain`): a view at final finality doesn't show them (an
+   * optimistic one does), as a block not finalised yet or one that is then reverted.
+   */
+  notFinal: Set<string>;
   /** The events a successful `record_wallet_fingerprints` logged, in order (none for a call that panicked). */
   fingerprintEvents: { event: 'wallet_fingerprint_recorded' | 'wallet_fingerprint_refused'; data: Record<string, unknown> }[];
   /** get_config().sponsors (the relayer account by default); null leaves the field out (an older contract's answer). */
@@ -302,6 +307,7 @@ export function chain(clients: Record<string, string> = {}, opts: { shared?: str
     paused: false,
     opened: new Map<string, number>(),
     fingerprints: new Map<string, Map<string, number[]>>(),
+    notFinal: new Set<string>(),
     fingerprintEvents: [] as Chain['fingerprintEvents'],
     sponsors: [env.RELAYER_ACCOUNT] as string[] | null,
     sessionsValidFromMs: 0,
@@ -371,7 +377,8 @@ export function chain(clients: Record<string, string> = {}, opts: { shared?: str
       const parts = typeof path === 'string' ? path.split('#') : [];
       if (parts.length !== 4 || !parts[0] || !/^[a-z][a-z0-9_-]{0,31}$/u.test(parts[1]!) || !parts[2] || !/^(?:0|[1-9]\d{0,9})$/u.test(parts[3]!) || Number(parts[3]) >= 2 ** 31) throw new Error('Invalid path');
       const stored = near.fingerprints.get(`${path}|${a.derivation_version as number}`) ?? new Map<string, number[]>();
-      return { generation: FINGERPRINT_GENERATION, entries: FINGERPRINT_CHAINS.filter((c) => stored.has(c)).map((c) => ({ chain: c, entry: stored.get(c)! })) };
+      const shown = (c: string) => stored.has(c) && !(near.viewFinality === 'final' && near.notFinal.has(`${path}|${a.derivation_version as number}|${c}`));
+      return { generation: FINGERPRINT_GENERATION, entries: FINGERPRINT_CHAINS.filter(shown).map((c) => ({ chain: c, entry: stored.get(c)! })) };
     };
     // record_wallet_fingerprints (PR 244): the contract's checks in its order, each a panic (so nothing is written and
     // nothing logged); then each entry `recorded`, `same` or `different`, written once; the events only on success.

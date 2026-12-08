@@ -15,11 +15,12 @@ import { NOT_READY_TTL_MS, READY_TTL_MS, WRITE_METHOD, clearPoolWriteCache, pool
 import { OPENED_MARGIN_MS } from '../src/fingerprints/confirm.ts';
 import { clearInstantSigninCache } from '../src/fingerprints/settings.ts';
 import { pathWallet } from '../src/fingerprints/store.ts';
-import { RELAYS_PER_KEY, WRITE_PER_KEY } from '../src/fingerprints/write.ts';
+import { FINAL_READS, RELAYS_PER_KEY, WRITE_PER_KEY } from '../src/fingerprints/write.ts';
 import { DEFAULT_GAS_TGAS } from '../src/gas.ts';
 import { POOL_METHODS, parseRelayerKeys } from '../src/relayer-config.ts';
 import { relay } from '../src/relayer-pool.ts';
-import { type Chain, call, chain, seedApp, sessionKeyPair, uid } from './helpers.ts';
+import { type Chain, call, chain, newSessionKey, seedApp, sessionKeyPair, uid } from './helpers.ts';
+import { clearViewCaches } from '../src/views.ts';
 import { ledger } from './usage-ledger.ts';
 import { HOUR, pathFor, spentSession, vaultHeaders } from './vault-helpers.ts';
 
@@ -139,8 +140,9 @@ describe('POST /v1/wallets/fingerprints: the relay', () => {
     expect(tx!.args).toEqual({ session_public_key: spk, signature: body.signature, derivation_version: 1, entries: body.entries });
     expect(tx!.receiverId).toBe(env.SIGNER_ACCOUNT);
     expect(tx!.gas).toBe(BigInt(DEFAULT_GAS_TGAS.record_wallet_fingerprints!) * 10n ** 12n);
-    // The view was read first; the chain now holds both, with the contract's events.
-    expect(s.near.viewCalls.filter((v) => v.method === 'get_wallet_fingerprints')).toHaveLength(1);
+    // The view was read first, and again after the relay, both at final finality (item 4); the chain now holds both,
+    // with the contract's events.
+    expect(s.near.viewFinalities.filter((v) => v.method === 'get_wallet_fingerprints').map((v) => v.finality)).toEqual(['final', 'final']);
     expect(s.near.fingerprintEvents.map((e) => [e.event, e.data.chain])).toEqual([
       ['wallet_fingerprint_recorded', 'stellar'],
       ['wallet_fingerprint_recorded', 'evm'],
@@ -437,34 +439,166 @@ function clock(): (ms: number) => void {
 const onChainAt = async (userId: string) =>
   (await env.DB.prepare("SELECT on_chain_at FROM wallet_fingerprints WHERE user_id = ?1 ORDER BY CASE chain WHEN 'stellar' THEN 0 ELSE 1 END").bind(userId).all<{ on_chain_at: number | null }>()).results.map((r) => r.on_chain_at);
 
-describe('on_chain_at is when the chain was seen to hold the entry (re-review B4)', () => {
-  it('settled by the relay: the time after the transaction’s outcome, not the request’s start', async () => {
+describe('on_chain_at is the chain’s own time of the final block that showed the entry (review item 2, after B4)', () => {
+  it('settled after the relay: the final view’s block time, whatever the Worker’s clock says', async () => {
     const s = await setup();
     const spk = spentSession(s.near, s.scope);
+    const blockAt = Date.now() - 7_000;
+    s.near.blockTimes.set(s.near.finalBlockHash, blockAt);
     const set = clock();
-    const t0 = Date.now();
     s.near.onSendTx = () => {
-      set(60_000); // the relay took a minute
+      set(60_000); // the Worker's clock a minute away from the chain's
       return undefined;
     };
     expect((await json(await write(s, writeBody(s, spk, both(s))))).fingerprints).toEqual([
       { chain: 'stellar', state: 'on_chain' },
       { chain: 'evm', state: 'on_chain' },
     ]);
-    for (const t of await onChainAt(s.userId)) expect(t!).toBeGreaterThanOrEqual(t0 + 60_000);
+    expect(await onChainAt(s.userId)).toEqual([blockAt, blockAt]);
+    expect(s.near.rpcMethods).toContain('block');
   });
 
-  it('settled by the view: the time after the view answered', async () => {
+  it('settled by the view: that view’s block time', async () => {
     const s = await setup();
     s.near.fingerprints.set(`${s.path}|1`, new Map([['stellar', [...entryOf(s, 'stellar')]], ['evm', [...entryOf(s, 'evm')]]]));
     const spk = spentSession(s.near, s.scope);
-    const set = clock();
-    const t0 = Date.now();
-    s.near.onView = (method) => {
-      if (method === 'get_wallet_fingerprints') set(30_000);
-    };
+    const blockAt = Date.now() + 2_500; // a chain clock ahead of the Worker's
+    s.near.blockTimes.set(s.near.finalBlockHash, blockAt);
     await write(s, writeBody(s, spk, both(s)));
-    for (const t of await onChainAt(s.userId)) expect(t!).toBeGreaterThanOrEqual(t0 + 30_000);
+    expect(await onChainAt(s.userId)).toEqual([blockAt, blockAt]);
+  });
+});
+
+describe('only a final block marks a row on chain (review item 4)', () => {
+  it('an entry an optimistic read shows but no final block does leaves the row pending (relayed, then read again), so a reverted block leaves nothing on_chain', { retry: 0 }, async () => {
+    const s = await setup({ chains: ['evm'] });
+    const spk = spentSession(s.near, s.scope);
+    // Someone's write is in an optimistic block only.
+    s.near.fingerprints.set(`${s.path}|1`, new Map([['evm', [...entryOf(s, 'evm')]]]));
+    s.near.notFinal.add(`${s.path}|1|evm`);
+    const res = await json(await write(s, writeBody(s, spk, [{ chain: 'evm', entry: entryOf(s, 'evm') }])));
+    // Not final before, so relayed (the contract answers `same`); not final after FINAL_READS reads: still pending.
+    expect(res.fingerprints).toEqual([{ chain: 'evm', state: 'pending' }]);
+    expect(writes(s.near)).toHaveLength(1);
+    const views = s.near.viewFinalities.filter((v) => v.method === 'get_wallet_fingerprints');
+    expect(views.map((v) => v.finality)).toEqual(Array(1 + FINAL_READS).fill('final'));
+    // The block is reverted: nothing on chain, and the row was never marked.
+    s.near.fingerprints.delete(`${s.path}|1`);
+    s.near.notFinal.clear();
+    expect(await statesOf(s.userId)).toEqual([['evm', 'pending']]);
+    // The next request writes it for real and marks it.
+    const spk2 = spentSession(s.near, s.scope);
+    expect((await json(await write(s, writeBody(s, spk2, [{ chain: 'evm', entry: entryOf(s, 'evm') }])))).fingerprints).toEqual([{ chain: 'evm', state: 'on_chain' }]);
+  });
+
+  it('a relayed entry that turns final on a later read is marked then', async () => {
+    const s = await setup({ chains: ['evm'] });
+    const spk = spentSession(s.near, s.scope);
+    let reads = 0;
+    s.near.onSendTx = () => {
+      s.near.notFinal.add(`${s.path}|1|evm`);
+      return undefined;
+    };
+    s.near.onView = (method) => {
+      if (method === 'get_wallet_fingerprints' && ++reads === 2) s.near.notFinal.clear(); // final from the second read after the relay (a hook runs after its own answer)
+    };
+    expect((await json(await write(s, writeBody(s, spk, [{ chain: 'evm', entry: entryOf(s, 'evm') }])))).fingerprints).toEqual([{ chain: 'evm', state: 'on_chain' }]);
+    expect(reads).toBe(3);
+  });
+});
+
+describe('a withdrawn pending record stays withdrawn when a write in flight lands (review L3)', () => {
+  const tombstone = (s: Setup, chain: FingerprintChain, address: string) =>
+    env.DB.prepare('INSERT INTO fingerprint_pending_withdrawn (user_id, key_index, generation, derivation_version, chain, address, withdrawn_at) VALUES (?1, 0, 1, 1, ?2, ?3, ?4)').bind(s.userId, chain, address, Date.now()).run();
+
+  it('found on chain without this request’s relay recording it: on_chain, then withdrawn in the same batch; the other chain as usual', async () => {
+    const s = await setup();
+    await tombstone(s, 'evm', s.addresses.evm);
+    // The write in flight when the evm record was withdrawn landed.
+    s.near.fingerprints.set(`${s.path}|1`, new Map([['stellar', [...entryOf(s, 'stellar')]], ['evm', [...entryOf(s, 'evm')]]]));
+    const spk = spentSession(s.near, s.scope);
+    expect((await json(await write(s, writeBody(s, spk, both(s))))).fingerprints).toEqual([
+      { chain: 'stellar', state: 'on_chain' },
+      { chain: 'evm', state: 'withdrawn' },
+    ]);
+    expect(writes(s.near)).toEqual([]);
+  });
+
+  it('this request’s own relay recorded it (the record made again honestly after a wrong report): on_chain as usual', async () => {
+    const s = await setup({ chains: ['evm'] });
+    await tombstone(s, 'evm', s.addresses.evm);
+    const spk = spentSession(s.near, s.scope);
+    expect((await json(await write(s, writeBody(s, spk, [{ chain: 'evm', entry: entryOf(s, 'evm') }])))).fingerprints).toEqual([{ chain: 'evm', state: 'on_chain' }]);
+  });
+
+  it('PR 258 item 1: the re-record relayed after the withdrawal clears it, so its entry settling only at a later request stays on_chain', async () => {
+    const s = await setup({ chains: ['evm'] });
+    await tombstone(s, 'evm', s.addresses.evm);
+    const spk = spentSession(s.near, s.scope);
+    const body = () => writeBody(s, spk, [{ chain: 'evm', entry: entryOf(s, 'evm') }]);
+    // The relay answers `recorded`, but its block is not final through every one of the FINAL_READS reads.
+    s.near.notFinal.add(`${s.path}|1|evm`);
+    expect((await json(await write(s, body()))).fingerprints).toEqual([{ chain: 'evm', state: 'pending' }]);
+    expect(writes(s.near)).toHaveLength(1);
+    const left = await env.DB.prepare('SELECT COUNT(*) AS n FROM fingerprint_pending_withdrawn WHERE user_id = ?1').bind(s.userId).first<{ n: number }>();
+    expect(left!.n).toBe(0);
+    // Final now: the next write finds the entry on chain without relaying, and it is NOT taken for the old write.
+    s.near.notFinal.clear();
+    expect((await json(await write(s, body()))).fingerprints).toEqual([{ chain: 'evm', state: 'on_chain' }]);
+    expect(writes(s.near)).toHaveLength(1);
+  });
+
+  it('a tombstone is kept when nothing is relayed (the in-flight write is still caught later), and a failed clear sends nothing', async () => {
+    const s = await setup({ chains: ['evm'] });
+    await tombstone(s, 'evm', s.addresses.evm);
+    const spk = spentSession(s.near, s.scope);
+    // The clear fails: 503, nothing relayed, the tombstone still there.
+    const realPrepare = env.DB.prepare.bind(env.DB);
+    const spy = vi.spyOn(env.DB, 'prepare').mockImplementation((q: string) => {
+      if (q.startsWith('DELETE FROM fingerprint_pending_withdrawn')) throw new Error('D1_ERROR: boom');
+      return realPrepare(q);
+    });
+    const res = await write(s, writeBody(s, spk, [{ chain: 'evm', entry: entryOf(s, 'evm') }]));
+    spy.mockRestore();
+    expect([res.status, (await json(res)).code]).toEqual([503, 'fingerprints_unavailable']);
+    expect(writes(s.near)).toEqual([]);
+    const left = await env.DB.prepare('SELECT COUNT(*) AS n FROM fingerprint_pending_withdrawn WHERE user_id = ?1').bind(s.userId).first<{ n: number }>();
+    expect(left!.n).toBe(1);
+  });
+
+  it('a tombstone for another address changes nothing', async () => {
+    const s = await setup({ chains: ['evm'] });
+    await tombstone(s, 'evm', '0x0000000000000000000000000000000000000001');
+    s.near.fingerprints.set(`${s.path}|1`, new Map([['evm', [...entryOf(s, 'evm')]]]));
+    const spk = spentSession(s.near, s.scope);
+    expect((await json(await write(s, writeBody(s, spk, [{ chain: 'evm', entry: entryOf(s, 'evm') }])))).fingerprints).toEqual([{ chain: 'evm', state: 'on_chain' }]);
+  });
+});
+
+describe('the write spends nothing it doesn’t need to (review M4, L10)', () => {
+  it('a session key that isn’t on chain costs one chain read (no retry loop) and is answered 503 session_not_visible', async () => {
+    const s = await setup();
+    const junk = newSessionKey();
+    s.near.rpcMethods.length = 0;
+    s.near.viewCalls.length = 0;
+    const res = await write(s, writeBody(s, junk, both(s)));
+    expect([res.status, (await json(res)).code]).toEqual([503, 'session_not_visible']);
+    // One session read; besides it only the v5 probe, cached per isolate.
+    expect(s.near.viewCalls.map((v) => v.method).filter((m) => m !== 'get_session_opened')).toEqual(['get_session']);
+  });
+
+  it('a paused contract: nothing is relayed, the rows stay pending and the session’s relays are untouched', async () => {
+    const s = await setup();
+    const spk = spentSession(s.near, s.scope);
+    s.near.paused = true;
+    clearViewCaches();
+    const res = await json(await write(s, writeBody(s, spk, both(s))));
+    expect(res.fingerprints).toEqual([
+      { chain: 'stellar', state: 'pending' },
+      { chain: 'evm', state: 'pending' },
+    ]);
+    expect(writes(s.near)).toEqual([]);
+    expect(usageOf(s.scope)).toEqual([]);
   });
 });
 

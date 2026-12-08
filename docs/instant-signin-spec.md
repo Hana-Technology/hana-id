@@ -1,6 +1,6 @@
 # Instant sign-in spec (direction B: design approved by the Tech Lead on 2026-12-08; built piece by piece)
 
-Last verified: 2026-12-09 (branch `feat/instant-signin-write`, not merged: the status line, piece 4c); 2026-12-09 (branch `feat/instant-signin-home`, not merged: the status line, Home's withdrawal and the pin clearing built); 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
+Last verified: 2026-12-09 (branch `fix/instant-signin-review-api`: the status line only, pointing to the current-state docs and the generation raise's runbook); 2026-12-09 (branch `test/instant-signin-e2e-gaps`: the status line, piece 7's tests); 2026-12-09 (branch `feat/instant-signin-alerts`, after PR 254's review: the status line's alert wording); 2026-12-09 (branch `feat/instant-signin-alerts`, not merged: the status line, piece 6 built on the API side, the contract counter left for later); 2026-12-09 (branch `feat/instant-signin-write`, not merged: the status line, piece 4c); 2026-12-09 (branch `feat/instant-signin-home`, not merged: the status line, Home's withdrawal and the pin clearing built); 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
 4 row: piece 4a, the vault's early check with no display, built); 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not
 merged: three design calls confirmed by the Tech Lead (D988: the window's shortened address for every app, kept
 shortened after the key confirms, early addresses only from records a later sign-in confirmed); the confirm route's
@@ -38,8 +38,13 @@ the API's PR 246, off, not merged; it also refuses a sign-in whose sent addresse
 reports the page going away as `page_closed`), and 4b, the display and the SDK, is built and joined to it on
 `feat/instant-signin-join` (2026-12-09, not merged, not deployed); 4c, the vault's record write after a full sign-in
 (never after an unlock: "After an unlock too, possibly" below is settled as no), is built on
-`feat/instant-signin-write` with the API's write route of PR 248 (2026-12-09, not merged, not deployed). What is
-still open is in [Decisions for the Tech Lead](#decisions-for-the-tech-lead): nothing in it blocks the code.
+`feat/instant-signin-write` with the API's write route of PR 248 (2026-12-09, not merged, not deployed). The two
+test gaps before switching it on for partners are closed on `test/instant-signin-e2e-gaps` (piece 7, 2026-12-09, not
+merged): a wrong record end to end (the stop, then a normal sign-in; Passport Home's withdrawal), and the whole-run
+"no ordinary surface" sweep of [Tests for B](#tests-for-b) in a real browser (`security.md` lists what it covers and
+what it does not). The whole-feature review's API-side fixes are on `fix/instant-signin-review-api` (2026-12-09, not
+merged); this file is history from here: the current state is in `api.md`, `security.md` and `operations.md` (raising
+the generation: operations.md "Instant sign-in: raising the generation"). What is still open is in [Decisions for the Tech Lead](#decisions-for-the-tech-lead): nothing in it blocks the code.
 
 **What the Tech Lead's "yes" covered, and what it did not.** On 2026-12-08, after the measurements below, the main
 session asked: "Shall I build option B (show read-only addresses early) on a branch for your review?" The Tech Lead
@@ -2334,6 +2339,21 @@ before the key is ready are held".
 `POST /v1/home/fingerprint-withdraw` per differing chain, beside the D967 report) and the vault's pin clearing
 ("Clearing a pin", at the start of `MemberRemove`) are built on `feat/instant-signin-home` (stacked on
 `feat/instant-signin-join`, not merged, not deployed). Home's screens and words are unchanged.
+
+**Status 2026-12-09 (alerts):** piece 6 is built on `feat/instant-signin-alerts` (stacked on
+`feat/instant-signin-write`, not merged, not deployed), **on the API side, not in the watchdog**: the watchdog only
+makes view calls on one RPC, the contract has no counter view, and it can't read the environment's switch, so the
+table's "Watchdog" row is done by the API, inert while the switch is off. Built: (1) the "unverified record" report
+(`POST /v1/wallets/fingerprints/unverified`: the vault tells staff when a record the lookup served fails the check
+while both providers agree on the entry; with `fingerprint_conflict`, security.md's "Known residual" is covered), alert
+`fingerprint_record_unverified` once per wallet, chain and served record with the Support ID, at most 20 new ones an
+app and hour then one `burst`; (2) the
+hourly count of records written (`wallet_fingerprints.on_chain_at` in the last full hour against the 24 hours
+before; past max(200, 5 × the hourly average) one `fingerprint_write_volume` alert for the hour); migration 0041 for
+the two kinds and the count's index; the playbooks `fingerprint-record-unverified` and `fingerprint-write-volume`.
+The contract stays v5 as reviewed: a record written straight to the contract (not through the API) isn't counted;
+**a later choice (option (a))** is a counter view on the contract (as `get_link_stats`) that the watchdog could read.
+No watchdog code and no new alert channel (the watchdog's Slack channel stays parked).
 
 Under route (i) the pieces are the same, but piece 2 moves into the passkey spec's piece 3 and piece 8 waits for v5
 ([Sequencing](#sequencing-wait-for-the-passkey-upgrade-or-an-upgrade-of-its-own)).

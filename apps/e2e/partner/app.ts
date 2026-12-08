@@ -56,7 +56,14 @@ const hana = createHana({
 });
 /** D982: the early events, as plain data: the attempt, each chain's whole address (read-only use) and its `display`. */
 const early: { name: string; attempt: string; outcome?: string; chains?: Record<string, { address: string; display: string }> }[] = [];
+/**
+ * D982 timing (tests/instant-signin-timing.spec.ts, report only): when each sign-in stage and the unconfirmed addresses
+ * reached this page, on this page's own clock (`performance.now()`), so a duration is read on one clock. Names only.
+ */
+const timeline: { name: string; at: number }[] = [];
+hana.on('loginProgress', ({ stage }) => void timeline.push({ name: `loginProgress:${stage}`, at: performance.now() }));
 hana.on('unconfirmedAddresses', ({ attempt, addresses }) => {
+  timeline.push({ name: 'unconfirmedAddresses', at: performance.now() });
   const chains: Record<string, { address: string; display: string }> = {};
   for (const [chain, a] of Object.entries(addresses)) if (a) chains[chain] = { address: a.readOnlyAddress, display: a.display };
   early.push({ name: 'unconfirmedAddresses', attempt, chains });
@@ -313,6 +320,7 @@ const e2e = {
   results,
   events,
   early,
+  timeline,
   get ready() {
     return ready;
   },

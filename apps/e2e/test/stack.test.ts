@@ -214,9 +214,15 @@ describe('the mocked NEAR testnet for the demo’s NEAR card', () => {
     const key = (await call(chain, 'query', { request_type: 'view_access_key', finality: 'final', account_id: USER, public_key: 'ed25519:x' })).result!;
     expect(BigInt(key.nonce as number)).toBe((NEAR_HEIGHT - 1n) * 1_000_000n);
     expect((await call(chain, 'query', { request_type: 'view_account', finality: 'final', account_id: USER })).result).toMatchObject({ amount: '0' });
-    expect((await call(chain, 'block', { finality: 'final' })).result).toEqual({ header: { height: Number(NEAR_HEIGHT), hash: NEAR_BLOCK_HASH } });
+    const before = BigInt(Date.now()) * 1_000_000n;
+    const final = (await call(chain, 'block', { finality: 'final' })).result as { header: { height: number; hash: string; timestamp_nanosec: string } };
+    expect(final.header).toMatchObject({ height: Number(NEAR_HEIGHT), hash: NEAR_BLOCK_HASH });
+    // Its time is the time it is read (the API's fingerprint write takes a record's on-chain time from a block).
+    expect(BigInt(final.header.timestamp_nanosec) >= before).toBe(true);
     expect((await call(chain, 'block', { block_id: NEAR_BLOCK_HASH })).result).toBeDefined();
-    expect((await call(chain, 'block', { block_id: '11111111111111111111111111111111' })).error?.cause.name).toBe('UNKNOWN_BLOCK');
+    // The block the contract views answer from is known by hash, with a time; any other hash is unknown.
+    expect((await call(chain, 'block', { block_id: '11111111111111111111111111111111' })).result).toMatchObject({ header: { hash: '11111111111111111111111111111111' } });
+    expect((await call(chain, 'block', { block_id: '22222222222222222222222222222222' })).error?.cause.name).toBe('UNKNOWN_BLOCK');
   });
 
   it('the guestbook lists what the relayer stored, newest first', async () => {

@@ -53,6 +53,12 @@ export class NearMock {
   readonly akNonce = new Map<string, bigint>();
   readonly sent: SentTx[] = [];
   readonly viewCalls: { method: string; args: Record<string, unknown> }[] = [];
+  /** Each view call's method and the finality it asked for, in order (kept apart so `viewCalls` stays as before). */
+  readonly viewFinalities: { method: string; finality: unknown }[] = [];
+  /** The finality the view being answered asked for (`optimistic` or `final`), for views that answer differently. */
+  viewFinality: unknown = undefined;
+  /** Block times (ms) by block hash for `block` with a `block_id`; others answer `finalBlockTimeMs`, else the time of the read. */
+  readonly blockTimes = new Map<string, number>();
   readonly rpcMethods: string[] = [];
   readonly blockHash = baseEncode(new Uint8Array(32).fill(7));
   /** Hash of the latest final block (`block` with finality final); the access key view answers with `blockHash`. */
@@ -192,10 +198,10 @@ export class NearMock {
         return this.afterRead({
           result: {
             header: {
-              hash: params.finality === 'final' ? this.finalBlockHash : this.blockHash,
+              hash: typeof params.block_id === 'string' ? params.block_id : params.finality === 'final' ? this.finalBlockHash : this.blockHash,
               height: this.height,
               gas_price: this.gasPrice,
-              timestamp_nanosec: String(BigInt(this.finalBlockTimeMs ?? Date.now()) * 1_000_000n),
+              timestamp_nanosec: String(BigInt((typeof params.block_id === 'string' ? this.blockTimes.get(params.block_id) : undefined) ?? this.finalBlockTimeMs ?? Date.now()) * 1_000_000n),
             },
           },
         });
@@ -234,9 +240,15 @@ export class NearMock {
       const name = params.method_name as string;
       const args = JSON.parse(new TextDecoder().decode(base64Decode(params.args_base64 as string))) as Record<string, unknown>;
       this.viewCalls.push({ method: name, args });
+      this.viewFinalities.push({ method: name, finality: params.finality });
       const view = this.views[name];
       if (!view) return { error: { name: 'HANDLER_ERROR', cause: { name: 'CONTRACT_EXECUTION_ERROR' }, data: `MethodNotFound ${name}` } };
-      return { result: { result: [...new TextEncoder().encode(JSON.stringify(view(args) ?? null))], logs: [], block_height: 1000 } };
+      this.viewFinality = params.finality;
+      try {
+        return { result: { result: [...new TextEncoder().encode(JSON.stringify(view(args) ?? null))], logs: [], block_height: 1000, block_hash: params.finality === 'final' ? this.finalBlockHash : this.blockHash } };
+      } finally {
+        this.viewFinality = undefined;
+      }
     }
     return { error: { name: 'HANDLER_ERROR', cause: { name: 'UNKNOWN' } } };
   }

@@ -33,7 +33,10 @@ const NEW_OBJECTS = [
   'wallet_lookups_scope',
   'wallet_lookups_session',
 ];
-const OLD_KINDS = SECURITY_EVENT_KINDS.filter((k) => !NEW_KINDS.includes(k));
+// Kinds a later migration adds (0041, the alerts piece): not in 0040's CHECK.
+const LATER_KINDS: readonly string[] = ['fingerprint_record_unverified', 'fingerprint_write_volume'];
+const KINDS_AT_0040 = SECURITY_EVENT_KINDS.filter((k) => !LATER_KINDS.includes(k));
+const OLD_KINDS = KINDS_AT_0040.filter((k) => !NEW_KINDS.includes(k));
 type Obj = { type: string; name: string; tbl_name: string; sql: string | null };
 const schema = async (): Promise<Map<string, Obj>> =>
   new Map((await db.prepare("SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%' ORDER BY name").all<Obj>()).results.map((r) => [r.name, r]));
@@ -57,8 +60,8 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // The last migration: the API's deploy requires this file's name (package.json `deploy`).
-  expect(at).toBe(migrations.length - 1);
+  // The one before the last (0041, the alerts piece's, comes after it).
+  expect(at).toBe(migrations.length - 2);
   await applyD1Migrations(db, migrations.slice(0, at));
   const now = Date.now();
   await db.batch(
@@ -91,10 +94,10 @@ describe('migration 0040_instant_signin', () => {
     expect([...after.keys()].filter((k) => !before.has(k)).sort()).toEqual(NEW_OBJECTS);
   });
 
-  it('the CHECK list is console-core’s SECURITY_EVENT_KINDS; the new kinds are taken, an unknown one refused', async () => {
+  it('the CHECK list is console-core’s SECURITY_EVENT_KINDS as they stood at 0040; the new kinds are taken, an unknown one refused', async () => {
     const sql = (await schema()).get('security_events')!.sql!;
     const kinds = [.../kind\s+TEXT NOT NULL CHECK \(kind IN \(([^)]*)\)\)/u.exec(sql)![1]!.matchAll(/'([^']*)'/gu)].map((m) => m[1]);
-    expect([...kinds].sort()).toEqual([...SECURITY_EVENT_KINDS].sort());
+    expect([...kinds].sort()).toEqual([...KINDS_AT_0040].sort());
     for (const k of NEW_KINDS) expect(await accepted(`INSERT INTO security_events (id, detected_at, kind, app_id, detail_json) VALUES ('se_new_${k}', 1, ?1, 'app_t', '{}')`, k)).toBe(true);
     expect(await accepted("INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES ('se_x', 1, 'fingerprint_other', '{}')")).toBe(false);
     await db.prepare("DELETE FROM security_events WHERE id LIKE 'se_new_%'").run();
@@ -295,7 +298,8 @@ describe('migration 0040_instant_signin', () => {
   it('applying the migrations again changes nothing', async () => {
     const now = await schema();
     const kept = await rows();
-    await applyD1Migrations(db, env.TEST_MIGRATIONS);
+    // Up to this file again: a later migration (0041 rebuilds security_events and adds an index) is not this test's subject.
+    await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1));
     expect(await schema()).toEqual(now);
     expect(await rows()).toEqual(kept);
   });

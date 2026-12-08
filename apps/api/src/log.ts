@@ -35,6 +35,8 @@ export interface LogFields {
   executed?: number;
   /** Vault maintenance (vault/cron.ts): shares pruned, re-wrapped, unreadable, and under an unknown KEK id. */
   pruned?: number;
+  /** Instant sign-in's hourly count of records written (fingerprints/volume.ts): a count, never a wallet. */
+  records?: number;
   /** Consents deleted by the same run (vault/consent-store.ts `pruneConsents`). */
   prunedConsents?: number;
   rewrapped?: number;

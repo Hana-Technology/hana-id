@@ -294,6 +294,26 @@ describe('the events', { retry: 0 }, () => {
     expect(s.client.addresses).toBeNull();
   });
 
+  it('while unconfirmed (D982 piece 7): the Stellar Wallets Kit module’s getAddress() waits for the sign-in; the page’s DOM (the launcher among it), the identity token and the profile hold nothing of them', async () => {
+    const { HanaIdModule } = await import('../../src/stellar-wallets-kit.ts');
+    s = await optedIn();
+    await startLogin(s);
+    s.vault.emit('unconfirmedAddresses', { attempt: A1, addresses: { stellar: STELLAR_2, evm: EVM_2, near: NEAR } });
+    await flush();
+    expect(s.client.unconfirmedAddresses?.stellar?.readOnlyAddress).toBe(STELLAR_2);
+    let answered = false;
+    void new HanaIdModule(s.client).getAddress().then(
+      () => (answered = true),
+      () => undefined,
+    );
+    await flush();
+    expect(answered).toBe(false);
+    expect(s.client.identityToken).toBeNull();
+    expect(s.client.profile).toBeNull();
+    const dom = document.documentElement.outerHTML.toLowerCase();
+    for (const a of [STELLAR_2, EVM_2.slice(2), NEAR, shortWalletAddress('evm', EVM_2), shortWalletAddress('stellar', STELLAR_2)]) expect(dom).not.toContain(a.toLowerCase());
+  });
+
   it('an end for another attempt is ignored; a second start ends the first with discard', async () => {
     s = await optedIn();
     const log = record(s.client);

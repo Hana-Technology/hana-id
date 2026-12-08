@@ -13,6 +13,9 @@
 //                                                           hold (every hold for `*`) in the same transaction
 //   instant-signin:stop-sending <scope id | *>             confirmed records back to on_chain
 //   instant-signin:replay <scope id> --support-id <id> --chain <chain>   a withdrawal a D1 restore lost, again
+//   instant-signin:check-record <support id> [--chain <chain>]   read only: does each of the wallet's records match the
+//                                                           entry on chain (both providers)? Never a salt, an entry or
+//                                                           an address in the output (the alerts piece's playbook)
 //
 // Held reports (D986, refining decision 19): past a scope's threshold the API holds its reports (`fingerprint_holds`),
 // so each later report makes only its own record `disputed` instead of final (`withdrawn`); every other record keeps
@@ -30,8 +33,11 @@
 // same transaction, listing them in its dry run and its result. Off never checks anything: it must always work. The API
 // sets the switch off by itself only on the env-wide spike rule; only this command sets it on. Every command that
 // changes records (resolve-disputed, stop-sending, replay) writes one append-only audit line in the same transaction.
-import { formatSupportId, parseSupportId } from '@hana-id/console-core';
+import { formatSupportId, parseSupportId, parseSupportQuery } from '@hana-id/console-core';
+import { bytesEqual } from '@hana-id/core';
+import { FINGERPRINT_CHAINS, FINGERPRINT_ENTRY_BYTES, FINGERPRINT_GENERATION, type FingerprintChain, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
 import type { Manifest } from '@hana-id/env';
+import { parseWalletUserRow, walletUsersSql } from './admin-users.ts';
 import { CliError } from './cli.ts';
 import type { CliActor } from './admin-sql.ts';
 import { sql } from './sql.ts';
@@ -46,6 +52,8 @@ export interface InstantSigninDeps {
   relayerKeys: () => Promise<RelayerKeyEntry[]>;
   /** The contract's `get_config().sponsors` (null: the field is missing); throws when unreadable. */
   contractSponsors: () => Promise<string[] | null>;
+  /** Whether the API Worker has the secret FINGERPRINT_SALT_KEY (its name, from `wrangler secret list`; never a value); throws when unreadable. */
+  saltKeySet: () => Promise<boolean>;
   now: () => number;
   log: (line: string) => void;
   actor: CliActor;
@@ -142,8 +150,24 @@ export function releaseHoldSql(scopeId: string, w: { now: number; actor: string;
       ') AND ' +
       noDisputedSql(scopeId),
     `DELETE FROM ${holds} ${all ? 'WHERE' : 'AND'} ` + noDisputedSql(scopeId),
+    // Remembered only when a hold went (M1): the hold rules then count only reports made after it. The time is D1's own
+    // clock (RELEASE_CLOCK_SQL), not this machine's: reports are stamped by the API Worker's clock, and D1's is the
+    // closest to it this command can reach (a laptop clock ahead by X minutes would make every report final for X).
+    sql`INSERT INTO fingerprint_hold_releases (scope_id, released_at) SELECT ${scopeId}, ` + RELEASE_CLOCK_SQL + ` WHERE changes() > 0 ON CONFLICT (scope_id) DO UPDATE SET released_at = excluded.released_at`,
   ].join(';\n');
 }
+
+/** D1's clock in ms (the form apps/api/src/changes/confirm.ts uses), for the release time (review of PR 258, item 2). */
+export const RELEASE_CLOCK_SQL = `CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)`;
+
+/**
+ * The reports of the last hour a release of `scopeId` sets aside (M1): counted reports in the scope (for `*`, in every
+ * scope) made after the latest release already covering it. The hold rules count only reports made after a release.
+ */
+export const setAsideSql = (scopeId: string, now: number): string =>
+  sql`SELECT COUNT(*) AS n FROM fingerprint_withdrawals fw WHERE fw.counted = 1 AND fw.at > MAX(${now - 3_600_000}, COALESCE((SELECT r.released_at FROM fingerprint_hold_releases r WHERE r.scope_id = fw.scope_id), 0), COALESCE((SELECT r.released_at FROM fingerprint_hold_releases r WHERE r.scope_id = '*'), 0))` +
+  (scopeId === '*' ? '' : sql` AND fw.scope_id = ${scopeId}`);
+const setAside = (deps: Pick<InstantSigninDeps, 'd1'>, scopeId: string, now: number): number => Number(deps.d1(setAsideSql(scopeId, now))[0]?.n ?? 0);
 
 /** The holds a release of `scopeId` covers (every one for `*`). */
 const heldFor = (deps: Pick<InstantSigninDeps, 'd1'>, scopeId: string): string[] =>
@@ -220,6 +244,13 @@ export async function instantSigninStatus(m: Pick<Manifest, 'name' | 'signer' | 
     sponsor = 'unknown (the RPC did not answer)';
   }
   deps.log(`  the relayer is a contract sponsor: ${sponsor}`);
+  let salt: string;
+  try {
+    salt = (await deps.saltKeySet()) ? 'yes (its name only: the value is never read)' : `no (without it the API writes no record: docs/operations.md "Instant sign-in")`;
+  } catch {
+    salt = 'unknown (wrangler could not list the API Worker\'s secret names)';
+  }
+  deps.log(`  the API has FINGERPRINT_SALT_KEY: ${salt}`);
   const audit = deps.d1(AUDIT_SQL) as unknown as { at: number; name: string; value: number; actor: string; reason: string }[];
   if (audit.length) deps.log('  latest changes:');
   for (const a of audit) deps.log(`    ${at(Number(a.at))} ${a.name} → ${Number(a.value) === 1 ? 'on' : 'off'} by ${a.actor}: ${a.reason}`);
@@ -275,6 +306,13 @@ export async function instantSigninSet(
     if (!sponsor) {
       throw new CliError(`The relayer ${m.relayer} is not a contract sponsor: every write would fail on chain (its storage needs a deposit a function-call key can't attach). The owner adds it with set_sponsors first`);
     }
+    let salt: boolean;
+    try {
+      salt = await deps.saltKeySet();
+    } catch {
+      throw new CliError("Could not list the API Worker's secret names: try again (instant sign-in is turned on only once the API has FINGERPRINT_SALT_KEY)");
+    }
+    if (!salt) throw new CliError(`The API Worker has no FINGERPRINT_SALT_KEY: without it no record is ever written. Set it first (env-secrets ${m.name} --secret FINGERPRINT_SALT_KEY --yes, docs/operations.md "Instant sign-in")`);
   }
   if (current === on) {
     deps.log(`${label} in ${m.name}: already ${on ? 'on' : 'off'}, nothing written`);
@@ -282,7 +320,8 @@ export async function instantSigninSet(
   }
   // Turning the env on releases every hold: say which (the env's `*` and every scope's).
   const held = name === 'instant_signin' && on ? heldFor(deps, '*') : [];
-  const releases = held.length ? `; held reports released (holds: ${held.join(', ')})` : '';
+  const aside = held.length ? setAside(deps, '*', deps.now()) : 0;
+  const releases = held.length ? `; held reports released (holds: ${held.join(', ')}; ${aside} report(s) of the last hour set aside: the hold rules count only later ones)` : '';
   const line = `${label} in ${m.name} (${opts.where}): ${current ? 'on' : 'off'} → ${on ? 'on' : 'off'}${releases}, reason: ${opts.reason}`;
   if (!opts.yes) {
     deps.log(`Dry run: ${line}`);
@@ -320,7 +359,8 @@ export async function instantSigninRelease(m: Pick<Manifest, 'name'>, scopeId: s
   }
   const disputed = Number(deps.d1(scopeId === '*' ? DISPUTED_SQL : scopeDisputedSql(scopeId))[0]?.n ?? 0);
   if (disputed > 0) throw new CliError(`${disputed} record(s) of ${where(scopeId)} are disputed: resolve them first (playbook "Instant sign-in: reports held"), then release`);
-  const line = `held reports of ${scopeId === '*' ? `every scope (holds: ${held.join(', ')})` : where(scopeId)} in ${m.name} (${opts.where}): released, reason: ${opts.reason}`;
+  const aside = setAside(deps, scopeId, deps.now());
+  const line = `held reports of ${scopeId === '*' ? `every scope (holds: ${held.join(', ')})` : where(scopeId)} in ${m.name} (${opts.where}): released; ${aside} report(s) of the last hour set aside (the hold rules count only later ones), reason: ${opts.reason}`;
   if (!opts.yes) {
     deps.log(`Dry run: ${line}`);
     deps.log('Run again with --yes to write it.');
@@ -514,4 +554,157 @@ export async function instantSigninReplay(
     ],
     after: () => Number(deps.d1(countSql)[0]?.n ?? 0),
   });
+}
+
+// ---- instant-signin:check-record (read only; the playbook `fingerprint-record-unverified`) ----
+
+/** One provider's read of a contract view; throws when it can't be read. */
+export type ProviderView = (method: string, args: Record<string, unknown>) => Promise<unknown>;
+
+export interface CheckRecordDeps {
+  /** One read statement on the API's D1, privately (lib/d1.ts apiPrivateD1Execute: no id in a process argument). */
+  apiD1: (statement: string) => Promise<Record<string, unknown>[]>;
+  /** The env's two NEAR providers (`rpc`, `rpcFallback`), each read alone. */
+  views: { primary: ProviderView; second: ProviderView };
+  log: (line: string) => void;
+  now?: () => number;
+}
+
+/** What one chain's check found (never a salt, an entry or an address). */
+export type CheckOutcome = 'matches' | 'differs' | 'no entry on chain' | 'providers disagree' | 'generation differs';
+
+/** The states whose records the lookup serves: only a difference on one of these is a real one (an incident). */
+export const SERVED_STATES: readonly string[] = ['on_chain', 'confirmed'];
+
+export const ONE_PROVIDER =
+  "instant-signin:check-record needs both NEAR providers (rpc and rpcFallback in envs/<env>.json): a record is only checked against an entry both agree on. This env has one: nothing checked";
+
+const FINGERPRINT_VIEW = 'get_wallet_fingerprints';
+const DERIVATION_VERSION = 1;
+
+type ChainView = { generation: number; entries: Map<string, Uint8Array> };
+
+/** `get_wallet_fingerprints`' answer, strictly; null for another shape (as the vault reads it, early-wire.ts). */
+export function parseChainView(v: unknown): ChainView | null {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  if (!Number.isSafeInteger(o.generation) || (o.generation as number) < 1 || !Array.isArray(o.entries)) return null;
+  const entries = new Map<string, Uint8Array>();
+  for (const e of o.entries as unknown[]) {
+    if (typeof e !== 'object' || e === null) return null;
+    const { chain, entry } = e as Record<string, unknown>;
+    if (typeof chain !== 'string' || entries.has(chain)) return null;
+    if (!Array.isArray(entry) || entry.length !== FINGERPRINT_ENTRY_BYTES || !entry.every((b) => Number.isInteger(b) && b >= 0 && b <= 255)) return null;
+    entries.set(chain, Uint8Array.from(entry as number[]));
+  }
+  return { generation: o.generation as number, entries };
+}
+
+/**
+ * One chain's verdict: both providers must agree on the generation and hold the same entry before a record is judged.
+ * A chain generation other than the API's (`generation`) is `generation differs`, checked before any entry: the
+ * contract and the API are at different generations (a release mismatch, not a record problem; the vault treats it
+ * as `generation_differs` and reports nothing). Then the entry recomputed from the row (`mine`, null when there is no
+ * row or it can't be recomputed) matches it or not.
+ */
+export function checkOutcome(p: ChainView, s: ChainView, chain: FingerprintChain, mine: Uint8Array | null, generation: number): CheckOutcome {
+  const onP = p.entries.get(chain);
+  const onS = s.entries.get(chain);
+  if (p.generation !== s.generation) return 'providers disagree';
+  if (p.generation !== generation) return 'generation differs';
+  if (onP === undefined && onS === undefined) return 'no entry on chain';
+  if (onP === undefined || onS === undefined || !bytesEqual(onP, onS)) return 'providers disagree';
+  if (mine === null || !bytesEqual(mine, onP)) return 'differs';
+  return 'matches';
+}
+
+/** True only for a real difference: `differs` or `no entry on chain` on a record the lookup serves. */
+export const isRealDifference = (state: string | null, outcome: CheckOutcome): boolean =>
+  state !== null && SERVED_STATES.includes(state) && (outcome === 'differs' || outcome === 'no entry on chain');
+
+/** The line's verdict, saying when a difference is expected (a record that isn't served) and so not an incident. */
+function verdictText(state: string | null, outcome: CheckOutcome): string {
+  if (state === null) return outcome === 'differs' ? 'an entry on chain, no record here (not a served record)' : outcome;
+  if (SERVED_STATES.includes(state)) return isRealDifference(state, outcome) ? `${outcome} (a served record: a real difference)` : outcome;
+  if (outcome === 'differs' || outcome === 'no entry on chain') return `${outcome} (expected for a ${state} record: not a served record)`;
+  return `${outcome} (not a served record)`;
+}
+
+/**
+ * instant-signin:check-record <support id | hu_… | u1_…> [--chain stellar|evm|near]: reads the wallet's fingerprint
+ * rows, reads `get_wallet_fingerprints` for its path (the account root's, as the contract stores it) on BOTH of the
+ * env's providers, recomputes each row's entry here, and prints per chain only the row's state, whether the providers
+ * agree, and `matches` / `differs` / `no entry on chain` / `providers disagree` / `generation differs`, marking a
+ * difference on a record that isn't served (pending, refused, disputed, withdrawn) as expected, and naming the real
+ * ones (a difference on an `on_chain` or `confirmed` record). Never the salt, an entry, an address,
+ * the path or a sub. Read only: it writes nothing, and works whatever the env's switch says. Refuses an env with one
+ * provider. Returns the outcomes (tests).
+ */
+export async function instantSigninCheckRecord(
+  m: Pick<Manifest, 'name' | 'signer'> & { rpcFallback?: string | undefined },
+  query: string | undefined,
+  chainArg: string | undefined,
+  where: string,
+  deps: CheckRecordDeps,
+): Promise<Partial<Record<FingerprintChain, { state: string | null; outcome: CheckOutcome; real: boolean }>>> {
+  if (!m.rpcFallback) throw new CliError(ONE_PROVIDER);
+  const q = query === undefined ? null : parseSupportQuery(query);
+  if (!q) throw new CliError('instant-signin:check-record takes a Support ID (HANA-XXXX-XXXX), a User ID (u1_…) or an internal id (hu_…)');
+  if (chainArg !== undefined && !(FINGERPRINT_CHAINS as readonly string[]).includes(chainArg)) throw new CliError('--chain must be stellar, evm or near');
+  const chains = chainArg === undefined ? [...FINGERPRINT_CHAINS] : [chainArg as FingerprintChain];
+  const now = (deps.now ?? Date.now)();
+  const users = (await deps.apiD1(walletUsersSql(q))).map((r) => parseWalletUserRow(r, now));
+  if (users.length === 0) throw new CliError('No wallet has that id in this env');
+  if (users.length > 1) throw new CliError(`${users.length} wallets share that Support ID: run again with one internal id (${users.map((u) => `${u.internalId} in scope ${u.scopeId}`).join(', ')})`);
+  const user = users[0]!;
+  const root = user.identities.find((i) => i.role === 'root' && i.sub !== null);
+  if (!root?.sub) throw new CliError('The wallet has no known root identity in the directory: its path can’t be named, nothing checked');
+  const path = `${user.scopeId}#${root.provider}#${root.sub}#0`;
+  let rows: { chain: string; salt: string; address: string; state: string }[];
+  try {
+    rows = (await deps.apiD1(
+      sql`SELECT chain, address, lower(hex(salt)) AS salt, state FROM wallet_fingerprints WHERE user_id = ${user.internalId} AND key_index = 0 AND generation = ${FINGERPRINT_GENERATION} AND derivation_version = ${DERIVATION_VERSION}`,
+    )) as unknown as typeof rows;
+  } catch {
+    throw new Error(NO_MIGRATION);
+  }
+  const read = async (view: ProviderView, which: string): Promise<ChainView> => {
+    let raw: unknown;
+    try {
+      raw = await view(FINGERPRINT_VIEW, { path, derivation_version: DERIVATION_VERSION });
+    } catch {
+      throw new CliError(`The ${which} provider didn't answer ${FINGERPRINT_VIEW} (a contract before v5, or the RPC is down): nothing checked`);
+    }
+    const parsed = parseChainView(raw);
+    if (!parsed) throw new CliError(`The ${which} provider's ${FINGERPRINT_VIEW} answer is malformed: nothing checked`);
+    return parsed;
+  };
+  const [p, s] = await Promise.all([read(deps.views.primary, 'first (rpc)'), read(deps.views.second, 'second (rpcFallback)')]);
+  deps.log(`instant-signin:check-record in ${m.name} (${where}, signer ${m.signer}): ${user.supportId} in scope ${user.scopeId}, generation ${FINGERPRINT_GENERATION} (on chain: ${p.generation === s.generation ? p.generation : 'the providers disagree'})`);
+  const result: Partial<Record<FingerprintChain, { state: string | null; outcome: CheckOutcome; real: boolean }>> = {};
+  for (const chain of chains) {
+    const row = rows.find((r) => r.chain === chain);
+    let mine: Uint8Array | null = null;
+    if (row && /^[0-9a-f]{64}$/u.test(row.salt)) {
+      const salt = Uint8Array.from(Buffer.from(row.salt, 'hex'));
+      try {
+        mine = walletFingerprint({ signer: m.signer, path, generation: FINGERPRINT_GENERATION, derivationVersion: DERIVATION_VERSION, chain, address: row.address, salt });
+      } catch {
+        mine = null;
+      } finally {
+        salt.fill(0);
+      }
+    }
+    const outcome = checkOutcome(p, s, chain, mine, FINGERPRINT_GENERATION);
+    mine?.fill(0);
+    const agree = outcome === 'providers disagree' ? 'no' : 'yes';
+    const state = row?.state ?? null;
+    result[chain] = { state, outcome, real: isRealDifference(state, outcome) };
+    deps.log(`  ${chain}: ${row ? `record ${row.state}` : 'no record at Journear'}; providers agree: ${agree}; ${verdictText(state, outcome)}`);
+  }
+  for (const r of rows) r.salt = '';
+  const real = Object.entries(result).filter(([, v]) => v.real).map(([c]) => c);
+  deps.log(real.length ? `A real difference (a served record): ${real.join(', ')}. Follow the playbook fingerprint-record-unverified.` : 'No real difference (none on a served record).');
+  deps.log('Read only: nothing was changed.');
+  return result;
 }

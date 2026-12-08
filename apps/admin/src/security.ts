@@ -58,6 +58,9 @@ export const SECURITY_EVENT_PLAYBOOKS: Readonly<Record<string, string>> = Object
   fingerprint_withdrawals_held: 'fingerprint-withdrawals-held',
   lookup_budget_exhausted: 'lookup-budget-exhausted',
   early_addresses_discarded: 'early-addresses-discarded',
+  // D982, the alerts piece (migration 0041).
+  fingerprint_record_unverified: 'fingerprint-record-unverified',
+  fingerprint_write_volume: 'fingerprint-write-volume',
 });
 
 export function withWords(e: SecurityEvent): SecurityEvent & { title: string; playbook: { id: string; title: string } | null } {

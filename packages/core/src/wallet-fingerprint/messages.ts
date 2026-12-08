@@ -1,6 +1,6 @@
 // The off-chain messages of instant sign-in (D982 piece 3; docs/instant-signin-spec.md "The read", "The withdrawal",
 // "Only records a key has confirmed" and "The event"): what the vault's session key signs for the API's lookup, a
-// withdrawal, a confirm and an "early addresses discarded" report. Pure functions, no I/O. The vault (piece 4) signs
+// withdrawal, a confirm, an "early addresses discarded" report and an "unverified record" report. Pure functions, no I/O. The vault (piece 4) signs
 // them with its non-extractable session key; the API verifies them. None reaches the chain, and none is an address
 // input.
 //
@@ -13,6 +13,7 @@
 //               ‖ u8(sent_to_page) ‖ u8(shown_in_window)
 //   confirm   = "hana-id/wallet-fingerprint-confirm/v1" ‖ 0x00 ‖ common ‖ count u32le ‖ count × (borsh(chain) ‖ borsh(address))
 //   discarded = "hana-id/early-addresses-discarded/v1" ‖ 0x00 ‖ common ‖ count u32le ‖ count × borsh(chain) ‖ borsh(reason)
+//   unverified = "hana-id/wallet-fingerprint-unverified/v1" ‖ 0x00 ‖ common ‖ count u32le ‖ count × borsh(chain)
 //
 //   common    = borsh(env) ‖ borsh(signer) ‖ borsh(app_id) ‖ borsh(scope_id) ‖ session_pk(32) ‖ u64le(issued_at_ms)
 //
@@ -21,7 +22,7 @@
 // - Each text is followed by 0x00 and is prefix-free against every other versioned "hana-id…" text in the repository
 //   (the test scans the sources), so no two message kinds share a byte string.
 // - Every on-chain payload a session key signs starts "hana-id-session-v1:" (the contract's session message), which
-//   differs from all four at byte 7 ('-' against '/'), so none of these is a contract message and no contract message
+//   differs from all five at byte 7 ('-' against '/'), so none of these is a contract message and no contract message
 //   is one of these.
 // - The variable parts carry their lengths and the rest is fixed in size, so a message has one reading. Chains are in
 //   the fixed order (stellar, evm, near), each at most once, so a set of chains has one message: a signature over one
@@ -91,6 +92,9 @@ export interface WithdrawInput {
   shownInWindow: boolean;
 }
 
+/** An "unverified record" report's text (D982, the alerts piece: a served record both providers contradict). */
+export const WALLET_FINGERPRINT_UNVERIFIED_DOMAIN = 'hana-id/wallet-fingerprint-unverified/v1';
+
 export interface DiscardedInput {
   /** The chains whose early addresses the page had, 1 to 3, in the fixed order. */
   chains: readonly FingerprintChain[];
@@ -157,6 +161,15 @@ export function earlyAddressesDiscardedMessage(c: FingerprintMessageContext, d: 
   return concatBytes(common(EARLY_ADDRESSES_DISCARDED_DOMAIN, c), u32le(d.chains.length), ...d.chains.map((ch) => borshString(ch)), borshString(d.reason));
 }
 
+/**
+ * An "unverified record" report's message: the chains whose record, as the API served it in this session's lookup,
+ * didn't recompute to the entry both NEAR providers agree on. Chains only: never an address or a salt.
+ */
+export function walletUnverifiedMessage(c: FingerprintMessageContext, chains: readonly FingerprintChain[]): Bytes {
+  checkChainOrder(chains);
+  return concatBytes(common(WALLET_FINGERPRINT_UNVERIFIED_DOMAIN, c), u32le(chains.length), ...chains.map((ch) => borshString(ch)));
+}
+
 /** True when `signature` is the session key's (strict RFC 8032, zip215 off) over `message()`; false for any malformed input. */
 function verify(sessionPublicKey: Uint8Array, signature: Uint8Array, message: () => Uint8Array): boolean {
   if (!(sessionPublicKey instanceof Uint8Array) || sessionPublicKey.length !== 32) return false;
@@ -171,4 +184,5 @@ function verify(sessionPublicKey: Uint8Array, signature: Uint8Array, message: ()
 export const verifyWalletLookup = (c: FingerprintMessageContext, token: string, signature: Uint8Array): boolean => verify(c.sessionPublicKey, signature, () => walletLookupMessage(c, token));
 export const verifyWalletWithdraw = (c: FingerprintMessageContext, w: WithdrawInput, signature: Uint8Array): boolean => verify(c.sessionPublicKey, signature, () => walletWithdrawMessage(c, w));
 export const verifyWalletConfirm = (c: FingerprintMessageContext, addresses: readonly ChainAddress[], signature: Uint8Array): boolean => verify(c.sessionPublicKey, signature, () => walletConfirmMessage(c, addresses));
+export const verifyWalletUnverified = (c: FingerprintMessageContext, chains: readonly FingerprintChain[], signature: Uint8Array): boolean => verify(c.sessionPublicKey, signature, () => walletUnverifiedMessage(c, chains));
 export const verifyEarlyAddressesDiscarded = (c: FingerprintMessageContext, d: DiscardedInput, signature: Uint8Array): boolean => verify(c.sessionPublicKey, signature, () => earlyAddressesDiscardedMessage(c, d));

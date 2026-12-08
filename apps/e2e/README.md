@@ -390,7 +390,9 @@ verifies the tokens the page gets with `jose` against the stack's own JWKS (`{AP
 
 The mocked NEAR RPC (`src/server/chain.ts`) answers the vault's and the export window's reads (`get_session`, tx
 status, and the login's registry check, `get_scope` / `scope_for_client`, D56) and the Worker's (`get_session`,
-`get_scope`, `get_config`).
+`get_scope`, `get_config`). Every contract view answers from one block hash that `block` knows by hash, and each
+`block` answer carries the time it is read as its `timestamp_nanosec` (the API's fingerprint write takes a record's
+on-chain time from the block its final view was read in).
 
 Hana Home's derive, `POST /v1/home/login`, is not mocked (`tests/home-export.spec.ts`): the Worker's own handler runs
 whole (the Home identity gate, the token's signature against the stack's Google key, the nonce, the chain reads,
@@ -463,6 +465,40 @@ opted-in page gets `unconfirmedAddresses` (the partner page's `?unconfirmed=1`, 
 with the same attempt; an app without `earlyAddresses` (`newApp({earlyAddresses})`) gets nothing on its page while
 the window still shows the lines. /v1/login is held until the window has shown what comes before the key. The seed
 route (`POST /__e2e/fingerprints`) is gone: nothing needs records the stack's own sign-ins can't make.
+
+`tests/instant-signin-steps.ts` holds the steps the instant sign-in specs share (the controls, the held POST /v1/login,
+`writeAndConfirm`: the first sign-in writes the records, a second confirms them). `POST /__e2e/instant-signin` is
+counted (on while more `on` than `off` came; `src/server/switch-holders.ts`): the specs run in parallel, each turning
+the env's switch on and off. `tests/global-setup.ts` sends `{reset: true}` at each run's start, so an `on` whose `off`
+never came (a killed worker, a Ctrl-C) doesn't outlive the run on a reused stack.
+`tests/instant-signin-wrong-record.spec.ts` (D982 piece 7) plants another address in a wallet's established records
+with `POST /__e2e/fingerprint-forge {address, chain, onChain}` (D1, and with `onChain` the mocked chain's entry
+recomputed from it; D1's guard trigger is lifted for that one write) and checks, on a profile that never held the
+wallet:
+- the stop: the window's planted line, then "Sign-in stopped"; the page's `unconfirmedAddresses` then `discard`;
+  `wallet_check_failed`; no session left;
+- the record `withdrawn` and the alerts (`GET /__e2e/security-events?appId=|scopeId=`);
+- the next sign-in shows no line for that chain and signs in normally;
+- Passport Home's withdrawal, with the listing routed to name the planted address.
+
+`tests/instant-signin-sweep.spec.ts` (the spec's "Tests for B") records every channel of every frame
+(`tests/surfaces.ts`: messages, the DOM, title and window name, storage, IndexedDB, cookies, URLs, request bodies
+and headers, console, the page's reads) during a sign-in held before the key, and looks for each address in every form
+(`needlesFor`: full, bytes, base64, shortened, 12-character fragments). Allowed: `data.addresses` of the
+`unconfirmedAddresses` event when it is exactly the expected addresses (`allowEvents`; the rest of the event is
+scanned), and the shortened form in the window's own markup. An app that didn't opt in gets nothing on any surface, nor does the opted-in app's page that
+doesn't ask; after a user's cancel (`discard`) the sweep runs again with no allowance but the event already had.
+A canary on each recorded channel proves the recorder (`test/surfaces.test.ts` unit-tests the scan).
+`HANA_SWEEP_DEBUG=1` prints every hit before the rule. The wrong-record spec scans the same way. These Node-stack
+routes are the test stack's own; the Worker has none of them.
+`tests/instant-signin-timing.spec.ts` (the spec's "each run records the time from the token to the display",
+Chromium) makes a wallet's records the product's way (`writeAndConfirm`), then times three sign-ins: the partner
+page's `loginProgress` `token` to its `unconfirmedAddresses` event, on the page's own clock (`window.e2e.timeline`:
+names and `performance.now()` only), and the vault's `hana-early:start` to `:checked` and `:released` marks, on the
+vault's. **Report only**: it prints the numbers, attaches `instant-signin-timing.json` and adds a `timing`
+annotation, and never compares them with a limit (the local chain answers at once, so they are the vault's own cost;
+sandbox-dev's are taken by hand, `docs/operations.md` "Instant sign-in: timing the early display"). It fails only if
+the early display never comes.
 
 Google is never contacted. In the browser, each test's context routes `accounts.google.com/o/oauth2/v2/auth`,
 `www.googleapis.com/oauth2/v3/certs` and `oauth2.googleapis.com/tokeninfo` to an OIDC stub (`src/google-stub.ts`)

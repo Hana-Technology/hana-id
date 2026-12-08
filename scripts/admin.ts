@@ -56,6 +56,7 @@ import {
   instantSigninStopSending,
   parseOnOff,
   parseReason,
+  instantSigninCheckRecord,
 } from './lib/admin-instant-signin.ts';
 import { CliError, parseCli, run } from './lib/cli.ts';
 import { scopeRegister } from './lib/admin-scope.ts';
@@ -71,7 +72,7 @@ import { retentionIssuer } from './lib/admin-retention.ts';
 import { statusTokenFromSecrets, watchdogTestPage } from './lib/admin-test-page.ts';
 import { type SupportLedgerConn, supportLookupCommand } from './lib/admin-support.ts';
 import { LABELS_CHECK_USAGE, labelsCheck, readBaselineFile, writeNewSecretJson } from './lib/admin-labels-check.ts';
-import { observe } from './lib/deploy-check.ts';
+import { apiSecretNames, observe } from './lib/deploy-check.ts';
 import { localBuild } from '@hana-id/env/local-build';
 import { secretsDir } from './lib/secrets.ts';
 import { ROLE_FILES, readRoleUrl } from './lib/usage-setup.ts';
@@ -99,7 +100,8 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
                [--auto-approve <policy.json>|off] [--identity-email off|on_request|at_login]
                (no setting flags: show the settings)
                [--mainnet-demo on|off]   (alone; a test app in a dev env on testnet only: D428)
-               [--early-addresses on|off]   (alone; instant sign-in's per-app switch, D982; needs migration 0040)
+               [--early-addresses on|off --reason "<why>" [--yes]]   (alone; instant sign-in's per-app switch, D982;
+               needs migration 0040; a dry run without --yes; the reason goes in its app_changes row)
   scope:register [--client <google client id> …] [--allow-shared] (--owner-near <account> | --owner-google <sub>) […]
                  [--member <council member>] [--approve-with <council member>] [--yes]
   scope:add-email-client --scope <scope id> [--yes]
@@ -126,6 +128,10 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
   instant-signin:replay <scope id> --support-id <HANA-XXXX-XXXX> --chain stellar|evm|near --reason "<why>" [--yes]
                applies again a withdrawal a database restore lost (from the fingerprint_withdrawal_trail log lines).
                Each of these writes one audit line; dry run without --yes
+  instant-signin:check-record <HANA-XXXX-XXXX | hu_… | u1_…> [--chain stellar|evm|near]   read only: for each of the
+               wallet's records, its state, whether both NEAR providers agree, and matches / differs / no entry on
+               chain / providers disagree / generation differs (recomputed here; never a salt, an entry or an address
+               shown); a difference is real only on an on_chain or confirmed record. Needs rpcFallback
   home:listing --scope <scope id> (--quiet | --normal) [--yes]
                a scope's quieter listing in Hana Home (D98): it then appears only for a search of its full app name, by
                its link, or for its own users; never removed. Dry run without --yes
@@ -236,6 +242,7 @@ const COMMANDS = [
   'instant-signin:resolve-disputed',
   'instant-signin:stop-sending',
   'instant-signin:replay',
+  'instant-signin:check-record',
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -448,6 +455,18 @@ async function main(): Promise<void> {
         },
       );
       return;
+    case 'instant-signin:check-record': {
+      // Read only (the playbook fingerprint-record-unverified): the private executor, so no id goes in a process argument.
+      await instantSigninCheckRecord(m, rest[0], args.str('chain'), where, {
+        apiD1: (statement) => apiPrivateD1Execute(m, statement, { remote }),
+        views: {
+          primary: (method, a) => new NearRpc(m.rpc).view(m.signer, method, a),
+          second: (method, a) => new NearRpc(m.rpcFallback ?? m.rpc).view(m.signer, method, a),
+        },
+        log: (line) => console.log(line),
+      });
+      return;
+    }
     case 'instant-signin:status':
     case 'instant-signin:on':
     case 'instant-signin:off':
@@ -465,6 +484,7 @@ async function main(): Promise<void> {
           const s = (await new NearRpc(m.rpc).view<{ sponsors?: unknown } | null>(m.signer, 'get_config', {}))?.sponsors;
           return Array.isArray(s) ? s.filter((x): x is string => typeof x === 'string') : null;
         },
+        saltKeySet: async () => apiSecretNames(m).includes('FINGERPRINT_SALT_KEY'),
         now: () => Date.now(),
         log: (line) => console.log(line),
         actor: ids.actor,

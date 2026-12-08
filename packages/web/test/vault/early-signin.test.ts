@@ -9,6 +9,7 @@ import {
   verifyEarlyAddressesDiscarded,
   verifyWalletConfirm,
   verifyWalletLookup,
+  verifyWalletUnverified,
   verifyWalletWithdraw,
 } from '@hana-id/core/wallet-fingerprint';
 import type { EarlyApi } from '../../src/vault/api.ts';
@@ -41,7 +42,7 @@ async function soon(check: () => boolean): Promise<void> {
   while (!check() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
 }
 
-type Call = { route: 'lookup' | 'confirm' | 'withdraw' | 'discarded'; body: Record<string, unknown> };
+type Call = { route: 'lookup' | 'confirm' | 'withdraw' | 'discarded' | 'unverified'; body: Record<string, unknown> };
 
 async function world(o: { world?: World; markThrows?: boolean; deferNever?: boolean; pageAllowed?: boolean; fresh?: boolean; answer?: EarlyLookupAnswer; state?: 'on_chain' | 'confirmed'; observer?: EarlyObserver; page?: EarlyPage; member?: boolean; pin?: string | null; memberPinRule?: boolean; api?: Partial<EarlyApi>; timers?: Timers; noViews?: boolean } = {}) {
   const keyPair = (await crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify'])) as CryptoKeyPair;
@@ -70,6 +71,10 @@ async function world(o: { world?: World; markThrows?: boolean; deferNever?: bool
     },
     earlyDiscarded: async (body) => {
       calls.push({ route: 'discarded', body: body as unknown as Record<string, unknown> });
+      return { reported: true };
+    },
+    earlyUnverified: async (body) => {
+      calls.push({ route: 'unverified', body: body as unknown as Record<string, unknown> });
       return { reported: true };
     },
     ...o.api,
@@ -539,6 +544,41 @@ describe('when the key arrives', { retry: 0 }, () => {
     expect(t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) }).kind).toBe('confirmed');
     await soon(() => t.calls.length === 2);
     expect(t.calls.map((c) => c.route)).toEqual(['lookup', 'confirm']);
+  });
+});
+
+describe('the "unverified record" report (the alerts piece)', { retry: 0 }, () => {
+  it('a served record both providers contradict: one report in the background, chains only (no address, salt, path or token), signed by the session key', async () => {
+    const t = await world({ answer: lookupAnswer(pathOf(ME), { addresses: { ...ADDR, evm: OTHER.evm } }) });
+    const r = await t.e.check;
+    expect(r.kind === 'found' && r.chains.map((c) => c.chain)).toEqual(['stellar', 'near']);
+    await t.idle();
+    const sent = t.calls.filter((c) => c.route === 'unverified');
+    expect(sent).toHaveLength(1);
+    const body = sent[0]!.body;
+    expect(Object.keys(body).sort()).toEqual(['chains', 'issuedAtMs', 'sessionPublicKey', 'signature']);
+    expect(body).toMatchObject({ chains: ['evm'], issuedAtMs: NOW, sessionPublicKey: Array.from(t.publicKey) });
+    expect(verifyWalletUnverified(t.ctx(body.issuedAtMs), ['evm'], sig(body))).toBe(true);
+    expect(verifyWalletUnverified(t.ctx(body.issuedAtMs), ['stellar', 'evm'], sig(body))).toBe(false);
+    const text = JSON.stringify(body);
+    for (const secret of [OTHER.evm, ADDR.evm, t.path, TOKEN, ME.sub]) expect(text).not.toContain(secret);
+    // The sign-in goes on as before: the key's comparison and the confirm are unchanged.
+    t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
+    await t.idle();
+    expect(t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) }).kind).toBe('confirmed');
+    await t.idle();
+    expect(t.calls.filter((c) => c.route === 'unverified')).toHaveLength(1);
+  });
+
+  it('nothing when every record passes; a refused report is swallowed', async () => {
+    const ok = await world();
+    await ok.e.check;
+    await ok.idle();
+    expect(ok.calls.filter((c) => c.route === 'unverified')).toEqual([]);
+    const answer = lookupAnswer(pathOf(ME), { addresses: { ...ADDR, evm: OTHER.evm } });
+    const failing = await world({ answer, api: { earlyUnverified: async () => Promise.reject(new Error('503')) } });
+    expect((await failing.e.check).kind).toBe('found');
+    await failing.idle();
   });
 });
 

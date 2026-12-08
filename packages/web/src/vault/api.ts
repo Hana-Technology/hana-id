@@ -53,11 +53,13 @@ import {
 import {
   EARLY_CONFIRM_ENDPOINT,
   EARLY_DISCARDED_ENDPOINT,
+  EARLY_UNVERIFIED_ENDPOINT,
   EARLY_LOOKUP_ENDPOINT,
   EARLY_WITHDRAW_ENDPOINT,
   FINGERPRINT_WRITE_ENDPOINT,
   type EarlyConfirmBody,
   type EarlyDiscardedBody,
+  type EarlyUnverifiedBody,
   type EarlyLookupBody,
   type EarlyWithdrawBody,
   type FingerprintWriteBody,
@@ -107,7 +109,7 @@ const isConsentRegistered = (v: unknown): v is { counter: number; grantedAtMs: n
 const isConsentRevoked = (v: unknown): v is { revoked: boolean } => isObj(v) && typeof v.revoked === 'boolean';
 
 /** Instant sign-in's four calls (early-signin.ts). */
-export type EarlyApi = Pick<VaultApi, 'earlyLookup' | 'earlyConfirm' | 'earlyWithdraw' | 'earlyDiscarded'>;
+export type EarlyApi = Pick<VaultApi, 'earlyLookup' | 'earlyConfirm' | 'earlyWithdraw' | 'earlyDiscarded' | 'earlyUnverified'>;
 /** The record write's calls (early-write.ts, D982 piece 4c). */
 export type EarlyWriteApi = Pick<VaultApi, 'earlyWrite' | 'earlyWithdraw'>;
 
@@ -237,9 +239,12 @@ export class VaultApi {
     throw new ApiError(res.status, 'bad_response', 'Unexpected relay write response', null, null);
   }
 
-  /** POST /v1/sessions/revoke (revoke_session; D137's recovery of a session meant to carry a link). */
-  async revokeSession(payload: RevokeBody): Promise<void> {
-    await this.request('/v1/sessions/revoke', { method: 'POST', headers: this.headers(true), body: JSON.stringify(payload) });
+  /**
+   * POST /v1/sessions/revoke (revoke_session; D137's recovery of a session meant to carry a link, D982's refusal).
+   * `signal` ends the wait (the refusal gives the call up after EARLY_REVOKE_WAIT_MS).
+   */
+  async revokeSession(payload: RevokeBody, signal?: AbortSignal): Promise<void> {
+    await this.request('/v1/sessions/revoke', { method: 'POST', headers: this.headers(true), body: JSON.stringify(payload), ...(signal ? { signal } : {}) });
   }
 
   /** POST /v1/link (link_identity): `effectiveAtMs` of the pending link. */
@@ -323,6 +328,11 @@ export class VaultApi {
   /** POST /v1/wallets/early-addresses/discarded (keepalive, as the withdrawal). */
   async earlyDiscarded(body: EarlyDiscardedBody): Promise<Record<string, unknown>> {
     return (await this.request(EARLY_DISCARDED_ENDPOINT, { method: 'POST', headers: this.headers(true), body: JSON.stringify(body), keepalive: true })).body;
+  }
+
+  /** POST /v1/wallets/fingerprints/unverified (the alerts piece): served records both providers contradict (keepalive, as the withdrawal). */
+  async earlyUnverified(body: EarlyUnverifiedBody): Promise<Record<string, unknown>> {
+    return (await this.request(EARLY_UNVERIFIED_ENDPOINT, { method: 'POST', headers: this.headers(true), body: JSON.stringify(body), keepalive: true })).body;
   }
 
   /**

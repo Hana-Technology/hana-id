@@ -6,10 +6,14 @@
 //
 //   node scripts/secret-scan-selftest.mjs [path to gitleaks]     (default: `gitleaks` on PATH)
 //
-// It scans with `gitleaks dir` (the same rule engine and config as the hook's `--staged` mode and CI's history scan),
-// once over every case's folder and the look-alikes' (D953: before, once a case, 40 gitleaks processes a run, which
-// under a busy machine's process and CPU contention took the test past its limit); each finding is the case's whose
-// folder holds the file, and the path a rule sees is the same as when each folder was scanned on its own.
+// It scans the way the pre-commit hook does: every case's folder and the look-alikes' are staged in a throwaway git
+// repository and scanned with `gitleaks git --staged` (one gitleaks process, D953: before, once a case, 40 processes a
+// run took the test past its limit on a busy machine); each finding is the case's whose folder holds the file. Not
+// `gitleaks dir` (as before D982 piece 8): a directory scan skips a file whose first bytes look like an executable or an
+// archive (`MZ`, `BZh`, `%PDF`, `Cr24`, ...), so a random base64 key file starting with `MZ` (1 in 4096) went uncaught
+// there and the test failed by chance. The hook's and CI's git scans read the staged or committed text and catch it;
+// the cases below include such a file on purpose. The repository's git runs with no global or system config (no
+// excludes, no diff settings of the machine's), and every file is staged with `--force`.
 //
 // No dependencies beyond Node's standard library, so the CI `secrets` job runs it with the same pinned gitleaks binary
 // and config as the full-history scan. Exit 0 when every case is caught and the negatives pass, 1 otherwise.
@@ -113,6 +117,10 @@ const CASES = [
   },
   { name: 'EVM relayer key file copied out of .secrets', files: { 'copy/evm-relay-keys.json': `${JSON.stringify([`0x${randomBytes(32).toString('hex')}`])}\n` }, expect: ['hana-secret-file'] },
   { name: 'uid key file copied out of .secrets', files: { 'copy/user-id-key': `${randomBytes(32).toString('base64')}\n` }, expect: ['hana-secret-file'] },
+  // A key file whose base64 happens to start like an executable or an archive (1 in 4096 starts `MZ`): a directory scan
+  // skips it as binary; the hook's git scan must not.
+  { name: 'uid key file that starts like an executable (MZ)', files: { 'copy/user-id-key': `MZ${randomBytes(32).toString('base64').slice(2)}\n` }, expect: ['hana-secret-file'] },
+  { name: 'Cloudflare token file that starts like an archive (BZh)', files: { 'copy/cloudflare-access-token': `BZh${randomBytes(30).toString('base64url').slice(3)}\n` }, expect: ['hana-secret-file'] },
   { name: 'USER_ID_KEY line pasted into a doc', files: { 'docs/usage.md': `USER_ID_KEY=${randomBytes(32).toString('base64')}\n` }, expect: ['hana-worker-secret-assignment'] },
   {
     name: 'ledger role URL file copied out of .secrets',
@@ -169,14 +177,31 @@ const NEGATIVE = {
   'docs/usage.md': 'postgresql://usage_writer:<password>@<host>/neondb?sslmode=require\nUSER_ID_KEY=<base64 of 32 bytes>\npostgresql://usage_writer:unused@usage-db.test.invalid:5432/usage\nAuthorization: Bearer napi_<key>; napi_…\n',
 };
 
-/** Every finding in `dir` (its rule id and file), from one gitleaks run; the report is written beside `dir`, not in it. */
+/** git and gitleaks (which runs git) without the machine's global or system git config. */
+const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+
+function git(dir, args) {
+  const res = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', env: gitEnv });
+  if (res.error) throw new Error(`could not run git: ${res.error.message}`);
+  if (res.status !== 0) throw new Error(`git ${args[0]} exited ${res.status}: ${(res.stderr || '').slice(0, 500)}`);
+  return res.stdout;
+}
+
+/**
+ * Every finding in `dir` (its rule id and its file, absolute), from one `gitleaks git --staged` run over a throwaway
+ * repository made of `dir` (as the pre-commit hook scans); the report is written beside `dir`, not in it.
+ */
 function scan(dir) {
   const report = `${dir}.report.json`;
   try {
-    const res = spawnSync(gitleaks, ['dir', dir, '--config', config, '--no-banner', '--redact', '--exit-code', '0', '--report-format', 'json', '--report-path', report, '--log-level', 'error'], { encoding: 'utf8' });
+    git(dir, ['init', '-q']);
+    git(dir, ['add', '--force', '--all']);
+    const staged = git(dir, ['diff', '--cached', '--name-only', '-z']).split('\0').filter(Boolean).length;
+    if (staged !== FILE_COUNT) throw new Error(`staged ${staged} files, not ${FILE_COUNT}`);
+    const res = spawnSync(gitleaks, ['git', dir, '--staged', '--config', config, '--no-banner', '--redact', '--exit-code', '0', '--report-format', 'json', '--report-path', report, '--log-level', 'error'], { encoding: 'utf8', env: gitEnv });
     if (res.error) throw new Error(`could not run ${gitleaks}: ${res.error.message}`);
     if (res.status !== 0) throw new Error(`gitleaks exited ${res.status}: ${(res.stderr || '').slice(0, 500)}`);
-    return JSON.parse(readFileSync(report, 'utf8')).map((f) => ({ rule: f.RuleID, file: f.File }));
+    return JSON.parse(readFileSync(report, 'utf8')).map((f) => ({ rule: f.RuleID, file: join(dir, f.File) }));
   } finally {
     rmSync(report, { force: true });
   }
@@ -188,6 +213,9 @@ function writeAll(dir, files) {
     writeFileSync(join(dir, path), content, { mode: 0o600 });
   }
 }
+
+/** How many files the scan must see (every case's and the look-alikes'): a file git didn't stage fails the run. */
+const FILE_COUNT = CASES.reduce((n, c) => n + Object.keys(c.files).length, 0) + Object.keys(NEGATIVE).length;
 
 const root = mkdtempSync(join(tmpdir(), 'hana-gitleaks-selftest-'));
 let failed = 0;

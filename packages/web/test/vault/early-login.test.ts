@@ -57,7 +57,7 @@ const hex = (r: { provider: string; sub: string }) => Buffer.from(identityKey(SC
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const salt = (c: FingerprintChain) => new Uint8Array(32).fill(FINGERPRINT_CHAINS.indexOf(c) + 11);
 const saltHex = (c: FingerprintChain) => Buffer.from(salt(c)).toString('hex');
-const EARLY_ROUTES = ['/v1/wallets/lookup', '/v1/wallets/fingerprints/confirm', '/v1/wallets/fingerprints/withdraw', '/v1/wallets/early-addresses/discarded', '/v1/wallets/fingerprints'];
+const EARLY_ROUTES = ['/v1/wallets/lookup', '/v1/wallets/fingerprints/confirm', '/v1/wallets/fingerprints/withdraw', '/v1/wallets/early-addresses/discarded', '/v1/wallets/fingerprints', '/v1/wallets/fingerprints/unverified'];
 
 /** The addresses the key for `path` derives (the fake MPC's answer). */
 function walletOf(path: string) {
@@ -75,7 +75,7 @@ const entries = (addresses: Record<FingerprintChain, string>) =>
  * `state`. Reports what the early routes were sent; `early` switches instant sign-in on as the API's answer does with
  * the env's switch and the app's setting both on (`{instantSignin: true, earlyAddresses: true}`).
  */
-function returning(o: { app?: Record<string, unknown>; early?: true; state?: 'on_chain' | 'confirmed'; recorded?: Record<FingerprintChain, string>; lookupStatus?: number } = {}) {
+function returning(o: { app?: Record<string, unknown>; early?: true; state?: 'on_chain' | 'confirmed'; recorded?: Record<FingerprintChain, string>; served?: Record<FingerprintChain, string>; lookupStatus?: number } = {}) {
   const b = new Browser();
   b.backend.opened.add(hex(G));
   if (o.early) b.backend.app = { ...b.backend.app, ...BOTH };
@@ -87,7 +87,7 @@ function returning(o: { app?: Record<string, unknown>; early?: true; state?: 'on
   b.backend.overrides.set('/v1/wallets/lookup', (call) => {
     sent.push({ path: call.path, body: call.body as Record<string, unknown> });
     if (o.lookupStatus) return Promise.resolve(apiError(o.lookupStatus, 'unavailable'));
-    return Promise.resolve(json(200, { known: true, path: PATH, generation: 1, memberPinRule: false, entries: FINGERPRINT_CHAINS.map((chain) => ({ chain, address: recorded[chain], salt: saltHex(chain), state: o.state ?? 'confirmed' })), requestId: 'rq' }));
+    return Promise.resolve(json(200, { known: true, path: PATH, generation: 1, memberPinRule: false, entries: FINGERPRINT_CHAINS.map((chain) => ({ chain, address: (o.served ?? recorded)[chain], salt: saltHex(chain), state: o.state ?? 'confirmed' })), requestId: 'rq' }));
   });
   for (const route of EARLY_ROUTES.slice(1)) {
     b.backend.overrides.set(route, (call) => {
@@ -282,6 +282,23 @@ describe('instant sign-in on', { retry: 0 }, () => {
     await login(t, g);
     expect(earlyCalls(b).length).toBe(before);
     expect(fingerprintReads(b).length).toBe(fpBefore);
+  });
+
+  it('the API serves a record both providers contradict (the alerts piece): one keepalive "unverified" report with the chain only; the sign-in as today', async () => {
+    const results: EarlyResult[] = [];
+    const { b, sent } = returning({ early: true, served: { ...KEY, evm: WRONG.evm } });
+    const t = await tab(b, { results });
+    const { reply } = await login(t, g);
+    expect(addressesOf(reply)).toMatchObject({ stellar: KEY.stellar, evm: KEY.evm });
+    await until(t, () => sent.some((s) => s.path === '/v1/wallets/fingerprints/unverified'), 'the report');
+    expect(results.map((r) => r.kind === 'found' && r.addresses.map((a) => a.chain))).toEqual([['stellar', 'near']]);
+    const reports = b.backend.calls.filter((c) => c.path === '/v1/wallets/fingerprints/unverified');
+    expect(reports).toHaveLength(1);
+    expect(reports[0]!.keepalive).toBe(true);
+    const body = reports[0]!.body as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual(['chains', 'issuedAtMs', 'sessionPublicKey', 'signature']);
+    expect(body.chains).toEqual(['evm']);
+    for (const secret of [KEY.evm, WRONG.evm, saltHex('evm'), PATH]) expect(JSON.stringify(body)).not.toContain(secret);
   });
 
   it('the providers disagree about an entry: nothing handed over; the sign-in as today', async () => {

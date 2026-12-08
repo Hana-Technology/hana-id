@@ -35,6 +35,7 @@
     "deploy-evm-delegate": "tsx deploy-evm-delegate.ts",
     "evm-relay-keys": "tsx evm-relay-keys.ts",
     "check-reviewed-near": "tsx check-reviewed-near.ts",
+    "check-instant-signin": "tsx check-instant-signin.ts",
     "reviewed-near-rebuild": "tsx reviewed-near-rebuild.ts",
     "evm-preview-probe": "tsx evm-preview-probe.ts"
   },

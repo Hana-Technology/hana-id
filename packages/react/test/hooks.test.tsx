@@ -364,6 +364,32 @@ describe('useHana: unconfirmed addresses (a page that asked)', { retry: 0 }, () 
     for (const r of m.renders.hana.slice(from)) expect(r.addresses !== null || r.unconfirmedAddresses !== null).toBe(true);
   });
 
+  it('no ordinary surface of the hooks or the DOM holds an unconfirmed address, before its end and after a discard (D982 piece 7)', async () => {
+    const m = mountAsking();
+    await act(() => m.vault.connect(LOGGED_OUT));
+    m.vault.handle('hana_login', () => 'manual');
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    await settle();
+    const from = m.renders.hana.length;
+    await act(async () => {
+      m.vault.emit('loginProgress', { stage: 'popup_connected' });
+      m.vault.emit('unconfirmedAddresses', { attempt: A1, addresses: { stellar: STELLAR_2, evm: EVM_2 } });
+    });
+    await settle();
+    expect(m.renders.last.hana.unconfirmedAddresses?.evm?.readOnlyAddress).toBe(EVM_2);
+    await act(async () => m.vault.emit('unconfirmedAddressesEnd', { attempt: A1, outcome: 'discard' }));
+    await settle();
+    // Every render since: useHana() without its `unconfirmedAddresses`, useWallet('stellar') and useWallet('evm'),
+    // serialised whole; and the rendered page.
+    const ordinary = m.renders.hana.slice(from).map(({ unconfirmedAddresses: _, ...rest }) => rest);
+    const seen = JSON.stringify([ordinary, m.renders.stellar.slice(from).map((w) => w.address), m.renders.evm.slice(from).map((w) => w.address)]);
+    for (const a of [STELLAR_2, EVM_2.toLowerCase(), EVM_2.slice(2).toLowerCase()]) {
+      expect(seen.toLowerCase()).not.toContain(a.toLowerCase());
+      expect(document.body.innerHTML.toLowerCase()).not.toContain(a.toLowerCase());
+    }
+    expect(m.renders.last.hana).toMatchObject({ addresses: null, unconfirmedAddresses: null });
+  });
+
   it('a discard: back to neither, still signing in', async () => {
     const m = mountAsking();
     await act(() => m.vault.connect(LOGGED_OUT));

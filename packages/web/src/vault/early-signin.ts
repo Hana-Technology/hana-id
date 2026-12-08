@@ -41,6 +41,7 @@ import {
   isCanonicalFingerprintAddress,
   walletConfirmMessage,
   walletLookupMessage,
+  walletUnverifiedMessage,
   walletWithdrawMessage,
 } from '@hana-id/core/wallet-fingerprint';
 import type { IndependentViews } from '../path-check.ts';
@@ -328,6 +329,8 @@ export class EarlySignin {
       pinnedRoot: () => i.pinnedRoot(),
       timers: this.timers,
       signal: i.signal,
+      // D982, the alerts piece: served records both providers contradict are told to staff, in the background.
+      unverified: (chains) => this.background(() => this.unverified(chains)),
     })
       .catch((): EarlyCheckResult => ({ kind: 'none', why: 'timeout' }))
       .then((r) => {
@@ -594,6 +597,14 @@ export class EarlySignin {
     const issuedAtMs = Math.floor(this.i.now());
     const signature = await this.i.sign(walletWithdrawMessage({ ...this.ctx, issuedAtMs }, w));
     return isReportedAnswer(await this.deps.api.earlyWithdraw({ sessionPublicKey: Array.from(this.ctx.sessionPublicKey), issuedAtMs, ...w, signature: Array.from(signature) }));
+  }
+
+  /** The "unverified record" report (early-check.ts's header): chains only, once per sign-in. Failures dropped. */
+  private async unverified(chains: FingerprintChain[]): Promise<boolean> {
+    if (chains.length === 0) return false;
+    const issuedAtMs = Math.floor(this.i.now());
+    const signature = await this.i.sign(walletUnverifiedMessage({ ...this.ctx, issuedAtMs }, chains));
+    return isReportedAnswer(await this.deps.api.earlyUnverified({ sessionPublicKey: Array.from(this.ctx.sessionPublicKey), issuedAtMs, chains, signature: Array.from(signature) }));
   }
 
   private async discarded(reason: string): Promise<boolean> {

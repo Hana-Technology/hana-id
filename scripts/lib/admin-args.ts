@@ -35,7 +35,7 @@ export function clientsFromArgs(clients: string[], { allowShared = false, shared
 }
 
 /** Commands that take exactly one positional after `<env> <command>`, and what it is. */
-const ONE_POSITIONAL: Record<string, string> = { 'owner:call': '<method>', 'issuer:iss': '<provider>', 'console:remove-audience': '<aud>', 'owner:vote': '<proposal id>', 'app:changes:announce': '<change id>', 'support:lookup': '<HANA-XXXX-XXXX | u1_… | hu_… | ->', 'instant-signin:release': '<scope id>', 'instant-signin:resolve-disputed': '<scope id | *>', 'instant-signin:stop-sending': '<scope id | *>', 'instant-signin:replay': '<scope id>' };
+const ONE_POSITIONAL: Record<string, string> = { 'owner:call': '<method>', 'issuer:iss': '<provider>', 'console:remove-audience': '<aud>', 'owner:vote': '<proposal id>', 'app:changes:announce': '<change id>', 'support:lookup': '<HANA-XXXX-XXXX | u1_… | hu_… | ->', 'instant-signin:release': '<scope id>', 'instant-signin:resolve-disputed': '<scope id | *>', 'instant-signin:stop-sending': '<scope id | *>', 'instant-signin:replay': '<scope id>', 'instant-signin:check-record': '<HANA-XXXX-XXXX | hu_… | u1_…>' };
 
 /**
  * Positionals after `<env> <command>`: app:settings takes its app (checked by settingsAppArg in admin-settings.ts),

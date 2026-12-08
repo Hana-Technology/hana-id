@@ -11,7 +11,9 @@
 // make a new one, with what that changes (the runbook says which can be replaced and which never). Email sharing's
 // IDENTITY_SEAL_KEY (API and issuer) and EMAIL_CONSENT_KEY (API) are optional: listed, and set when their files exist; so
 // are instant sign-in's FINGERPRINT_SALT_KEY (API, D982) and the relays' keys (NEAR_RELAY_KEYS with near.relay, EVM_RELAY_KEYS with evm.sponsor). With --yes it
-// refuses while a required secret of the selected Workers is missing or malformed, then sets each one with
+// refuses while a required secret of the selected Workers is missing or malformed (and to replace a FINGERPRINT_SALT_KEY the
+// API already has, without --replace-salt-key: asked for by name it refuses, in a run of every secret it leaves it as it
+// is), then sets each one with
 // `wrangler secret put <NAME> --name <worker>` from the Worker's app directory (its generated config names the
 // account), the value on stdin. Nothing here prints a value.
 import { spawnSync } from 'node:child_process';
@@ -34,6 +36,8 @@ export const ENV_SECRETS_USAGE = `Usage: env-secrets.ts <env> [--worker api|issu
             is present and well-formed, optional or not
   --yes     upload them (wrangler secret put, the value on stdin) to each Worker on the account its generated config
             names; refused while a required secret of those Workers is missing or malformed
+  --replace-salt-key  allow replacing a FINGERPRINT_SALT_KEY the API Worker already has (refused without it: only
+            records made afterwards use the new key; docs/operations.md "Instant sign-in")
 
 Run gen for each Worker first (its wrangler.jsonc carries the account). No value is ever printed. Testnet envs only.`;
 
@@ -84,6 +88,11 @@ export interface EnvSecretsDeps {
   loadManifest?: (name: string) => Manifest;
   /** Where CLOUDFLARE_ACCOUNT_ID is read (default process.env). */
   env?: Readonly<Record<string, string | undefined>>;
+  /**
+   * A Worker's secret NAMES (`wrangler secret list`; Cloudflare never returns a value), for the check that
+   * FINGERPRINT_SALT_KEY isn't replaced by accident. Throws when they can't be listed. Default: wrangler, in `cwd`.
+   */
+  secretNames?: (workerName: string, cwd: string) => string[];
 }
 
 export function defaultEnvSecretsDeps(): EnvSecretsDeps {
@@ -344,9 +353,19 @@ export function configProblem(t: WorkerTarget, root: string): string | null {
   return null;
 }
 
+/** A Worker's secret names by `wrangler secret list` (names only), in `cwd` (its generated config's account). */
+function defaultSecretNames(workerName: string, cwd: string): string[] {
+  const res = spawnSync('pnpm', ['exec', 'wrangler', 'secret', 'list', '--name', workerName, '--format', 'json'], { cwd, encoding: 'utf8', env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' } });
+  const out = `${res.stdout ?? ''}`;
+  const start = out.indexOf('[');
+  if (res.status !== 0 || start < 0) throw new Error(`wrangler secret list failed (exit ${res.status ?? 'none'})`);
+  const parsed = JSON.parse(out.slice(start, out.lastIndexOf(']') + 1)) as { name?: unknown }[];
+  return parsed.map((e) => String(e.name));
+}
+
 /** Runs `env-secrets <argv>`. */
 export function envSecrets(argv: readonly string[], deps: EnvSecretsDeps): void {
-  const args = parseCli(argv, { strings: ['worker', 'secret'], booleans: ['yes', 'help'] });
+  const args = parseCli(argv, { strings: ['worker', 'secret'], booleans: ['yes', 'help', 'replace-salt-key'] });
   if (args.flag('help')) return void deps.log(ENV_SECRETS_USAGE);
   const [envName, ...rest] = args.positionals;
   if (!envName) throw new CliError('Expected <env>');
@@ -387,8 +406,29 @@ export function envSecrets(argv: readonly string[], deps: EnvSecretsDeps): void 
   const problems = targets.map((t) => configProblem(t, root)).filter((p): p is string => p !== null);
   for (const t of targets) accountIdFields(t.accountId, t.accountField, env);
   if (problems.length) throw new Error(problems.join('; '));
+  // Instant sign-in's salt key is never replaced by accident (review L5): only with --replace-salt-key once the API has one.
+  let keepSalt = false;
+  const api = targets.find((t) => t.id === 'api');
+  if (api && items.some((i) => i.worker === 'api' && i.name === 'FINGERPRINT_SALT_KEY' && i.status === 'ok') && !args.flag('replace-salt-key')) {
+    let names: string[];
+    try {
+      names = (deps.secretNames ?? defaultSecretNames)(api.workerName, join(root, api.dir));
+    } catch (e) {
+      throw new Error(`Refusing to upload FINGERPRINT_SALT_KEY: could not tell whether ${api.workerName} has one already (${(e as Error).message}); nothing uploaded`);
+    }
+    if (names.includes('FINGERPRINT_SALT_KEY')) {
+      // Asked for by name: refused. In a run of every secret: left as it is, the others uploaded.
+      if (one !== undefined) {
+        throw new Error(
+          `Refusing to replace FINGERPRINT_SALT_KEY on ${api.workerName}: it is set already. A new key is used only for records made afterwards (each record keeps its own salt); a record rebuilt after a D1 loss would then end refused. Only on purpose (e.g. after a leak, docs/operations.md "Instant sign-in"): add --replace-salt-key. Nothing uploaded.`,
+        );
+      }
+      keepSalt = true;
+      deps.log(`FINGERPRINT_SALT_KEY is set on ${api.workerName} already: left as it is (replace it only on purpose, with --replace-salt-key).`);
+    }
+  }
   for (const t of targets) {
-    for (const i of items.filter((x) => x.worker === t.id && x.status === 'ok')) {
+    for (const i of items.filter((x) => x.worker === t.id && x.status === 'ok' && !(keepSalt && x.worker === 'api' && x.name === 'FINGERPRINT_SALT_KEY'))) {
       const res = deps.spawn(secretPutArgv(t, i.name), { cwd: join(root, t.dir), input: i.value! });
       if (res.error) throw new Error(`wrangler secret put ${i.name} on ${t.workerName} failed: ${res.error.message}`);
       if (res.status !== 0) throw new Error(`wrangler secret put ${i.name} on ${t.workerName} failed (exit ${res.status})`);

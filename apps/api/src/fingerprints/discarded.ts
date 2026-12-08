@@ -4,7 +4,7 @@
 //     → 200 {reported: true}
 //
 // After a partner page was sent early addresses, every exit of the sign-in other than `confirmed` or the user's cancel
-// raises a staff alert (`early_addresses_discarded`: the app, the chains, `sentToPage: true`, the reason: `mismatch`,
+// raises a staff alert (`early_addresses_discarded`: the app, the chains, `sentToPage: true`, the wallet's Support ID, the reason: `mismatch`,
 // `path_moved`, `pairing_failed`, `identity_unchecked`, `timeout`, `page_closed` or `other`, a closed list: core
 // `EARLY_DISCARD_REASONS`; never an address or a `sub`). `page_closed` (the tab closed mid sign-in, from the vault
 // review) never raises a per-wallet alert: it is counted in its own hourly bucket per app, and only past
@@ -39,7 +39,7 @@ import { log } from '../log.ts';
 import { vaultApp, vaultIpLimit } from '../vault/endpoints.ts';
 import { bytesOf, exactly, hourOf, isObj, isTime, securityEvent } from './store.ts';
 import { appSendsToPage } from './settings.ts';
-import { perKeyLimit } from './withdraw.ts';
+import { perKeyLimit, supportIdOf } from './withdraw.ts';
 
 export const EARLY_DISCARDED_ENDPOINT = '/v1/wallets/early-addresses/discarded';
 
@@ -140,8 +140,10 @@ export async function handleEarlyDiscarded(request: Request, env: Env, requestId
     return done(ctx, 200, { reported: true });
   }
   const where = { appId: app.id, orgId: app.org_id, scopeId: app.scope_id };
+  // The wallet's Support ID (null without a directory row), so staff can replay a withdrawal whose own report was lost
+  // (playbook `early-addresses-discarded`, PR 258's review item 3); as the mismatch alert carries it.
   const ok = individual
-    ? await securityEvent(env, { kind: 'early_addresses_discarded', idParts: [lookup.user_id, req.reason, day], now, ...where, detail: { chains: req.chains, sentToPage: true, reason: req.reason, requestId } })
+    ? await securityEvent(env, { kind: 'early_addresses_discarded', idParts: [lookup.user_id, req.reason, day], now, ...where, detail: { chains: req.chains, sentToPage: true, reason: req.reason, supportId: await supportIdOf(env, lookup.user_id), requestId } })
     : await securityEvent(env, { kind: 'early_addresses_discarded', idParts: closed ? ['burst', PAGE_CLOSED, app.id, String(hour)] : ['burst', app.id, String(hour)], now, ...where, detail: { burst: true, windowStart: hour, max: DISCARD_ALERTS_PER_HOUR, reason: req.reason, requestId } });
   if (!ok) log({ event: 'fingerprint_alert_failed', requestId, appId: app.id, code: 'early_addresses_discarded' }, 'error');
   log({ event: 'early_addresses_discarded', requestId, endpoint: ctx.endpoint, appId: app.id, outcome: 'ok', code: individual ? req.reason : 'burst' }, 'warn');

@@ -7,8 +7,10 @@
 //   `admin <env> instant-signin:on|off` (scripts/lib/admin-instant-signin.ts), each with an audit line; the API sets it
 //   off by itself when withdrawals cross the environment-wide hold rule (withdraw.ts, decision 19 as refined). Only staff
 //   set it on.
-// - `fingerprint_holds` (decision 19 as refined): a scope's hold (lookups in it answer no, confirms confirm nothing,
-//   withdrawals in it are held as `disputed`) and the env's (`*`, every scope). Set by the API, released by staff only.
+// - `fingerprint_holds` (D986, refining decision 19): a scope's hold and the env's (`*`, every scope). A hold changes
+//   only what a later report does: the reported record becomes `disputed` instead of final (withdraw.ts). Lookups and
+//   confirms go on in a held scope (an abuser takes away only their own early display). Set by the API, released by
+//   staff only (`instant-signin:release`, `instant-signin:on`).
 // - `member_pin_rule` (decision 16): off unless its row says 1; served in the lookup's answer as `memberPinRule`.
 // - `apps.early_addresses` (decision 12's first layer, per app): served by GET /v1/app as `earlyAddresses: true` only
 //   when it is 1 and the env's switch is on; otherwise the field is left out, so the answer is exactly as before.
@@ -16,8 +18,8 @@
 // Every read fails closed: a missing table or column (migration 0040 not applied, or a D1 restored to before it) or a
 // failed read is off, and never fails the request around it. `readInstantSignin` and the wallet record's cached read
 // answer off; GET /v1/app's read falls back to its statement before 0040 (vault/settings.ts `getSettingsRow`, early
-// addresses off); `holdsFor` throws and each caller then does nothing (no lookup answer, no confirm, no withdrawal
-// taken, no relay). Off, the only reads of the new tables are the switch itself (folded into GET /v1/app's own
+// addresses off). The holds are read only inside the withdrawal's own statements (withdraw.ts HELD_CTE). Off, the only
+// reads of the new tables are the switch itself (folded into GET /v1/app's own
 // statement; for the wallet record at most once per RECORD_SWITCH_TTL_MS per API instance) and the hourly prune.
 import type { Env } from '../env.ts';
 
@@ -80,15 +82,6 @@ export async function holdInstantSignin(env: Pick<Env, 'DB'>, now: number, reque
 
 /** The env-wide hold's key in `fingerprint_holds` (a scope id is never `*`). */
 export const ENV_HOLD = '*';
-
-/**
- * Whether withdrawals are held for this scope: its own hold, or the env's (`*`). Throws on a failed read (the caller
- * fails closed: a withdrawal is then not taken, a lookup answers no, a confirm confirms nothing).
- */
-export async function holdsFor(env: Pick<Env, 'DB'>, scopeId: string): Promise<{ scope: boolean; env: boolean }> {
-  const rows = (await env.DB.prepare('SELECT scope_id FROM fingerprint_holds WHERE scope_id IN (?1, ?2)').bind(scopeId, ENV_HOLD).all<{ scope_id: string }>()).results;
-  return { scope: rows.some((r) => r.scope_id === scopeId), env: rows.some((r) => r.scope_id === ENV_HOLD) };
-}
 
 /**
  * Sets a hold on the API's own account (decision 19 as refined, withdraw.ts): its audit line (`withdrawal_hold`, the

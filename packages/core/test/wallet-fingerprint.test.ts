@@ -36,6 +36,7 @@ import {
   FINGERPRINT_SALT_BYTES,
   type FingerprintChain,
   EARLY_ADDRESSES_DISCARDED_DOMAIN,
+  WALLET_FINGERPRINT_UNVERIFIED_DOMAIN,
   WALLET_FINGERPRINT_CONFIRM_DOMAIN,
   WALLET_FINGERPRINT_DOMAIN,
   WALLET_FINGERPRINT_WITHDRAW_DOMAIN,
@@ -539,7 +540,7 @@ describe('domain separation', () => {
     const others = new Map(texts);
     others.set('hana-id/wallet-lookup/v1', ['docs/instant-signin-spec.md']);
     // Piece 3's message texts too (src/wallet-fingerprint/messages.ts).
-    for (const ours of [WALLET_FINGERPRINT_DOMAIN, WALLET_FINGERPRINT_WRITE_PREFIX, WALLET_LOOKUP_DOMAIN, WALLET_FINGERPRINT_WITHDRAW_DOMAIN, WALLET_FINGERPRINT_CONFIRM_DOMAIN, EARLY_ADDRESSES_DISCARDED_DOMAIN]) {
+    for (const ours of [WALLET_FINGERPRINT_DOMAIN, WALLET_FINGERPRINT_WRITE_PREFIX, WALLET_LOOKUP_DOMAIN, WALLET_FINGERPRINT_WITHDRAW_DOMAIN, WALLET_FINGERPRINT_CONFIRM_DOMAIN, EARLY_ADDRESSES_DISCARDED_DOMAIN, WALLET_FINGERPRINT_UNVERIFIED_DOMAIN]) {
       expect(texts.get(ours)?.some((f) => f.startsWith('packages/core/src/wallet-fingerprint/')), ours).toBe(true);
       for (const [other, where] of others) {
         if (other === ours) continue;
@@ -613,7 +614,7 @@ describe('the module\'s place', () => {
     expect(readFileSync(join(core, 'tsconfig.build.json'), 'utf8')).toMatch(/"exclude": \[[^\]]*"src\/wallet-fingerprint"/u);
   });
 
-  it('nothing imports it but its tests, the API (piece 3), the vault (piece 4a: vault code only, never the partner client) and the e2e stack’s server (its seeding route)', () => {
+  it('nothing imports it but its tests, the API (piece 3), the vault (piece 4a: vault code only, never the partner client), the e2e stack’s server (its seeding route), the staff CLI’s read-only check (`instant-signin:check-record`) and the deployed-env check (`check-instant-signin`)', () => {
     const users: string[] = [];
     const walk = (d: string) => {
       for (const f of readdirSync(d)) {
@@ -629,7 +630,8 @@ describe('the module\'s place', () => {
     // The vault's early check (piece 4a) is in the pages build only: the published SDK (packages/web/tsconfig.build.json,
     // the partner client) must not reach it, since this subpath is left out of the published core.
     // The e2e stack's server (Node, never a page) seeds records and the mocked contract's entries (`/__e2e/fingerprints`).
-    const allowed = ['apps/api/src/', 'apps/api/test/', 'packages/web/src/vault/early-', 'packages/web/test/vault/early-', 'apps/e2e/src/server/api.ts'];
+    // The staff CLI (Node, never a page): `instant-signin:check-record` recomputes entries to compare them with the chain.
+    const allowed = ['apps/api/src/', 'apps/api/test/', 'packages/web/src/vault/early-', 'packages/web/test/vault/early-', 'apps/e2e/src/server/api.ts', 'scripts/lib/admin-instant-signin.ts', 'scripts/test/admin-instant-signin.test.ts', 'scripts/lib/instant-signin-check.ts'];
     expect(outside.filter((u) => !u.startsWith('packages/core/') && !allowed.some((a) => u.startsWith(a)))).toEqual([]);
     expect(outside.some((u) => u.startsWith('apps/api/src/'))).toBe(true);
     expect(outside.some((u) => u.startsWith('packages/web/src/vault/'))).toBe(true);

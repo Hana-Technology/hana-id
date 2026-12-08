@@ -327,12 +327,15 @@ describe('/approve: the page around the summary', () => {
     vi.useRealTimers();
   });
 
-  it('the account line and the test-app note stay in view; the Support ID folds', () => {
+  it('the test-app badge stays in view and the test-app note folds, after the account (2026-12-08); the Support ID folds', () => {
     win.message(request({ testApp: true, supportId: 'HANA-2750-G5HM' }), ENV.vaultOrigin, vault);
     expect(folded(document.querySelector('p.account'))).toBe(false);
-    const note = document.querySelector('p.note.test-app');
-    expect(note?.textContent).toBe(TEST_APP_NOTE);
-    expect(folded(note)).toBe(false);
+    expect(document.querySelector('p.note.test-app')).toBeNull();
+    const badge = document.querySelector('header .test-app-badge');
+    expect(folded(badge)).toBe(false);
+    const line = document.querySelector('p.test-app-details');
+    expect(line?.textContent).toBe(TEST_APP_NOTE);
+    expect(folded(line)).toBe(true);
     expect(folded(document.querySelector('p.support-id'))).toBe(true);
     expect(folded(document.querySelector('.summary-warning.unlimited-spend'))).toBe(false);
   });

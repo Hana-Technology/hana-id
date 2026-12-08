@@ -27,4 +27,14 @@ describe('the requesting app’s name in the windows (app-name.ts)', () => {
     }
     expect(homeAppName(long)).toMatch(/…$/u);
   });
+
+  it('a stored name with the test-app badge’s words is not shown (after the security review of PR 232): “Unnamed app”, as the API refuses it now', () => {
+    for (const name of ['Coffee Club (Test app: test money only)', 'Acme Sandbox', 'Acme Ｔｅｓｔ ａｐｐ', 'Sandb0x', 'Acme Testnet', 'Acme Test Money', 'Acme Sandbox™', 'Acme Sandbox2.0', 'Acme 🆂🅰🅽🅳🅱🅾🆇', 'AcmeSandbox', 'Sandboxᵉᵈ', 'Sandbox3d', 'Acme Sandb\u200aox', 'Acme\u00a0Pay', 'Acme\u2800Pay']) {
+      expect(shownAppName(name), name).toBe('');
+      expect(windowAppName(name), name).toBe('Unnamed app');
+      expect(homeAppName(name), name).toBe('Unnamed app');
+    }
+    // Whole words only: these are shown.
+    for (const name of ['Contest Hub', 'Latest News', 'Acme Test', 'Testing Ground', 'Sandboxed Games']) expect(shownAppName(name), name).toBe(name);
+  });
 });

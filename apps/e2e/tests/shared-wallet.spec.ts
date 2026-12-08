@@ -173,7 +173,7 @@ test('two apps on one scope: both windows say the wallet is also used on the oth
 
   // The approval window: with "From {App}", right under its box, before the account line; the same sentence.
   const approval = await approvalWindow(page);
-  await expect(approval.locator('header.app p').first()).toHaveText('From Coffee Club');
+  await expect(approval.locator('header.app p strong').first()).toHaveText('Coffee Club');
   expect(await approval.locator('header.app + #shared-wallet + div.request').count()).toBe(1);
   await expect(summary(approval)).toHaveText('This wallet is also used on 1 other app. See which');
   expect(await approval.locator('header.app #shared-wallet, .partner-labels #shared-wallet').count()).toBe(0);

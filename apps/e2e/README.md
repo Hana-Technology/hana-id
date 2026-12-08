@@ -258,6 +258,25 @@ folded and with the details open (`fee-{case}-{main|details}-{phone|popup}.png`)
 an EVM message (and one Journear can't read), typed data with and without a network and a NEAR message, for a test app and a live app, at 390 px
 (`msg-{kind}-{test|live}-phone.png`). It checks only the dividers (below), softly, so every screen is still saved.
 
+The test-app badge (2026-12-08, "Sandbox", the Tech Lead's word): `tests/test-app-badge.spec.ts` (every browser)
+checks that a test app's request window has the "Sandbox" badge at the header's right edge on the name's first line
+(the Tech Lead's answer of 2026-12-08), heard right after the app's name with its meaning for screen readers (an ARIA
+snapshot), and the test-app note in the closed fold; that a live app has none; that typed data naming
+no network keeps its amber line and test-app note in view; that with the real-money demo on a test-money request has
+the demo's line in the fold and a real-money one keeps the red banner and its why line; and, at 320 px in light and
+dark with reduced motion, beside a long name, a long website and "2 of 2", that the badge stays at the right edge with
+"2 of 2" under it, meets neither the name nor the website, overflows nothing, has a contrast of at least 4.5:1, doesn't
+move, that screen readers hear the name, the badge, the website, then "Request 2 of 2", and that Approve doesn't move (`tests/home.spec.ts` checks Passport Home's
+row badge says "Sandbox" too). Since the security review of PR 232 it also checks that the badge is its own element
+after the name's paragraph (screen readers hear "Sandbox, marked by Journear Passport: …"), that a relayed NEAR call
+keeps the test-app note in view, and that a live app whose stored name has the badge's words reads "Unnamed app".
+`tests/test-app-badge-shots.spec.ts` saves the
+review's screens with `HANA_SHOTS_DIR=<dir>` (Chromium only; `HANA_SHOTS_LABEL`, default "after", ends each name, so a
+"before" run on a build without the badge sits beside it): a plain transfer, a long name, typed data naming no network, and the
+demo's test-money and real-money requests, a relayed NEAR call, typed data naming no network with the demo on, a live
+app named "Coffee Club Sandbox", and a queued request ("2 of 2" under the badge), also with a long name and a long
+website (set in the page), at 320 px and 420 × 680, light and dark, and the fold open where it gained the line.
+
 The approval and consent windows' dividers (D884's note): `tests/divider-checks.ts` measures the page as drawn: no two
 lines (a list's rule, a box's edge) close together with nothing between them unless both are box edges, no ruled block
 around nothing, the same space above and below every rule, and a rule between any two consecutive operations or

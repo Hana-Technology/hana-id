@@ -248,7 +248,10 @@ describe('POST /v1/platform/apps (A4.4)', () => {
       // The other app's name is never quoted (it may be outside the reach).
       expect(r.body.error, name).toBe('The name reads like the name of another app on this scope: choose a name that can’t be taken for it');
     }
-    // The network's own (staff-created) site counts too.
+    // The network's own (staff-created) site counts too. Its seeded name ("Test app_…") has the test-app badge's words,
+    // which the name rule refuses before comparing (test-app-words.ts, after the security review of PR 232), so it is
+    // given an ordinary one first.
+    await env.DB.prepare('UPDATE apps SET name = ?2 WHERE id = ?1').bind(net.site.id, 'Coffee Club Site').run();
     const siteName = (await one<{ name: string }>('SELECT name FROM apps WHERE id = ?1', net.site.id)).name;
     const site = await create(net.k, { scopeId: net.s1, name: siteName.toUpperCase() });
     expect(site.body.code).toBe('conflict');

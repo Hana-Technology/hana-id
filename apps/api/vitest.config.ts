@@ -79,6 +79,8 @@ export default defineConfig(async () => {
             // tests replace the writer's transport with an in-memory ledger, test/usage-ledger.ts), and a uid key.
             USAGE_DB: { connectionString: 'postgresql://usage_writer:unused@usage-db.test.invalid:5432/usage' },
             USER_ID_KEY: userIdKey,
+            // Instant sign-in's salt key (D982): set, so the tests turn the feature on with the env's switch alone.
+            FINGERPRINT_SALT_KEY: randomBytes(32).toString('base64'),
             TEST_MIGRATIONS: migrations,
           },
           // Empty databases for the migration tests: 0003's (apply 0001–0002, seed rows, then 0003), and 0006's (a fresh

@@ -12,7 +12,7 @@ const db = env.FRESH_DB;
 const FILE = '0037_home_address_mismatch.sql';
 const NEW_KIND = 'home_address_mismatch';
 /** Kinds later migrations add (0039, D972): not in 0037's list. */
-const LATER_KINDS: readonly string[] = ['passkey_first_time_high', 'passkey_verifier_mismatch'];
+const LATER_KINDS: readonly string[] = ['passkey_first_time_high', 'passkey_verifier_mismatch', 'fingerprint_mismatch', 'fingerprint_conflict', 'fingerprint_withdrawals_held', 'lookup_budget_exhausted', 'early_addresses_discarded'];
 const KINDS_AT_0037 = SECURITY_EVENT_KINDS.filter((k) => !LATER_KINDS.includes(k));
 const OLD_KINDS = KINDS_AT_0037.filter((k) => k !== NEW_KIND);
 type Obj = { type: string; name: string; tbl_name: string; sql: string | null };

@@ -10,7 +10,7 @@
 // generator (deploy-contract, vault-kek, identity-key, email-issuer, usage-setup, watchdog secrets) is the way to
 // make a new one, with what that changes (the runbook says which can be replaced and which never). Email sharing's
 // IDENTITY_SEAL_KEY (API and issuer) and EMAIL_CONSENT_KEY (API) are optional: listed, and set when their files exist; so
-// are the relays' keys (NEAR_RELAY_KEYS with near.relay, EVM_RELAY_KEYS with evm.sponsor). With --yes it
+// are instant sign-in's FINGERPRINT_SALT_KEY (API, D982) and the relays' keys (NEAR_RELAY_KEYS with near.relay, EVM_RELAY_KEYS with evm.sponsor). With --yes it
 // refuses while a required secret of the selected Workers is missing or malformed, then sets each one with
 // `wrangler secret put <NAME> --name <worker>` from the Worker's app directory (its generated config names the
 // account), the value on stdin. Nothing here prints a value.
@@ -36,6 +36,9 @@ export const ENV_SECRETS_USAGE = `Usage: env-secrets.ts <env> [--worker api|issu
             names; refused while a required secret of those Workers is missing or malformed
 
 Run gen for each Worker first (its wrangler.jsonc carries the account). No value is ever printed. Testnet envs only.`;
+
+/** Instant sign-in's salt key (D982): base64 of 32 random bytes, made by a person (docs/operations.md "Instant sign-in"). */
+export const FINGERPRINT_SALT_KEY_FILE = 'fingerprint-salt-key';
 
 export const DRY_RUN_LINE = 'Dry run: nothing uploaded. Re-run with --yes to upload.';
 
@@ -219,6 +222,8 @@ export function secretInventory(m: Manifest, root: string = repoRoot, only?: Wor
     out.push(item('api', 'IDENTITY_SEAL_KEY', shown(IDENTITY_SECRET_FILES.sealKey), false, f(IDENTITY_SECRET_FILES.sealKey), () => readSealKeyFile(f(IDENTITY_SECRET_FILES.sealKey)), "email sharing: the issuer's copy is the same value"));
     out.push(item('api', 'EMAIL_CONSENT_KEY', shown(IDENTITY_SECRET_FILES.emailConsentKey), false, f(IDENTITY_SECRET_FILES.emailConsentKey), () => readSubKeyFile(f(IDENTITY_SECRET_FILES.emailConsentKey)), 'email sharing: keep it, a new key forgets every consent'));
     out.push(item('api', 'USER_ID_KEY', shown(USER_ID_KEY_FILE), m.usage !== undefined, f(USER_ID_KEY_FILE), () => readText(f(USER_ID_KEY_FILE), B64_32_RE, 'base64 of 32 bytes'), 'never replaced: a new key makes every user a new user'));
+    // Optional (instant sign-in, D982): without it the API writes no fingerprint row.
+    out.push(item('api', 'FINGERPRINT_SALT_KEY', shown(FINGERPRINT_SALT_KEY_FILE), false, f(FINGERPRINT_SALT_KEY_FILE), () => readText(f(FINGERPRINT_SALT_KEY_FILE), B64_32_RE, 'base64 of 32 bytes'), 'instant sign-in: never replaced (new salts no longer match the entries on chain)'));
   }
 
   const t = m.emailIssuer;

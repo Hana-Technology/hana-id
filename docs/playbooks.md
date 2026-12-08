@@ -1,7 +1,7 @@
 # Recovery playbooks
 
 Generated from `packages/playbooks` (D126) by `corepack pnpm --filter @hana-id/playbooks gen-docs`: edit the package,
-not this file (a test fails when it is stale). Last verified against code: 2026-12-08 (branch `fix/sandbox-dev-drpc-fallback`, from `next` @ `56e9aed2`, not merged, not deployed: `near-rpc-outage`'s change step names everything that reads `rpc` and `rpcFallback` and runs `deploy:env`, and that a new provider must answer browsers and within its request limit, D977); 2026-12-07 (branch `feat/passkey-server`, from `next` @ `9abc0486`, merged with `next` @ `de1c1e87`, not merged, not deployed: `passkey-first-time-high` and `passkey-verifier-mismatch` added, D972; the mismatch is an alert, not a stop, until the contract piece; 30 new passkeys an hour per address); 2026-12-07 (branch `docs/actor-tech-lead`, from `next` @ `5701a4cb`, not merged: the actor "a founder" is now "the Tech Lead", D126); 2026-12-04 (branch `fix/app-name-windows-and-support`, from `next` @ `199046e0`, not merged, not deployed: `home-address-mismatch` signals say a report may also arrive from a partner, whose users are told to contact the app's support team with their Support ID); 2026-12-04 (branch `fix/home-address-copy`, from `next` @ `91aa4536`, not merged, not deployed: `home-address-mismatch` added (D967): its signals say a report is not proof (any signed-in person can send one for their own wallets), at most one a person, wallet, day and outcome); 2026-11-26 (branch `fix/kill-switch-limits`, after PR 161's second full review: `platform-quota` names `platform:budget_kill` and `platform:kill_orgs`, D935); 2026-11-26 (branch `fix/kill-switch-limits`: `platform-quota` names the suspensions and key revocations limits, the breaker and each key's kill-switch reserve, D935 and PR 161's review); 2026-11-25 (branch `fix/deploy-readiness`: `near-relay-budget-high` and `near-relay-balance-low` give sandbox-dev's NEAR relay values after judging, 5 and 2 NEAR, D793, D924); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, after its review: `evm-relay-balance-low` is “Gas sponsorship: the relayer wallet is running low”, `near-billing-late` is “NEAR relay: a billing record is late”, D879); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, from `next`, not merged, not deployed: the seven EVM relayer playbooks name the feature “Gas sponsorship” for staff, D879); 2026-11-18 (branch `feat/admin-evm-sponsor` after its re-check: `evm-relay-paused` checks the wallet for a thief before a refill); 2026-11-18 (branch `feat/admin-evm-sponsor`, after its independent review: `evm-relay-paused` sends a possibly leaked key to an engineer first, no refill, Resume only on the engineer’s word, D843); 2026-11-18 (branch `feat/admin-evm-sponsor`, not merged, not deployed: the six free-network-fee playbooks `evm-relay-paused`, `evm-relay-balance-low`, `evm-relay-budget-high`, `evm-relay-receipt-odd`, `evm-billing-late` and `evm-relay-slot-taken` for the sponsorship’s events as merged (the stuck alert at 2 minutes, `quarantined`), and `near-billing-late` (its five counts), D843); 2026-11-18 (branch `fix/evm-sponsor-consumed-elsewhere-not-charged`, not merged, not deployed: the new `evm-relay-closed-slot-mined`, D869); 2026-11-13 (branch `chore/judging-week-limits`, not merged, not deployed: `near-relay-budget-high` and `near-relay-balance-low` quote sandbox-dev's 6 NEAR and 9 NEAR, D793); 2026-11-09 (branch `feat/hana-home-h6-2`, not merged, not deployed: `exit-client-unpinned`: the combined alarm, unreadable pins, the alarm's limits and the threshold, D493); 2026-11-09 (branch `feat/test-page-command`: `watchdog-first-run` with the test page, `watchdog-compromised` with what the status token can do, D449, D450); 2026-11-06 (branch `feat/api-near-rpc-fallback`: `near-rpc-outage` with the API-side RPC failover, `apiRpcFallbacks`, D435); 2026-11-06 (branch `fix/watchdog-new-key-grace`: `unseen-key-change`, and `forged-key-change` with the new-kid grace, D432); 2026-11-06 (branch `fix/google-key-hysteresis`: `retired-key-change`, `key-sync-stalled` and `updater-key-stolen` with the rollout hysteresis, D422); 2026-11-05 (branch `feat/deploy-check-all-workers`: the watchdog deploys through `run deploy`, stamped with the build id, D406); 2026-11-05 (branch `chore/ci-cost`: CI and the outside identity-JWKS probe turned off on testnet, D387); 2026-11-05 (branch `feat/coop-canary`: the `google-enforces-coop` incident, D386); 2026-11-05 (branch `chore/ci-cost`: the outside identity-JWKS probe runs every 3 hours, D383); 2026-11-05 (branch `chore/identity-probe-hourly`: the outside identity-JWKS probe runs hourly, D382); 2026-11-03 (branch `feat/email-login-8b`: `near-rpc-outage` impact, member paths confirmed on both RPCs, D263; before it branch `docs/consistency-pass`).
+not this file (a test fails when it is stale). Last verified against code: 2026-12-08 (branch `feat/instant-signin-api`, from `next` @ `d8460357`, not merged, not deployed: eight instant sign-in playbooks, D982 piece 3); 2026-12-08 (branch `fix/sandbox-dev-drpc-fallback`, from `next` @ `56e9aed2`, not merged, not deployed: `near-rpc-outage`'s change step names everything that reads `rpc` and `rpcFallback` and runs `deploy:env`, and that a new provider must answer browsers and within its request limit, D977); 2026-12-07 (branch `feat/passkey-server`, from `next` @ `9abc0486`, merged with `next` @ `de1c1e87`, not merged, not deployed: `passkey-first-time-high` and `passkey-verifier-mismatch` added, D972; the mismatch is an alert, not a stop, until the contract piece; 30 new passkeys an hour per address); 2026-12-07 (branch `docs/actor-tech-lead`, from `next` @ `5701a4cb`, not merged: the actor "a founder" is now "the Tech Lead", D126); 2026-12-04 (branch `fix/app-name-windows-and-support`, from `next` @ `199046e0`, not merged, not deployed: `home-address-mismatch` signals say a report may also arrive from a partner, whose users are told to contact the app's support team with their Support ID); 2026-12-04 (branch `fix/home-address-copy`, from `next` @ `91aa4536`, not merged, not deployed: `home-address-mismatch` added (D967): its signals say a report is not proof (any signed-in person can send one for their own wallets), at most one a person, wallet, day and outcome); 2026-11-26 (branch `fix/kill-switch-limits`, after PR 161's second full review: `platform-quota` names `platform:budget_kill` and `platform:kill_orgs`, D935); 2026-11-26 (branch `fix/kill-switch-limits`: `platform-quota` names the suspensions and key revocations limits, the breaker and each key's kill-switch reserve, D935 and PR 161's review); 2026-11-25 (branch `fix/deploy-readiness`: `near-relay-budget-high` and `near-relay-balance-low` give sandbox-dev's NEAR relay values after judging, 5 and 2 NEAR, D793, D924); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, after its review: `evm-relay-balance-low` is “Gas sponsorship: the relayer wallet is running low”, `near-billing-late` is “NEAR relay: a billing record is late”, D879); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, from `next`, not merged, not deployed: the seven EVM relayer playbooks name the feature “Gas sponsorship” for staff, D879); 2026-11-18 (branch `feat/admin-evm-sponsor` after its re-check: `evm-relay-paused` checks the wallet for a thief before a refill); 2026-11-18 (branch `feat/admin-evm-sponsor`, after its independent review: `evm-relay-paused` sends a possibly leaked key to an engineer first, no refill, Resume only on the engineer’s word, D843); 2026-11-18 (branch `feat/admin-evm-sponsor`, not merged, not deployed: the six free-network-fee playbooks `evm-relay-paused`, `evm-relay-balance-low`, `evm-relay-budget-high`, `evm-relay-receipt-odd`, `evm-billing-late` and `evm-relay-slot-taken` for the sponsorship’s events as merged (the stuck alert at 2 minutes, `quarantined`), and `near-billing-late` (its five counts), D843); 2026-11-18 (branch `fix/evm-sponsor-consumed-elsewhere-not-charged`, not merged, not deployed: the new `evm-relay-closed-slot-mined`, D869); 2026-11-13 (branch `chore/judging-week-limits`, not merged, not deployed: `near-relay-budget-high` and `near-relay-balance-low` quote sandbox-dev's 6 NEAR and 9 NEAR, D793); 2026-11-09 (branch `feat/hana-home-h6-2`, not merged, not deployed: `exit-client-unpinned`: the combined alarm, unreadable pins, the alarm's limits and the threshold, D493); 2026-11-09 (branch `feat/test-page-command`: `watchdog-first-run` with the test page, `watchdog-compromised` with what the status token can do, D449, D450); 2026-11-06 (branch `feat/api-near-rpc-fallback`: `near-rpc-outage` with the API-side RPC failover, `apiRpcFallbacks`, D435); 2026-11-06 (branch `fix/watchdog-new-key-grace`: `unseen-key-change`, and `forged-key-change` with the new-kid grace, D432); 2026-11-06 (branch `fix/google-key-hysteresis`: `retired-key-change`, `key-sync-stalled` and `updater-key-stolen` with the rollout hysteresis, D422); 2026-11-05 (branch `feat/deploy-check-all-workers`: the watchdog deploys through `run deploy`, stamped with the build id, D406); 2026-11-05 (branch `chore/ci-cost`: CI and the outside identity-JWKS probe turned off on testnet, D387); 2026-11-05 (branch `feat/coop-canary`: the `google-enforces-coop` incident, D386); 2026-11-05 (branch `chore/ci-cost`: the outside identity-JWKS probe runs every 3 hours, D383); 2026-11-05 (branch `chore/identity-probe-hourly`: the outside identity-JWKS probe runs hourly, D382); 2026-11-03 (branch `feat/email-login-8b`: `near-rpc-outage` impact, member paths confirmed on both RPCs, D263; before it branch `docs/consistency-pass`).
 
 One step-by-step guide for every watchdog alert kind and for every incident the watchdog does not raise. The admin
 portal's "Security & monitoring" view renders the same playbooks (`docs/batch-c-spec.md`), and every watchdog
@@ -69,6 +69,14 @@ alert kind means: `docs/operations.md` "Watchdog alerts (runbook)".
 | [Passport Home: a wallet’s address differs from Journear’s record](#home-address-mismatch) | critical | — |
 | [Passkeys: many new passkey sign-ups for one app](#passkey-first-time-high) | warning | — |
 | [Passkeys: the contract refused a sign-in the API had accepted](#passkey-verifier-mismatch) | critical | — |
+| [Instant sign-in: a wallet’s record was withdrawn](#fingerprint-mismatch) | critical | — |
+| [Instant sign-in: the chain already holds other bytes for a wallet](#fingerprint-conflict) | critical (planned) | — |
+| [Instant sign-in: withdrawals held](#fingerprint-withdrawals-held) | critical | — |
+| [Instant sign-in: an app or a person used up the lookup budget](#lookup-budget-exhausted) | warning | — |
+| [Instant sign-in: a partner page was told to discard early addresses](#early-addresses-discarded) | warning | — |
+| [Instant sign-in: stop sending addresses](#instant-signin-stop-sending) | critical | — |
+| [Instant sign-in: after a restore of the API’s database](#instant-signin-after-restore) | critical | — |
+| [Instant sign-in: the salt key leaked](#fingerprint-salt-key-leaked) | critical | — |
 | [`KEYS_UPDATER_KEY` stolen (API secrets leaked)](#updater-key-stolen) | critical | — |
 | [A relayer key stolen (session pool or owner pool)](#relayer-key-stolen) | warning | — |
 | [`VAULT_KEK` leaked (and routine rotation)](#vault-kek-leaked) | critical | — |
@@ -2182,6 +2190,356 @@ A `passkey_verifier_mismatch` security event: the API checked a passkey sign-in,
 - Record the cause in the decision log; a real difference between the two checks becomes a shared vector before the fix merges.
 
 **Refs:** [`docs/operations.md#passkey-brakes-hot-db-migration-0039-d972`](operations.md#passkey-brakes-hot-db-migration-0039-d972), [`docs/passkey-spec.md`](passkey-spec.md), D972 (`docs/decisions.md`) · **See also:** [relayer-key-stolen](#relayer-key-stolen), [near-relay-budget-high](#near-relay-budget-high)
+
+<a id="fingerprint-mismatch"></a>
+
+### Instant sign-in: a wallet’s record was withdrawn
+
+`fingerprint-mismatch` · critical
+
+A `fingerprint_mismatch` security event: a vault (or Passport Home) worked out a wallet's address for one chain, found it differs from Journear's record for that chain, and the record was taken out of service (`withdrawn`). That chain of that wallet is no longer shown early at sign-in; nothing else changes, and there is no way to bring the record back but a new generation (decision 3: no staff restore).
+
+**Signals**
+
+- A `fingerprint_mismatch` row in the admin's security events, emailed by the feed: the app (none for Home), the scope, the wallet's Support ID, `chain`, `source` (`vault` or `home`), `sentToPage` (the partner page had been sent the address), `shownInWindow` (the sign-in window showed it), `priorState` and the request id. One per wallet and chain. Never an address.
+- A report is not proof: anyone holding a live session on the wallet can send one. It costs that wallet its early display for the chain, nothing more.
+
+**Impact**
+
+- If the record was wrong: the wrong address may have reached the sign-in window (`shownInWindow`) or the partner page (`sentToPage`) for a few seconds before the key arrived and the vault stopped the sign-in. A partner that acted on it before the key confirmed broke the integration rules (docs/integration.md), but find out.
+- If the record was right: someone with a session on the wallet (or a faulty vault build) reported falsely, and the wallet lost its early display for that chain.
+- Several in a short time point at a faulty release or an attack: past the env’s threshold the API holds them instead (playbook `fingerprint-withdrawals-held`).
+- How urgent: now when `sentToPage` is true; today otherwise.
+
+**Steps**
+
+1. **Check how many there are** (who: the Tech Lead). Read the env’s records by state. One or two withdrawals over days are expected noise (a person on an old build, a broken device). Many in an hour from one app or one release: turn instant sign-in off (playbook `instant-signin-stop-sending`) and look at that release first.
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:status --remote
+   ```
+
+2. **If the partner page had the address** (who: the Tech Lead). With `sentToPage: true`, tell the partner (by the app in the alert) that a wallet's early address was discarded, with the Support ID and the time, so they can check nothing was done with it. A partner page that follows the rules only showed it, marked as not yet confirmed.
+
+3. **Talk to the person if needed** (who: the Tech Lead). Find the person by the Support ID in the admin portal. Their wallet is safe: the record is only a display aid, and every key is worked out fresh at sign-in. Nothing for them to do.
+
+**Verify**
+
+- The record shows `withdrawn` for that wallet and chain, and no further `fingerprint_mismatch` rows arrive from the same app or release.
+
+**Follow-ups**
+
+- If a faulty release caused it, note it in the decision log; the withdrawn records come back only with a new generation (a contract change).
+
+**Refs:** [`docs/operations.md#instant-sign-in-hot-db-migration-0040-d982`](operations.md#instant-sign-in-hot-db-migration-0040-d982), [`docs/instant-signin-spec.md`](instant-signin-spec.md), D982 (`docs/decisions.md`) · **See also:** [fingerprint-withdrawals-held](#fingerprint-withdrawals-held), [instant-signin-stop-sending](#instant-signin-stop-sending)
+
+<a id="fingerprint-conflict"></a>
+
+### Instant sign-in: the chain already holds other bytes for a wallet
+
+`fingerprint-conflict` · critical · **planned: not built yet**
+
+A `fingerprint_conflict` security event (written by the API's fingerprint write route, the next part of piece 3): the contract answered `different` for a wallet and chain, meaning an entry with other bytes was written first. The API keeps that chain's row out of service (`refused`), and nobody can change an entry on chain.
+
+**Signals**
+
+- A `fingerprint_conflict` row in the admin's security events: the app, the scope, the chain and the request id. Never an address or an entry.
+
+**Impact**
+
+- Someone who held a session on the wallet before the first honest write wrote other bytes (a poisoned entry), or two builds disagree on how an entry is computed. The wallet’s early display for that chain never works at this generation. Nobody can move funds with it: the key is still worked out fresh at every sign-in.
+- How urgent: today; now if several arrive.
+
+**Steps**
+
+1. **Count them** (who: the Tech Lead). One is a single wallet. Several from one release mean the entry computation differs between the vault and the contract: turn instant sign-in off (playbook `instant-signin-stop-sending`) and compare the builds against the shared test vectors (packages/core/test/wallet-fingerprint.test.ts).
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:status --remote
+   ```
+
+2. **Decide on a new generation** (who: the Tech Lead). A refused record can only be replaced by raising the generation (a contract upgrade by the council). Only worth it if many wallets are affected.
+
+**Verify**
+
+- No further `fingerprint_conflict` rows after the cause is fixed.
+
+**Follow-ups**
+
+- Record the cause in the decision log.
+
+**Refs:** [`docs/operations.md#instant-sign-in-hot-db-migration-0040-d982`](operations.md#instant-sign-in-hot-db-migration-0040-d982), [`docs/instant-signin-spec.md`](instant-signin-spec.md), D982 (`docs/decisions.md`) · **See also:** [instant-signin-stop-sending](#instant-signin-stop-sending)
+
+<a id="fingerprint-withdrawals-held"></a>
+
+### Instant sign-in: withdrawals held
+
+`fingerprint-withdrawals-held` · critical
+
+A `fingerprint_withdrawals_held` security event: more withdrawals arrived in an hour than the env's threshold (the larger of 10 and 1% of the hour's lookups), so the API stopped withdrawing: each record reported since is `disputed` (kept with the state it had), and the API set the env's instant sign-in switch off. Only staff resolve the disputed records and turn the switch on again (decision 19).
+
+**Signals**
+
+- A `fingerprint_withdrawals_held` row in the admin's security events, emailed by the feed: the hour, the withdrawals and lookups in it, the threshold, whether this one switched it off, the chain and source of the report that crossed it. One per clock hour.
+- `instant-signin:status` shows the switch off (changed by `api`) and the disputed count.
+
+**Impact**
+
+- Instant sign-in is off in the whole env: sign-ins work as before, without the early display. Nobody loses anything.
+- Either many records were wrong (an attack on the database or both RPC providers, or poisoned entries), or many reports were wrong (a faulty vault or Home release). The disputed records wait for a person to decide which.
+- How urgent: now.
+
+**Steps**
+
+1. **Read the disputed records** (who: the Tech Lead). List them (chain, the state each had, when). Look at which apps and releases the reports came from (the Workers logs `fingerprint_withdrawal` lines carry the app and the chain) and at what changed in the last day (a vault or Home deploy, an API deploy, a D1 edit).
+
+   ```sh
+   corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "SELECT chain, state, prior_state, disputed_at FROM wallet_fingerprints WHERE state = 'disputed' ORDER BY disputed_at"
+   ```
+
+2. **If the reports were right: withdraw them** (who: the Tech Lead). The records were wrong (the vaults found other addresses than the records said). Withdraw every disputed record, then treat the cause as its own incident (playbook `api-or-cloudflare-compromised` when the database was written by someone else). Those wallets lose their early display until a new generation.
+
+   ```sh
+   corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "UPDATE wallet_fingerprints SET state = 'withdrawn', prior_state = NULL, withdrawn_at = CAST(unixepoch('subsec') * 1000 AS INTEGER) WHERE state = 'disputed'"
+   ```
+
+3. **If the reports were wrong: put them back** (who: the Tech Lead). A faulty release sent false reports. Roll that release back first, then return every disputed record to the state it had.
+
+   ```sh
+   corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "UPDATE wallet_fingerprints SET state = prior_state, prior_state = NULL, disputed_at = NULL WHERE state = 'disputed'"
+   ```
+
+4. **Turn it on again** (who: the Tech Lead). Only once no record is disputed and the cause is fixed: the command refuses while any record is disputed.
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:on --reason "<why>" --remote --yes
+   ```
+
+**Verify**
+
+- `instant-signin:status` shows the switch on, no disputed record, and no new `fingerprint_withdrawals_held` row in the next hours.
+
+**Follow-ups**
+
+- Record the cause and which way the records were resolved in the decision log.
+
+**Refs:** [`docs/operations.md#instant-sign-in-hot-db-migration-0040-d982`](operations.md#instant-sign-in-hot-db-migration-0040-d982), [`docs/instant-signin-spec.md`](instant-signin-spec.md), D982 (`docs/decisions.md`) · **See also:** [fingerprint-mismatch](#fingerprint-mismatch), [instant-signin-stop-sending](#instant-signin-stop-sending), [api-or-cloudflare-compromised](#api-or-cloudflare-compromised)
+
+<a id="lookup-budget-exhausted"></a>
+
+### Instant sign-in: an app or a person used up the lookup budget
+
+`lookup-budget-exhausted` · warning
+
+A `lookup_budget_exhausted` security event: an app passed its lookups a minute (twice its sign-ins a minute), a person passed 30 lookups an hour, or a session key asked more than 3 times. Past a budget the lookup answers `known: false`: sign-in goes on as before, only without the early display.
+
+**Signals**
+
+- A `lookup_budget_exhausted` row in the admin's security events: the app, the scope, `budget` (`app`, `identity` or `session_key`) and the hour. One per app, budget and clock hour.
+
+**Impact**
+
+- People of that app sign in without the early display while it lasts. Nothing else.
+- An app budget used up by real traffic means its sign-in limit is too low; an identity budget used up by one person is a script asking again and again (each lookup needs a fresh sign-in token, so it is the person’s own browser or someone who has their tokens).
+- How urgent: today.
+
+**Steps**
+
+1. **Which budget** (who: the Tech Lead). `app`: compare with the app’s sign-ins in the console; if real, raise its plan’s sign-ins a minute. `identity` or `session_key`: one person or one tab; look at the Workers logs `wallet_lookup` lines for the app (codes `lookup_budget_*`) and at the network addresses calling. No action is needed if it stops.
+
+2. **If it looks like abuse** (who: the Tech Lead). Turn the app’s early addresses off (they need the lookup), or the whole env’s switch if several apps are involved.
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> app:settings <app id> --early-addresses off --remote
+   ```
+
+**Verify**
+
+- No new `lookup_budget_exhausted` row for the app in the next hours.
+
+**Follow-ups**
+
+- If the budgets are too tight for real traffic, change them (`LOOKUP_*` in apps/api/src/fingerprints/lookup.ts) and note it in the decision log.
+
+**Refs:** [`docs/operations.md#instant-sign-in-hot-db-migration-0040-d982`](operations.md#instant-sign-in-hot-db-migration-0040-d982), [`docs/instant-signin-spec.md`](instant-signin-spec.md), D982 (`docs/decisions.md`) · **See also:** [instant-signin-stop-sending](#instant-signin-stop-sending)
+
+<a id="early-addresses-discarded"></a>
+
+### Instant sign-in: a partner page was told to discard early addresses
+
+`early-addresses-discarded` · warning
+
+An `early_addresses_discarded` security event: a partner page was sent a wallet's early addresses, and the sign-in then ended some other way than with the key confirming them (a mismatch, a moved path, a failed key check, a timeout or another error). The page was told to discard them.
+
+**Signals**
+
+- An `early_addresses_discarded` row in the admin's security events: the app, the scope, the chains, `sentToPage: true` and `reason` (`mismatch`, `path_moved`, `pairing_failed`, `identity_unchecked`, `timeout` or another error code). At most one per wallet, reason and day; past 20 an hour across the env, one `burst` row for the hour instead.
+
+**Impact**
+
+- `mismatch` or `path_moved`: the addresses the page had may have been wrong. A partner that follows the rules only showed them as not yet confirmed and has dropped them; a partner that acted on them early may have used a wrong address.
+- Timeouts and errors: usually a slow network; the addresses were most likely right, but were never confirmed.
+- A `burst` row: many at once, most likely a faulty release or an outage.
+- How urgent: now for `mismatch` and `path_moved`; today otherwise.
+
+**Steps**
+
+1. **Mismatch or moved path** (who: the Tech Lead). Follow the playbook `fingerprint-mismatch` for the same wallet (a `fingerprint_mismatch` row usually comes with it). A moved path with no mismatch means the identity’s links changed during the sign-in, or two providers disagreed: check the identity on chain.
+
+2. **Tell the partner** (who: the Tech Lead). Send the app’s contact the time, the chains and the reason, and ask them to confirm their page dropped the addresses.
+
+3. **A burst** (who: the Tech Lead). Turn the app’s early addresses off (or the env’s switch), find the release or outage, then turn them on again.
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> app:settings <app id> --early-addresses off --remote
+   ```
+
+**Verify**
+
+- No further rows from the app after the cause is fixed.
+
+**Follow-ups**
+
+- Note repeated causes in the decision log.
+
+**Refs:** [`docs/operations.md#instant-sign-in-hot-db-migration-0040-d982`](operations.md#instant-sign-in-hot-db-migration-0040-d982), [`docs/instant-signin-spec.md`](instant-signin-spec.md), D982 (`docs/decisions.md`) · **See also:** [fingerprint-mismatch](#fingerprint-mismatch), [instant-signin-stop-sending](#instant-signin-stop-sending)
+
+<a id="instant-signin-stop-sending"></a>
+
+### Instant sign-in: stop sending addresses
+
+`instant-signin-stop-sending` · critical
+
+Stop instant sign-in quickly, in three layers: an app’s early addresses (that app’s partner page gets none), the env’s switch (no lookup answers anywhere; nothing is shown early), and the records (no record counts as confirmed any more, so even a stale vault sends nothing to a page).
+
+**Signals**
+
+- Any instant sign-in alert that looks like more than one wallet, a release that shows wrong addresses early, or a decision to pause the feature.
+
+**Impact**
+
+- Sign-in goes on exactly as before, a few seconds slower to show addresses. No wallet, key or address changes.
+- The records step means every record has to be confirmed again by a later sign-in before a partner page gets it early.
+
+**Steps**
+
+1. **One app** (who: the Tech Lead). Its partner page stops getting early addresses at the vault’s next read of the app (within about 10 seconds for open pages).
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> app:settings <app id> --early-addresses off --remote
+   ```
+
+2. **The whole env** (who: the Tech Lead). Every lookup then answers `known: false` at once; no record is written or confirmed. Withdrawals are still taken.
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:off --reason "<why>" --remote --yes
+   ```
+
+3. **The records** (who: the Tech Lead). Move every confirmed record back to `on_chain` (and a disputed record’s kept state with it), so none is sent to a partner page until a later sign-in confirms it again.
+
+   ```sh
+   corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "UPDATE wallet_fingerprints SET state = 'on_chain', confirmed_at = NULL, confirmed_by_pk = NULL WHERE state = 'confirmed'"
+   corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "UPDATE wallet_fingerprints SET prior_state = 'on_chain' WHERE state = 'disputed' AND prior_state = 'confirmed'"
+   ```
+
+**Verify**
+
+- `instant-signin:status` shows the switch off and no `confirmed` record; the app’s GET /v1/app read by the vault has no `earlyAddresses`.
+
+**Follow-ups**
+
+- Turn it on again only with the cause fixed: `instant-signin:on` (it refuses with a disputed record or a contract without the views).
+
+**Refs:** [`docs/operations.md#instant-sign-in-hot-db-migration-0040-d982`](operations.md#instant-sign-in-hot-db-migration-0040-d982), [`docs/instant-signin-spec.md`](instant-signin-spec.md), D982 (`docs/decisions.md`) · **See also:** [fingerprint-withdrawals-held](#fingerprint-withdrawals-held), [fingerprint-mismatch](#fingerprint-mismatch)
+
+<a id="instant-signin-after-restore"></a>
+
+### Instant sign-in: after a restore of the API’s database
+
+`instant-signin-after-restore` · critical
+
+A restore of the API’s D1 (Time Travel or a backup) brings back records as they were then: a record withdrawn since is in service again, and the env’s switch is as it was. Before turning instant sign-in on again, replay every withdrawal made since the restore point.
+
+**Signals**
+
+- Any restore of the API’s D1 ("Restoring a D1 database (Time Travel)") in an env where instant sign-in has ever been on.
+
+**Impact**
+
+- Until the replay, a wallet whose wrong record had been withdrawn would get that wrong record shown early again (the next sign-in would find the mismatch and withdraw it again).
+- Records confirmed since the restore point are back to `on_chain` (the safe direction: confirmed again by the next sign-in).
+
+**Steps**
+
+1. **Switch it off first** (who: the Tech Lead). The restored switch may be on. Set it off before anything else.
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:off --reason "<why>" --remote --yes
+   ```
+
+2. **Replay each withdrawal since the restore point** (who: the Tech Lead). From the emailed `fingerprint_mismatch` alerts dated after the restore point (the restored table has lost them), withdraw that wallet’s chain again, by its scope and Support ID (the code without `HANA-` and dashes).
+
+   ```sh
+   corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "UPDATE wallet_fingerprints SET state = 'withdrawn', prior_state = NULL, withdrawn_at = CAST(unixepoch('subsec') * 1000 AS INTEGER) WHERE chain = '<chain>' AND state IN ('pending', 'on_chain', 'confirmed', 'disputed') AND user_id = (SELECT user_id FROM end_users WHERE scope_id = '<scope id>' AND support_code = '<support code>')"
+   ```
+
+3. **If withdrawals had been held** (who: the Tech Lead). A `fingerprint_withdrawals_held` alert after the restore point means disputed records were lost with the restore. If those reports were judged right, keep the switch off until a new generation (a contract change); if they were judged wrong (a faulty release), there is nothing to replay.
+
+4. **Turn it on again** (who: the Tech Lead). Once every withdrawal is replayed.
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:on --reason "<why>" --remote --yes
+   ```
+
+**Verify**
+
+- Every wallet and chain named in a `fingerprint_mismatch` alert since the restore point reads `withdrawn`.
+
+**Follow-ups**
+
+- Note the restore and the replay in the decision log.
+
+**Refs:** [`docs/operations.md#instant-sign-in-hot-db-migration-0040-d982`](operations.md#instant-sign-in-hot-db-migration-0040-d982), [`docs/operations.md#restoring-a-d1-database-time-travel`](operations.md#restoring-a-d1-database-time-travel), D982 (`docs/decisions.md`) · **See also:** [fingerprint-mismatch](#fingerprint-mismatch), [fingerprint-withdrawals-held](#fingerprint-withdrawals-held)
+
+<a id="fingerprint-salt-key-leaked"></a>
+
+### Instant sign-in: the salt key leaked
+
+`fingerprint-salt-key-leaked` · critical
+
+`FINGERPRINT_SALT_KEY` (the API secret every fingerprint salt is worked out from) was exposed. With it and the public wallet paths, anyone can check a guessed address against the entries on NEAR: a proof, for good, that an address belongs to a person's wallet. It can't move funds or sign anything.
+
+**Signals**
+
+- The key file `.secrets/<env>/fingerprint-salt-key` or the Worker secret seen where it shouldn’t be (a log, a paste, a lost laptop), or the API or Cloudflare account compromised.
+
+**Impact**
+
+- Privacy: whoever has it can tie addresses they already know or guess to Journear wallets, and prove it. No key, no funds and no signing are at risk.
+- The key can’t simply be replaced: new salts would no longer match the entries already on chain. The way out is a new generation (a contract change), which starts every record afresh.
+- How urgent: now.
+
+**Steps**
+
+1. **Stop new records** (who: the Tech Lead). Turn the env’s switch off: no new record or salt is written or served.
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:off --reason "<why>" --remote --yes
+   ```
+
+2. **Find out how it leaked** (who: the Tech Lead). If the API or the Cloudflare account was compromised, follow the playbook `api-or-cloudflare-compromised`: the salt key is one of many secrets then.
+
+3. **Decide on a new generation** (who: the Tech Lead). Raising the generation (a contract upgrade by the council) and a new key in `.secrets/<env>/fingerprint-salt-key` give every wallet new salts; until then keep instant sign-in off. Tell partners with their own Google client, who get salts (decision 6).
+
+**Verify**
+
+- The switch is off; after a new generation and key, the first sign-ins write new records.
+
+**Follow-ups**
+
+- Record the leak and the decision in the decision log.
+
+**Refs:** [`docs/operations.md#instant-sign-in-hot-db-migration-0040-d982`](operations.md#instant-sign-in-hot-db-migration-0040-d982), [`docs/security.md`](security.md), D982 (`docs/decisions.md`) · **See also:** [api-or-cloudflare-compromised](#api-or-cloudflare-compromised), [instant-signin-stop-sending](#instant-signin-stop-sending)
 
 <a id="updater-key-stolen"></a>
 

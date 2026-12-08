@@ -32,6 +32,9 @@ export interface SettingsRow {
   created_by_kind: string | null;
   /** Migration 0026 (D915): the scope's mark; NULL when the scope row is missing (read as marked). */
   app_user_ids: number | null;
+  /** Migration 0040 (D982), read only with `{ earlyAddresses: true }`: the app's switch and the env's (NULL: absent). */
+  early_addresses?: number;
+  instant_signin?: number | null;
 }
 
 /** Settings in force at a given time, as the vault page inlines them. */
@@ -49,8 +52,13 @@ const SETTINGS_COLUMNS =
 
 const SETTINGS_SELECT = `${SETTINGS_COLUMNS.split(', ').map((c) => `a.${c}`).join(', ')}, a.created_by_kind, s.app_user_ids`;
 
-export async function getSettingsRow(db: D1Database, appId: string): Promise<SettingsRow | null> {
-  return db.prepare(`SELECT ${SETTINGS_SELECT} FROM apps a LEFT JOIN scopes s ON s.scope_id = a.scope_id WHERE a.id = ?1`).bind(appId).first<SettingsRow>();
+/**
+ * The app's settings row. `earlyAddresses` (GET /v1/app's vault read only, D982) adds instant sign-in's two switches to
+ * the same statement (the app's column and the env's row, migration 0040), so the read costs no statement more.
+ */
+export async function getSettingsRow(db: D1Database, appId: string, opts: { earlyAddresses?: boolean } = {}): Promise<SettingsRow | null> {
+  const early = opts.earlyAddresses ? ", a.early_addresses, (SELECT e.value FROM env_settings e WHERE e.name = 'instant_signin') AS instant_signin" : '';
+  return db.prepare(`SELECT ${SETTINGS_SELECT}${early} FROM apps a LEFT JOIN scopes s ON s.scope_id = a.scope_id WHERE a.id = ?1`).bind(appId).first<SettingsRow>();
 }
 
 /** D915: the app shares a wallet, so no policy may apply. Fails closed: a missing scope row or an unknown creator counts. */

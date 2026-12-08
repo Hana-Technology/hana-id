@@ -1,0 +1,58 @@
+// Instant sign-in's switches (D982; docs/instant-signin-spec.md "Off switches"), all in the hot D1 (migration 0040), so
+// none needs a deploy:
+//
+// - `instant_signin` (the env's switch, decision 17): off unless its row says 1. Off, the API serves no lookup
+//   (`{known: false}`), writes no fingerprint row, relays nothing and confirms nothing; the wallet record's answer is
+//   exactly as before. Withdrawals are still taken (they only take records out of service). Staff set it with
+//   `admin <env> instant-signin:on|off` (scripts/lib/admin-instant-signin.ts), each with an audit line; the API sets it
+//   off by itself when withdrawals cross their threshold (withdraw.ts, decision 19). Only staff set it on.
+// - `member_pin_rule` (decision 16): off unless its row says 1; served in the lookup's answer as `memberPinRule`.
+// - `apps.early_addresses` (decision 12's first layer, per app): served by GET /v1/app as `earlyAddresses: true` only
+//   when it is 1 and the env's switch is on; otherwise the field is left out, so the answer is exactly as before.
+//
+// Every read fails closed: a missing table or column (migration 0040 not applied) or a failed read is off.
+import type { Env } from '../env.ts';
+
+export interface InstantSigninSettings {
+  /** The env's switch (decision 17). */
+  on: boolean;
+  /** Decision 16's member pin rule. */
+  memberPinRule: boolean;
+}
+
+export const OFF: InstantSigninSettings = Object.freeze({ on: false, memberPinRule: false });
+
+/** The env's two switches, read now (one statement, no cache: a staff change is in the next read). Off on any failure. */
+export async function readInstantSignin(env: Pick<Env, 'DB'>): Promise<InstantSigninSettings> {
+  try {
+    const rows = (await env.DB.prepare("SELECT name, value FROM env_settings WHERE name IN ('instant_signin', 'member_pin_rule')").all<{ name: string; value: number }>()).results;
+    const v = (name: string): boolean => rows.some((r) => r.name === name && r.value === 1);
+    return { on: v('instant_signin'), memberPinRule: v('member_pin_rule') };
+  } catch {
+    return OFF;
+  }
+}
+
+/**
+ * Sets the env's switch off on the API's own account (decision 19): the audit line first, written only while the switch
+ * is on, then the switch, in one batch (one transaction). True when this call turned it off (the caller raises the alert
+ * then); false when it was already off, or the write failed (logged by the caller).
+ */
+export async function holdInstantSignin(env: Pick<Env, 'DB'>, now: number, requestId: string): Promise<boolean> {
+  const [audit] = await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO env_setting_changes (at, name, value, actor, reason, request_id) SELECT ?1, 'instant_signin', 0, 'api', 'Withdrawals crossed their threshold (decision 19): held until staff clear it', ?2 WHERE EXISTS (SELECT 1 FROM env_settings WHERE name = 'instant_signin' AND value = 1)",
+    ).bind(now, `hold_${requestId}`),
+    env.DB.prepare("UPDATE env_settings SET value = 0, changed_at = ?1, changed_by = 'api' WHERE name = 'instant_signin' AND value = 1").bind(now),
+  ]);
+  return (audit?.meta.changes ?? 0) === 1;
+}
+
+/**
+ * GET /v1/app's `earlyAddresses` for the vault's read, from its settings row (vault/settings.ts getSettingsRow with
+ * `earlyAddresses`): true only when the app's switch is 1 and the env's switch is on. Undefined (the field left out,
+ * which the vault takes as off) on anything else: no row, a row read without the switches.
+ */
+export function earlyAddressesOn(row: { early_addresses?: number; instant_signin?: number | null } | null): true | undefined {
+  return row?.early_addresses === 1 && row.instant_signin === 1 ? true : undefined;
+}

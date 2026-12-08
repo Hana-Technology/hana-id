@@ -52,6 +52,12 @@ export const SECURITY_EVENT_PLAYBOOKS: Readonly<Record<string, string>> = Object
   // D972: the passkey brakes (migration 0039).
   passkey_first_time_high: 'passkey-first-time-high',
   passkey_verifier_mismatch: 'passkey-verifier-mismatch',
+  // D982: instant sign-in (migration 0040).
+  fingerprint_mismatch: 'fingerprint-mismatch',
+  fingerprint_conflict: 'fingerprint-conflict',
+  fingerprint_withdrawals_held: 'fingerprint-withdrawals-held',
+  lookup_budget_exhausted: 'lookup-budget-exhausted',
+  early_addresses_discarded: 'early-addresses-discarded',
 });
 
 export function withWords(e: SecurityEvent): SecurityEvent & { title: string; playbook: { id: string; title: string } | null } {

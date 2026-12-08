@@ -7,65 +7,8 @@
 // shows the shortened lines before the key, and the opted-in page gets the unconfirmed addresses then `confirmed`. An
 // app without the setting gets nothing on its page while the window still shows its lines. /v1/login is held until what
 // must come before the key has come, as a real derivation's seconds would; then released.
-import type { Page, Route } from '@playwright/test';
-import { API_URL } from '../src/stack.ts';
-
-/** The confirm's margin after a record went on chain (apps/api fingerprints/confirm.ts OPENED_MARGIN_MS), with room. */
-const CONFIRM_MARGIN_MS = 5_000 + 1_000;
-
-type Row = { chain: string; state: string; written: boolean; confirmed: boolean; confirmerIsWriter: boolean };
-async function rows(evm: string): Promise<Row[]> {
-  const r = await fetch(`${API_URL}/__e2e/fingerprint-rows?address=${encodeURIComponent(evm)}`);
-  if (!r.ok) throw new Error(`fingerprint-rows: ${r.status}`);
-  return (await r.json()) as Row[];
-}
-const statesOf = async (evm: string): Promise<string[]> => (await rows(evm)).map((r) => `${r.chain}:${r.state}`);
-import { type App, LOGIN_ENDPOINT, clickAction, closeOf, expect, newApp, okValue, openPartner, runAction, test, waitPersisted, walletDirectory } from './fixtures.ts';
-
-const newSub = (): string => `1${Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => String(b % 10)).join('')}`;
-const short = (chain: 'stellar' | 'evm' | 'near', a: string): string => (chain === 'evm' ? `${a.slice(0, 6)}…${a.slice(-4)}` : chain === 'stellar' ? `${a.slice(0, 5)}…${a.slice(-4)}` : `${a.slice(0, 4)}…${a.slice(-4)}`);
-
-async function control(path: string, body: unknown): Promise<void> {
-  const r = await fetch(`${API_URL}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  if (!r.ok) throw new Error(`${path}: ${r.status} ${await r.text()}`);
-}
-
-/** Holds the vault's next POST /v1/login until `release()`. */
-async function holdLogin(page: Page): Promise<{ held: Promise<void>; release: () => Promise<void> }> {
-  let open!: () => void;
-  const gate = new Promise<void>((r) => (open = r));
-  let seen!: () => void;
-  const held = new Promise<void>((r) => (seen = r));
-  const handler = async (route: Route) => {
-    seen();
-    await gate;
-    await route.fallback();
-  };
-  await page.route(LOGIN_ENDPOINT, handler);
-  return {
-    held,
-    release: async () => {
-      open();
-      await page.unroute(LOGIN_ENDPOINT, handler);
-    },
-  };
-}
-
-/** The Google sign-in of an app with email: the window stays open, following the sign-in, until its last word. */
-async function googleStart(page: Page, name: string): Promise<Page> {
-  const popupP = page.waitForEvent('popup');
-  await clickAction(page, name, 'login');
-  const popup = await popupP;
-  await popup.click('#continue-google');
-  await popup.waitForURL(/accounts\.google\.com/u);
-  await popup.click('#account-0');
-  return popup;
-}
-
-type EarlyEvent = { name: string; attempt: string; outcome?: string; chains?: Record<string, { address: string; display: string }> };
-const earlyEvents = (page: Page): Promise<EarlyEvent[]> => page.evaluate(() => (window as any).e2e.early as EarlyEvent[]);
-const stages = (page: Page): Promise<string[]> =>
-  page.evaluate(() => (window as any).e2e.events.filter((e: { name: string }) => e.name === 'loginProgress').map((e: { data: { stage: string } }) => e.data.stage));
+import { type App, closeOf, expect, newApp, okValue, openPartner, runAction, test, waitPersisted, walletDirectory } from './fixtures.ts';
+import { CONFIRM_MARGIN_MS, control, earlyEvents, googleStart, holdLogin, newSub, rows, short, stages, statesOf } from './instant-signin-steps.ts';
 
 test.describe('never retried (D985)', () => {
   // What reaches the window and the page before the key is a timing guard: a pass on a second try is a regression.

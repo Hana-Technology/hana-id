@@ -1,6 +1,6 @@
 # Instant sign-in spec (direction B: design approved by the Tech Lead on 2026-12-08; built piece by piece)
 
-Last verified: 2026-12-09 (branch `feat/instant-signin-alerts`, after PR 254's review: the status line's alert wording); 2026-12-09 (branch `feat/instant-signin-alerts`, not merged: the status line, piece 6 built on the API side, the contract counter left for later); 2026-12-09 (branch `feat/instant-signin-write`, not merged: the status line, piece 4c); 2026-12-09 (branch `feat/instant-signin-home`, not merged: the status line, Home's withdrawal and the pin clearing built); 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
+Last verified: 2026-12-09 (branch `test/instant-signin-e2e-gaps`: the status line, piece 7's tests); 2026-12-09 (branch `feat/instant-signin-alerts`, after PR 254's review: the status line's alert wording); 2026-12-09 (branch `feat/instant-signin-alerts`, not merged: the status line, piece 6 built on the API side, the contract counter left for later); 2026-12-09 (branch `feat/instant-signin-write`, not merged: the status line, piece 4c); 2026-12-09 (branch `feat/instant-signin-home`, not merged: the status line, Home's withdrawal and the pin clearing built); 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
 4 row: piece 4a, the vault's early check with no display, built); 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not
 merged: three design calls confirmed by the Tech Lead (D988: the window's shortened address for every app, kept
 shortened after the key confirms, early addresses only from records a later sign-in confirmed); the confirm route's
@@ -38,8 +38,11 @@ the API's PR 246, off, not merged; it also refuses a sign-in whose sent addresse
 reports the page going away as `page_closed`), and 4b, the display and the SDK, is built and joined to it on
 `feat/instant-signin-join` (2026-12-09, not merged, not deployed); 4c, the vault's record write after a full sign-in
 (never after an unlock: "After an unlock too, possibly" below is settled as no), is built on
-`feat/instant-signin-write` with the API's write route of PR 248 (2026-12-09, not merged, not deployed). What is
-still open is in [Decisions for the Tech Lead](#decisions-for-the-tech-lead): nothing in it blocks the code.
+`feat/instant-signin-write` with the API's write route of PR 248 (2026-12-09, not merged, not deployed). The two
+test gaps before switching it on for partners are closed on `test/instant-signin-e2e-gaps` (piece 7, 2026-12-09, not
+merged): a wrong record end to end (the stop, then a normal sign-in; Passport Home's withdrawal), and the whole-run
+"no ordinary surface" sweep of [Tests for B](#tests-for-b) in a real browser (`security.md` lists what it covers and
+what it does not). What is still open is in [Decisions for the Tech Lead](#decisions-for-the-tech-lead): nothing in it blocks the code.
 
 **What the Tech Lead's "yes" covered, and what it did not.** On 2026-12-08, after the measurements below, the main
 session asked: "Shall I build option B (show read-only addresses early) on a branch for your review?" The Tech Lead

@@ -464,6 +464,25 @@ with the same attempt; an app without `earlyAddresses` (`newApp({earlyAddresses}
 the window still shows the lines. /v1/login is held until the window has shown what comes before the key. The seed
 route (`POST /__e2e/fingerprints`) is gone: nothing needs records the stack's own sign-ins can't make.
 
+`tests/instant-signin-steps.ts` holds the steps the instant sign-in specs share (the controls, the held POST /v1/login,
+`writeAndConfirm`: the first sign-in writes the records, a second confirms them). `POST /__e2e/instant-signin` is
+counted (on while more `on` than `off` came): the specs run in parallel, each turning the env's switch on and off.
+`tests/instant-signin-wrong-record.spec.ts` (D982 piece 7) plants another address in a wallet's established records
+with `POST /__e2e/fingerprint-forge {address, chain, onChain}` (D1, and with `onChain` the mocked chain's entry
+recomputed from it; D1's guard trigger is lifted for that one write) and checks, on a profile that never held the
+wallet:
+- the stop: the window's planted line, then "Sign-in stopped"; the page's `unconfirmedAddresses` then `discard`;
+  `wallet_check_failed`; no session left;
+- the record `withdrawn` and the alerts (`GET /__e2e/security-events?appId=|scopeId=`);
+- the next sign-in shows no line for that chain and signs in normally;
+- Passport Home's withdrawal, with the listing routed to name the planted address.
+
+`tests/instant-signin-sweep.spec.ts` (the spec's "Tests for B") records every channel of every frame
+(`tests/surfaces.ts`: messages, storage, IndexedDB, URLs, console, the page's reads) during a sign-in held before the
+key. It finds no unconfirmed address outside the opted-in page's two events. An app that didn't opt in gets nothing on
+any surface. A canary on each channel proves the recorder (`test/surfaces.test.ts` unit-tests the scan). These
+Node-stack routes are the test stack's own; the Worker has none of them.
+
 Google is never contacted. In the browser, each test's context routes `accounts.google.com/o/oauth2/v2/auth`,
 `www.googleapis.com/oauth2/v3/certs` and `oauth2.googleapis.com/tokeninfo` to an OIDC stub (`src/google-stub.ts`)
 that takes exactly the popup's requests. The bundles are built with the flow in force, `'token_first'` (D270, on since

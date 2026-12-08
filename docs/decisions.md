@@ -30787,6 +30787,11 @@ From `next` @ `bd5c7796`; docs only, not merged.
   `instant-signin:resolve-disputed … --release` resolves and releases in one transaction (both audit lines), and
   `instant-signin:release '*'` (like `instant-signin:on`) releases every hold, the env's and every scope's: releasing
   only `*` would be undone at the next report while two scope holds are still fresh.
+- **2026-12-09, from PR 246's re-check:** no hold goes without the operator seeing it: `instant-signin:on` names the
+  holds it releases in its dry run and its result, and a `*` release's audit line names the holds removed, read inside
+  the same INSERT (before the DELETE). `resolve-disputed <scope> --release` is refused when the scope has no hold of
+  its own (its records were disputed only under `*`), at the dry count and in the write (every statement needs the
+  hold), so it never says "released" when nothing was: use `'*'` instead.
 - **2026-12-08, the API side of the Tech Lead's call recorded as D988 point 1** (the sign-in window shows early
   addresses for every app once the env's switch is on; a partner page gets them only from an app that opted in):
   GET /v1/app's vault read adds `instantSignin: true` (the env's switch alone) beside `earlyAddresses` (app and env),

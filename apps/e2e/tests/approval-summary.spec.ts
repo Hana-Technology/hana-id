@@ -114,8 +114,11 @@ test('warnings stay visible while the details are closed (an unlimited ERC-20 ap
   await login(page);
   const popup = await popupFor(page, 'approve', 'ethSignTx', evmTx({ to: TOKEN, value: 0n, data: call('approve(address,uint256)', SPENDER, 2n ** 256n - 1n) }));
   await expect(details(popup)).not.toHaveAttribute('open', '');
-  await expect(popup.locator('p.summary-warning.unlimited-spend')).toBeVisible();
-  await expect(popup.locator('p.summary-warning.unlimited-spend')).toContainText(`No limit. ${short(SPENDER)} (not checked by Journear) could take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later`);
+  // D978: TOKEN is a contract Journear doesn't know: the grant with no limit leads (review of PR 234), the "can't
+  // check" line is its bullet; both in view.
+  await expect(popup.locator('.danger-box p.risk-lead.summary-warning.unlimited-spend')).toBeVisible();
+  await expect(popup.locator('.danger-box p.risk-lead.summary-warning.unlimited-spend')).toContainText(`No limit. ${short(SPENDER)} (not checked by Journear) could take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later`);
+  await expect(popup.locator('.danger-box li.summary-warning.cannot-explain')).toBeVisible();
 });
 
 test('raw signing: folded like any other request, the red risk line in view (D810)', async ({ page, browserName }) => {
@@ -262,14 +265,17 @@ test('a sponsored action: the calls’ own summary and warnings, the fee line, t
   await expect(fee).toHaveText('Free. Sponsored by E2E Partner.');
   await expect(mainFee).toHaveCount(0);
 
-  // A token transfer, first time and later.
+  // A token transfer, first time and later. D978: TOKEN is a contract Journear doesn't know, so the transfer reads as
+  // what the call says, under the red "can't check" line.
+  const cantCheck = popup.locator('.danger-box p.risk-lead.summary-warning.cannot-explain');
   await injectSponsored(popup, subject({ authNonce: 0n }));
   await expect(headline).toHaveText(`Send 5,000,000 units of an unlisted token to ${short(RECIPIENT)}`);
   await expect(popup.locator('.warning-box p.risk-lead.account-setup')).toHaveText(setup);
-  await expect(popup.locator('.danger-box')).toHaveCount(0);
+  await expect(cantCheck).toContainText('Journear can’t check what this does.');
   await injectSponsored(popup, subject({ executeNonce: 1n }));
   await expect(headline).toHaveText(`Send 5,000,000 units of an unlisted token to ${short(RECIPIENT)}`);
-  await expect(popup.locator('.risk-box')).toHaveCount(0);
+  await expect(popup.locator('.warning-box')).toHaveCount(0);
+  await expect(cantCheck).toContainText('Journear can’t check what this does.');
 
   // The check-in's selector on a contract Journear doesn't know: the same red line as unsponsored, no name.
   await injectSponsored(popup, subject({ executeNonce: 1n, calls: [{ to: UNKNOWN_CONTRACT, value: 0n, data: '0x183ff085' }] }));
@@ -279,6 +285,7 @@ test('a sponsored action: the calls’ own summary and warnings, the fee line, t
   // An unlimited approve, first time: as alarming as unsponsored, plus the fee line and the setup note.
   await injectSponsored(popup, subject({ authNonce: 0n, calls: [{ to: TOKEN, value: 0n, data: call('approve(address,uint256)', SPENDER, 2n ** 256n - 1n) as `0x${string}` }] }));
   await expect(popup.locator('.danger-box p.risk-lead.summary-warning.unlimited-spend')).toContainText(`No limit. ${short(SPENDER)} (not checked by Journear) could take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later`);
+  await expect(popup.locator('.danger-box li.summary-warning.cannot-explain')).toBeVisible();
   await expect(popup.locator('.warning-box p.risk-lead.account-setup')).toHaveText(setup);
 
   // Another relayer than the build's: refused, no Approve.
@@ -421,14 +428,16 @@ test('screens for review', async ({ page, browserName }) => {
   await done(page, popup, 'many');
 
   // Mixed recipients (D814): a NEAR transaction has one receiver, so this uses a token's transfers: three to someone
-  // else, two to the user's own account, and one other call; grouped by recipient, others first.
+  // else, two to the user's own account, and one other call; grouped by recipient, others first. usdc.testnet isn't on
+  // Journear's list, so (D978, review of PR 234) the sends to the user's own account take an unknown call's place:
+  // after the sends to others, beside the other call, in the order of the bytes.
   const ft = (to: string, amount: string): NearAction => ({ type: 'functionCall', methodName: 'ft_transfer', args: new TextEncoder().encode(JSON.stringify({ receiver_id: to, amount })), gas: 30_000_000_000_000n, deposit: 1n });
   const mixed: NearAction[] = [ft('bob.testnet', '1000'), ft(near, '50'), ft('bob.testnet', '2000'), { type: 'functionCall', methodName: 'ping', args: new TextEncoder().encode('{}'), gas: 30_000_000_000_000n, deposit: 0n }, ft(near, '25'), ft('bob.testnet', '3000')];
   popup = await popupFor(page, 'mixed', 'nearSignTx', base64Encode(encodeNearTransaction({ signerId: near, publicKey: key, nonce: 12n, receiverId: 'usdc.testnet', blockHash: NEAR_BLOCK, actions: mixed })));
   await expect(popup.locator('p.summary-line')).toHaveText([
     'Send 6,000 units of the unlisted token usdc.testnet to bob.testnet in 3 transfers',
-    'Use usdc.testnet (ping)',
     'Send 75 units of the unlisted token usdc.testnet to your account in 2 transfers',
+    'Use usdc.testnet (ping)',
     'Journear doesn’t know this token (usdc.testnet), so it can’t tell what these units are worth. Check the amount in E2E Partner first.',
   ]);
   await shot(popup, 'near-mixed-recipients', browserName);

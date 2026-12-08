@@ -9,7 +9,7 @@ import { encodeNep413Message, evmTxSigningPayload, nearImplicitAccountId, parseE
 import { type DecodedApproval, decodeApprovalRequest, isRealTokenLine, parseFunctionSignature, shortId, summarizeApproval, summaryString } from '@hana-id/core/decode';
 import { CIRCLE_STELLAR_ISSUERS } from '@hana-id/core';
 import { Asset, Operation, xdr } from '@stellar/stellar-base';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { dom } from '../../src/auth/dom.ts';
 import { DETAILS_LABELS, MOVE_TEXT, WHY_LABEL, movementName, renderApproval } from '../../src/auth/render-approval.ts';
 import { NEAR_USER, functionCall, nearTxBytes, transfer } from '../../../core/test/near-fixtures.ts';
@@ -17,6 +17,13 @@ import { ATTACKER, OTHER, PASSPHRASE, TOKEN as SOROBAN_UNLISTED, USDC as LOOKALI
 import { CHECK_IN, CHECK_IN_DATA, SPONSOR_CHAINS, SPONSOR_ME, SPONSOR_NOW_MS, TOKEN as SPONSOR_TOKEN, calldata, sponsorSubject, sponsoredApproval, sponsoredCall } from '../../../core/test/evm-sponsored-fixture.ts';
 import { idProblems, jargonWatch, shownText } from './plain-words.ts';
 import { PARTNER } from './helpers.ts';
+import { KNOWN_EVM } from '../../../core/test/known-for-tests.ts';
+
+// D978: card rows only for a contract whose code Journear knows. KNOWN_EVM (verified on Base Sepolia), the sponsored
+// fixtures' token (verified on 31337) and nft.testnet (a listed NEAR collection) stand in for such contracts, so the
+// rows' rendering stays tested; UNLISTED, usdc.testnet and the Soroban token are contracts Journear doesn't know.
+vi.mock('../../../core/src/verified-contracts.ts', async (importOriginal) => (await import('../../../core/test/known-for-tests.ts')).withTestVerified(importOriginal));
+vi.mock('../../../core/src/known-tokens.ts', async (importOriginal) => (await import('../../../core/test/known-for-tests.ts')).withTestCollection(importOriginal));
 
 const ME = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
 const TO = '0x4444444444444444444444444444444444444444';
@@ -275,14 +282,15 @@ describe('the "What changes" card and the fold, by kind (D974)', () => {
   });
 
   it('an unlisted token send: "?" disc, units, its contract and its line stay in view', () => {
-    const el = render(evm({ to: UNLISTED, data: call('transfer(address,uint256)', TO, 5n) }), ME);
+    // A contract Journear knows (verified) that isn't on the token list; D978: on one it doesn't know, no card.
+    const el = render(evm({ to: KNOWN_EVM, data: call('transfer(address,uint256)', TO, 5n) }), ME);
     const move = el.querySelector('section.moves .move')!;
     expect(move.getAttribute('aria-label')).toBe(`You send 5 units of an unlisted token, to ${shortId(TO)}`);
     expect(move.querySelector('.tok')?.textContent).toBe('?');
     expect(move.querySelector('.name')?.textContent).toBe('Unlisted token');
     expect(move.querySelector('.amt-main')?.textContent).toBe('−5 units');
     expect(aboveFold(el)).toContain('Journear doesn’t know this token');
-    expect([...el.querySelectorAll(':scope > dl.id-rows dd')].map((d) => d.textContent)).toContain(UNLISTED);
+    expect([...el.querySelectorAll(':scope > dl.id-rows dd')].map((d) => d.textContent)).toContain(KNOWN_EVM);
   });
 
   it('an unlimited allowance: the red box leads; "You allow", "No limit", the spender whole in the card', () => {
@@ -364,14 +372,14 @@ describe('the "What changes" card and the fold, by kind (D974)', () => {
   });
 
   it('collectibles: "Collectible", its item, "−1"; every item of a collection: "No limit", and who can take them', () => {
-    const one = render(evm({ to: UNLISTED, data: call('safeTransferFrom(address,address,uint256)', ME, TO, 7n) }), ME);
+    const one = render(evm({ to: KNOWN_EVM, data: call('safeTransferFrom(address,address,uint256)', ME, TO, 7n) }), ME);
     const row = one.querySelector('section.moves .move')!;
     expect(row.getAttribute('aria-label')).toBe(`You send collectible 7, to ${shortId(TO)}`);
     expect(row.querySelector('.tok')?.textContent).toBe('#');
     expect(row.querySelector('.name')?.textContent).toBe(MOVE_TEXT.collectible);
     expect(row.querySelector('.move-sub')?.textContent).toBe('Item 7');
     expect(row.querySelector('.amt-main')?.textContent).toBe('−1');
-    const all = render(evm({ to: UNLISTED, data: call('setApprovalForAll(address,bool)', SPENDER, 1n) }), ME);
+    const all = render(evm({ to: KNOWN_EVM, data: call('setApprovalForAll(address,bool)', SPENDER, 1n) }), ME);
     expect(all.children[1]?.matches('.danger-box')).toBe(true);
     expect(all.querySelector('section.moves .move')?.getAttribute('aria-label')).toBe(`You allow all your collectibles, who can take them ${shortId(SPENDER)}`);
     expect(all.querySelector('section.moves .amt-main')?.textContent).toBe(MOVE_TEXT.noLimit);
@@ -419,8 +427,8 @@ describe('the "What changes" card and the fold, by kind (D974)', () => {
     ]);
     expect(idProblems(paths)).toEqual([]);
     // ft_transfer with NEAR attached: the tokens to carol, the NEAR to the token's program, each with its own row.
-    const ft = render(near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '5' }, 30_000_000_000_000n, 5n * 10n ** 24n)], 'usdc.testnet'), NEAR_USER);
-    expect(shape(ft)).toEqual([[MOVE_TEXT.out, '−5 units', `${MOVE_TEXT.to}: carol.testnet`, '−5', `${MOVE_TEXT.program}: usdc.testnet`]]);
+    const ft = render(near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: (5n * 10n ** 24n).toString() }, 30_000_000_000_000n, 5n * 10n ** 24n)], 'wrap.testnet'), NEAR_USER);
+    expect(shape(ft)).toEqual([[MOVE_TEXT.out, '−5', `${MOVE_TEXT.to}: carol.testnet`, '−5', `${MOVE_TEXT.program}: wrap.testnet`]]);
     // A sponsored batch of two transfers.
     const batch = render(sponsored([sponsoredCall(SPONSOR_TOKEN, calldata('transfer(address,uint256)', TO, 5n)), sponsoredCall(SPONSOR_TOKEN, calldata('transfer(address,uint256)', SPENDER, 1000n))]), SPONSOR_ME);
     expect(shape(batch)).toEqual([[MOVE_TEXT.out, '−5 units', `To: ${TO}`, '−1,000 units', `To: ${SPENDER}`]]);
@@ -430,7 +438,7 @@ describe('the "What changes" card and the fold, by kind (D974)', () => {
   });
 
   it('ft_transfer_call: its receiver is a program ("Program"); a one-time Permit2 transfer with no limit: no "now or later"', () => {
-    const call = render(near([functionCall('ft_transfer_call', { receiver_id: 'pool.testnet', amount: '5', msg: '' }, 30_000_000_000_000n, 1n)], 'usdc.testnet'), NEAR_USER);
+    const call = render(near([functionCall('ft_transfer_call', { receiver_id: 'pool.testnet', amount: '5', msg: '' }, 30_000_000_000_000n, 1n)], 'wrap.testnet'), NEAR_USER);
     expect(call.querySelector('section.moves dl.move-who dt')?.textContent).toBe(MOVE_TEXT.program);
     const once = render(typed({ types: { EIP712Domain: DOMAIN.filter((f) => f.name !== 'version'), PermitTransferFrom: ['permitted:TokenPermissions', 'spender:address', 'nonce:uint256', 'deadline:uint256'].map((f) => ({ name: f.split(':')[0], type: f.split(':')[1] })), TokenPermissions: ['token:address', 'amount:uint256'].map((f) => ({ name: f.split(':')[0], type: f.split(':')[1] })) }, primaryType: 'PermitTransferFrom', domain: { name: 'Permit2', chainId: 84532, verifyingContract: PERMIT2 }, message: { permitted: { token: USDC, amount: (2n ** 256n - 1n).toString() }, spender: SPENDER, nonce: '0', deadline: '1900000000' } }), ME);
     expect(once.querySelector('section.moves .amt-main')?.textContent).toBe(MOVE_TEXT.noLimit);

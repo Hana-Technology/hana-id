@@ -2,13 +2,20 @@
 // summary's text, which is unchanged; the window's short title (`summaryTitle`); a "can't check" line's reason as its
 // own field. Every kind the phase covers gets its rows; every other kind gets none.
 import { Asset, Operation, xdr } from '@stellar/stellar-base';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CIRCLE_STELLAR_ISSUERS, evmTxSigningPayload, parseEvmTxRequest } from '../src/index.ts';
 import { type ApprovalSummary, type DecodedApproval, type SummaryText, decodeApprovalRequest, isRealTokenLine, parseFunctionSignature, summarizeApproval, summaryString, summaryTitle, UNEXPLAINED_SUMMARY } from '../src/decode/index.ts';
 import { KeyPair } from '@near-js/crypto';
 import { NEAR_USER, addKey, fullAccessKey, functionCall, nearTxBytes, transfer } from './near-fixtures.ts';
 import { ATTACKER, OTHER, PASSPHRASE, TOKEN as SOROBAN_UNLISTED, USER, addSignerOp, addr, i128, invocation, invokeOp, sourceAuth, txBytes } from './stellar-fixtures.ts';
 import { CHECK_IN, CHECK_IN_DATA, SPONSOR_CHAINS, SPONSOR_ME, SPONSOR_NOW_MS, TOKEN as SPONSOR_TOKEN, calldata, sponsorSubject, sponsoredApproval, sponsoredCall } from './evm-sponsored-fixture.ts';
+import { KNOWN_EVM } from './known-for-tests.ts';
+
+// D978: rows only for a contract whose code Journear knows. KNOWN_EVM (verified on Base Sepolia), the sponsored
+// fixtures' token (verified on 31337) and nft.testnet (a listed NEAR collection) stand in for such contracts here, so
+// the rows' mechanics stay tested; UNLISTED and the other unlisted ids are contracts Journear doesn't know.
+vi.mock('../src/verified-contracts.ts', async (importOriginal) => (await import('./known-for-tests.ts')).withTestVerified(importOriginal));
+vi.mock('../src/known-tokens.ts', async (importOriginal) => (await import('./known-for-tests.ts')).withTestCollection(importOriginal));
 
 const APP = { kind: 'app' } as const;
 const ME = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
@@ -40,12 +47,17 @@ describe('movements (D974): exact rows for the phase-0 kinds', () => {
     expect(listed.movements).toEqual([{ direction: 'out', chain: 'evm', token: { kind: 'listed', symbol: 'USDC', id: BASE_SEPOLIA_USDC }, amount: '25', unit: 'USDC', counterparty: TO, basis: 'exact' }]);
     // The summary's text is unchanged: the real-token line is still there (the page folds it).
     expect(listed.lines.map((l) => summaryString(l, 'A'))).toEqual([`This is the real USDC token (${BASE_SEPOLIA_USDC}).`]);
-    const unlisted = sum(evm({ to: UNLISTED, data: call('transfer(address,uint256)', TO, 5n) }), ME);
-    expect(unlisted.movements).toEqual([{ direction: 'out', chain: 'evm', token: { kind: 'unlisted', id: UNLISTED }, amount: '5', unit: 'units', counterparty: TO, basis: 'exact' }]);
-    expect(sum(evm({ to: UNLISTED, data: call('transfer(address,uint256)', TO, 1n) }), ME).movements?.[0]?.unit).toBe('unit');
+    // A contract Journear knows that isn't on the token list (a verified contract): units.
+    const unlisted = sum(evm({ to: KNOWN_EVM, data: call('transfer(address,uint256)', TO, 5n) }), ME);
+    expect(unlisted.movements).toEqual([{ direction: 'out', chain: 'evm', token: { kind: 'unlisted', id: KNOWN_EVM }, amount: '5', unit: 'units', counterparty: TO, basis: 'exact' }]);
+    expect(sum(evm({ to: KNOWN_EVM, data: call('transfer(address,uint256)', TO, 1n) }), ME).movements?.[0]?.unit).toBe('unit');
     // Zero, or to the user's own account: no row.
-    expect(sum(evm({ to: UNLISTED, data: call('transfer(address,uint256)', TO, 0n) }), ME).movements).toBeUndefined();
-    expect(sum(evm({ to: UNLISTED, data: call('transfer(address,uint256)', ME, 5n) }), ME).movements).toBeUndefined();
+    expect(sum(evm({ to: KNOWN_EVM, data: call('transfer(address,uint256)', TO, 0n) }), ME).movements).toBeUndefined();
+    expect(sum(evm({ to: KNOWN_EVM, data: call('transfer(address,uint256)', ME, 5n) }), ME).movements).toBeUndefined();
+    // D978: a contract whose code Journear doesn't know: no card (its "transfer" is only its claim), the red line.
+    const unknown = sum(evm({ to: UNLISTED, data: call('transfer(address,uint256)', TO, 5n) }), ME);
+    expect(unknown.movements).toBeUndefined();
+    expect(unknown.warnings.map((w) => [w.level, w.code])).toEqual([['danger', 'cannot_explain']]);
   });
 
   it('an ERC-20 approve of a listed token: "allow", up to the amount or with no limit; never for an unlisted one (it may be a collectible)', () => {
@@ -68,13 +80,16 @@ describe('movements (D974): exact rows for the phase-0 kinds', () => {
     expect(sum(near([transfer(10n ** 24n), transfer(10n ** 24n)]), NEAR_USER).movements).toEqual([{ direction: 'out', chain: 'near', token: { kind: 'native', symbol: 'NEAR' }, amount: '2', unit: 'NEAR', counterparty: 'bob.testnet', basis: 'exact' }]);
     const ft = (receiver: string) => sum(near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '2500000000000000000000000' }, 30_000_000_000_000n, 1n)], receiver), NEAR_USER);
     expect(ft('wrap.testnet').movements).toEqual([{ direction: 'out', chain: 'near', token: { kind: 'listed', symbol: 'wNEAR', id: 'wrap.testnet' }, amount: '2.5', unit: 'wNEAR', counterparty: 'carol.testnet', basis: 'exact' }]);
-    expect(ft('usdc.testnet').movements).toEqual([{ direction: 'out', chain: 'near', token: { kind: 'unlisted', id: 'usdc.testnet' }, amount: '2,500,000,000,000,000,000,000,000', unit: 'units', counterparty: 'carol.testnet', basis: 'exact' }]);
+    // D978: a token contract not on Journear's list: no card (the amber "may move tokens" line instead).
+    expect(ft('usdc.testnet').movements).toBeUndefined();
+    expect(ft('usdc.testnet').warnings.map((w) => [w.level, w.code])).toEqual([['warning', 'may_move_tokens']]);
     // A larger deposit than the standard's one yoctoNEAR is a row of its own.
-    const both = sum(near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '5' }, 30_000_000_000_000n, 10n ** 24n)], 'usdc.testnet'), NEAR_USER);
+    const both = sum(near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: (5n * 10n ** 24n).toString() }, 30_000_000_000_000n, 10n ** 24n)], 'wrap.testnet'), NEAR_USER);
     expect(both.movements?.map((m) => [m.direction, m.unit, m.amount, m.counterparty])).toEqual([
-      ['out', 'units', '5', 'carol.testnet'],
-      ['out', 'NEAR', '1', 'usdc.testnet'],
+      ['out', 'wNEAR', '5', 'carol.testnet'],
+      ['out', 'NEAR', '1', 'wrap.testnet'],
     ]);
+    expect(sum(near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '5' }, 30_000_000_000_000n, 10n ** 24n)], 'usdc.testnet'), NEAR_USER).movements).toBeUndefined();
     // A call Journear reads (no "can't check" line): no card, whatever it attaches; the window reads as before.
     const call = sum(near([functionCall('add_message', { text: 'gm' }, 30_000_000_000_000n, 10n ** 23n)]), NEAR_USER);
     expect(call.warnings.some((w) => w.code === 'cannot_explain')).toBe(false);
@@ -132,9 +147,13 @@ describe('movements (D974): exact rows for the phase-0 kinds', () => {
     const from = sum(evm({ to: BASE_SEPOLIA_USDC, value: '0x1', data: call('transferFrom(address,address,uint256)', ME, SPENDER, 25_000_000n) }), ME);
     expect(summaryString(from.headline, 'A')).toContain('25 USDC');
     expect(from.movements).toBeUndefined();
-    const all = sum(evm({ to: UNLISTED, value: '0x1', data: call('setApprovalForAll(address,bool)', SPENDER, 1n) }), ME);
+    const all = sum(evm({ to: KNOWN_EVM, value: '0x1', data: call('setApprovalForAll(address,bool)', SPENDER, 1n) }), ME);
     expect(all.warnings.map((w) => w.code)).toContain('collection_operator');
     expect(all.movements).toBeUndefined();
+    // D978: on a collection Journear doesn't know, an unknown call's card: the coin it sends, "and maybe more".
+    const unknown = sum(evm({ to: UNLISTED, value: '0x1', data: call('setApprovalForAll(address,bool)', SPENDER, 1n) }), ME);
+    expect(unknown.warnings.map((w) => w.code)).toEqual(['collection_operator', 'cannot_explain']);
+    expect(unknown.movements).toEqual([{ direction: 'out', chain: 'evm', token: { kind: 'native', symbol: 'ETH' }, amount: 'less than 0.000001', unit: 'ETH', counterparty: UNLISTED, basis: 'exact', maybeMore: true, program: true }]);
   });
 
   it('typed data, messages, raw signing: never a row', () => {
@@ -248,26 +267,29 @@ describe('movements, the second pass (D974): more kinds, each complete or none',
   });
 
   it('EVM setApprovalForAll(true): every collectible of the collection, no limit; (false), a cancel: none', () => {
-    const on = sum(evm({ to: UNLISTED, data: call('setApprovalForAll(address,bool)', SPENDER, 1n) }), ME);
-    expect(on.movements).toEqual([{ direction: 'allow', chain: 'evm', token: { kind: 'collectible', id: UNLISTED, item: null }, amount: null, unit: 'items', counterparty: SPENDER, basis: 'exact', noLimit: true }]);
+    const on = sum(evm({ to: KNOWN_EVM, data: call('setApprovalForAll(address,bool)', SPENDER, 1n) }), ME);
+    expect(on.movements).toEqual([{ direction: 'allow', chain: 'evm', token: { kind: 'collectible', id: KNOWN_EVM, item: null }, amount: null, unit: 'items', counterparty: SPENDER, basis: 'exact', noLimit: true }]);
     expect(on.warnings.map((w) => [w.level, w.code])).toEqual([['danger', 'collection_operator']]);
-    expect(sum(evm({ to: UNLISTED, data: call('setApprovalForAll(address,bool)', SPENDER, 0n) }), ME).movements).toBeUndefined();
+    expect(sum(evm({ to: KNOWN_EVM, data: call('setApprovalForAll(address,bool)', SPENDER, 0n) }), ME).movements).toBeUndefined();
+    // D978: no collection is on Journear's list, so a real one gets no card (the red line), whatever the call.
+    expect(sum(evm({ to: UNLISTED, data: call('setApprovalForAll(address,bool)', SPENDER, 1n) }), ME).movements).toBeUndefined();
   });
 
   it('EVM collectible transfers from the user’s own account: ERC-721, ERC-1155 (how many) and a batch of up to five', () => {
-    const one = sum(evm({ to: UNLISTED, data: call('safeTransferFrom(address,address,uint256)', ME, TO, 7n) }), ME);
-    expect(one.movements).toEqual([{ direction: 'out', chain: 'evm', token: { kind: 'collectible', id: UNLISTED, item: '7' }, amount: '1', unit: 'item', counterparty: TO, basis: 'exact' }]);
+    const one = sum(evm({ to: KNOWN_EVM, data: call('safeTransferFrom(address,address,uint256)', ME, TO, 7n) }), ME);
+    expect(one.movements).toEqual([{ direction: 'out', chain: 'evm', token: { kind: 'collectible', id: KNOWN_EVM, item: '7' }, amount: '1', unit: 'item', counterparty: TO, basis: 'exact' }]);
     // ERC-1155: from, to, id, amount, then the bytes (an offset of five words, then length 0).
-    const some = sum(evm({ to: UNLISTED, data: call('safeTransferFrom(address,address,uint256,uint256,bytes)', ME, TO, 7n, 3n, 160n, 0n) }), ME);
-    expect(some.movements?.map((m) => [m.token, m.amount, m.unit])).toEqual([[{ kind: 'collectible', id: UNLISTED, item: '7' }, '3', 'items']]);
-    const batch = sum(evm({ to: UNLISTED, data: call('safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)', ME, TO, 160n, 256n, 352n, 2n, 7n, 8n, 2n, 1n, 2n, 0n) }), ME);
+    const some = sum(evm({ to: KNOWN_EVM, data: call('safeTransferFrom(address,address,uint256,uint256,bytes)', ME, TO, 7n, 3n, 160n, 0n) }), ME);
+    expect(some.movements?.map((m) => [m.token, m.amount, m.unit])).toEqual([[{ kind: 'collectible', id: KNOWN_EVM, item: '7' }, '3', 'items']]);
+    const batch = sum(evm({ to: KNOWN_EVM, data: call('safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)', ME, TO, 160n, 256n, 352n, 2n, 7n, 8n, 2n, 1n, 2n, 0n) }), ME);
     expect(batch.movements?.map((m) => [m.token.kind === 'collectible' ? m.token.item : null, m.amount])).toEqual([
       ['7', '1'],
       ['8', '2'],
     ]);
     // From someone else's account, or to the user's own: none.
-    expect(sum(evm({ to: UNLISTED, data: call('safeTransferFrom(address,address,uint256)', TO, ME, 7n) }), ME).movements).toBeUndefined();
-    expect(sum(evm({ to: UNLISTED, data: call('safeTransferFrom(address,address,uint256)', ME, ME, 7n) }), ME).movements).toBeUndefined();
+    expect(sum(evm({ to: KNOWN_EVM, data: call('safeTransferFrom(address,address,uint256)', TO, ME, 7n) }), ME).movements).toBeUndefined();
+    expect(sum(evm({ to: KNOWN_EVM, data: call('safeTransferFrom(address,address,uint256)', ME, ME, 7n) }), ME).movements).toBeUndefined();
+    expect(sum(evm({ to: UNLISTED, data: call('safeTransferFrom(address,address,uint256)', ME, TO, 7n) }), ME).movements).toBeUndefined();
   });
 
   it('typed data: an EIP-2612 permit or Permit2 allowance of a listed token, for the user’s own tokens on a named network; else none', () => {
@@ -295,7 +317,7 @@ describe('movements, the second pass (D974): more kinds, each complete or none',
       { direction: 'allow', chain: 'near', token: { kind: 'collectible', id: 'nft.testnet', item: '7' }, amount: '1', unit: 'item', counterparty: 'market.testnet', basis: 'exact' },
       { direction: 'out', chain: 'near', token: { kind: 'native', symbol: 'NEAR' }, amount: '0.01', unit: 'NEAR', counterparty: 'nft.testnet', basis: 'exact', program: true },
     ]);
-    const two = sum(near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '5' }, 30_000_000_000_000n, 1n), functionCall('ft_transfer', { receiver_id: 'dave.testnet', amount: '6' }, 30_000_000_000_000n, 1n)], 'usdc.testnet'), NEAR_USER);
+    const two = sum(near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: (5n * 10n ** 24n).toString() }, 30_000_000_000_000n, 1n), functionCall('ft_transfer', { receiver_id: 'dave.testnet', amount: (6n * 10n ** 24n).toString() }, 30_000_000_000_000n, 1n)], 'wrap.testnet'), NEAR_USER);
     expect(two.movements?.map((m) => [m.amount, m.counterparty])).toEqual([
       ['5', 'carol.testnet'],
       ['6', 'dave.testnet'],
@@ -303,11 +325,14 @@ describe('movements, the second pass (D974): more kinds, each complete or none',
     expect(sum(near([functionCall('storage_deposit', {}, 30_000_000_000_000n, 1_250_000_000_000_000_000_000n), functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '5' }, 30_000_000_000_000n, 1n)], 'usdc.testnet'), NEAR_USER).movements).toBeUndefined();
   });
 
-  it('Stellar: an account creation; a Soroban token transfer (listed or units) or approve (listed), its authorizations exactly that call; one unit is "unit"', () => {
+  it('Stellar: an account creation; a Soroban token transfer or approve (listed; D978: none for a contract Journear doesn’t know), its authorizations exactly that call; one unit is "unit"', () => {
     expect(sum(stellar([Operation.createAccount({ destination: OTHER, startingBalance: '2' })]), USER).movements).toEqual([{ direction: 'out', chain: 'stellar', token: { kind: 'native', symbol: 'XLM' }, amount: '2', unit: 'XLM', counterparty: OTHER, basis: 'exact' }]);
     const transfer = sum(stellar([invokeOp(TEST_USDC_SAC, 'transfer', [addr(USER), addr(OTHER), i128(25_000_000n)])]), USER);
     expect(transfer.movements).toEqual([{ direction: 'out', chain: 'stellar', token: { kind: 'listed', symbol: 'USDC', id: TEST_USDC_SAC }, amount: '2.5', unit: 'USDC', counterparty: OTHER, basis: 'exact' }]);
-    expect(sum(stellar([invokeOp(SOROBAN_UNLISTED, 'transfer', [addr(USER), addr(OTHER), i128(1n)])]), USER).movements).toEqual([{ direction: 'out', chain: 'stellar', token: { kind: 'unlisted', id: SOROBAN_UNLISTED }, amount: '1', unit: 'unit', counterparty: OTHER, basis: 'exact' }]);
+    // D978: a contract Journear doesn't know: no card, the red line.
+    const unknown = sum(stellar([invokeOp(SOROBAN_UNLISTED, 'transfer', [addr(USER), addr(OTHER), i128(1n)])]), USER);
+    expect(unknown.movements).toBeUndefined();
+    expect(unknown.warnings.map((w) => [w.level, w.code])).toEqual([['danger', 'cannot_explain']]);
     const approve = sum(stellar([invokeOp(TEST_USDC_SAC, 'approve', [addr(USER), addr(OTHER), i128(25_000_000n), xdr.ScVal.scvU32(5000)])]), USER);
     expect(approve.movements).toEqual([{ direction: 'allow', chain: 'stellar', token: { kind: 'listed', symbol: 'USDC', id: TEST_USDC_SAC }, amount: '2.5', unit: 'USDC', counterparty: OTHER, basis: 'exact' }]);
     expect(sum(stellar([invokeOp(SOROBAN_UNLISTED, 'approve', [addr(USER), addr(OTHER), i128(5n), xdr.ScVal.scvU32(5000)])]), USER).movements).toBeUndefined();
@@ -398,12 +423,12 @@ describe('movements, the review of PR 225: who each row goes to, programs, one-t
   });
 
   it('a program gets it: NEAR attached to a call, ft_transfer_call and nft_transfer_call; plain transfers go to an account', () => {
-    const ftWithNear = sum(near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '5' }, 30_000_000_000_000n, 5n * 10n ** 24n)], 'usdc.testnet'), NEAR_USER).movements;
+    const ftWithNear = sum(near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: (5n * 10n ** 24n).toString() }, 30_000_000_000_000n, 5n * 10n ** 24n)], 'wrap.testnet'), NEAR_USER).movements;
     expect(ftWithNear?.map((m) => [m.amount, m.unit, m.counterparty, m.program ?? false])).toEqual([
-      ['5', 'units', 'carol.testnet', false],
-      ['5', 'NEAR', 'usdc.testnet', true],
+      ['5', 'wNEAR', 'carol.testnet', false],
+      ['5', 'NEAR', 'wrap.testnet', true],
     ]);
-    const call = sum(near([functionCall('ft_transfer_call', { receiver_id: 'pool.testnet', amount: '5', msg: '' }, 30_000_000_000_000n, 1n)], 'usdc.testnet'), NEAR_USER).movements;
+    const call = sum(near([functionCall('ft_transfer_call', { receiver_id: 'pool.testnet', amount: '5', msg: '' }, 30_000_000_000_000n, 1n)], 'wrap.testnet'), NEAR_USER).movements;
     expect(call?.map((m) => [m.counterparty, m.program])).toEqual([['pool.testnet', true]]);
     const nft = sum(near([functionCall('nft_transfer_call', { receiver_id: 'market.testnet', token_id: '7', msg: '' }, 30_000_000_000_000n, 1n)], 'nft.testnet'), NEAR_USER).movements;
     expect(nft?.map((m) => [m.counterparty, m.program])).toEqual([['market.testnet', true]]);
@@ -423,11 +448,11 @@ describe('movements, the review of PR 225: who each row goes to, programs, one-t
 
   it('EVM collectible batch: more than five items, or a zero count: none', () => {
     const six = call('safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)', ME, TO, 160n, 384n, 608n, 6n, 1n, 2n, 3n, 4n, 5n, 6n, 6n, 1n, 1n, 1n, 1n, 1n, 1n, 0n);
-    expect(sum(evm({ to: UNLISTED, data: six }), ME).movements).toBeUndefined();
+    expect(sum(evm({ to: KNOWN_EVM, data: six }), ME).movements).toBeUndefined();
     const five = call('safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)', ME, TO, 160n, 352n, 544n, 5n, 1n, 2n, 3n, 4n, 5n, 5n, 1n, 1n, 1n, 1n, 1n, 0n);
-    expect(sum(evm({ to: UNLISTED, data: five }), ME).movements).toHaveLength(5);
+    expect(sum(evm({ to: KNOWN_EVM, data: five }), ME).movements).toHaveLength(5);
     const zero = call('safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)', ME, TO, 160n, 256n, 352n, 2n, 7n, 8n, 2n, 1n, 0n, 0n);
-    expect(sum(evm({ to: UNLISTED, data: zero }), ME).movements).toBeUndefined();
+    expect(sum(evm({ to: KNOWN_EVM, data: zero }), ME).movements).toBeUndefined();
   });
 
   it('Stellar: an operation from another account isn’t "You send"; Soroban from someone else’s account, or authorized for another call: none', () => {

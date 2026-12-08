@@ -29,6 +29,11 @@ import { PASSPHRASE, USER, addSignerOp, paymentOp, txBytes } from '../../../core
 import { idProblems, jargonWatch, shownText } from './plain-words.ts';
 import { shortId, summaryString } from '@hana-id/core/decode';
 import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, remoteWindow, resetDom } from './helpers.ts';
+import { KNOWN_EVM } from '../../../core/test/known-for-tests.ts';
+
+// D978: a call reads without the red "can't check" line only on a contract whose code Journear knows. KNOWN_EVM
+// (verified on Sepolia here) stands in for one in the layout tests below; TOKEN is a contract Journear doesn't know.
+vi.mock('../../../core/src/verified-contracts.ts', async (importOriginal) => (await import('../../../core/test/known-for-tests.ts')).withTestVerified(importOriginal));
 
 /** A public key computed here (never a literal in the source), for the full-key assertions. */
 const KEY9 = nearPublicKeyString(new Uint8Array(32).fill(9));
@@ -138,10 +143,10 @@ describe('the summary first, the details folded', () => {
 
 describe('warnings are never folded', () => {
   it('an unlimited approve: the red warning outside the closed details', () => {
-    const el = render(evm({ to: TOKEN, value: '0x0', data: approveData(2n ** 256n - 1n) }));
+    const el = render(evm({ to: KNOWN_EVM, value: '0x0', data: approveData(2n ** 256n - 1n) }));
     const w = el.querySelector('p.summary-warning.unlimited-spend');
     expect(w?.closest('.danger-box')?.classList.contains('jp-alert-danger')).toBe(true);
-    expect(shownText(w)).toContain(`No limit. ${shortId(SPENDER)} (not checked by Journear) could take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later`);
+    expect(shownText(w)).toContain(`No limit. ${shortId(SPENDER)} (not checked by Journear) could take all your tokens from ${shortId(KNOWN_EVM)} (an unlisted token), now or later`);
     expect(folded(w)).toBe(false);
     expect(details(el)?.open).toBe(false);
   });
@@ -322,12 +327,15 @@ describe('/approve: the page around the summary', () => {
     vi.useRealTimers();
   });
 
-  it('the account line and the test-app note stay in view; the Support ID folds', () => {
+  it('the test-app badge stays in view and the test-app note folds, after the account (2026-12-08); the Support ID folds', () => {
     win.message(request({ testApp: true, supportId: 'HANA-2750-G5HM' }), ENV.vaultOrigin, vault);
     expect(folded(document.querySelector('p.account'))).toBe(false);
-    const note = document.querySelector('p.note.test-app');
-    expect(note?.textContent).toBe(TEST_APP_NOTE);
-    expect(folded(note)).toBe(false);
+    expect(document.querySelector('p.note.test-app')).toBeNull();
+    const badge = document.querySelector('header .test-app-badge');
+    expect(folded(badge)).toBe(false);
+    const line = document.querySelector('p.test-app-details');
+    expect(line?.textContent).toBe(TEST_APP_NOTE);
+    expect(folded(line)).toBe(true);
     expect(folded(document.querySelector('p.support-id'))).toBe(true);
     expect(folded(document.querySelector('.summary-warning.unlimited-spend'))).toBe(false);
   });
@@ -491,7 +499,7 @@ describe('D859: addresses and keys in sentences: short there, whole once in thei
   const idRows = (el: Element) => [...(el.matches('dl.id-rows') ? [el] : []), ...el.querySelectorAll('dl.id-rows')].flatMap((dl) => [...dl.querySelectorAll('dt')].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]));
 
   it('one recipient: its short form in the sentence, the whole value in a "To" row right under it, in one piece (D876)', () => {
-    const el = render(evm({ to: TOKEN, value: '0x0', data: data('transfer(address,uint256)', SPENDER, 5n) }));
+    const el = render(evm({ to: KNOWN_EVM, value: '0x0', data: data('transfer(address,uint256)', SPENDER, 5n) }));
     expect(shownText(el.querySelector('h2.summary-headline'))).toBe(`Send 5 units of an unlisted token to ${shortId(SPENDER)}`);
     // D974: the "What changes" card right under the title holds it, in its "To" row.
     expect(el.children[1]?.matches('section.moves')).toBe(true);
@@ -523,7 +531,7 @@ describe('D859: addresses and keys in sentences: short there, whole once in thei
     const b = `0x1234${'6'.repeat(32)}abcd`;
     // The decoder writes them EIP-55 ("…abcD", "…aBcd"): short forms that differ only in letter case still look alike.
     expect(shortId(a)).toBe(shortId(b));
-    const el = render(evm({ to: TOKEN, value: '0x0', data: data('transferFrom(address,address,uint256)', a, b, 5n) }));
+    const el = render(evm({ to: KNOWN_EVM, value: '0x0', data: data('transferFrom(address,address,uint256)', a, b, 5n) }));
     const head = shownText(el.querySelector('h2.summary-headline'))!;
     expect(head).toBe('Move 5 units of an unlisted token from account 1 to account 2');
     expect(head).not.toContain(shortId(a));

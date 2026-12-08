@@ -114,10 +114,11 @@ test('warnings stay visible while the details are closed (an unlimited ERC-20 ap
   await login(page);
   const popup = await popupFor(page, 'approve', 'ethSignTx', evmTx({ to: TOKEN, value: 0n, data: call('approve(address,uint256)', SPENDER, 2n ** 256n - 1n) }));
   await expect(details(popup)).not.toHaveAttribute('open', '');
-  // D978: TOKEN is a contract Journear doesn't know: the red "can't check" line leads, the grant is its bullet.
-  await expect(popup.locator('.danger-box p.risk-lead.summary-warning.cannot-explain')).toBeVisible();
-  await expect(popup.locator('.danger-box li.summary-warning.unlimited-spend')).toBeVisible();
-  await expect(popup.locator('.danger-box li.summary-warning.unlimited-spend')).toContainText(`Lets ${short(SPENDER)} (not checked) take all your tokens from ${shortId(TOKEN)}`);
+  // D978: TOKEN is a contract Journear doesn't know: the grant with no limit leads (review of PR 234), the "can't
+  // check" line is its bullet; both in view.
+  await expect(popup.locator('.danger-box p.risk-lead.summary-warning.unlimited-spend')).toBeVisible();
+  await expect(popup.locator('.danger-box p.risk-lead.summary-warning.unlimited-spend')).toContainText(`No limit. ${short(SPENDER)} (not checked by Journear) could take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later`);
+  await expect(popup.locator('.danger-box li.summary-warning.cannot-explain')).toBeVisible();
 });
 
 test('raw signing: folded like any other request, the red risk line in view (D810)', async ({ page, browserName }) => {
@@ -283,8 +284,8 @@ test('a sponsored action: the calls’ own summary and warnings, the fee line, t
 
   // An unlimited approve, first time: as alarming as unsponsored, plus the fee line and the setup note.
   await injectSponsored(popup, subject({ authNonce: 0n, calls: [{ to: TOKEN, value: 0n, data: call('approve(address,uint256)', SPENDER, 2n ** 256n - 1n) as `0x${string}` }] }));
-  await expect(cantCheck).toContainText('Journear can’t check what this does.');
-  await expect(popup.locator('.danger-box li.summary-warning.unlimited-spend')).toContainText(`Lets ${short(SPENDER)} (not checked) take all your tokens from ${shortId(TOKEN)}`);
+  await expect(popup.locator('.danger-box p.risk-lead.summary-warning.unlimited-spend')).toContainText(`No limit. ${short(SPENDER)} (not checked by Journear) could take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later`);
+  await expect(popup.locator('.danger-box li.summary-warning.cannot-explain')).toBeVisible();
   await expect(popup.locator('.warning-box p.risk-lead.account-setup')).toHaveText(setup);
 
   // Another relayer than the build's: refused, no Approve.

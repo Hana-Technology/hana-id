@@ -579,7 +579,21 @@ function evmCall(chainId: number, tx: EvmCallInput, me: string): Draft {
   const d = evmCallReading(chainId, tx, me);
   // A reading that is already not explainable already has its red line (multicall, a long batch).
   if (tx.call === null || tx.to === null || !d.explainable || knownContract({ kind: 'evm', chainId }, tx.to)) return d;
-  return { ...d, warnings: [cannotTell('danger'), ...d.warnings], explainable: false, unknownCode: true };
+  return { ...d, warnings: withClaimLine(d.warnings, cannotTell('danger')), explainable: false, unknownCode: true };
+}
+
+/** The red grants that lead a box over a contract Journear doesn't know (review of PR 234). */
+const RED_GRANTS: ReadonlySet<SummaryWarningCode> = new Set(['unlimited_spend', 'collection_operator']);
+
+/**
+ * D978: a request's warnings with the "can't check" line of a contract whose code Journear doesn't know. After the
+ * review of PR 234 (the main session's recommendation, pending the Tech Lead's wording ok): a red grant the request
+ * makes ("No limit. … now or later.") comes first and leads the red box in full; the can't-check line follows (the
+ * page ranks the two alike and keeps this order). Without a red grant the line comes first, as an unknown call's.
+ */
+function withClaimLine(warnings: readonly SummaryWarning[], line: SummaryWarning): SummaryWarning[] {
+  const grants = warnings.filter((w) => w.level === 'danger' && RED_GRANTS.has(w.code));
+  return [...grants, line, ...warnings.filter((w) => !grants.includes(w))];
 }
 
 function evmCallReading(chainId: number, tx: EvmCallInput, me: string): Draft {
@@ -775,29 +789,38 @@ function sponsoredStep(chainId: number, c: DecodedEvmCallSite, d: Draft, me: str
   if (isDemoCheckInCall(chainId, c.to, c.data, c.value)) return step(3, false);
   if (!read || !c.call) return step(3);
   if (grant) return step(2);
-  const a = c.call.args;
+  const order = knownStepOrder(c.call, me);
+  // D978 (review of PR 234): on a contract whose code Journear doesn't know, what the function says it does can't lower
+  // its place: a send to someone else stays first, anything else takes an unknown call's place, and moves value.
+  if (d.unknownCode === true) return step(order[0] === 1 ? 1 : 3);
+  return step(...order);
+}
+
+/** A recognised call's place among a batch's steps, and whether it moves value, by what its function says it does. */
+function knownStepOrder(call: NonNullable<DecodedEvmCallSite['call']>, me: string): [order: number, value?: boolean] {
+  const a = call.args;
   const toMe = (i: number) => {
     const who = abiAddr(a[i]);
     return who !== null && sameEvm(who, me);
   };
-  switch (c.call.signature) {
+  switch (call.signature) {
     case 'transfer(address,uint256)':
-      return step(toMe(0) ? 5 : 1);
+      return [toMe(0) ? 5 : 1];
     case 'transferFrom(address,address,uint256)':
     case 'safeTransferFrom(address,address,uint256)':
     case 'safeTransferFrom(address,address,uint256,bytes)':
     case 'safeTransferFrom(address,address,uint256,uint256,bytes)':
     case 'safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)':
-      return step(toMe(1) ? 5 : 1);
+      return [toMe(1) ? 5 : 1];
     case 'withdraw(uint256)':
-      return step(4);
+      return [4];
     case 'approve(address,uint256)':
     case 'decreaseAllowance(address,uint256)':
     case 'setApprovalForAll(address,bool)':
       // Here only as a take-back (a grant has its warning above): moves nothing.
-      return step(6, false);
+      return [6, false];
     default:
-      return step(3);
+      return [3];
   }
 }
 
@@ -946,7 +969,7 @@ function typedData(decoded: Extract<DecodedApproval, { kind: 'eip712' }>, me: st
   // D978: a token's own permit is read by the contract it names (verifyingContract); one whose code Journear doesn't
   // know (or on no named network) can read the signature as it likes: an unknown signature's red line first.
   const permitOf = (s: ApprovalSummary): ApprovalSummary =>
-    chainId !== null && verifying !== null && knownContract({ kind: 'evm', chainId }, verifying) ? s : { ...s, warnings: [cannotTell('danger'), ...s.warnings], explainable: false };
+    chainId !== null && verifying !== null && knownContract({ kind: 'evm', chainId }, verifying) ? s : { ...s, warnings: withClaimLine(s.warnings, cannotTell('danger')), explainable: false };
 
   // EIP-2612: the token's own Permit, signed for its contract (the domain's verifyingContract).
   const typeCount = Object.keys(td.types).length;
@@ -1183,6 +1206,8 @@ interface OpSummary {
   readonly explainable: boolean;
   /** When not explainable: how strong its risk line is (amber unless said). */
   readonly risk?: RiskLevel;
+  /** D978: not explainable only because its token call's contract is one whose code Journear doesn't know. */
+  readonly unknownCode?: true;
 }
 
 /**
@@ -1283,7 +1308,9 @@ function stellarOp(passphrase: string, op: StellarOperation, me: string, warning
       const token = sorobanTokenCall(passphrase, f, me, warnings, 'send');
       // D978: a token call to a contract whose code Journear doesn't know is read, but not explained (red, as an
       // unknown call): its name is only the contract's claim.
-      let explainable = token !== null && knownContract({ kind: 'stellar', networkPassphrase: passphrase }, f.contract);
+      const knownCode = knownContract({ kind: 'stellar', networkPassphrase: passphrase }, f.contract);
+      let explainable = token !== null && knownCode;
+      let moreAuth = false;
       // The call is explained only when its authorizations hold exactly that call and nothing else: any other node is
       // said in a line of its own, and the request is then not explainable (its details start open).
       for (const auth of op.auth) {
@@ -1292,10 +1319,11 @@ function stellarOp(passphrase: string, op: StellarOperation, me: string, warning
         for (const inv of isCall ? root.subInvocations : [root]) {
           otherAuthorizations(passphrase, inv, me, warnings, extra);
           explainable = false;
+          moreAuth = true;
         }
       }
       // A contract call Journear can't summarise, or one that authorizes more: it could move value with no visible bound.
-      return { text: token ?? ['use the program ', code(f.contract, 'program'), ' (', code(f.function), ')'], explainable, ...(explainable ? {} : { risk: 'danger' as const }) };
+      return { text: token ?? ['use the program ', code(f.contract, 'program'), ' (', code(f.function), ')'], explainable, ...(explainable ? {} : { risk: 'danger' as const }), ...(token !== null && !knownCode && !moreAuth ? { unknownCode: true as const } : {}) };
     }
   }
 }
@@ -1604,7 +1632,12 @@ function stellarTxWith(decoded: Extract<DecodedApproval, { kind: 'stellar_tx' }>
   }
   if (tx.source !== me) lines.push(isMeStellar(tx.source, me) ? ['It is sent from ', ...stellarWho(tx.source, me, 'from'), '.'] : ['It is sent from the account ', code(tx.source, 'from'), '.']);
   if (env.envelope === 'fee_bump') lines.push(isMeStellar(env.feeSource, me) ? ['Your account pays the network fee for something sent from ', ...stellarWho(tx.source, me, 'from'), '.'] : ['The network fee is paid by ', code(env.feeSource, 'payer'), ', not your account.']);
-  if (risk) warnings.unshift(cannotTell(risk, ops.length > 1 ? 'Journear can’t read part of it' : undefined));
+  if (risk) {
+    const line = cannotTell(risk, ops.length > 1 ? 'Journear can’t read part of it' : undefined);
+    // D978: one token call whose only unknown is its contract: its own red grant (if any) leads, as on EVM.
+    if (ops.length === 1 && ops[0]?.unknownCode === true && !more.capped) warnings.splice(0, warnings.length, ...withClaimLine(warnings, line));
+    else warnings.unshift(line);
+  }
   if (hidden) warnings.push(stepsNotListed(ops.length, hidden.n, hidden.risk));
   const feeStroops = env.envelope === 'fee_bump' ? env.fee : tx.fee;
   return {
@@ -1638,7 +1671,12 @@ function stellarAuthWith(decoded: Extract<DecodedApproval, { kind: 'stellar_auth
   const more = capped(extra);
   if (more.capped) explainable = false;
   const what: SummaryText = root ?? (f.type === 'contractFn' ? ['approve using the program ', code(f.contract, 'program'), ' (', code(f.function), ')'] : ['approve creating a program']);
-  if (!explainable) warnings.unshift(cannotTell('danger', 'it approves an action Journear can’t read'));
+  if (!explainable) {
+    const line = cannotTell('danger', 'it approves an action Journear can’t read');
+    // D978: one token call whose only unknown is its contract: its own red grant (if any) leads, as on EVM.
+    if (root !== null && inv.subInvocations.length === 0 && !knownCode && !more.capped) warnings.splice(0, warnings.length, ...withClaimLine(warnings, line));
+    else warnings.unshift(line);
+  }
   return { headline: [APP, ' wants to ', ...what], lines: more.lines, fee: null, network: stellarNetwork(decoded.networkPassphrase), warnings, explainable };
 }
 
@@ -1752,7 +1790,10 @@ function nearAction(a: NearAction, receiver: string, me: string, warnings: Summa
       // NEP-141 fungible tokens and NEP-171/178 NFTs: their methods' meaning is the standard's (the contract can still lie).
       // D978: on a contract whose code Journear doesn't know (not on its reviewed list), the call is read as the
       // standard says, under the amber line a call it doesn't recognise gets for such a name (D810): never quieter.
-      if (NEAR_STANDARD_METHODS.has(method) && !knownContract({ kind: 'near', network }, receiver)) pushOnce(warnings, mayMoveTokens(receiver, method));
+      const unknownCode = NEAR_STANDARD_METHODS.has(method) && !knownContract({ kind: 'near', network }, receiver);
+      if (unknownCode) pushOnce(warnings, mayMoveTokens(receiver, method));
+      // And (review of PR 234) a send to yourself there takes an unknown call's place (3), not a refund's (5).
+      const mineAt = unknownCode ? 3 : 5;
       if ((method === 'ft_transfer' || method === 'ft_transfer_call') && typeof args.receiver_id === 'string' && isNearAccountId(args.receiver_id) && isAmount(args.amount)) {
         const to = args.receiver_id;
         // D860: a listed token by its symbol and decimals (Journear's list, never the contract's own metadata).
@@ -1764,11 +1805,11 @@ function nearAction(a: NearAction, receiver: string, me: string, warnings: Summa
         return {
           text,
           explainable: true,
-          step: { text, value, key: `ft|${receiver}|${method}|${to}`, order: to === me ? 5 : 1, sum: BigInt(args.amount), many: (n, sum) => ['send ', ...sent(sum), ' to ', ...nearWho(to, me), ` in ${n} transfers`] },
+          step: { text, value, key: `ft|${receiver}|${method}|${to}`, order: to === me ? mineAt : 1, sum: BigInt(args.amount), many: (n, sum) => ['send ', ...sent(sum), ' to ', ...nearWho(to, me), ` in ${n} transfers`] },
         };
       }
       if ((method === 'nft_transfer' || method === 'nft_transfer_call') && typeof args.receiver_id === 'string' && isNearAccountId(args.receiver_id) && isTokenId(args.token_id)) {
-        return same(['send the collectible ', code(args.token_id), ' from ', code(receiver, 'collection'), ' to ', ...nearWho(args.receiver_id, me)], args.receiver_id === me ? 5 : 1);
+        return same(['send the collectible ', code(args.token_id), ' from ', code(receiver, 'collection'), ' to ', ...nearWho(args.receiver_id, me)], args.receiver_id === me ? mineAt : 1);
       }
       if (method === 'nft_approve' && typeof args.account_id === 'string' && isNearAccountId(args.account_id) && isTokenId(args.token_id)) {
         warnings.push({ level: 'warning', code: 'spend_permission', text: [code(args.account_id, 'spender'), ' can take your collectible ', code(args.token_id), ' from ', code(receiver, 'collection'), ', until they’ve used it or you cancel it elsewhere.'], short: ['Lets ', code(args.account_id, 'spender'), ' take your collectible ', code(args.token_id)] });

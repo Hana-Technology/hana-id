@@ -158,9 +158,10 @@ test('a token transfer, first and later: the calls’ own summary, the setup not
 test('an unlimited approve on the first action: as alarming as unsponsored, plus the setup note', async ({ page, browserName }) => {
   await freshSession(page);
   const popup = await sponsoredWindow(page, 'approve', [UNLIMITED_APPROVE]);
-  // D978: on a contract Journear doesn't know, the red "can't check" line leads and the grant is its bullet.
-  await expect(popup.locator('.danger-box p.risk-lead.summary-warning.cannot-explain')).toHaveText(CANT_CHECK);
-  await expect(popup.locator('.danger-box li.summary-warning.unlimited-spend')).toContainText(`Lets ${short(SPENDER)} (not checked) take all your tokens from ${shortId(TOKEN)}`);
+  // D978 (after the review of PR 234): on a contract Journear doesn't know, the grant with no limit leads and the red
+  // "can't check" line is its bullet.
+  await expect(popup.locator('.danger-box p.risk-lead.summary-warning.unlimited-spend')).toContainText(`No limit. ${short(SPENDER)} (not checked by Journear) could take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later`);
+  await expect(popup.locator('.danger-box li.summary-warning.cannot-explain')).toBeVisible();
   await expect(popup.locator('.warning-box p.risk-lead.account-setup')).toHaveText(SETUP);
   await shot(popup, 'sponsored-approve-warning', browserName);
   await reject(popup);

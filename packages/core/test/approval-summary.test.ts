@@ -181,7 +181,7 @@ describe('EVM transactions', () => {
       const transfer = tokenCall(calldata('transfer(address,uint256)', TO, 5_000_000n), id);
       expect(headline(transfer)).toBe(`${APP} wants to send 5,000,000 units of an unlisted token to ${TO}`);
       const approve = tokenCall(calldata('approve(address,uint256)', SPENDER, UINT256_MAX), id);
-      expect(warnings(approve)).toEqual([UNKNOWN_CODE, ['danger', 'unlimited_spend', `No limit. ${SPENDER} (not checked by Journear) could take all your tokens from ${TOKEN_EVM} (an unlisted token), now or later. Approve only if you trust them completely.`]]);
+      expect(warnings(approve)).toEqual([['danger', 'unlimited_spend', `No limit. ${SPENDER} (not checked by Journear) could take all your tokens from ${TOKEN_EVM} (an unlisted token), now or later. Approve only if you trust them completely.`], UNKNOWN_CODE]);
       // Value sent with a call: the coin is named, the call still unknown.
       const paid = evmSummary({ to: TOKEN_EVM, data: '0xdeadbeef0000' }, id);
       expect(codes(paid)).toEqual(['cannot_explain']);
@@ -222,10 +222,10 @@ describe('EVM transactions', () => {
 
   it('approve of the max uint256, or of a practically unlimited amount: the red warning', () => {
     const max = tokenCall(calldata('approve(address,uint256)', SPENDER, UINT256_MAX));
-    expect(warnings(max)).toEqual([UNKNOWN_CODE, ['danger', 'unlimited_spend', `No limit. ${SPENDER} (not checked by Journear) could take all your tokens from ${TOKEN_EVM} (an unlisted token), now or later. Approve only if you trust them completely.`]]);
+    expect(warnings(max)).toEqual([['danger', 'unlimited_spend', `No limit. ${SPENDER} (not checked by Journear) could take all your tokens from ${TOKEN_EVM} (an unlisted token), now or later. Approve only if you trust them completely.`], UNKNOWN_CODE]);
     const huge = tokenCall(calldata('approve(address,uint256)', SPENDER, PRACTICALLY_UNLIMITED));
-    expect(codes(huge)).toEqual(['cannot_explain', 'unlimited_spend']);
-    expect(text(huge.warnings[1]!.text)).toMatch(/^No real limit\. /u);
+    expect(codes(huge)).toEqual(['unlimited_spend', 'cannot_explain']);
+    expect(text(huge.warnings[0]!.text)).toMatch(/^No real limit\. /u);
     expect(codes(tokenCall(calldata('approve(address,uint256)', SPENDER, PRACTICALLY_UNLIMITED - 1n)))).toEqual(['cannot_explain', 'spend_permission']);
   });
 
@@ -243,13 +243,13 @@ describe('EVM transactions', () => {
     // The same address on another chain isn't the verified contract.
     expect(text(tokenCall(calldata('approve(address,uint256)', BASE_SODAX, 1n)).warnings[1]!.text)).toContain('not checked by Journear');
     const zero = tokenCall(calldata('approve(address,uint256)', `0x${'0'.repeat(40)}`, UINT256_MAX));
-    expect(text(zero.warnings[1]!.text)).toContain(`0x${'0'.repeat(40)} (an address no one controls) could take all`);
+    expect(text(zero.warnings[0]!.text)).toContain(`0x${'0'.repeat(40)} (an address no one controls) could take all`);
   });
 
   it('increaseAllowance warns (a further amount, or no limit); decreaseAllowance doesn’t', () => {
     const inc = tokenCall(calldata('increaseAllowance(address,uint256)', SPENDER, 7n));
     expect(text(inc.warnings[1]!.text)).toContain('take a further 7 units');
-    expect(codes(tokenCall(calldata('increaseAllowance(address,uint256)', SPENDER, UINT256_MAX)))).toEqual(['cannot_explain', 'unlimited_spend']);
+    expect(codes(tokenCall(calldata('increaseAllowance(address,uint256)', SPENDER, UINT256_MAX)))).toEqual(['unlimited_spend', 'cannot_explain']);
     const dec = tokenCall(calldata('decreaseAllowance(address,uint256)', SPENDER, 7n));
     // D978: only the red line of a token Journear doesn't know; none on a listed one.
     expect(warnings(dec)).toEqual([UNKNOWN_CODE]);
@@ -259,7 +259,7 @@ describe('EVM transactions', () => {
 
   it('setApprovalForAll(true) is red; (false) is a revoke', () => {
     const on = tokenCall(calldata('setApprovalForAll(address,bool)', SPENDER, true));
-    expect(warnings(on)).toEqual([UNKNOWN_CODE, ['danger', 'collection_operator', `No limit. ${SPENDER} (not checked by Journear) could take all your collectibles from ${TOKEN_EVM}, now or later. Approve only if you trust them completely.`]]);
+    expect(warnings(on)).toEqual([['danger', 'collection_operator', `No limit. ${SPENDER} (not checked by Journear) could take all your collectibles from ${TOKEN_EVM}, now or later. Approve only if you trust them completely.`], UNKNOWN_CODE]);
     const off = tokenCall(calldata('setApprovalForAll(address,bool)', SPENDER, false));
     expect(warnings(off)).toEqual([UNKNOWN_CODE]);
     expect(headline(off)).toContain('cancel');
@@ -267,7 +267,7 @@ describe('EVM transactions', () => {
 
   it('permit as a transaction: the spend warning when the owner is the user', () => {
     const data = calldata('permit(address,address,uint256,uint256,uint8,bytes32,bytes32)', ME, SPENDER, UINT256_MAX, 1n, 27n, 1n, 2n);
-    expect(codes(tokenCall(data))).toEqual(['cannot_explain', 'unlimited_spend']);
+    expect(codes(tokenCall(data))).toEqual(['unlimited_spend', 'cannot_explain']);
     expect(codes(tokenCall(data, 8453, BASE_USDC))).toEqual(['unlimited_spend']);
     const theirs = calldata('permit(address,address,uint256,uint256,uint8,bytes32,bytes32)', TO, SPENDER, UINT256_MAX, 1n, 27n, 1n, 2n);
     expect(warnings(tokenCall(theirs))).toEqual([UNKNOWN_CODE]);
@@ -365,7 +365,7 @@ describe('EIP-712 typed data', () => {
     expect(codes(s)).toEqual(['cannot_explain', 'spend_permission']);
     expect(text(s.network!)).toBe('Sepolia (test network)');
     expect(s.explainable).toBe(false);
-    expect(codes(typed(permit(UINT256_MAX.toString())))).toEqual(['cannot_explain', 'unlimited_spend']);
+    expect(codes(typed(permit(UINT256_MAX.toString())))).toEqual(['unlimited_spend', 'cannot_explain']);
     const revoke = typed(permit('0'));
     expect(warnings(revoke)).toEqual([UNKNOWN_CODE]);
     expect(headline(revoke)).toContain('cancel');
@@ -383,7 +383,7 @@ describe('EIP-712 typed data', () => {
       domain: { name: 'Dai Stablecoin', version: '1', chainId: 1, verifyingContract: TOKEN_EVM },
       message: { holder: ME, spender: SPENDER, nonce: '0', expiry: '0', allowed: true },
     });
-    expect(codes(s)).toEqual(['cannot_explain', 'unlimited_spend']);
+    expect(codes(s)).toEqual(['unlimited_spend', 'cannot_explain']);
   });
 
   it('Permit2 PermitSingle: a pinned token’s amount, or no limit at uint160’s max', () => {
@@ -545,7 +545,7 @@ describe('Stellar', () => {
     expect(text(approve(10n).warnings[1]!.text)).toContain(`${OTHER} (not checked by Journear) can take up to 10`);
     expect(warnings(approve(0n))).toEqual([UNKNOWN_CODE]);
     expect(headline(approve(0n))).toContain('cancel');
-    expect(text(approve(2n ** 127n - 1n).warnings[1]!.text)).toMatch(/^No limit\. /u);
+    expect(text(approve(2n ** 127n - 1n).warnings[0]!.text)).toMatch(/^No limit\. /u);
   });
 
   it('any other Soroban call can’t be explained; an approval deep in its authorizations still warns', () => {
@@ -934,7 +934,7 @@ describe('review: EVM and typed data (M1, L2, I1)', () => {
 
   it('long raw amounts carry thousands separators; a pinned token over a trillion is no practical limit', () => {
     expect(text(tokenCall(calldata('approve(address,uint256)', SPENDER, 1234567n)).warnings[1]!.text)).toContain('1,234,567 units');
-    expect(codes(tokenCall(calldata('approve(address,uint256)', SPENDER, 10n ** 27n)))).toEqual(['cannot_explain', 'unlimited_spend']);
+    expect(codes(tokenCall(calldata('approve(address,uint256)', SPENDER, 10n ** 27n)))).toEqual(['unlimited_spend', 'cannot_explain']);
     expect(codes(tokenCall(calldata('approve(address,uint256)', SPENDER, 10n ** 27n - 1n)))).toEqual(['cannot_explain', 'spend_permission']);
     expect(codes(tokenCall(calldata('approve(address,uint256)', BASE_SODAX, 10n ** 18n + 1n), 8453, BASE_USDC))).toEqual(['unlimited_spend']);
     expect(codes(tokenCall(calldata('approve(address,uint256)', BASE_SODAX, 10n ** 18n), 8453, BASE_USDC))).toEqual(['spend_permission']);
@@ -1274,7 +1274,7 @@ describe('D810 with D814: the risk lines of requests that leave things out, at t
     for (const s of [tokenCall(calldata('approve(address,uint256)', SPENDER, UINT256_MAX)), tokenCall('0xdeadbeef'), summarizeApproval(decodeApprovalRequest({ kind: 'raw', chain: 'evm', address: ME, context: {}, bytes: new Uint8Array(32) }), { address: ME })]) {
       for (const w of s.warnings.filter((x) => x.level === 'danger')) expect(w.short?.length, w.code).toBeGreaterThan(0);
     }
-    expect(text(tokenCall(calldata('approve(address,uint256)', SPENDER, UINT256_MAX)).warnings[1]!.short!)).toBe(`Lets ${SPENDER} (not checked) take all your tokens from ${TOKEN_EVM} (an unlisted token)`);
+    expect(text(tokenCall(calldata('approve(address,uint256)', SPENDER, UINT256_MAX)).warnings[0]!.short!)).toBe(`Lets ${SPENDER} (not checked) take all your tokens from ${TOKEN_EVM} (an unlisted token)`);
   });
 });
 
@@ -1348,7 +1348,7 @@ describe('review of 5ef13452: control keys in full, spenders marked, sums, direc
   });
 
   it('a spender bullet keeps the whole address and says when it isn’t verified', () => {
-    expect(text(tokenCall(calldata('approve(address,uint256)', SPENDER, UINT256_MAX)).warnings[1]!.short!)).toBe(`Lets ${SPENDER} (not checked) take all your tokens from ${TOKEN_EVM} (an unlisted token)`);
+    expect(text(tokenCall(calldata('approve(address,uint256)', SPENDER, UINT256_MAX)).warnings[0]!.short!)).toBe(`Lets ${SPENDER} (not checked) take all your tokens from ${TOKEN_EVM} (an unlisted token)`);
   });
 
   it('a path payment’s coin counts toward the largest amount to others', () => {

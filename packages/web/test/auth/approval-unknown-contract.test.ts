@@ -50,15 +50,26 @@ describe('D978: the window for a recognised function on a contract Journear does
     expect(raw.querySelector('.danger-box .risk-lead.cannot-explain')?.textContent?.trim()).toBe(RED_LEAD);
   });
 
-  it('a grant on an unknown contract: the red line leads, the grant is its bullet, still in view', () => {
-    const el = render(evm(UNKNOWN, call('setApprovalForAll(address,bool)', SPENDER, 1n)), ME);
-    const red = el.children[1]!;
-    expect(red.querySelector('.risk-lead')?.classList.contains('cannot-explain')).toBe(true);
-    expect(shownText(red.querySelector('.summary-warning.collection-operator'))).toContain(`Lets ${shortId(SPENDER)} (not checked) take all your collectibles from ${shortId(UNKNOWN)}`);
-    // Who gets the permission is whole, in its own row, in view (D859).
-    expect(aboveFold(el)).toContain(`Who gets the permission${SPENDER}`);
-    expect(idProblems(el)).toEqual([]);
-    expect(el.querySelector('section.moves')).toBeNull();
+  it('a grant with no limit on an unknown contract (review of PR 234): the grant leads the red box in full, the can’t-check line is its bullet; a bounded one: the red line leads', () => {
+    for (const [data, cls, lead] of [
+      [call('setApprovalForAll(address,bool)', SPENDER, 1n), 'collection-operator', `No limit. ${shortId(SPENDER)} (not checked by Journear) could take all your collectibles from ${shortId(UNKNOWN)}, now or later. Approve only if you trust them completely.`],
+      [call('approve(address,uint256)', SPENDER, 2n ** 256n - 1n), 'unlimited-spend', `No limit. ${shortId(SPENDER)} (not checked by Journear) could take all your tokens from ${shortId(UNKNOWN)} (an unlisted token), now or later. Approve only if you trust them completely.`],
+    ] as const) {
+      const el = render(evm(UNKNOWN, data), ME);
+      const red = el.children[1]!;
+      expect(red.matches('.danger-box')).toBe(true);
+      expect(red.querySelector('.risk-lead')?.classList.contains(cls)).toBe(true);
+      expect(shownText(red.querySelector('.risk-lead'))).toContain(lead);
+      expect(shownText(red.querySelector('ul.risk-more li.cannot-explain'))).toBe('Journear can’t check what it does');
+      // One red box (D814); who gets the permission whole, in its own row, in view (D859).
+      expect(el.querySelectorAll('.danger-box')).toHaveLength(1);
+      expect(aboveFold(el)).toContain(`Who gets the permission${SPENDER}`);
+      expect(idProblems(el)).toEqual([]);
+      expect(el.querySelector('section.moves')).toBeNull();
+    }
+    const bounded = render(evm(UNKNOWN, call('approve(address,uint256)', SPENDER, 5n)), ME);
+    expect(bounded.querySelector('.danger-box .risk-lead')?.classList.contains('cannot-explain')).toBe(true);
+    expect(bounded.querySelector('.warning-box .risk-lead')?.classList.contains('spend-permission')).toBe(true);
   });
 
   it('the listed token is unchanged: no red box, its card', () => {

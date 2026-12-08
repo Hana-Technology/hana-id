@@ -21,6 +21,7 @@ const UNKNOWN = '0x1111111111111111111111111111111111111111';
 /** Circle's USDC on Base Sepolia: on Journear's reviewed list (D860). */
 const LISTED = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
 /** Sodax's asset manager on Base (8453): a verified contract, not a token. */
+const ANOTHER_PROGRAM = '0x2222222222222222222222222222222222222222' as const;
 const VERIFIED_BASE = '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3';
 const MAX = 2n ** 256n - 1n;
 const ONE_ETH = 10n ** 18n;
@@ -76,8 +77,10 @@ describe('D978: every function Journear recognises, on a listed token, a verifie
     for (const value of [0n, ONE_ETH]) {
       const known = sum(evm(UNKNOWN, data, value));
       const raw = sum(evm(UNKNOWN, unrecognised(data), value));
+      // Red first: the can't-check line, or (review of PR 234) a red grant the call makes, with the line right after it.
       expect(known.warnings[0]?.level, sig).toBe('danger');
-      expect(known.warnings[0]?.code, sig).toBe('cannot_explain');
+      const at = known.warnings.findIndex((w) => w.code === 'cannot_explain');
+      expect(known.warnings.slice(0, at).every((w) => w.level === 'danger' && (w.code === 'unlimited_spend' || w.code === 'collection_operator')), sig).toBe(true);
       expect(known.explainable, sig).toBe(false);
       // Exactly one red "can't check" line.
       expect(known.warnings.filter((w) => w.code === 'cannot_explain')).toHaveLength(1);
@@ -110,10 +113,10 @@ describe('D978: every function Journear recognises, on a listed token, a verifie
     expect(caution(sum(evm(UNKNOWN, '0xdeadbeef')))).toBe(caution(s));
   });
 
-  it('a reading’s own warnings stay, after the red line: a spend permission, no limit, a whole collection', () => {
+  it('a reading’s own warnings stay: a spend permission after the red line; no limit and a whole collection before it (review of PR 234)', () => {
     expect(codes(sum(evm(UNKNOWN, CALLS['approve(address,uint256)'] as string)))).toEqual([['danger', 'cannot_explain'], ['warning', 'spend_permission']]);
-    expect(codes(sum(evm(UNKNOWN, fn('approve(address,uint256)', [SPENDER, MAX]))))).toEqual([['danger', 'cannot_explain'], ['danger', 'unlimited_spend']]);
-    expect(codes(sum(evm(UNKNOWN, CALLS['setApprovalForAll(address,bool)'] as string)))).toEqual([['danger', 'cannot_explain'], ['danger', 'collection_operator']]);
+    expect(codes(sum(evm(UNKNOWN, fn('approve(address,uint256)', [SPENDER, MAX]))))).toEqual([['danger', 'unlimited_spend'], ['danger', 'cannot_explain']]);
+    expect(codes(sum(evm(UNKNOWN, CALLS['setApprovalForAll(address,bool)'] as string)))).toEqual([['danger', 'collection_operator'], ['danger', 'cannot_explain']]);
     // The listed token's reading is unchanged: the amber permission alone, and its card row.
     const listed = sum(evm(LISTED, CALLS['approve(address,uint256)'] as string));
     expect(codes(listed)).toEqual([['warning', 'spend_permission']]);
@@ -193,6 +196,7 @@ describe('D978: a sponsored batch', () => {
 
   it('several calls: one red line for the batch; a grant and a transfer keep their lines and their place', () => {
     const s = sponsored([sponsoredCall(UNKNOWN, calldata('approve(address,uint256)', SPENDER, MAX)), sponsoredCall(UNKNOWN, calldata('transfer(address,uint256)', TO, 5n))]);
+    // A batch keeps its one red line first (only a single call's own grant leads: review of PR 234).
     expect(codes(s)).toEqual([['danger', 'cannot_explain'], ['danger', 'unlimited_spend']]);
     expect(s.lines.map(text)).toEqual([
       `Send 5 units of an unlisted token to ${TO}. Journear doesn’t know this token (${UNKNOWN}), so it can’t tell what 5 units are worth. Check the amount in App first.`,
@@ -205,6 +209,58 @@ describe('D978: a sponsored batch', () => {
     const s = sponsored([sponsoredCall(UNKNOWN, calldata('transfer(address,uint256)', TO, 5n)), sponsoredCall(UNKNOWN, '0xdeadbeef')]);
     expect(codes(s)).toEqual([['danger', 'cannot_explain']]);
     expect(s.warnings[0]!.reason?.map((p) => (typeof p === 'string' ? p : '')).join('')).toBe('Journear can’t read part of it');
+  });
+});
+
+describe('D978, review of PR 234: in a sponsored batch a recognised call on an unknown contract takes an unknown call’s place', () => {
+  const sponsored = (calls: ReturnType<typeof sponsoredCall>[]) => sum(decodeApprovalRequest(sponsoredApproval(sponsorSubject({ calls })), { sponsorChains: SPONSOR_CHAINS, nowMs: SPONSOR_NOW_MS }), SPONSOR_ME);
+  const c = (n: number) => `0x${n.toString(16).padStart(40, '0')}` as `0x${string}`;
+  const hidden = (s: ApprovalSummary) => s.warnings.find((w) => w.code === 'steps_not_listed')?.level ?? 'none';
+  const RANK: Readonly<Record<string, number>> = { none: 0, warning: 1, danger: 2 };
+  /** Which calls (by their contract, each call its own) a summary's lines name. */
+  const shown = (s: ApprovalSummary, n: number) => {
+    const all = s.lines.map(text).join('\n').toLowerCase();
+    return Array.from({ length: n }, (_, i) => all.includes(c(0xa1 + i).toLowerCase()));
+  };
+  // Calls that neither grant nor send to someone else: their reading on an unknown contract is an unknown call's place.
+  const quiet = (): `0x${string}`[] => [
+    calldata('transfer(address,uint256)', SPONSOR_ME, 5n),
+    calldata('transferFrom(address,address,uint256)', TO, SPONSOR_ME, 5n),
+    calldata('safeTransferFrom(address,address,uint256)', TO, SPONSOR_ME, 7n),
+    calldata('withdraw(uint256)', 5n),
+    calldata('decreaseAllowance(address,uint256)', SPENDER, 5n),
+    calldata('setApprovalForAll(address,bool)', SPENDER, 0n),
+    calldata('deposit()'),
+  ];
+  const variants = (datas: readonly `0x${string}`[]) => {
+    const known = sponsored(datas.map((d, i) => sponsoredCall(c(0xa1 + i), d)));
+    const raw = sponsored(datas.map((d, i) => sponsoredCall(c(0xa1 + i), unrecognised(d.length >= 10 ? d : `${d}00000000`) as `0x${string}`)));
+    return { known, raw };
+  };
+
+  it('the reported case: two unknown calls, then transfers to yourself and a decreaseAllowance: the same steps shown, the hidden-steps line red', () => {
+    const datas: `0x${string}`[] = ['0xdeadbeef', '0xdeadbeef', calldata('transfer(address,uint256)', SPONSOR_ME, 5n), calldata('transfer(address,uint256)', SPONSOR_ME, 6n), calldata('decreaseAllowance(address,uint256)', SPENDER, 5n)];
+    const { known, raw } = variants(datas);
+    expect(hidden(raw)).toBe('danger');
+    expect(hidden(known)).toBe('danger');
+    expect(shown(known, 5)).toEqual(shown(raw, 5));
+  });
+
+  it('300 random batches of 2 to 7 calls: the hidden-steps line never quieter; with no grant or send to someone else, the same steps shown', () => {
+    let seed = 0x2545f491;
+    const rand = (n: number): number => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed % n;
+    };
+    const loud = (): `0x${string}`[] => [calldata('transfer(address,uint256)', TO, 5n), calldata('approve(address,uint256)', SPENDER, MAX), calldata('setApprovalForAll(address,bool)', SPENDER, 1n), calldata('increaseAllowance(address,uint256)', SPENDER, 5n), '0xdeadbeef'];
+    for (let i = 0; i < 300; i++) {
+      const onlyQuiet = i % 2 === 0;
+      const pool = onlyQuiet ? quiet() : [...quiet(), ...loud()];
+      const datas = Array.from({ length: 2 + rand(6) }, () => pool[rand(pool.length)]!);
+      const { known, raw } = variants(datas);
+      expect(RANK[hidden(known)], `${i}: ${datas.join(' ')}`).toBeGreaterThanOrEqual(RANK[hidden(raw)]!);
+      if (onlyQuiet) expect(shown(known, datas.length), `${i}: ${datas.join(' ')}`).toEqual(shown(raw, datas.length));
+    }
   });
 });
 
@@ -263,9 +319,9 @@ describe('D978: typed data', () => {
   it('an EIP-2612 or DAI permit read by a contract Journear doesn’t know: the red line first, its permission after; never quieter than typed data it can’t read', () => {
     const cases: [ApprovalSummary, readonly (readonly [string, string])[]][] = [
       [typed(permit(UNKNOWN, '1000')), [['danger', 'cannot_explain'], ['warning', 'spend_permission']]],
-      [typed(permit(UNKNOWN, MAX.toString())), [['danger', 'cannot_explain'], ['danger', 'unlimited_spend']]],
+      [typed(permit(UNKNOWN, MAX.toString())), [['danger', 'unlimited_spend'], ['danger', 'cannot_explain']]],
       [typed(permit(UNKNOWN, '0')), [['danger', 'cannot_explain']]],
-      [typed(dai(UNKNOWN)), [['danger', 'cannot_explain'], ['danger', 'unlimited_spend']]],
+      [typed(dai(UNKNOWN)), [['danger', 'unlimited_spend'], ['danger', 'cannot_explain']]],
       // No network named: the listed token can't be matched, so it is a contract Journear doesn't know.
       [typed(permit(LISTED, '1000', null)), [['danger', 'cannot_explain'], ['warning', 'spend_permission']]],
     ];
@@ -313,6 +369,22 @@ describe('D978: NEAR standard methods', () => {
     expect(near('evil.testnet', method, args, 10n ** 24n).movements).toBeUndefined();
   });
 
+  it('review of PR 234: several actions: a standard method sending to yourself on an unknown contract takes an unknown call’s place', () => {
+    const tx = (methods: readonly [string, object][]) =>
+      sum(decodeApprovalRequest({ kind: 'near_tx', chain: 'near', address: NEAR_USER, context: { nearNetwork: 'testnet' }, bytes: nearTxBytes(methods.map(([m, a]) => functionCall(m, a, 30_000_000_000_000n, 1n)), { receiver: 'evil.testnet' }) }), NEAR_USER);
+    const mine: [string, object][] = [['ft_transfer', { receiver_id: NEAR_USER, amount: '5' }], ['nft_transfer', { receiver_id: NEAR_USER, token_id: '7' }]];
+    const others: [string, object][] = [['collect_a', {}], ['collect_b', {}], ['collect_c', {}]];
+    const known = tx([...mine, ...others]);
+    const raw = tx([['do_ft', { receiver_id: NEAR_USER, amount: '5' }], ['do_nft', { receiver_id: NEAR_USER, token_id: '7' }], ...others]);
+    const firstTwo = (s: ApprovalSummary) => s.lines.slice(0, 2).map(text).join(' ');
+    expect(firstTwo(raw)).toContain('do_ft');
+    expect(firstTwo(known)).not.toContain('collect_');
+    const steps = (x: ApprovalSummary) => x.lines.map(text).findIndex((l) => l.startsWith('…and'));
+    expect(steps(known)).toBe(steps(raw));
+    expect(known.warnings.find((w) => w.code === 'steps_not_listed')?.level).toBe('danger');
+    expect(known.lines.map(text).some((l) => l.includes('collect_c'))).toBe(raw.lines.map(text).some((l) => l.includes('collect_c')));
+  });
+
   it('on a listed token (wrap.testnet) a standard transfer is unchanged: no line, its card row', () => {
     const s = near('wrap.testnet', 'ft_transfer', { receiver_id: 'carol.testnet', amount: (5n * 10n ** 24n).toString() });
     expect(s.warnings).toEqual([]);
@@ -358,6 +430,36 @@ describe('D978: Soroban token calls (SEP-41)', () => {
     expect(entry(SOROBAN_UNKNOWN).explainable).toBe(false);
     expect(entry(TEST_USDC_SAC).warnings).toEqual([]);
     expect(entry(TEST_USDC_SAC).explainable).toBe(true);
+  });
+});
+
+describe('review of PR 234: on a contract Journear doesn’t know, a red grant leads the box and the can’t-check line follows; nowhere else', () => {
+  const I128_MAX = (1n << 127n) - 1n;
+  const unlimitedApprove = (contract: string) => soroban(contract, 'approve', [addr(USER), addr(OTHER), i128(I128_MAX), xdr.ScVal.scvU32(5000)]);
+  it('an unlimited approve, an EIP-2612 or DAI permit with no limit, a whole collection, a Soroban approve with no limit', () => {
+    const cases: [string, ApprovalSummary][] = [
+      ['approve', sum(evm(UNKNOWN, fn('approve(address,uint256)', [SPENDER, MAX])))],
+      ['setApprovalForAll', sum(evm(UNKNOWN, CALLS['setApprovalForAll(address,bool)'] as string))],
+      ['EIP-2612', typed(permit(UNKNOWN, MAX.toString()))],
+      ['DAI', typed(dai(UNKNOWN))],
+      ['Soroban approve', unlimitedApprove(SOROBAN_UNKNOWN)],
+      ['Soroban authorization', sum(decodeApprovalRequest({ kind: 'stellar_auth_entry', chain: 'stellar', address: USER, context: { networkPassphrase: PASSPHRASE }, bytes: authPreimageBytes(invocation(SOROBAN_UNKNOWN, 'approve', [addr(USER), addr(OTHER), i128(I128_MAX), xdr.ScVal.scvU32(5000)])) }), USER)],
+    ];
+    for (const [what, s] of cases) {
+      expect(s.warnings[0]?.level, what).toBe('danger');
+      expect(['unlimited_spend', 'collection_operator'], what).toContain(s.warnings[0]?.code);
+      expect(text(s.warnings[0]!.text), what).toMatch(/^No (real )?limit\. /u);
+      expect(s.warnings[1], what).toMatchObject({ level: 'danger', code: 'cannot_explain' });
+      expect(s.explainable, what).toBe(false);
+    }
+  });
+  it('elsewhere the can’t-check line still comes first: a sponsored batch, a Stellar transaction with an unreadable step, a listed asset’s approve beside an unknown call', () => {
+    const batch = sum(decodeApprovalRequest(sponsoredApproval(sponsorSubject({ calls: [sponsoredCall(ANOTHER_PROGRAM, '0xdeadbeef'), sponsoredCall(UNKNOWN, fn('approve(address,uint256)', [SPENDER, MAX]) as `0x${string}`)] })), { sponsorChains: SPONSOR_CHAINS, nowMs: SPONSOR_NOW_MS }), SPONSOR_ME);
+    expect(batch.warnings[0]?.code).toBe('cannot_explain');
+    const two = sum(decodeApprovalRequest({ kind: 'stellar_tx', chain: 'stellar', address: USER, context: { networkPassphrase: PASSPHRASE }, bytes: txBytes([invokeOp(TEST_USDC_SAC, 'approve', [addr(USER), addr(OTHER), i128(I128_MAX), xdr.ScVal.scvU32(5000)]), invokeOp(SOROBAN_UNKNOWN, 'drain', [addr(USER)])]) }), USER);
+    expect(two.warnings.map((w) => w.code).slice(0, 2)).toEqual(['cannot_explain', 'unlimited_spend']);
+    // The listed asset's own approve with no limit: the grant alone, as before.
+    expect(codes(unlimitedApprove(TEST_USDC_SAC))).toEqual([['danger', 'unlimited_spend']]);
   });
 });
 

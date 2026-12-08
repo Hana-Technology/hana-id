@@ -1366,7 +1366,10 @@ function withRows(d: Dom, book: IdBook, el: HTMLElement, refs: readonly IdRef[])
 }
 
 /** Ranks in the boxes (D814): control, unreadable, unlimited spend, own-contract or burn, left-out steps, the rest. */
-const RED_RANK: Partial<Record<SummaryWarning['code'], number>> = { raw_signing: 1, cannot_explain: 1, summary_failed: 1, unlimited_spend: 2, collection_operator: 2, permit_lookalike: 2, steps_not_listed: 4 };
+// Review of PR 234 (D978): a red grant ranks with the "can't check" line, so the summary's order decides between them:
+// the summary puts the grant first only on a contract Journear doesn't know (decode/summary.ts withClaimLine);
+// everywhere else it puts its "can't check" line first, which keeps leading.
+const RED_RANK: Partial<Record<SummaryWarning['code'], number>> = { raw_signing: 1, cannot_explain: 1, summary_failed: 1, unlimited_spend: 1, collection_operator: 1, permit_lookalike: 2, steps_not_listed: 4 };
 const AMBER_RANK: Partial<Record<SummaryWarning['code'], number>> = { cannot_explain: 1, contract_creation: 1, steps_not_listed: 2, spend_permission: 3, may_move_tokens: 3, acts_as_you: 3, sign_in_mismatch: 4, account_setup: 4 };
 
 /** A warning of the summary as a box item, classes keyed on its code. */

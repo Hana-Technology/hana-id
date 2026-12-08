@@ -29429,7 +29429,7 @@ From `next` @ `56e9aed2`; not merged, not deployed.
 
 ## A recognised function on a contract Journear doesn't know reads as a claim (branch `fix/unknown-contract-warning`), 2026-12-08
 
-### D978. A function Journear recognises is trusted only on a contract whose code it knows: elsewhere the red "can't check" line (NEAR: the amber "may move tokens" line) and no card rows
+### D978. A function Journear recognises is trusted only on a contract Journear knows (on its reviewed list or verified by it): elsewhere the red "can't check" line (NEAR: the amber "may move tokens" line) and no card rows
 - Date 2026-12-08 · Status: **built, waiting for the Tech Lead's ok** on the behaviour change and its screenshots
   (no new wording) · Amends D974 (the card rule) and the reading of recognised functions under D808 and D810 · Uses
   D860's list and the verified contracts as "known code" · Built on `fix/unknown-contract-warning`:
@@ -29454,15 +29454,27 @@ From `next` @ `56e9aed2`; not merged, not deployed.
   `increaseAllowance(…, 0)`, `setApprovalForAll(false)`, `deposit`/`withdraw`, a Soroban `transfer`, and NEAR
   `ft_transfer`/`ft_transfer_call`/`nft_transfer`; since D974 (deployed 2026-12-08) several of them also showed a
   "What changes" card stating the amounts as complete. The warnings' gap is as old as the recognised readings (D808,
-  2026-11-17); the cards' since D974's two passes. Live on sandbox-dev (test networks, and the mainnet demo's real
-  money with test keys, where Sodax's contracts are verified but any other contract was open to it).
-- **Decision (the smallest safe change; no new words):** a contract's code is known when it is on Journear's reviewed
-  token list for that exact network (D860) or a verified contract (`knownContract`). On any other contract:
+  2026-11-17); the cards' since D974's two passes. Live on sandbox-dev's test networks. The mainnet demo was never
+  exposed: the vault refuses a test app's mainnet request before any window unless the mainnet demo can value it
+  (`signing.ts` → `assessMainnetDemo`: on Base only Sodax's asset manager, or `transfer`/`transferFrom`/`approve` of a
+  priced token; on Stellar only Sodax's asset manager and priced assets; NEAR mainnet always refused), and its tokens
+  are on the reviewed list.
+- **Decision (the smallest safe change; no new words):** a contract is "known" (`knownContract`) when it is on
+  Journear's reviewed token list for that exact network (D860) or verified by Journear (`verified-contracts.ts`). That
+  is trust in the contract and in whoever runs it, not a proof of its code: some of these contracts can be upgraded by
+  their operator (a stablecoin's proxy, Sodax's contracts). On any other contract:
   - EVM (a transaction, or a call in a sponsored batch): the call keeps its sentence (title and lines, as a claim) and
     gets the red "Journear can't check what this does. It could take your money or tokens. If you're not sure, reject
-    it." line, leading the red box; its own spend or collection warning follows as a bullet (still in view, its
-    grantee written out). No card rows; coin sent with the call stays "and maybe more" under the red line. The request
-    is not "explainable" (auto-approve never covers it).
+    it." line. It leads the red box, except when the call itself makes a red grant ("No limit. … now or later."): then
+    the grant leads in full and the can't-check line is its bullet (below). Its amber spend line stays in the amber
+    box; its grantee is written out. No card rows; coin sent with the call stays "and maybe more" under the red line.
+    The summary is not "explainable": that only opens the details and drops the card. Auto-approve is unchanged: it
+    matches the policy's exact contracts and selectors (`policy/match.ts`) and doesn't read this.
+  - In a sponsored batch such a call takes an unknown call's place among the steps (review of PR 234): a grant at 2, a
+    send to someone else at 1, anything else at 3, and it always counts as moving value, so it is never hidden behind
+    "…and N more steps" ahead of an unknown call and never turns the left-out line amber (before: a send to yourself
+    at 5, a take-back at 6 "moving nothing", `withdraw` at 4). NEAR the same: a standard method sending to yourself
+    on a contract not on the list is at 3, not 5 (the review found the NEAR inversion older than this decision).
   - EIP-2612 and DAI permits whose verifying contract isn't known (or with no network): the same red line. Permit2 is
     unchanged (its canonical contract is known; the token it names is only data).
   - Soroban: a token call or an authorization entry on a contract not known: the same red line, no card.
@@ -29473,12 +29485,31 @@ From `next` @ `56e9aed2`; not merged, not deployed.
   - Listed tokens and verified contracts read exactly as before (the screenshots' USDC window is byte-identical).
   - A property test holds it: a recognised function on an unknown contract is never less cautionary than an unknown
     function on the same contract (3,000 random calls, 300 sponsored).
+- **The red box's order** (review of PR 234; the main session's recommendation, built as the default, pending the Tech
+  Lead's ok; the alternative, the can't-check line first and the grant as a short "Lets {spender} (not checked) take
+  all your tokens from {token}" bullet, is in the screenshots): for an unlimited `approve` or `increaseAllowance`, a
+  `setApprovalForAll(true)`, an EIP-2612 or DAI permit with no limit and a Soroban `approve` with no limit, on a
+  contract Journear doesn't know, the grant's approved sentence leads ("**No limit.** {spender} (not checked by
+  Journear) could take all your tokens from {token} (an unlisted token), now or later. Approve only if you trust them
+  completely.") and the can't-check line follows as the bullet "Journear can't check what it does". The ranking
+  change: the page's `RED_RANK` puts `unlimited_spend` and `collection_operator` level with `cannot_explain` (1;
+  they were 2), so the summary's order decides; the summary puts the grant first only in these cases
+  (`withClaimLine`), and everywhere else its can't-check line was and is first (sponsored batches, Stellar
+  transactions, typed data Journear can't read, `unknown()`), so those boxes are unchanged. D814's one box per colour
+  holds (one red box, the lead in full, the rest as bullets, none dropped).
 - **Consequences for the Tech Lead's ok:** every unlisted ERC-20 or Soroban token and every NFT collection now reads
-  red (nothing is listed for collections yet, so D974's collectible card rows only show for a verified contract); a
-  specific red line ("No limit. … now or later") becomes a short bullet under the generic red lead ("Lets {spender}
-  (not checked) take all your tokens from {token}"), following D814's one-box rule and the existing ranking
-  (`cannot_explain` first). Two options left for later, not built: rank the specific grant line first in the box; or
-  a fold reason for this red line. Either needs the Tech Lead's wording ok.
+  red (nothing is listed for collections yet, so D974's collectible card rows only show for a verified contract). The
+  title still reads as fact above a box that says it can't be checked, and the red line has no reason for this case:
+  a reason line is proposed, not built (new wording needs the Tech Lead).
+- **Known and accepted, or follow-ups** (the review of PR 234):
+  - A verified contract that isn't a token still gets a token reading for a token selector (harmless: its real code
+    has no such function and the call reverts). Accepted.
+  - A Stellar asset contract (SAC) for an unlisted classic asset reads red although its code is the network's
+    built-in one: overly cautious. Follow-up: treat a SAC (its address derived from the asset) as known code.
+  - WETH is listed nowhere, so its `deposit`/`withdraw` read red. Follow-up: list WETH per network if wanted.
+  - The consent window (auto-approve's policy screen) shows `transfer(address,uint256)` on a contract that isn't
+    verified ("{name} · named by {app}") as plainly as on USDC. Follow-up for the consent-window redesign (not built
+    here): consider the can't-check treatment there.
 - Not changed: what is decoded, what the vault checks and signs, the approval digest, the Approve guard, auto-approve,
   the summary's types (`@hana-id/core`'s packed API: no export, no type change). Noted, not fixed (fail-safe): a
   sponsored `increaseAllowance(spender, 0)` is "can't read" (the window refuses it).

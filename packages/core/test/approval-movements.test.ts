@@ -152,7 +152,7 @@ describe('movements (D974): exact rows for the phase-0 kinds', () => {
     expect(all.movements).toBeUndefined();
     // D978: on a collection Journear doesn't know, an unknown call's card: the coin it sends, "and maybe more".
     const unknown = sum(evm({ to: UNLISTED, value: '0x1', data: call('setApprovalForAll(address,bool)', SPENDER, 1n) }), ME);
-    expect(unknown.warnings.map((w) => w.code)).toEqual(['cannot_explain', 'collection_operator']);
+    expect(unknown.warnings.map((w) => w.code)).toEqual(['collection_operator', 'cannot_explain']);
     expect(unknown.movements).toEqual([{ direction: 'out', chain: 'evm', token: { kind: 'native', symbol: 'ETH' }, amount: 'less than 0.000001', unit: 'ETH', counterparty: UNLISTED, basis: 'exact', maybeMore: true, program: true }]);
   });
 

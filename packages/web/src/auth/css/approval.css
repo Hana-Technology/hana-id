@@ -456,15 +456,15 @@ strong.danger {
 }
 
 .danger-box p.risk-lead,
+.danger-box ul.risk-more {
+  color: var(--jp-danger);
+}
+
 /* A bullet with its own rows (render-approval.ts riskBox): its sentence a block, the rows' rule as far below it as
    the lead's rows are below the lead (the box's gap). */
 .risk-box ul.risk-more span.risk-text {
   display: block;
   margin-bottom: var(--jp-space-2);
-}
-
-.danger-box ul.risk-more {
-  color: var(--jp-danger);
 }
 
 .danger-box p.risk-lead {

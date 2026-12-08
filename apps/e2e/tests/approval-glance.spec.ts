@@ -3,9 +3,10 @@
 // whole), the account, network and fee rows, the test-app note; the fold is closed under "More details", and what
 // moved into it (a "can't check" line's reason) is hidden until it is opened. In all three browsers.
 import { type Page } from '@playwright/test';
+import { approvalContent } from '@hana-id/core';
 import { parseFunctionSignature } from '@hana-id/core/decode';
-import { EVM_CHAIN_ID } from '../src/stack.ts';
-import { clickLauncher, expect, login, newApp, openPartner, runAction, test } from './fixtures.ts';
+import { EVM_CHAIN_ID, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
+import { clickLauncher, expect, login, newApp, newLiveApp, openPartner, runAction, test } from './fixtures.ts';
 
 const RECIPIENT = '0x000000000000000000000000000000000000dEaD';
 const TOKEN = '0x1111111111111111111111111111111111111111';
@@ -88,7 +89,7 @@ test('a token transfer on a contract Journear doesn’t know: the red line under
 });
 
 // D974's second pass: who is asking (the app's tile, name and website); D978: a grant on an unknown contract.
-test('the header names the app beside its tile; a collection permission on an unknown contract: the red line, the permission as its bullet, who gets it', async ({ page }) => {
+test('the header names the app beside its tile; a collection permission on an unknown contract: "No limit." first, the can’t-check line as its bullet, who gets it', async ({ page }) => {
   await openPartner(page, await newApp());
   await login(page);
   const popup = await popupFor(page, 'collection', 'ethSignTx', evmTx({ to: TOKEN, value: 0n, data: call('setApprovalForAll(address,bool)', RECIPIENT, 1n) }));
@@ -100,12 +101,58 @@ test('the header names the app beside its tile; a collection permission on an un
   const box = await head.locator('.app-tile').boundingBox();
   expect([Math.round(box?.width ?? 0), Math.round(box?.height ?? 0)]).toEqual([40, 40]);
   await closedFold(popup);
-  // D978: on a contract Journear doesn't know, the red "can't check" line leads, the permission is its bullet with who
-  // gets it written out, and there is no "What changes" card (its "You allow" row: approval-glance.test.ts).
+  // D978 (after the review of PR 234): on a contract Journear doesn't know, the permission with no limit leads the red
+  // box in full, the "can't check" line is its bullet, who gets it is written out, and there is no "What changes" card
+  // (its "You allow" row: approval-glance.test.ts).
   const red = popup.locator('div.request > h2.summary-headline + .danger-box');
-  await expect(red.locator('p.risk-lead strong.risk-title')).toHaveText('Journear can’t check what this does.');
-  await expect(red.locator('li.summary-warning.collection-operator')).toBeVisible();
+  await expect(red.locator('p.risk-lead.collection-operator strong.risk-title')).toHaveText('No limit.');
+  await expect(red.locator('li.summary-warning.cannot-explain')).toHaveText('Journear can’t check what it does');
   await expect(red.locator('dl.id-rows dt')).toHaveText('Who gets the permission');
   await expect(red.locator('dl.id-rows dd')).toHaveText(RECIPIENT);
   await expect(popup.locator('section.moves')).toHaveCount(0);
+});
+
+// The red box's opening line is the danger colour and has no margin of its own (review of PR 234: a CSS rule inserted
+// into the middle of `.danger-box p.risk-lead, .danger-box ul.risk-more {…}` turned every red lead the page's text
+// colour). Checked on raw signing, a listed token's unlimited permission and a contract Journear doesn't know.
+const redLead = (popup: Page) =>
+  popup.locator('.danger-box p.risk-lead').evaluate((el) => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--jp-danger)';
+    document.body.append(probe);
+    const danger = getComputedStyle(probe).color;
+    probe.remove();
+    const s = getComputedStyle(el);
+    return { color: s.color === danger, colorValue: s.color, margin: [s.marginTop, s.marginRight, s.marginBottom, s.marginLeft] };
+  });
+const RED_LEAD_STYLE = { color: true, margin: ['0px', '0px', '0px', '0px'] };
+
+test('the red box\'s opening line: the danger colour, no margin of its own (raw signing, a listed unlimited permission, an unknown contract)', async ({ page }) => {
+  await openPartner(page, await newLiveApp({ settings: { rawSign: 'approval' } }), { live: true });
+  await login(page);
+  await page.evaluate(() => (window as any).e2e.run('raw', 'signRaw', { chain: 'evm', digest: new Uint8Array(32).fill(3) }));
+  let popup = await clickLauncher(page, 'Review in Journear Passport');
+  await expect(popup.locator('.danger-box p.risk-lead.raw-signing')).toBeVisible();
+  expect(await redLead(popup)).toMatchObject(RED_LEAD_STYLE);
+  await popup.close();
+
+  await openPartner(page, await newApp());
+  const { evm: address } = await login(page);
+  popup = await popupFor(page, 'unknown', 'ethSignTx', evmTx({ to: TOKEN, value: 0n, data: call('transfer(address,uint256)', RECIPIENT, 5n) }));
+  await expect(popup.locator('.danger-box p.risk-lead.cannot-explain')).toBeVisible();
+  expect(await redLead(popup)).toMatchObject(RED_LEAD_STYLE);
+  // A listed token (USDC on Base Sepolia), posted to the popup as its vault would.
+  const BASE_SEPOLIA_USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
+  const bytes = approvalContent({ v: 1, id: 'red', method: 'eth_signTransaction', params: { tx: { ...evmTx({ to: BASE_SEPOLIA_USDC, value: 0n, data: call('approve(address,uint256)', RECIPIENT, 2n ** 256n - 1n) }), chainId: '0x14a34' } as never } }).bytes;
+  await popup.evaluate(
+    ({ bytes, address, vaultOrigin, parentOrigin }) => {
+      const data = { v: 1, t: 'hana:approve-request', id: crypto.randomUUID().replace(/-/gu, ''), appName: 'E2E Partner', parentOrigin, kind: 'evm_tx', chain: 'evm', address, bytes: new Uint8Array(bytes), context: { chainId: 84532 }, position: 1, queued: 1, testApp: true };
+      const event = new MessageEvent('message', { data, origin: vaultOrigin });
+      Object.defineProperty(event, 'source', { value: window.opener });
+      window.dispatchEvent(event);
+    },
+    { bytes: Array.from(bytes), address, vaultOrigin: VAULT_ORIGIN, parentOrigin: PARTNER_ORIGIN },
+  );
+  await expect(popup.locator('.danger-box p.risk-lead.unlimited-spend')).toBeVisible();
+  expect(await redLead(popup)).toMatchObject(RED_LEAD_STYLE);
 });

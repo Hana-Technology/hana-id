@@ -488,12 +488,20 @@ describe('the sponsored action’s summary (D831, D850)', () => {
     const calls = [sponsoredCall(TOKEN, revoke), sponsoredCall('0x2222222222222222222222222222222222222222', revoke), sponsoredCall('0x4444444444444444444444444444444444444444', revoke), sponsoredCall('0x5555555555555555555555555555555555555555', revoke), sponsoredCall(TOKEN, TRANSFER)];
     const s = sponsored(calls);
     expect(text(s.lines[0]!)).toMatch(/^Send 5,000,000 units of an unlisted token/u);
-    // Left out: only revokes, which move nothing: amber. D978: three of them are on contracts Journear doesn't know,
-    // so the batch also has the red "can't check" line.
+    // Left out: revokes. D978: three of them are on contracts Journear doesn't know, so the batch has the red "can't
+    // check" line, and (review of PR 234) those calls count as moving value, like an unknown call: the left-out line is
+    // red. Revokes on a contract Journear knows still move nothing (the next test).
     expect(s.warnings.map((w) => [w.level, w.code])).toEqual([
       ['danger', 'cannot_explain'],
-      ['warning', 'steps_not_listed'],
+      ['danger', 'steps_not_listed'],
     ]);
+  });
+
+  it('revokes on a contract Journear knows rank last and move nothing: the left-out line is amber', () => {
+    const revoke = (n: bigint) => calldata('decreaseAllowance(address,uint256)', SPENDER, n);
+    const s = sponsored([1n, 2n, 3n, 4n].map((n) => sponsoredCall(TOKEN, revoke(n))).concat(sponsoredCall(TOKEN, TRANSFER)));
+    expect(text(s.lines[0]!)).toMatch(/^Send 5,000,000 units of an unlisted token/u);
+    expect(s.warnings.map((w) => [w.level, w.code])).toEqual([['warning', 'steps_not_listed']]);
   });
 
   it('is total: an odd decoded shape gives the unexplained summary, never a throw', () => {

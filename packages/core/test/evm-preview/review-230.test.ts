@@ -117,7 +117,7 @@ describe('finding 1a, as amended by the re-review: calls whose effect isn\'t onl
       const d = decodedOf(data);
       const s = summaryOf(d);
       expect(s.movements ?? [], data.slice(0, 10)).toEqual([]);
-      expect(s.warnings[0], data.slice(0, 10)).toMatchObject({ level: 'danger', code: 'cannot_explain' });
+      expect(s.warnings.some((w) => w.level === 'danger' && w.code === 'cannot_explain'), data.slice(0, 10)).toBe(true);
       expect(previewWanted(s, d, [CHAIN]), data.slice(0, 10)).toBe(true);
     }
   });

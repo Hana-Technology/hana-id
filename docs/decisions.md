@@ -29761,7 +29761,12 @@ From `next` @ `bd5c7796`; docs only, not merged.
   wrong record (it can already take keys); (7) a leaked salt secret needs nothing else, since paths are public; the
   fingerprint view is read at optimistic finality like the vault's other views; the sign-in window's text rewritten
   to words only. Estimate: about 35 to 44 working days; B on sandbox-dev about 9 to 11 weeks after approval, around
-  late February to mid-March 2027. Still blocking any code: decisions 0 and 16.
+  late February to mid-March 2027. Still blocking any code: decisions 0 and 16. Settled the same day for the
+  builders of piece 1 (PR 242): the contract requires the entries in the fixed order stellar, evm, near (a subset
+  keeps it) because the order is signed; byte arguments are JSON number arrays as in every existing method; the
+  contract accepts only its own generation (1) and derivation versions [1], never 0; piece 1 lives in the repo-only
+  subpath `@hana-id/core/wallet-fingerprint`, and the entry's domain text, which has no terminator, is guarded by a
+  scan test that no other text extends it.
 - Address impact: **none, on either route.** The fingerprint is computed from addresses after the key exists; the
   contract's `migrate` adds an empty map and touches no session, account, path or `opened` mark; derivation v1 and
   the sign-in transaction are unchanged; the opt-in, events and the `confirmed` state are outside the contract.

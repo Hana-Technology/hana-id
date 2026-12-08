@@ -325,6 +325,12 @@ and 9 closed. Each point was checked against the code on `next` @ `bd5c7796`; ea
 | 6 | Contradictions: the withdrawal "records which address"; `writer_session_pk` defined two ways; an own-client partner can also confirm | Hold | No address recorded anywhere; `writer_session_pk` is the session whose payload is on chain, set once in step 5; the own-client partner named in "What it buys" |
 | 7 | A leaked salt secret needs nothing else (paths are public); the view's finality was wrong (the vault reads at optimistic, `near.ts:68`); the window text still described short forms | Hold | [Privacy under B](#privacy-under-b); [Contract changes](#contract-changes-contractshana-signer) "Finality"; [What each surface shows](#what-each-surface-shows-and-when) rewritten to words only |
 
+Settled the same day for the builders of piece 1 (PR 242, `feat/instant-signin-core`), so the contract can't choose
+differently: the entries' fixed order `stellar`, `evm`, `near` ([What authorises a write](#what-authorises-a-write)
+check 4); byte arguments as JSON number arrays, as every existing method ([Contract changes](#contract-changes-contractshana-signer));
+generation and derivation version 0 never accepted, the generation the contract's own constant
+([Versioning](#the-fingerprint)); piece 1's place in `@hana-id/core/wallet-fingerprint` and the domain text's scan test.
+
 The build grew by about 3 to 4 more working days ([Build plan](#build-plan)).
 
 ## How to read the claims
@@ -581,7 +587,21 @@ shows early only the chains whose entries check; the others appear with the key.
 
 **Versioning, in one place.** Three numbers, each with one job: the text's `v1` (the layout), `generation` (a
 reset), `derivation_version` (which addresses). The contract accepts writes only for its current `generation` and
-for a derivation version it knows (1).
+for a derivation version it knows (1). *(Settled on 2026-12-08 for the builders, PR 242:)* the generation is not an
+argument: the contract puts its own constant, `FINGERPRINT_GENERATION = 1`, into the payload and the map's key, so a
+write made for any other generation fails its signature check. `derivation_version` is an argument, and the contract
+accepts only the values in its list, `[1]` today; **0 is never accepted, for either number** (0 is not a generation or
+a derivation version anyone uses, and refusing it keeps a default-zero bug from writing anything). The builders in
+`packages/core` take any u32 so the test vectors can show that every value gives a different entry; the contract is
+what refuses.
+
+**Where piece 1 lives** (built on `feat/instant-signin-core`, PR 242). The builders, constants and checks are in
+`packages/core/src/wallet-fingerprint/`, exported only through the repo-only subpath `@hana-id/core/wallet-fingerprint`,
+not from `layouts.ts` as [What changes where](#what-changes-where) first said, so they stay out of the published SDK
+bundle until something there uses them. **The entry's domain text, `hana-id/wallet-fingerprint/v1`, is hashed with no
+length prefix and no terminator**; what keeps another hash in the system from sharing an entry's first bytes is a scan
+test that no other domain text or prefix in the code starts with it or extends it (in `wallet-fingerprint.test.ts`).
+A new domain text elsewhere must keep that test passing.
 
 **Test vectors** (`packages/core/test/vectors/wallet-fingerprint-v1.json`, to be written; its SHA-256 pinned in a
 test): the entry for each chain with fixed inputs; the signed payload and message of
@@ -608,8 +628,11 @@ The contract accepts `record_wallet_fingerprints(session_public_key, signature, 
 2. a session exists under that key, is not revoked, was not opened before `sessions_valid_from_ms`, and has not
    expired;
 3. **the session has been used at least once** (`used ≥ 1`);
-4. `derivation_version` is one the contract knows (1); there are 1 to 3 entries; each chain name is in the
-   contract's fixed list (`stellar`, `evm`, `near`); no chain twice;
+4. `derivation_version` is one the contract knows (1; 0 is refused); there are 1 to 3 entries; each chain name is in
+   the contract's fixed list (`stellar`, `evm`, `near`); no chain twice; **and the entries are in the fixed order
+   `stellar`, `evm`, `near`** (a subset keeps that order: `[evm, near]` is accepted, `[near, evm]` is refused).
+   The order is part of the signed payload, so it is fixed here rather than left to each caller (settled on 2026-12-08
+   for the builders, PR 242);
 5. the signature verifies under the session key, over the payload built with this contract's account and this
    session's path.
 
@@ -717,7 +740,8 @@ Three things are fixed by that choice and stated here so nobody has to rediscove
 | `fingerprints.rs` (new) | The payload, the checks above, the map's rules, the view |
 | New state (v5) | `wallet_fingerprints: LookupMap<(IdentityKey, u32, u32, u32), Vec<(String, [u8; 32])>>`: the path's identity key, `key_index`, `generation` and `derivation_version` to at most one `(chain, entry)` pair per accepted chain (3 today). A new storage key appended to `StorageKey`. No existing entry of any map is rewritten |
 | New method | `record_wallet_fingerprints(session_public_key, signature, derivation_version, entries) -> Vec<String>` (`"recorded"`, `"same"`, `"different"` per entry). Payable: the caller pays the storage it adds; a sponsor (the relayer) pays nothing and gets any deposit back, as the link methods work. **The method flushes the map before it calls `charge_storage`**, which measures the storage used [code: `lib.rs:501-518`] |
-| New view | `get_wallet_fingerprints(path, derivation_version) -> {generation, entries: [{chain, entry}]}` for the current generation, entries as hex, an empty list when there is none. Takes the path text; needs no session |
+| Argument and answer forms (settled 2026-12-08, PR 242) | As every existing method (`contract-interface.md`: "`Vec<u8>` byte arrays are JSON arrays of numbers (`[1,2,3]`), never base64"): `session_public_key` 32 numbers, `signature` 64 numbers, `derivation_version` a number, `entries` `[{"chain": "stellar", "entry": [32 numbers]}, …]` in the fixed order. The views answer in the same form: `get_wallet_fingerprints`' entries as 32-number arrays (not hex, as this table first said), `get_session_opened` a number or `null` |
+| New view | `get_wallet_fingerprints(path, derivation_version) -> {generation, entries: [{chain, entry}]}` for the current generation, entries as 32-number arrays, in the fixed chain order, an empty list when there is none. Takes the path text; needs no session |
 | New view (2026-12-08, re-review) | `get_session_opened(session_public_key) -> Option<u64>`: the stored `created_at_ms` of a live session; `null` for none, revoked, expired, or a session opened by v1 code. Reads one session record; changes nothing else |
 | Constants | `FINGERPRINT_GENERATION = 1`; the accepted chain names (`stellar`, `evm`, `near`); the accepted derivation versions (1). Changed only by an upgrade. No owner method: a reset or a new chain is rare, and an upgrade already covers it without a new owner power |
 | Events | `wallet_fingerprint_recorded {identity_key, key_index, generation, derivation_version, chain}` and `wallet_fingerprint_refused {…}` (an entry existed with other bytes). The identity key in hex, never a `sub`, as `links.rs` requires |
@@ -1908,7 +1932,7 @@ model additions for B](#threat-model-additions-for-b).)*
 | Where | What |
 |---|---|
 | Contract | [Contract changes](#contract-changes-contractshana-signer): `fingerprints.rs`, one map in state v5 (its own upgrade, route ii), one method, one view, two events |
-| `packages/core` | The entry and payload builders (`layouts.ts`), the lookup and withdrawal messages, the shared vectors, the new `loginProgress` stages and their SDK minimum, the follow-up channel's new notice, the `wallet_check_failed` code, the API types; the stale comment at `protocol.ts:1017-1019` |
+| `packages/core` | The entry and payload builders (`src/wallet-fingerprint/`, through the repo-only subpath `@hana-id/core/wallet-fingerprint`; built on `feat/instant-signin-core`, PR 242), the lookup and withdrawal messages, the shared vectors, the new `loginProgress` stages and their SDK minimum, the follow-up channel's new notice, the `wallet_check_failed` code, the API types; the stale comment at `protocol.ts:1017-1019` |
 | API (`apps/api`) | Migration `wallet_fingerprints`; `/v1/wallets/record`'s answer gains the rows; `POST /v1/wallets/fingerprints` (recompute, read the view, relay); `POST /v1/wallets/fingerprints/withdraw` and Home's own report route; `POST /v1/wallets/lookup`; Home's list gains salts; the limits; the alerts `fingerprint_mismatch` (once per wallet and chain, and on a rate) and `fingerprint_conflict`; the gas table. No staff restore command |
 | Vault (`packages/web/src/vault`) | The early check (two-provider reads, the lookup, the recompute), the rule for showing, the notice to the sign-in window, the element's two fixed notices, the comparison when the key arrives, the mismatch path, the write after a sign-in, the hold on requests during a sign-in |
 | Sign-in window (`packages/web/src/auth`) | The follow-up page shows the new notice in words only: "Loading your wallet" or "Creating your wallet" (decision 2), and the mismatch message. *(Rewritten 2026-12-08: the first version showed short forms; under B the window never shows address characters)* |
@@ -1932,8 +1956,10 @@ transaction, derivation.
   pre-floor session; a session that has not been used; a bad signature; a signature made for a CKD request, for a
   create proof and for a revoke, each refused as a fingerprint signature, and a fingerprint signature refused by
   `derive_key` and `revoke_session`; **a signature made under a session key's earlier session on another path,
-  refused under its new session**; a wrong generation; an unknown derivation version; 0 and 4 entries; a repeated
-  chain; a chain name outside the list. The rules: written once; the same bytes again change nothing; other bytes
+  refused under its new session**; a wrong generation; an unknown derivation version, and derivation version 0; 0
+  and 4 entries; a repeated chain; a chain name outside the list; **entries out of the fixed order** (`[near, evm]`,
+  `[evm, stellar]`) refused and every in-order subset accepted; byte arguments in any form but number arrays refused
+  by the JSON decoding; the shared vectors' payloads verified byte for byte. The rules: written once; the same bytes again change nothing; other bytes
   change nothing and emit the event; a used-up `max_uses = 1` session can write and its `used` doesn't move; a
   session with `used = 1` whose MPC call failed can write (finding 4, pinned so it is known); a linked sign-in's
   session and an exit session write under the root's path; a v1 and a later derivation version are two records; a

@@ -360,7 +360,7 @@ Per sign-in (ms): verify 2751 3007 1878 1630 2232; scopeCheck 449 484 477 515 47
   user is at Google and slot 1 read beside the token check (in `verify`); `/v1/login`'s `get_config` and `get_issuer`
   beside the token check and `get_identity` beside `get_config` (in `loginServerChecks`); `/v1/app`'s `get_config`
   beside `get_scope` (`appServerChain`); modulepreload links on the auth pages. Estimated: 0.5 to 1.5 s off a cold
-  sign-in; the vault's path reads (1.28 s) are untouched (D263, D962). Re-measure with the next deploy.
+  sign-in; the vault's path reads (1.28 s) are left to D980, below. Re-measure with the next deploy.
 - D980 (same branch, approved by the Tech Lead 2026-12-08): the vault's path reads start beside google-match in one
   round (`get_identity`; for a member this device opened before, both providers' confirmation and `get_account` too),
   used only when google-match keeps the identity, adds no link and shows no screen, within 5 s. Estimated: about

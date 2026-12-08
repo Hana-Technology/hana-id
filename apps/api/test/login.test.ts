@@ -306,6 +306,29 @@ describe('POST /v1/login', () => {
     expect(usage(app.id)).toEqual(['login rejected invalid_token -', 'login rejected invalid_token -']);
   });
 
+  it('D979: a jwt without a JWT header naming a key reads nothing early; a non-Google issuer warms only get_config', async () => {
+    const { app, aud, near } = await setup();
+    const req = await loginBody(app.scope, aud);
+    const [h, p, sig] = (req.jwt as string).split('.') as [string, string, string];
+    const b64 = (v: unknown) => btoa(JSON.stringify(v)).replace(/=+$/u, '').replace(/\+/gu, '-').replace(/\//gu, '_');
+    const header = JSON.parse(atob(h.replace(/-/gu, '+').replace(/_/gu, '/'))) as Record<string, unknown>;
+    const claims = JSON.parse(atob(p.replace(/-/gu, '+').replace(/_/gu, '/'))) as Record<string, unknown>;
+    const { kid: _kid, ...noKid } = header;
+    for (const jwt of ['x.y.z', `${b64(noKid)}.${p}.${sig}`, `${b64({ ...header, kid: '' })}.${p}.${sig}`, `!!.${p}.${sig}`]) {
+      clearViewCaches();
+      near.viewCalls.length = 0;
+      const res = await login(app, { ...req, jwt });
+      expect(res.status, jwt.slice(0, 12)).toBeGreaterThanOrEqual(400);
+      expect(near.viewCalls, jwt.slice(0, 12)).toEqual([]);
+    }
+    // A key named, but not Google's issuer (unverified, only to pick which fixed view to warm): get_config alone.
+    clearViewCaches();
+    near.viewCalls.length = 0;
+    expect((await login(app, { ...req, jwt: `${h}.${b64({ ...claims, iss: 'https://issuer.example' })}.${sig}` })).status).toBeGreaterThanOrEqual(400);
+    expect(near.viewCalls.map((c) => c.method)).toEqual(['get_config']);
+    expect(near.sent).toHaveLength(0);
+  });
+
   it('502 bad_contract_result with the transaction when the call succeeds without big_y/big_c', async () => {
     const { app, aud, near } = await setup();
     for (const value of [{}, { big_y: 'bls12381g1:Y' }, null]) {

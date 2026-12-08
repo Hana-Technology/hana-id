@@ -29466,7 +29466,14 @@ From `next` @ `56e9aed2`; not merged, not deployed.
   (bounded by the gate's per-IP limit and the 60 s caches; a malformed body still reads nothing). The standing's
   `get_identity` (the verified token's `sub`) runs beside `get_config`; it counts only once links are open, as before.
   **New call:** `get_identity` on a chain whose links aren't open (no real env today; the answer is dropped); the
-  standing is shared, so `POST /v1/sessions` reads it beside `get_config` too, with the same rule. Saves
+  standing is shared, so `POST /v1/sessions` and `POST /v1/home/login` (`home/login.ts`) read it beside `get_config`
+  too, with the same rule. After the security review of PR 236: the early views start only when `jwt` parses as a JWT
+  whose header names a `kid` (a cheap parse, nothing verified; it only decides whether fixed views are warmed), and
+  `get_issuer("google")` only when the unverified `iss` is Google's; never for a passkey proof (D972 rule 16: the app's
+  stop and the address's block come before any chain read). **Residual:** an unauthenticated caller can still make a
+  cold isolate read `get_config` and `get_issuer` with a forged JWT; bounded by the gate's per-IP limit in front, the
+  in-flight sharing (one read per isolate at a time) and the 60 s cache; while the RPC is failing nothing is cached, so
+  each such request can start the two reads again (within the per-IP limit). Saves
   about one RPC round trip (~0.2 to 0.4 s) on a cold isolate. **Not built: Google's JWKS fetched early in the API.**
   The shared JWKS cache (`packages/oidc` `JwksCache`) shares no fetch in flight and blocks a refetch for 10 s after a
   failure, so an early fetch that failed would refuse the token check the old code would have attempted itself;
@@ -29477,7 +29484,8 @@ From `next` @ `56e9aed2`; not merged, not deployed.
   `method: 'google'`), else when the popup signals it is going to Google, so an email sign-in never contacts Google.
   The check waits for a fetch still running instead of starting another; a set fetched early never counts as "fresh",
   so a token whose `kid` isn't in it refetches at once (the unknown-key refetch is kept); a failed early fetch is
-  dropped and the check fetches as before. Slot 1's access token (google-match's input) is read beside the ID token's
+  dropped and the check fetches as before, and one still running after `EARLY_JWKS_WAIT_MS` (2.5 s, real time) is
+  no longer waited for: the check fetches itself (a late early answer never replaces that set). Slot 1's access token (google-match's input) is read beside the ID token's
   check, only where `matchGoogle` would read it (email offered, a Google token with `access: 'follow'`); its value is
   used only in `matchGoogle`, after the check passed. **New call:** when the ID token is refused, the slot read already
   under way (one relay read on our API; it is stopped with the check, and anything it read is dropped). Saves the
@@ -29491,10 +29499,12 @@ From `next` @ `56e9aed2`; not merged, not deployed.
   `<link rel="modulepreload">` (same origin, under the existing `script-src 'self'`; content-hashed names from the same
   build), so the browser asks for them at once instead of after reading the module. The CSP is unchanged. Saves one
   request round trip on a cold load of `/login` and `/login/callback` (~0.05 to 0.2 s).
-- **F. The API's `GET /v1/app`** (`handlers.ts` `handleAppConfig`): `get_config` is read beside `get_scope`, both
-  settled before any answer; `get_scope`'s failure is the answer first, `get_config` counts only for a shared client.
-  **New call:** `get_config` for an app with its own client (cached, read-only). Saves one RPC round trip on a cold
-  isolate for a shared-client app.
+- **F. The API's `GET /v1/app`** (`handlers.ts` `handleAppConfig`): `get_config` is read beside `get_scope` only for
+  an app without a web client of its own (one with it never uses a shared client, and reads no `get_config`);
+  `get_scope`'s failure is the answer first, `get_config` counts only for a shared client, and the answer waits on it
+  only then (otherwise the read is handed to `waitUntil`, so a slow `get_config` never delays an app with its own
+  client in the scope). **New call:** `get_config` for an app whose scope holds its Google client but which names no
+  web client (cached, read-only, not waited on). Saves one RPC round trip on a cold isolate for a shared-client app.
 - **Left alone (the Tech Lead's decisions):** starting the vault's path reads beside google-match or merging them
   (D263, D962; the Tech Lead approved it later the same day as D980, a separate commit); the vault's provider order; waking the relayer object before the checks; caching the issuer's app
   lookup; moving the API onto the vault's origin.
@@ -29542,17 +29552,23 @@ From `next` @ `56e9aed2`; not merged, not deployed.
   4. The early reads take their input only from the locally verified token (`provider`, `sub` of the checked ID
      token, its `aud` already checked) and the device's pin: the root read early is the one the first view names,
      and only when its key is the pin's. Nothing from google-match's answer (unverified at that point) reaches them.
-  5. The both-provider rule is the same code (`confirmPath`); an early read that failed or timed out is dropped and read
-     again live, so failures, timeouts and disagreements end as before (`identity_unchecked`, `path_unconfirmed`,
-     `path_disputed`); every early promise is settled (no unhandled rejection when they're dropped). Tests: early reads
-     failing, the second provider unreachable, providers disagreeing.
+  5. The both-provider rule is the same code (`confirmPath`). An early read that failed or timed out is dropped and
+     retried live, so the codes are the same (`identity_unchecked`, `path_unconfirmed`, `path_disputed`), but a
+     sign-in whose early read hit a transient failure gets a second try: where it used to end `identity_unchecked` or
+     `path_unconfirmed`, it can now succeed if the live read answers. The early and live sets are never mixed:
+     confirmPath judges either the four early answers (all in) or four live ones. Disagreements end as before (an
+     early `path_disputed` set is judged as it is, never retried). Every early promise is settled (no unhandled
+     rejection when they're dropped). Tests: early reads failing, the second provider unreachable, providers
+     disagreeing.
   6. Timing stages keep their meaning; they are laps between marks, so overlap is never counted twice or negative: the
      early reads run inside `verify` (google-match's time) and only what is left of them when google-match answers
      falls in `chain`.
   7. An ordinary own-wallet user: only `get_identity` early (test).
 - **New calls (when the early set is dropped):** the early `get_identity`, and for a pinned member the four
-  confirming reads and `get_account`; free read-only views, no side effect. A pinned member whose pin read is slow
-  also reads the pin twice (local).
+  confirming reads and `get_account`; free read-only views, no side effect. On every such sign-in where the vault
+  keeps pins, the pin is read twice (once for the early round, once by `checkPin` as before; local, IndexedDB).
+  After the security review of PR 236, a test pins the "showed no screen" condition: the account-mismatch consent
+  round, then a match, reads the path again after google-match.
 - **Saves** about one RPC round trip (~0.15 to 0.3 s) on every such Google sign-in, and two more (~0.3 to 0.6 s, as
   slow as the slower provider) for a member signing in again. Not measured.
 - Address impact: **none.** No path, key, derivation input or contract changes.

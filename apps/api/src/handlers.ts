@@ -350,11 +350,12 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
   ctx.exposeTimings = isTestApp(app);
   // The D1 rows and the registry views don't depend on each other, so they run side by side (phases `settings` and
   // `chain`, each from the gate's end to its own answer). D979: `get_config` is read beside `get_scope` (no input from
-  // the request, cached 60 s); its answer, or its failure, counts only when the scope says a shared client is needed
-  // (no web client of the app's own, no Google client in the scope, shared login allowed), and `get_scope`'s failure
-  // is the answer first, as when `get_config` was read after it. Both reads are awaited before any answer, on every
-  // path: an unawaited read could be cancelled with the request and leave getConfig's shared in-flight promise
-  // unsettled for the isolate's later requests.
+  // the request, cached 60 s), only for an app without a web client of its own (one with it never uses a shared
+  // client); its answer, or its failure, counts only when the scope says a shared client is needed (no Google client
+  // in the scope, shared login allowed), and `get_scope`'s failure is the answer first, as when `get_config` was read
+  // after it. The answer waits on `get_config` only where it is used; otherwise the read is handed to `waitUntil` (an
+  // unawaited read could be cancelled with the request and leave getConfig's shared in-flight promise unsettled for
+  // the isolate's later requests), or awaited without an execution context.
   const from = Date.now();
   const timed = <T>(phase: string, p: Promise<T>): Promise<Settled<T>> =>
     settle(p).then((r) => {
@@ -366,14 +367,29 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
     Promise.all([getSettingsRow(env.DB, app.id).then((row) => (row ? effectiveSettings(row, app.id, Date.now()) : null)), appLoginMethods(env.DB, app.id), appIdentityEmail(env.DB, app.id), mainnetDemoOn(env, app)]),
   );
   const web = app.google_web_client_id;
+  const scopeRead = settle(getScope(env, app.scope_id));
+  const configRead = web === null ? settle(getConfig(env)) : null;
+  /** `get_config` read but not used: never waited on (with an execution context), still settled. */
+  const unused = async (): Promise<void> => {
+    if (!configRead) return;
+    if (exec) exec.waitUntil(configRead);
+    else await configRead;
+  };
   const chainRead = timed(
     'chain',
-    Promise.all([settle(getScope(env, app.scope_id)), settle(getConfig(env))]).then(([read, config]) => {
-      if (!read.ok) throw read.error;
+    scopeRead.then(async (read) => {
+      if (!read.ok) {
+        await unused();
+        throw read.error;
+      }
       const scope = read.value;
       const needsShared = scope !== null && web === null && scope.allow_shared && !scope.clients.some(([p]) => p === 'google');
+      if (!needsShared || !configRead) {
+        await unused();
+        return { scope, config: null };
+      }
       // Settled: its failure counts only where the shared client is used (an email-only app never uses it).
-      return { scope, config: needsShared ? config : null };
+      return { scope, config: await configRead };
     }),
   );
   // The mainnet demo's prices (D436), beside the chain read, only once the app is known to have the demo on: a CoinGecko

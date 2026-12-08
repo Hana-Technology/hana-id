@@ -81,8 +81,8 @@ export const LOGIN_TIMING_DETAILS = [
    * Inside `app`: the GET /v1/app request the login waited for, on the vault's clock (it may have started before the
    * login, so it can be longer than `app`), and the API's own total and phases: `Gate` (the app row and the IP
    * limiter), `Settings` (the settings and login-methods rows), `Chain` (the registry views, `get_scope` and
-   * `get_config` side by side since D979, `get_config` used only for a shared client; read side by side with the
-   * settings).
+   * `get_config` side by side since D979 for an app without a web client of its own, `get_config` used and waited
+   * on only for a shared client; read side by side with the settings).
    */
   'appRtt',
   'appServer',

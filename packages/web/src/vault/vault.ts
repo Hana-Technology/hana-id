@@ -642,6 +642,8 @@ export const DEMO_PRICE_REFRESH_MS = 5 * 60_000;
 export const DEMO_PRICE_RETRY_MS = 60_000;
 const SEEN_IDS_MAX = 4096;
 const JWKS_REFETCH_MS = 60_000;
+/** D979: how long a token check waits for the JWKS fetch begun while the user was at Google before fetching itself. */
+export const EARLY_JWKS_WAIT_MS = 2_500;
 export const LOGIN_FEATURES = 'popup,width=480,height=640';
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -1725,8 +1727,21 @@ export class Vault {
 
   private async jwks(kid: string): Promise<Jwk | null> {
     if (this.o.jwks) return this.o.jwks(kid);
-    // D979: a fetch the login started on its way to Google is waited for, not repeated.
-    if (this.jwksEarly) await this.jwksEarly;
+    // D979: a fetch the login started on its way to Google is waited for, not repeated, for at most EARLY_JWKS_WAIT_MS;
+    // past that it is dropped and the keys are fetched below, as before (a late answer never replaces that set).
+    const early = this.jwksEarly;
+    if (early) {
+      let timer: unknown;
+      const late = await Promise.race([
+        early.then(() => false),
+        new Promise<boolean>((resolve) => {
+          // Real time, not the injected clock: what it races is real I/O (as the pin read's timeout).
+          timer = realTimers.setTimeout(() => resolve(true), EARLY_JWKS_WAIT_MS);
+        }),
+      ]);
+      realTimers.clearTimeout(timer);
+      if (late && this.jwksEarly === early) this.jwksEarly = null;
+    }
     // A set fetched early never stops the unknown-kid refetch: only a set fetched for a token counts as fresh.
     const fresh = this.jwksCache && !this.jwksCache.early && this.deviceNow() - this.jwksCache.at < JWKS_REFETCH_MS;
     const cached = this.jwksCache?.keys.find((k) => k.kid === kid);

@@ -114,7 +114,7 @@ async function startLogin(t: Tab): Promise<{ run: LoginRun; pending: ReturnType<
 /** The member notice in follow-up slot 2, answered Keep; returns the notice. */
 async function keepNotice(b: Browser, run: LoginRun): Promise<unknown> {
   const n = followSlot(run.params.followKey as Uint8Array, 2);
-  const notice = decryptRelayValue(run.params.relayKey as Uint8Array, n.id, await b.backend.takeRelay(n.id), isFollowNotice);
+  const notice = await decryptRelayValue(run.params.relayKey as Uint8Array, n.id, await b.backend.takeRelay(n.id), isFollowNotice);
   const a = followSlot(run.params.followKey as Uint8Array, 3);
   b.backend.writeRelayValue(a.id, await encryptRelayPayload(run.params.relayKey as Uint8Array, a.id, { choice: 'keep' } as RelayPayload));
   return notice;
@@ -195,6 +195,28 @@ describe('D980: the path reads start beside google-match', () => {
     // After google-match: G read again (its fallback check and the path), and the root confirmed again on both.
     expect(reads(b, 'get_identity', G)).toBeGreaterThan(held.g + 1);
     expect(reads(b, 'get_identity', E)).toBe(held.e + 2);
+  });
+
+  it('a screen shown during google-match (the account-mismatch consent round) drops the early reads: the path is read after it', async () => {
+    const b = new Browser();
+    enableEmail(b.backend, issuer);
+    let n = 0;
+    b.backend.googleMatch = () => (++n === 1 ? apiError(400, 'google_account_mismatch') : { decision: 'none', googleHosted: true, linkable: true });
+    const t = await tab(b);
+    const { run, pending } = await startLogin(t);
+    const n2 = followSlot(run.params.followKey as Uint8Array, 2);
+    const consent = await decryptRelayValue(run.params.relayKey as Uint8Array, n2.id, await b.backend.takeRelay(n2.id), isFollowNotice);
+    expect(consent).toMatchObject({ t: 'email_consent', reason: 'account_mismatch' });
+    // While the screen is up: the early read, and the consent round's own check of the identity.
+    const before = reads(b, 'get_identity', G);
+    const a = followSlot(run.params.followKey as Uint8Array, 3);
+    b.backend.writeRelayValue(a.id, await encryptRelayPayload(run.params.relayKey as Uint8Array, a.id, { accessToken: 'ya29.again' } as RelayPayload));
+    const reply = await pending;
+    expect(reply.error).toBeUndefined();
+    expect((reply.result as { addresses: unknown }).addresses).toEqual(addressesOf(pathOf(G)));
+    expect(b.backend.matchCalls).toHaveLength(2);
+    // The path was read again after google-match answered (the early read, from before the screen, was dropped).
+    expect(reads(b, 'get_identity', G)).toBe(before + 1);
   });
 
   it('a link attached by google-match is never judged from a read made before it: the judgement reads after the answer', async () => {

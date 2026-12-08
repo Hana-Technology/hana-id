@@ -21,6 +21,7 @@ import {
   readyTab,
   tokenClaims,
 } from './harness.ts';
+import { EARLY_JWKS_WAIT_MS } from '../../src/vault/vault.ts';
 
 let g: Google;
 let issuer: EmailIssuer;
@@ -79,6 +80,24 @@ describe('D979: Google’s keys fetched while the user is at Google', () => {
     expect((await pending).error).toBeUndefined();
     expect(b.backend.jwksFetches).toHaveLength(1);
   });
+
+  it(`an early fetch that hangs is waited for at most EARLY_JWKS_WAIT_MS (${EARLY_JWKS_WAIT_MS} ms), then the check fetches the keys itself`, async () => {
+    expect(EARLY_JWKS_WAIT_MS).toBe(2_500);
+    const b = new Browser();
+    b.backend.googleJwks = [g.jwk];
+    // The early fetch never answers; the ones after it do.
+    b.backend.jwksHold = new Promise<void>(() => undefined);
+    const t = await tab(b);
+    const pending = t.request('hana_login');
+    const run = await popupHello(t);
+    await until(() => b.backend.jwksFetches.length === 1, 'the early JWKS fetch');
+    b.backend.jwksHold = null;
+    const started = Date.now();
+    await deliverToken(t, g, run);
+    expect((await pending).error).toBeUndefined();
+    expect(b.backend.jwksFetches).toHaveLength(2);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(EARLY_JWKS_WAIT_MS - 100);
+  }, 10_000);
 
   it('the unknown-kid refetch is kept: an early set without the token’s key is fetched again, at once', async () => {
     const b = new Browser();

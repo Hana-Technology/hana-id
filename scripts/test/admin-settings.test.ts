@@ -414,7 +414,7 @@ describe('app:settings --early-addresses (instant sign-in, D982)', () => {
     expect(ledger(h.db)).toEqual([]);
   });
 
-  it('writes only over the row it read: a concurrent change makes it write nothing', () => {
+  it('writes only over the row it read: a concurrent change makes it write nothing', { retry: 0 }, () => {
     const r = row(h.db);
     const plan = planEarlyAddresses(r, false, true, { now: NOW, requestId: 'cli_race_early' });
     set({ settings_version: r.settings_version + 1 });

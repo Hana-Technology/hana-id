@@ -73,19 +73,22 @@ test('an unknown program: the red line right under the title, without its bracke
   await expect(why).toHaveText('Why Journear can’t check it: it asks for an action Journear doesn’t know');
 });
 
-test('an unlisted token transfer: units, the "?" disc, the recipient whole in the card, the token’s line in view', async ({ page }) => {
+// D978: TOKEN is a contract Journear doesn't know (on the local chain nothing is on its list or verified). A transfer
+// on it reads as what the call says, under the red box of a call Journear can't read, and gets no "What changes" card
+// (the card of a token Journear knows but hasn't listed, "?" disc and units: approval-glance.test.ts).
+test('a token transfer on a contract Journear doesn’t know: the red line under the title, no card, the recipient whole and the token’s line in view', async ({ page }) => {
   await openPartner(page, await newApp());
   await login(page);
   const popup = await popupFor(page, 'token', 'ethSignTx', evmTx({ to: TOKEN, value: 0n, data: call('transfer(address,uint256)', RECIPIENT, 5n) }));
   await closedFold(popup);
-  await expect(popup.getByRole('group', { name: 'You send 5 units of an unlisted token, to 0x0000…dEaD' })).toBeVisible();
-  await expect(popup.locator('section.moves .tok')).toHaveText('?');
-  await expect(popup.locator('section.moves dl.id-rows dd')).toHaveText(RECIPIENT);
+  await expect(popup.locator('div.request > h2.summary-headline + .danger-box p.risk-lead.cannot-explain strong.risk-title')).toHaveText('Journear can’t check what this does.');
+  await expect(popup.locator('section.moves')).toHaveCount(0);
+  await expect(popup.locator('div.request > dl.id-rows dd').first()).toHaveText(RECIPIENT);
   await expect(popup.getByText('Journear doesn’t know this token', { exact: false })).toBeVisible();
 });
 
-// D974's second pass: who is asking (the app's tile, name and website), and a kind that gains a card.
-test('the header names the app beside its tile; a collection permission: the red line, then "You allow all your collectibles", who can take them', async ({ page }) => {
+// D974's second pass: who is asking (the app's tile, name and website); D978: a grant on an unknown contract.
+test('the header names the app beside its tile; a collection permission on an unknown contract: the red line, the permission as its bullet, who gets it', async ({ page }) => {
   await openPartner(page, await newApp());
   await login(page);
   const popup = await popupFor(page, 'collection', 'ethSignTx', evmTx({ to: TOKEN, value: 0n, data: call('setApprovalForAll(address,bool)', RECIPIENT, 1n) }));
@@ -97,8 +100,12 @@ test('the header names the app beside its tile; a collection permission: the red
   const box = await head.locator('.app-tile').boundingBox();
   expect([Math.round(box?.width ?? 0), Math.round(box?.height ?? 0)]).toEqual([40, 40]);
   await closedFold(popup);
-  await expect(popup.locator('div.request > h2.summary-headline + .danger-box p.risk-lead strong.risk-title')).toHaveText('No limit.');
-  await expect(popup.getByRole('group', { name: 'You allow all your collectibles, who can take them 0x0000…dEaD' })).toBeVisible();
-  await expect(popup.locator('section.moves dl.id-rows dt')).toHaveText('Who can take them');
-  await expect(popup.locator('section.moves dl.id-rows dd')).toHaveText(RECIPIENT);
+  // D978: on a contract Journear doesn't know, the red "can't check" line leads, the permission is its bullet with who
+  // gets it written out, and there is no "What changes" card (its "You allow" row: approval-glance.test.ts).
+  const red = popup.locator('div.request > h2.summary-headline + .danger-box');
+  await expect(red.locator('p.risk-lead strong.risk-title')).toHaveText('Journear can’t check what this does.');
+  await expect(red.locator('li.summary-warning.collection-operator')).toBeVisible();
+  await expect(red.locator('dl.id-rows dt')).toHaveText('Who gets the permission');
+  await expect(red.locator('dl.id-rows dd')).toHaveText(RECIPIENT);
+  await expect(popup.locator('section.moves')).toHaveCount(0);
 });

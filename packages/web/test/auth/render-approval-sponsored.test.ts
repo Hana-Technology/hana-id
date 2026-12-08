@@ -40,6 +40,10 @@ import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, remoteWindow, re
 import { jargonWatch, shownText } from './plain-words.ts';
 import { shortId } from '@hana-id/core/decode';
 
+// D978: a call reads without the red "can't check" line only on a contract whose code Journear knows. The sponsored
+// fixtures' TOKEN (chain 31337) stands in for one here (a verified contract: amounts in units).
+vi.mock('../../../core/src/verified-contracts.ts', async (importOriginal) => (await import('../../../core/test/known-for-tests.ts')).withTestVerified(importOriginal));
+
 const APP = 'Partner App';
 /** A contract Journear doesn't know, called with the check-in's selector. */
 const UNKNOWN = '0x4444444444444444444444444444444444444444' as const;

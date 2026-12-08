@@ -1,0 +1,83 @@
+// @vitest-environment happy-dom
+// D978, as the window renders it: a function Journear recognises on a contract whose code it doesn't know reads as
+// what the call says it does, under the same red "can't check" box as a call it can't read (amber "may move tokens"
+// for a NEAR standard method), with no "What changes" card; on a listed token the window is unchanged.
+import { evmTxSigningPayload, parseEvmTxRequest } from '@hana-id/core';
+import { type DecodedApproval, decodeApprovalRequest, parseFunctionSignature, shortId } from '@hana-id/core/decode';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { dom } from '../../src/auth/dom.ts';
+import { renderApproval } from '../../src/auth/render-approval.ts';
+import { NEAR_USER, functionCall, nearTxBytes } from '../../../core/test/near-fixtures.ts';
+import { OTHER, PASSPHRASE, TOKEN as SOROBAN_UNKNOWN, USER, addr, i128, invocation, invokeOp, sourceAuth, txBytes } from '../../../core/test/stellar-fixtures.ts';
+import { idProblems, jargonWatch, shownText } from './plain-words.ts';
+import { PARTNER } from './helpers.ts';
+
+const ME = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
+const ATTACKER = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+const SPENDER = '0x3333333333333333333333333333333333333333';
+const UNKNOWN = '0x1111111111111111111111111111111111111111';
+const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
+const word = (v: bigint | string) => (typeof v === 'string' ? v.slice(2).toLowerCase().padStart(64, '0') : v.toString(16).padStart(64, '0'));
+const call = (sig: string, ...args: (bigint | string)[]) => `${parseFunctionSignature(sig).selector}${args.map(word).join('')}`;
+const evm = (to: string, data: string): DecodedApproval =>
+  decodeApprovalRequest({ kind: 'evm_tx', chain: 'evm', address: ME, context: { chainId: 84532 }, bytes: evmTxSigningPayload(parseEvmTxRequest({ chainId: '0x14a34', nonce: '0x1', gas: '0x5208', maxFeePerGas: '0x2', maxPriorityFeePerGas: '0x1', to, value: '0x0', data })) });
+const plain = jargonWatch();
+const render = (decoded: DecodedApproval, address: string): HTMLElement => {
+  const el = renderApproval(dom(document), decoded, 'Partner App', { envNetwork: 'testnet', testApp: false, parentOrigin: PARTNER, address, nowMs: 1_800_000_000_000 });
+  document.body.replaceChildren(el);
+  plain(el);
+  return el;
+};
+const aboveFold = (el: HTMLElement): string => [...el.children].filter((c) => !c.matches('details')).map((c) => c.textContent ?? '').join('\n');
+const RED_LEAD = 'Journear can’t check what this does. It could take your money or tokens. If you’re not sure, reject it.';
+
+beforeEach(() => document.body.replaceChildren());
+
+describe('D978: the window for a recognised function on a contract Journear doesn’t know', () => {
+  it('the reported case, transferFrom(you, attacker, 1): the title, then the red box Journear gives a call it can’t read, no card', () => {
+    const el = render(evm(UNKNOWN, call('transferFrom(address,address,uint256)', ME, ATTACKER, 1n)), ME);
+    expect(shownText(el.children[0]!)).toBe(`Move 1 unit of an unlisted token from your account to ${shortId(ATTACKER)}`);
+    const red = el.children[1]!;
+    expect(red.matches('.danger-box')).toBe(true);
+    expect(red.querySelector('.risk-lead.cannot-explain')?.textContent?.trim()).toBe(RED_LEAD);
+    expect(el.querySelector('section.moves')).toBeNull();
+    expect(aboveFold(el)).toContain(`Journear doesn’t know this token (`);
+    expect(el.dataset.explainable).toBe('false');
+    expect(idProblems(el)).toEqual([]);
+    // The same contract through a function Journear doesn't know: the same red box.
+    const raw = render(evm(UNKNOWN, '0xdeadbeef'), ME);
+    expect(raw.children[1]?.className).toBe(red.className);
+    expect(raw.querySelector('.danger-box .risk-lead.cannot-explain')?.textContent?.trim()).toBe(RED_LEAD);
+  });
+
+  it('a grant on an unknown contract: the red line leads, the grant is its bullet, still in view', () => {
+    const el = render(evm(UNKNOWN, call('setApprovalForAll(address,bool)', SPENDER, 1n)), ME);
+    const red = el.children[1]!;
+    expect(red.querySelector('.risk-lead')?.classList.contains('cannot-explain')).toBe(true);
+    expect(shownText(red.querySelector('.summary-warning.collection-operator'))).toContain(`Lets ${shortId(SPENDER)} (not checked) take all your collectibles from ${shortId(UNKNOWN)}`);
+    // Who gets the permission is whole, in its own row, in view (D859).
+    expect(aboveFold(el)).toContain(`Who gets the permission${SPENDER}`);
+    expect(idProblems(el)).toEqual([]);
+    expect(el.querySelector('section.moves')).toBeNull();
+  });
+
+  it('the listed token is unchanged: no red box, its card', () => {
+    const el = render(evm(USDC, call('transfer(address,uint256)', ATTACKER, 1_000_000n)), ME);
+    expect(el.querySelector('.danger-box')).toBeNull();
+    expect(el.children[1]?.matches('section.moves')).toBe(true);
+  });
+
+  it('a NEAR ft_transfer on a contract not on Journear’s list: the amber "may move tokens" box, no card', () => {
+    const el = render(decodeApprovalRequest({ kind: 'near_tx', chain: 'near', address: NEAR_USER, context: { nearNetwork: 'testnet' }, bytes: nearTxBytes([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '5' }, 30_000_000_000_000n, 1n)], { receiver: 'evil.testnet' }) }), NEAR_USER);
+    expect(el.querySelector('.danger-box')).toBeNull();
+    expect(el.querySelector('.warning-box .risk-lead')?.classList.contains('may-move-tokens')).toBe(true);
+    expect(el.querySelector('section.moves')).toBeNull();
+  });
+
+  it('a Soroban transfer on a contract Journear doesn’t know: the red box, no card', () => {
+    const args = [addr(USER), addr(OTHER), i128(5n)];
+    const el = render(decodeApprovalRequest({ kind: 'stellar_tx', chain: 'stellar', address: USER, context: { networkPassphrase: PASSPHRASE }, bytes: txBytes([invokeOp(SOROBAN_UNKNOWN, 'transfer', args, [sourceAuth(invocation(SOROBAN_UNKNOWN, 'transfer', args))])]) }), USER);
+    expect(el.querySelector('.danger-box .risk-lead.cannot-explain')?.textContent?.trim()).toBe(RED_LEAD);
+    expect(el.querySelector('section.moves')).toBeNull();
+  });
+});

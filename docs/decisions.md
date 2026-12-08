@@ -29426,3 +29426,60 @@ From `next` @ `56e9aed2`; not merged, not deployed.
   CSP and reads.
 - Address impact: **none.** No path, key, derivation input or contract changes; only which public endpoints are
   asked, and every path-deciding read is still checked as before.
+
+## A recognised function on a contract Journear doesn't know reads as a claim (branch `fix/unknown-contract-warning`), 2026-12-08
+
+### D978. A function Journear recognises is trusted only on a contract whose code it knows: elsewhere the red "can't check" line (NEAR: the amber "may move tokens" line) and no card rows
+- Date 2026-12-08 · Status: **built, waiting for the Tech Lead's ok** on the behaviour change and its screenshots
+  (no new wording) · Amends D974 (the card rule) and the reading of recognised functions under D808 and D810 · Uses
+  D860's list and the verified contracts as "known code" · Built on `fix/unknown-contract-warning`:
+  `packages/core/src/decode/summary.ts` (`knownContract`, `evmCall`, `sponsoredStep`, `exactMovement`,
+  `evmCallMovements`, `typedData`'s permits, `stellarOp`, `stellarAuthWith`, `stellarOpMovements`, `nearAction`,
+  `nearMovements`), `packages/web/src/auth/render-approval.ts` (`riskBox`: a bullet with its own rows sets its sentence
+  in a block) and `auth/css/approval.css`; tests `packages/core/test/approval-unknown-contract.test.ts`,
+  `packages/core/test/known-for-tests.ts`, `packages/web/test/auth/approval-unknown-contract.test.ts`, the updated
+  window tests, and the e2e specs `approval-glance`, `approval-summary`, `evm-sponsor`; screenshots by
+  `apps/e2e/tests/approval-unknown-contract-shots.spec.ts` (`HANA_SHOTS_DIR`, Chromium).
+- **The gap** (found in a review on 2026-12-08): the summary decided what a call does from its function selector
+  alone. `transferFrom(you, attacker, 1)` sent to any contract read "Move 1 unit of an unlisted token from your account
+  to …" with no warning, while `0xdeadbeef` to the same contract got the red "Journear can't check what this does".
+  A selector is four bytes anyone can put on any function; the call runs as the user, so the contract's code can use
+  every permission the user gave it (a router that pulls only from its caller), the coin sent, or anything it keeps for
+  the user. Only the symbol and decimals came from the list; trust did not. The same held for every recognised EVM
+  function (`transfer`, `approve`, `increaseAllowance`, `decreaseAllowance`, `transferFrom`, `safeTransferFrom` in
+  all three forms, `safeBatchTransferFrom`, `setApprovalForAll`, `permit`, `deposit`, `withdraw`), for sponsored
+  batches, for EIP-2612 and DAI permits signed for any contract, for Soroban `transfer` and `approve` on any contract,
+  and (amber missing) for NEAR's standard methods on any contract. The worst cases read as a plain send or as only a
+  spend line: no warning at all for `transfer`, `transferFrom`, `safeTransferFrom`, `decreaseAllowance`,
+  `increaseAllowance(…, 0)`, `setApprovalForAll(false)`, `deposit`/`withdraw`, a Soroban `transfer`, and NEAR
+  `ft_transfer`/`ft_transfer_call`/`nft_transfer`; since D974 (deployed 2026-12-08) several of them also showed a
+  "What changes" card stating the amounts as complete. The warnings' gap is as old as the recognised readings (D808,
+  2026-11-17); the cards' since D974's two passes. Live on sandbox-dev (test networks, and the mainnet demo's real
+  money with test keys, where Sodax's contracts are verified but any other contract was open to it).
+- **Decision (the smallest safe change; no new words):** a contract's code is known when it is on Journear's reviewed
+  token list for that exact network (D860) or a verified contract (`knownContract`). On any other contract:
+  - EVM (a transaction, or a call in a sponsored batch): the call keeps its sentence (title and lines, as a claim) and
+    gets the red "Journear can't check what this does. It could take your money or tokens. If you're not sure, reject
+    it." line, leading the red box; its own spend or collection warning follows as a bullet (still in view, its
+    grantee written out). No card rows; coin sent with the call stays "and maybe more" under the red line. The request
+    is not "explainable" (auto-approve never covers it).
+  - EIP-2612 and DAI permits whose verifying contract isn't known (or with no network): the same red line. Permit2 is
+    unchanged (its canonical contract is known; the token it names is only data).
+  - Soroban: a token call or an authorization entry on a contract not known: the same red line, no card.
+  - NEAR: a standard method (`ft_transfer`, `ft_transfer_call`, `nft_transfer`(`_call`), `nft_approve`, …) on a
+    contract not on the list gets D810's amber "This uses {X} ({method}). It may move tokens or NEAR you keep with
+    {X}. …" line (the line every other NEAR call already gets) and no card. NEAR has no token allowances (NEP-141), so
+    amber, as decided for NEAR's unknown calls.
+  - Listed tokens and verified contracts read exactly as before (the screenshots' USDC window is byte-identical).
+  - A property test holds it: a recognised function on an unknown contract is never less cautionary than an unknown
+    function on the same contract (3,000 random calls, 300 sponsored).
+- **Consequences for the Tech Lead's ok:** every unlisted ERC-20 or Soroban token and every NFT collection now reads
+  red (nothing is listed for collections yet, so D974's collectible card rows only show for a verified contract); a
+  specific red line ("No limit. … now or later") becomes a short bullet under the generic red lead ("Lets {spender}
+  (not checked) take all your tokens from {token}"), following D814's one-box rule and the existing ranking
+  (`cannot_explain` first). Two options left for later, not built: rank the specific grant line first in the box; or
+  a fold reason for this red line. Either needs the Tech Lead's wording ok.
+- Not changed: what is decoded, what the vault checks and signs, the approval digest, the Approve guard, auto-approve,
+  the summary's types (`@hana-id/core`'s packed API: no export, no type change). Noted, not fixed (fail-safe): a
+  sponsored `increaseAllowance(spender, 0)` is "can't read" (the window refuses it).
+- Address impact: **none.** No path, key or derivation changes.

@@ -36,6 +36,8 @@ const UNLIMITED_APPROVE = { to: TOKEN, data: call('approve(address,uint256)', SP
 const SETUP = 'One-time setup: this also turns on free network fees for your account on the local test network. Your address stays the same and you still approve every action.';
 /** A long value as a sentence shows it (D859): its short form, then the words screen readers get at its first mention. */
 const short = (v: string) => `${shortId(v)} (written out below)`;
+/** The red line of a call Journear can't check (D978: also a known function on a contract it doesn't know). */
+const CANT_CHECK = 'Journear can’t check what this does. It could take your money or tokens. If you’re not sure, reject it.';
 
 async function sponsorControl(body: Record<string, unknown>): Promise<void> {
   const res = await fetch(`${API_URL}/__e2e/evm-sponsor`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -136,16 +138,19 @@ test('the demo check-in, first and later: one window, the setup note only the fi
   expect(evm).toMatch(/^0x/u);
 });
 
+// D978: the token is a contract Journear doesn't know (on the local chain nothing is on its list), so its transfer reads
+// as what the call says, under the red "can't check" line of a call Journear can't read.
 test('a token transfer, first and later: the calls’ own summary, the setup note only the first time', async ({ page, browserName }) => {
   await freshSession(page);
   let popup = await sponsoredWindow(page, 'first', [TRANSFER]);
   await expect(popup.locator('h2.summary-headline')).toHaveText(`Send 5,000,000 units of an unlisted token to ${short(RECIPIENT)}`);
   await expect(popup.locator('.warning-box p.risk-lead.account-setup')).toHaveText(SETUP);
-  await expect(popup.locator('.danger-box')).toHaveCount(0);
+  await expect(popup.locator('.danger-box p.risk-lead.summary-warning.cannot-explain')).toHaveText(CANT_CHECK);
   await shot(popup, 'sponsored-token-first-time', browserName);
   expect(await approveAndWait(page, popup, 'first')).toMatchObject({ status: 'executed' });
   popup = await sponsoredWindow(page, 'later', [TRANSFER]);
-  await expect(popup.locator('.risk-box')).toHaveCount(0);
+  await expect(popup.locator('.warning-box')).toHaveCount(0);
+  await expect(popup.locator('.danger-box p.risk-lead.summary-warning.cannot-explain')).toHaveText(CANT_CHECK);
   await shot(popup, 'sponsored-token-later', browserName);
   expect(await approveAndWait(page, popup, 'later')).toMatchObject({ status: 'executed' });
 });
@@ -153,7 +158,9 @@ test('a token transfer, first and later: the calls’ own summary, the setup not
 test('an unlimited approve on the first action: as alarming as unsponsored, plus the setup note', async ({ page, browserName }) => {
   await freshSession(page);
   const popup = await sponsoredWindow(page, 'approve', [UNLIMITED_APPROVE]);
-  await expect(popup.locator('.danger-box p.risk-lead.summary-warning.unlimited-spend')).toContainText(`No limit. ${short(SPENDER)} (not checked by Journear) could take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later`);
+  // D978: on a contract Journear doesn't know, the red "can't check" line leads and the grant is its bullet.
+  await expect(popup.locator('.danger-box p.risk-lead.summary-warning.cannot-explain')).toHaveText(CANT_CHECK);
+  await expect(popup.locator('.danger-box li.summary-warning.unlimited-spend')).toContainText(`Lets ${short(SPENDER)} (not checked) take all your tokens from ${shortId(TOKEN)}`);
   await expect(popup.locator('.warning-box p.risk-lead.account-setup')).toHaveText(SETUP);
   await shot(popup, 'sponsored-approve-warning', browserName);
   await reject(popup);

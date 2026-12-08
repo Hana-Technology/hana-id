@@ -3,7 +3,7 @@
 // (its dated block; finding 1a is replaced by the re-review's item 1). The anvil lane has the same cases on a real EVM
 // (test-anvil/evm-preview/engine.test.ts, "after the security review of PR 230").
 import { encodeFunctionData, hexToBytes, parseAbiItem, serializeTransaction } from 'viem';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { decodeEvmTransaction } from '../../src/decode/evm.ts';
 import type { DecodedApproval } from '../../src/decode/request.ts';
 import { type ApprovalSummary, summarizeApproval } from '../../src/decode/summary.ts';
@@ -13,6 +13,10 @@ import type { PreviewRun, PreviewTransport } from '../../src/evm-preview/types.t
 import { type CompleteEstimatedMovement, type CompletePreviewView, NO_PREVIEW, type PreviewView, previewView, previewWanted } from '../../src/evm-preview/view.ts';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { CHAIN, type FakeEndpoint, LISTED_USDC, type Log, UNLISTED, USER, type World, fakeEndpoint, header, seededRandom, transferLog, txOf, word, world } from './fake-node.ts';
+import { KNOWN_EVM } from '../known-for-tests.ts';
+
+// D978: a collectible's exact card needs a contract whose code Journear knows; KNOWN_EVM is one (verified on CHAIN) here.
+vi.mock('../../src/verified-contracts.ts', async (importOriginal) => (await import('../known-for-tests.ts')).withTestVerified(importOriginal));
 
 const signal = () => new AbortController().signal;
 const OTHER = '0x4444444444444444444444444444444444444444';
@@ -95,17 +99,26 @@ describe('finding 1a, as amended by the re-review: calls whose effect isn\'t onl
     const exact: [string, DecodedApproval][] = [
       ['listed approve', decodedOf(enc('approve(address,uint256)', [SPENDER, MAX]), 0n, LISTED_USDC)],
       ['listed transferFrom', decodedOf(enc('transferFrom(address,address,uint256)', [USER, SPENDER, 1n]), 0n, LISTED_USDC)],
-      ['setApprovalForAll', decodedOf(enc('setApprovalForAll(address,bool)', [SPENDER, true]))],
-      ['ERC-721 safeTransferFrom', decodedOf(enc('safeTransferFrom(address,address,uint256)', [USER, SPENDER, 1n]))],
-      ['ERC-721 safeTransferFrom with data', decodedOf(enc('safeTransferFrom(address,address,uint256,bytes)', [USER, SPENDER, 1n, '0x']))],
-      ['ERC-1155 safeTransferFrom', decodedOf(enc('safeTransferFrom(address,address,uint256,uint256,bytes)', [USER, SPENDER, 1n, 1n, '0x']))],
-      ['ERC-1155 safeBatchTransferFrom', decodedOf(enc('safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)', [USER, SPENDER, [1n], [1n], '0x']))],
+      ['setApprovalForAll', decodedOf(enc('setApprovalForAll(address,bool)', [SPENDER, true]), 0n, KNOWN_EVM)],
+      ['ERC-721 safeTransferFrom', decodedOf(enc('safeTransferFrom(address,address,uint256)', [USER, SPENDER, 1n]), 0n, KNOWN_EVM)],
+      ['ERC-721 safeTransferFrom with data', decodedOf(enc('safeTransferFrom(address,address,uint256,bytes)', [USER, SPENDER, 1n, '0x']), 0n, KNOWN_EVM)],
+      ['ERC-1155 safeTransferFrom', decodedOf(enc('safeTransferFrom(address,address,uint256,uint256,bytes)', [USER, SPENDER, 1n, 1n, '0x']), 0n, KNOWN_EVM)],
+      ['ERC-1155 safeBatchTransferFrom', decodedOf(enc('safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)', [USER, SPENDER, [1n], [1n], '0x']), 0n, KNOWN_EVM)],
     ];
     for (const [what, d] of exact) {
       const s = summaryOf(d);
       expect(s.movements?.length, what).toBeGreaterThan(0);
       expect(previewWanted(s, d, [CHAIN]), what).toBe(false);
       expect(previewView(s, d, NOTHING), what).toEqual(NO_PREVIEW);
+    }
+  });
+  it('D978: the same forms on a contract Journear doesn\'t know have no card, so they are previewed like an unknown call', () => {
+    for (const data of [enc('setApprovalForAll(address,bool)', [SPENDER, true]), enc('safeTransferFrom(address,address,uint256)', [USER, SPENDER, 1n]), enc('transfer(address,uint256)', [SPENDER, 1n])]) {
+      const d = decodedOf(data);
+      const s = summaryOf(d);
+      expect(s.movements ?? [], data.slice(0, 10)).toEqual([]);
+      expect(s.warnings[0], data.slice(0, 10)).toMatchObject({ level: 'danger', code: 'cannot_explain' });
+      expect(previewWanted(s, d, [CHAIN]), data.slice(0, 10)).toBe(true);
     }
   });
   it('control: an unknown call gets one, complete when nothing is found', () => {

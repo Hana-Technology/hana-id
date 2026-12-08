@@ -4,12 +4,16 @@
 // "Free. Sponsored by {App}.", the app's name exactly as the window's header and headline show it.
 import { type NearAction, encodeNearDelegateAction, encodeNearTransaction, evmTxSigningPayload, nearImplicitAccountId, parseEvmTxRequest, utf8 } from '@hana-id/core';
 import { type DecodedApproval, decodeApprovalRequest, summarizeApproval, summaryString } from '@hana-id/core/decode';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { dom } from '../../src/auth/dom.ts';
 import { NO_APP_NAME, renderApproval } from '../../src/auth/render-approval.ts';
 import { OTHER, PASSPHRASE, USER, feeBumpBytes, paymentOp, txBytes } from '../../../core/test/stellar-fixtures.ts';
 import { CHECK_IN, CHECK_IN_DATA, SPENDER, SPONSOR_CHAINS, SPONSOR_ME, SPONSOR_NOW_MS, TOKEN, UINT256_MAX, calldata, sponsorSubject, sponsoredApproval, sponsoredCall } from '../../../core/test/evm-sponsored-fixture.ts';
 import { jargonWatch } from './plain-words.ts';
+
+// D978: a call reads without the red "can't check" line only on a contract whose code Journear knows. The sponsored
+// fixtures' TOKEN (chain 31337) stands in for one here (a verified contract: amounts in units).
+vi.mock('../../../core/src/verified-contracts.ts', async (importOriginal) => (await import('../../../core/test/known-for-tests.ts')).withTestVerified(importOriginal));
 
 const APP = 'Partner App';
 const PUB = Uint8Array.from({ length: 32 }, (_, i) => i + 1);

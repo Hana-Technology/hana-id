@@ -1400,11 +1400,12 @@ function riskBox(d: Dom, tone: 'danger' | 'warning', items: readonly RiskItem[],
   book.place(leadRefs);
   const lis = bullets.map((b) => {
     const refs: IdRef[] = [];
-    const li = d.h('li', { class: b.item.cls }, ...summaryNodes(d, b.item.short, appName, book, refs), b.count > 1 ? ` (${b.count} times)` : '');
+    const text = [...summaryNodes(d, b.item.short, appName, book, refs), b.count > 1 ? ` (${b.count} times)` : ''];
     const r = book.rows(d, refs);
     book.place(refs);
-    if (r) li.append(r);
-    return li;
+    // A bullet with rows (D978 made it common: a grant under the red "can't check" lead) sets its sentence in its own
+    // block, so the rows' rule sits between two blocks, the same space above and below it.
+    return r ? d.h('li', { class: b.item.cls }, d.h('span', { class: 'risk-text' }, ...text), r) : d.h('li', { class: b.item.cls }, ...text);
   });
   return alert(
     d,

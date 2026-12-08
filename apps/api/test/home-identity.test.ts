@@ -573,7 +573,7 @@ describe('checkClientScope stays closed to exit clients for partner logins', () 
   it('an exit client in force is unregistered_client for a partner login, in any scope', async () => {
     near.exit = [EXIT];
     near.allowShared.add('s1');
-    expect(await checkClientScope(env, 'google', EXIT, 's1', Date.now())).toEqual({ status: 403, code: 'unregistered_client', error: 'Token is for an unregistered app' });
+    expect(await checkClientScope(env, 'google', EXIT, 's1', Date.now(), undefined)).toEqual({ status: 403, code: 'unregistered_client', error: 'Token is for an unregistered app' });
   });
 });
 

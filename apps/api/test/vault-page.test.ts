@@ -214,6 +214,7 @@ describe('GET {vaultOrigin}/vault', () => {
         ['/v1/sessions', 'POST'],
         ['/v1/owner-actions', 'POST'],
         ['/v1/login-relay/' + 'A'.repeat(43), 'GET'],
+        ['/v1/login-relay', 'GET'],
         ['/nope', 'GET'],
       ] as const) {
         const res = await page('', { host, path, method });

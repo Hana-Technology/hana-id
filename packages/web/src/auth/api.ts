@@ -8,7 +8,9 @@ import {
   ApiError,
   type AppConfig,
   type LoginBody,
+  LOGIN_RELAY_PATH,
   type LoginResponse,
+  RELAY_ID_HEADER,
   RELAY_ID_PATTERN,
   type RelayCiphertext,
   type RelayReadResponse,
@@ -24,9 +26,12 @@ export type Fetch = typeof fetch;
 export interface AuthApi {
   /** `GET /v1/app` for the app `pk` serving `parentOrigin`. */
   getApp(pk: string, parentOrigin: string): Promise<AppConfig>;
-  /** `POST /v1/login-relay/<relayId>` (callback). Resolves on 204; throws ApiError (409 `relay_used`, …) or a network error. */
+  /**
+   * `POST /v1/login-relay` with the slot's id in `x-hana-relay-id` (callback; D984). Resolves on 204; throws ApiError
+   * (409 `relay_used`, …) or a network error.
+   */
   writeRelay(relayId: string, value: RelayCiphertext): Promise<void>;
-  /** `GET /v1/login-relay/<relayId>?wait=…` (export window): the value, or null if still empty after `waitS`. */
+  /** `GET /v1/login-relay?wait=…` with `x-hana-relay-id` (export window; D984): the value, or null if still empty after `waitS`. */
   readRelay(relayId: string, readKey: string, waitS: number): Promise<RelayReadResponse | null>;
   /** `POST /v1/login` (export window). */
   login(pk: string, parentOrigin: string, body: LoginBody): Promise<LoginResponse>;
@@ -43,9 +48,11 @@ export function authApi(apiUrl: string, fetchFn: Fetch = (...args) => fetch(...a
   const base = new URL(apiUrl).origin;
   const init = (extra: RequestInit): RequestInit => ({ cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', ...extra });
   const appHeaders = (pk: string, parentOrigin: string) => ({ 'x-hana-key': pk, 'x-hana-parent-origin': parentOrigin });
-  const relayUrl = (relayId: string) => {
+  // D984: one URL for every slot (the browser keeps its preflight for it), the slot's id in a header (in no URL).
+  const relayUrl = `${base}${LOGIN_RELAY_PATH}`;
+  const relayIdHeader = (relayId: string): Record<string, string> => {
     if (!RELAY_ID_PATTERN.test(relayId)) throw new Error('Malformed relayId');
-    return `${base}/v1/login-relay/${relayId}`;
+    return { [RELAY_ID_HEADER]: relayId };
   };
 
   return {
@@ -58,8 +65,8 @@ export function authApi(apiUrl: string, fetchFn: Fetch = (...args) => fetch(...a
     async writeRelay(relayId, value) {
       // keepalive: the callback closes its window right after this resolves, and a navigation must not cancel it.
       const res = await fetchFn(
-        relayUrl(relayId),
-        init({ method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ iv: value.iv, ct: value.ct }) }),
+        relayUrl,
+        init({ method: 'POST', keepalive: true, headers: { 'content-type': 'application/json', ...relayIdHeader(relayId) }, body: JSON.stringify({ iv: value.iv, ct: value.ct }) }),
       );
       if (res.status === 204) return;
       await parseApiResponse(res);
@@ -68,7 +75,7 @@ export function authApi(apiUrl: string, fetchFn: Fetch = (...args) => fetch(...a
 
     async readRelay(relayId, readKey, waitS) {
       const wait = Math.min(25, Math.max(1, Math.floor(waitS)));
-      const res = await fetchFn(`${relayUrl(relayId)}?wait=${wait}`, init({ headers: { accept: 'application/json', 'x-hana-relay-key': readKey } }));
+      const res = await fetchFn(`${relayUrl}?wait=${wait}`, init({ headers: { accept: 'application/json', ...relayIdHeader(relayId), 'x-hana-relay-key': readKey } }));
       if (res.status === 204) return null;
       const body = await parseApiResponse(res);
       if (!isRelayReadResponse(body)) throw bad('relay read');

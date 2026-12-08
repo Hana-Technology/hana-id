@@ -6,6 +6,7 @@ import { followSlot } from '@hana-id/core';
 import type { RelayPayload } from '@hana-id/core';
 import {
   ACCESS_TOKEN,
+  type ApiCall,
   Browser,
   EMAIL_ENV,
   ENV,
@@ -17,6 +18,7 @@ import {
   emailIssuer,
   enableEmail,
   google,
+  isRelayCall,
   popupHello,
   readyTab,
   tokenClaims,
@@ -162,7 +164,7 @@ describe('D979: Google’s keys fetched while the user is at Google', () => {
 });
 
 describe('D979: slot 1’s access token read beside the ID token’s check', () => {
-  const slotPath = (run: { params: Record<string, unknown> }, n: number) => `/v1/login-relay/${followSlot(run.params.followKey as Uint8Array, n).id}`;
+  const slotRead = (run: { params: Record<string, unknown> }, n: number) => (c: ApiCall) => isRelayCall(c, followSlot(run.params.followKey as Uint8Array, n).id, 'GET');
 
   it('the read starts while the check waits for Google’s keys; google-match gets the token only after the check', async () => {
     const b = new Browser();
@@ -177,7 +179,7 @@ describe('D979: slot 1’s access token read beside the ID token’s check', () 
     const token = await g.token(tokenClaims(run.params, {}, t.browser.timers.now));
     await b.backend.writeRelay(run.params.relayId as string, relayKey, { idToken: token, access: 'follow' } as RelayPayload);
     // Held at Google's keys: slot 1 is already being read, and nothing has gone to google-match.
-    await until(() => b.backend.calls.some((c) => c.path === slotPath(run, 1)), 'the slot 1 read');
+    await until(() => b.backend.calls.some(slotRead(run, 1)), 'the slot 1 read');
     expect(b.backend.matchCalls).toHaveLength(0);
     const { id } = followSlot(run.params.followKey as Uint8Array, 1);
     await b.backend.writeRelay(id, relayKey, { accessToken: ACCESS_TOKEN } as RelayPayload);
@@ -202,9 +204,9 @@ describe('D979: slot 1’s access token read beside the ID token’s check', () 
     expect(b.backend.matchCalls).toHaveLength(0);
     // The read ended with the check: no slot 1 read keeps going after it.
     await new Promise((r) => setTimeout(r, 50));
-    const reads = b.backend.calls.filter((c) => c.path === slotPath(run, 1)).length;
+    const reads = b.backend.calls.filter(slotRead(run, 1)).length;
     await new Promise((r) => setTimeout(r, 100));
-    expect(b.backend.calls.filter((c) => c.path === slotPath(run, 1)).length).toBe(reads);
+    expect(b.backend.calls.filter(slotRead(run, 1)).length).toBe(reads);
     expect(b.backend.abortedRelayReads).toBe(0);
   });
 });

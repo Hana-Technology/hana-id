@@ -211,7 +211,7 @@ export interface LoginResponse {
   supportId?: unknown;
 }
 
-/** `POST /v1/login-relay/:relayId` body, and `GET` 200 (plus serverTimeMs). base64url. */
+/** `POST /v1/login-relay` body (the slot named in `x-hana-relay-id`), and `GET` 200 (plus serverTimeMs). base64url. */
 export interface RelayWriteBody {
   iv: string;
   ct: string;

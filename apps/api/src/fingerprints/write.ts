@@ -47,8 +47,12 @@
 // `pending` and only while its address is the one recomputed: the writer is set once (the migration's trigger forbids
 // changing it afterwards). A row whose pending record was withdrawn (`fingerprint_pending_withdrawn`, the same
 // address) and whose entry is found on chain without this request's own relay having recorded it, was written by a
-// write already in flight when the withdrawal came: it goes on to `withdrawn` in the same batch, so the withdrawal
-// isn't undone (whole-feature review, L3). Every request that reached the relay is one usage event (`wallet_fingerprints`,
+// write already in flight when the withdrawal came (or straight to the contract): it goes on to `withdrawn` in the same
+// batch, so the withdrawal isn't undone (whole-feature review, L3). Before this API relays a chain it clears that
+// chain's remembered withdrawal: a relay sent after the withdrawal is the re-record of a later full sign-in, and its
+// entry must never be taken for the old one when it settles only at a later request (PR 258's review, item 1). What
+// remains: a write in flight at the withdrawal whose entry is not yet final when the next sign-in's write reads the
+// view (a window of a few seconds) is relayed over (`same`) and settles `on_chain`; the next mismatch reports it again. Every request that reached the relay is one usage event (`wallet_fingerprints`,
 // the app's org; migrations-usage 0012), so the daily nonce check can explain the session key's nonce.
 //
 // SECURITY: nothing here logs the body, an entry, a salt, an address, the path or a sub.
@@ -315,6 +319,19 @@ async function fingerprintWrite(request: Request, env: Env, ctx: Ctx, exec: Exec
     if (!hit.ok) return reject(ctx, 429, 'relay_budget_exhausted', 'This session has used its writes');
   } catch {
     return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
+  }
+  // A relay sent after a pending record's withdrawal is the legitimate re-record (a later full sign-in proved the
+  // address): the withdrawal's remembered address is cleared for these chains first, so this relay's entry is never
+  // taken for the write that was in flight at the withdrawal (that one relayed before the row was remembered, and is
+  // still caught when a later request finds its entry on chain without relaying). Review of PR 258, item 1.
+  try {
+    await env.DB.prepare(
+      `DELETE FROM fingerprint_pending_withdrawn WHERE user_id = ?1 AND key_index = ?2 AND generation = ?3 AND derivation_version = ?4 AND chain IN (${missing.map((_, i) => `?${i + 5}`).join(', ')})`,
+    )
+      .bind(wallet.userId, FINGERPRINT_KEY_INDEX, FINGERPRINT_GENERATION, FINGERPRINT_DERIVATION_VERSION, ...missing)
+      .run();
+  } catch {
+    return reject(ctx, 503, 'fingerprints_unavailable', 'Try again');
   }
   // From here every outcome is one usage event (`lapRelay` notes the transaction, `done` closes it).
   beginUsage(ctx, { orgId: app.org_id, appId: app.id, scopeId: app.scope_id, exec });

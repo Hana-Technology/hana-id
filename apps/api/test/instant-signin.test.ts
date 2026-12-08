@@ -1441,8 +1441,13 @@ describe('POST /v1/wallets/early-addresses/discarded', () => {
     await discard(s, discardBody(s, spk, ['evm'], 'mismatch'));
     const alerts = await events('early_addresses_discarded', s.scope);
     expect(alerts.map((e) => JSON.parse(e.detail_json as string).reason).sort()).toEqual(['mismatch', 'path_moved']);
-    expect(JSON.parse(alerts.find((e) => (e.detail_json as string).includes('path_moved'))!.detail_json as string)).toEqual({ chains: ['stellar', 'evm'], sentToPage: true, reason: 'path_moved', requestId: expect.any(String) });
+    expect(JSON.parse(alerts.find((e) => (e.detail_json as string).includes('path_moved'))!.detail_json as string)).toEqual({ chains: ['stellar', 'evm'], sentToPage: true, reason: 'path_moved', supportId: null, requestId: expect.any(String) });
     expect(alerts.map((e) => e.detail_json).join()).not.toContain(G_SUB);
+    // With the wallet's directory row, the alert carries its Support ID (for a replay when the withdrawal was lost).
+    await env.DB.prepare("INSERT INTO end_users (user_id, token_sub, support_code, scope_id, created_at, last_seen_at) VALUES (?1, 'u1_dddddddddddddddddddddd', 'BCDEFGHJ', ?2, 1, 1)").bind(s.userId, s.scope).run();
+    await discard(s, discardBody(s, await looked(s), ['evm'], 'timeout'));
+    const t = (await events('early_addresses_discarded', s.scope)).find((e) => (e.detail_json as string).includes('timeout'))!;
+    expect(JSON.parse(t.detail_json as string).supportId).toBe(formatSupportId('BCDEFGHJ'));
   });
 
   it('a session key without a lookup (or another app’s) writes nothing, with the same answer', async () => {

@@ -150,10 +150,15 @@ export function releaseHoldSql(scopeId: string, w: { now: number; actor: string;
       ') AND ' +
       noDisputedSql(scopeId),
     `DELETE FROM ${holds} ${all ? 'WHERE' : 'AND'} ` + noDisputedSql(scopeId),
-    // Remembered only when a hold went (M1): the hold rules then count only reports made after it.
-    sql`INSERT INTO fingerprint_hold_releases (scope_id, released_at) SELECT ${scopeId}, ${w.now} WHERE changes() > 0 ON CONFLICT (scope_id) DO UPDATE SET released_at = excluded.released_at`,
+    // Remembered only when a hold went (M1): the hold rules then count only reports made after it. The time is D1's own
+    // clock (RELEASE_CLOCK_SQL), not this machine's: reports are stamped by the API Worker's clock, and D1's is the
+    // closest to it this command can reach (a laptop clock ahead by X minutes would make every report final for X).
+    sql`INSERT INTO fingerprint_hold_releases (scope_id, released_at) SELECT ${scopeId}, ` + RELEASE_CLOCK_SQL + ` WHERE changes() > 0 ON CONFLICT (scope_id) DO UPDATE SET released_at = excluded.released_at`,
   ].join(';\n');
 }
+
+/** D1's clock in ms (the form apps/api/src/changes/confirm.ts uses), for the release time (review of PR 258, item 2). */
+export const RELEASE_CLOCK_SQL = `CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)`;
 
 /**
  * The reports of the last hour a release of `scopeId` sets aside (M1): counted reports in the scope (for `*`, in every

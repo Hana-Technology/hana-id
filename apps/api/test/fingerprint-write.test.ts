@@ -531,6 +531,41 @@ describe('a withdrawn pending record stays withdrawn when a write in flight land
     expect((await json(await write(s, writeBody(s, spk, [{ chain: 'evm', entry: entryOf(s, 'evm') }])))).fingerprints).toEqual([{ chain: 'evm', state: 'on_chain' }]);
   });
 
+  it('PR 258 item 1: the re-record relayed after the withdrawal clears it, so its entry settling only at a later request stays on_chain', async () => {
+    const s = await setup({ chains: ['evm'] });
+    await tombstone(s, 'evm', s.addresses.evm);
+    const spk = spentSession(s.near, s.scope);
+    const body = () => writeBody(s, spk, [{ chain: 'evm', entry: entryOf(s, 'evm') }]);
+    // The relay answers `recorded`, but its block is not final through every one of the FINAL_READS reads.
+    s.near.notFinal.add(`${s.path}|1|evm`);
+    expect((await json(await write(s, body()))).fingerprints).toEqual([{ chain: 'evm', state: 'pending' }]);
+    expect(writes(s.near)).toHaveLength(1);
+    const left = await env.DB.prepare('SELECT COUNT(*) AS n FROM fingerprint_pending_withdrawn WHERE user_id = ?1').bind(s.userId).first<{ n: number }>();
+    expect(left!.n).toBe(0);
+    // Final now: the next write finds the entry on chain without relaying, and it is NOT taken for the old write.
+    s.near.notFinal.clear();
+    expect((await json(await write(s, body()))).fingerprints).toEqual([{ chain: 'evm', state: 'on_chain' }]);
+    expect(writes(s.near)).toHaveLength(1);
+  });
+
+  it('a tombstone is kept when nothing is relayed (the in-flight write is still caught later), and a failed clear sends nothing', async () => {
+    const s = await setup({ chains: ['evm'] });
+    await tombstone(s, 'evm', s.addresses.evm);
+    const spk = spentSession(s.near, s.scope);
+    // The clear fails: 503, nothing relayed, the tombstone still there.
+    const realPrepare = env.DB.prepare.bind(env.DB);
+    const spy = vi.spyOn(env.DB, 'prepare').mockImplementation((q: string) => {
+      if (q.startsWith('DELETE FROM fingerprint_pending_withdrawn')) throw new Error('D1_ERROR: boom');
+      return realPrepare(q);
+    });
+    const res = await write(s, writeBody(s, spk, [{ chain: 'evm', entry: entryOf(s, 'evm') }]));
+    spy.mockRestore();
+    expect([res.status, (await json(res)).code]).toEqual([503, 'fingerprints_unavailable']);
+    expect(writes(s.near)).toEqual([]);
+    const left = await env.DB.prepare('SELECT COUNT(*) AS n FROM fingerprint_pending_withdrawn WHERE user_id = ?1').bind(s.userId).first<{ n: number }>();
+    expect(left!.n).toBe(1);
+  });
+
   it('a tombstone for another address changes nothing', async () => {
     const s = await setup({ chains: ['evm'] });
     await tombstone(s, 'evm', '0x0000000000000000000000000000000000000001');

@@ -1573,7 +1573,7 @@ const earlyAddressesDiscarded: Playbook = {
   summary:
     "An `early_addresses_discarded` security event: a partner page was sent a wallet's early addresses, and the sign-in then ended some other way than with the key confirming them (a mismatch, a moved path, a failed key check, a timeout or another error). The page was told to discard them.",
   signals: [
-    "An `early_addresses_discarded` row in the admin's security events: the app, the scope, the chains, `sentToPage: true` and `reason` (`mismatch`, `path_moved`, `pairing_failed`, `identity_unchecked`, `timeout` or `other`). At most one per wallet, reason and day; past 20 an hour for one app, one `burst` row for that app and hour instead. A closed tab (`page_closed`) never makes a row alone: only past 20 in an hour for one app, one `burst` row with that reason (many people leaving mid sign-in, worth a look at the app). Only chains the vault's lookup had answered `confirmed` (the only ones ever sent to a page) are taken.",
+    "An `early_addresses_discarded` row in the admin's security events: the app, the scope, the chains, `sentToPage: true` and `reason` (`mismatch`, `path_moved`, `pairing_failed`, `identity_unchecked`, `timeout` or `other`), and the wallet's Support ID. At most one per wallet, reason and day; past 20 an hour for one app, one `burst` row for that app and hour instead. A closed tab (`page_closed`) never makes a row alone: only past 20 in an hour for one app, one `burst` row with that reason (many people leaving mid sign-in, worth a look at the app). Only chains the vault's lookup had answered `confirmed` (the only ones ever sent to a page) are taken.",
   ],
   impact: [
     '`mismatch` or `path_moved`: the addresses the page had may have been wrong. A partner that follows the rules only showed them as not yet confirmed and has dropped them; a partner that acted on them early may have used a wrong address.',
@@ -1583,6 +1583,11 @@ const earlyAddressesDiscarded: Playbook = {
   ],
   steps: [
     { title: 'Mismatch or moved path', who: 'the Tech Lead', detail: 'Follow the playbook `fingerprint-mismatch` for the same wallet (a `fingerprint_mismatch` row usually comes with it). A moved path with no mismatch means the identity’s links changed during the sign-in, or two providers disagreed: check the identity on chain.' },
+    { title: 'A mismatch with no `fingerprint_mismatch` row', who: 'the Tech Lead', detail: 'The vault’s own withdrawal report was lost (a closed tab, a network failure), so the wrong record may still be in service. Check the wallet’s record with the row’s Support ID (`instant-signin:check-record`, playbook `fingerprint-record-unverified`); for each chain that is still `on_chain` or `confirmed` and really differs, withdraw it as staff with a replay: a dry run first, then with `--yes` (one audit line).', commands: [
+      "corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:check-record <HANA-XXXX-XXXX> --chain <chain> --remote",
+      "corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:replay <scope id> --support-id <HANA-XXXX-XXXX> --chain <chain> --reason \"<why>\" --remote",
+      "corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:replay <scope id> --support-id <HANA-XXXX-XXXX> --chain <chain> --reason \"<why>\" --remote --yes",
+    ] },
     { title: 'Tell the partner', who: 'the Tech Lead', detail: 'Send the app’s contact the time, the chains and the reason, and ask them to confirm their page dropped the addresses.' },
     { title: 'A burst', who: 'the Tech Lead', detail: 'Turn the app’s early addresses off (or the env’s switch), find the release or outage, then turn them on again.', commands: ["corepack pnpm --filter @hana-id/scripts run admin <env> app:settings <app id> --early-addresses off --reason \"<why>\" --remote", "corepack pnpm --filter @hana-id/scripts run admin <env> app:settings <app id> --early-addresses off --reason \"<why>\" --remote --yes"] },
   ],

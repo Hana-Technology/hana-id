@@ -215,8 +215,11 @@ describe('withdrawal holds (decision 19 as refined)', () => {
     expect(await instantSigninSet(M, 'instant_signin', true, { reason: 'resolved', yes: true, where: 'x' }, deps())).toBe(true);
     expect(out.join('\n')).toMatch(/Z instant sign-in in sandbox-test \(x\): off → on; held reports released \(holds: \*, sa; 3 report\(s\) of the last hour set aside/u);
     expect(holds()).toEqual([]);
-    // The release is remembered (M1), in the same transaction.
-    expect(db.prepare('SELECT scope_id, released_at FROM fingerprint_hold_releases').all()).toEqual([{ scope_id: '*', released_at: NOW }]);
+    // The release is remembered (M1), in the same transaction, at D1's clock (not the command's: NOW is a fixed past time here).
+    const before = Date.now();
+    const rel = db.prepare('SELECT scope_id, released_at FROM fingerprint_hold_releases').all() as { scope_id: string; released_at: number }[];
+    expect(rel.map((r) => r.scope_id)).toEqual(['*']);
+    expect(Math.abs(rel[0]!.released_at - before)).toBeLessThan(5_000);
     expect(audit()).toEqual([
       { name: 'withdrawal_hold', value: 0, actor: 'cli:tester', reason: 'environment and every scope (holds: *, sa): resolved' },
       { name: 'instant_signin', value: 1, actor: 'cli:tester', reason: 'resolved' },
@@ -229,7 +232,12 @@ describe('withdrawal holds (decision 19 as refined)', () => {
     expect(await instantSigninRelease(M, 'sa', { reason: 'ok', yes: false, where: 'x' }, deps())).toBe(false);
     expect(out.join('\n')).toContain('released; 1 report(s) of the last hour set aside');
     expect(await instantSigninRelease(M, 'sa', { reason: 'ok', yes: true, where: 'x' }, deps())).toBe(true);
-    expect(db.prepare('SELECT scope_id, released_at FROM fingerprint_hold_releases').all()).toEqual([{ scope_id: 'sa', released_at: NOW }]);
+    const rel = db.prepare('SELECT scope_id, released_at FROM fingerprint_hold_releases').all() as { scope_id: string; released_at: number }[];
+    expect(rel.map((r) => r.scope_id)).toEqual(['sa']);
+    // D1's clock, whatever this machine's says (deps.now() is NOW, a fixed past time): a laptop clock ahead can't
+    // make the following reports final.
+    expect(rel[0]!.released_at).toBeGreaterThan(NOW + 3_600_000);
+    expect(Math.abs(rel[0]!.released_at - Date.now())).toBeLessThan(5_000);
     // Released already: nothing written, nothing remembered again.
     expect(await instantSigninRelease(M, 'sb', { reason: 'ok', yes: true, where: 'x' }, deps())).toBe(false);
     expect(db.prepare('SELECT scope_id FROM fingerprint_hold_releases').all()).toEqual([{ scope_id: 'sa' }]);

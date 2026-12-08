@@ -390,7 +390,9 @@ verifies the tokens the page gets with `jose` against the stack's own JWKS (`{AP
 
 The mocked NEAR RPC (`src/server/chain.ts`) answers the vault's and the export window's reads (`get_session`, tx
 status, and the login's registry check, `get_scope` / `scope_for_client`, D56) and the Worker's (`get_session`,
-`get_scope`, `get_config`).
+`get_scope`, `get_config`). Every contract view answers from one block hash that `block` knows by hash, and each
+`block` answer carries the time it is read as its `timestamp_nanosec` (the API's fingerprint write takes a record's
+on-chain time from the block its final view was read in).
 
 Hana Home's derive, `POST /v1/home/login`, is not mocked (`tests/home-export.spec.ts`): the Worker's own handler runs
 whole (the Home identity gate, the token's signature against the stack's Google key, the nonce, the chain reads,

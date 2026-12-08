@@ -1318,6 +1318,7 @@ describe('D865: an active member’s own notice, and its removal of itself', () 
       await answer(t, two.run, 2, { choice: 'remove' });
       expect((await two.pending).error?.code).toBe('login_cancelled');
       expect((await notice(t, two.run, 4)).t).toBe('member_remove');
+      for (let i = 0; i < 50 && (await store.get(pinKey(APP_ID))) !== undefined; i++) await new Promise((r) => setTimeout(r, 10));
       expect(await store.get(pinKey(APP_ID))).toBeUndefined();
       // And from the vault's memory: a primary that now says own for E isn't held against a pin (no second-provider
       // read for it, no path_disputed). That's the pin rule's own residual once cleared (the spec's "Clearing a pin").
@@ -1362,6 +1363,52 @@ describe('D865: an active member’s own notice, and its removal of itself', () 
       await answer(m.t, m.run, 2, { choice: 'remove' });
       expect((await m.pending).error?.code).toBe('login_cancelled');
       expect((await notice(m.t, m.run, 4)).t).toBe('member_remove');
+    });
+
+    it('a store whose delete never answers (a stuck IndexedDB): the removal still goes on, and the memory copy is gone at once', async () => {
+      const b = emailBrowser();
+      b.backend.opened.add(hex(ik(G)));
+      b.backend.link(G, E, { active: true, effectiveAtMs: SINCE });
+      const deletes: string[] = [];
+      // Pins never reach this store (writes of them are dropped, reads find nothing), so the vault's memory is the only
+      // copy: what a later sign-in sees tells whether the memory copy went, with the store's delete hanging.
+      b.openStore = async () => {
+        const store = await openRecordStore(b.idb);
+        return {
+          ...store,
+          get: (key: string) => (key.startsWith('pin|') ? Promise.resolve(undefined) : store.get(key)),
+          put: ((key: string, record: Parameters<typeof store.put>[1]) => (key.startsWith('pin|') ? Promise.resolve() : store.put(key, record))) as typeof store.put,
+          delete: (key: string) => {
+            if (!key.startsWith('pin|')) return store.delete(key);
+            deletes.push(key);
+            return new Promise<never>(() => undefined);
+          },
+        };
+      };
+      const t = await tab(b);
+      // "That was me" first: the pin is in the vault's memory (and the store).
+      const one = await emailLoginIn(b, t);
+      await answer(t, one.run, 2, { choice: 'keep' });
+      expect((await one.pending).error).toBeUndefined();
+      // "I didn't do this": member_remove arrives although the store's delete never settles.
+      const two = await emailLoginIn(b, t);
+      await answer(t, two.run, 2, { choice: 'remove' });
+      expect((await two.pending).error?.code).toBe('login_cancelled');
+      expect((await notice(t, two.run, 4)).t).toBe('member_remove');
+      expect(deletes).toEqual([pinKey(APP_ID)]);
+      // The memory copy went before the store's delete was even called: a primary that now says own for E isn't held
+      // against a pin (no second-provider read for it, no path_disputed).
+      b.backend.viewLies.set(EMAIL_ENV2.rpc, (method, args) =>
+        method === 'get_identity' && args.provider === E.provider && args.sub === E.sub ? { key: hex(ik(E)), status: 'own', opened: false, account_epoch: 0 } : undefined,
+      );
+      const fallbackReads = () => b.backend.rpcCalls.filter((c) => c.endpoint === RPC_FALLBACK && c.params.method_name === 'get_identity').length;
+      const before = fallbackReads();
+      const pending = t.request('hana_login', { method: 'email' });
+      const run = await popupHello(t);
+      await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await issuer.token(emailClaims(run.params, {}, t.browser.timers.now)) });
+      const reply = await pending;
+      expect(reply.error?.data).not.toMatchObject({ reason: 'path_disputed' });
+      expect(fallbackReads()).toBe(before);
     });
 
     it('“That was me” keeps it', async () => {

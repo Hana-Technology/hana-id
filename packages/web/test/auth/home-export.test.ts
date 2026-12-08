@@ -894,18 +894,38 @@ describe('D967: an address is hidden until the wallet is opened here; “Show my
       expect(h.withdrawals()).toEqual([]);
     });
 
-    it('a difference that stops (a linked member’s path): withdrawn too, with the address worked out here; nothing shown', async () => {
+    it('a difference that stops (a linked member’s path): no withdrawal (the derived address may be the wrong one); the report still goes', async () => {
       const h = start({ identity: member, chainPath: ROOT });
       await h.toApp();
       await openForAddresses(h);
       expect(h.page.moving.errorCode).toBe('address_mismatch');
-      await until(() => h.withdrawals().length === 2, 'the withdrawals');
-      const derived = vector(ROOT).accounts[0]!;
-      expect(h.withdrawals()).toEqual([
-        { scopeId: SCOPE, chain: 'stellar', address: derived.stellar.address },
-        { scopeId: SCOPE, chain: 'evm', address: derived.evm.address },
-      ]);
+      await until(() => h.reports().length > 0, 'the report');
+      await h.page.idle();
+      await flush();
+      expect(h.reports()).toEqual([{ scopeId: SCOPE, chains: ['stellar', 'evm'], outcome: 'stopped', path: 'root', source: 'api' }]);
+      expect(h.withdrawals()).toEqual([]);
       expect(document.getElementById('home-address-stellar')).toBeNull();
+    });
+
+    it('a difference that stops (an answer looked up on NEAR, own path): no withdrawal; the report still goes', async () => {
+      // An answer the API never delivered, read back from NEAR by its transaction (as "an outcome recovered from NEAR").
+      let pk1 = '';
+      const h = start({
+        scopes: [mineScope({ addresses: [{ chain: 'stellar', address: vector(ROOT).accounts[0]!.stellar.address }] })],
+        login: (body) => {
+          pk1 = body.pk1 as string;
+          return json(504, { error: 'internal words', code: 'timeout', nearTx: '4'.repeat(44), requestId: 'req_9' }, 'req_9');
+        },
+        tx: () => ({ status: 'success', result: simulateMpc(pk1, ckdAppId(HOME_ENV.signer, OWN), NET).response }),
+      });
+      await h.toApp();
+      await h.open();
+      expect(h.page.moving.errorCode).toBe('address_mismatch');
+      await until(() => h.reports().length > 0, 'the report');
+      await h.page.idle();
+      await flush();
+      expect(h.reports()).toEqual([{ scopeId: SCOPE, chains: ['stellar'], outcome: 'stopped', path: 'own', source: 'near' }]);
+      expect(h.withdrawals()).toEqual([]);
     });
 
     it('the move flow: withdrawn once with its report; the same record again in the same flow sends nothing more', async () => {
